@@ -1,7 +1,7 @@
-// Floating-point heavy: 120x120 grid, 50 iterations max.
+// Floating-point heavy: 512x512 grid, 50 iterations max.
 fn main() {
-    let w = 120;
-    let h = 120;
+    let w = 512;
+    let h = 512;
     let max_iter = 50;
     let mut total = 0;
     let mut y = 0;

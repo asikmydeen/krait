@@ -1,0 +1,27 @@
+struct Grid { cells: [i64; 4], label: str }
+
+fn sum_row(g: Grid) -> i64 {
+    let mut s = 0;
+    let mut i = 0;
+    while i < len(g.cells) {
+        s = s + g.cells[i];
+        i = i + 1;
+    }
+    return s;
+}
+
+fn main() {
+    let mut m = [[1, 2], [3, 4]];
+    println(m[1][0]);
+    m[0][1] = 20;
+    println(m[0][1]);
+
+    let g = Grid { cells: [5, 6, 7, 8], label: "row" };
+    println(sum_row(g));
+
+    let h = Grid { cells: [5, 6, 7, 8], label: "row" };
+    println(h.label);
+    let mut copy = h;
+    copy.cells[0] = 99;
+    println(copy.cells[0]);
+}

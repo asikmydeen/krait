@@ -1,7 +1,7 @@
 // Array-heavy: sieve of Eratosthenes over a 20000-element bool array.
 fn main() {
-    let n = 20000;
-    let mut flags = [true; 20000];
+    let n = 4000000;
+    let mut flags = [true; 4000000];
     let mut i = 2;
     let mut count = 0;
     while i < n {

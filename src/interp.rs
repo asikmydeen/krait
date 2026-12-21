@@ -58,14 +58,9 @@ impl Value {
     pub fn render(&self) -> String {
         match self {
             Value::Int(n) => n.to_string(),
-            Value::Float(x) => {
-                let s = format!("{}", x);
-                if s.contains('.') {
-                    s
-                } else {
-                    format!("{}.0", s)
-                }
-            }
+            // Fixed 6 fractional digits: exactly what printf("%.6f") does,
+            // so the interpreter and the C backend print identical output.
+            Value::Float(x) => format!("{:.6}", x),
             Value::Bool(b) => b.to_string(),
             Value::Str(s) => s.clone(),
             Value::Array(items) => {
@@ -154,6 +149,18 @@ impl<'a> Env<'a> {
 
     fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
         self.slots.iter_mut().rev().find(|(k, _)| *k == name).map(|(_, v)| v)
+    }
+}
+
+fn truncate_int(n: i64, ty: &Type) -> i64 {
+    match ty {
+        Type::I8 => n as i8 as i64,
+        Type::I16 => n as i16 as i64,
+        Type::I32 => n as i32 as i64,
+        Type::U8 => n as u8 as i64,
+        Type::U16 => n as u16 as i64,
+        Type::U32 => n as u32 as i64,
+        _ => n,
     }
 }
 
@@ -603,7 +610,7 @@ impl<'a> Interp<'a> {
                 other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
             },
             t if t.is_integer() => match v {
-                Value::Int(n) => Ok(Value::Int(n)),
+                Value::Int(n) => Ok(Value::Int(truncate_int(n, t))),
                 Value::Float(x) => Ok(Value::Int(x as i64)),
                 other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
             },
@@ -626,7 +633,7 @@ impl<'a> Interp<'a> {
                 Ok(Value::Unit)
             }
             ("len", [Value::Array(items)]) => Ok(Value::Int(items.len() as i64)),
-            ("len", [Value::Str(s)]) => Ok(Value::Int(s.chars().count() as i64)),
+            ("len", [Value::Str(s)]) => Ok(Value::Int(s.len() as i64)),
             ("sqrt", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).sqrt())),
             ("floor", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).floor())),
             ("sin", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).sin())),

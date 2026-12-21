@@ -7,6 +7,6 @@ static int64_t fib(int64_t n) {
 }
 
 int main(void) {
-    printf("%lld\n", (long long)fib(27));
+    printf("%lld\n", (long long)fib(35));
     return 0;
 }

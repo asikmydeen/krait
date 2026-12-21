@@ -23,8 +23,9 @@ fn abs(x: i64) -> i64
 
 ```sh
 cargo build --release
-./target/release/krait run tests/pass/features.kr
-./target/release/krait contracts tests/pass/features.kr   # what is proved vs checked
+./target/release/krait run tests/pass/features.kr          # interpreter (reference semantics)
+./target/release/krait build tests/pass/features.kr -o /tmp/features   # native via C
+./target/release/krait contracts tests/pass/features.kr    # what is proved vs checked
 ./target/release/krait check tests/pass/features.kr
 ```
 
@@ -32,11 +33,14 @@ cargo build --release
 
 Working today: functions, `struct`s, fixed-size arrays, integer/float/bool/str
 values, `if`/`while`/`break`/`continue`, casts, ownership (move) checking,
-contracts checked at run time, bounds-checked indexing, and a
-`proved`/`runtime-checked` contract report.
+contracts checked at run time, bounds-checked indexing, a
+`proved`/`runtime-checked` contract report, and two backends: a tree-walking
+interpreter (the reference semantics) and a C code generator that produces
+native binaries running at 1.0-1.1x of hand-written C `-O2` on the benchmark
+suite.
 
-Next: an ahead-of-time C backend for native performance, string library,
-compile-time contract proving, generics, modules.
+Next: string library, compile-time contract proving (interval analysis),
+generics, modules, and aggregate printing in the C backend.
 
 ## Layout
 

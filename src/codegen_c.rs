@@ -1,0 +1,961 @@
+//! C backend for Krait.
+//!
+//! Emits portable C11 that preserves Krait's semantics: value semantics for
+//! arrays and structs, checked indexing and arithmetic (unless fast mode),
+//! and contracts at call boundaries. The interpreter remains the reference
+//! semantics; `tests/run.sh` runs every program through both and diffs.
+
+use crate::ast::*;
+use crate::check::{arith_result, Checked};
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+#[derive(Clone, Debug)]
+pub struct COptions {
+    pub check_contracts: bool,
+    pub bounds_checks: bool,
+    pub source_name: String,
+}
+
+impl Default for COptions {
+    fn default() -> Self {
+        COptions { check_contracts: true, bounds_checks: true, source_name: "program.kr".to_string() }
+    }
+}
+
+/// One C typedef, emitted only after everything it depends on.
+struct Entity {
+    name: String,
+    code: String,
+    deps: Vec<String>,
+}
+
+#[derive(Default)]
+struct TypeRegistry {
+    entities: Vec<Entity>,
+    index: HashMap<String, usize>,
+}
+
+impl TypeRegistry {
+    fn add(&mut self, name: String, code: String, deps: Vec<String>) {
+        if self.index.contains_key(&name) {
+            return;
+        }
+        self.index.insert(name.clone(), self.entities.len());
+        self.entities.push(Entity { name, code, deps });
+    }
+
+    fn ctype(&mut self, t: &Type) -> String {
+        match t {
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::IntLit | Type::Never => "int64_t".to_string(),
+            Type::U8 | Type::U16 | Type::U32 | Type::U64 => "uint64_t".to_string(),
+            Type::F32 | Type::F64 => "double".to_string(),
+            Type::Bool => "bool".to_string(),
+            Type::Str => "krait_str".to_string(),
+            Type::Unit => "krait_unit".to_string(),
+            Type::Named(n) => format!("krait_s_{}", n),
+            Type::Array(elem, n) => {
+                let ec = self.ctype(elem);
+                let name = format!("krait_arr_{}_{}", ec, n);
+                let code = format!("typedef struct {{ {ec} data[{n}]; }} {name};", ec = ec, n = n, name = name);
+                self.add(name.clone(), code, vec![ec]);
+                name
+            }
+        }
+    }
+
+    /// Emits typedefs in dependency order. Recursive types never resolve and
+    /// are reported as comments (the checker rejects them separately).
+    fn emit(&self) -> String {
+        let mut out = String::new();
+        let mut done: Vec<String> = Vec::new();
+        let mut pending: Vec<usize> = (0..self.entities.len()).collect();
+        // Dependencies on built-in C types are always satisfied.
+        let names: Vec<&str> = self.entities.iter().map(|e| e.name.as_str()).collect();
+        while !pending.is_empty() {
+            let mut next = Vec::new();
+            let mut progressed = false;
+            for &i in &pending {
+                let e = &self.entities[i];
+                if e.deps.iter().all(|d| !names.contains(&d.as_str()) || done.contains(d)) {
+                    out.push_str(&e.code);
+                    out.push('\n');
+                    done.push(e.name.clone());
+                    progressed = true;
+                } else {
+                    next.push(i);
+                }
+            }
+            if !progressed {
+                for &i in &next {
+                    let _ = writeln!(out, "/* unresolved typedef (recursive type?): {} */", self.entities[i].name);
+                }
+                break;
+            }
+            pending = next;
+        }
+        out
+    }
+}
+
+pub struct CGen<'a> {
+    checked: &'a Checked,
+    opts: COptions,
+    reg: TypeRegistry,
+    protos: String,
+    bodies: String,
+    locals: Vec<Vec<(String, Type)>>,
+    cur_ret: Type,
+    cur_fn: String,
+    result_binding: Option<String>,
+    main_ret: Type,
+    current_decl: Option<&'a FnDecl>,
+}
+
+pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<String, String> {
+    let mut gen = CGen {
+        checked,
+        opts,
+        reg: TypeRegistry::default(),
+        protos: String::new(),
+        bodies: String::new(),
+        locals: Vec::new(),
+        cur_ret: Type::Unit,
+        cur_fn: "main".to_string(),
+        result_binding: None,
+        main_ret: Type::Unit,
+        current_decl: None,
+    };
+
+    // Register struct typedefs first so field types pull in their array types.
+    for item in &program.items {
+        if let Item::Struct(s) = item {
+            let mut fields = String::new();
+            let mut deps = Vec::new();
+            for (fname, fty) in &s.fields {
+                let ct = gen.reg.ctype(fty);
+                deps.push(ct.clone());
+                let _ = writeln!(fields, "    {} v_{};", ct, fname);
+            }
+            let name = format!("krait_s_{}", s.name);
+            gen.reg.add(name.clone(), format!("typedef struct {{\n{}}} {};", fields, name), deps);
+        }
+    }
+
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            gen.function(f)?;
+        }
+    }
+
+    let mut out = String::new();
+    out.push_str(&prelude(&gen.opts));
+    out.push('\n');
+    out.push_str(&gen.reg.emit());
+    out.push('\n');
+    out.push_str(&gen.protos);
+    out.push('\n');
+    match gen.main_ret {
+        Type::Unit => out.push_str("int main(void) { krait_f_main(); return 0; }\n"),
+        Type::I64 | Type::I32 | Type::I8 | Type::I16 | Type::IntLit => {
+            out.push_str("int main(void) { return (int)krait_f_main(); }\n")
+        }
+        _ => out.push_str("int main(void) { krait_f_main(); return 0; }\n"),
+    }
+    out.push('\n');
+    out.push_str(&gen.bodies);
+    Ok(out)
+}
+
+fn prelude(opts: &COptions) -> String {
+    let src = c_string(&opts.source_name);
+    let mut s = String::new();
+    s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n\n");
+    let _ = writeln!(s, "#define KRAIT_FILE {}", src);
+    s.push_str(
+        "typedef int64_t krait_unit;\n\
+         typedef struct { const char* ptr; int64_t len; } krait_str;\n\n\
+         static void krait_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
+         \x20   fprintf(stderr, \"runtime error (%s) in `%s`: %s\\n  --> %s:%d\\n\", kind, fn, msg, KRAIT_FILE, line);\n\
+         \x20   fflush(stdout);\n\
+         \x20   exit(2);\n\
+         }\n\n",
+    );
+    if opts.bounds_checks {
+        s.push_str(
+            "static int64_t krait_idx(int64_t i, int64_t n, const char* fn, int line) {\n\
+             \x20   if (i < 0 || i >= n) {\n\
+             \x20       char msg[128];\n\
+             \x20       snprintf(msg, sizeof msg, \"index %lld out of bounds for array of length %lld\", (long long)i, (long long)n);\n\
+             \x20       krait_fail(\"bounds\", fn, msg, line);\n\
+             \x20   }\n\
+             \x20   return i;\n\
+             }\n",
+        );
+    } else {
+        s.push_str("static int64_t krait_idx(int64_t i, int64_t n, const char* fn, int line) { (void)n; (void)fn; (void)line; return i; }\n");
+    }
+    if opts.check_contracts || opts.bounds_checks {
+        // Arithmetic: checked overflow in checked mode.
+        s.push_str(&arith_checked());
+    } else {
+        // Fast mode: wrapping is defined by computing in unsigned, which C
+        // guarantees wraps. Division stays checked: it is one branch.
+        s.push_str(&arith_fast());
+    }
+    s.push_str(
+        "static int64_t krait_f2i(double x) {\n\
+         \x20   if (x != x) return 0;\n\
+         \x20   if (x >= 9223372036854775807.0) return INT64_MAX;\n\
+         \x20   if (x <= -9223372036854775808.0) return INT64_MIN;\n\
+         \x20   return (int64_t)x;\n\
+         }\n\n",
+    );
+    s
+}
+
+fn arith_checked() -> String {
+    let mut s = String::new();
+    s.push_str(
+        "#define KRAIT_OVF(fn, line) krait_fail(\"overflow\", fn, \"integer overflow\", line)\n\
+         static int64_t krait_add_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_add_overflow(a, b, &r)) KRAIT_OVF(fn, line); return r; }\n\
+         static int64_t krait_sub_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_sub_overflow(a, b, &r)) KRAIT_OVF(fn, line); return r; }\n\
+         static int64_t krait_mul_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_mul_overflow(a, b, &r)) KRAIT_OVF(fn, line); return r; }\n\
+         static uint64_t krait_add_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_add_overflow(a, b, &r)) KRAIT_OVF(fn, line); return r; }\n\
+         static uint64_t krait_sub_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_sub_overflow(a, b, &r)) KRAIT_OVF(fn, line); return r; }\n\
+         static uint64_t krait_mul_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_mul_overflow(a, b, &r)) KRAIT_OVF(fn, line); return r; }\n",
+    );
+    s.push_str(
+        "static int64_t krait_div_i(int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer division by zero\", line);\n\
+         \x20   if (a == INT64_MIN && b == -1) KRAIT_OVF(fn, line);\n\
+         \x20   return a / b;\n\
+         }\n\
+         static int64_t krait_rem_i(int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer remainder by zero\", line);\n\
+         \x20   if (a == INT64_MIN && b == -1) KRAIT_OVF(fn, line);\n\
+         \x20   return a % b;\n\
+         }\n\
+         static uint64_t krait_div_u(uint64_t a, uint64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer division by zero\", line);\n\
+         \x20   return a / b;\n\
+         }\n\
+         static uint64_t krait_rem_u(uint64_t a, uint64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer remainder by zero\", line);\n\
+         \x20   return a % b;\n\
+         }\n",
+    );
+    s
+}
+
+fn arith_fast() -> String {
+    let mut s = String::new();
+    s.push_str(
+        "static int64_t krait_add_i(int64_t a, int64_t b, const char* fn, int line) { (void)fn; (void)line; return (int64_t)((uint64_t)a + (uint64_t)b); }\n\
+         static int64_t krait_sub_i(int64_t a, int64_t b, const char* fn, int line) { (void)fn; (void)line; return (int64_t)((uint64_t)a - (uint64_t)b); }\n\
+         static int64_t krait_mul_i(int64_t a, int64_t b, const char* fn, int line) { (void)fn; (void)line; return (int64_t)((uint64_t)a * (uint64_t)b); }\n\
+         static uint64_t krait_add_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a + b; }\n\
+         static uint64_t krait_sub_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a - b; }\n\
+         static uint64_t krait_mul_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a * b; }\n",
+    );
+    s.push_str(
+        "static int64_t krait_div_i(int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer division by zero\", line);\n\
+         \x20   if (a == INT64_MIN && b == -1) return INT64_MIN;\n\
+         \x20   return a / b;\n\
+         }\n\
+         static int64_t krait_rem_i(int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer remainder by zero\", line);\n\
+         \x20   if (a == INT64_MIN && b == -1) return 0;\n\
+         \x20   return a % b;\n\
+         }\n\
+         static uint64_t krait_div_u(uint64_t a, uint64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer division by zero\", line);\n\
+         \x20   return a / b;\n\
+         }\n\
+         static uint64_t krait_rem_u(uint64_t a, uint64_t b, const char* fn, int line) {\n\
+         \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer remainder by zero\", line);\n\
+         \x20   return a % b;\n\
+         }\n",
+    );
+    s
+}
+
+fn c_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for b in s.bytes() {
+        match b {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\t' => out.push_str("\\t"),
+            b'\r' => out.push_str("\\r"),
+            0x20..=0x7e => out.push(b as char),
+            other => {
+                let _ = write!(out, "\\{:03o}", other);
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn is_uint(t: &Type) -> bool {
+    matches!(t, Type::U8 | Type::U16 | Type::U32 | Type::U64)
+}
+
+impl<'a> CGen<'a> {
+    fn fn_c(&self, name: &str) -> String {
+        format!("krait_f_{}", name)
+    }
+
+    fn local_ty(&self, name: &str) -> Option<Type> {
+        for scope in self.locals.iter().rev() {
+            if let Some((_, t)) = scope.iter().rev().find(|(n, _)| n == name) {
+                return Some(t.clone());
+            }
+        }
+        None
+    }
+
+    fn type_of(&self, e: &Expr) -> Type {
+        match &e.kind {
+            ExprKind::Int(_) => Type::IntLit,
+            ExprKind::Float(_) => Type::F64,
+            ExprKind::Str(_) => Type::Str,
+            ExprKind::Bool(_) => Type::Bool,
+            ExprKind::Var(n) => {
+                if n == "result" && self.result_binding.is_some() {
+                    self.cur_ret.clone()
+                } else {
+                    self.local_ty(n).unwrap_or(Type::Never)
+                }
+            }
+            ExprKind::Unary(_, inner) => {
+                let t = self.type_of(inner);
+                if t == Type::IntLit {
+                    Type::I64
+                } else {
+                    t
+                }
+            }
+            ExprKind::Binary(op, l, r) => match op {
+                BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                    Type::Bool
+                }
+                _ => arith_result(&self.type_of(l), &self.type_of(r)),
+            },
+            ExprKind::Call(name, args) => match name.as_str() {
+                "print" | "println" => Type::Unit,
+                "len" => Type::U64,
+                "sqrt" | "floor" | "sin" | "cos" | "pow" => Type::F64,
+                "abs" | "min" | "max" => {
+                    let mut t = Type::Never;
+                    for a in args {
+                        let at = self.type_of(a);
+                        t = if matches!(t, Type::Never) {
+                            at
+                        } else if matches!(at, Type::Never) {
+                            t
+                        } else if t == Type::IntLit {
+                            at
+                        } else {
+                            t
+                        };
+                    }
+                    if t == Type::IntLit {
+                        Type::I64
+                    } else {
+                        t
+                    }
+                }
+                _ => self.checked.fns.get(name).map(|s| s.ret.clone()).unwrap_or(Type::Never),
+            },
+            ExprKind::Index(base, _) => match self.type_of(base) {
+                Type::Array(el, _) => *el,
+                _ => Type::Never,
+            },
+            ExprKind::Field(base, field) => match self.type_of(base) {
+                Type::Named(n) => self
+                    .checked
+                    .structs
+                    .get(&n)
+                    .and_then(|fs| fs.iter().find(|(f, _)| f == field))
+                    .map(|(_, t)| t.clone())
+                    .unwrap_or(Type::Never),
+                _ => Type::Never,
+            },
+            ExprKind::StructLit(name, _) => Type::Named(name.clone()),
+            ExprKind::ArrayLit(els) => {
+                let n = els.len();
+                let el = els.first().map(|e| self.type_of(e)).unwrap_or(Type::Never);
+                Type::Array(Box::new(if el == Type::IntLit { Type::I64 } else { el }), n)
+            }
+            ExprKind::ArrayRepeat(el, n) => {
+                let t = self.type_of(el);
+                Type::Array(Box::new(if t == Type::IntLit { Type::I64 } else { t }), *n)
+            }
+            ExprKind::Cast(_, ty) => ty.clone(),
+        }
+    }
+
+    fn zero_value(&mut self, t: &Type) -> String {
+        let ct = self.reg.ctype(t);
+        format!("({}){{0}}", ct)
+    }
+
+    fn coerce(&mut self, code: String, from: &Type, to: &Type) -> String {
+        if from == to {
+            return code;
+        }
+        if to.is_float() && from.is_integer() {
+            return format!("((double)({}))", code);
+        }
+        if is_uint(to) && !is_uint(from) {
+            return format!("((uint64_t)({}))", code);
+        }
+        if !is_uint(to) && is_uint(from) && to.is_integer() {
+            return format!("((int64_t)({}))", code);
+        }
+        code
+    }
+
+    fn declare_local(&mut self, name: &str, ty: Type) {
+        if let Some(scope) = self.locals.last_mut() {
+            scope.push((name.to_string(), ty));
+        }
+    }
+
+    fn function(&mut self, f: &'a FnDecl) -> Result<(), String> {
+        self.cur_fn = f.name.clone();
+        self.cur_ret = f.ret.clone();
+        self.current_decl = Some(f);
+        self.result_binding = None;
+        self.locals = vec![Vec::new()];
+        for (pname, pty) in &f.params {
+            self.declare_local(pname, pty.clone());
+        }
+
+        let ret_c = self.reg.ctype(&f.ret);
+        let mut params = Vec::new();
+        for (pname, pty) in &f.params {
+            let ct = self.reg.ctype(pty);
+            params.push(format!("{} v_{}", ct, pname));
+        }
+        let proto = format!("static {} {}({});\n", ret_c, self.fn_c(&f.name), params.join(", "));
+        self.protos.push_str(&proto);
+
+        let mut body = String::new();
+        body.push_str(&format!("static {} {}({}) {{\n", ret_c, self.fn_c(&f.name), params.join(", ")));
+
+        if self.opts.check_contracts && !f.requires.is_empty() {
+            for c in &f.requires {
+                let cond = self.expr(c, Some(&Type::Bool))?;
+                let text = c_string(&format!("requires: {}", crate::check::expr_source(c)));
+                let _ = writeln!(
+                    body,
+                    "    if (!({})) krait_fail(\"contract\", \"{}\", {}, {});",
+                    cond,
+                    f.name,
+                    text,
+                    c.span.line
+                );
+            }
+        }
+
+        self.block_into(&f.body, &mut body)?;
+
+        // Fall-through epilogue.
+        if f.ret == Type::Unit {
+            body.push_str("    {\n");
+            body.push_str("        krait_unit __kresult = 0;\n");
+            self.ensures_into(f, &mut body)?;
+            body.push_str("        return __kresult;\n");
+            body.push_str("    }\n");
+        } else {
+            let zero = self.zero_value(&f.ret);
+            let _ = writeln!(body, "    return {}; /* unreachable: checker requires a return on every path */", zero);
+        }
+        body.push_str("}\n\n");
+        self.bodies.push_str(&body);
+        self.locals.clear();
+        self.current_decl = None;
+        Ok(())
+    }
+
+    fn ensures_into(&mut self, f: &FnDecl, out: &mut String) -> Result<(), String> {
+        if !self.opts.check_contracts || f.ensures.is_empty() {
+            return Ok(());
+        }
+        self.result_binding = Some("__kresult".to_string());
+        for c in &f.ensures {
+            let cond = self.expr(c, Some(&Type::Bool));
+            let cond = match cond {
+                Ok(c) => c,
+                Err(e) => {
+                    self.result_binding = None;
+                    return Err(e);
+                }
+            };
+            let text = c_string(&format!("ensures: {}", crate::check::expr_source(c)));
+            let _ = writeln!(
+                out,
+                "        if (!({})) krait_fail(\"contract\", \"{}\", {}, {});",
+                cond,
+                f.name,
+                text,
+                c.span.line
+            );
+        }
+        self.result_binding = None;
+        Ok(())
+    }
+
+    fn block_into(&mut self, b: &Block, out: &mut String) -> Result<(), String> {
+        out.push_str("    {\n");
+        self.locals.push(Vec::new());
+        for s in &b.stmts {
+            self.stmt_into(s, out)?;
+        }
+        self.locals.pop();
+        out.push_str("    }\n");
+        Ok(())
+    }
+
+    fn stmt_into(&mut self, s: &Stmt, out: &mut String) -> Result<(), String> {
+        match &s.kind {
+            StmtKind::Let { name, ty, init, .. } => {
+                let it = self.type_of(init);
+                let final_ty = match ty {
+                    Some(t) => t.clone(),
+                    None => {
+                        if it == Type::IntLit {
+                            Type::I64
+                        } else {
+                            it.clone()
+                        }
+                    }
+                };
+                let code = self.expr(init, Some(&final_ty))?;
+                let code = self.coerce(code, &it, &final_ty);
+                let ct = self.reg.ctype(&final_ty);
+                let _ = writeln!(out, "        {} v_{} = {};", ct, name, code);
+                self.declare_local(name, final_ty);
+            }
+            StmtKind::Assign { target, value } => {
+                let vt = self.type_of(value);
+                let tt = self.type_of(target);
+                let code = self.expr(value, Some(&tt))?;
+                let code = self.coerce(code, &vt, &tt);
+                let place = self.lvalue(target)?;
+                let _ = writeln!(out, "        {} = {};", place, code);
+            }
+            StmtKind::Expr(e) => {
+                let t = self.type_of(e);
+                let code = self.expr(e, Some(&t))?;
+                let _ = writeln!(out, "        (void)({});", code);
+            }
+            StmtKind::Return(v) => {
+                let ret = self.cur_ret.clone();
+                let ct = self.reg.ctype(&ret);
+                let (code, from) = match v {
+                    Some(e) => {
+                        let ft = self.type_of(e);
+                        let c = self.expr(e, Some(&ret))?;
+                        (c, ft)
+                    }
+                    None => ("0".to_string(), Type::Unit),
+                };
+                let code = self.coerce(code, &from, &ret);
+                out.push_str("        {\n");
+                let _ = writeln!(out, "            {} __kresult = {};", ct, code);
+                if let Some(f) = self.current_fn_decl() {
+                    let f = f.clone();
+                    self.ensures_into(&f, out)?;
+                }
+                out.push_str("            return __kresult;\n");
+                out.push_str("        }\n");
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                let c = self.expr(cond, Some(&Type::Bool))?;
+                let _ = writeln!(out, "        if ({}) {{", c);
+                self.block_into_inline(then_block, out)?;
+                out.push_str("        }");
+                if let Some(eb) = else_block {
+                    out.push_str(" else {\n");
+                    self.block_into_inline(eb, out)?;
+                    out.push_str("        }\n");
+                } else {
+                    out.push('\n');
+                }
+            }
+            StmtKind::While { cond, body } => {
+                let c = self.expr(cond, Some(&Type::Bool))?;
+                let _ = writeln!(out, "        while ({}) {{", c);
+                self.block_into_inline(body, out)?;
+                out.push_str("        }\n");
+            }
+            StmtKind::Break => out.push_str("        break;\n"),
+            StmtKind::Continue => out.push_str("        continue;\n"),
+            StmtKind::Block(b) => self.block_into(b, out)?,
+        }
+        Ok(())
+    }
+
+    /// Like `block_into` but without the extra braces (the caller emitted them).
+    fn block_into_inline(&mut self, b: &Block, out: &mut String) -> Result<(), String> {
+        self.locals.push(Vec::new());
+        for s in &b.stmts {
+            self.stmt_into(s, out)?;
+        }
+        self.locals.pop();
+        Ok(())
+    }
+
+    fn current_fn_decl(&self) -> Option<&FnDecl> {
+        // Bodies are generated directly from the declaration, so the current
+        // declaration is recoverable by name from the checked program.
+        self.current_decl
+    }
+
+    fn lvalue(&mut self, e: &Expr) -> Result<String, String> {
+        match &e.kind {
+            ExprKind::Var(n) => Ok(format!("v_{}", n)),
+            ExprKind::Index(base, idx) => {
+                let base_code = self.lvalue(base)?;
+                let bt = self.type_of(base);
+                let n = match bt {
+                    Type::Array(_, n) => n,
+                    _ => return Err(format!("indexing non-array at line {}", e.span.line)),
+                };
+                let it = self.expr(idx, Some(&Type::I64))?;
+                Ok(format!(
+                    "({}).data[krait_idx((int64_t)({}), {}, \"{}\", {})]",
+                    base_code, it, n, self.cur_fn, e.span.line
+                ))
+            }
+            ExprKind::Field(base, field) => {
+                let base_code = self.lvalue(base)?;
+                Ok(format!("({}).v_{}", base_code, field))
+            }
+            _ => Err(format!("invalid assignment target at line {}", e.span.line)),
+        }
+    }
+
+    fn expr(&mut self, e: &Expr, expected: Option<&Type>) -> Result<String, String> {
+        let t = self.type_of(e);
+        let code = match &e.kind {
+            ExprKind::Int(n) => {
+                if expected.map(|x| x.is_float()).unwrap_or(false) {
+                    format!("{}.0", n)
+                } else if expected.map(|x| is_uint(x)).unwrap_or(false) {
+                    format!("((uint64_t){}ULL)", n)
+                } else {
+                    format!("INT64_C({})", n)
+                }
+            }
+            ExprKind::Float(x) => format!("{:?}", x),
+            ExprKind::Str(s) => format!("(krait_str){{ {}, {} }}", c_string(s), s.len()),
+            ExprKind::Bool(b) => if *b { "true".to_string() } else { "false".to_string() },
+            ExprKind::Var(n) => {
+                if n == "result" {
+                    match &self.result_binding {
+                        Some(b) => b.clone(),
+                        None => return Err("`result` used outside of an ensures clause".to_string()),
+                    }
+                } else {
+                    format!("v_{}", n)
+                }
+            }
+            ExprKind::Unary(op, inner) => match op {
+                UnOp::Neg => {
+                    let c = self.expr(inner, Some(&t))?;
+                    if t.is_float() {
+                        format!("(-({}))", c)
+                    } else {
+                        let line = e.span.line;
+                        let f = self.cur_fn.clone();
+                        format!("krait_sub_i(0, {}, \"{}\", {})", c, f, line)
+                    }
+                }
+                UnOp::Not => {
+                    let c = self.expr(inner, Some(&Type::Bool))?;
+                    format!("(!({}))", c)
+                }
+            },
+            ExprKind::Binary(op, l, r) => self.binary(*op, l, r, e.span)?,
+            ExprKind::Call(name, args) => self.call(name, args, e.span)?,
+            ExprKind::Index(_, _) | ExprKind::Field(_, _) => self.lvalue(e)?,
+            ExprKind::StructLit(name, fields) => {
+                let decl = self.checked.structs.get(name).cloned().ok_or_else(|| format!("unknown struct {}", name))?;
+                let mut parts = Vec::new();
+                for (fname, fty) in &decl {
+                    let fe = fields.iter().find(|(k, _)| k == fname);
+                    match fe {
+                        Some((_, ex)) => {
+                            let ft = self.type_of(ex);
+                            let c = self.expr(ex, Some(fty))?;
+                            let c = self.coerce(c, &ft, fty);
+                            parts.push(format!(".v_{} = {}", fname, c));
+                        }
+                        None => return Err(format!("missing field {} at line {}", fname, e.span.line)),
+                    }
+                }
+                format!("(krait_s_{}){{ {} }}", name, parts.join(", "))
+            }
+            ExprKind::ArrayLit(els) => {
+                let elem_ty = match &t {
+                    Type::Array(el, _) => (**el).clone(),
+                    _ => Type::Never,
+                };
+                let mut parts = Vec::new();
+                for el in els {
+                    let et = self.type_of(el);
+                    let c = self.expr(el, Some(&elem_ty))?;
+                    parts.push(self.coerce(c, &et, &elem_ty));
+                }
+                let ct = self.reg.ctype(&t);
+                format!("({}){{ .data = {{ {} }} }}", ct, parts.join(", "))
+            }
+            ExprKind::ArrayRepeat(el, n) => {
+                let elem_ty = match &t {
+                    Type::Array(el, _) => (**el).clone(),
+                    _ => Type::Never,
+                };
+                let et = self.type_of(el);
+                let c = self.expr(el, Some(&elem_ty))?;
+                let c = self.coerce(c, &et, &elem_ty);
+                let parts = vec![c; *n];
+                let ct = self.reg.ctype(&t);
+                format!("({}){{ .data = {{ {} }} }}", ct, parts.join(", "))
+            }
+            ExprKind::Cast(inner, ty) => {
+                let from = self.type_of(inner);
+                let c = self.expr(inner, Some(ty))?;
+                if ty.is_float() {
+                    if from.is_integer() {
+                        format!("((double)({}))", c)
+                    } else {
+                        c
+                    }
+                } else if ty.is_integer() {
+                    if from.is_float() {
+                        let narrowed = match ty {
+                            Type::I8 => "((int8_t)krait_f2i({}))",
+                            Type::I16 => "((int16_t)krait_f2i({}))",
+                            Type::I32 => "((int32_t)krait_f2i({}))",
+                            Type::U8 => "((uint8_t)krait_f2i({}))",
+                            Type::U16 => "((uint16_t)krait_f2i({}))",
+                            Type::U32 => "((uint32_t)krait_f2i({}))",
+                            _ => "(krait_f2i({}))",
+                        };
+                        narrowed.replace("{}", &c)
+                    } else {
+                        // Integer-to-integer casts narrow at the target width,
+                        // matching the interpreter's truncation.
+                        let narrow = match ty {
+                            Type::I8 => "(int8_t)",
+                            Type::I16 => "(int16_t)",
+                            Type::I32 => "(int32_t)",
+                            Type::U8 => "(uint8_t)",
+                            Type::U16 => "(uint16_t)",
+                            Type::U32 => "(uint32_t)",
+                            Type::U64 => "(uint64_t)",
+                            _ => "(int64_t)",
+                        };
+                        format!("({}{})", narrow, c)
+                    }
+                } else {
+                    c
+                }
+            }
+        };
+        Ok(code)
+    }
+
+    fn binary(&mut self, op: BinOp, l: &Expr, r: &Expr, span: Span) -> Result<String, String> {
+        let lt = self.type_of(l);
+        let rt = self.type_of(r);
+        let float = lt.is_float() || rt.is_float();
+        let both_uint = is_uint(&lt) && is_uint(&rt);
+
+        match op {
+            BinOp::And | BinOp::Or => {
+                let lc = self.expr(l, Some(&Type::Bool))?;
+                let rc = self.expr(r, Some(&Type::Bool))?;
+                let sym = if op == BinOp::And { "&&" } else { "||" };
+                Ok(format!("(({}) {} ({}))", lc, sym, rc))
+            }
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let sym = match op {
+                    BinOp::Eq => "==",
+                    BinOp::Ne => "!=",
+                    BinOp::Lt => "<",
+                    BinOp::Le => "<=",
+                    BinOp::Gt => ">",
+                    _ => ">=",
+                };
+                if float {
+                    let lc = self.expr(l, Some(&Type::F64))?;
+                    let rc = self.expr(r, Some(&Type::F64))?;
+                    let lc = self.coerce(lc, &lt, &Type::F64);
+                    let rc = self.coerce(rc, &rt, &Type::F64);
+                    Ok(format!("((double)({}) {} (double)({}))", lc, sym, rc))
+                } else if matches!(lt, Type::Str) && matches!(rt, Type::Str) && matches!(op, BinOp::Eq | BinOp::Ne) {
+                    let lc = self.expr(l, Some(&Type::Str))?;
+                    let rc = self.expr(r, Some(&Type::Str))?;
+                    let cmp = if op == BinOp::Eq { "==" } else { "!=" };
+                    Ok(format!(
+                        "((({l}).len == ({r}).len) && memcmp(({l}).ptr, ({r}).ptr, (size_t)({l}).len) == 0) {c} 1",
+                        l = lc,
+                        r = rc,
+                        c = cmp
+                    ))
+                } else {
+                    let lc = self.expr(l, Some(&Type::I64))?;
+                    let rc = self.expr(r, Some(&Type::I64))?;
+                    Ok(format!("((int64_t)({}) {} (int64_t)({}))", lc, sym, rc))
+                }
+            }
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                if float {
+                    let lc = self.expr(l, Some(&Type::F64))?;
+                    let rc = self.expr(r, Some(&Type::F64))?;
+                    let lc = self.coerce(lc, &lt, &Type::F64);
+                    let rc = self.coerce(rc, &rt, &Type::F64);
+                    let sym = match op {
+                        BinOp::Add => "+",
+                        BinOp::Sub => "-",
+                        BinOp::Mul => "*",
+                        BinOp::Div => "/",
+                        _ => {
+                            return Err(format!("float remainder is not supported (line {})", span.line));
+                        }
+                    };
+                    Ok(format!("((double)({}) {} (double)({}))", lc, sym, rc))
+                } else {
+                    let suffix = if both_uint { "u" } else { "i" };
+                    let operand_ty = if both_uint { Type::U64 } else { Type::I64 };
+                    let lc = self.expr(l, Some(&operand_ty))?;
+                    let rc = self.expr(r, Some(&operand_ty))?;
+                    let lc = self.coerce(lc, &lt, &operand_ty);
+                    let rc = self.coerce(rc, &rt, &operand_ty);
+                    let name = match op {
+                        BinOp::Add => "add",
+                        BinOp::Sub => "sub",
+                        BinOp::Mul => "mul",
+                        BinOp::Div => "div",
+                        _ => "rem",
+                    };
+                    let f = self.cur_fn.clone();
+                    Ok(format!("krait_{}_{}({}, {}, \"{}\", {})", name, suffix, lc, rc, f, span.line))
+                }
+            }
+        }
+    }
+
+    fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Result<String, String> {
+        match name {
+            "print" | "println" => {
+                if args.is_empty() {
+                    return Ok(if name == "println" { "(printf(\"\\n\"), (krait_unit)0)".to_string() } else { "(krait_unit)0".to_string() });
+                }
+                let at = self.type_of(&args[0]);
+                let c = self.expr(&args[0], Some(&at))?;
+                let newline = name == "println";
+                self.print_code(&at, &c, newline)
+            }
+            "len" => {
+                let at = self.type_of(&args[0]);
+                match at {
+                    Type::Array(_, n) => Ok(format!("INT64_C({})", n)),
+                    Type::Str => {
+                        let c = self.expr(&args[0], Some(&Type::Str))?;
+                        Ok(format!("((uint64_t)({}).len)", c))
+                    }
+                    other => Err(format!("len on `{}` (line {})", other, span.line)),
+                }
+            }
+            "sqrt" | "floor" | "sin" | "cos" => {
+                let c = self.expr(&args[0], Some(&Type::F64))?;
+                let at = self.type_of(&args[0]);
+                let c = self.coerce(c, &at, &Type::F64);
+                Ok(format!("{}((double)({}))", name, c))
+            }
+            "pow" => {
+                let a = self.expr(&args[0], Some(&Type::F64))?;
+                let at = self.type_of(&args[0]);
+                let a = self.coerce(a, &at, &Type::F64);
+                let b = self.expr(&args[1], Some(&Type::F64))?;
+                let bt = self.type_of(&args[1]);
+                let b = self.coerce(b, &bt, &Type::F64);
+                Ok(format!("pow((double)({}), (double)({}))", a, b))
+            }
+            "abs" => {
+                let at = self.type_of(&args[0]);
+                let c = self.expr(&args[0], Some(&at))?;
+                if is_uint(&at) {
+                    Ok(format!("({})", c))
+                } else if at == Type::IntLit || at.is_integer() {
+                    Ok(format!("(({}) < 0 ? -({0}) : ({0}))", c))
+                } else {
+                    Ok(format!("fabs({})", c))
+                }
+            }
+            "min" | "max" => {
+                let at = self.type_of(&args[0]);
+                let bt = self.type_of(&args[1]);
+                let common = if at.is_float() || bt.is_float() { Type::F64 } else if is_uint(&at) && is_uint(&bt) { Type::U64 } else { Type::I64 };
+                let a = self.expr(&args[0], Some(&common))?;
+                let a = self.coerce(a, &at, &common);
+                let b = self.expr(&args[1], Some(&common))?;
+                let b = self.coerce(b, &bt, &common);
+                let sym = if name == "min" { "<" } else { ">" };
+                Ok(format!("(({a}) {sym} ({b}) ? ({a}) : ({b}))", a = a, b = b, sym = sym))
+            }
+            _ => {
+                let sig = self.checked.fns.get(name).cloned().ok_or_else(|| format!("unknown function `{}`", name))?;
+                let mut parts = Vec::new();
+                for (i, a) in args.iter().enumerate() {
+                    let at = self.type_of(a);
+                    let pt = sig.params.get(i).cloned().unwrap_or(Type::Never);
+                    let c = self.expr(a, Some(&pt))?;
+                    parts.push(self.coerce(c, &at, &pt));
+                }
+                Ok(format!("{}({})", self.fn_c(name), parts.join(", ")))
+            }
+        }
+    }
+
+    fn print_code(&mut self, t: &Type, code: &str, newline: bool) -> Result<String, String> {
+        let nl = if newline { "\\n" } else { "" };
+        match t {
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::IntLit => {
+                Ok(format!("(printf(\"%lld{}\", (long long)({})), (krait_unit)0)", nl, code))
+            }
+            Type::U8 | Type::U16 | Type::U32 | Type::U64 => {
+                Ok(format!("(printf(\"%llu{}\", (unsigned long long)({})), (krait_unit)0)", nl, code))
+            }
+            Type::F32 | Type::F64 => Ok(format!("(printf(\"%.6f{}\", (double)({})), (krait_unit)0)", nl, code)),
+            Type::Bool => Ok(format!(
+                "(printf(\"%s{}\", ({}) ? \"true\" : \"false\"), (krait_unit)0)",
+                nl, code
+            )),
+            Type::Str => {
+                if newline {
+                    Ok(format!(
+                        "(fwrite(({}).ptr, 1, (size_t)({}).len, stdout), fputc('\\n', stdout), (krait_unit)0)",
+                        code, code
+                    ))
+                } else {
+                    Ok(format!("(fwrite(({}).ptr, 1, (size_t)({}).len, stdout), (krait_unit)0)", code, code))
+                }
+            }
+            Type::Unit => Ok(if newline { "(printf(\"\\n\"), (krait_unit)0)".to_string() } else { "(krait_unit)0".to_string() }),
+            other => Err(format!(
+                "printing values of type `{}` is not supported by the C backend yet",
+                other
+            )),
+        }
+    }
+}

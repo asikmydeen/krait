@@ -8,5 +8,5 @@ fn fib(n: i64) -> i64 {
 }
 
 fn main() {
-    println(fib(27));
+    println(fib(35));
 }

@@ -660,7 +660,7 @@ fn join(a: &Type, b: &Type) -> Type {
     }
 }
 
-fn arith_result(a: &Type, b: &Type) -> Type {
+pub fn arith_result(a: &Type, b: &Type) -> Type {
     let j = join(a, b);
     if j == Type::IntLit {
         Type::I64

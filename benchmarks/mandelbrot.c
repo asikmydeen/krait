@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 int main(void) {
-    int64_t w = 120, h = 120, max_iter = 50, total = 0;
+    int64_t w = 512, h = 512, max_iter = 50, total = 0;
     for (int64_t y = 0; y < h; y++) {
         for (int64_t x = 0; x < w; x++) {
             double cx = (double)x * 3.0 / (double)w - 2.0;

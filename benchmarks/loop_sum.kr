@@ -1,11 +1,11 @@
-// Tight integer loop: branch + arithmetic + assignment overhead.
+// Dependency-chain integer loop: an LCG the optimizer cannot fold away.
 fn main() {
-    let n = 2000000;
-    let mut sum = 0;
+    let n = 20000000;
+    let mut x = 12345;
     let mut i = 0;
     while i < n {
-        sum = sum + i;
+        x = (x * 31 + 7) % 1000003;
         i = i + 1;
     }
-    println(sum);
+    println(x);
 }

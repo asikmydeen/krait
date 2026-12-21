@@ -1,5 +1,5 @@
-w = 120
-h = 120
+w = 512
+h = 512
 max_iter = 50
 total = 0
 for y in range(h):

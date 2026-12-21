@@ -2,6 +2,7 @@
 
 mod ast;
 mod check;
+mod codegen_c;
 mod interp;
 mod lexer;
 mod parser;
@@ -16,6 +17,7 @@ Krait 0.1 - a fast-compiling systems language with checkable contracts
 
 usage:
   krait run <file.kr> [--no-check] [--stats]
+  krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
   krait check <file.kr>
   krait contracts <file.kr>
 ";
@@ -108,6 +110,61 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        "build" => {
+            let no_check = flags.iter().any(|f| f == "--no-check");
+            let out_path = flag_value(&args, "-o").unwrap_or_else(|| {
+                let stem = std::path::Path::new(&file)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "a.out".to_string());
+                stem
+            });
+            let emit_c_path = flag_value(&args, "--emit-c");
+            let opts = codegen_c::COptions {
+                check_contracts: !no_check,
+                bounds_checks: !no_check,
+                source_name: file.clone(),
+            };
+            let c_src = match codegen_c::generate(&program, &checked, opts) {
+                Ok(src) => src,
+                Err(e) => {
+                    eprintln!("error: codegen: {}", e);
+                    return ExitCode::from(1);
+                }
+            };
+            let c_path = match &emit_c_path {
+                Some(p) => p.clone(),
+                None => format!("{}.c", out_path),
+            };
+            if let Err(e) = std::fs::write(&c_path, &c_src) {
+                eprintln!("error: cannot write {}: {}", c_path, e);
+                return ExitCode::from(1);
+            }
+            let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+            let mut cmd = std::process::Command::new(&cc);
+            cmd.args(["-std=c11", "-O2", "-o", &out_path, &c_path, "-lm"]);
+            if no_check {
+                // Fast mode: signed overflow wraps instead of being undefined.
+                cmd.arg("-fwrapv");
+            }
+            match cmd.status() {
+                Ok(st) if st.success() => {
+                    if emit_c_path.is_none() {
+                        let _ = std::fs::remove_file(&c_path);
+                    }
+                    println!("built {}", out_path);
+                    ExitCode::SUCCESS
+                }
+                Ok(st) => {
+                    eprintln!("error: `{}` failed with {}", cc, st);
+                    ExitCode::from(1)
+                }
+                Err(e) => {
+                    eprintln!("error: cannot run `{}`: {}", cc, e);
+                    ExitCode::from(1)
+                }
+            }
+        }
         "run" => {
             let no_check = flags.iter().any(|f| f == "--no-check");
             let stats = flags.iter().any(|f| f == "--stats");
@@ -152,6 +209,11 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn flag_value(args: &[String], flag: &str) -> Option<String> {
+    let i = args.iter().position(|a| a == flag)?;
+    args.get(i + 1).cloned()
 }
 
 fn print_runtime_error(file: &str, e: &RuntimeError) {

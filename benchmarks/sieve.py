@@ -1,4 +1,4 @@
-n = 20000
+n = 4000000
 flags = [True] * n
 count = 0
 i = 2

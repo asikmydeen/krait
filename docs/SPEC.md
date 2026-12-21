@@ -111,13 +111,36 @@ fn f(x: i64) -> i64
 |---|---|---|
 | `print(v)` | `()` | prints without newline |
 | `println([v])` | `()` | prints with newline |
-| `len(a)` | `u64` | array length or string character count |
+| `len(a)` | `u64` | array length or string byte length |
 | `sqrt(x) floor(x) sin(x) cos(x)` | `f64` | |
 | `pow(a, b)` | `f64` | |
 | `abs(x)` | numeric | |
 | `min(a, b) max(a, b)` | numeric | |
 
-## 9. Error model
+Printing: integers in decimal, booleans as `true`/`false`, strings as their
+raw bytes, and floats with exactly six fractional digits (as C's `%.6f`).
+Both backends print identically by construction.
+
+## 9. Backends
+
+There are two, and they must agree:
+
+- **The interpreter** (`krait run`) is the reference semantics.
+- **The C backend** (`krait build file.kr -o out`) emits portable C11 and
+  compiles it with `$CC` (default `cc`, `-O2`). Arrays and structs map to C
+  structs so value semantics come from C's struct assignment.
+
+By default both check contracts and array bounds at run time, and integer
+overflow is an error. `--no-check` turns contracts and bounds checks off and
+makes integer overflow wrap instead (the C backend also compiles with
+`-fwrapv` so signed overflow stays defined); division by zero is still
+checked. `tests/run.sh` runs every test program through both backends and
+diffs the output.
+
+Known modelling difference: the interpreter represents every integer as
+`i64`, so `u64` values above `i64::MAX` are not modelled faithfully there.
+
+## 10. Error model
 
 - Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
   exit with status 1.
@@ -125,9 +148,9 @@ fn f(x: i64) -> i64
   position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 10. Not implemented yet
+## 11. Not implemented yet
 
 References and borrows, generics, traits, enums and pattern matching, modules
 and imports, heap allocation, strings beyond literals, closures, `for` loops,
-concurrency, FFI, a native backend (interpreter only so far), and any form of
+concurrency, FFI, printing aggregates from the C backend, and any form of
 static proof of contracts beyond constant evaluation.

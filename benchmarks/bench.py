@@ -22,9 +22,15 @@ BENCHES = ["fib", "loop_sum", "mandelbrot", "sieve"]
 
 
 def command(impl, bench):
-    src = os.path.join(ROOT, "benchmarks", f"{bench}.{ {'krait': 'kr', 'python': 'py', 'c': 'c'}[impl] }")
+    ext = {"krait": "kr", "kraitc": "kr", "python": "py", "c": "c"}[impl]
+    src = os.path.join(ROOT, "benchmarks", f"{bench}.{ext}")
     if impl == "krait":
         return [KRAT, "run", src]
+    if impl == "kraitc":
+        exe = os.path.join("/tmp", f"krait_native_{bench}")
+        if not os.path.exists(exe) or os.path.getmtime(exe) < os.path.getmtime(src):
+            subprocess.run([KRAT, "build", src, "-o", exe, "--no-check"], check=True, capture_output=True)
+        return [exe]
     if impl == "python":
         return [sys.executable, src]
     if impl == "c":
@@ -52,7 +58,7 @@ def main():
         sys.exit(f"error: {KRAT} not found; run `cargo build --release` first")
 
     benches = args.benches or BENCHES
-    impls = ["krait", "python", "c"]
+    impls = ["krait", "kraitc", "python", "c"]
     results = {}
     mismatches = []
 
@@ -75,7 +81,11 @@ def main():
                 mismatches.append((bench, impl, baseline, out))
         results[bench] = {impl: round(times[impl], 4) for impl in impls}
 
-    header = f"{'benchmark':<12}" + "".join(f"{i:>14}" for i in impls) + f"{'krait/C':>10}{'py/C':>8}"
+    header = (
+        f"{'benchmark':<12}"
+        + "".join(f"{i:>14}" for i in impls)
+        + f"{'interp/C':>10}{'kraitc/C':>10}{'py/C':>8}"
+    )
     print(header)
     print("-" * len(header))
     for bench in benches:
@@ -83,7 +93,7 @@ def main():
         print(
             f"{bench:<12}"
             + "".join(f"{r[i]:>13.4f}s" for i in impls)
-            + f"{r['krait'] / r['c']:>9.1f}x{r['python'] / r['c']:>7.1f}x"
+            + f"{r['krait'] / r['c']:>9.1f}x{r['kraitc'] / r['c']:>9.1f}x{r['python'] / r['c']:>7.1f}x"
         )
 
     # Compile latency: front end + checker, no execution.

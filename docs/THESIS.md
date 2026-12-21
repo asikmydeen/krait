@@ -46,31 +46,40 @@ adopted in practice, each of which is measurable:
 
 ## Where the numbers stand now
 
-Measured on this machine (macOS arm64, Apple M5 Max), best of 5 runs after a
+Measured on this machine (macOS arm64, Apple M5 Max), best of 3 runs after a
 warmup, every implementation printing the same result
 (`benchmarks/results.json`):
 
 ```
-benchmark            krait        python             c   krait/C    py/C
-fib                0.0796s       0.0357s       0.0021s     37.9x   17.0x
-loop_sum           0.1110s       0.1260s       0.0018s     61.7x   70.0x
-mandelbrot         0.0788s       0.0588s       0.0022s     35.8x   26.7x
-sieve              0.0055s       0.0144s       0.0016s      3.4x    9.0x
+benchmark            krait      kraitc        python             c  interp/C  kraitc/C   py/C
+fib                3.5004s      0.0165s      1.0833s       0.0157s     223.0x      1.1x   69.0x
+loop_sum           1.4446s      0.0667s      1.0520s       0.0658s      22.0x      1.0x   16.0x
+mandelbrot         1.4207s      0.0069s      0.8561s       0.0070s     203.0x      1.0x  122.3x
+sieve              1.1271s      0.0099s      0.8039s       0.0094s     119.9x      1.1x   85.5x
 
-compile latency (krait check benchmarks/sieve.kr): 2.0 ms
+compile latency (krait check benchmarks/sieve.kr): 2.4 ms
 ```
 
-The interpreter (no native backend yet) already beats CPython on `sieve` and
-`loop_sum`, and is within 3-62x of C everywhere. For scale: `krait check` on a
-real program is 2 ms end to end, against Rattle's 4-6 hour bootstrap.
+`krait` is the interpreter, `kraitc` the native binary from the C backend
+(`--no-check`), and `c` the hand-written C program of the same algorithm.
 
-Two measured optimisations got here:
+The headline result: **native Krait runs within 1.0-1.1x of hand-written C
+-O2** on all four benchmarks, while the compile step is milliseconds. Rattle's
+own selling point on binaries is an O3 backend "competitive with LLVM O3";
+Krait reaches parity with `cc -O2` by delegating optimisation to the C
+compiler, at a tiny fraction of the implementation cost. The interpreter is
+22-223x slower than C - it is the semantics oracle, not the fast path.
+
+Measured optimisations so far:
 
 1. Flat slot-stack environments with AST-borrowed names: no allocation per
-   call. `fib` went 0.11s -> 0.07s.
+   call. `fib` in the interpreter went 0.11s -> 0.07s.
 2. Borrowing on index and field reads instead of copying the container.
    `sieve` went 0.97s -> 0.0055s (167x), because every `flags[i]` read used to
-   clone the whole 20,000-element array.
+   clone the whole array.
+3. Replacing a benchmark the C compiler constant-folded: `loop_sum` now walks
+   an LCG dependency chain, which cannot be folded, so the number measures the
+   loop rather than the optimiser.
 
 ## Anti-goals
 

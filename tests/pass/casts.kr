@@ -1,0 +1,9 @@
+fn main() {
+    let i = 300;
+    println(i as u8);
+    println(i as i8);
+    println(7 as f64 / 2.0);
+    println(2.9 as i64);
+    println(-2.9 as i64);
+    println((0.0 - 7.5) as i64);
+}

@@ -1,7 +1,5 @@
-n = 2_000_000
-s = 0
-i = 0
-while i < n:
-    s = s + i
-    i = i + 1
-print(s)
+n = 20_000_000
+x = 12345
+for _ in range(n):
+    x = (x * 31 + 7) % 1000003
+print(x)
