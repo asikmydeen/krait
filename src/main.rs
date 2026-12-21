@@ -203,7 +203,10 @@ fn main() -> ExitCode {
             let native = flags.iter().any(|f| f == "--native");
             let lto = flags.iter().any(|f| f == "--lto");
             let extra = flag_value(&args, "--cc-flags").unwrap_or_default();
-            let mut links = Vec::new();
+            let mut links: Vec<String> = manifest::find(std::path::Path::new(&file))
+                .and_then(|p| manifest::load(&p).ok())
+                .map(|m| m.links)
+                .unwrap_or_default();
             let mut li = 0;
             while li < args.len() {
                 if args[li] == "--link" {

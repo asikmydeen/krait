@@ -38,6 +38,9 @@ entry = "src/main.kr"
 
 [dependencies]
 libx = "../libx"      # a path dependency; `mod libx;` loads libx/src/lib.kr
+
+[link]
+libs = "sqlite3 m"    # C libraries passed to the compiler as -lsqlite3 -lm
 ```
 
 `krait run`, `krait check` and `krait build` use `entry` when no file is given,

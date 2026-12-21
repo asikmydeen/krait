@@ -267,6 +267,9 @@ Progress:
 - `match` on integers, booleans and strings with literal patterns (plus
   duplicate-arm rejection and bool exhaustiveness).
 
+- `[link] libs = "..."` in `krait.toml`, so a package declares the C libraries
+  it needs instead of passing `--link` on every build.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

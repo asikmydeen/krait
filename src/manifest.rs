@@ -16,6 +16,8 @@ pub struct Manifest {
     pub entry: PathBuf,
     /// Path dependencies: module name -> package directory.
     pub deps: Vec<(String, PathBuf)>,
+    /// C libraries to link (`[link] libs = "sqlite3 m"`).
+    pub links: Vec<String>,
 }
 
 impl Manifest {
@@ -55,6 +57,7 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, String> {
     let mut version = None;
     let mut entry = None;
     let mut deps: Vec<(String, PathBuf)> = Vec::new();
+    let mut links: Vec<String> = Vec::new();
 
     for (n, raw) in src.lines().enumerate() {
         let line = strip_comment(raw).trim().to_string();
@@ -79,6 +82,12 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, String> {
                 "entry" => entry = Some(value),
                 _ => {}
             }
+        } else if section == "link" && key == "libs" {
+            for lib in value.split(|c: char| c == ',' || c.is_whitespace()) {
+                if !lib.is_empty() {
+                    links.push(lib.to_string());
+                }
+            }
         } else if section == "dependencies" {
             // `name = "../path"` - the dependency's entry is src/lib.kr.
             deps.push((key, PathBuf::from(value)));
@@ -95,6 +104,7 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, String> {
         version: version.unwrap_or_else(|| "0.0.0".to_string()),
         entry: PathBuf::from(entry.unwrap_or_else(|| "src/main.kr".to_string())),
         deps,
+        links,
     })
 }
 

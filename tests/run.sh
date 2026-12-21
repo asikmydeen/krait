@@ -71,6 +71,18 @@ if [ "$out" != "3" ]; then
     fail=$((fail + 1))
 fi
 
+# [link] libraries from krait.toml are passed to the C compiler.
+total=$((total + 1))
+mkdir -p "$TMP/linkpkg/src"
+printf '[package]\nname = "linkpkg"\nversion = "0.1.0"\nentry = "src/main.kr"\n\n[link]\nlibs = "m"\n' > "$TMP/linkpkg/krait.toml"
+printf 'extern fn tgamma(x: f64) -> f64;\n\nfn main() {\n    println(tgamma(5.0));\n}\n' > "$TMP/linkpkg/src/main.kr"
+if "$BIN" build "$TMP/linkpkg/src/main.kr" -o "$TMP/linkpkg/lp" >/dev/null 2>&1 && [ "$("$TMP/linkpkg/lp")" = "24.000000" ]; then
+    :
+else
+    echo "FAIL (manifest [link] libraries)"
+    fail=$((fail + 1))
+fi
+
 # Path dependencies from krait.toml, on both backends.
 if [ -f tests/packages/app/src/main.kr ]; then
     total=$((total + 1))
