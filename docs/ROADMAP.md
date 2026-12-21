@@ -233,6 +233,8 @@ Progress:
   expected (the callee can only read it), so `str_find(s, "x")` works with
   `s: String`.
 
+- `KRAIT_PATH` module roots and flexible dependency layouts, so a project
+  outside this repo can use `std` (`KRAIT_PATH=<krait checkout> mod std;`).
 - Edge-case tests (empty and boundary strings, empty split separators, arrays
   of structs and enums, closures capturing structs) and an overflow runtime
   failure test. They found that `split` looped forever on an empty separator,

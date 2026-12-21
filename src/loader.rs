@@ -107,13 +107,24 @@ pub fn load_source_with_deps(
                 let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                 let cwd_flat = cwd.join(format!("{}.kr", name));
                 let cwd_nested = cwd.join(name).join("mod.kr");
-                let dep_entry = deps.iter().find(|(n, _)| n == name).map(|(_, dir)| {
-                    let lib = dir.join("src").join("lib.kr");
-                    if lib.exists() {
-                        lib
-                    } else {
-                        dir.join("src").join("main.kr")
-                    }
+                let dep_entry = deps.iter().find(|(n, _)| n == name).and_then(|(_, dir)| {
+                    [
+                        dir.join("src").join("lib.kr"),
+                        dir.join("src").join("main.kr"),
+                        dir.join("mod.kr"),
+                        dir.join(format!("{}.kr", name)),
+                    ]
+                    .into_iter()
+                    .find(|p| p.exists())
+                });
+                // KRAIT_PATH is a colon-separated list of module roots.
+                let path_entry = std::env::var("KRAIT_PATH").ok().and_then(|v| {
+                    v.split(':')
+                        .flat_map(|d| {
+                            let d = PathBuf::from(d);
+                            [d.join(format!("{}.kr", name)), d.join(name).join("mod.kr")]
+                        })
+                        .find(|p| p.exists())
                 });
                 let child = if flat.exists() {
                     flat
@@ -123,8 +134,10 @@ pub fn load_source_with_deps(
                     cwd_flat
                 } else if cwd_nested.exists() {
                     cwd_nested
-                } else if let Some(dep) = dep_entry.filter(|p| p.exists()) {
+                } else if let Some(dep) = dep_entry {
                     dep
+                } else if let Some(p) = path_entry {
+                    p
                 } else {
                     errors.push(LoadError {
                         file: file_str.clone(),

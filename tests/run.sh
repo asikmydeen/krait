@@ -60,6 +60,17 @@ if [ -f tests/modules/main.kr ]; then
     fi
 fi
 
+# KRAIT_PATH: module roots outside the project directory.
+total=$((total + 1))
+ABS_BIN="$PWD/target/release/krait"
+ROOT_DIR="$PWD"
+printf 'mod std;\n\nfn main() {\n    let parts = std::str::split(str_from("a,b,c"), ",");\n    println(std::vec::len<String>(&parts));\n}\n' > "$TMP/path_prog.kr"
+out=$(cd "$TMP" && KRAIT_PATH="$ROOT_DIR" "$ABS_BIN" run path_prog.kr 2>&1)
+if [ "$out" != "3" ]; then
+    echo "FAIL (KRAIT_PATH): $out"
+    fail=$((fail + 1))
+fi
+
 # Path dependencies from krait.toml, on both backends.
 if [ -f tests/packages/app/src/main.kr ]; then
     total=$((total + 1))
