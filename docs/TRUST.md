@@ -40,9 +40,9 @@ than a machine-checked proof, and it is the honest description.
   reference's scope, not at its last use.
 - **Trait objects (`dyn Trait`) are a closed-world tagged union** in the C
   backend: only types implementing the trait in the same program can be stored
-  in one. They cannot be printed from the C backend or compared. `&dyn Trait`
-  parameters coerce a concrete value into a temporary union; for `&mut dyn` the
-  union is copied back after the call.
+  in one. They cannot be compared. `&dyn Trait` parameters and locals coerce a
+  concrete value into a temporary union; for `&mut dyn` the union is copied
+  back after the call.
 - **C FFI is unchecked**: an `extern fn` declaration is trusted to match the
   real C signature, and C code can do anything.
 - **The C ABI edge** trusts the declared widths; Krait stores integers as 64
@@ -50,8 +50,8 @@ than a machine-checked proof, and it is the honest description.
 - **The interpreter models every integer as `i64`**, so `u64` values above
   `i64::MAX` are not faithful there.
 - **Heap memory is reference-counted**: named values and expression temporaries
-  are dropped deterministically at scope exit, on assignment and on return;
-  temporaries on the right-hand side of `&&`/`||` are the known exception.
+  are dropped deterministically at scope exit, on assignment and on return,
+  including temporaries on the right-hand side of `&&`/`||`.
 - **`--parallel` proves loop independence, not thread safety of extern calls**:
   a parallelized loop never contains an extern call or a call through a
   function value (both count as effects), but the proof is by construction of

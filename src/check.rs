@@ -1046,6 +1046,10 @@ impl<'a> FnCtx<'a> {
                 Type::Dyn(t) => t == trait_name,
                 other => self.checked.type_traits.contains(&(other.to_string(), trait_name.clone())),
             },
+            Type::Ref(inner, want_mut) => match actual {
+                Type::Ref(actual_inner, actual_mut) => (!*want_mut || *actual_mut) && self.coerces_to(actual_inner, inner),
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -1108,6 +1112,17 @@ impl<'a> FnCtx<'a> {
                     }
                     _ => self.expr(init),
                 };
+                if let (Some(declared), Some(root)) = (ty, borrow_of.clone()) {
+                    if let Type::Ref(inner, true) = declared {
+                        if matches!(**inner, Type::Dyn(_)) && root.1 {
+                            self.err(
+                                s.span,
+                                "binding a `&mut dyn Trait` to a local is not supported yet; pass it to a function"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
                 let final_ty = match ty {
                     Some(declared) => {
                         self.unify(&it, declared, init.span, &format!("`let {}`", name));

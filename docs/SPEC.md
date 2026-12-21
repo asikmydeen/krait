@@ -241,8 +241,13 @@ println(announce(a));
   dereferences to a `dyn Trait`, so methods dispatch dynamically. For
   `&mut dyn` in the C backend the value is copied into a temporary, mutated
   there, and copied back after the call.
-- Not supported yet: printing a `dyn` value from the C backend, comparing
-  `dyn` values, and `let` bindings of type `&dyn Trait`.
+- `let` bindings of type `&dyn Trait` work (`let r: &dyn Trait = &p;`):
+  the dyn value lives in a hidden variable of the same scope and is dropped
+  when the scope ends. `&mut dyn Trait` cannot be bound to a local yet (pass it
+  to a function instead).
+- `println` renders a `dyn` value as the concrete value it holds, in both
+  backends.
+- Not supported yet: comparing `dyn` values.
   An array literal of mixed concrete types needs `dyn`-typed bindings first,
   since array literals require homogeneous element types. Generic parameters may carry
 bounds (`<T: Show, U>`), checked when the generic is instantiated: the concrete
@@ -550,9 +555,10 @@ Temporaries created inside an expression are dropped too: at a position that
 only reads a value (arguments of `print`, comparisons, read-only builtins, a
 `match` scrutinee), a fresh owning temporary is bound to a hidden variable and
 dropped when the statement ends (or before an early `return`). Loop conditions
-create and drop their temporaries on every iteration. The one exception is the
-right-hand side of `&&` / `||`, which is only evaluated conditionally: its
-temporaries are not hoisted and so are not dropped yet.
+create and drop their temporaries on every iteration. When the right-hand side
+of `&&` or `||` needs temporaries, it is compiled into a small helper function
+so they are created and dropped only when that operand is actually evaluated,
+preserving short-circuit evaluation.
 
 ## 22. Error model
 

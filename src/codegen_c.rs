@@ -1560,10 +1560,45 @@ impl<'a> CGen<'a> {
                         }
                     }
                 };
-                let code = self.owned_expr(init, &final_ty)?;
-                let ct = self.reg.ctype(&final_ty);
-                let _ = writeln!(out, "        {} v_{} = {};", ct, name, code);
-                self.declare_local(name, final_ty);
+                // `let r: &dyn Trait = &concrete;`: the dyn value lives in a
+                // hidden variable of this scope, which the binding points at and
+                // which is dropped when the scope ends.
+                let mut special = false;
+                if let (Type::Ref(inner, false), ExprKind::Borrow(place, false)) = (&final_ty, &init.kind) {
+                    if let Type::Dyn(trait_name) = &**inner {
+                        let place_ty = self.type_of(place);
+                        if !matches!(&place_ty, Type::Dyn(t) if t == trait_name) {
+                            let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
+                            let idx = impls
+                                .iter()
+                                .position(|t| *t == place_ty.to_string())
+                                .ok_or_else(|| format!("type `{}` does not implement `{}`", place_ty, trait_name))?;
+                            let dyn_ct = self.reg.ctype(inner);
+                            let mut val = self.expr(place, Some(&place_ty))?;
+                            if let Some(cl) = self.clone_fn(&place_ty)? {
+                                val = format!("{}({})", cl, val);
+                            }
+                            self.tmp_counter += 1;
+                            let hidden = format!("__dyn_{}", self.tmp_counter);
+                            let _ = writeln!(
+                                out,
+                                "        {} v_{} = ({}){{ .tag = {}, .u.f{} = {} }};",
+                                dyn_ct, hidden, dyn_ct, idx, idx, val
+                            );
+                            let ref_ct = self.reg.ctype(&final_ty);
+                            let _ = writeln!(out, "        {} v_{} = &v_{};", ref_ct, name, hidden);
+                            self.declare_local(&hidden, (**inner).clone());
+                            self.declare_local(name, final_ty.clone());
+                            special = true;
+                        }
+                    }
+                }
+                if !special {
+                    let code = self.owned_expr(init, &final_ty)?;
+                    let ct = self.reg.ctype(&final_ty);
+                    let _ = writeln!(out, "        {} v_{} = {};", ct, name, code);
+                    self.declare_local(name, final_ty);
+                }
             }
             StmtKind::Assign { target, value } => {
                 let tt = self.type_of(target);
@@ -2087,15 +2122,59 @@ impl<'a> CGen<'a> {
         match op {
             BinOp::And | BinOp::Or => {
                 let lc = self.expr(l, Some(&Type::Bool))?;
+                let sym = if op == BinOp::And { "&&" } else { "||" };
                 // The right operand is only evaluated when the left one does not
-                // decide the result, so its temporaries must not be hoisted out
-                // of the short-circuit.
-                let saved = std::mem::replace(&mut self.hoist_enabled, false);
+                // decide the result. If lowering it needs temporaries, they
+                // must live and die inside that conditional evaluation, so the
+                // operand becomes a helper function.
+                self.hoist_stack.push(HoistFrame::default());
+                let saved = self.hoist_enabled;
+                self.hoist_enabled = true;
                 let rc = self.expr(r, Some(&Type::Bool));
                 self.hoist_enabled = saved;
+                let frame = self.hoist_stack.pop().unwrap();
                 let rc = rc?;
-                let sym = if op == BinOp::And { "&&" } else { "||" };
-                Ok(format!("(({}) {} ({}))", lc, sym, rc))
+                if frame.decls.is_empty() && frame.afters.is_empty() {
+                    return Ok(format!("(({}) {} ({}))", lc, sym, rc));
+                }
+
+                let mut free: Vec<String> = Vec::new();
+                collect_var_names(r, &mut free);
+                let mut params = Vec::new();
+                let mut args = Vec::new();
+                let mut copies = String::new();
+                for name in &free {
+                    if let Some(ty) = self.local_ty(name) {
+                        let ct = self.reg.ctype(&ty);
+                        if self.owns(&ty) {
+                            // Passed by pointer and viewed through a shallow local
+                            // copy: the helper only reads it.
+                            params.push(format!("const {}* p_{}", ct, name));
+                            args.push(format!("(&v_{})", name));
+                            let _ = writeln!(copies, "    {} v_{} = (*p_{});", ct, name, name);
+                        } else {
+                            params.push(format!("{} v_{}", ct, name));
+                            args.push(format!("v_{}", name));
+                        }
+                    }
+                }
+                self.tmp_counter += 1;
+                let helper = format!("krait_cond_{}", self.tmp_counter);
+                let mut code = format!("static bool {}({}) {{\n", helper, params.join(", "));
+                code.push_str(&copies);
+                for (ct, name, init) in &frame.decls {
+                    let _ = writeln!(code, "    {} {} = {};", ct, name, init);
+                }
+                let _ = writeln!(code, "    bool __r = {};", rc);
+                for after in frame.afters.iter().rev() {
+                    let _ = writeln!(code, "    {}", after);
+                }
+                for drop in frame.drops.iter().rev() {
+                    let _ = writeln!(code, "    {}", drop);
+                }
+                code.push_str("    return __r;\n}\n");
+                self.closures.push_str(&code);
+                Ok(format!("(({}) {} {}({}))", lc, sym, helper, args.join(", ")))
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let sym = match op {
@@ -3001,7 +3080,7 @@ impl<'a> CGen<'a> {
             Type::CStr => Ok(format!("fputs(({}).ptr, stdout)", code)),
             Type::Ptr => Ok(format!("printf(\"%p\", {})", code)),
             Type::Unit => Ok("printf(\"()\")".to_string()),
-            Type::Array(..) | Type::Named(_) | Type::Tuple(_) => {
+            Type::Array(..) | Type::Named(_) | Type::Tuple(_) | Type::Dyn(_) => {
                 let f = self.render_fn(t)?;
                 Ok(format!("{}({})", f, code))
             }
@@ -3124,6 +3203,18 @@ impl<'a> CGen<'a> {
                 let elem_code = self.print_stmt(elem, "v.data[i]")?;
                 let _ = writeln!(body, "        {};", elem_code);
                 body.push_str("    }\n    printf(\"]\");\n");
+            }
+            Type::Dyn(trait_name) => {
+                let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
+                body.push_str("    switch (v.tag) {\n");
+                for (i, ty_name) in impls.iter().enumerate() {
+                    let _ = writeln!(body, "    case {}: {{", i);
+                    let concrete = type_from_name(ty_name);
+                    let c = self.print_stmt(&concrete, &format!("v.u.f{}", i))?;
+                    let _ = writeln!(body, "        {};", c);
+                    body.push_str("        break;\n    }\n");
+                }
+                body.push_str("    }\n");
             }
             Type::Named(n) => {
                 if let Some(variants) = self.enums.get(n).cloned() {
@@ -3254,6 +3345,96 @@ fn uses_root_outside_len(e: &Expr, root: &str) -> bool {
         }
         ExprKind::StructLit(_, _, fs) => fs.iter().any(|(_, v)| uses_root_outside_len(v, root)),
         _ => false,
+    }
+}
+
+/// Every variable name mentioned by an expression, including inside closures.
+fn collect_var_names(e: &Expr, out: &mut Vec<String>) {
+    match &e.kind {
+        ExprKind::Var(n) | ExprKind::Call(n, _) => {
+            if !out.contains(n) && !is_pure_builtin(n) && !is_effectful_builtin(n) {
+                out.push(n.clone());
+            }
+            if let ExprKind::Call(_, args) = &e.kind {
+                for a in args {
+                    collect_var_names(a, out);
+                }
+            }
+        }
+        ExprKind::GenericCall(_, _, args) | ExprKind::ArrayLit(args) => {
+            for a in args {
+                collect_var_names(a, out);
+            }
+        }
+        ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) => {
+            collect_var_names(x, out)
+        }
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            collect_var_names(a, out);
+            collect_var_names(b, out);
+        }
+        ExprKind::Field(a, _) => collect_var_names(a, out),
+        ExprKind::StructLit(_, _, fs) => {
+            for (_, v) in fs {
+                collect_var_names(v, out);
+            }
+        }
+        ExprKind::MethodCall(base, _, args) => {
+            collect_var_names(base, out);
+            for a in args {
+                collect_var_names(a, out);
+            }
+        }
+        ExprKind::CallValue(callee, args) => {
+            collect_var_names(callee, out);
+            for a in args {
+                collect_var_names(a, out);
+            }
+        }
+        ExprKind::TupleLit(items) => {
+            for it in items {
+                collect_var_names(it, out);
+            }
+        }
+        ExprKind::Closure(cl) => collect_block_var_names(&cl.body, out),
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
+    }
+}
+
+fn collect_block_var_names(b: &Block, out: &mut Vec<String>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let { init, .. } => collect_var_names(init, out),
+            StmtKind::Assign { target, value } => {
+                collect_var_names(target, out);
+                collect_var_names(value, out);
+            }
+            StmtKind::Expr(e) => collect_var_names(e, out),
+            StmtKind::Return(v) => {
+                if let Some(e) = v {
+                    collect_var_names(e, out);
+                }
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                collect_var_names(cond, out);
+                collect_block_var_names(then_block, out);
+                if let Some(eb) = else_block {
+                    collect_block_var_names(eb, out);
+                }
+            }
+            StmtKind::While { cond, body } => {
+                collect_var_names(cond, out);
+                collect_block_var_names(body, out);
+            }
+            StmtKind::Match { scrutinee, arms } => {
+                collect_var_names(scrutinee, out);
+                for arm in arms {
+                    collect_block_var_names(&arm.body, out);
+                }
+            }
+            StmtKind::Block(inner) => collect_block_var_names(inner, out),
+            StmtKind::Break | StmtKind::Continue => {}
+        }
     }
 }
 
@@ -4069,17 +4250,17 @@ impl<'a> CGen<'a> {
         let t = self.type_of(e);
         let want = expected.cloned().unwrap_or_else(|| t.clone());
         let code = self.expr(e, Some(&want))?;
-        let code = self.coerce(code, &t, &want);
         if self.hoist_enabled
             && !self.hoist_stack.is_empty()
             && self.owns(&t)
             && !matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..))
         {
+            // Hoist the owned value, then view/coerce it as needed.
             if let Some(name) = self.hoist(&t, code.clone()) {
-                return Ok(name);
+                return Ok(self.coerce(name, &t, &want));
             }
         }
-        Ok(code)
+        Ok(self.coerce(code, &t, &want))
     }
 
     /// Like `expr_str`, but hoists a temporary String so it is dropped.

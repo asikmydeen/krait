@@ -91,6 +91,8 @@ M2 is now complete.
 - [x] `&dyn Trait` and `&mut dyn Trait` parameters, including coercing
       `&Concrete` / `&mut Concrete` arguments (with copy-back for `&mut dyn`) -
       tests/pass/dyn_refs.kr
+- [x] `&dyn Trait` let bindings, and printing `dyn` values in the C backend -
+      tests/pass/dyn_let_print.kr
 - [x] closures: function types, `|x: i64| -> i64 { .. }` literals capturing by
       value, indirect calls through variables, both backends -
       tests/pass/closures.kr
@@ -340,6 +342,9 @@ Progress:
   loop conditions; the right-hand side of `&&`/`||` is the documented exception.
   A sweep of every program in `tests/pass` (plus the sqlite native tests and
   `examples/wordfreq.kr`) with macOS `leaks --atExit` reports 0 leaked bytes.
+- Short-circuit operands that need temporaries are compiled into helper
+  functions, so the `&&`/`||` right-hand side no longer leaks while still
+  evaluating only when needed.
 
 ## Blocked items (this environment)
 
