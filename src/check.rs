@@ -417,6 +417,21 @@ impl<'a> FnCtx<'a> {
             "str_eq" => return self.string_builtin(name, args, span, &[Type::String, Type::String], Type::Bool),
             "str_parse_int" => return self.string_builtin(name, args, span, &[Type::String], Type::I64),
             "int_to_str" => return self.string_builtin(name, args, span, &[Type::I64], Type::String),
+            "format" => {
+                if args.len() != 2 {
+                    self.err(span, "format expects 2 arguments".to_string());
+                    return Type::String;
+                }
+                let t0 = self.place_expr(&args[0]);
+                self.unify(&t0, &Type::Str, args[0].span, "format template");
+                let t1 = self.place_expr(&args[1]);
+                match t1 {
+                    Type::Array(el, _) if matches!(*el, Type::String) => {}
+                    Type::Never => {}
+                    other => self.err(args[1].span, format!("format expects an array of String, found `{}`", other)),
+                }
+                return Type::String;
+            }
             "arg_count" => return self.string_builtin(name, args, span, &[], Type::I64),
             "arg" => return self.string_builtin(name, args, span, &[Type::I64], Type::Str),
             "file_read" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),

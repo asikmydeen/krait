@@ -49,8 +49,13 @@ Progress:
       lower/trim/parse_int/int_to_str/float_to_str - tests/pass/strings.kr
 - [x] IO: `arg`/`arg_count`, `file_read`/`file_write`/`file_exists`,
       `read_line` - tests/pass/io.kr
-- [ ] formatting (a `format` builtin) and collections (needs generics, M2)
-- [ ] word-frequency demo program over real files
+- [x] formatting: `format("{} and {}", [a, b])` with `{{`/`}}` escapes
+- [x] word-frequency demo over real files - examples/wordfreq.kr
+- [ ] collections (moved to M2: needs generics)
+
+M1 is otherwise complete. The demo also records a real limitation: user
+functions take arguments by value, so helpers can only be given temporaries
+until reference parameters exist (M2).
 
 ### M2 - Abstraction
 Generics, enums with pattern matching, traits, closures, and real borrows

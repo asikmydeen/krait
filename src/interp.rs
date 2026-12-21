@@ -161,6 +161,37 @@ impl<'a> Env<'a> {
     }
 }
 
+/// `{}` placeholders, with `{{` and `}}` escaping literal braces.
+pub fn render_format(tmpl: &str, args: &[String]) -> Result<String, String> {
+    let chars: Vec<char> = tmpl.chars().collect();
+    let mut out = String::new();
+    let mut ai = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '{' && i + 1 < chars.len() && chars[i + 1] == '{' {
+            out.push('{');
+            i += 2;
+        } else if chars[i] == '}' && i + 1 < chars.len() && chars[i + 1] == '}' {
+            out.push('}');
+            i += 2;
+        } else if chars[i] == '{' && i + 1 < chars.len() && chars[i + 1] == '}' {
+            match args.get(ai) {
+                Some(a) => out.push_str(a),
+                None => return Err("format: not enough arguments".to_string()),
+            }
+            ai += 1;
+            i += 2;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    if ai != args.len() {
+        return Err("format: too many arguments".to_string());
+    }
+    Ok(out)
+}
+
 fn truncate_int(n: i64, ty: &Type) -> i64 {
     match ty {
         Type::I8 => n as i8 as i64,
@@ -688,6 +719,25 @@ impl<'a> Interp<'a> {
             ("int_to_str", [Value::Int(n)]) => Ok(Value::OwnedStr(n.to_string())),
             ("float_to_str", [Value::Float(x)]) => Ok(Value::OwnedStr(format!("{:.6}", x))),
             ("float_to_str", [Value::Int(n)]) => Ok(Value::OwnedStr(format!("{:.6}", *n as f64))),
+            ("format", [Value::Str(tmpl), Value::Array(args)]) => {
+                let mut rendered = Vec::new();
+                for a in args {
+                    match a {
+                        Value::OwnedStr(x) | Value::Str(x) => rendered.push(x.clone()),
+                        other => {
+                            return Err(self.err(
+                                span,
+                                ErrorKind::Type,
+                                format!("format arguments must be String, found {}", other.type_name()),
+                            ))
+                        }
+                    }
+                }
+                match render_format(tmpl, &rendered) {
+                    Ok(out) => Ok(Value::OwnedStr(out)),
+                    Err(msg) => Err(self.err(span, ErrorKind::Type, msg)),
+                }
+            }
             ("arg_count", []) => Ok(Value::Int(ARGS.with(|a| a.borrow().len() as i64))),
             ("arg", [Value::Int(i)]) => {
                 let i = *i;

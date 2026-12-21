@@ -335,6 +335,22 @@ fn prelude(opts: &COptions) -> String {
          }\n\
          static krait_string krait_string_from_i64(int64_t n) { char buf[32]; int k = snprintf(buf, sizeof buf, \"%lld\", (long long)n); return krait_string_from(buf, k); }\n\
          static krait_string krait_string_from_f64(double x) { char buf[512]; int k = snprintf(buf, sizeof buf, \"%.6f\", x); return krait_string_from(buf, k); }\n\
+         static krait_string krait_format(krait_str tmpl, krait_string* args, int64_t n, const char* fn, int line) {\n\
+         \x20   krait_string out = krait_string_new();\n\
+         \x20   int64_t ai = 0;\n\
+         \x20   for (int64_t i = 0; i < tmpl.len; i++) {\n\
+         \x20       char c = tmpl.ptr[i];\n\
+         \x20       if (c == '{' && i + 1 < tmpl.len && tmpl.ptr[i + 1] == '{') { out = krait_string_push(out, \"{\", 1); i++; }\n\
+         \x20       else if (c == '}' && i + 1 < tmpl.len && tmpl.ptr[i + 1] == '}') { out = krait_string_push(out, \"}\", 1); i++; }\n\
+         \x20       else if (c == '{' && i + 1 < tmpl.len && tmpl.ptr[i + 1] == '}') {\n\
+         \x20           if (ai >= n) krait_fail(\"type\", fn, \"format: not enough arguments\", line);\n\
+         \x20           out = krait_string_push(out, args[ai].ptr, args[ai].len);\n\
+         \x20           ai++; i++;\n\
+         \x20       } else out = krait_string_push(out, &c, 1);\n\
+         \x20   }\n\
+         \x20   if (ai != n) krait_fail(\"type\", fn, \"format: too many arguments\", line);\n\
+         \x20   return out;\n\
+         }\n\
          static int krait_argc = 0;\n\
          static char** krait_argv = NULL;\n\
          static krait_str krait_arg(int64_t i) {\n\
@@ -648,7 +664,7 @@ impl<'a> CGen<'a> {
                 "str_find" | "str_parse_int" => Type::I64,
                 "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
                 "arg_count" | "arg" => if name == "arg" { Type::Str } else { Type::I64 },
-                "file_read" | "read_line" => Type::String,
+                "file_read" | "read_line" | "format" => Type::String,
                 "abs" | "min" | "max" => {
                     let mut t = Type::Never;
                     for a in args {
@@ -1300,6 +1316,16 @@ impl<'a> CGen<'a> {
             "float_to_str" => {
                 let a = self.expr(&args[0], Some(&Type::F64))?;
                 Ok(format!("krait_string_from_f64((double)({}))", a))
+            }
+            "format" => {
+                let tmpl = self.expr(&args[0], Some(&Type::Str))?;
+                let arr = self.expr(&args[1], None)?;
+                let n = match self.type_of(&args[1]) {
+                    Type::Array(_, n) => n,
+                    _ => 0,
+                };
+                let f = self.cur_fn.clone();
+                Ok(format!("krait_format({}, ({}).data, {}, \"{}\", {})", tmpl, arr, n, f, span.line))
             }
             "arg_count" => Ok("((int64_t)krait_argc)".to_string()),
             "arg" => {

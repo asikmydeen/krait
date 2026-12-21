@@ -216,6 +216,7 @@ growable, heap-allocated string with move semantics.
 | `arg_count()` `arg(i)` | `i64`, `str` |
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
 | `read_line()` | `String` (no trailing newline) |
+| `format(template, args)` | `String` - `{}` is replaced in order from an array of `String`; `{{` and `}}` are literal braces |
 
 Read-only builtin arguments are borrowed, not moved: `println(s)` and
 `str_len(s)` leave `s` usable. `str_push` and `str_concat` consume their
