@@ -375,8 +375,8 @@ file argument.
 
 | Module | Contents |
 |---|---|
-| `std::vec` | `Vec<T>`: `new<T>(cap, seed)` and methods `len`, `capacity`, `is_empty`, `get`, `set`, `push`, `pop`; on `Vec<i64>`: `sort`, `contains`, `index_of`, `remove_at`, `reverse`, `min`, `max`, `sum`, `each`, `map`, `filter`, `fold`; on `Vec<String>`: `join` |
-| `std::str` | `String` methods: split, replace, starts_with, ends_with, repeat, pad_left, lines |
+| `std::vec` | `Vec<T>`: `new<T>(cap, seed)` and methods `len`, `capacity`, `is_empty`, `get`, `set`, `push`, `pop`; on `Vec<i64>`: `sort`, `contains`, `index_of`, `remove_at`, `reverse`, `min`, `max`, `sum`, `each`, `map`, `filter`, `fold`; on `Vec<String>`: `contains`, `join` |
+| `std::str` | `String` methods: len, char_at, index_of, to_upper, to_lower, to_int, try_to_int, split, replace, starts_with, ends_with, repeat, pad_left, lines |
 | `std::map` | a string-keyed map to i64: `new()` plus methods len, contains, get, insert, key_at, value_at |
 | `std::set` | a string set: `new()` plus methods insert, contains, len, key_at |
 | `std::result` | `Maybe<T>`, `Result<T, E>`, is_yes, is_ok |

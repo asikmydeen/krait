@@ -214,6 +214,17 @@ impl Vec<i64> {
 }
 
 impl Vec<String> {
+    fn contains(&self, x: &String) -> bool {
+        let mut i = 0;
+        while i < self.len() {
+            if str_eq(self.get(i), x) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
     fn join(&self, sep: str) -> String {
         let mut out = str_new();
         let mut i = 0;

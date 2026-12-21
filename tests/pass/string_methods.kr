@@ -1,0 +1,45 @@
+mod std;
+use std::result::Maybe;
+
+fn main() {
+    let s = str_from("Hello World");
+    println(s.len());
+    println(s.char_at(0));
+    println(s.char_at(4));
+    println(s.index_of("World"));
+    println(s.to_upper());
+    println(s.to_lower());
+    println(str_from("42").to_int());
+    println(str_from("-7").to_int());
+
+    match str_from("123").try_to_int() {
+        Maybe::Yes(v) => {
+            println(v);
+        }
+        Maybe::No => {
+            println(-1);
+        }
+    }
+    match str_from("12x").try_to_int() {
+        Maybe::Yes(v) => {
+            println(v);
+        }
+        Maybe::No => {
+            println(-1);
+        }
+    }
+    match str_from("-").try_to_int() {
+        Maybe::Yes(v) => {
+            println(v);
+        }
+        Maybe::No => {
+            println(-1);
+        }
+    }
+
+    let words = str_from("a,b,c").split(",");
+    let b = str_from("b");
+    let z = str_from("z");
+    println(words.contains(&b));
+    println(words.contains(&z));
+}
