@@ -18,6 +18,8 @@ Krait 0.1 - a fast-compiling systems language with checkable contracts
 usage:
   krait run <file.kr> [--no-check] [--stats]
   krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
+                    [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
+                    [--memoize]
   krait check <file.kr>
   krait contracts <file.kr>
 ";
@@ -120,10 +122,12 @@ fn main() -> ExitCode {
                 stem
             });
             let emit_c_path = flag_value(&args, "--emit-c");
+            let memoize = flags.iter().any(|f| f == "--memoize");
             let opts = codegen_c::COptions {
                 check_contracts: !no_check,
                 bounds_checks: !no_check,
                 source_name: file.clone(),
+                memoize,
             };
             let c_src = match codegen_c::generate(&program, &checked, opts) {
                 Ok(src) => src,
@@ -141,11 +145,24 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
             let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+            let opt_level = flag_value(&args, "--opt-level").unwrap_or_else(|| "2".to_string());
+            let native = flags.iter().any(|f| f == "--native");
+            let lto = flags.iter().any(|f| f == "--lto");
+            let extra = flag_value(&args, "--cc-flags").unwrap_or_default();
             let mut cmd = std::process::Command::new(&cc);
-            cmd.args(["-std=c11", "-O2", "-o", &out_path, &c_path, "-lm"]);
+            cmd.args(["-std=c11", &format!("-O{}", opt_level), "-o", &out_path, &c_path, "-lm"]);
+            if native {
+                cmd.arg("-march=native");
+            }
+            if lto {
+                cmd.arg("-flto");
+            }
             if no_check {
                 // Fast mode: signed overflow wraps instead of being undefined.
                 cmd.arg("-fwrapv");
+            }
+            for f in extra.split_whitespace() {
+                cmd.arg(f);
             }
             match cmd.status() {
                 Ok(st) if st.success() => {

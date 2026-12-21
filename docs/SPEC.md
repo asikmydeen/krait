@@ -130,12 +130,24 @@ There are two, and they must agree:
   compiles it with `$CC` (default `cc`, `-O2`). Arrays and structs map to C
   structs so value semantics come from C's struct assignment.
 
+`krait build` accepts `--opt-level <0-3|s>`, `--native`, `--lto`,
+`--cc-flags "<flags>"` to tune the C compiler invocation, and `--memoize` to
+cache pure, self-recursive functions (see below).
+
 By default both check contracts and array bounds at run time, and integer
 overflow is an error. `--no-check` turns contracts and bounds checks off and
 makes integer overflow wrap instead (the C backend also compiles with
 `-fwrapv` so signed overflow stays defined); division by zero is still
 checked. `tests/run.sh` runs every test program through both backends and
 diffs the output.
+
+Memoization (`--memoize`): a function is memoized when it is pure (it never
+prints, directly or transitively - Krait has no other effects or global
+mutable state), self-recursive, takes 1-4 integer or bool parameters, returns
+an integer or bool, and has no contracts. Results are cached in a
+direct-mapped table of 4096 entries per function with exact comparison of
+every parameter, so a collision causes recomputation, never an incorrect
+result.
 
 Known modelling difference: the interpreter represents every integer as
 `i64`, so `u64` values above `i64::MAX` are not modelled faithfully there.

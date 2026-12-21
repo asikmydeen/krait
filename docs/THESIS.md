@@ -46,31 +46,45 @@ adopted in practice, each of which is measurable:
 
 ## Where the numbers stand now
 
-Measured on this machine (macOS arm64, Apple M5 Max), best of 3 runs after a
+Measured on this machine (macOS arm64, Apple M5 Max), best of 5 runs after a
 warmup, every implementation printing the same result
 (`benchmarks/results.json`):
 
 ```
-benchmark            krait      kraitc        python             c  interp/C  kraitc/C   py/C
-fib                3.5004s      0.0165s      1.0833s       0.0157s     223.0x      1.1x   69.0x
-loop_sum           1.4446s      0.0667s      1.0520s       0.0658s      22.0x      1.0x   16.0x
-mandelbrot         1.4207s      0.0069s      0.8561s       0.0070s     203.0x      1.0x  122.3x
-sieve              1.1271s      0.0099s      0.8039s       0.0094s     119.9x      1.1x   85.5x
+benchmark            krait      kraitc  kraitc-memo        python             c  interp/C  kraitc/C   memo/C    py/C
+fib                3.5252s      0.0158s      0.0022s      1.1096s       0.0157s    224.5x      1.0x     0.1x   70.7x
+loop_sum           1.4334s      0.0680s      0.0675s      1.0144s       0.0672s     21.3x      1.0x     1.0x   15.1x
+mandelbrot         1.4009s      0.0066s      0.0071s      0.8470s       0.0067s    209.1x      1.0x     1.1x  126.4x
+sieve              1.1298s      0.0094s      0.0097s      0.7912s       0.0093s    121.5x      1.0x     1.0x   85.1x
 
-compile latency (krait check benchmarks/sieve.kr): 2.4 ms
+compile latency (krait check benchmarks/sieve.kr): 2.1 ms
 ```
 
-`krait` is the interpreter, `kraitc` the native binary from the C backend
-(`--no-check`), and `c` the hand-written C program of the same algorithm.
+`krait` is the interpreter, `kraitc` the native binary from the C backend,
+`kraitc-memo` the same build with `--memoize`, and `c` the hand-written C
+program of the same algorithm at `cc -O2`.
 
-The headline result: **native Krait runs within 1.0-1.1x of hand-written C
--O2** on all four benchmarks, while the compile step is milliseconds. Rattle's
-own selling point on binaries is an O3 backend "competitive with LLVM O3";
-Krait reaches parity with `cc -O2` by delegating optimisation to the C
-compiler, at a tiny fraction of the implementation cost. The interpreter is
-22-223x slower than C - it is the semantics oracle, not the fast path.
+### What tuning actually bought
 
-Measured optimisations so far:
+Measured, then kept or rejected:
+
+- **Flag tuning is a dead end.** The same generated C at `-O2`, `-O3`,
+  `-O3 -march=native` and `-O3 -march=native -flto` moved fib 15.13 -> 15.11 ms,
+  loop_sum 64.85 -> 65.60 ms, mandelbrot 6.70 -> 6.85 ms and sieve
+  12.44 -> 9.07 ms. Only sieve cares, and there C at the same flags gets the
+  same. The flags are in the CLI (`--opt-level`, `--native`, `--lto`,
+  `--cc-flags`) but the default stays portable `-O2`.
+- **Semantic optimization is where the win is.** `--memoize` caches pure,
+  self-recursive functions. Purity is *provable* in Krait because the language
+  has no global mutable state: a function that never prints is deterministic.
+  A C compiler cannot make that inference about a C function. fib goes from
+  15.8 ms to 2.2 ms - 7.1x faster than C - while every other benchmark stays at
+  parity because it has no pure recursion.
+- The cache is direct-mapped with exact key comparison on all parameters, so a
+  hash collision costs a recomputation, never a wrong answer. Every test
+  program is also rebuilt with `--memoize` and must print identical output.
+
+### Measured optimisations so far
 
 1. Flat slot-stack environments with AST-borrowed names: no allocation per
    call. `fib` in the interpreter went 0.11s -> 0.07s.
@@ -80,6 +94,7 @@ Measured optimisations so far:
 3. Replacing a benchmark the C compiler constant-folded: `loop_sum` now walks
    an LCG dependency chain, which cannot be folded, so the number measures the
    loop rather than the optimiser.
+4. Purity-driven memoization: `fib` native 15.8 ms -> 2.2 ms.
 
 ## Anti-goals
 

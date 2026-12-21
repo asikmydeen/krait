@@ -7,7 +7,7 @@
 
 use crate::ast::*;
 use crate::check::{arith_result, Checked};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 #[derive(Clone, Debug)]
@@ -15,11 +15,19 @@ pub struct COptions {
     pub check_contracts: bool,
     pub bounds_checks: bool,
     pub source_name: String,
+    /// Memoize pure, self-recursive functions. Sound because Krait has no
+    /// global mutable state: a function that never prints is deterministic.
+    pub memoize: bool,
 }
 
 impl Default for COptions {
     fn default() -> Self {
-        COptions { check_contracts: true, bounds_checks: true, source_name: "program.kr".to_string() }
+        COptions {
+            check_contracts: true,
+            bounds_checks: true,
+            source_name: "program.kr".to_string(),
+            memoize: false,
+        }
     }
 }
 
@@ -110,6 +118,7 @@ pub struct CGen<'a> {
     result_binding: Option<String>,
     main_ret: Type,
     current_decl: Option<&'a FnDecl>,
+    impure: HashSet<String>,
 }
 
 pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<String, String> {
@@ -125,6 +134,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         result_binding: None,
         main_ret: Type::Unit,
         current_decl: None,
+        impure: compute_impure(program),
     };
 
     // Register struct typedefs first so field types pull in their array types.
@@ -175,7 +185,7 @@ fn prelude(opts: &COptions) -> String {
     s.push_str(
         "typedef int64_t krait_unit;\n\
          typedef struct { const char* ptr; int64_t len; } krait_str;\n\n\
-         static void krait_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
+         __attribute__((noreturn)) static void krait_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
          \x20   fprintf(stderr, \"runtime error (%s) in `%s`: %s\\n  --> %s:%d\\n\", kind, fn, msg, KRAIT_FILE, line);\n\
          \x20   fflush(stdout);\n\
          \x20   exit(2);\n\
@@ -184,7 +194,7 @@ fn prelude(opts: &COptions) -> String {
     if opts.bounds_checks {
         s.push_str(
             "static int64_t krait_idx(int64_t i, int64_t n, const char* fn, int line) {\n\
-             \x20   if (i < 0 || i >= n) {\n\
+             \x20   if (__builtin_expect(i < 0 || i >= n, 0)) {\n\
              \x20       char msg[128];\n\
              \x20       snprintf(msg, sizeof msg, \"index %lld out of bounds for array of length %lld\", (long long)i, (long long)n);\n\
              \x20       krait_fail(\"bounds\", fn, msg, line);\n\
@@ -279,6 +289,104 @@ fn arith_fast() -> String {
          }\n",
     );
     s
+}
+
+fn collect_calls_expr(e: &Expr, out: &mut Vec<String>) {
+    match &e.kind {
+        ExprKind::Call(name, args) => {
+            out.push(name.clone());
+            for a in args {
+                collect_calls_expr(a, out);
+            }
+        }
+        ExprKind::Unary(_, inner) | ExprKind::Cast(inner, _) | ExprKind::ArrayRepeat(inner, _) => {
+            collect_calls_expr(inner, out)
+        }
+        ExprKind::Binary(_, l, r) => {
+            collect_calls_expr(l, out);
+            collect_calls_expr(r, out);
+        }
+        ExprKind::Index(a, b) => {
+            collect_calls_expr(a, out);
+            collect_calls_expr(b, out);
+        }
+        ExprKind::Field(a, _) => collect_calls_expr(a, out),
+        ExprKind::StructLit(_, fs) => {
+            for (_, v) in fs {
+                collect_calls_expr(v, out);
+            }
+        }
+        ExprKind::ArrayLit(es) => {
+            for el in es {
+                collect_calls_expr(el, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_calls_block(b: &Block, out: &mut Vec<String>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let { init, .. } => collect_calls_expr(init, out),
+            StmtKind::Assign { target, value } => {
+                collect_calls_expr(target, out);
+                collect_calls_expr(value, out);
+            }
+            StmtKind::Expr(e) => collect_calls_expr(e, out),
+            StmtKind::Return(v) => {
+                if let Some(e) = v {
+                    collect_calls_expr(e, out);
+                }
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                collect_calls_expr(cond, out);
+                collect_calls_block(then_block, out);
+                if let Some(eb) = else_block {
+                    collect_calls_block(eb, out);
+                }
+            }
+            StmtKind::While { cond, body } => {
+                collect_calls_expr(cond, out);
+                collect_calls_block(body, out);
+            }
+            StmtKind::Block(inner) => collect_calls_block(inner, out),
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+}
+
+/// Functions that can print, directly or transitively. Everything else is
+/// deterministic, since the language has no global mutable state.
+fn compute_impure(program: &Program) -> HashSet<String> {
+    let mut impure = HashSet::new();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for item in &program.items {
+            if let Item::Fn(f) = item {
+                if impure.contains(&f.name) {
+                    continue;
+                }
+                let mut calls = Vec::new();
+                collect_calls_block(&f.body, &mut calls);
+                for c in f.requires.iter().chain(f.ensures.iter()) {
+                    collect_calls_expr(c, &mut calls);
+                }
+                if calls.iter().any(|c| c == "print" || c == "println" || impure.contains(c)) {
+                    impure.insert(f.name.clone());
+                    changed = true;
+                }
+            }
+        }
+    }
+    impure
+}
+
+fn block_calls_self(b: &Block, name: &str) -> bool {
+    let mut calls = Vec::new();
+    collect_calls_block(b, &mut calls);
+    calls.iter().any(|c| c == name)
 }
 
 fn c_string(s: &str) -> String {
@@ -442,11 +550,20 @@ impl<'a> CGen<'a> {
             let ct = self.reg.ctype(pty);
             params.push(format!("{} v_{}", ct, pname));
         }
-        let proto = format!("static {} {}({});\n", ret_c, self.fn_c(&f.name), params.join(", "));
-        self.protos.push_str(&proto);
+        let params_str = params.join(", ");
+        let memo = self.memoizable(f);
+        let impl_name = if memo { format!("{}_impl", self.fn_c(&f.name)) } else { self.fn_c(&f.name) };
+
+        self.protos.push_str(&format!("static {} {}({});\n", ret_c, self.fn_c(&f.name), params_str));
+        if memo {
+            self.protos.push_str(&format!("static {} {}({});\n", ret_c, impl_name, params_str));
+        }
 
         let mut body = String::new();
-        body.push_str(&format!("static {} {}({}) {{\n", ret_c, self.fn_c(&f.name), params.join(", ")));
+        if memo {
+            body.push_str(&self.memo_wrapper(f, &ret_c, &params_str));
+        }
+        body.push_str(&format!("static {} {}({}) {{\n", ret_c, impl_name, params_str));
 
         if self.opts.check_contracts && !f.requires.is_empty() {
             for c in &f.requires {
@@ -481,6 +598,53 @@ impl<'a> CGen<'a> {
         self.locals.clear();
         self.current_decl = None;
         Ok(())
+    }
+
+    /// Pure, self-recursive, integer-parametered: safe and profitable to cache.
+    fn memoizable(&self, f: &FnDecl) -> bool {
+        self.opts.memoize
+            && !self.impure.contains(&f.name)
+            && f.requires.is_empty()
+            && f.ensures.is_empty()
+            && !f.params.is_empty()
+            && f.params.len() <= 4
+            && f.params.iter().all(|(_, t)| t.is_integer() || *t == Type::Bool)
+            && (f.ret.is_integer() || f.ret == Type::Bool)
+            && block_calls_self(&f.body, &f.name)
+    }
+
+    /// Direct-mapped cache in front of the real body. Exact key comparison on
+    /// every parameter keeps collisions from ever returning a wrong value.
+    fn memo_wrapper(&mut self, f: &FnDecl, ret_c: &str, params_str: &str) -> String {
+        let id = &f.name;
+        let n = f.params.len();
+        let mut s = String::new();
+        s.push_str(&format!("typedef struct {{\n    uint64_t h;\n"));
+        for i in 0..n {
+            s.push_str(&format!("    int64_t p{};\n", i));
+        }
+        s.push_str(&format!("    {} r;\n    bool used;\n}} krait_memo_{}_t;\n", ret_c, id));
+        s.push_str(&format!("static krait_memo_{0}_t krait_memo_{0}[4096];\n", id));
+        s.push_str(&format!("static {} {}({}) {{\n", ret_c, self.fn_c(id), params_str));
+        s.push_str("    uint64_t h = 1469598103934665603ULL;\n");
+        for (pname, _) in &f.params {
+            s.push_str(&format!("    h = (h ^ (uint64_t)v_{}) * 1099511628211ULL;\n", pname));
+        }
+        s.push_str("    h ^= h >> 32;\n");
+        s.push_str(&format!("    krait_memo_{0}_t* e = &krait_memo_{0}[h & 4095u];\n", id));
+        let conds: Vec<String> = (0..n).map(|i| format!("e->p{} == (int64_t)v_{}", i, f.params[i].0)).collect();
+        s.push_str(&format!(
+            "    if (e->used && e->h == h && {}) return e->r;\n",
+            conds.join(" && ")
+        ));
+        let args: Vec<String> = f.params.iter().map(|(p, _)| format!("v_{}", p)).collect();
+        s.push_str(&format!("    {} r = {}_impl({});\n", ret_c, self.fn_c(id), args.join(", ")));
+        s.push_str("    if (!e->used) {\n        e->used = true;\n        e->h = h;\n");
+        for i in 0..n {
+            s.push_str(&format!("        e->p{} = (int64_t)v_{};\n", i, f.params[i].0));
+        }
+        s.push_str("        e->r = r;\n    }\n    return r;\n}\n");
+        s
     }
 
     fn ensures_into(&mut self, f: &FnDecl, out: &mut String) -> Result<(), String> {
