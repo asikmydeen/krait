@@ -307,6 +307,11 @@ fn coerce_str_args(name: &str, vals: &mut [Value]) {
     }
 }
 
+fn monotonic_ms() -> i64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as i64
+}
+
 fn str_of(v: &Value) -> Option<&str> {
     match v {
         Value::Str(s) | Value::OwnedStr(s) => Some(s.as_str()),
@@ -1200,6 +1205,34 @@ impl<'a> Interp<'a> {
             }
             ("env", [Value::Str(n)]) => Ok(Value::OwnedStr(std::env::var(n).unwrap_or_default())),
             ("process_id", []) => Ok(Value::Int(std::process::id() as i64)),
+            ("clock_ms", []) => {
+                let d = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                Ok(Value::Int(d))
+            }
+            ("monotonic_ms", []) => Ok(Value::Int(monotonic_ms())),
+            ("sleep_ms", [Value::Int(ms)]) => {
+                if *ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(*ms as u64));
+                }
+                Ok(Value::Unit)
+            }
+            ("rand_i64", [Value::Int(lo), Value::Int(hi)]) => {
+                let (lo, hi) = (*lo, *hi);
+                if hi <= lo {
+                    return Ok(Value::Int(lo));
+                }
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(0);
+                let state = nanos ^ ((std::process::id() as u64) << 32);
+                let r = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) >> 16;
+                let span = (hi - lo) as u64;
+                Ok(Value::Int(lo + (r % span) as i64))
+            }
             ("exec", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(cmd).output() {
                 Ok(out) => Ok(Value::OwnedStr(String::from_utf8_lossy(&out.stdout).to_string())),
                 Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot run `{}`: {}", cmd, e))),

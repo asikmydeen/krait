@@ -1,0 +1,25 @@
+fn main() {
+    let t0 = clock_ms();
+    println(t0 > 1600000000000);
+    let m0 = monotonic_ms();
+    sleep_ms(15);
+    let m1 = monotonic_ms();
+    println(m1 - m0 >= 15);
+    println(clock_ms() >= t0);
+    let mut i = 0;
+    let mut all_in_range = true;
+    let mut distinct = false;
+    let first = rand_i64(-5, 5);
+    while i < 100 {
+        let x = rand_i64(-5, 5);
+        if x < -5 || x >= 5 {
+            all_in_range = false;
+        }
+        if x != first {
+            distinct = true;
+        }
+        i = i + 1;
+    }
+    println(all_in_range);
+    println(distinct);
+}

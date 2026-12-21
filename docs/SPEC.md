@@ -529,6 +529,9 @@ growable, heap-allocated string with move semantics.
 | `stdin_read_all()` | `String` - everything left on stdin |
 | `assert(cond, msg)` | `()` - runtime error with `msg` when `cond` is false |
 | `exec(cmd)` `exec_status(cmd)` | `String` (stdout) / `i64` (exit status) - runs `cmd` with `sh -c` |
+| `clock_ms()` `monotonic_ms()` `sleep_ms(ms)` | wall-clock milliseconds, monotonic milliseconds, sleep |
+| `rand_i64(lo, hi)` | `i64` in `[lo, hi)` |
+| `process_id()` | `i64` process id |
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
 | `file_append(path, contents)` `remove_file(path)` `create_dir(path)` | `bool` |
 | `list_dir(path)` | `String` - entries sorted, one per line (empty when the directory cannot be read) |

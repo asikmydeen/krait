@@ -362,6 +362,24 @@ These stay on the roadmap rather than being dropped.
   (`rattle/docs/GUIDE.md`, `REFERENCE.md`, `THREAT_MODEL.md`) and, later, its
   compiler structure.
 
+### M8 - Runtime completeness
+
+The runtime surfaces a real application still reaches for beyond the core
+language. Each item is unblocked by the environment.
+
+Progress:
+- [x] Time and randomness: `clock_ms()` (wall clock), `monotonic_ms()`
+      (monotonic, process-relative in the interpreter), `sleep_ms(ms)`,
+      `rand_i64(lo, hi)` - deterministic property test in
+      tests/pass/time_rand.kr
+- [ ] Concurrency: `spawn(f: fn()) -> Thread` and `join(t: Thread)` (native
+      threads; the interpreter runs them sequentially or rejects them)
+- [ ] `&mut dyn Trait` let bindings (copy-back at scope exit)
+- [ ] References inside structs, with lifetimes
+- [ ] More std: `std::markdown`? no - `std::time` helpers, `file_size`,
+      `path_is_file` / `path_is_dir`, `std::json` subset
+- [ ] Documentation generator (`krait doc`) from doc comments
+
 ## Completion audit
 
 Evidence for every milestone, as of the last commit:

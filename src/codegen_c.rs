@@ -408,9 +408,16 @@ fn prelude(opts: &COptions) -> String {
     // POSIX functions (popen, strdup, opendir, clock_gettime, ...) are hidden
     // by glibc under strict -std=c11 unless this is requested. macOS exposes
     // them by default and hides _SC_NPROCESSORS_ONLN if we define this.
-    s.push_str("#if !defined(__APPLE__)\n#define _POSIX_C_SOURCE 200809L\n#endif\n");
+    s.push_str("#if !defined(__APPLE__)\n#define _DEFAULT_SOURCE 1\n#define _POSIX_C_SOURCE 200809L\n#endif\n");
     s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n");
     s.push_str("#include <sys/wait.h>\n#include <sys/stat.h>\n#include <dirent.h>\n");
+    // Time: macOS gets <mach/mach_time.h> and a private gettimeofday declaration
+    // (including <sys/time.h> there pulls in <time.h>, which would clash with
+    // user `extern fn clock_gettime` declarations). Linux gets <sys/time.h> and
+    // <sys/syscall.h>.
+    s.push_str(
+        "#ifdef __APPLE__\n#include <mach/mach_time.h>\ntypedef struct { long tv_sec; long tv_usec; } krait_timeval;\nextern int gettimeofday(krait_timeval* tv, void* tz);\n#else\n#include <sys/time.h>\n#include <sys/syscall.h>\ntypedef struct timeval krait_timeval;\n#endif\n",
+    );
     s.push_str("#include <unistd.h>\n");
     if opts.parallel {
         s.push_str("#include <pthread.h>\n");
@@ -421,6 +428,43 @@ fn prelude(opts: &COptions) -> String {
         "typedef int64_t krait_unit;\n\
          typedef struct { const char* ptr; int64_t len; } krait_str;\n\
          typedef struct { int64_t rc; } krait_hdr;\n\
+         static int64_t krait_clock_ms(void) {\n\
+         \x20   krait_timeval tv = { 0, 0 };\n\
+         \x20   gettimeofday(&tv, NULL);\n\
+         \x20   return (int64_t)tv.tv_sec * 1000 + (int64_t)(tv.tv_usec / 1000);\n\
+         }\n\
+         static int64_t krait_monotonic_ms(void) {\n\
+         #ifdef __APPLE__\n\
+         \x20   static mach_timebase_info_data_t tb;\n\
+         \x20   if (tb.denom == 0) mach_timebase_info(&tb);\n\
+         \x20   uint64_t t = mach_absolute_time();\n\
+         \x20   return (int64_t)((t * (uint64_t)tb.numer / (uint64_t)tb.denom) / 1000000ULL);\n\
+         #else\n\
+         \x20   struct krait_ts { long tv_sec; long tv_nsec; } ts;\n\
+         \x20   syscall(SYS_clock_gettime, 1 /* CLOCK_MONOTONIC */, &ts);\n\
+         \x20   return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);\n\
+         #endif\n\
+         }\n\
+         static void krait_sleep_ms(int64_t ms) {\n\
+         \x20   while (ms > 0) {\n\
+         \x20       int64_t chunk = ms > 999 ? 999 : ms;\n\
+         \x20       usleep((useconds_t)(chunk * 1000));\n\
+         \x20       ms -= chunk;\n\
+         \x20   }\n\
+         }\n\
+         static int64_t krait_rand_i64(int64_t lo, int64_t hi) {\n\
+         \x20   static uint64_t state = 0;\n\
+         \x20   if (state == 0) {\n\
+         \x20       krait_timeval tv = { 0, 0 };\n\
+         \x20       gettimeofday(&tv, NULL);\n\
+         \x20       state = (uint64_t)tv.tv_usec * 6364136223846793005ULL ^ (uint64_t)getpid() ^ 0x9E3779B97F4A7C15ULL;\n\
+         \x20   }\n\
+         \x20   state ^= state << 13;\n\
+         \x20   state ^= state >> 7;\n\
+         \x20   state ^= state << 17;\n\
+         \x20   if (hi <= lo) return lo;\n\
+         \x20   return lo + (int64_t)(state % (uint64_t)(hi - lo));\n\
+         }\n\
          static void* krait_hdr_alloc(int64_t bytes) {\n\
          \x20   krait_hdr* h = (krait_hdr*)malloc(sizeof(krait_hdr) + (size_t)bytes);\n\
          \x20   if (!h) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
@@ -1242,7 +1286,8 @@ impl<'a> CGen<'a> {
                 "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
                 "arg_count" | "arg" => if name == "arg" { Type::Str } else { Type::I64 },
                 "file_read" | "read_line" | "format" | "env" | "stdin_read_all" | "list_dir" => Type::String,
-                "process_id" => Type::I64,
+                "process_id" | "clock_ms" | "monotonic_ms" | "rand_i64" => Type::I64,
+                "sleep_ms" => Type::Unit,
                 "remove_file" | "create_dir" | "file_append" => Type::Bool,
                 "assert" => Type::Unit,
                 "exec" => Type::String,
@@ -2444,6 +2489,17 @@ impl<'a> CGen<'a> {
                 ))
             }
             "process_id" => Ok("((int64_t)getpid())".to_string()),
+            "clock_ms" => Ok("krait_clock_ms()".to_string()),
+            "monotonic_ms" => Ok("krait_monotonic_ms()".to_string()),
+            "sleep_ms" => {
+                let c = self.expr(&args[0], Some(&Type::I64))?;
+                Ok(format!("krait_sleep_ms({})", c))
+            }
+            "rand_i64" => {
+                let lo = self.expr(&args[0], Some(&Type::I64))?;
+                let hi = self.expr(&args[1], Some(&Type::I64))?;
+                Ok(format!("krait_rand_i64({}, {})", lo, hi))
+            }
             "env" => {
                 let c = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 Ok(format!("krait_env_var({})", c))
