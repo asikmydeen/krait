@@ -40,11 +40,15 @@ struct Mono<'a> {
     struct_generated: HashSet<String>,
     struct_worklist: Vec<(String, Vec<Type>)>,
     struct_specs: Vec<StructDecl>,
+    generic_enums: HashMap<String, &'a EnumDecl>,
+    enum_worklist: Vec<(String, Vec<Type>)>,
+    enum_specs: Vec<EnumDecl>,
 }
 
 pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program, Vec<MonoError>> {
     let mut generic = HashMap::new();
     let mut generic_structs = HashMap::new();
+    let mut generic_enums = HashMap::new();
     for item in &program.items {
         match item {
             Item::Fn(f) if !f.type_params.is_empty() => {
@@ -52,6 +56,9 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
             }
             Item::Struct(sd) if !sd.type_params.is_empty() => {
                 generic_structs.insert(sd.name.clone(), sd);
+            }
+            Item::Enum(en) if !en.type_params.is_empty() => {
+                generic_enums.insert(en.name.clone(), en);
             }
             _ => {}
         }
@@ -68,7 +75,11 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
         struct_generated: HashSet::new(),
         struct_worklist: Vec::new(),
         struct_specs: Vec::new(),
+        generic_enums: HashMap::new(),
+        enum_worklist: Vec::new(),
+        enum_specs: Vec::new(),
     };
+    mono.generic_enums = generic_enums;
 
     let mut out = Program::default();
     for item in &program.items {
@@ -90,7 +101,7 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
                 }
                 out.items.push(Item::Struct(sd));
             }
-            Item::Enum(en) => {
+            Item::Enum(en) if en.type_params.is_empty() => {
                 let mut en = en.clone();
                 for (_, payload) in &mut en.variants {
                     for t in payload {
@@ -99,6 +110,7 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
                 }
                 out.items.push(Item::Enum(en));
             }
+            Item::Enum(_) => {}
             other => out.items.push(other.clone()),
         }
     }
@@ -109,6 +121,9 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
     while let Some((base, targs)) = mono.struct_worklist.pop() {
         mono.specialize_struct(&base, &targs);
     }
+    while let Some((base, targs)) = mono.enum_worklist.pop() {
+        mono.specialize_enum(&base, &targs);
+    }
 
     if !mono.errors.is_empty() {
         return Err(mono.errors);
@@ -118,6 +133,9 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
     }
     for sd in mono.struct_specs {
         out.items.push(Item::Struct(sd));
+    }
+    for en in mono.enum_specs {
+        out.items.push(Item::Enum(en));
     }
     Ok(out)
 }
@@ -294,7 +312,11 @@ impl<'a> Mono<'a> {
                 let ts = args.clone();
                 let spec = spec_name(&base, &ts);
                 if self.struct_generated.insert(spec.clone()) {
-                    self.struct_worklist.push((base, ts));
+                    if self.generic_enums.contains_key(&base) {
+                        self.enum_worklist.push((base, ts));
+                    } else {
+                        self.struct_worklist.push((base, ts));
+                    }
                 }
                 if self.struct_generated.len() > 512 {
                     self.errors.push(MonoError {
@@ -461,6 +483,36 @@ impl<'a> Mono<'a> {
         self.struct_specs.push(inst);
     }
 
+    fn specialize_enum(&mut self, base: &str, targs: &[Type]) {
+        let decl = match self.generic_enums.get(base) {
+            Some(d) => *d,
+            None => return,
+        };
+        if decl.type_params.len() != targs.len() {
+            self.errors.push(MonoError {
+                span: decl.span,
+                msg: format!("`{}` expects {} type argument(s), found {}", base, decl.type_params.len(), targs.len()),
+            });
+            return;
+        }
+        let subst: HashMap<String, Type> =
+            decl.type_params.iter().cloned().zip(targs.iter().cloned()).collect();
+        let mut inst = decl.clone();
+        inst.name = spec_name(base, targs);
+        inst.type_params.clear();
+        for (_, payload) in &mut inst.variants {
+            for t in payload {
+                subst_type(t, &subst);
+            }
+        }
+        for (_, payload) in &mut inst.variants {
+            for t in payload {
+                self.mono_type(t);
+            }
+        }
+        self.enum_specs.push(inst);
+    }
+
     fn expand_fn(&mut self, f: &mut FnDecl) {
         self.mono_types_fn(f);
         for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
@@ -514,6 +566,17 @@ impl<'a> Mono<'a> {
                 std::mem::replace(&mut e.kind, ExprKind::Call(String::new(), Vec::new()))
             {
                 let mut ok = true;
+                // A variant of a generic enum: Maybe::Yes<i64>(x)
+                if let Some((enum_base, variant)) = base.rsplit_once("::") {
+                    if self.generic_enums.contains_key(enum_base) {
+                        let spec = format!("{}<{}>::{}", enum_base, ts.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", "), variant);
+                        if self.struct_generated.insert(format!("{}<{}>", enum_base, ts.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", "))) {
+                            self.enum_worklist.push((enum_base.to_string(), ts.clone()));
+                        }
+                        e.kind = ExprKind::Call(spec, args);
+                        return;
+                    }
+                }
                 if !self.generic.contains_key(&base) {
                     self.errors.push(MonoError {
                         span: e.span,

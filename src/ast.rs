@@ -261,6 +261,7 @@ pub struct TraitDecl {
 #[derive(Clone, Debug)]
 pub struct EnumDecl {
     pub name: String,
+    pub type_params: Vec<String>,
     pub variants: Vec<(String, Vec<Type>)>,
     pub span: Span,
 }

@@ -80,8 +80,10 @@ fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
 ```
 
 Type arguments nest (`Wrap<Pair<i64, bool>>`) and may be array types
-(`Wrap<[i64; 3]>`). Type-argument inference is not implemented yet, and a
-generic item that is never used is not checked.
+(`Wrap<[i64; 3]>`). Enums may be generic too (`enum Maybe<T> { Yes(T), No }`),
+constructed as `Maybe::Yes<i64>(5)` and matched by their base name
+(`Maybe::Yes(v)` on a `Maybe<i64>`). Type-argument inference is not
+implemented yet, and a generic item that is never used is not checked.
 
 ## 5. References
 

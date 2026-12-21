@@ -221,8 +221,11 @@ Progress:
 ## Recently added beyond the milestone checklists
 
 - `for i in a..b` and `for x in array` loops (desugared to `while`).
-- `std::str` (split/join/replace), `std::vec` (sort/contains) and `std::map`
-  (a string-keyed map to i64 over Vec, read functions borrowing `&String`).
+- `std::str` (split/join/replace), `std::vec` (sort/contains), `std::map`
+  (a string-keyed map to i64 over Vec, read functions borrowing `&String`),
+  `std::result` (`Maybe<T>`, `Result<T, E>`).
+- Generic enums: `enum Maybe<T> { Yes(T), No }`, constructed as
+  `Maybe::Yes<i64>(5)` and matched by base name.
 - Integer literal range checking: `let x: u8 = 300;` is now an error.
 - `examples/wordfreq.kr` rewritten on the standard library.
 

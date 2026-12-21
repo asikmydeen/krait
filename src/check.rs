@@ -1143,7 +1143,10 @@ impl<'a> FnCtx<'a> {
                     match &arm.pattern {
                         Pattern::Wildcard => has_wildcard = true,
                         Pattern::Variant { enum_name: penum, variant, bindings } => {
-                            if !enum_name.is_empty() && penum != &enum_name {
+                            // A generic enum's variants are patterns on its
+                            // specialization: Maybe::Yes on Maybe<i64>.
+                            let base_matches = enum_name == *penum || enum_name.starts_with(&format!("{}<", penum));
+                            if !enum_name.is_empty() && !base_matches {
                                 self.err(
                                     arm.span,
                                     format!("pattern for enum `{}` used on a value of `{}`", penum, enum_name),

@@ -327,13 +327,20 @@ impl<'a> Rewriter<'a> {
             }
             return n.clone();
         }
-        match resolve_path(self.all_items, &self.info.prefix, &segs) {
-            Some(q) => q,
-            None => {
-                self.errors.push((span, format!("unresolved path `{}`", segs.join("::"))));
-                segs.join("::")
+        // The head of a path may be an imported name: `use m::E;` then E::V.
+        let mut candidates: Vec<Vec<String>> = vec![segs.to_vec()];
+        if let Some(target) = self.info.imports.get(&segs[0]) {
+            let mut expanded = target.clone();
+            expanded.extend_from_slice(&segs[1..]);
+            candidates.push(expanded);
+        }
+        for candidate in candidates {
+            if let Some(q) = resolve_path(self.all_items, &self.info.prefix, &candidate) {
+                return q;
             }
         }
+        self.errors.push((span, format!("unresolved path `{}`", segs.join("::"))));
+        segs.join("::")
     }
 
     fn rewrite_program(&mut self, program: &mut Program) {

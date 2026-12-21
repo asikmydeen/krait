@@ -1,0 +1,39 @@
+mod std;
+use std::result::Result;
+use std::result::Maybe;
+
+fn safe_div(a: i64, b: i64) -> std::result::Result<i64, String> {
+    if b == 0 {
+        return Result::Err<i64, String>(str_from("division by zero"));
+    }
+    return Result::Ok<i64, String>(a / b);
+}
+
+fn main() {
+    let good = safe_div(10, 2);
+    println(std::result::is_ok<i64, String>(&good));
+    match good {
+        Result::Ok(v) => {
+            println(v);
+        }
+        Result::Err(msg) => {
+            println(msg);
+        }
+    }
+
+    let bad = safe_div(1, 0);
+    println(std::result::is_ok<i64, String>(&bad));
+    match bad {
+        Result::Ok(v) => {
+            println(v);
+        }
+        Result::Err(msg) => {
+            println(msg);
+        }
+    }
+
+    let m = Maybe::Yes<i64>(5);
+    println(std::result::is_yes<i64>(&m));
+    let none = Maybe::No<i64>();
+    println(std::result::is_yes<i64>(&none));
+}

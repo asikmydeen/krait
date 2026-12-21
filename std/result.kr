@@ -1,0 +1,34 @@
+// Error handling: Maybe<T> for an optional value, Result<T, E> for a value
+// or an error. Both are ordinary Krait enums.
+
+enum Maybe<T> {
+    Yes(T),
+    No,
+}
+
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+fn is_yes<T>(m: &Maybe<T>) -> bool {
+    match m {
+        Maybe::Yes(_) => {
+            return true;
+        }
+        Maybe::No => {
+            return false;
+        }
+    }
+}
+
+fn is_ok<T, E>(r: &Result<T, E>) -> bool {
+    match r {
+        Result::Ok(_) => {
+            return true;
+        }
+        Result::Err(_) => {
+            return false;
+        }
+    }
+}

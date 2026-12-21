@@ -242,6 +242,18 @@ impl Parser {
     fn parse_enum(&mut self) -> PResult<EnumDecl> {
         let span = self.expect(Tok::Enum)?.span;
         let (name, _) = self.expect_ident()?;
+        let mut type_params = Vec::new();
+        if self.eat(&Tok::Lt) {
+            while !self.at(&Tok::Gt) && !self.at(&Tok::Eof) {
+                let (tp, _) = self.expect_ident()?;
+                type_params.push(tp);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::Gt)?;
+        }
+        let outer = std::mem::replace(&mut self.type_params, type_params.clone());
         self.expect(Tok::LBrace)?;
         let mut variants = Vec::new();
         while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
@@ -262,7 +274,8 @@ impl Parser {
             }
         }
         self.expect(Tok::RBrace)?;
-        Ok(EnumDecl { name, variants, span })
+        self.type_params = outer;
+        Ok(EnumDecl { name, type_params, variants, span })
     }
 
     fn parse_fn(&mut self) -> PResult<FnDecl> {
