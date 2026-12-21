@@ -1,0 +1,15 @@
+// Index ranges the compiler proves, so the checks are omitted.
+fn fill(a: &mut [i64; 8]) {
+    let mut i = 0;
+    while i < len(a) {
+        a[i] = i * 2;
+        i = i + 1;
+    }
+}
+
+fn main() {
+    let mut a = [0; 8];
+    fill(&mut a);
+    println(a[3]);
+    println(a[0] + a[7]);
+}

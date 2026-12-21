@@ -170,7 +170,12 @@ Progress:
       `proved` by `krait contracts` - tests/pass/provable.kr proves
       `abs`, `clamp` and `sign` (5 of 6 clauses; the precondition is assumed,
       not proved), enforced by tests/run.sh
-- [ ] bounds-check elimination using proved index ranges
+- [x] bounds-check elimination: index expressions whose range is proved
+      inside the array's static length are emitted without a check
+      (tests/pass/bounds.kr compiles to zero checks; an unprovable index keeps
+      its check). The analysis now tracks variable types, preserves a loop
+      counter's lower bound, and restores block-scoped declarations so inner
+      names cannot corrupt outer facts.
 - [ ] borrow checking (today: call-site aliasing rules only)
 - [ ] documented trusted base (compiler, C toolchain, libc)
 - [ ] optional SMT backend for arithmetic contracts

@@ -1303,6 +1303,9 @@ impl<'a> CGen<'a> {
                     _ => return Err(format!("indexing non-array at line {}", e.span.line)),
                 };
                 let it = self.expr(idx, Some(&Type::I64))?;
+                if self.checked.proved_bounds.contains(&(e as *const Expr as usize)) {
+                    return Ok(format!("({}).data[(int64_t)({})]", base_code, it));
+                }
                 Ok(format!(
                     "({}).data[krait_idx((int64_t)({}), {}, \"{}\", {})]",
                     base_code, it, n, self.cur_fn, e.span.line

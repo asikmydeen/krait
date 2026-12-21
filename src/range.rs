@@ -219,6 +219,8 @@ struct State {
     notzero: HashSet<String>,
     /// `a <= b` between variables, e.g. from `requires { lo <= hi }`.
     le_facts: HashSet<(String, String)>,
+    /// Known types, used for array lengths and bounds proofs.
+    types: HashMap<String, Type>,
 }
 
 impl State {
@@ -267,6 +269,11 @@ impl State {
         for f in a.le_facts.intersection(&b.le_facts) {
             out.le_facts.insert(f.clone());
         }
+        for (n, t) in &a.types {
+            if b.types.get(n) == Some(t) {
+                out.types.insert(n.clone(), t.clone());
+            }
+        }
         out
     }
 }
@@ -276,19 +283,39 @@ struct ReturnPoint {
     expr: Option<Expr>,
 }
 
-/// Proves `ensures` clauses of one function. `out[i]` is true when the i-th
-/// clause holds on every reachable return path.
-pub fn prove_ensures(f: &FnDecl) -> Vec<bool> {
-    if f.ensures.is_empty() || f.is_extern {
-        return vec![false; f.ensures.len()];
+#[derive(Default)]
+struct Ctx {
+    returns: Vec<ReturnPoint>,
+    /// Pointer identity of `Index` expressions proved in bounds.
+    in_bounds: HashSet<usize>,
+}
+
+pub struct FnFacts {
+    pub ensures: Vec<bool>,
+    pub in_bounds: HashSet<usize>,
+}
+
+/// Proves contracts and index bounds of one function.
+pub fn analyze(f: &FnDecl) -> FnFacts {
+    let mut facts = FnFacts { ensures: vec![false; f.ensures.len()], in_bounds: HashSet::new() };
+    if f.is_extern {
+        return facts;
     }
     let an = Analyzer;
     let mut st = State::default();
+    for (pname, pty) in &f.params {
+        st.types.insert(pname.clone(), pty.clone());
+    }
     for c in &f.requires {
         an.refine(&mut st, c, true);
     }
-    let mut returns: Vec<ReturnPoint> = Vec::new();
-    let final_state = an.exec_block(&f.body, st, &mut returns);
+    let mut ctx = Ctx::default();
+    let final_state = an.exec_block(&f.body, st, &mut ctx);
+    facts.in_bounds = ctx.in_bounds;
+    if f.ensures.is_empty() {
+        return facts;
+    }
+    let mut returns = ctx.returns;
     if f.ret == Type::Unit || !crate::check::always_returns(&f.body) {
         returns.push(ReturnPoint { state: final_state, expr: None });
     }
@@ -309,7 +336,8 @@ pub fn prove_ensures(f: &FnDecl) -> Vec<bool> {
         }
         out.push(proved);
     }
-    out
+    facts.ensures = out;
+    facts
 }
 
 struct Analyzer;
@@ -340,7 +368,13 @@ impl Analyzer {
                 }
             }
             ExprKind::Call(name, args) => match (name.as_str(), args.len()) {
-                ("len", 1) => Some(Interval { lo: Bound::Int(0), hi: Bound::PosInf }),
+                ("len", 1) => {
+                    if let Some(Type::Array(_, n)) = type_of_expr(&args[0], st) {
+                        Some(Interval::singleton(n as i64))
+                    } else {
+                        Some(Interval { lo: Bound::Int(0), hi: Bound::PosInf })
+                    }
+                }
                 ("abs", 1) => {
                     let a = self.eval(&args[0], st)?;
                     Some(Interval {
@@ -583,24 +617,70 @@ impl Analyzer {
         }
     }
 
-    fn exec_block(&self, b: &Block, mut st: State, returns: &mut Vec<ReturnPoint>) -> State {
+    fn exec_block(&self, b: &Block, mut st: State, ctx: &mut Ctx) -> State {
+        // Declarations inside the block go out of scope at its end: restore
+        // whatever the same names meant outside, or nothing at all.
+        let mut declared = Vec::new();
+        collect_declared_block(b, &mut declared);
+        let mut saved: Vec<(String, Option<Interval>, Option<Type>)> = Vec::new();
+        for n in &declared {
+            saved.push((n.clone(), st.vars.get(n).copied(), st.types.get(n).cloned()));
+        }
         for s in &b.stmts {
-            st = self.exec_stmt(s, st, returns);
+            st = self.exec_stmt(s, st, ctx);
+        }
+        for (n, iv, ty) in saved {
+            match iv {
+                Some(v) => {
+                    st.vars.insert(n.clone(), v);
+                }
+                None => {
+                    st.vars.remove(&n);
+                }
+            }
+            match ty {
+                Some(t) => {
+                    st.types.insert(n.clone(), t);
+                }
+                None => {
+                    st.types.remove(&n);
+                }
+            }
         }
         st
     }
 
-    fn exec_stmt(&self, s: &Stmt, mut st: State, returns: &mut Vec<ReturnPoint>) -> State {
+    fn exec_stmt(&self, s: &Stmt, mut st: State, ctx: &mut Ctx) -> State {
         match &s.kind {
             StmtKind::Let { name, init, ty, .. } => {
+                self.record_bounds(init, &st, &mut ctx.in_bounds);
                 let iv = match ty {
                     Some(t) if !t.is_integer() => TOP,
                     _ => self.eval(init, &st).unwrap_or(TOP),
                 };
                 st.set(name, iv);
+                let inferred = match ty {
+                    Some(t) => Some(t.clone()),
+                    None => infer_type(init, &st),
+                };
+                match inferred {
+                    Some(t) => match st.types.get(name) {
+                        Some(existing) if *existing != t => {
+                            st.types.remove(name);
+                        }
+                        _ => {
+                            st.types.insert(name.to_string(), t);
+                        }
+                    },
+                    None => {
+                        st.types.remove(name);
+                    }
+                }
                 st
             }
             StmtKind::Assign { target, value } => {
+                self.record_bounds(target, &st, &mut ctx.in_bounds);
+                self.record_bounds(value, &st, &mut ctx.in_bounds);
                 let iv = self.eval(value, &st).unwrap_or(TOP);
                 match &target.kind {
                     ExprKind::Var(n) => st.set(n, iv),
@@ -613,17 +693,21 @@ impl Analyzer {
                 st
             }
             StmtKind::Return(v) => {
-                returns.push(ReturnPoint { state: st.clone(), expr: v.clone() });
+                if let Some(e) = v {
+                    self.record_bounds(e, &st, &mut ctx.in_bounds);
+                }
+                ctx.returns.push(ReturnPoint { state: st.clone(), expr: v.clone() });
                 st
             }
             StmtKind::If { cond, then_block, else_block } => {
+                self.record_bounds(cond, &st, &mut ctx.in_bounds);
                 let mut then_st = st.clone();
                 self.refine(&mut then_st, cond, true);
-                let after_then = self.exec_block(then_block, then_st, returns);
+                let after_then = self.exec_block(then_block, then_st, ctx);
                 let mut else_st = st;
                 self.refine(&mut else_st, cond, false);
                 let after_else = match else_block {
-                    Some(eb) => self.exec_block(eb, else_st, returns),
+                    Some(eb) => self.exec_block(eb, else_st, ctx),
                     None => else_st,
                 };
                 // A branch that always returns leaves no reachable state.
@@ -638,14 +722,21 @@ impl Analyzer {
                 }
             }
             StmtKind::While { cond, body } => {
+                self.record_bounds(cond, &st, &mut ctx.in_bounds);
                 // Widen what the body may write, then refine by the condition,
                 // which holds at the top of every iteration.
                 let mut body_st = st.clone();
                 for name in written_vars(body) {
                     body_st.set(&name, TOP);
                 }
+                // A counter that only grows keeps its lower bound.
+                if let Some(ind) = ascending_induction(cond, body) {
+                    let lo = st.get(&ind).lo;
+                    let hi = body_st.get(&ind).hi;
+                    body_st.set(&ind, Interval { lo, hi });
+                }
                 self.refine(&mut body_st, cond, true);
-                let _ = self.exec_block(body, body_st, returns);
+                let _ = self.exec_block(body, body_st, ctx);
                 let mut after = st;
                 self.refine(&mut after, cond, false);
                 after
@@ -659,7 +750,7 @@ impl Analyzer {
                             arm_st.set(b, TOP);
                         }
                     }
-                    let after = self.exec_block(&arm.body, arm_st, returns);
+                    let after = self.exec_block(&arm.body, arm_st, ctx);
                     merged = Some(match merged {
                         Some(m) => State::merge(&m, &after),
                         None => after,
@@ -667,8 +758,12 @@ impl Analyzer {
                 }
                 merged.unwrap_or(st)
             }
-            StmtKind::Block(inner) => self.exec_block(inner, st, returns),
-            StmtKind::Expr(_) | StmtKind::Break | StmtKind::Continue => st,
+            StmtKind::Block(inner) => self.exec_block(inner, st, ctx),
+            StmtKind::Expr(e) => {
+                self.record_bounds(e, &st, &mut ctx.in_bounds);
+                st
+            }
+            StmtKind::Break | StmtKind::Continue => st,
         }
     }
 }
@@ -750,6 +845,185 @@ fn collect_written_block(b: &Block, out: &mut Vec<String>) {
                 }
             }
             StmtKind::Block(inner) => collect_written_block(inner, out),
+            _ => {}
+        }
+    }
+}
+
+impl Analyzer {
+    /// Marks every `Index` expression whose index is provably within the
+    /// array's static length at this point.
+    fn record_bounds(&self, e: &Expr, st: &State, out: &mut HashSet<usize>) {
+        match &e.kind {
+            ExprKind::Index(base, idx) => {
+                if let Some(Type::Array(_, n)) = type_of_expr(base, st) {
+                    if let Some(iv) = self.eval(idx, st) {
+                        let lo_ok = matches!(iv.lo, Bound::Int(x) if x >= 0);
+                        let hi_ok = match iv.hi {
+                            Bound::Int(y) => y < n as i64,
+                            Bound::NegInf => true,
+                            Bound::PosInf => false,
+                        };
+                        if lo_ok && hi_ok {
+                            out.insert(e as *const Expr as usize);
+                        }
+                    }
+                }
+                self.record_bounds(base, st, out);
+                self.record_bounds(idx, st, out);
+            }
+            ExprKind::Unary(_, x)
+            | ExprKind::Cast(x, _)
+            | ExprKind::ArrayRepeat(x, _)
+            | ExprKind::Borrow(x, _)
+            | ExprKind::Field(x, _) => self.record_bounds(x, st, out),
+            ExprKind::Binary(_, a, b) => {
+                self.record_bounds(a, st, out);
+                self.record_bounds(b, st, out);
+            }
+            ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => {
+                for a in args {
+                    self.record_bounds(a, st, out);
+                }
+            }
+            ExprKind::MethodCall(base, _, args) => {
+                self.record_bounds(base, st, out);
+                for a in args {
+                    self.record_bounds(a, st, out);
+                }
+            }
+            ExprKind::CallValue(callee, args) => {
+                self.record_bounds(callee, st, out);
+                for a in args {
+                    self.record_bounds(a, st, out);
+                }
+            }
+            ExprKind::StructLit(_, _, fields) => {
+                for (_, v) in fields {
+                    self.record_bounds(v, st, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn type_of_expr(e: &Expr, st: &State) -> Option<Type> {
+    match &e.kind {
+        // A reference is transparent for indexing.
+        ExprKind::Var(n) => match st.types.get(n) {
+            Some(Type::Ref(inner, _)) => Some((**inner).clone()),
+            Some(t) => Some(t.clone()),
+            None => None,
+        },
+        ExprKind::Index(base, _) => match type_of_expr(base, st)? {
+            Type::Array(el, _) => Some(*el),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Types inferred only when certain: a wrong array length here would elide a
+/// needed bounds check.
+fn infer_type(e: &Expr, st: &State) -> Option<Type> {
+    match &e.kind {
+        ExprKind::Int(_) => Some(Type::I64),
+        ExprKind::Float(_) => Some(Type::F64),
+        ExprKind::Str(_) => Some(Type::Str),
+        ExprKind::Bool(_) => Some(Type::Bool),
+        ExprKind::Var(n) => st.types.get(n).cloned(),
+        ExprKind::ArrayLit(els) => {
+            let first = infer_type(els.first()?, st)?;
+            Some(Type::Array(Box::new(first), els.len()))
+        }
+        ExprKind::ArrayRepeat(el, n) => Some(Type::Array(Box::new(infer_type(el, st)?), *n)),
+        ExprKind::Index(base, _) => match infer_type(base, st)? {
+            Type::Array(el, _) => Some(*el),
+            _ => None,
+        },
+        ExprKind::Cast(_, t) => Some(t.clone()),
+        ExprKind::Call(name, _) if name == "len" || name == "str_len" => Some(Type::I64),
+        ExprKind::Unary(_, x) => infer_type(x, st),
+        _ => None,
+    }
+}
+
+/// The loop counter of `while i < bound { ... }` when the body only ever
+/// increases it, so its lower bound is preserved across iterations.
+fn ascending_induction(cond: &Expr, body: &Block) -> Option<String> {
+    let ind = match &cond.kind {
+        ExprKind::Binary(BinOp::Lt, l, _) => match &l.kind {
+            ExprKind::Var(n) => n.clone(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let mut assigns = Vec::new();
+    collect_assigns_block(body, &mut assigns);
+    let mut seen = 0;
+    for (root, value) in &assigns {
+        if root != &ind {
+            continue;
+        }
+        let ok = matches!(&value.kind, ExprKind::Binary(BinOp::Add, l, r)
+            if matches!(&l.kind, ExprKind::Var(n) if n == &ind)
+            && matches!(r.kind, ExprKind::Int(k) if k > 0));
+        if !ok {
+            return None;
+        }
+        seen += 1;
+    }
+    if seen == 0 {
+        None
+    } else {
+        Some(ind)
+    }
+}
+
+fn collect_assigns_block(b: &Block, out: &mut Vec<(String, Expr)>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Assign { target, value } => {
+                if let Some(root) = crate::check::root_name(target) {
+                    out.push((root.to_string(), value.clone()));
+                }
+            }
+            StmtKind::If { then_block, else_block, .. } => {
+                collect_assigns_block(then_block, out);
+                if let Some(eb) = else_block {
+                    collect_assigns_block(eb, out);
+                }
+            }
+            StmtKind::While { body, .. } => collect_assigns_block(body, out),
+            StmtKind::Match { arms, .. } => {
+                for a in arms {
+                    collect_assigns_block(&a.body, out);
+                }
+            }
+            StmtKind::Block(inner) => collect_assigns_block(inner, out),
+            _ => {}
+        }
+    }
+}
+
+fn collect_declared_block(b: &Block, out: &mut Vec<String>) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let { name, .. } => out.push(name.clone()),
+            StmtKind::If { then_block, else_block, .. } => {
+                collect_declared_block(then_block, out);
+                if let Some(eb) = else_block {
+                    collect_declared_block(eb, out);
+                }
+            }
+            StmtKind::While { body, .. } => collect_declared_block(body, out),
+            StmtKind::Match { arms, .. } => {
+                for a in arms {
+                    collect_declared_block(&a.body, out);
+                }
+            }
+            StmtKind::Block(inner) => collect_declared_block(inner, out),
             _ => {}
         }
     }
