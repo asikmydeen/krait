@@ -81,6 +81,24 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
             Item::Fn(_) => {}
             // Generic structs are replaced by their specializations.
             Item::Struct(sd) if !sd.type_params.is_empty() => {}
+            Item::Struct(sd) => {
+                // Fields may mention generic types too: `Vec<String>` in a
+                // non-generic struct must be specialized like anywhere else.
+                let mut sd = sd.clone();
+                for (_, t) in &mut sd.fields {
+                    mono.mono_type(t);
+                }
+                out.items.push(Item::Struct(sd));
+            }
+            Item::Enum(en) => {
+                let mut en = en.clone();
+                for (_, payload) in &mut en.variants {
+                    for t in payload {
+                        mono.mono_type(t);
+                    }
+                }
+                out.items.push(Item::Enum(en));
+            }
             other => out.items.push(other.clone()),
         }
     }

@@ -221,6 +221,8 @@ Progress:
 ## Recently added beyond the milestone checklists
 
 - `for i in a..b` and `for x in array` loops (desugared to `while`).
+- `std::str` (split/join/replace), `std::vec` (sort/contains) and `std::map`
+  (a string-keyed map to i64 over Vec).
 
 ## Blocked items (this environment)
 
