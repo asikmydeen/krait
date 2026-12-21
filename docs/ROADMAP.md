@@ -270,6 +270,9 @@ Progress:
 - `[link] libs = "..."` in `krait.toml`, so a package declares the C libraries
   it needs instead of passing `--link` on every build.
 
+- `exec(cmd)` / `exec_status(cmd)` for running subprocesses, plus `assert` and
+  `stdin_read_all`.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

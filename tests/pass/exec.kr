@@ -1,0 +1,7 @@
+fn main() {
+    let out = exec("echo hello");
+    println(str_len(out));
+    print(out);
+    println(exec_status("exit 3"));
+    println(exec_status("true"));
+}

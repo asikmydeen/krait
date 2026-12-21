@@ -444,6 +444,7 @@ growable, heap-allocated string with move semantics.
 | `env(name)` | `String` (empty when unset) |
 | `stdin_read_all()` | `String` - everything left on stdin |
 | `assert(cond, msg)` | `()` - runtime error with `msg` when `cond` is false |
+| `exec(cmd)` `exec_status(cmd)` | `String` (stdout) / `i64` (exit status) - runs `cmd` with `sh -c` |
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
 | `read_line()` | `String` (no trailing newline) |
 | `ptr_offset(p, bytes)` `ptr_read_i64(p)` `ptr_read_ptr(p)` `ptr_read_str(p)` | unsafe reads through a `Ptr` |

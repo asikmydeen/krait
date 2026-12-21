@@ -329,6 +329,7 @@ fn prelude(opts: &COptions) -> String {
     let src = c_string(&opts.source_name);
     let mut s = String::new();
     s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n");
+    s.push_str("#include <sys/wait.h>\n");
     if opts.parallel {
         s.push_str("#include <pthread.h>\n#include <unistd.h>\n");
     }
@@ -495,6 +496,32 @@ fn prelude(opts: &COptions) -> String {
          \x20   const char* c = (const char*)p;\n\
          \x20   krait_str s = { c, c ? (int64_t)strlen(c) : 0 };\n\
          \x20   return s;\n\
+         }\n\
+         static char* krait_cmd(krait_str cmd) {\n\
+         \x20   char* p = (char*)malloc((size_t)cmd.len + 1);\n\
+         \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   memcpy(p, cmd.ptr, (size_t)cmd.len);\n\
+         \x20   p[cmd.len] = 0;\n\
+         \x20   return p;\n\
+         }\n\
+         static krait_string krait_exec(krait_str cmd) {\n\
+         \x20   char* p = krait_cmd(cmd);\n\
+         \x20   FILE* f = popen(p, \"r\");\n\
+         \x20   free(p);\n\
+         \x20   if (!f) return krait_string_new();\n\
+         \x20   krait_string s = krait_string_new();\n\
+         \x20   char buf[65536];\n\
+         \x20   size_t n;\n\
+         \x20   while ((n = fread(buf, 1, sizeof buf, f)) > 0) s = krait_string_push(s, buf, (int64_t)n);\n\
+         \x20   pclose(f);\n\
+         \x20   return s;\n\
+         }\n\
+         static int64_t krait_exec_status(krait_str cmd) {\n\
+         \x20   char* p = krait_cmd(cmd);\n\
+         \x20   int rc = system(p);\n\
+         \x20   free(p);\n\
+         \x20   if (rc == -1) return -1;\n\
+         \x20   return (int64_t)WEXITSTATUS(rc);\n\
          }\n\
          static krait_string krait_stdin_read_all(void) {\n\
          \x20   krait_string s = krait_string_new();\n\
@@ -822,6 +849,7 @@ fn is_effectful_builtin(name: &str) -> bool {
     matches!(
         name,
         "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count" | "env" | "stdin_read_all"
+            | "exec" | "exec_status"
     )
 }
 
@@ -1031,6 +1059,8 @@ impl<'a> CGen<'a> {
                 "arg_count" | "arg" => if name == "arg" { Type::Str } else { Type::I64 },
                 "file_read" | "read_line" | "format" | "env" | "stdin_read_all" => Type::String,
                 "assert" => Type::Unit,
+                "exec" => Type::String,
+                "exec_status" => Type::I64,
                 "buffer_filled" => {
                     let t = if let Some(a) = args.get(1) { self.type_of(a) } else { Type::Never };
                     Type::App("Buffer".to_string(), vec![if t == Type::IntLit { Type::I64 } else { t }])
@@ -1997,6 +2027,14 @@ impl<'a> CGen<'a> {
                 Ok(format!("(({}) == NULL)", c))
             }
             "stdin_read_all" => Ok("krait_stdin_read_all()".to_string()),
+            "exec" => {
+                let c = self.expr_str(&args[0])?;
+                Ok(format!("krait_exec({})", c))
+            }
+            "exec_status" => {
+                let c = self.expr_str(&args[0])?;
+                Ok(format!("krait_exec_status({})", c))
+            }
             "assert" => {
                 let c = self.expr(&args[0], Some(&Type::Bool))?;
                 let m = self.expr_str(&args[1])?;

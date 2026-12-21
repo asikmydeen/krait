@@ -1152,6 +1152,14 @@ impl<'a> Interp<'a> {
                 }
             }
             ("env", [Value::Str(n)]) => Ok(Value::OwnedStr(std::env::var(n).unwrap_or_default())),
+            ("exec", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(cmd).output() {
+                Ok(out) => Ok(Value::OwnedStr(String::from_utf8_lossy(&out.stdout).to_string())),
+                Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot run `{}`: {}", cmd, e))),
+            },
+            ("exec_status", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(cmd).status() {
+                Ok(st) => Ok(Value::Int(st.code().unwrap_or(-1) as i64)),
+                Err(_) => Ok(Value::Int(-1)),
+            },
             ("stdin_read_all", []) => {
                 let mut buf = String::new();
                 match std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf) {

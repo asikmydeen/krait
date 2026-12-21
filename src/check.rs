@@ -648,6 +648,8 @@ impl<'a> FnCtx<'a> {
             }
             "env" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
             "stdin_read_all" => return self.string_builtin(name, args, span, &[], Type::String),
+            "exec" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
+            "exec_status" => return self.string_builtin(name, args, span, &[Type::Str], Type::I64),
             "assert" => return self.string_builtin(name, args, span, &[Type::Bool, Type::Str], Type::Unit),
             "arg_count" => return self.string_builtin(name, args, span, &[], Type::I64),
             "arg" => return self.string_builtin(name, args, span, &[Type::I64], Type::Str),
