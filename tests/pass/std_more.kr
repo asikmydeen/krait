@@ -22,11 +22,11 @@ fn main() {
     println(ls.get(1));
 
     let mut set = std::set::new();
-    std::set::insert(&mut set, str_from("x"));
-    std::set::insert(&mut set, str_from("y"));
-    std::set::insert(&mut set, str_from("x"));
-    println(std::set::len(&set));
+    set.insert(str_from("x"));
+    set.insert(str_from("y"));
+    set.insert(str_from("x"));
+    println(set.len());
     let x = str_from("x");
-    println(std::set::contains(&set, &x));
-    println(std::set::key_at(&set, 1));
+    println(set.contains(&x));
+    println(set.key_at(1));
 }

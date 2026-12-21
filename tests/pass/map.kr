@@ -2,16 +2,16 @@ mod std;
 
 fn main() {
     let mut m = std::map::new();
-    std::map::insert(&mut m, str_from("a"), 1);
-    std::map::insert(&mut m, str_from("b"), 2);
-    std::map::insert(&mut m, str_from("a"), 10);
-    println(std::map::len(&m));
+    m.insert(str_from("a"), 1);
+    m.insert(str_from("b"), 2);
+    m.insert(str_from("a"), 10);
+    println(m.len());
     let a = str_from("a");
     let b = str_from("b");
     let c = str_from("c");
-    println(std::map::get(&m, &a));
-    println(std::map::get(&m, &b));
-    println(std::map::contains(&m, &c));
-    println(std::map::key_at(&m, 1));
-    println(std::map::value_at(&m, 1));
+    println(m.get(&a));
+    println(m.get(&b));
+    println(m.contains(&c));
+    println(m.key_at(1));
+    println(m.value_at(1));
 }

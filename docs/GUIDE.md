@@ -377,8 +377,8 @@ file argument.
 |---|---|
 | `std::vec` | `Vec<T>`: `new<T>(cap, seed)` and methods `len`, `capacity`, `is_empty`, `get`, `set`, `push`, `pop`; on `Vec<i64>`: `sort`, `contains`, `index_of`, `remove_at`, `reverse`, `min`, `max`, `sum`, `each`, `map`, `filter`, `fold` |
 | `std::str` | split, join, replace, starts_with, ends_with, repeat, pad_left, lines |
-| `std::map` | a string-keyed map to i64: new, len, contains, get, insert, key_at, value_at |
-| `std::set` | a string set: new, insert, contains, len, key_at |
+| `std::map` | a string-keyed map to i64: `new()` plus methods len, contains, get, insert, key_at, value_at |
+| `std::set` | a string set: `new()` plus methods insert, contains, len, key_at |
 | `std::result` | `Maybe<T>`, `Result<T, E>`, is_yes, is_ok |
 | `std::path` | join, basename, dirname, extension |
 | `std::fs` | read_lines, write_lines |
@@ -390,8 +390,8 @@ fn main() {
     let parts = std::str::split(str_from("a,b,c"), ",");
     println(parts.len());
     let mut m = std::map::new();
-    std::map::insert(&mut m, str_from("k"), 1);
-    println(std::map::len(&m));
+    m.insert(str_from("k"), 1);
+    println(m.len());
 }
 ```
 

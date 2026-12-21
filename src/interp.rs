@@ -785,39 +785,10 @@ impl<'a> Interp<'a> {
                 if let Some(v @ Value::Closure(_)) = env.get(name).cloned() {
                     return self.invoke_closure(v, args, env, e.span);
                 }
-                let mut vals = Vec::with_capacity(args.len());
-                let mut writeback: Vec<(&'x Expr, Rc<RefCell<Value>>)> = Vec::new();
-                // A reference variable passed to a reference parameter is
-                // forwarded as the reference itself, not its referent.
-                for (arg_i, a) in args.iter().enumerate() {
-                    let wants_ref =
-                        self.ref_params.get(name.as_str()).and_then(|p| p.get(arg_i)).copied().unwrap_or(false);
-                    if wants_ref {
-                        if let ExprKind::Var(n) = &a.kind {
-                            if let Some(v @ Value::Ref(_)) = env.get(n) {
-                                vals.push(v.clone());
-                                continue;
-                            }
-                        }
-                    }
-                    match &a.kind {
-                        ExprKind::Borrow(place, m) => {
-                            let v = self.eval(place, env)?;
-                            let cell = Rc::new(RefCell::new(v));
-                            if *m {
-                                writeback.push((place.as_ref(), cell.clone()));
-                            }
-                            vals.push(Value::Ref(cell));
-                        }
-                        _ => vals.push(self.eval(a, env)?),
-                    }
-                }
+                let (mut vals, writeback) = self.eval_args(args, env, Some(name.as_str()))?;
                 coerce_str_args(name, &mut vals);
                 let result = self.call_or_builtin(name, vals, e.span)?;
-                for (place, cell) in writeback {
-                    let v = cell.borrow().clone();
-                    self.assign(place, v, env)?;
-                }
+                self.write_back(writeback, env)?;
                 Ok(result)
             }
             ExprKind::MethodCall(base, method, args) => {
@@ -842,27 +813,27 @@ impl<'a> Interp<'a> {
                         return Err(self.err(e.span, ErrorKind::Type, format!("type `{}` has no method `{}`", type_name, method)));
                     }
                 };
-                let mut vals = Vec::with_capacity(args.len() + 1);
+                let (rest, writeback) = self.eval_args(args, env, None)?;
+                let mut vals = Vec::with_capacity(rest.len() + 1);
                 match self_ty {
                     Some(Type::Ref(_, want_mut)) => {
                         let cell = Rc::new(RefCell::new(base_val));
                         vals.push(Value::Ref(cell.clone()));
-                        for a in args {
-                            vals.push(self.eval(a, env)?);
-                        }
+                        vals.extend(rest);
                         let r = self.call(&fn_name, vals, e.span)?;
                         if want_mut {
                             let v = cell.borrow().clone();
                             self.assign(base, v, env)?;
                         }
+                        self.write_back(writeback, env)?;
                         Ok(r)
                     }
                     _ => {
                         vals.push(base_val);
-                        for a in args {
-                            vals.push(self.eval(a, env)?);
-                        }
-                        self.call(&fn_name, vals, e.span)
+                        vals.extend(rest);
+                        let r = self.call(&fn_name, vals, e.span)?;
+                        self.write_back(writeback, env)?;
+                        Ok(r)
                     }
                 }
             }
@@ -1333,6 +1304,58 @@ impl<'a> Interp<'a> {
 }
 
 impl<'a> Interp<'a> {
+    /// Evaluates call arguments: `&place` becomes a shared cell, `&mut place`
+    /// a cell written back after the call, and reference variables are
+    /// forwarded as references.
+    fn eval_args<'x>(
+        &mut self,
+        args: &'x [Expr],
+        env: &mut Env<'x>,
+        callee: Option<&str>,
+    ) -> Result<(Vec<Value>, Vec<(&'x Expr, Rc<RefCell<Value>>)>), RuntimeError> {
+        let mut vals = Vec::with_capacity(args.len());
+        let mut writeback: Vec<(&'x Expr, Rc<RefCell<Value>>)> = Vec::new();
+        for (arg_i, a) in args.iter().enumerate() {
+            let wants_ref = callee
+                .and_then(|c| self.ref_params.get(c))
+                .and_then(|p| p.get(arg_i))
+                .copied()
+                .unwrap_or(false);
+            if wants_ref {
+                if let ExprKind::Var(n) = &a.kind {
+                    if let Some(v @ Value::Ref(_)) = env.get(n) {
+                        vals.push(v.clone());
+                        continue;
+                    }
+                }
+            }
+            match &a.kind {
+                ExprKind::Borrow(place, m) => {
+                    let v = self.eval(place, env)?;
+                    let cell = Rc::new(RefCell::new(v));
+                    if *m {
+                        writeback.push((place.as_ref(), cell.clone()));
+                    }
+                    vals.push(Value::Ref(cell));
+                }
+                _ => vals.push(self.eval(a, env)?),
+            }
+        }
+        Ok((vals, writeback))
+    }
+
+    fn write_back<'x>(
+        &mut self,
+        writeback: Vec<(&'x Expr, Rc<RefCell<Value>>)>,
+        env: &mut Env<'x>,
+    ) -> Result<(), RuntimeError> {
+        for (place, cell) in writeback {
+            let v = cell.borrow().clone();
+            self.assign(place, v, env)?;
+        }
+        Ok(())
+    }
+
     fn invoke_closure<'x>(
         &mut self,
         f: Value,

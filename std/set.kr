@@ -8,18 +8,20 @@ fn new() -> Set {
     return Set { m: std::map::new() };
 }
 
-fn insert(s: &mut Set, key: String) {
-    std::map::insert(&mut s.m, key, 1);
-}
+impl Set {
+    fn insert(&mut self, key: String) {
+        self.m.insert(key, 1);
+    }
 
-fn contains(s: &Set, key: &String) -> bool {
-    return std::map::contains(&s.m, key);
-}
+    fn contains(&self, key: &String) -> bool {
+        return self.m.contains(key);
+    }
 
-fn len(s: &Set) -> i64 {
-    return std::map::len(&s.m);
-}
+    fn len(&self) -> i64 {
+        return self.m.len();
+    }
 
-fn key_at(s: &Set, i: i64) -> String {
-    return std::map::key_at(&s.m, i);
+    fn key_at(&self, i: i64) -> String {
+        return self.m.key_at(i);
+    }
 }

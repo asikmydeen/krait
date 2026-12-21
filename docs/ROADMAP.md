@@ -282,7 +282,9 @@ Progress:
 
 - `std::vec` migrated to methods: generic container operations in
   `impl<T> Vec<T>` and numeric ones in `impl Vec<i64>` (`new` stays a free
-  function since it needs the element type argument).
+  function since it needs the element type argument). `std::map` and
+  `std::set` followed the same pattern. Method-call arguments now go through
+  the same borrow machinery as plain calls.
 
 ## Blocked items (this environment)
 
