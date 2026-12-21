@@ -18,7 +18,7 @@ fn len(m: &Map) -> i64 {
     return std::vec::len<String>(&m.keys);
 }
 
-fn contains(m: &Map, key: String) -> bool {
+fn contains(m: &Map, key: &String) -> bool {
     let mut i = 0;
     while i < len(m) {
         if str_eq(std::vec::get<String>(&m.keys, i), key) {
@@ -29,7 +29,7 @@ fn contains(m: &Map, key: String) -> bool {
     return false;
 }
 
-fn get(m: &Map, key: String) -> i64 {
+fn get(m: &Map, key: &String) -> i64 {
     let mut i = 0;
     while i < len(m) {
         if str_eq(std::vec::get<String>(&m.keys, i), key) {

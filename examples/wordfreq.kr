@@ -2,42 +2,9 @@
 //
 //   krait run examples/wordfreq.kr examples/sample.txt
 //
-// There is no map type yet, so the table is a fixed-capacity array with
-// linear-scan lookup. It becomes a HashMap once generics land (M2).
-//
-// Note: user functions take arguments by value, so helpers here are only
-// given fresh temporaries. Reference parameters (M2) will remove that
-// restriction.
+// Uses the standard library: a heap string, Vec and the string-keyed map.
 
-struct Entry {
-    word: String,
-    count: i64,
-}
-
-// Offset of the first separator in `s`, or -1. Takes `s` by value: callers
-// pass a temporary slice.
-fn next_sep(s: String) -> i64 {
-    let mut best = -1;
-    best = min_pos(best, str_find(s, " "));
-    best = min_pos(best, str_find(s, "\n"));
-    best = min_pos(best, str_find(s, "\t"));
-    best = min_pos(best, str_find(s, "\r"));
-    best = min_pos(best, str_find(s, "."));
-    best = min_pos(best, str_find(s, ","));
-    best = min_pos(best, str_find(s, "!"));
-    best = min_pos(best, str_find(s, "?"));
-    return best;
-}
-
-fn min_pos(a: i64, b: i64) -> i64 {
-    if a < 0 {
-        return b;
-    }
-    if b < 0 {
-        return a;
-    }
-    return min(a, b);
-}
+mod std;
 
 fn main() {
     if arg_count() < 2 {
@@ -49,59 +16,27 @@ fn main() {
         println(format("no such file: {}", [str_from(path)]));
         return;
     }
+
     let text = file_read(path);
-    let n = str_len(text);
-    let cap = 128;
-    let mut entries = [Entry { word: str_new(), count: 0 }; 128];
-    let mut used = 0;
-    let mut words = 0;
+    let words = std::str::split(text, " ");
+    let mut counts = std::map::new();
     let mut i = 0;
-
-    while i < n {
-        while i < n && next_sep(str_slice(text, i, n)) == 0 {
-            i = i + 1;
-        }
-        if i >= n {
-            break;
-        }
-        let mut j = next_sep(str_slice(text, i, n));
-        if j < 0 {
-            j = n - i;
-        }
-        let w = str_slice(text, i, i + j);
-        words = words + 1;
-        i = i + j;
-
-        let mut found = -1;
-        let mut k = 0;
-        while k < used {
-            if str_eq(entries[k].word, w) {
-                found = k;
+    while i < std::vec::len<String>(&words) {
+        let w = str_trim(std::vec::get<String>(&words, i));
+        if str_len(w) > 0 {
+            let mut c = 0;
+            if std::map::contains(&counts, &w) {
+                c = std::map::get(&counts, &w);
             }
-            k = k + 1;
+            std::map::insert(&mut counts, w, c + 1);
         }
-        if found >= 0 {
-            entries[found].count = entries[found].count + 1;
-        } else if used < cap {
-            entries[used] = Entry { word: w, count: 1 };
-            used = used + 1;
-        }
+        i = i + 1;
     }
 
-    let mut top = 0;
-    let mut k = 1;
-    while k < used {
-        if entries[k].count > entries[top].count {
-            top = k;
-        }
+    println(format("unique: {}", [int_to_str(std::map::len(&counts))]));
+    let mut k = 0;
+    while k < std::map::len(&counts) {
+        println(format("{}: {}", [std::map::key_at(&counts, k), int_to_str(std::map::value_at(&counts, k))]));
         k = k + 1;
-    }
-
-    println(format("file: {}", [str_from(path)]));
-    println(format("bytes: {}", [int_to_str(n)]));
-    println(format("words: {}", [int_to_str(words)]));
-    println(format("unique: {}", [int_to_str(used)]));
-    if used > 0 {
-        println(format("top: {} ({} times)", [entries[top].word, int_to_str(entries[top].count)]));
     }
 }

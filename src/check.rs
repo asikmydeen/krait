@@ -59,6 +59,8 @@ struct FnCtx<'a> {
     scopes: Vec<HashMap<String, VarInfo>>,
     /// Active borrows: (root variable, mutable, scope depth when created).
     borrows: Vec<(String, bool, usize)>,
+    /// Integer literal values by source position, for range checking.
+    literal_at: HashMap<(usize, usize), i64>,
     ret: Type,
     errors: Vec<CheckError>,
     in_loop: usize,
@@ -217,7 +219,10 @@ impl<'a> FnCtx<'a> {
 
     fn expr_inner(&mut self, e: &Expr) -> Type {
         match &e.kind {
-            ExprKind::Int(_) => Type::IntLit,
+            ExprKind::Int(n) => {
+                self.literal_at.insert((e.span.line, e.span.col), *n);
+                Type::IntLit
+            }
             ExprKind::Float(_) => Type::F64,
             ExprKind::Str(_) => Type::Str,
             ExprKind::Bool(_) => Type::Bool,
@@ -259,6 +264,9 @@ impl<'a> FnCtx<'a> {
             }
             ExprKind::Unary(op, inner) => {
                 let t = self.expr(inner);
+                if let (UnOp::Neg, ExprKind::Int(n)) = (op, &inner.kind) {
+                    self.literal_at.insert((e.span.line, e.span.col), n.wrapping_neg());
+                }
                 match op {
                     UnOp::Neg => {
                         if !t.is_numeric() && t != Type::Never {
@@ -931,6 +939,30 @@ impl<'a> FnCtx<'a> {
         if !compatible(actual, expected) {
             self.err(span, format!("{}: expected `{}`, found `{}`", what, expected, actual));
         }
+        if *actual == Type::IntLit {
+            if let Some(v) = self.literal_at.get(&(span.line, span.col)).copied() {
+                self.check_literal_range(v, expected, span);
+            }
+        }
+    }
+
+    /// Rejects an integer literal that does not fit the target type.
+    fn check_literal_range(&mut self, value: i64, expected: &Type, span: Span) {
+        let (lo, hi) = match expected {
+            Type::I8 => (-128, 127),
+            Type::I16 => (-32768, 32767),
+            Type::I32 => (-2147483648, 2147483647),
+            Type::I64 => (i64::MIN, i64::MAX),
+            Type::U8 => (0, 255),
+            Type::U16 => (0, 65535),
+            Type::U32 => (0, 4294967295),
+            // The lexer only produces i64-sized literals.
+            Type::U64 => (0, i64::MAX),
+            _ => return,
+        };
+        if value < lo || value > hi {
+            self.err(span, format!("literal {} does not fit in `{}`", value, expected));
+        }
     }
 
     fn block(&mut self, b: &Block) {
@@ -1517,6 +1549,7 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                 checked: &checked,
                 scopes: vec![HashMap::new()],
                 borrows: Vec::new(),
+                literal_at: HashMap::new(),
                 ret: f.ret.clone(),
                 errors: Vec::new(),
                 in_loop: 0,

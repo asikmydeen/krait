@@ -222,7 +222,13 @@ Progress:
 
 - `for i in a..b` and `for x in array` loops (desugared to `while`).
 - `std::str` (split/join/replace), `std::vec` (sort/contains) and `std::map`
-  (a string-keyed map to i64 over Vec).
+  (a string-keyed map to i64 over Vec, read functions borrowing `&String`).
+- Integer literal range checking: `let x: u8 = 300;` is now an error.
+- `examples/wordfreq.kr` rewritten on the standard library.
+
+Known gap: there is no `String` -> `str` coercion (a `String` cannot be passed
+where a `str` is expected), which the standard library works around by taking
+`&String` for read-only keys.
 
 ## Blocked items (this environment)
 

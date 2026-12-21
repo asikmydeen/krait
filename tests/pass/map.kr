@@ -6,9 +6,12 @@ fn main() {
     std::map::insert(&mut m, str_from("b"), 2);
     std::map::insert(&mut m, str_from("a"), 10);
     println(std::map::len(&m));
-    println(std::map::get(&m, str_from("a")));
-    println(std::map::get(&m, str_from("b")));
-    println(std::map::contains(&m, str_from("c")));
+    let a = str_from("a");
+    let b = str_from("b");
+    let c = str_from("c");
+    println(std::map::get(&m, &a));
+    println(std::map::get(&m, &b));
+    println(std::map::contains(&m, &c));
     println(std::map::key_at(&m, 1));
     println(std::map::value_at(&m, 1));
 }
