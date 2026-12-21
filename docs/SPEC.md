@@ -446,6 +446,9 @@ fn f(x: i64) -> i64
   `x <= y - 1`), and refining `x != 0` tightens an interval that touches
   zero (`x >= 0 && x != 0` becomes `x >= 1`). Non-strict assumptions never
   prove strict conclusions.
+- `krait check --require-proved` (also `krait build --require-proved`) turns
+  any `ensures` clause or call obligation that is only `runtime-checked` into
+  a compile error with code `E_UNPROVED_CONTRACT`.
 - **Modular preconditions**: at each call to a function with `requires`, the
   compiler checks the precondition against the caller's abstract state. It
   reports a `caller -> callee call` obligation in `krait contracts`: `proved`

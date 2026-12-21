@@ -520,6 +520,35 @@ else
     fi
 fi
 
+# --require-proved: every ensures and every call-site precondition must be
+# statically discharged.
+Check
+total=$((total + 1))
+if ! "$BIN" check --require-proved tests/pass/features.kr >/dev/null 2>&1; then
+    echo "FAIL (check --require-proved should pass for a fully proved file)"
+    fail=$((fail + 1))
+fi
+total=$((total + 1))
+"$BIN" check --require-proved tests/pass/smt_contracts.kr >/dev/null 2>&1
+rp_code=$?
+if [ "$solver_ok" -eq 1 ]; then
+    if [ "$rp_code" -ne 0 ]; then
+        echo "FAIL (--require-proved should pass with an SMT solver, got $rp_code)"
+        fail=$((fail + 1))
+    fi
+else
+    if [ "$rp_code" -ne 1 ]; then
+        echo "FAIL (--require-proved should reject unproved clauses, got $rp_code)"
+        fail=$((fail + 1))
+    fi
+fi
+total=$((total + 1))
+rp_json=$("$BIN" check --json --require-proved tests/fail/invariant_unsound.kr 2>/dev/null)
+if ! printf '%s' "$rp_json" | grep -q '"code":"E_UNPROVED_CONTRACT"'; then
+    echo "FAIL (--require-proved JSON diagnostic)"
+    fail=$((fail + 1))
+fi
+
 # Modular preconditions: calls whose preconditions are proved are reported, and
 # a call with a provably false precondition is a compile error.
 total=$((total + 1))

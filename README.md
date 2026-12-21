@@ -106,7 +106,7 @@ python3 tests/fuzz.py --runs 100     # random differential fuzzing
 python3 tests/prove_fuzz.py --runs 100   # prover soundness fuzzing
 ```
 
-Latest snapshot: `tests/run.sh` passes 358 checks, the Linux container check
+Latest snapshot: `tests/run.sh` passes 361 checks, the Linux container check
 matches 73/73 programs, the differential fuzzer agrees, and the native build is
 at hand-written C `-O2` parity (1.0x) with the default checked build except
 `fib` at 1.4x, and faster than C with `--memoize --parallel` (0.1x `fib`, 0.4x

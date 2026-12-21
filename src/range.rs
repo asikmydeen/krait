@@ -2014,6 +2014,96 @@ mod tests {
     }
 
     #[test]
+    fn linear_prover_is_sound() {
+        // When a small concrete assignment satisfies every constraint, the
+        // prover must never claim the system is infeasible.
+let mut rng = Rng(0xabcdef123456789);
+        for _ in 0..3000 {
+            let nvars = 2 + (rng.next() % 2) as usize;
+            let ncons = 1 + (rng.next() % 4) as usize;
+            let mut constraints: Vec<Lin> = Vec::new();
+            for _ in 0..ncons {
+                let mut coeffs = std::collections::BTreeMap::new();
+                for v in 0..nvars {
+                    let c = rng.range(-3, 4) as i128;
+                    if c != 0 {
+                        coeffs.insert(format!("x{}", v), c);
+                    }
+                }
+                if coeffs.is_empty() {
+                    continue;
+                }
+                let k = rng.range(-5, 6) as i128;
+                constraints.push(Lin { constant: k, coeffs });
+            }
+            if constraints.is_empty() {
+                continue;
+            }
+            let sat = |vals: &[i128]| -> bool {
+                constraints.iter().all(|c| {
+                    let mut v = c.constant;
+                    for (name, coef) in &c.coeffs {
+                        let idx: usize = name[1..].parse().unwrap();
+                        v += coef * vals[idx];
+                    }
+                    v <= 0
+                })
+            };
+            let mut witness = false;
+            'search: for a in -6..=6i128 {
+                for b in -6..=6i128 {
+                    let vals = [a, b, 0];
+                    if sat(&vals) {
+                        witness = true;
+                        break 'search;
+                    }
+                    if nvars > 2 {
+                        for c in -6..=6i128 {
+                            let vals = [a, b, c];
+                            if sat(&vals) {
+                                witness = true;
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+            }
+            if witness {
+                assert!(
+                    !linear_infeasible(&constraints),
+                    "linear prover claimed infeasible though a solution exists: {:?}",
+                    constraints
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn linear_prover_finds_contradictions() {
+        // x - y + 1 <= 0 (x < y) and y - x <= 0 (y <= x) cannot both hold.
+let mut coeffs1 = std::collections::BTreeMap::new();
+        coeffs1.insert("x".to_string(), 1i128);
+        coeffs1.insert("y".to_string(), -1i128);
+        let mut coeffs2 = std::collections::BTreeMap::new();
+        coeffs2.insert("y".to_string(), 1i128);
+        coeffs2.insert("x".to_string(), -1i128);
+        let constraints = vec![
+            Lin { constant: 1, coeffs: coeffs1 },
+            Lin { constant: 0, coeffs: coeffs2.clone() },
+        ];
+        assert!(linear_infeasible(&constraints));
+        // With a looser first constraint (x <= y) it is satisfiable.
+let mut coeffs3 = std::collections::BTreeMap::new();
+        coeffs3.insert("x".to_string(), 1i128);
+        coeffs3.insert("y".to_string(), -1i128);
+        let constraints2 = vec![
+            Lin { constant: 0, coeffs: coeffs3 },
+            Lin { constant: 0, coeffs: coeffs2 },
+        ];
+        assert!(!linear_infeasible(&constraints2));
+    }
+
+    #[test]
     fn unbounded_intervals_are_sound() {
         let top = TOP;
         // Dividing an unbounded interval by a negative constant stays top.

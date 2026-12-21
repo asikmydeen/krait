@@ -455,6 +455,13 @@ Progress:
       so they cannot overflow it (they made `b >= a + 1` from `a < b` fail
       before). Non-strict assumptions never prove strict conclusions.
       tests/pass/integer_contracts.kr plus a non-strict negative check.
+- [x] `--require-proved` verification gate for `krait check` and `krait build`:
+  every `ensures` clause and every call-site precondition obligation must be
+  statically proved, otherwise diagnostics with code
+  `E_UNPROVED_CONTRACT` and exit 1.
+- [x] Randomized soundness unit tests for the Fourier-Motzkin prover
+  (`cargo test`: systems with a brute-force solution must never be reported
+  infeasible).
 - [x] Prover soundness fuzzer (`tests/prove_fuzz.py`): generates random
       functions with contracts, asks `krait contracts --json` which clauses are
       reported `proved`, then compiles and runs the program on random inputs and

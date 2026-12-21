@@ -13,8 +13,8 @@ krait run [<file.kr>] [--no-check] [--stats]
 krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
                   [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"]
                   [--memoize] [--parallel] [--link <lib>]
-                  [--target <triple>] [--static]
-krait check [<file.kr>] [--json]
+                  [--target <triple>] [--static] [--require-proved]
+krait check [<file.kr>] [--json] [--require-proved]
 krait contracts [<file.kr>] [--json]
 krait fmt <file.kr> [--write]
 krait doc <file.kr> [--out <dir>]
@@ -116,10 +116,10 @@ Fields: `file`, `line`, `col` (1-based), `phase` (`load`, `mono`, `check`,
 
 Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
 `E_BORROW`, `E_LITERAL_RANGE`, `E_UNKNOWN_NAME`, `E_DUPLICATE`, `E_ARITY`,
-`E_UNRESOLVED`, `E_UNSUPPORTED`, `E_LOAD`, `E_MONO`, `E_CHECK`, `E_CODEGEN`, and
-run-time codes `E_RUNTIME_TYPE`, `E_RUNTIME_BOUNDS`, `E_RUNTIME_DIV_ZERO`,
-`E_RUNTIME_OVERFLOW`, `E_RUNTIME_CONTRACT`, `E_RUNTIME_STACK`,
-`E_RUNTIME_UNSUPPORTED`.
+`E_UNRESOLVED`, `E_UNSUPPORTED`, `E_UNPROVED_CONTRACT`, `E_LOAD`, `E_MONO`,
+`E_CHECK`, `E_CODEGEN`, and run-time codes `E_RUNTIME_TYPE`,
+`E_RUNTIME_BOUNDS`, `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_OVERFLOW`,
+`E_RUNTIME_CONTRACT`, `E_RUNTIME_STACK`, `E_RUNTIME_UNSUPPORTED`.
 
 ### `krait check --watch [<file.kr>] [--max-checks N] [--json]`
 

@@ -34,13 +34,13 @@ usage:
   krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
                     [--memoize] [--parallel] [--link <lib>]
-                    [--target <triple>] [--static]
+                    [--target <triple>] [--static] [--require-proved]
   krait lsp                             start the language server on stdio
   krait bind <header.h> [--only a,b] [--out file.kr]   emit extern fn declarations
   krait doc <file.kr> [--out <dir>]     render documentation from /// and //! comments
   krait fmt <file.kr> [--write]
   krait test [<file.kr>] [--json]       run every zero-argument `test_*` function
-  krait check <file.kr> [--json]
+  krait check <file.kr> [--json] [--require-proved]
   krait contracts <file.kr>
 ";
 
@@ -257,6 +257,28 @@ fn main() -> ExitCode {
         Ok(c) => c,
         Err(code) => return code,
     };
+
+    // --require-proved: every ensures clause and every call-site precondition
+    // must be discharged statically (not left to run time).
+    if args.iter().any(|a| a == "--require-proved") && (cmd == "check" || cmd == "build") {
+        let mut unproved = 0usize;
+        for r in &checked.reports {
+            if matches!(r.status, ContractStatus::Runtime) && r.kind != "requires" {
+                unproved += 1;
+                emit(
+                    json,
+                    &file,
+                    r.span.line,
+                    r.span.col,
+                    "verify",
+                    &format!("contract not proved: {} {} `{}`", r.fn_name, r.kind, r.text),
+                );
+            }
+        }
+        if unproved > 0 {
+            return ExitCode::from(1);
+        }
+    }
 
     match cmd.as_str() {
         "test" => {
@@ -606,6 +628,9 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
     }
     if msg.contains("does not fit in") {
         return "E_LITERAL_RANGE";
+    }
+    if msg.starts_with("contract not proved") {
+        return "E_UNPROVED_CONTRACT";
     }
     if msg.contains("borrow") {
         return "E_BORROW";
