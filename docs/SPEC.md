@@ -683,7 +683,9 @@ preserving short-circuit evaluation.
   immediately.
 - **Packages**: path dependencies only (no registry, no transitive
   dependencies).
-- **Verification**: contracts are proved by interval analysis plus a small
-  linear-arithmetic prover; no SMT backend, no mechanized soundness proof.
+- **Verification**: contracts are proved by interval analysis, a small
+  linear-arithmetic prover, and an optional external SMT solver (used when
+  `KRAIT_SMT` names a solver or `z3` is on `PATH`); no mechanized soundness
+  proof.
 - **Targets**: cross-compiling to Linux from macOS needs a Linux toolchain;
   running the non-native macOS architecture needs Rosetta.

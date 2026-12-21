@@ -468,6 +468,8 @@ The differential fuzzer can help minimize (seed + program is printed on failure)
 - A contract that should be proved is only `runtime-checked` - check the rule with
   `krait contracts x.kr`; try `--json`; add loop invariants for loops; remember
   non-strict assumptions do not imply strict conclusions.
+  For nonlinear arithmetic, set `KRAIT_SMT=/path/to/z3` (or have `z3` on
+  `PATH`); the rule then reports `proved: smt`.
 - A memory leak - run `leaks --atExit -- /tmp/program` on a native build; look for
   missing drops (temporaries at borrowing positions, values consumed inside
 `&&`/`||`, etc.).

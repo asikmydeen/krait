@@ -48,7 +48,7 @@ def gen_program(rng):
     """Generates a function whose body and contract are correlated most of the
     time (so the prover has something to prove) and random otherwise (so it
     meets odd clauses it must not prove)."""
-    shape = rng.randrange(6)
+    shape = rng.randrange(8)
     k = rng.randint(1, 5)
 
     if shape == 0:
@@ -76,6 +76,18 @@ def gen_program(rng):
             "    return b - a;",
         ]
         good = ["result >= 0", "result >= a - b"]
+    elif shape == 5:
+        req = "a >= 0 && b >= 0"
+        body = ["    return a * b;"]
+        good = ["result >= 0", "result == a * b"]
+    elif shape == 6:
+        req = "true"
+        body = ["    return a * a;"]
+        good = ["result >= 0", "result == a * a"]
+    elif shape == 7:
+        req = "a >= 0"
+        body = ["    return (a + %d) * (a + %d);" % (k, k)]
+        good = ["result >= 0"]
     else:
         req = rng.choice(REQUIRES_POOL)
         body = gen_body(rng)

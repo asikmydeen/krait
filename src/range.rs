@@ -7,7 +7,10 @@
 //! `runtime-checked` verdict is always safe.
 
 use crate::ast::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Write;
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Bound {
@@ -70,28 +73,129 @@ impl Interval {
         Self::add(a, Self::neg(b))
     }
 
-    fn mul(a: Interval, b: Interval) -> Interval {
-        if a == Interval::singleton(0) || b == Interval::singleton(0) {
+    /// Bounds `self * k` for a constant `k`; top when it would overflow.
+    fn scale(self, k: i64) -> Interval {
+        if k == 0 {
             return Interval::singleton(0);
         }
-        let mut acc: Option<Interval> = None;
-        for x in [a.lo, a.hi] {
-            for y in [b.lo, b.hi] {
-                if let (Bound::Int(x), Bound::Int(y)) = (x, y) {
-                    match x.checked_mul(y) {
-                        Some(v) => {
-                            let p = Interval::singleton(v);
-                            acc = Some(match acc {
-                                Some(prev) => Interval::join(prev, p),
-                                None => p,
-                            });
-                        }
-                        None => return TOP,
-                    }
-                }
+        let scale_bound = |b: Bound| -> Option<Bound> {
+            match b {
+                Bound::NegInf => Some(if k > 0 { Bound::NegInf } else { Bound::PosInf }),
+                Bound::PosInf => Some(if k > 0 { Bound::PosInf } else { Bound::NegInf }),
+                Bound::Int(x) => x.checked_mul(k).map(Bound::Int),
+            }
+        };
+        let (lo, hi) = if k > 0 {
+            match (scale_bound(self.lo), scale_bound(self.hi)) {
+                (Some(lo), Some(hi)) => (lo, hi),
+                _ => return TOP,
+            }
+        } else {
+            match (scale_bound(self.hi), scale_bound(self.lo)) {
+                (Some(lo), Some(hi)) => (lo, hi),
+                _ => return TOP,
+            }
+        };
+        Interval { lo, hi }
+    }
+
+    fn mul(a: Interval, b: Interval) -> Interval {
+        // A constant operand scales the other exactly (including infinities).
+        if let (Bound::Int(x), Bound::Int(y)) = (a.lo, a.hi) {
+            if x == y {
+                return b.scale(x);
             }
         }
-        acc.unwrap_or(TOP)
+        if let (Bound::Int(x), Bound::Int(y)) = (b.lo, b.hi) {
+            if x == y {
+                return a.scale(x);
+            }
+        }
+        // Both finite: min/max of the four corner products.
+        if let (Bound::Int(a0), Bound::Int(a1), Bound::Int(b0), Bound::Int(b1)) = (a.lo, a.hi, b.lo, b.hi) {
+            let mut acc: Option<Interval> = None;
+            for x in [a0, a1] {
+                for y in [b0, b1] {
+                    let v = match x.checked_mul(y) {
+                        Some(v) => v,
+                        None => return TOP,
+                    };
+                    let p = Interval::singleton(v);
+                    acc = Some(match acc {
+                        Some(prev) => Interval::join(prev, p),
+                        None => p,
+                    });
+                }
+            }
+            return acc.unwrap_or(TOP);
+        }
+        // At least one infinite bound: use sign reasoning. Multiplication is
+        // monotone on each sign quadrant.
+        let nonneg = |i: Interval| matches!(i.lo, Bound::Int(x) if x >= 0);
+        let nonpos = |i: Interval| matches!(i.hi, Bound::Int(x) if x <= 0);
+        if nonneg(a) && nonneg(b) {
+            let lo = match (a.lo, b.lo) {
+                (Bound::Int(x), Bound::Int(y)) => match x.checked_mul(y) {
+                    Some(v) => Bound::Int(v),
+                    None => return TOP,
+                },
+                _ => return TOP,
+            };
+            let hi = match (a.hi, b.hi) {
+                (Bound::PosInf, _) | (_, Bound::PosInf) => Bound::PosInf,
+                (Bound::Int(x), Bound::Int(y)) => match x.checked_mul(y) {
+                    Some(v) => Bound::Int(v),
+                    None => return TOP,
+                },
+                _ => return TOP,
+            };
+            return Interval { lo, hi };
+        }
+        if nonpos(a) && nonpos(b) {
+            // Smallest product is at the endpoints nearest zero; the largest
+            // is unbounded when either interval is unbounded below.
+            let lo = match (a.hi, b.hi) {
+                (Bound::Int(x), Bound::Int(y)) => match x.checked_mul(y) {
+                    Some(v) => Bound::Int(v),
+                    None => return TOP,
+                },
+                _ => return TOP,
+            };
+            let hi = match (a.lo, b.lo) {
+                (Bound::NegInf, _) | (_, Bound::NegInf) => Bound::PosInf,
+                (Bound::Int(x), Bound::Int(y)) => match x.checked_mul(y) {
+                    Some(v) => Bound::Int(v),
+                    None => return TOP,
+                },
+                _ => return TOP,
+            };
+            return Interval { lo, hi };
+        }
+        if nonneg(a) && nonpos(b) {
+            let hi = Bound::Int(0);
+            let lo = match (a.hi, b.lo) {
+                (Bound::PosInf, _) | (_, Bound::NegInf) => Bound::NegInf,
+                (Bound::Int(x), Bound::Int(y)) => match x.checked_mul(y) {
+                    Some(v) => Bound::Int(v),
+                    None => return TOP,
+                },
+                _ => return TOP,
+            };
+            return Interval { lo, hi };
+        }
+        if nonpos(a) && nonneg(b) {
+            let hi = Bound::Int(0);
+            let lo = match (a.lo, b.hi) {
+                (Bound::NegInf, _) | (_, Bound::PosInf) => Bound::NegInf,
+                (Bound::Int(x), Bound::Int(y)) => match x.checked_mul(y) {
+                    Some(v) => Bound::Int(v),
+                    None => return TOP,
+                },
+                _ => return TOP,
+            };
+            return Interval { lo, hi };
+        }
+        TOP
     }
 
     fn div(a: Interval, b: Interval) -> Interval {
@@ -127,7 +231,10 @@ impl Interval {
             (Bound::Int(x), Bound::Int(y)) if x == y && x != 0 => x,
             _ => return TOP,
         };
-        let m = d.abs();
+        let m = match d.checked_abs() {
+            Some(m) => m,
+            None => return TOP,
+        };
         match (a.lo, a.hi) {
             (Bound::Int(x), Bound::Int(y)) if x >= 0 && y >= 0 => Interval { lo: Bound::Int(0), hi: Bound::Int(m - 1) },
             (Bound::Int(x), Bound::Int(y)) if x < 0 && y < 0 => Interval { lo: Bound::Int(-(m - 1)), hi: Bound::Int(0) },
@@ -204,6 +311,33 @@ impl Interval {
             min_bound(abs_bound(self.lo), abs_bound(self.hi))
         };
         Interval { lo, hi }
+    }
+
+    /// Three-valued equality: only a pair of the same singleton is known equal.
+    fn eq(a: Interval, b: Interval) -> Truth {
+        match ((a.lo, a.hi), (b.lo, b.hi)) {
+            ((Bound::Int(x), Bound::Int(y)), (Bound::Int(u), Bound::Int(w))) if x == y && u == w => {
+                if x == u {
+                    Truth::True
+                } else {
+                    Truth::False
+                }
+            }
+            _ => {
+                let separated = match (a.hi, b.lo) {
+                    (Bound::Int(x), Bound::Int(y)) => x < y,
+                    _ => false,
+                } || match (b.hi, a.lo) {
+                    (Bound::Int(x), Bound::Int(y)) => x < y,
+                    _ => false,
+                };
+                if separated {
+                    Truth::False
+                } else {
+                    Truth::Unknown
+                }
+            }
+        }
     }
 
     fn excludes_zero(self) -> bool {
@@ -378,8 +512,9 @@ pub fn analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts {
     if f.is_extern {
         return facts;
     }
-    let an = Analyzer { use_linear: true };
-    let an_no_linear = Analyzer { use_linear: false };
+    let an = Analyzer { use_linear: true, use_smt: true };
+    let an_no_linear = Analyzer { use_linear: false, use_smt: false };
+    let an_no_smt = Analyzer { use_linear: true, use_smt: false };
     let mut st = State::default();
     for (pname, pty) in &f.params {
         st.types.insert(pname.clone(), pty.clone());
@@ -413,6 +548,7 @@ pub fn analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts {
     for c in &f.ensures {
         let mut proved = true;
         let mut needs_linear = false;
+        let mut needs_smt = false;
         for rp in &returns {
             let st = rp.state.clone();
             let clause = match &rp.expr {
@@ -423,13 +559,19 @@ pub fn analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts {
                 proved = false;
                 break;
             }
-            if !needs_linear && an_no_linear.truth(&st, &clause) != Truth::True {
-                needs_linear = true;
+            if an_no_linear.truth(&st, &clause) != Truth::True {
+                if an_no_smt.truth(&st, &clause) == Truth::True {
+                    needs_linear = true;
+                } else {
+                    needs_smt = true;
+                }
             }
         }
         out.push(proved);
         rules.push(if !proved {
             "runtime"
+        } else if needs_smt {
+            "smt"
         } else if needs_linear {
             "linear"
         } else {
@@ -445,6 +587,8 @@ pub fn analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts {
 struct Analyzer {
     /// Whether the linear arithmetic prover may be consulted.
     use_linear: bool,
+    /// Whether the optional SMT solver (when available) may be consulted.
+    use_smt: bool,
 }
 
 impl Analyzer {
@@ -500,7 +644,18 @@ impl Analyzer {
         }
     }
 
+    /// Three-valued truth.
+    /// The optional SMT solver is consulted only when the
+    /// interval analysis and the linear prover cannot decide.
     fn truth(&self, st: &State, e: &Expr) -> Truth {
+        let t = self.truth_basic(st, e);
+        if t == Truth::Unknown && self.use_smt && smt_proves(st, e) {
+            return Truth::True;
+        }
+        t
+    }
+
+    fn truth_basic(&self, st: &State, e: &Expr) -> Truth {
         match &e.kind {
             ExprKind::Bool(b) => {
                 if *b {
@@ -567,24 +722,8 @@ impl Analyzer {
                         BinOp::Le => Interval::le(a, b),
                         BinOp::Gt => Interval::lt(b, a),
                         BinOp::Ge => Interval::le(b, a),
-                        BinOp::Eq => {
-                            if a == b && !a.is_top() {
-                                Truth::True
-                            } else if a.lo == a.hi && b.lo == b.hi && a.lo != b.lo {
-                                Truth::False
-                            } else if match (a.hi, b.lo) {
-                                (Bound::Int(x), Bound::Int(y)) => x < y,
-                                _ => false,
-                            } || match (b.hi, a.lo) {
-                                (Bound::Int(x), Bound::Int(y)) => x < y,
-                                _ => false,
-                            } {
-                                Truth::False
-                            } else {
-                                Truth::Unknown
-                            }
-                        }
-                        BinOp::Ne => not(if a == b && !a.is_top() { Truth::True } else { Truth::Unknown }),
+                        BinOp::Eq => Interval::eq(a, b),
+                        BinOp::Ne => not(Interval::eq(a, b)),
                         _ => Truth::Unknown,
                     };
                     if base != Truth::Unknown {
@@ -770,12 +909,16 @@ impl Analyzer {
                         for c in &callee.requires {
                             let t = self.truth(&call_st, c);
                             let rule = if t == Truth::True {
-                                if self.use_linear
-                                    && (Analyzer { use_linear: false }).truth(&call_st, c) != Truth::True
+                                if (Analyzer { use_linear: false, use_smt: false }).truth(&call_st, c)
+                                    == Truth::True
+                                {
+                                    "interval"
+                                } else if (Analyzer { use_linear: true, use_smt: false }).truth(&call_st, c)
+                                    == Truth::True
                                 {
                                     "linear"
                                 } else {
-                                    "interval"
+                                    "smt"
                                 }
                             } else if t == Truth::False {
                                 "violated"
@@ -1682,6 +1825,60 @@ mod tests {
             if x > y {
                 assert!(le != Truth::True, "le {:?} {:?} wrongly true for {} > {}", a, b, x, y);
             }
+            let eq = Interval::eq(a, b);
+            if x == y {
+                assert!(eq != Truth::False, "eq {:?} {:?} wrongly false for {} == {}", a, b, x, y);
+            }
+            if x != y {
+                assert!(eq != Truth::True, "eq {:?} {:?} wrongly true for {} != {}", a, b, x, y);
+            }
+        }
+    }
+
+    #[test]
+    fn unbounded_interval_ops_are_sound() {
+        // Corner cases that interval code often gets wrong.
+        let nonneg = Interval { lo: Bound::Int(0), hi: Bound::PosInf };
+        let nonpos = Interval { lo: Bound::NegInf, hi: Bound::Int(0) };
+        let pos = Interval {
+            lo: Bound::Int(2),
+            hi: Bound::PosInf,
+        };
+        let neg = Interval {
+            lo: Bound::NegInf,
+            hi: Bound::Int(-2),
+        };
+        // Non-negative * non-negative is non-negative and unbounded above.
+        assert_eq!(Interval::mul(nonneg, nonneg), nonneg);
+        // Non-positive * non-positive is non-negative.
+        let r = Interval::mul(nonpos, nonpos);
+        assert!(contains(r, 0) && contains(r, 4) && r.lo != Bound::NegInf);
+        // Unbounded positives can be arbitrarily large.
+        assert!(contains(Interval::mul(pos, pos), 1_000_000_000));
+        assert!(contains(Interval::mul(neg, neg), 1_000_000_000));
+        // Mixed signs are non-positive.
+        let mixed = Interval::mul(nonneg, nonpos);
+        assert!(contains(mixed, -1_000_000_000) && matches!(mixed.hi, Bound::Int(x) if x == 0));
+        // Scaling by a constant keeps infinities.
+        assert_eq!(nonneg.scale(3), nonneg);
+        assert_eq!(nonneg.scale(-3), nonpos);
+        // Random concrete checks with infinite bounds.
+        let mut rng = Rng(0xdead_beef_1234_5678);
+        for _ in 0..5000 {
+            let a_lo = rng.range(-100, 100);
+            let a_hi = a_lo + rng.range(0, 100);
+            let b_lo = rng.range(-100, 100);
+            let b_hi = b_lo + rng.range(0, 100);
+            let a = Interval { lo: Bound::Int(a_lo), hi: Bound::Int(a_hi) };
+            let b = Interval { lo: Bound::Int(b_lo), hi: Bound::Int(b_hi) };
+            let x = rng.range(a_lo, a_hi + 1);
+            let y = rng.range(b_lo, b_hi + 1);
+            assert!(contains(Interval::mul(a, b), x * y), "mul {:?} * {:?} misses {} * {}", a, b, x, y);
+            // With one bound infinite, the product of concrete values must still be contained.
+            let a_inf = Interval { lo: Bound::NegInf, hi: Bound::Int(a_hi) };
+            assert!(contains(Interval::mul(a_inf, b), x * y), "mul {:?} * {:?} misses {} * {}", a_inf, b, x, y);
+            let b_inf = Interval { lo: Bound::Int(b_lo), hi: Bound::PosInf };
+            assert!(contains(Interval::mul(a, b_inf), x * y), "mul {:?} * {:?} misses {} * {}", a, b_inf, x, y);
         }
     }
 
@@ -1699,5 +1896,211 @@ mod tests {
         let nonneg = Interval { lo: Bound::Int(0), hi: Bound::PosInf };
         let q = Interval::div(nonneg, Interval::singleton(-1));
         assert_eq!(q, Interval { lo: Bound::NegInf, hi: Bound::Int(0) });
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Optional SMT fallback (QF_LIA + NIA via SMT-LIB2)
+//
+// Enabled when KRAIT_SMT names a solver executable, or when `z3` (or `cvc5`)
+// is found on PATH.
+// The goal is negated and the assumptions are asserted; `unsat`
+// means the goal holds.
+// The solver is only consulted when the interval analysis and
+// the linear prover are inconclusive, and only for contracts, invariants and
+// call preconditions.
+// ---------------------------------------------------------------------------
+
+fn find_in_path(name: &str) -> Option<String> {
+    let paths = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&paths) {
+        let cand = dir.join(name);
+        if cand.is_file() {
+            return Some(cand.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
+fn solver_command() -> Option<(String, Vec<String>)> {
+    static CACHE: OnceLock<Option<(String, Vec<String>)>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            if let Ok(path) = std::env::var("KRAIT_SMT") {
+                let path = path.trim().to_string();
+                if !path.is_empty() {
+                    return Some(solver_args(path));
+                }
+            }
+            for name in ["z3", "cvc5"] {
+                if let Some(path) = find_in_path(name) {
+                    return Some(solver_args(path));
+                }
+            }
+            None
+        })
+        .clone()
+}
+
+fn solver_args(path: String) -> (String, Vec<String>) {
+    if path.to_ascii_lowercase().contains("cvc5") {
+        (path, vec!["--lang=smt2".to_string()])
+    } else {
+        (path, vec!["-in".to_string(), "-smt2".to_string()])
+    }
+}
+
+fn smt_term(e: &Expr, vars: &mut BTreeSet<String>) -> Option<String> {
+    match &e.kind {
+        ExprKind::Int(n) => Some(if *n < 0 {
+            format!("(- {})", -(*n as i128))
+        } else {
+            n.to_string()
+        }),
+        ExprKind::Bool(b) => Some(if *b { "true".to_string() } else { "false".to_string() }),
+        ExprKind::Var(v) => {
+            vars.insert(v.clone());
+            Some(format!("|{}|", v))
+        }
+        ExprKind::Unary(UnOp::Neg, x) => Some(format!("(- {})", smt_term(x, vars)?)),
+        ExprKind::Unary(UnOp::Not, x) => Some(format!("(not {})", smt_term(x, vars)?)),
+        ExprKind::Binary(op, l, r) => {
+            let a = smt_term(l, vars)?;
+            let b = smt_term(r, vars)?;
+            match op {
+                BinOp::Add => Some(format!("(+ {} {})", a, b)),
+                BinOp::Sub => Some(format!("(- {} {})", a, b)),
+                BinOp::Mul => Some(format!("(* {} {})", a, b)),
+                BinOp::Eq => Some(format!("(= {} {})", a, b)),
+                BinOp::Ne => Some(format!("(not (= {} {}))", a, b)),
+                BinOp::Lt => Some(format!("(< {} {})", a, b)),
+                BinOp::Le => Some(format!("(<= {} {})", a, b)),
+                BinOp::Gt => Some(format!("(> {} {})", a, b)),
+                BinOp::Ge => Some(format!("(>= {} {})", a, b)),
+                BinOp::And => Some(format!("(and {} {})", a, b)),
+                BinOp::Or => Some(format!("(or {} {})", a, b)),
+                // Integer div/rem semantics differ between C/Rust and SMT-LIB.
+                BinOp::Div | BinOp::Rem => None,
+            }
+        }
+        ExprKind::Cast(inner, ty) if ty.is_integer() => smt_term(inner, vars),
+        ExprKind::Call(name, args) if name == "abs" && args.len() == 1 => {
+            let x = smt_term(&args[0], vars)?;
+            Some(format!("(ite (>= {x} 0) {x} (- {x}))", x = x))
+        }
+        ExprKind::Call(name, args) if (name == "min" || name == "max") && args.len() == 2 => {
+            let a = smt_term(&args[0], vars)?;
+            let b = smt_term(&args[1], vars)?;
+            let cmp = if name == "min" { "<=" } else { ">=" };
+            Some(format!("(ite ({} {} {}) {} {})", cmp, a, b, a, b))
+        }
+        _ => None,
+    }
+}
+
+fn smt_script(st: &State, goal: &Expr) -> Option<String> {
+    let mut goal_vars: BTreeSet<String> = BTreeSet::new();
+    let goal_term = smt_term(goal, &mut goal_vars)?;
+    let mut vars = goal_vars.clone();
+    // Pull in variables connected to the goal by relational facts.
+    loop {
+        let mut changed = false;
+        for (a, b) in st.le_facts.iter().chain(st.lt_facts.iter()) {
+            if vars.contains(a) || vars.contains(b) {
+                if vars.insert(a.clone()) {
+                    changed = true;
+                }
+                if vars.insert(b.clone()) {
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut script = String::from("(set-logic ALL)\n");
+    for v in &vars {
+        script.push_str(&format!("(declare-const |{}| Int)\n", v));
+    }
+    for v in &vars {
+        if let Some(iv) = st.vars.get(v) {
+            if let Bound::Int(lo) = iv.lo {
+                script.push_str(&format!("(assert (>= |{}| {}))\n", v, lo as i128));
+            }
+            if let Bound::Int(hi) = iv.hi {
+                script.push_str(&format!("(assert (<= |{}| {}))\n", v, hi as i128));
+            }
+        }
+        if st.notzero.contains(v) {
+            script.push_str(&format!("(assert (not (= |{}| 0)))\n", v));
+        }
+    }
+    for (a, b) in &st.le_facts {
+        if vars.contains(a) && vars.contains(b) {
+            script.push_str(&format!("(assert (<= |{}| |{}|))\n", a, b));
+        }
+    }
+    for (a, b) in &st.lt_facts {
+        if vars.contains(a) && vars.contains(b) {
+            script.push_str(&format!("(assert (< |{}| |{}|))\n", a, b));
+        }
+    }
+    script.push_str(&format!("(assert (not {}))\n(check-sat)\n", goal_term));
+    Some(script)
+}
+
+fn run_solver(script: &str) -> Option<bool> {
+    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(v) = guard.get(script) {
+            return Some(*v);
+        }
+    }
+    let (exe, args) = solver_command()?;
+    let mut child = Command::new(&exe)
+        .args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    {
+        let stdin = child.stdin.as_mut()?;
+        stdin.write_all(script.as_bytes()).ok()?;
+    }
+    let output = child.wait_with_output().ok()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut answer: Option<bool> = None;
+    for line in stdout.lines() {
+        match line.trim() {
+            "unsat" => {
+                answer = Some(true);
+                break;
+            }
+            "sat" | "unknown" => {
+                answer = Some(false);
+                break;
+            }
+            _ => {}
+        }
+    }
+    if let Some(v) = answer {
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(script.to_string(), v);
+        }
+    }
+    answer
+}
+
+fn smt_proves(st: &State, e: &Expr) -> bool {
+    if solver_command().is_none() {
+        return false;
+    }
+    match smt_script(st, e) {
+        Some(script) => run_solver(&script) == Some(true),
+        None => false,
     }
 }

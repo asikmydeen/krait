@@ -209,8 +209,9 @@ Progress:
 - [x] documented trusted base: docs/TRUST.md lists what is trusted
       (compiler, C toolchain, libc, the analysis), what the language
       guarantees, and the known holes
-- [ ] BLOCKED / OPTIONAL (environment): SMT backend for arithmetic contracts -
-      needs a solver binary; the interval analysis is the working alternative
+- [x] Optional external SMT backend for arithmetic contracts (see M9): used
+      when `KRAIT_SMT` names a solver or `z3`/`cvc5` is on `PATH`; without a
+      solver the interval analysis and linear prover remain the fallback
 
 ### M7 - Performance leadership
 Keep the native backend at C parity or better, and extend semantic
@@ -374,7 +375,6 @@ All runnable snippets in the docs are compiled by
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that
   are not installed here; running x86_64 binaries needs Rosetta, also absent.
-- SMT integration needs a solver binary.
 - Header-generated bindings are a large C parser; not started.
 
 These stay on the roadmap rather than being dropped.
@@ -462,7 +462,14 @@ Progress:
       proved clauses across seeds found no unsound proof; the harness itself was
       validated against a fake prover that reports runtime-checked clauses as
       proved (it caught 16).
-- [ ] Optional external SMT backend for contracts beyond linear arithmetic.
+- [x] Optional external SMT backend: when `KRAIT_SMT` names a solver or
+      `z3`/`cvc5` is on `PATH`, undecided clauses are sent as SMT-LIB2 and
+      proved clauses report `proved: smt`. Verified with z3 (pip `z3-solver`)
+      on tests/pass/smt_contracts.kr (`x * x >= 0`, `x * x + 1 >= 1`), and
+      the prover fuzzer with z3 across seeds (0 unsound proofs). Without a
+      solver, those clauses stay `runtime-checked`. The SMT path found and
+      fixed a pre-existing interval bug (`Eq` was proved true for equal
+      non-singleton intervals).
 - [ ] Mechanized soundness proof of the checker and range analysis (long
       term; requires a proof assistant, as Rattle does with AnTT).
 
@@ -475,10 +482,12 @@ Evidence for every milestone, as of the last commit:
 | M1 - Real programs | complete | modules/manifest (`tests/modules`, `tests/packages`), strings and IO (`tests/pass/strings.kr`, `io.kr`, `fs_ops.kr`), `format`, `examples/wordfreq.kr` |
 | M2 - Abstraction | complete | generics (`generic_structs.kr`, `generic_impls.kr`, `generic_trait_impl.kr`), references (`refs.kr`, `borrows.kr`), enums and match (`enums.kr`, `match_scalars.kr`), methods (`methods.kr`), traits (`traits.kr`, `trait_defaults.kr`), closures (`closures.kr`), tuples (`tuples.kr`), heap arrays and collections (`vec.kr`, `map.kr`, `std_collections.kr`) |
 | M3 - Interop | complete for the supported subset | `extern fn`, `--link`, `[link] libs`, `CStr`/`Ptr`, `extern struct`, callbacks, `krait bind`; `tests/native/sqlite3.kr`, `sqlite_cb.kr`, `cstruct.kr`, `tests/pass/ffi.kr`, `cstr.kr` |
-| M4 - Targets | complete except the non-native host run | `--target` / `--static` tests in `tests/run.sh`; Linux/aarch64 container check 51/51 |
+| M4 - Targets | complete except the non-native host run | `--target` / `--static` tests in `tests/run.sh`; Linux/aarch64 container check 71/71 |
 | M5 - Agent ergonomics | complete | `--json` diagnostics with stable codes, `krait fmt`, `krait lsp` (scripted session in `tests/lsp_test.py`), `krait check --watch` (7.6 ms edit-to-diagnostic), `krait test` |
-| M6 - Assurance | complete except optional SMT | `src/range.rs` proving (`provable.kr`), bounds-check elimination (`bounds.kr`), lexical borrow checking (`borrow_conflict.kr`), `docs/TRUST.md` |
-| M7 - Performance | complete | `benchmarks/results.json`: native at C parity (1.0x) in fast mode and in the default checked build except call-heavy fib (1.4x); 0.1x on fib and 0.4x on mandelbrot with `--memoize --parallel` |
+| M6 - Assurance | complete | `src/range.rs` proving (`provable.kr`, `linear_contracts.kr`, `integer_contracts.kr`), bounds-check elimination (`bounds.kr`), lexical/NLL borrow checking (`borrow_conflict.kr`, `nll.kr`), `docs/TRUST.md` |
+| M7 - Performance | complete | `benchmarks/results.json`: native at C parity (1.0x) in fast mode and in the default checked build except call-heavy fib (~1.4-1.5x); 0.1x on fib and 0.4x on mandelbrot with `--memoize --parallel` |
+| M8 - Runtime completeness | complete | time/rand, `spawn`/`join`, `&mut dyn` lets, `krait doc` + doc comments, `file_size`/`is_file`/`is_dir`, `std::json`, `Vec` indexing/len/`for`, references in structs; interop with Rust, Python, Node.js (`docs/INTEROP.md`) |
+| M9 - Assurance depth | in progress | loop invariants, modular preconditions, linear prover, proof explanations, optional SMT; remaining: mechanized soundness proof |
 
 Remaining unchecked items in this file are environment-blocked or optional, not
 unfinished work.

@@ -409,7 +409,7 @@ fi
 total=$((total + 1))
 intrep=$("$BIN" contracts tests/pass/integer_contracts.kr 2>&1)
 a1=$(printf '%s\n' "$intrep" | grep -c 'ensures      b >= a + 1  \[proved: linear\]')
-a2=$(printf '%s\n' "$intrep" | grep -c 'ensures      result != 0  \[proved: linear\]')
+a2=$(printf '%s\n' "$intrep" | grep -c 'ensures      result != 0  \[proved: interval\]')
 a3=$(printf '%s\n' "$intrep" | grep -c 'ensures      x >= 1  \[proved: interval\]')
 if [ "$a1" -ne 1 ] || [ "$a2" -ne 1 ] || [ "$a3" -ne 1 ]; then
     echo "FAIL (integer contract proving: strict=$a1 nonzero=$a2 atleast=$a3)"
@@ -442,6 +442,33 @@ if [ "$nonstrict" -ne 2 ]; then
     echo "FAIL (non-strict assumptions must not prove strict conclusions; proved lines: $nonstrict)"
     "$BIN" contracts "$TMP/nonstrict.kr" 2>&1 | sed 's/^/    /'
     fail=$((fail + 1))
+fi
+
+# Optional SMT backend: with a solver (KRAIT_SMT or z3 on PATH) the nonlinear
+# contracts are proved with rule "smt"; without one they stay runtime-checked.
+total=$((total + 1))
+solver_ok=0
+if [ -n "${KRAIT_SMT:-}" ] && [ -x "$KRAIT_SMT" ]; then
+    solver_ok=1
+elif command -v z3 >/dev/null 2>&1; then
+    solver_ok=1
+fi
+smt_rep=$("$BIN" contracts tests/pass/smt_contracts.kr 2>&1)
+if [ "$solver_ok" -eq 1 ]; then
+    a=$(printf '%s\n' "$smt_rep" | grep -c 'ensures      result >= 0  \[proved: smt\]')
+    b=$(printf '%s\n' "$smt_rep" | grep -c 'ensures      result >= 1  \[proved: smt\]')
+    if [ "$a" -ne 1 ] || [ "$b" -ne 1 ]; then
+        echo "FAIL (SMT proving: square=$a square_plus_one=$b)"
+        printf '%s\n' "$smt_rep" | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+else
+    a=$(printf '%s\n' "$smt_rep" | grep -c '\[runtime-checked\]')
+    if [ "$a" -lt 2 ]; then
+        echo "FAIL (without a solver SMT clauses must be runtime-checked)"
+        printf '%s\n' "$smt_rep" | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
 fi
 
 # Modular preconditions: calls whose preconditions are proved are reported, and

@@ -145,8 +145,9 @@ file.kr:10:23  scale -> checked_div call         b > 0  [proved: interval]
 
 `proved: constant` means the clause is the constant `true`; `proved: interval`
 means the interval analysis, path refinement and loop invariants sufficed;
-`proved: linear` means the Fourier-Motzkin linear prover was needed; call lines
-are preconditions checked at a call site. `[runtime-checked]` means the clause
+`proved: linear` means the Fourier-Motzkin linear prover was needed; `proved:
+smt` means the optional external SMT solver proved it (see `KRAIT_SMT`); call
+lines are preconditions checked at a call site. `[runtime-checked]` means the clause
 is checked when the program runs. With `--json`, one object per clause:
 
 ```json
@@ -212,6 +213,7 @@ positions with characters counted as chars.
 | `CC` | `build` | C compiler command, may include flags (`CC="cc -arch x86_64"`) |
 | `KRAIT_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
 | `KRAIT_THREADS` | `build --parallel` | number of worker threads (clamped to 1..=64) |
+| `KRAIT_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked` |
 
 ## The generated C file
 

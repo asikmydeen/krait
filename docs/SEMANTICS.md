@@ -104,7 +104,11 @@ What the analysis is used for:
 
 - **Contract proving**: an `ensures` clause is reported as `proved` when
   constant evaluation or the range analysis shows it true on every return path.
-  Everything else is `runtime-checked`.
+  When the interval analysis and the linear prover cannot decide, an optional
+  external SMT solver (if `KRAIT_SMT` is set or `z3`/`cvc5` is on `PATH`) is
+  asked whether the assumptions together with the negation of the clause are
+  unsatisfiable; an `unsat` answer proves it with rule `smt`. Everything else
+  is `runtime-checked`.
 - **Modular preconditions**: at each call to a function with `requires`, the
   callee's precondition is evaluated in the caller's abstract state with the
   parameters bound to the arguments' intervals. Reported as a `caller -> callee`
