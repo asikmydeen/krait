@@ -109,11 +109,19 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    // `impl` blocks become ordinary functions before monomorphization.
+    // `impl` blocks become ordinary functions and trait impls are validated.
     let mut program = program;
-    mono::desugar_impls(&mut program);
+    let registry = match mono::desugar_impls(&mut program) {
+        Ok(r) => r,
+        Err(errs) => {
+            for e in errs {
+                eprintln!("{}", render(&Diag { file: file.clone(), line: e.span.line, col: e.span.col, msg: e.msg }));
+            }
+            return ExitCode::from(1);
+        }
+    };
     // Generic functions are expanded into specialized copies before checking.
-    let program = match mono::monomorphize(&program) {
+    let program = match mono::monomorphize(&program, &registry) {
         Ok(p) => p,
         Err(errs) => {
             for e in errs {

@@ -111,6 +111,7 @@ impl Parser {
             Tok::Struct => Ok(Item::Struct(self.parse_struct()?)),
             Tok::Enum => Ok(Item::Enum(self.parse_enum()?)),
             Tok::Impl => self.parse_impl(),
+            Tok::Trait => self.parse_trait(),
             Tok::Mod => {
                 let span = self.bump().span;
                 let (name, _) = self.expect_ident()?;
@@ -169,9 +170,40 @@ impl Parser {
         Ok(StructDecl { name, type_params, fields, span })
     }
 
+    fn parse_trait(&mut self) -> PResult<Item> {
+        let span = self.expect(Tok::Trait)?.span;
+        let (name, _) = self.expect_ident()?;
+        self.expect(Tok::LBrace)?;
+        let mut methods = Vec::new();
+        while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+            let mspan = self.expect(Tok::Fn)?.span;
+            let (mname, _) = self.expect_ident()?;
+            self.expect(Tok::LParen)?;
+            let mut params = Vec::new();
+            while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+                params.push(self.parse_param(&Some(Type::Named("Self".to_string())))?);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen)?;
+            let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
+            self.expect(Tok::Semi)?;
+            methods.push(TraitMethodSig { name: mname, params, ret, span: mspan });
+        }
+        self.expect(Tok::RBrace)?;
+        Ok(Item::Trait(TraitDecl { name, methods, span }))
+    }
+
     fn parse_impl(&mut self) -> PResult<Item> {
         let span = self.expect(Tok::Impl)?.span;
-        let ty = self.parse_type()?;
+        let first = self.parse_type()?;
+        let (trait_name, ty) = if self.eat(&Tok::For) {
+            let tname = first.to_string();
+            (Some(tname), self.parse_type()?)
+        } else {
+            (None, first)
+        };
         self.expect(Tok::LBrace)?;
         let mut methods = Vec::new();
         while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
@@ -184,7 +216,7 @@ impl Parser {
             methods.push(self.parse_fn_with_self(Some(ty.clone()))?);
         }
         self.expect(Tok::RBrace)?;
-        Ok(Item::Impl { ty, methods, span })
+        Ok(Item::Impl { trait_name, ty, methods, span })
     }
 
     fn parse_enum(&mut self) -> PResult<EnumDecl> {
@@ -222,21 +254,31 @@ impl Parser {
     fn parse_fn_with_self(&mut self, self_ty: Option<Type>) -> PResult<FnDecl> {
         let span = self.expect(Tok::Fn)?.span;
         let (name, _) = self.expect_ident()?;
-        let mut type_params = Vec::new();
+        let mut type_params: Vec<(String, Vec<String>)> = Vec::new();
         if self.eat(&Tok::Lt) {
             while !self.at(&Tok::Gt) && !self.at(&Tok::Eof) {
                 let (tp, _) = self.expect_ident()?;
-                if type_params.contains(&tp) {
+                if type_params.iter().any(|(n, _)| *n == tp) {
                     return Err(ParseError { span, msg: format!("duplicate type parameter `{}`", tp) });
                 }
-                type_params.push(tp);
+                let mut bounds = Vec::new();
+                if self.eat(&Tok::Colon) {
+                    loop {
+                        bounds.push(self.parse_path()?.join("::"));
+                        if !self.eat(&Tok::Plus) {
+                            break;
+                        }
+                    }
+                }
+                type_params.push((tp, bounds));
                 if !self.eat(&Tok::Comma) {
                     break;
                 }
             }
             self.expect(Tok::Gt)?;
         }
-        let outer = std::mem::replace(&mut self.type_params, type_params.clone());
+        let names: Vec<String> = type_params.iter().map(|(n, _)| n.clone()).collect();
+        let outer = std::mem::replace(&mut self.type_params, names);
         self.expect(Tok::LParen)?;
         let mut params = Vec::new();
         while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {

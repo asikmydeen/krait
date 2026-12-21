@@ -1167,7 +1167,7 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
             }
             // The loader resolves modules and imports before checking, and
             // `impl` blocks are desugared to functions before monomorphization.
-            Item::Mod { .. } | Item::Use { .. } | Item::Impl { .. } => {}
+            Item::Mod { .. } | Item::Use { .. } | Item::Impl { .. } | Item::Trait(_) => {}
             Item::Enum(_) => {}
             Item::Fn(f) => {
                 let params: Vec<Type> = f.params.iter().map(|(_, t)| t.clone()).collect();

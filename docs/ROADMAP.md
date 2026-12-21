@@ -77,7 +77,10 @@ Progress:
 - [x] methods: `impl Type { fn m(self) / fn m(&self) / fn m(&mut self, ..) }`
       with `x.m(...)` call syntax, desugared to `Type::m` functions -
       tests/pass/methods.kr
-- [ ] traits (trait declarations, bounds on generic parameters, dispatch)
+- [x] traits: `trait Show { fn show(&self) -> String; }`,
+      `impl Show for Point { ... }`, bounds `<T: Show>` checked at
+      instantiation, static dispatch through monomorphization -
+      tests/pass/traits.kr
 - [ ] closures
 - [x] reference parameters (`&T`, `&mut T`) with implicit dereference, borrow
       arguments and call-site aliasing checks - tests/pass/refs.kr

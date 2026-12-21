@@ -142,7 +142,7 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
                     let child = qualify(&unit.prefix, name);
                     children.insert(name.clone(), child);
                 }
-                Item::Impl { .. } => {}
+                Item::Impl { .. } | Item::Trait(_) => {}
                 Item::Use { .. } => {}
             }
         }
@@ -219,6 +219,7 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
                     out.items.push(Item::Enum(en));
                 }
                 other @ Item::Impl { .. } => out.items.push(other),
+                other @ Item::Trait(_) => out.items.push(other),
             }
         }
     }
@@ -344,6 +345,14 @@ impl<'a> Rewriter<'a> {
                         for t in payload {
                             self.rewrite_type(t);
                         }
+                    }
+                }
+                Item::Trait(tr) => {
+                    for m in &mut tr.methods {
+                        for t in m.params.iter_mut().map(|(_, t)| t) {
+                            self.rewrite_type(t);
+                        }
+                        self.rewrite_type(&mut m.ret);
                     }
                 }
                 Item::Impl { ty, methods, .. } => {

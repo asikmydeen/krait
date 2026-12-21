@@ -161,7 +161,27 @@ fn main() {
 - Receivers: `self` moves the value, `&self` borrows it, `&mut self` needs a
   mutable variable and writes back.
 - Methods are resolved statically by the receiver's type; on structs and enums.
-- There is no trait system yet: methods belong to one concrete type.
+### Traits
+
+```krait
+trait Show {
+    fn show(&self) -> String;
+}
+
+impl Show for Point {
+    fn show(&self) -> String { return "point"; }
+}
+
+fn describe<T: Show>(value: &T) -> String { return value.show(); }
+```
+
+Traits declare method signatures; `impl Trait for Type` must provide each of
+them with the declared number of arguments. Generic parameters may carry
+bounds (`<T: Show, U>`), checked when the generic is instantiated: the concrete
+type must have an impl of every bound. Dispatch is static - each instantiation
+calls the impl's method - so there are no trait objects, default methods,
+associated types or generic impls yet. Bounds only work for struct and enum
+types, since `impl` is restricted to them.
 
 ## 8. Types
 

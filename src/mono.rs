@@ -14,7 +14,22 @@ pub struct MonoError {
     pub msg: String,
 }
 
+#[derive(Default)]
+pub struct TraitRegistry {
+    pub traits: HashMap<String, Vec<TraitMethodSig>>,
+    /// (type name, trait name) pairs that have an impl.
+    pub type_traits: HashSet<(String, String)>,
+}
+
+#[derive(Clone)]
+pub struct TraitMethodSig {
+    pub name: String,
+    pub arity: usize,
+    pub ret: Type,
+}
+
 struct Mono<'a> {
+    traits: &'a TraitRegistry,
     generic: HashMap<String, &'a FnDecl>,
     generated: HashSet<String>,
     worklist: Vec<(String, Vec<Type>)>,
@@ -27,7 +42,7 @@ struct Mono<'a> {
     struct_specs: Vec<StructDecl>,
 }
 
-pub fn monomorphize(program: &Program) -> Result<Program, Vec<MonoError>> {
+pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program, Vec<MonoError>> {
     let mut generic = HashMap::new();
     let mut generic_structs = HashMap::new();
     for item in &program.items {
@@ -43,6 +58,7 @@ pub fn monomorphize(program: &Program) -> Result<Program, Vec<MonoError>> {
     }
 
     let mut mono = Mono {
+        traits,
         generic,
         generated: HashSet::new(),
         worklist: Vec::new(),
@@ -89,14 +105,70 @@ pub fn monomorphize(program: &Program) -> Result<Program, Vec<MonoError>> {
 }
 
 /// Turns `impl Type { fn m(...) }` into ordinary functions named
-/// `Type::m`, so everything downstream sees plain declarations.
-pub fn desugar_impls(program: &mut Program) {
+/// `Type::m`, collects traits, and validates trait impls.
+pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoError>> {
+    let mut registry = TraitRegistry::default();
+    let mut errors = Vec::new();
+
+    for item in &program.items {
+        if let Item::Trait(tr) = item {
+            if registry.traits.contains_key(&tr.name) {
+                errors.push(MonoError { span: tr.span, msg: format!("duplicate trait `{}`", tr.name) });
+            }
+            let sigs = tr
+                .methods
+                .iter()
+                .map(|m| TraitMethodSig {
+                    name: m.name.clone(),
+                    arity: m.params.len().saturating_sub(1),
+                    ret: m.ret.clone(),
+                })
+                .collect();
+            registry.traits.insert(tr.name.clone(), sigs);
+        }
+    }
+
     let mut methods = Vec::new();
     let mut kept = Vec::new();
     for item in program.items.drain(..) {
         match item {
-            Item::Impl { ty, methods: ms, .. } => {
+            Item::Trait(_) => {}
+            Item::Impl { trait_name, ty, methods: ms, span } => {
                 let type_name = ty.to_string();
+                if !matches!(ty, Type::Named(_)) {
+                    errors.push(MonoError {
+                        span,
+                        msg: format!("`impl` is only supported for struct and enum types, found `{}`", type_name),
+                    });
+                }
+                if let Some(tn) = &trait_name {
+                    match registry.traits.get(tn) {
+                        None => errors.push(MonoError { span, msg: format!("unknown trait `{}`", tn) }),
+                        Some(sigs) => {
+                            for sig in sigs.clone() {
+                                match ms.iter().find(|m| m.name == sig.name) {
+                                    None => errors.push(MonoError {
+                                        span,
+                                        msg: format!("`impl {} for {}` is missing method `{}`", tn, type_name, sig.name),
+                                    }),
+                                    Some(m) if m.params.len().saturating_sub(1) != sig.arity => errors.push(MonoError {
+                                        span,
+                                        msg: format!(
+                                            "`{}` in `impl {} for {}` takes {} argument(s), the trait declares {}",
+                                            sig.name,
+                                            tn,
+                                            type_name,
+                                            m.params.len().saturating_sub(1),
+                                            sig.arity
+                                        ),
+                                    }),
+                                    _ => {}
+                                }
+                            }
+                            registry.type_traits.insert((type_name.clone(), tn.clone()));
+                        }
+                    }
+                }
                 for mut m in ms {
                     m.name = format!("{}::{}", type_name, m.name);
                     methods.push(Item::Fn(m));
@@ -107,6 +179,12 @@ pub fn desugar_impls(program: &mut Program) {
     }
     program.items = kept;
     program.items.extend(methods);
+
+    if errors.is_empty() {
+        Ok(registry)
+    } else {
+        Err(errors)
+    }
 }
 
 fn spec_name(base: &str, targs: &[Type]) -> String {
@@ -132,8 +210,25 @@ impl<'a> Mono<'a> {
             });
             return;
         }
-        let subst: HashMap<String, Type> =
-            decl.type_params.iter().cloned().zip(targs.iter().cloned()).collect();
+        for ((pname, bounds), targ) in decl.type_params.iter().zip(targs.iter()) {
+            for b in bounds {
+                if !self.traits.type_traits.contains(&(targ.to_string(), b.clone())) {
+                    self.errors.push(MonoError {
+                        span: decl.span,
+                        msg: format!(
+                            "`{}` does not implement trait `{}` (required by type parameter `{}` of `{}`)",
+                            targ, b, pname, base
+                        ),
+                    });
+                }
+            }
+        }
+        let subst: HashMap<String, Type> = decl
+            .type_params
+            .iter()
+            .map(|(n, _)| n.clone())
+            .zip(targs.iter().cloned())
+            .collect();
 
         let mut inst = decl.clone();
         inst.name = spec_name(base, targs);

@@ -1,0 +1,16 @@
+trait Show {
+    fn show(&self) -> String;
+}
+
+struct P {
+    x: i64,
+}
+
+fn describe<T: Show>(value: &T) -> String {
+    return value.show();
+}
+
+fn main() {
+    let p = P { x: 1 };
+    println(describe<P>(&p));
+}

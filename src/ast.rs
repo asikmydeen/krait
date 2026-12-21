@@ -206,12 +206,28 @@ pub enum Pattern {
 #[derive(Clone, Debug)]
 pub struct FnDecl {
     pub name: String,
-    pub type_params: Vec<String>,
+    /// Type parameters with their trait bounds: `fn f<T: Show, U>`.
+    pub type_params: Vec<(String, Vec<String>)>,
     pub params: Vec<(String, Type)>,
     pub ret: Type,
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
     pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct TraitMethodSig {
+    pub name: String,
+    pub params: Vec<(String, Type)>,
+    pub ret: Type,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct TraitDecl {
+    pub name: String,
+    pub methods: Vec<TraitMethodSig>,
     pub span: Span,
 }
 
@@ -235,8 +251,10 @@ pub enum Item {
     Fn(FnDecl),
     Struct(StructDecl),
     Enum(EnumDecl),
-    /// `impl Type { fn ... }`
-    Impl { ty: Type, methods: Vec<FnDecl>, span: Span },
+    /// `impl Type { fn ... }` or `impl Trait for Type { fn ... }`
+    Impl { trait_name: Option<String>, ty: Type, methods: Vec<FnDecl>, span: Span },
+    /// `trait Name { fn m(&self) -> T; ... }`
+    Trait(TraitDecl),
     /// `mod name;` - loads `name.kr` next to the current file.
     Mod { name: String, span: Span },
     /// `use a::b::c;` - imports the last segment.

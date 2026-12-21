@@ -1,0 +1,47 @@
+trait Show {
+    fn show(&self) -> String;
+}
+
+trait Sized2 {
+    fn area(&self) -> f64;
+}
+
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+impl Show for Point {
+    fn show(&self) -> String {
+        return format("Point({}, {})", [float_to_str(self.x), float_to_str(self.y)]);
+    }
+}
+
+struct Square {
+    w: f64,
+}
+
+impl Show for Square {
+    fn show(&self) -> String {
+        return format("Square({})", [float_to_str(self.w)]);
+    }
+}
+
+impl Sized2 for Square {
+    fn area(&self) -> f64 {
+        return self.w * self.w;
+    }
+}
+
+fn describe<T: Show>(value: &T) -> String {
+    return value.show();
+}
+
+fn main() {
+    let p = Point { x: 1.5, y: -2.0 };
+    let s = Square { w: 3.0 };
+    println(describe<Point>(&p));
+    println(describe<Square>(&s));
+    println(s.show());
+    println(s.area());
+}
