@@ -306,6 +306,68 @@ def gen_nested_generic_program(rng):
     return "\n".join(lines) + "\n"
 
 
+def gen_scalar_match_program(rng):
+    """match on integers, booleans and strings."""
+    lines = [
+        "fn classify(n: i64) -> i64 {",
+        "    match n {",
+        "        0 => {",
+        "            return %d;" % rng.randint(0, 5),
+        "        }",
+        "        1 => {",
+        "            return %d;" % rng.randint(0, 5),
+        "        }",
+        "        -1 => {",
+        "            return 99;",
+        "        }",
+        "        _ => {",
+        "            return n * 2;",
+        "        }",
+        "    }",
+        "}",
+        "",
+        "fn tag(b: bool) -> i64 {",
+        "    match b {",
+        "        true => {",
+        "            return 1;",
+        "        }",
+        "        false => {",
+        "            return 0;",
+        "        }",
+        "    }",
+        "}",
+        "",
+        "fn word(s: str) -> i64 {",
+        "    match s {",
+        "        \"a\" => {",
+        "            return 10;",
+        "        }",
+        "        \"bb\" => {",
+        "            return 20;",
+        "        }",
+        "        _ => {",
+        "            return 0;",
+        "        }",
+        "    }",
+        "}",
+        "",
+        "fn main() {",
+        "    let mut total = 0;",
+        "    let mut i = 0;",
+        "    while i < %d {" % rng.randint(1, 7),
+        "        total = total + classify(i - 1);",
+        "        total = total + tag(i % 2 == 0);",
+        "        i = i + 1;",
+        "    }",
+        "    println(total);",
+        "    println(word(\"a\"));",
+        "    println(word(\"bb\"));",
+        "    println(word(\"zzz\"));",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def gen_program(rng):
     roll = rng.random()
     if roll < 0.25:
@@ -324,9 +386,11 @@ def gen_program(rng):
         return gen_higher_order_program(rng)
     if roll < 0.95:
         return gen_map_program(rng)
-    if roll < 0.98:
+    if roll < 0.95:
         return gen_print_program(rng)
-    return gen_nested_generic_program(rng)
+    if roll < 0.98:
+        return gen_nested_generic_program(rng)
+    return gen_scalar_match_program(rng)
     n = rng.randint(1, 6)
     lines = ["fn main() {"]
     lines.append("    let mut acc = %d;" % rng.randint(0, 5))
