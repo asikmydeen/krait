@@ -382,7 +382,9 @@ variable (written exactly once, as `i = i + 1`), declared inside the body, or
 an integer reduction `acc = acc <op> e` (op in `+ * & |`, associative, and
 every read of `acc` is inside such a statement); and the body has no effects,
 no `break`/`continue`/`return`, no writes through an index or field of an outer
-variable, and no shadowing of outer names. `bound` must not depend on anything
+variable (except disjoint element writes `a[i] = v`, where `a` is a `&mut`
+handle or `Buffer`, `i` is the induction variable and nothing else accesses
+`a`), and no shadowing of outer names. `bound` must not depend on anything
 the loop writes. Each thread accumulates reductions privately and the results
 are combined in the original order-independent operator; `KRAIT_THREADS`
 overrides the thread count (default: online CPUs, capped at 64), and loops

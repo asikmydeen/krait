@@ -199,7 +199,12 @@ Progress:
 - [x] the harness measures the default checked build next to the fast and
       optimized ones: checked is at C parity on loop_sum/mandelbrot/sieve and
       1.4x on the call-heavy fib
-- [ ] wider parallelization coverage (e.g. disjoint array writes `a[i] = ...`)
+- [x] wider parallelization coverage: disjoint writes `a[i] = ...` where `i`
+      is the induction variable parallelize when the root is a handle
+      (`&mut` array or `Buffer<T>`, so worker threads share storage), nothing
+      else touches it, and the bound only reads it through `len(...)` -
+      tests/pass/parallel_write.kr. A loop that reads what it writes stays
+      serial (verified).
 - [ ] keep recording results for every change
 
 ## Analysis inputs

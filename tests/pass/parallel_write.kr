@@ -1,0 +1,15 @@
+// A disjoint parallel write: each iteration writes a[i] for its own i.
+fn fill(a: &mut [i64; 1024]) {
+    let mut i = 0;
+    while i < len(a) {
+        a[i] = i * 2;
+        i = i + 1;
+    }
+}
+
+fn main() {
+    let mut a = [0; 1024];
+    fill(&mut a);
+    println(a[0] + a[1023]);
+    println(a[512]);
+}

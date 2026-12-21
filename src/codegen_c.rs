@@ -2155,6 +2155,8 @@ struct Facts {
     writes: HashMap<String, usize>,
     declared: HashSet<String>,
     shapes: Vec<Shape>,
+    /// Writes of the form `a[i] = v` to an outer root, with the index.
+    disjoint: Vec<(String, Expr)>,
     control: bool,
     effect: bool,
     bad_write: bool,
@@ -2188,6 +2190,31 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
         ExprKind::Closure(cl) => crate::ast::free_vars(&cl.body, &cl.params).iter().any(|n| n == name),
         ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| expr_mentions(a, name)),
         ExprKind::StructLit(_, _, fs) => fs.iter().any(|(_, v)| expr_mentions(v, name)),
+        _ => false,
+    }
+}
+
+/// True when `root` appears anywhere in `e` except as the argument of `len`.
+fn uses_root_outside_len(e: &Expr, root: &str) -> bool {
+    match &e.kind {
+        ExprKind::Var(n) => n == root,
+        // Inside `len(...)` the root is only measured, never read.
+        ExprKind::Call(name, _) if name == "len" => false,
+        ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| uses_root_outside_len(a, root)),
+        ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) => {
+            uses_root_outside_len(x, root)
+        }
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            uses_root_outside_len(a, root) || uses_root_outside_len(b, root)
+        }
+        ExprKind::Field(a, _) => uses_root_outside_len(a, root),
+        ExprKind::MethodCall(base, _, args) => {
+            uses_root_outside_len(base, root) || args.iter().any(|a| uses_root_outside_len(a, root))
+        }
+        ExprKind::CallValue(callee, args) => {
+            uses_root_outside_len(callee, root) || args.iter().any(|a| uses_root_outside_len(a, root))
+        }
+        ExprKind::StructLit(_, _, fs) => fs.iter().any(|(_, v)| uses_root_outside_len(v, root)),
         _ => false,
     }
 }
@@ -2341,7 +2368,14 @@ impl<'a> CGen<'a> {
                         if let Some(root) = root_var(target) {
                             *facts.writes.entry(root.to_string()).or_insert(0) += 1;
                             if !facts.declared.contains(root) {
-                                facts.bad_write = true;
+                                // `a[i] = v` is a candidate for a disjoint parallel
+                                // write; anything else is a real dependency.
+                                match &target.kind {
+                                    ExprKind::Index(base, idx) if matches!(&base.kind, ExprKind::Var(n) if n == root) => {
+                                        facts.disjoint.push((root.to_string(), (**idx).clone()));
+                                    }
+                                    _ => facts.bad_write = true,
+                                }
                             }
                         }
                         self.count_place_reads(target, facts);
@@ -2410,14 +2444,6 @@ impl<'a> CGen<'a> {
         let written: Vec<String> =
             facts.writes.keys().cloned().filter(|v| !facts.declared.contains(v)).collect();
 
-        // The bound is evaluated once, so it must not depend on anything the
-        // loop writes.
-        let mut bound_facts = Facts::default();
-        self.count_reads(bound, &mut bound_facts);
-        if bound_facts.effect || bound_facts.reads.keys().any(|v| written.contains(v)) {
-            return None;
-        }
-
         // Induction variable: exactly one write, exactly `i = i + 1`.
         if *facts.writes.get(&ind).unwrap_or(&0) != 1 {
             return None;
@@ -2432,8 +2458,25 @@ impl<'a> CGen<'a> {
         }
 
         let mut reductions = Vec::new();
+        let mut disjoint_roots: Vec<String> = Vec::new();
         for v in &written {
             if *v == ind {
+                continue;
+            }
+            let cands: Vec<&(String, Expr)> = facts.disjoint.iter().filter(|(r, _)| r == v).collect();
+            if !cands.is_empty() {
+                // Every write must index by the induction variable, nothing
+                // else may touch the root, and it must be a handle so worker
+                // threads share the storage instead of copying it.
+                let handle = matches!(self.local_ty(v), Some(Type::Ref(_, true)) | Some(Type::App(_, _)));
+                let ok = handle
+                    && cands.iter().all(|(_, idx)| matches!(&idx.kind, ExprKind::Var(n) if n == &ind))
+                    && *facts.reads.get(v).unwrap_or(&0) == 0
+                    && *facts.writes.get(v).unwrap_or(&0) == cands.len();
+                if !ok {
+                    return None;
+                }
+                disjoint_roots.push(v.clone());
                 continue;
             }
             let ty = self.local_ty(v)?;
@@ -2459,6 +2502,23 @@ impl<'a> CGen<'a> {
             reductions.push((v.clone(), op, ty));
         }
 
+        // The bound is evaluated once, so it must not depend on anything the
+        // loop writes. A disjointly written handle may still appear inside
+        // `len(...)`: element writes never change a length.
+        let mut bound_facts = Facts::default();
+        self.count_reads(bound, &mut bound_facts);
+        if bound_facts.effect {
+            return None;
+        }
+        for v in bound_facts.reads.keys() {
+            if !written.contains(v) {
+                continue;
+            }
+            if !disjoint_roots.contains(v) || uses_root_outside_len(bound, v) {
+                return None;
+            }
+        }
+
         // Shadowing an outer local inside the loop makes the flat analysis
         // unsound, so refuse it.
         for name in &facts.declared {
@@ -2475,7 +2535,12 @@ impl<'a> CGen<'a> {
             let ty = self.local_ty(name)?;
             captured.push((name.clone(), ty));
         }
+        for name in &disjoint_roots {
+            let ty = self.local_ty(name)?;
+            captured.push((name.clone(), ty));
+        }
         captured.sort_by(|a, b| a.0.cmp(&b.0));
+        captured.dedup_by(|a, b| a.0 == b.0);
 
         Some(Plan { ind, bound, cond, body, captured, reductions })
     }
