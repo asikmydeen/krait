@@ -1374,10 +1374,7 @@ impl<'a> CGen<'a> {
                     }
                 }
             },
-            ExprKind::Index(base, _) => match self.type_of(base) {
-                Type::Array(el, _) => *el,
-                _ => Type::Never,
-            },
+            ExprKind::Index(base, _) => self.indexable_elem_of(&self.type_of(base)).unwrap_or(Type::Never),
             ExprKind::Field(base, field) => match self.type_of(base) {
                 Type::Named(n) => self
                     .checked
@@ -1710,6 +1707,25 @@ impl<'a> CGen<'a> {
                 }
             }
             StmtKind::Assign { target, value } => {
+                // Indexing a Vec writes through the buffer.
+                if let ExprKind::Index(base, idx) = &target.kind {
+                    let bt = self.type_of(base);
+                    if !matches!(bt, Type::Array(..)) {
+                        if let Some(elem) = self.indexable_elem_of(&bt) {
+                            let m = self.buffer_helpers(&elem);
+                            let base_code = self.lvalue(base)?;
+                            let idx_code = self.expr(idx, Some(&Type::I64))?;
+                            let val = self.owned_expr(value, &elem)?;
+                            let f = self.cur_fn.clone();
+                            let _ = writeln!(
+                                out,
+                                "        krait_buf_set_{}(&(({}).v_buf), (int64_t)({}), {}, \"{}\", {});",
+                                m, base_code, idx_code, val, f, s.span.line
+                            );
+                            return Ok(());
+                        }
+                    }
+                }
                 let tt = self.type_of(target);
                 if self.owns(&tt) {
                     // Take the new value first (it may read the old one), then
@@ -1953,8 +1969,14 @@ impl<'a> CGen<'a> {
             ExprKind::Index(base, idx) => {
                 let base_code = self.lvalue(base)?;
                 let bt = self.type_of(base);
-                let n = match bt {
-                    Type::Array(_, n) => n,
+                let n = match &bt {
+                    Type::Array(_, n) => *n,
+                    Type::Named(_) => {
+                        return Err(format!(
+                            "cannot take a mutable place of a Vec element (line {}); use `v[i] = x`",
+                            e.span.line
+                        ))
+                    }
                     _ => return Err(format!("indexing non-array at line {}", e.span.line)),
                 };
                 let it = self.expr(idx, Some(&Type::I64))?;
@@ -2133,7 +2155,23 @@ impl<'a> CGen<'a> {
             ExprKind::GenericCall(name, _, _) => {
                 return Err(format!("generic call `{}` reached codegen unexpanded (line {})", name, e.span.line))
             }
-            ExprKind::Index(_, _) | ExprKind::Field(_, _) => self.lvalue(e)?,
+            ExprKind::Index(base, idx) => {
+                let bt = self.type_of(base);
+                if !matches!(bt, Type::Array(..)) {
+                    if let Some(elem) = self.indexable_elem_of(&bt) {
+                        let m = self.buffer_helpers(&elem);
+                        let base_code = self.borrowed_expr(base, Some(&bt))?;
+                        let idx_code = self.expr(idx, Some(&Type::I64))?;
+                        let f = self.cur_fn.clone();
+                        return Ok(format!(
+                            "krait_buf_get_{}(({}).v_buf, (int64_t)({}), \"{}\", {})",
+                            m, base_code, idx_code, f, e.span.line
+                        ));
+                    }
+                }
+                self.lvalue(e)?
+            }
+            ExprKind::Field(_, _) => self.lvalue(e)?,
             ExprKind::StructLit(name, _, fields) => {
                 let decl = self.checked.structs.get(name).cloned().ok_or_else(|| format!("unknown struct {}", name))?;
                 let mut parts = Vec::new();
@@ -2441,11 +2479,15 @@ impl<'a> CGen<'a> {
             }
             "len" => {
                 let at = self.type_of(&args[0]);
-                match at {
+                match &at {
                     Type::Array(_, n) => Ok(format!("INT64_C({})", n)),
                     Type::Str | Type::String => {
                         let c = self.borrowed_expr(&args[0], Some(&at))?;
                         Ok(format!("((int64_t)({}).len)", c))
+                    }
+                    t if self.indexable_elem_of(t).is_some() => {
+                        let c = self.borrowed_expr(&args[0], Some(&at))?;
+                        Ok(format!("((int64_t)({}).v_len)", c))
                     }
                     other => Err(format!("len on `{}` (line {})", other, span.line)),
                 }
@@ -4153,6 +4195,12 @@ impl<'a> CGen<'a> {
 // ---------------------------------------------------------------------------
 
 impl<'a> CGen<'a> {
+    /// Element type of an indexable type: an array, or a Vec-like struct
+    /// (one with a `buf: Buffer<T>` field).
+    fn indexable_elem_of(&self, t: &Type) -> Option<Type> {
+        crate::check::indexable_elem(t, &self.checked.structs)
+    }
+
     /// Whether values of this type own heap memory.
     fn owns(&self, t: &Type) -> bool {
         match t {

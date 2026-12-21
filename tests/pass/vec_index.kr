@@ -1,0 +1,27 @@
+mod std;
+
+fn main() {
+    let mut v = std::vec::new<i64>(4, 0);
+    v.push(10);
+    v.push(20);
+    v.push(30);
+    println(len(v));
+    println(v[0]);
+    println(v[2]);
+    v[1] = 99;
+    println(v[1]);
+    let mut total = 0;
+    for x in v {
+        total = total + x;
+    }
+    println(total);
+
+    let mut words = std::vec::new<String>(4, str_new());
+    words.push(str_from("a"));
+    words.push(str_from("b"));
+    println(words[1]);
+    words[0] = str_from("z");
+    for w in words {
+        println(w);
+    }
+}

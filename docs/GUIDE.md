@@ -470,6 +470,16 @@ file argument.
 mod std;
 
 fn main() {
+    let mut v = std::vec::new<i64>(4, 0);
+    v.push(10);
+    v.push(20);
+    v[1] = 99;
+    println(len(v));
+    println(v[0] + v[1]);
+    for x in v {
+        println(x);
+    }
+
     let parts = str_from("a,b,c").split(",");
     println(parts.len());
     let mut m = std::map::new();

@@ -1,5 +1,10 @@
 //! Abstract syntax tree for Krait.
 
+/// True when a type-application name refers to `Vec` (module-qualified or not).
+pub fn is_vec_name(name: &str) -> bool {
+    name.rsplit("::").next() == Some("Vec")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Span {
     pub line: usize,

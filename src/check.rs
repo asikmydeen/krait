@@ -217,11 +217,11 @@ impl<'a> FnCtx<'a> {
                 if !it.is_integer() && it != Type::Never {
                     self.err(idx.span, format!("array index must be an integer, found `{}`", it));
                 }
-                match bt {
-                    Type::Array(elem, _) => *elem,
-                    Type::Never => Type::Never,
-                    other => {
-                        self.err(e.span, format!("cannot index value of type `{}`", other));
+                match indexable_elem(&bt, &self.checked.structs) {
+                    Some(elem) => elem,
+                    None if bt == Type::Never => Type::Never,
+                    None => {
+                        self.err(e.span, format!("cannot index value of type `{}`", bt));
                         Type::Never
                     }
                 }
@@ -371,11 +371,11 @@ impl<'a> FnCtx<'a> {
                 if !it.is_integer() && it != Type::Never {
                     self.err(idx.span, format!("array index must be an integer, found `{}`", it));
                 }
-                match bt {
-                    Type::Array(elem, _) => *elem,
-                    Type::Never => Type::Never,
-                    other => {
-                        self.err(e.span, format!("cannot index value of type `{}`", other));
+                match indexable_elem(&bt, &self.checked.structs) {
+                    Some(elem) => elem,
+                    None if bt == Type::Never => Type::Never,
+                    None => {
+                        self.err(e.span, format!("cannot index value of type `{}`", bt));
                         Type::Never
                     }
                 }
@@ -587,15 +587,13 @@ impl<'a> FnCtx<'a> {
                     return Type::Never;
                 }
                 let t = self.place_expr(&args[0]);
-                match t {
-                    Type::Array(_, _) => return Type::I64,
-                    Type::Str | Type::String => return Type::I64,
-                    Type::Never => return Type::Never,
-                    other => {
-                        self.err(args[0].span, format!("len expects an array or str, found `{}`", other));
-                        return Type::Never;
-                    }
+                if indexable_elem(&t, &self.checked.structs).is_some() || matches!(t, Type::Str | Type::String) {
+                    return Type::I64;
                 }
+                if t != Type::Never {
+                    self.err(args[0].span, format!("len expects an array, Vec or str, found `{}`", t));
+                }
+                return Type::Never;
             }
             "sqrt" | "floor" | "sin" | "cos" => {
                 if args.len() != 1 {
@@ -1175,10 +1173,10 @@ impl<'a> FnCtx<'a> {
                         if !it.is_integer() && it != Type::Never {
                             self.err(idx.span, "array index must be an integer".to_string());
                         }
-                        match bt {
-                            Type::Array(elem, _) => self.unify(&vt, &elem, value.span, "assignment"),
-                            Type::Never => {}
-                            other => self.err(target.span, format!("cannot index `{}`", other)),
+                        match indexable_elem(&bt, &self.checked.structs) {
+                            Some(elem) => self.unify(&vt, &elem, value.span, "assignment"),
+                            None if bt == Type::Never => {}
+                            None => self.err(target.span, format!("cannot index `{}`", bt)),
                         }
                         self.require_mutable_root(base);
                     }
@@ -1479,6 +1477,29 @@ pub fn is_copy(t: &Type) -> bool {
         Type::Fn(_, _) => true,
         Type::Never | Type::IntLit => true,
         _ => true,
+    }
+}
+
+/// Element type of a value that can be indexed: an array, or a struct laid out
+/// like `std::vec::Vec` (a `buf: Buffer<T>` field). After monomorphization a
+/// `Vec<i64>` is a `Type::Named` specialization, so the check is structural.
+pub fn indexable_elem(t: &Type, structs: &HashMap<String, Vec<(String, Type)>>) -> Option<Type> {
+    match t {
+        Type::Array(elem, _) => Some((**elem).clone()),
+        Type::App(name, args) if crate::ast::is_vec_name(name) && args.len() == 1 => Some(args[0].clone()),
+        Type::Named(n) => {
+            for (fname, fty) in structs.get(n)? {
+                if fname == "buf" {
+                    if let Type::App(bn, bargs) = fty {
+                        if bn == "Buffer" && bargs.len() == 1 {
+                            return Some(bargs[0].clone());
+                        }
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
     }
 }
 

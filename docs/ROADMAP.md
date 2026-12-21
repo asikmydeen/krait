@@ -290,6 +290,9 @@ Progress:
 
 - `match` on integers, booleans and strings with literal patterns (plus
   duplicate-arm rejection and bool exhaustiveness).
+- `Vec<T>` as a first-class collection: `v[i]` reads, `v[i] = x` writes,
+  `len(v)` returns the logical length, and `for x in v` iterates (moving the
+  vector). This also makes the parser's `for` desugar work on `Vec` values.
 
 - `[link] libs = "..."` in `krait.toml`, so a package declares the C libraries
   it needs instead of passing `--link` on every build.

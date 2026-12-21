@@ -345,6 +345,36 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
+/// If `v` is a `Vec`-like struct (a struct whose `buf` field is a Buffer),
+/// returns its shared element storage.
+fn vec_storage(v: &Value) -> Option<Rc<RefCell<Vec<Value>>>> {
+    if let Value::Struct(_, fields) = v {
+        for (k, val) in fields {
+            if k == "buf" {
+                if let Value::Buffer(b) = val {
+                    return Some(b.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The logical length of a `Vec`-like struct (its `len` field), which may be
+/// smaller than the capacity of its backing buffer.
+fn vec_len_of(v: &Value) -> Option<i64> {
+    if let Value::Struct(_, fields) = v {
+        for (k, val) in fields {
+            if k == "len" {
+                if let Value::Int(n) = val {
+                    return Some(*n);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn unwrap_buffer(v: &Value) -> Option<Rc<RefCell<Vec<Value>>>> {
     match v {
         Value::Buffer(b) => Some(b.clone()),
@@ -947,6 +977,17 @@ impl<'a> Interp<'a> {
                 // Read through a place: clone the element, never the container.
                 if is_place(base) && !self.root_is_ref(base, env) {
                     let container = self.lvalue(base, env)?;
+                    if let Some(buf) = vec_storage(container) {
+                        let items = buf.borrow();
+                        if i < 0 || (i as usize) >= items.len() {
+                            return Err(self.err(
+                                e.span,
+                                ErrorKind::Bounds,
+                                format!("index {} out of bounds for array of length {}", i, items.len()),
+                            ));
+                        }
+                        return Ok(items[i as usize].clone());
+                    }
                     return match container {
                         Value::Array(items) => {
                             let len = items.len();
@@ -963,6 +1004,17 @@ impl<'a> Interp<'a> {
                     };
                 }
                 let b = self.eval(base, env)?;
+                if let Some(buf) = vec_storage(&b) {
+                    let items = buf.borrow();
+                    if i < 0 || (i as usize) >= items.len() {
+                        return Err(self.err(
+                            e.span,
+                            ErrorKind::Bounds,
+                            format!("index {} out of bounds for array of length {}", i, items.len()),
+                        ));
+                    }
+                    return Ok(items[i as usize].clone());
+                }
                 match b {
                     Value::Array(items) => {
                         if i < 0 || (i as usize) >= items.len() {
@@ -1100,6 +1152,7 @@ impl<'a> Interp<'a> {
             }
             ("len", [Value::Array(items)]) => Ok(Value::Int(items.len() as i64)),
             ("len", [Value::Str(s)]) | ("len", [Value::OwnedStr(s)]) => Ok(Value::Int(s.len() as i64)),
+            ("len", [v]) if vec_len_of(v).is_some() => Ok(Value::Int(vec_len_of(v).unwrap())),
             ("sqrt", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).sqrt())),
             ("floor", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).floor())),
             ("sin", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).sin())),
@@ -1582,6 +1635,35 @@ impl<'a> Interp<'a> {
 
     /// Assignment that writes through a reference when the root is one.
     fn assign<'x>(&mut self, target: &'x Expr, value: Value, env: &mut Env<'x>) -> Result<(), RuntimeError> {
+        // `v[i] = x` where v is a Vec-like struct: the elements live in a
+        // shared Buffer, so the write goes through the buffer's cell.
+        if let ExprKind::Index(base, idx) = &target.kind {
+            if matches!(base.kind, ExprKind::Var(_)) {
+                if let Some(root) = root_name(base) {
+                    let storage = match env.get(root) {
+                        Some(v @ Value::Struct(..)) => vec_storage(v),
+                        Some(Value::Ref(cell)) => vec_storage(&cell.borrow()),
+                        _ => None,
+                    };
+                    if let Some(buf) = storage {
+                        let i = self.eval(idx, env)?;
+                        let i = i.as_int().ok_or_else(|| {
+                            self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string())
+                        })?;
+                        let mut items = buf.borrow_mut();
+                        if i < 0 || (i as usize) >= items.len() {
+                            return Err(self.err(
+                                target.span,
+                                ErrorKind::Bounds,
+                                format!("index {} out of bounds for array of length {}", i, items.len()),
+                            ));
+                        }
+                        items[i as usize] = value;
+                        return Ok(());
+                    }
+                }
+            }
+        }
         let root = match root_name(target) {
             Some(r) => r,
             None => return Err(self.err(target.span, ErrorKind::Type, "invalid assignment target".to_string())),
