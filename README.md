@@ -52,7 +52,7 @@ generics, modules, and aggregate printing in the C backend.
 | Path | Contents |
 |---|---|
 | `src/` | The compiler: lexer, parser, checker, interpreter, CLI |
-| `docs/` | [THESIS.md](docs/THESIS.md), [SPEC.md](docs/SPEC.md), [ROADMAP.md](docs/ROADMAP.md) and [TRUST.md](docs/TRUST.md) |
+| `docs/` | [GUIDE.md](docs/GUIDE.md) (tutorial), [SPEC.md](docs/SPEC.md) (reference), [THESIS.md](docs/THESIS.md), [ROADMAP.md](docs/ROADMAP.md) and [TRUST.md](docs/TRUST.md) |
 | `tests/` | `run.sh` plus pass / fail / runtime-fail programs |
 | `examples/` | Small programs, e.g. `wordfreq.kr` (word frequency over a file) |
 | `benchmarks/` | Equal-algorithm programs in Krait, Python and C, plus `bench.py` |

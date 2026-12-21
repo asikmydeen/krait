@@ -1,0 +1,457 @@
+# A guide to Krait
+
+Krait is a small Rust-flavoured systems language with two backends (an
+interpreter and a C code generator) and contracts you can actually check.
+This guide walks through the language feature by feature; `SPEC.md` is the
+precise reference.
+
+Every complete program here is valid Krait, and `tests/guide_check.py`
+(part of the test suite) checks them. Run one with `krait run file.kr`.
+
+## Getting started
+
+```sh
+cargo build --release                 # build the compiler
+./target/release/krait run hello.kr    # run a program
+./target/release/krait build hello.kr -o hello   # compile it natively
+```
+
+```
+$ krait run hello.kr
+hello, krait
+```
+
+
+
+```krait
+fn main() {
+    println("hello, krait");
+}
+```
+
+`main` is the entry point. Its integer return value, if any, becomes the
+process exit status.
+
+## Values and variables
+
+```krait
+fn main() {
+    let answer = 42;              // immutable
+    let mut count = 0;            // mutable
+    count = count + 1;
+    let pi = 3.5;                 // float
+    let ok = true;                // bool
+    let name = "krait";           // str: an immutable string literal
+    println(answer);
+    println(count);
+    println(pi);
+    println(ok);
+    println(name);
+}
+```
+
+Types: `i8..i64`, `u8..u64`, `f32`, `f64`, `bool`, `str`, `String` (heap),
+`[T; N]` arrays, `Buffer<T>` heap arrays, structs, enums, references and
+function values. Integer types are strict: annotate or let them be inferred,
+and cast explicitly with `as`.
+
+```krait
+fn main() {
+    let n = 7;
+    println(n as f64 / 2.0);
+    println((n as u8));
+}
+```
+
+## Control flow
+
+```krait
+fn main() {
+    let mut i = 0;
+    while i < 3 {
+        if i == 1 {
+            println("one");
+        } else {
+            println(i);
+        }
+        i = i + 1;
+    }
+
+    for j in 0..3 {          // j = 0, 1, 2
+        println(j);
+    }
+    let a = [10, 20];
+    for x in a {
+        println(x);
+    }
+
+    match i {
+        3 => {
+            println("three");
+        }
+        _ => {
+            println("other");
+        }
+    }
+}
+```
+
+`break` and `continue` work in `while` and `for` loops. `for` is sugar for a
+`while` loop, so it parallelizes and proves like one.
+
+## Functions and contracts
+
+```krait
+fn abs(x: i64) -> i64
+    ensures { result >= 0 }
+{
+    if x < 0 {
+        return -x;
+    }
+    return x;
+}
+
+fn div(a: i64, b: i64) -> i64
+    requires { b != 0 }
+{
+    return a / b;
+}
+
+fn main() {
+    println(abs(-3));
+    println(div(10, 2));
+}
+```
+
+- `requires` is checked when the function is called; `ensures` when it returns,
+  with `result` bound to the return value.
+- `krait contracts file.kr` reports which clauses are proved at compile time
+  and which are checked at run time. The range analysis proves things like
+  `result >= 0` for `abs`; everything unproved is still enforced at run time.
+- In a native build, `--no-check` removes the run-time checks (fast mode).
+
+## Structs, enums and matching
+
+```krait
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+enum Shape {
+    Dot,
+    Line(i64),
+    Rect(i64, i64),
+}
+
+fn area(s: Shape) -> i64 {
+    match s {
+        Shape::Dot => {
+            return 0;
+        }
+        Shape::Line(n) => {
+            return n;
+        }
+        Shape::Rect(w, h) => {
+            return w * h;
+        }
+    }
+}
+
+fn main() {
+    let p = Point { x: 1.0, y: 2.0 };
+    println(p.x + p.y);
+    println(area(Shape::Rect(3, 4)));
+    println(Shape::Dot);
+}
+```
+
+Matching must be exhaustive: every variant, or a `_` arm. Structs, enums and
+arrays print as `[1, 2, 3]`, `Point { x: 1.000000, y: 2.000000 }` and
+`Shape::Line(5)`.
+
+## Ownership
+
+Krait has move semantics. A value of a non-`Copy` type (structs, enums,
+arrays of non-`Copy`, `String`, `Buffer`, closures) moves when used:
+
+```krait
+struct P { x: i64 }
+
+fn main() {
+    let a = P { x: 1 };
+    let b = a;
+    println(b.x);
+    // println(a.x);   // error: use of moved value `a`
+}
+```
+
+Primitives, `bool`, `str`, references and arrays of `Copy` elements copy.
+Reading through a place (`a[i]`, `p.x`) does not move.
+
+## References
+
+```krait
+fn bump(n: &mut i64) {
+    n = n + 1;
+}
+
+fn sum(a: &[i64; 3]) -> i64 {
+    let mut s = 0;
+    for i in 0..3 {
+        s = s + a[i];
+    }
+    return s;
+}
+
+fn main() {
+    let mut x = 10;
+    bump(&mut x);
+    println(x);
+    let arr = [1, 2, 3];
+    println(sum(&arr));
+
+    let mut y = 1;
+    {
+        let mut r = &mut y;
+        r = r + 41;
+    }
+    println(y);      // 42: the borrow ended with the scope
+}
+```
+
+While a value is borrowed, it cannot be read, written or borrowed again. A
+`&mut` borrow may not overlap another use of the same variable in one call.
+
+## Generics
+
+```krait
+struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+fn id<T>(x: T) -> T {
+    return x;
+}
+
+fn main() {
+    println(id<i64>(5));
+    let p = Pair<i64, bool> { first: 1, second: true };
+    println(p.second);
+}
+```
+
+Type arguments are explicit for now (`id<i64>(5)`). Each use is
+monomorphized, so there is no runtime cost and no dynamic dispatch.
+
+## Methods and traits
+
+```krait
+struct Counter {
+    value: i64,
+}
+
+impl Counter {
+    fn new() -> Counter {
+        return Counter { value: 0 };
+    }
+    fn bump(&mut self) {
+        self.value = self.value + 1;
+    }
+    fn get(&self) -> i64 {
+        return self.value;
+    }
+}
+
+trait Show {
+    fn show(&self) -> String;
+}
+
+impl Show for Counter {
+    fn show(&self) -> String {
+        return format("Counter({})", [int_to_str(self.value)]);
+    }
+}
+
+fn describe<T: Show>(x: &T) -> String {
+    return x.show();
+}
+
+fn main() {
+    let mut c = Counter::new();
+    c.bump();
+    println(c.get());
+    println(describe<Counter>(&c));
+}
+```
+
+## Closures
+
+```krait
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+    return f(x);
+}
+
+fn main() {
+    let base = 10;
+    let add_base = |x: i64| -> i64 {
+        return x + base;
+    };
+    println(add_base(5));
+    println(apply(add_base, 1));
+}
+```
+
+Closures capture by value at creation and are `Copy`; a captured variable is a
+snapshot, so assignments inside the closure do not escape it.
+
+## Strings
+
+`str` is a borrowed literal; `String` is an owned heap string.
+
+```krait
+fn main() {
+    let mut s = str_new();
+    s = str_push(s, "hello");
+    s = str_push(s, ", world");
+    println(s);
+    println(str_len(s));
+    println(str_find(s, "world"));
+    println(str_upper(s));
+    println(str_slice(s, 0, 5));
+    println(int_to_str(42));
+    println(format("{} + {} = {}", [int_to_str(1), int_to_str(2), int_to_str(3)]));
+}
+```
+
+A `String` can be passed where a `str` is expected.
+
+## Modules and packages
+
+```krait
+// main.kr   (guide: fragment - needs math.kr next to it)
+mod math;
+use math::square;
+
+fn main() {
+    println(square(5));
+    println(math::cube(3));
+}
+```
+
+```krait
+// math.kr   (guide: fragment)
+fn square(n: i64) -> i64 {
+    return n * n;
+}
+fn cube(n: i64) -> i64 {
+    return n * square(n);
+}
+```
+
+`mod name;` loads `name.kr` or `name/mod.kr`; items are namespaced and `use`
+imports them. A package has a `krait.toml`:
+
+```toml
+[package]
+name = "demo"
+version = "0.1.0"
+entry = "src/main.kr"
+
+[dependencies]
+libx = "../libx"
+
+[link]
+libs = "sqlite3 m"
+```
+
+`krait new demo` scaffolds one. With a manifest you can run `krait run` with no
+file argument.
+
+## The standard library
+
+`mod std;` brings in `std/`:
+
+| Module | Contents |
+|---|---|
+| `std::vec` | `Vec<T>`: new, len, capacity, get, set, push, pop, sort, contains, index_of, remove_at, reverse, min_i64, max_i64, map_i64, filter_i64, fold_i64, each_i64 |
+| `std::str` | split, join, replace, starts_with, ends_with, repeat, pad_left, lines |
+| `std::map` | a string-keyed map to i64: new, len, contains, get, insert, key_at, value_at |
+| `std::set` | a string set: new, insert, contains, len, key_at |
+| `std::result` | `Maybe<T>`, `Result<T, E>`, is_yes, is_ok |
+| `std::path` | join, basename, dirname, extension |
+| `std::fs` | read_lines, write_lines |
+
+```krait
+mod std;
+
+fn main() {
+    let parts = std::str::split(str_from("a,b,c"), ",");
+    println(std::vec::len<String>(&parts));
+    let mut m = std::map::new();
+    std::map::insert(&mut m, str_from("k"), 1);
+    println(std::map::len(&m));
+}
+```
+
+## IO
+
+```krait
+fn main() {
+    println(arg_count());
+    let path = arg(1);
+    if file_exists(path) {
+        let text = file_read(path);
+        println(str_len(text));
+        file_write("/tmp/copy.txt", text);
+    }
+    let line = read_line();
+    println(line);
+    println(env("HOME"));
+    println(exec("echo hi"));
+}
+```
+
+## Calling C
+
+```krait
+extern fn atan2(y: f64, x: f64) -> f64;
+
+extern struct Timespec {
+    tv_sec: i64,
+    tv_nsec: i64,
+}
+
+extern fn clock_gettime(clk: i32, ts: &mut Timespec) -> i32;
+
+fn main() {
+    println(atan2(1.0, 1.0));
+    let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
+    println(clock_gettime(0, &mut ts));
+    println(ts.tv_sec > 0);
+}
+```
+
+Link libraries with `--link m` or `[link] libs` in the manifest. `CStr` and
+`Ptr` cross the boundary; C can call back into Krait closures. See
+`tests/native/` for sqlite3 examples (native only - the interpreter has no real
+pointers).
+
+## Backends and errors
+
+- `krait run` uses the interpreter (the reference semantics).
+- `krait build` emits C11 and compiles it with `cc` (`--target`, `--opt-level`,
+  `--native`, `--lto`, `--memoize`, `--parallel` are available).
+- `krait check --json` prints machine-readable diagnostics; runtime errors and
+  compile errors carry stable codes such as `E_MOVED_VALUE` or
+  `E_RUNTIME_BOUNDS`.
+- `krait fmt` formats, `krait check --watch` re-checks on change, and
+  `krait lsp` speaks the Language Server Protocol.
+
+## Where to go next
+
+- `SPEC.md` - the precise language reference.
+- `THESIS.md` - how Krait compares with Rattle, with measured numbers.
+- `TRUST.md` - what is trusted, and the known holes.
+- `ROADMAP.md` - what is done and what is planned.

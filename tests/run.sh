@@ -208,6 +208,16 @@ else
     fail=$((fail + 1))
 fi
 
+# The guide's complete programs must still compile.
+if command -v python3 >/dev/null 2>&1 && [ -f tests/guide_check.py ]; then
+    total=$((total + 1))
+    if ! python3 tests/guide_check.py >/dev/null 2>&1; then
+        echo "FAIL (guide snippets)"
+        python3 tests/guide_check.py 2>&1 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+fi
+
 # Random-program differential testing: the interpreter and the C backend must
 # agree on generated programs. A short run in the suite; longer ones are
 # `python3 tests/fuzz.py --runs 200`.
