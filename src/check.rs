@@ -60,11 +60,22 @@ struct VarInfo {
     mutable: bool,
 }
 
+#[derive(Clone)]
+struct Borrow {
+    root: String,
+    mutable: bool,
+    depth: usize,
+    /// The reference variable holding this borrow, used to end it at the
+    /// variable's last use. `None` means the borrow lasts to the end of the
+    /// scope (e.g. a reference stored in a struct field).
+    ref_var: Option<String>,
+}
+
 struct FnCtx<'a> {
     checked: &'a Checked,
     scopes: Vec<HashMap<String, VarInfo>>,
-    /// Active borrows: (root variable, mutable, scope depth when created).
-    borrows: Vec<(String, bool, usize)>,
+    /// Active borrows.
+    borrows: Vec<Borrow>,
     /// Integer literal values by source position, for range checking.
     literal_at: HashMap<(usize, usize), i64>,
     ret: Type,
@@ -120,12 +131,12 @@ impl<'a> FnCtx<'a> {
         let depth = self.scopes.len();
         self.scopes.pop();
         // A borrow ends with the scope of the reference that holds it.
-        self.borrows.retain(|b| b.2 < depth);
+        self.borrows.retain(|b| b.depth < depth);
     }
 
     /// `Some(mutable)` when `name` is currently borrowed.
     fn active_borrow(&self, name: &str) -> Option<bool> {
-        self.borrows.iter().find(|b| b.0 == name).map(|b| b.1)
+        self.borrows.iter().find(|b| b.root == name).map(|b| b.mutable)
     }
 
     fn check_read(&mut self, name: &str, span: Span) {
@@ -140,9 +151,9 @@ impl<'a> FnCtx<'a> {
         }
     }
 
-    fn add_borrow(&mut self, root: &str, mutable: bool) {
+    fn add_borrow(&mut self, root: &str, mutable: bool, ref_var: Option<String>) {
         let depth = self.scopes.len();
-        self.borrows.push((root.to_string(), mutable, depth));
+        self.borrows.push(Borrow { root: root.to_string(), mutable, depth, ref_var });
     }
 
     /// Checks an expression and returns its type.
@@ -438,7 +449,7 @@ impl<'a> FnCtx<'a> {
                                     self.unify(&place_ty, inner, place.span, &format!("struct field `{}`", fname));
                                     if let Some(root) = root_name(place) {
                                         let root = root.to_string();
-                                        self.add_borrow(&root, *is_mut);
+                                        self.add_borrow(&root, *is_mut, None);
                                     }
                                 }
                                 (_, Some(Type::Ref(..))) => {
@@ -500,6 +511,14 @@ impl<'a> FnCtx<'a> {
                             if let Some(i) = self.lookup_mut(&name) {
                                 i.moved = true;
                             }
+                        }
+                    }
+                    // A closure may be called after its captures' last syntactic
+                    // use, so a borrow held by a captured reference stays
+                    // lexical (until the end of the scope).
+                    for br in self.borrows.iter_mut() {
+                        if br.ref_var.as_deref() == Some(name.as_str()) {
+                            br.ref_var = None;
                         }
                     }
                 }
@@ -1128,7 +1147,28 @@ impl<'a> FnCtx<'a> {
 
     fn block(&mut self, b: &Block) {
         self.push_scope();
-        for s in &b.stmts {
+        let depth = self.scopes.len();
+        // Last statement of this block that mentions each name.
+        let mut last_use: HashMap<String, usize> = HashMap::new();
+        for (i, s) in b.stmts.iter().enumerate() {
+            let mut names: Vec<String> = Vec::new();
+            collect_stmt_names(s, &mut names);
+            for n in names {
+                last_use.insert(n, i);
+            }
+        }
+        for (i, s) in b.stmts.iter().enumerate() {
+            // A borrow held by a reference variable ends after its last use.
+            self.borrows.retain(|br| {
+                if br.depth == depth {
+                    if let Some(rv) = &br.ref_var {
+                        if let Some(&last) = last_use.get(rv) {
+                            return last >= i;
+                        }
+                    }
+                }
+                true
+            });
             self.stmt(s);
         }
         self.pop_scope();
@@ -1164,7 +1204,7 @@ impl<'a> FnCtx<'a> {
                 };
                 self.declare(name, final_ty, *mutable, s.span);
                 if let Some((root, m)) = borrow_of {
-                    self.add_borrow(&root, m);
+                    self.add_borrow(&root, m, Some(name.clone()));
                 }
                 false
             }
@@ -1225,7 +1265,7 @@ impl<'a> FnCtx<'a> {
                             }
                         };
                         match ft {
-                            Type::Ref(inner, false) => {
+                            Type::Ref(_, false) => {
                                 self.err(
                                     s.span,
                                     format!("cannot assign through shared reference field `{}`", field),
@@ -2052,5 +2092,117 @@ pub fn expr_source(e: &Expr) -> String {
             let es: Vec<String> = es.iter().map(expr_source).collect();
             format!("[{}]", es.join(", "))
         }
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Variable mentions per statement (for last-use borrow expiry)
+// ---------------------------------------------------------------------------
+
+fn collect_stmt_names(s: &Stmt, out: &mut Vec<String>) {
+    match &s.kind {
+        StmtKind::Let { name, init, .. } => {
+            out.push(name.clone());
+            collect_expr_names(init, out);
+        }
+        StmtKind::Assign { target, value } => {
+            collect_expr_names(target, out);
+            collect_expr_names(value, out);
+        }
+        StmtKind::Expr(e) => collect_expr_names(e, out),
+        StmtKind::Return(v) => {
+            if let Some(e) = v {
+                collect_expr_names(e, out);
+            }
+        }
+        StmtKind::If { cond, then_block, else_block } => {
+            collect_expr_names(cond, out);
+            for st in &then_block.stmts {
+                collect_stmt_names(st, out);
+            }
+            if let Some(eb) = else_block {
+                for st in &eb.stmts {
+                    collect_stmt_names(st, out);
+                }
+            }
+        }
+        StmtKind::While { cond, invariants, body } => {
+            collect_expr_names(cond, out);
+            for inv in invariants {
+                collect_expr_names(inv, out);
+            }
+            for st in &body.stmts {
+                collect_stmt_names(st, out);
+            }
+        }
+        StmtKind::Match { scrutinee, arms } => {
+            collect_expr_names(scrutinee, out);
+            for arm in arms {
+                for st in &arm.body.stmts {
+                    collect_stmt_names(st, out);
+                }
+            }
+        }
+        StmtKind::Block(b) => {
+            for st in &b.stmts {
+                collect_stmt_names(st, out);
+            }
+        }
+        StmtKind::Break | StmtKind::Continue => {}
+    }
+}
+
+fn collect_expr_names(e: &Expr, out: &mut Vec<String>) {
+    match &e.kind {
+        ExprKind::Var(n) | ExprKind::Call(n, _) => out.push(n.clone()),
+        ExprKind::Unary(_, x)
+        | ExprKind::Cast(x, _)
+        | ExprKind::ArrayRepeat(x, _)
+        | ExprKind::Borrow(x, _)
+        | ExprKind::Field(x, _) => collect_expr_names(x, out),
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            collect_expr_names(a, out);
+            collect_expr_names(b, out);
+        }
+        ExprKind::StructLit(_, _, fs) => {
+            for (_, v) in fs {
+                collect_expr_names(v, out);
+            }
+        }
+        ExprKind::ArrayLit(items) => {
+            for it in items {
+                collect_expr_names(it, out);
+            }
+        }
+        ExprKind::TupleLit(items) => {
+            for it in items {
+                collect_expr_names(it, out);
+            }
+        }
+        ExprKind::GenericCall(n, _, args) => {
+            out.push(n.clone());
+            for a in args {
+                collect_expr_names(a, out);
+            }
+        }
+        ExprKind::MethodCall(base, _, args) => {
+            collect_expr_names(base, out);
+            for a in args {
+                collect_expr_names(a, out);
+            }
+        }
+        ExprKind::CallValue(callee, args) => {
+            collect_expr_names(callee, out);
+            for a in args {
+                collect_expr_names(a, out);
+            }
+        }
+        ExprKind::Closure(cl) => {
+            for st in &cl.body.stmts {
+                collect_stmt_names(st, out);
+            }
+        }
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
     }
 }

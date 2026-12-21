@@ -65,10 +65,13 @@ Ownership: values of non-`Copy` type move when used as a value; reading
 through a place (`a[i]`, `p.x`) borrows instead of moving. Comparisons borrow
 their operands.
 
-References: `&T` and `&mut T` can appear in parameters, call arguments, and
-local `let` bindings. A borrow lasts until the end of the reference's scope.
-Within one call, a mutable borrow may not overlap another use of the same
-variable. `impl` methods also accept `self`, `&self` and `&mut self`.
+References: `&T` and `&mut T` can appear in parameters, call arguments, local
+`let` bindings and struct fields. A borrow held by a local reference lasts
+until that variable's last use in its block (NLL-style), or until the end of its
+scope; a borrow stored in a struct field lasts to the end of the enclosing
+scope, as does a borrow captured by a closure. Within one call, a mutable
+borrow may not overlap another use of the same variable. `impl` methods also
+accept `self`, `&self` and `&mut self`.
 
 ## 5. Range analysis (`src/range.rs`)
 

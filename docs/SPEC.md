@@ -124,8 +124,11 @@ Rules:
   the same variable.
 - A `&mut T` parameter is assignable; a `&T` parameter is not.
 - Local bindings may hold references: `let r = &mut x;` borrows `x` until the
-  end of `r`'s scope. While borrowed, `x` cannot be read, written or borrowed
-  again (a second `&mut`, or `&mut` while shared, is an error).
+  last use of `r` (NLL-style) or the end of its scope, whichever comes first.
+  While borrowed, `x` cannot be read, written or borrowed again (a second
+  `&mut`, or `&mut` while shared, is an error). After `r`'s last use, `x` is
+  usable again. If a closure captures a reference, the borrow lasts to the end
+  of the scope.
 - Struct fields may hold references (`struct Cursor { data: &Vec<i64> }`).
   Constructing one with `&place` / `&mut place` starts a lexical borrow lasting
   until the end of the enclosing scope; reading a reference field reads the
@@ -656,10 +659,10 @@ preserving short-circuit evaluation.
 
 ## 23. Not implemented yet
 
-- **Lifetimes**: borrows are lexical (they end at the end of the reference's
-  scope, not at its last use); no explicit lifetime annotations; references
-  cannot be returned or stored in array elements; references in structs are
-  checked at the scope where they are created.
+- **Lifetimes**: no explicit lifetime annotations; borrows end at the last use
+  of the reference variable (or its scope end); references cannot be returned
+  or stored in array elements; references in structs are checked at the scope
+  where they are created.
 - **Traits**: no associated types or constants; generic trait objects
   (`dyn Trait<T>`) are not supported; `dyn` values cannot be compared; no
   printing restrictions beyond the C backend's formatting.

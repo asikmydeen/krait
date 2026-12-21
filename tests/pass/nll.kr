@@ -1,0 +1,19 @@
+// Borrows end after the last use of the reference.
+fn main() {
+    let mut x = 1;
+    {
+        let r = &mut x;
+        r = r + 1;
+        println(r);
+    }
+    println(x);
+
+    // No nested block needed: the borrow ends at r's last use.
+    let mut y = 10;
+    let s = &mut y;
+    s = s + 5;
+    println(s);
+    println(y);
+    y = y + 1;
+    println(y);
+}

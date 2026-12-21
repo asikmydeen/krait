@@ -2,4 +2,7 @@ fn main() {
     let mut x = 1;
     let r = &mut x;
     println(x);
+    // r is used after x was read, so the borrow of x was still active.
+    r = r + 1;
+    println(r);
 }

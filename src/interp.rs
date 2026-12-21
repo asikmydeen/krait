@@ -196,13 +196,15 @@ enum Flow {
 struct Env<'a> {
     slots: Vec<(Cow<'a, str>, Value)>,
     /// `&mut` locals awaiting write-back when their scope ends:
-    /// (place to write back to, shared cell).
-    pending: Vec<(&'a Expr, Rc<RefCell<Value>>)>,
+    /// (scope depth, place to write back to, shared cell).
+    pending: Vec<(usize, &'a Expr, Rc<RefCell<Value>>)>,
+    /// Nesting depth of interpreter blocks.
+    depth: usize,
 }
 
 impl<'a> Env<'a> {
     fn new() -> Self {
-        Env { slots: Vec::with_capacity(16), pending: Vec::new() }
+        Env { slots: Vec::with_capacity(16), pending: Vec::new(), depth: 0 }
     }
 
     fn mark(&self) -> usize {
@@ -651,7 +653,8 @@ impl<'a> Interp<'a> {
 
     fn exec_block<'x>(&mut self, b: &'x Block, env: &mut Env<'x>) -> Result<Flow, RuntimeError> {
         let mark = env.mark();
-        let pending_mark = env.pending.len();
+        env.depth += 1;
+        let depth = env.depth;
         let mut result = Flow::Normal;
         for s in &b.stmts {
             match self.exec_stmt(s, env)? {
@@ -663,12 +666,18 @@ impl<'a> Interp<'a> {
             }
         }
         // `&mut` locals write back when their scope ends, which is also when
-        // the borrow checker stops considering the borrow active.
-        while env.pending.len() > pending_mark {
-            let (place, cell) = env.pending.pop().unwrap();
-            let v = cell.borrow().clone();
-            self.assign(place, v, env)?;
+        // the borrow checker stops considering the borrow active. Entries
+        // already flushed early are gone.
+        let mut i = env.pending.len();
+        while i > 0 {
+            i -= 1;
+            if env.pending[i].0 >= depth {
+                let (_, place, cell) = env.pending.remove(i);
+                let v = cell.borrow().clone();
+                self.assign(place, v, env)?;
+            }
         }
+        env.depth -= 1;
         env.rewind(mark);
         Ok(result)
     }
@@ -680,7 +689,7 @@ impl<'a> Interp<'a> {
                     let v = self.eval(place, env)?;
                     let cell = Rc::new(RefCell::new(v));
                     if *m {
-                        env.pending.push((place.as_ref(), cell.clone()));
+                        env.pending.push((env.depth, place.as_ref(), cell.clone()));
                     }
                     env.insert(name.clone(), Value::Ref(cell));
                     return Ok(Flow::Normal);
@@ -781,9 +790,11 @@ impl<'a> Interp<'a> {
 
     fn lvalue<'b, 'x>(&mut self, e: &'x Expr, env: &'b mut Env<'x>) -> Result<&'b mut Value, RuntimeError> {
         match &e.kind {
-            ExprKind::Var(name) => env
-                .get_mut(name)
-                .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name))),
+            ExprKind::Var(name) => {
+                self.flush_pending_for(name, env)?;
+                env.get_mut(name)
+                    .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name)))
+            }
             ExprKind::Index(base, idx) => {
                 let idx_val = self.eval(idx, env)?;
                 let i = idx_val
@@ -841,6 +852,7 @@ impl<'a> Interp<'a> {
                     let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
                     return Ok(Value::Enum(enum_name.clone(), variant, Vec::new()));
                 }
+                self.flush_pending_for(name, env)?;
                 match env.get(name) {
                     Some(Value::Ref(cell)) => Ok(cell.borrow().clone()),
                     Some(v) => Ok(v.clone()),
@@ -1094,7 +1106,7 @@ impl<'a> Interp<'a> {
                                 let v = self.eval(place, env)?;
                                 let cell = Rc::new(RefCell::new(v));
                                 if *m {
-                                    env.pending.push((place.as_ref(), cell.clone()));
+                                    env.pending.push((env.depth, place.as_ref(), cell.clone()));
                                 }
                                 Value::Ref(cell)
                             } else {
@@ -1584,6 +1596,31 @@ impl<'a> Interp<'a> {
         for (place, cell) in writeback {
             let v = cell.borrow().clone();
             self.assign(place, v, env)?;
+        }
+        Ok(())
+    }
+
+    /// Writes back any pending `&mut` borrows that target `name`, so a read
+    /// after the reference's last use sees the mutations (as C pointers would).
+    fn flush_pending_for<'x>(&mut self, name: &str, env: &mut Env<'x>) -> Result<(), RuntimeError> {
+        if env.pending.is_empty() {
+            return Ok(());
+        }
+        let mut i = 0;
+        while i < env.pending.len() {
+            if root_name(env.pending[i].1) == Some(name) {
+                let (_, place, cell) = env.pending.remove(i);
+                let v = cell.borrow().clone();
+                if matches!(place.kind, ExprKind::Var(_)) {
+                    if let Some(slot) = env.get_mut(name) {
+                        *slot = v;
+                    }
+                } else {
+                    self.assign(place, v, env)?;
+                }
+            } else {
+                i += 1;
+            }
         }
         Ok(())
     }
