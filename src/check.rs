@@ -1240,6 +1240,10 @@ impl<'a> FnCtx<'a> {
     /// Checks that `place` can be borrowed with the requested mutability.
     fn borrow_place(&mut self, place: &Expr, mutable: bool, span: Span) {
         let _ = span;
+        // A borrow needs storage to point at.
+        if !is_place_expr(place) {
+            self.err(place.span, "cannot borrow a temporary value; bind it to a variable first".to_string());
+        }
         if let Some(root) = root_name(place) {
             match self.active_borrow(root) {
                 Some(_) if mutable => self.err(place.span, format!("cannot borrow `{}` as mutable while it is already borrowed", root)),
@@ -1339,6 +1343,15 @@ fn is_ffi_scalar(t: &Type) -> bool {
         Type::Ref(inner, _) => matches!(**inner, Type::Ptr),
         // A callback: a C function pointer that calls back into Krait.
         Type::Fn(params, ret) => params.iter().all(is_ffi_scalar) && (**ret == Type::Unit || is_ffi_scalar(ret)),
+        _ => false,
+    }
+}
+
+/// Whether an expression denotes storage (a variable, or a field or element of one).
+fn is_place_expr(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Var(_) => true,
+        ExprKind::Index(base, _) | ExprKind::Field(base, _) => is_place_expr(base),
         _ => false,
     }
 }

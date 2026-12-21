@@ -116,8 +116,9 @@ fn main() {
 ```
 
 Rules:
-- Call arguments use `&place` or `&mut place`; `&mut place` requires the root
-  to be a mutable variable (or a `&mut` parameter).
+- Call arguments use `&place` or `&mut place`, where a place is a variable or a
+  field or element of one (not a temporary expression); `&mut place` requires
+  the root to be a mutable variable (or a `&mut` parameter).
 - `&mut T` can be passed where `&T` is expected, not the other way round.
 - Within one call, a mutable borrow may not overlap another argument that uses
   the same variable.

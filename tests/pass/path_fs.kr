@@ -10,7 +10,8 @@ fn main() {
     println(std::path::join(&dir, &file));
     let root = str_from("/tmp");
     println(std::path::join(&root, &file));
-    println(std::path::basename(&str_from("plain")));
+    let plain = str_from("plain");
+    println(std::path::basename(&plain));
 
     let lines = std::fs::read_lines("examples/sample.txt");
     println(std::vec::len<String>(&lines));
