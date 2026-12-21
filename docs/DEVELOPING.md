@@ -40,7 +40,7 @@ krait/
     run.sh              the whole test suite
     fuzz.py             random-program differential testing of the two backends
     prove_fuzz.py      soundness fuzzing of the contract prover
-    guide_check.py     compiles the code blocks in docs/GUIDE.md
+    guide_check.py     compiles the code blocks in the runnable docs
     lsp_test.py        scripted LSP session
     linux_check.sh     compiles and runs the generated C on Linux/aarch64 (docker)
   benchmarks/           equal-algorithm .kr/.py/.c programs + bench.py + results.json
@@ -450,7 +450,9 @@ on random inputs and fails if any proved clause is violated.
 compiles and runs them inside a Debian (aarch64) container with `gcc -std=c11
 -O2`, comparing outputs with the host.
 - **`tests/guide_check.py`**: compiles every complete program embedded in
-`docs/GUIDE.md` (blocks marked `guide: fragment` are skipped).
+`README.md`, `docs/GUIDE.md`, `docs/STDLIB.md`, `docs/FFI.md`,
+`docs/PERFORMANCE.md`, `docs/CLI.md` and `docs/DEVELOPING.md` (blocks containing
+`fragment` are skipped).
 - **`tests/lsp_test.py`**: drives `krait lsp` with framed JSON-RPC messages.
 
 ## Common failure modes and debugging
