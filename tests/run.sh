@@ -164,6 +164,15 @@ if command -v cargo >/dev/null 2>&1 && [ -f examples/rustlib/Cargo.toml ]; then
     fi
 fi
 
+# The Node.js embedding shim (C++) is built when the Node headers exist.
+NODELIB_OK=0
+if command -v c++ >/dev/null 2>&1 && [ -f examples/nodelib/node_shim.cc ] && [ -f /opt/homebrew/opt/node/include/node/node.h ]; then
+    if c++ -std=c++20 -I/opt/homebrew/opt/node/include/node -fPIC -c examples/nodelib/node_shim.cc -o examples/nodelib/node_shim.o >/dev/null 2>&1 &&
+        ar rcs examples/nodelib/libkraitnode.a examples/nodelib/node_shim.o >/dev/null 2>&1; then
+        NODELIB_OK=1
+    fi
+fi
+
 # Native-only programs (e.g. real C libraries with opaque handles): built and
 # run with the C backend, compared against a recorded .out file, and the
 # interpreter must reject them cleanly.
@@ -171,6 +180,9 @@ for f in tests/native/*.kr; do
     [ -e "$f" ] || continue
     name=$(basename "$f" .kr)
     if [ "$name" = "rustlib" ] && [ "$RUSTLIB_OK" -ne 1 ]; then
+        continue
+    fi
+    if [ "$name" = "nodeembed" ] && [ "$NODELIB_OK" -ne 1 ]; then
         continue
     fi
     total=$((total + 1))

@@ -639,6 +639,7 @@ not prevent data races.
 - [STDLIB.md](STDLIB.md) - every standard library function and builtin.
 - [CLI.md](CLI.md) - every command, flag, environment variable and exit code.
 - [FFI.md](FFI.md) - using existing C libraries, callbacks, `krait bind`.
+- [INTEROP.md](INTEROP.md) - all interop: Rust, embedded and child-process Python and Node.js.
 - [PERFORMANCE.md](PERFORMANCE.md) - how Krait is fast and the benchmark numbers.
 - [SEMANTICS.md](SEMANTICS.md) - evaluation, traps, analyses and soundness notes.
 - [DEVELOPING.md](DEVELOPING.md) - compiler architecture and how to extend it.

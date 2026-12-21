@@ -25,6 +25,7 @@ DOCS = [
     "docs/PERFORMANCE.md",
     "docs/CLI.md",
     "docs/DEVELOPING.md",
+    "docs/INTEROP.md",
 ]
 
 

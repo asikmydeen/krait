@@ -225,6 +225,20 @@ and its stdout is returned. Both modules need the corresponding runtime on
 | `std::node::run_file(path: str) -> String` | run `node <path>`, return stdout |
 | `std::py::shell_quote(s: str) -> String` / `std::node::shell_quote(s: str) -> String` | POSIX single-quote quoting used internally |
 
+In-process embedding (native builds only; link libpython / the Node shim - see `docs/INTEROP.md`):
+
+| Function | Meaning |
+|---|---|
+| `std::py::embed_start() -> bool` | start CPython inside the process (releases the GIL afterwards; each embed call holds it) |
+| `std::py::embed_eval(expr: str) -> String` | evaluate a Python expression in `__main__`, return `str(result)` |
+| `std::py::embed_run(code: str) -> String` | run Python statements, return captured stdout |
+| `std::py::embed_version() -> String` | embedded CPython version |
+| `std::py::embed_shutdown() -> i64` | finalize CPython |
+| `std::node::embed_start() -> bool` | start Node.js inside the process |
+| `std::node::embed_run(code: str) -> String` | run JavaScript, return captured stdout plus the last expression's value |
+| `std::node::embed_version() -> String` | embedded Node.js/V8 version |
+| `std::node::embed_stop() -> i64` | stop the Node.js runtime |
+
 ```krait
 mod std;
 

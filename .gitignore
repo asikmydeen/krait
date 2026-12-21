@@ -1,2 +1,5 @@
 target/
 research/
+examples/nodelib/*.a
+examples/nodelib/*.o
+examples/rustlib/Cargo.lock

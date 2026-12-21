@@ -1773,7 +1773,9 @@ impl<'a> CGen<'a> {
             }
             StmtKind::Expr(e) => {
                 let t = self.type_of(e);
-                let code = self.expr(e, Some(&t))?;
+                // A discarded owning result (e.g. calling a function that
+                // returns a String without binding it) must still be dropped.
+                let code = self.borrowed_expr(e, Some(&t))?;
                 let _ = writeln!(out, "        (void)({});", code);
             }
             StmtKind::Return(v) => {
@@ -2064,10 +2066,10 @@ impl<'a> CGen<'a> {
                         mangle(&enum_name),
                         mangle(&variant)
                     )
-                } else if n == "result" {
+                } else if n == "result" && self.result_binding.is_some() {
                     match &self.result_binding {
                         Some(b) => b.clone(),
-                        None => return Err("`result` used outside of an ensures clause".to_string()),
+                        None => format!("v_{}", n),
                     }
                 } else {
                     match self.local_ty(n) {

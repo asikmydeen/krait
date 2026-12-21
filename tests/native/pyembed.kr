@@ -1,0 +1,26 @@
+// In-process Python embedding through libpython.
+// Build: link libpython (see docs/INTEROP.md); the harness supplies the flags.
+// link: python3.15
+// cc-flags: -L/opt/homebrew/opt/python@3.15/Frameworks/Python.framework/Versions/3.15/lib -ldl -framework CoreFoundation
+// host-only: needs libpython on the host
+
+mod std;
+
+fn main() {
+    println(std::py::embed_start());
+    println(std::py::embed_eval("6 * 7"));
+    println(std::py::embed_eval("[x * x for x in range(5)]"));
+    println(std::py::embed_eval("'krait' + '!'"));
+
+    let out = std::py::embed_run("import math\nprint(math.sqrt(144))");
+    println(str_trim(out));
+
+    std::py::embed_run("greeting = 'hello from embedded python'");
+    println(std::py::embed_eval("greeting"));
+
+    let out2 = std::py::embed_run("import json\nprint(json.dumps({'a': 1, 'b': [2, 3]}))");
+    println(str_trim(out2));
+
+    println(str_len(std::py::embed_version()) > 0);
+    println(std::py::embed_shutdown());
+}

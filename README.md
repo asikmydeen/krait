@@ -75,6 +75,7 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
 | [docs/STDLIB.md](docs/STDLIB.md) | Every standard library function and builtin |
 | [docs/CLI.md](docs/CLI.md) | Every command, flag, environment variable and exit code |
 | [docs/FFI.md](docs/FFI.md) | How to use existing C libraries, callbacks, `krait bind` |
+| [docs/INTEROP.md](docs/INTEROP.md) | Full interop guide: C/Rust/C++ via C ABI, in-process and child-process Python and Node.js |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | How Krait is fast, benchmark methodology and numbers |
 | [docs/SPEC.md](docs/SPEC.md) | The language reference (grammar, types, semantics, error model) |
 | [docs/SEMANTICS.md](docs/SEMANTICS.md) | Evaluation, traps, analyses and soundness notes |

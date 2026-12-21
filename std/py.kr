@@ -31,19 +31,190 @@ fn run(code: str) -> String {
 }
 
 /// Runs Python code with `input` on stdin, returning its stdout.
-fn run_with_input(code: str, input: String) -> String {
-    let path = str_concat(str_from("/tmp/krait_py_"), int_to_str(process_id()));
-    file_write(path, input);
-    let mut cmd = str_from("python3 -c ");
+fn run_with_input(code: str, input: str) -> String {
+    // The input is piped through the shell with POSIX single-quote escaping,
+    // so no temporary file is needed and concurrent calls cannot collide.
+    let mut cmd = str_from("printf '%s' ");
+    cmd = str_concat(cmd, shell_quote(input));
+    cmd = str_concat(cmd, str_from(" | python3 -c "));
     cmd = str_concat(cmd, shell_quote(code));
-    cmd = str_push(cmd, str_from(" < "));
-    cmd = str_push(cmd, path);
-    let out = exec(cmd);
-    remove_file(path);
-    return out;
+    return exec(cmd);
 }
 
 /// Runs a Python file and returns its stdout.
 fn run_file(path: str) -> String {
     return exec(str_concat(str_from("python3 "), shell_quote(path)));
+}
+
+// ---------------------------------------------------------------------------
+// In-process CPython embedding (native builds only)
+//
+// These call libpython directly, so the program must be linked against it, e.g.
+//   krait build app.kr -o app \
+//       --link python3.15 \
+//       --cc-flags "-L/opt/homebrew/opt/python@3.15/Frameworks/Python.framework/Versions/3.15/lib -ldl -framework CoreFoundation"
+// or, in general, the flags printed by `python3-config --embed --ldflags`.
+// The interpreter (`krait run`) cannot call these externs.
+// ---------------------------------------------------------------------------
+
+extern fn Py_Initialize();
+extern fn Py_IsInitialized() -> i32;
+extern fn Py_GetVersion() -> Ptr;
+extern fn PyRun_SimpleStringFlags(code: CStr, flags: Ptr) -> i32;
+extern fn PyRun_StringFlags(code: CStr, start: i32, globals: Ptr, locals: Ptr, flags: Ptr) -> Ptr;
+extern fn PyImport_AddModule(name: CStr) -> Ptr;
+extern fn PyModule_GetDict(module: Ptr) -> Ptr;
+extern fn PyUnicode_FromString(s: CStr) -> Ptr;
+extern fn PyDict_SetItemString(dict: Ptr, key: CStr, value: Ptr) -> i32;
+extern fn PyObject_Str(obj: Ptr) -> Ptr;
+extern fn PyUnicode_AsUTF8(obj: Ptr) -> Ptr;
+extern fn Py_DecRef(obj: Ptr);
+extern fn PyErr_Print();
+extern fn PyErr_Clear();
+extern fn Py_FinalizeEx() -> i32;
+extern fn PyEval_SaveThread() -> Ptr;
+extern fn PyGILState_Ensure() -> i32;
+extern fn PyGILState_Release(state: i32);
+
+// The Python side of `embed_run`: runs source in __main__ while capturing
+// stdout, and returns what was printed.
+fn embed_setup_source() -> String {
+    let mut src = str_new();
+    src = str_concat(src, str_from("import io as _krait_io, sys as _krait_sys\n"));
+    src = str_concat(src, str_from("def __krait_run__(src):\n"));
+    src = str_concat(src, str_from("    _buf = _krait_io.StringIO()\n"));
+    src = str_concat(src, str_from("    _old = _krait_sys.stdout\n"));
+    src = str_concat(src, str_from("    _krait_sys.stdout = _buf\n"));
+    src = str_concat(src, str_from("    try:\n"));
+    src = str_concat(src, str_from("        exec(compile(src, '<krait>', 'exec'), _krait_sys.modules['__main__'].__dict__)\n"));
+    src = str_concat(src, str_from("    finally:\n"));
+    src = str_concat(src, str_from("        _krait_sys.stdout = _old\n"));
+    src = str_concat(src, str_from("    return _buf.getvalue()\n"));
+    return src;
+}
+
+/// Starts the embedded CPython interpreter if needed.
+/// Returns true when it
+/// is running.
+/// Native builds only.
+fn embed_start() -> bool {
+    if Py_IsInitialized() == 0 {
+        Py_Initialize();
+        let rc = PyRun_SimpleStringFlags(cstr_from(embed_setup_source()), null_ptr());
+        if rc != 0 {
+            return false;
+        }
+        // Release the GIL held by Py_Initialize so every call (from any
+        // Krait thread) can acquire it with PyGILState_Ensure.
+        PyEval_SaveThread();
+    }
+    return Py_IsInitialized() != 0;
+}
+
+fn embed_globals() -> Ptr {
+    let module = PyImport_AddModule(cstr_from("__main__"));
+    if ptr_is_null(module) {
+        return null_ptr();
+    }
+    return PyModule_GetDict(module);
+}
+
+/// Evaluates a Python expression in `__main__` and returns `str(result)`.
+/// On a Python error, the traceback goes to stderr and an empty string is
+/// returned.
+fn embed_eval(expr: str) -> String {
+    if !embed_start() {
+        return str_new();
+    }
+    let gil = PyGILState_Ensure();
+    let out = embed_eval_locked(expr);
+    PyGILState_Release(gil);
+    return out;
+}
+
+/// `embed_eval` with the GIL already held.
+fn embed_eval_locked(expr: str) -> String {
+    let g = embed_globals();
+    let obj = PyRun_StringFlags(cstr_from(expr), 258, g, g, null_ptr());
+    if ptr_is_null(obj) {
+        PyErr_Print();
+        return str_new();
+    }
+    let text = PyObject_Str(obj);
+    let mut out = str_new();
+    if !ptr_is_null(text) {
+        let utf8 = PyUnicode_AsUTF8(text);
+        if !ptr_is_null(utf8) {
+            out = str_from(ptr_read_str(utf8));
+        }
+        Py_DecRef(text);
+    } else {
+        PyErr_Clear();
+    }
+    Py_DecRef(obj);
+    return out;
+}
+
+/// Runs Python statements in `__main__` and returns everything they printed
+/// to stdout.
+/// On a Python error the traceback goes to stderr and the output so far
+/// is returned.
+/// Native builds only.
+fn embed_run(code: str) -> String {
+    if !embed_start() {
+        return str_new();
+    }
+    let gil = PyGILState_Ensure();
+    let out = embed_run_locked(code);
+    PyGILState_Release(gil);
+    return out;
+}
+
+/// `embed_run` with the GIL already held.
+fn embed_run_locked(code: str) -> String {
+    let g = embed_globals();
+    let src = PyUnicode_FromString(cstr_from(code));
+    if ptr_is_null(src) {
+        PyErr_Print();
+        return str_new();
+    }
+    PyDict_SetItemString(g, cstr_from("__krait_src__"), src);
+    Py_DecRef(src);
+    let out_obj = PyRun_StringFlags(cstr_from("__krait_run__(__krait_src__)"), 258, g, g, null_ptr());
+    if ptr_is_null(out_obj) {
+        PyErr_Print();
+        return str_new();
+    }
+    let utf8 = PyUnicode_AsUTF8(out_obj);
+    let mut out = str_new();
+    if !ptr_is_null(utf8) {
+        out = str_from(ptr_read_str(utf8));
+    }
+    Py_DecRef(out_obj);
+    return out;
+}
+
+/// The version string of the embedded CPython interpreter.
+fn embed_version() -> String {
+    if !embed_start() {
+        return str_new();
+    }
+    let gil = PyGILState_Ensure();
+    let out = str_from(ptr_read_str(Py_GetVersion()));
+    PyGILState_Release(gil);
+    return out;
+}
+
+/// Shuts the embedded interpreter down.
+/// Safe to call when it was never started.
+fn embed_shutdown() -> i64 {
+    if Py_IsInitialized() == 0 {
+        return 0;
+    }
+    // Py_FinalizeEx must be called with the GIL held; it tears the interpreter
+    // down, so the GIL state is not released afterwards.
+    // Do not call any other
+    // embed_* function after shutdown.
+    let _gil = PyGILState_Ensure();
+    return Py_FinalizeEx() as i64;
 }

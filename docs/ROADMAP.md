@@ -351,6 +351,9 @@ Progress:
   functions, so the `&&`/`||` right-hand side no longer leaks while still
   evaluating only when needed.
 
+- In-process embedding for Python (`std::py::embed_*` via libpython, tests/native/pyembed.kr)
+  and Node.js (`std::node::embed_*` via the C++ shim in examples/nodelib,
+  tests/native/nodeembed.kr), plus the documentation in docs/INTEROP.md.
 - Interop beyond C: Rust (any C-ABI library) via staticlib linking - verified
   end to end with `examples/rustlib` and `tests/native/rustlib.kr`; Python and
   Node.js via child-process bridges in `std/py.kr` and `std/node.kr`

@@ -1,0 +1,7 @@
+true
+hello from embedded node 42
+set
+{"a":5,"b":[1,2]}
+3
+true
+0
