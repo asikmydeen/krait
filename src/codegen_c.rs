@@ -340,7 +340,7 @@ fn prelude(opts: &COptions) -> String {
     let src = c_string(&opts.source_name);
     let mut s = String::new();
     s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n");
-    s.push_str("#include <sys/wait.h>\n");
+    s.push_str("#include <sys/wait.h>\n#include <sys/stat.h>\n#include <dirent.h>\n");
     if opts.parallel {
         s.push_str("#include <pthread.h>\n#include <unistd.h>\n");
     }
@@ -597,6 +597,57 @@ fn prelude(opts: &COptions) -> String {
          \x20   if (!f) return false;\n\
          \x20   fclose(f);\n\
          \x20   return true;\n\
+         }\n\
+         static krait_string krait_list_dir(krait_str path) {\n\
+         \x20   char* p = krait_cstr(path);\n\
+         \x20   DIR* d = opendir(p);\n\
+         \x20   free(p);\n\
+         \x20   krait_string out = krait_string_new();\n\
+         \x20   if (!d) return out;\n\
+         \x20   size_t cap = 16, n = 0;\n\
+         \x20   char** names = (char**)malloc(cap * sizeof(char*));\n\
+         \x20   struct dirent* ent;\n\
+         \x20   while ((ent = readdir(d)) != NULL) {\n\
+         \x20       if (strcmp(ent->d_name, \".\") == 0 || strcmp(ent->d_name, \"..\") == 0) continue;\n\
+         \x20       if (n == cap) { cap *= 2; names = (char**)realloc(names, cap * sizeof(char*)); }\n\
+         \x20       names[n] = strdup(ent->d_name);\n\
+         \x20       n++;\n\
+         \x20   }\n\
+         \x20   closedir(d);\n\
+         \x20   for (size_t x = 1; x < n; x++) {\n\
+         \x20       char* key = names[x];\n\
+         \x20       size_t y = x;\n\
+         \x20       while (y > 0 && strcmp(names[y - 1], key) > 0) { names[y] = names[y - 1]; y--; }\n\
+         \x20       names[y] = key;\n\
+         \x20   }\n\
+         \x20   for (size_t x = 0; x < n; x++) {\n\
+         \x20       if (x > 0) out = krait_string_push(out, \"\\n\", 1);\n\
+         \x20       out = krait_string_push(out, names[x], (int64_t)strlen(names[x]));\n\
+         \x20       free(names[x]);\n\
+         \x20   }\n\
+         \x20   free(names);\n\
+         \x20   return out;\n\
+         }\n\
+         static bool krait_remove_file(krait_str path) {\n\
+         \x20   char* p = krait_cstr(path);\n\
+         \x20   int rc = remove(p);\n\
+         \x20   free(p);\n\
+         \x20   return rc == 0;\n\
+         }\n\
+         static bool krait_create_dir(krait_str path) {\n\
+         \x20   char* p = krait_cstr(path);\n\
+         \x20   int rc = mkdir(p, 0755);\n\
+         \x20   free(p);\n\
+         \x20   return rc == 0;\n\
+         }\n\
+         static bool krait_file_append(krait_str path, krait_string contents) {\n\
+         \x20   char* p = krait_cstr(path);\n\
+         \x20   FILE* f = fopen(p, \"ab\");\n\
+         \x20   free(p);\n\
+         \x20   if (!f) return false;\n\
+         \x20   bool ok = fwrite(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
+         \x20   fclose(f);\n\
+         \x20   return ok;\n\
          }\n\
          static krait_string krait_read_line(void) {\n\
          \x20   krait_string s = krait_string_new();\n\
@@ -1075,7 +1126,8 @@ impl<'a> CGen<'a> {
                 "str_find" | "str_parse_int" => Type::I64,
                 "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
                 "arg_count" | "arg" => if name == "arg" { Type::Str } else { Type::I64 },
-                "file_read" | "read_line" | "format" | "env" | "stdin_read_all" => Type::String,
+                "file_read" | "read_line" | "format" | "env" | "stdin_read_all" | "list_dir" => Type::String,
+                "remove_file" | "create_dir" | "file_append" => Type::Bool,
                 "assert" => Type::Unit,
                 "exec" => Type::String,
                 "exec_status" => Type::I64,
@@ -2217,6 +2269,23 @@ impl<'a> CGen<'a> {
                 let a = self.expr(&args[0], Some(&Type::Str))?;
                 let b = self.expr(&args[1], Some(&Type::String))?;
                 Ok(format!("krait_file_write({}, {})", a, b))
+            }
+            "list_dir" => {
+                let a = self.expr_str(&args[0])?;
+                Ok(format!("krait_list_dir({})", a))
+            }
+            "remove_file" => {
+                let a = self.expr_str(&args[0])?;
+                Ok(format!("krait_remove_file({})", a))
+            }
+            "create_dir" => {
+                let a = self.expr_str(&args[0])?;
+                Ok(format!("krait_create_dir({})", a))
+            }
+            "file_append" => {
+                let a = self.expr_str(&args[0])?;
+                let b = self.expr(&args[1], Some(&Type::String))?;
+                Ok(format!("krait_file_append({}, {})", a, b))
             }
             "file_exists" => {
                 let a = self.expr(&args[0], Some(&Type::Str))?;

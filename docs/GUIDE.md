@@ -405,6 +405,8 @@ fn main() {
         let text = file_read(path);
         println(str_len(text));
         file_write("/tmp/copy.txt", text);
+        file_append("/tmp/copy.txt", str_from("\n"));
+        println(list_dir("/tmp"));
     }
     let line = read_line();
     println(line);

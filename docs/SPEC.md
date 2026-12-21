@@ -486,6 +486,8 @@ growable, heap-allocated string with move semantics.
 | `assert(cond, msg)` | `()` - runtime error with `msg` when `cond` is false |
 | `exec(cmd)` `exec_status(cmd)` | `String` (stdout) / `i64` (exit status) - runs `cmd` with `sh -c` |
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
+| `file_append(path, contents)` `remove_file(path)` `create_dir(path)` | `bool` |
+| `list_dir(path)` | `String` - entries sorted, one per line (empty when the directory cannot be read) |
 | `read_line()` | `String` (no trailing newline) |
 | `ptr_offset(p, bytes)` `ptr_read_i64(p)` `ptr_read_ptr(p)` `ptr_read_str(p)` | unsafe reads through a `Ptr` |
 | `buffer_ptr(b)` | `Ptr` to a `Buffer`'s first element |

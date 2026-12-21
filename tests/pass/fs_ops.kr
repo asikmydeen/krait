@@ -1,0 +1,22 @@
+mod std;
+
+fn main() {
+    let dir = "/tmp/krait_fs_ops_test";
+    let a = "/tmp/krait_fs_ops_test/a.txt";
+    let b = "/tmp/krait_fs_ops_test/b.txt";
+    remove_file(a);
+    remove_file(b);
+    create_dir(dir);
+    println(file_exists(dir));
+    println(file_write(a, str_from("one")));
+    println(file_append(a, str_from(" two")));
+    println(file_read(a));
+    println(file_write(b, str_from("B")));
+    let entries = list_dir(dir);
+    println(entries);
+    println(entries.lines().len());
+    println(remove_file(a));
+    println(remove_file(b));
+    println(file_exists(a));
+    println(list_dir("/tmp/definitely_missing_dir_xyz"));
+}

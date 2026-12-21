@@ -1225,6 +1225,26 @@ impl<'a> Interp<'a> {
                 Ok(Value::Bool(std::fs::write(path, contents.as_bytes()).is_ok()))
             }
             ("file_exists", [Value::Str(path)]) => Ok(Value::Bool(std::path::Path::new(path).exists())),
+            ("list_dir", [Value::Str(path)]) => {
+                let mut names: Vec<String> = match std::fs::read_dir(path) {
+                    Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect(),
+                    Err(_) => Vec::new(),
+                };
+                names.sort();
+                Ok(Value::OwnedStr(names.join("\n")))
+            }
+            ("remove_file", [Value::Str(path)]) => Ok(Value::Bool(std::fs::remove_file(path).is_ok())),
+            ("create_dir", [Value::Str(path)]) => Ok(Value::Bool(std::fs::create_dir(path).is_ok())),
+            ("file_append", [Value::Str(path), Value::OwnedStr(contents)]) => {
+                use std::io::Write as _;
+                let ok = std::fs::OpenOptions::new()
+                    .append(true)
+                    .create(true)
+                    .open(path)
+                    .and_then(|mut f| f.write_all(contents.as_bytes()))
+                    .is_ok();
+                Ok(Value::Bool(ok))
+            }
             ("read_line", []) => {
                 let mut line = String::new();
                 match std::io::stdin().read_line(&mut line) {
