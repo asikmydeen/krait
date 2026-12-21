@@ -8,6 +8,7 @@ use crate::ast::*;
 use crate::check::Checked;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::io::Write;
 
 thread_local! {
@@ -25,6 +26,8 @@ pub enum Value {
     OwnedStr(String),
     Array(Vec<Value>),
     Struct(String, Vec<(String, Value)>),
+    /// A reference to a caller's storage, shared for the duration of a call.
+    Ref(Rc<RefCell<Value>>),
     Unit,
 }
 
@@ -38,6 +41,7 @@ impl Value {
             Value::OwnedStr(_) => "String",
             Value::Array(_) => "array",
             Value::Struct(..) => "struct",
+            Value::Ref(_) => "reference",
             Value::Unit => "()",
         }
     }
@@ -80,6 +84,7 @@ impl Value {
                 let fields: Vec<String> = fields.iter().map(|(k, v)| format!("{}: {}", k, v.render())).collect();
                 format!("{} {{ {} }}", name, fields.join(", "))
             }
+            Value::Ref(cell) => cell.borrow().render(),
             Value::Unit => "()".to_string(),
         }
     }
@@ -386,8 +391,7 @@ impl<'a> Interp<'a> {
             }
             StmtKind::Assign { target, value } => {
                 let v = self.eval(value, env)?;
-                let place = self.lvalue(target, env)?;
-                *place = v;
+                self.assign(target, v, env)?;
                 Ok(Flow::Normal)
             }
             StmtKind::Expr(e) => {
@@ -491,10 +495,11 @@ impl<'a> Interp<'a> {
             ExprKind::Float(x) => Ok(Value::Float(*x)),
             ExprKind::Str(s) => Ok(Value::Str(s.clone())),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
-            ExprKind::Var(name) => env
-                .get(name)
-                .cloned()
-                .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name))),
+            ExprKind::Var(name) => match env.get(name) {
+                Some(Value::Ref(cell)) => Ok(cell.borrow().clone()),
+                Some(v) => Ok(v.clone()),
+                None => Err(self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name))),
+            },
             ExprKind::Unary(op, inner) => {
                 let v = self.eval(inner, env)?;
                 match (op, v) {
@@ -535,18 +540,39 @@ impl<'a> Interp<'a> {
             }
             ExprKind::Call(name, args) => {
                 let mut vals = Vec::with_capacity(args.len());
+                let mut writeback: Vec<(&'a Expr, Rc<RefCell<Value>>)> = Vec::new();
                 for a in args {
-                    vals.push(self.eval(a, env)?);
+                    match &a.kind {
+                        ExprKind::Borrow(place, m) => {
+                            let v = self.eval(place, env)?;
+                            let cell = Rc::new(RefCell::new(v));
+                            if *m {
+                                writeback.push((place.as_ref(), cell.clone()));
+                            }
+                            vals.push(Value::Ref(cell));
+                        }
+                        _ => vals.push(self.eval(a, env)?),
+                    }
                 }
-                self.call_or_builtin(name, vals, e.span)
+                let result = self.call_or_builtin(name, vals, e.span)?;
+                for (place, cell) in writeback {
+                    let v = cell.borrow().clone();
+                    self.assign(place, v, env)?;
+                }
+                Ok(result)
             }
+            ExprKind::Borrow(_, _) => Err(self.err(
+                e.span,
+                ErrorKind::Unsupported,
+                "a borrow can only be passed directly as a function argument".to_string(),
+            )),
             ExprKind::Index(base, idx) => {
                 let i = self.eval(idx, env)?;
                 let i = i
                     .as_int()
                     .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
                 // Read through a place: clone the element, never the container.
-                if is_place(base) {
+                if is_place(base) && !self.root_is_ref(base, env) {
                     let container = self.lvalue(base, env)?;
                     return match container {
                         Value::Array(items) => {
@@ -873,5 +899,111 @@ impl<'a> Interp<'a> {
                 format!("cannot apply `{:?}` to {} and {}", op, a.type_name(), b.type_name()),
             )),
         }
+    }
+}
+
+impl<'a> Interp<'a> {
+    fn root_is_ref(&self, e: &Expr, env: &Env) -> bool {
+        match root_name(e) {
+            Some(r) => matches!(env.get(r), Some(Value::Ref(_))),
+            None => false,
+        }
+    }
+
+    /// Collects the path from a variable to a nested place, evaluating index
+    /// expressions in the current environment.
+    fn path_steps(&mut self, e: &'a Expr, env: &mut Env<'a>) -> Result<Vec<Step>, RuntimeError> {
+        match &e.kind {
+            ExprKind::Var(_) => Ok(Vec::new()),
+            ExprKind::Field(base, f) => {
+                let mut steps = self.path_steps(base, env)?;
+                steps.push(Step::Field(f.clone()));
+                Ok(steps)
+            }
+            ExprKind::Index(base, idx) => {
+                let i = self.eval(idx, env)?;
+                let i = i
+                    .as_int()
+                    .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
+                if i < 0 {
+                    return Err(self.err(e.span, ErrorKind::Bounds, format!("negative index {}", i)));
+                }
+                let mut steps = self.path_steps(base, env)?;
+                steps.push(Step::Index(i as usize));
+                Ok(steps)
+            }
+            _ => Err(self.err(e.span, ErrorKind::Type, "invalid assignment target".to_string())),
+        }
+    }
+
+    /// Assignment that writes through a reference when the root is one.
+    fn assign(&mut self, target: &'a Expr, value: Value, env: &mut Env<'a>) -> Result<(), RuntimeError> {
+        let root = match root_name(target) {
+            Some(r) => r,
+            None => return Err(self.err(target.span, ErrorKind::Type, "invalid assignment target".to_string())),
+        };
+        let cell = match env.get(root) {
+            Some(Value::Ref(c)) => Some(c.clone()),
+            _ => None,
+        };
+        match cell {
+            None => {
+                let place = self.lvalue(target, env)?;
+                *place = value;
+                Ok(())
+            }
+            Some(cell) => {
+                let steps = self.path_steps(target, env)?;
+                let mut current = cell.borrow().clone();
+                self.apply_steps(&mut current, &steps, value, target.span)?;
+                *cell.borrow_mut() = current;
+                Ok(())
+            }
+        }
+    }
+
+    fn apply_steps(&self, cur: &mut Value, steps: &[Step], value: Value, span: Span) -> Result<(), RuntimeError> {
+        match steps.first() {
+            None => {
+                *cur = value;
+                Ok(())
+            }
+            Some(Step::Field(f)) => match cur {
+                Value::Struct(_, fields) => match fields.iter_mut().find(|(k, _)| k == f) {
+                    Some((_, v)) => self.apply_steps(v, &steps[1..], value, span),
+                    None => Err(self.err(span, ErrorKind::Type, format!("no field `{}`", f))),
+                },
+                other => Err(self.err(
+                    span,
+                    ErrorKind::Type,
+                    format!("cannot access field `{}` on {}", f, other.type_name()),
+                )),
+            },
+            Some(Step::Index(i)) => match cur {
+                Value::Array(items) => match items.get_mut(*i) {
+                    Some(v) => self.apply_steps(v, &steps[1..], value, span),
+                    None => Err(self.err(
+                        span,
+                        ErrorKind::Bounds,
+                        format!("index {} out of bounds for array of length {}", i, items.len()),
+                    )),
+                },
+                other => Err(self.err(span, ErrorKind::Type, format!("cannot index {}", other.type_name()))),
+            },
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Step {
+    Field(String),
+    Index(usize),
+}
+
+fn root_name(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Var(n) => Some(n),
+        ExprKind::Index(b, _) | ExprKind::Field(b, _) => root_name(b),
+        _ => None,
     }
 }

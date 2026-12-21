@@ -366,6 +366,7 @@ impl<'a> Mono<'a> {
                 self.expand_expr(b);
             }
             ExprKind::Field(a, _) => self.expand_expr(a),
+            ExprKind::Borrow(a, _) => self.expand_expr(a),
             ExprKind::GenericCall(..) => unreachable!(),
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
         }
@@ -377,6 +378,7 @@ fn find_param(t: &Type) -> Option<String> {
         Type::Param(n) => Some(n.clone()),
         Type::Array(el, _) => find_param(el),
         Type::App(_, args) => args.iter().find_map(find_param),
+        Type::Ref(inner, _) => find_param(inner),
         _ => None,
     }
 }
@@ -394,6 +396,7 @@ fn subst_type(t: &mut Type, subst: &HashMap<String, Type>) {
                 subst_type(a, subst);
             }
         }
+        Type::Ref(inner, _) => subst_type(inner, subst),
         _ => {}
     }
 }
@@ -478,6 +481,7 @@ fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
             subst_expr(b, subst);
         }
         ExprKind::Field(a, _) => subst_expr(a, subst),
+        ExprKind::Borrow(x, _) => subst_expr(x, subst),
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
     }
 }

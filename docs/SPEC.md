@@ -83,7 +83,35 @@ Type arguments nest (`Wrap<Pair<i64, bool>>`) and may be array types
 (`Wrap<[i64; 3]>`). Type-argument inference is not implemented yet, and a
 generic item that is never used is not checked.
 
-## 5. Types
+## 5. References
+
+`&T` and `&mut T` are reference parameters. Inside the function the reference
+is used like the value it points to (implicit dereference): reading gives the
+referent, and assigning to a `&mut` parameter writes through it, including
+nested places such as `a[i] = v`.
+
+```krait
+fn bump(n: &mut i64) { n = n + 1; }
+fn first(a: &[i64; 3]) -> i64 { return a[0]; }
+
+fn main() {
+    let mut x = 10;
+    bump(&mut x);          // x is now 11
+    println(first(&[1, 2, 3]));
+}
+```
+
+Rules:
+- Call arguments use `&place` or `&mut place`; `&mut place` requires the root
+  to be a mutable variable (or a `&mut` parameter).
+- `&mut T` can be passed where `&T` is expected, not the other way round.
+- Within one call, a mutable borrow may not overlap another argument that uses
+  the same variable.
+- A `&mut T` parameter is assignable; a `&T` parameter is not.
+- References are currently restricted to parameters and call arguments: they
+  cannot be stored in variables, struct fields, array elements or returned.
+
+## 6. Types
 
 | Type | Description |
 |---|---|
@@ -98,7 +126,7 @@ generic item that is never used is not checked.
 Names are capitalised by convention for structs; a struct literal `Point { x: 1, y: 2 }`
 is recognised when an identifier is followed by `{` and starts uppercase.
 
-## 6. Expressions
+## 7. Expressions
 
 Precedence, loosest first:
 
@@ -118,7 +146,7 @@ literal count `N`.
 `&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
 by zero and `i64::MIN / -1` are runtime errors.
 
-## 7. Statements
+## 8. Statements
 
 ```
 let [mut] name [: T] = expr;
@@ -133,7 +161,7 @@ while expr block         // break / continue allowed inside
 `if`/`while` conditions must be `bool`. A function whose return type is not `()`
 must return on every control path (checked structurally on the last statement).
 
-## 8. Ownership
+## 9. Ownership
 
 Values of struct and array type have move semantics:
 
@@ -147,7 +175,7 @@ Values of struct and array type have move semantics:
 
 There are no references, lifetimes or borrows yet: pass-by-value and moves only.
 
-## 9. Contracts
+## 10. Contracts
 
 ```
 fn f(x: i64) -> i64
@@ -165,7 +193,7 @@ fn f(x: i64) -> i64
 - `krait run --no-check` skips runtime contract checks.
 - A violated contract is a runtime error and exits with status 2.
 
-## 10. Builtins
+## 11. Builtins
 
 | Call | Type | Notes |
 |---|---|---|
@@ -181,7 +209,7 @@ Printing: integers in decimal, booleans as `true`/`false`, strings as their
 raw bytes, and floats with exactly six fractional digits (as C's `%.6f`).
 Both backends print identically by construction.
 
-## 11. Backends
+## 12. Backends
 
 There are two, and they must agree:
 
@@ -256,7 +284,7 @@ arguments because they may reallocate.
 
 Heap memory is currently never freed: there is no destructor or `drop` yet.
 
-## 12. Error model
+## 13. Error model
 
 - Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
   exit with status 1.
@@ -264,9 +292,9 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
   position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 13. Not implemented yet
+## 14. Not implemented yet
 
-References and borrows, generic structs, traits, enums and pattern matching,
+Stored references and lifetimes, traits, enums and pattern matching,
 closures, `for` loops, concurrency in the language, FFI, printing aggregates
 from the C backend, general heap containers, and any form of static proof of
 contracts beyond constant evaluation.

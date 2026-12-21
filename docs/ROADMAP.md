@@ -74,8 +74,8 @@ Progress:
 - [ ] enums + pattern matching
 - [ ] traits
 - [ ] closures
-- [ ] reference parameters (`&T`, `&mut T`) - also fixes the M1 limitation that
-      user functions take arguments by value
+- [x] reference parameters (`&T`, `&mut T`) with implicit dereference, borrow
+      arguments and call-site aliasing checks - tests/pass/refs.kr
 
 Known limit: type arguments are explicit for now; a generic function that is
 never called is dropped without checking its body (as with C++ templates).

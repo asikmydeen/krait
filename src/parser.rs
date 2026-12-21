@@ -222,6 +222,11 @@ impl Parser {
 
     fn parse_type(&mut self) -> PResult<Type> {
         let span = self.peek_span();
+        if self.eat(&Tok::Amp) {
+            let mutable = self.eat(&Tok::Mut);
+            let inner = self.parse_type()?;
+            return Ok(Type::Ref(Box::new(inner), mutable));
+        }
         let t = match self.peek().clone() {
             Tok::Ident(_) => {
                 let path = self.parse_path()?;
@@ -405,6 +410,12 @@ impl Parser {
     fn parse_unary(&mut self) -> PResult<Expr> {
         let span = self.peek_span();
         match self.peek() {
+            Tok::Amp => {
+                self.bump();
+                let mutable = self.eat(&Tok::Mut);
+                let e = self.parse_unary()?;
+                Ok(Expr { kind: ExprKind::Borrow(Box::new(e), mutable), span })
+            }
             Tok::Minus => {
                 self.bump();
                 let e = self.parse_unary()?;

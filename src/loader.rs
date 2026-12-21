@@ -332,6 +332,12 @@ impl<'a> Rewriter<'a> {
                 *n = self.name(&segs, span, true);
             }
             Type::Array(el, _) => self.rewrite_type(el),
+            Type::App(_, args) => {
+                for a in args {
+                    self.rewrite_type(a);
+                }
+            }
+            Type::Ref(inner, _) => self.rewrite_type(inner),
             _ => {}
         }
     }
@@ -419,6 +425,7 @@ impl<'a> Rewriter<'a> {
                 self.rewrite_expr(b);
             }
             ExprKind::Field(a, _) => self.rewrite_expr(a),
+            ExprKind::Borrow(x, _) => self.rewrite_expr(x),
             ExprKind::ArrayLit(es) => {
                 for x in es {
                     self.rewrite_expr(x);

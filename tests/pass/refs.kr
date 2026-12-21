@@ -1,0 +1,48 @@
+fn bump(n: &mut i64) {
+    n = n + 1;
+}
+
+fn sum_of(a: &[i64; 3]) -> i64 {
+    let mut s = 0;
+    let mut i = 0;
+    while i < len(a) {
+        s = s + a[i];
+        i = i + 1;
+    }
+    return s;
+}
+
+fn append(s: &mut String, t: str) {
+    s = str_push(s, t);
+}
+
+fn fill(a: &mut [i64; 4], v: i64) {
+    let mut i = 0;
+    while i < len(a) {
+        a[i] = v;
+        i = i + 1;
+    }
+}
+
+fn peek(n: &i64) -> i64 {
+    return n * 10;
+}
+
+fn main() {
+    let mut x = 10;
+    bump(&mut x);
+    bump(&mut x);
+    println(x);
+
+    let arr = [3, 4, 5];
+    println(sum_of(&arr));
+    println(peek(&x));
+
+    let mut s = str_from("a");
+    append(&mut s, "bc");
+    println(s);
+
+    let mut b = [0; 4];
+    fill(&mut b, 7);
+    println(b[0] + b[3]);
+}

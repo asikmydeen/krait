@@ -73,6 +73,14 @@ impl TypeRegistry {
                 let rendered: Vec<String> = args.iter().map(|t| t.to_string()).collect();
                 format!("krait_generic_{}_{}", mangle(n), mangle(&rendered.join(", ")))
             }
+            Type::Ref(inner, m) => {
+                let ic = self.ctype(inner);
+                if *m {
+                    format!("{}*", ic)
+                } else {
+                    format!("const {}*", ic)
+                }
+            }
             Type::Array(elem, n) => {
                 let ec = self.ctype(elem);
                 let name = format!("krait_arr_{}_{}", ec, n);
@@ -495,6 +503,7 @@ fn collect_calls_expr(e: &Expr, out: &mut Vec<String>) {
         ExprKind::Unary(_, inner) | ExprKind::Cast(inner, _) | ExprKind::ArrayRepeat(inner, _) => {
             collect_calls_expr(inner, out)
         }
+        ExprKind::Borrow(inner, _) => collect_calls_expr(inner, out),
         ExprKind::Binary(_, l, r) => {
             collect_calls_expr(l, out);
             collect_calls_expr(r, out);
@@ -654,9 +663,14 @@ impl<'a> CGen<'a> {
                 if n == "result" && self.result_binding.is_some() {
                     self.cur_ret.clone()
                 } else {
-                    self.local_ty(n).unwrap_or(Type::Never)
+                    match self.local_ty(n) {
+                        Some(Type::Ref(inner, _)) => *inner,
+                        Some(t) => t,
+                        None => Type::Never,
+                    }
                 }
             }
+            ExprKind::Borrow(x, m) => Type::Ref(Box::new(self.type_of(x)), *m),
             ExprKind::Unary(_, inner) => {
                 let t = self.type_of(inner);
                 if t == Type::IntLit {
@@ -1012,7 +1026,10 @@ impl<'a> CGen<'a> {
 
     fn lvalue(&mut self, e: &Expr) -> Result<String, String> {
         match &e.kind {
-            ExprKind::Var(n) => Ok(format!("v_{}", n)),
+            ExprKind::Var(n) => match self.local_ty(n) {
+                Some(Type::Ref(..)) => Ok(format!("(*v_{})", n)),
+                _ => Ok(format!("v_{}", n)),
+            },
             ExprKind::Index(base, idx) => {
                 let base_code = self.lvalue(base)?;
                 let bt = self.type_of(base);
@@ -1056,9 +1073,13 @@ impl<'a> CGen<'a> {
                         None => return Err("`result` used outside of an ensures clause".to_string()),
                     }
                 } else {
-                    format!("v_{}", n)
+                    match self.local_ty(n) {
+                        Some(Type::Ref(..)) => format!("(*v_{})", n),
+                        _ => format!("v_{}", n),
+                    }
                 }
             }
+            ExprKind::Borrow(place, _) => format!("(&{})", self.lvalue(place)?),
             ExprKind::Unary(op, inner) => match op {
                 UnOp::Neg => {
                     let c = self.expr(inner, Some(&t))?;
@@ -1408,8 +1429,25 @@ impl<'a> CGen<'a> {
                 let sig = self.checked.fns.get(name).cloned().ok_or_else(|| format!("unknown function `{}`", name))?;
                 let mut parts = Vec::new();
                 for (i, a) in args.iter().enumerate() {
-                    let at = self.type_of(a);
                     let pt = sig.params.get(i).cloned().unwrap_or(Type::Never);
+                    if let Type::Ref(..) = &pt {
+                        match &a.kind {
+                            ExprKind::Borrow(place, _) => {
+                                let place_code = self.lvalue(place)?;
+                                parts.push(format!("(&{})", place_code));
+                            }
+                            ExprKind::Var(n) => parts.push(format!("v_{}", n)),
+                            _ => {
+                                return Err(format!(
+                                    "argument {} is not a borrow or reference (line {})",
+                                    i + 1,
+                                    span.line
+                                ))
+                            }
+                        }
+                        continue;
+                    }
+                    let at = self.type_of(a);
                     let c = self.expr(a, Some(&pt))?;
                     parts.push(self.coerce(c, &at, &pt));
                 }
@@ -1498,7 +1536,7 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
         ExprKind::Var(n) => n == name,
         ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) => expr_mentions(x, name),
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
-        ExprKind::Field(a, _) => expr_mentions(a, name),
+        ExprKind::Field(a, _) | ExprKind::Borrow(a, _) => expr_mentions(a, name),
         ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| expr_mentions(a, name)),
         ExprKind::StructLit(_, _, fs) => fs.iter().any(|(_, v)| expr_mentions(v, name)),
         _ => false,
@@ -1555,6 +1593,18 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) => self.count_reads(x, facts),
+            ExprKind::Borrow(x, m) => {
+                if *m {
+                    if let Some(root) = root_var(x) {
+                        if !facts.declared.contains(root) {
+                            facts.bad_write = true;
+                        }
+                    }
+                    self.count_place_reads(x, facts);
+                } else {
+                    self.count_reads(x, facts);
+                }
+            }
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.count_reads(a, facts);
                 self.count_reads(b, facts);

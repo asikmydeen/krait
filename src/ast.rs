@@ -35,6 +35,8 @@ pub enum Type {
     Param(String),
     /// A generic type application, e.g. `Pair<i64, bool>`.
     App(String, Vec<Type>),
+    /// `&T` or `&mut T`.
+    Ref(Box<Type>, bool),
     /// Internal: type of an integer literal before it is pinned down.
     IntLit,
     /// Internal: type of a `return`/`break` expression position.
@@ -78,6 +80,7 @@ impl std::fmt::Display for Type {
             Type::Array(t, n) => write!(f, "[{}; {}]", t, n),
             Type::Named(n) => write!(f, "{}", n),
             Type::Param(n) => write!(f, "{}", n),
+            Type::Ref(inner, m) => write!(f, "&{}{}", if *m { "mut " } else { "" }, inner),
             Type::App(n, args) => {
                 let args: Vec<String> = args.iter().map(|t| t.to_string()).collect();
                 write!(f, "{}<{}>", n, args.join(", "))
@@ -133,6 +136,8 @@ pub enum ExprKind {
     Field(Box<Expr>, String),
     /// `Name { field: value }` or `Name<T, U> { field: value }`.
     StructLit(String, Vec<Type>, Vec<(String, Expr)>),
+    /// `&place` or `&mut place`.
+    Borrow(Box<Expr>, bool),
     ArrayLit(Vec<Expr>),
     ArrayRepeat(Box<Expr>, usize),
     Cast(Box<Expr>, Type),

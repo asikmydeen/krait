@@ -79,6 +79,13 @@ impl<'a> FnCtx<'a> {
         None
     }
 
+    fn declared_type(&self, e: &Expr) -> Option<Type> {
+        match &e.kind {
+            ExprKind::Var(n) => self.lookup(n).map(|v| v.ty.clone()),
+            _ => None,
+        }
+    }
+
     fn lookup_mut(&mut self, name: &str) -> Option<&mut VarInfo> {
         for scope in self.scopes.iter_mut().rev() {
             if scope.contains_key(name) {
@@ -110,7 +117,10 @@ impl<'a> FnCtx<'a> {
                     if v.moved {
                         self.err(e.span, format!("use of moved value `{}`", name));
                     }
-                    v.ty
+                    match v.ty {
+                        Type::Ref(inner, _) => *inner,
+                        other => other,
+                    }
                 }
                 None => {
                     self.err(e.span, format!("unknown variable `{}`", name));
@@ -165,6 +175,10 @@ impl<'a> FnCtx<'a> {
                 Some(v) => {
                     if v.moved {
                         self.err(e.span, format!("use of moved value `{}`", name));
+                    } else if let Type::Ref(inner, _) = v.ty {
+                        // Reading a reference yields its referent; the
+                        // reference itself is Copy and stays usable.
+                        return *inner;
                     } else if !is_copy(&v.ty) {
                         if let Some(info) = self.lookup_mut(name) {
                             info.moved = true;
@@ -310,6 +324,10 @@ impl<'a> FnCtx<'a> {
                 let t = self.expr(elem);
                 let t = if t == Type::IntLit { Type::I64 } else { t };
                 Type::Array(Box::new(t), *n)
+            }
+            ExprKind::Borrow(_, _) => {
+                self.err(e.span, "a borrow can only be passed directly as a function argument".to_string());
+                Type::Never
             }
             ExprKind::Cast(inner, ty) => {
                 let t = self.expr(inner);
@@ -460,10 +478,87 @@ impl<'a> FnCtx<'a> {
                         format!("`{}` expects {} argument(s), found {}", name, sig.params.len(), args.len()),
                     );
                 }
+                // Aliasing: a mutable borrow may not overlap another argument.
+                let mut mut_roots: Vec<(usize, String)> = Vec::new();
                 for (i, a) in args.iter().enumerate() {
-                    let at = self.expr(a);
-                    if let Some(pt) = sig.params.get(i) {
-                        self.unify(&at, pt, a.span, &format!("argument {} of `{}`", i + 1, name));
+                    match &a.kind {
+                        ExprKind::Borrow(place, true) => {
+                            if let Some(r) = root_name(place) {
+                                mut_roots.push((i, r.to_string()));
+                            }
+                        }
+                        ExprKind::Var(n) => {
+                            if let Some(v) = self.lookup(n) {
+                                if matches!(v.ty, Type::Ref(_, true)) {
+                                    mut_roots.push((i, n.clone()));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                for (i, root) in &mut_roots {
+                    for (j, other) in args.iter().enumerate() {
+                        if j != *i && expr_mentions(other, root) {
+                            self.err(
+                                other.span,
+                                format!("cannot borrow `{}` as mutable while it is also used here", root),
+                            );
+                        }
+                    }
+                }
+                for (i, a) in args.iter().enumerate() {
+                    let pt = match sig.params.get(i) {
+                        Some(t) => t.clone(),
+                        None => {
+                            self.expr(a);
+                            continue;
+                        }
+                    };
+                    match &pt {
+                        Type::Ref(inner, want_mut) => match &a.kind {
+                            ExprKind::Borrow(place, is_mut) => {
+                                if *want_mut && !*is_mut {
+                                    self.err(
+                                        a.span,
+                                        format!(
+                                            "argument {} of `{}`: expected `&mut {}`, found `&{}`",
+                                            i + 1, name, inner, inner
+                                        ),
+                                    );
+                                }
+                                let place_ty = self.place_expr(place);
+                                self.unify(&place_ty, inner, place.span, &format!("argument {} of `{}`", i + 1, name));
+                                if *is_mut {
+                                    self.require_mutable_root(place);
+                                }
+                            }
+                            _ => {
+                                let declared = self.declared_type(a);
+                                let ok = match &declared {
+                                    Some(Type::Ref(ai, am)) => compatible(ai, inner) && !(*want_mut && !*am),
+                                    _ => false,
+                                };
+                                if !ok {
+                                    let shown = declared.map(|t| t.to_string()).unwrap_or_else(|| "non-reference".to_string());
+                                    self.err(
+                                        a.span,
+                                        format!("argument {} of `{}`: expected `{}`, found `{}`", i + 1, name, pt, shown),
+                                    );
+                                }
+                            }
+                        },
+                        _ => {
+                            if matches!(a.kind, ExprKind::Borrow(..)) {
+                                self.err(
+                                    a.span,
+                                    format!("argument {} of `{}` is a borrow, but the parameter is not a reference", i + 1, name),
+                                );
+                                continue;
+                            }
+                            let at = self.expr(a);
+                            self.unify(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, name));
+                        }
                     }
                 }
                 sig.ret
@@ -509,6 +604,11 @@ impl<'a> FnCtx<'a> {
         // returns whether this statement always transfers control (return/break/continue)
         match &s.kind {
             StmtKind::Let { name, ty, mutable, init } => {
+                if let Some(t) = ty {
+                    if contains_ref(t) {
+                        self.err(s.span, "references can only be function parameters for now".to_string());
+                    }
+                }
                 let it = self.expr(init);
                 let final_ty = match ty {
                     Some(declared) => {
@@ -532,15 +632,24 @@ impl<'a> FnCtx<'a> {
                     ExprKind::Var(name) => {
                         let info = self.lookup(name).cloned();
                         match info {
-                            Some(v) => {
-                                if !v.mutable {
-                                    self.err(s.span, format!("cannot assign to immutable `{}`; declare it with `let mut`", name));
+                            Some(v) => match &v.ty {
+                                Type::Ref(inner, true) => {
+                                    let inner = (**inner).clone();
+                                    self.unify(&vt, &inner, value.span, "assignment through reference");
                                 }
-                                self.unify(&vt, &v.ty, value.span, "assignment");
-                                if let Some(i) = self.lookup_mut(name) {
-                                    i.moved = false;
+                                Type::Ref(_, false) => {
+                                    self.err(s.span, format!("cannot assign through shared reference `{}`", name));
                                 }
-                            }
+                                ty => {
+                                    if !v.mutable {
+                                        self.err(s.span, format!("cannot assign to immutable `{}`; declare it with `let mut`", name));
+                                    }
+                                    self.unify(&vt, ty, value.span, "assignment");
+                                    if let Some(i) = self.lookup_mut(name) {
+                                        i.moved = false;
+                                    }
+                                }
+                            },
                             None => self.err(target.span, format!("unknown variable `{}`", name)),
                         }
                     }
@@ -640,8 +749,15 @@ impl<'a> FnCtx<'a> {
         match &e.kind {
             ExprKind::Var(name) => {
                 if let Some(v) = self.lookup(name) {
-                    if !v.mutable {
-                        self.err(e.span, format!("cannot mutate `{}`; declare it with `let mut`", name));
+                    match &v.ty {
+                        Type::Ref(_, true) => {}
+                        Type::Ref(_, false) => {
+                            self.err(e.span, format!("cannot mutate `{}` through a shared reference", name));
+                        }
+                        _ if !v.mutable => {
+                            self.err(e.span, format!("cannot mutate `{}`; declare it with `let mut`", name));
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -690,6 +806,7 @@ pub fn always_returns(b: &Block) -> bool {
 
 pub fn is_copy(t: &Type) -> bool {
     match t {
+        Type::Ref(_, _) => true,
         Type::Array(elem, _) => is_copy(elem),
         Type::Named(_) => false,
         Type::String => false,
@@ -698,9 +815,44 @@ pub fn is_copy(t: &Type) -> bool {
     }
 }
 
+fn root_name(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Var(n) => Some(n),
+        ExprKind::Index(b, _) | ExprKind::Field(b, _) => root_name(b),
+        _ => None,
+    }
+}
+
+fn expr_mentions(e: &Expr, name: &str) -> bool {
+    match &e.kind {
+        ExprKind::Var(n) => n == name,
+        ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) => {
+            expr_mentions(x, name)
+        }
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
+        ExprKind::Field(a, _) => expr_mentions(a, name),
+        ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| expr_mentions(a, name)),
+        ExprKind::GenericCall(_, _, args) => args.iter().any(|a| expr_mentions(a, name)),
+        ExprKind::StructLit(_, _, fs) => fs.iter().any(|(_, v)| expr_mentions(v, name)),
+        _ => false,
+    }
+}
+
+fn contains_ref(t: &Type) -> bool {
+    match t {
+        Type::Ref(_, _) => true,
+        Type::Array(el, _) => contains_ref(el),
+        Type::App(_, args) => args.iter().any(contains_ref),
+        _ => false,
+    }
+}
+
 fn compatible(a: &Type, b: &Type) -> bool {
     if a == b {
         return true;
+    }
+    if let (Type::Ref(ai, _), Type::Ref(bi, false)) = (a, b) {
+        return compatible(ai, bi);
     }
     match (a, b) {
         (Type::Never, _) | (_, Type::Never) => true,
@@ -773,6 +925,12 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                     }
                     seen.push(fname.clone());
                     validate_type(fty, &s.name, s.span, &mut errors);
+                    if contains_ref(fty) {
+                        errors.push(CheckError {
+                            span: s.span,
+                            msg: format!("struct `{}` field `{}`: references in structs are not supported yet", s.name, fname),
+                        });
+                    }
                 }
                 structs.insert(s.name.clone(), s.fields.clone());
             }
@@ -799,6 +957,12 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                 validate_type(pty, &f.name, f.span, &mut errors);
             }
             validate_type(&f.ret, &f.name, f.span, &mut errors);
+            if contains_ref(&f.ret) {
+                errors.push(CheckError {
+                    span: f.span,
+                    msg: format!("`{}`: returning a reference is not supported yet", f.name),
+                });
+            }
         }
     }
 
@@ -826,7 +990,8 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                 in_loop: 0,
             };
             for (pname, pty) in &f.params {
-                ctx.declare(pname, pty.clone(), false, f.span);
+                let mutable = matches!(pty, Type::Ref(_, true));
+                ctx.declare(pname, pty.clone(), mutable, f.span);
             }
 
             // Contracts: requires sees parameters; ensures also sees `result`.
@@ -948,6 +1113,9 @@ pub fn expr_source(e: &Expr) -> String {
             format!("{} {{ {} }}", n, fs.join(", "))
         }
         ExprKind::ArrayRepeat(elem, n) => format!("[{}; {}]", expr_source(elem), n),
+        ExprKind::Borrow(inner, m) => {
+            format!("&{}{}", if *m { "mut " } else { "" }, expr_source(inner))
+        }
         ExprKind::Cast(inner, ty) => format!("{} as {}", expr_source(inner), ty),
         ExprKind::ArrayLit(es) => {
             let es: Vec<String> = es.iter().map(expr_source).collect();
