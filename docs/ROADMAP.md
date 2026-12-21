@@ -1,0 +1,86 @@
+# Krait roadmap
+
+The long-term objective, stated by the project owner:
+
+> A complete, usable programming language that coding AI agents can use to build
+> all applications, faster by a mile than existing languages and Rattle, with
+> Rattle-grade or better assurance, easy access to existing libraries, and
+> support for x86_64, arm64 and other targets.
+
+This file is the durable carrier of that goal across sessions. Each milestone
+lists what must exist and how completion is verified. Nothing below is claimed
+as done until the evidence exists.
+
+## Where we are (v0.1)
+
+Done and verified: lexer, parser, type checker, ownership (move) checking,
+contracts with a proved/runtime-checked report, interpreter (reference
+semantics), C backend, checked and fast modes, `--memoize`, `--parallel`,
+23/23 tests including differential testing of both backends, and a benchmark
+suite against Python and C (`benchmarks/results.json`).
+
+Not usable for general applications yet. Missing, in rough dependency order:
+
+| Area | Missing |
+|---|---|
+| Data | heap allocation, growable arrays, strings beyond literals, maps/sets, slices |
+| Structure | modules, imports, packages/manifest, visibility |
+| Abstraction | generics, enums, pattern matching, traits, closures, references/borrowing |
+| Standard library | file and console IO, arguments, environment, formatting, sorting, hashing, math |
+| Interop | FFI to C, header binding, linking existing libraries |
+| Targets | cross-compilation control, static/freestanding builds, target testing |
+| Tooling | formatter, LSP, JSON diagnostics, test runner, package registry, docs |
+| Assurance | static contract proving, borrow checking, optional SMT integration |
+
+## Milestones
+
+### M1 - Real programs
+Strings library, heap allocation, modules/imports, a package manifest
+(`krait.toml`), standard library v0 (IO, args, formatting, collections).
+**Verified by:** a non-trivial program (e.g. a word-frequency tool over files)
+built and run on both backends, plus tests.
+
+### M2 - Abstraction
+Generics, enums with pattern matching, traits, closures, and real borrows
+(references with lifetimes) instead of move-only ownership.
+**Verified by:** a program using each feature, compiled by both backends, with
+the same output as the interpreter.
+
+### M3 - Interop
+C FFI (`extern fn`, `link`), easy binding to existing C libraries, and
+consuming system headers.
+**Verified by:** calling a real C library (e.g. sqlite or libcurl) from Krait.
+
+### M4 - Targets
+Explicit target control for x86_64 and arm64, cross-compilation, static
+linking, and per-target testing. The C backend already inherits any target the
+C compiler supports; this milestone makes it a supported, tested promise.
+**Verified by:** binaries for both architectures, run (natively or emulated)
+in the test suite.
+
+### M5 - Agent ergonomics
+Machine-readable diagnostics (`krait check --json` with stable error codes),
+incremental check daemon, LSP, and a formatter. This is the "coding AI agents"
+requirement.
+**Verified by:** a schema for diagnostics, an edit-to-diagnostic latency
+measurement, and an LSP session transcript.
+
+### M6 - Assurance beyond Rattle
+Static contract proving (interval/range analysis first, then optional SMT),
+borrow checking, and a documented trusted base. Rattle's approach is a proof
+assistant; Krait's is usable-by-default checking with proofs where they pay.
+**Verified by:** `krait contracts` reporting `proved` for contracts that are
+now `runtime-checked`, and a test suite of programs that must be proved.
+
+### M7 - Performance leadership
+Keep the native backend at C parity or better, and extend semantic
+optimizations (parallelization coverage, purity-driven transformations) with
+published numbers in `benchmarks/results.json`.
+**Verified by:** the benchmark table, re-measured on every change.
+
+## Analysis inputs
+
+- `research/rattle/` is a sparse, blobless clone of
+  https://github.com/anthropics/rattle used to study its design docs
+  (`rattle/docs/GUIDE.md`, `REFERENCE.md`, `THREAT_MODEL.md`) and, later, its
+  compiler structure.
