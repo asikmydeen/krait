@@ -17,7 +17,10 @@ pub enum Tok {
     Else,
     While,
     Struct,
+    Mod,
+    Use,
     As,
+    ColonColon,
     Requires,
     Ensures,
     True,
@@ -76,6 +79,9 @@ impl Tok {
             Tok::Else => "else",
             Tok::While => "while",
             Tok::Struct => "struct",
+            Tok::Mod => "mod",
+            Tok::Use => "use",
+            Tok::ColonColon => "::",
             Tok::As => "as",
             Tok::Requires => "requires",
             Tok::Ensures => "ensures",
@@ -176,6 +182,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                 "else" => Tok::Else,
                 "while" => Tok::While,
                 "struct" => Tok::Struct,
+                "mod" => Tok::Mod,
+                "use" => Tok::Use,
                 "as" => Tok::As,
                 "requires" => Tok::Requires,
                 "ensures" => Tok::Ensures,
@@ -316,6 +324,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                 bump!();
                 bump!();
                 Tok::PipePipe
+            }
+            Some((':', ':')) => {
+                bump!();
+                bump!();
+                Tok::ColonColon
             }
             _ => {
                 let one = match c {

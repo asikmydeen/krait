@@ -64,7 +64,7 @@ impl TypeRegistry {
             Type::Bool => "bool".to_string(),
             Type::Str => "krait_str".to_string(),
             Type::Unit => "krait_unit".to_string(),
-            Type::Named(n) => format!("krait_s_{}", n),
+            Type::Named(n) => format!("krait_s_{}", mangle(n)),
             Type::Array(elem, n) => {
                 let ec = self.ctype(elem);
                 let name = format!("krait_arr_{}_{}", ec, n);
@@ -156,7 +156,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
                 deps.push(ct.clone());
                 let _ = writeln!(fields, "    {} v_{};", ct, fname);
             }
-            let name = format!("krait_s_{}", s.name);
+            let name = format!("krait_s_{}", mangle(&s.name));
             gen.reg.add(name.clone(), format!("typedef struct {{\n{}}} {};", fields, name), deps);
         }
     }
@@ -421,6 +421,12 @@ fn block_calls_self(b: &Block, name: &str) -> bool {
     calls.iter().any(|c| c == name)
 }
 
+/// Turns a Krait name into a C identifier. Injective: `_` is escaped first, so
+/// `a::b` and `a_b` cannot collide.
+fn mangle(name: &str) -> String {
+    name.replace('_', "__").replace("::", "_")
+}
+
 fn c_string(s: &str) -> String {
     let mut out = String::from("\"");
     for b in s.bytes() {
@@ -446,7 +452,7 @@ fn is_uint(t: &Type) -> bool {
 
 impl<'a> CGen<'a> {
     fn fn_c(&self, name: &str) -> String {
-        format!("krait_f_{}", name)
+        format!("krait_f_{}", mangle(name))
     }
 
     fn local_ty(&self, name: &str) -> Option<Type> {
@@ -648,7 +654,7 @@ impl<'a> CGen<'a> {
     /// Direct-mapped cache in front of the real body. Exact key comparison on
     /// every parameter keeps collisions from ever returning a wrong value.
     fn memo_wrapper(&mut self, f: &FnDecl, ret_c: &str, params_str: &str) -> String {
-        let id = &f.name;
+        let id = &mangle(&f.name);
         let n = f.params.len();
         let mut s = String::new();
         s.push_str(&format!("typedef struct {{\n    uint64_t h;\n"));
@@ -900,7 +906,7 @@ impl<'a> CGen<'a> {
                         None => return Err(format!("missing field {} at line {}", fname, e.span.line)),
                     }
                 }
-                format!("(krait_s_{}){{ {} }}", name, parts.join(", "))
+                format!("(krait_s_{}){{ {} }}", mangle(name), parts.join(", "))
             }
             ExprKind::ArrayLit(els) => {
                 let elem_ty = match &t {

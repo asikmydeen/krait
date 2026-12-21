@@ -107,11 +107,31 @@ impl Parser {
         match self.peek() {
             Tok::Fn => Ok(Item::Fn(self.parse_fn()?)),
             Tok::Struct => Ok(Item::Struct(self.parse_struct()?)),
+            Tok::Mod => {
+                let span = self.bump().span;
+                let (name, _) = self.expect_ident()?;
+                self.expect(Tok::Semi)?;
+                Ok(Item::Mod { name, span })
+            }
+            Tok::Use => {
+                let span = self.bump().span;
+                let path = self.parse_path()?;
+                self.expect(Tok::Semi)?;
+                Ok(Item::Use { path, span })
+            }
             other => Err(ParseError {
                 span: self.peek_span(),
-                msg: format!("expected `fn` or `struct`, found {}", other.describe()),
+                msg: format!("expected `fn`, `struct`, `mod` or `use`, found {}", other.describe()),
             }),
         }
+    }
+
+    fn parse_path(&mut self) -> PResult<Vec<String>> {
+        let mut path = vec![self.expect_ident()?.0];
+        while self.eat(&Tok::ColonColon) {
+            path.push(self.expect_ident()?.0);
+        }
+        Ok(path)
     }
 
     fn parse_struct(&mut self) -> PResult<StructDecl> {
@@ -172,8 +192,9 @@ impl Parser {
     fn parse_type(&mut self) -> PResult<Type> {
         let span = self.peek_span();
         let t = match self.peek().clone() {
-            Tok::Ident(s) => {
-                self.bump();
+            Tok::Ident(_) => {
+                let path = self.parse_path()?;
+                let s = path.join("::");
                 match s.as_str() {
                     "i8" => Type::I8,
                     "i16" => Type::I16,
@@ -420,10 +441,12 @@ impl Parser {
                 self.bump();
                 Ok(Expr { kind: ExprKind::Bool(false), span })
             }
-            Tok::Ident(name) => {
-                self.bump();
+            Tok::Ident(_) => {
+                let path = self.parse_path()?;
+                let name = path.join("::");
+                let last = path.last().cloned().unwrap_or_default();
                 // Struct literal? `Name { field: expr, ... }`
-                if self.at(&Tok::LBrace) && name.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
+                if self.at(&Tok::LBrace) && last.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
                     self.bump();
                     let mut fields = Vec::new();
                     while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {

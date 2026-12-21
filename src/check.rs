@@ -714,6 +714,8 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                 }
                 structs.insert(s.name.clone(), s.fields.clone());
             }
+            // The loader resolves modules and imports before checking.
+            Item::Mod { .. } | Item::Use { .. } => {}
             Item::Fn(f) => {
                 let params: Vec<Type> = f.params.iter().map(|(_, t)| t.clone()).collect();
                 if fns.insert(f.name.clone(), FnSig { params, ret: f.ret.clone() }).is_some() {

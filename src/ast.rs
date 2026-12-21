@@ -185,6 +185,10 @@ pub struct StructDecl {
 pub enum Item {
     Fn(FnDecl),
     Struct(StructDecl),
+    /// `mod name;` - loads `name.kr` next to the current file.
+    Mod { name: String, span: Span },
+    /// `use a::b::c;` - imports the last segment.
+    Use { path: Vec<String>, span: Span },
 }
 
 #[derive(Clone, Debug, Default)]

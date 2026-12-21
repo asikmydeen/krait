@@ -1,0 +1,10 @@
+mod math;
+use math::square;
+
+fn main() {
+    println(square(5));
+    println(math::cube(3));
+    let p = math::Point { x: 1.0, y: 2.0 };
+    println(p.x + p.y);
+    println(math::nine());
+}

@@ -1,0 +1,16 @@
+mod util;
+use util::triple;
+
+struct Point { x: f64, y: f64 }
+
+fn square(n: i64) -> i64 {
+    return n * n;
+}
+
+fn cube(n: i64) -> i64 {
+    return n * square(n);
+}
+
+fn nine() -> i64 {
+    return triple(3);
+}

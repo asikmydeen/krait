@@ -3,9 +3,12 @@
 mod ast;
 mod check;
 mod codegen_c;
-mod interp;
 mod lexer;
+mod loader;
+mod manifest;
 mod parser;
+mod interp;
+
 
 use check::{CheckError, ContractStatus};
 use interp::{ErrorKind, Interp, RunOptions, RuntimeError};
@@ -16,7 +19,8 @@ const USAGE: &str = "\
 Krait 0.1 - a fast-compiling systems language with checkable contracts
 
 usage:
-  krait run <file.kr> [--no-check] [--stats]
+  krait new <dir>                       create a package (krait.toml + src/main.kr)
+  krait run [<file.kr>] [--no-check] [--stats]
   krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
                     [--memoize] [--parallel]
@@ -42,18 +46,51 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let cmd = args[0].clone();
-    let file = args.iter().skip(1).find(|a| !a.starts_with("--")).cloned();
+    if cmd == "new" {
+        let dir = match args.iter().skip(1).find(|a| !a.starts_with("--")) {
+            Some(d) => d.clone(),
+            None => {
+                eprintln!("error: `krait new` needs a directory\n\n{}", USAGE);
+                return ExitCode::from(2);
+            }
+        };
+        return new_package(&dir);
+    }
+
+    // Positional arguments only: skip flags and the values they consume.
+    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags"];
+    let mut positional: Vec<String> = Vec::new();
+    let mut it = args.iter().skip(1);
+    while let Some(a) = it.next() {
+        if takes_value.contains(&a.as_str()) {
+            it.next();
+            continue;
+        }
+        if a.starts_with('-') {
+            continue;
+        }
+        positional.push(a.clone());
+    }
+    let file_arg = positional.first().cloned();
     let flags: Vec<String> = args.iter().filter(|a| a.starts_with("--")).cloned().collect();
 
-    let file = match file {
+    // Without a file, fall back to the package manifest in this directory tree.
+    let file = match file_arg {
         Some(f) => f,
-        None => {
-            eprintln!("error: no input file\n\n{}", USAGE);
-            return ExitCode::from(2);
-        }
+        None => match manifest::find(std::path::Path::new(".")).map(|p| manifest::load(&p)) {
+            Some(Ok(m)) => m.entry_path().display().to_string(),
+            Some(Err(e)) => {
+                eprintln!("error: {}", e);
+                return ExitCode::from(1);
+            }
+            None => {
+                eprintln!("error: no input file and no krait.toml found\n\n{}", USAGE);
+                return ExitCode::from(2);
+            }
+        },
     };
 
-    let src = match std::fs::read_to_string(&file) {
+    let _ = match std::fs::read_to_string(&file) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: cannot read {}: {}", file, e);
@@ -61,22 +98,12 @@ fn main() -> ExitCode {
         }
     };
 
-    // Front end.
-    let toks = match lexer::lex(&src) {
-        Ok(t) => t,
-        Err(errs) => {
-            for e in errs {
-                eprintln!("{}", render(&Diag { file: file.clone(), line: e.span.line, col: e.span.col, msg: e.msg }));
-            }
-            return ExitCode::from(1);
-        }
-    };
-    let mut p = parser::Parser::new(toks);
-    let program = match p.parse_program() {
+    // Front end: load the root file and every module it reaches.
+    let program = match loader::load(std::path::Path::new(&file)) {
         Ok(p) => p,
         Err(errs) => {
             for e in errs {
-                eprintln!("{}", render(&Diag { file: file.clone(), line: e.span.line, col: e.span.col, msg: e.msg }));
+                eprintln!("{}", render(&Diag { file: e.file, line: e.line, col: e.col, msg: e.msg }));
             }
             return ExitCode::from(1);
         }
@@ -231,6 +258,32 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn new_package(dir: &str) -> ExitCode {
+    let root = std::path::Path::new(dir);
+    if root.join("krait.toml").exists() {
+        eprintln!("error: {} already has a krait.toml", dir);
+        return ExitCode::from(1);
+    }
+    let name = root
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "app".to_string());
+    let manifest = format!("[package]\nname = \"{}\"\nversion = \"0.1.0\"\nentry = \"src/main.kr\"\n", name);
+    if let Err(e) = std::fs::create_dir_all(root.join("src")) {
+        eprintln!("error: cannot create {}: {}", root.join("src").display(), e);
+        return ExitCode::from(1);
+    }
+    let main_kr = "fn main() {\n    println(\"hello from " .to_string() + &name + "\");\n}\n";
+    for (path, contents) in [(root.join("krait.toml"), manifest), (root.join("src/main.kr"), main_kr.to_string())] {
+        if let Err(e) = std::fs::write(&path, contents) {
+            eprintln!("error: cannot write {}: {}", path.display(), e);
+            return ExitCode::from(1);
+        }
+    }
+    println!("created package `{}` in {}", name, dir);
+    ExitCode::SUCCESS
 }
 
 fn flag_value(args: &[String], flag: &str) -> Option<String> {

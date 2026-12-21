@@ -1,0 +1,417 @@
+//! Module loading and name resolution.
+//!
+//! A crate is the root file plus every file reachable through `mod name;`.
+//! Each module's items are renamed to their fully qualified path
+//! (`outer::inner::item`) and `use` imports become aliases, so the rest of the
+//! compiler only ever sees one flat program.
+
+use crate::ast::*;
+use crate::lexer;
+use crate::parser::Parser;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+pub struct LoadError {
+    pub file: String,
+    pub line: usize,
+    pub col: usize,
+    pub msg: String,
+}
+
+struct Unit {
+    prefix: String,
+    path: PathBuf,
+    program: Program,
+}
+
+pub fn load(root: &Path) -> Result<Program, Vec<LoadError>> {
+    let mut errors = Vec::new();
+    let mut units: Vec<Unit> = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut queue: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
+
+    while let Some((path, prefix)) = queue.pop() {
+        let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if !seen.insert(canonical) {
+            continue;
+        }
+        let src = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                errors.push(LoadError {
+                    file: path.display().to_string(),
+                    line: 0,
+                    col: 0,
+                    msg: format!("cannot read file: {}", e),
+                });
+                continue;
+            }
+        };
+        let file_str = path.display().to_string();
+        let toks = match lexer::lex(&src) {
+            Ok(t) => t,
+            Err(es) => {
+                for e in es {
+                    errors.push(LoadError { file: file_str.clone(), line: e.span.line, col: e.span.col, msg: e.msg });
+                }
+                continue;
+            }
+        };
+        let mut parser = Parser::new(toks);
+        let program = match parser.parse_program() {
+            Ok(p) => p,
+            Err(es) => {
+                for e in es {
+                    errors.push(LoadError { file: file_str.clone(), line: e.span.line, col: e.span.col, msg: e.msg });
+                }
+                continue;
+            }
+        };
+
+        let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+        for item in &program.items {
+            if let Item::Mod { name, span } = item {
+                let child_prefix =
+                    if prefix.is_empty() { name.clone() } else { format!("{}::{}", prefix, name) };
+                let flat = dir.join(format!("{}.kr", name));
+                let nested = dir.join(name).join("mod.kr");
+                let child = if flat.exists() {
+                    flat
+                } else if nested.exists() {
+                    nested
+                } else {
+                    errors.push(LoadError {
+                        file: file_str.clone(),
+                        line: span.line,
+                        col: span.col,
+                        msg: format!(
+                            "cannot find module `{}`: expected `{}` or `{}`",
+                            name,
+                            flat.display(),
+                            nested.display()
+                        ),
+                    });
+                    continue;
+                };
+                queue.push((child, child_prefix));
+            }
+        }
+        units.push(Unit { prefix, path, program });
+    }
+
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    resolve(units)
+}
+
+struct ModuleInfo {
+    prefix: String,
+    file: String,
+    items: HashMap<String, String>,
+    children: HashMap<String, String>,
+    imports: HashMap<String, Vec<String>>,
+}
+
+fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
+    let mut errors = Vec::new();
+    let mut infos: Vec<ModuleInfo> = Vec::new();
+    let mut all_items: HashSet<String> = HashSet::new();
+
+    for unit in &units {
+        let mut items = HashMap::new();
+        let mut children = HashMap::new();
+        for item in &unit.program.items {
+            match item {
+                Item::Fn(f) => {
+                    let q = qualify(&unit.prefix, &f.name);
+                    items.insert(f.name.clone(), q.clone());
+                    all_items.insert(q);
+                }
+                Item::Struct(s) => {
+                    let q = qualify(&unit.prefix, &s.name);
+                    items.insert(s.name.clone(), q.clone());
+                    all_items.insert(q);
+                }
+                Item::Mod { name, .. } => {
+                    let child = qualify(&unit.prefix, name);
+                    children.insert(name.clone(), child);
+                }
+                Item::Use { .. } => {}
+            }
+        }
+        infos.push(ModuleInfo {
+            prefix: unit.prefix.clone(),
+            file: unit.path.display().to_string(),
+            items,
+            children,
+            imports: HashMap::new(),
+        });
+    }
+
+    // Resolve `use` paths.
+    let by_prefix: HashMap<String, usize> = infos.iter().enumerate().map(|(i, m)| (m.prefix.clone(), i)).collect();
+    let paths: Vec<(Vec<String>, Span, String)> = units
+        .iter()
+        .flat_map(|u| {
+            u.program.items.iter().filter_map(move |item| match item {
+                Item::Use { path, span } => Some((path.clone(), *span, u.prefix.clone())),
+                _ => None,
+            })
+        })
+        .collect();
+    for (path, span, from) in paths {
+        let file = by_prefix.get(&from).map(|i| infos[*i].file.clone()).unwrap_or_default();
+        match resolve_path(&all_items, &from, &path) {
+            Some(target) => {
+                if let Some(i) = by_prefix.get(&from) {
+                    infos[*i].imports.insert(path.last().cloned().unwrap_or_default(), vec![target]);
+                }
+            }
+            None => errors.push(LoadError {
+                file,
+                line: span.line,
+                col: span.col,
+                msg: format!("unresolved import `{}`", path.join("::")),
+            }),
+        }
+    }
+
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    if std::env::var("KRAIT_DEBUG").is_ok() {
+        for u in &units {
+            eprintln!("[loader] unit prefix={:?} file={}", u.prefix, u.path.display());
+        }
+        for i in &infos {
+            eprintln!("[loader] module {:?} items={:?} imports={:?}", i.prefix, i.items, i.imports);
+        }
+    }
+    let mut out = Program::default();
+    for (unit, info) in units.iter().zip(infos.iter()) {
+        let mut r = Rewriter { info, all_items: &all_items, locals: Vec::new(), errors: Vec::new() };
+        let mut program = unit.program.clone();
+        r.rewrite_program(&mut program);
+        for e in r.errors {
+            errors.push(LoadError { file: info.file.clone(), line: e.0.line, col: e.0.col, msg: e.1 });
+        }
+        for item in program.items {
+            match item {
+                Item::Mod { .. } | Item::Use { .. } => {}
+                Item::Fn(mut f) => {
+                    f.name = info.items.get(&f.name).cloned().unwrap_or(f.name);
+                    out.items.push(Item::Fn(f));
+                }
+                Item::Struct(mut st) => {
+                    st.name = info.items.get(&st.name).cloned().unwrap_or(st.name);
+                    out.items.push(Item::Struct(st));
+                }
+            }
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(out)
+    } else {
+        Err(errors)
+    }
+}
+
+fn qualify(prefix: &str, name: &str) -> String {
+    if prefix.is_empty() {
+        name.to_string()
+    } else {
+        format!("{}::{}", prefix, name)
+    }
+}
+
+fn resolve_path(all_items: &HashSet<String>, from: &str, segs: &[String]) -> Option<String> {
+    let joined = segs.join("::");
+    let mut candidates = vec![from.to_string()];
+    let mut p = from;
+    while let Some((parent, _)) = p.rsplit_once("::") {
+        candidates.push(parent.to_string());
+        p = parent;
+    }
+    candidates.push(String::new());
+    for base in candidates {
+        let cand = if base.is_empty() { joined.clone() } else { format!("{}::{}", base, joined) };
+        if all_items.contains(&cand) {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+struct Rewriter<'a> {
+    info: &'a ModuleInfo,
+    all_items: &'a HashSet<String>,
+    locals: Vec<HashSet<String>>,
+    errors: Vec<(Span, String)>,
+}
+
+impl<'a> Rewriter<'a> {
+    fn is_local(&self, name: &str) -> bool {
+        self.locals.iter().any(|s| s.contains(name))
+    }
+
+    fn declare(&mut self, name: &str) {
+        if let Some(s) = self.locals.last_mut() {
+            s.insert(name.to_string());
+        }
+    }
+
+    fn push(&mut self) {
+        self.locals.push(HashSet::new());
+    }
+
+    fn pop(&mut self) {
+        self.locals.pop();
+    }
+
+    /// Resolves a name that appears in value or type position.
+    fn name(&mut self, segs: &[String], span: Span, type_position: bool) -> String {
+        if segs.len() == 1 {
+            let n = &segs[0];
+            if !type_position && self.is_local(n) {
+                return n.clone();
+            }
+            if let Some(q) = self.info.items.get(n) {
+                return q.clone();
+            }
+            if let Some(target) = self.info.imports.get(n) {
+                return target.join("::");
+            }
+            return n.clone();
+        }
+        match resolve_path(self.all_items, &self.info.prefix, &segs) {
+            Some(q) => q,
+            None => {
+                self.errors.push((span, format!("unresolved path `{}`", segs.join("::"))));
+                segs.join("::")
+            }
+        }
+    }
+
+    fn rewrite_program(&mut self, program: &mut Program) {
+        for item in &mut program.items {
+            match item {
+                Item::Fn(f) => {
+                    self.locals.clear();
+                    self.push();
+                    for (p, _) in &mut f.params {
+                        self.declare(p);
+                    }
+                    for t in f.params.iter_mut().map(|(_, t)| t) {
+                        self.rewrite_type(t);
+                    }
+                    self.rewrite_type(&mut f.ret);
+                    for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+                        self.rewrite_expr(c);
+                    }
+                    self.rewrite_block(&mut f.body);
+                    self.pop();
+                }
+                Item::Struct(s) => {
+                    for (_, t) in &mut s.fields {
+                        self.rewrite_type(t);
+                    }
+                }
+                Item::Mod { .. } | Item::Use { .. } => {}
+            }
+        }
+    }
+
+    fn rewrite_type(&mut self, t: &mut Type) {
+        match t {
+            Type::Named(n) => {
+                let segs: Vec<String> = n.split("::").map(|s| s.to_string()).collect();
+                let span = Span::default();
+                *n = self.name(&segs, span, true);
+            }
+            Type::Array(el, _) => self.rewrite_type(el),
+            _ => {}
+        }
+    }
+
+    fn rewrite_block(&mut self, b: &mut Block) {
+        self.push();
+        for s in &mut b.stmts {
+            self.rewrite_stmt(s);
+        }
+        self.pop();
+    }
+
+    fn rewrite_stmt(&mut self, s: &mut Stmt) {
+        match &mut s.kind {
+            StmtKind::Let { name, ty, init, .. } => {
+                self.rewrite_expr(init);
+                if let Some(t) = ty {
+                    self.rewrite_type(t);
+                }
+                self.declare(name);
+            }
+            StmtKind::Assign { target, value } => {
+                self.rewrite_expr(target);
+                self.rewrite_expr(value);
+            }
+            StmtKind::Expr(e) => self.rewrite_expr(e),
+            StmtKind::Return(v) => {
+                if let Some(e) = v {
+                    self.rewrite_expr(e);
+                }
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                self.rewrite_expr(cond);
+                self.rewrite_block(then_block);
+                if let Some(eb) = else_block {
+                    self.rewrite_block(eb);
+                }
+            }
+            StmtKind::While { cond, body } => {
+                self.rewrite_expr(cond);
+                self.rewrite_block(body);
+            }
+            StmtKind::Block(b) => self.rewrite_block(b),
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+
+    fn rewrite_expr(&mut self, e: &mut Expr) {
+        let span = e.span;
+        match &mut e.kind {
+            ExprKind::Var(n) => {
+                let segs: Vec<String> = n.split("::").map(|s| s.to_string()).collect();
+                *n = self.name(&segs, span, false);
+            }
+            ExprKind::Call(n, args) => {
+                let segs: Vec<String> = n.split("::").map(|s| s.to_string()).collect();
+                *n = self.name(&segs, span, false);
+                for a in args {
+                    self.rewrite_expr(a);
+                }
+            }
+            ExprKind::StructLit(n, fields) => {
+                let segs: Vec<String> = n.split("::").map(|s| s.to_string()).collect();
+                *n = self.name(&segs, span, true);
+                for (_, v) in fields {
+                    self.rewrite_expr(v);
+                }
+            }
+            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) => self.rewrite_expr(x),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+                self.rewrite_expr(a);
+                self.rewrite_expr(b);
+            }
+            ExprKind::Field(a, _) => self.rewrite_expr(a),
+            ExprKind::ArrayLit(es) => {
+                for x in es {
+                    self.rewrite_expr(x);
+                }
+            }
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
+        }
+    }
+}

@@ -14,7 +14,35 @@ program := item*
 item    := fnDecl | structDecl
 ```
 
-## 2. Lexical elements
+## 2. Modules and packages
+
+A crate is the root file plus every file reachable through `mod`:
+
+- `mod name;` loads `name.kr` or `name/mod.kr` next to the current file.
+  Modules nest: a module declared inside `name.kr` is `name::child`.
+- Items are namespaced: `math::square`, `math::Point`. Names are resolved
+  relative to the current module, then its ancestors, then the crate root.
+- `use a::b::c;` imports `c` into the current module.
+- The crate root's items are unqualified, and `main` must be at the root.
+
+Module and item names are flattened to fully qualified names before checking,
+so two modules may define the same short name.
+
+A package is a directory with a `krait.toml`:
+
+```toml
+[package]
+name = "demo"
+version = "0.1.0"
+entry = "src/main.kr"
+```
+
+`krait run`, `krait check` and `krait build` use `entry` when no file is given,
+searching upward from the current directory for the manifest. `krait new <dir>`
+creates a package. Only `[package]` is interpreted; other sections are accepted
+and ignored.
+
+## 3. Lexical elements
 
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`.
 - Line comments: `// ...`.
@@ -23,7 +51,7 @@ item    := fnDecl | structDecl
 - Keywords: `fn let mut return if else while struct as requires ensures true
   false break continue`.
 
-## 3. Types
+## 4. Types
 
 | Type | Description |
 |---|---|
@@ -38,7 +66,7 @@ item    := fnDecl | structDecl
 Names are capitalised by convention for structs; a struct literal `Point { x: 1, y: 2 }`
 is recognised when an identifier is followed by `{` and starts uppercase.
 
-## 4. Expressions
+## 5. Expressions
 
 Precedence, loosest first:
 
@@ -58,7 +86,7 @@ literal count `N`.
 `&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
 by zero and `i64::MIN / -1` are runtime errors.
 
-## 5. Statements
+## 6. Statements
 
 ```
 let [mut] name [: T] = expr;
@@ -73,7 +101,7 @@ while expr block         // break / continue allowed inside
 `if`/`while` conditions must be `bool`. A function whose return type is not `()`
 must return on every control path (checked structurally on the last statement).
 
-## 6. Ownership
+## 7. Ownership
 
 Values of struct and array type have move semantics:
 
@@ -87,7 +115,7 @@ Values of struct and array type have move semantics:
 
 There are no references, lifetimes or borrows yet: pass-by-value and moves only.
 
-## 7. Contracts
+## 8. Contracts
 
 ```
 fn f(x: i64) -> i64
@@ -105,7 +133,7 @@ fn f(x: i64) -> i64
 - `krait run --no-check` skips runtime contract checks.
 - A violated contract is a runtime error and exits with status 2.
 
-## 8. Builtins
+## 9. Builtins
 
 | Call | Type | Notes |
 |---|---|---|
@@ -121,7 +149,7 @@ Printing: integers in decimal, booleans as `true`/`false`, strings as their
 raw bytes, and floats with exactly six fractional digits (as C's `%.6f`).
 Both backends print identically by construction.
 
-## 9. Backends
+## 10. Backends
 
 There are two, and they must agree:
 
@@ -166,7 +194,7 @@ serially.
 Known modelling difference: the interpreter represents every integer as
 `i64`, so `u64` values above `i64::MAX` are not modelled faithfully there.
 
-## 10. Error model
+## 11. Error model
 
 - Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
   exit with status 1.
@@ -174,7 +202,7 @@ Known modelling difference: the interpreter represents every integer as
   position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 11. Not implemented yet
+## 12. Not implemented yet
 
 References and borrows, generics, traits, enums and pattern matching, modules
 and imports, heap allocation, strings beyond literals, closures, `for` loops,

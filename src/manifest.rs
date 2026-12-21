@@ -1,0 +1,105 @@
+//! `krait.toml` - a package manifest.
+//!
+//! Only a small TOML subset is supported: `[section]` headers, `key = "value"`
+//! pairs, comments and blank lines. Unknown keys are kept so that a manifest
+//! written for a newer Krait still loads.
+
+use std::path::{Path, PathBuf};
+
+pub struct Manifest {
+    pub dir: PathBuf,
+    pub name: String,
+    pub version: String,
+    pub entry: PathBuf,
+}
+
+impl Manifest {
+    pub fn entry_path(&self) -> PathBuf {
+        self.dir.join(&self.entry)
+    }
+}
+
+/// Walks up from `start` looking for a `krait.toml`.
+pub fn find(start: &Path) -> Option<PathBuf> {
+    let mut dir = if start.is_absolute() {
+        start.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(start)
+    };
+    loop {
+        let candidate = dir.join("krait.toml");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
+pub fn parse(src: &str, path: &Path) -> Result<Manifest, String> {
+    let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let mut section = String::new();
+    let mut name = None;
+    let mut version = None;
+    let mut entry = None;
+
+    for (n, raw) in src.lines().enumerate() {
+        let line = strip_comment(raw).trim().to_string();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            if !line.ends_with(']') {
+                return Err(format!("krait.toml:{}: malformed section header `{}`", n + 1, line));
+            }
+            section = line.trim_matches(|c| c == '[' || c == ']').trim().to_string();
+            continue;
+        }
+        let (key, value) = match line.split_once('=') {
+            Some((k, v)) => (k.trim().to_string(), unquote(v.trim())),
+            None => return Err(format!("krait.toml:{}: expected `key = value`, found `{}`", n + 1, line)),
+        };
+        if section == "package" {
+            match key.as_str() {
+                "name" => name = Some(value),
+                "version" => version = Some(value),
+                "entry" => entry = Some(value),
+                _ => {}
+            }
+        }
+    }
+
+    Ok(Manifest {
+        dir,
+        name: name.unwrap_or_else(|| "unnamed".to_string()),
+        version: version.unwrap_or_else(|| "0.0.0".to_string()),
+        entry: PathBuf::from(entry.unwrap_or_else(|| "src/main.kr".to_string())),
+    })
+}
+
+pub fn load(path: &Path) -> Result<Manifest, String> {
+    let src = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
+    parse(&src, path)
+}
+
+fn strip_comment(line: &str) -> &str {
+    let mut in_str = false;
+    for (i, c) in line.char_indices() {
+        match c {
+            '"' => in_str = !in_str,
+            '#' if !in_str => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+fn unquote(v: &str) -> String {
+    let v = v.trim();
+    if v.len() >= 2 && v.starts_with('"') && v.ends_with('"') {
+        v[1..v.len() - 1].to_string()
+    } else {
+        v.to_string()
+    }
+}

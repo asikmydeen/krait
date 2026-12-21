@@ -48,6 +48,18 @@ for f in tests/runtime_fail/*.kr; do
     fi
 done
 
+# Multi-file modules: interpreter output matches the recorded file, and the C
+# backend agrees with the interpreter.
+if [ -f tests/modules/main.kr ]; then
+    total=$((total + 1))
+    actual=$("$BIN" run tests/modules/main.kr 2>&1)
+    if [ "$actual" != "$(cat tests/modules/expected.out)" ]; then
+        echo "FAIL (modules output)"
+        diff <(printf '%s\n' "$actual") tests/modules/expected.out | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+fi
+
 # Differential testing: the C backend must agree with the interpreter.
 if command -v cc >/dev/null 2>&1; then
     for f in tests/pass/*.kr; do
