@@ -61,3 +61,28 @@ fn replace(s: String, from: str, to: str) -> String {
     }
     return out;
 }
+
+fn starts_with(s: String, prefix: str) -> bool {
+    if str_len(s) < len(prefix) {
+        return false;
+    }
+    return str_eq(str_slice(s, 0, len(prefix)), str_from(prefix));
+}
+
+fn ends_with(s: String, suffix: str) -> bool {
+    let n = str_len(s);
+    if n < len(suffix) {
+        return false;
+    }
+    return str_eq(str_slice(s, n - len(suffix), n), str_from(suffix));
+}
+
+fn repeat(s: String, n: i64) -> String {
+    let mut out = str_new();
+    let mut i = 0;
+    while i < n {
+        out = str_concat(out, str_slice(s, 0, str_len(s)));
+        i = i + 1;
+    }
+    return out;
+}

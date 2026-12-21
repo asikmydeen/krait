@@ -99,3 +99,44 @@ fn contains(v: &Vec<i64>, x: i64) -> bool {
     }
     return false;
 }
+
+fn each_i64(v: &Vec<i64>, f: fn(i64)) {
+    let mut i = 0;
+    while i < len<i64>(v) {
+        f(get<i64>(v, i));
+        i = i + 1;
+    }
+}
+
+fn map_i64(v: &Vec<i64>, f: fn(i64) -> i64) -> Vec<i64> {
+    let mut out = new<i64>(len<i64>(v), 0);
+    let mut i = 0;
+    while i < len<i64>(v) {
+        push<i64>(&mut out, f(get<i64>(v, i)));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn filter_i64(v: &Vec<i64>, keep: fn(i64) -> bool) -> Vec<i64> {
+    let mut out = new<i64>(len<i64>(v), 0);
+    let mut i = 0;
+    while i < len<i64>(v) {
+        let x = get<i64>(v, i);
+        if keep(x) {
+            push<i64>(&mut out, x);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn fold_i64(v: &Vec<i64>, init: i64, f: fn(i64, i64) -> i64) -> i64 {
+    let mut acc = init;
+    let mut i = 0;
+    while i < len<i64>(v) {
+        acc = f(acc, get<i64>(v, i));
+        i = i + 1;
+    }
+    return acc;
+}

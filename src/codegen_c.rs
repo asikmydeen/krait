@@ -707,6 +707,14 @@ fn collect_calls_block(b: &Block, out: &mut Vec<String>) {
 /// Functions that can print, directly or transitively. Everything else is
 /// deterministic, since the language has no global mutable state.
 fn compute_impure(program: &Program) -> HashSet<String> {
+    let all_fns: HashSet<String> = program
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Fn(f) => Some(f.name.clone()),
+            _ => None,
+        })
+        .collect();
     let mut impure: HashSet<String> = program
         .items
         .iter()
@@ -728,7 +736,10 @@ fn compute_impure(program: &Program) -> HashSet<String> {
                 for c in f.requires.iter().chain(f.ensures.iter()) {
                     collect_calls_expr(c, &mut calls);
                 }
-                if calls.iter().any(|c| is_effectful_builtin(c) || impure.contains(c)) {
+                if calls
+                    .iter()
+                    .any(|c| is_effectful_builtin(c) || impure.contains(c) || (!all_fns.contains(c) && !is_pure_builtin(c)))
+                {
                     impure.insert(f.name.clone());
                     changed = true;
                 }
@@ -740,6 +751,53 @@ fn compute_impure(program: &Program) -> HashSet<String> {
 
 /// Builtins that touch the outside world. A function calling one is impure:
 /// never memoized, and loops containing one are never parallelized.
+/// Builtins without observable effects. Anything not listed here and not a
+/// known Krait function is treated as an effect, so a new builtin is safe by
+/// default (it just blocks parallelization and memoization until listed).
+fn is_pure_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "len"
+            | "sqrt"
+            | "floor"
+            | "sin"
+            | "cos"
+            | "pow"
+            | "abs"
+            | "min"
+            | "max"
+            | "str_len"
+            | "str_find"
+            | "str_contains"
+            | "str_eq"
+            | "str_from"
+            | "str_new"
+            | "str_push"
+            | "str_concat"
+            | "str_slice"
+            | "str_upper"
+            | "str_lower"
+            | "str_trim"
+            | "str_parse_int"
+            | "int_to_str"
+            | "float_to_str"
+            | "format"
+            | "buffer_filled"
+            | "buffer_len"
+            | "buffer_get"
+            | "buffer_set"
+            | "buffer_ptr"
+            | "ptr_offset"
+            | "ptr_read_i64"
+            | "ptr_read_ptr"
+            | "ptr_read_str"
+            | "cstr_from"
+            | "cstr_from_string"
+            | "null_ptr"
+            | "ptr_is_null"
+    )
+}
+
 fn is_effectful_builtin(name: &str) -> bool {
     matches!(
         name,
@@ -2402,6 +2460,11 @@ impl<'a> CGen<'a> {
             ExprKind::Call(name, args) => {
                 if is_effectful_builtin(name) || self.impure.contains(name) {
                     facts.effect = true;
+                } else if !self.checked.fns.contains_key(name.as_str()) && !is_pure_builtin(name) {
+                    // A call through a function value: unknown code runs, and
+                    // the callee is itself read.
+                    facts.effect = true;
+                    *facts.reads.entry(name.clone()).or_insert(0) += 1;
                 }
                 for a in args {
                     self.count_reads(a, facts);

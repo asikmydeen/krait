@@ -233,6 +233,11 @@ Progress:
   expected (the callee can only read it), so `str_find(s, "x")` works with
   `s: String`.
 
+- Higher-order `std::vec` helpers (`each_i64`, `map_i64`, `filter_i64`,
+  `fold_i64`) and `std::str` helpers (`starts_with`, `ends_with`, `repeat`).
+  They exposed an unsoundness: a call through a function *value* was treated
+  as pure, so a loop calling a closure could be parallelized and the callee
+  wasn't counted as captured. Function-value calls now count as effects.
 - `KRAIT_PATH` module roots and flexible dependency layouts, so a project
   outside this repo can use `std` (`KRAIT_PATH=<krait checkout> mod std;`).
 - Edge-case tests (empty and boundary strings, empty split separators, arrays

@@ -47,8 +47,9 @@ than a machine-checked proof, and it is the honest description.
 - **Heap memory is never freed**: there is no `drop` or destructor yet, so
   long-running programs leak.
 - **`--parallel` proves loop independence, not thread safety of extern calls**:
-  a parallelized loop never contains one (they count as effects), but the
-  proof is by construction of the analysis rules.
+  a parallelized loop never contains an extern call or a call through a
+  function value (both count as effects), but the proof is by construction of
+  the analysis rules.
 - **No concurrency in the language yet**: no threads, channels or async.
 
 ## Compared with Rattle
