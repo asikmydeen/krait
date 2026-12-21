@@ -1,0 +1,21 @@
+// Bounds-check and overflow-check elimination that needs the linear prover:
+// intervals alone see `x + y` as [0, +inf), the linear assumptions give the
+// upper bound.
+
+fn pick(a: &[i64; 4], x: i64, y: i64) -> i64
+    requires { x >= 0 && y >= 0 && x + y <= 3 }
+{
+    return a[x + y];
+}
+
+fn add_bounded(x: i64, y: i64) -> i64
+    requires { x >= 0 && y >= 0 && x + y <= 100 }
+{
+    return x + y;
+}
+
+fn main() {
+    let a = [10, 20, 30, 40];
+    println(pick(&a, 1, 2));
+    println(add_bounded(30, 40));
+}

@@ -36,6 +36,11 @@ impl Interval {
         self == TOP
     }
 
+    /// Both bounds are finite integers (the value range cannot overflow).
+    fn is_finite(self) -> bool {
+        matches!((self.lo, self.hi), (Bound::Int(_), Bound::Int(_)))
+    }
+
     fn join(a: Interval, b: Interval) -> Interval {
         Interval { lo: min_bound(a.lo, b.lo), hi: max_bound(a.hi, b.hi) }
     }
@@ -388,6 +393,8 @@ struct State {
     le_facts: HashSet<(String, String)>,
     /// `a < b` between variables (strict, so `a <= b - 1` over the integers).
     lt_facts: HashSet<(String, String)>,
+    /// General linear inequalities `Lin <= 0` from conditions, e.g. `x + y <= 3`.
+    linear_facts: Vec<Lin>,
     /// Known types, used for array lengths and bounds proofs.
     types: HashMap<String, Type>,
 }
@@ -412,6 +419,21 @@ impl State {
         if !Interval::subset(i, old) {
             self.le_facts.retain(|(a, b)| a != name && b != name);
             self.lt_facts.retain(|(a, b)| a != name && b != name);
+            self.linear_facts.retain(|c| !c.coeffs.contains_key(name));
+        }
+    }
+
+    /// Assignment (`let` or `x = e`): the old value and every fact about it
+    /// are gone.
+    fn assign(&mut self, name: &str, i: Interval) {
+        self.le_facts.retain(|(a, b)| a != name && b != name);
+        self.lt_facts.retain(|(a, b)| a != name && b != name);
+        self.linear_facts.retain(|c| !c.coeffs.contains_key(name));
+        self.notzero.remove(name);
+        if i.is_top() {
+            self.vars.remove(name);
+        } else {
+            self.vars.insert(name.to_string(), i);
         }
     }
 
@@ -445,6 +467,11 @@ impl State {
         }
         for f in a.lt_facts.intersection(&b.lt_facts) {
             out.lt_facts.insert(f.clone());
+        }
+        for f in &a.linear_facts {
+            if b.linear_facts.contains(f) && !out.linear_facts.contains(f) {
+                out.linear_facts.push(f.clone());
+            }
         }
         for (n, t) in &a.types {
             if b.types.get(n) == Some(t) {
@@ -797,6 +824,40 @@ impl Analyzer {
         }
     }
 
+    /// Records `l <op> r` (or its negation) as a linear inequality `Lin <= 0`.
+    fn add_linear_fact(&self, st: &mut State, l: &Expr, r: &Expr, op: BinOp, want: bool) {
+        let (ll, rr) = match (lin_from_expr(l), lin_from_expr(r)) {
+            (Some(a), Some(b)) => (a, b),
+            _ => return,
+        };
+        let diff = ll.add(&rr.neg());
+        let rev = rr.add(&ll.neg());
+        let mut push = |c: Lin| {
+            if st.linear_facts.len() < 64 && !st.linear_facts.contains(&c) {
+                st.linear_facts.push(c);
+            }
+        };
+        match (op, want) {
+            (BinOp::Le, true) => push(diff),
+            (BinOp::Lt, true) => {
+                let mut c = diff;
+                c.constant += 1;
+                push(c);
+            }
+            (BinOp::Le, false) => {
+                let mut c = rev;
+                c.constant += 1;
+                push(c);
+            }
+            (BinOp::Lt, false) => push(rev),
+            (BinOp::Eq, true) | (BinOp::Ne, false) => {
+                push(diff);
+                push(rev);
+            }
+            _ => {}
+        }
+    }
+
     fn refine_comparison(&self, st: &mut State, op: BinOp, l: &Expr, r: &Expr, want: bool) {
         let (li, ri) = match (self.eval(l, st), self.eval(r, st)) {
             (Some(a), Some(b)) => (a, b),
@@ -808,6 +869,7 @@ impl Analyzer {
             BinOp::Ge => (BinOp::Le, r, l, ri, li),
             other => (other, l, r, li, ri),
         };
+        self.add_linear_fact(st, l, r, op, want);
         if let (Some(x), Some(y)) = (name_of(l), name_of(r)) {
             let xy = (x.to_string(), y.to_string());
             let yx = (y.to_string(), x.to_string());
@@ -1023,7 +1085,7 @@ impl Analyzer {
                     Some(t) if !t.is_integer() => TOP,
                     _ => self.eval(init, &st).unwrap_or(TOP),
                 };
-                st.set(name, iv);
+                st.assign(name, iv);
                 let inferred = match ty {
                     Some(t) => Some(t.clone()),
                     None => infer_type(init, &st),
@@ -1050,10 +1112,10 @@ impl Analyzer {
                 self.record_bounds_with(value, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 let iv = self.eval(value, &st).unwrap_or(TOP);
                 match &target.kind {
-                    ExprKind::Var(n) => st.set(n, iv),
+                    ExprKind::Var(n) => st.assign(n, iv),
                     _ => {
                         if let Some(root) = crate::check::root_name(target) {
-                            st.set(root, TOP);
+                            st.assign(root, TOP);
                         }
                     }
                 }
@@ -1270,6 +1332,7 @@ impl Analyzer {
         match &e.kind {
             ExprKind::Index(base, idx) => {
                 if let Some(Type::Array(_, n)) = type_of_expr(base, st) {
+                    let mut proven = false;
                     if let Some(iv) = self.eval(idx, st) {
                         let lo_ok = matches!(iv.lo, Bound::Int(x) if x >= 0);
                         let hi_ok = match iv.hi {
@@ -1277,9 +1340,33 @@ impl Analyzer {
                             Bound::NegInf => true,
                             Bound::PosInf => false,
                         };
-                        if lo_ok && hi_ok {
-                            out.insert(e as *const Expr as usize);
+                        proven = lo_ok && hi_ok;
+                    }
+                    if !proven {
+                        // Ask the linear prover and (if available) SMT to show
+                        // 0 <= idx < n.
+                        let ge0 = Expr {
+                            kind: ExprKind::Binary(
+                                BinOp::Ge,
+                                Box::new((**idx).clone()),
+                                Box::new(Expr { kind: ExprKind::Int(0), span: e.span }),
+                            ),
+                            span: e.span,
+                        };
+                        let lt_n = Expr {
+                            kind: ExprKind::Binary(
+                                BinOp::Lt,
+                                Box::new((**idx).clone()),
+                                Box::new(Expr { kind: ExprKind::Int(n as i64), span: e.span }),
+                            ),
+                            span: e.span,
+                        };
+                        if self.truth(st, &ge0) == Truth::True && self.truth(st, &lt_n) == Truth::True {
+                            proven = true;
                         }
+                    }
+                    if proven {
+                        out.insert(e as *const Expr as usize);
                     }
                 }
                 self.record_bounds_with(base, st, out, safe_arith);
@@ -1291,13 +1378,41 @@ impl Analyzer {
             | ExprKind::Borrow(x, _)
             | ExprKind::Field(x, _) => self.record_bounds_with(x, st, out, safe_arith),
             ExprKind::Binary(op, a, b) => {
-                // If the result interval is exact and bounded, the operation
-                // cannot overflow and (for / and %) cannot divide by zero.
+                // If the result interval is finite, the operation cannot
+                // overflow and (for / and %) the divisor is a non-zero
+                // constant (Interval::div/rem return top otherwise).
                 if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem) {
+                    let mut proven = false;
                     if let Some(iv) = self.eval(e, st) {
-                        if !iv.is_top() {
-                            safe_arith.insert(e as *const Expr as usize);
+                        if iv.is_finite() {
+                            proven = true;
                         }
+                    }
+                    if !proven && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
+                        // Prove the mathematical result fits in i64 through the
+                        // linear prover and (if available) SMT.
+                        let le_max = Expr {
+                            kind: ExprKind::Binary(
+                                BinOp::Le,
+                                Box::new(e.clone()),
+                                Box::new(Expr { kind: ExprKind::Int(i64::MAX), span: e.span }),
+                            ),
+                            span: e.span,
+                        };
+                        let ge_min = Expr {
+                            kind: ExprKind::Binary(
+                                BinOp::Ge,
+                                Box::new(e.clone()),
+                                Box::new(Expr { kind: ExprKind::Int(i64::MIN), span: e.span }),
+                            ),
+                            span: e.span,
+                        };
+                        if self.truth(st, &le_max) == Truth::True && self.truth(st, &ge_min) == Truth::True {
+                            proven = true;
+                        }
+                    }
+                    if proven {
+                        safe_arith.insert(e as *const Expr as usize);
                     }
                 }
                 self.record_bounds_with(a, st, out, safe_arith);
@@ -1462,7 +1577,7 @@ fn collect_declared_block(b: &Block, out: &mut Vec<String>) {
 // when it cannot decide or the system grows too large.
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Lin {
     constant: i128,
     coeffs: std::collections::BTreeMap<String, i128>,
@@ -1513,7 +1628,8 @@ impl Lin {
     }
 
     fn magnitude_ok(&self, limit: i128) -> bool {
-        self.constant.abs() <= limit && self.coeffs.values().all(|v| v.abs() <= limit)
+        let limit = limit as u128;
+        self.constant.unsigned_abs() <= limit && self.coeffs.values().all(|v| v.unsigned_abs() <= limit)
     }
 }
 
@@ -1580,13 +1696,18 @@ fn linear_assumptions(st: &State) -> Vec<Lin> {
         coeffs.insert(b.clone(), -1i128);
         out.push(Lin { constant: 1, coeffs });
     }
+    for c in &st.linear_facts {
+        out.push(c.clone());
+    }
     out
 }
 
 /// Fourier-Motzkin elimination: is `constraints` (each `Lin <= 0`) infeasible?
 /// Returns true only when it is provably infeasible.
 fn linear_infeasible(constraints: &[Lin]) -> bool {
-    const LIMIT: i128 = 1 << 50;
+    // i64 range constants (e.g. overflow bounds) must fit, while i128 checked
+    // arithmetic still guards every combination below.
+const LIMIT: i128 = 1 << 63;
     let mut vars: std::collections::BTreeMap<String, usize> = Default::default();
     let mut rows: Vec<(std::collections::BTreeMap<usize, i128>, i128)> = Vec::new();
     for c in constraints {
@@ -1641,7 +1762,11 @@ fn linear_infeasible(constraints: &[Lin]) -> bool {
                             Some(x) => x,
                             None => return false,
                         };
-                        *coeffs.entry(*k).or_insert(0) += val;
+                        let slot = coeffs.entry(*k).or_insert(0i128);
+                        *slot = match slot.checked_add(val) {
+                            Some(x) => x,
+                            None => return false,
+                        };
                     }
                 }
                 for (k, c) in &n.0 {
@@ -1650,7 +1775,11 @@ fn linear_infeasible(constraints: &[Lin]) -> bool {
                             Some(x) => x,
                             None => return false,
                         };
-                        *coeffs.entry(*k).or_insert(0) += val;
+                        let slot = coeffs.entry(*k).or_insert(0i128);
+                        *slot = match slot.checked_add(val) {
+                            Some(x) => x,
+                            None => return false,
+                        };
                     }
                 }
                 let constant = match p
@@ -1661,7 +1790,9 @@ fn linear_infeasible(constraints: &[Lin]) -> bool {
                     Some(x) => x,
                     None => return false,
                 };
-                if coeffs.values().any(|c| c.abs() > LIMIT) || constant.abs() > LIMIT {
+                if coeffs.values().any(|c| c.unsigned_abs() > LIMIT as u128)
+                    || constant.unsigned_abs() > LIMIT as u128
+                {
                     return false;
                 }
                 coeffs.retain(|_, c| *c != 0);
@@ -1999,6 +2130,34 @@ fn smt_term(e: &Expr, vars: &mut BTreeSet<String>) -> Option<String> {
     }
 }
 
+/// SMT-LIB2 term for a linear form.
+fn lin_to_smt(l: &Lin) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if l.constant != 0 {
+        parts.push(if l.constant < 0 {
+            format!("(- {})", -l.constant)
+        } else {
+            l.constant.to_string()
+        });
+    }
+    for (v, c) in &l.coeffs {
+        if *c == 1 {
+            parts.push(format!("|{}|", v));
+        } else if *c == -1 {
+            parts.push(format!("(- |{}|)", v));
+        } else if *c < 0 {
+            parts.push(format!("(* (- {}) |{}|)", -c, v));
+        } else {
+            parts.push(format!("(* {} |{}|)", c, v));
+        }
+    }
+    match parts.len() {
+        0 => "0".to_string(),
+        1 => parts.pop().unwrap(),
+        _ => format!("(+ {})", parts.join(" ")),
+    }
+}
+
 fn smt_script(st: &State, goal: &Expr) -> Option<String> {
     let mut goal_vars: BTreeSet<String> = BTreeSet::new();
     let goal_term = smt_term(goal, &mut goal_vars)?;
@@ -2020,9 +2179,17 @@ fn smt_script(st: &State, goal: &Expr) -> Option<String> {
             break;
         }
     }
+    for c in &st.linear_facts {
+        for v in c.coeffs.keys() {
+            vars.insert(v.clone());
+        }
+    }
     let mut script = String::from("(set-logic ALL)\n");
     for v in &vars {
         script.push_str(&format!("(declare-const |{}| Int)\n", v));
+    }
+    for c in &st.linear_facts {
+        script.push_str(&format!("(assert (<= {} 0))\n", lin_to_smt(c)));
     }
     for v in &vars {
         if let Some(iv) = st.vars.get(v) {

@@ -470,6 +470,19 @@ Progress:
       solver, those clauses stay `runtime-checked`. The SMT path found and
       fixed a pre-existing interval bug (`Eq` was proved true for equal
       non-singleton intervals).
+- [x] Linear/SMT-based check elimination: general linear facts (`x + y <= 3`)
+      are kept in the abstract state and used to prove array index bounds and
+      arithmetic overflow freedom when intervals are inconclusive.
+Verified by
+      tests/pass/linear_elimination.kr (no bounds check in `pick`, plain `+` in
+      `add_bounded`) and tests/pass/smt_bounds.kr (only SMT can prove
+      `0 <= x*x < 4` for `x` in `[-1, 1]`).
+- [x] Fixed a soundness bug in overflow-check elimination found while doing
+      this: `safe_arith` accepted any non-top interval, including half-infinite
+      ones like `[1, +inf)`, so `a + 1` for `a >= 0` was emitted unchecked and
+      wrapped natively instead of trapping.
+It now requires a finite result
+      interval (or a linear/SMT proof that `e` fits in `i64`).
 - [ ] Mechanized soundness proof of the checker and range analysis (long
       term; requires a proof assistant, as Rattle does with AnTT).
 

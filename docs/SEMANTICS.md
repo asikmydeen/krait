@@ -86,6 +86,11 @@ An interval abstract interpretation over `i64`:
   path, and so on); strict comparisons between variables are kept as strict
   relations (`a < b` means `a - b + 1 <= 0`), and `x != 0` tightens an interval
   that touches zero; a branch that always returns does not widen the join;
+- general linear inequalities from conditions (e.g.
+`x + y <= 3`) are kept as
+  `Lin <= 0` facts and given to the linear prover and the SMT script.
+An
+  assignment to a variable drops all facts that mention it;
 - a loop widens every variable its body writes to "any value", re-applies the
   lower bound of an ascending induction counter, assumes the loop invariants,
   and refines by the condition;
@@ -115,8 +120,16 @@ What the analysis is used for:
   obligation; a precondition that is provably false is a compile error.
 - **Bounds-check elimination**: an index expression whose interval lies inside
   the array's static length is emitted without a check.
+Otherwise the linear
+  prover and (if enabled) SMT are asked to prove `0 <= index < length`;
+  an unconstrained index always keeps its check.
 - **Overflow-check elimination**: an arithmetic expression whose result
-  interval is exact and bounded is emitted as plain arithmetic.
+  interval is finite is emitted as plain arithmetic.
+Otherwise, for `+`, `-`,
+  `*`, the linear prover and (if enabled) SMT are asked to prove the result is
+  within `[i64::MIN, i64::MAX]`.
+Division and remainder still require a finite
+  interval (so the divisor is a known non-zero constant).
 
 When intervals cannot decide a comparison, a small linear-arithmetic prover is
 consulted. It encodes the state's interval bounds and `a <= b` facts as linear
