@@ -17,6 +17,10 @@ impl Set {
         return self.m.contains(key);
     }
 
+    fn remove(&mut self, key: &String) -> bool {
+        return self.m.remove(key);
+    }
+
     fn len(&self) -> i64 {
         return self.m.len();
     }

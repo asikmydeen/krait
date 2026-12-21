@@ -1,0 +1,38 @@
+mod std;
+
+fn main() {
+    let mut v = std::vec::new<i64>(4, 0);
+    v.push(1);
+    v.push(2);
+    v.push(3);
+    println(v.first());
+    println(v.last());
+    let mut w = std::vec::new<i64>(4, 0);
+    w.push(7);
+    w.push(8);
+    v.extend(&w);
+    println(v.len());
+    println(v.sum());
+    v.clear();
+    println(v.len());
+    println(v.is_empty());
+
+    let mut m = std::map::new();
+    m.insert(str_from("a"), 1);
+    m.insert(str_from("b"), 2);
+    let a = str_from("a");
+    println(m.remove(&a));
+    println(m.len());
+    println(m.contains(&a));
+
+    let mut s = std::set::new();
+    s.insert(str_from("x"));
+    s.insert(str_from("y"));
+    let x = str_from("x");
+    println(s.remove(&x));
+    println(s.len());
+
+    let mut words = str_from("b,a").split(",");
+    words.remove_at(0);
+    println(words.get(0));
+}

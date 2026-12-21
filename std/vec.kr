@@ -70,6 +70,27 @@ impl<T> Vec<T> {
         self.len = self.len - 1;
         return buffer_get(self.buf, self.len);
     }
+
+    fn first(&self) -> T {
+        return self.get(0);
+    }
+
+    fn last(&self) -> T {
+        return self.get(self.len() - 1);
+    }
+
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    /// Appends every element of `other`, in order.
+    fn extend(&mut self, other: &Vec<T>) {
+        let mut i = 0;
+        while i < other.len() {
+            self.push(other.get(i));
+            i = i + 1;
+        }
+    }
 }
 
 impl Vec<i64> {
@@ -214,6 +235,20 @@ impl Vec<i64> {
 }
 
 impl Vec<String> {
+    fn remove_at(&mut self, at: i64) {
+        let n = self.len();
+        if at < 0 || at >= n {
+            return;
+        }
+        let mut i = at;
+        while i < n - 1 {
+            let next = self.get(i + 1);
+            self.set(i, next);
+            i = i + 1;
+        }
+        self.len = self.len - 1;
+    }
+
     fn sort(&mut self) {
         let n = self.len();
         let mut i = 1;

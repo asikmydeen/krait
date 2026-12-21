@@ -57,6 +57,19 @@ impl Map {
         }
     }
 
+    fn remove(&mut self, key: &String) -> bool {
+        let mut i = 0;
+        while i < self.len() {
+            if str_eq(self.keys.get(i), key) {
+                self.keys.remove_at(i);
+                self.values.remove_at(i);
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
     fn key_at(&self, i: i64) -> String {
         return self.keys.get(i);
     }
