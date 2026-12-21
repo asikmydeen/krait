@@ -339,6 +339,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
 fn prelude(opts: &COptions) -> String {
     let src = c_string(&opts.source_name);
     let mut s = String::new();
+    // POSIX functions (popen, strdup, opendir, clock_gettime, ...) are hidden
+    // by glibc under strict -std=c11 unless this is requested.
+    s.push_str("#define _POSIX_C_SOURCE 200809L\n");
     s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n");
     s.push_str("#include <sys/wait.h>\n#include <sys/stat.h>\n#include <dirent.h>\n");
     if opts.parallel {

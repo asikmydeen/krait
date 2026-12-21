@@ -381,7 +381,10 @@ backend emits C, targets are exactly those the C compiler supports:
 
 Unknown triples are rejected. `CC` may include flags (`CC="cc -arch x86_64"`).
 Cross-compiling to Linux from macOS additionally needs the target's C
-toolchain and sysroot installed.
+toolchain and sysroot installed. `tests/linux_check.sh` verifies the emitted C
+by compiling and running it on Linux (aarch64) inside a container: 49/49
+programs matched the host outputs. The emitted C defines `_POSIX_C_SOURCE
+200809L` so POSIX functions are declared under strict C11.
 
 ## 17. Testing
 

@@ -60,6 +60,7 @@ generics, modules, and aggregate printing in the C backend.
 ## Testing and benchmarks
 
 ```sh
-tests/run.sh
-python3 benchmarks/bench.py
+tests/run.sh                     # the whole suite (both backends, LSP, fmt, ...)
+python3 benchmarks/bench.py     # benchmark table
+tests/linux_check.sh            # compile and run the emitted C on Linux (docker)
 ```

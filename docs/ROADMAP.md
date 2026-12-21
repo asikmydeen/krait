@@ -51,7 +51,7 @@ Progress:
       `read_line` - tests/pass/io.kr
 - [x] formatting: `format("{} and {}", [a, b])` with `{{`/`}}` escapes
 - [x] word-frequency demo over real files - examples/wordfreq.kr
-- [ ] collections (moved to M2: needs generics)
+- [x] collections (completed in M2: `Vec<T>`, `Map`, `Set`)
 
 M1 is otherwise complete. The demo also records a real limitation: user
 functions take arguments by value, so helpers can only be given temporaries
@@ -133,7 +133,12 @@ Progress:
       triples must be rejected (tests/run.sh)
 - [ ] running the non-native architecture in the suite (this host has no
       Rosetta, so x86_64 binaries build but cannot execute here)
-- [ ] cross-compiling to Linux (needs a Linux cross toolchain on the host)
+- [x] Linux verification via a container: the C emitted on macOS is compiled
+      with gcc `-std=c11` on Linux/aarch64 (Debian bookworm) and every program
+      must produce the same output - `tests/linux_check.sh`, 49/49 programs
+      matched. This found a real portability bug: glibc hides `popen`,
+      `strdup`, `opendir` and `clock_gettime` under strict `-std=c11` unless
+      `_POSIX_C_SOURCE` is defined.
 
 ### M5 - Agent ergonomics
 Machine-readable diagnostics (`krait check --json` with stable error codes),
@@ -148,7 +153,9 @@ Progress:
       tests/run.sh
 - [x] diagnostics show the offending source line with a caret (compile and
       runtime errors, human-readable output)
-- [ ] finer error codes than the phase (e.g. E_MOVED_VALUE, E_TYPE_MISMATCH)
+- [x] finer error codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
+      `E_BORROW`, `E_LITERAL_RANGE`, `E_UNKNOWN_NAME`, `E_DUPLICATE`, `E_ARITY`,
+      `E_UNRESOLVED`, `E_UNSUPPORTED` and `E_RUNTIME_*` (2451c9d)
 - [x] `krait fmt [--write]`: canonical formatting, comments re-attached by
       position, property-tested for idempotence and unchanged behaviour on
       every program in tests/ and examples/
