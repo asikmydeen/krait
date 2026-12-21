@@ -436,6 +436,27 @@ else
     fail=$((fail + 1))
 fi
 
+# krait doc: renders Markdown from /// and //! comments, and doc comments do
+# not disturb checking, running or formatting.
+total=$((total + 1))
+doc=$("$BIN" doc tests/doc/sample.kr 2>&1)
+if ! printf '%s' "$doc" | grep -q '^# sample$' ||
+    ! printf '%s' "$doc" | grep -q 'A small documented module used to test' ||
+    ! printf '%s' "$doc" | grep -q '### `struct Point`' ||
+    ! printf '%s' "$doc" | grep -q '### `fn add(a: i64, b: i64) -> i64`' ||
+    ! printf '%s' "$doc" | grep -q '### `fn id<T>(x: T) -> T`' ||
+    ! printf '%s' "$doc" | grep -q 'Shows the point as'; then
+    echo "FAIL (krait doc)"
+    printf '%s\n' "$doc" | sed 's/^/    /' | head -20
+    fail=$((fail + 1))
+fi
+total=$((total + 1))
+"$BIN" doc tests/doc/sample.kr --out "$TMP/krait_docs" >/dev/null 2>&1
+if [ ! -f "$TMP/krait_docs/sample.md" ]; then
+    echo "FAIL (krait doc --out)"
+    fail=$((fail + 1))
+fi
+
 # Machine-readable diagnostics for agents: valid JSON, with file and phase.
 if command -v python3 >/dev/null 2>&1; then
     total=$((total + 1))

@@ -380,9 +380,11 @@ Progress:
       variable of the scope, and the (possibly mutated) value is copied back
       into the original place when the scope ends - tests/pass/dyn_mut_let.kr
 - [ ] References inside structs, with lifetimes
-- [ ] More std: `std::markdown`? no - `std::time` helpers, `file_size`,
-      `path_is_file` / `path_is_dir`, `std::json` subset
-- [ ] Documentation generator (`krait doc`) from doc comments
+- [ ] More std: `file_size`, `path_is_file` / `path_is_dir`, `std::json`
+      subset
+- [x] Documentation generator: `///` item docs and `//!` module docs,
+      rendered as Markdown by `krait doc file.kr [--out <dir>]` -
+      tests/doc/sample.kr
 
 ### M9 - Assurance depth
 

@@ -555,6 +555,8 @@ not prevent data races.
 - `krait check --json` prints machine-readable diagnostics; runtime errors and
   compile errors carry stable codes such as `E_MOVED_VALUE` or
   `E_RUNTIME_BOUNDS`.
+- `krait doc` renders Markdown from `///` item comments and `//!` module
+  comments.
 - `krait fmt` formats, `krait check --watch` re-checks on change,
   `krait lsp` speaks the Language Server Protocol, and `krait test` runs every
   zero-argument function named `test_*` (a test passes when it returns `true`

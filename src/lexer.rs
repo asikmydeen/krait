@@ -8,6 +8,10 @@ pub enum Tok {
     Int(i64),
     Float(f64),
     Str(String),
+    /// `/// ...` - documentation for the next item.
+    Doc(String),
+    /// `//! ...` - documentation for the module.
+    InnerDoc(String),
     // keywords
     Fn,
     Let,
@@ -75,6 +79,8 @@ impl Tok {
             Tok::Int(n) => format!("integer `{}`", n),
             Tok::Float(x) => format!("float `{}`", x),
             Tok::Str(_) => "string literal".to_string(),
+            Tok::Doc(_) => "doc comment".to_string(),
+            Tok::InnerDoc(_) => "inner doc comment".to_string(),
             Tok::Eof => "end of file".to_string(),
             other => format!("`{}`", other.text()),
         }
@@ -137,7 +143,8 @@ impl Tok {
             Tok::Pipe => "|",
             Tok::PipePipe => "||",
             Tok::Dot => ".",
-            Tok::Ident(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Eof => "",
+            Tok::Ident(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Doc(_) | Tok::InnerDoc(_)
+            | Tok::Eof => "",
         }
     }
 }
@@ -183,6 +190,26 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
         }
 
         if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            // `///` documents the next item, `//!` the module, `////` and `//`
+            // are ordinary comments.
+            let is_doc = i + 2 < chars.len() && chars[i + 2] == '/' && !(i + 3 < chars.len() && chars[i + 3] == '/');
+            let is_inner = i + 2 < chars.len() && chars[i + 2] == '!';
+            if is_doc || is_inner {
+                let kind_len = 3;
+                let start_text = i + kind_len;
+                let mut end = start_text;
+                while end < chars.len() && chars[end] != '\n' {
+                    end += 1;
+                }
+                let text: String = chars[start_text..end].iter().collect();
+                let text = text.strip_prefix(' ').unwrap_or(&text).trim_end().to_string();
+                let tok = if is_doc { Tok::Doc(text) } else { Tok::InnerDoc(text) };
+                out.push(Token { tok, span: start });
+                while i < chars.len() && chars[i] != '\n' {
+                    bump!();
+                }
+                continue;
+            }
             while i < chars.len() && chars[i] != '\n' {
                 bump!();
             }

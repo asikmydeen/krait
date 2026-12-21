@@ -1,0 +1,43 @@
+//! A small documented module used to test `krait doc`.
+
+/// A point in the plane.
+/// Coordinates are 64-bit integers.
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+/// Shapes we know how to measure.
+enum Shape {
+    Dot,
+    Rect(i64, i64),
+}
+
+/// Things that can describe themselves.
+trait Show {
+    fn show(&self) -> String;
+}
+
+impl Show for Point {
+    /// Shows the point as `Point(x, y)`.
+    fn show(&self) -> String {
+        return format("Point({}, {})", [int_to_str(self.x), int_to_str(self.y)]);
+    }
+}
+
+/// Adds two numbers.
+///
+/// The result is their sum.
+fn add(a: i64, b: i64) -> i64 {
+    return a + b;
+}
+
+/// A generic identity function.
+fn id<T>(x: T) -> T {
+    return x;
+}
+
+/// The entry point.
+fn main() {
+    println(add(1, 2));
+}

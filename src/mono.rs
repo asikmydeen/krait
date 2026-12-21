@@ -379,6 +379,7 @@ fn default_method_for(
     subst_block(&mut body, &subst);
     Some(FnDecl {
         name: sig.name.clone(),
+        doc: Vec::new(),
         c_symbol: None,
         is_extern: false,
         type_params: Vec::new(),

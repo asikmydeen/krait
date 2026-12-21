@@ -4,6 +4,7 @@ mod ast;
 mod bind;
 mod check;
 mod codegen_c;
+mod docgen;
 mod fmt;
 mod lexer;
 mod loader;
@@ -32,6 +33,7 @@ usage:
                     [--target <triple>] [--static]
   krait lsp                             start the language server on stdio
   krait bind <header.h> [--only a,b] [--out file.kr]   emit extern fn declarations
+  krait doc <file.kr> [--out <dir>]     render documentation from /// and //! comments
   krait fmt <file.kr> [--write]
   krait test [<file.kr>] [--json]       run every zero-argument `test_*` function
   krait check <file.kr> [--json]
@@ -114,7 +116,7 @@ fn main() -> ExitCode {
     }
 
     // Positional arguments only: skip flags and the values they consume.
-    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target", "--max-checks"];
+    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target", "--max-checks", "--out"];
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -154,6 +156,50 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+
+    // `doc` renders documentation for one file: no module loading, no checking.
+    if cmd == "doc" {
+        let toks = match lexer::lex(&src) {
+            Ok(t) => t,
+            Err(errs) => {
+                for e in errs {
+                    emit(false, &file, e.span.line, e.span.col, "load", &e.msg);
+                }
+                return ExitCode::from(1);
+            }
+        };
+        let mut parser = parser::Parser::new(toks);
+        let program = match parser.parse_program() {
+            Ok(p) => p,
+            Err(errs) => {
+                for e in errs {
+                    emit(false, &file, e.span.line, e.span.col, "load", &e.msg);
+                }
+                return ExitCode::from(1);
+            }
+        };
+        let markdown = docgen::render(&file, &program);
+        match flag_value(&args, "--out") {
+            Some(dir) => {
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    eprintln!("error: cannot create {}: {}", dir, e);
+                    return ExitCode::from(1);
+                }
+                let stem = std::path::Path::new(&file)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "module".to_string());
+                let out_path = std::path::Path::new(&dir).join(format!("{}.md", stem));
+                if let Err(e) = std::fs::write(&out_path, markdown) {
+                    eprintln!("error: cannot write {}: {}", out_path.display(), e);
+                    return ExitCode::from(1);
+                }
+                println!("wrote {}", out_path.display());
+            }
+            None => print!("{}", markdown),
+        }
+        return ExitCode::SUCCESS;
+    }
 
     // `fmt` works on one file only: no module loading, no checking.
     if cmd == "fmt" {
@@ -720,6 +766,7 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
     if !need_main && !program.items.iter().any(|i| matches!(i, ast::Item::Fn(f) if f.name == "main")) {
         program.items.push(ast::Item::Fn(ast::FnDecl {
             name: "main".to_string(),
+            doc: Vec::new(),
             c_symbol: None,
             is_extern: false,
             type_params: Vec::new(),

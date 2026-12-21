@@ -16,13 +16,17 @@ pub struct Parser {
     type_params: Vec<String>,
     /// Unique names for desugared bindings.
     desugar_counter: usize,
+    /// `///` lines waiting for the next item or member.
+    pending_docs: Vec<String>,
+    /// `//!` lines of the module.
+    module_docs: Vec<String>,
 }
 
 type PResult<T> = Result<T, ParseError>;
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new(), desugar_counter: 0 }
+        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new(), desugar_counter: 0, pending_docs: Vec::new(), module_docs: Vec::new() }
     }
 
     fn peek(&self) -> &Tok {
@@ -79,9 +83,33 @@ impl Parser {
         }
     }
 
+    /// Consumes leading doc comments: `//!` lines join the module docs,
+    /// `///` lines are returned for the next item or member.
+    fn take_docs(&mut self) -> Vec<String> {
+        let mut docs = Vec::new();
+        loop {
+            match self.peek().clone() {
+                Tok::Doc(t) => {
+                    self.bump();
+                    docs.push(t);
+                }
+                Tok::InnerDoc(t) => {
+                    self.bump();
+                    self.module_docs.push(t);
+                }
+                _ => break,
+            }
+        }
+        docs
+    }
+
     pub fn parse_program(&mut self) -> Result<Program, Vec<ParseError>> {
         let mut items = Vec::new();
         while !self.at(&Tok::Eof) {
+            self.pending_docs = self.take_docs();
+            if self.at(&Tok::Eof) {
+                break;
+            }
             match self.parse_item() {
                 Ok(item) => items.push(item),
                 Err(e) => {
@@ -91,7 +119,7 @@ impl Parser {
             }
         }
         if self.errors.is_empty() {
-            Ok(Program { items })
+            Ok(Program { doc: self.module_docs.clone(), items })
         } else {
             Err(std::mem::take(&mut self.errors))
         }
@@ -179,6 +207,10 @@ impl Parser {
         self.expect(Tok::LBrace)?;
         let mut fields = Vec::new();
         while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+            let _member_docs = self.take_docs();
+            if self.at(&Tok::RBrace) {
+                break;
+            }
             let (fname, _) = self.expect_ident()?;
             self.expect(Tok::Colon)?;
             let ty = self.parse_type()?;
@@ -189,7 +221,7 @@ impl Parser {
         }
         self.expect(Tok::RBrace)?;
         self.type_params = outer;
-        Ok(StructDecl { name, is_extern, type_params, fields, span })
+        Ok(StructDecl { name, doc: std::mem::take(&mut self.pending_docs), is_extern, type_params, fields, span })
     }
 
     fn parse_trait(&mut self) -> PResult<Item> {
@@ -198,6 +230,10 @@ impl Parser {
         self.expect(Tok::LBrace)?;
         let mut methods = Vec::new();
         while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+            let _member_docs = self.take_docs();
+            if self.at(&Tok::RBrace) {
+                break;
+            }
             let mspan = self.expect(Tok::Fn)?.span;
             let (mname, _) = self.expect_ident()?;
             // `Self` is a type parameter inside a trait declaration.
@@ -226,7 +262,7 @@ impl Parser {
             methods.push(TraitMethodSig { name: mname, params, ret, default, span: mspan });
         }
         self.expect(Tok::RBrace)?;
-        Ok(Item::Trait(TraitDecl { name, methods, span }))
+        Ok(Item::Trait(TraitDecl { name, doc: std::mem::take(&mut self.pending_docs), methods, span }))
     }
     fn parse_impl(&mut self) -> PResult<Item> {
         let span = self.expect(Tok::Impl)?.span;
@@ -255,6 +291,10 @@ impl Parser {
         self.expect(Tok::LBrace)?;
         let mut methods = Vec::new();
         while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+            self.pending_docs = self.take_docs();
+            if self.at(&Tok::RBrace) {
+                break;
+            }
             if !self.at(&Tok::Fn) {
                 return Err(ParseError {
                     span: self.peek_span(),
@@ -286,6 +326,10 @@ impl Parser {
         self.expect(Tok::LBrace)?;
         let mut variants = Vec::new();
         while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+            let _member_docs = self.take_docs();
+            if self.at(&Tok::RBrace) {
+                break;
+            }
             let (vname, _) = self.expect_ident()?;
             let mut payload = Vec::new();
             if self.eat(&Tok::LParen) {
@@ -304,7 +348,7 @@ impl Parser {
         }
         self.expect(Tok::RBrace)?;
         self.type_params = outer;
-        Ok(EnumDecl { name, type_params, variants, span })
+        Ok(EnumDecl { name, doc: std::mem::take(&mut self.pending_docs), type_params, variants, span })
     }
 
     fn parse_fn(&mut self) -> PResult<FnDecl> {
@@ -328,6 +372,7 @@ impl Parser {
         self.expect(Tok::Semi)?;
         Ok(FnDecl {
             name: name.clone(),
+            doc: std::mem::take(&mut self.pending_docs),
             c_symbol: Some(name),
             is_extern: true,
             type_params: Vec::new(),
@@ -404,6 +449,7 @@ impl Parser {
         self.type_params = outer;
         Ok(FnDecl {
             name,
+            doc: std::mem::take(&mut self.pending_docs),
             c_symbol: None,
             is_extern: false,
             type_params,
@@ -595,6 +641,10 @@ impl Parser {
         let span = self.expect(Tok::LBrace)?.span;
         let mut stmts = Vec::new();
         while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+            let _ = self.take_docs();
+            if self.at(&Tok::RBrace) {
+                break;
+            }
             // `let (a, b) = e;` expands to several statements in this scope.
             let mut tuple_let = false;
             if self.at(&Tok::Let) {

@@ -248,6 +248,8 @@ pub enum Pattern {
 #[derive(Clone, Debug)]
 pub struct FnDecl {
     pub name: String,
+    /// `///` documentation lines.
+    pub doc: Vec<String>,
     /// For `extern fn`: the C symbol to call (no body is generated).
     pub c_symbol: Option<String>,
     pub is_extern: bool,
@@ -274,6 +276,7 @@ pub struct TraitMethodSig {
 #[derive(Clone, Debug)]
 pub struct TraitDecl {
     pub name: String,
+    pub doc: Vec<String>,
     pub methods: Vec<TraitMethodSig>,
     pub span: Span,
 }
@@ -281,6 +284,7 @@ pub struct TraitDecl {
 #[derive(Clone, Debug)]
 pub struct EnumDecl {
     pub name: String,
+    pub doc: Vec<String>,
     pub type_params: Vec<String>,
     pub variants: Vec<(String, Vec<Type>)>,
     pub span: Span,
@@ -289,6 +293,7 @@ pub struct EnumDecl {
 #[derive(Clone, Debug)]
 pub struct StructDecl {
     pub name: String,
+    pub doc: Vec<String>,
     /// `extern struct`: C layout and ABI field widths, shareable with C.
     pub is_extern: bool,
     pub type_params: Vec<String>,
@@ -319,6 +324,8 @@ pub enum Item {
 
 #[derive(Clone, Debug, Default)]
 pub struct Program {
+    /// `//!` module documentation.
+    pub doc: Vec<String>,
     pub items: Vec<Item>,
 }
 
