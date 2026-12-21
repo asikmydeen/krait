@@ -1,0 +1,53 @@
+fn classify(n: i64) -> i64 {
+    match n {
+        0 => {
+            return 100;
+        }
+        1 => {
+            return 101;
+        }
+        -1 => {
+            return 99;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
+fn flag(b: bool) -> i64 {
+    match b {
+        true => {
+            return 1;
+        }
+        false => {
+            return 0;
+        }
+    }
+}
+
+fn name(s: str) -> i64 {
+    match s {
+        "alpha" => {
+            return 1;
+        }
+        "beta" => {
+            return 2;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
+fn main() {
+    println(classify(0));
+    println(classify(1));
+    println(classify(-1));
+    println(classify(7));
+    println(flag(true));
+    println(flag(false));
+    println(name("alpha"));
+    println(name("beta"));
+    println(name("gamma"));
+}

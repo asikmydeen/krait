@@ -1127,15 +1127,27 @@ impl<'a> FnCtx<'a> {
             }
             StmtKind::Match { scrutinee, arms } => {
                 let st = self.expr(scrutinee);
+                // Enum matches are checked per variant; scalar matches need a
+                // `_` arm to be exhaustive.
                 let enum_name = match &st {
-                    Type::Named(n) => n.clone(),
-                    Type::Never => String::new(),
+                    Type::Named(n) if self.checked.enums.contains_key(n) => Some(n.clone()),
+                    Type::Named(n) => {
+                        self.err(scrutinee.span, format!("cannot match on `{}`: only enums and scalars", n));
+                        None
+                    }
+                    Type::Never => None,
+                    other if other.is_integer() || *other == Type::Bool || *other == Type::Str => None,
                     other => {
                         self.err(scrutinee.span, format!("cannot match on `{}`", other));
-                        String::new()
+                        None
                     }
                 };
-                let variants = self.checked.enums.get(&enum_name).cloned().unwrap_or_default();
+                let variants = enum_name
+                    .as_ref()
+                    .and_then(|n| self.checked.enums.get(n))
+                    .cloned()
+                    .unwrap_or_default();
+                let mut seen_literals: Vec<String> = Vec::new();
                 let mut covered: Vec<String> = Vec::new();
                 let mut has_wildcard = false;
                 let mut all_return = !arms.is_empty();
@@ -1143,14 +1155,30 @@ impl<'a> FnCtx<'a> {
                     self.push_scope();
                     match &arm.pattern {
                         Pattern::Wildcard => has_wildcard = true,
+                        Pattern::Lit(lit) => {
+                            if enum_name.is_some() {
+                                self.err(arm.span, "a literal pattern cannot match an enum".to_string());
+                            }
+                            let key = expr_source(lit);
+                            if seen_literals.contains(&key) {
+                                self.err(arm.span, format!("duplicate match arm for `{}`", key));
+                            }
+                            seen_literals.push(key);
+                            let lt = self.expr(lit);
+                            self.unify(&lt, &st, lit.span, "match pattern");
+                        }
                         Pattern::Variant { enum_name: penum, variant, bindings } => {
+                            if enum_name.is_none() {
+                                self.err(arm.span, format!("variant pattern `{}::{}` needs an enum value", penum, variant));
+                            }
                             // A generic enum's variants are patterns on its
                             // specialization: Maybe::Yes on Maybe<i64>.
-                            let base_matches = enum_name == *penum || enum_name.starts_with(&format!("{}<", penum));
-                            if !enum_name.is_empty() && !base_matches {
+                            let en = enum_name.clone().unwrap_or_default();
+                            let base_matches = en == *penum || en.starts_with(&format!("{}<", penum));
+                            if !en.is_empty() && !base_matches {
                                 self.err(
                                     arm.span,
-                                    format!("pattern for enum `{}` used on a value of `{}`", penum, enum_name),
+                                    format!("pattern for enum `{}` used on a value of `{}`", penum, en),
                                 );
                             }
                             match variants.iter().find(|(v, _)| v == variant) {
@@ -1179,11 +1207,25 @@ impl<'a> FnCtx<'a> {
                     }
                     self.pop_scope();
                 }
-                if !has_wildcard && !enum_name.is_empty() {
-                    let missing: Vec<String> =
-                        variants.iter().map(|(v, _)| v.clone()).filter(|v| !covered.contains(v)).collect();
-                    if !missing.is_empty() {
-                        self.err(s.span, format!("non-exhaustive match; missing: {}", missing.join(", ")));
+                if !has_wildcard {
+                    match &enum_name {
+                        Some(_) => {
+                            let missing: Vec<String> =
+                                variants.iter().map(|(v, _)| v.clone()).filter(|v| !covered.contains(v)).collect();
+                            if !missing.is_empty() {
+                                self.err(s.span, format!("non-exhaustive match; missing: {}", missing.join(", ")));
+                            }
+                        }
+                        None if st != Type::Never => {
+                            // `true` and `false` together cover a bool.
+                            let bool_complete = st == Type::Bool
+                                && seen_literals.iter().any(|l| l == "true")
+                                && seen_literals.iter().any(|l| l == "false");
+                            if !bool_complete {
+                                self.err(s.span, "non-exhaustive match; add a `_` arm".to_string());
+                            }
+                        }
+                        None => {}
                     }
                 }
                 all_return

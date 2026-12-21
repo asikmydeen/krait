@@ -223,6 +223,8 @@ pub struct MatchArm {
 #[derive(Clone, Debug)]
 pub enum Pattern {
     Wildcard,
+    /// A literal pattern: `0`, `-1`, `true`, `"text"`.
+    Lit(Expr),
     /// `Enum::Variant` or `Enum::Variant(a, b)`.
     Variant { enum_name: String, variant: String, bindings: Vec<String> },
 }

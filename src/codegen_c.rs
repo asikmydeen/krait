@@ -922,6 +922,19 @@ fn abi_param(t: &Type, name: &str) -> String {
     }
 }
 
+/// A literal pattern as a C constant expression, when it is one.
+fn const_label(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Int(n) => Some(format!("INT64_C({})", n)),
+        ExprKind::Bool(b) => Some(if *b { "1".to_string() } else { "0".to_string() }),
+        ExprKind::Unary(UnOp::Neg, inner) => match &inner.kind {
+            ExprKind::Int(n) => Some(format!("-INT64_C({})", n)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn is_uint(t: &Type) -> bool {
     matches!(t, Type::U8 | Type::U16 | Type::U32 | Type::U64)
 }
@@ -1343,67 +1356,147 @@ impl<'a> CGen<'a> {
             }
             StmtKind::Match { scrutinee, arms } => {
                 let st = self.type_of(scrutinee);
-                let enum_name = match &st {
-                    Type::Named(n) if self.enums.contains_key(n) => n.clone(),
-                    other => return Err(format!("cannot match on `{}` in the C backend (line {})", other, s.span.line)),
-                };
-                let variants = self.enums.get(&enum_name).cloned().unwrap_or_default();
-                let ct = self.reg.ctype(&st);
                 let scrut = self.expr(scrutinee, Some(&st))?;
                 self.match_counter += 1;
                 let tmp = format!("__m_{}", self.match_counter);
-                let _ = writeln!(out, "        {} {} = {};", ct, tmp, scrut);
-                let _ = writeln!(out, "        switch (({}).tag) {{", tmp);
-                let mut has_wildcard = false;
-                for arm in arms {
-                    match &arm.pattern {
-                        Pattern::Wildcard => {
-                            has_wildcard = true;
-                            out.push_str("        default: {\n");
-                            self.block_into_inline(&arm.body, out)?;
-                            out.push_str("            break;\n        }\n");
+                match &st {
+                    Type::Named(n) if self.enums.contains_key(n) => {
+                        let enum_name = n.clone();
+                        let variants = self.enums.get(&enum_name).cloned().unwrap_or_default();
+                        let ct = self.reg.ctype(&st);
+                        let _ = writeln!(out, "        {} {} = {};", ct, tmp, scrut);
+                        let _ = writeln!(out, "        switch (({}).tag) {{", tmp);
+                        let mut has_wildcard = false;
+                        for arm in arms {
+                            match &arm.pattern {
+                                Pattern::Wildcard => {
+                                    has_wildcard = true;
+                                    out.push_str("        default: {\n");
+                                    self.block_into_inline(&arm.body, out)?;
+                                    out.push_str("            break;\n        }\n");
+                                }
+                                Pattern::Variant { variant, bindings, .. } => {
+                                    let payload = variants
+                                        .iter()
+                                        .find(|(v, _)| v == variant)
+                                        .map(|(_, p)| p.clone())
+                                        .unwrap_or_default();
+                                    let _ = writeln!(
+                                        out,
+                                        "        case krait_tag_{}_{}: {{",
+                                        mangle(&enum_name),
+                                        mangle(variant)
+                                    );
+                                    self.locals.push(Vec::new());
+                                    for (j, b) in bindings.iter().enumerate() {
+                                        let pt = payload.get(j).cloned().unwrap_or(Type::Never);
+                                        let pct = self.reg.ctype(&pt);
+                                        let _ = writeln!(
+                                            out,
+                                            "            {} v_{} = ({}).u.{}.f{};",
+                                            pct,
+                                            b,
+                                            tmp,
+                                            mangle(variant),
+                                            j
+                                        );
+                                        self.declare_local(b, pt);
+                                    }
+                                    self.block_into_inline(&arm.body, out)?;
+                                    self.locals.pop();
+                                    out.push_str("            break;\n        }\n");
+                                }
+                                Pattern::Lit(_) => {}
+                            }
                         }
-                        Pattern::Variant { variant, bindings, .. } => {
-                            let payload = variants
-                                .iter()
-                                .find(|(v, _)| v == variant)
-                                .map(|(_, p)| p.clone())
-                                .unwrap_or_default();
+                        if !has_wildcard {
                             let _ = writeln!(
                                 out,
-                                "        case krait_tag_{}_{}: {{",
-                                mangle(&enum_name),
-                                mangle(variant)
+                                "        default: krait_fail(\"type\", \"{}\", \"no match arm matched\", {});",
+                                self.cur_fn, s.span.line
                             );
-                            self.locals.push(Vec::new());
-                            for (j, b) in bindings.iter().enumerate() {
-                                let pt = payload.get(j).cloned().unwrap_or(Type::Never);
-                                let pct = self.reg.ctype(&pt);
-                                let _ = writeln!(
-                                    out,
-                                    "            {} v_{} = ({}).u.{}.f{};",
-                                    pct,
-                                    b,
-                                    tmp,
-                                    mangle(variant),
-                                    j
-                                );
-                                self.declare_local(b, pt);
-                            }
-                            self.block_into_inline(&arm.body, out)?;
-                            self.locals.pop();
-                            out.push_str("            break;\n        }\n");
                         }
+                        out.push_str("        }\n");
+                    }
+                    Type::Str => {
+                        let _ = writeln!(out, "        {{");
+                        let _ = writeln!(out, "            krait_str {} = {};", tmp, scrut);
+                        let mut first = true;
+                        let mut has_wildcard = false;
+                        for arm in arms {
+                            match &arm.pattern {
+                                Pattern::Lit(e) => {
+                                    let lit = self.expr(e, Some(&Type::Str))?;
+                                    let cond = format!(
+                                        "(({t}).len == ({l}).len && memcmp(({t}).ptr, ({l}).ptr, (size_t)({t}).len) == 0)",
+                                        t = tmp,
+                                        l = lit
+                                    );
+                                    let _ = writeln!(
+                                        out,
+                                        "            {}if ({}) {{",
+                                        if first { "" } else { "else " },
+                                        cond
+                                    );
+                                    self.block_into_inline(&arm.body, out)?;
+                                    out.push_str("            }\n");
+                                    first = false;
+                                }
+                                Pattern::Wildcard => {
+                                    has_wildcard = true;
+                                    out.push_str("            else {\n");
+                                    self.block_into_inline(&arm.body, out)?;
+                                    out.push_str("            }\n");
+                                }
+                                Pattern::Variant { .. } => {}
+                            }
+                        }
+                        if !has_wildcard && first {
+                            let _ = writeln!(
+                                out,
+                                "            krait_fail(\"type\", \"{}\", \"no match arm matched\", {});",
+                                self.cur_fn, s.span.line
+                            );
+                        }
+                        out.push_str("        }\n");
+                    }
+                    t if t.is_integer() || *t == Type::Bool => {
+                        let _ = writeln!(out, "        switch ((int64_t)({})) {{", scrut);
+                        let mut has_wildcard = false;
+                        for arm in arms {
+                            match &arm.pattern {
+                                Pattern::Lit(e) => {
+                                    // Case labels must be C constant expressions.
+                                    let v = match const_label(e) {
+                                        Some(v) => v,
+                                        None => self.expr(e, Some(&Type::I64))?,
+                                    };
+                                    let _ = writeln!(out, "        case (int64_t)({}): {{", v);
+                                    self.block_into_inline(&arm.body, out)?;
+                                    out.push_str("            break;\n        }\n");
+                                }
+                                Pattern::Wildcard => {
+                                    has_wildcard = true;
+                                    out.push_str("        default: {\n");
+                                    self.block_into_inline(&arm.body, out)?;
+                                    out.push_str("            break;\n        }\n");
+                                }
+                                Pattern::Variant { .. } => {}
+                            }
+                        }
+                        if !has_wildcard {
+                            let _ = writeln!(
+                                out,
+                                "        default: krait_fail(\"type\", \"{}\", \"no match arm matched\", {});",
+                                self.cur_fn, s.span.line
+                            );
+                        }
+                        out.push_str("        }\n");
+                    }
+                    other => {
+                        return Err(format!("cannot match on `{}` in the C backend (line {})", other, s.span.line))
                     }
                 }
-                if !has_wildcard {
-                    let _ = writeln!(
-                        out,
-                        "        default: krait_fail(\"type\", \"{}\", \"no match arm matched\", {});",
-                        self.cur_fn, s.span.line
-                    );
-                }
-                out.push_str("        }\n");
             }
             StmtKind::Break => out.push_str("        break;\n"),
             StmtKind::Continue => out.push_str("        continue;\n"),

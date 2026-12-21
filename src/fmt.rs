@@ -307,6 +307,7 @@ impl Formatter {
                 for arm in arms {
                     let pat = match &arm.pattern {
                         Pattern::Wildcard => "_".to_string(),
+                        Pattern::Lit(e) => self.expr(e, 0),
                         Pattern::Variant { enum_name, variant, bindings } => {
                             if bindings.is_empty() {
                                 format!("{}::{}", enum_name, variant)

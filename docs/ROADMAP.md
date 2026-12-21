@@ -264,6 +264,9 @@ Progress:
 - `env(name)` and exit-status parity: `krait run` used to exit 0 while a
   native build returned `main`'s value. Both now use its low byte.
 
+- `match` on integers, booleans and strings with literal patterns (plus
+  duplicate-arm rejection and bool exhaustiveness).
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

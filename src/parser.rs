@@ -502,6 +502,16 @@ impl Parser {
                 return Ok(Pattern::Wildcard);
             }
         }
+        match self.peek().clone() {
+            Tok::Int(_) | Tok::Str(_) | Tok::True | Tok::False | Tok::Minus => {
+                let e = self.parse_unary()?;
+                if !matches!(e.kind, ExprKind::Int(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Unary(UnOp::Neg, _)) {
+                    return Err(ParseError { span, msg: "unsupported literal pattern".to_string() });
+                }
+                return Ok(Pattern::Lit(e));
+            }
+            _ => {}
+        }
         let path = self.parse_path()?;
         if path.len() < 2 {
             return Err(ParseError {

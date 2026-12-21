@@ -515,6 +515,7 @@ impl<'a> Rewriter<'a> {
                     self.push();
                     match &mut arm.pattern {
                         crate::ast::Pattern::Wildcard => {}
+                        crate::ast::Pattern::Lit(e) => self.rewrite_expr(e),
                         crate::ast::Pattern::Variant { enum_name, bindings, .. } => {
                             let segs: Vec<String> = enum_name.split("::").map(|s| s.to_string()).collect();
                             let span = arm.span;

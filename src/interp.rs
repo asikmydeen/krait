@@ -639,6 +639,12 @@ impl<'a> Interp<'a> {
                 for arm in arms {
                     match &arm.pattern {
                         Pattern::Wildcard => return self.exec_block(&arm.body, env),
+                        Pattern::Lit(pat) => {
+                            let pv = self.eval(pat, env)?;
+                            if pv == value {
+                                return self.exec_block(&arm.body, env);
+                            }
+                        }
                         Pattern::Variant { variant, bindings, .. } => {
                             let payload = match &value {
                                 Value::Enum(_, v, payload) if v == variant => payload.clone(),
