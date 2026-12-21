@@ -19,7 +19,7 @@ usage:
   krait run <file.kr> [--no-check] [--stats]
   krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
-                    [--memoize]
+                    [--memoize] [--parallel]
   krait check <file.kr>
   krait contracts <file.kr>
 ";
@@ -123,11 +123,13 @@ fn main() -> ExitCode {
             });
             let emit_c_path = flag_value(&args, "--emit-c");
             let memoize = flags.iter().any(|f| f == "--memoize");
+            let parallel = flags.iter().any(|f| f == "--parallel");
             let opts = codegen_c::COptions {
                 check_contracts: !no_check,
                 bounds_checks: !no_check,
                 source_name: file.clone(),
                 memoize,
+                parallel,
             };
             let c_src = match codegen_c::generate(&program, &checked, opts) {
                 Ok(src) => src,
@@ -153,6 +155,9 @@ fn main() -> ExitCode {
             cmd.args(["-std=c11", &format!("-O{}", opt_level), "-o", &out_path, &c_path, "-lm"]);
             if native {
                 cmd.arg("-march=native");
+            }
+            if parallel {
+                cmd.arg("-pthread");
             }
             if lto {
                 cmd.arg("-flto");

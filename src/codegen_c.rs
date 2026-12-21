@@ -18,6 +18,8 @@ pub struct COptions {
     /// Memoize pure, self-recursive functions. Sound because Krait has no
     /// global mutable state: a function that never prints is deterministic.
     pub memoize: bool,
+    /// Run provably independent loops on several threads.
+    pub parallel: bool,
 }
 
 impl Default for COptions {
@@ -27,6 +29,7 @@ impl Default for COptions {
             bounds_checks: true,
             source_name: "program.kr".to_string(),
             memoize: false,
+            parallel: false,
         }
     }
 }
@@ -119,6 +122,9 @@ pub struct CGen<'a> {
     main_ret: Type,
     current_decl: Option<&'a FnDecl>,
     impure: HashSet<String>,
+    workers: String,
+    par_counter: usize,
+    in_parallel_body: bool,
 }
 
 pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<String, String> {
@@ -135,6 +141,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         main_ret: Type::Unit,
         current_decl: None,
         impure: compute_impure(program),
+        workers: String::new(),
+        par_counter: 0,
+        in_parallel_body: false,
     };
 
     // Register struct typedefs first so field types pull in their array types.
@@ -173,6 +182,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         _ => out.push_str("int main(void) { krait_f_main(); return 0; }\n"),
     }
     out.push('\n');
+    // Workers are referenced from the bodies below, so they come first.
+    out.push_str(&gen.workers);
+    out.push('\n');
     out.push_str(&gen.bodies);
     Ok(out)
 }
@@ -180,7 +192,11 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
 fn prelude(opts: &COptions) -> String {
     let src = c_string(&opts.source_name);
     let mut s = String::new();
-    s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n\n");
+    s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n");
+    if opts.parallel {
+        s.push_str("#include <pthread.h>\n#include <unistd.h>\n");
+    }
+    s.push('\n');
     let _ = writeln!(s, "#define KRAIT_FILE {}", src);
     s.push_str(
         "typedef int64_t krait_unit;\n\
@@ -212,6 +228,22 @@ fn prelude(opts: &COptions) -> String {
         // Fast mode: wrapping is defined by computing in unsigned, which C
         // guarantees wraps. Division stays checked: it is one branch.
         s.push_str(&arith_fast());
+    }
+    if opts.parallel {
+        s.push_str(
+            "#define KRAIT_MAX_THREADS 64\n\
+             static int64_t krait_thread_count(void) {\n\
+             \x20   static int64_t cached = 0;\n\
+             \x20   if (cached > 0) return cached;\n\
+             \x20   int64_t n = 1;\n\
+             \x20   const char* e = getenv(\"KRAIT_THREADS\");\n\
+             \x20   if (e && *e) { long v = strtol(e, NULL, 10); if (v > 0) n = v; }\n\
+             \x20   else { long c = sysconf(_SC_NPROCESSORS_ONLN); if (c > 0) n = c; }\n\
+             \x20   if (n > KRAIT_MAX_THREADS) n = KRAIT_MAX_THREADS;\n\
+             \x20   cached = n;\n\
+             \x20   return n;\n\
+             }\n\n",
+        );
     }
     s.push_str(
         "static int64_t krait_f2i(double x) {\n\
@@ -675,7 +707,7 @@ impl<'a> CGen<'a> {
         Ok(())
     }
 
-    fn block_into(&mut self, b: &Block, out: &mut String) -> Result<(), String> {
+    fn block_into(&mut self, b: &'a Block, out: &mut String) -> Result<(), String> {
         out.push_str("    {\n");
         self.locals.push(Vec::new());
         for s in &b.stmts {
@@ -686,7 +718,7 @@ impl<'a> CGen<'a> {
         Ok(())
     }
 
-    fn stmt_into(&mut self, s: &Stmt, out: &mut String) -> Result<(), String> {
+    fn stmt_into(&mut self, s: &'a Stmt, out: &mut String) -> Result<(), String> {
         match &s.kind {
             StmtKind::Let { name, ty, init, .. } => {
                 let it = self.type_of(init);
@@ -754,10 +786,13 @@ impl<'a> CGen<'a> {
                 }
             }
             StmtKind::While { cond, body } => {
-                let c = self.expr(cond, Some(&Type::Bool))?;
-                let _ = writeln!(out, "        while ({}) {{", c);
-                self.block_into_inline(body, out)?;
-                out.push_str("        }\n");
+                if self.opts.parallel && !self.in_parallel_body {
+                    if let Some(plan) = self.plan_parallel(cond, body) {
+                        self.gen_parallel(&plan, out)?;
+                        return Ok(());
+                    }
+                }
+                self.serial_while(cond, body, out)?;
             }
             StmtKind::Break => out.push_str("        break;\n"),
             StmtKind::Continue => out.push_str("        continue;\n"),
@@ -767,7 +802,7 @@ impl<'a> CGen<'a> {
     }
 
     /// Like `block_into` but without the extra braces (the caller emitted them).
-    fn block_into_inline(&mut self, b: &Block, out: &mut String) -> Result<(), String> {
+    fn block_into_inline(&mut self, b: &'a Block, out: &mut String) -> Result<(), String> {
         self.locals.push(Vec::new());
         for s in &b.stmts {
             self.stmt_into(s, out)?;
@@ -1121,5 +1156,428 @@ impl<'a> CGen<'a> {
                 other
             )),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Automatic parallelization of provably independent loops
+//
+// A `while i < bound` loop is parallelized only when every variable it writes
+// is one of:
+//   * the induction variable, written exactly once as `i = i + 1`,
+//   * a variable declared inside the loop body (private per iteration),
+//   * an integer reduction `acc = acc <op> e` whose only reads are its own
+//     reduction statements, with <op> associative (+, *, &, |, ^).
+// It must also have no effects, no break/continue/return, no writes through an
+// index or field to an outer variable, and no shadowing. Anything else runs
+// serially: refusing to parallelize is always sound.
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct Facts {
+    reads: HashMap<String, usize>,
+    writes: HashMap<String, usize>,
+    declared: HashSet<String>,
+    shapes: Vec<Shape>,
+    control: bool,
+    effect: bool,
+    bad_write: bool,
+}
+
+#[derive(Clone)]
+struct Shape {
+    var: String,
+    op: Option<BinOp>,
+    rhs_reads: bool,
+    rhs_one: bool,
+}
+
+struct Plan<'x> {
+    ind: String,
+    bound: &'x Expr,
+    cond: &'x Expr,
+    body: &'x Block,
+    captured: Vec<(String, Type)>,
+    reductions: Vec<(String, BinOp, Type)>,
+}
+
+fn expr_mentions(e: &Expr, name: &str) -> bool {
+    match &e.kind {
+        ExprKind::Var(n) => n == name,
+        ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) => expr_mentions(x, name),
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
+        ExprKind::Field(a, _) => expr_mentions(a, name),
+        ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| expr_mentions(a, name)),
+        ExprKind::StructLit(_, fs) => fs.iter().any(|(_, v)| expr_mentions(v, name)),
+        _ => false,
+    }
+}
+
+fn root_var(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Var(n) => Some(n),
+        ExprKind::Index(b, _) | ExprKind::Field(b, _) => root_var(b),
+        _ => None,
+    }
+}
+
+fn red_identity(op: BinOp, ty: &Type) -> String {
+    let u = is_uint(ty);
+    match op {
+        BinOp::Add | BinOp::Or => if u { "((uint64_t)0)" } else { "((int64_t)0)" }.to_string(),
+        BinOp::Mul => if u { "((uint64_t)1)" } else { "((int64_t)1)" }.to_string(),
+        BinOp::And => if u { "UINT64_MAX" } else { "((int64_t)-1)" }.to_string(),
+        _ => "0".to_string(),
+    }
+}
+
+fn red_combine(op: BinOp, a: &str, b: &str, ty: &Type, fn_name: &str, line: usize) -> String {
+    let u = is_uint(ty);
+    match op {
+        BinOp::Add => format!("krait_add_{}({}, {}, \"{}\", {})", if u { "u" } else { "i" }, a, b, fn_name, line),
+        BinOp::Mul => format!("krait_mul_{}({}, {}, \"{}\", {})", if u { "u" } else { "i" }, a, b, fn_name, line),
+        BinOp::And => format!("(({}) & ({}))", a, b),
+        BinOp::Or => format!("(({}) | ({}))", a, b),
+        _ => a.to_string(),
+    }
+}
+
+impl<'a> CGen<'a> {
+    fn serial_while(&mut self, cond: &'a Expr, body: &'a Block, out: &mut String) -> Result<(), String> {
+        let c = self.expr(cond, Some(&Type::Bool))?;
+        let _ = writeln!(out, "        while ({}) {{", c);
+        self.block_into_inline(body, out)?;
+        out.push_str("        }\n");
+        Ok(())
+    }
+
+    fn count_reads(&self, e: &Expr, facts: &mut Facts) {
+        match &e.kind {
+            ExprKind::Var(n) => *facts.reads.entry(n.clone()).or_insert(0) += 1,
+            ExprKind::Call(name, args) => {
+                if name == "print" || name == "println" || self.impure.contains(name) {
+                    facts.effect = true;
+                }
+                for a in args {
+                    self.count_reads(a, facts);
+                }
+            }
+            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) => self.count_reads(x, facts),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+                self.count_reads(a, facts);
+                self.count_reads(b, facts);
+            }
+            ExprKind::Field(a, _) => self.count_reads(a, facts),
+            ExprKind::StructLit(_, fs) => {
+                for (_, v) in fs {
+                    self.count_reads(v, facts);
+                }
+            }
+            ExprKind::ArrayLit(es) => {
+                for x in es {
+                    self.count_reads(x, facts);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn count_place_reads(&self, e: &Expr, facts: &mut Facts) {
+        match &e.kind {
+            ExprKind::Index(b, i) => {
+                self.count_reads(i, facts);
+                self.count_place_reads(b, facts);
+            }
+            ExprKind::Field(b, _) => self.count_place_reads(b, facts),
+            _ => {}
+        }
+    }
+
+    fn walk_block_facts(&self, b: &Block, facts: &mut Facts) {
+        self.walk_block_facts_at(b, facts, 0);
+    }
+
+    fn walk_block_facts_at(&self, b: &Block, facts: &mut Facts, loop_depth: usize) {
+        for s in &b.stmts {
+            self.walk_stmt_facts_at(s, facts, loop_depth);
+        }
+    }
+
+    fn walk_stmt_facts_at(&self, s: &Stmt, facts: &mut Facts, loop_depth: usize) {
+        match &s.kind {
+            StmtKind::Let { name, init, .. } => {
+                self.count_reads(init, facts);
+                facts.declared.insert(name.clone());
+            }
+            StmtKind::Assign { target, value } => {
+                match &target.kind {
+                    ExprKind::Var(v) => {
+                        let (op, rhs_reads, rhs_one) = match &value.kind {
+                            ExprKind::Binary(op, l, r) if matches!(&l.kind, ExprKind::Var(n) if n == v) => {
+                                (Some(*op), expr_mentions(r, v), matches!(r.kind, ExprKind::Int(1)))
+                            }
+                            _ => (None, expr_mentions(value, v), false),
+                        };
+                        facts.shapes.push(Shape { var: v.clone(), op, rhs_reads, rhs_one });
+                        *facts.writes.entry(v.clone()).or_insert(0) += 1;
+                    }
+                    _ => {
+                        if let Some(root) = root_var(target) {
+                            *facts.writes.entry(root.to_string()).or_insert(0) += 1;
+                            if !facts.declared.contains(root) {
+                                facts.bad_write = true;
+                            }
+                        }
+                        self.count_place_reads(target, facts);
+                    }
+                }
+                self.count_reads(value, facts);
+            }
+            StmtKind::Expr(e) => self.count_reads(e, facts),
+            StmtKind::Return(v) => {
+                facts.control = true;
+                if let Some(e) = v {
+                    self.count_reads(e, facts);
+                }
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                self.count_reads(cond, facts);
+                self.walk_block_facts_at(then_block, facts, loop_depth);
+                if let Some(eb) = else_block {
+                    self.walk_block_facts_at(eb, facts, loop_depth);
+                }
+            }
+            StmtKind::While { cond, body } => {
+                self.count_reads(cond, facts);
+                self.walk_block_facts_at(body, facts, loop_depth + 1);
+            }
+            // break/continue inside a nested loop cannot leave the loop being
+            // analysed; `return` always can.
+            StmtKind::Break | StmtKind::Continue => {
+                if loop_depth == 0 {
+                    facts.control = true;
+                }
+            }
+            StmtKind::Block(b) => self.walk_block_facts_at(b, facts, loop_depth),
+        }
+    }
+
+    fn plan_parallel<'x>(&self, cond: &'x Expr, body: &'x Block) -> Option<Plan<'x>> {
+        let (ind, bound) = match &cond.kind {
+            ExprKind::Binary(BinOp::Lt, l, r) => match &l.kind {
+                ExprKind::Var(i) => (i.clone(), r.as_ref()),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if !self.local_ty(&ind)?.is_integer() {
+            return None;
+        }
+
+        let mut facts = Facts::default();
+        self.walk_block_facts(body, &mut facts);
+        if facts.control || facts.effect || facts.bad_write {
+            return None;
+        }
+
+        let written: Vec<String> =
+            facts.writes.keys().cloned().filter(|v| !facts.declared.contains(v)).collect();
+
+        // The bound is evaluated once, so it must not depend on anything the
+        // loop writes.
+        let mut bound_facts = Facts::default();
+        self.count_reads(bound, &mut bound_facts);
+        if bound_facts.effect || bound_facts.reads.keys().any(|v| written.contains(v)) {
+            return None;
+        }
+
+        // Induction variable: exactly one write, exactly `i = i + 1`.
+        if *facts.writes.get(&ind).unwrap_or(&0) != 1 {
+            return None;
+        }
+        let ind_shapes: Vec<&Shape> = facts.shapes.iter().filter(|s| s.var == ind).collect();
+        if ind_shapes.len() != 1 {
+            return None;
+        }
+        let sh = ind_shapes[0];
+        if sh.op != Some(BinOp::Add) || !sh.rhs_one || sh.rhs_reads {
+            return None;
+        }
+
+        let mut reductions = Vec::new();
+        for v in &written {
+            if *v == ind {
+                continue;
+            }
+            let ty = self.local_ty(v)?;
+            if !ty.is_integer() {
+                return None;
+            }
+            let shapes: Vec<&Shape> = facts.shapes.iter().filter(|s| s.var == *v).collect();
+            if shapes.is_empty() {
+                return None;
+            }
+            let op = shapes[0].op?;
+            if !matches!(op, BinOp::Add | BinOp::Mul | BinOp::And | BinOp::Or) {
+                return None;
+            }
+            if shapes.iter().any(|s| s.op != Some(op) || s.rhs_reads) {
+                return None;
+            }
+            // Every read of the variable must be the one inside its own
+            // reduction assignment; otherwise the value feeds something else.
+            if *facts.reads.get(v).unwrap_or(&0) != shapes.len() {
+                return None;
+            }
+            reductions.push((v.clone(), op, ty));
+        }
+
+        // Shadowing an outer local inside the loop makes the flat analysis
+        // unsound, so refuse it.
+        for name in &facts.declared {
+            if self.local_ty(name).is_some() {
+                return None;
+            }
+        }
+
+        let mut captured = Vec::new();
+        for (name, count) in &facts.reads {
+            if *count == 0 || written.contains(name) || facts.declared.contains(name) || *name == ind {
+                continue;
+            }
+            let ty = self.local_ty(name)?;
+            captured.push((name.clone(), ty));
+        }
+        captured.sort_by(|a, b| a.0.cmp(&b.0));
+
+        Some(Plan { ind, bound, cond, body, captured, reductions })
+    }
+
+    fn gen_parallel(&mut self, plan: &Plan<'a>, out: &mut String) -> Result<(), String> {
+        let k = self.par_counter;
+        self.par_counter += 1;
+
+        // Body, generated once and reused by the worker and the serial path.
+        self.in_parallel_body = true;
+        let mut body_code = String::new();
+        self.locals.push(Vec::new());
+        for s in &plan.body.stmts {
+            self.stmt_into(s, &mut body_code)?;
+        }
+        self.locals.pop();
+        self.in_parallel_body = false;
+
+        let ind = plan.ind.clone();
+        let mut w = String::new();
+        w.push_str("typedef struct {\n    int64_t start;\n    int64_t end;\n");
+        for (name, ty) in &plan.captured {
+            let ct = self.reg.ctype(ty);
+            w.push_str(&format!("    {} cap_{};\n", ct, name));
+        }
+        for (name, _, ty) in &plan.reductions {
+            let ct = self.reg.ctype(ty);
+            w.push_str(&format!("    {} acc_{};\n", ct, name));
+        }
+        w.push_str(&format!("}} krait_par_{}_task;\n\n", k));
+        w.push_str(&format!("static void* krait_par_{}_worker(void* arg) {{\n", k));
+        w.push_str(&format!("    krait_par_{0}_task* t = (krait_par_{0}_task*)arg;\n", k));
+        w.push_str(&format!("    int64_t v_{} = t->start;\n", ind));
+        for (name, ty) in &plan.captured {
+            w.push_str(&format!("    {} v_{} = t->cap_{};\n", self.reg.ctype(ty), name, name));
+        }
+        for (name, op, ty) in &plan.reductions {
+            w.push_str(&format!("    {} v_{} = {};\n", self.reg.ctype(ty), name, red_identity(*op, ty)));
+        }
+        w.push_str(&format!("    while (v_{} < t->end) {{\n", ind));
+        w.push_str(&body_code);
+        w.push_str("    }\n");
+        for (name, _, _) in &plan.reductions {
+            w.push_str(&format!("    t->acc_{} = v_{};\n", name, name));
+        }
+        w.push_str("    return NULL;\n}\n\n");
+        self.workers.push_str(&w);
+
+        let bound_code = self.expr(plan.bound, Some(&Type::I64))?;
+        let cond_code = self.expr(plan.cond, Some(&Type::Bool))?;
+        let line = plan.cond.span.line;
+        let fname = self.cur_fn.clone();
+
+        out.push_str("        {\n");
+        out.push_str(&format!("            int64_t __start_{0} = v_{1};\n", k, ind));
+        out.push_str(&format!("            int64_t __end_{0} = {1};\n", k, bound_code));
+        out.push_str(&format!(
+            "            uint64_t __span_{0} = (uint64_t)__end_{0} - (uint64_t)__start_{0};\n",
+            k
+        ));
+        out.push_str(&format!("            int64_t __t_{0} = 1;\n", k));
+        out.push_str(&format!(
+            "            if (__end_{0} > __start_{0} && __span_{0} >= 64 && __span_{0} <= (UINT64_C(1) << 40)) {{\n",
+            k
+        ));
+        out.push_str(&format!("                __t_{0} = krait_thread_count();\n", k));
+        out.push_str(&format!(
+            "                if ((uint64_t)__t_{0} > __span_{0}) __t_{0} = (int64_t)__span_{0};\n",
+            k
+        ));
+        out.push_str("            }\n");
+        out.push_str(&format!("            if (__t_{} > 1) {{\n", k));
+        out.push_str(&format!(
+            "                krait_par_{0}_task __tasks_{0}[KRAIT_MAX_THREADS];\n",
+            k
+        ));
+        out.push_str(&format!(
+            "                pthread_t __threads_{0}[KRAIT_MAX_THREADS];\n",
+            k
+        ));
+        out.push_str(&format!("                for (int64_t __j_{0} = 0; __j_{0} < __t_{0}; __j_{0}++) {{\n", k));
+        out.push_str(&format!(
+            "                    __tasks_{0}[__j_{0}].start = __start_{0} + (int64_t)(__span_{0} * (uint64_t)__j_{0} / (uint64_t)__t_{0});\n",
+            k
+        ));
+        out.push_str(&format!(
+            "                    __tasks_{0}[__j_{0}].end = __start_{0} + (int64_t)(__span_{0} * (uint64_t)(__j_{0} + 1) / (uint64_t)__t_{0});\n",
+            k
+        ));
+        for (name, _) in &plan.captured {
+            out.push_str(&format!("                    __tasks_{}[__j_{}].cap_{} = v_{};\n", k, k, name, name));
+        }
+        for (name, op, ty) in &plan.reductions {
+            out.push_str(&format!(
+                "                    __tasks_{}[__j_{}].acc_{} = {};\n",
+                k,
+                k,
+                name,
+                red_identity(*op, ty)
+            ));
+        }
+        out.push_str(&format!(
+            "                    pthread_create(&__threads_{0}[__j_{0}], NULL, krait_par_{0}_worker, &__tasks_{0}[__j_{0}]);\n",
+            k
+        ));
+        out.push_str("                }\n");
+        out.push_str(&format!(
+            "                for (int64_t __j_{0} = 0; __j_{0} < __t_{0}; __j_{0}++) pthread_join(__threads_{0}[__j_{0}], NULL);\n",
+            k
+        ));
+        for (name, op, ty) in &plan.reductions {
+            let ct = self.reg.ctype(ty);
+            let id = red_identity(*op, ty);
+            out.push_str(&format!("                {} __acc_{} = {};\n", ct, name, id));
+            out.push_str(&format!(
+                "                for (int64_t __j_{0} = 0; __j_{0} < __t_{0}; __j_{0}++) __acc_{1} = {2};\n",
+                k,
+                name,
+                red_combine(*op, &format!("__acc_{}", name), &format!("__tasks_{}[__j_{}].acc_{}", k, k, name), ty, &fname, line)
+            ));
+            out.push_str(&format!("                v_{} = __acc_{};\n", name, name));
+        }
+        out.push_str(&format!("                v_{} = __end_{};\n", ind, k));
+        out.push_str("            } else {\n");
+        let _ = writeln!(out, "                while ({}) {{", cond_code);
+        out.push_str(&body_code);
+        out.push_str("                }\n");
+        out.push_str("            }\n");
+        out.push_str("        }\n");
+        Ok(())
     }
 }

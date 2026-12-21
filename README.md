@@ -39,6 +39,11 @@ interpreter (the reference semantics) and a C code generator that produces
 native binaries running at 1.0-1.1x of hand-written C `-O2` on the benchmark
 suite.
 
+The C backend also does two optimisations a C compiler cannot: `--memoize`
+caches pure recursive functions (purity is provable because there is no
+global mutable state) and `--parallel` runs provably independent loops on
+several threads.
+
 Next: string library, compile-time contract proving (interval analysis),
 generics, modules, and aggregate printing in the C backend.
 

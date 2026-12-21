@@ -22,17 +22,17 @@ BENCHES = ["fib", "loop_sum", "mandelbrot", "sieve"]
 
 
 def command(impl, bench):
-    ext = {"krait": "kr", "kraitc": "kr", "kraitc-memo": "kr", "python": "py", "c": "c"}[impl]
+    ext = {"krait": "kr", "kraitc": "kr", "kraitc-opt": "kr", "python": "py", "c": "c"}[impl]
     src = os.path.join(ROOT, "benchmarks", f"{bench}.{ext}")
     if impl == "krait":
         return [KRAT, "run", src]
-    if impl in ("kraitc", "kraitc-memo"):
-        memo = impl == "kraitc-memo"
-        exe = os.path.join("/tmp", f"krait_native_{'memo_' if memo else ''}{bench}")
+    if impl in ("kraitc", "kraitc-opt"):
+        opt = impl == "kraitc-opt"
+        exe = os.path.join("/tmp", f"krait_native_{'opt_' if opt else ''}{bench}")
         if not os.path.exists(exe) or os.path.getmtime(exe) < os.path.getmtime(src):
             cmd = [KRAT, "build", src, "-o", exe, "--no-check"]
-            if memo:
-                cmd.append("--memoize")
+            if opt:
+                cmd += ["--memoize", "--parallel"]
             subprocess.run(cmd, check=True, capture_output=True)
         return [exe]
     if impl == "python":
@@ -62,7 +62,7 @@ def main():
         sys.exit(f"error: {KRAT} not found; run `cargo build --release` first")
 
     benches = args.benches or BENCHES
-    impls = ["krait", "kraitc", "kraitc-memo", "python", "c"]
+    impls = ["krait", "kraitc", "kraitc-opt", "python", "c"]
     results = {}
     mismatches = []
 
@@ -88,7 +88,7 @@ def main():
     header = (
         f"{'benchmark':<12}"
         + "".join(f"{i:>14}" for i in impls)
-        + f"{'interp/C':>10}{'kraitc/C':>10}{'memo/C':>9}{'py/C':>8}"
+        + f"{'interp/C':>10}{'kraitc/C':>10}{'opt/C':>9}{'py/C':>8}"
     )
     print(header)
     print("-" * len(header))
@@ -97,7 +97,7 @@ def main():
         print(
             f"{bench:<12}"
             + "".join(f"{r[i]:>13.4f}s" for i in impls)
-            + f"{r['krait'] / r['c']:>9.1f}x{r['kraitc'] / r['c']:>9.1f}x{r['kraitc-memo'] / r['c']:>8.1f}x{r['python'] / r['c']:>7.1f}x"
+            + f"{r['krait'] / r['c']:>9.1f}x{r['kraitc'] / r['c']:>9.1f}x{r['kraitc-opt'] / r['c']:>8.1f}x{r['python'] / r['c']:>7.1f}x"
         )
 
     # Compile latency: front end + checker, no execution.

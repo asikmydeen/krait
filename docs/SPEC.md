@@ -131,8 +131,9 @@ There are two, and they must agree:
   structs so value semantics come from C's struct assignment.
 
 `krait build` accepts `--opt-level <0-3|s>`, `--native`, `--lto`,
-`--cc-flags "<flags>"` to tune the C compiler invocation, and `--memoize` to
-cache pure, self-recursive functions (see below).
+`--cc-flags "<flags>"` to tune the C compiler invocation, `--memoize` to cache
+pure, self-recursive functions, and `--parallel` to run independent loops on
+several threads (both described below).
 
 By default both check contracts and array bounds at run time, and integer
 overflow is an error. `--no-check` turns contracts and bounds checks off and
@@ -148,6 +149,19 @@ an integer or bool, and has no contracts. Results are cached in a
 direct-mapped table of 4096 entries per function with exact comparison of
 every parameter, so a collision causes recomputation, never an incorrect
 result.
+
+Auto-parallelization (`--parallel`): a `while i < bound` loop is split across
+threads only when every variable written in its body is the induction
+variable (written exactly once, as `i = i + 1`), declared inside the body, or
+an integer reduction `acc = acc <op> e` (op in `+ * & |`, associative, and
+every read of `acc` is inside such a statement); and the body has no effects,
+no `break`/`continue`/`return`, no writes through an index or field of an outer
+variable, and no shadowing of outer names. `bound` must not depend on anything
+the loop writes. Each thread accumulates reductions privately and the results
+are combined in the original order-independent operator; `KRAIT_THREADS`
+overrides the thread count (default: online CPUs, capped at 64), and loops
+under 64 iterations run serially. Anything not provably independent runs
+serially.
 
 Known modelling difference: the interpreter represents every integer as
 `i64`, so `u64` values above `i64::MAX` are not modelled faithfully there.

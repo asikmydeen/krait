@@ -46,23 +46,23 @@ adopted in practice, each of which is measurable:
 
 ## Where the numbers stand now
 
-Measured on this machine (macOS arm64, Apple M5 Max), best of 5 runs after a
-warmup, every implementation printing the same result
-(`benchmarks/results.json`):
+Measured on this machine (macOS arm64, Apple M5 Max, 6 performance + 12
+efficiency cores), best of 5 runs after a warmup, every implementation
+printing the same result (`benchmarks/results.json`):
 
 ```
-benchmark            krait      kraitc  kraitc-memo        python             c  interp/C  kraitc/C   memo/C    py/C
-fib                3.5252s      0.0158s      0.0022s      1.1096s       0.0157s    224.5x      1.0x     0.1x   70.7x
-loop_sum           1.4334s      0.0680s      0.0675s      1.0144s       0.0672s     21.3x      1.0x     1.0x   15.1x
-mandelbrot         1.4009s      0.0066s      0.0071s      0.8470s       0.0067s    209.1x      1.0x     1.1x  126.4x
-sieve              1.1298s      0.0094s      0.0097s      0.7912s       0.0093s    121.5x      1.0x     1.0x   85.1x
+benchmark            krait      kraitc   kraitc-opt        python             c  interp/C  kraitc/C   opt/C    py/C
+fib                3.4467s      0.0149s      0.0023s      1.0680s       0.0148s    232.9x      1.0x     0.2x   72.2x
+loop_sum           1.4129s      0.0646s      0.0645s      1.0185s       0.0644s     21.9x      1.0x     1.0x   15.8x
+mandelbrot         1.4006s      0.0067s      0.0030s      0.8513s       0.0067s    209.0x      1.0x     0.4x  127.1x
+sieve              1.0933s      0.0095s      0.0093s      0.7836s       0.0089s    122.8x      1.1x     1.0x   88.0x
 
-compile latency (krait check benchmarks/sieve.kr): 2.1 ms
+compile latency (krait check benchmarks/sieve.kr): 2.2 ms
 ```
 
 `krait` is the interpreter, `kraitc` the native binary from the C backend,
-`kraitc-memo` the same build with `--memoize`, and `c` the hand-written C
-program of the same algorithm at `cc -O2`.
+`kraitc-opt` the same build with `--memoize --parallel`, and `c` the
+hand-written C program of the same algorithm at `cc -O2`.
 
 ### What tuning actually bought
 
@@ -74,15 +74,24 @@ Measured, then kept or rejected:
   12.44 -> 9.07 ms. Only sieve cares, and there C at the same flags gets the
   same. The flags are in the CLI (`--opt-level`, `--native`, `--lto`,
   `--cc-flags`) but the default stays portable `-O2`.
-- **Semantic optimization is where the win is.** `--memoize` caches pure,
-  self-recursive functions. Purity is *provable* in Krait because the language
-  has no global mutable state: a function that never prints is deterministic.
-  A C compiler cannot make that inference about a C function. fib goes from
-  15.8 ms to 2.2 ms - 7.1x faster than C - while every other benchmark stays at
-  parity because it has no pure recursion.
-- The cache is direct-mapped with exact key comparison on all parameters, so a
-  hash collision costs a recomputation, never a wrong answer. Every test
-  program is also rebuilt with `--memoize` and must print identical output.
+- **Semantic optimization is where the win is.** C compilers cannot reason
+  about Krait's semantics, but Krait's compiler can:
+
+  - `--memoize` caches pure, self-recursive functions. Purity is provable
+    because the language has no global mutable state: a function that never
+    prints is deterministic. fib: 14.9 ms -> 2.3 ms.
+  - `--parallel` runs provably independent loops on several threads. A loop is
+    parallelized only when every variable it writes is the induction variable
+    (written exactly once as `i = i + 1`), a loop-local, or an integer
+    reduction (`acc = acc <op> e` with an associative op whose only reads are
+    its own reduction statements); with no effects, no
+    break/continue/return, no indexed writes to outer variables and no
+    shadowing. Otherwise it stays serial, which is always sound.
+
+    mandelbrot scaling on a 4096x4096 grid: 272.3 ms at 1 thread,
+    144.8 (1.87x), 108.7 (2.50x), 64.8 (4.19x), 37.9 ms at 16 (7.17x) - against
+    272.5 ms for C `-O2`. On the 512x512 benchmark the parallel section is
+    under 5 ms, so process startup dominates and the measured win is 2.2x.
 
 ### Measured optimisations so far
 
@@ -95,6 +104,8 @@ Measured, then kept or rejected:
    an LCG dependency chain, which cannot be folded, so the number measures the
    loop rather than the optimiser.
 4. Purity-driven memoization: `fib` native 15.8 ms -> 2.2 ms.
+5. Auto-parallelization of independent loops: mandelbrot 7.17x over C on a
+   large grid, with the same output verified byte for byte.
 
 ## Anti-goals
 

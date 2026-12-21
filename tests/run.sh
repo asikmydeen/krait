@@ -66,6 +66,23 @@ if command -v cc >/dev/null 2>&1; then
             fail=$((fail + 1))
         fi
     done
+    # The parallel build must also agree with the interpreter.
+    for f in tests/pass/*.kr; do
+        total=$((total + 1))
+        name="par_$(basename "$f" .kr)"
+        if ! "$BIN" build "$f" -o "$TMP/$name" --memoize --parallel >/dev/null 2>&1; then
+            echo "FAIL (parallel build error): $f"
+            fail=$((fail + 1))
+            continue
+        fi
+        interp=$("$BIN" run "$f" 2>&1)
+        native=$("$TMP/$name" 2>&1)
+        if [ "$interp" != "$native" ]; then
+            echo "FAIL (parallel build disagrees): $f"
+            diff <(printf '%s\n' "$interp") <(printf '%s\n' "$native") | sed 's/^/    /'
+            fail=$((fail + 1))
+        fi
+    done
     for f in tests/runtime_fail/*.kr; do
         total=$((total + 1))
         name=$(basename "$f" .kr)

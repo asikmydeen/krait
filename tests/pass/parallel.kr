@@ -1,0 +1,21 @@
+// The outer loop is parallelizable: `i` is a plain induction variable and
+// `total` is an integer reduction. The inner loop has its own `break`.
+fn main() {
+    let k = 3;
+    let mut total = 0;
+    let mut i = 0;
+    while i < 1000 {
+        let mut j = 0;
+        while j < i % 5 {
+            if j == 3 {
+                break;
+            }
+            total = total + 1;
+            j = j + 1;
+        }
+        total = total + (i * k) % 7;
+        i = i + 1;
+    }
+    println(total);
+    println(i);
+}
