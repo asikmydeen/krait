@@ -181,7 +181,9 @@ Progress:
       error, as is a second borrow), and the interpreter writes back through
       the cell when the scope ends. Lifetime-annotated returns, NLL (borrows
       ending at last use), and references inside structs are still future work.
-- [ ] documented trusted base (compiler, C toolchain, libc)
+- [x] documented trusted base: docs/TRUST.md lists what is trusted
+      (compiler, C toolchain, libc, the analysis), what the language
+      guarantees, and the known holes
 - [ ] optional SMT backend for arithmetic contracts
 
 ### M7 - Performance leadership

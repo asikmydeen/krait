@@ -1,0 +1,62 @@
+# Trusted base
+
+What Krait's guarantees actually rest on, and what they do not cover.
+Written to be read before trusting a Krait program with something important.
+
+## The short version
+
+Krait is not a verified compiler. Its assurance comes from a checker that
+rejects classes of bugs, a reference interpreter, differential testing between
+two backends, and a sound-but-incomplete range analysis. That is much weaker
+than a machine-checked proof, and it is the honest description.
+
+## What is trusted
+
+| Component | Why it is trusted | Mitigation |
+|---|---|---|
+| The Krait compiler (front end, checker, C backend) | It is not verified | It is small, has no dependencies, and every backend output is diffed against the interpreter by `tests/run.sh` |
+| The C compiler and libc | All native binaries are C | Standard toolchains; `-fwrapv` in fast mode so signed overflow stays defined |
+| The interpreter (`krait run`) | It defines the language's meaning | It is the reference for the C backend; the two must agree byte for byte |
+| The range analysis (`src/range.rs`) | It decides which checks are removed | Designed to be sound: when unsure it widens to "any value" and proves nothing. A missed proof costs speed, not safety |
+| Contract checks at run time | They are the default assurance for `ensures` not proved statically | `krait contracts` reports which clauses are proved and which run |
+
+## What the language guarantees today
+
+- **Memory safety by construction**: no raw pointer arithmetic in Krait code,
+  array indexing bounds-checked (unless the range analysis proved the index),
+  ownership with moves, and lexical borrow checking.
+- **No silent undefined behaviour in checked builds**: integer overflow,
+  division by zero and out-of-bounds indexing are runtime errors.
+- **Contracts**: `requires` is checked at entry and `ensures` at exit unless
+  their checks are disabled or a clause is proved statically.
+
+## Known holes and limits
+
+- **Fast mode (`--no-check`)** removes bounds, overflow and contract checks
+  and makes overflow wrap. Programs built that way can corrupt memory; they
+  are for benchmarks and trusted input only.
+- **The borrow checker is lexical and shallow**: references cannot be stored
+  in structs, returned, or given lifetimes. Borrows end at the end of the
+  reference's scope, not at its last use.
+- **C FFI is unchecked**: an `extern fn` declaration is trusted to match the
+  real C signature, and C code can do anything.
+- **The C ABI edge** trusts the declared widths; Krait stores integers as 64
+  bits internally.
+- **The interpreter models every integer as `i64`**, so `u64` values above
+  `i64::MAX` are not faithful there.
+- **Heap memory is never freed**: there is no `drop` or destructor yet, so
+  long-running programs leak.
+- **`--parallel` proves loop independence, not thread safety of extern calls**:
+  a parallelized loop never contains one (they count as effects), but the
+  proof is by construction of the analysis rules.
+- **No concurrency in the language yet**: no threads, channels or async.
+
+## Compared with Rattle
+
+Rattle aims at end-to-end verification: contracts in a proof assistant, a
+verified backend, and proofs against a formal x86 + Linux model - with a
+trusted frontend, as its own documentation states. Krait does not have proofs
+of that kind. What Krait offers is speed of iteration (milliseconds), a
+checker that catches common classes of errors, and optimizations that come
+from knowing the language's semantics. Different bets, and Rattle's assurance
+is stronger.
