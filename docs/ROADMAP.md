@@ -238,6 +238,11 @@ Progress:
   failure test. They found that `split` looped forever on an empty separator,
   now fixed.
 
+- A random-program differential fuzzer (tests/fuzz.py): generates terminating,
+  non-trapping programs (arithmetic, loops, arrays, structs, `&mut` references)
+  and requires the interpreter and the C backend to agree. A short run is part
+  of tests/run.sh; ~310 programs across seeds found no mismatch.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

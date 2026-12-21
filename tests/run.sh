@@ -168,6 +168,18 @@ else
     fail=$((fail + 1))
 fi
 
+# Random-program differential testing: the interpreter and the C backend must
+# agree on generated programs. A short run in the suite; longer ones are
+# `python3 tests/fuzz.py --runs 200`.
+if command -v python3 >/dev/null 2>&1 && [ -f tests/fuzz.py ]; then
+    total=$((total + 1))
+    if ! python3 tests/fuzz.py --runs 8 --seed 7 >/dev/null 2>&1; then
+        echo "FAIL (fuzz: backends disagree)"
+        python3 tests/fuzz.py --runs 8 --seed 7 2>&1 | sed 's/^/    /' | head -20
+        fail=$((fail + 1))
+    fi
+fi
+
 # The formatter must be idempotent and must not change program behaviour.
 for f in tests/pass/*.kr examples/*.kr; do
     [ -e "$f" ] || continue
