@@ -26,6 +26,10 @@ pub enum Type {
     F64,
     Bool,
     Str,
+    /// NUL-terminated C string, for the C ABI.
+    CStr,
+    /// Opaque C pointer (handle), for the C ABI.
+    Ptr,
     /// Heap-allocated, growable, owned string.
     String,
     Unit,
@@ -77,6 +81,8 @@ impl std::fmt::Display for Type {
             Type::F64 => write!(f, "f64"),
             Type::Bool => write!(f, "bool"),
             Type::Str => write!(f, "str"),
+            Type::CStr => write!(f, "CStr"),
+            Type::Ptr => write!(f, "Ptr"),
             Type::String => write!(f, "String"),
             Type::Unit => write!(f, "()"),
             Type::Array(t, n) => write!(f, "[{}; {}]", t, n),

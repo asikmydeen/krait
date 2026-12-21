@@ -1,0 +1,11 @@
+extern fn atoi(s: CStr) -> i32;
+
+fn main() {
+    let s = cstr_from("42");
+    println(atoi(s));
+    println(atoi(cstr_from("-7")));
+    let t = str_from("123");
+    println(atoi(cstr_from_string(t)));
+    let p = null_ptr();
+    println(ptr_is_null(p));
+}

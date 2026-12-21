@@ -230,11 +230,9 @@ impl<'a> FnCtx<'a> {
                         if !t.is_numeric() && t != Type::Never {
                             self.err(e.span, format!("cannot negate value of type `{}`", t));
                         }
-                        if t == Type::IntLit {
-                            Type::I64
-                        } else {
-                            t
-                        }
+                        // Keep a negated literal polymorphic: `-1` must be able
+                        // to fill an i32 ABI slot.
+                        t
                     }
                     UnOp::Not => {
                         if t != Type::Bool && t != Type::Never {
@@ -577,6 +575,10 @@ impl<'a> FnCtx<'a> {
                 }
                 return Type::String;
             }
+            "cstr_from" => return self.string_builtin(name, args, span, &[Type::Str], Type::CStr),
+            "cstr_from_string" => return self.string_builtin(name, args, span, &[Type::String], Type::CStr),
+            "null_ptr" => return self.string_builtin(name, args, span, &[], Type::Ptr),
+            "ptr_is_null" => return self.string_builtin(name, args, span, &[Type::Ptr], Type::Bool),
             "buffer_filled" | "buffer_len" | "buffer_get" | "buffer_set" => {
                 return self.buffer_builtin(name, args, span)
             }
@@ -1153,6 +1155,7 @@ pub fn is_copy(t: &Type) -> bool {
         Type::Array(elem, _) => is_copy(elem),
         Type::Named(_) => false,
         Type::String => false,
+        Type::CStr => false,
         // Heap arrays are a handle to shared storage.
         Type::App(..) => false,
         // A closure is a code pointer plus captured values; copying it is
@@ -1165,10 +1168,13 @@ pub fn is_copy(t: &Type) -> bool {
 
 /// Types that can cross the C ABI in the current FFI subset.
 fn is_ffi_scalar(t: &Type) -> bool {
-    matches!(
-        t,
-        Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool
-    )
+    match t {
+        Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::F32
+        | Type::F64 | Type::Bool | Type::CStr | Type::Ptr => true,
+        // `&mut Ptr` lets a C function hand back a handle.
+        Type::Ref(inner, _) => matches!(**inner, Type::Ptr),
+        _ => false,
+    }
 }
 
 fn root_name(e: &Expr) -> Option<&str> {

@@ -432,6 +432,8 @@ impl Parser {
                     "bool" => Type::Bool,
                     "str" => Type::Str,
                     "String" => Type::String,
+                    "CStr" => Type::CStr,
+                    "Ptr" => Type::Ptr,
                     _ => Type::Named(s),
                 }
             }

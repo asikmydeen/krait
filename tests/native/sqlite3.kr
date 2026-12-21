@@ -1,0 +1,33 @@
+// A real C library: sqlite3. Handles (Ptr) and C strings cross the boundary.
+// Native only: the interpreter cannot run opaque C pointers.
+// link: sqlite3
+
+extern fn sqlite3_open(filename: CStr, db: &mut Ptr) -> i32;
+extern fn sqlite3_close(db: Ptr) -> i32;
+extern fn sqlite3_exec(db: Ptr, sql: CStr, cb: Ptr, arg: Ptr, errmsg: &mut Ptr) -> i32;
+extern fn sqlite3_prepare_v2(db: Ptr, sql: CStr, n: i32, stmt: &mut Ptr, tail: Ptr) -> i32;
+extern fn sqlite3_step(stmt: Ptr) -> i32;
+extern fn sqlite3_column_int(stmt: Ptr, col: i32) -> i32;
+extern fn sqlite3_finalize(stmt: Ptr) -> i32;
+
+fn main() {
+    let mut db = null_ptr();
+    println(sqlite3_open(cstr_from(":memory:"), &mut db));
+    println(ptr_is_null(db));
+
+    let mut err = null_ptr();
+    println(sqlite3_exec(
+        db,
+        cstr_from("CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (42);"),
+        null_ptr(),
+        null_ptr(),
+        &mut err
+    ));
+
+    let mut stmt = null_ptr();
+    println(sqlite3_prepare_v2(db, cstr_from("SELECT x FROM t;"), -1, &mut stmt, null_ptr()));
+    println(sqlite3_step(stmt));
+    println(sqlite3_column_int(stmt, 0));
+    println(sqlite3_finalize(stmt));
+    println(sqlite3_close(db));
+}

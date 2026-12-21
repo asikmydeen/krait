@@ -106,8 +106,10 @@ Progress:
 - [x] `--link <lib>` to link libraries
 - [x] verified against a real C library (libm: `atan2`, `hypot`, `tgamma`, ...)
       from both the interpreter (a libc-math subset) and the native backend
-- [ ] pointer, C string and opaque handle types - needed by most real
-      libraries (sqlite, curl, zlib take pointers)
+- [x] C string (`CStr`) and opaque handle (`Ptr`) types, pointer out-parameters
+      (`&mut Ptr`), `cstr_from` / `cstr_from_string` / `null_ptr` / `ptr_is_null`
+- [x] bound a real C library: sqlite3 (open, exec, prepare, step, column_int,
+      finalize, close) - tests/native/sqlite3.kr, a native-only test
 - [ ] generating bindings from C headers
 - [ ] calling back from C into Krait (function pointers as extern arguments)
 

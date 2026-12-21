@@ -35,6 +35,10 @@ pub enum Value {
     Closure(Rc<ClosureData>),
     /// Heap array: a handle to shared storage.
     Buffer(Rc<RefCell<Vec<Value>>>),
+    /// NUL-terminated C string.
+    CStr(String),
+    /// Opaque C pointer.
+    Ptr(usize),
     Unit,
 }
 
@@ -69,6 +73,8 @@ impl Value {
             Value::Enum(..) => "enum",
             Value::Closure(_) => "closure",
             Value::Buffer(_) => "Buffer",
+            Value::CStr(_) => "CStr",
+            Value::Ptr(_) => "Ptr",
             Value::Unit => "()",
         }
     }
@@ -121,6 +127,8 @@ impl Value {
                 }
             }
             Value::Closure(_) => "<closure>".to_string(),
+            Value::CStr(s) => s.clone(),
+            Value::Ptr(p) => format!("0x{:x}", p),
             Value::Buffer(items) => {
                 let items: Vec<String> = items.borrow().iter().map(|v| v.render()).collect();
                 format!("Buffer[{}]", items.join(", "))
@@ -262,6 +270,10 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
         "copysign" => a?.copysign(b?),
         "fmin" => a?.min(b?),
         "fmax" => a?.max(b?),
+        "atoi" => match args.first() {
+            Some(Value::CStr(s)) => return Some(Ok(Value::Int(s.trim().parse::<i32>().unwrap_or(0) as i64))),
+            _ => return None,
+        },
         _ => return None,
     };
     Some(Ok(Value::Float(r)))
@@ -988,6 +1000,10 @@ impl<'a> Interp<'a> {
                 }
                 None => Err(self.err(span, ErrorKind::Type, "buffer_set expects a Buffer".to_string())),
             },
+            ("cstr_from", [Value::Str(s)]) => Ok(Value::CStr(s.clone())),
+            ("cstr_from_string", [Value::OwnedStr(s)]) => Ok(Value::CStr(s.clone())),
+            ("null_ptr", []) => Ok(Value::Ptr(0)),
+            ("ptr_is_null", [Value::Ptr(p)]) => Ok(Value::Bool(*p == 0)),
             ("str_new", []) => Ok(Value::OwnedStr(String::new())),
             ("str_from", [Value::Str(s)]) => Ok(Value::OwnedStr(s.clone())),
             ("str_push", [Value::OwnedStr(a), Value::Str(b)]) => {

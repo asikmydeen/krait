@@ -63,6 +63,8 @@ impl TypeRegistry {
             Type::F32 | Type::F64 => "double".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "krait_str".to_string(),
+            Type::CStr => "krait_cstring".to_string(),
+            Type::Ptr => "void*".to_string(),
             Type::String => "krait_string".to_string(),
             Type::Unit => "krait_unit".to_string(),
             Type::Named(n) => format!("krait_s_{}", mangle(n)),
@@ -315,6 +317,15 @@ fn prelude(opts: &COptions) -> String {
     s.push_str(
         "typedef int64_t krait_unit;\n\
          typedef struct { const char* ptr; int64_t len; } krait_str;\n\n\
+         typedef struct { char* ptr; } krait_cstring;\n\
+         static krait_cstring krait_cstring_from(const char* p, int64_t n) {\n\
+         \x20   char* b = (char*)malloc((size_t)n + 1);\n\
+         \x20   if (!b) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   memcpy(b, p, (size_t)n);\n\
+         \x20   b[n] = 0;\n\
+         \x20   krait_cstring s = { b };\n\
+         \x20   return s;\n\
+         }\n\
          __attribute__((noreturn)) static void krait_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
          \x20   fprintf(stderr, \"runtime error (%s) in `%s`: %s\\n  --> %s:%d\\n\", kind, fn, msg, KRAIT_FILE, line);\n\
          \x20   fflush(stdout);\n\
@@ -769,6 +780,15 @@ fn abi_ctype(t: &Type) -> String {
         Type::F32 => "float".to_string(),
         Type::F64 => "double".to_string(),
         Type::Bool => "bool".to_string(),
+        Type::CStr => "const char*".to_string(),
+        Type::Ptr => "void*".to_string(),
+        Type::Ref(inner, m) if matches!(**inner, Type::Ptr) => {
+            if *m {
+                "void**".to_string()
+            } else {
+                "void* const*".to_string()
+            }
+        }
         Type::Unit => "void".to_string(),
         other => format!("krait_abi_{}", mangle(&other.to_string())),
     }
@@ -852,6 +872,9 @@ impl<'a> CGen<'a> {
                 "sqrt" | "floor" | "sin" | "cos" | "pow" => Type::F64,
                 "str_new" | "str_from" | "str_push" | "str_concat" | "str_slice" | "str_upper" | "str_lower"
                 | "str_trim" | "int_to_str" | "float_to_str" => Type::String,
+                "cstr_from" | "cstr_from_string" => Type::CStr,
+                "null_ptr" => Type::Ptr,
+                "ptr_is_null" => Type::Bool,
                 "str_len" => Type::I64,
                 "str_find" | "str_parse_int" => Type::I64,
                 "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
@@ -1599,6 +1622,16 @@ impl<'a> CGen<'a> {
                 parts.join(", ")
             ));
         }
+        if self.externs.contains_key(name) {
+            let sig = self.checked.fns.get(name).cloned().ok_or_else(|| format!("unknown extern `{}`", name))?;
+            let mut parts = Vec::new();
+            for (i, a) in args.iter().enumerate() {
+                let pt = sig.params.get(i).cloned().unwrap_or(Type::Never);
+                parts.push(self.abi_arg(&pt, a)?);
+            }
+            let symbol = self.externs.get(name).cloned().unwrap_or_else(|| name.to_string());
+            return Ok(format!("{}({})", symbol, parts.join(", ")));
+        }
         // A local of function type is called through its value.
         if let Some(t @ Type::Fn(_, _)) = self.local_ty(name) {
             return self.indirect_call(format!("v_{}", name), &t, args, span);
@@ -1670,6 +1703,19 @@ impl<'a> CGen<'a> {
                 let v = self.coerce(v, &at, &elem);
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_buf_set_{}(&{}, {}, {}, \"{}\", {})", m, place, i, v, f, span.line))
+            }
+            "cstr_from" => {
+                let c = self.expr(&args[0], Some(&Type::Str))?;
+                Ok(format!("krait_cstring_from(({c}).ptr, ({c}).len)", c = c))
+            }
+            "cstr_from_string" => {
+                let c = self.expr(&args[0], Some(&Type::String))?;
+                Ok(format!("krait_cstring_from(({c}).ptr, ({c}).len)", c = c))
+            }
+            "null_ptr" => Ok("((void*)0)".to_string()),
+            "ptr_is_null" => {
+                let c = self.expr(&args[0], Some(&Type::Ptr))?;
+                Ok(format!("(({}) == NULL)", c))
             }
             "str_new" => Ok("krait_string_new()".to_string()),
             "str_from" => {
@@ -1877,6 +1923,29 @@ impl<'a> CGen<'a> {
         m
     }
 
+    /// Converts a Krait argument into what the C ABI expects.
+    fn abi_arg(&mut self, pt: &Type, a: &'a Expr) -> Result<String, String> {
+        match pt {
+            Type::CStr => {
+                let c = self.expr(a, Some(&Type::CStr))?;
+                Ok(format!("({}).ptr", c))
+            }
+            Type::Ref(inner, _) if matches!(**inner, Type::Ptr) => match &a.kind {
+                ExprKind::Borrow(place, _) => {
+                    let place = self.lvalue(place)?;
+                    Ok(format!("(&{})", place))
+                }
+                _ => self.expr(a, Some(pt)),
+            },
+            Type::Ptr => self.expr(a, Some(&Type::Ptr)),
+            _ => {
+                let at = self.type_of(a);
+                let c = self.expr(a, Some(pt))?;
+                Ok(self.coerce(c, &at, pt))
+            }
+        }
+    }
+
     fn indirect_call(
         &mut self,
         callee_code: String,
@@ -2021,6 +2090,20 @@ impl<'a> CGen<'a> {
                 "(printf(\"%s{}\", ({}) ? \"true\" : \"false\"), (krait_unit)0)",
                 nl, code
             )),
+            Type::Ptr => {
+                if newline {
+                    Ok(format!("(printf(\"%p\\n\", {}), (krait_unit)0)", code))
+                } else {
+                    Ok(format!("(printf(\"%p\", {}), (krait_unit)0)", code))
+                }
+            }
+            Type::CStr => {
+                if newline {
+                    Ok(format!("(fputs(({}).ptr, stdout), fputc('\\n', stdout), (krait_unit)0)", code))
+                } else {
+                    Ok(format!("(fputs(({}).ptr, stdout), (krait_unit)0)", code))
+                }
+            }
             Type::Str | Type::String => {
                 if newline {
                     Ok(format!(

@@ -114,5 +114,36 @@ else
     echo "note: cc not found, skipping C backend differential tests"
 fi
 
+# Native-only programs (e.g. real C libraries with opaque handles): built and
+# run with the C backend, compared against a recorded .out file, and the
+# interpreter must reject them cleanly.
+for f in tests/native/*.kr; do
+    [ -e "$f" ] || continue
+    total=$((total + 1))
+    name=$(basename "$f" .kr)
+    links=$(sed -n 's|^// link: *||p' "$f" | tr '\n' ' ')
+    link_flags=()
+    for l in $links; do link_flags+=(--link "$l"); done
+    if ! "$BIN" build "$f" -o "$TMP/$name" "${link_flags[@]}" >/dev/null 2>&1; then
+        echo "FAIL (native build error): $f"
+        fail=$((fail + 1))
+        continue
+    fi
+    expected="${f%.kr}.out"
+    actual=$("$TMP/$name" 2>&1)
+    if [ "$actual" != "$(cat "$expected")" ]; then
+        echo "FAIL (native output): $f"
+        diff <(printf '%s\n' "$actual") "$expected" | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+    total=$((total + 1))
+    "$BIN" run "$f" >/dev/null 2>&1
+    code=$?
+    if [ "$code" -ne 2 ]; then
+        echo "FAIL (interpreter should reject native-only program with exit 2, got $code): $f"
+        fail=$((fail + 1))
+    fi
+done
+
 echo "$((total - fail))/$total tests passed"
 [ "$fail" -eq 0 ]
