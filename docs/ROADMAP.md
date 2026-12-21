@@ -294,6 +294,10 @@ Progress:
   backends and no longer move the operands; `match` works on `String` values
   against `str` literals; comparing aggregates is now a clean compile error.
 
+- `krait test [file.kr] [--json]`: discovers zero-argument `test_*` functions,
+  runs them in the interpreter, reports per-test ok/FAILED with the reason and
+  exits non-zero on failure.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

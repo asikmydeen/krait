@@ -423,6 +423,23 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// Runs a zero-argument function by name (used by `krait test`).
+    pub fn run_named(&mut self, name: &str) -> Result<Value, RuntimeError> {
+        let decl = match self.fns.get(name) {
+            Some(d) => *d,
+            None => {
+                return Err(RuntimeError {
+                    span: Span::default(),
+                    fn_name: name.to_string(),
+                    kind: ErrorKind::Unsupported,
+                    msg: format!("unknown function `{}`", name),
+                })
+            }
+        };
+        let span = decl.span;
+        self.call(name, Vec::new(), span)
+    }
+
     pub fn run_main(&mut self) -> Result<Value, RuntimeError> {
         let main = self.fns.get("main").copied().expect("checker guarantees main exists");
         let span = main.span;

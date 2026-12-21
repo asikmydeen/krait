@@ -241,6 +241,36 @@ if [ "$a" != "11" ] || [ "$b" != "11" ]; then
     fail=$((fail + 1))
 fi
 
+# Test runner: test_* functions run, pass and fail with the right statuses.
+total=$((total + 1))
+out=$("$BIN" test tests/runner/pass_test.kr 2>&1)
+code=$?
+if [ "$code" -ne 0 ] || ! printf '%s' "$out" | grep -q "3 test(s), 0 failed"; then
+    echo "FAIL (krait test pass file)"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+total=$((total + 1))
+out=$("$BIN" test tests/runner/fail_test.kr 2>&1)
+code=$?
+if [ "$code" -ne 1 ] || ! printf '%s' "$out" | grep -q "3 test(s), 2 failed"; then
+    echo "FAIL (krait test fail file)"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+if command -v python3 >/dev/null 2>&1; then
+    total=$((total + 1))
+    "$BIN" test --json tests/runner/pass_test.kr 2>/dev/null | python3 -c '
+import json, sys
+lines = [json.loads(l) for l in sys.stdin if l.strip()]
+assert any(x.get("status") == "ok" for x in lines), lines
+assert lines[-1] == {"tests": 3, "failed": 0}, lines[-1]
+' || {
+        echo "FAIL (krait test --json)"
+        fail=$((fail + 1))
+    }
+fi
+
 # Exit status parity: main's integer return value is the process exit code,
 # in both the interpreter and a native build.
 total=$((total + 1))

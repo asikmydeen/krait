@@ -1,0 +1,20 @@
+mod std;
+
+
+fn test_add() -> bool {
+    return 1 + 1 == 2;
+}
+
+fn test_assert() {
+    assert(2 * 3 == 6, "multiplication");
+    assert(len([1, 2, 3]) == 3, "array length");
+}
+
+fn test_strings() -> bool {
+    let s = str_from("krait");
+    return str_len(s) == 5 && s.starts_with("kr");
+}
+
+fn helper() -> i64 {
+    return 1;
+}

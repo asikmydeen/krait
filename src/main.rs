@@ -31,6 +31,7 @@ usage:
                     [--target <triple>] [--static]
   krait lsp                             start the language server on stdio
   krait fmt <file.kr> [--write]
+  krait test [<file.kr>] [--json]       run every zero-argument `test_*` function
   krait check <file.kr> [--json]
   krait contracts <file.kr>
 ";
@@ -138,12 +139,97 @@ fn main() -> ExitCode {
         return watch_check(&file, json, max_checks);
     }
 
-    let Compiled { program, checked } = match compile(&file, json) {
+    let Compiled { program, checked } = match compile_as(&file, json, cmd != "test") {
         Ok(c) => c,
         Err(code) => return code,
     };
 
     match cmd.as_str() {
+        "test" => {
+            let names: Vec<String> = program
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    ast::Item::Fn(f)
+                        if f.params.is_empty()
+                            && !f.is_extern
+                            && f.name.rsplit("::").next().map(|n| n.starts_with("test_")).unwrap_or(false) =>
+                    {
+                        Some(f.name.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            let opts = RunOptions::default();
+            let handle = std::thread::Builder::new()
+                .stack_size(512 * 1024 * 1024)
+                .spawn(move || {
+                    let out = Box::new(std::io::BufWriter::new(std::io::stdout()));
+                    let mut it = Interp::new(&program, &checked, opts, out);
+                    let mut results: Vec<(String, Result<bool, String>)> = Vec::new();
+                    for name in names {
+                        let r = it.run_named(&name);
+                        let outcome = match r {
+                            Ok(interp::Value::Bool(b)) => Ok(b),
+                            Ok(_) => Ok(true),
+                            Err(e) => Err(format!("{}: {}", e.fn_name, e.msg)),
+                        };
+                        results.push((name, outcome));
+                    }
+                    it.flush();
+                    results
+                })
+                .expect("spawn test thread");
+            let results = match handle.join() {
+                Ok(r) => r,
+                Err(_) => {
+                    eprintln!("error: test thread panicked");
+                    return ExitCode::from(3);
+                }
+            };
+            let mut failed = 0usize;
+            for (name, outcome) in &results {
+                match outcome {
+                    Ok(true) => {
+                        if json {
+                            println!("{{\"test\":{},\"status\":\"ok\"}}", json_str(name));
+                        } else {
+                            println!("test {} ... ok", name);
+                        }
+                    }
+                    Ok(false) => {
+                        failed += 1;
+                        if json {
+                            println!("{{\"test\":{},\"status\":\"failed\",\"message\":\"returned false\"}}", json_str(name));
+                        } else {
+                            println!("test {} ... FAILED (returned false)", name);
+                        }
+                    }
+                    Err(msg) => {
+                        failed += 1;
+                        if json {
+                            println!("{{\"test\":{},\"status\":\"failed\",\"message\":{}}}", json_str(name), json_str(msg));
+                        } else {
+                            println!("test {} ... FAILED ({})", name, msg);
+                        }
+                    }
+                }
+            }
+            if json {
+                println!(
+                    "{{\"tests\":{},\"failed\":{}}}",
+                    results.len(),
+                    failed
+                );
+            } else {
+                println!("{} test(s), {} failed", results.len(), failed);
+            }
+            if failed == 0 {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
         "check" => {
             println!("{}: ok", file);
             ExitCode::SUCCESS
@@ -530,6 +616,11 @@ pub struct Diag {
 /// Front end: load modules, desugar impls, monomorphize and check.
 /// `source` overrides the root file's contents (an unsaved editor buffer).
 pub fn analyze(file: &str, source: Option<&str>) -> Result<Compiled, Vec<Diag>> {
+    analyze_inner(file, source, true)
+}
+
+/// `need_main` is false for `krait test`, where test files need no `main`.
+fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Compiled, Vec<Diag>> {
     let mut diags: Vec<Diag> = Vec::new();
     let push = |diags: &mut Vec<Diag>, line: usize, col: usize, phase: &'static str, msg: String| {
         diags.push(Diag { file: file.to_string(), line, col, phase, msg });
@@ -544,7 +635,7 @@ pub fn analyze(file: &str, source: Option<&str>) -> Result<Compiled, Vec<Diag>> 
         Some(text) => loader::load_source_with_deps(std::path::Path::new(file), text, &deps),
         None => loader::load_with_deps(std::path::Path::new(file), &deps),
     };
-    let program = match loaded {
+    let mut program = match loaded {
         Ok(p) => p,
         Err(errs) => {
             for e in errs {
@@ -553,7 +644,20 @@ pub fn analyze(file: &str, source: Option<&str>) -> Result<Compiled, Vec<Diag>> 
             return Err(diags);
         }
     };
-    let mut program = program;
+    if !need_main && !program.items.iter().any(|i| matches!(i, ast::Item::Fn(f) if f.name == "main")) {
+        program.items.push(ast::Item::Fn(ast::FnDecl {
+            name: "main".to_string(),
+            c_symbol: None,
+            is_extern: false,
+            type_params: Vec::new(),
+            params: Vec::new(),
+            ret: ast::Type::Unit,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            body: ast::Block { stmts: Vec::new(), span: ast::Span::default() },
+            span: ast::Span::default(),
+        }));
+    }
     let registry = match mono::desugar_impls(&mut program) {
         Ok(r) => r,
         Err(errs) => {
@@ -563,6 +667,7 @@ pub fn analyze(file: &str, source: Option<&str>) -> Result<Compiled, Vec<Diag>> 
             return Err(diags);
         }
     };
+    let mut program = program;
     let program = match mono::monomorphize(&program, &registry) {
         Ok(p) => p,
         Err(errs) => {
@@ -584,7 +689,11 @@ pub fn analyze(file: &str, source: Option<&str>) -> Result<Compiled, Vec<Diag>> 
 }
 
 fn compile(file: &str, json: bool) -> Result<Compiled, ExitCode> {
-    match analyze(file, None) {
+    compile_as(file, json, true)
+}
+
+fn compile_as(file: &str, json: bool, need_main: bool) -> Result<Compiled, ExitCode> {
+    match analyze_inner(file, None, need_main) {
         Ok(c) => Ok(c),
         Err(diags) => {
             for d in &diags {

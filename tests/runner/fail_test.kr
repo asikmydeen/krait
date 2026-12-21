@@ -1,0 +1,11 @@
+fn test_ok() -> bool {
+    return true;
+}
+
+fn test_false() -> bool {
+    return 1 == 2;
+}
+
+fn test_assert_fails() {
+    assert(false, "boom");
+}

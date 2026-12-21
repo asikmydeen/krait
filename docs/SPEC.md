@@ -380,7 +380,16 @@ Unknown triples are rejected. `CC` may include flags (`CC="cc -arch x86_64"`).
 Cross-compiling to Linux from macOS additionally needs the target's C
 toolchain and sysroot installed.
 
-## 17. Language server
+## 17. Testing
+
+`krait test [file.kr] [--json]` runs every zero-argument function whose name
+starts with `test_` (in the root module or any module). A test passes when it
+returns `true` or `()`, fails when it returns `false` or hits a runtime error
+(e.g. a failing `assert`). It prints one line per test, a summary, and exits 1
+if anything failed. Test files need no `main`. `--json` prints one JSON object
+per test plus a final `{"tests": N, "failed": M}`.
+
+## 18. Language server
 
 `krait lsp` speaks the Language Server Protocol over stdio: full document
 sync, `textDocument/publishDiagnostics`, `textDocument/hover` (the declaration's
@@ -388,21 +397,21 @@ signature) and `textDocument/definition` (the declaration's location) for
 top-level items, plus `initialize`, `shutdown` and `exit`. Positions use LSP's
 0-based lines and characters counted in chars.
 
-## 18. Watching
+## 19. Watching
 
 `krait check --watch file.kr` re-checks the file whenever it changes and
 reports each check's duration and the edit-to-diagnostic latency. It exits
 when `--max-checks N` checks have run (used by the test suite) or on
 interrupt.
 
-## 19. Formatting
+## 20. Formatting
 
 `krait fmt file.kr` prints a canonically formatted program; `--write` rewrites
 the file. Formatting is idempotent and never changes behaviour (both are
 property-tested). Comments are preserved by re-attaching them to the following
 node, so their exact placement may shift.
 
-## 20. Backends
+## 21. Backends
 
 There are two, and they must agree:
 
@@ -489,7 +498,7 @@ arguments because they may reallocate.
 
 Heap memory is currently never freed: there is no destructor or `drop` yet.
 
-## 21. Error model
+## 22. Error model
 
 - Compile errors (lex, parse, check) print
   `error[CODE]: ... --> file:line:col` with the source line, and exit with
@@ -505,7 +514,7 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
   byte), in both the interpreter and native builds; a unit `main` exits 0. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 22. Not implemented yet
+## 23. Not implemented yet
 
 Stored references and lifetimes, pointer types, traits,
 closures, `for` loops, concurrency in the language, FFI, printing aggregates
