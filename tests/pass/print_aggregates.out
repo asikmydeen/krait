@@ -1,0 +1,8 @@
+[1, 2, 3]
+Point { x: 7, y: true }
+Empty {  }
+Shape::Dot
+Shape::Line(5)
+Shape::Box(1, 2)
+[[1, 2], [3, 4]]
+[Point { x: 1, y: false }, Point { x: 2, y: true }]

@@ -257,6 +257,10 @@ Progress:
   before the builtin chain, and an FNV hasher for name maps. `fib` went
   4.3s -> 3.7s on the benchmark (~14%).
 
+- Printing aggregates in the C backend: arrays, structs (including empty ones)
+  and enums render exactly as the interpreter renders them, closing a real
+  two-backend divergence.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

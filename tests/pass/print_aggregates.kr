@@ -1,0 +1,28 @@
+struct Point {
+    x: i64,
+    y: bool,
+}
+
+struct Empty {
+}
+
+enum Shape {
+    Dot,
+    Line(i64),
+    Box(i64, i64),
+}
+
+fn main() {
+    let a = [1, 2, 3];
+    println(a);
+    let p = Point { x: 7, y: true };
+    println(p);
+    println(Empty {});
+    println(Shape::Dot);
+    println(Shape::Line(5));
+    println(Shape::Box(1, 2));
+    let nested = [[1, 2], [3, 4]];
+    println(nested);
+    let ps = [Point { x: 1, y: false }, Point { x: 2, y: true }];
+    println(ps);
+}

@@ -150,8 +150,8 @@ fn area(s: Shape) -> f64 {
   braced body.
 - Matching must be exhaustive: every variant covered or a `_` arm present,
   and duplicate variant arms are rejected.
-- Enum values have move semantics and are not printable by the C backend yet
-  (match on them and print the fields instead).
+- Enum values have move semantics; `println` renders them as
+  `Enum::Variant(payload)` in both backends.
 
 ## 7. Methods
 

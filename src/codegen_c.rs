@@ -173,6 +173,7 @@ pub struct CGen<'a> {
     closure_counter: usize,
     emitted_call_helpers: HashSet<String>,
     emitted_buffer_helpers: HashSet<String>,
+    emitted_prints: HashSet<String>,
     callback_counter: usize,
     workers: String,
     par_counter: usize,
@@ -232,6 +233,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         closure_counter: 0,
         emitted_call_helpers: HashSet::new(),
         emitted_buffer_helpers: HashSet::new(),
+        emitted_prints: HashSet::new(),
         callback_counter: 0,
         workers: String::new(),
         par_counter: 0,
@@ -821,6 +823,21 @@ fn mangle(name: &str) -> String {
             out.push(c);
         } else {
             let _ = write!(out, "_{:x}_", c as u32);
+        }
+    }
+    out
+}
+
+/// Escapes a string for a C string literal (printf format strings included).
+fn c_escape(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '%' => out.push_str("%%"),
+            c => out.push(c),
         }
     }
     out
@@ -2283,50 +2300,100 @@ impl<'a> CGen<'a> {
         ))
     }
 
-    fn print_code(&mut self, t: &Type, code: &str, newline: bool) -> Result<String, String> {
-        let nl = if newline { "\\n" } else { "" };
+    /// A C expression that prints `code` of type `t` (no newline).
+    fn print_stmt(&mut self, t: &Type, code: &str) -> Result<String, String> {
         match t {
             Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::IntLit => {
-                Ok(format!("(printf(\"%lld{}\", (long long)({})), (krait_unit)0)", nl, code))
+                Ok(format!("printf(\"%lld\", (long long)({}))", code))
             }
             Type::U8 | Type::U16 | Type::U32 | Type::U64 => {
-                Ok(format!("(printf(\"%llu{}\", (unsigned long long)({})), (krait_unit)0)", nl, code))
+                Ok(format!("printf(\"%llu\", (unsigned long long)({}))", code))
             }
-            Type::F32 | Type::F64 => Ok(format!("(printf(\"%.6f{}\", (double)({})), (krait_unit)0)", nl, code)),
-            Type::Bool => Ok(format!(
-                "(printf(\"%s{}\", ({}) ? \"true\" : \"false\"), (krait_unit)0)",
-                nl, code
-            )),
-            Type::Ptr => {
-                if newline {
-                    Ok(format!("(printf(\"%p\\n\", {}), (krait_unit)0)", code))
-                } else {
-                    Ok(format!("(printf(\"%p\", {}), (krait_unit)0)", code))
-                }
-            }
-            Type::CStr => {
-                if newline {
-                    Ok(format!("(fputs(({}).ptr, stdout), fputc('\\n', stdout), (krait_unit)0)", code))
-                } else {
-                    Ok(format!("(fputs(({}).ptr, stdout), (krait_unit)0)", code))
-                }
-            }
+            Type::F32 | Type::F64 => Ok(format!("printf(\"%.6f\", (double)({}))", code)),
+            Type::Bool => Ok(format!("printf(\"%s\", ({}) ? \"true\" : \"false\")", code)),
             Type::Str | Type::String => {
-                if newline {
-                    Ok(format!(
-                        "(fwrite(({}).ptr, 1, (size_t)({}).len, stdout), fputc('\\n', stdout), (krait_unit)0)",
-                        code, code
-                    ))
+                Ok(format!("fwrite(({}).ptr, 1, (size_t)({}).len, stdout)", code, code))
+            }
+            Type::CStr => Ok(format!("fputs(({}).ptr, stdout)", code)),
+            Type::Ptr => Ok(format!("printf(\"%p\", {})", code)),
+            Type::Unit => Ok("printf(\"()\")".to_string()),
+            Type::Array(..) | Type::Named(_) => {
+                let f = self.render_fn(t)?;
+                Ok(format!("{}({})", f, code))
+            }
+            other => Err(format!("printing values of type `{}` is not supported by the C backend yet", other)),
+        }
+    }
+
+    fn print_code(&mut self, t: &Type, code: &str, newline: bool) -> Result<String, String> {
+        let stmt = self.print_stmt(t, code)?;
+        if newline {
+            Ok(format!("({}, printf(\"\\n\"), (krait_unit)0)", stmt))
+        } else {
+            Ok(format!("({}, (krait_unit)0)", stmt))
+        }
+    }
+
+    /// Emits (once) a `void f(T v)` that prints an aggregate the same way the
+    /// interpreter renders it, and returns its name.
+    fn render_fn(&mut self, t: &Type) -> Result<String, String> {
+        let name = format!("krait_p_{}", mangle(&t.to_string()));
+        if !self.emitted_prints.insert(name.clone()) {
+            return Ok(name);
+        }
+        let ct = self.reg.ctype(t);
+        let mut body = format!("static void {}({} v) {{\n", name, ct);
+        match t {
+            Type::Array(elem, n) => {
+                body.push_str("    printf(\"[\");\n");
+                let _ = writeln!(body, "    for (int64_t i = 0; i < {}; i++) {{", n);
+                body.push_str("        if (i) printf(\", \");\n");
+                let elem_code = self.print_stmt(elem, "v.data[i]")?;
+                let _ = writeln!(body, "        {};", elem_code);
+                body.push_str("    }\n    printf(\"]\");\n");
+            }
+            Type::Named(n) => {
+                if let Some(variants) = self.enums.get(n).cloned() {
+                    body.push_str("    switch (v.tag) {\n");
+                    for (vname, payload) in &variants {
+                        let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
+                        let _ = writeln!(body, "        printf(\"{}::{}\") ;", c_escape(n), c_escape(vname));
+                        if !payload.is_empty() {
+                            body.push_str("        printf(\"(\");\n");
+                            for (j, pt) in payload.iter().enumerate() {
+                                if j > 0 {
+                                    body.push_str("        printf(\", \");\n");
+                                }
+                                let access = format!("v.u.{}.f{}", mangle(vname), j);
+                                let c = self.print_stmt(pt, &access)?;
+                                let _ = writeln!(body, "        {};", c);
+                            }
+                            body.push_str("        printf(\")\") ;\n");
+                        }
+                        body.push_str("        break;\n    }\n");
+                    }
+                    body.push_str("    }\n");
                 } else {
-                    Ok(format!("(fwrite(({}).ptr, 1, (size_t)({}).len, stdout), (krait_unit)0)", code, code))
+                    let fields = self.checked.structs.get(n).cloned().unwrap_or_default();
+                    let raw = self.extern_structs.contains(n);
+                    let _ = writeln!(body, "    printf(\"{} {{ \");", c_escape(n));
+                    for (k, (fname, ft)) in fields.iter().enumerate() {
+                        if k > 0 {
+                            body.push_str("    printf(\", \");\n");
+                        }
+                        let _ = writeln!(body, "    printf(\"{}: \");", c_escape(fname));
+                        let access = format!("v.{}{}", if raw { "" } else { "v_" }, fname);
+                        let c = self.print_stmt(ft, &access)?;
+                        let _ = writeln!(body, "    {};", c);
+                    }
+                    body.push_str("    printf(\" }\");\n");
                 }
             }
-            Type::Unit => Ok(if newline { "(printf(\"\\n\"), (krait_unit)0)".to_string() } else { "(krait_unit)0".to_string() }),
-            other => Err(format!(
-                "printing values of type `{}` is not supported by the C backend yet",
-                other
-            )),
+            other => return Err(format!("cannot render `{}`", other)),
         }
+        body.push_str("}\n");
+        self.closures.push_str(&body);
+        Ok(name)
     }
 }
 
