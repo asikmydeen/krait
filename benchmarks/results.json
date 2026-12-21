@@ -1,41 +1,41 @@
 {
-  "timestamp": "2026-12-21T11:55:31Z",
+  "timestamp": "2026-12-21T12:00:07Z",
   "platform": "Darwin arm64",
-  "runs": 3,
+  "runs": 5,
   "results_seconds": {
     "fib": {
-      "krait": 3.8203,
-      "kraitc-chk": 0.0221,
-      "kraitc": 0.0148,
-      "kraitc-opt": 0.002,
-      "python": 1.0692,
-      "c": 0.0149
+      "krait": 3.8151,
+      "kraitc-chk": 0.0211,
+      "kraitc": 0.0146,
+      "kraitc-opt": 0.0018,
+      "python": 1.0587,
+      "c": 0.0147
     },
     "loop_sum": {
-      "krait": 1.9267,
-      "kraitc-chk": 0.0642,
-      "kraitc": 0.0641,
-      "kraitc-opt": 0.064,
-      "python": 1.0052,
-      "c": 0.064
+      "krait": 1.9216,
+      "kraitc-chk": 0.0637,
+      "kraitc": 0.0638,
+      "kraitc-opt": 0.0637,
+      "python": 0.9916,
+      "c": 0.0638
     },
     "mandelbrot": {
-      "krait": 1.5994,
-      "kraitc-chk": 0.0065,
-      "kraitc": 0.0066,
-      "kraitc-opt": 0.0024,
-      "python": 0.8527,
-      "c": 0.0067
+      "krait": 1.6274,
+      "kraitc-chk": 0.0066,
+      "kraitc": 0.0064,
+      "kraitc-opt": 0.0026,
+      "python": 0.8438,
+      "c": 0.0064
     },
     "sieve": {
-      "krait": 1.3956,
+      "krait": 1.4015,
       "kraitc-chk": 0.0089,
-      "kraitc": 0.0087,
-      "kraitc-opt": 0.0091,
-      "python": 0.7434,
+      "kraitc": 0.0088,
+      "kraitc-opt": 0.0086,
+      "python": 0.7225,
       "c": 0.0089
     }
   },
-  "compile_check_seconds": 0.0023,
+  "compile_check_seconds": 0.0021,
   "mismatches": []
 }

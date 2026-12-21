@@ -51,17 +51,18 @@ efficiency cores), best of 5 runs after a warmup, every implementation
 printing the same result (`benchmarks/results.json`):
 
 ```
-benchmark            krait      kraitc   kraitc-opt        python             c  interp/C  kraitc/C   opt/C    py/C
-fib                3.4467s      0.0149s      0.0023s      1.0680s       0.0148s    232.9x      1.0x     0.2x   72.2x
-loop_sum           1.4129s      0.0646s      0.0645s      1.0185s       0.0644s     21.9x      1.0x     1.0x   15.8x
-mandelbrot         1.4006s      0.0067s      0.0030s      0.8513s       0.0067s    209.0x      1.0x     0.4x  127.1x
-sieve              1.0933s      0.0095s      0.0093s      0.7836s       0.0089s    122.8x      1.1x     1.0x   88.0x
+benchmark            krait    kraitc-chk        kraitc    kraitc-opt        python             c  interp/C   chk/C  kraitc/C    opt/C    py/C
+fib                3.8151s       0.0211s       0.0146s       0.0018s       1.0587s       0.0147s    259.5x    1.4x      1.0x     0.1x   72.0x
+loop_sum           1.9216s       0.0637s       0.0638s       0.0637s       0.9916s       0.0638s     30.1x    1.0x      1.0x     1.0x   15.5x
+mandelbrot         1.6274s       0.0066s       0.0064s       0.0026s       0.8438s       0.0064s    254.3x    1.0x      1.0x     0.4x  131.8x
+sieve              1.4015s       0.0089s       0.0088s       0.0086s       0.7225s       0.0089s    157.5x    1.0x      1.0x     1.0x   81.2x
 
-compile latency (krait check benchmarks/sieve.kr): 2.2 ms
+compile latency (krait check benchmarks/sieve.kr): 2.1 ms
 ```
 
-`krait` is the interpreter, `kraitc` the native binary from the C backend,
-`kraitc-opt` the same build with `--memoize --parallel`, and `c` the
+`krait` is the interpreter, `kraitc-chk` the default (checked) native build,
+`kraitc` the fast (`--no-check`) build, `kraitc-opt` the checked build with
+`--memoize --parallel` (at the time this table was written), and `c` the
 hand-written C program of the same algorithm at `cc -O2`.
 
 ### What tuning actually bought

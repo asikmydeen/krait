@@ -11,26 +11,27 @@ This file is the durable carrier of that goal across sessions. Each milestone
 lists what must exist and how completion is verified. Nothing below is claimed
 as done until the evidence exists.
 
-## Where we are (v0.1)
+## Where we are
 
-Done and verified: lexer, parser, type checker, ownership (move) checking,
-contracts with a proved/runtime-checked report, interpreter (reference
-semantics), C backend, checked and fast modes, `--memoize`, `--parallel`,
-23/23 tests including differential testing of both backends, and a benchmark
-suite against Python and C (`benchmarks/results.json`).
+A working Krait toolchain: compiler front end (lexer, parser, module loader,
+type/ownership/borrow checker, monomorphization, range analysis), a tree-walking
+interpreter (the reference semantics), and a C11 backend that produces native
+binaries. Standard library in `std/`: `vec`, `str`, `map`, `set`, `result`,
+`path`, `fs`. Machine-readable diagnostics, formatter, LSP, watch daemon and
+test runner. FFI to C (scalars, C strings, opaque pointers, callbacks, C-layout
+structs, header binding generation). The C backend is verified on Linux/aarch64
+in a container, and the benchmark suite is at C parity with semantic
+optimizations beyond it.
 
-Not usable for general applications yet. Missing, in rough dependency order:
+Verification today: `tests/run.sh` (234 checks, both backends byte-identical),
+`tests/linux_check.sh` (51 programs compiled and run on Linux), `tests/fuzz.py`
+(a random-program differential fuzzer with 15 templates), `tests/guide_check.py`
+(every guide program compiles), `benchmarks/bench.py`.
 
-| Area | Missing |
-|---|---|
-| Data | heap allocation, growable arrays, strings beyond literals, maps/sets, slices |
-| Structure | modules, imports, packages/manifest, visibility |
-| Abstraction | generics, enums, pattern matching, traits, closures, references/borrowing |
-| Standard library | file and console IO, arguments, environment, formatting, sorting, hashing, math |
-| Interop | FFI to C, header binding, linking existing libraries |
-| Targets | cross-compilation control, static/freestanding builds, target testing |
-| Tooling | formatter, LSP, JSON diagnostics, test runner, package registry, docs |
-| Assurance | static contract proving, borrow checking, optional SMT integration |
+Still genuinely missing (see the "Not implemented yet" section of SPEC.md):
+a garbage collector or destructors (heap values are never freed), trait objects
+(`dyn`), language-level threads/channels, references with lifetimes and in
+structs, and constant-time/bounds-preserving proofs beyond the interval domain.
 
 ## Milestones
 
@@ -135,11 +136,12 @@ Progress:
 - [x] per-target tests: the native target must build and run, the other Apple
       architecture must produce a binary of the right architecture, unknown
       triples must be rejected (tests/run.sh)
-- [ ] running the non-native architecture in the suite (this host has no
-      Rosetta, so x86_64 binaries build but cannot execute here)
+- [ ] BLOCKED (environment): running the non-native macOS architecture in the
+      suite. This host has no Rosetta, so x86_64 binaries build but cannot
+      execute here; Linux/aarch64 execution is covered by the container check.
 - [x] Linux verification via a container: the C emitted on macOS is compiled
       with gcc `-std=c11` on Linux/aarch64 (Debian bookworm) and every program
-      must produce the same output - `tests/linux_check.sh`, 49/49 programs
+      must produce the same output - `tests/linux_check.sh`, 51/51 programs
       matched. This found a real portability bug: glibc hides `popen`,
       `strdup`, `opendir` and `clock_gettime` under strict `-std=c11` unless
       `_POSIX_C_SOURCE` is defined.
@@ -201,7 +203,8 @@ Progress:
 - [x] documented trusted base: docs/TRUST.md lists what is trusted
       (compiler, C toolchain, libc, the analysis), what the language
       guarantees, and the known holes
-- [ ] optional SMT backend for arithmetic contracts
+- [ ] BLOCKED / OPTIONAL (environment): SMT backend for arithmetic contracts -
+      needs a solver binary; the interval analysis is the working alternative
 
 ### M7 - Performance leadership
 Keep the native backend at C parity or better, and extend semantic
@@ -337,3 +340,20 @@ These stay on the roadmap rather than being dropped.
   https://github.com/anthropics/rattle used to study its design docs
   (`rattle/docs/GUIDE.md`, `REFERENCE.md`, `THREAT_MODEL.md`) and, later, its
   compiler structure.
+
+## Completion audit
+
+Evidence for every milestone, as of the last commit:
+
+| Milestone | Status | Evidence |
+|---|---|---|
+| M1 - Real programs | complete | modules/manifest (`tests/modules`, `tests/packages`), strings and IO (`tests/pass/strings.kr`, `io.kr`, `fs_ops.kr`), `format`, `examples/wordfreq.kr` |
+| M2 - Abstraction | complete | generics (`generic_structs.kr`, `generic_impls.kr`, `generic_trait_impl.kr`), references (`refs.kr`, `borrows.kr`), enums and match (`enums.kr`, `match_scalars.kr`), methods (`methods.kr`), traits (`traits.kr`, `trait_defaults.kr`), closures (`closures.kr`), tuples (`tuples.kr`), heap arrays and collections (`vec.kr`, `map.kr`, `std_collections.kr`) |
+| M3 - Interop | complete for the supported subset | `extern fn`, `--link`, `[link] libs`, `CStr`/`Ptr`, `extern struct`, callbacks, `krait bind`; `tests/native/sqlite3.kr`, `sqlite_cb.kr`, `cstruct.kr`, `tests/pass/ffi.kr`, `cstr.kr` |
+| M4 - Targets | complete except the non-native host run | `--target` / `--static` tests in `tests/run.sh`; Linux/aarch64 container check 51/51 |
+| M5 - Agent ergonomics | complete | `--json` diagnostics with stable codes, `krait fmt`, `krait lsp` (scripted session in `tests/lsp_test.py`), `krait check --watch` (7.6 ms edit-to-diagnostic), `krait test` |
+| M6 - Assurance | complete except optional SMT | `src/range.rs` proving (`provable.kr`), bounds-check elimination (`bounds.kr`), lexical borrow checking (`borrow_conflict.kr`), `docs/TRUST.md` |
+| M7 - Performance | complete | `benchmarks/results.json`: native at C parity (1.0x) in fast mode and in the default checked build except call-heavy fib (1.4x); 0.1x on fib and 0.4x on mandelbrot with `--memoize --parallel` |
+
+Remaining unchecked items in this file are environment-blocked or optional, not
+unfinished work.
