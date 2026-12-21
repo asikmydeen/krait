@@ -71,9 +71,100 @@ def gen_struct_program(rng):
     return "\n".join(lines) + "\n"
 
 
+def gen_enum_program(rng):
+    """Enum with payloads, match, and a helper returning an enum."""
+    lines = [
+        "enum E {",
+        "    A,",
+        "    B(i64),",
+        "    C(i64, i64),",
+        "}",
+        "",
+        "fn pick(n: i64) -> E {",
+        "    if n % 3 == 0 {",
+        "        return E::A;",
+        "    }",
+        "    if n % 3 == 1 {",
+        "        return E::B(n);",
+        "    }",
+        "    return E::C(n, n * 2);",
+        "}",
+        "",
+        "fn score(e: E) -> i64 {",
+        "    match e {",
+        "        E::A => {",
+        "            return %d;" % rng.randint(0, 3),
+        "        }",
+        "        E::B(x) => {",
+        "            return x + %d;" % rng.randint(0, 3),
+        "        }",
+        "        E::C(x, y) => {",
+        "            return x - y;",
+        "        }",
+        "    }",
+        "}",
+        "",
+        "fn main() {",
+        "    let mut total = 0;",
+        "    let mut i = 0;",
+        "    while i < %d {" % rng.randint(1, 8),
+        "        total = total + score(pick(i));",
+        "        i = i + 1;",
+        "    }",
+        "    println(total);",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def gen_closure_program(rng):
+    """A closure capturing a local, called in a loop."""
+    lines = [
+        "fn main() {",
+        "    let base = %d;" % rng.randint(0, 5),
+        "    let f = |x: i64| -> i64 {",
+        "        return x * base + %d;" % rng.randint(0, 3),
+        "    };",
+        "    let mut total = 0;",
+        "    let mut i = 0;",
+        "    while i < %d {" % rng.randint(1, 6),
+        "        total = total + f(i);",
+        "        i = i + 1;",
+        "    }",
+        "    println(total);",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def gen_string_program(rng):
+    """Heap strings: push in a loop, then measure and print."""
+    lines = [
+        "fn main() {",
+        "    let mut s = str_from(\"ab\");",
+        "    let mut i = 0;",
+        "    while i < %d {" % rng.randint(0, 5),
+        "        s = str_push(s, \"cd\");",
+        "        i = i + 1;",
+        "    }",
+        "    println(str_len(s));",
+        "    println(s);",
+        "    println(str_find(s, \"d\"));",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def gen_program(rng):
-    if rng.random() < 0.4:
+    roll = rng.random()
+    if roll < 0.25:
         return gen_struct_program(rng)
+    if roll < 0.45:
+        return gen_enum_program(rng)
+    if roll < 0.6:
+        return gen_closure_program(rng)
+    if roll < 0.75:
+        return gen_string_program(rng)
     n = rng.randint(1, 6)
     lines = ["fn main() {"]
     lines.append("    let mut acc = %d;" % rng.randint(0, 5))
