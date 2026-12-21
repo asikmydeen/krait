@@ -3039,7 +3039,9 @@ impl<'a> CGen<'a> {
                     );
                 }
                 self.closures.push_str(&code);
-                let closure_code = self.expr(a, Some(&ft))?;
+                // A temporary closure is dropped at the end of the statement
+                // (after the synchronous C call); a variable stays owned by it.
+let closure_code = self.borrowed_expr(a, Some(&ft))?;
                 Ok(format!("({} = {}, {})", slot, closure_code, tramp))
             }
             _ => {
@@ -3381,6 +3383,13 @@ None if self.consts.contains_key(&name) => {}
         sig.push_str(") {\n");
 
         let saved_locals = std::mem::replace(&mut self.locals, vec![Vec::new()]);
+        // A closure body is a separate C function: the enclosing function's
+        // finalizers, hoisted temporaries, loop labels and parallel flag do
+        // not apply inside it.
+        let saved_finalizers = std::mem::replace(&mut self.finalizers, vec![Vec::new()]);
+        let saved_hoist = std::mem::take(&mut self.hoist_stack);
+        let saved_loops = std::mem::take(&mut self.loop_stack);
+        let saved_in_parallel = std::mem::replace(&mut self.in_parallel_body, false);
         for (n, t) in &caps {
             self.declare_local(n, t.clone());
         }
@@ -3394,7 +3403,16 @@ None if self.consts.contains_key(&name) => {}
         let mut body = sig;
         let _ = writeln!(body, "    {}* env = ({}*)env_;", env_name, env_name);
         for (n, t) in &caps {
-            let _ = writeln!(body, "    {} v_{} = env->c_{};", self.reg.ctype(t), n, n);
+            let ct = self.reg.ctype(t);
+            // The local must own its own reference: the drop at return decrements it.
+            match self.clone_fn(t)? {
+                Some(cl) => {
+                    let _ = writeln!(body, "    {} v_{} = {}(env->c_{});", ct, n, cl, n);
+                }
+                None => {
+                    let _ = writeln!(body, "    {} v_{} = env->c_{};", ct, n, n);
+                }
+            }
         }
         let gen = self.block_into(&cl.body, &mut body);
         // Fall-through epilogue (unit closures may reach the end).
@@ -3407,6 +3425,10 @@ None if self.consts.contains_key(&name) => {}
         body.push_str("}\n");
 
         self.locals = saved_locals;
+        self.finalizers = saved_finalizers;
+        self.hoist_stack = saved_hoist;
+        self.loop_stack = saved_loops;
+        self.in_parallel_body = saved_in_parallel;
         self.cur_ret = saved_ret;
         self.cur_fn = saved_fn;
         self.current_decl = saved_decl;

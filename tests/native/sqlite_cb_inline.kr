@@ -1,0 +1,16 @@
+// link: sqlite3
+extern fn sqlite3_open(filename: CStr, db: &mut Ptr) -> i32;
+extern fn sqlite3_close(db: Ptr) -> i32;
+extern fn sqlite3_exec(db: Ptr, sql: CStr, cb: fn(Ptr, i32, Ptr, Ptr) -> i32, arg: Ptr, errmsg: &mut Ptr) -> i32;
+
+fn main() {
+    let mut db = null_ptr();
+    println(sqlite3_open(cstr_from(":memory:"), &mut db));
+    let mut err = null_ptr();
+    let prefix = str_from("row ");
+    println(sqlite3_exec(db, cstr_from("CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (1),(2),(3); SELECT x FROM t;"), |_u: Ptr, _n: i32, values: Ptr, _names: Ptr| -> i32 {
+        println(format("{}{}", [str_slice(prefix, 0, str_len(prefix)), str_from(ptr_read_str(ptr_read_ptr(values)))]));
+        return 0;
+    }, null_ptr(), &mut err));
+    println(sqlite3_close(db));
+}

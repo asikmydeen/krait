@@ -1,0 +1,14 @@
+// A closure capturing an owning value must keep it alive across repeated calls.
+mod std;
+
+fn main() {
+    let prefix = str_from("row ");
+    let show = |x: i64| -> String {
+        return format("{}{}", [str_slice(prefix, 0, str_len(prefix)), int_to_str(x)]);
+    };
+    let mut i = 1;
+    while i <= 5 {
+        println(show(i));
+        i += 1;
+    }
+}
