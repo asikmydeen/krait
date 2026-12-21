@@ -192,6 +192,21 @@ if [ "$proved" -lt 5 ]; then
     fail=$((fail + 1))
 fi
 
+# Proved ranges must remove the checks: this program's checked build has no
+# overflow or bounds helpers in its body.
+total=$((total + 1))
+if "$BIN" build tests/pass/checked_arith.kr -o "$TMP/ca" --emit-c "$TMP/ca.c" >/dev/null 2>&1; then
+    body=$(sed -n '/static krait_unit krait_f_main(void)/,$p' "$TMP/ca.c")
+    if printf '%s' "$body" | grep -qE 'krait_(add|sub|mul)_i\(|krait_idx\('; then
+        echo "FAIL (checked build still emits checks for proved arithmetic)"
+        printf '%s\n' "$body" | grep -E 'krait_(add|sub|mul)_i\(|krait_idx\(' | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+else
+    echo "FAIL (could not build checked_arith)"
+    fail=$((fail + 1))
+fi
+
 # Language server: a scripted session (initialize, diagnostics, hover,
 # definition, shutdown) over real JSON-RPC framing.
 if command -v python3 >/dev/null 2>&1; then

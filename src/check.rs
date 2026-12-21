@@ -37,6 +37,8 @@ pub struct Checked {
     /// Pointer identity of `Index` expressions the range analysis proved in
     /// bounds, so the backend can omit their checks.
     pub proved_bounds: std::collections::HashSet<usize>,
+    /// Pointer identity of arithmetic expressions proved not to overflow.
+    pub proved_arith: std::collections::HashSet<usize>,
     pub structs: HashMap<String, Vec<(String, Type)>>,
     /// enum name -> variants with payload types
     pub enums: HashMap<String, Vec<(String, Vec<Type>)>>,
@@ -1438,6 +1440,7 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
 
     let mut checked = Checked {
         proved_bounds: std::collections::HashSet::new(),
+        proved_arith: std::collections::HashSet::new(),
         structs: structs.clone(),
         enums: enums.clone(),
         fns: fns.clone(),
@@ -1457,6 +1460,7 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
             let range_facts = crate::range::analyze(f);
             let range_proved = range_facts.ensures.clone();
             let proved_bounds: Vec<usize> = range_facts.in_bounds.iter().cloned().collect();
+            let proved_arith: Vec<usize> = range_facts.safe_arith.iter().cloned().collect();
             let mut ctx = FnCtx {
                 checked: &checked,
                 scopes: vec![HashMap::new()],
@@ -1529,6 +1533,7 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
             errors.extend(ctx.errors);
             checked.reports.extend(pending_reports);
             checked.proved_bounds.extend(proved_bounds);
+            checked.proved_arith.extend(proved_arith);
         }
     }
 

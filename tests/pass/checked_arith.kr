@@ -1,0 +1,11 @@
+// Every arithmetic operation and index here is within a proved range, so the
+// checked build emits no overflow or bounds checks for them.
+fn main() {
+    let mut a = [0; 4];
+    let mut i = 0;
+    while i < 4 {
+        a[i] = i * 2 + 1;
+        i = i + 1;
+    }
+    println(a[2]);
+}

@@ -1422,7 +1422,7 @@ impl<'a> CGen<'a> {
                     format!("(!({}))", c)
                 }
             },
-            ExprKind::Binary(op, l, r) => self.binary(*op, l, r, e.span)?,
+            ExprKind::Binary(op, l, r) => self.binary(*op, l, r, e.span, e as *const Expr as usize)?,
             ExprKind::Call(name, args) => self.call(name, args, e.span)?,
             ExprKind::GenericCall(name, _, _) => {
                 return Err(format!("generic call `{}` reached codegen unexpanded (line {})", name, e.span.line))
@@ -1515,7 +1515,7 @@ impl<'a> CGen<'a> {
         Ok(code)
     }
 
-    fn binary(&mut self, op: BinOp, l: &'a Expr, r: &'a Expr, span: Span) -> Result<String, String> {
+    fn binary(&mut self, op: BinOp, l: &'a Expr, r: &'a Expr, span: Span, ptr: usize) -> Result<String, String> {
         let lt = self.type_of(l);
         let rt = self.type_of(r);
         let float = lt.is_float() || rt.is_float();
@@ -1576,6 +1576,21 @@ impl<'a> CGen<'a> {
                     };
                     Ok(format!("((double)({}) {} (double)({}))", lc, sym, rc))
                 } else {
+                    // The range analysis proved this cannot overflow.
+                    if self.checked.proved_arith.contains(&ptr) {
+                        let sym = match op {
+                            BinOp::Add => "+",
+                            BinOp::Sub => "-",
+                            BinOp::Mul => "*",
+                            BinOp::Div => "/",
+                            _ => "%",
+                        };
+                        let operand_ty = if both_uint { Type::U64 } else { Type::I64 };
+                        let lc = self.expr(l, Some(&operand_ty))?;
+                        let rc = self.expr(r, Some(&operand_ty))?;
+                        let ct = if both_uint { "uint64_t" } else { "int64_t" };
+                        return Ok(format!("(({})({}) {} ({})({}))", ct, lc, sym, ct, rc));
+                    }
                     let suffix = if both_uint { "u" } else { "i" };
                     let operand_ty = if both_uint { Type::U64 } else { Type::I64 };
                     let lc = self.expr(l, Some(&operand_ty))?;

@@ -99,12 +99,18 @@ impl Interval {
             (Bound::Int(x), Bound::Int(y)) if x == y && x != 0 => x,
             _ => return TOP,
         };
-        let div_bound = |bound: Bound| match bound {
-            Bound::NegInf => Bound::NegInf,
-            Bound::PosInf => Bound::PosInf,
-            Bound::Int(v) => Bound::Int(v / d),
+        let div_bound = |bound: Bound| -> Option<Bound> {
+            match bound {
+                Bound::NegInf => Some(Bound::NegInf),
+                Bound::PosInf => Some(Bound::PosInf),
+                Bound::Int(v) => v.checked_div(d).map(Bound::Int),
+            }
         };
-        let r = Interval { lo: div_bound(a.lo), hi: div_bound(a.hi) };
+        let (lo, hi) = match (div_bound(a.lo), div_bound(a.hi)) {
+            (Some(lo), Some(hi)) => (lo, hi),
+            _ => return TOP,
+        };
+        let r = Interval { lo, hi };
         // Truncating division can swap the endpoints for a negative divisor.
         if d < 0 {
             Interval { lo: r.hi, hi: r.lo }
@@ -288,16 +294,21 @@ struct Ctx {
     returns: Vec<ReturnPoint>,
     /// Pointer identity of `Index` expressions proved in bounds.
     in_bounds: HashSet<usize>,
+    safe_arith: HashSet<usize>,
 }
 
 pub struct FnFacts {
     pub ensures: Vec<bool>,
     pub in_bounds: HashSet<usize>,
+    /// Arithmetic expressions whose result range is bounded, so the operation
+    /// cannot overflow (and division has a non-zero, non-`-1`-overflow divisor).
+    pub safe_arith: HashSet<usize>,
 }
 
 /// Proves contracts and index bounds of one function.
 pub fn analyze(f: &FnDecl) -> FnFacts {
-    let mut facts = FnFacts { ensures: vec![false; f.ensures.len()], in_bounds: HashSet::new() };
+    let mut facts =
+        FnFacts { ensures: vec![false; f.ensures.len()], in_bounds: HashSet::new(), safe_arith: HashSet::new() };
     if f.is_extern {
         return facts;
     }
@@ -312,6 +323,7 @@ pub fn analyze(f: &FnDecl) -> FnFacts {
     let mut ctx = Ctx::default();
     let final_state = an.exec_block(&f.body, st, &mut ctx);
     facts.in_bounds = ctx.in_bounds;
+    facts.safe_arith = ctx.safe_arith;
     if f.ensures.is_empty() {
         return facts;
     }
@@ -653,7 +665,7 @@ impl Analyzer {
     fn exec_stmt(&self, s: &Stmt, mut st: State, ctx: &mut Ctx) -> State {
         match &s.kind {
             StmtKind::Let { name, init, ty, .. } => {
-                self.record_bounds(init, &st, &mut ctx.in_bounds);
+                self.record_bounds_with(init, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 let iv = match ty {
                     Some(t) if !t.is_integer() => TOP,
                     _ => self.eval(init, &st).unwrap_or(TOP),
@@ -679,8 +691,8 @@ impl Analyzer {
                 st
             }
             StmtKind::Assign { target, value } => {
-                self.record_bounds(target, &st, &mut ctx.in_bounds);
-                self.record_bounds(value, &st, &mut ctx.in_bounds);
+                self.record_bounds_with(target, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
+                self.record_bounds_with(value, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 let iv = self.eval(value, &st).unwrap_or(TOP);
                 match &target.kind {
                     ExprKind::Var(n) => st.set(n, iv),
@@ -694,13 +706,13 @@ impl Analyzer {
             }
             StmtKind::Return(v) => {
                 if let Some(e) = v {
-                    self.record_bounds(e, &st, &mut ctx.in_bounds);
+                    self.record_bounds_with(e, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 }
                 ctx.returns.push(ReturnPoint { state: st.clone(), expr: v.clone() });
                 st
             }
             StmtKind::If { cond, then_block, else_block } => {
-                self.record_bounds(cond, &st, &mut ctx.in_bounds);
+                self.record_bounds_with(cond, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 let mut then_st = st.clone();
                 self.refine(&mut then_st, cond, true);
                 let after_then = self.exec_block(then_block, then_st, ctx);
@@ -722,7 +734,7 @@ impl Analyzer {
                 }
             }
             StmtKind::While { cond, body } => {
-                self.record_bounds(cond, &st, &mut ctx.in_bounds);
+                self.record_bounds_with(cond, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 // Widen what the body may write, then refine by the condition,
                 // which holds at the top of every iteration.
                 let mut body_st = st.clone();
@@ -760,7 +772,7 @@ impl Analyzer {
             }
             StmtKind::Block(inner) => self.exec_block(inner, st, ctx),
             StmtKind::Expr(e) => {
-                self.record_bounds(e, &st, &mut ctx.in_bounds);
+                self.record_bounds_with(e, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 st
             }
             StmtKind::Break | StmtKind::Continue => st,
@@ -853,7 +865,13 @@ fn collect_written_block(b: &Block, out: &mut Vec<String>) {
 impl Analyzer {
     /// Marks every `Index` expression whose index is provably within the
     /// array's static length at this point.
-    fn record_bounds(&self, e: &Expr, st: &State, out: &mut HashSet<usize>) {
+    fn record_bounds_with(
+        &self,
+        e: &Expr,
+        st: &State,
+        out: &mut HashSet<usize>,
+        safe_arith: &mut HashSet<usize>,
+    ) {
         match &e.kind {
             ExprKind::Index(base, idx) => {
                 if let Some(Type::Array(_, n)) = type_of_expr(base, st) {
@@ -869,38 +887,47 @@ impl Analyzer {
                         }
                     }
                 }
-                self.record_bounds(base, st, out);
-                self.record_bounds(idx, st, out);
+                self.record_bounds_with(base, st, out, safe_arith);
+                self.record_bounds_with(idx, st, out, safe_arith);
             }
             ExprKind::Unary(_, x)
             | ExprKind::Cast(x, _)
             | ExprKind::ArrayRepeat(x, _)
             | ExprKind::Borrow(x, _)
-            | ExprKind::Field(x, _) => self.record_bounds(x, st, out),
-            ExprKind::Binary(_, a, b) => {
-                self.record_bounds(a, st, out);
-                self.record_bounds(b, st, out);
+            | ExprKind::Field(x, _) => self.record_bounds_with(x, st, out, safe_arith),
+            ExprKind::Binary(op, a, b) => {
+                // If the result interval is exact and bounded, the operation
+                // cannot overflow and (for / and %) cannot divide by zero.
+                if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem) {
+                    if let Some(iv) = self.eval(e, st) {
+                        if !iv.is_top() {
+                            safe_arith.insert(e as *const Expr as usize);
+                        }
+                    }
+                }
+                self.record_bounds_with(a, st, out, safe_arith);
+                self.record_bounds_with(b, st, out, safe_arith);
             }
             ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => {
                 for a in args {
-                    self.record_bounds(a, st, out);
+                    self.record_bounds_with(a, st, out, safe_arith);
                 }
             }
             ExprKind::MethodCall(base, _, args) => {
-                self.record_bounds(base, st, out);
+                self.record_bounds_with(base, st, out, safe_arith);
                 for a in args {
-                    self.record_bounds(a, st, out);
+                    self.record_bounds_with(a, st, out, safe_arith);
                 }
             }
             ExprKind::CallValue(callee, args) => {
-                self.record_bounds(callee, st, out);
+                self.record_bounds_with(callee, st, out, safe_arith);
                 for a in args {
-                    self.record_bounds(a, st, out);
+                    self.record_bounds_with(a, st, out, safe_arith);
                 }
             }
             ExprKind::StructLit(_, _, fields) => {
                 for (_, v) in fields {
-                    self.record_bounds(v, st, out);
+                    self.record_bounds_with(v, st, out, safe_arith);
                 }
             }
             _ => {}

@@ -192,6 +192,16 @@ optimizations (parallelization coverage, purity-driven transformations) with
 published numbers in `benchmarks/results.json`.
 **Verified by:** the benchmark table, re-measured on every change.
 
+Progress:
+- [x] overflow-check elision: arithmetic whose result range is proved bounded
+      is emitted as plain C arithmetic (tests/pass/checked_arith.kr compiles to
+      no overflow or bounds helpers, enforced by tests/run.sh)
+- [x] the harness measures the default checked build next to the fast and
+      optimized ones: checked is at C parity on loop_sum/mandelbrot/sieve and
+      1.4x on the call-heavy fib
+- [ ] wider parallelization coverage (e.g. disjoint array writes `a[i] = ...`)
+- [ ] keep recording results for every change
+
 ## Analysis inputs
 
 - `research/rattle/` is a sparse, blobless clone of

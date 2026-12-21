@@ -361,8 +361,8 @@ pure, self-recursive functions, and `--parallel` to run independent loops on
 several threads (both described below).
 
 By default both check contracts and array bounds at run time, and integer
-overflow is an error. Array bounds checks are omitted when the range analysis
-has proved the index within the array's static length. `--no-check` turns contracts and bounds checks off and
+overflow is an error. Array bounds checks and integer overflow checks are
+omitted when the range analysis has proved them unnecessary. `--no-check` turns contracts and bounds checks off and
 makes integer overflow wrap instead (the C backend also compiles with
 `-fwrapv` so signed overflow stays defined); division by zero is still
 checked. `tests/run.sh` runs every test program through both backends and
