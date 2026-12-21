@@ -191,6 +191,7 @@ impl<'a> FnCtx<'a> {
                     Type::Named(n) => match self.checked.structs.get(&n).and_then(|fs| {
                         fs.iter().find(|(f, _)| f == field).map(|(_, t)| t.clone())
                     }) {
+                        Some(Type::Ref(inner, _)) => *inner,
                         Some(t) => t,
                         None => {
                             self.err(e.span, format!("struct `{}` has no field `{}`", n, field));
@@ -387,7 +388,11 @@ impl<'a> FnCtx<'a> {
                         let fields = self.checked.structs.get(&n).cloned();
                         match fields {
                             Some(fs) => match fs.iter().find(|(fname, _)| fname == field) {
-                                Some((_, ty)) => ty.clone(),
+                                Some((_, ty)) => match ty {
+                                    // Reading a reference field yields its referent.
+                                    Type::Ref(inner, _) => (**inner).clone(),
+                                    other => other.clone(),
+                                },
                                 None => {
                                     self.err(e.span, format!("struct `{}` has no field `{}`", n, field));
                                     Type::Never
@@ -422,10 +427,34 @@ impl<'a> FnCtx<'a> {
                     }
                     Some(decl) => {
                         for (fname, fexpr) in fields {
-                            let ft = self.expr(fexpr);
-                            match decl.iter().find(|(n, _)| n == fname) {
-                                Some((_, ty)) => self.unify(&ft, ty, fexpr.span, "struct field"),
-                                None => self.err(fexpr.span, format!("struct `{}` has no field `{}`", name, fname)),
+                            let field_ty = decl.iter().find(|(n, _)| n == fname).map(|(_, t)| t.clone());
+                            match (&fexpr.kind, &field_ty) {
+                                (ExprKind::Borrow(place, is_mut), Some(Type::Ref(inner, want_mut))) => {
+                                    if *want_mut && !*is_mut {
+                                        self.err(fexpr.span, format!("field `{}`: expected `&mut {}`, found `&{}`", fname, inner, inner));
+                                    }
+                                    self.borrow_place(place, *is_mut, fexpr.span);
+                                    let place_ty = self.place_expr(place);
+                                    self.unify(&place_ty, inner, place.span, &format!("struct field `{}`", fname));
+                                    if let Some(root) = root_name(place) {
+                                        let root = root.to_string();
+                                        self.add_borrow(&root, *is_mut);
+                                    }
+                                }
+                                (_, Some(Type::Ref(..))) => {
+                                    self.err(
+                                        fexpr.span,
+                                        format!("field `{}` is a reference: pass `&place` or `&mut place`", fname),
+                                    );
+                                    self.expr(fexpr);
+                                }
+                                _ => {
+                                    let ft = self.expr(fexpr);
+                                    match &field_ty {
+                                        Some(ty) => self.unify(&ft, ty, fexpr.span, "struct field"),
+                                        None => self.err(fexpr.span, format!("struct `{}` has no field `{}`", name, fname)),
+                                    }
+                                }
                             }
                         }
                         for (fname, _) in &decl {
@@ -1182,11 +1211,11 @@ impl<'a> FnCtx<'a> {
                     }
                     ExprKind::Field(base, field) => {
                         let bt = self.place_expr(base);
-                        let ft = match bt {
+                        let ft = match &bt {
                             Type::Named(n) => self
                                 .checked
                                 .structs
-                                .get(&n)
+                                .get(n)
                                 .and_then(|fs| fs.iter().find(|(f, _)| f == field).map(|(_, t)| t.clone()))
                                 .unwrap_or(Type::Never),
                             Type::Never => Type::Never,
@@ -1195,8 +1224,22 @@ impl<'a> FnCtx<'a> {
                                 Type::Never
                             }
                         };
-                        self.unify(&vt, &ft, value.span, "assignment");
-                        self.require_mutable_root(base);
+                        match ft {
+                            Type::Ref(inner, false) => {
+                                self.err(
+                                    s.span,
+                                    format!("cannot assign through shared reference field `{}`", field),
+                                );
+                            }
+                            Type::Ref(inner, true) => {
+                                // Writing through the reference does not mutate the struct itself.
+                                self.unify(&vt, &inner, value.span, "assignment through reference field");
+                            }
+                            other => {
+                                self.unify(&vt, &other, value.span, "assignment");
+                                self.require_mutable_root(base);
+                            }
+                        }
                     }
                     _ => self.err(target.span, "invalid assignment target".to_string()),
                 }
@@ -1698,12 +1741,6 @@ pub fn check(
                     }
                     seen.push(fname.clone());
                     validate_type(fty, &s.name, s.span, &mut errors);
-                    if contains_ref(fty) {
-                        errors.push(CheckError {
-                            span: s.span,
-                            msg: format!("struct `{}` field `{}`: references in structs are not supported yet", s.name, fname),
-                        });
-                    }
                     if s.is_extern && !is_ffi_scalar(fty) {
                         errors.push(CheckError {
                             span: s.span,

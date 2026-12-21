@@ -384,7 +384,11 @@ Progress:
 - [x] `&mut dyn Trait` let bindings: the dyn value is stored in a hidden
       variable of the scope, and the (possibly mutated) value is copied back
       into the original place when the scope ends - tests/pass/dyn_mut_let.kr
-- [ ] References inside structs, with lifetimes
+- [x] References inside structs: `struct Cursor { data: &Vec<i64>, start: i64 }`
+      and `struct Acc { total: &mut i64 }`, with lexical borrows, auto-deref on
+      field reads, writes through `&mut` fields and method calls on reference
+      fields - tests/pass/refs_in_structs.kr.
+      Explicit lifetime annotations are not implemented; borrows are lexical.
 - [x] More std: `file_size`, `is_file`, `is_dir`; `std::json` subset (escape,
       quote, object, parse into a JsonObject) - tests/pass/std_json.kr
 - [x] Documentation generator: `///` item docs and `//!` module docs,

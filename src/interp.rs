@@ -316,6 +316,14 @@ fn monotonic_ms() -> i64 {
     START.get_or_init(std::time::Instant::now).elapsed().as_millis() as i64
 }
 
+/// Reading a field that holds a reference yields the referent.
+fn deref_value(v: Value) -> Value {
+    match v {
+        Value::Ref(cell) => cell.borrow().clone(),
+        other => other,
+    }
+}
+
 fn str_of(v: &Value) -> Option<&str> {
     match v {
         Value::Str(s) | Value::OwnedStr(s) => Some(s.as_str()),
@@ -348,16 +356,20 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
 /// If `v` is a `Vec`-like struct (a struct whose `buf` field is a Buffer),
 /// returns its shared element storage.
 fn vec_storage(v: &Value) -> Option<Rc<RefCell<Vec<Value>>>> {
-    if let Value::Struct(_, fields) = v {
-        for (k, val) in fields {
-            if k == "buf" {
-                if let Value::Buffer(b) = val {
-                    return Some(b.clone());
+    match v {
+        Value::Ref(cell) => vec_storage(&cell.borrow()),
+        Value::Struct(_, fields) => {
+            for (k, val) in fields {
+                if k == "buf" {
+                    if let Value::Buffer(b) = val {
+                        return Some(b.clone());
+                    }
                 }
             }
+            None
         }
+        _ => None,
     }
-    None
 }
 
 /// The logical length of a `Vec`-like struct (its `len` field), which may be
@@ -1044,7 +1056,7 @@ impl<'a> Interp<'a> {
                         Value::Struct(_, fields) => fields
                             .iter()
                             .find(|(k, _)| k == field)
-                            .map(|(_, v)| v.clone())
+                            .map(|(_, v)| deref_value(v.clone()))
                             .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field))),
                         other => Err(self.err(
                             e.span,
@@ -1058,7 +1070,7 @@ impl<'a> Interp<'a> {
                     Value::Struct(_, fields) => fields
                         .into_iter()
                         .find(|(k, _)| k == field)
-                        .map(|(_, v)| v)
+                        .map(|(_, v)| deref_value(v))
                         .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field))),
                     other => Err(self.err(
                         e.span,
@@ -1077,7 +1089,18 @@ impl<'a> Interp<'a> {
                 for (fname, fty) in &decl {
                     let fe = fields.iter().find(|(k, _)| k == fname);
                     let raw = match fe {
-                        Some((_, ex)) => self.eval(ex, env)?,
+                        Some((_, ex)) => {
+                            if let (ExprKind::Borrow(place, m), Type::Ref(..)) = (&ex.kind, fty) {
+                                let v = self.eval(place, env)?;
+                                let cell = Rc::new(RefCell::new(v));
+                                if *m {
+                                    env.pending.push((place.as_ref(), cell.clone()));
+                                }
+                                Value::Ref(cell)
+                            } else {
+                                self.eval(ex, env)?
+                            }
+                        }
                         None => {
                             return Err(self.err(e.span, ErrorKind::Type, format!("missing field `{}`", fname)));
                         }
@@ -1638,30 +1661,34 @@ impl<'a> Interp<'a> {
         // `v[i] = x` where v is a Vec-like struct: the elements live in a
         // shared Buffer, so the write goes through the buffer's cell.
         if let ExprKind::Index(base, idx) = &target.kind {
-            if matches!(base.kind, ExprKind::Var(_)) {
-                if let Some(root) = root_name(base) {
-                    let storage = match env.get(root) {
-                        Some(v @ Value::Struct(..)) => vec_storage(v),
-                        Some(Value::Ref(cell)) => vec_storage(&cell.borrow()),
-                        _ => None,
-                    };
-                    if let Some(buf) = storage {
-                        let i = self.eval(idx, env)?;
-                        let i = i.as_int().ok_or_else(|| {
-                            self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string())
-                        })?;
-                        let mut items = buf.borrow_mut();
-                        if i < 0 || (i as usize) >= items.len() {
-                            return Err(self.err(
-                                target.span,
-                                ErrorKind::Bounds,
-                                format!("index {} out of bounds for array of length {}", i, items.len()),
-                            ));
-                        }
-                        items[i as usize] = value;
-                        return Ok(());
-                    }
+            // Only Vec-like structs take this path. Variables are inspected by
+            // reference so that plain array writes stay O(1) instead of
+            // cloning the container.
+            let storage = match &base.kind {
+                ExprKind::Var(root) => match env.get(root) {
+                    Some(v) => vec_storage(v),
+                    None => None,
+                },
+                _ => {
+                    let container = self.eval(base, env).unwrap_or(Value::Unit);
+                    vec_storage(&container)
                 }
+            };
+            if let Some(buf) = storage {
+                let i = self.eval(idx, env)?;
+                let i = i
+                    .as_int()
+                    .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
+                let mut items = buf.borrow_mut();
+                if i < 0 || (i as usize) >= items.len() {
+                    return Err(self.err(
+                        target.span,
+                        ErrorKind::Bounds,
+                        format!("index {} out of bounds for array of length {}", i, items.len()),
+                    ));
+                }
+                items[i as usize] = value;
+                return Ok(());
             }
         }
         let root = match root_name(target) {
@@ -1675,8 +1702,14 @@ impl<'a> Interp<'a> {
         match cell {
             None => {
                 let place = self.lvalue(target, env)?;
-                *place = value;
-                Ok(())
+                if let Value::Ref(inner) = place {
+                    let inner = inner.clone();
+                    *inner.borrow_mut() = value;
+                    Ok(())
+                } else {
+                    *place = value;
+                    Ok(())
+                }
             }
             Some(cell) => {
                 let steps = self.path_steps(target, env)?;
@@ -1689,6 +1722,13 @@ impl<'a> Interp<'a> {
     }
 
     fn apply_steps(&self, cur: &mut Value, steps: &[Step], value: Value, span: Span) -> Result<(), RuntimeError> {
+        if let Value::Ref(cell) = cur {
+            // Writing through a reference field updates the referent.
+            let mut inner = cell.borrow().clone();
+            self.apply_steps(&mut inner, steps, value, span)?;
+            *cell.borrow_mut() = inner;
+            return Ok(());
+        }
         match steps.first() {
             None => {
                 *cur = value;

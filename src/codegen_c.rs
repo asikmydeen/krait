@@ -71,6 +71,24 @@ fn type_from_name(name: &str) -> Type {
 }
 
 impl TypeRegistry {
+    /// Entity names this type's C declaration needs declared first.
+    /// Pointers refer to their pointee's typedef, so Refs recurse.
+    fn deps_of(&mut self, t: &Type) -> Vec<String> {
+        match t {
+            Type::Ref(inner, _) => self.deps_of(inner),
+            Type::Array(..) | Type::Fn(..) => vec![self.ctype(t)],
+            Type::Named(n) => vec![format!("krait_s_{}", mangle(n))],
+            Type::Tuple(items) => {
+                let mut deps = Vec::new();
+                for it in items {
+                    deps.extend(self.deps_of(it));
+                }
+                deps
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn add(&mut self, name: String, code: String, deps: Vec<String>) {
         if self.index.contains_key(&name) {
             return;
@@ -355,7 +373,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
                     let _ = writeln!(fields, "    {} {};", abi_ctype(fty), fname);
                 } else {
                     let ct = gen.reg.ctype(fty);
-                    deps.push(ct.clone());
+                    deps.extend(gen.reg.deps_of(fty));
                     let _ = writeln!(fields, "    {} v_{};", ct, fname);
                 }
             }
@@ -1381,7 +1399,10 @@ impl<'a> CGen<'a> {
                     .structs
                     .get(&n)
                     .and_then(|fs| fs.iter().find(|(f, _)| f == field))
-                    .map(|(_, t)| t.clone())
+                    .map(|(_, t)| match t {
+                        Type::Ref(inner, _) => (**inner).clone(),
+                        other => other.clone(),
+                    })
                     .unwrap_or(Type::Never),
                 Type::Tuple(items) => field
                     .parse::<usize>()
@@ -1990,13 +2011,30 @@ impl<'a> CGen<'a> {
             }
             ExprKind::Field(base, field) => {
                 let bt = self.type_of(base);
+                // Is the field itself a reference? Then reading/writing it goes
+                // through the pointer stored in the struct.
+                let is_ref_field = match &bt {
+                    Type::Named(n) => self
+                        .checked
+                        .structs
+                        .get(n)
+                        .and_then(|fs| fs.iter().find(|(f, _)| f == field))
+                        .map(|(_, t)| matches!(t, Type::Ref(..)))
+                        .unwrap_or(false),
+                    _ => false,
+                };
                 let base_code = self.lvalue(base)?;
-                match bt {
-                    Type::Tuple(_) => Ok(format!("({}).f{}", base_code, field)),
+                let place = match bt {
+                    Type::Tuple(_) => format!("({}).f{}", base_code, field),
                     Type::Named(n) if self.extern_structs.contains(&n) => {
-                        Ok(format!("({}).{}", base_code, field))
+                        format!("({}).{}", base_code, field)
                     }
-                    _ => Ok(format!("({}).v_{}", base_code, field)),
+                    _ => format!("({}).v_{}", base_code, field),
+                };
+                if is_ref_field {
+                    Ok(format!("(*({}))", place))
+                } else {
+                    Ok(place)
                 }
             }
             _ => Err(format!("invalid assignment target at line {}", e.span.line)),

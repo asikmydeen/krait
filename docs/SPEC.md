@@ -126,8 +126,12 @@ Rules:
 - Local bindings may hold references: `let r = &mut x;` borrows `x` until the
   end of `r`'s scope. While borrowed, `x` cannot be read, written or borrowed
   again (a second `&mut`, or `&mut` while shared, is an error).
-- References still cannot appear in struct fields, array elements or return
-  types, and there are no lifetime annotations yet.
+- Struct fields may hold references (`struct Cursor { data: &Vec<i64> }`).
+  Constructing one with `&place` / `&mut place` starts a lexical borrow lasting
+  until the end of the enclosing scope; reading a reference field reads the
+  referent, and assigning through a `&mut` field writes to it. References
+  still cannot appear in array elements or return types, and there are no
+  explicit lifetime annotations yet.
 
 ## 6. Enums and matching
 
@@ -652,7 +656,26 @@ preserving short-circuit evaluation.
 
 ## 23. Not implemented yet
 
-Stored references and lifetimes, pointer types, `&dyn` references,
-closures, `for` loops, concurrency in the language, FFI, printing aggregates
-from the C backend, general heap containers, and any form of static proof of
-contracts beyond constant evaluation.
+- **Lifetimes**: borrows are lexical (they end at the end of the reference's
+  scope, not at its last use); no explicit lifetime annotations; references
+  cannot be returned or stored in array elements; references in structs are
+  checked at the scope where they are created.
+- **Traits**: no associated types or constants; generic trait objects
+  (`dyn Trait<T>`) are not supported; `dyn` values cannot be compared; no
+  printing restrictions beyond the C backend's formatting.
+- **Types**: no unions, no explicit pointer types in the language (FFI uses
+  `Ptr`), no generics on traits or on enums' methods beyond implementations,
+  no `impl` for primitive numeric types (only `String`).
+- **Memory**: reference counting frees values at scope exit and for dropped
+  temporaries, but temporaries on the right-hand side of `&&` / `||` are not
+  hoisted (they stay alive until the program ends); there are no user-defined
+  destructors.
+- **Concurrency**: `spawn`/`join` exist, but the checker does not prevent data
+  races on shared heap handles; the interpreter runs spawned closures
+  immediately.
+- **Packages**: path dependencies only (no registry, no transitive
+  dependencies).
+- **Verification**: contracts are proved by interval analysis plus a small
+  linear-arithmetic prover; no SMT backend, no mechanized soundness proof.
+- **Targets**: cross-compiling to Linux from macOS needs a Linux toolchain;
+  running the non-native macOS architecture needs Rosetta.

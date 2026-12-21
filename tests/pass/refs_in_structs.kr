@@ -1,0 +1,66 @@
+mod std;
+
+struct Cursor {
+    data: &std::vec::Vec<i64>,
+    start: i64,
+}
+
+fn sum_from(c: &Cursor) -> i64 {
+    let mut s = 0;
+    let mut i = c.start;
+    while i < len(c.data) {
+        s = s + c.data[i];
+        i = i + 1;
+    }
+    return s;
+}
+
+struct Acc {
+    total: &mut i64,
+}
+
+impl Acc {
+    fn add(&mut self, x: i64) {
+        self.total = self.total + x;
+    }
+}
+
+struct MutCursor {
+    data: &mut std::vec::Vec<i64>,
+}
+
+fn bump_all(mc: &mut MutCursor) {
+    let mut i = 0;
+    while i < len(mc.data) {
+        mc.data[i] = mc.data[i] + 1;
+        i = i + 1;
+    }
+}
+
+fn main() {
+    let mut v = std::vec::new<i64>(4, 0);
+    v.push(1);
+    v.push(2);
+    v.push(3);
+    {
+        let c = Cursor { data: &v, start: 1 };
+        println(sum_from(&c));
+    }
+    println(len(v));
+
+    let mut total = 0;
+    {
+        let mut acc = Acc { total: &mut total };
+        acc.add(10);
+        acc.add(5);
+        println(acc.total);
+    }
+    println(total);
+
+    {
+        let mut mc = MutCursor { data: &mut v };
+        bump_all(&mut mc);
+    }
+    println(v[0] + v[1] + v[2]);
+    println(total);
+}

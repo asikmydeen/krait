@@ -35,9 +35,10 @@ than a machine-checked proof, and it is the honest description.
 - **Fast mode (`--no-check`)** removes bounds, overflow and contract checks
   and makes overflow wrap. Programs built that way can corrupt memory; they
   are for benchmarks and trusted input only.
-- **The borrow checker is lexical and shallow**: references cannot be stored
-  in structs, returned, or given lifetimes. Borrows end at the end of the
-  reference's scope, not at its last use.
+- **The borrow checker is lexical and shallow**: references can be stored in
+  struct fields, but they cannot be returned or given explicit lifetimes, and
+  a borrow ends at the end of the reference's scope rather than at its last
+  use. A struct literal containing `&x` borrows `x` for the enclosing scope.
 - **Trait objects (`dyn Trait`) are a closed-world tagged union** in the C
   backend: only types implementing the trait in the same program can be stored
   in one. They cannot be compared. `&dyn Trait` parameters and locals coerce a
