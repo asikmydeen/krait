@@ -1035,15 +1035,16 @@ impl<'a> CGen<'a> {
             },
             ExprKind::MethodCall(base, method, _) => {
                 let bt = self.type_of(base);
-                match bt {
-                    Type::Named(n) => self
-                        .checked
-                        .fns
-                        .get(&format!("{}::{}", n, method))
-                        .map(|sig| sig.ret.clone())
-                        .unwrap_or(Type::Never),
-                    _ => Type::Never,
-                }
+                let type_name = match bt {
+                    Type::Named(n) => n,
+                    Type::String | Type::Str => "String".to_string(),
+                    _ => return Type::Never,
+                };
+                self.checked
+                    .fns
+                    .get(&format!("{}::{}", type_name, method))
+                    .map(|sig| sig.ret.clone())
+                    .unwrap_or(Type::Never)
             }
             ExprKind::Unary(_, inner) => {
                 let t = self.type_of(inner);
@@ -1672,6 +1673,7 @@ impl<'a> CGen<'a> {
                 let bt = self.type_of(base);
                 let type_name = match &bt {
                     Type::Named(n) => n.clone(),
+                    Type::String | Type::Str => "String".to_string(),
                     other => {
                         return Err(format!("type `{}` has no methods (line {})", other, e.span.line))
                     }
@@ -1685,9 +1687,48 @@ impl<'a> CGen<'a> {
                     .ok_or_else(|| format!("type `{}` has no method `{}`", type_name, method))?;
                 let mut parts = Vec::new();
                 match sig.params.first() {
-                    Some(Type::Ref(..)) => {
-                        let place = self.lvalue(base)?;
-                        parts.push(format!("(&{})", place));
+                    Some(Type::Ref(_, want_mut)) => {
+                        let is_place = matches!(base.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..));
+                        if is_place || *want_mut {
+                            let place = self.lvalue(base)?;
+                            parts.push(format!("(&{})", place));
+                        } else {
+                            // A temporary receiver has no address to lend, so call a
+                            // by-value wrapper that evaluates it exactly once.
+                            let helper = format!("krait_tmp_{}", mangle(&fn_name));
+                            if self.emitted_call_helpers.insert(helper.clone()) {
+                                let mut wparams = vec![format!("{} recv", self.reg.ctype(&bt))];
+                                let mut wargs = vec!["&recv".to_string()];
+                                for (i, t) in sig.params.iter().enumerate().skip(1) {
+                                    wparams.push(format!("{} a{}", self.reg.ctype(t), i));
+                                    wargs.push(format!("a{}", i));
+                                }
+                                let ret_c = self.reg.ctype(&sig.ret);
+                                let code = format!(
+                                    "static {} {}({}) {{ return {}({}); }}\n",
+                                    ret_c,
+                                    helper,
+                                    wparams.join(", "),
+                                    self.fn_c(&fn_name),
+                                    wargs.join(", ")
+                                );
+                                self.closures.push_str(&code);
+                            }
+                            let receiver = self.expr(base, Some(&bt))?;
+                            // The wrapper takes the receiver first.
+                            let mut call_parts = vec![receiver];
+                            call_parts.extend(parts.clone());
+                            parts = call_parts;
+                            // And the call itself is the wrapper.
+                            let mut tail = Vec::new();
+                            for (i, a) in args.iter().enumerate() {
+                                let pt = sig.params.get(i + 1).cloned().unwrap_or(Type::Never);
+                                let at = self.type_of(a);
+                                let c = self.expr(a, Some(&pt))?;
+                                tail.push(self.coerce(c, &at, &pt));
+                            }
+                            return Ok(format!("{}({})", helper, [parts[0].clone()].into_iter().chain(tail).collect::<Vec<_>>().join(", ")));
+                        }
                     }
                     _ => {
                         let c = self.expr(base, Some(&bt))?;

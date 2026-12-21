@@ -18,7 +18,7 @@ fn main() {
     }
 
     let text = file_read(path);
-    let words = std::str::split(text, " ");
+    let words = text.split(" ");
     let mut counts = std::map::new();
     let mut i = 0;
     while i < words.len() {

@@ -64,7 +64,7 @@ fi
 total=$((total + 1))
 ABS_BIN="$PWD/target/release/krait"
 ROOT_DIR="$PWD"
-printf 'mod std;\n\nfn main() {\n    let parts = std::str::split(str_from("a,b,c"), ",");\n    println(parts.len());\n}\n' > "$TMP/path_prog.kr"
+printf 'mod std;\n\nfn main() {\n    let parts = str_from("a,b,c").split(",");\n    println(parts.len());\n}\n' > "$TMP/path_prog.kr"
 out=$(cd "$TMP" && KRAIT_PATH="$ROOT_DIR" "$ABS_BIN" run path_prog.kr 2>&1)
 if [ "$out" != "3" ]; then
     echo "FAIL (KRAIT_PATH): $out"

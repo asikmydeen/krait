@@ -286,6 +286,10 @@ Progress:
   `std::set` followed the same pattern. Method-call arguments now go through
   the same borrow machinery as plain calls.
 
+- `std::str` migrated to `String` methods (`impl String`), with `join` moved to
+  `Vec<String>`. Impls now work on the builtin `String` type, and temporary
+  method receivers are supported by a by-value wrapper in the C backend.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

@@ -1,10 +1,10 @@
 mod std;
 
 fn main() {
-    let parts = std::str::split(str_from("a,b,,c"), ",");
+    let parts = (str_from("a,b,,c")).split(",");
     println(parts.len());
-    println(std::str::join(&parts, "|"));
-    println(std::str::replace(str_from("one two two"), "two", "2"));
+    println(parts.join("|"));
+    println((str_from("one two two")).replace("two", "2"));
 
     let mut nums = std::vec::new<i64>(2, 0);
     nums.push(3);

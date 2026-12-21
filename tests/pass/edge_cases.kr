@@ -21,10 +21,10 @@ fn main() {
     println(str_find(s, ""));
 
     // Splitting: empty fields and an empty separator
-    let parts = std::str::split(str_from("a,,b"), ",");
+    let parts = (str_from("a,,b")).split(",");
     println(parts.len());
-    println(std::str::join(&parts, "-"));
-    let chars = std::str::split(str_from("abc"), "");
+    println(parts.join("-"));
+    let chars = (str_from("abc")).split("");
     println(chars.len());
 
     // Arrays of structs and of enums

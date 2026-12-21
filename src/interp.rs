@@ -798,6 +798,8 @@ impl<'a> Interp<'a> {
                 let type_name = match &base_val {
                     Value::Struct(n, _) => n.clone(),
                     Value::Enum(n, _, _) => n.clone(),
+                    Value::OwnedStr(_) | Value::Str(_) => "String".to_string(),
+                    Value::Buffer(_) => "Buffer".to_string(),
                     other => {
                         return Err(self.err(
                             e.span,

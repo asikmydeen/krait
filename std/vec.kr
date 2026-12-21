@@ -212,3 +212,18 @@ impl Vec<i64> {
         return acc;
     }
 }
+
+impl Vec<String> {
+    fn join(&self, sep: str) -> String {
+        let mut out = str_new();
+        let mut i = 0;
+        while i < self.len() {
+            if i > 0 {
+                out = str_concat(out, str_from(sep));
+            }
+            out = str_concat(out, self.get(i));
+            i = i + 1;
+        }
+        return out;
+    }
+}

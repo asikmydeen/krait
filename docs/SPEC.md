@@ -185,6 +185,8 @@ fn main() {
 - Impl blocks may be generic (`impl<T> Vec<T> { ... }`): each method is
   instantiated for every specialization of the type, so `v.push(x)` needs no
   explicit type arguments. Generic *trait* impls are not supported yet.
+- `impl` also works on the builtin `String` type; `str` values can call the
+  same methods.
 ### Traits
 
 ```krait

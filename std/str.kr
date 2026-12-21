@@ -1,105 +1,94 @@
 // String utilities built on the heap string and Vec<T>.
 // The std library is ordinary Krait code, not compiler builtins.
 
-fn split(s: String, sep: str) -> std::vec::Vec<String> {
-    let mut out = std::vec::new<String>(4, str_new());
-    if len(sep) == 0 {
-        // An empty separator would match forever: the whole string is one part.
-        let mut one = std::vec::new<String>(1, str_new());
-        one.push(str_slice(s, 0, str_len(s)));
-        return one;
-    }
-    let n = str_len(s);
-    let mut start = 0;
-    while start <= n {
-        let rest = str_slice(s, start, n);
-        let found = str_find(rest, sep);
-        let mut end = n;
-        if found >= 0 {
-            end = start + found;
+impl String {
+    fn split(&self, sep: str) -> std::vec::Vec<String> {
+        let mut out = std::vec::new<String>(4, str_new());
+        if len(sep) == 0 {
+            // An empty separator would match forever: the whole string is one part.
+            let mut one = std::vec::new<String>(1, str_new());
+            one.push(str_slice(self, 0, str_len(self)));
+            return one;
         }
-        out.push(str_slice(s, start, end));
-        if found < 0 {
-            start = n + 1;
-        } else {
-            start = end + len(sep);
+        let n = str_len(self);
+        let mut start = 0;
+        while start <= n {
+            let rest = str_slice(self, start, n);
+            let found = str_find(rest, sep);
+            let mut end = n;
+            if found >= 0 {
+                end = start + found;
+            }
+            out.push(str_slice(self, start, end));
+            if found < 0 {
+                start = n + 1;
+            } else {
+                start = end + len(sep);
+            }
         }
+        return out;
     }
-    return out;
-}
 
-fn join(parts: &std::vec::Vec<String>, sep: str) -> String {
-    let mut out = str_new();
-    let mut i = 0;
-    while i < parts.len() {
-        if i > 0 {
-            out = str_concat(out, str_from(sep));
+    fn replace(&self, from: str, to: str) -> String {
+        let mut out = str_new();
+        let mut i = 0;
+        let n = str_len(self);
+        while i < n {
+            let rest = str_slice(self, i, n);
+            let found = str_find(rest, from);
+            if found < 0 {
+                out = str_concat(out, rest);
+                i = n;
+            } else if found == 0 {
+                out = str_concat(out, str_from(to));
+                i = i + len(from);
+            } else {
+                out = str_concat(out, str_slice(self, i, i + found));
+                i = i + found;
+            }
         }
-        out = str_concat(out, parts.get(i));
-        i = i + 1;
+        return out;
     }
-    return out;
-}
 
-fn replace(s: String, from: str, to: str) -> String {
-    let mut out = str_new();
-    let mut i = 0;
-    let n = str_len(s);
-    while i < n {
-        let rest = str_slice(s, i, n);
-        let found = str_find(rest, from);
-        if found < 0 {
-            out = str_concat(out, rest);
-            i = n;
-        } else if found == 0 {
-            out = str_concat(out, str_from(to));
-            i = i + len(from);
-        } else {
-            out = str_concat(out, str_slice(s, i, i + found));
-            i = i + found;
+    fn starts_with(&self, prefix: str) -> bool {
+        if str_len(self) < len(prefix) {
+            return false;
         }
+        return str_eq(str_slice(self, 0, len(prefix)), str_from(prefix));
     }
-    return out;
-}
 
-fn starts_with(s: String, prefix: str) -> bool {
-    if str_len(s) < len(prefix) {
-        return false;
+    fn ends_with(&self, suffix: str) -> bool {
+        let n = str_len(self);
+        if n < len(suffix) {
+            return false;
+        }
+        return str_eq(str_slice(self, n - len(suffix), n), str_from(suffix));
     }
-    return str_eq(str_slice(s, 0, len(prefix)), str_from(prefix));
-}
 
-fn ends_with(s: String, suffix: str) -> bool {
-    let n = str_len(s);
-    if n < len(suffix) {
-        return false;
+    fn repeat(&self, n: i64) -> String {
+        let mut out = str_new();
+        let mut i = 0;
+        while i < n {
+            out = str_concat(out, str_slice(self, 0, str_len(self)));
+            i = i + 1;
+        }
+        return out;
     }
-    return str_eq(str_slice(s, n - len(suffix), n), str_from(suffix));
-}
 
-fn repeat(s: String, n: i64) -> String {
-    let mut out = str_new();
-    let mut i = 0;
-    while i < n {
-        out = str_concat(out, str_slice(s, 0, str_len(s)));
-        i = i + 1;
+    fn pad_left(&self, width: i64, fill: str) -> String {
+        let n = str_len(self);
+        if n >= width || len(fill) == 0 {
+            return str_slice(self, 0, n);
+        }
+        let needed = width - n;
+        let mut pad = str_new();
+        while str_len(pad) < needed {
+            pad = str_concat(pad, str_from(fill));
+        }
+        return str_concat(str_slice(pad, 0, needed), str_slice(self, 0, n));
     }
-    return out;
-}
 
-fn pad_left(s: String, width: i64, fill: str) -> String {
-    let n = str_len(s);
-    if n >= width || len(fill) == 0 {
-        return str_slice(s, 0, n);
+    fn lines(&self) -> std::vec::Vec<String> {
+        return self.split("\n");
     }
-    let needed = width - n;
-    let mut pad = str_new();
-    while str_len(pad) < needed {
-        pad = str_concat(pad, str_from(fill));
-    }
-    return str_concat(str_slice(pad, 0, needed), str_slice(s, 0, n));
-}
-
-fn lines(s: String) -> std::vec::Vec<String> {
-    return split(s, "\n");
 }

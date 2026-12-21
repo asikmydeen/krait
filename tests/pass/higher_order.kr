@@ -26,7 +26,7 @@ fn main() {
         println(x * x);
     });
 
-    println(std::str::starts_with(str_from("krait"), "kr"));
-    println(std::str::ends_with(str_from("krait"), "it"));
-    println(std::str::repeat(str_from("ab"), 3));
+    println((str_from("krait")).starts_with("kr"));
+    println((str_from("krait")).ends_with("it"));
+    println((str_from("ab")).repeat(3));
 }

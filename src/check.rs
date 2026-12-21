@@ -869,6 +869,8 @@ impl<'a> FnCtx<'a> {
         let bt = self.place_expr(base);
         let type_name = match &bt {
             Type::Named(n) => n.clone(),
+            // String methods also apply to borrowed str literals.
+            Type::String | Type::Str => "String".to_string(),
             Type::Never => String::new(),
             other => {
                 self.err(span, format!("type `{}` has no methods", other));
