@@ -1,0 +1,22 @@
+mod std;
+
+fn main() {
+    let p = str_from("a/b/c.txt");
+    println(std::path::basename(&p));
+    println(std::path::dirname(&p));
+    println(std::path::extension(&p));
+    let dir = str_from("a/b");
+    let file = str_from("d.kr");
+    println(std::path::join(&dir, &file));
+    let root = str_from("/tmp");
+    println(std::path::join(&root, &file));
+    println(std::path::basename(&str_from("plain")));
+
+    let lines = std::fs::read_lines("examples/sample.txt");
+    println(std::vec::len<String>(&lines));
+    println(std::vec::get<String>(&lines, 0));
+    let ok = std::fs::write_lines("/tmp/krait_lines.txt", &lines);
+    println(ok);
+    let again = std::fs::read_lines("/tmp/krait_lines.txt");
+    println(std::vec::len<String>(&again));
+}

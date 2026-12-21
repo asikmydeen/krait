@@ -1,0 +1,10 @@
+// Filesystem conveniences over the IO builtins.
+
+fn read_lines(path: str) -> std::vec::Vec<String> {
+    return std::str::lines(file_read(path));
+}
+
+fn write_lines(path: str, lines: &std::vec::Vec<String>) -> bool {
+    let text = std::str::join(lines, "\n");
+    return file_write(path, text);
+}
