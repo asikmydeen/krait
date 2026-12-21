@@ -157,8 +157,11 @@ fn area(s: Shape) -> f64 {
 - Variants may carry payloads; `Shape::Circle(2.0)` constructs a value and a
   zero-payload variant can be written bare (`Shape::Empty`).
 - `match` is a statement. Patterns are `Enum::Variant`, `Enum::Variant(a, b)`
-  (binding the payload by value), a literal (`0`, `-1`, `true`, `"text"`) or
-  `_`. Arms are tried in order and each has a braced body.
+  (binding the payload by value), a literal (`0`, `-1`, `true`, `"text"`), `_`,
+  or alternatives joined with `|` (`Shape::Circle(r) | Shape::Square(r)`, `0 |
+  2 | 4`, `"yes" | "true"`). Arms are tried in order and each has a braced
+  body. Alternatives of an or-pattern must bind the same names with the same
+  types.
 - Matching works on enums and on integer, bool, `str` and `String` values.
   Scalar matches must be exhaustive via a `_` arm (a bool is exhausted by
   `true` and `false` together); enum matches must cover every variant or use

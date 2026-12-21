@@ -597,6 +597,18 @@ impl Parser {
     }
 
     fn parse_pattern(&mut self) -> PResult<Pattern> {
+        let first = self.parse_single_pattern()?;
+        if !self.at(&Tok::PipePipe) && !self.at(&Tok::Pipe) {
+            return Ok(first);
+        }
+        let mut alts = vec![first];
+        while self.eat(&Tok::Pipe) {
+            alts.push(self.parse_single_pattern()?);
+        }
+        Ok(Pattern::Or(alts))
+    }
+
+    fn parse_single_pattern(&mut self) -> PResult<Pattern> {
         let span = self.peek_span();
         if let Tok::Ident(n) = self.peek().clone() {
             if n == "_" {
@@ -618,7 +630,7 @@ impl Parser {
         if path.len() < 2 {
             return Err(ParseError {
                 span,
-                msg: "a pattern must be `_` or `Enum::Variant`".to_string(),
+                msg: "a pattern must be `_`, a literal or `Enum::Variant`".to_string(),
             });
         }
         let variant = path.last().cloned().unwrap_or_default();

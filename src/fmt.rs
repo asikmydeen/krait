@@ -343,6 +343,24 @@ impl Formatter {
                     let pat = match &arm.pattern {
                         Pattern::Wildcard => "_".to_string(),
                         Pattern::Lit(e) => self.expr(e, 0),
+                        Pattern::Or(alts) => {
+                            let parts: Vec<String> = alts
+                                .iter()
+                                .map(|a| match a {
+                                    Pattern::Wildcard => "_".to_string(),
+                                    Pattern::Lit(e) => self.expr(e, 0),
+                                    Pattern::Variant { enum_name, variant, bindings } => {
+                                        if bindings.is_empty() {
+                                            format!("{}::{}", enum_name, variant)
+                                        } else {
+                                            format!("{}::{}({})", enum_name, variant, bindings.join(", "))
+                                        }
+                                    }
+                                    Pattern::Or(_) => String::new(),
+                                })
+                                .collect();
+                            parts.join(" | ")
+                        }
                         Pattern::Variant { enum_name, variant, bindings } => {
                             if bindings.is_empty() {
                                 format!("{}::{}", enum_name, variant)

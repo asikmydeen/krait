@@ -1,0 +1,13 @@
+enum Shape {
+    Circle(i64),
+    Square(i64),
+}
+
+fn main() {
+    let s = Shape::Circle(1);
+    match s {
+        Shape::Circle(r) | Shape::Square(w) => {
+            println(r);
+        }
+    }
+}

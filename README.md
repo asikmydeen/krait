@@ -37,7 +37,7 @@ cargo build --release
 ## What it can do today
 
 - **Language**: functions, `struct`s, `enum`s with payloads and `match`
-  (variant, literal and wildcard patterns), generics (functions, structs,
+  (variant, literal, wildcard and or-patterns), generics (functions, structs,
   enums, inherent and trait impls), traits with default methods and bounds,
   closures, tuples, fixed-size arrays, heap `Buffer<T>`/`Vec<T>`, reference
   parameters (`&T`, `&mut T`) with lexical + NLL borrow checking, references
@@ -106,8 +106,8 @@ python3 tests/fuzz.py --runs 100     # random differential fuzzing
 python3 tests/prove_fuzz.py --runs 100   # prover soundness fuzzing
 ```
 
-Latest snapshot: `tests/run.sh` passes 365 checks, the Linux container check
-matches 74/74 programs, the differential fuzzer agrees, and the native build is
+Latest snapshot: `tests/run.sh` passes 371 checks, the Linux container check
+matches 75/75 programs, the differential fuzzer agrees, and the native build is
 at hand-written C `-O2` parity (1.0x) with the default checked build except
 `fib` at 1.4x, and faster than C with `--memoize --parallel` (0.1x `fib`, 0.4x
 `mandelbrot`). `krait check` takes about 2.5 ms.

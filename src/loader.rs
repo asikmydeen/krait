@@ -517,23 +517,32 @@ impl<'a> Rewriter<'a> {
                 self.rewrite_expr(scrutinee);
                 for arm in arms {
                     self.push();
-                    match &mut arm.pattern {
-                        crate::ast::Pattern::Wildcard => {}
-                        crate::ast::Pattern::Lit(e) => self.rewrite_expr(e),
-                        crate::ast::Pattern::Variant { enum_name, bindings, .. } => {
-                            let segs: Vec<String> = enum_name.split("::").map(|s| s.to_string()).collect();
-                            let span = arm.span;
-                            *enum_name = self.name(&segs, span, true);
-                            for b in bindings {
-                                self.declare(b);
-                            }
-                        }
-                    }
+                    let arm_span = arm.span;
+                    self.rewrite_pattern(&mut arm.pattern, arm_span);
                     self.rewrite_block(&mut arm.body);
                     self.pop();
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+
+    fn rewrite_pattern(&mut self, pattern: &mut crate::ast::Pattern, span: Span) {
+        match pattern {
+            crate::ast::Pattern::Wildcard => {}
+            crate::ast::Pattern::Lit(e) => self.rewrite_expr(e),
+            crate::ast::Pattern::Variant { enum_name, bindings, .. } => {
+                let segs: Vec<String> = enum_name.split("::").map(|s| s.to_string()).collect();
+                *enum_name = self.name(&segs, span, true);
+                for b in bindings {
+                    self.declare(b);
+                }
+            }
+            crate::ast::Pattern::Or(alts) => {
+                for alt in alts {
+                    self.rewrite_pattern(alt, span);
+                }
+            }
         }
     }
 

@@ -1213,10 +1213,8 @@ impl Analyzer {
                 let mut merged: Option<State> = None;
                 for arm in arms {
                     let mut arm_st = st.clone();
-                    if let Pattern::Variant { bindings, .. } = &arm.pattern {
-                        for b in bindings {
-                            arm_st.set(b, TOP);
-                        }
+                    for b in arm.pattern.binding_names() {
+                        arm_st.set(&b, TOP);
                     }
                     let after = self.exec_block(&arm.body, arm_st, ctx);
                     merged = Some(match merged {

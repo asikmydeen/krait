@@ -234,6 +234,27 @@ pub struct ClosureExpr {
     pub span: Span,
 }
 
+impl Pattern {
+    /// All variable names bound by a pattern (including inside `Or`s).
+    pub fn binding_names(&self) -> Vec<String> {
+        match self {
+            Pattern::Wildcard | Pattern::Lit(_) => Vec::new(),
+            Pattern::Variant { bindings, .. } => bindings.clone(),
+            Pattern::Or(alts) => {
+                let mut out = Vec::new();
+                for alt in alts {
+                    for n in alt.binding_names() {
+                        if !out.contains(&n) {
+                            out.push(n);
+                        }
+                    }
+                }
+                out
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MatchArm {
     pub pattern: Pattern,
@@ -248,6 +269,8 @@ pub enum Pattern {
     Lit(Expr),
     /// `Enum::Variant` or `Enum::Variant(a, b)`.
     Variant { enum_name: String, variant: String, bindings: Vec<String> },
+    /// `P1 | P2 | ...`
+    Or(Vec<Pattern>),
 }
 
 #[derive(Clone, Debug)]
@@ -392,10 +415,8 @@ fn walk_block(
                 walk_expr(scrutinee, bound, out);
                 for arm in arms {
                     bound.push(Default::default());
-                    if let Pattern::Variant { bindings, .. } = &arm.pattern {
-                        for name in bindings {
-                            bound.last_mut().unwrap().insert(name.clone());
-                        }
+                    for name in arm.pattern.binding_names() {
+                        bound.last_mut().unwrap().insert(name);
                     }
                     walk_block(&arm.body, bound, out);
                     bound.pop();

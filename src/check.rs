@@ -963,6 +963,110 @@ impl<'a> FnCtx<'a> {
         ret
     }
 
+    /// Validates one match pattern, recording covered variants/literals and
+    /// returning the bindings (name, type) it introduces.
+    #[allow(clippy::too_many_arguments)]
+    fn check_pattern(
+        &mut self,
+        pat: &Pattern,
+        enum_name: &Option<String>,
+        variants: &[(String, Vec<Type>)],
+        scrutinee_ty: &Type,
+        covered: &mut Vec<String>,
+        seen_literals: &mut Vec<String>,
+        has_wildcard: &mut bool,
+        arm_span: Span,
+    ) -> Vec<(String, Type)> {
+        match pat {
+            Pattern::Wildcard => {
+                *has_wildcard = true;
+                Vec::new()
+            }
+            Pattern::Lit(lit) => {
+                if enum_name.is_some() {
+                    self.err(arm_span, "a literal pattern cannot match an enum".to_string());
+                }
+                let key = expr_source(lit);
+                if seen_literals.contains(&key) {
+                    self.err(arm_span, format!("duplicate match arm for `{}`", key));
+                }
+                seen_literals.push(key);
+                let lt = self.expr(lit);
+                if !compatible(&lt, scrutinee_ty) && !compatible(scrutinee_ty, &lt) {
+                    self.err(lit.span, format!("match pattern: expected `{}`, found `{}`", scrutinee_ty, lt));
+                }
+                Vec::new()
+            }
+            Pattern::Variant { enum_name: penum, variant, bindings } => {
+                if enum_name.is_none() {
+                    self.err(arm_span, format!("variant pattern `{}::{}` needs an enum value", penum, variant));
+                }
+                // A generic enum's variants are patterns on its
+                // specialization: Maybe::Yes on Maybe<i64>.
+                let en = enum_name.clone().unwrap_or_default();
+                let base_matches = en == *penum || en.starts_with(&format!("{}<", penum));
+                if !en.is_empty() && !base_matches {
+                    self.err(arm_span, format!("pattern for enum `{}` used on a value of `{}`", penum, en));
+                }
+                let mut out = Vec::new();
+                match variants.iter().find(|(v, _)| v == variant) {
+                    Some((_, payload)) => {
+                        if bindings.len() != payload.len() {
+                            self.err(
+                                arm_span,
+                                format!(
+                                    "`{}::{}` has {} payload value(s), pattern binds {}",
+                                    penum,
+                                    variant,
+                                    payload.len(),
+                                    bindings.len()
+                                ),
+                            );
+                        }
+                        for (b, t) in bindings.iter().zip(payload.iter()) {
+                            out.push((b.clone(), t.clone()));
+                        }
+                    }
+                    None => self.err(arm_span, format!("enum `{}` has no variant `{}`", penum, variant)),
+                }
+                if covered.contains(variant) {
+                    self.err(arm_span, format!("duplicate match arm for `{}`", variant));
+                }
+                covered.push(variant.clone());
+                out
+            }
+            Pattern::Or(alts) => {
+                let mut agreed: Option<Vec<(String, Type)>> = None;
+                for alt in alts {
+                    let bindings = self.check_pattern(
+                        alt,
+                        enum_name,
+                        variants,
+                        scrutinee_ty,
+                        covered,
+                        seen_literals,
+                        has_wildcard,
+                        arm_span,
+                    );
+                    match &agreed {
+                        None => agreed = Some(bindings),
+                        Some(first) => {
+                            if first.len() != bindings.len()
+                                || first.iter().zip(bindings.iter()).any(|((n1, t1), (n2, t2))| n1 != n2 || t1 != t2)
+                            {
+                                self.err(
+                                    arm_span,
+                                    "or-pattern alternatives must bind the same names with the same types".to_string(),
+                                );
+                            }
+                        }
+                    }
+                }
+                agreed.unwrap_or_default()
+            }
+        }
+    }
+
     fn method_call(&mut self, base: &Expr, method: &str, args: &[Expr], span: Span) -> Type {
         let bt = self.place_expr(base);
         if let Type::Dyn(trait_name) = &bt {
@@ -1381,55 +1485,18 @@ impl<'a> FnCtx<'a> {
                 let mut all_return = !arms.is_empty();
                 for arm in arms {
                     self.push_scope();
-                    match &arm.pattern {
-                        Pattern::Wildcard => has_wildcard = true,
-                        Pattern::Lit(lit) => {
-                            if enum_name.is_some() {
-                                self.err(arm.span, "a literal pattern cannot match an enum".to_string());
-                            }
-                            let key = expr_source(lit);
-                            if seen_literals.contains(&key) {
-                                self.err(arm.span, format!("duplicate match arm for `{}`", key));
-                            }
-                            seen_literals.push(key);
-                            let lt = self.expr(lit);
-                            if !compatible(&lt, &st) && !compatible(&st, &lt) {
-                                self.err(lit.span, format!("match pattern: expected `{}`, found `{}`", st, lt));
-                            }
-                        }
-                        Pattern::Variant { enum_name: penum, variant, bindings } => {
-                            if enum_name.is_none() {
-                                self.err(arm.span, format!("variant pattern `{}::{}` needs an enum value", penum, variant));
-                            }
-                            // A generic enum's variants are patterns on its
-                            // specialization: Maybe::Yes on Maybe<i64>.
-                            let en = enum_name.clone().unwrap_or_default();
-                            let base_matches = en == *penum || en.starts_with(&format!("{}<", penum));
-                            if !en.is_empty() && !base_matches {
-                                self.err(
-                                    arm.span,
-                                    format!("pattern for enum `{}` used on a value of `{}`", penum, en),
-                                );
-                            }
-                            match variants.iter().find(|(v, _)| v == variant) {
-                                Some((_, payload)) => {
-                                    if bindings.len() != payload.len() {
-                                        self.err(
-                                            arm.span,
-                                            format!("`{}::{}` has {} payload value(s), pattern binds {}", penum, variant, payload.len(), bindings.len()),
-                                        );
-                                    }
-                                    for (b, t) in bindings.iter().zip(payload.iter()) {
-                                        self.declare(b, t.clone(), false, arm.span);
-                                    }
-                                }
-                                None => self.err(arm.span, format!("enum `{}` has no variant `{}`", penum, variant)),
-                            }
-                            if covered.contains(variant) {
-                                self.err(arm.span, format!("duplicate match arm for `{}`", variant));
-                            }
-                            covered.push(variant.clone());
-                        }
+                    let bindings = self.check_pattern(
+                        &arm.pattern,
+                        &enum_name,
+                        &variants,
+                        &st,
+                        &mut covered,
+                        &mut seen_literals,
+                        &mut has_wildcard,
+                        arm.span,
+                    );
+                    for (b, t) in bindings {
+                        self.declare(&b, t, false, arm.span);
                     }
                     self.block(&arm.body);
                     if !always_returns(&arm.body) {

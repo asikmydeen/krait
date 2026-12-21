@@ -374,6 +374,9 @@ All runnable snippets in the docs are compiled by
 - Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) and inclusive ranges
   (`for i in 0..=n`), desugared in the parser (index expressions evaluated
   once).
+- Or-patterns in `match`: `A(x) | B(x) => ...`, `1 | 3 | 5 => ...`,
+  `"yes" | "true" => ...` (the checker requires identical binding names and
+  types across alternatives; both backends agree) - tests/pass/or_patterns.kr.
 
 ## Blocked items (this environment)
 

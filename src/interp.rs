@@ -756,27 +756,14 @@ impl<'a> Interp<'a> {
             StmtKind::Match { scrutinee, arms } => {
                 let value = self.eval(scrutinee, env)?;
                 for arm in arms {
-                    match &arm.pattern {
-                        Pattern::Wildcard => return self.exec_block(&arm.body, env),
-                        Pattern::Lit(pat) => {
-                            let pv = self.eval(pat, env)?;
-                            if val_eq(&pv, &value) {
-                                return self.exec_block(&arm.body, env);
-                            }
+                    if let Some(bindings) = self.match_pattern(&arm.pattern, &value, env)? {
+                        let mark = env.mark();
+                        for (b, v) in bindings {
+                            env.insert(b, v);
                         }
-                        Pattern::Variant { variant, bindings, .. } => {
-                            let payload = match &value {
-                                Value::Enum(_, v, payload) if v == variant => payload.clone(),
-                                _ => continue,
-                            };
-                            let mark = env.mark();
-                            for (b, v) in bindings.iter().zip(payload) {
-                                env.insert(b.as_str(), v);
-                            }
-                            let flow = self.exec_block(&arm.body, env);
-                            env.rewind(mark);
-                            return flow;
-                        }
+                        let flow = self.exec_block(&arm.body, env);
+                        env.rewind(mark);
+                        return flow;
                     }
                 }
                 Err(self.err(
@@ -1598,6 +1585,41 @@ impl<'a> Interp<'a> {
             self.assign(place, v, env)?;
         }
         Ok(())
+    }
+
+    /// Tries to match `pattern` against `value`.
+    /// Returns the bindings on success.
+    fn match_pattern<'x>(
+        &mut self,
+        pattern: &'x Pattern,
+        value: &Value,
+        env: &mut Env<'x>,
+    ) -> Result<Option<Vec<(&'x str, Value)>>, RuntimeError> {
+        match pattern {
+            Pattern::Wildcard => Ok(Some(Vec::new())),
+            Pattern::Lit(pat) => {
+                let pv = self.eval(pat, env)?;
+                if val_eq(&pv, value) {
+                    Ok(Some(Vec::new()))
+                } else {
+                    Ok(None)
+                }
+            }
+            Pattern::Variant { variant, bindings, .. } => match value {
+                Value::Enum(_, v, payload) if v == variant => Ok(Some(
+                    bindings.iter().map(|b| b.as_str()).zip(payload.iter().cloned()).collect(),
+                )),
+                _ => Ok(None),
+            },
+            Pattern::Or(alts) => {
+                for alt in alts {
+                    if let Some(b) = self.match_pattern(alt, value, env)? {
+                        return Ok(Some(b));
+                    }
+                }
+                Ok(None)
+            }
+        }
     }
 
     /// Writes back any pending `&mut` borrows that target `name`, so a read
