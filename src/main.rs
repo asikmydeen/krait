@@ -1,6 +1,7 @@
 //! Krait command line.
 
 mod ast;
+mod bind;
 mod check;
 mod codegen_c;
 mod fmt;
@@ -30,6 +31,7 @@ usage:
                     [--memoize] [--parallel] [--link <lib>]
                     [--target <triple>] [--static]
   krait lsp                             start the language server on stdio
+  krait bind <header.h> [--only a,b] [--out file.kr]   emit extern fn declarations
   krait fmt <file.kr> [--write]
   krait test [<file.kr>] [--json]       run every zero-argument `test_*` function
   krait check <file.kr> [--json]
@@ -45,6 +47,60 @@ fn main() -> ExitCode {
     let cmd = args[0].clone();
     if cmd == "lsp" {
         return lsp::run();
+    }
+    if cmd == "bind" {
+        let takes = ["--only", "--out"];
+        let mut header: Option<String> = None;
+        let mut only: Option<Vec<String>> = None;
+        let mut out_path: Option<String> = None;
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--only" => {
+                    let v = args.get(i + 1).cloned().unwrap_or_default();
+                    only = Some(v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect());
+                    i += 2;
+                }
+                "--out" => {
+                    out_path = args.get(i + 1).cloned();
+                    i += 2;
+                }
+                a if a.starts_with('-') => i += 1,
+                a => {
+                    if header.is_none() {
+                        header = Some(a.to_string());
+                    }
+                    i += 1;
+                }
+            }
+        }
+        let _ = takes;
+        let header = match header {
+            Some(h) => h,
+            None => {
+                eprintln!("error: `krait bind` needs a C header\n\n{}", USAGE);
+                return ExitCode::from(2);
+            }
+        };
+        let src = match std::fs::read_to_string(&header) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("error: cannot read {}: {}", header, e);
+                return ExitCode::from(1);
+            }
+        };
+        let result = bind::bind(&header, &src, only.as_deref());
+        match &out_path {
+            Some(p) => {
+                if let Err(e) = std::fs::write(p, &result.text) {
+                    eprintln!("error: cannot write {}: {}", p, e);
+                    return ExitCode::from(1);
+                }
+            }
+            None => print!("{}", result.text),
+        }
+        eprintln!("{} declaration(s) emitted, {} skipped (unsupported C types)", result.emitted, result.skipped);
+        return ExitCode::SUCCESS;
     }
     if cmd == "new" {
         let dir = match args.iter().skip(1).find(|a| !a.starts_with("--")) {

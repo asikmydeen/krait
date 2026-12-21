@@ -110,7 +110,11 @@ Progress:
       (`&mut Ptr`), `cstr_from` / `cstr_from_string` / `null_ptr` / `ptr_is_null`
 - [x] bound a real C library: sqlite3 (open, exec, prepare, step, column_int,
       finalize, close) - tests/native/sqlite3.kr, a native-only test
-- [ ] generating bindings from C headers
+- [x] `krait bind <header.h> [--only a,b] [--out file]`: scans a C header and
+      emits `extern fn` declarations for functions whose C types map exactly to
+      Krait FFI types; unsupported declarations are skipped and counted, so the
+      output is always valid Krait (checked in tests/run.sh with
+      tests/bind/sample.h)
 - [x] C calling back into Krait: an extern parameter of function type becomes
       a C function pointer whose trampoline invokes the Krait closure
       (tests/native/sqlite_cb.kr prints sqlite rows from a Krait callback),

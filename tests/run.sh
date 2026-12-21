@@ -343,6 +343,25 @@ if command -v python3 >/dev/null 2>&1; then
     fi
 fi
 
+# krait bind: emits extern declarations only for bindable C signatures, and the
+# result must be valid Krait.
+total=$((total + 1))
+out=$("$BIN" bind tests/bind/sample.h 2>/dev/null)
+printf '%s\n' "$out" > "$TMP/bound.kr"
+printf '\nfn main() {\n    println(1);\n}\n' >> "$TMP/bound.kr"
+if "$BIN" check "$TMP/bound.kr" >/dev/null 2>&1 &&
+    printf '%s' "$out" | grep -q 'extern fn sample_hash(text: CStr, len: u64) -> u64;' &&
+    printf '%s' "$out" | grep -q 'extern fn sample_add(a: i32, b: i32) -> i32;' &&
+    ! printf '%s' "$out" | grep -q 'sample_open' &&
+    ! printf '%s' "$out" | grep -q 'sample_walk' &&
+    ! printf '%s' "$out" | grep -q 'sample_log'; then
+    :
+else
+    echo "FAIL (krait bind)"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
 # Machine-readable diagnostics for agents: valid JSON, with file and phase.
 if command -v python3 >/dev/null 2>&1; then
     total=$((total + 1))

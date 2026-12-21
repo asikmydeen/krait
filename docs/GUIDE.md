@@ -435,6 +435,9 @@ fn main() {
 }
 ```
 
+`krait bind header.h` can generate the `extern fn` declarations for the
+functions in a C header that use Krait-compatible types.
+
 Link libraries with `--link m` or `[link] libs` in the manifest. `CStr` and
 `Ptr` cross the boundary; C can call back into Krait closures. See
 `tests/native/` for sqlite3 examples (native only - the interpreter has no real
