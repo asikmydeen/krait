@@ -400,31 +400,76 @@ def gen_tuple_program(rng):
     return "\n".join(lines) + "\n"
 
 
-def gen_program(rng):
-    roll = rng.random()
-    if roll < 0.25:
-        return gen_struct_program(rng)
-    if roll < 0.45:
-        return gen_enum_program(rng)
-    if roll < 0.6:
-        return gen_closure_program(rng)
-    if roll < 0.75:
-        return gen_string_program(rng)
-    if roll < 0.85:
-        return gen_ref_program(rng)
-    if roll < 0.9:
-        return gen_buffer_program(rng)
-    if roll < 0.9:
-        return gen_higher_order_program(rng)
-    if roll < 0.95:
-        return gen_map_program(rng)
-    if roll < 0.95:
-        return gen_print_program(rng)
-    if roll < 0.95:
-        return gen_nested_generic_program(rng)
-    if roll < 0.98:
-        return gen_scalar_match_program(rng)
-    return gen_tuple_program(rng)
+def gen_vec_methods_program(rng):
+    """A tour of Vec<i64> methods."""
+    vals = [rng.randint(-9, 9) for _ in range(4)]
+    lines = [
+        "mod std;",
+        "",
+        "fn main() {",
+        "    let mut v = std::vec::new<i64>(4, 0);",
+    ]
+    for k in vals:
+        lines.append("    v.push(%d);" % k)
+    lines += [
+        "    println(v.len());",
+        "    v.sort();",
+        "    println(v.get(0));",
+        "    println(v.get(3));",
+        "    v.reverse();",
+        "    println(v.get(0));",
+        "    println(v.index_of(%d));" % vals[0],
+        "    println(v.contains(%d));" % vals[1],
+        "    v.remove_at(1);",
+        "    println(v.len());",
+        "    println(v.min());",
+        "    println(v.max());",
+        "    println(v.sum());",
+        "    println(v.fold(0, |a: i64, b: i64| -> i64 {",
+        "        return a * 2 + b;",
+        "    }));",
+        "    let evens = v.filter(|x: i64| -> bool {",
+        "        return x % 2 == 0;",
+        "    });",
+        "    println(evens.len());",
+        "    let doubled = v.map(|x: i64| -> i64 {",
+        "        return x * 2;",
+        "    });",
+        "    println(doubled.sum());",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def gen_string_methods_program(rng):
+    """A tour of String methods."""
+    k = rng.randint(1, 9)
+    lines = [
+        "mod std;",
+        "",
+        "fn main() {",
+        "    let s = str_from(\"Krait,Language,Test\");",
+        "    let parts = s.split(\",\");",
+        "    println(parts.len());",
+        "    println(parts.join(\"|\"));",
+        "    println(s.starts_with(\"Krait\"));",
+        "    println(s.ends_with(\"Test\"));",
+        "    println(s.index_of(\"Lang\"));",
+        "    println(s.char_at(0));",
+        "    println(s.len());",
+        "    let padded = str_from(\"%d\").pad_left(3, \"0\");" % k,
+        "    println(padded);",
+        "    println(str_from(\"42\").to_int());",
+        "    println(s.replace(\",\", \";\"));",
+        "    let ls = str_from(\"a\\nb\\nc\").lines();",
+        "    println(ls.len());",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def gen_arith_program(rng):
+    """Arithmetic and array loop."""
     n = rng.randint(1, 6)
     lines = ["fn main() {"]
     lines.append("    let mut acc = %d;" % rng.randint(0, 5))
@@ -438,6 +483,36 @@ def gen_program(rng):
     lines.append("    println(i);")
     lines.append("}")
     return "\n".join(lines) + "\n"
+
+
+# (weight, generator): every template below is reachable and has a non-zero weight.
+TEMPLATES = [
+    (0.15, gen_arith_program),
+    (0.17, gen_struct_program),
+    (0.13, gen_enum_program),
+    (0.08, gen_closure_program),
+    (0.08, gen_string_program),
+    (0.06, gen_ref_program),
+    (0.06, gen_buffer_program),
+    (0.05, gen_higher_order_program),
+    (0.05, gen_map_program),
+    (0.04, gen_print_program),
+    (0.03, gen_nested_generic_program),
+    (0.04, gen_scalar_match_program),
+    (0.02, gen_tuple_program),
+    (0.02, gen_vec_methods_program),
+    (0.02, gen_string_methods_program),
+]
+
+
+def gen_program(rng):
+    roll = rng.random()
+    acc = 0.0
+    for weight, generator in TEMPLATES:
+        acc += weight
+        if roll < acc:
+            return generator(rng)
+    return gen_arith_program(rng)
 
 
 def run(cmd):
@@ -454,6 +529,11 @@ def main():
 
     if not os.path.exists(BIN):
         sys.exit("error: build first: cargo build --release")
+
+    # Guard against a dispatch change silently making templates unreachable.
+    total_weight = sum(w for w, _ in TEMPLATES)
+    if abs(total_weight - 1.0) > 1e-9 or any(w <= 0 for w, _ in TEMPLATES):
+        sys.exit("error: template weights must be positive and sum to 1.0 (got %r)" % total_weight)
 
     rng = random.Random(args.seed)
     tmpdir = tempfile.mkdtemp(prefix="krait-fuzz-")

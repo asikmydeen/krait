@@ -257,7 +257,9 @@ Progress:
   enums with `match`, closures, heap strings, local `&mut` bindings,
   heap buffers, higher-order calls, maps, aggregate printing, nested generics, scalar match, tuples) and requires the interpreter and
   the C backend to agree. A short run is part of tests/run.sh; ~1210 programs
-  across seeds found no mismatch.
+  across seeds found no mismatch. The template table is weighted explicitly and
+  checked to be reachable (an earlier edit had accidentally made several
+  templates unreachable).
 
 - Interpreter speed: pooled call environments (one allocation per depth
   instead of per call), a cached ref-parameter table, user functions looked up
