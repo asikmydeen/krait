@@ -86,3 +86,20 @@ fn repeat(s: String, n: i64) -> String {
     }
     return out;
 }
+
+fn pad_left(s: String, width: i64, fill: str) -> String {
+    let n = str_len(s);
+    if n >= width || len(fill) == 0 {
+        return str_slice(s, 0, n);
+    }
+    let needed = width - n;
+    let mut pad = str_new();
+    while str_len(pad) < needed {
+        pad = str_concat(pad, str_from(fill));
+    }
+    return str_concat(str_slice(pad, 0, needed), str_slice(s, 0, n));
+}
+
+fn lines(s: String) -> std::vec::Vec<String> {
+    return split(s, "\n");
+}

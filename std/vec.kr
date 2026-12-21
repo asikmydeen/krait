@@ -140,3 +140,64 @@ fn fold_i64(v: &Vec<i64>, init: i64, f: fn(i64, i64) -> i64) -> i64 {
     }
     return acc;
 }
+
+fn index_of(v: &Vec<i64>, x: i64) -> i64 {
+    let mut i = 0;
+    while i < len<i64>(v) {
+        if get<i64>(v, i) == x {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn remove_at(v: &mut Vec<i64>, at: i64) {
+    let n = len<i64>(v);
+    if at < 0 || at >= n {
+        return;
+    }
+    let mut i = at;
+    while i < n - 1 {
+        let next = get<i64>(v, i + 1);
+        set<i64>(v, i, next);
+        i = i + 1;
+    }
+    v.len = v.len - 1;
+}
+
+fn reverse(v: &mut Vec<i64>) {
+    let n = len<i64>(v);
+    let mut i = 0;
+    while i < n / 2 {
+        let a = get<i64>(v, i);
+        let b = get<i64>(v, n - 1 - i);
+        set<i64>(v, i, b);
+        set<i64>(v, n - 1 - i, a);
+        i = i + 1;
+    }
+}
+
+fn min_i64(v: &Vec<i64>) -> i64 {
+    let mut m = get<i64>(v, 0);
+    let mut i = 1;
+    while i < len<i64>(v) {
+        if get<i64>(v, i) < m {
+            m = get<i64>(v, i);
+        }
+        i = i + 1;
+    }
+    return m;
+}
+
+fn max_i64(v: &Vec<i64>) -> i64 {
+    let mut m = get<i64>(v, 0);
+    let mut i = 1;
+    while i < len<i64>(v) {
+        if get<i64>(v, i) > m {
+            m = get<i64>(v, i);
+        }
+        i = i + 1;
+    }
+    return m;
+}

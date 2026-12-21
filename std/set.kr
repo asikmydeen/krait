@@ -1,0 +1,25 @@
+// A set of strings, backed by the map.
+
+struct Set {
+    m: std::map::Map,
+}
+
+fn new() -> Set {
+    return Set { m: std::map::new() };
+}
+
+fn insert(s: &mut Set, key: String) {
+    std::map::insert(&mut s.m, key, 1);
+}
+
+fn contains(s: &Set, key: &String) -> bool {
+    return std::map::contains(&s.m, key);
+}
+
+fn len(s: &Set) -> i64 {
+    return std::map::len(&s.m);
+}
+
+fn key_at(s: &Set, i: i64) -> String {
+    return std::map::key_at(&s.m, i);
+}
