@@ -367,19 +367,69 @@ fn flag_value(args: &[String], flag: &str) -> Option<String> {
     args.get(i + 1).cloned()
 }
 
+/// A stable code per diagnostic, derived from the phase and the message.
+/// The messages are defined in this crate, so the mapping is maintained
+/// next to them; unknown messages fall back to the phase's code.
+pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
+    if msg.starts_with("use of moved value") {
+        return "E_MOVED_VALUE";
+    }
+    if msg.contains("non-exhaustive match") {
+        return "E_NOT_EXHAUSTIVE";
+    }
+    if msg.contains("does not fit in") {
+        return "E_LITERAL_RANGE";
+    }
+    if msg.contains("borrow") {
+        return "E_BORROW";
+    }
+    if msg.contains("expected") && msg.contains("found") {
+        return "E_TYPE_MISMATCH";
+    }
+    if msg.starts_with("unknown variable")
+        || msg.starts_with("unknown function")
+        || msg.starts_with("unknown struct")
+        || msg.starts_with("unknown enum")
+        || msg.starts_with("unknown trait")
+        || msg.starts_with("unknown extern")
+    {
+        return "E_UNKNOWN_NAME";
+    }
+    if msg.starts_with("duplicate") || msg.contains(" is already declared") {
+        return "E_DUPLICATE";
+    }
+    if msg.contains("argument(s)") || msg.contains("takes") && msg.contains("argument") {
+        return "E_ARITY";
+    }
+    if msg.contains("unresolved") {
+        return "E_UNRESOLVED";
+    }
+    if msg.contains("is not supported") || msg.contains("not supported yet") {
+        return "E_UNSUPPORTED";
+    }
+    match phase {
+        "load" => "E_LOAD",
+        "mono" => "E_MONO",
+        "codegen" => "E_CODEGEN",
+        "runtime" => "E_RUNTIME",
+        _ => "E_CHECK",
+    }
+}
+
 fn emit(json: bool, file: &str, line: usize, col: usize, phase: &str, msg: &str) {
+    let code = diagnostic_code(phase, msg);
     if json {
         println!(
-            "{{\"file\":{},\"line\":{},\"col\":{},\"phase\":{},\"code\":\"E_{}\",\"message\":{}}}",
+            "{{\"file\":{},\"line\":{},\"col\":{},\"phase\":{},\"code\":{},\"message\":{}}}",
             json_str(file),
             line,
             col,
             json_str(phase),
-            phase.to_uppercase(),
+            json_str(code),
             json_str(msg)
         );
     } else {
-        eprintln!("error: {}\n  --> {}:{}:{}", msg, file, line, col);
+        eprintln!("error[{}]: {}\n  --> {}:{}:{}", code, msg, file, line, col);
         if let Some(snippet) = source_snippet(file, line, col) {
             eprintln!("{}", snippet);
         }
@@ -436,9 +486,18 @@ fn print_runtime_error(file: &str, e: &RuntimeError) {
         ErrorKind::StackOverflow => "stack",
         ErrorKind::Unsupported => "unsupported",
     };
+    let code = match e.kind {
+        ErrorKind::Type => "E_RUNTIME_TYPE",
+        ErrorKind::Bounds => "E_RUNTIME_BOUNDS",
+        ErrorKind::DivZero => "E_RUNTIME_DIV_ZERO",
+        ErrorKind::Overflow => "E_RUNTIME_OVERFLOW",
+        ErrorKind::Contract => "E_RUNTIME_CONTRACT",
+        ErrorKind::StackOverflow => "E_RUNTIME_STACK",
+        ErrorKind::Unsupported => "E_RUNTIME_UNSUPPORTED",
+    };
     eprintln!(
-        "runtime error ({}) in `{}`: {}\n  --> {}:{}:{}",
-        kind, e.fn_name, e.msg, file, e.span.line, e.span.col
+        "runtime error[{}] ({}) in `{}`: {}\n  --> {}:{}:{}",
+        code, kind, e.fn_name, e.msg, file, e.span.line, e.span.col
     );
     if let Some(snippet) = source_snippet(file, e.span.line, e.span.col) {
         eprintln!("{}", snippet);

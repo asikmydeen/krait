@@ -234,6 +234,7 @@ if command -v python3 >/dev/null 2>&1; then
 import json, sys
 diag = json.loads(sys.stdin.read())
 assert diag["phase"] == "check", diag
+assert diag["code"] == "E_MOVED_VALUE", diag
 assert diag["file"].endswith("move_error.kr"), diag
 assert diag["line"] > 0 and diag["col"] > 0, diag
 assert "moved value" in diag["message"], diag

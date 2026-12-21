@@ -443,8 +443,15 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
 
 ## 20. Error model
 
-- Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
-  exit with status 1.
+- Compile errors (lex, parse, check) print
+  `error[CODE]: ... --> file:line:col` with the source line, and exit with
+  status 1. Codes are stable strings such as `E_MOVED_VALUE`,
+  `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`, `E_BORROW`, `E_LITERAL_RANGE`,
+  `E_UNKNOWN_NAME`, `E_DUPLICATE`, `E_ARITY`, `E_UNRESOLVED`, `E_LOAD`,
+  `E_MONO`; runtime errors use `E_RUNTIME_BOUNDS`, `E_RUNTIME_OVERFLOW`,
+  `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_CONTRACT`, `E_RUNTIME_TYPE`,
+  `E_RUNTIME_STACK`, `E_RUNTIME_UNSUPPORTED`. `--json` emits the same code in
+  a JSON object.
 - Runtime errors print `runtime error (kind) in function: ...` with the source
   position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
