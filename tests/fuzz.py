@@ -199,6 +199,57 @@ def gen_buffer_program(rng):
     return "\n".join(lines) + "\n"
 
 
+def gen_higher_order_program(rng):
+    """A closure passed to a function-typed parameter."""
+    lines = [
+        "fn apply(f: fn(i64) -> i64, x: i64) -> i64 {",
+        "    return f(x);",
+        "}",
+        "",
+        "fn main() {",
+        "    let k = %d;" % rng.randint(0, 4),
+        "    let c = %d;" % rng.randint(0, 3),
+        "    let f = |x: i64| -> i64 {",
+        "        return x * k + c;",
+        "    };",
+        "    let mut total = 0;",
+        "    let mut i = 0;",
+        "    while i < %d {" % rng.randint(0, 6),
+        "        total = total + apply(f, i);",
+        "        i = i + 1;",
+        "    }",
+        "    println(total);",
+        "    println(apply(f, %d));" % rng.randint(0, 5),
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def gen_map_program(rng):
+    """The standard library map, driven from a loop."""
+    lines = [
+        "mod std;",
+        "",
+        "fn main() {",
+        "    let mut m = std::map::new();",
+        "    let mut i = 0;",
+        "    while i < %d {" % rng.randint(1, 9),
+        "        let key = int_to_str(i % 3);",
+        "        let mut c = 0;",
+        "        if std::map::contains(&m, &key) {",
+        "            c = std::map::get(&m, &key);",
+        "        }",
+        "        std::map::insert(&mut m, key, c + 1);",
+        "        i = i + 1;",
+        "    }",
+        "    println(std::map::len(&m));",
+        "    let k = str_from(\"1\");",
+        "    println(std::map::get(&m, &k));",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def gen_program(rng):
     roll = rng.random()
     if roll < 0.25:
@@ -211,8 +262,11 @@ def gen_program(rng):
         return gen_string_program(rng)
     if roll < 0.85:
         return gen_ref_program(rng)
-    if roll < 0.95:
+    if roll < 0.9:
         return gen_buffer_program(rng)
+    if roll < 0.95:
+        return gen_higher_order_program(rng)
+    return gen_map_program(rng)
     n = rng.randint(1, 6)
     lines = ["fn main() {"]
     lines.append("    let mut acc = %d;" % rng.randint(0, 5))
