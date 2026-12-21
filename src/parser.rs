@@ -200,29 +200,34 @@ impl Parser {
         while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
             let mspan = self.expect(Tok::Fn)?.span;
             let (mname, _) = self.expect_ident()?;
-            self.expect(Tok::LParen)?;
-            let mut params = Vec::new();
-            while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
-                params.push(self.parse_param(&Some(Type::Param("Self".to_string())))?);
-                if !self.eat(&Tok::Comma) {
-                    break;
+            // `Self` is a type parameter inside a trait declaration.
+            self.type_params.push("Self".to_string());
+            let parsed = (|p: &mut Parser| -> PResult<(Vec<(String, Type)>, Type, Option<Block>)> {
+                p.expect(Tok::LParen)?;
+                let mut params = Vec::new();
+                while !p.at(&Tok::RParen) && !p.at(&Tok::Eof) {
+                    params.push(p.parse_param(&Some(Type::Param("Self".to_string())))?);
+                    if !p.eat(&Tok::Comma) {
+                        break;
+                    }
                 }
-            }
-            self.expect(Tok::RParen)?;
-            let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
-            // `;` declares a method, a block gives it a default body.
-            let default = if self.at(&Tok::LBrace) {
-                Some(self.parse_block()?)
-            } else {
-                self.expect(Tok::Semi)?;
-                None
-            };
+                p.expect(Tok::RParen)?;
+                let ret = if p.eat(&Tok::Arrow) { p.parse_type()? } else { Type::Unit };
+                let default = if p.at(&Tok::LBrace) {
+                    Some(p.parse_block()?)
+                } else {
+                    p.expect(Tok::Semi)?;
+                    None
+                };
+                Ok((params, ret, default))
+            })(self);
+            self.type_params.pop();
+            let (params, ret, default) = parsed?;
             methods.push(TraitMethodSig { name: mname, params, ret, default, span: mspan });
         }
         self.expect(Tok::RBrace)?;
         Ok(Item::Trait(TraitDecl { name, methods, span }))
     }
-
     fn parse_impl(&mut self) -> PResult<Item> {
         let span = self.expect(Tok::Impl)?.span;
         let mut outer = Vec::new();

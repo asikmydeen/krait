@@ -142,7 +142,22 @@ impl Formatter {
                 self.line(&format!("trait {} {{", t.name));
                 self.indent += 1;
                 for m in &t.methods {
-                    let ps: Vec<String> = m.params.iter().map(|(n, t)| format!("{}: {}", n, t)).collect();
+                    let ps: Vec<String> = m
+                        .params
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (n, t))| {
+                            if n == "self" && i == 0 {
+                                match t {
+                                    Type::Ref(_, true) => "&mut self".to_string(),
+                                    Type::Ref(_, false) => "&self".to_string(),
+                                    _ => "self".to_string(),
+                                }
+                            } else {
+                                format!("{}: {}", n, t)
+                            }
+                        })
+                        .collect();
                     let ret = if m.ret == Type::Unit { String::new() } else { format!(" -> {}", m.ret) };
                     match &m.default {
                         None => self.line(&format!("fn {}({}){};", m.name, ps.join(", "), ret)),
