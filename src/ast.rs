@@ -31,6 +31,8 @@ pub enum Type {
     Unit,
     Array(Box<Type>, usize),
     Named(String),
+    /// A generic type parameter, e.g. `T` in `fn id<T>(x: T) -> T`.
+    Param(String),
     /// Internal: type of an integer literal before it is pinned down.
     IntLit,
     /// Internal: type of a `return`/`break` expression position.
@@ -73,6 +75,7 @@ impl std::fmt::Display for Type {
             Type::Unit => write!(f, "()"),
             Type::Array(t, n) => write!(f, "[{}; {}]", t, n),
             Type::Named(n) => write!(f, "{}", n),
+            Type::Param(n) => write!(f, "{}", n),
             Type::IntLit => write!(f, "{{integer}}"),
             Type::Never => write!(f, "!"),
         }
@@ -118,6 +121,8 @@ pub enum ExprKind {
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
+    /// `f<T, U>(args)` - expanded away by monomorphization.
+    GenericCall(String, Vec<Type>, Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, String),
     StructLit(String, Vec<(String, Expr)>),
@@ -169,6 +174,7 @@ pub enum StmtKind {
 #[derive(Clone, Debug)]
 pub struct FnDecl {
     pub name: String,
+    pub type_params: Vec<String>,
     pub params: Vec<(String, Type)>,
     pub ret: Type,
     pub requires: Vec<Expr>,

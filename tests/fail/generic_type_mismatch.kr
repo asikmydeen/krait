@@ -1,0 +1,7 @@
+fn as_int<T>(x: T) -> i64 {
+    return x;
+}
+
+fn main() {
+    println(as_int<bool>(true));
+}

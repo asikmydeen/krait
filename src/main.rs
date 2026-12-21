@@ -6,6 +6,7 @@ mod codegen_c;
 mod lexer;
 mod loader;
 mod manifest;
+mod mono;
 mod parser;
 mod interp;
 
@@ -108,6 +109,17 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // Generic functions are expanded into specialized copies before checking.
+    let program = match mono::monomorphize(&program) {
+        Ok(p) => p,
+        Err(errs) => {
+            for e in errs {
+                eprintln!("{}", render(&Diag { file: file.clone(), line: e.span.line, col: e.span.col, msg: e.msg }));
+            }
+            return ExitCode::from(1);
+        }
+    };
+
     let checked = match check::check(&program) {
         Ok((c, _)) => c,
         Err(errs) => {

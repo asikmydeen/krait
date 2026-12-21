@@ -233,6 +233,11 @@ impl<'a> FnCtx<'a> {
                 }
             }
             ExprKind::Call(name, args) => self.call(name, args, e.span),
+            // Monomorphization expands generic calls before checking.
+            ExprKind::GenericCall(name, _, _) => {
+                self.err(e.span, format!("generic call `{}` was not monomorphized", name));
+                Type::Never
+            }
             ExprKind::Index(base, idx) => {
                 let bt = self.place_expr(base);
                 let it = self.expr(idx);
@@ -930,6 +935,11 @@ pub fn expr_source(e: &Expr) -> String {
         ExprKind::Call(name, args) => {
             let args: Vec<String> = args.iter().map(expr_source).collect();
             format!("{}({})", name, args.join(", "))
+        }
+        ExprKind::GenericCall(name, targs, args) => {
+            let t: Vec<String> = targs.iter().map(|t| t.to_string()).collect();
+            let a: Vec<String> = args.iter().map(expr_source).collect();
+            format!("{}<{}>({})", name, t.join(", "), a.join(", "))
         }
         ExprKind::Index(b, i) => format!("{}[{}]", expr_source(b), expr_source(i)),
         ExprKind::Field(b, f) => format!("{}.{}", expr_source(b), f),

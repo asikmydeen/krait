@@ -66,6 +66,8 @@ impl TypeRegistry {
             Type::String => "krait_string".to_string(),
             Type::Unit => "krait_unit".to_string(),
             Type::Named(n) => format!("krait_s_{}", mangle(n)),
+            // Monomorphization runs before code generation; reaching here is a bug.
+            Type::Param(n) => format!("krait_param_{}", mangle(n)),
             Type::Array(elem, n) => {
                 let ec = self.ctype(elem);
                 let name = format!("krait_arr_{}_{}", ec, n);
@@ -584,10 +586,19 @@ fn block_calls_self(b: &Block, name: &str) -> bool {
     calls.iter().any(|c| c == name)
 }
 
-/// Turns a Krait name into a C identifier. Injective: `_` is escaped first, so
-/// `a::b` and `a_b` cannot collide.
+/// Turns a Krait name into a C identifier. Every character outside
+/// `[A-Za-z0-9]` becomes `_<hex>_`, which is injective: distinct Krait names
+/// (including generic specializations like `id<i64>`) never collide.
 fn mangle(name: &str) -> String {
-    name.replace('_', "__").replace("::", "_")
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else {
+            let _ = write!(out, "_{:x}_", c as u32);
+        }
+    }
+    out
 }
 
 fn c_string(s: &str) -> String {
@@ -629,6 +640,7 @@ impl<'a> CGen<'a> {
 
     fn type_of(&self, e: &Expr) -> Type {
         match &e.kind {
+            ExprKind::GenericCall(_, _, _) => Type::Never,
             ExprKind::Int(_) => Type::IntLit,
             ExprKind::Float(_) => Type::F64,
             ExprKind::Str(_) => Type::Str,
@@ -1060,6 +1072,9 @@ impl<'a> CGen<'a> {
             },
             ExprKind::Binary(op, l, r) => self.binary(*op, l, r, e.span)?,
             ExprKind::Call(name, args) => self.call(name, args, e.span)?,
+            ExprKind::GenericCall(name, _, _) => {
+                return Err(format!("generic call `{}` reached codegen unexpanded (line {})", name, e.span.line))
+            }
             ExprKind::Index(_, _) | ExprKind::Field(_, _) => self.lvalue(e)?,
             ExprKind::StructLit(name, fields) => {
                 let decl = self.checked.structs.get(name).cloned().ok_or_else(|| format!("unknown struct {}", name))?;

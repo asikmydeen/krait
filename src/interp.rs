@@ -483,6 +483,10 @@ impl<'a> Interp<'a> {
 
     fn eval(&mut self, e: &'a Expr, env: &mut Env<'a>) -> Result<Value, RuntimeError> {
         match &e.kind {
+            // Monomorphization expands generic calls before execution.
+            ExprKind::GenericCall(name, _, _) => {
+                Err(self.err(e.span, ErrorKind::Unsupported, format!("generic call `{}` was not monomorphized", name)))
+            }
             ExprKind::Int(n) => Ok(Value::Int(*n)),
             ExprKind::Float(x) => Ok(Value::Float(*x)),
             ExprKind::Str(s) => Ok(Value::Str(s.clone())),

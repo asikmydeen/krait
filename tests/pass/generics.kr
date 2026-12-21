@@ -1,0 +1,20 @@
+fn id<T>(x: T) -> T {
+    return x;
+}
+
+fn first<A, B>(a: A, b: B) -> A {
+    return a;
+}
+
+fn twice<T>(x: T) -> T {
+    return id<T>(x);
+}
+
+fn main() {
+    println(id<i64>(5));
+    println(id<f64>(1.5));
+    println(id<bool>(true));
+    println(first<i64, bool>(7, true));
+    println(twice<i64>(11));
+    println(id<str>("hello"));
+}

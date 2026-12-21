@@ -63,6 +63,21 @@ Generics, enums with pattern matching, traits, closures, and real borrows
 **Verified by:** a program using each feature, compiled by both backends, with
 the same output as the interpreter.
 
+Progress:
+- [x] generic functions with monomorphization (`fn id<T>(x: T) -> T`,
+      `id<i64>(5)`, nested generic calls) - tests/pass/generics.kr
+- [ ] generic structs (`Pair<i64, bool>` literals and type positions)
+- [ ] collections: `Vec<T>` needs generic structs, heap arrays and references,
+      so it follows the borrow work, not just generics
+- [ ] enums + pattern matching
+- [ ] traits
+- [ ] closures
+- [ ] reference parameters (`&T`, `&mut T`) - also fixes the M1 limitation that
+      user functions take arguments by value
+
+Known limit: type arguments are explicit for now; a generic function that is
+never called is dropped without checking its body (as with C++ templates).
+
 ### M3 - Interop
 C FFI (`extern fn`, `link`), easy binding to existing C libraries, and
 consuming system headers.

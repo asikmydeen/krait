@@ -393,6 +393,16 @@ impl<'a> Rewriter<'a> {
                     self.rewrite_expr(a);
                 }
             }
+            ExprKind::GenericCall(n, targs, args) => {
+                let segs: Vec<String> = n.split("::").map(|s| s.to_string()).collect();
+                *n = self.name(&segs, span, false);
+                for t in targs {
+                    self.rewrite_type(t);
+                }
+                for a in args {
+                    self.rewrite_expr(a);
+                }
+            }
             ExprKind::StructLit(n, fields) => {
                 let segs: Vec<String> = n.split("::").map(|s| s.to_string()).collect();
                 *n = self.name(&segs, span, true);

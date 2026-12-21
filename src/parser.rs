@@ -12,13 +12,15 @@ pub struct Parser {
     toks: Vec<Token>,
     pos: usize,
     pub errors: Vec<ParseError>,
+    /// Type parameters in scope, innermost last.
+    type_params: Vec<String>,
 }
 
 type PResult<T> = Result<T, ParseError>;
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, errors: Vec::new() }
+        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new() }
     }
 
     fn peek(&self) -> &Tok {
@@ -155,6 +157,21 @@ impl Parser {
     fn parse_fn(&mut self) -> PResult<FnDecl> {
         let span = self.expect(Tok::Fn)?.span;
         let (name, _) = self.expect_ident()?;
+        let mut type_params = Vec::new();
+        if self.eat(&Tok::Lt) {
+            while !self.at(&Tok::Gt) && !self.at(&Tok::Eof) {
+                let (tp, _) = self.expect_ident()?;
+                if type_params.contains(&tp) {
+                    return Err(ParseError { span, msg: format!("duplicate type parameter `{}`", tp) });
+                }
+                type_params.push(tp);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::Gt)?;
+        }
+        let outer = std::mem::replace(&mut self.type_params, type_params.clone());
         self.expect(Tok::LParen)?;
         let mut params = Vec::new();
         while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
@@ -186,7 +203,8 @@ impl Parser {
             }
         }
         let body = self.parse_block()?;
-        Ok(FnDecl { name, params, ret, requires, ensures, body, span })
+        self.type_params = outer;
+        Ok(FnDecl { name, type_params, params, ret, requires, ensures, body, span })
     }
 
     fn parse_type(&mut self) -> PResult<Type> {
@@ -195,6 +213,9 @@ impl Parser {
             Tok::Ident(_) => {
                 let path = self.parse_path()?;
                 let s = path.join("::");
+                if path.len() == 1 && self.type_params.contains(&s) {
+                    return Ok(Type::Param(s));
+                }
                 match s.as_str() {
                     "i8" => Type::I8,
                     "i16" => Type::I16,
@@ -419,6 +440,33 @@ impl Parser {
         Ok(e)
     }
 
+    /// Parses `<T, U>` and returns the arguments, or None (position restored
+    /// by the caller) when this is not a type argument list.
+    fn try_parse_type_args(&mut self) -> Option<Vec<Type>> {
+        let save = self.pos;
+        let mut out = Vec::new();
+        if !self.eat(&Tok::Lt) {
+            return None;
+        }
+        while !self.at(&Tok::Gt) && !self.at(&Tok::Eof) {
+            match self.parse_type() {
+                Ok(t) => out.push(t),
+                Err(_) => {
+                    self.pos = save;
+                    return None;
+                }
+            }
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        if !self.eat(&Tok::Gt) {
+            self.pos = save;
+            return None;
+        }
+        Some(out)
+    }
+
     fn parse_primary(&mut self) -> PResult<Expr> {
         let span = self.peek_span();
         match self.peek().clone() {
@@ -444,8 +492,35 @@ impl Parser {
             }
             Tok::Ident(_) => {
                 let path = self.parse_path()?;
-                let name = path.join("::");
+                let mut name = path.join("::");
                 let last = path.last().cloned().unwrap_or_default();
+                // `name<types>(`: a generic call.
+                let mut type_args: Vec<Type> = Vec::new();
+                if self.at(&Tok::Lt) {
+                    let save = self.pos;
+                    match self.try_parse_type_args() {
+                        Some(targs) if self.at(&Tok::LParen) => {
+                            type_args = targs;
+                        }
+                        Some(targs) if self.at(&Tok::LBrace) => {
+                            let rendered: Vec<String> = targs.iter().map(|t| t.to_string()).collect();
+                            name = format!("{}<{}>", name, rendered.join(", "));
+                        }
+                        _ => self.pos = save,
+                    }
+                }
+                if !type_args.is_empty() {
+                    self.expect(Tok::LParen)?;
+                    let mut args = Vec::new();
+                    while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+                        args.push(self.parse_expr()?);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(Tok::RParen)?;
+                    return Ok(Expr { kind: ExprKind::GenericCall(name, type_args, args), span });
+                }
                 // Struct literal? `Name { field: expr, ... }`
                 if self.at(&Tok::LBrace) && last.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
                     self.bump();

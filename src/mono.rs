@@ -1,0 +1,339 @@
+//! Monomorphization: expands every generic function call into a specialized
+//! copy, so the checker, interpreter and C backend only ever see ordinary
+//! monomorphic code.
+//!
+//! Type arguments are explicit for now (`id<i64>(x)`); inference is future
+//! work. A generic function that is never called is dropped and its body is
+//! never checked - the same trade-off C++ templates make.
+
+use crate::ast::*;
+use std::collections::{HashMap, HashSet};
+
+pub struct MonoError {
+    pub span: Span,
+    pub msg: String,
+}
+
+struct Mono<'a> {
+    generic: HashMap<String, &'a FnDecl>,
+    generated: HashSet<String>,
+    worklist: Vec<(String, Vec<Type>)>,
+    specializations: Vec<FnDecl>,
+    errors: Vec<MonoError>,
+}
+
+pub fn monomorphize(program: &Program) -> Result<Program, Vec<MonoError>> {
+    let mut generic = HashMap::new();
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            if !f.type_params.is_empty() {
+                generic.insert(f.name.clone(), f);
+            }
+        }
+    }
+
+    let mut mono = Mono {
+        generic,
+        generated: HashSet::new(),
+        worklist: Vec::new(),
+        specializations: Vec::new(),
+        errors: Vec::new(),
+    };
+
+    let mut out = Program::default();
+    for item in &program.items {
+        match item {
+            Item::Fn(f) if f.type_params.is_empty() => {
+                let mut f = f.clone();
+                mono.expand_fn(&mut f);
+                out.items.push(Item::Fn(f));
+            }
+            Item::Fn(_) => {}
+            other => out.items.push(other.clone()),
+        }
+    }
+
+    while let Some((base, targs)) = mono.worklist.pop() {
+        mono.instantiate(&base, &targs);
+    }
+
+    if !mono.errors.is_empty() {
+        return Err(mono.errors);
+    }
+    for f in mono.specializations {
+        out.items.push(Item::Fn(f));
+    }
+    Ok(out)
+}
+
+fn spec_name(base: &str, targs: &[Type]) -> String {
+    let rendered: Vec<String> = targs.iter().map(|t| t.to_string()).collect();
+    format!("{}<{}>", base, rendered.join(", "))
+}
+
+impl<'a> Mono<'a> {
+    fn instantiate(&mut self, base: &str, targs: &[Type]) {
+        let decl = match self.generic.get(base) {
+            Some(d) => *d,
+            None => return,
+        };
+        if targs.len() != decl.type_params.len() {
+            self.errors.push(MonoError {
+                span: decl.span,
+                msg: format!(
+                    "`{}` expects {} type argument(s), found {}",
+                    base,
+                    decl.type_params.len(),
+                    targs.len()
+                ),
+            });
+            return;
+        }
+        let subst: HashMap<String, Type> =
+            decl.type_params.iter().cloned().zip(targs.iter().cloned()).collect();
+
+        let mut inst = decl.clone();
+        inst.name = spec_name(base, targs);
+        inst.type_params.clear();
+        subst_fn(&mut inst, &subst);
+        check_fn_types(&inst, &mut self.errors);
+        self.expand_fn(&mut inst);
+        self.specializations.push(inst);
+    }
+
+    fn expand_fn(&mut self, f: &mut FnDecl) {
+        for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+            self.expand_expr(c);
+        }
+        self.expand_block(&mut f.body);
+    }
+
+    fn expand_block(&mut self, b: &mut Block) {
+        for s in &mut b.stmts {
+            match &mut s.kind {
+                StmtKind::Let { init, .. } => self.expand_expr(init),
+                StmtKind::Assign { target, value } => {
+                    self.expand_expr(target);
+                    self.expand_expr(value);
+                }
+                StmtKind::Expr(e) => self.expand_expr(e),
+                StmtKind::Return(v) => {
+                    if let Some(e) = v {
+                        self.expand_expr(e);
+                    }
+                }
+                StmtKind::If { cond, then_block, else_block } => {
+                    self.expand_expr(cond);
+                    self.expand_block(then_block);
+                    if let Some(eb) = else_block {
+                        self.expand_block(eb);
+                    }
+                }
+                StmtKind::While { cond, body } => {
+                    self.expand_expr(cond);
+                    self.expand_block(body);
+                }
+                StmtKind::Block(inner) => self.expand_block(inner),
+                StmtKind::Break | StmtKind::Continue => {}
+            }
+        }
+    }
+
+    fn expand_expr(&mut self, e: &mut Expr) {
+        if let ExprKind::GenericCall(name, targs, _) = &e.kind {
+            let base = name.clone();
+            let ts = targs.clone();
+            if let ExprKind::GenericCall(_, _, args) =
+                std::mem::replace(&mut e.kind, ExprKind::Call(String::new(), Vec::new()))
+            {
+                let mut ok = true;
+                if !self.generic.contains_key(&base) {
+                    self.errors.push(MonoError {
+                        span: e.span,
+                        msg: format!("`{}` is not a generic function", base),
+                    });
+                    ok = false;
+                }
+                for t in &ts {
+                    if let Some(p) = find_param(t) {
+                        self.errors.push(MonoError {
+                            span: e.span,
+                            msg: format!("cannot infer type parameter `{}`; write it explicitly", p),
+                        });
+                        ok = false;
+                    }
+                }
+                let spec = spec_name(&base, &ts);
+                if ok && self.generated.insert(spec.clone()) {
+                    self.worklist.push((base, ts));
+                }
+                e.kind = ExprKind::Call(spec, args);
+            }
+        }
+
+        match &mut e.kind {
+            ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => {
+                for a in args {
+                    self.expand_expr(a);
+                }
+            }
+            ExprKind::StructLit(name, fields) => {
+                if name.contains('<') {
+                    self.errors.push(MonoError {
+                        span: e.span,
+                        msg: format!("generic structs are not supported yet: `{}`", name),
+                    });
+                }
+                for (_, v) in fields {
+                    self.expand_expr(v);
+                }
+            }
+            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) => self.expand_expr(x),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+                self.expand_expr(a);
+                self.expand_expr(b);
+            }
+            ExprKind::Field(a, _) => self.expand_expr(a),
+            ExprKind::GenericCall(..) => unreachable!(),
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
+        }
+    }
+}
+
+fn find_param(t: &Type) -> Option<String> {
+    match t {
+        Type::Param(n) => Some(n.clone()),
+        Type::Array(el, _) => find_param(el),
+        _ => None,
+    }
+}
+
+fn subst_type(t: &mut Type, subst: &HashMap<String, Type>) {
+    match t {
+        Type::Param(n) => {
+            if let Some(r) = subst.get(n) {
+                *t = r.clone();
+            }
+        }
+        Type::Array(el, _) => subst_type(el, subst),
+        _ => {}
+    }
+}
+
+fn subst_fn(f: &mut FnDecl, subst: &HashMap<String, Type>) {
+    for (_, t) in &mut f.params {
+        subst_type(t, subst);
+    }
+    subst_type(&mut f.ret, subst);
+    for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+        subst_expr(c, subst);
+    }
+    subst_block(&mut f.body, subst);
+}
+
+fn subst_block(b: &mut Block, subst: &HashMap<String, Type>) {
+    for s in &mut b.stmts {
+        match &mut s.kind {
+            StmtKind::Let { ty, init, .. } => {
+                if let Some(t) = ty {
+                    subst_type(t, subst);
+                }
+                subst_expr(init, subst);
+            }
+            StmtKind::Assign { target, value } => {
+                subst_expr(target, subst);
+                subst_expr(value, subst);
+            }
+            StmtKind::Expr(e) => subst_expr(e, subst),
+            StmtKind::Return(v) => {
+                if let Some(e) = v {
+                    subst_expr(e, subst);
+                }
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                subst_expr(cond, subst);
+                subst_block(then_block, subst);
+                if let Some(eb) = else_block {
+                    subst_block(eb, subst);
+                }
+            }
+            StmtKind::While { cond, body } => {
+                subst_expr(cond, subst);
+                subst_block(body, subst);
+            }
+            StmtKind::Block(inner) => subst_block(inner, subst),
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+}
+
+fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
+    match &mut e.kind {
+        ExprKind::Cast(x, ty) => {
+            subst_expr(x, subst);
+            subst_type(ty, subst);
+        }
+        ExprKind::GenericCall(_, targs, args) => {
+            for t in targs {
+                subst_type(t, subst);
+            }
+            for a in args {
+                subst_expr(a, subst);
+            }
+        }
+        ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => {
+            for a in args {
+                subst_expr(a, subst);
+            }
+        }
+        ExprKind::StructLit(_, fields) => {
+            for (_, v) in fields {
+                subst_expr(v, subst);
+            }
+        }
+        ExprKind::Unary(_, x) | ExprKind::ArrayRepeat(x, _) => subst_expr(x, subst),
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            subst_expr(a, subst);
+            subst_expr(b, subst);
+        }
+        ExprKind::Field(a, _) => subst_expr(a, subst),
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
+    }
+}
+
+fn check_fn_types(f: &FnDecl, errors: &mut Vec<MonoError>) {
+    let mut check = |t: &Type| {
+        if let Some(p) = find_param(t) {
+            errors.push(MonoError {
+                span: f.span,
+                msg: format!("cannot infer type parameter `{}` in `{}`; write it explicitly", p, f.name),
+            });
+        }
+    };
+    for (_, t) in &f.params {
+        check(t);
+    }
+    check(&f.ret);
+    check_block_types(&f.body, &mut check);
+}
+
+fn check_block_types(b: &Block, check: &mut impl FnMut(&Type)) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let { ty, .. } => {
+                if let Some(t) = ty {
+                    check(t);
+                }
+            }
+            StmtKind::If { then_block, else_block, .. } => {
+                check_block_types(then_block, check);
+                if let Some(eb) = else_block {
+                    check_block_types(eb, check);
+                }
+            }
+            StmtKind::While { body, .. } => check_block_types(body, check),
+            StmtKind::Block(inner) => check_block_types(inner, check),
+            _ => {}
+        }
+    }
+}

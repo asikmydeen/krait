@@ -51,7 +51,27 @@ and ignored.
 - Keywords: `fn let mut return if else while struct as requires ensures true
   false break continue`.
 
-## 4. Types
+## 4. Generics
+
+Functions may declare type parameters, and calls must give them explicitly:
+
+```krait
+fn id<T>(x: T) -> T { return x; }
+fn first<A, B>(a: A, b: B) -> A { return a; }
+
+fn main() {
+    println(id<i64>(5));
+    println(first<i64, bool>(7, true));
+}
+```
+
+Type parameters are opaque inside the body: only operations valid for every
+type (such as `println`) are allowed. Each call is monomorphized into a
+specialized copy before checking, so a type error inside a body is reported
+for the instantiation that triggers it. Type argument counts are checked.
+Generic structs and inference are not implemented yet.
+
+## 5. Types
 
 | Type | Description |
 |---|---|
@@ -66,7 +86,7 @@ and ignored.
 Names are capitalised by convention for structs; a struct literal `Point { x: 1, y: 2 }`
 is recognised when an identifier is followed by `{` and starts uppercase.
 
-## 5. Expressions
+## 6. Expressions
 
 Precedence, loosest first:
 
@@ -86,7 +106,7 @@ literal count `N`.
 `&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
 by zero and `i64::MIN / -1` are runtime errors.
 
-## 6. Statements
+## 7. Statements
 
 ```
 let [mut] name [: T] = expr;
@@ -101,7 +121,7 @@ while expr block         // break / continue allowed inside
 `if`/`while` conditions must be `bool`. A function whose return type is not `()`
 must return on every control path (checked structurally on the last statement).
 
-## 7. Ownership
+## 8. Ownership
 
 Values of struct and array type have move semantics:
 
@@ -115,7 +135,7 @@ Values of struct and array type have move semantics:
 
 There are no references, lifetimes or borrows yet: pass-by-value and moves only.
 
-## 8. Contracts
+## 9. Contracts
 
 ```
 fn f(x: i64) -> i64
@@ -133,7 +153,7 @@ fn f(x: i64) -> i64
 - `krait run --no-check` skips runtime contract checks.
 - A violated contract is a runtime error and exits with status 2.
 
-## 9. Builtins
+## 10. Builtins
 
 | Call | Type | Notes |
 |---|---|---|
@@ -149,7 +169,7 @@ Printing: integers in decimal, booleans as `true`/`false`, strings as their
 raw bytes, and floats with exactly six fractional digits (as C's `%.6f`).
 Both backends print identically by construction.
 
-## 10. Backends
+## 11. Backends
 
 There are two, and they must agree:
 
@@ -224,7 +244,7 @@ arguments because they may reallocate.
 
 Heap memory is currently never freed: there is no destructor or `drop` yet.
 
-## 11. Error model
+## 12. Error model
 
 - Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
   exit with status 1.
@@ -232,9 +252,9 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
   position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 12. Not implemented yet
+## 13. Not implemented yet
 
-References and borrows, generics, traits, enums and pattern matching, modules
-and imports, heap allocation, strings beyond literals, closures, `for` loops,
-concurrency, FFI, printing aggregates from the C backend, and any form of
-static proof of contracts beyond constant evaluation.
+References and borrows, generic structs, traits, enums and pattern matching,
+closures, `for` loops, concurrency in the language, FFI, printing aggregates
+from the C backend, general heap containers, and any form of static proof of
+contracts beyond constant evaluation.
