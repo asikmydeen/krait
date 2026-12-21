@@ -70,6 +70,28 @@ impl Map {
         return false;
     }
 
+    /// A copy of all keys, in insertion order.
+    fn keys(&self) -> std::vec::Vec<String> {
+        let mut out = std::vec::new<String>(self.len() + 1, str_new());
+        let mut i = 0;
+        while i < self.len() {
+            out.push(self.keys.get(i));
+            i += 1;
+        }
+        return out;
+    }
+
+    /// A copy of all values, in insertion order.
+    fn values(&self) -> std::vec::Vec<i64> {
+        let mut out = std::vec::new<i64>(self.len() + 1, 0);
+        let mut i = 0;
+        while i < self.len() {
+            out.push(self.values.get(i));
+            i += 1;
+        }
+        return out;
+    }
+
     fn key_at(&self, i: i64) -> String {
         return self.keys.get(i);
     }

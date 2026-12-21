@@ -84,6 +84,17 @@ impl<T> Vec<T> {
     }
 
     /// Appends every element of `other`, in order.
+    /// A new vector with the elements from `start` up to (not including) `end`.
+    fn slice(&self, start: i64, end: i64) -> Vec<T> {
+        let mut out = new<T>(end - start + 1, self.get(0));
+        let mut i = start;
+        while i < end {
+            out.push(self.get(i));
+            i += 1;
+        }
+        return out;
+    }
+
     fn extend(&mut self, other: &Vec<T>) {
         let mut i = 0;
         while i < other.len() {

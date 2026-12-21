@@ -486,9 +486,103 @@ def gen_arith_program(rng):
 
 
 # (weight, generator): every template below is reachable and has a non-zero weight.
+def gen_or_pattern_program(rng):
+    """match with or-patterns over enum variants, integers and strings."""
+    k = rng.randint(0, 4)
+    lines = [
+        "enum E {",
+        "    A,",
+        "    B(i64),",
+        "    C(i64),",
+        "}",
+        "",
+        "fn score(e: E) -> i64 {",
+        "    match e {",
+        "        E::A => {",
+        "            return %d;" % k,
+        "        }",
+        "        E::B(v) | E::C(v) => {",
+        "            return v * 2;",
+        "        }",
+        "    }",
+        "}",
+        "",
+        "fn classify(n: i64) -> i64 {",
+        "    match n {",
+        "        0 | 1 | 2 => {",
+        "            return 10;",
+        "        }",
+        "        3 | 4 => {",
+        "            return 20;",
+        "        }",
+        "        _ => {",
+        "            return -1;",
+        "        }",
+        "    }",
+        "}",
+        "",
+        "fn word(s: String) -> i64 {",
+        "    match s {",
+        "        \"yes\" | \"ok\" => {",
+        "            return 1;",
+        "        }",
+        "        _ => {",
+        "            return 0;",
+        "        }",
+        "    }",
+        "}",
+        "",
+        "fn main() {",
+        "    let mut total = 0;",
+        "    total += score(E::A);",
+        "    total += score(E::B(%d));" % rng.randint(0, 5),
+        "    total += score(E::C(%d));" % rng.randint(0, 5),
+        "    let mut i = 0;",
+        "    while i < %d {" % rng.randint(1, 8),
+        "        total += classify(i);",
+        "        i += 1;",
+        "    }",
+        "    total += word(str_from(\"yes\"));",
+        "    total += word(str_from(\"ok\"));",
+        "    total += word(str_from(\"no\"));",
+        "    println(total);",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def gen_vec_index_program(rng):
+    """Vec indexing, assignment, len and for-iteration, plus compound assignment."""
+    n = rng.randint(2, 5)
+    lines = [
+        "mod std;",
+        "",
+        "fn main() {",
+        "    let mut v = std::vec::new<i64>(4, 0);",
+    ]
+    for i in range(n):
+        lines.append("    v.push(%d);" % rng.randint(0, 9))
+    lines += [
+        "    println(len(v));",
+        "    println(v[0]);",
+        "    println(v[%d]);" % (n - 1),
+        "    v[0] += 5;",
+        "    v[1] = v[1] * 2;",
+        "    println(v[0]);",
+        "    println(v[1]);",
+        "    let mut total = 0;",
+        "    for x in v {",
+        "        total += x;",
+        "    }",
+        "    println(total);",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 TEMPLATES = [
-    (0.15, gen_arith_program),
-    (0.17, gen_struct_program),
+    (0.13, gen_arith_program),
+    (0.15, gen_struct_program),
     (0.13, gen_enum_program),
     (0.08, gen_closure_program),
     (0.08, gen_string_program),
@@ -502,6 +596,8 @@ TEMPLATES = [
     (0.02, gen_tuple_program),
     (0.02, gen_vec_methods_program),
     (0.02, gen_string_methods_program),
+    (0.02, gen_or_pattern_program),
+    (0.02, gen_vec_index_program),
 ]
 
 

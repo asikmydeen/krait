@@ -58,6 +58,7 @@ Methods on `Vec<T>` (generic):
 | `first() -> T` / `last() -> T` | element 0 / element `len-1`; error when empty |
 | `clear()` | set length to 0 (capacity kept) |
 | `extend(other: &Vec<T>)` | append every element of `other` |
+| `slice(start: i64, end: i64) -> Vec<T>` | new vector with elements `start` up to (not including) `end` |
 | `grow()` | double the capacity and copy the elements |
 
 Methods on `Vec<i64>`:
@@ -92,6 +93,8 @@ Methods on `Vec<String>`:
 | `len() -> i64` | length in bytes |
 | `char_at(i) -> String` | one-byte slice at `i` |
 | `index_of(needle: str) -> i64` | first byte offset, or -1 |
+| `contains(needle: str) -> bool` | substring test |
+| `trim_start() -> String` / `trim_end() -> String` | drop leading / trailing spaces, tabs, newlines, carriage returns |
 | `to_upper() -> String` / `to_lower() -> String` | ASCII case conversion |
 | `to_int() -> i64` | parse as integer; run-time error when invalid |
 | `looks_like_int() -> bool` | optional `-` followed by digits |
@@ -117,6 +120,8 @@ A string-keyed map to `i64` (linear scan; keys keep insertion order).
 | `remove(key: &String) -> bool` | remove; returns whether it was present |
 | `key_at(i: i64) -> String` | key at position `i` (insertion order) |
 | `value_at(i: i64) -> i64` | value at position `i` |
+| `keys() -> Vec<String>` | copy of all keys, in insertion order |
+| `values() -> Vec<i64>` | copy of all values, in insertion order |
 
 ## `std::set`
 
