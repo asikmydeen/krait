@@ -252,6 +252,11 @@ Progress:
   the C backend to agree. A short run is part of tests/run.sh; ~830 programs
   across seeds found no mismatch.
 
+- Interpreter speed: pooled call environments (one allocation per depth
+  instead of per call), a cached ref-parameter table, user functions looked up
+  before the builtin chain, and an FNV hasher for name maps. `fib` went
+  4.3s -> 3.7s on the benchmark (~14%).
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

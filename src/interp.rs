@@ -321,30 +321,66 @@ fn truncate_int(n: i64, ty: &Type) -> i64 {
     }
 }
 
+/// FNV-1a: name lookups dominate, and SipHash is overkill for them.
+#[derive(Default, Clone, Copy)]
+struct FnvBuild;
+
+struct Fnv(u64);
+
+impl std::hash::Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 ^= *b as u64;
+            self.0 = self.0.wrapping_mul(0x100000001b3);
+        }
+    }
+}
+
+impl std::hash::BuildHasher for FnvBuild {
+    type Hasher = Fnv;
+
+    fn build_hasher(&self) -> Fnv {
+        Fnv(0xcbf29ce484222325)
+    }
+}
+
+type FnvMap<K, V> = HashMap<K, V, FnvBuild>;
+
 fn is_place(e: &Expr) -> bool {
     matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..))
 }
 
 pub struct Interp<'a> {
-    fns: HashMap<String, &'a FnDecl>,
-    variants: HashMap<String, String>,
+    fns: FnvMap<String, &'a FnDecl>,
+    variants: FnvMap<String, String>,
     structs: HashMap<String, Vec<(String, Type)>>,
     opts: RunOptions,
     depth: usize,
     fn_stack: Vec<&'a str>,
     stats: RunStats,
     next_closure: usize,
+    /// Reusable call environments: one allocation per depth instead of per call.
+    env_pool: Vec<Env<'a>>,
+    /// Which parameters of each function are references.
+    ref_params: FnvMap<String, Vec<bool>>,
     out: Box<dyn Write>,
 }
 
 impl<'a> Interp<'a> {
     pub fn new(program: &'a Program, checked: &Checked, opts: RunOptions, out: Box<dyn Write>) -> Self {
-        let mut fns = HashMap::new();
-        let mut variants = HashMap::new();
+        let mut fns = FnvMap::default();
+        let mut variants = FnvMap::default();
+        let mut ref_params: FnvMap<String, Vec<bool>> = FnvMap::default();
         for item in &program.items {
             match item {
                 Item::Fn(f) => {
                     fns.insert(f.name.clone(), f);
+                    ref_params
+                        .insert(f.name.clone(), f.params.iter().map(|(_, t)| matches!(t, Type::Ref(..))).collect());
                 }
                 Item::Enum(en) => {
                     for (vname, _) in &en.variants {
@@ -363,6 +399,8 @@ impl<'a> Interp<'a> {
             fn_stack: Vec::new(),
             stats: RunStats { contract_checks: 0, function_calls: 0 },
             next_closure: 0,
+            env_pool: Vec::new(),
+            ref_params,
             out,
         }
     }
@@ -422,7 +460,7 @@ impl<'a> Interp<'a> {
         self.depth += 1;
         self.fn_stack.push(decl.name.as_str());
 
-        let mut env: Env<'a> = Env::new();
+        let mut env: Env<'a> = self.env_pool.pop().unwrap_or_else(Env::new);
         for (i, (pname, pty)) in decl.params.iter().enumerate() {
             let raw = args.get(i).cloned().unwrap_or(Value::Unit);
             let coerced = self.coerce(raw, pty, call_span)?;
@@ -485,6 +523,9 @@ impl<'a> Interp<'a> {
 
         self.depth -= 1;
         self.fn_stack.pop();
+        env.slots.clear();
+        env.pending.clear();
+        self.env_pool.push(env);
         Ok(result)
     }
 
@@ -732,12 +773,10 @@ impl<'a> Interp<'a> {
                 let mut writeback: Vec<(&'x Expr, Rc<RefCell<Value>>)> = Vec::new();
                 // A reference variable passed to a reference parameter is
                 // forwarded as the reference itself, not its referent.
-                let param_is_ref: Vec<bool> = match self.fns.get(name.as_str()) {
-                    Some(d) => d.params.iter().map(|(_, t)| matches!(t, Type::Ref(..))).collect(),
-                    None => Vec::new(),
-                };
                 for (arg_i, a) in args.iter().enumerate() {
-                    if param_is_ref.get(arg_i).copied().unwrap_or(false) {
+                    let wants_ref =
+                        self.ref_params.get(name.as_str()).and_then(|p| p.get(arg_i)).copied().unwrap_or(false);
+                    if wants_ref {
                         if let ExprKind::Var(n) = &a.kind {
                             if let Some(v @ Value::Ref(_)) = env.get(n) {
                                 vals.push(v.clone());
@@ -967,6 +1006,11 @@ impl<'a> Interp<'a> {
         if let Some(enum_name) = self.variants.get(name) {
             let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
             return Ok(Value::Enum(enum_name.clone(), variant, args));
+        }
+        // User functions first: avoids comparing against every builtin name,
+        // and lets a user definition shadow a builtin of the same name.
+        if self.fns.contains_key(name) {
+            return self.call(name, args, span);
         }
         match (name, args.as_slice()) {
             ("print", [v]) => {
