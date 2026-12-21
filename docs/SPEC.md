@@ -319,7 +319,14 @@ Unknown triples are rejected. `CC` may include flags (`CC="cc -arch x86_64"`).
 Cross-compiling to Linux from macOS additionally needs the target's C
 toolchain and sysroot installed.
 
-## 16. Backends
+## 16. Formatting
+
+`krait fmt file.kr` prints a canonically formatted program; `--write` rewrites
+the file. Formatting is idempotent and never changes behaviour (both are
+property-tested). Comments are preserved by re-attaching them to the following
+node, so their exact placement may shift.
+
+## 17. Backends
 
 There are two, and they must agree:
 
@@ -394,7 +401,7 @@ arguments because they may reallocate.
 
 Heap memory is currently never freed: there is no destructor or `drop` yet.
 
-## 17. Error model
+## 18. Error model
 
 - Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
   exit with status 1.
@@ -402,7 +409,7 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
   position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 18. Not implemented yet
+## 19. Not implemented yet
 
 Stored references and lifetimes, pointer types, traits,
 closures, `for` loops, concurrency in the language, FFI, printing aggregates

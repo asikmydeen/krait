@@ -145,6 +145,27 @@ for f in tests/native/*.kr; do
     fi
 done
 
+# The formatter must be idempotent and must not change program behaviour.
+for f in tests/pass/*.kr examples/*.kr; do
+    [ -e "$f" ] || continue
+    total=$((total + 1))
+    cp "$f" "$TMP/fmt_a.kr"
+    "$BIN" fmt --write "$TMP/fmt_a.kr" >/dev/null 2>&1
+    "$BIN" fmt "$TMP/fmt_a.kr" > "$TMP/fmt_b.kr" 2>&1
+    if ! diff -q "$TMP/fmt_a.kr" "$TMP/fmt_b.kr" >/dev/null; then
+        echo "FAIL (fmt not idempotent): $f"
+        fail=$((fail + 1))
+        continue
+    fi
+    before=$("$BIN" run "$f" 2>&1)
+    after=$("$BIN" run "$TMP/fmt_a.kr" 2>&1)
+    if [ "$before" != "$after" ]; then
+        echo "FAIL (fmt changed behaviour): $f"
+        diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+done
+
 # Machine-readable diagnostics for agents: valid JSON, with file and phase.
 if command -v python3 >/dev/null 2>&1; then
     total=$((total + 1))

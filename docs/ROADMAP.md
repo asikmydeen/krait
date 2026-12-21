@@ -143,7 +143,9 @@ Progress:
       (load/mono/check/codegen/runtime), code and message; tested in
       tests/run.sh
 - [ ] finer error codes than the phase (e.g. E_MOVED_VALUE, E_TYPE_MISMATCH)
-- [ ] `krait fmt`
+- [x] `krait fmt [--write]`: canonical formatting, comments re-attached by
+      position, property-tested for idempotence and unchanged behaviour on
+      every program in tests/ and examples/
 - [ ] LSP (diagnostics, hover, go-to-definition)
 - [ ] incremental check daemon with an edit-to-diagnostic latency number
 

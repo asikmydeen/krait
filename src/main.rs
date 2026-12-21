@@ -3,6 +3,7 @@
 mod ast;
 mod check;
 mod codegen_c;
+mod fmt;
 mod lexer;
 mod loader;
 mod manifest;
@@ -26,6 +27,7 @@ usage:
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
                     [--memoize] [--parallel] [--link <lib>]
                     [--target <triple>] [--static]
+  krait fmt <file.kr> [--write]
   krait check <file.kr> [--json]
   krait contracts <file.kr>
 ";
@@ -93,13 +95,46 @@ fn main() -> ExitCode {
         },
     };
 
-    let _ = match std::fs::read_to_string(&file) {
+    let src = match std::fs::read_to_string(&file) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: cannot read {}: {}", file, e);
             return ExitCode::from(1);
         }
     };
+
+    // `fmt` works on one file only: no module loading, no checking.
+    if cmd == "fmt" {
+        let toks = match lexer::lex(&src) {
+            Ok(t) => t,
+            Err(errs) => {
+                for e in errs {
+                    emit(false, &file, e.span.line, e.span.col, "load", &e.msg);
+                }
+                return ExitCode::from(1);
+            }
+        };
+        let mut parser = parser::Parser::new(toks);
+        let program = match parser.parse_program() {
+            Ok(p) => p,
+            Err(errs) => {
+                for e in errs {
+                    emit(false, &file, e.span.line, e.span.col, "load", &e.msg);
+                }
+                return ExitCode::from(1);
+            }
+        };
+        let formatted = fmt::format_program(&program, &src);
+        if args.iter().any(|a| a == "--write") {
+            if let Err(e) = std::fs::write(&file, formatted) {
+                eprintln!("error: cannot write {}: {}", file, e);
+                return ExitCode::from(1);
+            }
+        } else {
+            print!("{}", formatted);
+        }
+        return ExitCode::SUCCESS;
+    }
 
     // Front end: load the root file and every module it reaches.
     let program = match loader::load(std::path::Path::new(&file)) {
