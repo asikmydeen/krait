@@ -1,0 +1,27 @@
+// Local reference bindings: the borrow ends with the scope.
+fn main() {
+    let mut x = 10;
+    {
+        let mut r = &mut x;
+        r = r + 5;
+        r = r * 2;
+        println(r);
+    }
+    println(x);
+
+    let y = 7;
+    {
+        let s = &y;
+        println(s + 1);
+    }
+    println(y);
+
+    let mut total = 0;
+    let mut i = 0;
+    while i < 5 {
+        let mut acc = &mut total;
+        acc = acc + i;
+        i = i + 1;
+    }
+    println(total);
+}

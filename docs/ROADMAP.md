@@ -176,7 +176,11 @@ Progress:
       its check). The analysis now tracks variable types, preserves a loop
       counter's lower bound, and restores block-scoped declarations so inner
       names cannot corrupt outer facts.
-- [ ] borrow checking (today: call-site aliasing rules only)
+- [x] borrow checking for local reference bindings: `let r = &mut x;` is
+      allowed, the borrow is tracked lexically (using `x` while borrowed is an
+      error, as is a second borrow), and the interpreter writes back through
+      the cell when the scope ends. Lifetime-annotated returns, NLL (borrows
+      ending at last use), and references inside structs are still future work.
 - [ ] documented trusted base (compiler, C toolchain, libc)
 - [ ] optional SMT backend for arithmetic contracts
 

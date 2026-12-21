@@ -55,6 +55,8 @@ struct VarInfo {
 struct FnCtx<'a> {
     checked: &'a Checked,
     scopes: Vec<HashMap<String, VarInfo>>,
+    /// Active borrows: (root variable, mutable, scope depth when created).
+    borrows: Vec<(String, bool, usize)>,
     ret: Type,
     errors: Vec<CheckError>,
     in_loop: usize,
@@ -105,7 +107,32 @@ impl<'a> FnCtx<'a> {
     }
 
     fn pop_scope(&mut self) {
+        let depth = self.scopes.len();
         self.scopes.pop();
+        // A borrow ends with the scope of the reference that holds it.
+        self.borrows.retain(|b| b.2 < depth);
+    }
+
+    /// `Some(mutable)` when `name` is currently borrowed.
+    fn active_borrow(&self, name: &str) -> Option<bool> {
+        self.borrows.iter().find(|b| b.0 == name).map(|b| b.1)
+    }
+
+    fn check_read(&mut self, name: &str, span: Span) {
+        if self.active_borrow(name) == Some(true) {
+            self.err(span, format!("cannot use `{}` while it is mutably borrowed", name));
+        }
+    }
+
+    fn check_write(&mut self, name: &str, span: Span) {
+        if self.active_borrow(name).is_some() {
+            self.err(span, format!("cannot modify `{}` while it is borrowed", name));
+        }
+    }
+
+    fn add_borrow(&mut self, root: &str, mutable: bool) {
+        let depth = self.scopes.len();
+        self.borrows.push((root.to_string(), mutable, depth));
     }
 
     /// Checks an expression and returns its type.
@@ -118,6 +145,7 @@ impl<'a> FnCtx<'a> {
     fn place_expr(&mut self, e: &Expr) -> Type {
         match &e.kind {
             ExprKind::Var(name) => {
+                self.check_read(name, e.span);
                 if let Some((en, variant)) = name.rsplit_once("::") {
                     if let Some(variants) = self.checked.enums.get(en).cloned() {
                         if let Some((_, payload)) = variants.iter().find(|(v, _)| v == variant) {
@@ -192,6 +220,7 @@ impl<'a> FnCtx<'a> {
             ExprKind::Str(_) => Type::Str,
             ExprKind::Bool(_) => Type::Bool,
             ExprKind::Var(name) => {
+                self.check_read(name, e.span);
                 if let Some((en, variant)) = name.rsplit_once("::") {
                     if let Some(variants) = self.checked.enums.get(en).cloned() {
                         if let Some((_, payload)) = variants.iter().find(|(v, _)| v == variant) {
@@ -657,6 +686,7 @@ impl<'a> FnCtx<'a> {
                                         ),
                                     );
                                 }
+                                self.borrow_place(place, *is_mut, a.span);
                                 let place_ty = self.place_expr(place);
                                 self.unify(&place_ty, inner, place.span, &format!("argument {} of `{}`", i + 1, name));
                                 if *is_mut {
@@ -891,12 +921,17 @@ impl<'a> FnCtx<'a> {
         // returns whether this statement always transfers control (return/break/continue)
         match &s.kind {
             StmtKind::Let { name, ty, mutable, init } => {
-                if let Some(t) = ty {
-                    if contains_ref(t) {
-                        self.err(s.span, "references can only be function parameters for now".to_string());
+                let mut borrow_of: Option<(String, bool)> = None;
+                let it = match &init.kind {
+                    ExprKind::Borrow(place, m) => {
+                        self.borrow_place(place, *m, s.span);
+                        if let Some(root) = root_name(place) {
+                            borrow_of = Some((root.to_string(), *m));
+                        }
+                        Type::Ref(Box::new(self.place_expr(place)), *m)
                     }
-                }
-                let it = self.expr(init);
+                    _ => self.expr(init),
+                };
                 let final_ty = match ty {
                     Some(declared) => {
                         self.unify(&it, declared, init.span, &format!("`let {}`", name));
@@ -911,12 +946,16 @@ impl<'a> FnCtx<'a> {
                     }
                 };
                 self.declare(name, final_ty, *mutable, s.span);
+                if let Some((root, m)) = borrow_of {
+                    self.add_borrow(&root, m);
+                }
                 false
             }
             StmtKind::Assign { target, value } => {
                 let vt = self.expr(value);
                 match &target.kind {
                     ExprKind::Var(name) => {
+                        self.check_write(name, s.span);
                         let info = self.lookup(name).cloned();
                         match info {
                             Some(v) => match &v.ty {
@@ -1092,9 +1131,25 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    /// Checks that `place` can be borrowed with the requested mutability.
+    fn borrow_place(&mut self, place: &Expr, mutable: bool, span: Span) {
+        let _ = span;
+        if let Some(root) = root_name(place) {
+            match self.active_borrow(root) {
+                Some(_) if mutable => self.err(place.span, format!("cannot borrow `{}` as mutable while it is already borrowed", root)),
+                Some(true) => self.err(place.span, format!("cannot borrow `{}` while it is mutably borrowed", root)),
+                _ => {}
+            }
+        }
+        if mutable {
+            self.require_mutable_root(place);
+        }
+    }
+
     fn require_mutable_root(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Var(name) => {
+                self.check_write(name, e.span);
                 if let Some(v) = self.lookup(name) {
                     match &v.ty {
                         Type::Ref(_, true) => {}
@@ -1405,6 +1460,7 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
             let mut ctx = FnCtx {
                 checked: &checked,
                 scopes: vec![HashMap::new()],
+                borrows: Vec::new(),
                 ret: f.ret.clone(),
                 errors: Vec::new(),
                 in_loop: 0,

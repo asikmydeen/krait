@@ -108,8 +108,11 @@ Rules:
 - Within one call, a mutable borrow may not overlap another argument that uses
   the same variable.
 - A `&mut T` parameter is assignable; a `&T` parameter is not.
-- References are currently restricted to parameters and call arguments: they
-  cannot be stored in variables, struct fields, array elements or returned.
+- Local bindings may hold references: `let r = &mut x;` borrows `x` until the
+  end of `r`'s scope. While borrowed, `x` cannot be read, written or borrowed
+  again (a second `&mut`, or `&mut` while shared, is an error).
+- References still cannot appear in struct fields, array elements or return
+  types, and there are no lifetime annotations yet.
 
 ## 6. Enums and matching
 

@@ -185,11 +185,14 @@ enum Flow {
 #[derive(Default)]
 struct Env<'a> {
     slots: Vec<(Cow<'a, str>, Value)>,
+    /// `&mut` locals awaiting write-back when their scope ends:
+    /// (place to write back to, shared cell).
+    pending: Vec<(&'a Expr, Rc<RefCell<Value>>)>,
 }
 
 impl<'a> Env<'a> {
     fn new() -> Self {
-        Env { slots: Vec::with_capacity(16) }
+        Env { slots: Vec::with_capacity(16), pending: Vec::new() }
     }
 
     fn mark(&self) -> usize {
@@ -482,6 +485,7 @@ impl<'a> Interp<'a> {
 
     fn exec_block<'x>(&mut self, b: &'x Block, env: &mut Env<'x>) -> Result<Flow, RuntimeError> {
         let mark = env.mark();
+        let pending_mark = env.pending.len();
         let mut result = Flow::Normal;
         for s in &b.stmts {
             match self.exec_stmt(s, env)? {
@@ -492,6 +496,13 @@ impl<'a> Interp<'a> {
                 }
             }
         }
+        // `&mut` locals write back when their scope ends, which is also when
+        // the borrow checker stops considering the borrow active.
+        while env.pending.len() > pending_mark {
+            let (place, cell) = env.pending.pop().unwrap();
+            let v = cell.borrow().clone();
+            self.assign(place, v, env)?;
+        }
         env.rewind(mark);
         Ok(result)
     }
@@ -499,6 +510,15 @@ impl<'a> Interp<'a> {
     fn exec_stmt<'x>(&mut self, s: &'x Stmt, env: &mut Env<'x>) -> Result<Flow, RuntimeError> {
         match &s.kind {
             StmtKind::Let { name, ty, init, .. } => {
+                if let ExprKind::Borrow(place, m) = &init.kind {
+                    let v = self.eval(place, env)?;
+                    let cell = Rc::new(RefCell::new(v));
+                    if *m {
+                        env.pending.push((place.as_ref(), cell.clone()));
+                    }
+                    env.insert(name.clone(), Value::Ref(cell));
+                    return Ok(Flow::Normal);
+                }
                 let mut v = self.eval(init, env)?;
                 if let Some(t) = ty {
                     v = self.coerce(v, t, init.span)?;
