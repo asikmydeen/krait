@@ -577,6 +577,16 @@ impl Parser {
                 let b = self.parse_block()?;
                 Ok(Stmt { kind: StmtKind::Block(b), span })
             }
+            Tok::For => {
+                self.bump();
+                let (var, _) = self.expect_ident()?;
+                self.expect(Tok::In)?;
+                let start = self.parse_expr()?;
+                let is_range = self.eat(&Tok::DotDot);
+                let end = if is_range { Some(self.parse_expr()?) } else { None };
+                let body = self.parse_block()?;
+                Ok(desugar_for(var, start, end, body, span))
+            }
             Tok::Match => {
                 self.bump();
                 let scrutinee = self.parse_expr()?;
@@ -880,4 +890,58 @@ impl Parser {
             other => Err(ParseError { span, msg: format!("expected expression, found {}", other.describe()) }),
         }
     }
+}
+
+fn var(name: &str, span: Span) -> Expr {
+    Expr { kind: ExprKind::Var(name.to_string()), span }
+}
+
+fn one(span: Span) -> Expr {
+    Expr { kind: ExprKind::Int(1), span }
+}
+
+fn let_stmt(name: &str, mutable: bool, init: Expr, span: Span) -> Stmt {
+    Stmt { kind: StmtKind::Let { name: name.to_string(), ty: None, mutable, init }, span }
+}
+
+fn assign_add(name: &str, span: Span) -> Stmt {
+    let value = Expr {
+        kind: ExprKind::Binary(BinOp::Add, Box::new(var(name, span)), Box::new(one(span))),
+        span,
+    };
+    Stmt { kind: StmtKind::Assign { target: var(name, span), value }, span }
+}
+
+/// `for i in a..b { body }` and `for x in arr { body }` become ordinary
+/// blocks and `while` loops, so every later stage already understands them.
+/// The counter is advanced before the body, so `continue` still terminates.
+fn desugar_for(var_name: String, start: Expr, end: Option<Expr>, body: Block, span: Span) -> Stmt {
+    let mut outer = Vec::new();
+    let mut inner = Vec::new();
+    let cond = match end {
+        Some(end) => {
+            outer.push(let_stmt("__for_i", true, start, span));
+            outer.push(let_stmt("__for_end", false, end, span));
+            inner.push(let_stmt(&var_name, false, var("__for_i", span), span));
+            inner.push(assign_add("__for_i", span));
+            less_than(var("__for_i", span), var("__for_end", span), span)
+        }
+        None => {
+            outer.push(let_stmt("__for_arr", false, start, span));
+            outer.push(let_stmt("__for_i", true, Expr { kind: ExprKind::Int(0), span }, span));
+            let idx = var("__for_i", span);
+            let elem = Expr { kind: ExprKind::Index(Box::new(var("__for_arr", span)), Box::new(idx)), span };
+            inner.push(let_stmt(&var_name, false, elem, span));
+            inner.push(assign_add("__for_i", span));
+            let len_call = Expr { kind: ExprKind::Call("len".to_string(), vec![var("__for_arr", span)]), span };
+            less_than(var("__for_i", span), len_call, span)
+        }
+    };
+    inner.extend(body.stmts);
+    outer.push(Stmt { kind: StmtKind::While { cond, body: Block { stmts: inner, span } }, span });
+    Stmt { kind: StmtKind::Block(Block { stmts: outer, span }), span }
+}
+
+fn less_than(a: Expr, b: Expr, span: Span) -> Expr {
+    Expr { kind: ExprKind::Binary(BinOp::Lt, Box::new(a), Box::new(b)), span }
 }

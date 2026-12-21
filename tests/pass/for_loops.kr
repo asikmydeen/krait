@@ -1,0 +1,41 @@
+fn main() {
+    let mut sum = 0;
+    for i in 0..5 {
+        sum = sum + i;
+    }
+    println(sum);
+
+    let a = [10, 20, 30];
+    for x in a {
+        println(x);
+    }
+
+    // continue advances the counter, break leaves the loop
+    let mut n = 0;
+    for i in 0..10 {
+        if i % 2 == 0 {
+            continue;
+        }
+        n = n + 1;
+        if n == 3 {
+            break;
+        }
+    }
+    println(n);
+
+    // nested loops
+    let mut grid = 0;
+    for i in 0..3 {
+        for j in 0..3 {
+            grid = grid + i * j;
+        }
+    }
+    println(grid);
+
+    // the loop variable is scoped to the loop
+    let i = 99;
+    for i in 0..2 {
+        println(i);
+    }
+    println(i);
+}

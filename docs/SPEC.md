@@ -255,6 +255,16 @@ while expr block         // break / continue allowed inside
 { ... }                  // nested block
 ```
 
+`for` loops iterate a range or an array:
+
+```krait
+for i in 0..n { ... }      // i = 0, 1, ..., n-1
+for x in array { ... }     // each element, in order
+```
+
+Both are desugared into a block and a `while` loop, so `break` and `continue`
+work (the counter advances before the body), the loop variable is scoped to
+the loop, and the loop is a candidate for parallelization like any other.
 `if`/`while` conditions must be `bool`. A function whose return type is not `()`
 must return on every control path (checked structurally on the last statement).
 

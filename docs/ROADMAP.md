@@ -218,6 +218,10 @@ Progress:
       it fires); the other checks are already gone
 - [x] keep recording results for every change (benchmarks/results.json)
 
+## Recently added beyond the milestone checklists
+
+- `for i in a..b` and `for x in array` loops (desugared to `while`).
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

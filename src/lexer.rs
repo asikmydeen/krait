@@ -17,6 +17,7 @@ pub enum Tok {
     Else,
     While,
     Struct,
+    In,
     Enum,
     Match,
     Impl,
@@ -63,6 +64,7 @@ pub enum Tok {
     AmpAmp,
     PipePipe,
     Dot,
+    DotDot,
     Eof,
 }
 
@@ -88,6 +90,9 @@ impl Tok {
             Tok::Else => "else",
             Tok::While => "while",
             Tok::Struct => "struct",
+            Tok::For => "for",
+            Tok::In => "in",
+            Tok::DotDot => "..",
             Tok::Enum => "enum",
             Tok::Match => "match",
             Tok::Impl => "impl",
@@ -200,6 +205,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                 "else" => Tok::Else,
                 "while" => Tok::While,
                 "struct" => Tok::Struct,
+                "for" => Tok::For,
+                "in" => Tok::In,
                 "enum" => Tok::Enum,
                 "match" => Tok::Match,
                 "impl" => Tok::Impl,
@@ -358,6 +365,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                 bump!();
                 bump!();
                 Tok::ColonColon
+            }
+            Some(('.', '.')) => {
+                bump!();
+                bump!();
+                Tok::DotDot
             }
             _ => {
                 let one = match c {
