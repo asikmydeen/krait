@@ -506,7 +506,13 @@ Read-only builtin arguments are borrowed, not moved: `println(s)` and
 `str_len(s)` leave `s` usable. `str_push` and `str_concat` consume their
 arguments because they may reallocate.
 
-Heap memory is currently never freed: there is no destructor or `drop` yet.
+Heap memory is reference-counted and freed deterministically: every variable
+of a heap-owning type (String, Buffer, closures, aggregates containing them)
+owns one reference; passing or copying a value into another variable, argument,
+field, element or return value clones it when the source is a place; and scope
+exit, assignment and `return` drop every owning variable exactly once. Values
+created and consumed inside a single expression (temporaries) are not dropped
+yet.
 
 ## 22. Error model
 

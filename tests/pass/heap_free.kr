@@ -1,0 +1,25 @@
+mod std;
+
+// Heap memory must be freed: a loop that builds 128-byte strings 200000
+// times keeps the resident set size roughly flat. Without deallocation it
+// would grow by about 25 MB.
+fn rss_kb() -> i64 {
+    let out = exec(format("ps -o rss= -p {}", [int_to_str(process_id())]));
+    return str_trim(out).to_int();
+}
+
+fn main() {
+    let base = rss_kb();
+    let mut s = str_from("start");
+    let mut i = 0;
+    while i < 200000 {
+        s = str_concat(
+            str_from("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            str_from("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        );
+        i = i + 1;
+    }
+    let after = rss_kb();
+    println(str_len(s));
+    println(after - base < 20000);
+}

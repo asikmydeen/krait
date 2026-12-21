@@ -723,7 +723,6 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
             return Err(diags);
         }
     };
-    let mut program = program;
     let program = match mono::monomorphize(&program, &registry) {
         Ok(p) => p,
         Err(errs) => {
@@ -742,10 +741,6 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
             Err(diags)
         }
     }
-}
-
-fn compile(file: &str, json: bool) -> Result<Compiled, ExitCode> {
-    compile_as(file, json, true)
 }
 
 fn compile_as(file: &str, json: bool, need_main: bool) -> Result<Compiled, ExitCode> {

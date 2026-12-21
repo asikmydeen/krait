@@ -44,8 +44,9 @@ than a machine-checked proof, and it is the honest description.
   bits internally.
 - **The interpreter models every integer as `i64`**, so `u64` values above
   `i64::MAX` are not faithful there.
-- **Heap memory is never freed**: there is no `drop` or destructor yet, so
-  long-running programs leak.
+- **Heap memory is reference-counted**: named values are dropped deterministically
+  at scope exit, on assignment and on return; unbound temporaries inside one
+  expression are not dropped yet and leak a small allocation each time.
 - **`--parallel` proves loop independence, not thread safety of extern calls**:
   a parallelized loop never contains an extern call or a call through a
   function value (both count as effects), but the proof is by construction of

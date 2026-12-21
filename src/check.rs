@@ -690,6 +690,7 @@ impl<'a> FnCtx<'a> {
                 return self.buffer_builtin(name, args, span)
             }
             "env" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
+            "process_id" => return self.string_builtin(name, args, span, &[], Type::I64),
             "stdin_read_all" => return self.string_builtin(name, args, span, &[], Type::String),
             "exec" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
             "exec_status" => return self.string_builtin(name, args, span, &[Type::Str], Type::I64),

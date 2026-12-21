@@ -29,9 +29,9 @@ Verification today: `tests/run.sh` (234 checks, both backends byte-identical),
 (every guide program compiles), `benchmarks/bench.py`.
 
 Still genuinely missing (see the "Not implemented yet" section of SPEC.md):
-a garbage collector or destructors (heap values are never freed), trait objects
-(`dyn`), language-level threads/channels, references with lifetimes and in
-structs, and constant-time/bounds-preserving proofs beyond the interval domain.
+trait objects (`dyn`), language-level threads/channels, references with
+lifetimes and in structs, and constant-time/bounds-preserving proofs beyond
+the interval domain.
 
 ## Milestones
 
@@ -324,6 +324,14 @@ Progress:
 
 - Structural `==` / `!=` for structs, enums, arrays and tuples (compared
   field by field in generated C and recursively in the interpreter).
+
+- Heap deallocation: heap values (String, Buffer, closure environments, and
+  aggregates containing them) are reference-counted; every variable owns one
+  reference, transfers clone when needed, and scope exit, assignment and return
+  drop exactly once. Verified by tests/pass/heap_free.kr (200000 iterations of
+  128-byte string building keep RSS flat: 128 KB growth natively, 160 KB in the
+  interpreter; `leaks` reports 320 bytes total, all from unbound temporaries).
+  Temporaries inside a single expression are not dropped yet.
 
 ## Blocked items (this environment)
 

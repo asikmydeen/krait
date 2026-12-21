@@ -95,7 +95,7 @@ impl TypeRegistry {
                 let name = format!("krait_fn_{}", mangle(&format!("fn({})->{}", rendered.join(","), ret)));
                 let extra: String = pcs.iter().map(|p| format!(", {}", p)).collect();
                 let code = format!(
-                    "typedef struct {{ {} (*f)(void*{}); void* env; }} {};",
+                    "typedef struct {{ {} (*f)(void*{}); void* env; void (*drop)(void*); }} {};",
                     rc, extra, name
                 );
                 let mut deps = vec![rc];
@@ -186,6 +186,9 @@ pub struct CGen<'a> {
     emitted_buffer_helpers: HashSet<String>,
     emitted_prints: HashSet<String>,
     emitted_eq: HashSet<String>,
+    emitted_clone: HashSet<String>,
+    emitted_drop: HashSet<String>,
+    tmp_counter: usize,
     callback_counter: usize,
     workers: String,
     par_counter: usize,
@@ -247,6 +250,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         emitted_buffer_helpers: HashSet::new(),
         emitted_prints: HashSet::new(),
         emitted_eq: HashSet::new(),
+        emitted_clone: HashSet::new(),
+        emitted_drop: HashSet::new(),
+        tmp_counter: 0,
         callback_counter: 0,
         workers: String::new(),
         par_counter: 0,
@@ -347,8 +353,9 @@ fn prelude(opts: &COptions) -> String {
     s.push_str("#if !defined(__APPLE__)\n#define _POSIX_C_SOURCE 200809L\n#endif\n");
     s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n");
     s.push_str("#include <sys/wait.h>\n#include <sys/stat.h>\n#include <dirent.h>\n");
+    s.push_str("#include <unistd.h>\n");
     if opts.parallel {
-        s.push_str("#include <pthread.h>\n#include <unistd.h>\n");
+        s.push_str("#include <pthread.h>\n");
     }
     s.push('\n');
     let _ = writeln!(s, "#define KRAIT_FILE {}", src);
@@ -423,36 +430,65 @@ fn prelude(opts: &COptions) -> String {
          }\n\n",
     );
     s.push_str(
-        "typedef struct { char* ptr; int64_t len; int64_t cap; } krait_string;\n\
-         static krait_string krait_string_new(void) { krait_string s = { NULL, 0, 0 }; return s; }\n\
-         static krait_string krait_string_reserve(krait_string s, int64_t extra) {\n\
-         \x20   if (s.len + extra <= s.cap) return s;\n\
-         \x20   int64_t cap = s.cap ? s.cap : 8;\n\
-         \x20   while (cap < s.len + extra) cap *= 2;\n\
-         \x20   char* p = (char*)realloc(s.ptr, (size_t)cap);\n\
-         \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
-         \x20   s.ptr = p; s.cap = cap;\n\
-         \x20   return s;\n\
-         }\n\
-         static krait_string krait_string_from(const char* p, int64_t n) {\n\
-         \x20   krait_string s = krait_string_new();\n\
-         \x20   s = krait_string_reserve(s, n);\n\
-         \x20   memcpy(s.ptr, p, (size_t)n); s.len = n;\n\
-         \x20   return s;\n\
-         }\n\
-         static krait_string krait_string_push(krait_string s, const char* p, int64_t n) {\n\
-         \x20   s = krait_string_reserve(s, n);\n\
-         \x20   memcpy(s.ptr + s.len, p, (size_t)n);\n\
-         \x20   s.len += n;\n\
-         \x20   return s;\n\
-         }\n\
-         static krait_string krait_string_concat(krait_string a, krait_string b) {\n\
-         \x20   a = krait_string_reserve(a, b.len);\n\
-         \x20   memcpy(a.ptr + a.len, b.ptr, (size_t)b.len);\n\
-         \x20   a.len += b.len;\n\
-         \x20   return a;\n\
-         }\n\
-         static int64_t krait_string_find(krait_string s, krait_str n) {\n\
+        r#"typedef struct { int64_t rc; } krait_hdr;
+typedef struct { char* ptr; int64_t len; int64_t cap; } krait_string;
+static void* krait_hdr_alloc(int64_t bytes) {
+    krait_hdr* h = (krait_hdr*)malloc(sizeof(krait_hdr) + (size_t)bytes);
+    if (!h) { fputs("runtime error: out of memory\n", stderr); exit(2); }
+    h->rc = 1;
+    return (void*)(h + 1);
+}
+static void* krait_hdr_clone(void* data) {
+    if (data) ((krait_hdr*)data)[-1].rc++;
+    return data;
+}
+static void krait_hdr_drop(void* data) {
+    if (!data) return;
+    krait_hdr* h = ((krait_hdr*)data) - 1;
+    if (--h->rc <= 0) free(h);
+}
+static krait_string krait_string_new(void) { krait_string s = { NULL, 0, 0 }; return s; }
+static krait_string krait_string_alloc(int64_t cap) {
+    krait_string s;
+    s.ptr = (char*)krait_hdr_alloc(cap > 0 ? cap : 1);
+    s.len = 0;
+    s.cap = cap > 0 ? cap : 1;
+    return s;
+}
+static krait_string krait_string_clone(krait_string s) { krait_hdr_clone(s.ptr); return s; }
+static void krait_string_drop(krait_string s) { krait_hdr_drop(s.ptr); }
+static krait_string krait_string_from(const char* p, int64_t n) {
+    krait_string s = krait_string_alloc(n > 0 ? n : 1);
+    if (n > 0) memcpy(s.ptr, p, (size_t)n);
+    s.len = n;
+    return s;
+}
+static krait_string krait_string_push(krait_string s, const char* p, int64_t n) {
+    int shared = s.ptr != NULL && ((krait_hdr*)s.ptr)[-1].rc > 1;
+    if (shared || s.len + n > s.cap) {
+        int64_t cap = s.cap > 0 ? s.cap : 8;
+        while (cap < s.len + n) cap *= 2;
+        krait_string fresh = krait_string_alloc(cap);
+        if (s.len > 0) memcpy(fresh.ptr, s.ptr, (size_t)s.len);
+        fresh.len = s.len;
+        krait_hdr_drop(s.ptr);
+        s = fresh;
+    }
+    if (n > 0) memcpy(s.ptr + s.len, p, (size_t)n);
+    s.len += n;
+    return s;
+}
+static krait_string krait_string_concat(krait_string a, krait_string b) {
+    a = krait_string_push(a, b.ptr, b.len);
+    krait_hdr_drop(b.ptr);
+    return a;
+}
+static krait_string krait_clone_string(krait_string v) { return krait_string_clone(v); }
+static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = krait_string_new(); }
+"#,
+    );
+    s.push_str(
+        "static int64_t krait_string_find(krait_string s, krait_str n) {\n\
          \x20   if (n.len == 0) return 0;\n\
          \x20   for (int64_t i = 0; i + n.len <= s.len; i++)\n\
          \x20       if (memcmp(s.ptr + i, n.ptr, (size_t)n.len) == 0) return i;\n\
@@ -1139,6 +1175,7 @@ impl<'a> CGen<'a> {
                 "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
                 "arg_count" | "arg" => if name == "arg" { Type::Str } else { Type::I64 },
                 "file_read" | "read_line" | "format" | "env" | "stdin_read_all" | "list_dir" => Type::String,
+                "process_id" => Type::I64,
                 "remove_file" | "create_dir" | "file_append" => Type::Bool,
                 "assert" => Type::Unit,
                 "exec" => Type::String,
@@ -1305,6 +1342,8 @@ impl<'a> CGen<'a> {
             body.push_str("    {\n");
             body.push_str("        krait_unit __kresult = 0;\n");
             self.ensures_into(f, &mut body)?;
+            let params_scope = self.locals.first().cloned().unwrap_or_default();
+            self.emit_drops(&mut body, "        ", &params_scope)?;
             body.push_str("        return __kresult;\n");
             body.push_str("    }\n");
         } else {
@@ -1399,6 +1438,10 @@ impl<'a> CGen<'a> {
         for s in &b.stmts {
             self.stmt_into(s, out)?;
         }
+        if !crate::check::always_returns(b) {
+            let scope = self.locals.last().cloned().unwrap_or_default();
+            self.emit_drops(out, "        ", &scope)?;
+        }
         self.locals.pop();
         out.push_str("    }\n");
         Ok(())
@@ -1418,19 +1461,35 @@ impl<'a> CGen<'a> {
                         }
                     }
                 };
-                let code = self.expr(init, Some(&final_ty))?;
-                let code = self.coerce(code, &it, &final_ty);
+                let code = self.owned_expr(init, &final_ty)?;
                 let ct = self.reg.ctype(&final_ty);
                 let _ = writeln!(out, "        {} v_{} = {};", ct, name, code);
                 self.declare_local(name, final_ty);
             }
             StmtKind::Assign { target, value } => {
-                let vt = self.type_of(value);
                 let tt = self.type_of(target);
-                let code = self.expr(value, Some(&tt))?;
-                let code = self.coerce(code, &vt, &tt);
-                let place = self.lvalue(target)?;
-                let _ = writeln!(out, "        {} = {};", place, code);
+                if self.owns(&tt) {
+                    // Take the new value first (it may read the old one), then
+                    // drop the old value and store the new.
+                    self.tmp_counter += 1;
+                    let n = self.tmp_counter;
+                    let ct = self.reg.ctype(&tt);
+                    let rhs = self.owned_expr(value, &tt)?;
+                    let place = self.lvalue(target)?;
+                    let drop = self.drop_fn(&tt)?.unwrap();
+                    let _ = writeln!(out, "        {{");
+                    let _ = writeln!(out, "            {} __own_{} = {};", ct, n, rhs);
+                    let _ = writeln!(out, "            {}* __ownp_{} = &({});", ct, n, place);
+                    let _ = writeln!(out, "            {}(__ownp_{});", drop, n);
+                    let _ = writeln!(out, "            *__ownp_{} = __own_{};", n, n);
+                    let _ = writeln!(out, "        }}");
+                } else {
+                    let vt = self.type_of(value);
+                    let code = self.expr(value, Some(&tt))?;
+                    let code = self.coerce(code, &vt, &tt);
+                    let place = self.lvalue(target)?;
+                    let _ = writeln!(out, "        {} = {};", place, code);
+                }
             }
             StmtKind::Expr(e) => {
                 let t = self.type_of(e);
@@ -1440,20 +1499,16 @@ impl<'a> CGen<'a> {
             StmtKind::Return(v) => {
                 let ret = self.cur_ret.clone();
                 let ct = self.reg.ctype(&ret);
-                let (code, from) = match v {
-                    Some(e) => {
-                        let ft = self.type_of(e);
-                        let c = self.expr(e, Some(&ret))?;
-                        (c, ft)
-                    }
-                    None => ("0".to_string(), Type::Unit),
+                let code = match v {
+                    Some(e) => self.owned_expr(e, &ret)?,
+                    None => "0".to_string(),
                 };
-                let code = self.coerce(code, &from, &ret);
                 out.push_str("        {\n");
                 let _ = writeln!(out, "            {} __kresult = {};", ct, code);
                 if let Some(f) = self.current_decl {
                     self.ensures_into(f, out)?;
                 }
+                self.emit_all_drops(out)?;
                 out.push_str("            return __kresult;\n");
                 out.push_str("        }\n");
             }
@@ -1516,18 +1571,22 @@ impl<'a> CGen<'a> {
                                     for (j, b) in bindings.iter().enumerate() {
                                         let pt = payload.get(j).cloned().unwrap_or(Type::Never);
                                         let pct = self.reg.ctype(&pt);
-                                        let _ = writeln!(
-                                            out,
-                                            "            {} v_{} = ({}).u.{}.f{};",
-                                            pct,
-                                            b,
-                                            tmp,
-                                            mangle(variant),
-                                            j
-                                        );
+                                        let field = format!("({}).u.{}.f{}", tmp, mangle(variant), j);
+                                        match self.clone_fn(&pt)? {
+                                            Some(cl) => {
+                                                let _ = writeln!(out, "            {} v_{} = {}({});", pct, b, cl, field);
+                                            }
+                                            None => {
+                                                let _ = writeln!(out, "            {} v_{} = {};", pct, b, field);
+                                            }
+                                        }
                                         self.declare_local(b, pt);
                                     }
                                     self.block_into_inline(&arm.body, out)?;
+                                    if !crate::check::always_returns(&arm.body) {
+                                        let scope = self.locals.last().cloned().unwrap_or_default();
+                                        self.emit_drops(out, "            ", &scope)?;
+                                    }
                                     self.locals.pop();
                                     out.push_str("            break;\n        }\n");
                                 }
@@ -1636,6 +1695,10 @@ impl<'a> CGen<'a> {
         for s in &b.stmts {
             self.stmt_into(s, out)?;
         }
+        if !crate::check::always_returns(b) {
+            let scope = self.locals.last().cloned().unwrap_or_default();
+            self.emit_drops(out, "            ", &scope)?;
+        }
         self.locals.pop();
         Ok(())
     }
@@ -1717,13 +1780,12 @@ impl<'a> CGen<'a> {
                 let ct = self.reg.ctype(&t);
                 let mut parts = Vec::new();
                 for (i, it) in items.iter().enumerate() {
-                    let et = self.type_of(it);
                     let want = match &t {
                         Type::Tuple(ts) => ts.get(i).cloned().unwrap_or(Type::Never),
                         _ => Type::Never,
                     };
-                    let c = self.expr(it, Some(&want))?;
-                    parts.push(format!(".f{} = {}", i, self.coerce(c, &et, &want)));
+                    let c = self.owned_expr(it, &want)?;
+                    parts.push(format!(".f{} = {}", i, c));
                 }
                 format!("({}){{ {} }}", ct, parts.join(", "))
             }
@@ -1768,14 +1830,13 @@ impl<'a> CGen<'a> {
                                     wargs.push(format!("a{}", i));
                                 }
                                 let ret_c = self.reg.ctype(&sig.ret);
-                                let code = format!(
-                                    "static {} {}({}) {{ return {}({}); }}\n",
-                                    ret_c,
-                                    helper,
-                                    wparams.join(", "),
-                                    self.fn_c(&fn_name),
-                                    wargs.join(", ")
-                                );
+                                let mut code = format!("static {} {}({}) {{\n", ret_c, helper, wparams.join(", "));
+                                code.push_str(&format!("    {} __r = {}({});\n", ret_c, self.fn_c(&fn_name), wargs.join(", ")));
+                                // The wrapper owns `recv` (a temporary), so it drops it.
+                                if let Some(d) = self.drop_fn(&bt)? {
+                                    code.push_str(&format!("    {}(&recv);\n", d));
+                                }
+                                code.push_str("    return __r;\n}\n");
                                 self.closures.push_str(&code);
                             }
                             let receiver = self.expr(base, Some(&bt))?;
@@ -1787,15 +1848,13 @@ impl<'a> CGen<'a> {
                             let mut tail = Vec::new();
                             for (i, a) in args.iter().enumerate() {
                                 let pt = sig.params.get(i + 1).cloned().unwrap_or(Type::Never);
-                                let at = self.type_of(a);
-                                let c = self.expr(a, Some(&pt))?;
-                                tail.push(self.coerce(c, &at, &pt));
+                                tail.push(self.owned_expr(a, &pt)?);
                             }
                             return Ok(format!("{}({})", helper, [parts[0].clone()].into_iter().chain(tail).collect::<Vec<_>>().join(", ")));
                         }
                     }
                     _ => {
-                        let c = self.expr(base, Some(&bt))?;
+                        let c = self.owned_expr(base, &bt)?;
                         parts.push(c);
                     }
                 }
@@ -1812,9 +1871,7 @@ impl<'a> CGen<'a> {
                         }
                         continue;
                     }
-                    let at = self.type_of(a);
-                    let c = self.expr(a, Some(&pt))?;
-                    parts.push(self.coerce(c, &at, &pt));
+                    parts.push(self.owned_expr(a, &pt)?);
                 }
                 format!("{}({})", self.fn_c(&fn_name), parts.join(", "))
             }
@@ -1848,9 +1905,7 @@ impl<'a> CGen<'a> {
                     let fe = fields.iter().find(|(k, _)| k == fname);
                     match fe {
                         Some((_, ex)) => {
-                            let ft = self.type_of(ex);
-                            let c = self.expr(ex, Some(fty))?;
-                            let c = self.coerce(c, &ft, fty);
+                            let c = self.owned_expr(ex, fty)?;
                             parts.push(format!(".{}{} = {}", if raw { "" } else { "v_" }, fname, c));
                         }
                         None => return Err(format!("missing field {} at line {}", fname, e.span.line)),
@@ -1865,9 +1920,7 @@ impl<'a> CGen<'a> {
                 };
                 let mut parts = Vec::new();
                 for el in els {
-                    let et = self.type_of(el);
-                    let c = self.expr(el, Some(&elem_ty))?;
-                    parts.push(self.coerce(c, &et, &elem_ty));
+                    parts.push(self.owned_expr(el, &elem_ty)?);
                 }
                 let ct = self.reg.ctype(&t);
                 format!("({}){{ .data = {{ {} }} }}", ct, parts.join(", "))
@@ -1877,10 +1930,12 @@ impl<'a> CGen<'a> {
                     Type::Array(el, _) => (**el).clone(),
                     _ => Type::Never,
                 };
-                let et = self.type_of(el);
-                let c = self.expr(el, Some(&elem_ty))?;
-                let c = self.coerce(c, &et, &elem_ty);
-                let parts = vec![c; *n];
+                // Each repetition is a separately owned value: the source
+                // expression is evaluated per element, so a place is cloned.
+                let mut parts = Vec::new();
+                for _ in 0..*n {
+                    parts.push(self.owned_expr(el, &elem_ty)?);
+                }
                 let ct = self.reg.ctype(&t);
                 format!("({}){{ .data = {{ {} }} }}", ct, parts.join(", "))
             }
@@ -2057,9 +2112,8 @@ impl<'a> CGen<'a> {
             let mut parts = Vec::new();
             for (j, a) in args.iter().enumerate() {
                 let pt = payload.get(j).cloned().unwrap_or(Type::Never);
-                let at = self.type_of(a);
-                let c = self.expr(a, Some(&pt))?;
-                parts.push(format!(".f{} = {}", j, self.coerce(c, &at, &pt)));
+                let c = self.owned_expr(a, &pt)?;
+                parts.push(format!(".f{} = {}", j, c));
             }
             if parts.is_empty() {
                 return Ok(format!("(krait_s_{}){{ .tag = krait_tag_{}_{} }}", ename, ename, vname));
@@ -2114,7 +2168,7 @@ impl<'a> CGen<'a> {
                 if elem == Type::IntLit {
                     elem = Type::I64;
                 }
-                let seed = self.expr(&args[1], Some(&elem))?;
+                let seed = self.owned_expr(&args[1], &elem)?;
                 let m = self.buffer_helpers(&elem);
                 Ok(format!("krait_buf_filled_{}({}, {})", m, n, seed))
             }
@@ -2149,9 +2203,7 @@ impl<'a> CGen<'a> {
                     _ => self.lvalue(&args[0])?,
                 };
                 let i = self.expr(&args[1], Some(&Type::I64))?;
-                let at = self.type_of(&args[2]);
-                let v = self.expr(&args[2], Some(&elem))?;
-                let v = self.coerce(v, &at, &elem);
+                let v = self.owned_expr(&args[2], &elem)?;
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_buf_set_{}(&{}, {}, {}, \"{}\", {})", m, place, i, v, f, span.line))
             }
@@ -2210,6 +2262,7 @@ impl<'a> CGen<'a> {
                     c, f, span.line, m = m
                 ))
             }
+            "process_id" => Ok("((int64_t)getpid())".to_string()),
             "env" => {
                 let c = self.expr(&args[0], Some(&Type::Str))?;
                 Ok(format!("krait_env_var({})", c))
@@ -2220,13 +2273,13 @@ impl<'a> CGen<'a> {
                 Ok(format!("krait_string_from(({c}).ptr, ({c}).len)", c = c))
             }
             "str_push" => {
-                let a = self.expr(&args[0], Some(&Type::String))?;
+                let a = self.owned_expr(&args[0], &Type::String)?;
                 let b = self.expr_str(&args[1])?;
                 Ok(format!("krait_string_push({}, ({1}).ptr, ({1}).len)", a, b))
             }
             "str_concat" => {
-                let a = self.expr(&args[0], Some(&Type::String))?;
-                let b = self.expr(&args[1], Some(&Type::String))?;
+                let a = self.owned_expr(&args[0], &Type::String)?;
+                let b = self.owned_expr(&args[1], &Type::String)?;
                 Ok(format!("krait_string_concat({}, {})", a, b))
             }
             "str_len" => {
@@ -2282,8 +2335,9 @@ impl<'a> CGen<'a> {
             }
             "format" => {
                 let tmpl = self.expr(&args[0], Some(&Type::Str))?;
-                let arr = self.expr(&args[1], None)?;
-                let n = match self.type_of(&args[1]) {
+                let arr_ty = self.type_of(&args[1]);
+                let arr = self.owned_expr(&args[1], &arr_ty)?;
+                let n = match arr_ty {
                     Type::Array(_, n) => n,
                     _ => 0,
                 };
@@ -2386,9 +2440,7 @@ impl<'a> CGen<'a> {
                         }
                         continue;
                     }
-                    let at = self.type_of(a);
-                    let c = self.expr(a, Some(&pt))?;
-                    parts.push(self.coerce(c, &at, &pt));
+                    parts.push(self.owned_expr(a, &pt)?);
                 }
                 let callee = match self.externs.get(name) {
                     Some(symbol) => symbol.clone(),
@@ -2417,21 +2469,48 @@ impl<'a> CGen<'a> {
         }
         let ec = self.reg.ctype(elem);
         let bt = self.reg.ctype(&Type::App("Buffer".to_string(), vec![elem.clone()]));
+        let clone = self.clone_fn(elem).unwrap_or(None);
+        let drop = self.drop_fn(elem).unwrap_or(None);
         let mut code = String::new();
+
+        // Construction: the seed is owned by this function (callers clone at
+        // the call site) and every element gets its own reference.
         let _ = writeln!(code, "static {} krait_buf_filled_{}(int64_t n, {} seed) {{", bt, m, ec);
         let _ = writeln!(code, "    {} b;", bt);
         code.push_str("    if (n < 0 || n > 100000000) krait_fail(\"bounds\", \"<builtin>\", \"buffer length out of range\", 0);\n");
         code.push_str("    b.len = n;\n");
-        let _ = writeln!(code, "    b.data = n > 0 ? ({}*)malloc((size_t)n * sizeof({})) : NULL;", ec, ec);
-        code.push_str("    if (n > 0 && !b.data) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n");
-        code.push_str("    for (int64_t i = 0; i < n; i++) b.data[i] = seed;\n");
+        let _ = writeln!(
+            code,
+            "    b.data = n > 0 ? ({}*)krait_hdr_alloc((int64_t)sizeof({}) * n) : NULL;",
+            ec, ec
+        );
+        if let Some(cl) = &clone {
+            let _ = writeln!(code, "    for (int64_t i = 0; i < n; i++) b.data[i] = {}(seed);", cl);
+            let _ = writeln!(code, "    {}(&seed);", drop.as_ref().unwrap());
+        } else {
+            code.push_str("    for (int64_t i = 0; i < n; i++) b.data[i] = seed;\n");
+        }
         code.push_str("    return b;\n}\n");
+
         let _ = writeln!(code, "static int64_t krait_buf_len_{}({} b) {{ return b.len; }}", m, bt);
+
+        // Reading an element returns an owned value.
         let _ = writeln!(code, "static {} krait_buf_get_{}({} b, int64_t i, const char* fn, int line) {{", ec, m, bt);
         code.push_str("    if (i < 0 || i >= b.len) { char msg[128]; snprintf(msg, sizeof msg, \"index %lld out of bounds for buffer of length %lld\", (long long)i, (long long)b.len); krait_fail(\"bounds\", fn, msg, line); }\n");
-        code.push_str("    return b.data[i];\n}\n");
+        match &clone {
+            Some(cl) => {
+                let _ = writeln!(code, "    return {}(b.data[i]);", cl);
+            }
+            None => code.push_str("    return b.data[i];\n"),
+        }
+        code.push_str("}\n");
+
+        // Writing an element takes ownership of `v` and releases the old one.
         let _ = writeln!(code, "static void krait_buf_set_{}({}* b, int64_t i, {} v, const char* fn, int line) {{", m, bt, ec);
         code.push_str("    if (i < 0 || i >= b->len) { char msg[128]; snprintf(msg, sizeof msg, \"index %lld out of bounds for buffer of length %lld\", (long long)i, (long long)b->len); krait_fail(\"bounds\", fn, msg, line); }\n");
+        if let Some(d) = &drop {
+            let _ = writeln!(code, "    {}(&b->data[i]);", d);
+        }
         code.push_str("    b->data[i] = v;\n}\n");
         self.closures.push_str(&code);
         m
@@ -2521,9 +2600,7 @@ impl<'a> CGen<'a> {
         let mut parts = vec![callee_code];
         for (i, a) in args.iter().enumerate() {
             let pt = params.get(i).cloned().unwrap_or(Type::Never);
-            let at = self.type_of(a);
-            let c = self.expr(a, Some(&pt))?;
-            parts.push(self.coerce(c, &at, &pt));
+            parts.push(self.owned_expr(a, &pt)?);
         }
         Ok(format!("{}({})", helper, parts.join(", ")))
     }
@@ -2571,9 +2648,13 @@ impl<'a> CGen<'a> {
             deps.push(ct.clone());
             let _ = writeln!(fields, "    {} c_{};", ct, n);
         }
-        self.reg.add(env_name.clone(), format!("typedef struct {{\n{}}} {};", fields, env_name), deps);
+        self.reg.add(
+            env_name.clone(),
+            format!("typedef struct {{\n    krait_hdr hdr;\n{}}} {};", fields, env_name),
+            deps,
+        );
 
-        // Environment constructor.
+        // Environment constructor clones the captured values; the freer drops them.
         let mut pre = String::new();
         let mut env_params = Vec::new();
         let mut env_args = Vec::new();
@@ -2585,10 +2666,24 @@ impl<'a> CGen<'a> {
         let _ = writeln!(pre, "static void* krait_env_new_{}({}) {{", id, env_params.join(", "));
         let _ = writeln!(pre, "    {}* e = ({}*)malloc(sizeof({}));", env_name, env_name, env_name);
         pre.push_str("    if (!e) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n");
-        for (n, _) in &caps {
-            let _ = writeln!(pre, "    e->c_{} = c_{};", n, n);
+        pre.push_str("    e->hdr.rc = 1;\n");
+        for (n, t) in &caps {
+            if let Some(cl) = self.clone_fn(t)? {
+                let _ = writeln!(pre, "    e->c_{} = {}(c_{});", n, cl, n);
+            } else {
+                let _ = writeln!(pre, "    e->c_{} = c_{};", n, n);
+            }
         }
         pre.push_str("    return e;\n}\n");
+        // Freer: drops the captured values and the environment itself.
+        let _ = writeln!(pre, "static void krait_env_free_{}(void* env) {{", id);
+        let _ = writeln!(pre, "    {}* e = ({}*)env;", env_name, env_name);
+        for (n, t) in &caps {
+            if let Some(d) = self.drop_fn(t)? {
+                let _ = writeln!(pre, "    {}(&e->c_{});", d, n);
+            }
+        }
+        pre.push_str("    free(e);\n}\n");
 
         // The closure function itself.
         let ret_c = self.reg.ctype(&cl.ret);
@@ -2639,11 +2734,12 @@ impl<'a> CGen<'a> {
         let sig_ty = Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()));
         let sig_c = self.reg.ctype(&sig_ty);
         Ok(format!(
-            "({}){{ .f = krait_clo_{}, .env = krait_env_new_{}({}) }}",
+            "({}){{ .f = krait_clo_{}, .env = krait_env_new_{}({}), .drop = krait_env_free_{} }}",
             sig_c,
             id,
             id,
-            env_args.join(", ")
+            env_args.join(", "),
+            id
         ))
     }
 
@@ -3265,6 +3361,11 @@ impl<'a> CGen<'a> {
         }
         captured.sort_by(|a, b| a.0.cmp(&b.0));
         captured.dedup_by(|a, b| a.0 == b.0);
+        // Worker threads would need to clone and drop owning captures; until
+        // then such loops stay serial, which is always sound.
+        if captured.iter().any(|(_, t)| self.owns(t)) {
+            return None;
+        }
 
         Some(Plan { ind, bound, cond, body, captured, reductions })
     }
@@ -3279,6 +3380,10 @@ impl<'a> CGen<'a> {
         self.locals.push(Vec::new());
         for s in &plan.body.stmts {
             self.stmt_into(s, &mut body_code)?;
+        }
+        if !crate::check::always_returns(plan.body) {
+            let scope = self.locals.last().cloned().unwrap_or_default();
+            self.emit_drops(&mut body_code, "            ", &scope)?;
         }
         self.locals.pop();
         self.in_parallel_body = false;
@@ -3394,6 +3499,257 @@ impl<'a> CGen<'a> {
         out.push_str("                }\n");
         out.push_str("            }\n");
         out.push_str("        }\n");
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Heap deallocation: reference-counted heap values with scope-exit drops.
+//
+// Ownership model in generated C:
+//   * Every variable of an owning type (String, Buffer<T>, closure, or an
+//     aggregate containing one) owns one heap reference.
+//   * Transferring a value into a variable, argument, field, element or return
+//     clones it when the source is a place; fresh expression results already
+//     own their reference.
+//   * Scope exit, assignment and return drop every owning variable exactly
+//     once. Drop helpers zero the value so a second drop is a no-op.
+//   * Temporaries inside a single expression are not dropped yet; binding them
+//     to a variable makes them managed.
+// ---------------------------------------------------------------------------
+
+impl<'a> CGen<'a> {
+    /// Whether values of this type own heap memory.
+    fn owns(&self, t: &Type) -> bool {
+        match t {
+            Type::String => true,
+            Type::App(base, _) if base == "Buffer" => true,
+            Type::Fn(..) => true,
+            Type::Array(el, _) => self.owns(el),
+            Type::Tuple(items) => items.iter().any(|i| self.owns(i)),
+            Type::Named(n) => {
+                if let Some(variants) = self.enums.get(n) {
+                    variants.iter().any(|(_, payload)| payload.iter().any(|t| self.owns(t)))
+                } else {
+                    self.checked
+                        .structs
+                        .get(n)
+                        .map(|fs| fs.iter().any(|(_, t)| self.owns(t)))
+                        .unwrap_or(false)
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn clone_fn(&mut self, t: &Type) -> Result<Option<String>, String> {
+        if !self.owns(t) {
+            return Ok(None);
+        }
+        let name = format!("krait_clone_{}", mangle(&t.to_string()));
+        if !self.emitted_clone.insert(name.clone()) {
+            return Ok(Some(name));
+        }
+        let ct = self.reg.ctype(t);
+        let mut body = String::new();
+        match t {
+            Type::String => {
+                let _ = writeln!(body, "static krait_string {}(krait_string v) {{ return krait_string_clone(v); }}", name);
+            }
+            Type::App(_, _) => {
+                let _ = writeln!(body, "static {} {}({} v) {{ krait_hdr_clone(v.data); return v; }}", ct, name, ct);
+            }
+            Type::Fn(_, _) => {
+                let _ = writeln!(
+                    body,
+                    "static {} {}({} v) {{ if (v.env) ((krait_hdr*)v.env)->rc++; return v; }}",
+                    ct, name, ct
+                );
+            }
+            Type::Array(elem, n) => {
+                let inner = self.clone_fn(elem)?.unwrap();
+                let _ = writeln!(body, "static {} {}({} v) {{", ct, name, ct);
+                let _ = writeln!(body, "    for (int64_t i = 0; i < {}; i++) v.data[i] = {}(v.data[i]);", n, inner);
+                body.push_str("    return v;\n}\n");
+            }
+            Type::Tuple(items) => {
+                let _ = writeln!(body, "static {} {}({} v) {{", ct, name, ct);
+                for (i, it) in items.iter().enumerate() {
+                    if let Some(inner) = self.clone_fn(it)? {
+                        let _ = writeln!(body, "    v.f{} = {}(v.f{});", i, inner, i);
+                    }
+                }
+                body.push_str("    return v;\n}\n");
+            }
+            Type::Named(n) => {
+                if let Some(variants) = self.enums.get(n).cloned() {
+                    let _ = writeln!(body, "static {} {}({} v) {{", ct, name, ct);
+                    body.push_str("    switch (v.tag) {\n");
+                    for (vname, payload) in &variants {
+                        let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
+                        for (j, pt) in payload.iter().enumerate() {
+                            if let Some(inner) = self.clone_fn(pt)? {
+                                let _ = writeln!(
+                                    body,
+                                    "        v.u.{}.f{} = {}(v.u.{}.f{});",
+                                    mangle(vname), j, inner, mangle(vname), j
+                                );
+                            }
+                        }
+                        body.push_str("        break;\n    }\n");
+                    }
+                    body.push_str("    }\n    return v;\n}\n");
+                } else {
+                    let fields = self.checked.structs.get(n).cloned().unwrap_or_default();
+                    let raw = self.extern_structs.contains(n);
+                    let _ = writeln!(body, "static {} {}({} v) {{", ct, name, ct);
+                    for (fname, ft) in &fields {
+                        if let Some(inner) = self.clone_fn(ft)? {
+                            let f = if raw { fname.clone() } else { format!("v_{}", fname) };
+                            let _ = writeln!(body, "    v.{} = {}(v.{});", f, inner, f);
+                        }
+                    }
+                    body.push_str("    return v;\n}\n");
+                }
+            }
+            _ => {}
+        }
+        self.closures.push_str(&body);
+        Ok(Some(name))
+    }
+
+    fn drop_fn(&mut self, t: &Type) -> Result<Option<String>, String> {
+        if !self.owns(t) {
+            return Ok(None);
+        }
+        let name = format!("krait_drop_{}", mangle(&t.to_string()));
+        if !self.emitted_drop.insert(name.clone()) {
+            return Ok(Some(name));
+        }
+        let ct = self.reg.ctype(t);
+        let mut body = String::new();
+        match t {
+            Type::String => {
+                let _ = writeln!(body, "static void {}(krait_string* v) {{ krait_drop_string(v); }}", name);
+            }
+            Type::App(_, _) => {
+                let elem = match t {
+                    Type::App(_, args) if args.len() == 1 => Some(args[0].clone()),
+                    _ => None,
+                };
+                let elem_drop = match &elem {
+                    Some(el) => self.drop_fn(el)?,
+                    None => None,
+                };
+                let _ = writeln!(body, "static void {}({t}* v) {{", name, t = ct);
+                body.push_str("    if (!v->data) return;\n");
+                body.push_str("    krait_hdr* h = ((krait_hdr*)v->data) - 1;\n");
+                body.push_str("    if (--h->rc <= 0) {\n");
+                if let Some(ed) = elem_drop {
+                    let _ = writeln!(body, "        for (int64_t i = 0; i < v->len; i++) {}(&v->data[i]);", ed);
+                }
+                body.push_str("        free(h);\n    }\n");
+                body.push_str("    v->data = NULL;\n    v->len = 0;\n}\n");
+            }
+            Type::Fn(_, _) => {
+                let _ = writeln!(body, "static void {}({t}* v) {{", name, t = ct);
+                body.push_str("    if (v->env) {\n        krait_hdr* h = (krait_hdr*)v->env;\n");
+                body.push_str("        if (--h->rc <= 0) v->drop(v->env);\n    }\n");
+                body.push_str("    v->env = NULL;\n}\n");
+            }
+            Type::Array(elem, n) => {
+                let inner = self.drop_fn(elem)?;
+                let _ = writeln!(body, "static void {}({t}* v) {{", name, t = ct);
+                if let Some(inner) = inner {
+                    let _ = writeln!(body, "    for (int64_t i = 0; i < {}; i++) {}(&v->data[i]);", n, inner);
+                }
+                body.push_str("}\n");
+            }
+            Type::Tuple(items) => {
+                let _ = writeln!(body, "static void {}({t}* v) {{", name, t = ct);
+                for (i, it) in items.iter().enumerate() {
+                    if let Some(inner) = self.drop_fn(it)? {
+                        let _ = writeln!(body, "    {}(&v->f{});", inner, i);
+                    }
+                }
+                body.push_str("}\n");
+            }
+            Type::Named(n) => {
+                if let Some(variants) = self.enums.get(n).cloned() {
+                    let _ = writeln!(body, "static void {}({t}* v) {{", name, t = ct);
+                    body.push_str("    switch (v->tag) {\n");
+                    for (vname, payload) in &variants {
+                        let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
+                        for (j, pt) in payload.iter().enumerate() {
+                            if let Some(inner) = self.drop_fn(pt)? {
+                                let _ = writeln!(
+                                    body,
+                                    "        {}(&v->u.{}.f{});",
+                                    inner, mangle(vname), j
+                                );
+                            }
+                        }
+                        body.push_str("        break;\n    }\n");
+                    }
+                    body.push_str("    }\n}\n");
+                } else {
+                    let fields = self.checked.structs.get(n).cloned().unwrap_or_default();
+                    let raw = self.extern_structs.contains(n);
+                    let _ = writeln!(body, "static void {}({t}* v) {{", name, t = ct);
+                    for (fname, ft) in &fields {
+                        if let Some(inner) = self.drop_fn(ft)? {
+                            let f = if raw { fname.clone() } else { format!("v_{}", fname) };
+                            let _ = writeln!(body, "    {}(&v->{});", inner, f);
+                        }
+                    }
+                    body.push_str("}\n");
+                }
+            }
+            _ => {}
+        }
+        self.closures.push_str(&body);
+        Ok(Some(name))
+    }
+
+    /// Evaluates an expression as an owned value of `expected` type: clones
+    /// when the expression is a place whose storage stays owned elsewhere.
+    fn owned_expr(&mut self, e: &'a Expr, expected: &Type) -> Result<String, String> {
+        let t = self.type_of(e);
+        let code = self.expr(e, Some(expected))?;
+        let code = self.coerce(code, &t, expected);
+        if self.owns(expected)
+            && matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..))
+        {
+            if let Some(clone) = self.clone_fn(expected)? {
+                return Ok(format!("{}({})", clone, code));
+            }
+        }
+        Ok(code)
+    }
+
+    fn emit_drops(&mut self, out: &mut String, indent: &str, scope: &[(String, Type)]) -> Result<(), String> {
+        for (name, ty) in scope.iter().rev() {
+            if let Some(d) = self.drop_fn(ty)? {
+                let _ = writeln!(out, "{}{}(&v_{});", indent, d, name);
+            }
+        }
+        Ok(())
+    }
+
+    /// Drops every live variable in all active scopes (used before `return`).
+    fn emit_all_drops(&mut self, out: &mut String) -> Result<(), String> {
+        let scopes = self.locals.clone();
+        let mut seen: HashSet<String> = HashSet::new();
+        for scope in scopes.iter().rev() {
+            for (name, ty) in scope.iter().rev() {
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                if let Some(d) = self.drop_fn(ty)? {
+                    let _ = writeln!(out, "            {}(&v_{});", d, name);
+                }
+            }
+        }
         Ok(())
     }
 }

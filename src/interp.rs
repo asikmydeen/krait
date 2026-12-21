@@ -288,12 +288,15 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
 }
 
 /// A `String` passed where a `str` is expected is viewed as a `str`.
-/// Only the read-only `str` parameters are listed.
+/// Lists every builtin parameter position whose declared type is `str`.
 fn coerce_str_args(name: &str, vals: &mut [Value]) {
     let positions: &[usize] = match name {
         "str_push" => &[1],
         "str_find" | "str_contains" => &[1],
         "str_from" | "cstr_from" => &[0],
+        "file_read" | "file_write" | "file_append" | "file_exists" | "list_dir" | "remove_file" | "create_dir" => &[0],
+        "env" | "exec" | "exec_status" => &[0],
+        "assert" => &[1],
         _ => &[],
     };
     for &i in positions {
@@ -1196,6 +1199,7 @@ impl<'a> Interp<'a> {
                 }
             }
             ("env", [Value::Str(n)]) => Ok(Value::OwnedStr(std::env::var(n).unwrap_or_default())),
+            ("process_id", []) => Ok(Value::Int(std::process::id() as i64)),
             ("exec", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(cmd).output() {
                 Ok(out) => Ok(Value::OwnedStr(String::from_utf8_lossy(&out.stdout).to_string())),
                 Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot run `{}`: {}", cmd, e))),

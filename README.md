@@ -31,8 +31,10 @@ cargo build --release
 
 ## Status
 
-Working today: functions, `struct`s, fixed-size arrays, integer/float/bool/str
-values, `if`/`while`/`break`/`continue`, casts, ownership (move) checking,
+Working today: functions, `struct`s, enums, generics, traits, closures, tuples,
+fixed-size arrays, heap buffers and vectors, reference parameters with lexical
+borrow checking, contracts, refcounted heap memory freed at scope exit,
+`if`/`while`/`for`/`match`, casts, ownership (move) checking,
 contracts checked at run time, bounds-checked indexing, a
 `proved`/`runtime-checked` contract report, and two backends: a tree-walking
 interpreter (the reference semantics) and a C code generator that produces
