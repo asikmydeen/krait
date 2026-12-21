@@ -69,7 +69,19 @@ Type parameters are opaque inside the body: only operations valid for every
 type (such as `println`) are allowed. Each call is monomorphized into a
 specialized copy before checking, so a type error inside a body is reported
 for the instantiation that triggers it. Type argument counts are checked.
-Generic structs and inference are not implemented yet.
+Structs may be generic too, and are monomorphized the same way:
+
+```krait
+struct Pair<A, B> { first: A, second: B }
+
+fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
+    return Pair<B, A> { first: p.second, second: p.first };
+}
+```
+
+Type arguments nest (`Wrap<Pair<i64, bool>>`) and may be array types
+(`Wrap<[i64; 3]>`). Type-argument inference is not implemented yet, and a
+generic item that is never used is not checked.
 
 ## 5. Types
 

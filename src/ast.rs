@@ -33,6 +33,8 @@ pub enum Type {
     Named(String),
     /// A generic type parameter, e.g. `T` in `fn id<T>(x: T) -> T`.
     Param(String),
+    /// A generic type application, e.g. `Pair<i64, bool>`.
+    App(String, Vec<Type>),
     /// Internal: type of an integer literal before it is pinned down.
     IntLit,
     /// Internal: type of a `return`/`break` expression position.
@@ -76,6 +78,10 @@ impl std::fmt::Display for Type {
             Type::Array(t, n) => write!(f, "[{}; {}]", t, n),
             Type::Named(n) => write!(f, "{}", n),
             Type::Param(n) => write!(f, "{}", n),
+            Type::App(n, args) => {
+                let args: Vec<String> = args.iter().map(|t| t.to_string()).collect();
+                write!(f, "{}<{}>", n, args.join(", "))
+            }
             Type::IntLit => write!(f, "{{integer}}"),
             Type::Never => write!(f, "!"),
         }
@@ -125,7 +131,8 @@ pub enum ExprKind {
     GenericCall(String, Vec<Type>, Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, String),
-    StructLit(String, Vec<(String, Expr)>),
+    /// `Name { field: value }` or `Name<T, U> { field: value }`.
+    StructLit(String, Vec<Type>, Vec<(String, Expr)>),
     ArrayLit(Vec<Expr>),
     ArrayRepeat(Box<Expr>, usize),
     Cast(Box<Expr>, Type),
@@ -186,6 +193,7 @@ pub struct FnDecl {
 #[derive(Clone, Debug)]
 pub struct StructDecl {
     pub name: String,
+    pub type_params: Vec<String>,
     pub fields: Vec<(String, Type)>,
     pub span: Span,
 }

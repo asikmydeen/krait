@@ -609,7 +609,7 @@ impl<'a> Interp<'a> {
                     )),
                 }
             }
-            ExprKind::StructLit(name, fields) => {
+            ExprKind::StructLit(name, _, fields) => {
                 let decl = self
                     .structs
                     .get(name)

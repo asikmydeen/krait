@@ -279,7 +279,7 @@ impl<'a> FnCtx<'a> {
                     }
                 }
             }
-            ExprKind::StructLit(name, fields) => {
+            ExprKind::StructLit(name, _, fields) => {
                 let decl = self.checked.structs.get(name).cloned();
                 match decl {
                     None => {
@@ -943,7 +943,7 @@ pub fn expr_source(e: &Expr) -> String {
         }
         ExprKind::Index(b, i) => format!("{}[{}]", expr_source(b), expr_source(i)),
         ExprKind::Field(b, f) => format!("{}.{}", expr_source(b), f),
-        ExprKind::StructLit(n, fs) => {
+        ExprKind::StructLit(n, _, fs) => {
             let fs: Vec<String> = fs.iter().map(|(k, v)| format!("{}: {}", k, expr_source(v))).collect();
             format!("{} {{ {} }}", n, fs.join(", "))
         }

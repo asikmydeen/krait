@@ -1,0 +1,31 @@
+struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+struct Wrap<T> {
+    inner: T,
+    tag: i64,
+}
+
+fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
+    return Pair<B, A> { first: p.second, second: p.first };
+}
+
+fn main() {
+    let p = Pair<i64, bool> { first: 1, second: true };
+    println(p.first);
+    println(p.second);
+
+    let q: Pair<bool, i64> = swap<i64, bool>(p);
+    println(q.first);
+    println(q.second);
+
+    let w = Wrap<Pair<bool, i64>> { inner: q, tag: 9 };
+    println(w.inner.first);
+    println(w.inner.second);
+    println(w.tag);
+
+    let arr = Wrap<[i64; 3]> { inner: [4, 5, 6], tag: 1 };
+    println(arr.inner[2]);
+}

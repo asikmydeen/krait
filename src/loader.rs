@@ -403,9 +403,12 @@ impl<'a> Rewriter<'a> {
                     self.rewrite_expr(a);
                 }
             }
-            ExprKind::StructLit(n, fields) => {
+            ExprKind::StructLit(n, targs, fields) => {
                 let segs: Vec<String> = n.split("::").map(|s| s.to_string()).collect();
                 *n = self.name(&segs, span, true);
+                for t in targs {
+                    self.rewrite_type(t);
+                }
                 for (_, v) in fields {
                     self.rewrite_expr(v);
                 }

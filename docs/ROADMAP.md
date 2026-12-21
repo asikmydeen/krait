@@ -66,7 +66,9 @@ the same output as the interpreter.
 Progress:
 - [x] generic functions with monomorphization (`fn id<T>(x: T) -> T`,
       `id<i64>(5)`, nested generic calls) - tests/pass/generics.kr
-- [ ] generic structs (`Pair<i64, bool>` literals and type positions)
+- [x] generic structs (`struct Pair<A, B>`, `Pair<i64, bool>` in literals and
+      type positions, nested and with array arguments) -
+      tests/pass/generic_structs.kr
 - [ ] collections: `Vec<T>` needs generic structs, heap arrays and references,
       so it follows the borrow work, not just generics
 - [ ] enums + pattern matching

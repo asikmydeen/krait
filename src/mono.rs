@@ -20,15 +20,25 @@ struct Mono<'a> {
     worklist: Vec<(String, Vec<Type>)>,
     specializations: Vec<FnDecl>,
     errors: Vec<MonoError>,
+    // Generic structs.
+    generic_structs: HashMap<String, &'a StructDecl>,
+    struct_generated: HashSet<String>,
+    struct_worklist: Vec<(String, Vec<Type>)>,
+    struct_specs: Vec<StructDecl>,
 }
 
 pub fn monomorphize(program: &Program) -> Result<Program, Vec<MonoError>> {
     let mut generic = HashMap::new();
+    let mut generic_structs = HashMap::new();
     for item in &program.items {
-        if let Item::Fn(f) = item {
-            if !f.type_params.is_empty() {
+        match item {
+            Item::Fn(f) if !f.type_params.is_empty() => {
                 generic.insert(f.name.clone(), f);
             }
+            Item::Struct(sd) if !sd.type_params.is_empty() => {
+                generic_structs.insert(sd.name.clone(), sd);
+            }
+            _ => {}
         }
     }
 
@@ -38,6 +48,10 @@ pub fn monomorphize(program: &Program) -> Result<Program, Vec<MonoError>> {
         worklist: Vec::new(),
         specializations: Vec::new(),
         errors: Vec::new(),
+        generic_structs,
+        struct_generated: HashSet::new(),
+        struct_worklist: Vec::new(),
+        struct_specs: Vec::new(),
     };
 
     let mut out = Program::default();
@@ -49,6 +63,8 @@ pub fn monomorphize(program: &Program) -> Result<Program, Vec<MonoError>> {
                 out.items.push(Item::Fn(f));
             }
             Item::Fn(_) => {}
+            // Generic structs are replaced by their specializations.
+            Item::Struct(sd) if !sd.type_params.is_empty() => {}
             other => out.items.push(other.clone()),
         }
     }
@@ -56,12 +72,18 @@ pub fn monomorphize(program: &Program) -> Result<Program, Vec<MonoError>> {
     while let Some((base, targs)) = mono.worklist.pop() {
         mono.instantiate(&base, &targs);
     }
+    while let Some((base, targs)) = mono.struct_worklist.pop() {
+        mono.specialize_struct(&base, &targs);
+    }
 
     if !mono.errors.is_empty() {
         return Err(mono.errors);
     }
     for f in mono.specializations {
         out.items.push(Item::Fn(f));
+    }
+    for sd in mono.struct_specs {
+        out.items.push(Item::Struct(sd));
     }
     Ok(out)
 }
@@ -101,7 +123,153 @@ impl<'a> Mono<'a> {
         self.specializations.push(inst);
     }
 
+    /// Replaces every `Type::App` with the name of its specialization,
+    /// enqueueing the specialization the first time it is seen.
+    fn mono_type(&mut self, t: &mut Type) {
+        match t {
+            Type::App(base, args) => {
+                for a in args.iter_mut() {
+                    self.mono_type(a);
+                }
+                let base = base.clone();
+                let ts = args.clone();
+                let spec = spec_name(&base, &ts);
+                if self.struct_generated.insert(spec.clone()) {
+                    self.struct_worklist.push((base, ts));
+                }
+                if self.struct_generated.len() > 512 {
+                    self.errors.push(MonoError {
+                        span: Span::default(),
+                        msg: "generic struct specialization does not terminate (recursive type?)".to_string(),
+                    });
+                    self.struct_worklist.clear();
+                }
+                *t = Type::Named(spec);
+            }
+            Type::Array(el, _) => self.mono_type(el),
+            _ => {}
+        }
+    }
+
+    fn mono_types_fn(&mut self, f: &mut FnDecl) {
+        for (_, t) in &mut f.params {
+            self.mono_type(t);
+        }
+        let mut ret = std::mem::replace(&mut f.ret, Type::Unit);
+        self.mono_type(&mut ret);
+        f.ret = ret;
+        for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+            self.mono_types_expr(c);
+        }
+        self.mono_types_block(&mut f.body);
+    }
+
+    fn mono_types_block(&mut self, b: &mut Block) {
+        for s in &mut b.stmts {
+            match &mut s.kind {
+                StmtKind::Let { ty, init, .. } => {
+                    if let Some(t) = ty {
+                        self.mono_type(t);
+                    }
+                    self.mono_types_expr(init);
+                }
+                StmtKind::Assign { target, value } => {
+                    self.mono_types_expr(target);
+                    self.mono_types_expr(value);
+                }
+                StmtKind::Expr(e) => self.mono_types_expr(e),
+                StmtKind::Return(v) => {
+                    if let Some(e) = v {
+                        self.mono_types_expr(e);
+                    }
+                }
+                StmtKind::If { cond, then_block, else_block } => {
+                    self.mono_types_expr(cond);
+                    self.mono_types_block(then_block);
+                    if let Some(eb) = else_block {
+                        self.mono_types_block(eb);
+                    }
+                }
+                StmtKind::While { cond, body } => {
+                    self.mono_types_expr(cond);
+                    self.mono_types_block(body);
+                }
+                StmtKind::Block(inner) => self.mono_types_block(inner),
+                StmtKind::Break | StmtKind::Continue => {}
+            }
+        }
+    }
+
+    fn mono_types_expr(&mut self, e: &mut Expr) {
+        match &mut e.kind {
+            ExprKind::Cast(x, ty) => {
+                self.mono_types_expr(x);
+                self.mono_type(ty);
+            }
+            ExprKind::GenericCall(_, targs, args) => {
+                for t in targs {
+                    self.mono_type(t);
+                }
+                for a in args {
+                    self.mono_types_expr(a);
+                }
+            }
+            ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => {
+                for a in args {
+                    self.mono_types_expr(a);
+                }
+            }
+            ExprKind::StructLit(_, targs, fields) => {
+                for t in targs {
+                    self.mono_type(t);
+                }
+                for (_, v) in fields {
+                    self.mono_types_expr(v);
+                }
+            }
+            ExprKind::Unary(_, x) | ExprKind::ArrayRepeat(x, _) => self.mono_types_expr(x),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+                self.mono_types_expr(a);
+                self.mono_types_expr(b);
+            }
+            ExprKind::Field(a, _) => self.mono_types_expr(a),
+            _ => {}
+        }
+    }
+
+    fn specialize_struct(&mut self, base: &str, targs: &[Type]) {
+        let decl = match self.generic_structs.get(base) {
+            Some(d) => *d,
+            None => return,
+        };
+        if decl.type_params.len() != targs.len() {
+            self.errors.push(MonoError {
+                span: decl.span,
+                msg: format!(
+                    "`{}` expects {} type argument(s), found {}",
+                    base,
+                    decl.type_params.len(),
+                    targs.len()
+                ),
+            });
+            return;
+        }
+        let subst: HashMap<String, Type> =
+            decl.type_params.iter().cloned().zip(targs.iter().cloned()).collect();
+        let mut inst = decl.clone();
+        inst.name = spec_name(base, targs);
+        inst.type_params.clear();
+        for (_, t) in &mut inst.fields {
+            subst_type(t, &subst);
+        }
+        for (_, t) in &mut inst.fields {
+            self.mono_type(t);
+        }
+        self.struct_specs.push(inst);
+    }
+
     fn expand_fn(&mut self, f: &mut FnDecl) {
+        self.mono_types_fn(f);
         for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
             self.expand_expr(c);
         }
@@ -177,12 +345,16 @@ impl<'a> Mono<'a> {
                     self.expand_expr(a);
                 }
             }
-            ExprKind::StructLit(name, fields) => {
-                if name.contains('<') {
-                    self.errors.push(MonoError {
-                        span: e.span,
-                        msg: format!("generic structs are not supported yet: `{}`", name),
-                    });
+            ExprKind::StructLit(name, targs, fields) => {
+                if !targs.is_empty() {
+                    let base = name.clone();
+                    let ts = targs.clone();
+                    let spec = spec_name(&base, &ts);
+                    if self.struct_generated.insert(spec.clone()) {
+                        self.struct_worklist.push((base, ts));
+                    }
+                    *name = spec;
+                    targs.clear();
                 }
                 for (_, v) in fields {
                     self.expand_expr(v);
@@ -204,6 +376,7 @@ fn find_param(t: &Type) -> Option<String> {
     match t {
         Type::Param(n) => Some(n.clone()),
         Type::Array(el, _) => find_param(el),
+        Type::App(_, args) => args.iter().find_map(find_param),
         _ => None,
     }
 }
@@ -216,6 +389,11 @@ fn subst_type(t: &mut Type, subst: &HashMap<String, Type>) {
             }
         }
         Type::Array(el, _) => subst_type(el, subst),
+        Type::App(_, args) => {
+            for a in args {
+                subst_type(a, subst);
+            }
+        }
         _ => {}
     }
 }
@@ -286,7 +464,10 @@ fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
                 subst_expr(a, subst);
             }
         }
-        ExprKind::StructLit(_, fields) => {
+        ExprKind::StructLit(_, targs, fields) => {
+            for t in targs {
+                subst_type(t, subst);
+            }
             for (_, v) in fields {
                 subst_expr(v, subst);
             }

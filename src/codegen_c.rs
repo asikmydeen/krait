@@ -68,6 +68,11 @@ impl TypeRegistry {
             Type::Named(n) => format!("krait_s_{}", mangle(n)),
             // Monomorphization runs before code generation; reaching here is a bug.
             Type::Param(n) => format!("krait_param_{}", mangle(n)),
+            // Monomorphization removes type applications before codegen.
+            Type::App(n, args) => {
+                let rendered: Vec<String> = args.iter().map(|t| t.to_string()).collect();
+                format!("krait_generic_{}_{}", mangle(n), mangle(&rendered.join(", ")))
+            }
             Type::Array(elem, n) => {
                 let ec = self.ctype(elem);
                 let name = format!("krait_arr_{}_{}", ec, n);
@@ -499,7 +504,7 @@ fn collect_calls_expr(e: &Expr, out: &mut Vec<String>) {
             collect_calls_expr(b, out);
         }
         ExprKind::Field(a, _) => collect_calls_expr(a, out),
-        ExprKind::StructLit(_, fs) => {
+        ExprKind::StructLit(_, _, fs) => {
             for (_, v) in fs {
                 collect_calls_expr(v, out);
             }
@@ -713,7 +718,7 @@ impl<'a> CGen<'a> {
                     .unwrap_or(Type::Never),
                 _ => Type::Never,
             },
-            ExprKind::StructLit(name, _) => Type::Named(name.clone()),
+            ExprKind::StructLit(name, _, _) => Type::Named(name.clone()),
             ExprKind::ArrayLit(els) => {
                 let n = els.len();
                 let el = els.first().map(|e| self.type_of(e)).unwrap_or(Type::Never);
@@ -1076,7 +1081,7 @@ impl<'a> CGen<'a> {
                 return Err(format!("generic call `{}` reached codegen unexpanded (line {})", name, e.span.line))
             }
             ExprKind::Index(_, _) | ExprKind::Field(_, _) => self.lvalue(e)?,
-            ExprKind::StructLit(name, fields) => {
+            ExprKind::StructLit(name, _, fields) => {
                 let decl = self.checked.structs.get(name).cloned().ok_or_else(|| format!("unknown struct {}", name))?;
                 let mut parts = Vec::new();
                 for (fname, fty) in &decl {
@@ -1495,7 +1500,7 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
         ExprKind::Field(a, _) => expr_mentions(a, name),
         ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| expr_mentions(a, name)),
-        ExprKind::StructLit(_, fs) => fs.iter().any(|(_, v)| expr_mentions(v, name)),
+        ExprKind::StructLit(_, _, fs) => fs.iter().any(|(_, v)| expr_mentions(v, name)),
         _ => false,
     }
 }
@@ -1555,7 +1560,7 @@ impl<'a> CGen<'a> {
                 self.count_reads(b, facts);
             }
             ExprKind::Field(a, _) => self.count_reads(a, facts),
-            ExprKind::StructLit(_, fs) => {
+            ExprKind::StructLit(_, _, fs) => {
                 for (_, v) in fs {
                     self.count_reads(v, facts);
                 }

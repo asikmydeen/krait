@@ -139,6 +139,18 @@ impl Parser {
     fn parse_struct(&mut self) -> PResult<StructDecl> {
         let span = self.expect(Tok::Struct)?.span;
         let (name, _) = self.expect_ident()?;
+        let mut type_params = Vec::new();
+        if self.eat(&Tok::Lt) {
+            while !self.at(&Tok::Gt) && !self.at(&Tok::Eof) {
+                let (tp, _) = self.expect_ident()?;
+                type_params.push(tp);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::Gt)?;
+        }
+        let outer = std::mem::replace(&mut self.type_params, type_params.clone());
         self.expect(Tok::LBrace)?;
         let mut fields = Vec::new();
         while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
@@ -151,7 +163,8 @@ impl Parser {
             }
         }
         self.expect(Tok::RBrace)?;
-        Ok(StructDecl { name, fields, span })
+        self.type_params = outer;
+        Ok(StructDecl { name, type_params, fields, span })
     }
 
     fn parse_fn(&mut self) -> PResult<FnDecl> {
@@ -215,6 +228,15 @@ impl Parser {
                 let s = path.join("::");
                 if path.len() == 1 && self.type_params.contains(&s) {
                     return Ok(Type::Param(s));
+                }
+                if self.at(&Tok::Lt) {
+                    let args = match self.try_parse_type_args() {
+                        Some(a) => a,
+                        None => {
+                            return Err(ParseError { span, msg: "malformed type arguments".to_string() })
+                        }
+                    };
+                    return Ok(Type::App(s, args));
                 }
                 match s.as_str() {
                     "i8" => Type::I8,
@@ -492,25 +514,21 @@ impl Parser {
             }
             Tok::Ident(_) => {
                 let path = self.parse_path()?;
-                let mut name = path.join("::");
+                let name = path.join("::");
                 let last = path.last().cloned().unwrap_or_default();
-                // `name<types>(`: a generic call.
+                // `name<types>(`: a generic call, or `name<types> {`: a literal.
                 let mut type_args: Vec<Type> = Vec::new();
                 if self.at(&Tok::Lt) {
                     let save = self.pos;
                     match self.try_parse_type_args() {
-                        Some(targs) if self.at(&Tok::LParen) => {
+                        Some(targs) if self.at(&Tok::LParen) || self.at(&Tok::LBrace) => {
                             type_args = targs;
-                        }
-                        Some(targs) if self.at(&Tok::LBrace) => {
-                            let rendered: Vec<String> = targs.iter().map(|t| t.to_string()).collect();
-                            name = format!("{}<{}>", name, rendered.join(", "));
                         }
                         _ => self.pos = save,
                     }
                 }
-                if !type_args.is_empty() {
-                    self.expect(Tok::LParen)?;
+                if !type_args.is_empty() && self.at(&Tok::LParen) {
+                    self.bump();
                     let mut args = Vec::new();
                     while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
                         args.push(self.parse_expr()?);
@@ -535,7 +553,7 @@ impl Parser {
                         }
                     }
                     self.expect(Tok::RBrace)?;
-                    Ok(Expr { kind: ExprKind::StructLit(name, fields), span })
+                    Ok(Expr { kind: ExprKind::StructLit(name, type_args, fields), span })
                 } else {
                     Ok(Expr { kind: ExprKind::Var(name), span })
                 }
