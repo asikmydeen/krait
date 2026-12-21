@@ -208,7 +208,9 @@ Progress:
       (`&mut` array or `Buffer<T>`, so worker threads share storage), nothing
       else touches it, and the bound only reads it through `len(...)` -
       tests/pass/parallel_write.kr. A loop that reads what it writes stays
-      serial (verified).
+      serial (verified). Same-index read-modify-write (`a[i] = a[i] + i`) is
+      allowed too, since it stays within the iteration -
+      tests/pass/parallel_rmw.kr.
 - [x] investigate the checked-build gap on `fib` (1.4x): it is one
       branch-on-overflow per call, which C simply omits (undefined behaviour if
       it fires); the other checks are already gone

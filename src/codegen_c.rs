@@ -2252,6 +2252,8 @@ struct Facts {
     shapes: Vec<Shape>,
     /// Writes of the form `a[i] = v` to an outer root, with the index.
     disjoint: Vec<(String, Expr)>,
+    /// Reads of the form `a[idx]` on an outer root, with the index.
+    index_reads: Vec<(String, Expr)>,
     control: bool,
     effect: bool,
     bad_write: bool,
@@ -2401,7 +2403,14 @@ impl<'a> CGen<'a> {
                     self.count_reads(x, facts);
                 }
             }
-            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            ExprKind::Binary(_, a, b) => {
+                self.count_reads(a, facts);
+                self.count_reads(b, facts);
+            }
+            ExprKind::Index(a, b) => {
+                if let ExprKind::Var(root) = &a.kind {
+                    facts.index_reads.push((root.clone(), (**b).clone()));
+                }
                 self.count_reads(a, facts);
                 self.count_reads(b, facts);
             }
@@ -2564,9 +2573,15 @@ impl<'a> CGen<'a> {
                 // else may touch the root, and it must be a handle so worker
                 // threads share the storage instead of copying it.
                 let handle = matches!(self.local_ty(v), Some(Type::Ref(_, true)) | Some(Type::App(_, _)));
+                // Reads of the same element `a[i]` stay within the iteration;
+                // any other access to the root could race with another thread.
+                let indexed_reads: Vec<&Expr> =
+                    facts.index_reads.iter().filter(|(r, _)| r == v).map(|(_, i)| i).collect();
+                let reads_are_same_index = *facts.reads.get(v).unwrap_or(&0) == indexed_reads.len()
+                    && indexed_reads.iter().all(|i| matches!(&i.kind, ExprKind::Var(n) if n == &ind));
                 let ok = handle
                     && cands.iter().all(|(_, idx)| matches!(&idx.kind, ExprKind::Var(n) if n == &ind))
-                    && *facts.reads.get(v).unwrap_or(&0) == 0
+                    && reads_are_same_index
                     && *facts.writes.get(v).unwrap_or(&0) == cands.len();
                 if !ok {
                     return None;

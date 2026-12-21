@@ -1,0 +1,15 @@
+// Read-modify-write at the same index: a[i] = a[i] + f(i) parallelizes
+// because each iteration touches only its own element.
+fn bump(a: &mut [i64; 1024]) {
+    let mut i = 0;
+    while i < len(a) {
+        a[i] = a[i] + i;
+        i = i + 1;
+    }
+}
+
+fn main() {
+    let mut a = [1; 1024];
+    bump(&mut a);
+    println(a[0] + a[1023]);
+}
