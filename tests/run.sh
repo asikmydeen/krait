@@ -124,7 +124,15 @@ for f in tests/native/*.kr; do
     links=$(sed -n 's|^// link: *||p' "$f" | tr '\n' ' ')
     link_flags=()
     for l in $links; do link_flags+=(--link "$l"); done
-    if ! "$BIN" build "$f" -o "$TMP/$name" "${link_flags[@]}" >/dev/null 2>&1; then
+    # bash 3.2 (macOS) treats an empty array expansion as unbound under `set -u`.
+    if [ ${#link_flags[@]} -gt 0 ]; then
+        "$BIN" build "$f" -o "$TMP/$name" "${link_flags[@]}" >/dev/null 2>&1
+        built=$?
+    else
+        "$BIN" build "$f" -o "$TMP/$name" >/dev/null 2>&1
+        built=$?
+    fi
+    if [ "$built" -ne 0 ]; then
         echo "FAIL (native build error): $f"
         fail=$((fail + 1))
         continue

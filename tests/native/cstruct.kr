@@ -1,0 +1,15 @@
+// A struct shared with C: C layout, ABI field widths, passed by pointer.
+extern struct Timespec {
+    tv_sec: i64,
+    tv_nsec: i64,
+}
+
+extern fn clock_gettime(clk: i32, ts: &mut Timespec) -> i32;
+
+fn main() {
+    let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
+    let rc = clock_gettime(0, &mut ts);
+    println(rc);
+    println(ts.tv_sec > 0);
+    println(ts.tv_nsec >= 0);
+}

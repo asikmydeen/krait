@@ -268,6 +268,8 @@ pub struct EnumDecl {
 #[derive(Clone, Debug)]
 pub struct StructDecl {
     pub name: String,
+    /// `extern struct`: C layout and ABI field widths, shareable with C.
+    pub is_extern: bool,
     pub type_params: Vec<String>,
     pub fields: Vec<(String, Type)>,
     pub span: Span,

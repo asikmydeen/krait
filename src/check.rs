@@ -1357,6 +1357,14 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
     let mut errors: Vec<CheckError> = Vec::new();
 
     let mut enums: HashMap<String, Vec<(String, Vec<Type>)>> = HashMap::new();
+    let mut extern_structs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for item in &program.items {
+        if let Item::Struct(sd) = item {
+            if sd.is_extern {
+                extern_structs.insert(sd.name.clone());
+            }
+        }
+    }
     for item in &program.items {
         match item {
             Item::Enum(en) => {
@@ -1404,6 +1412,15 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                             msg: format!("struct `{}` field `{}`: references in structs are not supported yet", s.name, fname),
                         });
                     }
+                    if s.is_extern && !is_ffi_scalar(fty) {
+                        errors.push(CheckError {
+                            span: s.span,
+                            msg: format!(
+                                "extern struct `{}` field `{}`: only C-compatible scalars are allowed, found `{}`",
+                                s.name, fname, fty
+                            ),
+                        });
+                    }
                 }
                 structs.insert(s.name.clone(), s.fields.clone());
             }
@@ -1432,15 +1449,26 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
             }
             validate_type(&f.ret, &f.name, f.span, &mut errors);
             if f.is_extern {
+                let points_at_extern_struct = |t: &Type| match t {
+                    Type::Ref(inner, _) => match &**inner {
+                        Type::Named(n) => extern_structs.contains(n),
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                let returns_extern_struct = |t: &Type| match t {
+                    Type::Named(n) => extern_structs.contains(n),
+                    _ => false,
+                };
                 for (pname, pty) in &f.params {
-                    if !is_ffi_scalar(pty) {
+                    if !is_ffi_scalar(pty) && !points_at_extern_struct(pty) {
                         errors.push(CheckError {
                             span: f.span,
                             msg: format!("extern `{}` parameter `{}`: only integers, floats and bool can cross the C boundary, found `{}`", f.name, pname, pty),
                         });
                     }
                 }
-                if f.ret != Type::Unit && !is_ffi_scalar(&f.ret) {
+                if f.ret != Type::Unit && !is_ffi_scalar(&f.ret) && !returns_extern_struct(&f.ret) {
                     errors.push(CheckError {
                         span: f.span,
                         msg: format!("extern `{}`: only integers, floats, bool or () can be returned, found `{}`", f.name, f.ret),

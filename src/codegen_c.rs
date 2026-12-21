@@ -165,6 +165,7 @@ pub struct CGen<'a> {
     /// Krait extern name -> C symbol.
     externs: HashMap<String, String>,
     enums: HashMap<String, Vec<(String, Vec<Type>)>>,
+    extern_structs: HashSet<String>,
     /// "Enum::Variant" -> (enum, variant, payload types)
     variants: HashMap<String, (String, String, Vec<Type>)>,
     match_counter: usize,
@@ -193,6 +194,15 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         }
     }
 
+    let extern_structs: HashSet<String> = program
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Struct(sd) if sd.is_extern => Some(sd.name.clone()),
+            _ => None,
+        })
+        .collect();
+
     let mut gen = CGen {
         checked,
         opts,
@@ -215,6 +225,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
             })
             .collect(),
         enums,
+        extern_structs,
         variants,
         match_counter: 0,
         closures: String::new(),
@@ -264,9 +275,13 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
             let mut fields = String::new();
             let mut deps = Vec::new();
             for (fname, fty) in &s.fields {
-                let ct = gen.reg.ctype(fty);
-                deps.push(ct.clone());
-                let _ = writeln!(fields, "    {} v_{};", ct, fname);
+                if s.is_extern {
+                    let _ = writeln!(fields, "    {} {};", abi_ctype(fty), fname);
+                } else {
+                    let ct = gen.reg.ctype(fty);
+                    deps.push(ct.clone());
+                    let _ = writeln!(fields, "    {} v_{};", ct, fname);
+                }
             }
             let name = format!("krait_s_{}", mangle(&s.name));
             gen.reg.add(name.clone(), format!("typedef struct {{\n{}}} {};", fields, name), deps);
@@ -797,6 +812,15 @@ fn abi_ctype(t: &Type) -> String {
             }
         }
         Type::Unit => "void".to_string(),
+        Type::Named(n) => format!("krait_s_{}", mangle(n)),
+        Type::Ref(inner, m) => {
+            let ic = abi_ctype(inner);
+            if *m {
+                format!("{}*", ic)
+            } else {
+                format!("const {}*", ic)
+            }
+        }
         other => format!("krait_abi_{}", mangle(&other.to_string())),
     }
 }
@@ -1332,8 +1356,16 @@ impl<'a> CGen<'a> {
                 ))
             }
             ExprKind::Field(base, field) => {
+                let raw = match self.type_of(base) {
+                    Type::Named(n) => self.extern_structs.contains(&n),
+                    _ => false,
+                };
                 let base_code = self.lvalue(base)?;
-                Ok(format!("({}).v_{}", base_code, field))
+                if raw {
+                    Ok(format!("({}).{}", base_code, field))
+                } else {
+                    Ok(format!("({}).v_{}", base_code, field))
+                }
             }
             _ => Err(format!("invalid assignment target at line {}", e.span.line)),
         }
@@ -1451,6 +1483,7 @@ impl<'a> CGen<'a> {
             ExprKind::StructLit(name, _, fields) => {
                 let decl = self.checked.structs.get(name).cloned().ok_or_else(|| format!("unknown struct {}", name))?;
                 let mut parts = Vec::new();
+                let raw = self.extern_structs.contains(name);
                 for (fname, fty) in &decl {
                     let fe = fields.iter().find(|(k, _)| k == fname);
                     match fe {
@@ -1458,7 +1491,7 @@ impl<'a> CGen<'a> {
                             let ft = self.type_of(ex);
                             let c = self.expr(ex, Some(fty))?;
                             let c = self.coerce(c, &ft, fty);
-                            parts.push(format!(".v_{} = {}", fname, c));
+                            parts.push(format!(".{}{} = {}", if raw { "" } else { "v_" }, fname, c));
                         }
                         None => return Err(format!("missing field {} at line {}", fname, e.span.line)),
                     }

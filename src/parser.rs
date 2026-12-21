@@ -108,7 +108,17 @@ impl Parser {
     fn parse_item(&mut self) -> PResult<Item> {
         match self.peek() {
             Tok::Fn => Ok(Item::Fn(self.parse_fn()?)),
-            Tok::Extern => Ok(Item::Fn(self.parse_extern_fn()?)),
+            Tok::Extern => {
+                self.bump();
+                match self.peek() {
+                    Tok::Struct => Ok(Item::Struct(self.parse_struct_after_keyword(true)?)),
+                    Tok::Fn => Ok(Item::Fn(self.parse_extern_fn()?)),
+                    other => Err(ParseError {
+                        span: self.peek_span(),
+                        msg: format!("expected `fn` or `struct` after `extern`, found {}", other.describe()),
+                    }),
+                }
+            }
             Tok::Struct => Ok(Item::Struct(self.parse_struct()?)),
             Tok::Enum => Ok(Item::Enum(self.parse_enum()?)),
             Tok::Impl => self.parse_impl(),
@@ -142,6 +152,15 @@ impl Parser {
 
     fn parse_struct(&mut self) -> PResult<StructDecl> {
         let span = self.expect(Tok::Struct)?.span;
+        self.parse_struct_after_keyword_at(false, span)
+    }
+
+    fn parse_struct_after_keyword(&mut self, is_extern: bool) -> PResult<StructDecl> {
+        let span = self.expect(Tok::Struct)?.span;
+        self.parse_struct_after_keyword_at(is_extern, span)
+    }
+
+    fn parse_struct_after_keyword_at(&mut self, is_extern: bool, span: Span) -> PResult<StructDecl> {
         let (name, _) = self.expect_ident()?;
         let mut type_params = Vec::new();
         if self.eat(&Tok::Lt) {
@@ -168,7 +187,7 @@ impl Parser {
         }
         self.expect(Tok::RBrace)?;
         self.type_params = outer;
-        Ok(StructDecl { name, type_params, fields, span })
+        Ok(StructDecl { name, is_extern, type_params, fields, span })
     }
 
     fn parse_trait(&mut self) -> PResult<Item> {
@@ -252,8 +271,7 @@ impl Parser {
 
     /// `extern fn name(params) -> ret;` - a declaration with no body.
     fn parse_extern_fn(&mut self) -> PResult<FnDecl> {
-        let span = self.expect(Tok::Extern)?.span;
-        self.expect(Tok::Fn)?;
+        let span = self.expect(Tok::Fn)?.span;
         let (name, _) = self.expect_ident()?;
         self.expect(Tok::LParen)?;
         let mut params = Vec::new();
