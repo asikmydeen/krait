@@ -480,6 +480,14 @@ impl Parser {
             let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
             return Ok(Type::Fn(params, Box::new(ret)));
         }
+        // `dyn Trait`
+        if let Tok::Ident(n) = self.peek().clone() {
+            if n == "dyn" && !self.type_params.contains(&n) {
+                self.bump();
+                let path = self.parse_path()?;
+                return Ok(Type::Dyn(path.join("::")));
+            }
+        }
         let t = match self.peek().clone() {
             Tok::Ident(_) => {
                 let path = self.parse_path()?;

@@ -1,0 +1,12 @@
+trait Show {
+    fn show(&self) -> String;
+}
+
+struct Point {
+    x: i64,
+}
+
+fn main() {
+    let a: dyn Show = Point { x: 1 };
+    println(a.show());
+}

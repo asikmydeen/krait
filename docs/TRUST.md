@@ -38,6 +38,10 @@ than a machine-checked proof, and it is the honest description.
 - **The borrow checker is lexical and shallow**: references cannot be stored
   in structs, returned, or given lifetimes. Borrows end at the end of the
   reference's scope, not at its last use.
+- **Trait objects (`dyn Trait`) are a closed-world tagged union** in the C
+  backend: only types implementing the trait in the same program can be stored
+  in one. They cannot be printed from the C backend or compared, and `&dyn`
+  parameters do not exist yet.
 - **C FFI is unchecked**: an `extern fn` declaration is trusted to match the
   real C signature, and C code can do anything.
 - **The C ABI edge** trusts the declared widths; Krait stores integers as 64

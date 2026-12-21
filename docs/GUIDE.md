@@ -286,6 +286,34 @@ fn main() {
 }
 ```
 
+A `dyn Trait` holds any implementing type and dispatches at run time:
+
+```krait
+trait Show {
+    fn show(&self) -> String;
+}
+
+struct Label {
+    text: String,
+}
+
+impl Show for Label {
+    fn show(&self) -> String {
+        return self.text;
+    }
+}
+
+fn announce(x: dyn Show) -> String {
+    return x.show();
+}
+
+fn main() {
+    let d: dyn Show = Label { text: str_from("hello") };
+    println(d.show());
+    println(announce(d));
+}
+```
+
 ## Closures
 
 ```krait

@@ -45,6 +45,17 @@ struct Entity {
 struct TypeRegistry {
     entities: Vec<Entity>,
     index: HashMap<String, usize>,
+    /// Trait name -> sorted concrete type names that implement it.
+    dyn_impls: HashMap<String, Vec<String>>,
+}
+
+/// Concrete type from its checked name (`String` is the one builtin).
+fn type_from_name(name: &str) -> Type {
+    if name == "String" {
+        Type::String
+    } else {
+        Type::Named(name.to_string())
+    }
 }
 
 impl TypeRegistry {
@@ -68,6 +79,24 @@ impl TypeRegistry {
             Type::String => "krait_string".to_string(),
             Type::Unit => "krait_unit".to_string(),
             Type::Named(n) => format!("krait_s_{}", mangle(n)),
+            Type::Dyn(trait_name) => {
+                let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
+                let name = format!("krait_dyn_{}", mangle(trait_name));
+                let mut members = String::new();
+                let mut deps = Vec::new();
+                for (i, ty_name) in impls.iter().enumerate() {
+                    let ct = self.ctype(&type_from_name(ty_name));
+                    deps.push(ct.clone());
+                    let _ = writeln!(members, "        {} f{};", ct, i);
+                }
+                members.push_str("        char krait_none;\n");
+                let code = format!(
+                    "typedef struct {{\n    int64_t tag;\n    union {{\n{}    }} u;\n}} {};",
+                    members, name
+                );
+                self.add(name.clone(), code, deps);
+                name
+            }
             // Monomorphization runs before code generation; reaching here is a bug.
             Type::Param(n) => format!("krait_param_{}", mangle(n)),
             Type::App(base, args) if base == "Buffer" && args.len() == 1 => {
@@ -188,6 +217,8 @@ pub struct CGen<'a> {
     emitted_eq: HashSet<String>,
     emitted_clone: HashSet<String>,
     emitted_drop: HashSet<String>,
+    emitted_vcalls: HashSet<String>,
+    dyn_impls: HashMap<String, Vec<String>>,
     tmp_counter: usize,
     callback_counter: usize,
     workers: String,
@@ -252,6 +283,8 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         emitted_eq: HashSet::new(),
         emitted_clone: HashSet::new(),
         emitted_drop: HashSet::new(),
+        emitted_vcalls: HashSet::new(),
+        dyn_impls: HashMap::new(),
         tmp_counter: 0,
         callback_counter: 0,
         workers: String::new(),
@@ -310,6 +343,13 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     }
 
     gen.main_ret = checked.main_ret.clone();
+    for (ty, tr) in &checked.type_traits {
+        gen.reg.dyn_impls.entry(tr.clone()).or_default().push(ty.clone());
+    }
+    for v in gen.reg.dyn_impls.values_mut() {
+        v.sort();
+    }
+    gen.dyn_impls = gen.reg.dyn_impls.clone();
     for item in &program.items {
         if let Item::Fn(f) = item {
             gen.function(f)?;
@@ -1134,6 +1174,15 @@ impl<'a> CGen<'a> {
             },
             ExprKind::MethodCall(base, method, _) => {
                 let bt = self.type_of(base);
+                if let Type::Dyn(trait_name) = &bt {
+                    return self
+                        .checked
+                        .traits
+                        .get(trait_name)
+                        .and_then(|sigs| sigs.iter().find(|s| s.name == *method))
+                        .map(|s| s.ret.clone())
+                        .unwrap_or(Type::Never);
+                }
                 let type_name = match bt {
                     Type::Named(n) => n,
                     Type::String | Type::Str => "String".to_string(),
@@ -1261,6 +1310,17 @@ impl<'a> CGen<'a> {
         }
         if matches!(to, Type::Str) && matches!(from, Type::String) {
             return format!("((krait_str){{ ({0}).ptr, ({0}).len }})", code);
+        }
+        if let Type::Dyn(trait_name) = to {
+            let same = matches!(from, Type::Dyn(t) if t == trait_name);
+            if !same {
+                let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
+                let from_name = from.to_string();
+                if let Some(idx) = impls.iter().position(|t| *t == from_name) {
+                    let dyn_c = self.reg.ctype(to);
+                    return format!("({}){{ .tag = {}, .u.f{} = {} }}", dyn_c, idx, idx, code);
+                }
+            }
         }
         if to.is_float() && from.is_integer() {
             return format!("((double)({}))", code);
@@ -1797,6 +1857,9 @@ impl<'a> CGen<'a> {
             }
             ExprKind::MethodCall(base, method, args) => {
                 let bt = self.type_of(base);
+                if let Type::Dyn(trait_name) = &bt {
+                    return self.dyn_method_call(base, &bt, trait_name, method, args, e.span);
+                }
                 let type_name = match &bt {
                     Type::Named(n) => n.clone(),
                     Type::String | Type::Str => "String".to_string(),
@@ -2583,6 +2646,105 @@ impl<'a> CGen<'a> {
         let t = self.type_of(e);
         let c = self.expr(e, Some(&Type::Str))?;
         Ok(self.coerce(c, &t, &Type::Str))
+    }
+
+    /// Calls a trait method on a `dyn Trait` value: a switch over the tag
+    /// dispatches to each impl's method.
+    fn dyn_method_call(
+        &mut self,
+        base: &'a Expr,
+        bt: &Type,
+        trait_name: &str,
+        method: &str,
+        args: &'a [Expr],
+        span: Span,
+    ) -> Result<String, String> {
+        let sigs = self.checked.traits.get(trait_name).cloned().unwrap_or_default();
+        let sig = sigs
+            .iter()
+            .find(|m| m.name == method)
+            .cloned()
+            .ok_or_else(|| format!("trait `{}` has no method `{}`", trait_name, method))?;
+        let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
+        let dyn_c = self.reg.ctype(bt);
+        let helper = format!("krait_vcall_{}_{}", mangle(trait_name), mangle(method));
+
+        if self.emitted_vcalls.insert(helper.clone()) {
+            let ret_c = self.reg.ctype(&sig.ret);
+            let mut params_c = vec![format!("{}* self", dyn_c)];
+            for (i, t) in sig.params.iter().enumerate() {
+                params_c.push(format!("{} a{}", self.reg.ctype(t), i));
+            }
+            let arg_names: Vec<String> = (0..sig.params.len()).map(|i| format!("a{}", i)).collect();
+            let mut code = format!("static {} {}({}) {{\n", ret_c, helper, params_c.join(", "));
+            code.push_str("    switch (self->tag) {\n");
+            for (i, ty_name) in impls.iter().enumerate() {
+                let callee = format!("{}::{}", ty_name, method);
+                if !self.checked.fns.contains_key(&callee) {
+                    continue;
+                }
+                let callee_c = self.fn_c(&callee);
+                let ty = type_from_name(ty_name);
+                let recv = match sig.self_mut {
+                    Some(_) => format!("(&self->u.f{})", i),
+                    None => match self.clone_fn(&ty)? {
+                        Some(cl) => format!("{}(self->u.f{})", cl, i),
+                        None => format!("self->u.f{}", i),
+                    },
+                };
+                let mut call_args = vec![recv];
+                call_args.extend(arg_names.iter().cloned());
+                let _ = writeln!(code, "    case {}: return {}({});", i, callee_c, call_args.join(", "));
+            }
+            code.push_str("    }\n");
+            let zero = self.zero_value(&sig.ret);
+            let _ = writeln!(code, "    return {};", zero);
+            code.push_str("}\n");
+            self.closures.push_str(&code);
+        }
+
+        let is_place = matches!(base.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..));
+        if is_place {
+            let mut parts = vec![format!("(&{})", self.lvalue(base)?)];
+            for (i, a) in args.iter().enumerate() {
+                let pt = sig.params.get(i).cloned().unwrap_or(Type::Never);
+                parts.push(self.owned_expr(a, &pt)?);
+            }
+            return Ok(format!("{}({})", helper, parts.join(", ")));
+        }
+
+        // A temporary receiver: call a by-value wrapper that takes ownership.
+        let wrap = format!("{}_v", helper);
+        if self.emitted_vcalls.insert(wrap.clone()) {
+            let ret_c = self.reg.ctype(&sig.ret);
+            let mut wparams = vec![format!("{} self", dyn_c)];
+            for (i, t) in sig.params.iter().enumerate() {
+                wparams.push(format!("{} a{}", self.reg.ctype(t), i));
+            }
+            let arg_names: Vec<String> = (0..sig.params.len()).map(|i| format!("a{}", i)).collect();
+            let extra = if arg_names.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", arg_names.join(", "))
+            };
+            let mut code = format!("static {} {}({}) {{\n", ret_c, wrap, wparams.join(", "));
+            let _ = writeln!(code, "    {} __r = {}(&self{});", ret_c, helper, extra);
+            if let Some(d) = self.drop_fn(bt)? {
+                let _ = writeln!(code, "    {}(&self);", d);
+            }
+            code.push_str("    return __r;\n}\n");
+            self.closures.push_str(&code);
+        }
+        let receiver = self.expr(base, Some(bt))?;
+        let mut tail = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let pt = sig.params.get(i).cloned().unwrap_or(Type::Never);
+            tail.push(self.owned_expr(a, &pt)?);
+        }
+        let mut call_parts = vec![receiver];
+        call_parts.extend(tail);
+        let _ = span;
+        Ok(format!("{}({})", wrap, call_parts.join(", ")))
     }
 
     fn indirect_call(
@@ -3527,6 +3689,11 @@ impl<'a> CGen<'a> {
             Type::Fn(..) => true,
             Type::Array(el, _) => self.owns(el),
             Type::Tuple(items) => items.iter().any(|i| self.owns(i)),
+            Type::Dyn(trait_name) => self
+                .dyn_impls
+                .get(trait_name)
+                .map(|impls| impls.iter().any(|n| self.owns(&type_from_name(n))))
+                .unwrap_or(false),
             Type::Named(n) => {
                 if let Some(variants) = self.enums.get(n) {
                     variants.iter().any(|(_, payload)| payload.iter().any(|t| self.owns(t)))
@@ -3565,6 +3732,22 @@ impl<'a> CGen<'a> {
                     "static {} {}({} v) {{ if (v.env) ((krait_hdr*)v.env)->rc++; return v; }}",
                     ct, name, ct
                 );
+            }
+            Type::Dyn(trait_name) => {
+                let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
+                let _ = writeln!(body, "static {} {}({} v) {{", ct, name, ct);
+                body.push_str("    switch (v.tag) {\n");
+                for (i, n) in impls.iter().enumerate() {
+                    match self.clone_fn(&type_from_name(n))? {
+                        Some(inner) => {
+                            let _ = writeln!(body, "    case {}: v.u.f{} = {}(v.u.f{}); break;", i, i, inner, i);
+                        }
+                        None => {
+                            let _ = writeln!(body, "    case {}: break;", i);
+                        }
+                    }
+                }
+                body.push_str("    }\n    return v;\n}\n");
             }
             Type::Array(elem, n) => {
                 let inner = self.clone_fn(elem)?.unwrap();
@@ -3651,6 +3834,17 @@ impl<'a> CGen<'a> {
                 body.push_str("        free(h);\n    }\n");
                 body.push_str("    v->data = NULL;\n    v->len = 0;\n}\n");
             }
+            Type::Dyn(trait_name) => {
+                let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
+                let _ = writeln!(body, "static void {}({t}* v) {{", name, t = ct);
+                body.push_str("    switch (v->tag) {\n");
+                for (i, n) in impls.iter().enumerate() {
+                    if let Some(inner) = self.drop_fn(&type_from_name(n))? {
+                        let _ = writeln!(body, "    case {}: {}(&v->u.f{}); break;", i, inner, i);
+                    }
+                }
+                body.push_str("    }\n}\n");
+            }
             Type::Fn(_, _) => {
                 let _ = writeln!(body, "static void {}({t}* v) {{", name, t = ct);
                 body.push_str("    if (v->env) {\n        krait_hdr* h = (krait_hdr*)v->env;\n");
@@ -3715,16 +3909,15 @@ impl<'a> CGen<'a> {
     /// when the expression is a place whose storage stays owned elsewhere.
     fn owned_expr(&mut self, e: &'a Expr, expected: &Type) -> Result<String, String> {
         let t = self.type_of(e);
-        let code = self.expr(e, Some(expected))?;
-        let code = self.coerce(code, &t, expected);
-        if self.owns(expected)
-            && matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..))
-        {
-            if let Some(clone) = self.clone_fn(expected)? {
-                return Ok(format!("{}({})", clone, code));
+        let mut code = self.expr(e, Some(expected))?;
+        if matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..)) {
+            // Clone the source value (if it owns memory) before coercing,
+            // so wrapping a concrete value into `dyn Trait` keeps its own ref.
+            if let Some(clone) = self.clone_fn(&t)? {
+                code = format!("{}({})", clone, code);
             }
         }
-        Ok(code)
+        Ok(self.coerce(code, &t, expected))
     }
 
     fn emit_drops(&mut self, out: &mut String, indent: &str, scope: &[(String, Type)]) -> Result<(), String> {

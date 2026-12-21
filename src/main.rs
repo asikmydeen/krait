@@ -714,7 +714,7 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
             span: ast::Span::default(),
         }));
     }
-    let registry = match mono::desugar_impls(&mut program) {
+    let mut registry = match mono::desugar_impls(&mut program) {
         Ok(r) => r,
         Err(errs) => {
             for e in errs {
@@ -723,7 +723,7 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
             return Err(diags);
         }
     };
-    let program = match mono::monomorphize(&program, &registry) {
+    let program = match mono::monomorphize(&program, &mut registry) {
         Ok(p) => p,
         Err(errs) => {
             for e in errs {
@@ -732,7 +732,7 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
             return Err(diags);
         }
     };
-    match check::check(&program) {
+    match check::check(&program, &registry) {
         Ok((checked, _)) => Ok(Compiled { program, checked }),
         Err(errs) => {
             for e in errs {

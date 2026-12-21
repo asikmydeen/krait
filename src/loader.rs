@@ -463,6 +463,10 @@ impl<'a> Rewriter<'a> {
                     self.rewrite_type(t);
                 }
             }
+            Type::Dyn(name) => {
+                let segs: Vec<String> = name.split("::").map(|s| s.to_string()).collect();
+                *name = self.name(&segs, Span::default(), true);
+            }
             _ => {}
         }
     }

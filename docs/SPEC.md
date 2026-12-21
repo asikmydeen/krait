@@ -211,7 +211,34 @@ fn describe<T: Show>(value: &T) -> String { return value.show(); }
 
 Traits declare method signatures; a method may also have a default body, which
 `impl Trait for Type` inherits unless it defines its own. Impls must otherwise
-provide each method with the declared number of arguments. Generic parameters may carry
+provide each method with the declared number of arguments.
+
+#### Trait objects
+
+`dyn Trait` is a value that holds any type implementing the trait, and calls
+its methods dynamically:
+
+```krait
+let a: dyn Show = Point { x: 1, y: 2 };
+println(a.show());              // dispatches to Point's impl
+
+fn announce(x: dyn Show) -> String {
+    return format("shape: {}", [x.show()]);
+}
+println(announce(a));
+```
+
+- A concrete type coerces to `dyn Trait` wherever the trait is implemented for
+  it (let, assignment, arguments, returns, array elements).
+- Methods are dispatched at run time. `&self` and `&mut self` receivers work;
+  `self` by value works by copying the value.
+- In the C backend a `dyn Trait` is a closed-world tagged union over every
+  implementing type in the program; the interpreter dispatches on the concrete
+  value. The two produce identical results.
+- Not supported yet: `&dyn Trait` / `&mut dyn Trait` parameters, printing a
+  `dyn` value from the C backend, and comparing `dyn` values.
+  An array literal of mixed concrete types needs `dyn`-typed bindings first,
+  since array literals require homogeneous element types. Generic parameters may carry
 bounds (`<T: Show, U>`), checked when the generic is instantiated: the concrete
 type must have an impl of every bound. Dispatch is static - each instantiation
 calls the impl's method - so there are no trait objects, default methods,
@@ -532,7 +559,7 @@ yet.
 
 ## 23. Not implemented yet
 
-Stored references and lifetimes, pointer types, traits,
+Stored references and lifetimes, pointer types, `&dyn` references,
 closures, `for` loops, concurrency in the language, FFI, printing aggregates
 from the C backend, general heap containers, and any form of static proof of
 contracts beyond constant evaluation.

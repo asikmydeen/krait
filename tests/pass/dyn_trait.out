@@ -1,0 +1,9 @@
+Point(1, 2)
+Square(3)
+shape: Point(1, 2)
+shape: Square(3)
+Point(4, 5)
+Square(6)
+Point(4, 5)
+Square(6)
+12

@@ -31,11 +31,15 @@ pub struct ImplTemplate {
     pub methods: Vec<FnDecl>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct TraitMethodSig {
     pub name: String,
     pub arity: usize,
     pub ret: Type,
+    /// Parameter types after `self`.
+    pub params: Vec<Type>,
+    /// `Some(false)` for `&self`, `Some(true)` for `&mut self`, `None` for `self`.
+    pub self_mut: Option<bool>,
 }
 
 struct Mono<'a> {
@@ -61,7 +65,7 @@ struct Mono<'a> {
     enum_specs: Vec<EnumDecl>,
 }
 
-pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program, Vec<MonoError>> {
+pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Program, Vec<MonoError>> {
     let mut generic = HashMap::new();
     let mut generic_structs = HashMap::new();
     let mut generic_enums = HashMap::new();
@@ -80,9 +84,10 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
         }
     }
 
+    let type_traits_snapshot = traits.type_traits.clone();
     let mut mono = Mono {
         traits,
-        type_traits: traits.type_traits.clone(),
+        type_traits: type_traits_snapshot,
         generic,
         generated: HashSet::new(),
         worklist: Vec::new(),
@@ -186,6 +191,7 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
         }
     }
 
+    let final_type_traits = mono.type_traits.clone();
     if !mono.errors.is_empty() {
         return Err(mono.errors);
     }
@@ -198,6 +204,8 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
     for en in mono.enum_specs {
         out.items.push(Item::Enum(en));
     }
+    // Generic impls add (specialization, trait) pairs: hand them to the checker.
+    traits.type_traits = final_type_traits;
     Ok(out)
 }
 
@@ -219,6 +227,12 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
                     name: m.name.clone(),
                     arity: m.params.len().saturating_sub(1),
                     ret: m.ret.clone(),
+                    params: m.params.iter().skip(1).map(|(_, t)| t.clone()).collect(),
+                    self_mut: match m.params.first() {
+                        Some((_, Type::Ref(_, true))) => Some(true),
+                        Some((_, Type::Ref(_, false))) => Some(false),
+                        _ => None,
+                    },
                 })
                 .collect();
             registry.traits.insert(tr.name.clone(), sigs);

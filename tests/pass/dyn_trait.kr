@@ -1,0 +1,69 @@
+trait Show {
+    fn show(&self) -> String;
+}
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+impl Show for Point {
+    fn show(&self) -> String {
+        return format("Point({}, {})", [int_to_str(self.x), int_to_str(self.y)]);
+    }
+}
+
+struct Square {
+    w: i64,
+}
+
+impl Show for Square {
+    fn show(&self) -> String {
+        return format("Square({})", [int_to_str(self.w)]);
+    }
+}
+
+fn announce(x: dyn Show) -> String {
+    return format("shape: {}", [x.show()]);
+}
+
+trait Counter2 {
+    fn bump(&mut self);
+    fn value(&self) -> i64;
+}
+
+struct Tally {
+    n: i64,
+}
+
+impl Counter2 for Tally {
+    fn bump(&mut self) {
+        self.n = self.n + 1;
+    }
+    fn value(&self) -> i64 {
+        return self.n;
+    }
+}
+
+fn main() {
+    let a: dyn Show = Point { x: 1, y: 2 };
+    let b: dyn Show = Square { w: 3 };
+    println(a.show());
+    println(b.show());
+    println(announce(a));
+    println(announce(b));
+
+    let p2: dyn Show = Point { x: 4, y: 5 };
+    let s2: dyn Show = Square { w: 6 };
+    let items: [dyn Show; 2] = [p2, s2];
+    println(items[0].show());
+    println(items[1].show());
+    for it in items {
+        println(it.show());
+    }
+
+    let mut t: dyn Counter2 = Tally { n: 10 };
+    t.bump();
+    t.bump();
+    println(t.value());
+}

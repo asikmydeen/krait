@@ -29,7 +29,7 @@ Verification today: `tests/run.sh` (234 checks, both backends byte-identical),
 (every guide program compiles), `benchmarks/bench.py`.
 
 Still genuinely missing (see the "Not implemented yet" section of SPEC.md):
-trait objects (`dyn`), language-level threads/channels, references with
+`&dyn Trait` references, language-level threads/channels, references with
 lifetimes and in structs, and constant-time/bounds-preserving proofs beyond
 the interval domain.
 
@@ -87,6 +87,8 @@ M2 is now complete.
       `impl Show for Point { ... }`, bounds `<T: Show>` checked at
       instantiation, static dispatch through monomorphization -
       tests/pass/traits.kr
+- [x] trait objects: `dyn Trait` values, coercion from implementing types,
+      dynamic method dispatch in both backends - tests/pass/dyn_trait.kr
 - [x] closures: function types, `|x: i64| -> i64 { .. }` literals capturing by
       value, indirect calls through variables, both backends -
       tests/pass/closures.kr

@@ -45,6 +45,8 @@ pub enum Type {
     Fn(Vec<Type>, Box<Type>),
     /// `(A, B)`
     Tuple(Vec<Type>),
+    /// `dyn Trait` - dynamic dispatch through a trait.
+    Dyn(String),
     /// Internal: type of an integer literal before it is pinned down.
     IntLit,
     /// Internal: type of a `return`/`break` expression position.
@@ -95,6 +97,7 @@ impl std::fmt::Display for Type {
                 let items: Vec<String> = items.iter().map(|t| t.to_string()).collect();
                 write!(f, "({})", items.join(", "))
             }
+            Type::Dyn(name) => write!(f, "dyn {}", name),
             Type::Fn(params, ret) => {
                 let params: Vec<String> = params.iter().map(|t| t.to_string()).collect();
                 write!(f, "fn({}) -> {}", params.join(", "), ret)

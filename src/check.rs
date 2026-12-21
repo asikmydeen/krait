@@ -45,6 +45,10 @@ pub struct Checked {
     pub fns: HashMap<String, FnSig>,
     pub main_ret: Type,
     pub reports: Vec<ContractReport>,
+    /// (concrete type name, trait name) pairs that have an impl.
+    pub type_traits: std::collections::HashSet<(String, String)>,
+    /// Trait method signatures, for `dyn Trait` method calls.
+    pub traits: HashMap<String, Vec<crate::mono::TraitMethodSig>>,
 }
 
 #[derive(Clone)]
@@ -900,6 +904,41 @@ impl<'a> FnCtx<'a> {
 
     fn method_call(&mut self, base: &Expr, method: &str, args: &[Expr], span: Span) -> Type {
         let bt = self.place_expr(base);
+        if let Type::Dyn(trait_name) = &bt {
+            let sigs = self.checked.traits.get(trait_name).cloned().unwrap_or_default();
+            let sig = match sigs.iter().find(|m| m.name == method) {
+                Some(s) => s.clone(),
+                None => {
+                    self.err(span, format!("trait `{}` has no method `{}`", trait_name, method));
+                    return Type::Never;
+                }
+            };
+            match sig.self_mut {
+                Some(true) => {
+                    if root_name(base).is_none() {
+                        self.err(span, "a `&mut self` method needs a variable as its receiver".to_string());
+                    }
+                    self.require_mutable_root(base);
+                }
+                Some(false) => {}
+                None => {
+                    let _ = self.expr(base);
+                }
+            }
+            if sig.params.len() != args.len() {
+                self.err(
+                    span,
+                    format!("`{}::{}({})` expects {} argument(s), found {}", trait_name, method, "", sig.params.len(), args.len()),
+                );
+            }
+            for (i, a) in args.iter().enumerate() {
+                let at = self.expr(a);
+                if let Some(pt) = sig.params.get(i) {
+                    self.unify(&at, pt, a.span, &format!("argument {} of `{}`", i + 1, method));
+                }
+            }
+            return sig.ret.clone();
+        }
         let type_name = match &bt {
             Type::Named(n) => n.clone(),
             // String methods also apply to borrowed str literals.
@@ -990,8 +1029,24 @@ impl<'a> FnCtx<'a> {
         sig.ret
     }
 
+    /// A concrete type coerces to `dyn Trait` when it implements the trait.
+    fn coerces_to(&self, actual: &Type, expected: &Type) -> bool {
+        match expected {
+            Type::Dyn(trait_name) => match actual {
+                Type::Dyn(t) => t == trait_name,
+                other => self.checked.type_traits.contains(&(other.to_string(), trait_name.clone())),
+            },
+            _ => false,
+        }
+    }
+
     fn unify(&mut self, actual: &Type, expected: &Type, span: Span, what: &str) {
-        if !compatible(actual, expected) {
+        if let Type::Dyn(t) = expected {
+            if !self.checked.traits.contains_key(t) && *actual != Type::Never {
+                self.err(span, format!("unknown trait `{}`", t));
+            }
+        }
+        if !compatible(actual, expected) && !self.coerces_to(actual, expected) {
             self.err(span, format!("{}: expected `{}`, found `{}`", what, expected, actual));
         }
         if *actual == Type::IntLit {
@@ -1377,6 +1432,7 @@ pub fn is_copy(t: &Type) -> bool {
         Type::Named(_) => false,
         Type::String => false,
         Type::CStr => false,
+        Type::Dyn(_) => false,
         // Heap arrays are a handle to shared storage.
         Type::App(..) => false,
         // A closure is a code pointer plus captured values; copying it is
@@ -1392,6 +1448,7 @@ pub fn is_comparable(t: &Type) -> bool {
     match t {
         t if t.is_numeric() => true,
         Type::Bool | Type::Str | Type::String | Type::Never => true,
+        Type::Dyn(_) => false,
         Type::Array(el, _) => is_comparable(el),
         Type::Tuple(items) => items.iter().all(is_comparable),
         Type::Named(_) => true,
@@ -1516,7 +1573,10 @@ pub fn const_eval(e: &Expr) -> Option<bool> {
     }
 }
 
-pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckError>> {
+pub fn check(
+    program: &Program,
+    registry: &crate::mono::TraitRegistry,
+) -> Result<(Checked, Vec<CheckError>), Vec<CheckError>> {
     let mut structs: HashMap<String, Vec<(String, Type)>> = HashMap::new();
     let mut fns: HashMap<String, FnSig> = HashMap::new();
     let mut errors: Vec<CheckError> = Vec::new();
@@ -1658,6 +1718,8 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
     let mut checked = Checked {
         proved_bounds: std::collections::HashSet::new(),
         proved_arith: std::collections::HashSet::new(),
+        type_traits: registry.type_traits.clone(),
+        traits: registry.traits.clone(),
         structs: structs.clone(),
         enums: enums.clone(),
         fns: fns.clone(),
