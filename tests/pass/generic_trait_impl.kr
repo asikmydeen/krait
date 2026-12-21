@@ -1,0 +1,24 @@
+trait Show {
+    fn show(&self) -> String;
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+impl<T> Show for Pair<T, T> {
+    fn show(&self) -> String {
+        return str_from("pair");
+    }
+}
+
+fn describe<X: Show>(x: &X) -> String {
+    return x.show();
+}
+
+fn main() {
+    let p = Pair<i64, i64> { first: 1, second: 2 };
+    println(p.show());
+    println(describe<Pair<i64, i64>>(&p));
+}

@@ -27,6 +27,7 @@ pub struct TraitRegistry {
 pub struct ImplTemplate {
     pub base: String,
     pub params: Vec<String>,
+    pub trait_name: Option<String>,
     pub methods: Vec<FnDecl>,
 }
 
@@ -39,6 +40,8 @@ pub struct TraitMethodSig {
 
 struct Mono<'a> {
     traits: &'a TraitRegistry,
+    /// Trait implementations, including ones created for generic impls.
+    type_traits: HashSet<(String, String)>,
     generic: HashMap<String, &'a FnDecl>,
     generated: HashSet<String>,
     worklist: Vec<(String, Vec<Type>)>,
@@ -79,6 +82,7 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
 
     let mut mono = Mono {
         traits,
+        type_traits: traits.type_traits.clone(),
         generic,
         generated: HashSet::new(),
         worklist: Vec::new(),
@@ -132,9 +136,8 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
     }
 
     loop {
-        while let Some((base, targs)) = mono.worklist.pop() {
-            mono.instantiate(&base, &targs);
-        }
+        // Types first, so impl templates can be instantiated for every
+        // specialization before the functions that require their traits.
         while let Some((base, targs)) = mono.struct_worklist.pop() {
             mono.specialize_struct(&base, &targs);
         }
@@ -150,6 +153,9 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
                     continue;
                 }
                 let type_name = spec_name(&base, &targs);
+                if let Some(tn) = &tpl.trait_name {
+                    mono.type_traits.insert((type_name.clone(), tn.clone()));
+                }
                 for m in &tpl.methods {
                     let name = format!("{}::{}", type_name, m.name);
                     if !mono.generated_methods.insert(name.clone()) {
@@ -166,6 +172,10 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
                     progressed = true;
                 }
             }
+        }
+        // Functions last: instantiating them may specialize more types.
+        while let Some((base, targs)) = mono.worklist.pop() {
+            mono.instantiate(&base, &targs);
         }
         if !progressed
             && mono.worklist.is_empty()
@@ -247,18 +257,12 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
                         })
                         .collect();
                     if !params.is_empty() {
-                        if trait_name.is_some() {
-                            errors.push(MonoError {
-                                span,
-                                msg: "generic trait impls are not supported yet".to_string(),
-                            });
-                        } else {
-                            registry.templates.push(ImplTemplate {
-                                base: base.clone(),
-                                params,
-                                methods: ms,
-                            });
-                        }
+                        registry.templates.push(ImplTemplate {
+                            base: base.clone(),
+                            params,
+                            trait_name: trait_name.clone(),
+                            methods: ms,
+                        });
                         continue;
                     }
                 }
@@ -398,7 +402,7 @@ impl<'a> Mono<'a> {
         }
         for ((pname, bounds), targ) in decl.type_params.iter().zip(targs.iter()) {
             for b in bounds {
-                if !self.traits.type_traits.contains(&(targ.to_string(), b.clone())) {
+                if !self.type_traits.contains(&(targ.to_string(), b.clone())) {
                     self.errors.push(MonoError {
                         span: decl.span,
                         msg: format!(

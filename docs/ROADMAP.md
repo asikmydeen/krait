@@ -301,6 +301,11 @@ Progress:
 - Default trait methods: a method declared with a body in a trait is inherited
   by impls that do not define it.
 
+- Generic trait impls: `impl<T> Show for Pair<T, T>` registers the trait for
+  every specialization and instantiates its methods. The monomorphization
+  fixpoint now specializes types before instantiating impl templates, so trait
+  bounds are known when functions are instantiated.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that
