@@ -368,6 +368,27 @@ def gen_scalar_match_program(rng):
     return "\n".join(lines) + "\n"
 
 
+def gen_tuple_program(rng):
+    """Multiple return values, .0 access and destructuring."""
+    b = rng.randint(1, 5)
+    lines = [
+        "fn divmod(a: i64, b: i64) -> (i64, i64) {",
+        "    return (a / b, a % b);",
+        "}",
+        "",
+        "fn main() {",
+        "    let (q, r) = divmod(%d, %d);" % (rng.randint(0, 40), b),
+        "    println(q);",
+        "    println(r);",
+        "    let t = (q, true);",
+        "    println(t.0);",
+        "    println(t.1);",
+        "    println(divmod(q + 7, %d));" % b,
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def gen_program(rng):
     roll = rng.random()
     if roll < 0.25:
@@ -388,9 +409,11 @@ def gen_program(rng):
         return gen_map_program(rng)
     if roll < 0.95:
         return gen_print_program(rng)
-    if roll < 0.98:
+    if roll < 0.95:
         return gen_nested_generic_program(rng)
-    return gen_scalar_match_program(rng)
+    if roll < 0.98:
+        return gen_scalar_match_program(rng)
+    return gen_tuple_program(rng)
     n = rng.randint(1, 6)
     lines = ["fn main() {"]
     lines.append("    let mut acc = %d;" % rng.randint(0, 5))
