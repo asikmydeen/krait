@@ -1,0 +1,55 @@
+mod std;
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+enum Shape {
+    Dot,
+    Line(i64),
+}
+
+fn main() {
+    // Empty and boundary strings
+    let empty = str_new();
+    println(str_len(empty));
+    println(str_slice(empty, 0, 0));
+    println(str_find(empty, "x"));
+    let s = str_from("abc");
+    println(str_slice(s, 3, 3));
+    println(str_find(s, ""));
+
+    // Splitting: empty fields and an empty separator
+    let parts = std::str::split(str_from("a,,b"), ",");
+    println(std::vec::len<String>(&parts));
+    println(std::str::join(&parts, "-"));
+    let chars = std::str::split(str_from("abc"), "");
+    println(std::vec::len<String>(&chars));
+
+    // Arrays of structs and of enums
+    let pts = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }];
+    let mut i = 0;
+    while i < len(pts) {
+        println(pts[i].x + pts[i].y);
+        i = i + 1;
+    }
+    let shapes = [Shape::Dot, Shape::Line(5)];
+    for sh in shapes {
+        match sh {
+            Shape::Dot => {
+                println(0);
+            }
+            Shape::Line(n) => {
+                println(n);
+            }
+        }
+    }
+
+    // A closure capturing a struct by value
+    let p = Point { x: 10, y: 20 };
+    let f = |d: i64| -> i64 {
+        return p.x + p.y + d;
+    };
+    println(f(1));
+}

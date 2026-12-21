@@ -233,6 +233,11 @@ Progress:
   expected (the callee can only read it), so `str_find(s, "x")` works with
   `s: String`.
 
+- Edge-case tests (empty and boundary strings, empty split separators, arrays
+  of structs and enums, closures capturing structs) and an overflow runtime
+  failure test. They found that `split` looped forever on an empty separator,
+  now fixed.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

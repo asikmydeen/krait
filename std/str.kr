@@ -3,6 +3,12 @@
 
 fn split(s: String, sep: str) -> std::vec::Vec<String> {
     let mut out = std::vec::new<String>(4, str_new());
+    if len(sep) == 0 {
+        // An empty separator would match forever: the whole string is one part.
+        let mut one = std::vec::new<String>(1, str_new());
+        std::vec::push<String>(&mut one, str_slice(s, 0, str_len(s)));
+        return one;
+    }
     let n = str_len(s);
     let mut start = 0;
     while start <= n {
