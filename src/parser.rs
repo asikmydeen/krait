@@ -734,10 +734,16 @@ impl Parser {
                 let (var, _) = self.expect_ident()?;
                 self.expect(Tok::In)?;
                 let start = self.parse_expr()?;
-                let is_range = self.eat(&Tok::DotDot);
+                let mut inclusive = false;
+                let is_range = if self.eat(&Tok::DotDotEq) {
+                    inclusive = true;
+                    true
+                } else {
+                    self.eat(&Tok::DotDot)
+                };
                 let end = if is_range { Some(self.parse_expr()?) } else { None };
                 let body = self.parse_block()?;
-                Ok(desugar_for(var, start, end, body, span))
+                Ok(desugar_for(var, start, end, inclusive, body, span))
             }
             Tok::Match => {
                 self.bump();
@@ -757,6 +763,20 @@ impl Parser {
             }
             _ => {
                 let e = self.parse_expr()?;
+                let compound = match self.peek() {
+                    Tok::PlusEq => Some(BinOp::Add),
+                    Tok::MinusEq => Some(BinOp::Sub),
+                    Tok::StarEq => Some(BinOp::Mul),
+                    Tok::SlashEq => Some(BinOp::Div),
+                    Tok::PercentEq => Some(BinOp::Rem),
+                    _ => None,
+                };
+                if let Some(op) = compound {
+                    self.bump();
+                    let value = self.parse_expr()?;
+                    self.expect(Tok::Semi)?;
+                    return Ok(desugar_compound(e, op, value, span));
+                }
                 if self.eat(&Tok::Eq) {
                     let value = self.parse_expr()?;
                     self.expect(Tok::Semi)?;
@@ -1118,7 +1138,7 @@ fn assign_add(name: &str, span: Span) -> Stmt {
 /// `for i in a..b { body }` and `for x in arr { body }` become ordinary
 /// blocks and `while` loops, so every later stage already understands them.
 /// The counter is advanced before the body, so `continue` still terminates.
-fn desugar_for(var_name: String, start: Expr, end: Option<Expr>, body: Block, span: Span) -> Stmt {
+fn desugar_for(var_name: String, start: Expr, end: Option<Expr>, inclusive: bool, body: Block, span: Span) -> Stmt {
     let mut outer = Vec::new();
     let mut inner = Vec::new();
     let cond = match end {
@@ -1127,7 +1147,15 @@ fn desugar_for(var_name: String, start: Expr, end: Option<Expr>, body: Block, sp
             outer.push(let_stmt("__for_end", false, end, span));
             inner.push(let_stmt(&var_name, false, var("__for_i", span), span));
             inner.push(assign_add("__for_i", span));
-            less_than(var("__for_i", span), var("__for_end", span), span)
+            let op = if inclusive { BinOp::Le } else { BinOp::Lt };
+            Expr {
+                kind: ExprKind::Binary(
+                    op,
+                    Box::new(var("__for_i", span)),
+                    Box::new(var("__for_end", span)),
+                ),
+                span,
+            }
         }
         None => {
             outer.push(let_stmt("__for_arr", false, start, span));
@@ -1146,6 +1174,41 @@ fn desugar_for(var_name: String, start: Expr, end: Option<Expr>, body: Block, sp
         span,
     });
     Stmt { kind: StmtKind::Block(Block { stmts: outer, span }), span }
+}
+
+/// `target += value` becomes `target = target + value`, with index expressions
+/// evaluated once into hidden bindings.
+fn desugar_compound(target: Expr, op: BinOp, value: Expr, span: Span) -> Stmt {
+    let mut place = target;
+    let mut temps: Vec<(String, Expr)> = Vec::new();
+    hoist_indices(&mut place, &mut temps);
+    let read = place.clone();
+    let bin = Expr { kind: ExprKind::Binary(op, Box::new(read), Box::new(value)), span };
+    let mut stmts = Vec::new();
+    for (name, expr) in temps {
+        stmts.push(Stmt { kind: StmtKind::Let { name, ty: None, mutable: false, init: expr }, span });
+    }
+    stmts.push(Stmt { kind: StmtKind::Assign { target: place, value: bin }, span });
+    if stmts.len() == 1 {
+        return stmts.pop().unwrap();
+    }
+    Stmt { kind: StmtKind::Block(Block { stmts, span }), span }
+}
+
+fn hoist_indices(e: &mut Expr, temps: &mut Vec<(String, Expr)>) {
+    match &mut e.kind {
+        ExprKind::Index(base, idx) => {
+            hoist_indices(base, temps);
+            if !matches!(idx.kind, ExprKind::Var(_) | ExprKind::Int(_)) {
+                let name = format!("__ca_{}", temps.len());
+                let original = (**idx).clone();
+                temps.push((name.clone(), original));
+                **idx = Expr { kind: ExprKind::Var(name), span: idx.span };
+            }
+        }
+        ExprKind::Field(base, _) => hoist_indices(base, temps),
+        _ => {}
+    }
 }
 
 fn less_than(a: Expr, b: Expr, span: Span) -> Expr {

@@ -1,0 +1,5 @@
+fn main() {
+    let mut s = str_from("a");
+    s += 1;
+    println(s);
+}

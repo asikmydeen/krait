@@ -345,12 +345,19 @@ by zero and `i64::MIN / -1` are runtime errors.
 ```
 let [mut] name [: T] = expr;
 lvalue = expr;              // lvalue := var | lvalue[i] | lvalue.field
+lvalue += expr;             // also -= *= /= %= : sugar for lvalue = lvalue <op> expr
 expr;
 return [expr];
 if expr block [else (block | ifStmt)]
 while expr block         // break / continue allowed inside
 { ... }                  // nested block
 ```
+
+Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) is desugared by the parser
+into an ordinary assignment whose value is `lvalue <op> expr`; index
+expressions in the place are evaluated once into hidden bindings.
+`krait fmt`
+prints the expanded form.
 
 A `while` loop may carry `invariant { P }` clauses:
 
@@ -391,7 +398,8 @@ fn sum_to(n: i64) -> i64
 
 ```krait
 for i in 0..n { ... }      // i = 0, 1, ..., n-1
-for x in array { ... }     // each element, in order
+for i in 0..=n { ... }     // i = 0, 1, ..., n (inclusive)
+for x in array { ... }     // each element, in order (arrays and Vec)
 ```
 
 Both are desugared into a block and a `while` loop, so `break` and `continue`

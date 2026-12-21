@@ -1,0 +1,58 @@
+mod std;
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+impl Point {
+    fn shift(&mut self, dx: i64) {
+        self.x += dx;
+        self.y -= 1;
+    }
+}
+
+fn next_index() -> i64 {
+    println("index evaluated");
+    return 2;
+}
+
+fn main() {
+    let mut i = 10;
+    i += 5;
+    i -= 3;
+    i *= 4;
+    i /= 6;
+    i %= 5;
+    println(i);
+
+    let mut arr = [1, 2, 3, 4];
+    arr[1] += 10;
+    arr[2] *= 2;
+    println(arr[1]);
+    println(arr[2]);
+
+    // the index expression is evaluated once
+    arr[next_index()] += 100;
+    println(arr[2]);
+    println(arr[3]);
+
+    let mut p = Point { x: 1, y: 5 };
+    p.shift(4);
+    println(p.x);
+    println(p.y);
+
+    let mut v = std::vec::new<i64>(4, 0);
+    v.push(7);
+    v.push(8);
+    v[0] += 3;
+    v[1] *= 2;
+    println(v[0]);
+    println(v[1]);
+
+    let mut total = 0;
+    for k in 0..=4 {
+        total += k;
+    }
+    println(total);
+}

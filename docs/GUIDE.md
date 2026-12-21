@@ -80,6 +80,10 @@ fn main() {
     for j in 0..3 {          // j = 0, 1, 2
         println(j);
     }
+    for j in 0..=2 {         // j = 0, 1, 2 (inclusive)
+        println(j);
+    }
+    i += 1;                  // compound assignment: i = i + 1
     let a = [10, 20];
     for x in a {
         println(x);

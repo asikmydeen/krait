@@ -57,6 +57,11 @@ pub enum Tok {
     Percent,
     Eq,
     EqEq,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    PercentEq,
     Bang,
     BangEq,
     Lt,
@@ -69,6 +74,7 @@ pub enum Tok {
     PipePipe,
     Dot,
     DotDot,
+    DotDotEq,
     Eof,
 }
 
@@ -99,6 +105,7 @@ impl Tok {
             Tok::For => "for",
             Tok::In => "in",
             Tok::DotDot => "..",
+            Tok::DotDotEq => "..=",
             Tok::Enum => "enum",
             Tok::Match => "match",
             Tok::Impl => "impl",
@@ -132,6 +139,11 @@ impl Tok {
             Tok::Percent => "%",
             Tok::Eq => "=",
             Tok::EqEq => "==",
+            Tok::PlusEq => "+=",
+            Tok::MinusEq => "-=",
+            Tok::StarEq => "*=",
+            Tok::SlashEq => "/=",
+            Tok::PercentEq => "%=",
             Tok::Bang => "!",
             Tok::BangEq => "!=",
             Tok::Lt => "<",
@@ -361,6 +373,31 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                 bump!();
                 Tok::EqEq
             }
+            Some(('+', '=')) => {
+                bump!();
+                bump!();
+                Tok::PlusEq
+            }
+            Some(('-', '=')) => {
+                bump!();
+                bump!();
+                Tok::MinusEq
+            }
+            Some(('*', '=')) => {
+                bump!();
+                bump!();
+                Tok::StarEq
+            }
+            Some(('/', '=')) => {
+                bump!();
+                bump!();
+                Tok::SlashEq
+            }
+            Some(('%', '=')) => {
+                bump!();
+                bump!();
+                Tok::PercentEq
+            }
             Some(('!', '=')) => {
                 bump!();
                 bump!();
@@ -392,9 +429,17 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                 Tok::ColonColon
             }
             Some(('.', '.')) => {
-                bump!();
-                bump!();
-                Tok::DotDot
+                // `..=` is an inclusive range, `..` a plain one.
+                if i + 2 < chars.len() && chars[i + 2] == '=' {
+                    bump!();
+                    bump!();
+                    bump!();
+                    Tok::DotDotEq
+                } else {
+                    bump!();
+                    bump!();
+                    Tok::DotDot
+                }
             }
             _ => {
                 let one = match c {

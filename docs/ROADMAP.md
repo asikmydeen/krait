@@ -371,6 +371,10 @@ Progress:
 All runnable snippets in the docs are compiled by
 `tests/guide_check.py`.
 
+- Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) and inclusive ranges
+  (`for i in 0..=n`), desugared in the parser (index expressions evaluated
+  once).
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that
