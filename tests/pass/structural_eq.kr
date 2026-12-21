@@ -1,0 +1,43 @@
+struct Point {
+    x: i64,
+    y: bool,
+}
+
+enum Shape {
+    Dot,
+    Line(i64),
+    Box(i64, i64),
+}
+
+fn main() {
+    let a = Point { x: 1, y: true };
+    let b = Point { x: 1, y: true };
+    let c = Point { x: 2, y: true };
+    println(a == b);
+    println(a == c);
+    println(a != c);
+
+    let arr1 = [1, 2, 3];
+    let arr2 = [1, 2, 3];
+    let arr3 = [1, 2, 4];
+    println(arr1 == arr2);
+    println(arr1 == arr3);
+
+    let s1 = Shape::Line(5);
+    let s2 = Shape::Line(5);
+    let s3 = Shape::Box(5, 6);
+    let s4 = Shape::Dot;
+    println(s1 == s2);
+    println(s1 == s3);
+    println(s4 == Shape::Dot);
+
+    let t1 = (1, str_from("a"));
+    let t2 = (1, str_from("a"));
+    let t3 = (2, str_from("a"));
+    println(t1 == t2);
+    println(t1 == t3);
+
+    let nested1 = [Point { x: 1, y: false }, Point { x: 2, y: true }];
+    let nested2 = [Point { x: 1, y: false }, Point { x: 2, y: true }];
+    println(nested1 == nested2);
+}

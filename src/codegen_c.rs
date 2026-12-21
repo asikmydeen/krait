@@ -185,6 +185,7 @@ pub struct CGen<'a> {
     emitted_call_helpers: HashSet<String>,
     emitted_buffer_helpers: HashSet<String>,
     emitted_prints: HashSet<String>,
+    emitted_eq: HashSet<String>,
     callback_counter: usize,
     workers: String,
     par_counter: usize,
@@ -245,6 +246,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         emitted_call_helpers: HashSet::new(),
         emitted_buffer_helpers: HashSet::new(),
         emitted_prints: HashSet::new(),
+        emitted_eq: HashSet::new(),
         callback_counter: 0,
         workers: String::new(),
         par_counter: 0,
@@ -1966,6 +1968,17 @@ impl<'a> CGen<'a> {
                         l = lc,
                         r = rc
                     ))
+                } else if matches!(lt, Type::Array(..) | Type::Tuple(..) | Type::Named(..))
+                    && matches!(op, BinOp::Eq | BinOp::Ne)
+                {
+                    let inner = self.eq_fn(&lt)?;
+                    let lc = self.expr(l, Some(&lt))?;
+                    let rc = self.expr(r, Some(&lt))?;
+                    if op == BinOp::Eq {
+                        Ok(format!("{}({}, {})", inner, lc, rc))
+                    } else {
+                        Ok(format!("(!{}({}, {}))", inner, lc, rc))
+                    }
                 } else if matches!(lt, Type::Str | Type::String)
                     && matches!(rt, Type::Str | Type::String)
                     && matches!(op, BinOp::Eq | BinOp::Ne)
@@ -2666,6 +2679,84 @@ impl<'a> CGen<'a> {
         } else {
             Ok(format!("({}, (krait_unit)0)", stmt))
         }
+    }
+
+    /// Emits (once) a `bool f(T a, T b)` that compares two values of type
+    /// `t` structurally, and returns its name.
+    fn eq_fn(&mut self, t: &Type) -> Result<String, String> {
+        let name = format!("krait_eq_{}", mangle(&t.to_string()));
+        if !self.emitted_eq.insert(name.clone()) {
+            return Ok(name);
+        }
+        let ct = self.reg.ctype(t);
+        let mut body = format!("static bool {}({} a, {} b) {{\n", name, ct, ct);
+        match t {
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::IntLit | Type::U8 | Type::U16 | Type::U32
+            | Type::U64 | Type::F32 | Type::F64 | Type::Bool | Type::Ptr => {
+                body.push_str("    return a == b;\n");
+            }
+            Type::Str | Type::String => {
+                body.push_str("    return a.len == b.len && memcmp(a.ptr, b.ptr, (size_t)a.len) == 0;\n");
+            }
+            Type::Array(elem, n) => {
+                let inner = self.eq_fn(elem)?;
+                let _ = writeln!(
+                    body,
+                    "    for (int64_t i = 0; i < {}; i++) {{ if (!{}(a.data[i], b.data[i])) return false; }}",
+                    n, inner
+                );
+                body.push_str("    return true;\n");
+            }
+            Type::Tuple(items) => {
+                for (i, it) in items.iter().enumerate() {
+                    let inner = self.eq_fn(it)?;
+                    let _ = writeln!(body, "    if (!{}(a.f{}, b.f{})) return false;", inner, i, i);
+                }
+                body.push_str("    return true;\n");
+            }
+            Type::Named(n) => {
+                if let Some(variants) = self.enums.get(n).cloned() {
+                    body.push_str("    if (a.tag != b.tag) return false;\n    switch (a.tag) {\n");
+                    for (vname, payload) in &variants {
+                        let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
+                        for (j, pt) in payload.iter().enumerate() {
+                            let inner = self.eq_fn(pt)?;
+                            let _ = writeln!(
+                                body,
+                                "        if (!{}(a.u.{}.f{}, b.u.{}.f{})) return false;",
+                                inner,
+                                mangle(vname),
+                                j,
+                                mangle(vname),
+                                j
+                            );
+                        }
+                        body.push_str("        break;\n    }\n");
+                    }
+                    body.push_str("    }\n    return true;\n");
+                } else {
+                    let fields = self.checked.structs.get(n).cloned().unwrap_or_default();
+                    let raw = self.extern_structs.contains(n);
+                    for (fname, ft) in &fields {
+                        let inner = self.eq_fn(ft)?;
+                        let acc = |x: &str| {
+                            if raw {
+                                format!("{}.{}", x, fname)
+                            } else {
+                                format!("{}.v_{}", x, fname)
+                            }
+                        };
+                        let _ = writeln!(body, "    if (!{}({}, {})) return false;", inner, acc("a"), acc("b"));
+                    }
+                    body.push_str("    return true;\n");
+                }
+            }
+            Type::Unit | Type::Never | Type::Param(_) => body.push_str("    return true;\n"),
+            other => return Err(format!("cannot compare values of type `{}`", other)),
+        }
+        body.push_str("}\n");
+        self.closures.push_str(&body);
+        Ok(name)
     }
 
     /// Emits (once) a `void f(T v)` that prints an aggregate the same way the

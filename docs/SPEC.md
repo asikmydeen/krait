@@ -157,9 +157,11 @@ fn area(s: Shape) -> f64 {
   `true` and `false` together); enum matches must cover every variant or use
   `_`. A `String` scrutinee matches `str` literals by text.
 - `==` and `!=` compare numbers, bools, `str` and `String` (String and str
-  literals compare by text) without consuming the operands; comparing other
-  types is a compile error. `<`, `<=`, `>`, `>=` order numbers or strings
-  (lexicographically by bytes) and also borrow their operands.
+  literals compare by text) without consuming the operands, and compare
+  structs, enums, arrays and tuples structurally (field by field / element by
+  element). Function values and references cannot be compared. `<`, `<=`, `>`,
+  `>=` order numbers or strings (lexicographically by bytes) and also borrow
+  their operands.
 - Matching must be exhaustive: every variant covered or a `_` arm present,
   and duplicate variant arms are rejected.
 - Enum values have move semantics; `println` renders them as

@@ -1,0 +1,9 @@
+fn main() {
+    let f = |x: i64| -> i64 {
+        return x;
+    };
+    let g = |x: i64| -> i64 {
+        return x;
+    };
+    println(f == g);
+}

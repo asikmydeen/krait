@@ -302,9 +302,6 @@ impl<'a> FnCtx<'a> {
                     if matches!(op, BinOp::Eq | BinOp::Ne) && !compatible(&lt, &rt) && !compatible(&rt, &lt) {
                         self.err(e.span, format!("cannot compare `{}` with `{}`", lt, rt));
                     }
-                    let scalar = |t: &Type| {
-                        t.is_numeric() || matches!(t, Type::Bool | Type::Str | Type::String | Type::Never)
-                    };
                     if !matches!(op, BinOp::Eq | BinOp::Ne) {
                         let numeric = lt.is_numeric() && rt.is_numeric();
                         let both_str =
@@ -313,9 +310,9 @@ impl<'a> FnCtx<'a> {
                             self.err(e.span, format!("cannot order `{}` and `{}`", lt, rt));
                         }
                     }
-                    if !scalar(&lt) {
+                    if !is_comparable(&lt) {
                         self.err(l.span, format!("cannot compare values of type `{}`", lt));
-                    } else if !scalar(&rt) {
+                    } else if !is_comparable(&rt) {
                         self.err(r.span, format!("cannot compare values of type `{}`", rt));
                     }
                     return Type::Bool;
@@ -1386,6 +1383,18 @@ pub fn is_copy(t: &Type) -> bool {
         Type::Fn(_, _) => true,
         Type::Never | Type::IntLit => true,
         _ => true,
+    }
+}
+
+/// Types whose values can be compared with `==` / `!=`.
+pub fn is_comparable(t: &Type) -> bool {
+    match t {
+        t if t.is_numeric() => true,
+        Type::Bool | Type::Str | Type::String | Type::Never => true,
+        Type::Array(el, _) => is_comparable(el),
+        Type::Tuple(items) => items.iter().all(is_comparable),
+        Type::Named(_) => true,
+        _ => false,
     }
 }
 

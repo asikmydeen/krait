@@ -315,6 +315,9 @@ Progress:
   fixpoint now specializes types before instantiating impl templates, so trait
   bounds are known when functions are instantiated.
 
+- Structural `==` / `!=` for structs, enums, arrays and tuples (compared
+  field by field in generated C and recursively in the interpreter).
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

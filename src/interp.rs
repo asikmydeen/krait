@@ -319,6 +319,16 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
         | (Value::Str(x), Value::Str(y))
         | (Value::OwnedStr(x), Value::OwnedStr(y)) => x == y,
         (Value::Int(x), Value::Float(y)) | (Value::Float(y), Value::Int(x)) => (*x as f64) == *y,
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| val_eq(p, q)),
+        (Value::Tuple(x), Value::Tuple(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| val_eq(p, q)),
+        (Value::Struct(n1, f1), Value::Struct(n2, f2)) => {
+            n1 == n2
+                && f1.len() == f2.len()
+                && f1.iter().zip(f2).all(|((k1, v1), (k2, v2))| k1 == k2 && val_eq(v1, v2))
+        }
+        (Value::Enum(e1, v1, p1), Value::Enum(e2, v2, p2)) => {
+            e1 == e2 && v1 == v2 && p1.len() == p2.len() && p1.iter().zip(p2).all(|(x, y)| val_eq(x, y))
+        }
         _ => a == b,
     }
 }
