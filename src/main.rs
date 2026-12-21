@@ -219,10 +219,13 @@ fn main() -> ExitCode {
             let stats = flags.iter().any(|f| f == "--stats");
             let opts = RunOptions { check_contracts: !no_check, ..RunOptions::default() };
             let start = Instant::now();
+            // Program arguments: the script name first, like a native argv.
+            let program_args: Vec<String> = positional.clone();
             // Big stack: the tree-walking interpreter recurses on Krait calls.
             let handle = std::thread::Builder::new()
                 .stack_size(512 * 1024 * 1024)
                 .spawn(move || {
+                    interp::ARGS.with(|a| *a.borrow_mut() = program_args);
                     let out = Box::new(std::io::BufWriter::new(std::io::stdout()));
                     let mut it = Interp::new(&program, &checked, opts, out);
                     let res = it.run_main();

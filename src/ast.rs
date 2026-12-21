@@ -26,6 +26,8 @@ pub enum Type {
     F64,
     Bool,
     Str,
+    /// Heap-allocated, growable, owned string.
+    String,
     Unit,
     Array(Box<Type>, usize),
     Named(String),
@@ -67,6 +69,7 @@ impl std::fmt::Display for Type {
             Type::F64 => write!(f, "f64"),
             Type::Bool => write!(f, "bool"),
             Type::Str => write!(f, "str"),
+            Type::String => write!(f, "String"),
             Type::Unit => write!(f, "()"),
             Type::Array(t, n) => write!(f, "[{}; {}]", t, n),
             Type::Named(n) => write!(f, "{}", n),

@@ -208,6 +208,7 @@ impl Parser {
                     "f64" => Type::F64,
                     "bool" => Type::Bool,
                     "str" => Type::Str,
+                    "String" => Type::String,
                     _ => Type::Named(s),
                 }
             }

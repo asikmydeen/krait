@@ -1,0 +1,39 @@
+fn count_words(text: String, needle: str) -> i64 {
+    let mut count = 0;
+    let mut rest = text;
+    while true {
+        let found = str_find(rest, needle);
+        if found < 0 {
+            return count;
+        }
+        count = count + 1;
+        rest = str_slice(rest, found + len(needle), str_len(rest));
+    }
+    return count;
+}
+
+fn main() {
+    let mut s = str_new();
+    s = str_push(s, "hello");
+    s = str_push(s, ", ");
+    s = str_push(s, "world");
+    println(s);
+    println(str_len(s));
+
+    let t = str_concat(str_from("krait "), str_from("lang"));
+    println(t);
+    println(str_eq(t, str_from("krait lang")));
+    println(str_contains(t, "lang"));
+    println(str_find(t, "lang"));
+
+    println(str_upper(t));
+    println(str_lower(t));
+    println(str_trim(str_from("  padded  ")));
+    println(str_slice(t, 0, 5));
+
+    println(int_to_str(-12345));
+    println(str_parse_int(str_from(" 42 ")));
+    println(float_to_str(1.5));
+
+    println(count_words(str_from("a,b,c,d"), ","));
+}

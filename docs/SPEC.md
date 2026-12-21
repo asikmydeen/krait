@@ -139,7 +139,7 @@ fn f(x: i64) -> i64
 |---|---|---|
 | `print(v)` | `()` | prints without newline |
 | `println([v])` | `()` | prints with newline |
-| `len(a)` | `u64` | array length or string byte length |
+| `len(a)` | `i64` | array length or string byte length |
 | `sqrt(x) floor(x) sin(x) cos(x)` | `f64` | |
 | `pow(a, b)` | `f64` | |
 | `abs(x)` | numeric | |
@@ -193,6 +193,35 @@ serially.
 
 Known modelling difference: the interpreter represents every integer as
 `i64`, so `u64` values above `i64::MAX` are not modelled faithfully there.
+
+### String and IO builtins
+
+`str` is an immutable borrowed string (a literal). `String` is an owned,
+growable, heap-allocated string with move semantics.
+
+| Call | Type |
+|---|---|
+| `str_new()` | `String` |
+| `str_from(s)` | `String` |
+| `str_push(s, t)` | `String` (consumes `s`) |
+| `str_concat(a, b)` | `String` (consumes both) |
+| `str_len(s)` | `i64` |
+| `str_slice(s, start, end)` | `String` |
+| `str_find(s, needle)` | `i64` (-1 if absent) |
+| `str_contains(s, needle)` | `bool` |
+| `str_eq(a, b)` | `bool` |
+| `str_upper(s)` `str_lower(s)` `str_trim(s)` | `String` |
+| `str_parse_int(s)` | `i64` (runtime error if invalid) |
+| `int_to_str(n)` `float_to_str(x)` | `String` |
+| `arg_count()` `arg(i)` | `i64`, `str` |
+| `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
+| `read_line()` | `String` (no trailing newline) |
+
+Read-only builtin arguments are borrowed, not moved: `println(s)` and
+`str_len(s)` leave `s` usable. `str_push` and `str_concat` consume their
+arguments because they may reallocate.
+
+Heap memory is currently never freed: there is no destructor or `drop` yet.
 
 ## 11. Error model
 

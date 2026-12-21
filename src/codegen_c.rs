@@ -63,6 +63,7 @@ impl TypeRegistry {
             Type::F32 | Type::F64 => "double".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "krait_str".to_string(),
+            Type::String => "krait_string".to_string(),
             Type::Unit => "krait_unit".to_string(),
             Type::Named(n) => format!("krait_s_{}", mangle(n)),
             Type::Array(elem, n) => {
@@ -175,11 +176,15 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     out.push_str(&gen.protos);
     out.push('\n');
     match gen.main_ret {
-        Type::Unit => out.push_str("int main(void) { krait_f_main(); return 0; }\n"),
-        Type::I64 | Type::I32 | Type::I8 | Type::I16 | Type::IntLit => {
-            out.push_str("int main(void) { return (int)krait_f_main(); }\n")
-        }
-        _ => out.push_str("int main(void) { krait_f_main(); return 0; }\n"),
+        Type::Unit => out.push_str(
+            "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; krait_f_main(); return 0; }\n",
+        ),
+        Type::I64 | Type::I32 | Type::I8 | Type::I16 | Type::IntLit => out.push_str(
+            "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; return (int)krait_f_main(); }\n",
+        ),
+        _ => out.push_str(
+            "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; krait_f_main(); return 0; }\n",
+        ),
     }
     out.push('\n');
     // Workers are referenced from the bodies below, so they come first.
@@ -251,6 +256,139 @@ fn prelude(opts: &COptions) -> String {
          \x20   if (x >= 9223372036854775807.0) return INT64_MAX;\n\
          \x20   if (x <= -9223372036854775808.0) return INT64_MIN;\n\
          \x20   return (int64_t)x;\n\
+         }\n\n",
+    );
+    s.push_str(
+        "typedef struct { char* ptr; int64_t len; int64_t cap; } krait_string;\n\
+         static krait_string krait_string_new(void) { krait_string s = { NULL, 0, 0 }; return s; }\n\
+         static krait_string krait_string_reserve(krait_string s, int64_t extra) {\n\
+         \x20   if (s.len + extra <= s.cap) return s;\n\
+         \x20   int64_t cap = s.cap ? s.cap : 8;\n\
+         \x20   while (cap < s.len + extra) cap *= 2;\n\
+         \x20   char* p = (char*)realloc(s.ptr, (size_t)cap);\n\
+         \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   s.ptr = p; s.cap = cap;\n\
+         \x20   return s;\n\
+         }\n\
+         static krait_string krait_string_from(const char* p, int64_t n) {\n\
+         \x20   krait_string s = krait_string_new();\n\
+         \x20   s = krait_string_reserve(s, n);\n\
+         \x20   memcpy(s.ptr, p, (size_t)n); s.len = n;\n\
+         \x20   return s;\n\
+         }\n\
+         static krait_string krait_string_push(krait_string s, const char* p, int64_t n) {\n\
+         \x20   s = krait_string_reserve(s, n);\n\
+         \x20   memcpy(s.ptr + s.len, p, (size_t)n);\n\
+         \x20   s.len += n;\n\
+         \x20   return s;\n\
+         }\n\
+         static krait_string krait_string_concat(krait_string a, krait_string b) {\n\
+         \x20   a = krait_string_reserve(a, b.len);\n\
+         \x20   memcpy(a.ptr + a.len, b.ptr, (size_t)b.len);\n\
+         \x20   a.len += b.len;\n\
+         \x20   return a;\n\
+         }\n\
+         static int64_t krait_string_find(krait_string s, krait_str n) {\n\
+         \x20   if (n.len == 0) return 0;\n\
+         \x20   for (int64_t i = 0; i + n.len <= s.len; i++)\n\
+         \x20       if (memcmp(s.ptr + i, n.ptr, (size_t)n.len) == 0) return i;\n\
+         \x20   return -1;\n\
+         }\n\
+         static int krait_string_eq(krait_string a, krait_string b) {\n\
+         \x20   return a.len == b.len && memcmp(a.ptr, b.ptr, (size_t)a.len) == 0;\n\
+         }\n\
+         static krait_string krait_string_slice(krait_string s, int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   if (a < 0 || b > s.len || a > b) {\n\
+         \x20       char msg[160];\n\
+         \x20       snprintf(msg, sizeof msg, \"slice %lld..%lld out of range for string of length %lld\", (long long)a, (long long)b, (long long)s.len);\n\
+         \x20       krait_fail(\"bounds\", fn, msg, line);\n\
+         \x20   }\n\
+         \x20   return krait_string_from(s.ptr + a, b - a);\n\
+         }\n\
+         static krait_string krait_string_map(krait_string s, int upper) {\n\
+         \x20   krait_string out = krait_string_from(s.ptr, s.len);\n\
+         \x20   for (int64_t i = 0; i < out.len; i++) {\n\
+         \x20       char c = out.ptr[i];\n\
+         \x20       if (upper && c >= 'a' && c <= 'z') out.ptr[i] = (char)(c - 32);\n\
+         \x20       if (!upper && c >= 'A' && c <= 'Z') out.ptr[i] = (char)(c + 32);\n\
+         \x20   }\n\
+         \x20   return out;\n\
+         }\n\
+         static int krait_ws(char c) { return c == ' ' || c == '\\t' || c == '\\n' || c == '\\r' || c == '\\f' || c == '\\v'; }\n\
+         static krait_string krait_string_trim(krait_string s) {\n\
+         \x20   int64_t a = 0, b = s.len;\n\
+         \x20   while (a < b && krait_ws(s.ptr[a])) a++;\n\
+         \x20   while (b > a && krait_ws(s.ptr[b - 1])) b--;\n\
+         \x20   return krait_string_from(s.ptr + a, b - a);\n\
+         }\n\
+         static int64_t krait_string_parse_int(krait_string s, const char* fn, int line) {\n\
+         \x20   char* buf = (char*)malloc((size_t)s.len + 1);\n\
+         \x20   if (!buf) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   memcpy(buf, s.ptr, (size_t)s.len); buf[s.len] = 0;\n\
+         \x20   char* end = NULL;\n\
+         \x20   long long v = strtoll(buf, &end, 10);\n\
+         \x20   int ok = end != buf;\n\
+         \x20   for (char* q = end; q && *q; q++) if (!krait_ws(*q)) ok = 0;\n\
+         \x20   free(buf);\n\
+         \x20   if (!ok) krait_fail(\"type\", fn, \"cannot parse string as an integer\", line);\n\
+         \x20   return (int64_t)v;\n\
+         }\n\
+         static krait_string krait_string_from_i64(int64_t n) { char buf[32]; int k = snprintf(buf, sizeof buf, \"%lld\", (long long)n); return krait_string_from(buf, k); }\n\
+         static krait_string krait_string_from_f64(double x) { char buf[512]; int k = snprintf(buf, sizeof buf, \"%.6f\", x); return krait_string_from(buf, k); }\n\
+         static int krait_argc = 0;\n\
+         static char** krait_argv = NULL;\n\
+         static krait_str krait_arg(int64_t i) {\n\
+         \x20   if (i < 0 || i >= (int64_t)krait_argc) {\n\
+         \x20       char msg[96];\n\
+         \x20       snprintf(msg, sizeof msg, \"argument %lld out of range (%d arguments)\", (long long)i, krait_argc);\n\
+         \x20       krait_fail(\"bounds\", \"<builtin>\", msg, 0);\n\
+         \x20   }\n\
+         \x20   const char* p = krait_argv[i];\n\
+         \x20   krait_str s = { p, (int64_t)strlen(p) };\n\
+         \x20   return s;\n\
+         }\n\
+         static char* krait_cstr(krait_str s) {\n\
+         \x20   char* p = (char*)malloc((size_t)s.len + 1);\n\
+         \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   memcpy(p, s.ptr, (size_t)s.len); p[s.len] = 0;\n\
+         \x20   return p;\n\
+         }\n\
+         static krait_string krait_file_read(krait_str path, const char* fn, int line) {\n\
+         \x20   char* p = krait_cstr(path);\n\
+         \x20   FILE* f = fopen(p, \"rb\");\n\
+         \x20   free(p);\n\
+         \x20   if (!f) krait_fail(\"io\", fn, \"cannot open file for reading\", line);\n\
+         \x20   krait_string s = krait_string_new();\n\
+         \x20   char buf[65536];\n\
+         \x20   size_t n;\n\
+         \x20   while ((n = fread(buf, 1, sizeof buf, f)) > 0) s = krait_string_push(s, buf, (int64_t)n);\n\
+         \x20   fclose(f);\n\
+         \x20   return s;\n\
+         }\n\
+         static bool krait_file_write(krait_str path, krait_string contents) {\n\
+         \x20   char* p = krait_cstr(path);\n\
+         \x20   FILE* f = fopen(p, \"wb\");\n\
+         \x20   free(p);\n\
+         \x20   if (!f) return false;\n\
+         \x20   bool ok = fwrite(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
+         \x20   fclose(f);\n\
+         \x20   return ok;\n\
+         }\n\
+         static bool krait_file_exists(krait_str path) {\n\
+         \x20   char* p = krait_cstr(path);\n\
+         \x20   FILE* f = fopen(p, \"rb\");\n\
+         \x20   free(p);\n\
+         \x20   if (!f) return false;\n\
+         \x20   fclose(f);\n\
+         \x20   return true;\n\
+         }\n\
+         static krait_string krait_read_line(void) {\n\
+         \x20   krait_string s = krait_string_new();\n\
+         \x20   char buf[4096];\n\
+         \x20   if (!fgets(buf, sizeof buf, stdin)) return s;\n\
+         \x20   int64_t n = (int64_t)strlen(buf);\n\
+         \x20   while (n > 0 && (buf[n-1] == '\\n' || buf[n-1] == '\\r')) n--;\n\
+         \x20   return krait_string_from(buf, n);\n\
          }\n\n",
     );
     s
@@ -405,7 +543,7 @@ fn compute_impure(program: &Program) -> HashSet<String> {
                 for c in f.requires.iter().chain(f.ensures.iter()) {
                     collect_calls_expr(c, &mut calls);
                 }
-                if calls.iter().any(|c| c == "print" || c == "println" || impure.contains(c)) {
+                if calls.iter().any(|c| is_effectful_builtin(c) || impure.contains(c)) {
                     impure.insert(f.name.clone());
                     changed = true;
                 }
@@ -413,6 +551,15 @@ fn compute_impure(program: &Program) -> HashSet<String> {
         }
     }
     impure
+}
+
+/// Builtins that touch the outside world. A function calling one is impure:
+/// never memoized, and loops containing one are never parallelized.
+fn is_effectful_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count"
+    )
 }
 
 fn block_calls_self(b: &Block, name: &str) -> bool {
@@ -493,8 +640,15 @@ impl<'a> CGen<'a> {
             },
             ExprKind::Call(name, args) => match name.as_str() {
                 "print" | "println" => Type::Unit,
-                "len" => Type::U64,
+                "len" => Type::I64,
                 "sqrt" | "floor" | "sin" | "cos" | "pow" => Type::F64,
+                "str_new" | "str_from" | "str_push" | "str_concat" | "str_slice" | "str_upper" | "str_lower"
+                | "str_trim" | "int_to_str" | "float_to_str" => Type::String,
+                "str_len" => Type::I64,
+                "str_find" | "str_parse_int" => Type::I64,
+                "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
+                "arg_count" | "arg" => if name == "arg" { Type::Str } else { Type::I64 },
+                "file_read" | "read_line" => Type::String,
                 "abs" | "min" | "max" => {
                     let mut t = Type::Never;
                     for a in args {
@@ -1074,13 +1228,99 @@ impl<'a> CGen<'a> {
                 let at = self.type_of(&args[0]);
                 match at {
                     Type::Array(_, n) => Ok(format!("INT64_C({})", n)),
-                    Type::Str => {
-                        let c = self.expr(&args[0], Some(&Type::Str))?;
-                        Ok(format!("((uint64_t)({}).len)", c))
+                    Type::Str | Type::String => {
+                        let c = self.expr(&args[0], Some(&at))?;
+                        Ok(format!("((int64_t)({}).len)", c))
                     }
                     other => Err(format!("len on `{}` (line {})", other, span.line)),
                 }
             }
+            "str_new" => Ok("krait_string_new()".to_string()),
+            "str_from" => {
+                let c = self.expr(&args[0], Some(&Type::Str))?;
+                Ok(format!("krait_string_from(({c}).ptr, ({c}).len)", c = c))
+            }
+            "str_push" => {
+                let a = self.expr(&args[0], Some(&Type::String))?;
+                let b = self.expr(&args[1], Some(&Type::Str))?;
+                Ok(format!("krait_string_push({}, ({1}).ptr, ({1}).len)", a, b))
+            }
+            "str_concat" => {
+                let a = self.expr(&args[0], Some(&Type::String))?;
+                let b = self.expr(&args[1], Some(&Type::String))?;
+                Ok(format!("krait_string_concat({}, {})", a, b))
+            }
+            "str_len" => {
+                let a = self.expr(&args[0], Some(&Type::String))?;
+                Ok(format!("((int64_t)({}).len)", a))
+            }
+            "str_slice" => {
+                let a = self.expr(&args[0], Some(&Type::String))?;
+                let b = self.expr(&args[1], Some(&Type::I64))?;
+                let c = self.expr(&args[2], Some(&Type::I64))?;
+                let f = self.cur_fn.clone();
+                Ok(format!("krait_string_slice({}, {}, {}, \"{}\", {})", a, b, c, f, span.line))
+            }
+            "str_find" => {
+                let a = self.expr(&args[0], Some(&Type::String))?;
+                let b = self.expr(&args[1], Some(&Type::Str))?;
+                Ok(format!("krait_string_find({}, {})", a, b))
+            }
+            "str_contains" => {
+                let a = self.expr(&args[0], Some(&Type::String))?;
+                let b = self.expr(&args[1], Some(&Type::Str))?;
+                Ok(format!("(krait_string_find({}, {}) >= 0)", a, b))
+            }
+            "str_eq" => {
+                let a = self.expr(&args[0], Some(&Type::String))?;
+                let b = self.expr(&args[1], Some(&Type::String))?;
+                Ok(format!("krait_string_eq({}, {})", a, b))
+            }
+            "str_upper" => {
+                let a = self.expr(&args[0], Some(&Type::String))?;
+                Ok(format!("krait_string_map({}, 1)", a))
+            }
+            "str_lower" => {
+                let a = self.expr(&args[0], Some(&Type::String))?;
+                Ok(format!("krait_string_map({}, 0)", a))
+            }
+            "str_trim" => {
+                let a = self.expr(&args[0], Some(&Type::String))?;
+                Ok(format!("krait_string_trim({})", a))
+            }
+            "str_parse_int" => {
+                let a = self.expr(&args[0], Some(&Type::String))?;
+                let f = self.cur_fn.clone();
+                Ok(format!("krait_string_parse_int({}, \"{}\", {})", a, f, span.line))
+            }
+            "int_to_str" => {
+                let a = self.expr(&args[0], Some(&Type::I64))?;
+                Ok(format!("krait_string_from_i64((int64_t)({}))", a))
+            }
+            "float_to_str" => {
+                let a = self.expr(&args[0], Some(&Type::F64))?;
+                Ok(format!("krait_string_from_f64((double)({}))", a))
+            }
+            "arg_count" => Ok("((int64_t)krait_argc)".to_string()),
+            "arg" => {
+                let i = self.expr(&args[0], Some(&Type::I64))?;
+                Ok(format!("krait_arg((int64_t)({}))", i))
+            }
+            "file_read" => {
+                let a = self.expr(&args[0], Some(&Type::Str))?;
+                let f = self.cur_fn.clone();
+                Ok(format!("krait_file_read({}, \"{}\", {})", a, f, span.line))
+            }
+            "file_write" => {
+                let a = self.expr(&args[0], Some(&Type::Str))?;
+                let b = self.expr(&args[1], Some(&Type::String))?;
+                Ok(format!("krait_file_write({}, {})", a, b))
+            }
+            "file_exists" => {
+                let a = self.expr(&args[0], Some(&Type::Str))?;
+                Ok(format!("krait_file_exists({})", a))
+            }
+            "read_line" => Ok("krait_read_line()".to_string()),
             "sqrt" | "floor" | "sin" | "cos" => {
                 let c = self.expr(&args[0], Some(&Type::F64))?;
                 let at = self.type_of(&args[0]);
@@ -1146,7 +1386,7 @@ impl<'a> CGen<'a> {
                 "(printf(\"%s{}\", ({}) ? \"true\" : \"false\"), (krait_unit)0)",
                 nl, code
             )),
-            Type::Str => {
+            Type::Str | Type::String => {
                 if newline {
                     Ok(format!(
                         "(fwrite(({}).ptr, 1, (size_t)({}).len, stdout), fputc('\\n', stdout), (krait_unit)0)",
@@ -1261,7 +1501,7 @@ impl<'a> CGen<'a> {
         match &e.kind {
             ExprKind::Var(n) => *facts.reads.entry(n.clone()).or_insert(0) += 1,
             ExprKind::Call(name, args) => {
-                if name == "print" || name == "println" || self.impure.contains(name) {
+                if is_effectful_builtin(name) || self.impure.contains(name) {
                     facts.effect = true;
                 }
                 for a in args {

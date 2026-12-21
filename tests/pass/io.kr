@@ -1,0 +1,11 @@
+fn main() {
+    let text = file_read("tests/pass/io_input.txt");
+    println(str_len(text));
+    print(text);
+    let ok = file_write("/tmp/krait_io_test.txt", text);
+    println(ok);
+    println(file_exists("/tmp/krait_io_test.txt"));
+    println(file_exists("/tmp/krait_io_missing_file_xyz.txt"));
+    println(arg_count() >= 1);
+    println(len(arg(0)) > 0);
+}

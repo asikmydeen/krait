@@ -40,6 +40,18 @@ Strings library, heap allocation, modules/imports, a package manifest
 **Verified by:** a non-trivial program (e.g. a word-frequency tool over files)
 built and run on both backends, plus tests.
 
+Progress:
+- [x] modules and imports (`mod`/`use`, nested modules) - tests/modules
+- [x] `krait.toml` manifest and `krait new` - verified end to end
+- [x] heap allocation for owned strings (`String`: malloc/realloc in C,
+      `std::string` in the interpreter)
+- [x] string library: new/from/push/concat/len/slice/find/contains/eq/upper/
+      lower/trim/parse_int/int_to_str/float_to_str - tests/pass/strings.kr
+- [x] IO: `arg`/`arg_count`, `file_read`/`file_write`/`file_exists`,
+      `read_line` - tests/pass/io.kr
+- [ ] formatting (a `format` builtin) and collections (needs generics, M2)
+- [ ] word-frequency demo program over real files
+
 ### M2 - Abstraction
 Generics, enums with pattern matching, traits, closures, and real borrows
 (references with lifetimes) instead of move-only ownership.

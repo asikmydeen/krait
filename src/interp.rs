@@ -6,8 +6,14 @@
 
 use crate::ast::*;
 use crate::check::Checked;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Write;
+
+thread_local! {
+    /// Command line arguments, set by the CLI before running.
+    pub static ARGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -15,6 +21,8 @@ pub enum Value {
     Float(f64),
     Bool(bool),
     Str(String),
+    /// Heap-allocated, growable string (the `String` type).
+    OwnedStr(String),
     Array(Vec<Value>),
     Struct(String, Vec<(String, Value)>),
     Unit,
@@ -27,6 +35,7 @@ impl Value {
             Value::Float(_) => "float",
             Value::Bool(_) => "bool",
             Value::Str(_) => "str",
+            Value::OwnedStr(_) => "String",
             Value::Array(_) => "array",
             Value::Struct(..) => "struct",
             Value::Unit => "()",
@@ -62,7 +71,7 @@ impl Value {
             // so the interpreter and the C backend print identical output.
             Value::Float(x) => format!("{:.6}", x),
             Value::Bool(b) => b.to_string(),
-            Value::Str(s) => s.clone(),
+            Value::Str(s) | Value::OwnedStr(s) => s.clone(),
             Value::Array(items) => {
                 let items: Vec<String> = items.iter().map(|v| v.render()).collect();
                 format!("[{}]", items.join(", "))
@@ -633,7 +642,7 @@ impl<'a> Interp<'a> {
                 Ok(Value::Unit)
             }
             ("len", [Value::Array(items)]) => Ok(Value::Int(items.len() as i64)),
-            ("len", [Value::Str(s)]) => Ok(Value::Int(s.len() as i64)),
+            ("len", [Value::Str(s)]) | ("len", [Value::OwnedStr(s)]) => Ok(Value::Int(s.len() as i64)),
             ("sqrt", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).sqrt())),
             ("floor", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).floor())),
             ("sin", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).sin())),
@@ -642,6 +651,80 @@ impl<'a> Interp<'a> {
             ("abs", [Value::Float(x)]) => Ok(Value::Float(x.abs())),
             ("pow", [a, b]) => Ok(Value::Float(a.as_num().unwrap_or(f64::NAN).powf(b.as_num().unwrap_or(f64::NAN)))),
             ("min", [a, b]) => Ok(if a.as_num() <= b.as_num() { a.clone() } else { b.clone() }),
+            ("str_new", []) => Ok(Value::OwnedStr(String::new())),
+            ("str_from", [Value::Str(s)]) => Ok(Value::OwnedStr(s.clone())),
+            ("str_push", [Value::OwnedStr(a), Value::Str(b)]) => {
+                let mut out = a.clone();
+                out.push_str(b);
+                Ok(Value::OwnedStr(out))
+            }
+            ("str_concat", [Value::OwnedStr(a), Value::OwnedStr(b)]) => Ok(Value::OwnedStr(format!("{}{}", a, b))),
+            ("str_len", [Value::OwnedStr(a)]) => Ok(Value::Int(a.len() as i64)),
+            ("str_slice", [Value::OwnedStr(a), Value::Int(start), Value::Int(end)]) => {
+                let (start, end) = (*start, *end);
+                if start < 0 || end > a.len() as i64 || start > end {
+                    return Err(self.err(
+                        span,
+                        ErrorKind::Bounds,
+                        format!("slice {}..{} out of range for string of length {}", start, end, a.len()),
+                    ));
+                }
+                Ok(Value::OwnedStr(a[start as usize..end as usize].to_string()))
+            }
+            ("str_find", [Value::OwnedStr(a), Value::Str(needle)]) => {
+                Ok(Value::Int(a.find(needle.as_str()).map(|i| i as i64).unwrap_or(-1)))
+            }
+            ("str_contains", [Value::OwnedStr(a), Value::Str(needle)]) => Ok(Value::Bool(a.contains(needle.as_str()))),
+            ("str_eq", [Value::OwnedStr(a), Value::OwnedStr(b)]) => Ok(Value::Bool(a == b)),
+            ("str_upper", [Value::OwnedStr(a)]) => Ok(Value::OwnedStr(a.to_ascii_uppercase())),
+            ("str_lower", [Value::OwnedStr(a)]) => Ok(Value::OwnedStr(a.to_ascii_lowercase())),
+            ("str_trim", [Value::OwnedStr(a)]) => {
+                Ok(Value::OwnedStr(a.trim_matches(|c: char| c.is_ascii_whitespace()).to_string()))
+            }
+            ("str_parse_int", [Value::OwnedStr(a)]) => match a.trim().parse::<i64>() {
+                Ok(n) => Ok(Value::Int(n)),
+                Err(_) => Err(self.err(span, ErrorKind::Type, format!("cannot parse `{}` as an integer", a))),
+            },
+            ("int_to_str", [Value::Int(n)]) => Ok(Value::OwnedStr(n.to_string())),
+            ("float_to_str", [Value::Float(x)]) => Ok(Value::OwnedStr(format!("{:.6}", x))),
+            ("float_to_str", [Value::Int(n)]) => Ok(Value::OwnedStr(format!("{:.6}", *n as f64))),
+            ("arg_count", []) => Ok(Value::Int(ARGS.with(|a| a.borrow().len() as i64))),
+            ("arg", [Value::Int(i)]) => {
+                let i = *i;
+                ARGS.with(|a| {
+                    let a = a.borrow();
+                    if i < 0 || i as usize >= a.len() {
+                        Err(RuntimeError {
+                            span,
+                            fn_name: "<builtin>".to_string(),
+                            kind: ErrorKind::Bounds,
+                            msg: format!("argument {} out of range ({} arguments)", i, a.len()),
+                        })
+                    } else {
+                        Ok(Value::Str(a[i as usize].clone()))
+                    }
+                })
+            }
+            ("file_read", [Value::Str(path)]) => match std::fs::read(path) {
+                Ok(bytes) => Ok(Value::OwnedStr(String::from_utf8_lossy(&bytes).to_string())),
+                Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read {}: {}", path, e))),
+            },
+            ("file_write", [Value::Str(path), Value::OwnedStr(contents)]) => {
+                Ok(Value::Bool(std::fs::write(path, contents.as_bytes()).is_ok()))
+            }
+            ("file_exists", [Value::Str(path)]) => Ok(Value::Bool(std::path::Path::new(path).exists())),
+            ("read_line", []) => {
+                let mut line = String::new();
+                match std::io::stdin().read_line(&mut line) {
+                    Ok(_) => {
+                        while line.ends_with('\n') || line.ends_with('\r') {
+                            line.pop();
+                        }
+                        Ok(Value::OwnedStr(line))
+                    }
+                    Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read stdin: {}", e))),
+                }
+            }
             ("max", [a, b]) => Ok(if a.as_num() >= b.as_num() { a.clone() } else { b.clone() }),
             _ => {
                 if self.fns.contains_key(name) {

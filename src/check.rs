@@ -337,7 +337,7 @@ impl<'a> FnCtx<'a> {
         match name {
             "print" | "println" => {
                 for a in args {
-                    self.expr(a);
+                    self.place_expr(a);
                 }
                 if name == "println" && args.len() > 1 {
                     self.err(span, "println takes at most one argument".to_string());
@@ -352,10 +352,10 @@ impl<'a> FnCtx<'a> {
                     self.err(span, "len takes one argument".to_string());
                     return Type::Never;
                 }
-                let t = self.expr(&args[0]);
+                let t = self.place_expr(&args[0]);
                 match t {
-                    Type::Array(_, _) => return Type::U64,
-                    Type::Str => return Type::U64,
+                    Type::Array(_, _) => return Type::I64,
+                    Type::Str | Type::String => return Type::I64,
                     Type::Never => return Type::Never,
                     other => {
                         self.err(args[0].span, format!("len expects an array or str, found `{}`", other));
@@ -403,6 +403,27 @@ impl<'a> FnCtx<'a> {
                 }
                 return if t == Type::IntLit { Type::I64 } else { t };
             }
+            "str_new" => return self.string_builtin(name, args, span, &[], Type::String),
+            "str_from" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
+            "str_push" => return self.string_builtin(name, args, span, &[Type::String, Type::Str], Type::String),
+            "str_concat" => return self.string_builtin(name, args, span, &[Type::String, Type::String], Type::String),
+            "str_slice" => return self.string_builtin(name, args, span, &[Type::String, Type::I64, Type::I64], Type::String),
+            "str_upper" | "str_lower" | "str_trim" => {
+                return self.string_builtin(name, args, span, &[Type::String], Type::String)
+            }
+            "str_len" => return self.string_builtin(name, args, span, &[Type::String], Type::I64),
+            "str_find" => return self.string_builtin(name, args, span, &[Type::String, Type::Str], Type::I64),
+            "str_contains" => return self.string_builtin(name, args, span, &[Type::String, Type::Str], Type::Bool),
+            "str_eq" => return self.string_builtin(name, args, span, &[Type::String, Type::String], Type::Bool),
+            "str_parse_int" => return self.string_builtin(name, args, span, &[Type::String], Type::I64),
+            "int_to_str" => return self.string_builtin(name, args, span, &[Type::I64], Type::String),
+            "arg_count" => return self.string_builtin(name, args, span, &[], Type::I64),
+            "arg" => return self.string_builtin(name, args, span, &[Type::I64], Type::Str),
+            "file_read" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
+            "file_write" => return self.string_builtin(name, args, span, &[Type::Str, Type::String], Type::Bool),
+            "file_exists" => return self.string_builtin(name, args, span, &[Type::Str], Type::Bool),
+            "read_line" => return self.string_builtin(name, args, span, &[], Type::String),
+            "float_to_str" => return self.string_builtin(name, args, span, &[Type::F64], Type::String),
             _ => {}
         }
 
@@ -428,6 +449,26 @@ impl<'a> FnCtx<'a> {
                 sig.ret
             }
         }
+    }
+
+    /// Read-only builtins borrow their arguments (like `&self` methods in
+    /// Rust), so `println(s)` or `str_len(s)` does not consume `s`.
+    fn string_builtin(&mut self, name: &str, args: &[Expr], span: Span, params: &[Type], ret: Type) -> Type {
+        if args.len() != params.len() {
+            self.err(span, format!("{} expects {} argument(s), found {}", name, params.len(), args.len()));
+        }
+        let consumes: &[usize] = match name {
+            "str_push" => &[0],
+            "str_concat" => &[0, 1],
+            _ => &[],
+        };
+        for (i, a) in args.iter().enumerate() {
+            let at = if consumes.contains(&i) { self.expr(a) } else { self.place_expr(a) };
+            if let Some(pt) = params.get(i) {
+                self.unify(&at, pt, a.span, &format!("argument {} of `{}`", i + 1, name));
+            }
+        }
+        ret
     }
 
     fn unify(&mut self, actual: &Type, expected: &Type, span: Span, what: &str) {
@@ -631,6 +672,7 @@ pub fn is_copy(t: &Type) -> bool {
     match t {
         Type::Array(elem, _) => is_copy(elem),
         Type::Named(_) => false,
+        Type::String => false,
         Type::Never | Type::IntLit => true,
         _ => true,
     }
