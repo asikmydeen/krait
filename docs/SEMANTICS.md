@@ -138,7 +138,9 @@ Two implementations, required to agree:
 `tests/run.sh` builds every test program with both backends and requires
 byte-identical output; `tests/fuzz.py` does the same for randomly generated
 programs; `tests/linux_check.sh` does the same for the generated C compiled
-with gcc on Linux/aarch64.
+with gcc on Linux/aarch64. `tests/prove_fuzz.py` cross-checks the range
+analysis: for randomly generated functions with contracts, every clause
+reported as `proved` must also hold at run time on random inputs.
 
 ## 7. Trusted base
 

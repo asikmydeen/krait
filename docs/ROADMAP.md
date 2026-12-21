@@ -430,6 +430,13 @@ Progress:
       `requires { a >= 0 }`, `a + b == b + a`, `0 - (0 - x) == x` -
       tests/pass/linear_contracts.kr. A merely unprovable clause stays
       runtime-checked.
+- [x] Prover soundness fuzzer (`tests/prove_fuzz.py`): generates random
+      functions with contracts, asks `krait contracts --json` which clauses are
+      reported `proved`, then compiles and runs the program on random inputs and
+      fails if a proved clause is ever violated at run time. 360 programs / 153
+      proved clauses across seeds found no unsound proof; the harness itself was
+      validated against a fake prover that reports runtime-checked clauses as
+      proved (it caught 16).
 - [ ] Optional external SMT backend for contracts beyond linear arithmetic.
 - [ ] Mechanized soundness proof of the checker and range analysis (long
       term; requires a proof assistant, as Rattle does with AnTT).

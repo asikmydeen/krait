@@ -285,6 +285,17 @@ if [ "$icode" -ne 3 ] || [ "$ncode" -ne 3 ]; then
     fail=$((fail + 1))
 fi
 
+# Prover soundness fuzzing: random functions with contracts. Any clause that
+# `krait contracts` reports as proved must not be violated at run time.
+if command -v python3 >/dev/null 2>&1 && [ -f tests/prove_fuzz.py ]; then
+    total=$((total + 1))
+    if ! python3 tests/prove_fuzz.py --runs 12 --seed 3 >/dev/null 2>&1; then
+        echo "FAIL (prove_fuzz: a proved clause was violated)"
+        python3 tests/prove_fuzz.py --runs 12 --seed 3 2>&1 | sed 's/^/    /' | head -30
+        fail=$((fail + 1))
+    fi
+fi
+
 # The formatter must be idempotent and must not change program behaviour.
 for f in tests/pass/*.kr examples/*.kr; do
     [ -e "$f" ] || continue
