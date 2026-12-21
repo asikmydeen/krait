@@ -520,6 +520,7 @@ impl Parser {
                     "String" => Type::String,
                     "CStr" => Type::CStr,
                     "Ptr" => Type::Ptr,
+                    "Thread" => Type::Thread,
                     _ => Type::Named(s),
                 }
             }

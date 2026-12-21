@@ -88,6 +88,7 @@ impl TypeRegistry {
             Type::Str => "krait_str".to_string(),
             Type::CStr => "krait_cstring".to_string(),
             Type::Ptr => "void*".to_string(),
+            Type::Thread => "krait_thread".to_string(),
             Type::String => "krait_string".to_string(),
             Type::Unit => "krait_unit".to_string(),
             Type::Named(n) => format!("krait_s_{}", mangle(n)),
@@ -375,7 +376,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     }
 
     let mut out = String::new();
-    out.push_str(&prelude(&gen.opts));
+    out.push_str(&prelude(&gen.opts, gen.opts.parallel || program_uses_spawn(program)));
     out.push('\n');
     out.push_str(&gen.reg.emit());
     out.push('\n');
@@ -402,7 +403,21 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     Ok(out)
 }
 
-fn prelude(opts: &COptions) -> String {
+/// Whether any function calls `spawn`, which needs pthreads.
+fn program_uses_spawn(program: &Program) -> bool {
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            let mut calls = Vec::new();
+            collect_calls_block(&f.body, &mut calls);
+            if calls.iter().any(|c| c == "spawn") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn prelude(opts: &COptions, threads: bool) -> String {
     let src = c_string(&opts.source_name);
     let mut s = String::new();
     // POSIX functions (popen, strdup, opendir, clock_gettime, ...) are hidden
@@ -419,13 +434,14 @@ fn prelude(opts: &COptions) -> String {
         "#ifdef __APPLE__\n#include <mach/mach_time.h>\ntypedef struct { long tv_sec; long tv_usec; } krait_timeval;\nextern int gettimeofday(krait_timeval* tv, void* tz);\n#else\n#include <sys/time.h>\n#include <sys/syscall.h>\ntypedef struct timeval krait_timeval;\n#endif\n",
     );
     s.push_str("#include <unistd.h>\n");
-    if opts.parallel {
+    if threads {
         s.push_str("#include <pthread.h>\n");
     }
     s.push('\n');
     let _ = writeln!(s, "#define KRAIT_FILE {}", src);
     s.push_str(
         "typedef int64_t krait_unit;\n\
+         typedef uintptr_t krait_thread;\n\
          typedef struct { const char* ptr; int64_t len; } krait_str;\n\
          typedef struct { int64_t rc; } krait_hdr;\n\
          static int64_t krait_clock_ms(void) {\n\
@@ -1066,7 +1082,7 @@ fn is_effectful_builtin(name: &str) -> bool {
     matches!(
         name,
         "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count" | "env" | "stdin_read_all"
-            | "exec" | "exec_status"
+            | "exec" | "exec_status" | "spawn" | "join"
     )
 }
 
@@ -1281,6 +1297,8 @@ impl<'a> CGen<'a> {
                 "ptr_read_i64" => Type::I64,
                 "ptr_read_str" => Type::Str,
                 "ptr_is_null" => Type::Bool,
+                "spawn" => Type::Thread,
+                "join" => Type::Unit,
                 "str_len" => Type::I64,
                 "str_find" | "str_parse_int" => Type::I64,
                 "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
@@ -2441,6 +2459,16 @@ impl<'a> CGen<'a> {
                 let c = self.borrowed_expr(&args[0], Some(&Type::String))?;
                 Ok(format!("krait_cstring_from(({c}).ptr, ({c}).len)", c = c))
             }
+            "spawn" => {
+                let ft = Type::Fn(Vec::new(), Box::new(Type::Unit));
+                let helper = self.spawn_helper(&ft)?;
+                let c = self.owned_expr(&args[0], &ft)?;
+                Ok(format!("{}({})", helper, c))
+            }
+            "join" => {
+                let c = self.expr(&args[0], Some(&Type::Thread))?;
+                Ok(format!("krait_thread_join({})", c))
+            }
             "null_ptr" => Ok("((void*)0)".to_string()),
             "buffer_ptr" => {
                 let code = match &args[0].kind {
@@ -2979,6 +3007,46 @@ impl<'a> CGen<'a> {
             parts.push(self.owned_expr(a, &pt)?);
         }
         Ok(format!("{}({})", helper, parts.join(", ")))
+    }
+
+    /// Emits (once) the box, pthread trampoline and spawn function for a
+    /// `fn()` closure, and returns the spawn function's name.
+    fn spawn_helper(&mut self, ft: &Type) -> Result<String, String> {
+        let call = self.call_helper(ft)?;
+        let drop = self.drop_fn(ft)?.unwrap_or_default();
+        let ct = self.reg.ctype(ft);
+        let name = format!("krait_thread_spawn_{}", mangle(&ft.to_string()));
+        if self.emitted_call_helpers.insert(name.clone()) {
+            let mut code = String::new();
+            code.push_str("typedef struct { ");
+            code.push_str(&ct);
+            code.push_str(" c; } krait_thread_box;\n");
+            code.push_str("static void* krait_thread_start(void* arg) {\n");
+            code.push_str("    krait_thread_box* b = (krait_thread_box*)arg;\n");
+            code.push_str(&format!("    {}(b->c);\n", call));
+            if !drop.is_empty() {
+                code.push_str(&format!("    {}(&b->c);\n", drop));
+            }
+            code.push_str("    free(b);\n    return NULL;\n}\n");
+            code.push_str(&format!("static krait_thread {}({} c) {{\n", name, ct));
+            code.push_str("    krait_thread_box* b = (krait_thread_box*)malloc(sizeof(krait_thread_box));\n");
+            code.push_str("    if (!b) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n");
+            code.push_str("    b->c = c;\n");
+            code.push_str("    pthread_t th;\n");
+            code.push_str("    if (pthread_create(&th, NULL, krait_thread_start, b) != 0) {\n");
+            if !drop.is_empty() {
+                code.push_str(&format!("        {}(&b->c);\n", drop));
+            }
+            code.push_str("        free(b);\n");
+            code.push_str("        krait_fail(\"runtime\", \"spawn\", \"cannot start thread\", 0);\n");
+            code.push_str("    }\n");
+            code.push_str("    return (krait_thread)(uintptr_t)th;\n}\n");
+            code.push_str("static void krait_thread_join(krait_thread t) {\n");
+            code.push_str("    pthread_t th = (pthread_t)t;\n");
+            code.push_str("    pthread_join(th, NULL);\n}\n");
+            self.closures.push_str(&code);
+        }
+        Ok(name)
     }
 
     /// Emits (once) and returns the name of the thin helper that invokes a

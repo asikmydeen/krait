@@ -372,8 +372,10 @@ Progress:
       (monotonic, process-relative in the interpreter), `sleep_ms(ms)`,
       `rand_i64(lo, hi)` - deterministic property test in
       tests/pass/time_rand.kr
-- [ ] Concurrency: `spawn(f: fn()) -> Thread` and `join(t: Thread)` (native
-      threads; the interpreter runs them sequentially or rejects them)
+- [x] Concurrency: `spawn(f: fn()) -> Thread` and `join(t: Thread)` - real
+      pthreads in the C backend, immediate execution in the single-threaded
+      interpreter (same observable result for race-free programs);
+      tests/pass/threads.kr
 - [ ] `&mut dyn Trait` let bindings (copy-back at scope exit)
 - [ ] References inside structs, with lifetimes
 - [ ] More std: `std::markdown`? no - `std::time` helpers, `file_size`,

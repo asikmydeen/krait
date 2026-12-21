@@ -532,6 +532,20 @@ growable, heap-allocated string with move semantics.
 | `clock_ms()` `monotonic_ms()` `sleep_ms(ms)` | wall-clock milliseconds, monotonic milliseconds, sleep |
 | `rand_i64(lo, hi)` | `i64` in `[lo, hi)` |
 | `process_id()` | `i64` process id |
+| `spawn(f)` | `Thread` - runs the zero-argument closure on another thread |
+| `join(t)` | `()` - waits for a thread to finish |
+
+### Concurrency
+
+`spawn(f: fn()) -> Thread` starts a new OS thread that runs `f`; `join(t)`
+waits for it. The C backend uses pthreads. The interpreter is single-threaded
+(Rust `Rc` values cannot cross threads), so it runs the closure immediately
+when `spawn` is called and `join` returns at once: for race-free programs the
+observable result is the same. Programs whose output depends on thread
+interleaving are not portable between the backends, and the checker does not
+prevent data races through shared heap handles - use disjoint data per thread.
+The `Thread` handle cannot be copied, and a thread that is never joined simply
+runs to completion (its runtime bookkeeping is freed by the thread itself).
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
 | `file_append(path, contents)` `remove_file(path)` `create_dir(path)` | `bool` |
 | `list_dir(path)` | `String` - entries sorted, one per line (empty when the directory cannot be read) |

@@ -694,6 +694,10 @@ impl<'a> FnCtx<'a> {
                 return self.buffer_builtin(name, args, span)
             }
             "env" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
+            "spawn" => {
+                return self.string_builtin(name, args, span, &[Type::Fn(Vec::new(), Box::new(Type::Unit))], Type::Thread)
+            }
+            "join" => return self.string_builtin(name, args, span, &[Type::Thread], Type::Unit),
             "process_id" => return self.string_builtin(name, args, span, &[], Type::I64),
             "stdin_read_all" => return self.string_builtin(name, args, span, &[], Type::String),
             "clock_ms" | "monotonic_ms" => return self.string_builtin(name, args, span, &[], Type::I64),
@@ -1461,6 +1465,7 @@ pub fn is_copy(t: &Type) -> bool {
         Type::String => false,
         Type::CStr => false,
         Type::Dyn(_) => false,
+        Type::Thread => false,
         // Heap arrays are a handle to shared storage.
         Type::App(..) => false,
         // A closure is a code pointer plus captured values; copying it is
@@ -1476,7 +1481,8 @@ pub fn is_comparable(t: &Type) -> bool {
     match t {
         t if t.is_numeric() => true,
         Type::Bool | Type::Str | Type::String | Type::Never => true,
-        Type::Dyn(_) => false,
+        Type::Dyn(_) | Type::Thread => false,
+        Type::Thread => false,
         Type::Array(el, _) => is_comparable(el),
         Type::Tuple(items) => items.iter().all(is_comparable),
         Type::Named(_) => true,

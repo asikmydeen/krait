@@ -500,6 +500,28 @@ Link libraries with `--link m` or `[link] libs` in the manifest. `CStr` and
 `tests/native/` for sqlite3 examples (native only - the interpreter has no real
 pointers).
 
+## Threads
+
+```krait
+fn fill(b: &mut Buffer<i64>, index: i64, value: i64) {
+    buffer_set(b, index, value);
+}
+
+fn main() {
+    let t = spawn(|| {
+        println("from the thread");
+    });
+    join(t);
+    println("from main");
+}
+```
+
+`spawn(f: fn()) -> Thread` runs a zero-argument closure on another thread and
+`join(t)` waits for it. The interpreter runs the closure immediately (it is
+single-threaded), so only programs that join before observing results behave
+the same on both backends. Use disjoint data per thread: the type checker does
+not prevent data races.
+
 ## Backends and errors
 
 - `krait run` uses the interpreter (the reference semantics).

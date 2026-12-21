@@ -40,6 +40,8 @@ pub enum Value {
     /// Opaque C pointer.
     Ptr(usize),
     Tuple(Vec<Value>),
+    /// Handle returned by `spawn`.
+    Thread(i64),
     Unit,
 }
 
@@ -76,6 +78,7 @@ impl Value {
             Value::CStr(_) => "CStr",
             Value::Ptr(_) => "Ptr",
             Value::Tuple(_) => "tuple",
+            Value::Thread(_) => "Thread",
             Value::Unit => "()",
         }
     }
@@ -138,6 +141,7 @@ impl Value {
                 let items: Vec<String> = items.borrow().iter().map(|v| v.render()).collect();
                 format!("Buffer[{}]", items.join(", "))
             }
+            Value::Thread(n) => format!("<thread {}>", n),
             Value::Unit => "()".to_string(),
         }
     }
@@ -406,6 +410,7 @@ pub struct Interp<'a> {
     fn_stack: Vec<&'a str>,
     stats: RunStats,
     next_closure: usize,
+    next_thread: i64,
     /// Reusable call environments: one allocation per depth instead of per call.
     env_pool: Vec<Env<'a>>,
     /// Which parameters of each function are references.
@@ -442,6 +447,7 @@ impl<'a> Interp<'a> {
             fn_stack: Vec::new(),
             stats: RunStats { contract_checks: 0, function_calls: 0 },
             next_closure: 0,
+            next_thread: 0,
             env_pool: Vec::new(),
             ref_params,
             out,
@@ -839,6 +845,15 @@ impl<'a> Interp<'a> {
                 if let Some(v @ Value::Closure(_)) = env.get(name).cloned() {
                     return self.invoke_closure(v, args, env, e.span);
                 }
+                if name == "spawn" {
+                    // The interpreter is single-threaded: the closure runs now,
+                    // which is observationally the same as a thread that is
+                    // joined before anything else is observed.
+                    let f = self.eval(&args[0], env)?;
+                    self.invoke_closure(f, &[], env, e.span)?;
+                    self.next_thread += 1;
+                    return Ok(Value::Thread(self.next_thread));
+                }
                 let (mut vals, writeback) = self.eval_args(args, env, Some(name.as_str()))?;
                 coerce_str_args(name, &mut vals);
                 let result = self.call_or_builtin(name, vals, e.span)?;
@@ -1138,6 +1153,7 @@ impl<'a> Interp<'a> {
             },
             ("cstr_from", [Value::Str(s)]) => Ok(Value::CStr(s.clone())),
             ("cstr_from_string", [Value::OwnedStr(s)]) => Ok(Value::CStr(s.clone())),
+            ("join", [Value::Thread(_)]) => Ok(Value::Unit),
             ("null_ptr", []) => Ok(Value::Ptr(0)),
             ("ptr_offset", _) | ("ptr_read_i64", _) | ("ptr_read_ptr", _) | ("ptr_read_str", _) | ("buffer_ptr", _) => {
                 Err(self.err(

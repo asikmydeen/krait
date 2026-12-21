@@ -1,0 +1,30 @@
+fn fill(b: &mut Buffer<i64>, index: i64, value: i64) {
+    buffer_set(b, index, value);
+}
+
+fn main() {
+    // A single thread that prints, joined before main continues.
+    let t = spawn(|| {
+        println("from the thread");
+    });
+    join(t);
+    println("from main");
+
+    // Two threads writing to separate heap buffers through references.
+    let mut b0 = buffer_filled(1, 0);
+    let mut b1 = buffer_filled(1, 0);
+    {
+        let r0 = &mut b0;
+        let r1 = &mut b1;
+        let t0 = spawn(|| {
+            fill(r0, 0, 111);
+        });
+        let t1 = spawn(|| {
+            fill(r1, 0, 222);
+        });
+        join(t0);
+        join(t1);
+    }
+    println(buffer_get(b0, 0));
+    println(buffer_get(b1, 0));
+}

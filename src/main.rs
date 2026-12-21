@@ -365,9 +365,8 @@ fn main() -> ExitCode {
             if native {
                 cmd.arg("-march=native");
             }
-            if parallel {
-                cmd.arg("-pthread");
-            }
+            // pthreads back --parallel and spawn(); harmless on macOS.
+            cmd.arg("-pthread");
             if lto {
                 cmd.arg("-flto");
             }
