@@ -187,6 +187,11 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
     }
 }
 
+/// Generic types provided by the compiler rather than declared in source.
+pub fn is_builtin_generic(name: &str) -> bool {
+    name == "Buffer"
+}
+
 fn spec_name(base: &str, targs: &[Type]) -> String {
     let rendered: Vec<String> = targs.iter().map(|t| t.to_string()).collect();
     format!("{}<{}>", base, rendered.join(", "))
@@ -243,6 +248,11 @@ impl<'a> Mono<'a> {
     /// enqueueing the specialization the first time it is seen.
     fn mono_type(&mut self, t: &mut Type) {
         match t {
+            Type::App(base, args) if is_builtin_generic(base) => {
+                for a in args.iter_mut() {
+                    self.mono_type(a);
+                }
+            }
             Type::App(base, args) => {
                 for a in args.iter_mut() {
                     self.mono_type(a);
@@ -263,6 +273,13 @@ impl<'a> Mono<'a> {
                 *t = Type::Named(spec);
             }
             Type::Array(el, _) => self.mono_type(el),
+            Type::Ref(inner, _) => self.mono_type(inner),
+            Type::Fn(params, ret) => {
+                for p in params {
+                    self.mono_type(p);
+                }
+                self.mono_type(ret);
+            }
             _ => {}
         }
     }

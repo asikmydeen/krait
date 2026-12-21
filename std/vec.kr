@@ -1,0 +1,74 @@
+// A growable vector, written in Krait on top of the heap-allocated Buffer<T>.
+//
+// There are no generic impl blocks yet, so the API is free functions:
+//   let mut v = vec::new<i64>(4, 0);
+//   vec::push(&mut v, 7);
+//   println(vec::get(&v, 0));
+
+struct Vec<T> {
+    buf: Buffer<T>,
+    len: i64,
+    cap: i64,
+}
+
+fn new<T>(cap: i64, seed: T) -> Vec<T> {
+    let mut c = cap;
+    if c < 1 {
+        c = 1;
+    }
+    return Vec<T> { buf: buffer_filled(c, seed), len: 0, cap: c };
+}
+
+fn len<T>(v: &Vec<T>) -> i64 {
+    return v.len;
+}
+
+fn capacity<T>(v: &Vec<T>) -> i64 {
+    return v.cap;
+}
+
+fn get<T>(v: &Vec<T>, i: i64) -> T {
+    return buffer_get(v.buf, i);
+}
+
+fn set<T>(v: &mut Vec<T>, i: i64, x: T) {
+    buffer_set(v.buf, i, x);
+}
+
+fn grow<T>(v: &mut Vec<T>) {
+    let newcap = v.cap * 2;
+    let mut nb = buffer_filled(newcap, buffer_get(v.buf, 0));
+    let mut i = 0;
+    while i < v.len {
+        buffer_set(nb, i, buffer_get(v.buf, i));
+        i = i + 1;
+    }
+    v.buf = nb;
+    v.cap = newcap;
+}
+
+fn push<T>(v: &mut Vec<T>, x: T) {
+    if v.len == v.cap {
+        grow<T>(v);
+    }
+    buffer_set(v.buf, v.len, x);
+    v.len = v.len + 1;
+}
+
+fn pop<T>(v: &mut Vec<T>) -> T {
+    if v.len == 0 {
+        return buffer_get(v.buf, 0);
+    }
+    v.len = v.len - 1;
+    return buffer_get(v.buf, v.len);
+}
+
+fn sum(v: &Vec<i64>) -> i64 {
+    let mut total = 0;
+    let mut i = 0;
+    while i < v.len {
+        total = total + buffer_get(v.buf, i);
+        i = i + 1;
+    }
+    return total;
+}

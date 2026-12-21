@@ -69,8 +69,13 @@ Progress:
 - [x] generic structs (`struct Pair<A, B>`, `Pair<i64, bool>` in literals and
       type positions, nested and with array arguments) -
       tests/pass/generic_structs.kr
-- [ ] collections: `Vec<T>` needs generic structs, heap arrays and references,
-      so it follows the borrow work, not just generics
+- [x] heap arrays: builtin `Buffer<T>` with `buffer_filled(n, seed)` (element
+      type inferred from the seed), `buffer_len`, `buffer_get`, `buffer_set`
+- [x] collections: `Vec<T>` written in Krait in std/vec.kr on top of
+      `Buffer<T>` (new/len/capacity/get/set/push/pop/grow/sum) -
+      tests/pass/vec.kr
+
+M2 is now complete.
 - [x] enums + pattern matching (`enum Shape { Circle(f64), Empty }`, `match`
       with variant/wildcard patterns, payload bindings, exhaustiveness) -
       tests/pass/enums.kr

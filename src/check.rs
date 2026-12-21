@@ -577,6 +577,9 @@ impl<'a> FnCtx<'a> {
                 }
                 return Type::String;
             }
+            "buffer_filled" | "buffer_len" | "buffer_get" | "buffer_set" => {
+                return self.buffer_builtin(name, args, span)
+            }
             "arg_count" => return self.string_builtin(name, args, span, &[], Type::I64),
             "arg" => return self.string_builtin(name, args, span, &[Type::I64], Type::Str),
             "file_read" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
@@ -690,6 +693,73 @@ impl<'a> FnCtx<'a> {
 
     /// Read-only builtins borrow their arguments (like `&self` methods in
     /// Rust), so `println(s)` or `str_len(s)` does not consume `s`.
+    /// Element type of a `Buffer<T>`, if `t` is one.
+    fn buffer_elem(t: &Type) -> Option<Type> {
+        match t {
+            Type::App(name, args) if name == "Buffer" && args.len() == 1 => Some(args[0].clone()),
+            _ => None,
+        }
+    }
+
+    fn buffer_builtin(&mut self, name: &str, args: &[Expr], span: Span) -> Type {
+        match name {
+            "buffer_filled" => {
+                if args.len() != 2 {
+                    self.err(span, "buffer_filled expects (count, seed)".to_string());
+                    return Type::Never;
+                }
+                let n = self.expr(&args[0]);
+                self.unify(&n, &Type::I64, args[0].span, "buffer_filled count");
+                let mut elem = self.expr(&args[1]);
+                if elem == Type::IntLit {
+                    elem = Type::I64;
+                }
+                Type::App("Buffer".to_string(), vec![elem])
+            }
+            "buffer_len" | "buffer_get" | "buffer_set" => {
+                let want = if name == "buffer_set" { 3 } else if name == "buffer_get" { 2 } else { 1 };
+                if args.len() != want {
+                    self.err(span, format!("{} expects {} argument(s)", name, want));
+                    return Type::Never;
+                }
+                // The buffer can be borrowed or a plain value.
+                let bt = match &args[0].kind {
+                    ExprKind::Borrow(place, m) => {
+                        let t = self.place_expr(place);
+                        if name == "buffer_set" && *m {
+                            self.require_mutable_root(place);
+                        }
+                        t
+                    }
+                    _ => self.place_expr(&args[0]),
+                };
+                let elem = match Self::buffer_elem(&bt) {
+                    Some(e) => e,
+                    None => {
+                        self.err(args[0].span, format!("{} expects a Buffer, found `{}`", name, bt));
+                        Type::Never
+                    }
+                };
+                match name {
+                    "buffer_len" => Type::I64,
+                    "buffer_get" => {
+                        let i = self.expr(&args[1]);
+                        self.unify(&i, &Type::I64, args[1].span, "buffer index");
+                        elem
+                    }
+                    _ => {
+                        let i = self.expr(&args[1]);
+                        self.unify(&i, &Type::I64, args[1].span, "buffer index");
+                        let v = self.expr(&args[2]);
+                        self.unify(&v, &elem, args[2].span, "buffer value");
+                        Type::Unit
+                    }
+                }
+            }
+            _ => Type::Never,
+        }
+    }
+
     fn string_builtin(&mut self, name: &str, args: &[Expr], span: Span, params: &[Type], ret: Type) -> Type {
         if args.len() != params.len() {
             self.err(span, format!("{} expects {} argument(s), found {}", name, params.len(), args.len()));
@@ -1083,6 +1153,8 @@ pub fn is_copy(t: &Type) -> bool {
         Type::Array(elem, _) => is_copy(elem),
         Type::Named(_) => false,
         Type::String => false,
+        // Heap arrays are a handle to shared storage.
+        Type::App(..) => false,
         // A closure is a code pointer plus captured values; copying it is
         // safe because calls never mutate the capture environment in place.
         Type::Fn(_, _) => true,

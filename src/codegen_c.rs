@@ -68,10 +68,12 @@ impl TypeRegistry {
             Type::Named(n) => format!("krait_s_{}", mangle(n)),
             // Monomorphization runs before code generation; reaching here is a bug.
             Type::Param(n) => format!("krait_param_{}", mangle(n)),
-            // Monomorphization removes type applications before codegen.
-            Type::App(n, args) => {
-                let rendered: Vec<String> = args.iter().map(|t| t.to_string()).collect();
-                format!("krait_generic_{}_{}", mangle(n), mangle(&rendered.join(", ")))
+            Type::App(base, args) if base == "Buffer" && args.len() == 1 => {
+                let ec = self.ctype(&args[0]);
+                let name = format!("krait_buf_{}", mangle(&args[0].to_string()));
+                let code = format!("typedef struct {{ {}* data; int64_t len; }} {};", ec, name);
+                self.add(name.clone(), code, vec![ec]);
+                name
             }
             Type::Fn(params, ret) => {
                 let rc = self.ctype(ret);
@@ -87,6 +89,11 @@ impl TypeRegistry {
                 deps.extend(pcs);
                 self.add(name.clone(), code, deps);
                 name
+            }
+            // Monomorphization removes other type applications before codegen.
+            Type::App(n, args) => {
+                let rendered: Vec<String> = args.iter().map(|t| t.to_string()).collect();
+                format!("krait_generic_{}_{}", mangle(n), mangle(&rendered.join(", ")))
             }
             Type::Ref(inner, m) => {
                 let ic = self.ctype(inner);
@@ -160,6 +167,7 @@ pub struct CGen<'a> {
     closures: String,
     closure_counter: usize,
     emitted_call_helpers: HashSet<String>,
+    emitted_buffer_helpers: HashSet<String>,
     workers: String,
     par_counter: usize,
     in_parallel_body: bool,
@@ -199,6 +207,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         closures: String::new(),
         closure_counter: 0,
         emitted_call_helpers: HashSet::new(),
+        emitted_buffer_helpers: HashSet::new(),
         workers: String::new(),
         par_counter: 0,
         in_parallel_body: false,
@@ -811,6 +820,13 @@ impl<'a> CGen<'a> {
                 "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
                 "arg_count" | "arg" => if name == "arg" { Type::Str } else { Type::I64 },
                 "file_read" | "read_line" | "format" => Type::String,
+                "buffer_filled" => {
+                    let t = if let Some(a) = args.get(1) { self.type_of(a) } else { Type::Never };
+                    Type::App("Buffer".to_string(), vec![if t == Type::IntLit { Type::I64 } else { t }])
+                }
+                "buffer_len" => Type::I64,
+                "buffer_get" => args.first().map(|a| self.buffer_elem_of(&self.type_of(a))).unwrap_or(None).unwrap_or(Type::Never),
+                "buffer_set" => Type::Unit,
                 "abs" | "min" | "max" => {
                     let mut t = Type::Never;
                     for a in args {
@@ -1562,6 +1578,53 @@ impl<'a> CGen<'a> {
                     other => Err(format!("len on `{}` (line {})", other, span.line)),
                 }
             }
+            "buffer_filled" => {
+                let n = self.expr(&args[0], Some(&Type::I64))?;
+                let mut elem = self.type_of(&args[1]);
+                if elem == Type::IntLit {
+                    elem = Type::I64;
+                }
+                let seed = self.expr(&args[1], Some(&elem))?;
+                let m = self.buffer_helpers(&elem);
+                Ok(format!("krait_buf_filled_{}({}, {})", m, n, seed))
+            }
+            "buffer_len" => {
+                let bt = self.type_of(&args[0]);
+                let elem = self.buffer_elem_of(&bt).ok_or_else(|| "buffer_len expects a Buffer".to_string())?;
+                let m = self.buffer_helpers(&elem);
+                let code = match &args[0].kind {
+                    ExprKind::Borrow(place, _) => self.lvalue(place)?,
+                    _ => self.expr(&args[0], Some(&bt))?,
+                };
+                Ok(format!("krait_buf_len_{}({})", m, code))
+            }
+            "buffer_get" => {
+                let bt = self.type_of(&args[0]);
+                let elem = self.buffer_elem_of(&bt).ok_or_else(|| "buffer_get expects a Buffer".to_string())?;
+                let m = self.buffer_helpers(&elem);
+                let code = match &args[0].kind {
+                    ExprKind::Borrow(place, _) => self.lvalue(place)?,
+                    _ => self.expr(&args[0], Some(&bt))?,
+                };
+                let i = self.expr(&args[1], Some(&Type::I64))?;
+                let f = self.cur_fn.clone();
+                Ok(format!("krait_buf_get_{}({}, {}, \"{}\", {})", m, code, i, f, span.line))
+            }
+            "buffer_set" => {
+                let bt = self.type_of(&args[0]);
+                let elem = self.buffer_elem_of(&bt).ok_or_else(|| "buffer_set expects a Buffer".to_string())?;
+                let m = self.buffer_helpers(&elem);
+                let place = match &args[0].kind {
+                    ExprKind::Borrow(place, _) => self.lvalue(place)?,
+                    _ => self.lvalue(&args[0])?,
+                };
+                let i = self.expr(&args[1], Some(&Type::I64))?;
+                let at = self.type_of(&args[2]);
+                let v = self.expr(&args[2], Some(&elem))?;
+                let v = self.coerce(v, &at, &elem);
+                let f = self.cur_fn.clone();
+                Ok(format!("krait_buf_set_{}(&{}, {}, {}, \"{}\", {})", m, place, i, v, f, span.line))
+            }
             "str_new" => Ok("krait_string_new()".to_string()),
             "str_from" => {
                 let c = self.expr(&args[0], Some(&Type::Str))?;
@@ -1728,6 +1791,42 @@ impl<'a> CGen<'a> {
 
     /// A closure becomes a top-level C function plus a heap-allocated
     /// environment holding the captured values.
+    fn buffer_elem_of(&self, t: &Type) -> Option<Type> {
+        match t {
+            Type::App(name, args) if name == "Buffer" && args.len() == 1 => Some(args[0].clone()),
+            Type::Ref(inner, _) => self.buffer_elem_of(inner),
+            _ => None,
+        }
+    }
+
+    /// Per-element-type heap buffer helpers, emitted once.
+    fn buffer_helpers(&mut self, elem: &Type) -> String {
+        let m = mangle(&elem.to_string());
+        if !self.emitted_buffer_helpers.insert(m.clone()) {
+            return m;
+        }
+        let ec = self.reg.ctype(elem);
+        let bt = self.reg.ctype(&Type::App("Buffer".to_string(), vec![elem.clone()]));
+        let mut code = String::new();
+        let _ = writeln!(code, "static {} krait_buf_filled_{}(int64_t n, {} seed) {{", bt, m, ec);
+        let _ = writeln!(code, "    {} b;", bt);
+        code.push_str("    if (n < 0 || n > 100000000) krait_fail(\"bounds\", \"<builtin>\", \"buffer length out of range\", 0);\n");
+        code.push_str("    b.len = n;\n");
+        let _ = writeln!(code, "    b.data = n > 0 ? ({}*)malloc((size_t)n * sizeof({})) : NULL;", ec, ec);
+        code.push_str("    if (n > 0 && !b.data) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n");
+        code.push_str("    for (int64_t i = 0; i < n; i++) b.data[i] = seed;\n");
+        code.push_str("    return b;\n}\n");
+        let _ = writeln!(code, "static int64_t krait_buf_len_{}({} b) {{ return b.len; }}", m, bt);
+        let _ = writeln!(code, "static {} krait_buf_get_{}({} b, int64_t i, const char* fn, int line) {{", ec, m, bt);
+        code.push_str("    if (i < 0 || i >= b.len) { char msg[128]; snprintf(msg, sizeof msg, \"index %lld out of bounds for buffer of length %lld\", (long long)i, (long long)b.len); krait_fail(\"bounds\", fn, msg, line); }\n");
+        code.push_str("    return b.data[i];\n}\n");
+        let _ = writeln!(code, "static void krait_buf_set_{}({}* b, int64_t i, {} v, const char* fn, int line) {{", m, bt, ec);
+        code.push_str("    if (i < 0 || i >= b->len) { char msg[128]; snprintf(msg, sizeof msg, \"index %lld out of bounds for buffer of length %lld\", (long long)i, (long long)b->len); krait_fail(\"bounds\", fn, msg, line); }\n");
+        code.push_str("    b->data[i] = v;\n}\n");
+        self.closures.push_str(&code);
+        m
+    }
+
     fn indirect_call(
         &mut self,
         callee_code: String,

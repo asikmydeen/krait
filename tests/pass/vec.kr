@@ -1,0 +1,19 @@
+mod std;
+
+fn main() {
+    let mut v = std::vec::new<i64>(2, 0);
+    let mut i = 0;
+    while i < 10 {
+        std::vec::push<i64>(&mut v, i * i);
+        i = i + 1;
+    }
+    println(std::vec::len<i64>(&v));
+    println(std::vec::capacity<i64>(&v));
+    println(std::vec::get<i64>(&v, 3));
+    println(std::vec::get<i64>(&v, 9));
+    std::vec::set<i64>(&mut v, 0, 100);
+    println(std::vec::get<i64>(&v, 0));
+    println(std::vec::pop<i64>(&mut v));
+    println(std::vec::len<i64>(&v));
+    println(std::vec::sum(&v));
+}

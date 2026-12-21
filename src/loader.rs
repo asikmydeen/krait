@@ -75,10 +75,19 @@ pub fn load(root: &Path) -> Result<Program, Vec<LoadError>> {
                     if prefix.is_empty() { name.clone() } else { format!("{}::{}", prefix, name) };
                 let flat = dir.join(format!("{}.kr", name));
                 let nested = dir.join(name).join("mod.kr");
+                // Search path: next to the file, then the working directory
+                // (so `mod std;` finds ./std/mod.kr from anywhere in a project).
+                let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+                let cwd_flat = cwd.join(format!("{}.kr", name));
+                let cwd_nested = cwd.join(name).join("mod.kr");
                 let child = if flat.exists() {
                     flat
                 } else if nested.exists() {
                     nested
+                } else if cwd_flat.exists() {
+                    cwd_flat
+                } else if cwd_nested.exists() {
+                    cwd_nested
                 } else {
                     errors.push(LoadError {
                         file: file_str.clone(),
@@ -387,7 +396,9 @@ impl<'a> Rewriter<'a> {
                 *n = self.name(&segs, span, true);
             }
             Type::Array(el, _) => self.rewrite_type(el),
-            Type::App(_, args) => {
+            Type::App(name, args) => {
+                let segs: Vec<String> = name.split("::").map(|s| s.to_string()).collect();
+                *name = self.name(&segs, Span::default(), true);
                 for a in args {
                     self.rewrite_type(a);
                 }

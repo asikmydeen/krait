@@ -33,6 +33,8 @@ pub enum Value {
     Enum(String, String, Vec<Value>),
     /// A closure: parameters, body and captured environment.
     Closure(Rc<ClosureData>),
+    /// Heap array: a handle to shared storage.
+    Buffer(Rc<RefCell<Vec<Value>>>),
     Unit,
 }
 
@@ -66,6 +68,7 @@ impl Value {
             Value::Ref(_) => "reference",
             Value::Enum(..) => "enum",
             Value::Closure(_) => "closure",
+            Value::Buffer(_) => "Buffer",
             Value::Unit => "()",
         }
     }
@@ -118,6 +121,10 @@ impl Value {
                 }
             }
             Value::Closure(_) => "<closure>".to_string(),
+            Value::Buffer(items) => {
+                let items: Vec<String> = items.borrow().iter().map(|v| v.render()).collect();
+                format!("Buffer[{}]", items.join(", "))
+            }
             Value::Unit => "()".to_string(),
         }
     }
@@ -228,6 +235,17 @@ pub fn render_format(tmpl: &str, args: &[String]) -> Result<String, String> {
         return Err("format: too many arguments".to_string());
     }
     Ok(out)
+}
+
+fn unwrap_buffer(v: &Value) -> Option<Rc<RefCell<Vec<Value>>>> {
+    match v {
+        Value::Buffer(b) => Some(b.clone()),
+        Value::Ref(cell) => match &*cell.borrow() {
+            Value::Buffer(b) => Some(b.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn truncate_int(n: i64, ty: &Type) -> i64 {
@@ -622,7 +640,21 @@ impl<'a> Interp<'a> {
                 }
                 let mut vals = Vec::with_capacity(args.len());
                 let mut writeback: Vec<(&'x Expr, Rc<RefCell<Value>>)> = Vec::new();
-                for a in args {
+                // A reference variable passed to a reference parameter is
+                // forwarded as the reference itself, not its referent.
+                let param_is_ref: Vec<bool> = match self.fns.get(name.as_str()) {
+                    Some(d) => d.params.iter().map(|(_, t)| matches!(t, Type::Ref(..))).collect(),
+                    None => Vec::new(),
+                };
+                for (arg_i, a) in args.iter().enumerate() {
+                    if param_is_ref.get(arg_i).copied().unwrap_or(false) {
+                        if let ExprKind::Var(n) = &a.kind {
+                            if let Some(v @ Value::Ref(_)) = env.get(n) {
+                                vals.push(v.clone());
+                                continue;
+                            }
+                        }
+                    }
                     match &a.kind {
                         ExprKind::Borrow(place, m) => {
                             let v = self.eval(place, env)?;
@@ -869,6 +901,51 @@ impl<'a> Interp<'a> {
             ("abs", [Value::Float(x)]) => Ok(Value::Float(x.abs())),
             ("pow", [a, b]) => Ok(Value::Float(a.as_num().unwrap_or(f64::NAN).powf(b.as_num().unwrap_or(f64::NAN)))),
             ("min", [a, b]) => Ok(if a.as_num() <= b.as_num() { a.clone() } else { b.clone() }),
+            ("buffer_filled", [Value::Int(n), seed]) => {
+                let n = *n;
+                if n < 0 {
+                    return Err(self.err(span, ErrorKind::Bounds, format!("negative buffer length {}", n)));
+                }
+                if n > 100_000_000 {
+                    return Err(self.err(span, ErrorKind::Bounds, format!("buffer of {} elements is too large", n)));
+                }
+                Ok(Value::Buffer(Rc::new(RefCell::new(vec![seed.clone(); n as usize]))))
+            }
+            ("buffer_len", [b]) => match unwrap_buffer(b) {
+                Some(buf) => Ok(Value::Int(buf.borrow().len() as i64)),
+                None => Err(self.err(span, ErrorKind::Type, "buffer_len expects a Buffer".to_string())),
+            },
+            ("buffer_get", [b, Value::Int(i)]) => match unwrap_buffer(b) {
+                Some(buf) => {
+                    let items = buf.borrow();
+                    let i = *i;
+                    if i < 0 || i as usize >= items.len() {
+                        return Err(self.err(
+                            span,
+                            ErrorKind::Bounds,
+                            format!("index {} out of bounds for buffer of length {}", i, items.len()),
+                        ));
+                    }
+                    Ok(items[i as usize].clone())
+                }
+                None => Err(self.err(span, ErrorKind::Type, "buffer_get expects a Buffer".to_string())),
+            },
+            ("buffer_set", [b, Value::Int(i), v]) => match unwrap_buffer(b) {
+                Some(buf) => {
+                    let mut items = buf.borrow_mut();
+                    let i = *i;
+                    if i < 0 || i as usize >= items.len() {
+                        return Err(self.err(
+                            span,
+                            ErrorKind::Bounds,
+                            format!("index {} out of bounds for buffer of length {}", i, items.len()),
+                        ));
+                    }
+                    items[i as usize] = v.clone();
+                    Ok(Value::Unit)
+                }
+                None => Err(self.err(span, ErrorKind::Type, "buffer_set expects a Buffer".to_string())),
+            },
             ("str_new", []) => Ok(Value::OwnedStr(String::new())),
             ("str_from", [Value::Str(s)]) => Ok(Value::OwnedStr(s.clone())),
             ("str_push", [Value::OwnedStr(a), Value::Str(b)]) => {
