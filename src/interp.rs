@@ -28,6 +28,8 @@ pub enum Value {
     Struct(String, Vec<(String, Value)>),
     /// A reference to a caller's storage, shared for the duration of a call.
     Ref(Rc<RefCell<Value>>),
+    /// Enum value: enum name, variant name, payload.
+    Enum(String, String, Vec<Value>),
     Unit,
 }
 
@@ -42,6 +44,7 @@ impl Value {
             Value::Array(_) => "array",
             Value::Struct(..) => "struct",
             Value::Ref(_) => "reference",
+            Value::Enum(..) => "enum",
             Value::Unit => "()",
         }
     }
@@ -85,6 +88,14 @@ impl Value {
                 format!("{} {{ {} }}", name, fields.join(", "))
             }
             Value::Ref(cell) => cell.borrow().render(),
+            Value::Enum(en, v, payload) => {
+                let payload: Vec<String> = payload.iter().map(|p| p.render()).collect();
+                if payload.is_empty() {
+                    format!("{}::{}", en, v)
+                } else {
+                    format!("{}::{}({})", en, v, payload.join(", "))
+                }
+            }
             Value::Unit => "()".to_string(),
         }
     }
@@ -215,6 +226,7 @@ fn is_place(e: &Expr) -> bool {
 
 pub struct Interp<'a> {
     fns: HashMap<String, &'a FnDecl>,
+    variants: HashMap<String, String>,
     structs: HashMap<String, Vec<(String, Type)>>,
     opts: RunOptions,
     depth: usize,
@@ -226,13 +238,23 @@ pub struct Interp<'a> {
 impl<'a> Interp<'a> {
     pub fn new(program: &'a Program, checked: &Checked, opts: RunOptions, out: Box<dyn Write>) -> Self {
         let mut fns = HashMap::new();
+        let mut variants = HashMap::new();
         for item in &program.items {
-            if let Item::Fn(f) = item {
-                fns.insert(f.name.clone(), f);
+            match item {
+                Item::Fn(f) => {
+                    fns.insert(f.name.clone(), f);
+                }
+                Item::Enum(en) => {
+                    for (vname, _) in &en.variants {
+                        variants.insert(format!("{}::{}", en.name, vname), en.name.clone());
+                    }
+                }
+                _ => {}
             }
         }
         Interp {
             fns,
+            variants,
             structs: checked.structs.clone(),
             opts,
             depth: 0,
@@ -441,6 +463,32 @@ impl<'a> Interp<'a> {
             StmtKind::Break => Ok(Flow::Break),
             StmtKind::Continue => Ok(Flow::Continue),
             StmtKind::Block(b) => self.exec_block(b, env),
+            StmtKind::Match { scrutinee, arms } => {
+                let value = self.eval(scrutinee, env)?;
+                for arm in arms {
+                    match &arm.pattern {
+                        Pattern::Wildcard => return self.exec_block(&arm.body, env),
+                        Pattern::Variant { variant, bindings, .. } => {
+                            let payload = match &value {
+                                Value::Enum(_, v, payload) if v == variant => payload.clone(),
+                                _ => continue,
+                            };
+                            let mark = env.mark();
+                            for (b, v) in bindings.iter().zip(payload) {
+                                env.insert(b.as_str(), v);
+                            }
+                            let flow = self.exec_block(&arm.body, env);
+                            env.rewind(mark);
+                            return flow;
+                        }
+                    }
+                }
+                Err(self.err(
+                    scrutinee.span,
+                    ErrorKind::Type,
+                    format!("no match arm matched {}", value.render()),
+                ))
+            }
         }
     }
 
@@ -495,11 +543,17 @@ impl<'a> Interp<'a> {
             ExprKind::Float(x) => Ok(Value::Float(*x)),
             ExprKind::Str(s) => Ok(Value::Str(s.clone())),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
-            ExprKind::Var(name) => match env.get(name) {
-                Some(Value::Ref(cell)) => Ok(cell.borrow().clone()),
-                Some(v) => Ok(v.clone()),
-                None => Err(self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name))),
-            },
+            ExprKind::Var(name) => {
+                if let Some(enum_name) = self.variants.get(name) {
+                    let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
+                    return Ok(Value::Enum(enum_name.clone(), variant, Vec::new()));
+                }
+                match env.get(name) {
+                    Some(Value::Ref(cell)) => Ok(cell.borrow().clone()),
+                    Some(v) => Ok(v.clone()),
+                    None => Err(self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name))),
+                }
+            }
             ExprKind::Unary(op, inner) => {
                 let v = self.eval(inner, env)?;
                 match (op, v) {
@@ -689,6 +743,10 @@ impl<'a> Interp<'a> {
     }
 
     fn call_or_builtin(&mut self, name: &str, args: Vec<Value>, span: Span) -> Result<Value, RuntimeError> {
+        if let Some(enum_name) = self.variants.get(name) {
+            let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
+            return Ok(Value::Enum(enum_name.clone(), variant, args));
+        }
         match (name, args.as_slice()) {
             ("print", [v]) => {
                 write!(self.out, "{}", v.render()).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;

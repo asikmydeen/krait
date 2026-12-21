@@ -138,12 +138,30 @@ pub struct CGen<'a> {
     main_ret: Type,
     current_decl: Option<&'a FnDecl>,
     impure: HashSet<String>,
+    enums: HashMap<String, Vec<(String, Vec<Type>)>>,
+    /// "Enum::Variant" -> (enum, variant, payload types)
+    variants: HashMap<String, (String, String, Vec<Type>)>,
+    match_counter: usize,
     workers: String,
     par_counter: usize,
     in_parallel_body: bool,
 }
 
 pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<String, String> {
+    let mut enums: HashMap<String, Vec<(String, Vec<Type>)>> = HashMap::new();
+    let mut variants: HashMap<String, (String, String, Vec<Type>)> = HashMap::new();
+    for item in &program.items {
+        if let Item::Enum(en) = item {
+            enums.insert(en.name.clone(), en.variants.clone());
+            for (vname, payload) in &en.variants {
+                variants.insert(
+                    format!("{}::{}", en.name, vname),
+                    (en.name.clone(), vname.clone(), payload.clone()),
+                );
+            }
+        }
+    }
+
     let mut gen = CGen {
         checked,
         opts,
@@ -157,10 +175,44 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         main_ret: Type::Unit,
         current_decl: None,
         impure: compute_impure(program),
+        enums,
+        variants,
+        match_counter: 0,
         workers: String::new(),
         par_counter: 0,
         in_parallel_body: false,
     };
+
+    // Enums become a tag enum plus a struct holding a union of payloads.
+    for item in &program.items {
+        if let Item::Enum(en) = item {
+            let ename = mangle(&en.name);
+            let mut tags = String::new();
+            let mut members = String::new();
+            let mut deps = Vec::new();
+            for (i, (vname, payload)) in en.variants.iter().enumerate() {
+                let v = mangle(vname);
+                let _ = writeln!(tags, "    krait_tag_{0}_{1} = {2},", ename, v, i);
+                if payload.is_empty() {
+                    let _ = writeln!(members, "        char {0};", v);
+                } else {
+                    let mut fields = String::new();
+                    for (j, t) in payload.iter().enumerate() {
+                        let ct = gen.reg.ctype(t);
+                        deps.push(ct.clone());
+                        let _ = writeln!(fields, "            {} f{};", ct, j);
+                    }
+                    let _ = writeln!(members, "        struct {{\n{}        }} {};", fields, v);
+                }
+            }
+            members.push_str("        char krait_none;\n");
+            let code = format!(
+                "typedef enum {{\n{}}} krait_tag_{};\ntypedef struct {{\n    krait_tag_{} tag;\n    union {{\n{}    }} u;\n}} krait_s_{};",
+                tags, ename, ename, members, ename
+            );
+            gen.reg.add(format!("krait_s_{}", ename), code, deps);
+        }
+    }
 
     // Register struct typedefs first so field types pull in their array types.
     for item in &program.items {
@@ -553,6 +605,12 @@ fn collect_calls_block(b: &Block, out: &mut Vec<String>) {
                 collect_calls_block(body, out);
             }
             StmtKind::Block(inner) => collect_calls_block(inner, out),
+            StmtKind::Match { scrutinee, arms } => {
+                collect_calls_expr(scrutinee, out);
+                for arm in arms {
+                    collect_calls_block(&arm.body, out);
+                }
+            }
             StmtKind::Break | StmtKind::Continue => {}
         }
     }
@@ -660,7 +718,9 @@ impl<'a> CGen<'a> {
             ExprKind::Str(_) => Type::Str,
             ExprKind::Bool(_) => Type::Bool,
             ExprKind::Var(n) => {
-                if n == "result" && self.result_binding.is_some() {
+                if let Some((en, _)) = self.variants.get(n).map(|(e, v, p)| (e.clone(), (v.clone(), p.clone()))) {
+                    Type::Named(en)
+                } else if n == "result" && self.result_binding.is_some() {
                     self.cur_ret.clone()
                 } else {
                     match self.local_ty(n) {
@@ -716,7 +776,10 @@ impl<'a> CGen<'a> {
                         t
                     }
                 }
-                _ => self.checked.fns.get(name).map(|s| s.ret.clone()).unwrap_or(Type::Never),
+                _ => match self.variants.get(name) {
+                    Some((en, _, _)) => Type::Named(en.clone()),
+                    None => self.checked.fns.get(name).map(|s| s.ret.clone()).unwrap_or(Type::Never),
+                },
             },
             ExprKind::Index(base, _) => match self.type_of(base) {
                 Type::Array(el, _) => *el,
@@ -1001,6 +1064,70 @@ impl<'a> CGen<'a> {
                 }
                 self.serial_while(cond, body, out)?;
             }
+            StmtKind::Match { scrutinee, arms } => {
+                let st = self.type_of(scrutinee);
+                let enum_name = match &st {
+                    Type::Named(n) if self.enums.contains_key(n) => n.clone(),
+                    other => return Err(format!("cannot match on `{}` in the C backend (line {})", other, s.span.line)),
+                };
+                let variants = self.enums.get(&enum_name).cloned().unwrap_or_default();
+                let ct = self.reg.ctype(&st);
+                let scrut = self.expr(scrutinee, Some(&st))?;
+                self.match_counter += 1;
+                let tmp = format!("__m_{}", self.match_counter);
+                let _ = writeln!(out, "        {} {} = {};", ct, tmp, scrut);
+                let _ = writeln!(out, "        switch (({}).tag) {{", tmp);
+                let mut has_wildcard = false;
+                for arm in arms {
+                    match &arm.pattern {
+                        Pattern::Wildcard => {
+                            has_wildcard = true;
+                            out.push_str("        default: {\n");
+                            self.block_into_inline(&arm.body, out)?;
+                            out.push_str("            break;\n        }\n");
+                        }
+                        Pattern::Variant { variant, bindings, .. } => {
+                            let payload = variants
+                                .iter()
+                                .find(|(v, _)| v == variant)
+                                .map(|(_, p)| p.clone())
+                                .unwrap_or_default();
+                            let _ = writeln!(
+                                out,
+                                "        case krait_tag_{}_{}: {{",
+                                mangle(&enum_name),
+                                mangle(variant)
+                            );
+                            self.locals.push(Vec::new());
+                            for (j, b) in bindings.iter().enumerate() {
+                                let pt = payload.get(j).cloned().unwrap_or(Type::Never);
+                                let pct = self.reg.ctype(&pt);
+                                let _ = writeln!(
+                                    out,
+                                    "            {} v_{} = ({}).u.{}.f{};",
+                                    pct,
+                                    b,
+                                    tmp,
+                                    mangle(variant),
+                                    j
+                                );
+                                self.declare_local(b, pt);
+                            }
+                            self.block_into_inline(&arm.body, out)?;
+                            self.locals.pop();
+                            out.push_str("            break;\n        }\n");
+                        }
+                    }
+                }
+                if !has_wildcard {
+                    let _ = writeln!(
+                        out,
+                        "        default: krait_fail(\"type\", \"{}\", \"no match arm matched\", {});",
+                        self.cur_fn, s.span.line
+                    );
+                }
+                out.push_str("        }\n");
+            }
             StmtKind::Break => out.push_str("        break;\n"),
             StmtKind::Continue => out.push_str("        continue;\n"),
             StmtKind::Block(b) => self.block_into(b, out)?,
@@ -1067,7 +1194,14 @@ impl<'a> CGen<'a> {
             ExprKind::Str(s) => format!("(krait_str){{ {}, {} }}", c_string(s), s.len()),
             ExprKind::Bool(b) => if *b { "true".to_string() } else { "false".to_string() },
             ExprKind::Var(n) => {
-                if n == "result" {
+                if let Some((enum_name, variant, _)) = self.variants.get(n).cloned() {
+                    format!(
+                        "(krait_s_{}){{ .tag = krait_tag_{}_{} }}",
+                        mangle(&enum_name),
+                        mangle(&enum_name),
+                        mangle(&variant)
+                    )
+                } else if n == "result" {
                     match &self.result_binding {
                         Some(b) => b.clone(),
                         None => return Err("`result` used outside of an ensures clause".to_string()),
@@ -1271,6 +1405,28 @@ impl<'a> CGen<'a> {
     }
 
     fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Result<String, String> {
+        if let Some((enum_name, variant, payload)) = self.variants.get(name).cloned() {
+            let ename = mangle(&enum_name);
+            let vname = mangle(&variant);
+            let mut parts = Vec::new();
+            for (j, a) in args.iter().enumerate() {
+                let pt = payload.get(j).cloned().unwrap_or(Type::Never);
+                let at = self.type_of(a);
+                let c = self.expr(a, Some(&pt))?;
+                parts.push(format!(".f{} = {}", j, self.coerce(c, &at, &pt)));
+            }
+            if parts.is_empty() {
+                return Ok(format!("(krait_s_{}){{ .tag = krait_tag_{}_{} }}", ename, ename, vname));
+            }
+            return Ok(format!(
+                "(krait_s_{}){{ .tag = krait_tag_{}_{}, .u.{} = {{ {} }} }}",
+                ename,
+                ename,
+                vname,
+                vname,
+                parts.join(", ")
+            ));
+        }
         match name {
             "print" | "println" => {
                 if args.is_empty() {
@@ -1701,6 +1857,17 @@ impl<'a> CGen<'a> {
                 }
             }
             StmtKind::Block(b) => self.walk_block_facts_at(b, facts, loop_depth),
+            StmtKind::Match { scrutinee, arms } => {
+                self.count_reads(scrutinee, facts);
+                for arm in arms {
+                    if let Pattern::Variant { bindings, .. } = &arm.pattern {
+                        for b in bindings {
+                            facts.declared.insert(b.clone());
+                        }
+                    }
+                    self.walk_block_facts_at(&arm.body, facts, loop_depth);
+                }
+            }
         }
     }
 

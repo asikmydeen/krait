@@ -111,7 +111,35 @@ Rules:
 - References are currently restricted to parameters and call arguments: they
   cannot be stored in variables, struct fields, array elements or returned.
 
-## 6. Types
+## 6. Enums and matching
+
+```krait
+enum Shape {
+    Circle(f64),
+    Rect(f64, f64),
+    Empty,
+}
+
+fn area(s: Shape) -> f64 {
+    match s {
+        Shape::Circle(r) => { return 3.0 * r * r; }
+        Shape::Rect(w, h) => { return w * h; }
+        Shape::Empty => { return 0.0; }
+    }
+}
+```
+
+- Variants may carry payloads; `Shape::Circle(2.0)` constructs a value and a
+  zero-payload variant can be written bare (`Shape::Empty`).
+- `match` is a statement. Patterns are `Enum::Variant`, `Enum::Variant(a, b)`
+  (binding the payload by value) or `_`. Arms are tried in order and each has a
+  braced body.
+- Matching must be exhaustive: every variant covered or a `_` arm present,
+  and duplicate variant arms are rejected.
+- Enum values have move semantics and are not printable by the C backend yet
+  (match on them and print the fields instead).
+
+## 7. Types
 
 | Type | Description |
 |---|---|
@@ -126,7 +154,7 @@ Rules:
 Names are capitalised by convention for structs; a struct literal `Point { x: 1, y: 2 }`
 is recognised when an identifier is followed by `{` and starts uppercase.
 
-## 7. Expressions
+## 8. Expressions
 
 Precedence, loosest first:
 
@@ -146,7 +174,7 @@ literal count `N`.
 `&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
 by zero and `i64::MIN / -1` are runtime errors.
 
-## 8. Statements
+## 9. Statements
 
 ```
 let [mut] name [: T] = expr;
@@ -161,7 +189,7 @@ while expr block         // break / continue allowed inside
 `if`/`while` conditions must be `bool`. A function whose return type is not `()`
 must return on every control path (checked structurally on the last statement).
 
-## 9. Ownership
+## 10. Ownership
 
 Values of struct and array type have move semantics:
 
@@ -175,7 +203,7 @@ Values of struct and array type have move semantics:
 
 There are no references, lifetimes or borrows yet: pass-by-value and moves only.
 
-## 10. Contracts
+## 11. Contracts
 
 ```
 fn f(x: i64) -> i64
@@ -193,7 +221,7 @@ fn f(x: i64) -> i64
 - `krait run --no-check` skips runtime contract checks.
 - A violated contract is a runtime error and exits with status 2.
 
-## 11. Builtins
+## 12. Builtins
 
 | Call | Type | Notes |
 |---|---|---|
@@ -209,7 +237,7 @@ Printing: integers in decimal, booleans as `true`/`false`, strings as their
 raw bytes, and floats with exactly six fractional digits (as C's `%.6f`).
 Both backends print identically by construction.
 
-## 12. Backends
+## 13. Backends
 
 There are two, and they must agree:
 
@@ -284,7 +312,7 @@ arguments because they may reallocate.
 
 Heap memory is currently never freed: there is no destructor or `drop` yet.
 
-## 13. Error model
+## 14. Error model
 
 - Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
   exit with status 1.
@@ -292,7 +320,7 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
   position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 14. Not implemented yet
+## 15. Not implemented yet
 
 Stored references and lifetimes, traits, enums and pattern matching,
 closures, `for` loops, concurrency in the language, FFI, printing aggregates

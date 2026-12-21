@@ -109,6 +109,7 @@ impl Parser {
         match self.peek() {
             Tok::Fn => Ok(Item::Fn(self.parse_fn()?)),
             Tok::Struct => Ok(Item::Struct(self.parse_struct()?)),
+            Tok::Enum => Ok(Item::Enum(self.parse_enum()?)),
             Tok::Mod => {
                 let span = self.bump().span;
                 let (name, _) = self.expect_ident()?;
@@ -165,6 +166,32 @@ impl Parser {
         self.expect(Tok::RBrace)?;
         self.type_params = outer;
         Ok(StructDecl { name, type_params, fields, span })
+    }
+
+    fn parse_enum(&mut self) -> PResult<EnumDecl> {
+        let span = self.expect(Tok::Enum)?.span;
+        let (name, _) = self.expect_ident()?;
+        self.expect(Tok::LBrace)?;
+        let mut variants = Vec::new();
+        while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+            let (vname, _) = self.expect_ident()?;
+            let mut payload = Vec::new();
+            if self.eat(&Tok::LParen) {
+                while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+                    payload.push(self.parse_type()?);
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                self.expect(Tok::RParen)?;
+            }
+            variants.push((vname, payload));
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RBrace)?;
+        Ok(EnumDecl { name, variants, span })
     }
 
     fn parse_fn(&mut self) -> PResult<FnDecl> {
@@ -286,6 +313,37 @@ impl Parser {
         Ok(t)
     }
 
+    fn parse_pattern(&mut self) -> PResult<Pattern> {
+        let span = self.peek_span();
+        if let Tok::Ident(n) = self.peek().clone() {
+            if n == "_" {
+                self.bump();
+                return Ok(Pattern::Wildcard);
+            }
+        }
+        let path = self.parse_path()?;
+        if path.len() < 2 {
+            return Err(ParseError {
+                span,
+                msg: "a pattern must be `_` or `Enum::Variant`".to_string(),
+            });
+        }
+        let variant = path.last().cloned().unwrap_or_default();
+        let enum_name = path[..path.len() - 1].join("::");
+        let mut bindings = Vec::new();
+        if self.eat(&Tok::LParen) {
+            while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+                let (b, _) = self.expect_ident()?;
+                bindings.push(b);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen)?;
+        }
+        Ok(Pattern::Variant { enum_name, variant, bindings })
+    }
+
     fn parse_block(&mut self) -> PResult<Block> {
         let span = self.expect(Tok::LBrace)?.span;
         let mut stmts = Vec::new();
@@ -350,6 +408,22 @@ impl Parser {
             Tok::LBrace => {
                 let b = self.parse_block()?;
                 Ok(Stmt { kind: StmtKind::Block(b), span })
+            }
+            Tok::Match => {
+                self.bump();
+                let scrutinee = self.parse_expr()?;
+                self.expect(Tok::LBrace)?;
+                let mut arms = Vec::new();
+                while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+                    let arm_span = self.peek_span();
+                    let pattern = self.parse_pattern()?;
+                    self.expect(Tok::FatArrow)?;
+                    let body = self.parse_block()?;
+                    arms.push(MatchArm { pattern, body, span: arm_span });
+                    self.eat(&Tok::Comma);
+                }
+                self.expect(Tok::RBrace)?;
+                Ok(Stmt { kind: StmtKind::Match { scrutinee, arms }, span })
             }
             _ => {
                 let e = self.parse_expr()?;

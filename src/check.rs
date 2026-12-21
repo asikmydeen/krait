@@ -35,6 +35,8 @@ pub struct ContractReport {
 #[derive(Clone, Debug)]
 pub struct Checked {
     pub structs: HashMap<String, Vec<(String, Type)>>,
+    /// enum name -> variants with payload types
+    pub enums: HashMap<String, Vec<(String, Vec<Type>)>>,
     pub fns: HashMap<String, FnSig>,
     pub main_ret: Type,
     pub reports: Vec<ContractReport>,
@@ -112,7 +114,21 @@ impl<'a> FnCtx<'a> {
     /// Reading through a place borrows it: the base is not moved.
     fn place_expr(&mut self, e: &Expr) -> Type {
         match &e.kind {
-            ExprKind::Var(name) => match self.lookup(name).cloned() {
+            ExprKind::Var(name) => {
+                if let Some((en, variant)) = name.rsplit_once("::") {
+                    if let Some(variants) = self.checked.enums.get(en).cloned() {
+                        if let Some((_, payload)) = variants.iter().find(|(v, _)| v == variant) {
+                            if !payload.is_empty() {
+                                self.err(
+                                    e.span,
+                                    format!("`{}` needs {} payload value(s)", name, payload.len()),
+                                );
+                            }
+                            return Type::Named(en.to_string());
+                        }
+                    }
+                }
+                match self.lookup(name).cloned() {
                 Some(v) => {
                     if v.moved {
                         self.err(e.span, format!("use of moved value `{}`", name));
@@ -126,7 +142,8 @@ impl<'a> FnCtx<'a> {
                     self.err(e.span, format!("unknown variable `{}`", name));
                     Type::Never
                 }
-            },
+                }
+            }
             ExprKind::Field(base, field) => {
                 let bt = self.place_expr(base);
                 match bt {
@@ -171,7 +188,21 @@ impl<'a> FnCtx<'a> {
             ExprKind::Float(_) => Type::F64,
             ExprKind::Str(_) => Type::Str,
             ExprKind::Bool(_) => Type::Bool,
-            ExprKind::Var(name) => match self.lookup(name).cloned() {
+            ExprKind::Var(name) => {
+                if let Some((en, variant)) = name.rsplit_once("::") {
+                    if let Some(variants) = self.checked.enums.get(en).cloned() {
+                        if let Some((_, payload)) = variants.iter().find(|(v, _)| v == variant) {
+                            if !payload.is_empty() {
+                                self.err(
+                                    e.span,
+                                    format!("`{}` needs {} payload value(s)", name, payload.len()),
+                                );
+                            }
+                            return Type::Named(en.to_string());
+                        }
+                    }
+                }
+                match self.lookup(name).cloned() {
                 Some(v) => {
                     if v.moved {
                         self.err(e.span, format!("use of moved value `{}`", name));
@@ -190,7 +221,8 @@ impl<'a> FnCtx<'a> {
                     self.err(e.span, format!("unknown variable `{}`", name));
                     Type::Never
                 }
-            },
+                }
+            }
             ExprKind::Unary(op, inner) => {
                 let t = self.expr(inner);
                 match op {
@@ -356,6 +388,26 @@ impl<'a> FnCtx<'a> {
     }
 
     fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Type {
+        // Enum variant construction: `Enum::Variant(payload...)`.
+        if let Some((enum_name, variant)) = name.rsplit_once("::") {
+            if let Some(variants) = self.checked.enums.get(enum_name).cloned() {
+                if let Some((_, payload)) = variants.iter().find(|(v, _)| v == variant) {
+                    if payload.len() != args.len() {
+                        self.err(
+                            span,
+                            format!("`{}` expects {} payload value(s), found {}", name, payload.len(), args.len()),
+                        );
+                    }
+                    for (i, a) in args.iter().enumerate() {
+                        let at = self.expr(a);
+                        if let Some(pt) = payload.get(i) {
+                            self.unify(&at, pt, a.span, &format!("payload {} of `{}`", i + 1, name));
+                        }
+                    }
+                    return Type::Named(enum_name.to_string());
+                }
+            }
+        }
         // Builtins first.
         match name {
             "print" | "println" => {
@@ -742,6 +794,66 @@ impl<'a> FnCtx<'a> {
                 self.block(b);
                 always_returns(b)
             }
+            StmtKind::Match { scrutinee, arms } => {
+                let st = self.expr(scrutinee);
+                let enum_name = match &st {
+                    Type::Named(n) => n.clone(),
+                    Type::Never => String::new(),
+                    other => {
+                        self.err(scrutinee.span, format!("cannot match on `{}`", other));
+                        String::new()
+                    }
+                };
+                let variants = self.checked.enums.get(&enum_name).cloned().unwrap_or_default();
+                let mut covered: Vec<String> = Vec::new();
+                let mut has_wildcard = false;
+                let mut all_return = !arms.is_empty();
+                for arm in arms {
+                    self.push_scope();
+                    match &arm.pattern {
+                        Pattern::Wildcard => has_wildcard = true,
+                        Pattern::Variant { enum_name: penum, variant, bindings } => {
+                            if !enum_name.is_empty() && penum != &enum_name {
+                                self.err(
+                                    arm.span,
+                                    format!("pattern for enum `{}` used on a value of `{}`", penum, enum_name),
+                                );
+                            }
+                            match variants.iter().find(|(v, _)| v == variant) {
+                                Some((_, payload)) => {
+                                    if bindings.len() != payload.len() {
+                                        self.err(
+                                            arm.span,
+                                            format!("`{}::{}` has {} payload value(s), pattern binds {}", penum, variant, payload.len(), bindings.len()),
+                                        );
+                                    }
+                                    for (b, t) in bindings.iter().zip(payload.iter()) {
+                                        self.declare(b, t.clone(), false, arm.span);
+                                    }
+                                }
+                                None => self.err(arm.span, format!("enum `{}` has no variant `{}`", penum, variant)),
+                            }
+                            if covered.contains(variant) {
+                                self.err(arm.span, format!("duplicate match arm for `{}`", variant));
+                            }
+                            covered.push(variant.clone());
+                        }
+                    }
+                    self.block(&arm.body);
+                    if !always_returns(&arm.body) {
+                        all_return = false;
+                    }
+                    self.pop_scope();
+                }
+                if !has_wildcard && !enum_name.is_empty() {
+                    let missing: Vec<String> =
+                        variants.iter().map(|(v, _)| v.clone()).filter(|v| !covered.contains(v)).collect();
+                    if !missing.is_empty() {
+                        self.err(s.span, format!("non-exhaustive match; missing: {}", missing.join(", ")));
+                    }
+                }
+                all_return
+            }
         }
     }
 
@@ -799,6 +911,7 @@ pub fn always_returns(b: &Block) -> bool {
                 always_returns(then_block) && else_block.as_ref().map(always_returns).unwrap_or(false)
             }
             StmtKind::Block(inner) => always_returns(inner),
+            StmtKind::Match { arms, .. } => !arms.is_empty() && arms.iter().all(|a| always_returns(&a.body)),
             _ => false,
         },
     }
@@ -909,8 +1022,34 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
     let mut fns: HashMap<String, FnSig> = HashMap::new();
     let mut errors: Vec<CheckError> = Vec::new();
 
+    let mut enums: HashMap<String, Vec<(String, Vec<Type>)>> = HashMap::new();
     for item in &program.items {
         match item {
+            Item::Enum(en) => {
+                if enums.contains_key(&en.name) {
+                    errors.push(CheckError { span: en.span, msg: format!("duplicate enum `{}`", en.name) });
+                }
+                let mut seen = Vec::new();
+                for (vname, payload) in &en.variants {
+                    if seen.contains(vname) {
+                        errors.push(CheckError {
+                            span: en.span,
+                            msg: format!("duplicate variant `{}` in enum `{}`", vname, en.name),
+                        });
+                    }
+                    seen.push(vname.clone());
+                    for t in payload {
+                        validate_type(t, &en.name, en.span, &mut errors);
+                        if contains_ref(t) {
+                            errors.push(CheckError {
+                                span: en.span,
+                                msg: format!("enum `{}`: references in enum payloads are not supported yet", en.name),
+                            });
+                        }
+                    }
+                }
+                enums.insert(en.name.clone(), en.variants.clone());
+            }
             Item::Struct(s) => {
                 if structs.contains_key(&s.name) {
                     errors.push(CheckError { span: s.span, msg: format!("duplicate struct `{}`", s.name) });
@@ -936,6 +1075,7 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
             }
             // The loader resolves modules and imports before checking.
             Item::Mod { .. } | Item::Use { .. } => {}
+            Item::Enum(_) => {}
             Item::Fn(f) => {
                 let params: Vec<Type> = f.params.iter().map(|(_, t)| t.clone()).collect();
                 if fns.insert(f.name.clone(), FnSig { params, ret: f.ret.clone() }).is_some() {
@@ -968,6 +1108,7 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
 
     let mut checked = Checked {
         structs: structs.clone(),
+        enums: enums.clone(),
         fns: fns.clone(),
         main_ret: Type::Unit,
         reports: Vec::new(),

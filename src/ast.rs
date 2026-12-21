@@ -181,6 +181,24 @@ pub enum StmtKind {
     Break,
     Continue,
     Block(Block),
+    Match {
+        scrutinee: Expr,
+        arms: Vec<MatchArm>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum Pattern {
+    Wildcard,
+    /// `Enum::Variant` or `Enum::Variant(a, b)`.
+    Variant { enum_name: String, variant: String, bindings: Vec<String> },
 }
 
 #[derive(Clone, Debug)]
@@ -196,6 +214,13 @@ pub struct FnDecl {
 }
 
 #[derive(Clone, Debug)]
+pub struct EnumDecl {
+    pub name: String,
+    pub variants: Vec<(String, Vec<Type>)>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
 pub struct StructDecl {
     pub name: String,
     pub type_params: Vec<String>,
@@ -207,6 +232,7 @@ pub struct StructDecl {
 pub enum Item {
     Fn(FnDecl),
     Struct(StructDecl),
+    Enum(EnumDecl),
     /// `mod name;` - loads `name.kr` next to the current file.
     Mod { name: String, span: Span },
     /// `use a::b::c;` - imports the last segment.

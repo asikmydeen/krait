@@ -1,0 +1,44 @@
+enum Shape {
+    Circle(f64),
+    Rect(f64, f64),
+    Empty,
+}
+
+fn area(s: Shape) -> f64 {
+    match s {
+        Shape::Circle(r) => {
+            return 3.0 * r * r;
+        }
+        Shape::Rect(w, h) => {
+            return w * h;
+        }
+        Shape::Empty => {
+            return 0.0;
+        }
+    }
+}
+
+fn main() {
+    println(area(Shape::Circle(2.0)));
+    println(area(Shape::Rect(3.0, 4.0)));
+    println(area(Shape::Empty));
+
+    let mut total = 0;
+    let mut i = 0;
+    while i < 6 {
+        let mut s = Shape::Empty;
+        if i % 2 == 0 {
+            s = Shape::Circle(1.0);
+        }
+        match s {
+            Shape::Circle(r) => {
+                total = total + 10;
+            }
+            _ => {
+                total = total + 1;
+            }
+        }
+        i = i + 1;
+    }
+    println(total);
+}

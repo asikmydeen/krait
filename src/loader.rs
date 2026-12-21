@@ -133,6 +133,11 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
                     items.insert(s.name.clone(), q.clone());
                     all_items.insert(q);
                 }
+                Item::Enum(en) => {
+                    let q = qualify(&unit.prefix, &en.name);
+                    items.insert(en.name.clone(), q.clone());
+                    all_items.insert(q);
+                }
                 Item::Mod { name, .. } => {
                     let child = qualify(&unit.prefix, name);
                     children.insert(name.clone(), child);
@@ -208,6 +213,10 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
                     st.name = info.items.get(&st.name).cloned().unwrap_or(st.name);
                     out.items.push(Item::Struct(st));
                 }
+                Item::Enum(mut en) => {
+                    en.name = info.items.get(&en.name).cloned().unwrap_or(en.name);
+                    out.items.push(Item::Enum(en));
+                }
             }
         }
     }
@@ -228,6 +237,9 @@ fn qualify(prefix: &str, name: &str) -> String {
 }
 
 fn resolve_path(all_items: &HashSet<String>, from: &str, segs: &[String]) -> Option<String> {
+    if segs.is_empty() {
+        return None;
+    }
     let joined = segs.join("::");
     let mut candidates = vec![from.to_string()];
     let mut p = from;
@@ -240,6 +252,12 @@ fn resolve_path(all_items: &HashSet<String>, from: &str, segs: &[String]) -> Opt
         let cand = if base.is_empty() { joined.clone() } else { format!("{}::{}", base, joined) };
         if all_items.contains(&cand) {
             return Some(cand);
+        }
+    }
+    // `Enum::Variant`: resolve the parent item, then append the rest.
+    if segs.len() > 1 {
+        if let Some(parent) = resolve_path(all_items, from, &segs[..segs.len() - 1]) {
+            return Some(format!("{}::{}", parent, segs[segs.len() - 1]));
         }
     }
     None
@@ -319,6 +337,13 @@ impl<'a> Rewriter<'a> {
                         self.rewrite_type(t);
                     }
                 }
+                Item::Enum(en) => {
+                    for (_, payload) in &mut en.variants {
+                        for t in payload {
+                            self.rewrite_type(t);
+                        }
+                    }
+                }
                 Item::Mod { .. } | Item::Use { .. } => {}
             }
         }
@@ -381,6 +406,25 @@ impl<'a> Rewriter<'a> {
                 self.rewrite_block(body);
             }
             StmtKind::Block(b) => self.rewrite_block(b),
+            StmtKind::Match { scrutinee, arms } => {
+                self.rewrite_expr(scrutinee);
+                for arm in arms {
+                    self.push();
+                    match &mut arm.pattern {
+                        crate::ast::Pattern::Wildcard => {}
+                        crate::ast::Pattern::Variant { enum_name, bindings, .. } => {
+                            let segs: Vec<String> = enum_name.split("::").map(|s| s.to_string()).collect();
+                            let span = arm.span;
+                            *enum_name = self.name(&segs, span, true);
+                            for b in bindings {
+                                self.declare(b);
+                            }
+                        }
+                    }
+                    self.rewrite_block(&mut arm.body);
+                    self.pop();
+                }
+            }
             StmtKind::Break | StmtKind::Continue => {}
         }
     }

@@ -71,7 +71,9 @@ Progress:
       tests/pass/generic_structs.kr
 - [ ] collections: `Vec<T>` needs generic structs, heap arrays and references,
       so it follows the borrow work, not just generics
-- [ ] enums + pattern matching
+- [x] enums + pattern matching (`enum Shape { Circle(f64), Empty }`, `match`
+      with variant/wildcard patterns, payload bindings, exhaustiveness) -
+      tests/pass/enums.kr
 - [ ] traits
 - [ ] closures
 - [x] reference parameters (`&T`, `&mut T`) with implicit dereference, borrow

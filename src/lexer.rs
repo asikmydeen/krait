@@ -17,6 +17,8 @@ pub enum Tok {
     Else,
     While,
     Struct,
+    Enum,
+    Match,
     Mod,
     Use,
     As,
@@ -38,6 +40,7 @@ pub enum Tok {
     Semi,
     Colon,
     Arrow,
+    FatArrow,
     Plus,
     Minus,
     Star,
@@ -80,6 +83,8 @@ impl Tok {
             Tok::Else => "else",
             Tok::While => "while",
             Tok::Struct => "struct",
+            Tok::Enum => "enum",
+            Tok::Match => "match",
             Tok::Mod => "mod",
             Tok::Use => "use",
             Tok::ColonColon => "::",
@@ -100,6 +105,7 @@ impl Tok {
             Tok::Semi => ";",
             Tok::Colon => ":",
             Tok::Arrow => "->",
+            Tok::FatArrow => "=>",
             Tok::Plus => "+",
             Tok::Minus => "-",
             Tok::Star => "*",
@@ -184,6 +190,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                 "else" => Tok::Else,
                 "while" => Tok::While,
                 "struct" => Tok::Struct,
+                "enum" => Tok::Enum,
+                "match" => Tok::Match,
                 "mod" => Tok::Mod,
                 "use" => Tok::Use,
                 "as" => Tok::As,
@@ -292,6 +300,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
         };
 
         let tok = match two {
+            Some(('=', '>')) => {
+                bump!();
+                bump!();
+                Tok::FatArrow
+            }
             Some(('-', '>')) => {
                 bump!();
                 bump!();

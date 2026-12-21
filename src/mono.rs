@@ -195,6 +195,12 @@ impl<'a> Mono<'a> {
                     self.mono_types_block(body);
                 }
                 StmtKind::Block(inner) => self.mono_types_block(inner),
+                StmtKind::Match { scrutinee, arms } => {
+                    self.mono_types_expr(scrutinee);
+                    for arm in arms {
+                        self.mono_types_block(&mut arm.body);
+                    }
+                }
                 StmtKind::Break | StmtKind::Continue => {}
             }
         }
@@ -302,6 +308,12 @@ impl<'a> Mono<'a> {
                     self.expand_block(body);
                 }
                 StmtKind::Block(inner) => self.expand_block(inner),
+                StmtKind::Match { scrutinee, arms } => {
+                    self.expand_expr(scrutinee);
+                    for arm in arms {
+                        self.expand_block(&mut arm.body);
+                    }
+                }
                 StmtKind::Break | StmtKind::Continue => {}
             }
         }
@@ -443,6 +455,12 @@ fn subst_block(b: &mut Block, subst: &HashMap<String, Type>) {
                 subst_block(body, subst);
             }
             StmtKind::Block(inner) => subst_block(inner, subst),
+            StmtKind::Match { scrutinee, arms } => {
+                subst_expr(scrutinee, subst);
+                for arm in arms {
+                    subst_block(&mut arm.body, subst);
+                }
+            }
             StmtKind::Break | StmtKind::Continue => {}
         }
     }
