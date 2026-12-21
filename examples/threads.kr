@@ -1,0 +1,27 @@
+// Two threads writing separate buffers, then joined before the results are read.
+//
+//   krait run examples/threads.kr          (the interpreter runs them in order)
+//   krait build examples/threads.kr -o threads && ./threads
+
+fn fill(b: &mut Buffer<i64>, index: i64, value: i64) {
+    buffer_set(b, index, value);
+}
+
+fn main() {
+    let mut a = buffer_filled(1, 0);
+    let mut b = buffer_filled(1, 0);
+    {
+        let ra = &mut a;
+        let rb = &mut b;
+        let t1 = spawn(|| {
+            fill(ra, 0, 111);
+        });
+        let t2 = spawn(|| {
+            fill(rb, 0, 222);
+        });
+        join(t1);
+        join(t2);
+    }
+    println(buffer_get(a, 0));
+    println(buffer_get(b, 0));
+}

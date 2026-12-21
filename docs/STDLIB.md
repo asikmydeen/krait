@@ -1,0 +1,324 @@
+# Krait standard library and builtins
+
+The standard library is ordinary Krait code in `std/`, imported with `mod std;`.
+Builtins are functions the compiler knows natively. Both backends (interpreter
+and C) implement the same set, and `tests/run.sh` requires identical output.
+
+Throughout this page: `String` is an owned heap string, `str` is a borrowed
+view. A `String` may be passed wherever a `str` is expected, and a `str`
+literal may be passed to most builtins that take a string. Risky indices and
+string operations fail at run time (exit status 2), not by returning sentinel
+values, unless noted.
+
+## Using the standard library
+
+```krait
+mod std;
+
+fn main() {
+    let mut v = std::vec::new<i64>(4, 0);
+    v.push(10);
+    v.push(20);
+    println(v[0] + v[1]);
+}
+```
+
+## `std::vec`
+
+```krait
+// fragment
+struct Vec<T> {
+    buf: Buffer<T>,   // heap storage
+    len: i64,         // logical length
+    cap: i64,         // capacity
+}
+```
+
+`Vec` supports indexing (`v[i]` reads, `v[i] = x` writes), `len(v)` (the logical
+length), and `for x in v` (iterates and moves the vector). Indices are
+bounds-checked unless proved.
+
+Free function:
+
+| Function | Meaning |
+|---|---|
+| `std::vec::new<T>(cap: i64, seed: T) -> Vec<T>` | new vector with capacity `cap` (at least 1), empty; `seed` gives the element type and fills unused storage |
+
+Methods on `Vec<T>` (generic):
+
+| Method | Meaning |
+|---|---|
+| `len() -> i64` | number of elements |
+| `capacity() -> i64` | allocated capacity |
+| `is_empty() -> bool` | `len() == 0` |
+| `get(i) -> T` | element at `i`; run-time error when out of bounds |
+| `set(i, x)` | replace element at `i`; run-time error when out of bounds |
+| `push(x)` | append, growing by doubling |
+| `pop() -> T` | remove and return the last element (returns element 0 when empty) |
+| `first() -> T` / `last() -> T` | element 0 / element `len-1`; error when empty |
+| `clear()` | set length to 0 (capacity kept) |
+| `extend(other: &Vec<T>)` | append every element of `other` |
+| `grow()` | double the capacity and copy the elements |
+
+Methods on `Vec<i64>`:
+
+| Method | Meaning |
+|---|---|
+| `sort()` | in-place insertion sort, ascending |
+| `contains(x) -> bool` | whether `x` is present |
+| `index_of(x) -> i64` | first index of `x`, or -1 |
+| `remove_at(at: i64)` | remove the element at `at`, shifting the rest left |
+| `reverse()` | reverse in place |
+| `min() -> i64` / `max() -> i64` | smallest / largest element |
+| `sum() -> i64` | sum of elements |
+| `each(f: fn(i64))` | call `f` for every element |
+| `map(f: fn(i64) -> i64) -> Vec<i64>` | new vector of `f(x)` |
+| `filter(keep: fn(i64) -> bool) -> Vec<i64>` | new vector of elements where `keep(x)` is true |
+| `fold(init: i64, f: fn(i64, i64) -> i64) -> i64` | `acc = f(acc, x)` over all elements |
+
+Methods on `Vec<String>`:
+
+| Method | Meaning |
+|---|---|
+| `sort()` | in-place sort in byte order |
+| `contains(x: &String) -> bool` | whether `x` is present |
+| `remove_at(at: i64)` | remove the element at `at` |
+| `join(sep: str) -> String` | concatenate elements with `sep` between them |
+
+## `std::str` (`String` methods)
+
+| Method | Meaning |
+|---|---|
+| `len() -> i64` | length in bytes |
+| `char_at(i) -> String` | one-byte slice at `i` |
+| `index_of(needle: str) -> i64` | first byte offset, or -1 |
+| `to_upper() -> String` / `to_lower() -> String` | ASCII case conversion |
+| `to_int() -> i64` | parse as integer; run-time error when invalid |
+| `looks_like_int() -> bool` | optional `-` followed by digits |
+| `try_to_int() -> std::result::Maybe<i64>` | `Maybe::Yes(n)` or `Maybe::No` |
+| `split(sep: str) -> Vec<String>` | split on every occurrence of `sep`; an empty separator yields one part (the whole string) |
+| `replace(from: str, to: str) -> String` | replace every occurrence |
+| `starts_with(prefix: str) -> bool` / `ends_with(suffix: str) -> bool` | prefix/suffix test |
+| `repeat(n: i64) -> String` | concatenate `n` copies |
+| `pad_left(width: i64, fill: str) -> String` | left-pad with `fill` to `width` bytes (no-op if already wider) |
+| `lines() -> Vec<String>` | split on `\n` |
+
+## `std::map`
+
+A string-keyed map to `i64` (linear scan; keys keep insertion order).
+
+| Function / method | Meaning |
+|---|---|
+| `std::map::new() -> Map` | empty map |
+| `len() -> i64` | number of entries |
+| `contains(key: &String) -> bool` | key present |
+| `get(key: &String) -> i64` | value for `key`, or 0 when absent |
+| `insert(key: String, value: i64)` | insert or update |
+| `remove(key: &String) -> bool` | remove; returns whether it was present |
+| `key_at(i: i64) -> String` | key at position `i` (insertion order) |
+| `value_at(i: i64) -> i64` | value at position `i` |
+
+## `std::set`
+
+A string set backed by the map.
+
+| Function / method | Meaning |
+|---|---|
+| `std::set::new() -> Set` | empty set |
+| `insert(key: String)` | add |
+| `contains(key: &String) -> bool` | membership |
+| `remove(key: &String) -> bool` | remove; returns whether it was present |
+| `len() -> i64` | size |
+| `key_at(i: i64) -> String` | key at insertion position `i` |
+
+## `std::result`
+
+```krait
+// fragment
+enum Maybe<T> { Yes(T), No }
+enum Result<T, E> { Ok(T), Err(E) }
+
+fn is_yes<T>(m: &Maybe<T>) -> bool
+fn is_ok<T, E>(r: &Result<T, E>) -> bool
+```
+
+`Result` and `Maybe` are constructed with explicit type arguments
+(`Result::Ok<i64, String>(5)`) and matched by base name:
+
+```krait
+mod std;
+use std::result::Result;
+
+fn main() {
+    let r = Result::Ok<i64, String>(5);
+    match r {
+        Result::Ok(v) => {
+            println(v);
+        }
+        Result::Err(msg) => {
+            println(msg);
+        }
+    }
+}
+```
+
+## `std::path`
+
+All take `&String`:
+
+| Function | Meaning |
+|---|---|
+| `join(a, b) -> String` | `a` + `/` + `b`, avoiding a double slash |
+| `basename(p) -> String` | last component |
+| `dirname(p) -> String` | everything before the last `/` (`.` when none) |
+| `extension(p) -> String` | text after the last `.` after the last `/`, or empty |
+
+## `std::fs`
+
+| Function | Meaning |
+|---|---|
+| `read_lines(path: str) -> Vec<String>` | file contents split on newlines |
+| `write_lines(path: str, lines: &Vec<String>) -> bool` | join with `\n` and write |
+
+## `std::json`
+
+A flat-object JSON subset: strings and bare scalars (numbers, `true`, `false`,
+`null`).
+No nested objects/arrays.
+
+| Function | Meaning |
+|---|---|
+| `escape(s: str) -> String` | escape `"`, `\`, newline, tab, carriage return |
+| `quote(s: str) -> String` | `"` + escaped text + `"` |
+| `object(keys: &Vec<String>, values: &Vec<String>) -> String` | render `{"k":"v",...}` with both sides quoted |
+| `parse(text: str) -> JsonObject` | parse a flat object; stops at the first error, returning what was parsed |
+
+`JsonObject` methods: `len()`, `contains(key: &String)`, `get(key: &String)`
+(empty string when absent), `key_at(i)`, `value_at(i)`.
+
+```krait
+mod std;
+
+fn main() {
+    let o = std::json::parse(str_from("{\"name\": \"krait\", \"n\": 3}"));
+    println(o.len());
+    let k = str_from("name");
+    println(o.get(&k));
+    let n = str_from("n");
+    println(o.get(&n));
+}
+```
+
+## Builtin functions
+
+### Output
+
+| Function | Meaning |
+|---|---|
+| `print(v)` | print a value with no newline |
+| `println(v)` / `println()` | print a value followed by a newline, or just a newline |
+
+Printing formats: integers in decimal, floats with six fractional digits
+(`%.6f`), booleans as `true`/`false`, strings as their bytes, arrays as
+`[a, b]`, tuples as `(a, b)`, structs as `Name { field: value }`, enums as
+`Enum::Variant(payload)` and `dyn Trait` values as their concrete value.
+Integers print as signed or unsigned according to their type.
+
+### Numeric and logic
+
+| Function | Meaning |
+|---|---|
+| `len(x)` | length of an array, `Vec`, `str` or `String` (`i64`) |
+| `sqrt(x)`, `floor(x)`, `sin(x)`, `cos(x)` | `f64` math |
+| `pow(a, b)` | `f64` power |
+| `abs(x)` | absolute value |
+| `min(a, b)`, `max(a, b)` | minimum / maximum |
+| `x as T` | numeric cast; integer-to-integer casts truncate to the target width; float-to-integer saturates |
+
+### Strings
+
+| Function | Meaning |
+|---|---|
+| `str_new() -> String` | empty string |
+| `str_from(s: str) -> String` | owned copy of a `str` |
+| `str_push(s: String, t: str) -> String` | append, returning the string (consumes `s`) |
+| `str_concat(a: String, b: String) -> String` | concatenate (consumes both) |
+| `str_slice(s, start, end) -> String` | byte range; run-time error when out of range |
+| `str_upper(s)`, `str_lower(s)`, `str_trim(s)` | ASCII case conversion, trim whitespace |
+| `str_len(s) -> i64` | byte length |
+| `str_find(s, needle) -> i64` | first offset or -1 |
+| `str_contains(s, needle) -> bool` | substring test |
+| `str_eq(a, b) -> bool` | text equality |
+| `str_parse_int(s) -> i64` | parse, run-time error when invalid |
+| `int_to_str(n) -> String` | decimal string |
+| `float_to_str(x) -> String` | six-decimal string |
+| `format(template: str, args: [String; N]) -> String` | replace `{}` in order with `args`; `{{` and `}}` are literal braces |
+| `cstr_from(s: str) -> CStr` | NUL-terminated C string |
+| `cstr_from_string(s: String) -> CStr` | same from an owned string |
+
+### Heap buffers (used by `Vec`)
+
+| Function | Meaning |
+|---|---|
+| `buffer_filled(n, seed) -> Buffer<T>` | heap array of `n` copies of `seed`; element type is the seed's type |
+| `buffer_len(b) -> i64` | element count |
+| `buffer_get(b, i) -> T` | read; bounds-checked |
+| `buffer_set(b, i, x)` | write; bounds-checked |
+| `buffer_ptr(b) -> Ptr` | pointer to the first element (native only) |
+
+### OS, files, process
+
+| Function | Meaning |
+|---|---|
+| `arg_count() -> i64` | number of program arguments (`arg(0)` is the program/script name) |
+| `arg(i) -> str` | argument `i`; run-time error when out of range |
+| `env(name: str) -> String` | environment variable, empty when unset |
+| `process_id() -> i64` | process id |
+| `exec(cmd: str) -> String` | run `sh -c cmd`, return stdout |
+| `exec_status(cmd: str) -> i64` | run `sh -c cmd`, return exit status |
+| `read_line() -> String` | one line from stdin without the newline |
+| `stdin_read_all() -> String` | everything left on stdin |
+| `file_read(path: str) -> String` | file contents; run-time error when unreadable |
+| `file_write(path: str, contents) -> bool` | write (create/truncate) a file |
+| `file_append(path: str, contents) -> bool` | append to a file |
+| `file_exists(path: str) -> bool` | whether the path exists |
+| `file_size(path: str) -> i64` | size in bytes, -1 when missing |
+| `is_file(path: str) -> bool` / `is_dir(path: str) -> bool` | type tests |
+| `remove_file(path: str) -> bool` | delete a file |
+| `create_dir(path: str) -> bool` | create one directory |
+| `list_dir(path: str) -> String` | sorted entries, one per line (empty when unreadable) |
+
+### Time and randomness
+
+| Function | Meaning |
+|---|---|
+| `clock_ms() -> i64` | wall-clock milliseconds since the Unix epoch |
+| `monotonic_ms() -> i64` | monotonic milliseconds (process-relative in the interpreter) |
+| `sleep_ms(ms: i64)` | sleep |
+| `rand_i64(lo: i64, hi: i64) -> i64` | pseudo-random integer in `[lo, hi)` |
+
+### Concurrency
+
+| Function | Meaning |
+|---|---|
+| `spawn(f: fn()) -> Thread` | run a zero-argument closure on another thread (pthreads natively; immediately in the interpreter) |
+| `join(t: Thread)` | wait for the thread to finish |
+
+### Testing
+
+| Function | Meaning |
+|---|---|
+| `assert(cond: bool, msg: str)` | do nothing when `cond` is true; otherwise a run-time error with `msg` |
+
+### FFI
+
+| Function | Meaning |
+|---|---|
+| `null_ptr() -> Ptr` | null pointer |
+| `ptr_is_null(p: Ptr) -> bool` | null test |
+| `ptr_offset(p: Ptr, bytes: i64) -> Ptr` | byte offset |
+| `ptr_read_i64(p: Ptr) -> i64` | read 8 bytes as a signed integer |
+| `ptr_read_ptr(p: Ptr) -> Ptr` | read a pointer-sized word |
+| `ptr_read_str(p: Ptr) -> str` | view a NUL-terminated C string |
+
+See `docs/FFI.md` for `extern fn`, `extern struct` and callbacks.

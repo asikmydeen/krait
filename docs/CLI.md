@@ -1,0 +1,230 @@
+# Krait command line reference
+
+`krait` is a single binary with no runtime dependencies. Building a native
+binary shells out to a C compiler (see `CC` below); everything else is
+self-contained.
+
+```
+krait help                              show the usage message
+krait version                           print the version (krait 0.1.0)
+
+krait new <dir>                       create a package (krait.toml + src/main.kr)
+krait run [<file.kr>] [--no-check] [--stats]
+krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
+                  [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"]
+                  [--memoize] [--parallel] [--link <lib>]
+                  [--target <triple>] [--static]
+krait check [<file.kr>] [--json]
+krait contracts [<file.kr>] [--json]
+krait fmt <file.kr> [--write]
+krait doc <file.kr> [--out <dir>]
+krait bind <header.h> [--only a,b] [--out file.kr]
+krait test [<file.kr>] [--json]       run every zero-argument `test_*` function
+krait lsp                             start the language server on stdio
+```
+
+## Choosing the file
+
+Every command except `new`, `help`, `version`, `lsp` and `bind` takes an
+optional Krait source file.
+
+- If a file is given, it is compiled together with every module it reaches.
+- If no file is given, `krait` searches upward from the current directory for
+  `krait.toml` and uses its `entry` (`src/main.kr` by default).
+
+Relative paths in `mod` declarations are resolved against the file's
+directory, then the working directory, then any declared path dependencies,
+then `KRAIT_PATH`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 1 | compile error (lexing, parsing, checking, monomorphization, codegen), or failed tests, or a rejected build |
+| 2 | usage error (bad command/flags), or a run-time error in `krait run` (bounds, overflow, division by zero, contract violation, assertion, stack depth, unsupported operation) |
+| 3 | internal error (interpreter thread panicked) |
+
+For `krait run`, a successful program exits with `main`'s integer return value
+(low byte) when `main` returns an integer, or 0 otherwise. A successful native
+build behaves the same way.
+
+## Commands
+
+### `krait new <dir>`
+
+Creates a package in `<dir>`:
+
+- `krait.toml` with `[package] name` (the directory name), `version = "0.1.0"`,
+  `entry = "src/main.kr"`;
+- `src/main.kr` with a `main` that prints `hello from <name>`.
+
+Refuses to overwrite an existing `krait.toml`.
+
+### `krait run [<file.kr>] [--no-check] [--stats] [--json]`
+
+Runs the program in the interpreter, which is the language's reference
+semantics. Flags:
+
+- `--no-check` - skip run-time contract checks (`requires`/`ensures`).
+- `--stats` - print `stats: <calls> calls, <checks> contract checks, <ms> ms`
+  on stderr.
+- `--json` - report run-time errors as a JSON object instead of text.
+
+Reads input for `read_line()` and `stdin_read_all()` from stdin, and passes
+extra positional arguments to the program (`arg(0)` is the script path in the
+interpreter and the executable path in a native build; `arg(1)` is the first
+user argument in both).
+
+### `krait build [<file.kr>] [-o <output>] [--emit-c <path>] [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"] [--no-check] [--memoize] [--parallel] [--link <lib>] [--target <triple>] [--static] [--json]`
+
+Generates C11, compiles it with the C compiler and links a native executable.
+Prints `built <output>` on success. Default output name is the source file stem.
+
+| Flag | Effect |
+|---|---|
+| `-o <output>` | output executable path (default: file stem) |
+| `--emit-c <path>` | keep the generated C at this path (otherwise `<output>.c` is compiled and deleted) |
+| `--opt-level <0..3|s>` | passed as `-O<level>` to the C compiler (default `2`) |
+| `--native` | add `-march=native` |
+| `--lto` | add `-flto` |
+| `--cc-flags "<flags>"` | extra flags, split on whitespace |
+| `--no-check` | remove bounds, overflow and contract checks and add `-fwrapv` (overflow wraps; division by zero is still checked). Out-of-bounds access becomes undefined behaviour. |
+| `--memoize` | cache pure, self-recursive, integer-parameter functions (purity is provable because Krait has no global mutable state) |
+| `--parallel` | run provably independent `while` loops on several threads (count from `KRAIT_THREADS`, default online CPUs, max 64; loops under 64 iterations run serially) |
+| `--link <lib>` | add `-l<lib>` (repeatable); `[link] libs` in `krait.toml` adds more |
+| `--target <triple>` | select the target: `aarch64-apple-darwin` / `arm64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` |
+| `--static` | add `-static` (Linux targets) |
+| `--json` | report codegen errors as JSON |
+
+The generated C defines `KRAIT_FILE` (for run-time error messages) and
+`_POSIX_C_SOURCE` on non-Apple platforms.
+
+### `krait check [<file.kr>] [--json]`
+
+Parses, resolves modules, monomorphizes and type/borrow/contract-checks the
+program. Prints `<file>: ok` on success.
+
+With `--json`, each diagnostic is one JSON object on stdout:
+
+```json
+{"file":"tests/fail/move_error.kr","line":6,"col":13,"phase":"check","code":"E_MOVED_VALUE","message":"use of moved value `a`"}
+```
+
+Fields: `file`, `line`, `col` (1-based), `phase` (`load`, `mono`, `check`,
+`codegen`, `runtime`), `code` (stable diagnostic code), `message`.
+
+Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
+`E_BORROW`, `E_LITERAL_RANGE`, `E_UNKNOWN_NAME`, `E_DUPLICATE`, `E_ARITY`,
+`E_UNRESOLVED`, `E_UNSUPPORTED`, `E_LOAD`, `E_MONO`, `E_CHECK`, `E_CODEGEN`, and
+run-time codes `E_RUNTIME_TYPE`, `E_RUNTIME_BOUNDS`, `E_RUNTIME_DIV_ZERO`,
+`E_RUNTIME_OVERFLOW`, `E_RUNTIME_CONTRACT`, `E_RUNTIME_STACK`,
+`E_RUNTIME_UNSUPPORTED`.
+
+### `krait check --watch [<file.kr>] [--max-checks N] [--json]`
+
+Re-checks the file whenever it changes. Prints a line per check on stderr:
+
+```
+[krait watch] checked file.kr in 0.08 ms (ok)
+[krait watch] edit-to-diagnostic: 7.57 ms
+```
+
+`--max-checks N` exits after N checks (used by the test suite).
+
+### `krait contracts [<file.kr>] [--json]`
+
+Prints every contract clause and whether it was discharged statically:
+
+```
+file.kr:3:22  add      ensures      result == a + b  [proved: linear]
+file.kr:4:22  add      ensures      result >= b  [proved: linear]
+file.kr:24:22  not_proved ensures      result >= 1  [runtime-checked]
+file.kr:10:23  scale -> checked_div call         b > 0  [proved: interval]
+```
+
+`proved: constant` means the clause is the constant `true`; `proved: interval`
+means the interval analysis, path refinement and loop invariants sufficed;
+`proved: linear` means the Fourier-Motzkin linear prover was needed; call lines
+are preconditions checked at a call site. `[runtime-checked]` means the clause
+is checked when the program runs. With `--json`, one object per clause:
+
+```json
+{"file":"tests/pass/modular_contracts.kr","line":10,"col":23,"fn":"scale -> checked_div","kind":"call","text":"b > 0","status":"proved","rule":"interval"}
+```
+
+### `krait fmt <file.kr> [--write]`
+
+Prints the canonically formatted program to stdout; with `--write`, rewrites
+the file in place. Formatting is idempotent and never changes behaviour
+(property-tested in `tests/run.sh`). Comments, including `///` doc comments,
+are re-attached to the following node.
+
+### `krait doc <file.kr> [--out <dir>]`
+
+Renders Markdown documentation from `///` item comments and `//!` module
+comments: module docs, then structs, enums, traits, functions and impl blocks
+with signatures. `--out <dir>` writes `<dir>/<stem>.md` and prints
+`wrote <path>`.
+
+### `krait bind <header.h> [--only a,b] [--out file.kr]`
+
+Scans a C header and emits `extern fn` declarations for the functions whose C
+types map exactly to Krait FFI types (integers, floats, `bool`, `char*` ->
+`CStr`, `void*` -> `Ptr`). Functions using structs, arrays, function pointers,
+varargs or other types are skipped and counted; the summary is printed on
+stderr:
+
+```
+5 declaration(s) emitted, 5 skipped (unsupported C types)
+```
+
+`--only a,b` restricts to named functions; `--out file.kr` writes the result.
+
+### `krait test [<file.kr>] [--json]`
+
+Runs every zero-argument function whose name starts with `test_` (in the root
+module or any module) in the interpreter. A test passes when it returns `true`
+or `()`, fails when it returns `false` or hits a run-time error (such as a
+failing `assert`). Test files need no `main`.
+
+```
+test test_add ... ok
+test test_assert ... ok
+3 test(s), 0 failed
+```
+
+Exits 1 if anything failed. With `--json`, one object per test plus a summary
+`{"tests": N, "failed": M}`.
+
+### `krait lsp`
+
+Speaks the Language Server Protocol over stdio: `initialize`, full document
+sync (`didOpen`/`didChange`/`didClose`), `publishDiagnostics`, `hover`
+(signature of the declaration under the cursor), `goToDefinition` (declaration
+location for top-level items), `shutdown`, `exit`. Positions are 0-based LSP
+positions with characters counted as chars.
+
+## Environment variables
+
+| Variable | Used by | Meaning |
+|---|---|---|
+| `CC` | `build` | C compiler command, may include flags (`CC="cc -arch x86_64"`) |
+| `KRAIT_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
+| `KRAIT_THREADS` | `build --parallel` | number of worker threads (clamped to 1..=64) |
+
+## The generated C file
+
+`krait build --emit-c out.c` writes the generated C11. It is portable C11 with
+POSIX calls guarded by `_POSIX_C_SOURCE` on non-Apple platforms. It includes
+the Krait runtime (refcounted strings and buffers, checked arithmetic,
+threading, file I/O, formatting) and one `static` C function per Krait function
+named `krait_f_<mangled name>`, with names mangled injectively (`::` and
+punctuation become `_<hex>_`). User types are `krait_s_<mangled>`; enums are a
+tag enum `krait_tag_<mangled>` plus a tagged union struct; `dyn Trait` is a
+closed-world tagged union `krait_dyn_<mangled>`.
+
+## Exit status of `krait` itself with `--json`
+
+Diagnostics go to stdout (JSON lines) while `krait check`/`build`/`run` still
+exit 1 (compile error) or 2 (run-time error) as described above.

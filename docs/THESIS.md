@@ -47,23 +47,23 @@ adopted in practice, each of which is measurable:
 ## Where the numbers stand now
 
 Measured on this machine (macOS arm64, Apple M5 Max, 6 performance + 12
-efficiency cores), best of 5 runs after a warmup, every implementation
-printing the same result (`benchmarks/results.json`):
+efficiency cores) by `python3 benchmarks/bench.py --runs 3`, every
+implementation printing the same result (`benchmarks/results.json`):
 
 ```
 benchmark            krait    kraitc-chk        kraitc    kraitc-opt        python             c  interp/C   chk/C  kraitc/C    opt/C    py/C
-fib                3.8151s       0.0211s       0.0146s       0.0018s       1.0587s       0.0147s    259.5x    1.4x      1.0x     0.1x   72.0x
-loop_sum           1.9216s       0.0637s       0.0638s       0.0637s       0.9916s       0.0638s     30.1x    1.0x      1.0x     1.0x   15.5x
-mandelbrot         1.6274s       0.0066s       0.0064s       0.0026s       0.8438s       0.0064s    254.3x    1.0x      1.0x     0.4x  131.8x
-sieve              1.4015s       0.0089s       0.0088s       0.0086s       0.7225s       0.0089s    157.5x    1.0x      1.0x     1.0x   81.2x
+fib                4.0421s       0.0228s       0.0153s       0.0018s       1.0612s       0.0156s    259.1x    1.4x      1.0x     0.1x   68.0x
+loop_sum           2.1634s       0.0638s       0.0662s       0.0652s       1.0203s       0.0638s     33.9x    1.0x      1.0x     1.0x   16.0x
+mandelbrot         1.8189s       0.0067s       0.0065s       0.0025s       0.8553s       0.0063s    288.7x    1.1x      1.0x     0.4x  135.8x
+sieve              1.6181s       0.0098s       0.0092s       0.0091s       0.7165s       0.0091s    177.8x    1.1x      1.0x     1.0x   78.7x
 
-compile latency (krait check benchmarks/sieve.kr): 2.1 ms
+compile latency (krait check benchmarks/sieve.kr): 2.5 ms
 ```
 
 `krait` is the interpreter, `kraitc-chk` the default (checked) native build,
 `kraitc` the fast (`--no-check`) build, `kraitc-opt` the checked build with
-`--memoize --parallel` (at the time this table was written), and `c` the
-hand-written C program of the same algorithm at `cc -O2`.
+`--memoize --parallel`, and `c` the hand-written C program of the same
+algorithm at `cc -O2`.
 
 ### What tuning actually bought
 
@@ -80,19 +80,32 @@ Measured, then kept or rejected:
 
   - `--memoize` caches pure, self-recursive functions. Purity is provable
     because the language has no global mutable state: a function that never
-    prints is deterministic. fib: 14.9 ms -> 2.3 ms.
+    prints, touches IO or calls an impure function is deterministic. fib:
+    14.9 ms -> 1.8 ms.
   - `--parallel` runs provably independent loops on several threads. A loop is
     parallelized only when every variable it writes is the induction variable
     (written exactly once as `i = i + 1`), a loop-local, or an integer
     reduction (`acc = acc <op> e` with an associative op whose only reads are
-    its own reduction statements); with no effects, no
-    break/continue/return, no indexed writes to outer variables and no
-    shadowing. Otherwise it stays serial, which is always sound.
+    its own reduction statements); plus disjoint element writes `a[i] = ...`
+    (including `a[i] = a[i] + ...`) when `a` is a `&mut` array or `Buffer`;
+    and with no effects, no break/continue/return, no owning captures and no
+    shadowing. Anything else stays serial, which is always sound.
 
     mandelbrot scaling on a 4096x4096 grid: 272.3 ms at 1 thread,
     144.8 (1.87x), 108.7 (2.50x), 64.8 (4.19x), 37.9 ms at 16 (7.17x) - against
     272.5 ms for C `-O2`. On the 512x512 benchmark the parallel section is
-    under 5 ms, so process startup dominates and the measured win is 2.2x.
+    under 5 ms, so process startup dominates and the measured win is smaller.
+- **Proof-directed check elimination** is a checked-mode optimization: the
+range analysis removes bounds and overflow checks it proves unnecessary.
+
+### Assurance beyond performance (M9)
+
+- Contracts on `ensures` are reported as `proved: constant`, `proved: interval`,
+`proved: linear` or `runtime-checked`.
+- Loop invariants are proved by induction; call preconditions are checked
+modularly at each call site (provably false ones are compile errors).
+- A Fourier-Motzkin linear prover handles arithmetic goals the interval domain
+cannot (commutativity, cancellation, strict inequalities, non-zero refinement).
 
 ### Measured optimisations so far
 
@@ -104,7 +117,7 @@ Measured, then kept or rejected:
 3. Replacing a benchmark the C compiler constant-folded: `loop_sum` now walks
    an LCG dependency chain, which cannot be folded, so the number measures the
    loop rather than the optimiser.
-4. Purity-driven memoization: `fib` native 15.8 ms -> 2.2 ms.
+4. Purity-driven memoization: `fib` native 15.8 ms -> 1.8 ms.
 5. Auto-parallelization of independent loops: mandelbrot 7.17x over C on a
    large grid, with the same output verified byte for byte.
 

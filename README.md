@@ -4,8 +4,8 @@ A fast-compiling systems language with checkable contracts.
 
 Krait is a Rust-flavoured language whose functions can state `requires` and
 `ensures` contracts. The compiler reports, for every contract, whether it was
-discharged statically or will be checked at run time, and the interpreter
-enforces the rest at every call boundary.
+discharged statically (and by which rule) or will be checked at run time, and
+the interpreter enforces the rest at every call boundary.
 
 ```krait
 fn abs(x: i64) -> i64
@@ -17,52 +17,94 @@ fn abs(x: i64) -> i64
     }
     return x;
 }
+
+fn main() {
+    println(abs(-7));
+}
 ```
 
 ## Quick start
 
 ```sh
 cargo build --release
-./target/release/krait run tests/pass/features.kr          # interpreter (reference semantics)
+./target/release/krait run tests/pass/features.kr              # interpreter (reference semantics)
 ./target/release/krait build tests/pass/features.kr -o /tmp/features   # native via C
-./target/release/krait contracts tests/pass/features.kr    # what is proved vs checked
-./target/release/krait check tests/pass/features.kr
+./target/release/krait contracts tests/pass/features.kr        # what is proved vs checked
+./target/release/krait check tests/pass/features.kr            # type/borrow/contract check
+./target/release/krait new demo && cd demo && ../target/release/krait run
 ```
 
-## Status
+## What it can do today
 
-Working today: functions, `struct`s, enums, generics, traits, closures, tuples,
-fixed-size arrays, heap buffers and vectors, reference parameters with lexical
-borrow checking, contracts, refcounted heap memory freed at scope exit,
-`if`/`while`/`for`/`match`, casts, ownership (move) checking,
-contracts checked at run time, bounds-checked indexing, a
-`proved`/`runtime-checked` contract report, and two backends: a tree-walking
-interpreter (the reference semantics) and a C code generator that produces
-native binaries running at 1.0-1.1x of hand-written C `-O2` on the benchmark
-suite.
+- **Language**: functions, `struct`s, `enum`s with payloads and `match`
+  (variant, literal and wildcard patterns), generics (functions, structs,
+  enums, inherent and trait impls), traits with default methods and bounds,
+  closures, tuples, fixed-size arrays, heap `Buffer<T>`/`Vec<T>`, reference
+  parameters (`&T`, `&mut T`) with lexical + NLL borrow checking, references
+  in struct fields, `dyn Trait` objects (`&dyn Trait`, `&mut dyn Trait`),
+  `for i in 0..n` and `for x in v`, structural equality, `String`/`str`,
+  modules and packages (`krait.toml` with path dependencies and `[link]`),
+  contracts (`requires`/`ensures`) with loop invariants.
+- **Heap memory**: reference-counted, deterministically dropped at scope exit,
+  on assignment and on return, including expression temporaries.
+- **Backends**: a tree-walking interpreter (the reference semantics) and a C11
+  code generator producing native binaries. Both must print identical output;
+  ~1000+ random programs are fuzzed against each other.
+- **Optimizations**: bounds-check and overflow-check elimination from proved
+  ranges; `--memoize` (purity-driven memoization of recursive functions) and
+  `--parallel` (automatic parallelization of provably independent loops) - the
+  semantic optimizations a C compiler cannot do.
+- **Assurance**: static contract proving (interval analysis, loop invariants,
+  modular preconditions, Fourier-Motzkin linear prover), `[proved: constant|
+interval|linear]` reports, `--json` diagnostics with stable codes.
+- **Tooling**: `krait fmt`, `krait lsp`, `krait test`, `krait doc`,
+  `krait bind` (generate `extern fn` declarations from a C header),
+  `krait check --watch`, `krait new`.
+- **C interop**: `extern fn`, `extern struct`, `CStr`, `Ptr`, callbacks,
+  `[link] libs` / `--link`, `--target`/`--static`; sqlite3 bound and run.
+- **Targets**: macOS arm64 native; Linux/aarch64 verified in a container;
+  x86_64 builds.
 
-The C backend also does two optimisations a C compiler cannot: `--memoize`
-caches pure recursive functions (purity is provable because there is no
-global mutable state) and `--parallel` runs provably independent loops on
-several threads.
+## Documentation
 
-Next: string library, compile-time contract proving (interval analysis),
-generics, modules, and aggregate printing in the C backend.
+| Document | What it covers |
+|---|---|
+| [docs/GUIDE.md](docs/GUIDE.md) | A tutorial: from hello world to closures, modules, std and calling C |
+| [docs/STDLIB.md](docs/STDLIB.md) | Every standard library function and builtin |
+| [docs/CLI.md](docs/CLI.md) | Every command, flag, environment variable and exit code |
+| [docs/FFI.md](docs/FFI.md) | How to use existing C libraries, callbacks, `krait bind` |
+| [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | How Krait is fast, benchmark methodology and numbers |
+| [docs/SPEC.md](docs/SPEC.md) | The language reference (grammar, types, semantics, error model) |
+| [docs/SEMANTICS.md](docs/SEMANTICS.md) | Evaluation, traps, analyses and soundness notes |
+| [docs/DEVELOPING.md](docs/DEVELOPING.md) | Compiler architecture, how to add features, tests, invariants |
+| [docs/TRUST.md](docs/TRUST.md) | What is trusted and the known holes |
+| [docs/THESIS.md](docs/THESIS.md) | Positioning against Rattle, with measured numbers |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones M1-M9, what is done and what is blocked |
+| [benchmarks/results.json](benchmarks/results.json) | Machine-readable benchmark results |
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `src/` | The compiler: lexer, parser, checker, interpreter, CLI |
-| `docs/` | [GUIDE.md](docs/GUIDE.md) (tutorial), [SPEC.md](docs/SPEC.md) (reference), [SEMANTICS.md](docs/SEMANTICS.md), [THESIS.md](docs/THESIS.md), [ROADMAP.md](docs/ROADMAP.md) and [TRUST.md](docs/TRUST.md) |
-| `tests/` | `run.sh` plus pass / fail / runtime-fail programs |
-| `examples/` | Small programs, e.g. `wordfreq.kr` (word frequency over a file) |
-| `benchmarks/` | Equal-algorithm programs in Krait, Python and C, plus `bench.py` |
+| `src/` | The compiler: lexer, parser, AST, module loader, monomorphization, checker, range analysis, interpreter, C backend, formatter, LSP, doc generator, C header binder |
+| `std/` | The standard library, written in Krait |
+| `docs/` | The documentation listed above |
+| `tests/` | `run.sh` plus pass/fail/runtime-fail/native programs, fuzzers, LSP test, Linux check |
+| `examples/` | Runnable sample programs |
+| `benchmarks/` | Equal-algorithm Krait/Python/C programs plus `bench.py` and `results.json` |
 
 ## Testing and benchmarks
 
 ```sh
-tests/run.sh                     # the whole suite (both backends, LSP, fmt, ...)
-python3 benchmarks/bench.py     # benchmark table
-tests/linux_check.sh            # compile and run the emitted C on Linux (docker)
+tests/run.sh                     # the whole suite (both backends, LSP, fmt, fuzzers, ...)
+python3 benchmarks/bench.py     # benchmark table; writes benchmarks/results.json
+tests/linux_check.sh            # compile and run the emitted C on Linux/aarch64 (docker)
+python3 tests/fuzz.py --runs 100     # random differential fuzzing
+python3 tests/prove_fuzz.py --runs 100   # prover soundness fuzzing
 ```
+
+Latest snapshot: `tests/run.sh` passes 322 checks, the Linux container check
+matches 67/67 programs, the differential fuzzer agrees, and the native build is
+at hand-written C `-O2` parity (1.0x) with the default checked build except
+`fib` at 1.4x, and faster than C with `--memoize --parallel` (0.1x `fib`, 0.4x
+`mandelbrot`). `krait check` takes about 2.5 ms.

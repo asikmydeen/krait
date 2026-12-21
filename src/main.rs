@@ -21,10 +21,14 @@ use interp::{ErrorKind, Interp, RunOptions, RuntimeError};
 use std::process::ExitCode;
 use std::time::Instant;
 
+const VERSION: &str = "krait 0.1.0";
+
 const USAGE: &str = "\
 Krait 0.1 - a fast-compiling systems language with checkable contracts
 
 usage:
+  krait help                              show this message
+  krait version                           print the version
   krait new <dir>                       create a package (krait.toml + src/main.kr)
   krait run [<file.kr>] [--no-check] [--stats]
   krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
@@ -47,6 +51,14 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let cmd = args[0].clone();
+    if cmd == "help" || cmd == "--help" || cmd == "-h" {
+        print!("{}", USAGE);
+        return ExitCode::SUCCESS;
+    }
+    if cmd == "version" || cmd == "--version" || cmd == "-V" {
+        println!("{}", VERSION);
+        return ExitCode::SUCCESS;
+    }
     if cmd == "lsp" {
         return lsp::run();
     }

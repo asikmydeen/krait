@@ -1,0 +1,219 @@
+# Performance: how Krait is fast, and the numbers
+
+Krait is fast in two different places: compiling, and running.
+
+## 1. Compile speed
+
+- **Single small binary, no build system.** The compiler is a Rust program with
+  no third-party dependencies. There is no package manager, no build graph, no
+  incremental database: `krait check file.kr` runs the whole pipeline in one
+  process.
+- **Pipeline order**: lex -> parse -> module load and name resolution ->
+  `impl` desugaring -> monomorphization -> checking -> (interpreter or C codegen).
+  Each stage is a straightforward pass over the AST.
+- **Measured**: `krait check benchmarks/sieve.kr` takes **~2.5 ms** end to end
+  (process start included), as reported by `benchmarks/bench.py`:
+  `compile_check_seconds`.
+- **Watch mode for edit loops**: `krait check --watch file.kr` re-checks on change and
+  reports edit-to-diagnostic latency; measured on this machine at **~7.6 ms**
+  (dominated by the 20 ms poll interval; the check itself is 0.08-0.2 ms for a
+  small file).
+
+For comparison, Rattle's published README says bootstrapping its compiler takes
+4-6 hours on 12 cores / 32 GiB and its incremental target is under 100 ms.
+These numbers are not measured against each other here (Rattle only runs on
+x86-64 Linux), but the order of magnitude of Krait's compile step is
+milliseconds.
+
+## 2. Run-time speed
+
+### The backend
+
+`krait build` emits C11 and hands it to the system C compiler at `-O2` by
+default. That means Krait inherits the C compiler's optimizations (inlining,
+register allocation, vectorization) for free, and the generated C maps Krait
+values directly to C values:
+
+- integers and floats -> `int64_t`/`uint64_t`/`double` (no boxing)
+- structs/arrays -> C structs (value semantics = C struct assignment)
+- enums -> tag + union
+- `Vec<T>` -> struct with a heap `Buffer<T>`
+- strings -> `{char*, len, cap}` with a refcount header
+
+`--opt-level 3 --native --lto` are available when you want more from the C
+compiler; in the benchmark suite they did not beat `-O2` by more than noise, so
+the default stays portable `-O2`.
+
+### Checked by default, and at C parity
+
+The default build keeps bounds checks, overflow checks and contract checks. The
+range analysis (`src/range.rs`) removes the checks it can prove unnecessary:
+
+- **Bounds-check elimination**: if an index's interval lies inside the array's
+  static length, no bounds check is emitted. `tests/pass/bounds.kr` compiles to
+  zero bounds checks; an unprovable index keeps its check.
+- **Overflow-check elimination**: if an arithmetic operation's result interval is
+  exact and bounded, plain C arithmetic is emitted instead of the checked
+  helper. `tests/pass/checked_arith.kr` compiles to zero overflow or bounds
+  helpers.
+- **Loop invariants** (`while c invariant { P }`) let the analysis prove
+  properties about loops, and therefore about contracts on loop results.
+
+The measured cost of keeping the remaining checks: see the table below - on the
+benchmark suite the checked build is at C parity except for the call-heavy
+`fib` benchmark (1.4x), whose assembly has exactly one extra branch-on-overflow
+per call (the C version omits that check and would have undefined behaviour if
+it ever overflowed).
+
+`--no-check` removes checks (and adds `-fwrapv` so signed overflow wraps
+instead of being undefined); it is for benchmarks and trusted input only.
+
+### Semantic optimizations a C compiler cannot do
+
+Krait knows its own semantics - no global mutable state, no pointer aliasing,
+functions that do not print are deterministic - so the native build can do
+things a C compiler cannot:
+
+**Purity-driven memoization (`--memoize`)**. A function is memoized when it is
+pure (never prints, reads files or env, calls an impure function), self-recursive,
+takes 1-4 integer/bool parameters, returns an integer/bool, and has no
+contracts. Purity is provable because Krait has no global mutable state. Each
+memoized function gets a 4096-entry direct-mapped cache keyed by all parameters
+(exact key comparison, so collisions recompute, never return a wrong value).
+
+```krait
+fn fib(n: i64) -> i64 {
+    if n < 2 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn main() {
+    println(fib(35));
+}
+```
+
+With `--memoize`, `fib(35)` drops from 15.3 ms to 1.8 ms (best of 3 runs) - about
+10x faster than the C version of the same algorithm.
+
+**Auto-parallelization (`--parallel`)**. A `while` loop is split across pthreads when
+the analysis proves it independent:
+
+- the condition is `i < bound` with `i` an integer local,
+- `i` is written exactly once in the body, as `i = i + 1`,
+- every other written variable is declared inside the loop body, or is an
+  integer reduction `acc = acc <op> e` with `+ * & |`, where every read of
+  `acc` is inside such a statement,
+- writes `a[i] = v` (and `a[i] = a[i] + ...`) are allowed when `a` is a
+  `&mut` array or `Buffer`, `i` is the induction variable, and no other access
+  to `a` exists,
+- there are no effects (`print`, I/O, `exec`, `spawn`, calls through function
+  values), no `break`/`continue`/`return`, no shadowing of outer names, and no
+  owning values captured.
+
+Anything the analysis cannot prove runs serially. The thread count is
+`KRAIT_THREADS` or the online CPU count (max 64). Loops with fewer than 64
+iterations run serially.
+
+Measured scaling on a 4096x4096 mandelbrot (512x512 is the benchmark), best of 5:
+
+| threads | time | speedup |
+|---|---|---|
+| 1 | 272.3 ms | 1.00x |
+| 2 | 144.8 ms | 1.87x |
+| 4 | 108.7 ms | 2.50x |
+| 8 | 64.8 ms | 4.19x |
+| 16 | 37.9 ms | 7.17x |
+
+against 272.5 ms for the C `-O2` version. The test machine (Apple M5 Max) has 6
+performance and 12 efficiency cores, which is why 16 threads give 7.2x rather
+than 16x.
+
+**Contract proving** does not make programs faster by itself, but proved
+clauses are exactly the checks that can be removed.
+
+### Interpreter speed
+
+The tree-walking interpreter (`krait run`) is the reference semantics, used for
+testing and fast iteration. It is roughly 30-280x slower than C: `fib(35)` takes
+about 4 s, `loop_sum` about 2 s. It has had modest optimization work (flat
+slot-stack environments with borrowed names, no per-call allocation for
+environments, FNV hashing for name maps); the native backend is the fast path.
+
+## 3. Benchmarks
+
+### Methodology
+
+`benchmarks/bench.py` runs each benchmark in equal-algorithm implementations in
+Krait (interpreter, checked native, fast native, optimized native), Python 3 and
+C:
+
+- every implementation must print **the same result** - a benchmark that
+  disagrees is reported as a mismatch and never counted;
+- one warm-up run, then `--runs N` timed runs (default 3), taking the **best**
+  time;
+- process startup is included in every time (fair across implementations);
+- results are written to `benchmarks/results.json` with a timestamp and platform
+  string.
+
+### The benchmarks
+
+| Benchmark | Workload | What it stresses |
+|---|---|---|
+| `fib` | recursive `fib(35)` | function calls |
+| `loop_sum` | 20,000,000 iterations of an LCG `x = (x * 31 + 7) % 1000003` | loop and branch overhead, integer arithmetic |
+| `mandelbrot` | 512x512 grid, 50 iterations | floating point |
+| `sieve` | sieve of Eratosthenes to 4,000,000 | array access and writes |
+
+### Results
+
+Best of 3 runs, `benchmarks/results.json` (Darwin arm64, Apple M5 Max);
+`chk` is the default checked native build, `fast` is `--no-check`, `opt` is
+checked with `--memoize --parallel`:
+
+```
+benchmark    krait(interp)  kraitc-chk   kraitc(fast)  kraitc-opt   python      c
+fib               4.0421s      0.0228s       0.0153s      0.0018s    1.0612s   0.0156s
+loop_sum          2.1634s      0.0638s       0.0662s      0.0652s    1.0203s   0.0638s
+mandelbrot        1.8189s      0.0067s       0.0065s      0.0025s    0.8553s   0.0063s
+sieve              1.6181s      0.0098s       0.0092s      0.0091s    0.7165s   0.0091s
+
+compile latency (krait check benchmarks/sieve.kr): 2.5 ms
+```
+
+Ratios to C:
+
+| Benchmark | checked/C | fast/C | optimized/C |
+|---|---|---|---|
+| `fib` | 1.4x | 1.0x | 0.1x (10x faster) |
+| `loop_sum` | 1.0x | 1.04x | 1.02x |
+| `mandelbrot` | 1.06x | 1.03x | 0.4x (2.5x faster) |
+| `sieve` | 1.08x | 1.01x | 1.0x |
+
+### How to run and add benchmarks
+
+```sh
+cargo build --release
+python3 benchmarks/bench.py                 # all benchmarks, 3 runs
+python3 benchmarks/bench.py --runs 5 --json /tmp/results.json
+python3 benchmarks/bench.py fib sieve
+```
+
+To add a benchmark, create `benchmarks/<name>.kr`, `<name>.py` and `<name>.c`
+that implement the same algorithm and print the same value, add `<name>` to
+`BENCHES` in `benchmarks/bench.py`, and run it.
+Keep the workload long enough that process startup is negligible, and
+make sure the result cannot be constant-folded by the C compiler (the original
+`loop_sum` was, until an LCG dependency chain was used).
+
+## 4. Where the speed claims stop
+
+- The C backend inherits the C compiler's quality; it is not a novel code
+  generator.
+- Optimized results rely on `--memoize --parallel`; plain Krait is at C parity
+  (checked) or better only on `fib` with memoization.
+- Rattle's own README claims a verified O3 backend "competitive with LLVM O3".
+That has not been measured against Krait here, because Rattle requires
+x86-64 Linux and a multi-hour bootstrap to build.
+- The interpreter is not fast; it is the semantics oracle.

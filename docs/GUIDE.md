@@ -247,6 +247,64 @@ fn main() {
 
 While a value is borrowed, it cannot be read, written or borrowed again. A
 `&mut` borrow may not overlap another use of the same variable in one call.
+Borrows end at the last use of the reference variable (NLL-style), so `y` is
+usable again as soon as `r` is not used any more:
+
+```krait
+fn main() {
+    let mut y = 10;
+    let s = &mut y;
+    s = s + 5;
+    println(s);      // 15
+    println(y);      // 15: the borrow ended at s's last use
+    y = y + 1;
+    println(y);      // 16
+}
+```
+
+Struct fields can hold references too, with the borrow lasting for the
+enclosing scope:
+
+```krait
+struct Acc {
+    total: &mut i64,
+}
+
+impl Acc {
+    fn add(&mut self, x: i64) {
+        self.total = self.total + x;
+    }
+}
+
+fn main() {
+    let mut total = 0;
+    {
+        let mut acc = Acc { total: &mut total };
+        acc.add(10);
+        acc.add(5);
+    }
+    println(total);   // 15
+}
+```
+
+## Tuples
+
+Tuples group values of different types; fields are `.0`, `.1`, and `let (a, b) = ...` destructures:
+
+```krait
+fn divmod(a: i64, b: i64) -> (i64, i64) {
+    return (a / b, a % b);
+}
+
+fn main() {
+    let (q, r) = divmod(17, 5);
+    println(q);      // 3
+    println(r);      // 2
+    let t = (true, 2.5);
+    println(t.0);
+    println(t.1);
+}
+```
 
 ## Generics
 
@@ -575,7 +633,26 @@ not prevent data races.
 
 ## Where to go next
 
-- `SPEC.md` - the precise language reference.
-- `THESIS.md` - how Krait compares with Rattle, with measured numbers.
-- `TRUST.md` - what is trusted, and the known holes.
-- `ROADMAP.md` - what is done and what is planned.
+- [SPEC.md](SPEC.md) - the precise language reference.
+- [STDLIB.md](STDLIB.md) - every standard library function and builtin.
+- [CLI.md](CLI.md) - every command, flag, environment variable and exit code.
+- [FFI.md](FFI.md) - using existing C libraries, callbacks, `krait bind`.
+- [PERFORMANCE.md](PERFORMANCE.md) - how Krait is fast and the benchmark numbers.
+- [SEMANTICS.md](SEMANTICS.md) - evaluation, traps, analyses and soundness notes.
+- [DEVELOPING.md](DEVELOPING.md) - compiler architecture and how to extend it.
+- [THESIS.md](THESIS.md) - how Krait compares with Rattle, with measured numbers.
+- [TRUST.md](TRUST.md) - what is trusted, and the known holes.
+- [ROADMAP.md](ROADMAP.md) - what is done and what is planned.
+
+## Examples
+
+Runnable programs live in `examples/`:
+
+```sh
+krait run examples/hello.kr
+krait run examples/fib.kr
+krait run examples/closures.kr
+krait run examples/json.kr
+krait run examples/threads.kr
+krait run examples/wordfreq.kr examples/sample.txt
+```

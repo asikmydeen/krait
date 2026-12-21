@@ -1,0 +1,22 @@
+// Recursive fibonacci, showing contracts and memoization friendliness.
+//
+//   krait run examples/fib.kr
+//   krait build examples/fib.kr -o fib --memoize && ./fib
+
+fn fib(n: i64) -> i64
+    requires { n >= 0 }
+    ensures { result >= 0 }
+{
+    if n < 2 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn main() {
+    let mut i = 0;
+    while i <= 10 {
+        println(fib(i));
+        i = i + 1;
+    }
+}

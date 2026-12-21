@@ -1,0 +1,4 @@
+// The smallest Krait program.
+fn main() {
+    println("hello, krait");
+}

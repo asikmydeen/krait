@@ -351,6 +351,17 @@ Progress:
   functions, so the `&&`/`||` right-hand side no longer leaks while still
   evaluating only when needed.
 
+- Documentation set completed: `docs/GUIDE.md` (tutorial), `docs/SPEC.md`
+  (language reference), `docs/STDLIB.md` (standard library and builtins),
+  `docs/CLI.md` (commands, flags, env vars, exit codes), `docs/FFI.md`
+  (existing C libraries, callbacks, `krait bind`), `docs/PERFORMANCE.md`
+  (compile speed, runtime speed, benchmark methodology and numbers),
+  `docs/SEMANTICS.md`, `docs/TRUST.md`, `docs/THESIS.md`, `docs/ROADMAP.md`
+  and `docs/DEVELOPING.md` (compiler architecture, recipes for adding
+  features, invariants, testing).
+All runnable snippets in the docs are compiled by
+`tests/guide_check.py`.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that
