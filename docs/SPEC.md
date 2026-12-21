@@ -435,12 +435,17 @@ fn f(x: i64) -> i64
   constant evaluation, the range analysis (intervals with path refinement and
   loop invariants) or a small linear-arithmetic prover shows it holds on every
   return path; `requires` clauses are assumed by the analysis.
-- The linear prover checks whether the assumptions (intervals, `a <= b`
-  facts, branch conditions) together with the negation of a clause are
+- The linear prover checks whether the assumptions (intervals, `a <= b` and
+  `a < b` facts, branch conditions) together with the negation of a clause are
   infeasible over the rationals by Fourier-Motzkin elimination. Rational
   infeasibility implies integer infeasibility, so its proofs are sound; when
   it cannot decide, the clause stays `runtime-checked`. It handles goals such
-  as `result == a + b`, `result >= b` given `a >= 0`, or `a + b == b + a`.
+  as `result == a + b`, `result >= b` given `a >= 0`, `b >= a + 1` given
+  `a < b`, or `a + b == b + a`.
+- Integer refinements: `x < y` is recorded as the strict fact `x < y` (i.e.
+  `x <= y - 1`), and refining `x != 0` tightens an interval that touches
+  zero (`x >= 0 && x != 0` becomes `x >= 1`). Non-strict assumptions never
+  prove strict conclusions.
 - **Modular preconditions**: at each call to a function with `requires`, the
   compiler checks the precondition against the caller's abstract state. It
   reports a `caller -> callee call` obligation in `krait contracts`: `proved`

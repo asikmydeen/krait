@@ -375,6 +375,46 @@ if [ "$lin_proved" -ne 1 ] || [ "$lin_ge" -ne 1 ] || [ "$lin_comm" -ne 1 ] || [ 
     fail=$((fail + 1))
 fi
 
+# Integer-aware proving: strict facts imply strict conclusions, x >= 0 && x != 0
+# tightens to x >= 1, and non-strict assumptions do NOT prove strict conclusions.
+total=$((total + 1))
+intrep=$("$BIN" contracts tests/pass/integer_contracts.kr 2>&1)
+a1=$(printf '%s\n' "$intrep" | grep -c 'ensures      b >= a + 1  \[proved: linear\]')
+a2=$(printf '%s\n' "$intrep" | grep -c 'ensures      result != 0  \[proved: linear\]')
+a3=$(printf '%s\n' "$intrep" | grep -c 'ensures      x >= 1  \[proved: interval\]')
+if [ "$a1" -ne 1 ] || [ "$a2" -ne 1 ] || [ "$a3" -ne 1 ]; then
+    echo "FAIL (integer contract proving: strict=$a1 nonzero=$a2 atleast=$a3)"
+    printf '%s\n' "$intrep" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+total=$((total + 1))
+cat > "$TMP/nonstrict.kr" <<'KR'
+fn f(a: i64, b: i64) -> i64
+    requires { a <= b }
+    ensures { b >= a + 1 }
+{
+    return 0;
+}
+
+fn g(x: i64) -> i64
+    requires { x >= 0 }
+    ensures { x >= 1 }
+{
+    return x;
+}
+
+fn main() {
+    println(f(1, 2));
+    println(g(3));
+}
+KR
+nonstrict=$("$BIN" contracts "$TMP/nonstrict.kr" 2>&1 | grep -c '\[proved')
+if [ "$nonstrict" -ne 2 ]; then
+    echo "FAIL (non-strict assumptions must not prove strict conclusions; proved lines: $nonstrict)"
+    "$BIN" contracts "$TMP/nonstrict.kr" 2>&1 | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
 # Modular preconditions: calls whose preconditions are proved are reported, and
 # a call with a provably false precondition is a compile error.
 total=$((total + 1))

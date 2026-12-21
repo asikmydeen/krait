@@ -83,7 +83,9 @@ An interval abstract interpretation over `i64`:
   endpoints would overflow becomes "any value" (top), so nothing false is
   derived from overflow;
 - branch conditions refine the state (`x < 0` makes `x <= -1` on the taken
-  path, and so on); a branch that always returns does not widen the join;
+  path, and so on); strict comparisons between variables are kept as strict
+  relations (`a < b` means `a - b + 1 <= 0`), and `x != 0` tightens an interval
+  that touches zero; a branch that always returns does not widen the join;
 - a loop widens every variable its body writes to "any value", re-applies the
   lower bound of an ascending induction counter, assumes the loop invariants,
   and refines by the condition;

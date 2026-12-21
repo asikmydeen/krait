@@ -430,6 +430,12 @@ Progress:
       `requires { a >= 0 }`, `a + b == b + a`, `0 - (0 - x) == x` -
       tests/pass/linear_contracts.kr. A merely unprovable clause stays
       runtime-checked.
+- [x] Integer-aware refinement: strict relational facts (`a < b` implies
+      `a - b + 1 <= 0`), tight intervals from `x != 0` (`x >= 0 && x != 0`
+      gives `x >= 1`), and huge interval bounds skipped by the linear prover
+      so they cannot overflow it (they made `b >= a + 1` from `a < b` fail
+      before). Non-strict assumptions never prove strict conclusions.
+      tests/pass/integer_contracts.kr plus a non-strict negative check.
 - [x] Prover soundness fuzzer (`tests/prove_fuzz.py`): generates random
       functions with contracts, asks `krait contracts --json` which clauses are
       reported `proved`, then compiles and runs the program on random inputs and

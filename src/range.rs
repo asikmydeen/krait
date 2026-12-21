@@ -225,6 +225,8 @@ struct State {
     notzero: HashSet<String>,
     /// `a <= b` between variables, e.g. from `requires { lo <= hi }`.
     le_facts: HashSet<(String, String)>,
+    /// `a < b` between variables (strict, so `a <= b - 1` over the integers).
+    lt_facts: HashSet<(String, String)>,
     /// Known types, used for array lengths and bounds proofs.
     types: HashMap<String, Type>,
 }
@@ -248,6 +250,7 @@ impl State {
         // widening.
         if !Interval::subset(i, old) {
             self.le_facts.retain(|(a, b)| a != name && b != name);
+            self.lt_facts.retain(|(a, b)| a != name && b != name);
         }
     }
 
@@ -257,6 +260,10 @@ impl State {
 
     fn fact_le(&self, a: &str, b: &str) -> bool {
         a == b || self.le_facts.contains(&(a.to_string(), b.to_string()))
+    }
+
+    fn fact_lt(&self, a: &str, b: &str) -> bool {
+        self.lt_facts.contains(&(a.to_string(), b.to_string()))
     }
 
     fn merge(a: &State, b: &State) -> State {
@@ -274,6 +281,9 @@ impl State {
         }
         for f in a.le_facts.intersection(&b.le_facts) {
             out.le_facts.insert(f.clone());
+        }
+        for f in a.lt_facts.intersection(&b.lt_facts) {
+            out.lt_facts.insert(f.clone());
         }
         for (n, t) in &a.types {
             if b.types.get(n) == Some(t) {
@@ -570,6 +580,11 @@ impl Analyzer {
                                 return Truth::True;
                             }
                         }
+                        (Some(x), Some(y), BinOp::Lt) => {
+                            if st.fact_lt(x, y) {
+                                return Truth::True;
+                            }
+                        }
                         (Some(x), Some(y), BinOp::Ge) => {
                             if st.fact_le(y, x) {
                                 return Truth::True;
@@ -639,16 +654,26 @@ impl Analyzer {
             other => (other, l, r, li, ri),
         };
         if let (Some(x), Some(y)) = (name_of(l), name_of(r)) {
+            let xy = (x.to_string(), y.to_string());
+            let yx = (y.to_string(), x.to_string());
             match (op, want) {
-                (BinOp::Lt | BinOp::Le, true) => {
-                    st.le_facts.insert((x.to_string(), y.to_string()));
+                (BinOp::Lt, true) => {
+                    st.lt_facts.insert(xy);
                 }
-                (BinOp::Lt | BinOp::Le, false) => {
-                    st.le_facts.insert((y.to_string(), x.to_string()));
+                (BinOp::Le, true) => {
+                    st.le_facts.insert(xy);
+                }
+                (BinOp::Lt, false) => {
+                    // !(x < y) is x >= y
+                    st.le_facts.insert(yx);
+                }
+                (BinOp::Le, false) => {
+                    // !(x <= y) is x > y
+                    st.lt_facts.insert(yx);
                 }
                 (BinOp::Eq, true) => {
-                    st.le_facts.insert((x.to_string(), y.to_string()));
-                    st.le_facts.insert((y.to_string(), x.to_string()));
+                    st.le_facts.insert(xy);
+                    st.le_facts.insert(yx);
                 }
                 _ => {}
             }
@@ -688,6 +713,21 @@ impl Analyzer {
                     if one == Interval::singleton(0) {
                         if let Some(n) = name_of(other) {
                             st.notzero.insert(n.to_string());
+                            // Excluding zero tightens an interval that starts or
+                            // ends at zero: [0, hi] becomes [1, hi], [lo, 0]
+                            // becomes [lo, -1].
+                            let cur = st.get(n);
+                            let mut lo = cur.lo;
+                            let mut hi = cur.hi;
+                            if cur.lo == Bound::Int(0) && cur.hi != Bound::Int(0) {
+                                lo = Bound::Int(1);
+                            }
+                            if cur.hi == Bound::Int(0) && cur.lo != Bound::Int(0) {
+                                hi = Bound::Int(-1);
+                            }
+                            if lo != cur.lo || hi != cur.hi {
+                                st.set(n, Interval { lo, hi });
+                            }
                         }
                     }
                 }
@@ -1344,18 +1384,25 @@ fn lin_from_expr(e: &Expr) -> Option<Lin> {
 /// Linear inequalities (`Lin <= 0`) that hold in this state.
 fn linear_assumptions(st: &State) -> Vec<Lin> {
     let mut out = Vec::new();
+    // Huge bounds (from interval refinement near i64::MIN/MAX) are skipped:
+    // they are useless for proofs and only risk coefficient overflow.
+    const MAX_ASSUMPTION: i64 = 1 << 40;
     for (name, iv) in &st.vars {
         if let Bound::Int(lo) = iv.lo {
-            // name >= lo  <=>  lo - name <= 0
-            let mut coeffs = std::collections::BTreeMap::new();
-            coeffs.insert(name.clone(), -1i128);
-            out.push(Lin { constant: lo as i128, coeffs });
+            if lo.abs() <= MAX_ASSUMPTION {
+                // name >= lo  <=>  lo - name <= 0
+                let mut coeffs = std::collections::BTreeMap::new();
+                coeffs.insert(name.clone(), -1i128);
+                out.push(Lin { constant: lo as i128, coeffs });
+            }
         }
         if let Bound::Int(hi) = iv.hi {
-            // name <= hi  <=>  name - hi <= 0
-            let mut coeffs = std::collections::BTreeMap::new();
-            coeffs.insert(name.clone(), 1i128);
-            out.push(Lin { constant: -(hi as i128), coeffs });
+            if hi.abs() <= MAX_ASSUMPTION {
+                // name <= hi  <=>  name - hi <= 0
+                let mut coeffs = std::collections::BTreeMap::new();
+                coeffs.insert(name.clone(), 1i128);
+                out.push(Lin { constant: -(hi as i128), coeffs });
+            }
         }
     }
     for (a, b) in &st.le_facts {
@@ -1366,6 +1413,13 @@ fn linear_assumptions(st: &State) -> Vec<Lin> {
         coeffs.insert(a.clone(), 1i128);
         coeffs.insert(b.clone(), -1i128);
         out.push(Lin { constant: 0, coeffs });
+    }
+    // a < b over the integers is a - b + 1 <= 0
+    for (a, b) in &st.lt_facts {
+        let mut coeffs = std::collections::BTreeMap::new();
+        coeffs.insert(a.clone(), 1i128);
+        coeffs.insert(b.clone(), -1i128);
+        out.push(Lin { constant: 1, coeffs });
     }
     out
 }
