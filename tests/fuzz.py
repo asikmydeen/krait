@@ -250,6 +250,62 @@ def gen_map_program(rng):
     return "\n".join(lines) + "\n"
 
 
+def gen_print_program(rng):
+    """Aggregate printing: arrays, structs and enums must render identically."""
+    k = rng.randint(0, 9)
+    lines = [
+        "struct P {",
+        "    a: i64,",
+        "    b: bool,",
+        "}",
+        "",
+        "enum E {",
+        "    X,",
+        "    Y(i64),",
+        "}",
+        "",
+        "fn main() {",
+        "    let arr = [%d, %d, %d];" % (k, k + 1, k + 2),
+        "    println(arr);",
+        "    println(P { a: %d, b: %s });" % (k, "true" if rng.random() < 0.5 else "false"),
+        "    println(E::X);",
+        "    println(E::Y(%d));" % k,
+        "    let grid = [[%d, 2], [3, 4]];" % k,
+        "    println(grid);",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def gen_nested_generic_program(rng):
+    """Nested generic structs through a generic function."""
+    lines = [
+        "struct Pair<A, B> {",
+        "    first: A,",
+        "    second: B,",
+        "}",
+        "",
+        "struct Wrap<T> {",
+        "    inner: T,",
+        "}",
+        "",
+        "fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {",
+        "    return Pair<B, A> { first: p.second, second: p.first };",
+        "}",
+        "",
+        "fn main() {",
+        "    let p = Pair<i64, bool> { first: %d, second: true };" % rng.randint(0, 9),
+        "    let q = swap<i64, bool>(p);",
+        "    println(q.first);",
+        "    println(q.second);",
+        "    let w = Wrap<Pair<bool, i64>> { inner: q };",
+        "    println(w.inner.first);",
+        "    println(w.inner.second);",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def gen_program(rng):
     roll = rng.random()
     if roll < 0.25:
@@ -264,9 +320,13 @@ def gen_program(rng):
         return gen_ref_program(rng)
     if roll < 0.9:
         return gen_buffer_program(rng)
-    if roll < 0.95:
+    if roll < 0.9:
         return gen_higher_order_program(rng)
-    return gen_map_program(rng)
+    if roll < 0.95:
+        return gen_map_program(rng)
+    if roll < 0.98:
+        return gen_print_program(rng)
+    return gen_nested_generic_program(rng)
     n = rng.randint(1, 6)
     lines = ["fn main() {"]
     lines.append("    let mut acc = %d;" % rng.randint(0, 5))
