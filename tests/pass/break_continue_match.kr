@@ -1,0 +1,22 @@
+// break / continue inside a match inside a loop must target the loop.
+fn main() {
+    let mut i = 0;
+    let mut sum = 0;
+    while i < 8 {
+        match i {
+            2 => {
+                i += 1;
+                continue;
+            }
+            5 => {
+                break;
+            }
+            _ => {
+                sum += i;
+            }
+        }
+        i += 1;
+    }
+    println(sum);
+    println(i);
+}

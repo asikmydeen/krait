@@ -378,6 +378,10 @@ All runnable snippets in the docs are compiled by
   `trim_end`, `Vec<T>::slice`, `Map::keys` / `values`
   (tests/pass/std_helpers.kr), and two extra differential fuzzer templates
   (or-patterns, Vec indexing/compound assignment).
+- `if let` and `while let` pattern-matching statements (parser-desugared to
+  `match`), plus a fix so `break`/`continue` inside a `match` inside a loop
+  target the loop and drop loop-body locals - tests/pass/if_let.kr,
+  tests/pass/break_continue_match.kr; new fuzzer template.
 - Or-patterns in `match`: `A(x) | B(x) => ...`, `1 | 3 | 5 => ...`,
   `"yes" | "true" => ...` (the checker requires identical binding names and
   types across alternatives; both backends agree) - tests/pass/or_patterns.kr.

@@ -100,8 +100,34 @@ fn main() {
 }
 ```
 
-`break` and `continue` work in `while` and `for` loops. `for` is sugar for a
+`break` and `continue` work in `while` and `for` loops, including from inside a
+`match` arm. `for` is sugar for a
 `while` loop, so it parallelizes and proves like one.
+
+`if let` and `while let` match a pattern directly:
+
+```krait
+mod std;
+use std::result::Maybe;
+
+fn positive(n: i64) -> Maybe<i64> {
+    if n > 0 {
+        return Maybe::Yes<i64>(n);
+    }
+    return Maybe::No<i64>();
+}
+
+fn main() {
+    if let Maybe::Yes(v) = positive(5) {
+        println(v);
+    }
+    let mut i = 2;
+    while let Maybe::Yes(v) = positive(i) {
+        println(v);
+        i -= 1;
+    }
+}
+```
 
 A `while` loop can state invariants that the compiler proves by induction, so
 contracts about loop results can be proved statically:

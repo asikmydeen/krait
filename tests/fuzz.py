@@ -580,9 +580,47 @@ def gen_vec_index_program(rng):
     return "\n".join(lines) + "\n"
 
 
+def gen_if_let_program(rng):
+    """if let / while let over a payload enum."""
+    lines = [
+        "enum Boxed {",
+        "    Full(i64),",
+        "    Empty,",
+        "}",
+        "",
+        "fn make(n: i64, limit: i64) -> Boxed {",
+        "    if n < limit && n % 2 == 0 {",
+        "        return Boxed::Full(n);",
+        "    }",
+        "    return Boxed::Empty;",
+        "}",
+        "",
+        "fn main() {",
+        "    let mut total = 0;",
+        "    let mut i = 0;",
+        "    while i < %d {" % rng.randint(2, 8),
+        "        if let Boxed::Full(v) = make(i, 100) {",
+        "            total += v;",
+        "        } else {",
+        "            total -= 1;",
+        "        }",
+        "        i += 1;",
+        "    }",
+        "    println(total);",
+        "    let mut next = 0;",
+        "    while let Boxed::Full(v) = make(next, %d) {" % rng.randint(2, 10),
+        "        total += v;",
+        "        next += 2;",
+        "    }",
+        "    println(total);",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 TEMPLATES = [
-    (0.13, gen_arith_program),
-    (0.15, gen_struct_program),
+    (0.12, gen_arith_program),
+    (0.14, gen_struct_program),
     (0.13, gen_enum_program),
     (0.08, gen_closure_program),
     (0.08, gen_string_program),
@@ -598,6 +636,7 @@ TEMPLATES = [
     (0.02, gen_string_methods_program),
     (0.02, gen_or_pattern_program),
     (0.02, gen_vec_index_program),
+    (0.02, gen_if_let_program),
 ]
 
 

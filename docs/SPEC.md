@@ -352,8 +352,43 @@ lvalue += expr;             // also -= *= /= %= : sugar for lvalue = lvalue <op>
 expr;
 return [expr];
 if expr block [else (block | ifStmt)]
+if let pattern = expr block [else (block | ifStmt)]
 while expr block         // break / continue allowed inside
+while let pattern = expr block
 { ... }                  // nested block
+```
+
+`if let` and `while let` are desugared by the parser into `match`:
+
+- `if let P = e { A } else { B }` is `match e { P => A, _ => B }` (the
+  trailing `_` arm is omitted when `P` is `_`).
+- `while let P = e { A }` is `while true { match e { P => A, _ => { break; } } }`,
+  so `e` is re-evaluated on every iteration and `break`/`continue` work inside
+  the body.
+- `P` is any match pattern (variant, literal, `_`, or alternatives with `|`).
+  Bindings made by `P` are available in the block.
+
+```krait
+mod std;
+use std::result::Maybe;
+
+fn maybe_positive(n: i64) -> Maybe<i64> {
+    if n > 0 {
+        return Maybe::Yes<i64>(n);
+    }
+    return Maybe::No<i64>();
+}
+
+fn main() {
+    if let Maybe::Yes(v) = maybe_positive(5) {
+        println(v);
+    }
+    let mut i = 3;
+    while let Maybe::Yes(v) = maybe_positive(i) {
+        println(v);
+        i -= 1;
+    }
+}
 ```
 
 Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) is desugared by the parser

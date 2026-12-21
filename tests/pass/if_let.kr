@@ -1,0 +1,88 @@
+mod std;
+use std::result::Maybe;
+
+fn find(v: &std::vec::Vec<i64>, target: i64) -> Maybe<i64> {
+    let mut i = 0;
+    while i < len(v) {
+        if v[i] == target {
+            return Maybe::Yes<i64>(i);
+        }
+        i += 1;
+    }
+    return Maybe::No<i64>();
+}
+
+fn next_token(text: &String, pos: &mut i64) -> Maybe<String> {
+    if pos >= len(text) {
+        return Maybe::No<String>();
+    }
+    let start = pos;
+    while pos < len(text) && !(str_slice(text, pos, pos + 1) == ",") {
+        pos += 1;
+    }
+    let tok = str_slice(text, start, pos);
+    if pos < len(text) {
+        pos += 1;
+    }
+    return Maybe::Yes<String>(tok);
+}
+
+fn score(n: i64) -> Maybe<i64> {
+    if n > 10 {
+        return Maybe::Yes<i64>(n * 2);
+    }
+    return Maybe::No<i64>();
+}
+
+fn main() {
+    let mut v = std::vec::new<i64>(4, 0);
+    v.push(10);
+    v.push(20);
+    v.push(30);
+
+    if let Maybe::Yes(i) = find(&v, 20) {
+        println(i);
+    } else {
+        println(-1);
+    }
+    if let Maybe::Yes(i) = find(&v, 99) {
+        println(i);
+    } else {
+        println(-1);
+    }
+
+    // literal pattern
+    let x = 0;
+    if let 0 = x {
+        println("zero");
+    } else {
+        println("nonzero");
+    }
+
+    // chained if let / else if let / else
+    let a = 5;
+    let b = 20;
+    if let Maybe::Yes(v1) = score(a) {
+        println(v1);
+    } else if let Maybe::Yes(v2) = score(b) {
+        println(v2);
+    } else {
+        println(0);
+    }
+
+    // while let with continue and break
+    let text = str_from("alpha,,beta,skip,gamma");
+    let mut pos = 0;
+    let mut shown = 0;
+    while let Maybe::Yes(tok) = next_token(&text, &mut pos) {
+        if str_len(tok) == 0 {
+            continue;
+        }
+        if str_eq(tok, str_from("skip")) {
+            break;
+        }
+        println(tok);
+        shown += 1;
+    }
+    println(shown);
+}

@@ -227,6 +227,8 @@ pub struct CGen<'a> {
     protos: String,
     bodies: String,
     locals: Vec<Vec<(String, Type)>>,
+    /// Enclosing loops: (locals depth at entry, hoist-stack depth at entry, id).
+    loop_stack: Vec<(usize, usize, usize)>,
     /// Code to run when a scope ends, before its drops (one list per scope).
     finalizers: Vec<Vec<String>>,
     cur_ret: Type,
@@ -294,6 +296,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         protos: String::new(),
         bodies: String::new(),
         locals: Vec::new(),
+        loop_stack: Vec::new(),
         finalizers: Vec::new(),
         cur_ret: Type::Unit,
         cur_fn: "main".to_string(),
@@ -2001,8 +2004,24 @@ impl<'a> CGen<'a> {
                     }
                 }
             }
-            StmtKind::Break => out.push_str("        break;\n"),
-            StmtKind::Continue => out.push_str("        continue;\n"),
+            StmtKind::Break => {
+                self.emit_loop_exit_drops(out)?;
+                match self.loop_stack.last().cloned() {
+                    Some((_, _, id)) => {
+                        let _ = writeln!(out, "        goto __krait_break_{};", id);
+                    }
+                    None => out.push_str("        break;\n"),
+                }
+            }
+            StmtKind::Continue => {
+                self.emit_loop_exit_drops(out)?;
+                match self.loop_stack.last().cloned() {
+                    Some((_, _, id)) => {
+                        let _ = writeln!(out, "        goto __krait_continue_{};", id);
+                    }
+                    None => out.push_str("        continue;\n"),
+                }
+            }
             StmtKind::Block(b) => self.block_into(b, out)?,
         }
         Ok(())
@@ -3799,26 +3818,67 @@ impl<'a> CGen<'a> {
         self.hoist_enabled = saved;
         let frame = self.hoist_stack.pop().unwrap();
         let c = c?;
-        if frame.decls.is_empty() {
-            let _ = writeln!(out, "        while ({}) {{", c);
+
+        // Loop labels: `break`/`continue` inside a `match` (a C `switch`)
+        // must target the loop, not the switch, and must drop locals first.
+        self.tmp_counter += 1;
+        let loop_id = self.tmp_counter;
+        self.loop_stack.push((self.locals.len(), self.hoist_stack.len(), loop_id));
+        let result = (|| -> Result<(), String> {
+            if frame.decls.is_empty() {
+                let _ = writeln!(out, "        while ({}) {{", c);
+                self.block_into_inline(body, out)?;
+                let _ = writeln!(out, "            __krait_continue_{}: ;", loop_id);
+                out.push_str("        }\n");
+                return Ok(());
+            }
+            out.push_str("        while (1) {\n");
+            for (ct, name, init) in &frame.decls {
+                let _ = writeln!(out, "            {} {} = {};", ct, name, init);
+            }
+            let _ = writeln!(out, "            if (!({})) {{", c);
+            for drop in frame.drops.iter().rev() {
+                let _ = writeln!(out, "                {}", drop);
+            }
+            out.push_str("                break;\n            }\n");
+            for drop in frame.drops.iter().rev() {
+                let _ = writeln!(out, "            {}", drop);
+            }
             self.block_into_inline(body, out)?;
+            let _ = writeln!(out, "            __krait_continue_{}: ;", loop_id);
             out.push_str("        }\n");
-            return Ok(());
+            Ok(())
+        })();
+        self.loop_stack.pop();
+        result?;
+        let _ = writeln!(out, "        __krait_break_{}: ;", loop_id);
+        Ok(())
+    }
+
+    /// Drops locals and hoisted temporaries declared inside the innermost loop
+    /// (used before `break` / `continue` jump out of it).
+fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
+        let (locals_depth, hoist_depth, _) = match self.loop_stack.last().cloned() {
+            Some(x) => x,
+            None => return Ok(()),
+        };
+        for frame in self.hoist_stack.iter().skip(hoist_depth).collect::<Vec<_>>().iter().rev() {
+            for drop in frame.drops.iter().rev() {
+                let _ = writeln!(out, "            {}", drop);
+            }
         }
-        out.push_str("        while (1) {\n");
-        for (ct, name, init) in &frame.decls {
-            let _ = writeln!(out, "            {} {} = {};", ct, name, init);
+        let scopes = self.locals.clone();
+        let mut seen: HashSet<String> = HashSet::new();
+        for scope in scopes.iter().skip(locals_depth).collect::<Vec<_>>().iter().rev() {
+            for (name, ty) in scope.iter().rev() {
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                if let Some(d) = self.drop_fn(ty)? {
+                    let _ = writeln!(out, "            {}(&v_{});", d, name);
+                }
+            }
         }
-        let _ = writeln!(out, "            if (!({})) {{", c);
-        for drop in frame.drops.iter().rev() {
-            let _ = writeln!(out, "                {}", drop);
-        }
-        out.push_str("                break;\n            }\n");
-        for drop in frame.drops.iter().rev() {
-            let _ = writeln!(out, "            {}", drop);
-        }
-        self.block_into_inline(body, out)?;
-        out.push_str("        }\n");
         Ok(())
     }
 

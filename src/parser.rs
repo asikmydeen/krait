@@ -700,6 +700,28 @@ impl Parser {
             }
             Tok::If => {
                 self.bump();
+                // `if let P = e { A } else { B }` is a `match e { P => A, _ => B }`.
+if self.eat(&Tok::Let) {
+                    let pattern = self.parse_pattern()?;
+                    self.expect(Tok::Eq)?;
+                    let scrutinee = self.parse_expr()?;
+                    let then_block = self.parse_block()?;
+                    let else_block = if self.eat(&Tok::Else) {
+                        if self.at(&Tok::If) {
+                            let s = self.parse_stmt()?;
+                            Block { stmts: vec![s], span }
+                        } else {
+                            self.parse_block()?
+                        }
+                    } else {
+                        Block { stmts: Vec::new(), span }
+                    };
+                    let mut arms = vec![MatchArm { pattern: pattern.clone(), body: then_block, span }];
+                    if !matches!(pattern, Pattern::Wildcard) {
+                        arms.push(MatchArm { pattern: Pattern::Wildcard, body: else_block, span });
+                    }
+                    return Ok(Stmt { kind: StmtKind::Match { scrutinee, arms }, span });
+                }
                 let cond = self.parse_expr()?;
                 let then_block = self.parse_block()?;
                 let else_block = if self.eat(&Tok::Else) {
@@ -716,6 +738,29 @@ impl Parser {
             }
             Tok::While => {
                 self.bump();
+                // `while let P = e { B }` is `while true { match e { P => B, _ => { break; } } }`.
+if self.eat(&Tok::Let) {
+                    let pattern = self.parse_pattern()?;
+                    self.expect(Tok::Eq)?;
+                    let scrutinee = self.parse_expr()?;
+                    let body = self.parse_block()?;
+                    let mut arms = vec![MatchArm { pattern: pattern.clone(), body, span }];
+                    if !matches!(pattern, Pattern::Wildcard) {
+                        let brk = Stmt { kind: StmtKind::Break, span };
+                        arms.push(MatchArm {
+                            pattern: Pattern::Wildcard,
+                            body: Block { stmts: vec![brk], span },
+                            span,
+                        });
+                    }
+                    let inner = Stmt { kind: StmtKind::Match { scrutinee, arms }, span };
+                    let loop_body = Block { stmts: vec![inner], span };
+                    let cond = Expr { kind: ExprKind::Bool(true), span };
+                    return Ok(Stmt {
+                        kind: StmtKind::While { cond, invariants: Vec::new(), body: loop_body },
+                        span,
+                    });
+                }
                 let cond = self.parse_expr()?;
                 let mut invariants = Vec::new();
                 while matches!(self.peek(), Tok::Ident(n) if n == "invariant") {

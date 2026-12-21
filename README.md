@@ -42,7 +42,8 @@ cargo build --release
   closures, tuples, fixed-size arrays, heap `Buffer<T>`/`Vec<T>`, reference
   parameters (`&T`, `&mut T`) with lexical + NLL borrow checking, references
   in struct fields, `dyn Trait` objects (`&dyn Trait`, `&mut dyn Trait`),
-  `for i in 0..n` and `for x in v`, structural equality, `String`/`str`,
+  `for i in 0..n` and `for x in v`, `if let` / `while let`, compound assignment,
+  structural equality, `String`/`str`,
   modules and packages (`krait.toml` with path dependencies and `[link]`),
   contracts (`requires`/`ensures`) with loop invariants.
 - **Heap memory**: reference-counted, deterministically dropped at scope exit,
@@ -106,8 +107,8 @@ python3 tests/fuzz.py --runs 100     # random differential fuzzing
 python3 tests/prove_fuzz.py --runs 100   # prover soundness fuzzing
 ```
 
-Latest snapshot: `tests/run.sh` passes 375 checks, the Linux container check
-matches 76/76 programs, the differential fuzzer agrees, and the native build is
+Latest snapshot: `tests/run.sh` passes 383 checks, the Linux container check
+matches 78/78 programs, the differential fuzzer agrees, and the native build is
 at hand-written C `-O2` parity (1.0x) with the default checked build except
 `fib` at 1.4x, and faster than C with `--memoize --parallel` (0.1x `fib`, 0.4x
 `mandelbrot`). `krait check` takes about 2.5 ms.
