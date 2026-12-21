@@ -1289,12 +1289,6 @@ impl<'a> CGen<'a> {
         Ok(())
     }
 
-    fn current_fn_decl(&self) -> Option<&FnDecl> {
-        // Bodies are generated directly from the declaration, so the current
-        // declaration is recoverable by name from the checked program.
-        self.current_decl
-    }
-
     fn lvalue(&mut self, e: &'a Expr) -> Result<String, String> {
         match &e.kind {
             ExprKind::Var(n) => match self.local_ty(n) {

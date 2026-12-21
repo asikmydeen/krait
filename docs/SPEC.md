@@ -282,8 +282,10 @@ fn f(x: i64) -> i64
   return value. Both must be `bool`.
 - Contracts may appear in any order and multiple times.
 - `krait contracts file.kr` prints each contract as `proved` (discharged at
-  compile time - currently only constant `true` expressions) or
-  `runtime-checked`.
+  compile time) or `runtime-checked`. An `ensures` clause is proved when
+  constant evaluation or the range analysis (intervals with path refinement)
+  shows it holds on every return path; `requires` clauses are assumed by the
+  analysis and only proved when constant.
 - `krait run --no-check` skips runtime contract checks.
 - A violated contract is a runtime error and exits with status 2.
 

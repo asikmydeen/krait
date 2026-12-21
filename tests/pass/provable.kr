@@ -1,0 +1,42 @@
+// Contracts the compiler can prove statically with range analysis.
+fn abs(x: i64) -> i64
+    ensures { result >= 0 }
+{
+    if x < 0 {
+        return -x;
+    }
+    return x;
+}
+
+fn clamp(x: i64, lo: i64, hi: i64) -> i64
+    requires { lo <= hi }
+    ensures { result >= lo }
+    ensures { result <= hi }
+{
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn sign(x: i64) -> i64
+    ensures { result >= -1 }
+    ensures { result <= 1 }
+{
+    if x < 0 {
+        return -1;
+    }
+    if x > 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn main() {
+    println(abs(-3));
+    println(clamp(15, 0, 10));
+    println(sign(-9));
+}

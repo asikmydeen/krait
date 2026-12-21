@@ -1177,7 +1177,7 @@ fn is_ffi_scalar(t: &Type) -> bool {
     }
 }
 
-fn root_name(e: &Expr) -> Option<&str> {
+pub fn root_name(e: &Expr) -> Option<&str> {
     match &e.kind {
         ExprKind::Var(n) => Some(n),
         ExprKind::Index(b, _) | ExprKind::Field(b, _) => root_name(b),
@@ -1326,7 +1326,6 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
             // The loader resolves modules and imports before checking, and
             // `impl` blocks are desugared to functions before monomorphization.
             Item::Mod { .. } | Item::Use { .. } | Item::Impl { .. } | Item::Trait(_) => {}
-            Item::Enum(_) => {}
             Item::Fn(f) => {
                 let params: Vec<Type> = f.params.iter().map(|(_, t)| t.clone()).collect();
                 if fns.insert(f.name.clone(), FnSig { params, ret: f.ret.clone() }).is_some() {
@@ -1396,6 +1395,7 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                 checked.main_ret = f.ret.clone();
             }
             let mut pending_reports: Vec<ContractReport> = Vec::new();
+            let range_proved = crate::range::prove_ensures(f);
             let mut ctx = FnCtx {
                 checked: &checked,
                 scopes: vec![HashMap::new()],
@@ -1429,7 +1429,7 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                     }
                 }
             }
-            for c in &f.ensures {
+            for (ci, c) in f.ensures.iter().enumerate() {
                 ctx.push_scope();
                 ctx.declare("result", f.ret.clone(), false, f.span);
                 let t = ctx.expr(c);
@@ -1442,7 +1442,11 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                     fn_name: f.name.clone(),
                     kind: "ensures",
                     text: expr_source(c),
-                    status: if const_eval(c) == Some(true) { ContractStatus::Proved } else { ContractStatus::Runtime },
+                    status: if const_eval(c) == Some(true) || range_proved.get(ci).copied().unwrap_or(false) {
+                        ContractStatus::Proved
+                    } else {
+                        ContractStatus::Runtime
+                    },
                 });
                 for (pname, pty) in &f.params {
                     if let Some(v) = ctx.lookup_mut(pname) {

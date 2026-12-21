@@ -46,7 +46,6 @@ pub enum Value {
 pub struct ClosureData {
     id: usize,
     params: Vec<(String, Type)>,
-    ret: Type,
     body: Block,
     captured: Vec<(String, Value)>,
 }
@@ -790,7 +789,6 @@ impl<'a> Interp<'a> {
                 Ok(Value::Closure(Rc::new(ClosureData {
                     id,
                     params: cl.params.clone(),
-                    ret: cl.ret.clone(),
                     body: cl.body.clone(),
                     captured,
                 })))

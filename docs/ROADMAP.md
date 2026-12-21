@@ -162,6 +162,19 @@ assistant; Krait's is usable-by-default checking with proofs where they pay.
 **Verified by:** `krait contracts` reporting `proved` for contracts that are
 now `runtime-checked`, and a test suite of programs that must be proved.
 
+Progress:
+- [x] interval abstract interpretation (src/range.rs): `i64` intervals,
+      three-valued comparisons, path refinement from `if` conditions,
+      relational facts (`a <= b`) and non-zero tracking, sound widening at
+      loops. `ensures` clauses that hold on every return path are reported as
+      `proved` by `krait contracts` - tests/pass/provable.kr proves
+      `abs`, `clamp` and `sign` (5 of 6 clauses; the precondition is assumed,
+      not proved), enforced by tests/run.sh
+- [ ] bounds-check elimination using proved index ranges
+- [ ] borrow checking (today: call-site aliasing rules only)
+- [ ] documented trusted base (compiler, C toolchain, libc)
+- [ ] optional SMT backend for arithmetic contracts
+
 ### M7 - Performance leadership
 Keep the native backend at C parity or better, and extend semantic
 optimizations (parallelization coverage, purity-driven transformations) with

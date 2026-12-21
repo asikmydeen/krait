@@ -151,18 +151,33 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
                                         span,
                                         msg: format!("`impl {} for {}` is missing method `{}`", tn, type_name, sig.name),
                                     }),
-                                    Some(m) if m.params.len().saturating_sub(1) != sig.arity => errors.push(MonoError {
-                                        span,
-                                        msg: format!(
-                                            "`{}` in `impl {} for {}` takes {} argument(s), the trait declares {}",
-                                            sig.name,
-                                            tn,
-                                            type_name,
-                                            m.params.len().saturating_sub(1),
-                                            sig.arity
-                                        ),
-                                    }),
-                                    _ => {}
+                                    Some(m) => {
+                                        if m.params.len().saturating_sub(1) != sig.arity {
+                                            errors.push(MonoError {
+                                                span,
+                                                msg: format!(
+                                                    "`{}` in `impl {} for {}` takes {} argument(s), the trait declares {}",
+                                                    sig.name,
+                                                    tn,
+                                                    type_name,
+                                                    m.params.len().saturating_sub(1),
+                                                    sig.arity
+                                                ),
+                                            });
+                                        }
+                                        // Return types must agree, unless one side
+                                        // mentions the impl's Self.
+                                        let concrete = |t: &Type| !matches!(t, Type::Param(_));
+                                        if concrete(&sig.ret) && concrete(&m.ret) && sig.ret != m.ret {
+                                            errors.push(MonoError {
+                                                span,
+                                                msg: format!(
+                                                    "`{}` in `impl {} for {}` returns `{}`, the trait declares `{}`",
+                                                    sig.name, tn, type_name, m.ret, sig.ret
+                                                ),
+                                            });
+                                        }
+                                    }
                                 }
                             }
                             registry.type_traits.insert((type_name.clone(), tn.clone()));

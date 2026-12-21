@@ -181,6 +181,17 @@ for f in tests/pass/*.kr examples/*.kr; do
     fi
 done
 
+# Static contract proving: range analysis must discharge the provable clauses
+# and leave the precondition (which is assumed, not proved) runtime-checked.
+total=$((total + 1))
+proofs=$("$BIN" contracts tests/pass/provable.kr 2>&1)
+proved=$(printf '%s\n' "$proofs" | grep -c '\[proved\]')
+if [ "$proved" -lt 5 ]; then
+    echo "FAIL (static proving: expected at least 5 proved clauses, got $proved)"
+    printf '%s\n' "$proofs" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
 # Language server: a scripted session (initialize, diagnostics, hover,
 # definition, shutdown) over real JSON-RPC framing.
 if command -v python3 >/dev/null 2>&1; then

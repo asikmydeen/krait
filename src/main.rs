@@ -10,10 +10,11 @@ mod lsp;
 mod manifest;
 mod mono;
 mod parser;
+mod range;
 mod interp;
 
 
-use check::{CheckError, ContractStatus};
+use check::ContractStatus;
 use interp::{ErrorKind, Interp, RunOptions, RuntimeError};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -496,13 +497,14 @@ fn compile(file: &str, json: bool) -> Result<Compiled, ExitCode> {
 /// that no incremental analysis is needed; the daemon only removes process
 /// startup and module reloading from the edit loop.
 fn watch_check(file: &str, json: bool, max_checks: Option<usize>) -> ExitCode {
-    let mut checks = 0usize;
-    let mut last_stamp = None;
-    loop {
-        let stamp = std::fs::metadata(file)
+    let stamp = || {
+        std::fs::metadata(file)
             .ok()
             .and_then(|m| m.modified().ok())
-            .zip(std::fs::metadata(file).ok().map(|m| m.len()));
+            .zip(std::fs::metadata(file).ok().map(|m| m.len()))
+    };
+    let mut checks = 0usize;
+    loop {
         if checks > 0 {
             if let Ok(d) = std::fs::metadata(file)
                 .and_then(|m| m.modified())
@@ -514,13 +516,17 @@ fn watch_check(file: &str, json: bool, max_checks: Option<usize>) -> ExitCode {
         let t0 = std::time::Instant::now();
         let ok = match analyze(file, None) {
             Ok(_) => true,
-            Err(_) => false,
+            Err(diags) => {
+                for d in &diags {
+                    emit(json, &d.file, d.line, d.col, d.phase, &d.msg);
+                }
+                false
+            }
         };
-        let elapsed = t0.elapsed();
         eprintln!(
             "[krait watch] checked {} in {:.2} ms ({})",
             file,
-            elapsed.as_secs_f64() * 1000.0,
+            t0.elapsed().as_secs_f64() * 1000.0,
             if ok { "ok" } else { "errors" }
         );
         checks += 1;
@@ -529,15 +535,11 @@ fn watch_check(file: &str, json: bool, max_checks: Option<usize>) -> ExitCode {
                 return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
             }
         }
-        last_stamp = Some(stamp);
         // Wait for the file to change.
+        let last = stamp();
         loop {
             std::thread::sleep(std::time::Duration::from_millis(20));
-            let now = std::fs::metadata(file)
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .zip(std::fs::metadata(file).ok().map(|m| m.len()));
-            if now != last_stamp.clone().unwrap_or(None) {
+            if stamp() != last {
                 break;
             }
         }

@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 
 pub struct Manifest {
     pub dir: PathBuf,
+    /// Package identity, reported by tooling.
+    #[allow(dead_code)]
     pub name: String,
+    #[allow(dead_code)]
     pub version: String,
     pub entry: PathBuf,
 }

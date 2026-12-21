@@ -131,7 +131,6 @@ struct ModuleInfo {
     prefix: String,
     file: String,
     items: HashMap<String, String>,
-    children: HashMap<String, String>,
     imports: HashMap<String, Vec<String>>,
 }
 
@@ -172,7 +171,6 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
             prefix: unit.prefix.clone(),
             file: unit.path.display().to_string(),
             items,
-            children,
             imports: HashMap::new(),
         });
     }
