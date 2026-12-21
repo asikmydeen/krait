@@ -416,6 +416,8 @@ growable, heap-allocated string with move semantics.
 | `arg_count()` `arg(i)` | `i64`, `str` |
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
 | `read_line()` | `String` (no trailing newline) |
+| `ptr_offset(p, bytes)` `ptr_read_i64(p)` `ptr_read_ptr(p)` `ptr_read_str(p)` | unsafe reads through a `Ptr` |
+| `buffer_ptr(b)` | `Ptr` to a `Buffer`'s first element |
 | `format(template, args)` | `String` - `{}` is replaced in order from an array of `String`; `{{` and `}}` are literal braces |
 
 Read-only builtin arguments are borrowed, not moved: `println(s)` and

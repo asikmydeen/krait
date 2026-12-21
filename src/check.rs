@@ -612,7 +612,29 @@ impl<'a> FnCtx<'a> {
             "cstr_from" => return self.string_builtin(name, args, span, &[Type::Str], Type::CStr),
             "cstr_from_string" => return self.string_builtin(name, args, span, &[Type::String], Type::CStr),
             "null_ptr" => return self.string_builtin(name, args, span, &[], Type::Ptr),
+            "ptr_offset" => return self.string_builtin(name, args, span, &[Type::Ptr, Type::I64], Type::Ptr),
+            "ptr_read_i64" => return self.string_builtin(name, args, span, &[Type::Ptr], Type::I64),
+            "ptr_read_ptr" => return self.string_builtin(name, args, span, &[Type::Ptr], Type::Ptr),
+            "ptr_read_str" => return self.string_builtin(name, args, span, &[Type::Ptr], Type::Str),
             "ptr_is_null" => return self.string_builtin(name, args, span, &[Type::Ptr], Type::Bool),
+            "buffer_ptr" => {
+                if args.len() != 1 {
+                    self.err(span, "buffer_ptr expects one argument".to_string());
+                    return Type::Ptr;
+                }
+                let t = self.place_expr(&args[0]);
+                let elem = match &args[0].kind {
+                    ExprKind::Borrow(place, _) => match self.place_expr(place) {
+                        Type::App(_, a) if a.len() == 1 => Some(a[0].clone()),
+                        _ => None,
+                    },
+                    _ => Self::buffer_elem(&t),
+                };
+                if elem.is_none() {
+                    self.err(args[0].span, format!("buffer_ptr expects a Buffer, found `{}`", t));
+                }
+                return Type::Ptr;
+            }
             "buffer_filled" | "buffer_len" | "buffer_get" | "buffer_set" => {
                 return self.buffer_builtin(name, args, span)
             }
@@ -1233,6 +1255,8 @@ fn is_ffi_scalar(t: &Type) -> bool {
         | Type::F64 | Type::Bool | Type::CStr | Type::Ptr => true,
         // `&mut Ptr` lets a C function hand back a handle.
         Type::Ref(inner, _) => matches!(**inner, Type::Ptr),
+        // A callback: a C function pointer that calls back into Krait.
+        Type::Fn(params, ret) => params.iter().all(is_ffi_scalar) && (**ret == Type::Unit || is_ffi_scalar(ret)),
         _ => false,
     }
 }

@@ -172,6 +172,7 @@ pub struct CGen<'a> {
     closure_counter: usize,
     emitted_call_helpers: HashSet<String>,
     emitted_buffer_helpers: HashSet<String>,
+    callback_counter: usize,
     workers: String,
     par_counter: usize,
     in_parallel_body: bool,
@@ -220,6 +221,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         closure_counter: 0,
         emitted_call_helpers: HashSet::new(),
         emitted_buffer_helpers: HashSet::new(),
+        callback_counter: 0,
         workers: String::new(),
         par_counter: 0,
         in_parallel_body: false,
@@ -470,6 +472,11 @@ fn prelude(opts: &COptions) -> String {
          \x20   }\n\
          \x20   if (ai != n) krait_fail(\"type\", fn, \"format: too many arguments\", line);\n\
          \x20   return out;\n\
+         }\n\
+         static krait_str krait_ptr_read_str(void* p) {\n\
+         \x20   const char* c = (const char*)p;\n\
+         \x20   krait_str s = { c, c ? (int64_t)strlen(c) : 0 };\n\
+         \x20   return s;\n\
          }\n\
          static int krait_argc = 0;\n\
          static char** krait_argv = NULL;\n\
@@ -794,6 +801,17 @@ fn abi_ctype(t: &Type) -> String {
     }
 }
 
+/// A C parameter declaration, handling function-pointer declarators.
+fn abi_param(t: &Type, name: &str) -> String {
+    match t {
+        Type::Fn(params, ret) => {
+            let ps: Vec<String> = params.iter().map(|p| abi_ctype(p)).collect();
+            format!("{} (*{})({})", abi_ctype(ret), name, ps.join(", "))
+        }
+        _ => format!("{} {}", abi_ctype(t), name),
+    }
+}
+
 fn is_uint(t: &Type) -> bool {
     matches!(t, Type::U8 | Type::U16 | Type::U32 | Type::U64)
 }
@@ -873,7 +891,9 @@ impl<'a> CGen<'a> {
                 "str_new" | "str_from" | "str_push" | "str_concat" | "str_slice" | "str_upper" | "str_lower"
                 | "str_trim" | "int_to_str" | "float_to_str" => Type::String,
                 "cstr_from" | "cstr_from_string" => Type::CStr,
-                "null_ptr" => Type::Ptr,
+                "null_ptr" | "ptr_offset" | "ptr_read_ptr" => Type::Ptr,
+                "ptr_read_i64" => Type::I64,
+                "ptr_read_str" => Type::Str,
                 "ptr_is_null" => Type::Bool,
                 "str_len" => Type::I64,
                 "str_find" | "str_parse_int" => Type::I64,
@@ -978,7 +998,7 @@ impl<'a> CGen<'a> {
             let symbol = f.c_symbol.clone().unwrap_or_else(|| f.name.clone());
             let ret = abi_ctype(&f.ret);
             let params: Vec<String> =
-                f.params.iter().map(|(n, t)| format!("{} v_{}", abi_ctype(t), n)).collect();
+                f.params.iter().map(|(n, t)| abi_param(t, &format!("v_{}", n))).collect();
             let _ = writeln!(self.protos, "extern {} {}({});", ret, symbol, params.join(", "));
             return Ok(());
         }
@@ -1725,6 +1745,30 @@ impl<'a> CGen<'a> {
                 Ok(format!("krait_cstring_from(({c}).ptr, ({c}).len)", c = c))
             }
             "null_ptr" => Ok("((void*)0)".to_string()),
+            "buffer_ptr" => {
+                let code = match &args[0].kind {
+                    ExprKind::Borrow(place, _) => self.lvalue(place)?,
+                    _ => self.lvalue(&args[0])?,
+                };
+                Ok(format!("((void*)(({}).data))", code))
+            }
+            "ptr_offset" => {
+                let p = self.expr(&args[0], Some(&Type::Ptr))?;
+                let n = self.expr(&args[1], Some(&Type::I64))?;
+                Ok(format!("((void*)((char*)({}) + ({})))", p, n))
+            }
+            "ptr_read_i64" => {
+                let p = self.expr(&args[0], Some(&Type::Ptr))?;
+                Ok(format!("(*(int64_t*)({}))", p))
+            }
+            "ptr_read_ptr" => {
+                let p = self.expr(&args[0], Some(&Type::Ptr))?;
+                Ok(format!("(*(void**)({}))", p))
+            }
+            "ptr_read_str" => {
+                let p = self.expr(&args[0], Some(&Type::Ptr))?;
+                Ok(format!("krait_ptr_read_str({})", p))
+            }
             "ptr_is_null" => {
                 let c = self.expr(&args[0], Some(&Type::Ptr))?;
                 Ok(format!("(({}) == NULL)", c))
@@ -1950,6 +1994,46 @@ impl<'a> CGen<'a> {
                 _ => self.expr(a, Some(pt)),
             },
             Type::Ptr => self.expr(a, Some(&Type::Ptr)),
+            Type::Fn(params, ret) => {
+                let ft = pt.clone();
+                let helper = self.call_helper(&ft)?;
+                let id = self.callback_counter;
+                self.callback_counter += 1;
+                let sig_c = self.reg.ctype(&ft);
+                let slot = format!("krait_cb_slot_{}", id);
+                let tramp = format!("krait_cb_{}", id);
+                let abi_ret = abi_ctype(ret);
+                let abi_params: Vec<String> =
+                    params.iter().enumerate().map(|(i, t)| format!("{} a{}", abi_ctype(t), i)).collect();
+                let call_args: Vec<String> = (0..params.len()).map(|i| format!("a{}", i)).collect();
+                let mut code = format!("static {} {};\n", sig_c, slot);
+                if **ret == Type::Unit {
+                    let _ = writeln!(
+                        code,
+                        "static void {}({}) {{ (void){}({}, {}); }}",
+                        tramp,
+                        abi_params.join(", "),
+                        helper,
+                        slot,
+                        call_args.join(", ")
+                    );
+                } else {
+                    let _ = writeln!(
+                        code,
+                        "static {} {}({}) {{ return ({}){}({}, {}); }}",
+                        abi_ret,
+                        tramp,
+                        abi_params.join(", "),
+                        abi_ctype(ret),
+                        helper,
+                        slot,
+                        call_args.join(", ")
+                    );
+                }
+                self.closures.push_str(&code);
+                let closure_code = self.expr(a, Some(&ft))?;
+                Ok(format!("({} = {}, {})", slot, closure_code, tramp))
+            }
             _ => {
                 let at = self.type_of(a);
                 let c = self.expr(a, Some(pt))?;
@@ -1965,9 +2049,27 @@ impl<'a> CGen<'a> {
         args: &'a [Expr],
         span: Span,
     ) -> Result<String, String> {
-        let (params, ret) = match ft {
+        let (params, _ret) = match ft {
             Type::Fn(p, r) => (p.clone(), (**r).clone()),
             other => return Err(format!("cannot call `{}` (line {})", other, span.line)),
+        };
+        let helper = self.call_helper(ft)?;
+        let mut parts = vec![callee_code];
+        for (i, a) in args.iter().enumerate() {
+            let pt = params.get(i).cloned().unwrap_or(Type::Never);
+            let at = self.type_of(a);
+            let c = self.expr(a, Some(&pt))?;
+            parts.push(self.coerce(c, &at, &pt));
+        }
+        Ok(format!("{}({})", helper, parts.join(", ")))
+    }
+
+    /// Emits (once) and returns the name of the thin helper that invokes a
+    /// closure value of type `ft`.
+    fn call_helper(&mut self, ft: &Type) -> Result<String, String> {
+        let (params, ret) = match ft {
+            Type::Fn(p, r) => (p.clone(), (**r).clone()),
+            other => return Err(format!("cannot call `{}`", other)),
         };
         let sig_c = self.reg.ctype(ft);
         let helper = format!("krait_call_{}", mangle(&ft.to_string()));
@@ -1980,14 +2082,7 @@ impl<'a> CGen<'a> {
                 format!("static {} {}({} c{}) {{ return c.f(c.env{}); }}\n", ret_c, helper, sig_c, decl_params, call_args);
             self.closures.push_str(&code);
         }
-        let mut parts = vec![callee_code];
-        for (i, a) in args.iter().enumerate() {
-            let pt = params.get(i).cloned().unwrap_or(Type::Never);
-            let at = self.type_of(a);
-            let c = self.expr(a, Some(&pt))?;
-            parts.push(self.coerce(c, &at, &pt));
-        }
-        Ok(format!("{}({})", helper, parts.join(", ")))
+        Ok(helper)
     }
 
     fn closure_expr(&mut self, cl: &'a ClosureExpr) -> Result<String, String> {

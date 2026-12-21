@@ -111,7 +111,11 @@ Progress:
 - [x] bound a real C library: sqlite3 (open, exec, prepare, step, column_int,
       finalize, close) - tests/native/sqlite3.kr, a native-only test
 - [ ] generating bindings from C headers
-- [ ] calling back from C into Krait (function pointers as extern arguments)
+- [x] C calling back into Krait: an extern parameter of function type becomes
+      a C function pointer whose trampoline invokes the Krait closure
+      (tests/native/sqlite_cb.kr prints sqlite rows from a Krait callback),
+      with pointer reads (`ptr_read_i64`, `ptr_read_ptr`, `ptr_read_str`,
+      `ptr_offset`) and `buffer_ptr`
 
 ### M4 - Targets
 Explicit target control for x86_64 and arm64, cross-compilation, static

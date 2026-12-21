@@ -1021,6 +1021,13 @@ impl<'a> Interp<'a> {
             ("cstr_from", [Value::Str(s)]) => Ok(Value::CStr(s.clone())),
             ("cstr_from_string", [Value::OwnedStr(s)]) => Ok(Value::CStr(s.clone())),
             ("null_ptr", []) => Ok(Value::Ptr(0)),
+            ("ptr_offset", _) | ("ptr_read_i64", _) | ("ptr_read_ptr", _) | ("ptr_read_str", _) | ("buffer_ptr", _) => {
+                Err(self.err(
+                    span,
+                    ErrorKind::Unsupported,
+                    format!("`{}` needs real C pointers; it only works in native builds", name),
+                ))
+            }
             ("ptr_is_null", [Value::Ptr(p)]) => Ok(Value::Bool(*p == 0)),
             ("str_new", []) => Ok(Value::OwnedStr(String::new())),
             ("str_from", [Value::Str(s)]) => Ok(Value::OwnedStr(s.clone())),
