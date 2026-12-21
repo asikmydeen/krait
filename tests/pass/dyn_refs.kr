@@ -1,0 +1,60 @@
+trait Show {
+    fn show(&self) -> String;
+}
+
+struct Point {
+    x: i64,
+}
+
+struct Square {
+    w: i64,
+}
+
+impl Show for Point {
+    fn show(&self) -> String {
+        return format("Point({})", [int_to_str(self.x)]);
+    }
+}
+
+impl Show for Square {
+    fn show(&self) -> String {
+        return format("Square({})", [int_to_str(self.w)]);
+    }
+}
+
+fn announce_ref(x: &dyn Show) -> String {
+    return format("ref: {}", [x.show()]);
+}
+
+trait Bump {
+    fn bump(&mut self);
+    fn value(&self) -> i64;
+}
+
+struct Tally {
+    n: i64,
+}
+
+impl Bump for Tally {
+    fn bump(&mut self) {
+        self.n = self.n + 1;
+    }
+    fn value(&self) -> i64 {
+        return self.n;
+    }
+}
+
+fn bump_twice(x: &mut dyn Bump) {
+    x.bump();
+    x.bump();
+}
+
+fn main() {
+    let p = Point { x: 1 };
+    let s = Square { w: 2 };
+    println(announce_ref(&p));
+    println(announce_ref(&s));
+    let mut t = Tally { n: 10 };
+    bump_twice(&mut t);
+    println(t.value());
+}

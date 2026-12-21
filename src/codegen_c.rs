@@ -49,6 +49,18 @@ struct TypeRegistry {
     dyn_impls: HashMap<String, Vec<String>>,
 }
 
+/// Temporaries hoisted out of one statement.
+#[derive(Default, Clone)]
+struct HoistFrame {
+    /// (ctype, name, initializer)
+    decls: Vec<(String, String, String)>,
+    /// Drop calls, run after the statement body.
+    drops: Vec<String>,
+    /// Actions to run after the statement body, before the drops (e.g. the
+    /// copy-back of a `&mut dyn` argument).
+    afters: Vec<String>,
+}
+
 /// Concrete type from its checked name (`String` is the one builtin).
 fn type_from_name(name: &str) -> Type {
     if name == "String" {
@@ -220,7 +232,7 @@ pub struct CGen<'a> {
     emitted_vcalls: HashSet<String>,
     /// One frame per statement being lowered: its hoisted temporaries as
     /// (ctype, name, init, drop-call).
-    hoist_stack: Vec<Vec<(String, String, String, String)>>,
+    hoist_stack: Vec<HoistFrame>,
     hoist_enabled: bool,
     dyn_impls: HashMap<String, Vec<String>>,
     tmp_counter: usize,
@@ -1516,16 +1528,19 @@ impl<'a> CGen<'a> {
     fn stmt_into(&mut self, s: &'a Stmt, out: &mut String) -> Result<(), String> {
         // Temporaries created while lowering one statement are declared before
         // it and dropped after it - or, on an early return, before the return.
-        self.hoist_stack.push(Vec::new());
+        self.hoist_stack.push(HoistFrame::default());
         let mut body = String::new();
         let result = self.stmt_into_inner(s, &mut body);
         let frame = self.hoist_stack.pop().unwrap();
         result?;
-        for (ct, name, init, _) in &frame {
+        for (ct, name, init) in &frame.decls {
             let _ = writeln!(out, "            {} {} = {};", ct, name, init);
         }
         out.push_str(&body);
-        for (_, _, _, drop) in frame.iter().rev() {
+        for after in frame.afters.iter().rev() {
+            let _ = writeln!(out, "            {}", after);
+        }
+        for drop in frame.drops.iter().rev() {
             let _ = writeln!(out, "            {}", drop);
         }
         Ok(())
@@ -1947,15 +1962,8 @@ impl<'a> CGen<'a> {
                 }
                 for (i, a) in args.iter().enumerate() {
                     let pt = sig.params.get(i + 1).cloned().unwrap_or(Type::Never);
-                    if let Type::Ref(..) = &pt {
-                        match &a.kind {
-                            ExprKind::Borrow(place, _) => {
-                                let place_code = self.lvalue(place)?;
-                                parts.push(format!("(&{})", place_code));
-                            }
-                            ExprKind::Var(n) => parts.push(format!("v_{}", n)),
-                            _ => return Err(format!("argument {} is not a borrow (line {})", i + 1, e.span.line)),
-                        }
+                    if let Some(code) = self.ref_arg_code(&pt, a)? {
+                        parts.push(code);
                         continue;
                     }
                     parts.push(self.owned_expr(a, &pt)?);
@@ -2517,21 +2525,8 @@ impl<'a> CGen<'a> {
                 let mut parts = Vec::new();
                 for (i, a) in args.iter().enumerate() {
                     let pt = sig.params.get(i).cloned().unwrap_or(Type::Never);
-                    if let Type::Ref(..) = &pt {
-                        match &a.kind {
-                            ExprKind::Borrow(place, _) => {
-                                let place_code = self.lvalue(place)?;
-                                parts.push(format!("(&{})", place_code));
-                            }
-                            ExprKind::Var(n) => parts.push(format!("v_{}", n)),
-                            _ => {
-                                return Err(format!(
-                                    "argument {} is not a borrow or reference (line {})",
-                                    i + 1,
-                                    span.line
-                                ))
-                            }
-                        }
+                    if let Some(code) = self.ref_arg_code(&pt, a)? {
+                        parts.push(code);
                         continue;
                     }
                     parts.push(self.owned_expr(a, &pt)?);
@@ -2702,7 +2697,8 @@ impl<'a> CGen<'a> {
 
         if self.emitted_vcalls.insert(helper.clone()) {
             let ret_c = self.reg.ctype(&sig.ret);
-            let mut params_c = vec![format!("{}* self", dyn_c)];
+            let self_const = matches!(sig.self_mut, Some(false));
+            let mut params_c = vec![format!("{}{}* self", if self_const { "const " } else { "" }, dyn_c)];
             for (i, t) in sig.params.iter().enumerate() {
                 params_c.push(format!("{} a{}", self.reg.ctype(t), i));
             }
@@ -2776,6 +2772,58 @@ impl<'a> CGen<'a> {
         call_parts.extend(tail);
         let _ = span;
         Ok(format!("{}({})", wrap, call_parts.join(", ")))
+    }
+
+    /// Lowers an argument for a reference parameter, or returns None when the
+    /// parameter is not a reference. A `&Concrete`/`&mut Concrete` argument
+    /// for `&dyn Trait` materialises a temporary `dyn` value; for `&mut dyn`
+    /// the result is copied back into the place after the call.
+    fn ref_arg_code(&mut self, pt: &Type, a: &'a Expr) -> Result<Option<String>, String> {
+        let (inner, want_mut) = match pt {
+            Type::Ref(inner, m) => (inner.as_ref(), *m),
+            _ => return Ok(None),
+        };
+        match &a.kind {
+            ExprKind::Var(n) => Ok(Some(format!("v_{}", n))),
+            ExprKind::Borrow(place, _) => {
+                if let Type::Dyn(trait_name) = inner {
+                    let place_ty = self.type_of(place);
+                    if !matches!(&place_ty, Type::Dyn(t) if t == trait_name) {
+                        let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
+                        let idx = impls
+                            .iter()
+                            .position(|t| *t == place_ty.to_string())
+                            .ok_or_else(|| format!("type `{}` does not implement `{}`", place_ty, trait_name))?;
+                        let dyn_c = self.reg.ctype(inner);
+                        let mut val = self.expr(place, Some(&place_ty))?;
+                        if let Some(cl) = self.clone_fn(&place_ty)? {
+                            val = format!("{}({})", cl, val);
+                        }
+                        let init = format!("({}){{ .tag = {}, .u.f{} = {} }}", dyn_c, idx, idx, val);
+                        let name = self.hoist_named(inner, init)?;
+                        if want_mut {
+                            let place_code = self.lvalue(place)?;
+                            let zero = self.zero_value(&place_ty);
+                            let mut after = String::new();
+                            if let Some(d) = self.drop_fn(&place_ty)? {
+                                after.push_str(&format!("{}(&{}); ", d, place_code));
+                            }
+                            after.push_str(&format!(
+                                "{} = {}.u.f{}; {}.u.f{} = {};",
+                                place_code, name, idx, name, idx, zero
+                            ));
+                            if let Some(frame) = self.hoist_stack.last_mut() {
+                                frame.afters.push(after);
+                            }
+                        }
+                        return Ok(Some(format!("(&{})", name)));
+                    }
+                }
+                let place_code = self.lvalue(place)?;
+                Ok(Some(format!("(&{})", place_code)))
+            }
+            _ => Err(format!("argument is not a borrow or reference (line {})", a.span.line)),
+        }
     }
 
     fn indirect_call(
@@ -3242,34 +3290,30 @@ impl<'a> CGen<'a> {
     fn serial_while(&mut self, cond: &'a Expr, body: &'a Block, out: &mut String) -> Result<(), String> {
         // A loop condition is evaluated on every iteration, so its temporaries
         // are declared and dropped inside the loop head, not hoisted out.
-        self.hoist_stack.push(Vec::new());
+        self.hoist_stack.push(HoistFrame::default());
         let saved = self.hoist_enabled;
         self.hoist_enabled = true;
         let c = self.expr(cond, Some(&Type::Bool));
         self.hoist_enabled = saved;
         let frame = self.hoist_stack.pop().unwrap();
         let c = c?;
-        if frame.is_empty() {
+        if frame.decls.is_empty() {
             let _ = writeln!(out, "        while ({}) {{", c);
             self.block_into_inline(body, out)?;
             out.push_str("        }\n");
             return Ok(());
         }
         out.push_str("        while (1) {\n");
-        for (ct, name, init, _) in &frame {
+        for (ct, name, init) in &frame.decls {
             let _ = writeln!(out, "            {} {} = {};", ct, name, init);
         }
         let _ = writeln!(out, "            if (!({})) {{", c);
-        for (_, _, _, drop) in frame.iter().rev() {
-            if !drop.is_empty() {
-                let _ = writeln!(out, "                {}", drop);
-            }
+        for drop in frame.drops.iter().rev() {
+            let _ = writeln!(out, "                {}", drop);
         }
         out.push_str("                break;\n            }\n");
-        for (_, _, _, drop) in frame.iter().rev() {
-            if !drop.is_empty() {
-                let _ = writeln!(out, "            {}", drop);
-            }
+        for drop in frame.drops.iter().rev() {
+            let _ = writeln!(out, "            {}", drop);
         }
         self.block_into_inline(body, out)?;
         out.push_str("        }\n");
@@ -3997,15 +4041,26 @@ impl<'a> CGen<'a> {
         if self.hoist_stack.is_empty() {
             return None;
         }
+        self.hoist_named(t, init).ok()
+    }
+
+    fn hoist_named(&mut self, t: &Type, init: String) -> Result<String, String> {
+        if self.hoist_stack.is_empty() {
+            return Err("internal: hoist outside a statement".to_string());
+        }
         self.tmp_counter += 1;
         let name = format!("__t_{}", self.tmp_counter);
         let ct = self.reg.ctype(t);
-        let drop = match self.drop_fn(t).unwrap_or(None) {
+        let drop = match self.drop_fn(t)? {
             Some(d) => format!("{}(&{});", d, name),
             None => String::new(),
         };
-        self.hoist_stack.last_mut().unwrap().push((ct, name.clone(), init, drop));
-        Some(name)
+        let frame = self.hoist_stack.last_mut().unwrap();
+        frame.decls.push((ct, name.clone(), init));
+        if !drop.is_empty() {
+            frame.drops.push(drop);
+        }
+        Ok(name)
     }
 
     /// Evaluates an expression that is only read (not transferred).
@@ -4056,10 +4111,11 @@ impl<'a> CGen<'a> {
     /// including hoisted temporaries of enclosing statements.
     fn emit_all_drops(&mut self, out: &mut String) -> Result<(), String> {
         for frame in self.hoist_stack.clone().iter().rev() {
-            for (_, _, _, drop) in frame.iter().rev() {
-                if !drop.is_empty() {
-                    let _ = writeln!(out, "            {}", drop);
-                }
+            for after in frame.afters.iter().rev() {
+                let _ = writeln!(out, "            {}", after);
+            }
+            for drop in frame.drops.iter().rev() {
+                let _ = writeln!(out, "            {}", drop);
             }
         }
         let scopes = self.locals.clone();

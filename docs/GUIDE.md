@@ -314,6 +314,35 @@ fn main() {
 }
 ```
 
+A reference to a trait object (`&dyn Trait`, `&mut dyn Trait`) lets a function
+accept any implementer without taking ownership:
+
+```krait
+trait Show {
+    fn show(&self) -> String;
+}
+
+struct Label {
+    text: String,
+}
+
+impl Show for Label {
+    fn show(&self) -> String {
+        return self.text;
+    }
+}
+
+fn announce(x: &dyn Show) -> String {
+    return x.show();
+}
+
+fn main() {
+    let l = Label { text: str_from("hello") };
+    println(announce(&l));
+    println(l.show());
+}
+```
+
 ## Closures
 
 ```krait

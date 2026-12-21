@@ -777,7 +777,12 @@ impl<'a> FnCtx<'a> {
                                 }
                                 self.borrow_place(place, *is_mut, a.span);
                                 let place_ty = self.place_expr(place);
-                                self.unify(&place_ty, inner, place.span, &format!("argument {} of `{}`", i + 1, name));
+                                if !compatible(&place_ty, inner) && !self.coerces_to(&place_ty, inner) {
+                                    self.err(
+                                        place.span,
+                                        format!("argument {} of `{}`: expected `{}`, found `{}`", i + 1, name, inner, place_ty),
+                                    );
+                                }
                                 if *is_mut {
                                     self.require_mutable_root(place);
                                 }
@@ -1000,7 +1005,12 @@ impl<'a> FnCtx<'a> {
                             self.err(a.span, format!("argument {} of `{}`: expected `&mut {}`", i + 1, fn_name, inner));
                         }
                         let place_ty = self.place_expr(place);
-                        self.unify(&place_ty, inner, place.span, &format!("argument {} of `{}`", i + 1, fn_name));
+                        if !compatible(&place_ty, inner) && !self.coerces_to(&place_ty, inner) {
+                            self.err(
+                                place.span,
+                                format!("argument {} of `{}`: expected `{}`, found `{}`", i + 1, fn_name, inner, place_ty),
+                            );
+                        }
                         if *is_mut {
                             self.require_mutable_root(place);
                         }

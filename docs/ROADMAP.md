@@ -29,9 +29,8 @@ Verification today: `tests/run.sh` (234 checks, both backends byte-identical),
 (every guide program compiles), `benchmarks/bench.py`.
 
 Still genuinely missing (see the "Not implemented yet" section of SPEC.md):
-`&dyn Trait` references, language-level threads/channels, references with
-lifetimes and in structs, and constant-time/bounds-preserving proofs beyond
-the interval domain.
+language-level threads/channels, references with lifetimes and in structs, and
+constant-time/bounds-preserving proofs beyond the interval domain.
 
 ## Milestones
 
@@ -89,6 +88,9 @@ M2 is now complete.
       tests/pass/traits.kr
 - [x] trait objects: `dyn Trait` values, coercion from implementing types,
       dynamic method dispatch in both backends - tests/pass/dyn_trait.kr
+- [x] `&dyn Trait` and `&mut dyn Trait` parameters, including coercing
+      `&Concrete` / `&mut Concrete` arguments (with copy-back for `&mut dyn`) -
+      tests/pass/dyn_refs.kr
 - [x] closures: function types, `|x: i64| -> i64 { .. }` literals capturing by
       value, indirect calls through variables, both backends -
       tests/pass/closures.kr

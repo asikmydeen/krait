@@ -235,8 +235,14 @@ println(announce(a));
 - In the C backend a `dyn Trait` is a closed-world tagged union over every
   implementing type in the program; the interpreter dispatches on the concrete
   value. The two produce identical results.
-- Not supported yet: `&dyn Trait` / `&mut dyn Trait` parameters, printing a
-  `dyn` value from the C backend, and comparing `dyn` values.
+- `&dyn Trait` and `&mut dyn Trait` parameters work: a `&Concrete` /
+  `&mut Concrete` argument where the concrete type implements the trait, or a
+  `&dyn`/`&mut dyn` value passed along. Inside the callee the reference
+  dereferences to a `dyn Trait`, so methods dispatch dynamically. For
+  `&mut dyn` in the C backend the value is copied into a temporary, mutated
+  there, and copied back after the call.
+- Not supported yet: printing a `dyn` value from the C backend, comparing
+  `dyn` values, and `let` bindings of type `&dyn Trait`.
   An array literal of mixed concrete types needs `dyn`-typed bindings first,
   since array literals require homogeneous element types. Generic parameters may carry
 bounds (`<T: Show, U>`), checked when the generic is instantiated: the concrete
