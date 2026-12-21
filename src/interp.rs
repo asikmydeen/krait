@@ -304,6 +304,13 @@ fn coerce_str_args(name: &str, vals: &mut [Value]) {
     }
 }
 
+fn str_of(v: &Value) -> Option<&str> {
+    match v {
+        Value::Str(s) | Value::OwnedStr(s) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
 /// Equality treats `str` and `String` as the same text.
 pub fn val_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
@@ -1282,8 +1289,8 @@ impl<'a> Interp<'a> {
                         BinOp::Gt => x > y,
                         _ => x >= y,
                     })),
-                    _ => match (&a, &b) {
-                        (Str(x), Str(y)) => Ok(Bool(match op {
+                    _ => match (str_of(&a), str_of(&b)) {
+                        (Some(x), Some(y)) => Ok(Bool(match op {
                             BinOp::Lt => x < y,
                             BinOp::Le => x <= y,
                             BinOp::Gt => x > y,

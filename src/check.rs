@@ -292,17 +292,27 @@ impl<'a> FnCtx<'a> {
                 }
             }
             ExprKind::Binary(op, l, r) => {
-                // `==` and `!=` borrow: comparing must not consume a String.
-                if matches!(op, BinOp::Eq | BinOp::Ne) {
+                // Comparisons borrow: comparing must not consume a String.
+                if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
                     let lt = self.place_expr(l);
                     let rt = self.place_expr(r);
-                    // Either direction: a String and a str literal compare as text.
-                    if !compatible(&lt, &rt) && !compatible(&rt, &lt) {
+                    // Equality needs matching types (either direction: a String
+                    // and a str literal compare as text). Ordering only needs
+                    // two numbers, or two strings.
+                    if matches!(op, BinOp::Eq | BinOp::Ne) && !compatible(&lt, &rt) && !compatible(&rt, &lt) {
                         self.err(e.span, format!("cannot compare `{}` with `{}`", lt, rt));
                     }
                     let scalar = |t: &Type| {
                         t.is_numeric() || matches!(t, Type::Bool | Type::Str | Type::String | Type::Never)
                     };
+                    if !matches!(op, BinOp::Eq | BinOp::Ne) {
+                        let numeric = lt.is_numeric() && rt.is_numeric();
+                        let both_str =
+                            matches!(lt, Type::Str | Type::String) && matches!(rt, Type::Str | Type::String);
+                        if !numeric && !both_str && lt != Type::Never && rt != Type::Never {
+                            self.err(e.span, format!("cannot order `{}` and `{}`", lt, rt));
+                        }
+                    }
                     if !scalar(&lt) {
                         self.err(l.span, format!("cannot compare values of type `{}`", lt));
                     } else if !scalar(&rt) {
@@ -329,7 +339,10 @@ impl<'a> FnCtx<'a> {
                         Type::Bool
                     }
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        if !(lt.is_numeric() && rt.is_numeric()) && lt != Type::Never && rt != Type::Never {
+                        let numeric = lt.is_numeric() && rt.is_numeric();
+                        // Strings order lexicographically by bytes.
+                        let both_str = matches!(lt, Type::Str | Type::String) && matches!(rt, Type::Str | Type::String);
+                        if !numeric && !both_str && lt != Type::Never && rt != Type::Never {
                             self.err(e.span, format!("cannot order `{}` and `{}`", lt, rt));
                         }
                         Type::Bool

@@ -350,6 +350,12 @@ fn prelude(opts: &COptions) -> String {
         "typedef int64_t krait_unit;\n\
          typedef struct { const char* ptr; int64_t len; } krait_str;\n\n\
          typedef struct { char* ptr; } krait_cstring;\n\
+         static int krait_str_cmp(krait_str a, krait_str b) {\n\
+         \x20   int64_t n = a.len < b.len ? a.len : b.len;\n\
+         \x20   int c = memcmp(a.ptr, b.ptr, (size_t)n);\n\
+         \x20   if (c != 0) return c;\n\
+         \x20   return (a.len > b.len) - (a.len < b.len);\n\
+         }\n\
          static krait_cstring krait_cstring_from(const char* p, int64_t n) {\n\
          \x20   char* b = (char*)malloc((size_t)n + 1);\n\
          \x20   if (!b) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
@@ -1944,6 +1950,18 @@ impl<'a> CGen<'a> {
                     let lc = self.coerce(lc, &lt, &Type::F64);
                     let rc = self.coerce(rc, &rt, &Type::F64);
                     Ok(format!("((double)({}) {} (double)({}))", lc, sym, rc))
+                } else if matches!(lt, Type::Str | Type::String)
+                    && matches!(rt, Type::Str | Type::String)
+                    && matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
+                {
+                    let lc = self.expr(l, Some(&lt))?;
+                    let rc = self.expr(r, Some(&rt))?;
+                    Ok(format!(
+                        "(krait_str_cmp((krait_str){{ ({l}).ptr, ({l}).len }}, (krait_str){{ ({r}).ptr, ({r}).len }}) {} 0)",
+                        sym,
+                        l = lc,
+                        r = rc
+                    ))
                 } else if matches!(lt, Type::Str | Type::String)
                     && matches!(rt, Type::Str | Type::String)
                     && matches!(op, BinOp::Eq | BinOp::Ne)

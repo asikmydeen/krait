@@ -1,0 +1,19 @@
+mod std;
+
+fn main() {
+    let a = str_from("apple");
+    let b = str_from("banana");
+    println(a < b);
+    println(a > b);
+    println("abc" <= "abc");
+    println("ab" < "abc");
+    // comparison borrows: a and b are still usable
+    println(a);
+    println(b);
+
+    let mut words = str_from("pear,apple,banana,apple").split(",");
+    words.sort();
+    println(words.join(","));
+    println(words.get(0));
+    println(words.contains(&a));
+}
