@@ -11,6 +11,11 @@ fn main() {
     println(file_write(a, str_from("one")));
     println(file_append(a, str_from(" two")));
     println(file_read(a));
+    println(file_size(a));
+    println(is_file(a));
+    println(is_dir(a));
+    println(is_dir(dir));
+    println(file_size("/tmp/definitely_missing_dir_xyz"));
     println(file_write(b, str_from("B")));
     let entries = list_dir(dir);
     println(entries);

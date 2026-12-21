@@ -462,6 +462,7 @@ file argument.
 | `std::map` | a string-keyed map to i64: `new()` plus methods len, contains, get, insert, remove, key_at, value_at |
 | `std::set` | a string set: `new()` plus methods insert, remove, contains, len, key_at |
 | `std::result` | `Maybe<T>`, `Result<T, E>`, is_yes, is_ok |
+| `std::json` | flat-object JSON: escape, quote, object, parse (returns a JsonObject) |
 | `std::path` | join, basename, dirname, extension |
 | `std::fs` | read_lines, write_lines |
 

@@ -601,13 +601,18 @@ runs to completion (its runtime bookkeeping is freed by the thread itself).
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
 | `file_append(path, contents)` `remove_file(path)` `create_dir(path)` | `bool` |
 | `list_dir(path)` | `String` - entries sorted, one per line (empty when the directory cannot be read) |
+| `file_size(path)` | `i64` bytes, or `-1` when the path does not exist |
+| `is_file(path)` `is_dir(path)` | `bool` |
 | `read_line()` | `String` (no trailing newline) |
 | `ptr_offset(p, bytes)` `ptr_read_i64(p)` `ptr_read_ptr(p)` `ptr_read_str(p)` | unsafe reads through a `Ptr` |
 | `buffer_ptr(b)` | `Ptr` to a `Buffer`'s first element |
 | `format(template, args)` | `String` - `{}` is replaced in order from an array of `String`; `{{` and `}}` are literal braces |
 
 A `String` may be passed where a `str` is expected (the callee only reads it
-and cannot store it), so `str_find(s, "x")` works with `s: String`.
+and cannot store it), so `str_find(s, "x")` works with `s: String`, and the
+read-only string builtins (`str_len`, `str_find`, `str_contains`, `str_eq`,
+`str_slice`, `str_upper`, `str_lower`, `str_trim`, `str_parse_int`,
+`file_write`, `file_append`) accept both `str` and `String`.
 
 Read-only builtin arguments are borrowed, not moved: `println(s)` and
 `str_len(s)` leave `s` usable. `str_push` and `str_concat` consume their

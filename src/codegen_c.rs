@@ -608,16 +608,16 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
 "#,
     );
     s.push_str(
-        "static int64_t krait_string_find(krait_string s, krait_str n) {\n\
+        "static int64_t krait_string_find(krait_str s, krait_str n) {\n\
          \x20   if (n.len == 0) return 0;\n\
          \x20   for (int64_t i = 0; i + n.len <= s.len; i++)\n\
          \x20       if (memcmp(s.ptr + i, n.ptr, (size_t)n.len) == 0) return i;\n\
          \x20   return -1;\n\
          }\n\
-         static int krait_string_eq(krait_string a, krait_string b) {\n\
+         static int krait_str_eq(krait_str a, krait_str b) {\n\
          \x20   return a.len == b.len && memcmp(a.ptr, b.ptr, (size_t)a.len) == 0;\n\
          }\n\
-         static krait_string krait_string_slice(krait_string s, int64_t a, int64_t b, const char* fn, int line) {\n\
+         static krait_string krait_string_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
          \x20   if (a < 0 || b > s.len || a > b) {\n\
          \x20       char msg[160];\n\
          \x20       snprintf(msg, sizeof msg, \"slice %lld..%lld out of range for string of length %lld\", (long long)a, (long long)b, (long long)s.len);\n\
@@ -625,7 +625,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   }\n\
          \x20   return krait_string_from(s.ptr + a, b - a);\n\
          }\n\
-         static krait_string krait_string_map(krait_string s, int upper) {\n\
+         static krait_string krait_string_map(krait_str s, int upper) {\n\
          \x20   krait_string out = krait_string_from(s.ptr, s.len);\n\
          \x20   for (int64_t i = 0; i < out.len; i++) {\n\
          \x20       char c = out.ptr[i];\n\
@@ -635,13 +635,13 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   return out;\n\
          }\n\
          static int krait_ws(char c) { return c == ' ' || c == '\\t' || c == '\\n' || c == '\\r' || c == '\\f' || c == '\\v'; }\n\
-         static krait_string krait_string_trim(krait_string s) {\n\
+         static krait_string krait_string_trim(krait_str s) {\n\
          \x20   int64_t a = 0, b = s.len;\n\
          \x20   while (a < b && krait_ws(s.ptr[a])) a++;\n\
          \x20   while (b > a && krait_ws(s.ptr[b - 1])) b--;\n\
          \x20   return krait_string_from(s.ptr + a, b - a);\n\
          }\n\
-         static int64_t krait_string_parse_int(krait_string s, const char* fn, int line) {\n\
+         static int64_t krait_string_parse_int(krait_str s, const char* fn, int line) {\n\
          \x20   char* buf = (char*)malloc((size_t)s.len + 1);\n\
          \x20   if (!buf) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
          \x20   memcpy(buf, s.ptr, (size_t)s.len); buf[s.len] = 0;\n\
@@ -750,7 +750,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   fclose(f);\n\
          \x20   return s;\n\
          }\n\
-         static bool krait_file_write(krait_str path, krait_string contents) {\n\
+         static bool krait_file_write(krait_str path, krait_str contents) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"wb\");\n\
          \x20   free(p);\n\
@@ -797,6 +797,28 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   free(names);\n\
          \x20   return out;\n\
          }\n\
+         static int64_t krait_file_size(krait_str path) {\n\
+         \x20   char* p = krait_cstr(path);\n\
+         \x20   struct stat st;\n\
+         \x20   int rc = stat(p, &st);\n\
+         \x20   free(p);\n\
+         \x20   if (rc != 0) return -1;\n\
+         \x20   return (int64_t)st.st_size;\n\
+         }\n\
+         static bool krait_is_file(krait_str path) {\n\
+         \x20   char* p = krait_cstr(path);\n\
+         \x20   struct stat st;\n\
+         \x20   int rc = stat(p, &st);\n\
+         \x20   free(p);\n\
+         \x20   return rc == 0 && S_ISREG(st.st_mode);\n\
+         }\n\
+         static bool krait_is_dir(krait_str path) {\n\
+         \x20   char* p = krait_cstr(path);\n\
+         \x20   struct stat st;\n\
+         \x20   int rc = stat(p, &st);\n\
+         \x20   free(p);\n\
+         \x20   return rc == 0 && S_ISDIR(st.st_mode);\n\
+         }\n\
          static bool krait_remove_file(krait_str path) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   int rc = remove(p);\n\
@@ -809,7 +831,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   free(p);\n\
          \x20   return rc == 0;\n\
          }\n\
-         static bool krait_file_append(krait_str path, krait_string contents) {\n\
+         static bool krait_file_append(krait_str path, krait_str contents) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"ab\");\n\
          \x20   free(p);\n\
@@ -1085,6 +1107,7 @@ fn is_effectful_builtin(name: &str) -> bool {
     matches!(
         name,
         "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count" | "env" | "stdin_read_all"
+            | "file_exists" | "file_size" | "is_file" | "is_dir" | "remove_file" | "create_dir" | "list_dir" | "file_append"
             | "exec" | "exec_status" | "spawn" | "join"
     )
 }
@@ -1309,7 +1332,8 @@ impl<'a> CGen<'a> {
                 "file_read" | "read_line" | "format" | "env" | "stdin_read_all" | "list_dir" => Type::String,
                 "process_id" | "clock_ms" | "monotonic_ms" | "rand_i64" => Type::I64,
                 "sleep_ms" => Type::Unit,
-                "remove_file" | "create_dir" | "file_append" => Type::Bool,
+                "remove_file" | "create_dir" | "file_append" | "is_file" | "is_dir" => Type::Bool,
+                "file_size" => Type::I64,
                 "assert" => Type::Unit,
                 "exec" => Type::String,
                 "exec_status" => Type::I64,
@@ -2568,45 +2592,49 @@ impl<'a> CGen<'a> {
                 Ok(format!("krait_string_concat({}, {})", a, b))
             }
             "str_len" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 Ok(format!("((int64_t)({}).len)", a))
             }
             "str_slice" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 let b = self.expr(&args[1], Some(&Type::I64))?;
                 let c = self.expr(&args[2], Some(&Type::I64))?;
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_string_slice({}, {}, {}, \"{}\", {})", a, b, c, f, span.line))
             }
             "str_find" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 let b = self.borrowed_str_expr(&args[1])?;
                 Ok(format!("krait_string_find({}, {})", a, b))
             }
             "str_contains" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 let b = self.borrowed_str_expr(&args[1])?;
                 Ok(format!("(krait_string_find({}, {}) >= 0)", a, b))
             }
             "str_eq" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
-                let b = self.borrowed_expr(&args[1], Some(&Type::String))?;
-                Ok(format!("krait_string_eq({}, {})", a, b))
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
+                let b = self.borrowed_expr(&args[1], Some(&Type::Str))?;
+                Ok(format!(
+                    "krait_str_eq((krait_str){{ ({a}).ptr, ({a}).len }}, (krait_str){{ ({b}).ptr, ({b}).len }})",
+                    a = a,
+                    b = b
+                ))
             }
             "str_upper" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 Ok(format!("krait_string_map({}, 1)", a))
             }
             "str_lower" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 Ok(format!("krait_string_map({}, 0)", a))
             }
             "str_trim" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 Ok(format!("krait_string_trim({})", a))
             }
             "str_parse_int" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_string_parse_int({}, \"{}\", {})", a, f, span.line))
             }
@@ -2641,7 +2669,7 @@ impl<'a> CGen<'a> {
             }
             "file_write" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                let b = self.borrowed_expr(&args[1], Some(&Type::String))?;
+                let b = self.borrowed_expr(&args[1], Some(&Type::Str))?;
                 Ok(format!("krait_file_write({}, {})", a, b))
             }
             "list_dir" => {
@@ -2652,13 +2680,25 @@ impl<'a> CGen<'a> {
                 let a = self.borrowed_str_expr(&args[0])?;
                 Ok(format!("krait_remove_file({})", a))
             }
+            "file_size" => {
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
+                Ok(format!("krait_file_size({})", a))
+            }
+            "is_file" => {
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
+                Ok(format!("krait_is_file({})", a))
+            }
+            "is_dir" => {
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
+                Ok(format!("krait_is_dir({})", a))
+            }
             "create_dir" => {
                 let a = self.borrowed_str_expr(&args[0])?;
                 Ok(format!("krait_create_dir({})", a))
             }
             "file_append" => {
                 let a = self.borrowed_str_expr(&args[0])?;
-                let b = self.borrowed_expr(&args[1], Some(&Type::String))?;
+                let b = self.borrowed_expr(&args[1], Some(&Type::Str))?;
                 Ok(format!("krait_file_append({}, {})", a, b))
             }
             "file_exists" => {

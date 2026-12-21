@@ -1,0 +1,35 @@
+mod std;
+
+fn main() {
+    let quoted = std::json::quote(str_from("a\"b"));
+    println(quoted);
+    let escaped = std::json::escape(str_from("line1\nline2\tend"));
+    println(escaped);
+
+    let mut keys = std::vec::new<String>(4, str_new());
+    let mut values = std::vec::new<String>(4, str_new());
+    keys.push(str_from("name"));
+    values.push(str_from("krait"));
+    keys.push(str_from("count"));
+    values.push(str_from("3"));
+    let text = std::json::object(&keys, &values);
+    println(text);
+
+    let o = std::json::parse(text);
+    println(o.len());
+    let k = str_from("name");
+    println(o.get(&k));
+    let c = str_from("count");
+    println(o.get(&c));
+    let missing = str_from("missing");
+    println(o.contains(&missing));
+    println(o.key_at(1));
+    println(o.value_at(1));
+
+    let nested = std::json::parse(str_from("{\"n\": 42, \"s\": \"hi\\t!\"}"));
+    println(nested.len());
+    let n = str_from("n");
+    println(nested.get(&n));
+    let sv = str_from("s");
+    println(nested.get(&sv));
+}

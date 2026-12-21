@@ -641,15 +641,15 @@ impl<'a> FnCtx<'a> {
             "str_from" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
             "str_push" => return self.string_builtin(name, args, span, &[Type::String, Type::Str], Type::String),
             "str_concat" => return self.string_builtin(name, args, span, &[Type::String, Type::String], Type::String),
-            "str_slice" => return self.string_builtin(name, args, span, &[Type::String, Type::I64, Type::I64], Type::String),
+            "str_slice" => return self.string_builtin(name, args, span, &[Type::Str, Type::I64, Type::I64], Type::String),
             "str_upper" | "str_lower" | "str_trim" => {
-                return self.string_builtin(name, args, span, &[Type::String], Type::String)
+                return self.string_builtin(name, args, span, &[Type::Str], Type::String)
             }
-            "str_len" => return self.string_builtin(name, args, span, &[Type::String], Type::I64),
-            "str_find" => return self.string_builtin(name, args, span, &[Type::String, Type::Str], Type::I64),
-            "str_contains" => return self.string_builtin(name, args, span, &[Type::String, Type::Str], Type::Bool),
-            "str_eq" => return self.string_builtin(name, args, span, &[Type::String, Type::String], Type::Bool),
-            "str_parse_int" => return self.string_builtin(name, args, span, &[Type::String], Type::I64),
+            "str_len" => return self.string_builtin(name, args, span, &[Type::Str], Type::I64),
+            "str_find" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::I64),
+            "str_contains" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
+            "str_eq" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
+            "str_parse_int" => return self.string_builtin(name, args, span, &[Type::Str], Type::I64),
             "int_to_str" => return self.string_builtin(name, args, span, &[Type::I64], Type::String),
             "format" => {
                 if args.len() != 2 {
@@ -712,10 +712,11 @@ impl<'a> FnCtx<'a> {
             "arg" => return self.string_builtin(name, args, span, &[Type::I64], Type::Str),
             "file_read" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
             "list_dir" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
-            "remove_file" => return self.string_builtin(name, args, span, &[Type::Str], Type::Bool),
+            "remove_file" | "is_file" | "is_dir" => return self.string_builtin(name, args, span, &[Type::Str], Type::Bool),
+            "file_size" => return self.string_builtin(name, args, span, &[Type::Str], Type::I64),
             "create_dir" => return self.string_builtin(name, args, span, &[Type::Str], Type::Bool),
-            "file_append" => return self.string_builtin(name, args, span, &[Type::Str, Type::String], Type::Bool),
-            "file_write" => return self.string_builtin(name, args, span, &[Type::Str, Type::String], Type::Bool),
+            "file_append" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
+            "file_write" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
             "file_exists" => return self.string_builtin(name, args, span, &[Type::Str], Type::Bool),
             "read_line" => return self.string_builtin(name, args, span, &[], Type::String),
             "float_to_str" => return self.string_builtin(name, args, span, &[Type::F64], Type::String),
@@ -1229,9 +1230,17 @@ impl<'a> FnCtx<'a> {
                     self.block(eb);
                 }
                 let after_else = self.scopes.clone();
-                self.scopes = merge_scopes(&before, &after_then, &after_else, else_block.is_some());
                 let then_returns = always_returns(then_block);
                 let else_returns = else_block.as_ref().map(always_returns).unwrap_or(false);
+                // A branch that always returns never reaches the code after the
+                // `if`, so its moves and borrows do not affect that code.
+                self.scopes = if then_returns && !else_returns {
+                    after_else
+                } else if else_returns && !then_returns {
+                    after_then
+                } else {
+                    merge_scopes(&before, &after_then, &after_else, else_block.is_some())
+                };
                 then_returns && else_returns
             }
             StmtKind::While { cond, invariants, body } => {
@@ -1557,6 +1566,13 @@ fn compatible(a: &Type, b: &Type) -> bool {
         (Type::Never, _) | (_, Type::Never) => true,
         (Type::IntLit, t) => t.is_numeric(),
         (t, Type::IntLit) => t.is_numeric(),
+        (Type::Tuple(xs), Type::Tuple(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| compatible(x, y))
+        }
+        (Type::Array(x, n), Type::Array(y, m)) => n == m && compatible(x, y),
+        (Type::App(an, aa), Type::App(bn, ba)) => {
+            an == bn && aa.len() == ba.len() && aa.iter().zip(ba).all(|(x, y)| compatible(x, y))
+        }
         _ => false,
     }
 }

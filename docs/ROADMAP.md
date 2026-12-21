@@ -251,7 +251,9 @@ Progress:
 
 - `String` -> `str` coercion: a `String` can be passed where a `str` is
   expected (the callee can only read it), so `str_find(s, "x")` works with
-  `s: String`.
+  `s: String`. The read-only `str_*` builtins now declare `str` parameters, so
+  either form works; the interpreter coerces `String` to `str` for parameters
+  (a cross-backend bug fixed while testing `std::json`).
 
 - Higher-order `std::vec` helpers (`each_i64`, `map_i64`, `filter_i64`,
   `fold_i64`) and `std::str` helpers (`starts_with`, `ends_with`, `repeat`).
@@ -380,8 +382,8 @@ Progress:
       variable of the scope, and the (possibly mutated) value is copied back
       into the original place when the scope ends - tests/pass/dyn_mut_let.kr
 - [ ] References inside structs, with lifetimes
-- [ ] More std: `file_size`, `path_is_file` / `path_is_dir`, `std::json`
-      subset
+- [x] More std: `file_size`, `is_file`, `is_dir`; `std::json` subset (escape,
+      quote, object, parse into a JsonObject) - tests/pass/std_json.kr
 - [x] Documentation generator: `///` item docs and `//!` module docs,
       rendered as Markdown by `krait doc file.kr [--out <dir>]` -
       tests/doc/sample.kr

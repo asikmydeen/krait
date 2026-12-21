@@ -599,6 +599,8 @@ impl<'a> Interp<'a> {
             (v, Type::Unit) => Ok(v),
             (v, t) if matches!(t, Type::Str) => match v {
                 Value::Str(_) => Ok(v),
+                // A String can be viewed as a str: only read, never stored.
+                Value::OwnedStr(s) => Ok(Value::Str(s)),
                 other => Err(self.err(span, ErrorKind::Type, format!("expected str, found {}", other.type_name()))),
             },
             (v, _) => Ok(v),
@@ -1171,9 +1173,16 @@ impl<'a> Interp<'a> {
                 Ok(Value::OwnedStr(out))
             }
             ("str_concat", [Value::OwnedStr(a), Value::OwnedStr(b)]) => Ok(Value::OwnedStr(format!("{}{}", a, b))),
-            ("str_len", [Value::OwnedStr(a)]) => Ok(Value::Int(a.len() as i64)),
-            ("str_slice", [Value::OwnedStr(a), Value::Int(start), Value::Int(end)]) => {
+            ("str_len", [a]) => match str_of(a) {
+                Some(s) => Ok(Value::Int(s.len() as i64)),
+                None => Err(self.err(span, ErrorKind::Type, "str_len expects a string".to_string())),
+            },
+            ("str_slice", [a, Value::Int(start), Value::Int(end)]) => {
                 let (start, end) = (*start, *end);
+                let a = match str_of(a) {
+                    Some(s) => s,
+                    None => return Err(self.err(span, ErrorKind::Type, "str_slice expects a string".to_string())),
+                };
                 if start < 0 || end > a.len() as i64 || start > end {
                     return Err(self.err(
                         span,
@@ -1183,19 +1192,36 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::OwnedStr(a[start as usize..end as usize].to_string()))
             }
-            ("str_find", [Value::OwnedStr(a), Value::Str(needle)]) => {
-                Ok(Value::Int(a.find(needle.as_str()).map(|i| i as i64).unwrap_or(-1)))
-            }
-            ("str_contains", [Value::OwnedStr(a), Value::Str(needle)]) => Ok(Value::Bool(a.contains(needle.as_str()))),
-            ("str_eq", [Value::OwnedStr(a), Value::OwnedStr(b)]) => Ok(Value::Bool(a == b)),
-            ("str_upper", [Value::OwnedStr(a)]) => Ok(Value::OwnedStr(a.to_ascii_uppercase())),
-            ("str_lower", [Value::OwnedStr(a)]) => Ok(Value::OwnedStr(a.to_ascii_lowercase())),
-            ("str_trim", [Value::OwnedStr(a)]) => {
-                Ok(Value::OwnedStr(a.trim_matches(|c: char| c.is_ascii_whitespace()).to_string()))
-            }
-            ("str_parse_int", [Value::OwnedStr(a)]) => match a.trim().parse::<i64>() {
-                Ok(n) => Ok(Value::Int(n)),
-                Err(_) => Err(self.err(span, ErrorKind::Type, format!("cannot parse `{}` as an integer", a))),
+            ("str_find", [a, b]) => match (str_of(a), str_of(b)) {
+                (Some(x), Some(y)) => Ok(Value::Int(x.find(y).map(|i| i as i64).unwrap_or(-1))),
+                _ => Err(self.err(span, ErrorKind::Type, "str_find expects strings".to_string())),
+            },
+            ("str_contains", [a, b]) => match (str_of(a), str_of(b)) {
+                (Some(x), Some(y)) => Ok(Value::Bool(x.contains(y))),
+                _ => Err(self.err(span, ErrorKind::Type, "str_contains expects strings".to_string())),
+            },
+            ("str_eq", [a, b]) => match (str_of(a), str_of(b)) {
+                (Some(x), Some(y)) => Ok(Value::Bool(x == y)),
+                _ => Err(self.err(span, ErrorKind::Type, "str_eq expects strings".to_string())),
+            },
+            ("str_upper", [a]) => match str_of(a) {
+                Some(s) => Ok(Value::OwnedStr(s.to_ascii_uppercase())),
+                None => Err(self.err(span, ErrorKind::Type, "str_upper expects a string".to_string())),
+            },
+            ("str_lower", [a]) => match str_of(a) {
+                Some(s) => Ok(Value::OwnedStr(s.to_ascii_lowercase())),
+                None => Err(self.err(span, ErrorKind::Type, "str_lower expects a string".to_string())),
+            },
+            ("str_trim", [a]) => match str_of(a) {
+                Some(s) => Ok(Value::OwnedStr(s.trim_matches(|c: char| c.is_ascii_whitespace()).to_string())),
+                None => Err(self.err(span, ErrorKind::Type, "str_trim expects a string".to_string())),
+            },
+            ("str_parse_int", [a]) => match str_of(a) {
+                Some(s) => match s.trim().parse::<i64>() {
+                    Ok(n) => Ok(Value::Int(n)),
+                    Err(_) => Err(self.err(span, ErrorKind::Type, format!("cannot parse `{}` as an integer", s))),
+                },
+                None => Err(self.err(span, ErrorKind::Type, "str_parse_int expects a string".to_string())),
             },
             ("int_to_str", [Value::Int(n)]) => Ok(Value::OwnedStr(n.to_string())),
             ("float_to_str", [Value::Float(x)]) => Ok(Value::OwnedStr(format!("{:.6}", x))),
@@ -1304,6 +1330,15 @@ impl<'a> Interp<'a> {
                 Ok(Value::OwnedStr(names.join("\n")))
             }
             ("remove_file", [Value::Str(path)]) => Ok(Value::Bool(std::fs::remove_file(path).is_ok())),
+            ("file_size", [Value::Str(path)]) => Ok(Value::Int(
+                std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(-1),
+            )),
+            ("is_file", [Value::Str(path)]) => Ok(Value::Bool(
+                std::fs::metadata(path).map(|m| m.is_file()).unwrap_or(false),
+            )),
+            ("is_dir", [Value::Str(path)]) => Ok(Value::Bool(
+                std::fs::metadata(path).map(|m| m.is_dir()).unwrap_or(false),
+            )),
             ("create_dir", [Value::Str(path)]) => Ok(Value::Bool(std::fs::create_dir(path).is_ok())),
             ("file_append", [Value::Str(path), Value::OwnedStr(contents)]) => {
                 use std::io::Write as _;

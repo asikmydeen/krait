@@ -1,0 +1,215 @@
+// A small JSON subset for flat objects: escaping, rendering, and parsing a
+// flat object of strings and numbers into a JsonObject.
+//
+//   json.escape("a\"b")         -> a\"b
+//   json.quote("hi")            -> "hi"
+//   json.object(keys, values)   -> {"k":"v","n":"1"}
+//   let o = json.parse(text);   -> o.get(&key), o.len(), ...
+//
+// Not supported: nested objects/arrays, booleans/null (they parse as text),
+// unicode escapes beyond copying them through unchanged.
+
+struct JsonObject {
+    keys: std::vec::Vec<String>,
+    values: std::vec::Vec<String>,
+}
+
+impl JsonObject {
+    fn len(&self) -> i64 {
+        return self.keys.len();
+    }
+
+    fn contains(&self, key: &String) -> bool {
+        let mut i = 0;
+        while i < self.len() {
+            if str_eq(self.keys.get(i), key) {
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    fn get(&self, key: &String) -> String {
+        let mut i = 0;
+        while i < self.len() {
+            if str_eq(self.keys.get(i), key) {
+                return self.values.get(i);
+            }
+            i = i + 1;
+        }
+        return str_new();
+    }
+
+    fn key_at(&self, i: i64) -> String {
+        return self.keys.get(i);
+    }
+
+    fn value_at(&self, i: i64) -> String {
+        return self.values.get(i);
+    }
+}
+
+fn escape(s: str) -> String {
+    let mut out = str_new();
+    let mut i = 0;
+    let n = str_len(s);
+    while i < n {
+        let c = str_slice(s, i, i + 1);
+        if str_eq(c, "\"") {
+            out = str_concat(out, str_from("\\\""));
+        } else if str_eq(c, "\\") {
+            out = str_concat(out, str_from("\\\\"));
+        } else if str_eq(c, "\n") {
+            out = str_concat(out, str_from("\\n"));
+        } else if str_eq(c, "\t") {
+            out = str_concat(out, str_from("\\t"));
+        } else if str_eq(c, "\r") {
+            out = str_concat(out, str_from("\\r"));
+        } else {
+            out = str_concat(out, c);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn quote(s: str) -> String {
+    return str_concat(str_concat(str_from("\""), escape(s)), str_from("\""));
+}
+
+/// Renders a flat object; every value is quoted and escaped.
+fn object(keys: &std::vec::Vec<String>, values: &std::vec::Vec<String>) -> String {
+    let mut out = str_from("{");
+    let mut i = 0;
+    while i < keys.len() && i < values.len() {
+        if i > 0 {
+            out = str_concat(out, str_from(","));
+        }
+        out = str_concat(out, quote(keys.get(i)));
+        out = str_concat(out, str_from(":"));
+        out = str_concat(out, quote(values.get(i)));
+        i = i + 1;
+    }
+    out = str_concat(out, str_from("}"));
+    return out;
+}
+
+fn skip_ws(s: str, i: i64) -> i64 {
+    let mut j = i;
+    let n = str_len(s);
+    while j < n {
+        let c = str_slice(s, j, j + 1);
+        if str_eq(c, " ") || str_eq(c, "\n") || str_eq(c, "\t") || str_eq(c, "\r") {
+            j = j + 1;
+        } else {
+            return j;
+        }
+    }
+    return j;
+}
+
+/// Reads a JSON string starting at `i` (which must be a quote).
+/// Returns the decoded text and sets `next` to the index just past it.
+fn read_string(s: str, i: i64) -> (String, i64) {
+    let n = str_len(s);
+    if i >= n || !str_eq(str_slice(s, i, i + 1), "\"") {
+        return (str_new(), -1);
+    }
+    let mut out = str_new();
+    let mut j = i + 1;
+    while j < n {
+        let c = str_slice(s, j, j + 1);
+        if str_eq(c, "\"") {
+            return (out, j + 1);
+        }
+        if str_eq(c, "\\") {
+            j = j + 1;
+            if j >= n {
+                return (str_new(), -1);
+            }
+            let esc = str_slice(s, j, j + 1);
+            if str_eq(esc, "n") {
+                out = str_concat(out, str_from("\n"));
+            } else if str_eq(esc, "t") {
+                out = str_concat(out, str_from("\t"));
+            } else if str_eq(esc, "r") {
+                out = str_concat(out, str_from("\r"));
+            } else {
+                out = str_concat(out, esc);
+            }
+            j = j + 1;
+        } else {
+            out = str_concat(out, c);
+            j = j + 1;
+        }
+    }
+    return (str_new(), -1);
+}
+
+/// Reads a bare scalar (number, true, false, null) up to the next delimiter.
+fn read_bare(s: str, i: i64) -> (String, i64) {
+    let n = str_len(s);
+    let mut j = i;
+    while j < n {
+        let c = str_slice(s, j, j + 1);
+        if str_eq(c, ",") || str_eq(c, "}") || str_eq(c, " ") || str_eq(c, "\n") || str_eq(c, "\t") || str_eq(c, "\r") {
+            return (str_slice(s, i, j), j);
+        }
+        j = j + 1;
+    }
+    return (str_slice(s, i, j), j);
+}
+
+/// Parses a flat JSON object into a JsonObject. An unparsable input returns
+/// whatever was parsed before the error (possibly empty).
+fn parse(text: str) -> JsonObject {
+    let mut out = JsonObject {
+        keys: std::vec::new<String>(4, str_new()),
+        values: std::vec::new<String>(4, str_new()),
+    };
+    let n = str_len(text);
+    let mut i = skip_ws(text, 0);
+    if i >= n || !str_eq(str_slice(text, i, i + 1), "{") {
+        return out;
+    }
+    i = i + 1;
+    while i < n {
+        i = skip_ws(text, i);
+        if i >= n || str_eq(str_slice(text, i, i + 1), "}") {
+            return out;
+        }
+        let (key, after_key) = read_string(text, i);
+        if after_key < 0 {
+            return out;
+        }
+        i = skip_ws(text, after_key);
+        if i >= n || !str_eq(str_slice(text, i, i + 1), ":") {
+            return out;
+        }
+        i = skip_ws(text, i + 1);
+        if i >= n {
+            return out;
+        }
+        let mut value = str_new();
+        if str_eq(str_slice(text, i, i + 1), "\"") {
+            let (v, after_val) = read_string(text, i);
+            if after_val < 0 {
+                return out;
+            }
+            value = v;
+            i = after_val;
+        } else {
+            let (v, after_val) = read_bare(text, i);
+            value = v;
+            i = after_val;
+        }
+        out.keys.push(key);
+        out.values.push(value);
+        i = skip_ws(text, i);
+        if i < n && str_eq(str_slice(text, i, i + 1), ",") {
+            i = i + 1;
+        }
+    }
+    return out;
+}

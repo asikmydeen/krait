@@ -1,5 +1,10 @@
 // A String can be passed where a str is expected.
+fn size_of_text(s: str) -> i64 {
+    return len(s);
+}
+
 fn main() {
+    println(size_of_text(str_from("abc")));
     let s = str_from("hello world");
     println(str_find(s, "world"));
     println(str_contains(s, "hello"));
@@ -10,4 +15,5 @@ fn main() {
     t = str_push(t, s);
     println(t);
     println(str_len(s));
+    println(str_len("literal"));
 }
