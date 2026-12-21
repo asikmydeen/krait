@@ -1,0 +1,129 @@
+# Krait semantics and soundness notes
+
+A precise description of what Krait programs mean and what the static
+analyses guarantee. It is written to make the claims checkable by a reader,
+not to be a mechanized proof: the compiler is not verified.
+
+## 1. Values
+
+Krait values are: integers (`i8`..`u64`, held in 64-bit registers in the C
+backend), floats (`f32`/`f64` as `double`), `bool`, `str` (an immutable
+`(pointer, length)` view), `String` (owned heap string), `CStr` (owned,
+NUL-terminated), `Ptr` (opaque C pointer), `Buffer<T>` (heap array handle),
+fixed-size arrays `[T; N]`, tuples, structs, enums, closures, references
+(`&T`, `&mut T`, `dyn Trait` values), and the unit value `()`.
+
+Heap values (`String`, `CStr`, `Buffer`, closure environments, and aggregates
+containing them) are reference-counted. Every variable owns one reference;
+transferring a value from a place clones it; scope exit, assignment and
+`return` drop each owned variable exactly once; fresh temporaries at
+borrowing positions and in loop heads are dropped at the end of their
+statement or iteration.
+
+## 2. Evaluation
+
+Evaluation is strict, left to right, and short-circuiting for `&&` and `||`.
+Statements execute in order inside blocks with lexical scope. `return`
+transfers control to the caller with the returned value (or unit). `if` and
+`while` conditions must be `bool`. `for i in a..b` and `for x in arr` are
+desugared into blocks and `while` loops with the counter advanced before the
+body. `let (a, b) = e;` is desugared into a hidden binding plus one `let` per
+element. `match` evaluates the scrutinee once and tries arms in order; the
+first matching arm's block runs.
+
+Function calls evaluate the arguments, bind the parameters, check each
+`requires` clause (in checked builds), run the body, check each `ensures`
+clause with `result` bound to the return value (in checked builds), and return.
+
+## 3. Traps
+
+These are the only ways a checked program can fail at run time (exit status 2):
+
+- out-of-bounds array, buffer or string-slice indexing, unless the range
+  analysis proved the index in bounds;
+- integer overflow (addition, subtraction, multiplication, negation, division
+  of `i64::MIN` by `-1`);
+- division or remainder by zero;
+- a failed `requires`/`ensures` contract or `assert`;
+- stack exhaustion (call depth limit in the interpreter; the OS limit
+  natively);
+- an unsupported operation (e.g. a pointer builtin in the interpreter).
+
+In fast mode (`krait build --no-check`) bounds, overflow and contract checks
+are removed and signed overflow wraps (`-fwrapv`); division by zero stays
+checked. Out-of-bounds accesses in fast mode are undefined behaviour.
+
+## 4. Thin air: what the static checks reject
+
+The checker rejects: unknown names, type mismatches, non-exhaustive matches,
+duplicate declarations, arity errors, integer literals that do not fit their
+type, use of moved values, borrow conflicts (using or re-borrowing a variable
+while it is borrowed), assigning to immutable variables, mutable borrows of
+temporaries, and contract `ensures` clauses that are provably false.
+
+Ownership: values of non-`Copy` type move when used as a value; reading
+through a place (`a[i]`, `p.x`) borrows instead of moving. Comparisons borrow
+their operands.
+
+References: `&T` and `&mut T` can appear in parameters, call arguments, and
+local `let` bindings. A borrow lasts until the end of the reference's scope.
+Within one call, a mutable borrow may not overlap another use of the same
+variable. `impl` methods also accept `self`, `&self` and `&mut self`.
+
+## 5. Range analysis (`src/range.rs`)
+
+An interval abstract interpretation over `i64`:
+
+- abstract states map variables to intervals with `-inf`/`+inf` bounds, a set of
+  non-zero facts, direct relational facts `a <= b`, and known types;
+- expressions evaluate to intervals with checked arithmetic: an operation whose
+  endpoints would overflow becomes "any value" (top), so nothing false is
+  derived from overflow;
+- branch conditions refine the state (`x < 0` makes `x <= -1` on the taken
+  path, and so on); a branch that always returns does not widen the join;
+- a loop widens every variable its body writes to "any value", re-applies the
+  lower bound of an ascending induction counter, assumes the loop invariants,
+  and refines by the condition;
+- loop invariants `invariant { P }` are proved by induction: `P` must be true
+  on entry, and true again in the state after the body (which assumed `P`);
+  both failures are compile errors. After the loop `P` and `!condition` are
+  assumed;
+- a variable's interval survives a narrowing of its value set; a widening
+  drops facts about it.
+
+What the analysis is used for:
+
+- **Contract proving**: an `ensures` clause is reported as `proved` when
+  constant evaluation or the range analysis shows it true on every return path.
+  Everything else is `runtime-checked`.
+- **Bounds-check elimination**: an index expression whose interval lies inside
+  the array's static length is emitted without a check.
+- **Overflow-check elimination**: an arithmetic expression whose result
+  interval is exact and bounded is emitted as plain arithmetic.
+
+The analysis is deliberately incomplete: when it cannot prove a fact it widens
+to "any value" and reports nothing, so a missing proof costs speed, not
+safety. Invariants are the mechanism for loops: without them a loop's written
+variables are unknown after the loop.
+
+## 6. Backends
+
+Two implementations, required to agree:
+
+- the **interpreter** (`krait run`) is the reference semantics;
+- the **C backend** (`krait build`) emits C11: structs for aggregates, tagged
+  unions for enums and `dyn Trait`, pthreads for `spawn`, reference counting
+  for heap values, and `_POSIX_C_SOURCE`-guarded POSIX calls.
+
+`tests/run.sh` builds every test program with both backends and requires
+byte-identical output; `tests/fuzz.py` does the same for randomly generated
+programs; `tests/linux_check.sh` does the same for the generated C compiled
+with gcc on Linux/aarch64.
+
+## 7. Trusted base
+
+The compiler itself, the C compiler, libc and the OS are trusted, as are the
+C declarations in `extern fn` bindings. See `docs/TRUST.md` for the full list
+and the known holes. In contrast, Rattle proves its compiler backend against a
+formal x86/Linux model in a proof assistant; Krait's assurance comes from
+static checks plus differential testing, not from a machine-checked proof.

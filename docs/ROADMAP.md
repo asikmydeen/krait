@@ -382,6 +382,31 @@ Progress:
       `path_is_file` / `path_is_dir`, `std::json` subset
 - [ ] Documentation generator (`krait doc`) from doc comments
 
+### M9 - Assurance depth
+
+Closing the gap to Rattle's rigor incrementally: from runtime checks and
+interval analysis toward inductive proofs about programs.
+
+Progress:
+- [x] Loop invariants proved by induction: `while cond invariant { P } { ... }`
+      requires `P` on entry and after the body, and assumes `P` plus the
+      negated condition after the loop (tests/pass/loop_invariants.kr).
+  With invariants the `ensures { result >= 0 }` of a loop-based function is
+  `[proved]`; without them it stays `[runtime-checked]`.
+- [x] Soundness fix found while adding them: after a loop, variables the body
+      writes are widened to "any value" before invariants and the negated
+      condition are assumed. A false postcondition on a loop result is no
+      longer reported as proved.
+- [x] `docs/SEMANTICS.md`: values, evaluation, traps, the static checks, the
+      range analysis rules, the backend-agreement testing, trusted base.
+- [ ] Modular checking of call preconditions: prove a caller satisfies each
+      callee's `requires` at the call site (today checked at run time).
+- [ ] Proof certificates in `krait contracts`: for each clause, which rule
+      discharged it (constant, interval, invariant) or why it is only checked.
+- [ ] Optional SMT backend for contracts the interval domain cannot decide.
+- [ ] Mechanized soundness proof of the checker and range analysis (long
+      term; requires a proof assistant, as Rattle does with AnTT).
+
 ## Completion audit
 
 Evidence for every milestone, as of the last commit:

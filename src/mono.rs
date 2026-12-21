@@ -526,8 +526,11 @@ impl<'a> Mono<'a> {
                         self.mono_types_block(eb);
                     }
                 }
-                StmtKind::While { cond, body } => {
+                StmtKind::While { cond, invariants, body } => {
                     self.mono_types_expr(cond);
+                    for inv in invariants {
+                        self.mono_types_expr(inv);
+                    }
                     self.mono_types_block(body);
                 }
                 StmtKind::Block(inner) => self.mono_types_block(inner),
@@ -701,8 +704,11 @@ impl<'a> Mono<'a> {
                         self.expand_block(eb);
                     }
                 }
-                StmtKind::While { cond, body } => {
+                StmtKind::While { cond, invariants, body } => {
                     self.expand_expr(cond);
+                    for inv in invariants {
+                        self.expand_expr(inv);
+                    }
                     self.expand_block(body);
                 }
                 StmtKind::Block(inner) => self.expand_block(inner),
@@ -890,8 +896,11 @@ fn subst_block(b: &mut Block, subst: &HashMap<String, Type>) {
                     subst_block(eb, subst);
                 }
             }
-            StmtKind::While { cond, body } => {
+            StmtKind::While { cond, invariants, body } => {
                 subst_expr(cond, subst);
+                for inv in invariants {
+                    subst_expr(inv, subst);
+                }
                 subst_block(body, subst);
             }
             StmtKind::Block(inner) => subst_block(inner, subst),

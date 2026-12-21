@@ -295,6 +295,7 @@ struct Ctx {
     /// Pointer identity of `Index` expressions proved in bounds.
     in_bounds: HashSet<usize>,
     safe_arith: HashSet<usize>,
+    invariant_errors: Vec<(Span, String)>,
 }
 
 pub struct FnFacts {
@@ -303,12 +304,18 @@ pub struct FnFacts {
     /// Arithmetic expressions whose result range is bounded, so the operation
     /// cannot overflow (and division has a non-zero, non-`-1`-overflow divisor).
     pub safe_arith: HashSet<usize>,
+    /// Loop invariants that could not be proved (entry or preservation).
+    pub invariant_errors: Vec<(Span, String)>,
 }
 
 /// Proves contracts and index bounds of one function.
 pub fn analyze(f: &FnDecl) -> FnFacts {
-    let mut facts =
-        FnFacts { ensures: vec![false; f.ensures.len()], in_bounds: HashSet::new(), safe_arith: HashSet::new() };
+    let mut facts = FnFacts {
+        ensures: vec![false; f.ensures.len()],
+        in_bounds: HashSet::new(),
+        safe_arith: HashSet::new(),
+        invariant_errors: Vec::new(),
+    };
     if f.is_extern {
         return facts;
     }
@@ -324,6 +331,7 @@ pub fn analyze(f: &FnDecl) -> FnFacts {
     let final_state = an.exec_block(&f.body, st, &mut ctx);
     facts.in_bounds = ctx.in_bounds;
     facts.safe_arith = ctx.safe_arith;
+    facts.invariant_errors = ctx.invariant_errors;
     if f.ensures.is_empty() {
         return facts;
     }
@@ -733,10 +741,20 @@ impl Analyzer {
                     State::merge(&after_then, &after_else)
                 }
             }
-            StmtKind::While { cond, body } => {
+            StmtKind::While { cond, invariants, body } => {
                 self.record_bounds_with(cond, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
-                // Widen what the body may write, then refine by the condition,
-                // which holds at the top of every iteration.
+                // Invariants are proved by induction: they must hold on entry,
+                // they are assumed at the top of the body, and they must hold
+                // again after the body. After the loop they hold with the
+                // condition false.
+                for inv in invariants {
+                    if self.truth(&st, inv) != Truth::True {
+                        ctx.invariant_errors.push((
+                            inv.span,
+                            format!("loop invariant `{}` may not hold on entry", crate::check::expr_source(inv)),
+                        ));
+                    }
+                }
                 let mut body_st = st.clone();
                 for name in written_vars(body) {
                     body_st.set(&name, TOP);
@@ -747,9 +765,35 @@ impl Analyzer {
                     let hi = body_st.get(&ind).hi;
                     body_st.set(&ind, Interval { lo, hi });
                 }
+                for inv in invariants {
+                    self.refine(&mut body_st, inv, true);
+                }
                 self.refine(&mut body_st, cond, true);
-                let _ = self.exec_block(body, body_st, ctx);
+                let after_body = self.exec_block(body, body_st, ctx);
+                for inv in invariants {
+                    if self.truth(&after_body, inv) != Truth::True {
+                        ctx.invariant_errors.push((
+                            inv.span,
+                            format!("loop invariant `{}` is not preserved by the loop body", crate::check::expr_source(inv)),
+                        ));
+                    }
+                }
+                // After the loop, variables the body writes are unknown again
+                // (the pre-loop value is not a bound), then the invariants and
+                // the negated condition are assumed.
+                let pre = st.clone();
                 let mut after = st;
+                for name in written_vars(body) {
+                    after.set(&name, TOP);
+                }
+                if let Some(ind) = ascending_induction(cond, body) {
+                    let lo = pre.get(&ind).lo;
+                    let hi = after.get(&ind).hi;
+                    after.set(&ind, Interval { lo, hi });
+                }
+                for inv in invariants {
+                    self.refine(&mut after, inv, true);
+                }
                 self.refine(&mut after, cond, false);
                 after
             }

@@ -208,6 +208,8 @@ pub enum StmtKind {
     },
     While {
         cond: Expr,
+        /// `invariant { P }` clauses: proved by induction in range analysis.
+        invariants: Vec<Expr>,
         body: Block,
     },
     Break,
@@ -366,8 +368,11 @@ fn walk_block(
                     walk_block(eb, bound, out);
                 }
             }
-            StmtKind::While { cond, body } => {
+            StmtKind::While { cond, invariants, body } => {
                 walk_expr(cond, bound, out);
+                for inv in invariants {
+                    walk_expr(inv, bound, out);
+                }
                 walk_block(body, bound, out);
             }
             StmtKind::Block(inner) => walk_block(inner, bound, out),

@@ -306,6 +306,24 @@ for f in tests/pass/*.kr examples/*.kr; do
     fi
 done
 
+# Loop invariants: the ensures of tests/pass/loop_invariants.kr is proved only
+# with the invariants, and a false contract after a loop must NOT be proved.
+total=$((total + 1))
+with_inv=$("$BIN" contracts tests/pass/loop_invariants.kr 2>&1 | grep -c 'ensures      result >= 0  \[proved\]')
+without_inv=$(sed 's/invariant { i >= 0 }//; s/invariant { total >= 0 }//' tests/pass/loop_invariants.kr > "$TMP/noinv.kr"; "$BIN" contracts "$TMP/noinv.kr" 2>&1 | grep -c 'ensures      result >= 0  \[proved\]')
+false_proved=$("$BIN" contracts tests/fail/invariant_unsound.kr 2>&1 | grep -c 'ensures      result == 0  \[proved\]')
+if [ "$with_inv" -ne 1 ] || [ "$without_inv" -ne 0 ] || [ "$false_proved" -ne 0 ]; then
+    echo "FAIL (loop invariant proving: with=$with_inv without=$without_inv false_proved=$false_proved)"
+    fail=$((fail + 1))
+fi
+for f in tests/fail/invariant_entry.kr tests/fail/invariant_preserve.kr; do
+    total=$((total + 1))
+    if "$BIN" run "$f" >/dev/null 2>&1; then
+        echo "FAIL (invariant should be rejected): $f"
+        fail=$((fail + 1))
+    fi
+done
+
 # Static contract proving: range analysis must discharge the provable clauses
 # and leave the precondition (which is assumed, not proved) runtime-checked.
 total=$((total + 1))

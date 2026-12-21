@@ -99,6 +99,31 @@ fn main() {
 `break` and `continue` work in `while` and `for` loops. `for` is sugar for a
 `while` loop, so it parallelizes and proves like one.
 
+A `while` loop can state invariants that the compiler proves by induction, so
+contracts about loop results can be proved statically:
+
+```krait
+fn sum_to(n: i64) -> i64
+    requires { n >= 0 }
+    ensures { result >= 0 }
+{
+    let mut i = 0;
+    let mut total = 0;
+    while i < n
+        invariant { i >= 0 }
+        invariant { total >= 0 }
+    {
+        total = total + i;
+        i = i + 1;
+    }
+    return total;
+}
+
+fn main() {
+    println(sum_to(5));
+}
+```
+
 ## Functions and contracts
 
 ```krait

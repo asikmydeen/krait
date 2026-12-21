@@ -675,7 +675,7 @@ impl<'a> Interp<'a> {
                     None => Err(self.err(cond.span, ErrorKind::Type, format!("`if` condition is {}, not bool", c.type_name()))),
                 }
             }
-            StmtKind::While { cond, body } => {
+            StmtKind::While { cond, body, .. } => {
                 loop {
                     let c = self.eval(cond, env)?;
                     match c.truthy() {

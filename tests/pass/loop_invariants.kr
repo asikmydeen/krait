@@ -1,0 +1,19 @@
+fn sum_to(n: i64) -> i64
+    requires { n >= 0 }
+    ensures { result >= 0 }
+{
+    let mut i = 0;
+    let mut total = 0;
+    while i < n
+        invariant { i >= 0 }
+        invariant { total >= 0 }
+    {
+        total = total + i;
+        i = i + 1;
+    }
+    return total;
+}
+
+fn main() {
+    println(sum_to(5));
+}

@@ -505,8 +505,11 @@ impl<'a> Rewriter<'a> {
                     self.rewrite_block(eb);
                 }
             }
-            StmtKind::While { cond, body } => {
+            StmtKind::While { cond, invariants, body } => {
                 self.rewrite_expr(cond);
+                for inv in invariants {
+                    self.rewrite_expr(inv);
+                }
                 self.rewrite_block(body);
             }
             StmtKind::Block(b) => self.rewrite_block(b),

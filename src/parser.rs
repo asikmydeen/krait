@@ -655,8 +655,15 @@ impl Parser {
             Tok::While => {
                 self.bump();
                 let cond = self.parse_expr()?;
+                let mut invariants = Vec::new();
+                while matches!(self.peek(), Tok::Ident(n) if n == "invariant") {
+                    self.bump();
+                    self.expect(Tok::LBrace)?;
+                    invariants.push(self.parse_expr()?);
+                    self.expect(Tok::RBrace)?;
+                }
                 let body = self.parse_block()?;
-                Ok(Stmt { kind: StmtKind::While { cond, body }, span })
+                Ok(Stmt { kind: StmtKind::While { cond, invariants, body }, span })
             }
             Tok::Break => {
                 self.bump();
@@ -1084,7 +1091,10 @@ fn desugar_for(var_name: String, start: Expr, end: Option<Expr>, body: Block, sp
         }
     };
     inner.extend(body.stmts);
-    outer.push(Stmt { kind: StmtKind::While { cond, body: Block { stmts: inner, span } }, span });
+    outer.push(Stmt {
+        kind: StmtKind::While { cond, invariants: Vec::new(), body: Block { stmts: inner, span } },
+        span,
+    });
     Stmt { kind: StmtKind::Block(Block { stmts: outer, span }), span }
 }
 

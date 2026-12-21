@@ -318,8 +318,12 @@ impl Formatter {
                     }
                 }
             }
-            StmtKind::While { cond, body } => {
-                let line = format!("while {} {{", self.expr(cond, 0));
+            StmtKind::While { cond, invariants, body } => {
+                let mut header = format!("while {}", self.expr(cond, 0));
+                for inv in invariants {
+                    header.push_str(&format!(" invariant {{ {} }}", self.expr(inv, 0)));
+                }
+                let line = format!("{} {{", header);
                 self.line(&line);
                 self.indent += 1;
                 for s in &body.stmts {

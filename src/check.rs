@@ -1243,10 +1243,16 @@ impl<'a> FnCtx<'a> {
                 let else_returns = else_block.as_ref().map(always_returns).unwrap_or(false);
                 then_returns && else_returns
             }
-            StmtKind::While { cond, body } => {
+            StmtKind::While { cond, invariants, body } => {
                 let ct = self.expr(cond);
                 if ct != Type::Bool && ct != Type::Never {
                     self.err(cond.span, format!("`while` condition must be bool, found `{}`", ct));
+                }
+                for inv in invariants {
+                    let it = self.expr(inv);
+                    if it != Type::Bool && it != Type::Never {
+                        self.err(inv.span, format!("loop invariant must be bool, found `{}`", it));
+                    }
                 }
                 let before = self.scopes.clone();
                 self.in_loop += 1;
@@ -1482,7 +1488,6 @@ pub fn is_comparable(t: &Type) -> bool {
         t if t.is_numeric() => true,
         Type::Bool | Type::Str | Type::String | Type::Never => true,
         Type::Dyn(_) | Type::Thread => false,
-        Type::Thread => false,
         Type::Array(el, _) => is_comparable(el),
         Type::Tuple(items) => items.iter().all(is_comparable),
         Type::Named(_) => true,
@@ -1777,6 +1782,9 @@ pub fn check(
             }
             let mut pending_reports: Vec<ContractReport> = Vec::new();
             let range_facts = crate::range::analyze(f);
+            for (span, msg) in &range_facts.invariant_errors {
+                errors.push(CheckError { span: *span, msg: msg.clone() });
+            }
             let range_proved = range_facts.ensures.clone();
             let proved_bounds: Vec<usize> = range_facts.in_bounds.iter().cloned().collect();
             let proved_arith: Vec<usize> = range_facts.safe_arith.iter().cloned().collect();

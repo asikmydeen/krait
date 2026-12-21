@@ -344,6 +344,23 @@ while expr block         // break / continue allowed inside
 { ... }                  // nested block
 ```
 
+A `while` loop may carry `invariant { P }` clauses:
+
+```krait
+while i < n
+    invariant { i >= 0 }
+    invariant { total >= 0 }
+{
+    total = total + i;
+    i = i + 1;
+}
+```
+
+The range analysis proves each invariant by induction and rejects the program
+when it cannot: `P` must hold on entry, and must hold again after the body
+(which assumes `P`). After the loop, `P` and the negated condition are assumed.
+This is what lets contracts about loop results be proved statically.
+
 `for` loops iterate a range or an array:
 
 ```krait
