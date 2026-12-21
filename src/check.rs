@@ -362,6 +362,62 @@ impl<'a> FnCtx<'a> {
                 Type::Never
             }
             ExprKind::MethodCall(base, method, args) => self.method_call(base, method, args, e.span),
+            ExprKind::Closure(cl) => {
+                self.push_scope();
+                for (pname, pty) in &cl.params {
+                    self.declare(pname, pty.clone(), false, e.span);
+                }
+                let saved_ret = std::mem::replace(&mut self.ret, cl.ret.clone());
+                let saved_loop = std::mem::replace(&mut self.in_loop, 0);
+                self.block(&cl.body);
+                if cl.ret != Type::Unit && !always_returns(&cl.body) {
+                    self.err(cl.span, format!("closure must return a value of type `{}`", cl.ret));
+                }
+                self.ret = saved_ret;
+                self.in_loop = saved_loop;
+                self.pop_scope();
+                // Captures are by value: non-Copy captures move.
+                for name in crate::ast::free_vars(&cl.body, &cl.params) {
+                    if let Some(v) = self.lookup(&name).cloned() {
+                        if !is_copy(&v.ty) {
+                            if let Some(i) = self.lookup_mut(&name) {
+                                i.moved = true;
+                            }
+                        }
+                    }
+                }
+                Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()))
+            }
+            ExprKind::CallValue(callee, args) => {
+                let ct = self.expr(callee);
+                match ct {
+                    Type::Fn(params, ret) => {
+                        if params.len() != args.len() {
+                            self.err(
+                                e.span,
+                                format!("function expects {} argument(s), found {}", params.len(), args.len()),
+                            );
+                        }
+                        for (i, a) in args.iter().enumerate() {
+                            let at = self.expr(a);
+                            if let Some(pt) = params.get(i) {
+                                self.unify(&at, pt, a.span, &format!("argument {}", i + 1));
+                            }
+                        }
+                        *ret
+                    }
+                    Type::Never => {
+                        for a in args {
+                            self.expr(a);
+                        }
+                        Type::Never
+                    }
+                    other => {
+                        self.err(e.span, format!("cannot call a value of type `{}`", other));
+                        Type::Never
+                    }
+                }
+            }
             ExprKind::Cast(inner, ty) => {
                 let t = self.expr(inner);
                 if !(t.is_numeric() && ty.is_numeric()) && t != Type::Never {
@@ -408,6 +464,19 @@ impl<'a> FnCtx<'a> {
                     return Type::Named(enum_name.to_string());
                 }
             }
+        }
+        // A local variable of function type is an indirect call.
+        if let Some(Type::Fn(params, ret)) = self.lookup(name).map(|v| v.ty.clone()) {
+            if params.len() != args.len() {
+                self.err(span, format!("function expects {} argument(s), found {}", params.len(), args.len()));
+            }
+            for (i, a) in args.iter().enumerate() {
+                let at = self.expr(a);
+                if let Some(pt) = params.get(i) {
+                    self.unify(&at, pt, a.span, &format!("argument {}", i + 1));
+                }
+            }
+            return *ret;
         }
         // Builtins first.
         match name {
@@ -1014,6 +1083,9 @@ pub fn is_copy(t: &Type) -> bool {
         Type::Array(elem, _) => is_copy(elem),
         Type::Named(_) => false,
         Type::String => false,
+        // A closure is a code pointer plus captured values; copying it is
+        // safe because calls never mutate the capture environment in place.
+        Type::Fn(_, _) => true,
         Type::Never | Type::IntLit => true,
         _ => true,
     }
@@ -1347,6 +1419,14 @@ pub fn expr_source(e: &Expr) -> String {
             format!("{} {{ {} }}", n, fs.join(", "))
         }
         ExprKind::ArrayRepeat(elem, n) => format!("[{}; {}]", expr_source(elem), n),
+        ExprKind::Closure(cl) => {
+            let params: Vec<String> = cl.params.iter().map(|(n, t)| format!("{}: {}", n, t)).collect();
+            format!("|{}| -> {} {{ ... }}", params.join(", "), cl.ret)
+        }
+        ExprKind::CallValue(callee, args) => {
+            let args: Vec<String> = args.iter().map(expr_source).collect();
+            format!("{}({})", expr_source(callee), args.join(", "))
+        }
         ExprKind::MethodCall(base, m, args) => {
             let args: Vec<String> = args.iter().map(expr_source).collect();
             format!("{}.{}({})", expr_source(base), m, args.join(", "))

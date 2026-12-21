@@ -73,6 +73,21 @@ impl TypeRegistry {
                 let rendered: Vec<String> = args.iter().map(|t| t.to_string()).collect();
                 format!("krait_generic_{}_{}", mangle(n), mangle(&rendered.join(", ")))
             }
+            Type::Fn(params, ret) => {
+                let rc = self.ctype(ret);
+                let pcs: Vec<String> = params.iter().map(|p| self.ctype(p)).collect();
+                let rendered: Vec<String> = params.iter().map(|p| p.to_string()).collect();
+                let name = format!("krait_fn_{}", mangle(&format!("fn({})->{}", rendered.join(","), ret)));
+                let extra: String = pcs.iter().map(|p| format!(", {}", p)).collect();
+                let code = format!(
+                    "typedef struct {{ {} (*f)(void*{}); void* env; }} {};",
+                    rc, extra, name
+                );
+                let mut deps = vec![rc];
+                deps.extend(pcs);
+                self.add(name.clone(), code, deps);
+                name
+            }
             Type::Ref(inner, m) => {
                 let ic = self.ctype(inner);
                 if *m {
@@ -142,6 +157,9 @@ pub struct CGen<'a> {
     /// "Enum::Variant" -> (enum, variant, payload types)
     variants: HashMap<String, (String, String, Vec<Type>)>,
     match_counter: usize,
+    closures: String,
+    closure_counter: usize,
+    emitted_call_helpers: HashSet<String>,
     workers: String,
     par_counter: usize,
     in_parallel_body: bool,
@@ -178,6 +196,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         enums,
         variants,
         match_counter: 0,
+        closures: String::new(),
+        closure_counter: 0,
+        emitted_call_helpers: HashSet::new(),
         workers: String::new(),
         par_counter: 0,
         in_parallel_body: false,
@@ -255,6 +276,8 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     }
     out.push('\n');
     // Workers are referenced from the bodies below, so they come first.
+    out.push_str(&gen.closures);
+    out.push('\n');
     out.push_str(&gen.workers);
     out.push('\n');
     out.push_str(&gen.bodies);
@@ -562,6 +585,13 @@ fn collect_calls_expr(e: &Expr, out: &mut Vec<String>) {
                 collect_calls_expr(a, out);
             }
         }
+        ExprKind::CallValue(callee, args) => {
+            collect_calls_expr(callee, out);
+            for a in args {
+                collect_calls_expr(a, out);
+            }
+        }
+        ExprKind::Closure(cl) => collect_calls_block(&cl.body, out),
         ExprKind::Binary(_, l, r) => {
             collect_calls_expr(l, out);
             collect_calls_expr(r, out);
@@ -737,6 +767,13 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Borrow(x, m) => Type::Ref(Box::new(self.type_of(x)), *m),
+            ExprKind::Closure(cl) => {
+                Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()))
+            }
+            ExprKind::CallValue(callee, _) => match self.type_of(callee) {
+                Type::Fn(_, ret) => *ret,
+                _ => Type::Never,
+            },
             ExprKind::MethodCall(base, method, _) => {
                 let bt = self.type_of(base);
                 match bt {
@@ -794,10 +831,15 @@ impl<'a> CGen<'a> {
                         t
                     }
                 }
-                _ => match self.variants.get(name) {
-                    Some((en, _, _)) => Type::Named(en.clone()),
-                    None => self.checked.fns.get(name).map(|s| s.ret.clone()).unwrap_or(Type::Never),
-                },
+                _ => {
+                    if let Some(Type::Fn(_, ret)) = self.local_ty(name) {
+                        return *ret;
+                    }
+                    match self.variants.get(name) {
+                        Some((en, _, _)) => Type::Named(en.clone()),
+                        None => self.checked.fns.get(name).map(|s| s.ret.clone()).unwrap_or(Type::Never),
+                    }
+                }
             },
             ExprKind::Index(base, _) => match self.type_of(base) {
                 Type::Array(el, _) => *el,
@@ -967,7 +1009,7 @@ impl<'a> CGen<'a> {
         s
     }
 
-    fn ensures_into(&mut self, f: &FnDecl, out: &mut String) -> Result<(), String> {
+    fn ensures_into(&mut self, f: &'a FnDecl, out: &mut String) -> Result<(), String> {
         if !self.opts.check_contracts || f.ensures.is_empty() {
             return Ok(());
         }
@@ -1053,9 +1095,8 @@ impl<'a> CGen<'a> {
                 let code = self.coerce(code, &from, &ret);
                 out.push_str("        {\n");
                 let _ = writeln!(out, "            {} __kresult = {};", ct, code);
-                if let Some(f) = self.current_fn_decl() {
-                    let f = f.clone();
-                    self.ensures_into(&f, out)?;
+                if let Some(f) = self.current_decl {
+                    self.ensures_into(f, out)?;
                 }
                 out.push_str("            return __kresult;\n");
                 out.push_str("        }\n");
@@ -1169,7 +1210,7 @@ impl<'a> CGen<'a> {
         self.current_decl
     }
 
-    fn lvalue(&mut self, e: &Expr) -> Result<String, String> {
+    fn lvalue(&mut self, e: &'a Expr) -> Result<String, String> {
         match &e.kind {
             ExprKind::Var(n) => match self.local_ty(n) {
                 Some(Type::Ref(..)) => Ok(format!("(*v_{})", n)),
@@ -1196,7 +1237,7 @@ impl<'a> CGen<'a> {
         }
     }
 
-    fn expr(&mut self, e: &Expr, expected: Option<&Type>) -> Result<String, String> {
+    fn expr(&mut self, e: &'a Expr, expected: Option<&Type>) -> Result<String, String> {
         let t = self.type_of(e);
         let code = match &e.kind {
             ExprKind::Int(n) => {
@@ -1232,6 +1273,12 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Borrow(place, _) => format!("(&{})", self.lvalue(place)?),
+            ExprKind::Closure(cl) => self.closure_expr(cl)?,
+            ExprKind::CallValue(callee, args) => {
+                let ft = self.type_of(callee);
+                let callee_c = self.expr(callee, Some(&ft))?;
+                self.indirect_call(callee_c, &ft, args, e.span)?
+            }
             ExprKind::MethodCall(base, method, args) => {
                 let bt = self.type_of(base);
                 let type_name = match &bt {
@@ -1386,7 +1433,7 @@ impl<'a> CGen<'a> {
         Ok(code)
     }
 
-    fn binary(&mut self, op: BinOp, l: &Expr, r: &Expr, span: Span) -> Result<String, String> {
+    fn binary(&mut self, op: BinOp, l: &'a Expr, r: &'a Expr, span: Span) -> Result<String, String> {
         let lt = self.type_of(l);
         let rt = self.type_of(r);
         let float = lt.is_float() || rt.is_float();
@@ -1467,7 +1514,7 @@ impl<'a> CGen<'a> {
         }
     }
 
-    fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Result<String, String> {
+    fn call(&mut self, name: &str, args: &'a [Expr], span: Span) -> Result<String, String> {
         if let Some((enum_name, variant, payload)) = self.variants.get(name).cloned() {
             let ename = mangle(&enum_name);
             let vname = mangle(&variant);
@@ -1489,6 +1536,10 @@ impl<'a> CGen<'a> {
                 vname,
                 parts.join(", ")
             ));
+        }
+        // A local of function type is called through its value.
+        if let Some(t @ Type::Fn(_, _)) = self.local_ty(name) {
+            return self.indirect_call(format!("v_{}", name), &t, args, span);
         }
         match name {
             "print" | "println" => {
@@ -1675,6 +1726,138 @@ impl<'a> CGen<'a> {
         }
     }
 
+    /// A closure becomes a top-level C function plus a heap-allocated
+    /// environment holding the captured values.
+    fn indirect_call(
+        &mut self,
+        callee_code: String,
+        ft: &Type,
+        args: &'a [Expr],
+        span: Span,
+    ) -> Result<String, String> {
+        let (params, ret) = match ft {
+            Type::Fn(p, r) => (p.clone(), (**r).clone()),
+            other => return Err(format!("cannot call `{}` (line {})", other, span.line)),
+        };
+        let sig_c = self.reg.ctype(ft);
+        let helper = format!("krait_call_{}", mangle(&ft.to_string()));
+        if self.emitted_call_helpers.insert(helper.clone()) {
+            let ret_c = self.reg.ctype(&ret);
+            let decl_params: String =
+                params.iter().enumerate().map(|(i, t)| format!(", {} a{}", self.reg.ctype(t), i)).collect();
+            let call_args: String = (0..params.len()).map(|i| format!(", a{}", i)).collect();
+            let code =
+                format!("static {} {}({} c{}) {{ return c.f(c.env{}); }}\n", ret_c, helper, sig_c, decl_params, call_args);
+            self.closures.push_str(&code);
+        }
+        let mut parts = vec![callee_code];
+        for (i, a) in args.iter().enumerate() {
+            let pt = params.get(i).cloned().unwrap_or(Type::Never);
+            let at = self.type_of(a);
+            let c = self.expr(a, Some(&pt))?;
+            parts.push(self.coerce(c, &at, &pt));
+        }
+        Ok(format!("{}({})", helper, parts.join(", ")))
+    }
+
+    fn closure_expr(&mut self, cl: &'a ClosureExpr) -> Result<String, String> {
+        let id = self.closure_counter;
+        self.closure_counter += 1;
+
+        let frees = crate::ast::free_vars(&cl.body, &cl.params);
+        let mut caps: Vec<(String, Type)> = Vec::new();
+        for name in frees {
+            match self.local_ty(&name) {
+                Some(t) => caps.push((name, t)),
+                None => return Err(format!("closure captures unknown variable `{}`", name)),
+            }
+        }
+
+        // Environment struct.
+        let env_name = format!("krait_env_{}", id);
+        let mut fields = String::new();
+        let mut deps = Vec::new();
+        for (n, t) in &caps {
+            let ct = self.reg.ctype(t);
+            deps.push(ct.clone());
+            let _ = writeln!(fields, "    {} c_{};", ct, n);
+        }
+        self.reg.add(env_name.clone(), format!("typedef struct {{\n{}}} {};", fields, env_name), deps);
+
+        // Environment constructor.
+        let mut pre = String::new();
+        let mut env_params = Vec::new();
+        let mut env_args = Vec::new();
+        for (n, t) in &caps {
+            let ct = self.reg.ctype(t);
+            env_params.push(format!("{} c_{}", ct, n));
+            env_args.push(format!("v_{}", n));
+        }
+        let _ = writeln!(pre, "static void* krait_env_new_{}({}) {{", id, env_params.join(", "));
+        let _ = writeln!(pre, "    {}* e = ({}*)malloc(sizeof({}));", env_name, env_name, env_name);
+        pre.push_str("    if (!e) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n");
+        for (n, _) in &caps {
+            let _ = writeln!(pre, "    e->c_{} = c_{};", n, n);
+        }
+        pre.push_str("    return e;\n}\n");
+
+        // The closure function itself.
+        let ret_c = self.reg.ctype(&cl.ret);
+        let params_c: Vec<String> =
+            cl.params.iter().map(|(n, t)| format!("{} v_{}", self.reg.ctype(t), n)).collect();
+        let mut sig = format!("static {} krait_clo_{}(void* env_", ret_c, id);
+        for p in &params_c {
+            sig.push_str(", ");
+            sig.push_str(p);
+        }
+        sig.push_str(") {\n");
+
+        let saved_locals = std::mem::replace(&mut self.locals, vec![Vec::new()]);
+        for (n, t) in &caps {
+            self.declare_local(n, t.clone());
+        }
+        for (n, t) in &cl.params {
+            self.declare_local(n, t.clone());
+        }
+        let saved_ret = std::mem::replace(&mut self.cur_ret, cl.ret.clone());
+        let saved_fn = std::mem::replace(&mut self.cur_fn, format!("<closure {}>", id));
+        let saved_decl = self.current_decl.take();
+
+        let mut body = sig;
+        let _ = writeln!(body, "    {}* env = ({}*)env_;", env_name, env_name);
+        for (n, t) in &caps {
+            let _ = writeln!(body, "    {} v_{} = env->c_{};", self.reg.ctype(t), n, n);
+        }
+        let gen = self.block_into(&cl.body, &mut body);
+        // Fall-through epilogue (unit closures may reach the end).
+        if cl.ret == Type::Unit {
+            body.push_str("    return 0;\n");
+        } else {
+            let z = self.zero_value(&cl.ret);
+            let _ = writeln!(body, "    return {}; /* unreachable */", z);
+        }
+        body.push_str("}\n");
+
+        self.locals = saved_locals;
+        self.cur_ret = saved_ret;
+        self.cur_fn = saved_fn;
+        self.current_decl = saved_decl;
+        gen?;
+
+        self.closures.push_str(&pre);
+        self.closures.push_str(&body);
+
+        let sig_ty = Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()));
+        let sig_c = self.reg.ctype(&sig_ty);
+        Ok(format!(
+            "({}){{ .f = krait_clo_{}, .env = krait_env_new_{}({}) }}",
+            sig_c,
+            id,
+            id,
+            env_args.join(", ")
+        ))
+    }
+
     fn print_code(&mut self, t: &Type, code: &str, newline: bool) -> Result<String, String> {
         let nl = if newline { "\\n" } else { "" };
         match t {
@@ -1757,6 +1940,8 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
         ExprKind::Field(a, _) | ExprKind::Borrow(a, _) => expr_mentions(a, name),
         ExprKind::MethodCall(base, _, args) => expr_mentions(base, name) || args.iter().any(|a| expr_mentions(a, name)),
+        // A closure may capture `name`; be conservative.
+        ExprKind::Closure(cl) => crate::ast::free_vars(&cl.body, &cl.params).iter().any(|n| n == name),
         ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| expr_mentions(a, name)),
         ExprKind::StructLit(_, _, fs) => fs.iter().any(|(_, v)| expr_mentions(v, name)),
         _ => false,
@@ -1813,6 +1998,18 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) => self.count_reads(x, facts),
+            ExprKind::CallValue(callee, args) => {
+                self.count_reads(callee, facts);
+                for a in args {
+                    self.count_reads(a, facts);
+                }
+            }
+            ExprKind::Closure(cl) => {
+                // Creating a closure reads its captured variables.
+                for n in crate::ast::free_vars(&cl.body, &cl.params) {
+                    *facts.reads.entry(n).or_insert(0) += 1;
+                }
+            }
             ExprKind::MethodCall(base, _, args) => {
                 // A method may write through `&mut self`, so treat the
                 // receiver as a potential write unless it is loop-local.

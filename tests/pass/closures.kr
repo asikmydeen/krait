@@ -1,0 +1,33 @@
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+    return f(x);
+}
+
+fn twice(f: fn(i64) -> i64, x: i64) -> i64 {
+    return f(f(x));
+}
+
+fn main() {
+    let add3 = |x: i64| -> i64 {
+        return x + 3;
+    };
+    println(add3(4));
+    println(apply(add3, 10));
+    println(twice(add3, 10));
+
+    let base = 100;
+    let add_base = |x: i64| -> i64 {
+        return x + base;
+    };
+    println(add_base(5));
+
+    let square = |x: i64| -> i64 {
+        return x * x;
+    };
+    println(twice(square, 3));
+
+    let say = || -> i64 {
+        println("side effect");
+        return 1;
+    };
+    println(say());
+}

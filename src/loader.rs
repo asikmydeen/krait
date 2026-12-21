@@ -393,6 +393,12 @@ impl<'a> Rewriter<'a> {
                 }
             }
             Type::Ref(inner, _) => self.rewrite_type(inner),
+            Type::Fn(args, ret) => {
+                for a in args {
+                    self.rewrite_type(a);
+                }
+                self.rewrite_type(ret);
+            }
             _ => {}
         }
     }
@@ -505,6 +511,22 @@ impl<'a> Rewriter<'a> {
                 for a in args {
                     self.rewrite_expr(a);
                 }
+            }
+            ExprKind::CallValue(callee, args) => {
+                self.rewrite_expr(callee);
+                for a in args {
+                    self.rewrite_expr(a);
+                }
+            }
+            ExprKind::Closure(cl) => {
+                self.push();
+                for (pname, pty) in &mut cl.params {
+                    self.declare(pname);
+                    self.rewrite_type(pty);
+                }
+                self.rewrite_type(&mut cl.ret);
+                self.rewrite_block(&mut cl.body);
+                self.pop();
             }
             ExprKind::ArrayLit(es) => {
                 for x in es {

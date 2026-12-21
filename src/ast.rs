@@ -37,6 +37,8 @@ pub enum Type {
     App(String, Vec<Type>),
     /// `&T` or `&mut T`.
     Ref(Box<Type>, bool),
+    /// `fn(A, B) -> C`
+    Fn(Vec<Type>, Box<Type>),
     /// Internal: type of an integer literal before it is pinned down.
     IntLit,
     /// Internal: type of a `return`/`break` expression position.
@@ -81,6 +83,10 @@ impl std::fmt::Display for Type {
             Type::Named(n) => write!(f, "{}", n),
             Type::Param(n) => write!(f, "{}", n),
             Type::Ref(inner, m) => write!(f, "&{}{}", if *m { "mut " } else { "" }, inner),
+            Type::Fn(params, ret) => {
+                let params: Vec<String> = params.iter().map(|t| t.to_string()).collect();
+                write!(f, "fn({}) -> {}", params.join(", "), ret)
+            }
             Type::App(n, args) => {
                 let args: Vec<String> = args.iter().map(|t| t.to_string()).collect();
                 write!(f, "{}<{}>", n, args.join(", "))
@@ -140,6 +146,10 @@ pub enum ExprKind {
     Borrow(Box<Expr>, bool),
     /// `receiver.method(args)`
     MethodCall(Box<Expr>, String, Vec<Expr>),
+    /// `|x: i64| -> i64 { ... }`
+    Closure(ClosureExpr),
+    /// Calling a value of function type: `f(args)` where `f` is not a name.
+    CallValue(Box<Expr>, Vec<Expr>),
     ArrayLit(Vec<Expr>),
     ArrayRepeat(Box<Expr>, usize),
     Cast(Box<Expr>, Type),
@@ -187,6 +197,14 @@ pub enum StmtKind {
         scrutinee: Expr,
         arms: Vec<MatchArm>,
     },
+}
+
+#[derive(Clone, Debug)]
+pub struct ClosureExpr {
+    pub params: Vec<(String, Type)>,
+    pub ret: Type,
+    pub body: Block,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -264,4 +282,125 @@ pub enum Item {
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub items: Vec<Item>,
+}
+
+/// Names a block uses that it does not declare (parameters count as declared).
+/// Used to decide what a closure captures.
+pub fn free_vars(b: &Block, params: &[(String, Type)]) -> Vec<String> {
+    let mut bound: Vec<std::collections::HashSet<String>> =
+        vec![params.iter().map(|(n, _)| n.clone()).collect()];
+    let mut out: Vec<String> = Vec::new();
+    walk_block(b, &mut bound, &mut out);
+    out
+}
+
+fn mention(bound: &[std::collections::HashSet<String>], out: &mut Vec<String>, name: &str) {
+    let is_bound = bound.iter().any(|s| s.contains(name));
+    if !is_bound && !out.iter().any(|n| n == name) {
+        out.push(name.to_string());
+    }
+}
+
+fn walk_block(
+    b: &Block,
+    bound: &mut Vec<std::collections::HashSet<String>>,
+    out: &mut Vec<String>,
+) {
+    bound.push(Default::default());
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Let { name, init, .. } => {
+                walk_expr(init, bound, out);
+                bound.last_mut().unwrap().insert(name.clone());
+            }
+            StmtKind::Assign { target, value } => {
+                walk_expr(target, bound, out);
+                walk_expr(value, bound, out);
+            }
+            StmtKind::Expr(e) => walk_expr(e, bound, out),
+            StmtKind::Return(v) => {
+                if let Some(e) = v {
+                    walk_expr(e, bound, out);
+                }
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                walk_expr(cond, bound, out);
+                walk_block(then_block, bound, out);
+                if let Some(eb) = else_block {
+                    walk_block(eb, bound, out);
+                }
+            }
+            StmtKind::While { cond, body } => {
+                walk_expr(cond, bound, out);
+                walk_block(body, bound, out);
+            }
+            StmtKind::Block(inner) => walk_block(inner, bound, out),
+            StmtKind::Match { scrutinee, arms } => {
+                walk_expr(scrutinee, bound, out);
+                for arm in arms {
+                    bound.push(Default::default());
+                    if let Pattern::Variant { bindings, .. } = &arm.pattern {
+                        for name in bindings {
+                            bound.last_mut().unwrap().insert(name.clone());
+                        }
+                    }
+                    walk_block(&arm.body, bound, out);
+                    bound.pop();
+                }
+            }
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+    bound.pop();
+}
+
+fn walk_expr(
+    e: &Expr,
+    bound: &mut Vec<std::collections::HashSet<String>>,
+    out: &mut Vec<String>,
+) {
+    match &e.kind {
+        ExprKind::Var(n) => mention(bound, out, n),
+        ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => {
+            for a in args {
+                walk_expr(a, bound, out);
+            }
+        }
+        ExprKind::GenericCall(_, _, args) => {
+            for a in args {
+                walk_expr(a, bound, out);
+            }
+        }
+        ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) => {
+            walk_expr(x, bound, out)
+        }
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            walk_expr(a, bound, out);
+            walk_expr(b, bound, out);
+        }
+        ExprKind::Field(a, _) => walk_expr(a, bound, out),
+        ExprKind::StructLit(_, _, fs) => {
+            for (_, v) in fs {
+                walk_expr(v, bound, out);
+            }
+        }
+        ExprKind::MethodCall(base, _, args) => {
+            walk_expr(base, bound, out);
+            for a in args {
+                walk_expr(a, bound, out);
+            }
+        }
+        ExprKind::CallValue(callee, args) => {
+            walk_expr(callee, bound, out);
+            for a in args {
+                walk_expr(a, bound, out);
+            }
+        }
+        ExprKind::Closure(cl) => {
+            bound.push(cl.params.iter().map(|(n, _)| n.clone()).collect());
+            walk_block(&cl.body, bound, out);
+            bound.pop();
+        }
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
+    }
 }

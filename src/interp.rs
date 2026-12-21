@@ -6,6 +6,7 @@
 
 use crate::ast::*;
 use crate::check::Checked;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -30,7 +31,26 @@ pub enum Value {
     Ref(Rc<RefCell<Value>>),
     /// Enum value: enum name, variant name, payload.
     Enum(String, String, Vec<Value>),
+    /// A closure: parameters, body and captured environment.
+    Closure(Rc<ClosureData>),
     Unit,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClosureData {
+    id: usize,
+    params: Vec<(String, Type)>,
+    ret: Type,
+    body: Block,
+    captured: Vec<(String, Value)>,
+}
+
+// Closures compare by identity: two closures with the same code and captured
+// values are still distinct values.
+impl PartialEq for ClosureData {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
 }
 
 impl Value {
@@ -45,6 +65,7 @@ impl Value {
             Value::Struct(..) => "struct",
             Value::Ref(_) => "reference",
             Value::Enum(..) => "enum",
+            Value::Closure(_) => "closure",
             Value::Unit => "()",
         }
     }
@@ -96,6 +117,7 @@ impl Value {
                     format!("{}::{}({})", en, v, payload.join(", "))
                 }
             }
+            Value::Closure(_) => "<closure>".to_string(),
             Value::Unit => "()".to_string(),
         }
     }
@@ -148,7 +170,7 @@ enum Flow {
 /// names are borrowed from the AST, and scopes are cut back by truncation.
 #[derive(Default)]
 struct Env<'a> {
-    slots: Vec<(&'a str, Value)>,
+    slots: Vec<(Cow<'a, str>, Value)>,
 }
 
 impl<'a> Env<'a> {
@@ -165,15 +187,15 @@ impl<'a> Env<'a> {
     }
 
     fn get(&self, name: &str) -> Option<&Value> {
-        self.slots.iter().rev().find(|(k, _)| *k == name).map(|(_, v)| v)
+        self.slots.iter().rev().find(|(k, _)| k.as_ref() == name).map(|(_, v)| v)
     }
 
-    fn insert(&mut self, name: &'a str, v: Value) {
-        self.slots.push((name, v));
+    fn insert(&mut self, name: impl Into<Cow<'a, str>>, v: Value) {
+        self.slots.push((name.into(), v));
     }
 
     fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
-        self.slots.iter_mut().rev().find(|(k, _)| *k == name).map(|(_, v)| v)
+        self.slots.iter_mut().rev().find(|(k, _)| k.as_ref() == name).map(|(_, v)| v)
     }
 }
 
@@ -232,6 +254,7 @@ pub struct Interp<'a> {
     depth: usize,
     fn_stack: Vec<&'a str>,
     stats: RunStats,
+    next_closure: usize,
     out: Box<dyn Write>,
 }
 
@@ -260,6 +283,7 @@ impl<'a> Interp<'a> {
             depth: 0,
             fn_stack: Vec::new(),
             stats: RunStats { contract_checks: 0, function_calls: 0 },
+            next_closure: 0,
             out,
         }
     }
@@ -385,7 +409,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn exec_block(&mut self, b: &'a Block, env: &mut Env<'a>) -> Result<Flow, RuntimeError> {
+    fn exec_block<'x>(&mut self, b: &'x Block, env: &mut Env<'x>) -> Result<Flow, RuntimeError> {
         let mark = env.mark();
         let mut result = Flow::Normal;
         for s in &b.stmts {
@@ -401,7 +425,7 @@ impl<'a> Interp<'a> {
         Ok(result)
     }
 
-    fn exec_stmt(&mut self, s: &'a Stmt, env: &mut Env<'a>) -> Result<Flow, RuntimeError> {
+    fn exec_stmt<'x>(&mut self, s: &'x Stmt, env: &mut Env<'x>) -> Result<Flow, RuntimeError> {
         match &s.kind {
             StmtKind::Let { name, ty, init, .. } => {
                 let mut v = self.eval(init, env)?;
@@ -492,7 +516,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn lvalue<'b>(&mut self, e: &'a Expr, env: &'b mut Env<'a>) -> Result<&'b mut Value, RuntimeError> {
+    fn lvalue<'b, 'x>(&mut self, e: &'x Expr, env: &'b mut Env<'x>) -> Result<&'b mut Value, RuntimeError> {
         match &e.kind {
             ExprKind::Var(name) => env
                 .get_mut(name)
@@ -533,7 +557,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn eval(&mut self, e: &'a Expr, env: &mut Env<'a>) -> Result<Value, RuntimeError> {
+    fn eval<'x>(&mut self, e: &'x Expr, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
         match &e.kind {
             // Monomorphization expands generic calls before execution.
             ExprKind::GenericCall(name, _, _) => {
@@ -593,8 +617,11 @@ impl<'a> Interp<'a> {
                 self.binop(*op, a, b, e.span)
             }
             ExprKind::Call(name, args) => {
+                if let Some(v @ Value::Closure(_)) = env.get(name).cloned() {
+                    return self.invoke_closure(v, args, env, e.span);
+                }
                 let mut vals = Vec::with_capacity(args.len());
-                let mut writeback: Vec<(&'a Expr, Rc<RefCell<Value>>)> = Vec::new();
+                let mut writeback: Vec<(&'x Expr, Rc<RefCell<Value>>)> = Vec::new();
                 for a in args {
                     match &a.kind {
                         ExprKind::Borrow(place, m) => {
@@ -660,6 +687,31 @@ impl<'a> Interp<'a> {
                         self.call(&fn_name, vals, e.span)
                     }
                 }
+            }
+            ExprKind::Closure(cl) => {
+                let frees = crate::ast::free_vars(&cl.body, &cl.params);
+                let mut captured = Vec::new();
+                for name in frees {
+                    match env.get(&name) {
+                        Some(v) => captured.push((name.clone(), v.clone())),
+                        None => {
+                            return Err(self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name)))
+                        }
+                    }
+                }
+                let id = self.next_closure;
+                self.next_closure += 1;
+                Ok(Value::Closure(Rc::new(ClosureData {
+                    id,
+                    params: cl.params.clone(),
+                    ret: cl.ret.clone(),
+                    body: cl.body.clone(),
+                    captured,
+                })))
+            }
+            ExprKind::CallValue(callee, args) => {
+                let f = self.eval(callee, env)?;
+                self.invoke_closure(f, args, env, e.span)
             }
             ExprKind::Borrow(_, _) => Err(self.err(
                 e.span,
@@ -1008,6 +1060,41 @@ impl<'a> Interp<'a> {
 }
 
 impl<'a> Interp<'a> {
+    fn invoke_closure<'x>(
+        &mut self,
+        f: Value,
+        args: &'x [Expr],
+        env: &mut Env<'x>,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        let mut vals = Vec::with_capacity(args.len());
+        for a in args {
+            vals.push(self.eval(a, env)?);
+        }
+        match f {
+            Value::Closure(data) => {
+                if self.depth >= self.opts.max_depth {
+                    return Err(self.err(span, ErrorKind::StackOverflow, "call depth limit reached".to_string()));
+                }
+                self.depth += 1;
+                let mut cenv: Env = Env::new();
+                for (n, v) in &data.captured {
+                    cenv.insert(n.clone(), v.clone());
+                }
+                for (i, (pname, _)) in data.params.iter().enumerate() {
+                    cenv.insert(pname.clone(), vals.get(i).cloned().unwrap_or(Value::Unit));
+                }
+                let flow = self.exec_block(&data.body, &mut cenv);
+                self.depth -= 1;
+                match flow? {
+                    Flow::Return(v) => Ok(v),
+                    _ => Ok(Value::Unit),
+                }
+            }
+            other => Err(self.err(span, ErrorKind::Type, format!("cannot call {}", other.type_name()))),
+        }
+    }
+
     fn root_is_ref(&self, e: &Expr, env: &Env) -> bool {
         match root_name(e) {
             Some(r) => matches!(env.get(r), Some(Value::Ref(_))),
@@ -1017,7 +1104,7 @@ impl<'a> Interp<'a> {
 
     /// Collects the path from a variable to a nested place, evaluating index
     /// expressions in the current environment.
-    fn path_steps(&mut self, e: &'a Expr, env: &mut Env<'a>) -> Result<Vec<Step>, RuntimeError> {
+    fn path_steps<'x>(&mut self, e: &'x Expr, env: &mut Env<'x>) -> Result<Vec<Step>, RuntimeError> {
         match &e.kind {
             ExprKind::Var(_) => Ok(Vec::new()),
             ExprKind::Field(base, f) => {
@@ -1042,7 +1129,7 @@ impl<'a> Interp<'a> {
     }
 
     /// Assignment that writes through a reference when the root is one.
-    fn assign(&mut self, target: &'a Expr, value: Value, env: &mut Env<'a>) -> Result<(), RuntimeError> {
+    fn assign<'x>(&mut self, target: &'x Expr, value: Value, env: &mut Env<'x>) -> Result<(), RuntimeError> {
         let root = match root_name(target) {
             Some(r) => r,
             None => return Err(self.err(target.span, ErrorKind::Type, "invalid assignment target".to_string())),

@@ -361,6 +361,21 @@ impl<'a> Mono<'a> {
                     self.mono_types_expr(a);
                 }
             }
+            ExprKind::CallValue(callee, args) => {
+                self.mono_types_expr(callee);
+                for a in args {
+                    self.mono_types_expr(a);
+                }
+            }
+            ExprKind::Closure(cl) => {
+                for (_, t) in &mut cl.params {
+                    self.mono_type(t);
+                }
+                let mut ret = std::mem::replace(&mut cl.ret, Type::Unit);
+                self.mono_type(&mut ret);
+                cl.ret = ret;
+                self.mono_types_block(&mut cl.body);
+            }
             _ => {}
         }
     }
@@ -507,6 +522,13 @@ impl<'a> Mono<'a> {
                     self.expand_expr(a);
                 }
             }
+            ExprKind::CallValue(callee, args) => {
+                self.expand_expr(callee);
+                for a in args {
+                    self.expand_expr(a);
+                }
+            }
+            ExprKind::Closure(cl) => self.expand_block(&mut cl.body),
             ExprKind::GenericCall(..) => unreachable!(),
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
         }
@@ -519,6 +541,7 @@ fn find_param(t: &Type) -> Option<String> {
         Type::Array(el, _) => find_param(el),
         Type::App(_, args) => args.iter().find_map(find_param),
         Type::Ref(inner, _) => find_param(inner),
+        Type::Fn(args, ret) => args.iter().find_map(find_param).or_else(|| find_param(ret)),
         _ => None,
     }
 }
@@ -537,6 +560,12 @@ fn subst_type(t: &mut Type, subst: &HashMap<String, Type>) {
             }
         }
         Type::Ref(inner, _) => subst_type(inner, subst),
+        Type::Fn(args, ret) => {
+            for a in args {
+                subst_type(a, subst);
+            }
+            subst_type(ret, subst);
+        }
         _ => {}
     }
 }
@@ -633,6 +662,19 @@ fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
             for a in args {
                 subst_expr(a, subst);
             }
+        }
+        ExprKind::CallValue(callee, args) => {
+            subst_expr(callee, subst);
+            for a in args {
+                subst_expr(a, subst);
+            }
+        }
+        ExprKind::Closure(cl) => {
+            for (_, t) in &mut cl.params {
+                subst_type(t, subst);
+            }
+            subst_type(&mut cl.ret, subst);
+            subst_block(&mut cl.body, subst);
         }
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
     }

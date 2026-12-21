@@ -81,7 +81,9 @@ Progress:
       `impl Show for Point { ... }`, bounds `<T: Show>` checked at
       instantiation, static dispatch through monomorphization -
       tests/pass/traits.kr
-- [ ] closures
+- [x] closures: function types, `|x: i64| -> i64 { .. }` literals capturing by
+      value, indirect calls through variables, both backends -
+      tests/pass/closures.kr
 - [x] reference parameters (`&T`, `&mut T`) with implicit dereference, borrow
       arguments and call-site aliasing checks - tests/pass/refs.kr
 

@@ -346,6 +346,20 @@ impl Parser {
             let inner = self.parse_type()?;
             return Ok(Type::Ref(Box::new(inner), mutable));
         }
+        if self.at(&Tok::Fn) {
+            self.bump();
+            self.expect(Tok::LParen)?;
+            let mut params = Vec::new();
+            while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+                params.push(self.parse_type()?);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen)?;
+            let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
+            return Ok(Type::Fn(params, Box::new(ret)));
+        }
         let t = match self.peek().clone() {
             Tok::Ident(_) => {
                 let path = self.parse_path()?;
@@ -604,13 +618,8 @@ impl Parser {
                 Tok::LParen => {
                     self.bump();
                     let name = match &e.kind {
-                        ExprKind::Var(n) => n.clone(),
-                        _ => {
-                            return Err(ParseError {
-                                span,
-                                msg: "only named functions can be called".to_string(),
-                            })
-                        }
+                        ExprKind::Var(n) => Some(n.clone()),
+                        _ => None,
                     };
                     let mut args = Vec::new();
                     while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
@@ -620,7 +629,13 @@ impl Parser {
                         }
                     }
                     self.expect(Tok::RParen)?;
-                    e = Expr { kind: ExprKind::Call(name, args), span };
+                    e = Expr {
+                        kind: match name {
+                            Some(n) => ExprKind::Call(n, args),
+                            None => ExprKind::CallValue(Box::new(e), args),
+                        },
+                        span,
+                    };
                 }
                 Tok::LBracket => {
                     self.bump();
@@ -753,6 +768,23 @@ impl Parser {
                 let e = self.parse_expr()?;
                 self.expect(Tok::RParen)?;
                 Ok(e)
+            }
+            Tok::Pipe | Tok::PipePipe => {
+                let mut params = Vec::new();
+                if self.eat(&Tok::Pipe) {
+                    while !self.at(&Tok::Pipe) && !self.at(&Tok::Eof) {
+                        params.push(self.parse_param(&None)?);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(Tok::Pipe)?;
+                } else {
+                    self.bump(); // `||` is an empty parameter list
+                }
+                let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
+                let body = self.parse_block()?;
+                Ok(Expr { kind: ExprKind::Closure(ClosureExpr { params, ret, body, span }), span })
             }
             Tok::LBracket => {
                 self.bump();

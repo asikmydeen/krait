@@ -198,7 +198,29 @@ types, since `impl` is restricted to them.
 Names are capitalised by convention for structs; a struct literal `Point { x: 1, y: 2 }`
 is recognised when an identifier is followed by `{` and starts uppercase.
 
-## 9. Expressions
+## 9. Closures
+
+```krait
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }
+
+fn main() {
+    let base = 100;
+    let add_base = |x: i64| -> i64 { return x + base; };
+    println(apply(add_base, 5));
+}
+```
+
+- `fn(A, B) -> C` is a function type; `|x: i64, y: i64| -> i64 { ... }` is a
+  closure. A missing `-> T` means the closure returns `()`.
+- Closures capture the variables they use **by value** at creation (non-Copy
+  captures move). A captured variable is a copy: assignments inside the closure
+  do not update the original.
+- Closure parameters must be annotated.
+- Function values are Copy, passable as arguments and stored in variables.
+  Calling `f(x)` where `f` is a variable of function type is an indirect call.
+- There is no trait-object-style dynamic dispatch: closures are concrete values.
+
+## 10. Expressions
 
 Precedence, loosest first:
 
@@ -218,7 +240,7 @@ literal count `N`.
 `&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
 by zero and `i64::MIN / -1` are runtime errors.
 
-## 10. Statements
+## 11. Statements
 
 ```
 let [mut] name [: T] = expr;
@@ -233,7 +255,7 @@ while expr block         // break / continue allowed inside
 `if`/`while` conditions must be `bool`. A function whose return type is not `()`
 must return on every control path (checked structurally on the last statement).
 
-## 11. Ownership
+## 12. Ownership
 
 Values of struct and array type have move semantics:
 
@@ -247,7 +269,7 @@ Values of struct and array type have move semantics:
 
 There are no references, lifetimes or borrows yet: pass-by-value and moves only.
 
-## 12. Contracts
+## 13. Contracts
 
 ```
 fn f(x: i64) -> i64
@@ -265,7 +287,7 @@ fn f(x: i64) -> i64
 - `krait run --no-check` skips runtime contract checks.
 - A violated contract is a runtime error and exits with status 2.
 
-## 13. Builtins
+## 14. Builtins
 
 | Call | Type | Notes |
 |---|---|---|
@@ -281,7 +303,7 @@ Printing: integers in decimal, booleans as `true`/`false`, strings as their
 raw bytes, and floats with exactly six fractional digits (as C's `%.6f`).
 Both backends print identically by construction.
 
-## 14. Backends
+## 15. Backends
 
 There are two, and they must agree:
 
@@ -356,7 +378,7 @@ arguments because they may reallocate.
 
 Heap memory is currently never freed: there is no destructor or `drop` yet.
 
-## 15. Error model
+## 16. Error model
 
 - Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
   exit with status 1.
@@ -364,7 +386,7 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
   position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 16. Not implemented yet
+## 17. Not implemented yet
 
 Stored references and lifetimes, traits, enums and pattern matching,
 closures, `for` loops, concurrency in the language, FFI, printing aggregates
