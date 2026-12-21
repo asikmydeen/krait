@@ -205,7 +205,10 @@ Progress:
       else touches it, and the bound only reads it through `len(...)` -
       tests/pass/parallel_write.kr. A loop that reads what it writes stays
       serial (verified).
-- [ ] keep recording results for every change
+- [x] investigate the checked-build gap on `fib` (1.4x): it is one
+      branch-on-overflow per call, which C simply omits (undefined behaviour if
+      it fires); the other checks are already gone
+- [x] keep recording results for every change (benchmarks/results.json)
 
 ## Analysis inputs
 
