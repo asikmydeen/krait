@@ -1,0 +1,5 @@
+mod libx;
+
+fn main() {
+    println(libx::triple(7));
+}

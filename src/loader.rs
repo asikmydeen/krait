@@ -25,15 +25,29 @@ struct Unit {
 }
 
 pub fn load(root: &Path) -> Result<Program, Vec<LoadError>> {
+    load_with_deps(root, &[])
+}
+
+/// `deps` are path dependencies: a `mod name;` that is not found next to the
+/// file or in the working directory is looked up as `<dep>/src/lib.kr`.
+pub fn load_with_deps(root: &Path, deps: &[(String, PathBuf)]) -> Result<Program, Vec<LoadError>> {
     let src = std::fs::read_to_string(root).map_err(|e| {
         vec![LoadError { file: root.display().to_string(), line: 0, col: 0, msg: format!("cannot read file: {}", e) }]
     })?;
-    load_source(root, &src)
+    load_source_with_deps(root, &src, deps)
 }
 
 /// Like `load`, but the root file's contents come from memory (an editor
 /// buffer). Modules it declares are still read from disk.
 pub fn load_source(root: &Path, root_src: &str) -> Result<Program, Vec<LoadError>> {
+    load_source_with_deps(root, root_src, &[])
+}
+
+pub fn load_source_with_deps(
+    root: &Path,
+    root_src: &str,
+    deps: &[(String, PathBuf)],
+) -> Result<Program, Vec<LoadError>> {
     let mut errors = Vec::new();
     let mut units: Vec<Unit> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -93,6 +107,14 @@ pub fn load_source(root: &Path, root_src: &str) -> Result<Program, Vec<LoadError
                 let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                 let cwd_flat = cwd.join(format!("{}.kr", name));
                 let cwd_nested = cwd.join(name).join("mod.kr");
+                let dep_entry = deps.iter().find(|(n, _)| n == name).map(|(_, dir)| {
+                    let lib = dir.join("src").join("lib.kr");
+                    if lib.exists() {
+                        lib
+                    } else {
+                        dir.join("src").join("main.kr")
+                    }
+                });
                 let child = if flat.exists() {
                     flat
                 } else if nested.exists() {
@@ -101,16 +123,19 @@ pub fn load_source(root: &Path, root_src: &str) -> Result<Program, Vec<LoadError
                     cwd_flat
                 } else if cwd_nested.exists() {
                     cwd_nested
+                } else if let Some(dep) = dep_entry.filter(|p| p.exists()) {
+                    dep
                 } else {
                     errors.push(LoadError {
                         file: file_str.clone(),
                         line: span.line,
                         col: span.col,
                         msg: format!(
-                            "cannot find module `{}`: expected `{}` or `{}`",
+                            "cannot find module `{}`: expected `{}` or `{}` (or a dependency named `{}`)",
                             name,
                             flat.display(),
-                            nested.display()
+                            nested.display(),
+                            name
                         ),
                     });
                     continue;

@@ -14,6 +14,8 @@ pub struct Manifest {
     #[allow(dead_code)]
     pub version: String,
     pub entry: PathBuf,
+    /// Path dependencies: module name -> package directory.
+    pub deps: Vec<(String, PathBuf)>,
 }
 
 impl Manifest {
@@ -24,10 +26,16 @@ impl Manifest {
 
 /// Walks up from `start` looking for a `krait.toml`.
 pub fn find(start: &Path) -> Option<PathBuf> {
-    let mut dir = if start.is_absolute() {
+    let absolute = if start.is_absolute() {
         start.to_path_buf()
     } else {
         std::env::current_dir().ok()?.join(start)
+    };
+    // Accept either a directory or a file to start the search from.
+    let mut dir = if absolute.is_dir() {
+        absolute
+    } else {
+        absolute.parent()?.to_path_buf()
     };
     loop {
         let candidate = dir.join("krait.toml");
@@ -46,6 +54,7 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, String> {
     let mut name = None;
     let mut version = None;
     let mut entry = None;
+    let mut deps: Vec<(String, PathBuf)> = Vec::new();
 
     for (n, raw) in src.lines().enumerate() {
         let line = strip_comment(raw).trim().to_string();
@@ -70,14 +79,22 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, String> {
                 "entry" => entry = Some(value),
                 _ => {}
             }
+        } else if section == "dependencies" {
+            // `name = "../path"` - the dependency's entry is src/lib.kr.
+            deps.push((key, PathBuf::from(value)));
         }
     }
 
+    let deps = deps
+        .into_iter()
+        .map(|(n, p)| if p.is_absolute() { (n, p) } else { (n, dir.join(p)) })
+        .collect();
     Ok(Manifest {
         dir,
         name: name.unwrap_or_else(|| "unnamed".to_string()),
         version: version.unwrap_or_else(|| "0.0.0".to_string()),
         entry: PathBuf::from(entry.unwrap_or_else(|| "src/main.kr".to_string())),
+        deps,
     })
 }
 

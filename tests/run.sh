@@ -60,6 +60,23 @@ if [ -f tests/modules/main.kr ]; then
     fi
 fi
 
+# Path dependencies from krait.toml, on both backends.
+if [ -f tests/packages/app/src/main.kr ]; then
+    total=$((total + 1))
+    actual=$("$BIN" run tests/packages/app/src/main.kr 2>&1)
+    if [ "$actual" != "21" ]; then
+        echo "FAIL (path dependency, interpreter): $actual"
+        fail=$((fail + 1))
+    fi
+    total=$((total + 1))
+    if "$BIN" build tests/packages/app/src/main.kr -o "$TMP/pkg_app" >/dev/null 2>&1 && [ "$("$TMP/pkg_app" 2>&1)" = "21" ]; then
+        :
+    else
+        echo "FAIL (path dependency, native)"
+        fail=$((fail + 1))
+    fi
+fi
+
 # Differential testing: the C backend must agree with the interpreter.
 if command -v cc >/dev/null 2>&1; then
     for f in tests/pass/*.kr; do

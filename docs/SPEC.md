@@ -35,12 +35,18 @@ A package is a directory with a `krait.toml`:
 name = "demo"
 version = "0.1.0"
 entry = "src/main.kr"
+
+[dependencies]
+libx = "../libx"      # a path dependency; `mod libx;` loads libx/src/lib.kr
 ```
 
 `krait run`, `krait check` and `krait build` use `entry` when no file is given,
-searching upward from the current directory for the manifest. `krait new <dir>`
-creates a package. Only `[package]` is interpreted; other sections are accepted
-and ignored.
+searching upward from the current directory (or the given file) for the
+manifest. `krait new <dir>` creates a package. `[dependencies]` maps a module
+name to a package directory: `mod libx;` then loads `libx/src/lib.kr` (or
+`src/main.kr`) when it is not found next to the file or in the working
+directory. Dependencies of dependencies are not resolved yet; other sections
+are accepted and ignored.
 
 ## 3. Lexical elements
 

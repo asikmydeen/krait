@@ -525,9 +525,14 @@ pub fn analyze(file: &str, source: Option<&str>) -> Result<Compiled, Vec<Diag>> 
         diags.push(Diag { file: file.to_string(), line, col, phase, msg });
     };
 
+    // Dependencies come from the nearest krait.toml.
+    let deps: Vec<(String, std::path::PathBuf)> = manifest::find(std::path::Path::new(file))
+        .and_then(|p| manifest::load(&p).ok())
+        .map(|m| m.deps)
+        .unwrap_or_default();
     let loaded = match source {
-        Some(text) => loader::load_source(std::path::Path::new(file), text),
-        None => loader::load(std::path::Path::new(file)),
+        Some(text) => loader::load_source_with_deps(std::path::Path::new(file), text, &deps),
+        None => loader::load_with_deps(std::path::Path::new(file), &deps),
     };
     let program = match loaded {
         Ok(p) => p,
