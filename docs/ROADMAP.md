@@ -138,6 +138,15 @@ requirement.
 **Verified by:** a schema for diagnostics, an edit-to-diagnostic latency
 measurement, and an LSP session transcript.
 
+Progress:
+- [x] `--json` diagnostics on stdout as JSON Lines: file, line, col, phase
+      (load/mono/check/codegen/runtime), code and message; tested in
+      tests/run.sh
+- [ ] finer error codes than the phase (e.g. E_MOVED_VALUE, E_TYPE_MISMATCH)
+- [ ] `krait fmt`
+- [ ] LSP (diagnostics, hover, go-to-definition)
+- [ ] incremental check daemon with an edit-to-diagnostic latency number
+
 ### M6 - Assurance beyond Rattle
 Static contract proving (interval/range analysis first, then optional SMT),
 borrow checking, and a documented trusted base. Rattle's approach is a proof

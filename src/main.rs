@@ -26,7 +26,7 @@ usage:
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
                     [--memoize] [--parallel] [--link <lib>]
                     [--target <triple>] [--static]
-  krait check <file.kr>
+  krait check <file.kr> [--json]
   krait contracts <file.kr>
 ";
 
@@ -74,6 +74,7 @@ fn main() -> ExitCode {
         positional.push(a.clone());
     }
     let file_arg = positional.first().cloned();
+    let json = args.iter().any(|a| a == "--json");
     let flags: Vec<String> = args.iter().filter(|a| a.starts_with("--")).cloned().collect();
 
     // Without a file, fall back to the package manifest in this directory tree.
@@ -105,7 +106,7 @@ fn main() -> ExitCode {
         Ok(p) => p,
         Err(errs) => {
             for e in errs {
-                eprintln!("{}", render(&Diag { file: e.file, line: e.line, col: e.col, msg: e.msg }));
+                emit(json, &e.file, e.line, e.col, "load", &e.msg);
             }
             return ExitCode::from(1);
         }
@@ -116,7 +117,7 @@ fn main() -> ExitCode {
         Ok(r) => r,
         Err(errs) => {
             for e in errs {
-                eprintln!("{}", render(&Diag { file: file.clone(), line: e.span.line, col: e.span.col, msg: e.msg }));
+                emit(json, &file, e.span.line, e.span.col, "mono", &e.msg);
             }
             return ExitCode::from(1);
         }
@@ -126,7 +127,7 @@ fn main() -> ExitCode {
         Ok(p) => p,
         Err(errs) => {
             for e in errs {
-                eprintln!("{}", render(&Diag { file: file.clone(), line: e.span.line, col: e.span.col, msg: e.msg }));
+                emit(json, &file, e.span.line, e.span.col, "check", &e.msg);
             }
             return ExitCode::from(1);
         }
@@ -136,7 +137,7 @@ fn main() -> ExitCode {
         Ok((c, _)) => c,
         Err(errs) => {
             for e in errs {
-                eprintln!("{}", render(&Diag { file: file.clone(), line: e.span.line, col: e.span.col, msg: e.msg }));
+                emit(json, &file, e.span.line, e.span.col, "check", &e.msg);
             }
             return ExitCode::from(1);
         }
@@ -185,7 +186,7 @@ fn main() -> ExitCode {
             let c_src = match codegen_c::generate(&program, &checked, opts) {
                 Ok(src) => src,
                 Err(e) => {
-                    eprintln!("error: codegen: {}", e);
+                    emit(json, &file, 0, 0, "codegen", &e);
                     return ExitCode::from(1);
                 }
             };
@@ -315,7 +316,11 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Ok((Err(e), _)) => {
-                    print_runtime_error(&file, &e);
+                    if json {
+                        emit(true, &file, e.span.line, e.span.col, "runtime", &format!("{}: {}", e.fn_name, e.msg));
+                    } else {
+                        print_runtime_error(&file, &e);
+                    }
                     ExitCode::from(2)
                 }
                 Err(_) => {
@@ -360,6 +365,39 @@ fn new_package(dir: &str) -> ExitCode {
 fn flag_value(args: &[String], flag: &str) -> Option<String> {
     let i = args.iter().position(|a| a == flag)?;
     args.get(i + 1).cloned()
+}
+
+fn emit(json: bool, file: &str, line: usize, col: usize, phase: &str, msg: &str) {
+    if json {
+        println!(
+            "{{\"file\":{},\"line\":{},\"col\":{},\"phase\":{},\"code\":\"E_{}\",\"message\":{}}}",
+            json_str(file),
+            line,
+            col,
+            json_str(phase),
+            phase.to_uppercase(),
+            json_str(msg)
+        );
+    } else {
+        eprintln!("error: {}\n  --> {}:{}:{}", msg, file, line, col);
+    }
+}
+
+fn json_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn print_runtime_error(file: &str, e: &RuntimeError) {

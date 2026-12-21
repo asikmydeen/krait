@@ -145,6 +145,24 @@ for f in tests/native/*.kr; do
     fi
 done
 
+# Machine-readable diagnostics for agents: valid JSON, with file and phase.
+if command -v python3 >/dev/null 2>&1; then
+    total=$((total + 1))
+    out=$("$BIN" check --json tests/fail/move_error.kr 2>/dev/null)
+    if ! printf '%s' "$out" | python3 -c '
+import json, sys
+diag = json.loads(sys.stdin.read())
+assert diag["phase"] == "check", diag
+assert diag["file"].endswith("move_error.kr"), diag
+assert diag["line"] > 0 and diag["col"] > 0, diag
+assert "moved value" in diag["message"], diag
+'; then
+        echo "FAIL (--json diagnostics)"
+        printf '    %s\n' "$out"
+        fail=$((fail + 1))
+    fi
+fi
+
 # Targets: the native target must build and run; the other Apple architecture
 # must at least produce a binary of the right architecture.
 if [ "$(uname -s)" = "Darwin" ]; then
