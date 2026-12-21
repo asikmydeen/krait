@@ -431,6 +431,29 @@ if "$BIN" check tests/fail/precondition_violated.kr >/dev/null 2>&1; then
     fail=$((fail + 1))
 fi
 
+# Interval soundness: abs over [-10, 3] proves <= 10 (not <= 3), and division
+# by a negative constant does not prove a positive bound.
+total=$((total + 1))
+int_rep=$("$BIN" contracts tests/pass/interval_contracts.kr 2>&1)
+abs_ok=$(printf '%s\n' "$int_rep" | grep -c 'abs_range ensures      result <= 10  \[proved: interval\]')
+abs_bad=$(printf '%s\n' "$int_rep" | grep -c 'abs_small ensures      result <= 3  \[runtime-checked\]')
+div_bad=$(printf '%s\n' "$int_rep" | grep -c 'div_neg  ensures      result <= 0  \[runtime-checked\]')
+if [ "$abs_ok" -ne 1 ] || [ "$abs_bad" -ne 1 ] || [ "$div_bad" -ne 1 ]; then
+    echo "FAIL (interval soundness: abs_ok=$abs_ok abs_bad=$abs_bad div_bad=$div_bad)"
+    printf '%s\n' "$int_rep" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
+# Rust unit tests for the compiler itself (interval arithmetic soundness).
+if command -v cargo >/dev/null 2>&1; then
+    total=$((total + 1))
+    if ! cargo test --release --quiet >/dev/null 2>&1; then
+        echo "FAIL (cargo test)"
+        cargo test --release 2>&1 | tail -20 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+fi
+
 # Static contract proving: range analysis must discharge the provable clauses
 # and leave the precondition (which is assumed, not proved) runtime-checked.
 total=$((total + 1))

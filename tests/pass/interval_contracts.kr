@@ -1,0 +1,30 @@
+// Interval arithmetic soundness: |x| over [-10, 3] can be 10 (not 3), and
+// x / -2 over all i64 can be positive. Neither false contract may be proved.
+
+fn abs_range(x: i64) -> i64
+    requires { x >= -10 && x <= 3 }
+    ensures { result >= 0 }
+    ensures { result <= 10 }
+{
+    return abs(x);
+}
+
+fn abs_small(x: i64) -> i64
+    requires { x >= -10 && x <= 3 }
+    ensures { result <= 3 }
+{
+    return abs(x);
+}
+
+fn div_neg(x: i64) -> i64
+    ensures { result <= 0 }
+{
+    return x / -2;
+}
+
+fn main() {
+    println(abs_range(-10));
+    println(abs_range(3));
+    println(abs_small(3));
+    println(div_neg(10));
+}

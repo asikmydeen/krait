@@ -99,24 +99,27 @@ impl Interval {
             (Bound::Int(x), Bound::Int(y)) if x == y && x != 0 => x,
             _ => return TOP,
         };
+        // Division by a negative number flips the sign of infinities and the
+        // order of the endpoints.
         let div_bound = |bound: Bound| -> Option<Bound> {
             match bound {
-                Bound::NegInf => Some(Bound::NegInf),
-                Bound::PosInf => Some(Bound::PosInf),
+                Bound::NegInf => Some(if d > 0 { Bound::NegInf } else { Bound::PosInf }),
+                Bound::PosInf => Some(if d > 0 { Bound::PosInf } else { Bound::NegInf }),
                 Bound::Int(v) => v.checked_div(d).map(Bound::Int),
             }
         };
-        let (lo, hi) = match (div_bound(a.lo), div_bound(a.hi)) {
-            (Some(lo), Some(hi)) => (lo, hi),
-            _ => return TOP,
-        };
-        let r = Interval { lo, hi };
-        // Truncating division can swap the endpoints for a negative divisor.
-        if d < 0 {
-            Interval { lo: r.hi, hi: r.lo }
+        let (lo, hi) = if d > 0 {
+            match (div_bound(a.lo), div_bound(a.hi)) {
+                (Some(lo), Some(hi)) => (lo, hi),
+                _ => return TOP,
+            }
         } else {
-            r
-        }
+            match (div_bound(a.hi), div_bound(a.lo)) {
+                (Some(lo), Some(hi)) => (lo, hi),
+                _ => return TOP,
+            }
+        };
+        Interval { lo, hi }
     }
 
     fn rem(a: Interval, b: Interval) -> Interval {
@@ -177,6 +180,30 @@ impl Interval {
             (Bound::NegInf, _) => true,
         };
         lo_ok && hi_ok
+    }
+
+    /// Exact interval of `abs(x)` for `x` in `self`.
+    fn abs(self) -> Interval {
+        let abs_bound = |b: Bound| -> Bound {
+            match b {
+                Bound::NegInf | Bound::PosInf => Bound::PosInf,
+                Bound::Int(x) => match x.checked_abs() {
+                    Some(v) => Bound::Int(v),
+                    None => Bound::PosInf,
+                },
+            }
+        };
+        let hi = max_bound(abs_bound(self.lo), abs_bound(self.hi));
+        let contains_zero = match (self.lo, self.hi) {
+            (Bound::Int(l), Bound::Int(h)) => l <= 0 && h >= 0,
+            _ => true,
+        };
+        let lo = if contains_zero {
+            Bound::Int(0)
+        } else {
+            min_bound(abs_bound(self.lo), abs_bound(self.hi))
+        };
+        Interval { lo, hi }
     }
 
     fn excludes_zero(self) -> bool {
@@ -455,13 +482,7 @@ impl Analyzer {
                 }
                 ("abs", 1) => {
                     let a = self.eval(&args[0], st)?;
-                    Some(Interval {
-                        lo: Bound::Int(0),
-                        hi: match a.hi {
-                            Bound::Int(x) => Bound::Int(x.abs()),
-                            other => other,
-                        },
-                    })
+                    Some(a.abs())
                 }
                 ("min", 2) | ("max", 2) => {
                     let a = self.eval(&args[0], st)?;
@@ -587,11 +608,6 @@ impl Analyzer {
                         }
                         (Some(x), Some(y), BinOp::Ge) => {
                             if st.fact_le(y, x) {
-                                return Truth::True;
-                            }
-                        }
-                        (Some(x), Some(y), BinOp::Lt) => {
-                            if st.fact_le(x, y) && st.get(x).hi == st.get(y).lo {
                                 return Truth::True;
                             }
                         }
@@ -1585,5 +1601,103 @@ fn linear_proves(st: &State, e: &Expr) -> bool {
         ExprKind::Binary(BinOp::Or, l, r) => linear_proves(st, l) || linear_proves(st, r),
         ExprKind::Binary(op, l, r) if is_cmp(*op) => linear_proves_cmp(st, *op, l, r),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn range(&mut self, lo: i64, hi: i64) -> i64 {
+            // inclusive lo, exclusive hi
+            lo + (self.next() % ((hi - lo) as u64)) as i64
+        }
+    }
+
+    fn contains(i: Interval, v: i64) -> bool {
+        let lo_ok = match i.lo {
+            Bound::NegInf => true,
+            Bound::Int(x) => v >= x,
+            Bound::PosInf => false,
+        };
+        let hi_ok = match i.hi {
+            Bound::PosInf => true,
+            Bound::Int(x) => v <= x,
+            Bound::NegInf => false,
+        };
+        lo_ok && hi_ok
+    }
+
+    #[test]
+    fn interval_ops_are_sound() {
+        let mut rng = Rng(0x1234_5678_9abc_def0);
+        for _ in 0..20000 {
+            let a1 = rng.range(-500, 500);
+            let a2 = rng.range(-500, 500);
+            let b1 = rng.range(-500, 500);
+            let b2 = rng.range(-500, 500);
+            let a = Interval { lo: Bound::Int(a1.min(a2)), hi: Bound::Int(a1.max(a2)) };
+            let b = Interval { lo: Bound::Int(b1.min(b2)), hi: Bound::Int(b1.max(b2)) };
+            let x = rng.range(a1.min(a2), a1.max(a2) + 1);
+            let y = rng.range(b1.min(b2), b1.max(b2) + 1);
+
+            let sum = Interval::add(a, b);
+            assert!(contains(sum, x + y), "add {:?} + {:?} = {:?} misses {} + {}", a, b, sum, x, y);
+            let diff = Interval::sub(a, b);
+            assert!(contains(diff, x - y), "sub {:?} - {:?} = {:?} misses {} - {}", a, b, diff, x, y);
+            let prod = Interval::mul(a, b);
+            assert!(contains(prod, x * y), "mul {:?} * {:?} = {:?} misses {} * {}", a, b, prod, x, y);
+            let ab = a.abs();
+            assert!(contains(ab, x.abs()), "abs {:?} = {:?} misses |{}|", a, ab, x);
+
+            let sy = Interval::singleton(y);
+            if y != 0 {
+                let q = Interval::div(a, sy);
+                assert!(contains(q, x / y), "div {:?} / {} = {:?} misses {} / {}", a, y, q, x, y);
+                let r = Interval::rem(a, sy);
+                assert!(contains(r, x % y), "rem {:?} % {} = {:?} misses {} % {}", a, y, r, x, y);
+            }
+
+            let lt = Interval::lt(a, b);
+            if x < y {
+                assert!(lt != Truth::False, "lt {:?} {:?} wrongly false for {} < {}", a, b, x, y);
+            }
+            if x >= y {
+                assert!(lt != Truth::True, "lt {:?} {:?} wrongly true for {} >= {}", a, b, x, y);
+            }
+            let le = Interval::le(a, b);
+            if x <= y {
+                assert!(le != Truth::False, "le {:?} {:?} wrongly false for {} <= {}", a, b, x, y);
+            }
+            if x > y {
+                assert!(le != Truth::True, "le {:?} {:?} wrongly true for {} > {}", a, b, x, y);
+            }
+        }
+    }
+
+    #[test]
+    fn unbounded_intervals_are_sound() {
+        let top = TOP;
+        // Dividing an unbounded interval by a negative constant stays top.
+        assert_eq!(Interval::div(top, Interval::singleton(-2)), TOP);
+        assert_eq!(Interval::div(top, Interval::singleton(2)), TOP);
+        // abs of top is non-negative, unbounded above.
+        let ab = top.abs();
+        assert_eq!(ab.lo, Bound::Int(0));
+        assert_eq!(ab.hi, Bound::PosInf);
+        // Half-infinite division flips signs correctly.
+        let nonneg = Interval { lo: Bound::Int(0), hi: Bound::PosInf };
+        let q = Interval::div(nonneg, Interval::singleton(-1));
+        assert_eq!(q, Interval { lo: Bound::NegInf, hi: Bound::Int(0) });
     }
 }
