@@ -109,6 +109,9 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // `impl` blocks become ordinary functions before monomorphization.
+    let mut program = program;
+    mono::desugar_impls(&mut program);
     // Generic functions are expanded into specialized copies before checking.
     let program = match mono::monomorphize(&program) {
         Ok(p) => p,

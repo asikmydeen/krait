@@ -88,6 +88,27 @@ pub fn monomorphize(program: &Program) -> Result<Program, Vec<MonoError>> {
     Ok(out)
 }
 
+/// Turns `impl Type { fn m(...) }` into ordinary functions named
+/// `Type::m`, so everything downstream sees plain declarations.
+pub fn desugar_impls(program: &mut Program) {
+    let mut methods = Vec::new();
+    let mut kept = Vec::new();
+    for item in program.items.drain(..) {
+        match item {
+            Item::Impl { ty, methods: ms, .. } => {
+                let type_name = ty.to_string();
+                for mut m in ms {
+                    m.name = format!("{}::{}", type_name, m.name);
+                    methods.push(Item::Fn(m));
+                }
+            }
+            other => kept.push(other),
+        }
+    }
+    program.items = kept;
+    program.items.extend(methods);
+}
+
 fn spec_name(base: &str, targs: &[Type]) -> String {
     let rendered: Vec<String> = targs.iter().map(|t| t.to_string()).collect();
     format!("{}<{}>", base, rendered.join(", "))
@@ -239,6 +260,12 @@ impl<'a> Mono<'a> {
                 self.mono_types_expr(b);
             }
             ExprKind::Field(a, _) => self.mono_types_expr(a),
+            ExprKind::MethodCall(base, _, args) => {
+                self.mono_types_expr(base);
+                for a in args {
+                    self.mono_types_expr(a);
+                }
+            }
             _ => {}
         }
     }
@@ -379,6 +406,12 @@ impl<'a> Mono<'a> {
             }
             ExprKind::Field(a, _) => self.expand_expr(a),
             ExprKind::Borrow(a, _) => self.expand_expr(a),
+            ExprKind::MethodCall(base, _, args) => {
+                self.expand_expr(base);
+                for a in args {
+                    self.expand_expr(a);
+                }
+            }
             ExprKind::GenericCall(..) => unreachable!(),
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
         }
@@ -500,6 +533,12 @@ fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
         }
         ExprKind::Field(a, _) => subst_expr(a, subst),
         ExprKind::Borrow(x, _) => subst_expr(x, subst),
+        ExprKind::MethodCall(base, _, args) => {
+            subst_expr(base, subst);
+            for a in args {
+                subst_expr(a, subst);
+            }
+        }
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
     }
 }

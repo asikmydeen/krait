@@ -361,6 +361,7 @@ impl<'a> FnCtx<'a> {
                 self.err(e.span, "a borrow can only be passed directly as a function argument".to_string());
                 Type::Never
             }
+            ExprKind::MethodCall(base, method, args) => self.method_call(base, method, args, e.span),
             ExprKind::Cast(inner, ty) => {
                 let t = self.expr(inner);
                 if !(t.is_numeric() && ty.is_numeric()) && t != Type::Never {
@@ -636,6 +637,96 @@ impl<'a> FnCtx<'a> {
             }
         }
         ret
+    }
+
+    fn method_call(&mut self, base: &Expr, method: &str, args: &[Expr], span: Span) -> Type {
+        let bt = self.place_expr(base);
+        let type_name = match &bt {
+            Type::Named(n) => n.clone(),
+            Type::Never => String::new(),
+            other => {
+                self.err(span, format!("type `{}` has no methods", other));
+                String::new()
+            }
+        };
+        if type_name.is_empty() {
+            for a in args {
+                self.expr(a);
+            }
+            return Type::Never;
+        }
+        let fn_name = format!("{}::{}", type_name, method);
+        let sig = match self.checked.fns.get(&fn_name).cloned() {
+            Some(s) => s,
+            None => {
+                self.err(span, format!("type `{}` has no method `{}`", type_name, method));
+                for a in args {
+                    self.expr(a);
+                }
+                return Type::Never;
+            }
+        };
+        // Receiver: by value moves, `&self` reads, `&mut self` needs a mutable place.
+        match sig.params.first() {
+            Some(Type::Ref(_, true)) => {
+                if root_name(base).is_none() {
+                    self.err(span, "a `&mut self` method needs a variable as its receiver".to_string());
+                }
+                self.require_mutable_root(base);
+            }
+            Some(Type::Ref(_, false)) => {}
+            _ => {
+                let _ = self.expr(base);
+            }
+        }
+        if sig.params.len() != args.len() + 1 {
+            self.err(
+                span,
+                format!("`{}` expects {} argument(s), found {}", fn_name, sig.params.len() - 1, args.len()),
+            );
+        }
+        for (i, a) in args.iter().enumerate() {
+            let pt = match sig.params.get(i + 1) {
+                Some(t) => t.clone(),
+                None => {
+                    self.expr(a);
+                    continue;
+                }
+            };
+            match &pt {
+                Type::Ref(inner, want_mut) => match &a.kind {
+                    ExprKind::Borrow(place, is_mut) => {
+                        if *want_mut && !*is_mut {
+                            self.err(a.span, format!("argument {} of `{}`: expected `&mut {}`", i + 1, fn_name, inner));
+                        }
+                        let place_ty = self.place_expr(place);
+                        self.unify(&place_ty, inner, place.span, &format!("argument {} of `{}`", i + 1, fn_name));
+                        if *is_mut {
+                            self.require_mutable_root(place);
+                        }
+                    }
+                    _ => {
+                        let declared = self.declared_type(a);
+                        let ok = match &declared {
+                            Some(Type::Ref(ai, am)) => compatible(ai, inner) && !(*want_mut && !*am),
+                            _ => false,
+                        };
+                        if !ok {
+                            self.err(a.span, format!("argument {} of `{}`: expected `{}`", i + 1, fn_name, pt));
+                        }
+                    }
+                },
+                _ => {
+                    if matches!(a.kind, ExprKind::Borrow(..)) {
+                        self.err(a.span, format!("argument {} of `{}` is a borrow, but the parameter is not a reference", i + 1, fn_name));
+                        continue;
+                    }
+                    let at = self.expr(a);
+                    self.unify(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, fn_name));
+                }
+            }
+        }
+        sig.ret
     }
 
     fn unify(&mut self, actual: &Type, expected: &Type, span: Span, what: &str) {
@@ -943,6 +1034,7 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
             expr_mentions(x, name)
         }
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
+        ExprKind::MethodCall(base, _, args) => expr_mentions(base, name) || args.iter().any(|a| expr_mentions(a, name)),
         ExprKind::Field(a, _) => expr_mentions(a, name),
         ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| expr_mentions(a, name)),
         ExprKind::GenericCall(_, _, args) => args.iter().any(|a| expr_mentions(a, name)),
@@ -1073,8 +1165,9 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                 }
                 structs.insert(s.name.clone(), s.fields.clone());
             }
-            // The loader resolves modules and imports before checking.
-            Item::Mod { .. } | Item::Use { .. } => {}
+            // The loader resolves modules and imports before checking, and
+            // `impl` blocks are desugared to functions before monomorphization.
+            Item::Mod { .. } | Item::Use { .. } | Item::Impl { .. } => {}
             Item::Enum(_) => {}
             Item::Fn(f) => {
                 let params: Vec<Type> = f.params.iter().map(|(_, t)| t.clone()).collect();
@@ -1254,6 +1347,10 @@ pub fn expr_source(e: &Expr) -> String {
             format!("{} {{ {} }}", n, fs.join(", "))
         }
         ExprKind::ArrayRepeat(elem, n) => format!("[{}; {}]", expr_source(elem), n),
+        ExprKind::MethodCall(base, m, args) => {
+            let args: Vec<String> = args.iter().map(expr_source).collect();
+            format!("{}.{}({})", expr_source(base), m, args.join(", "))
+        }
         ExprKind::Borrow(inner, m) => {
             format!("&{}{}", if *m { "mut " } else { "" }, expr_source(inner))
         }

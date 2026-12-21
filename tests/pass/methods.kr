@@ -1,0 +1,52 @@
+struct Counter {
+    value: i64,
+}
+
+impl Counter {
+    fn new() -> Counter {
+        return Counter { value: 0 };
+    }
+
+    fn get(&self) -> i64 {
+        return self.value;
+    }
+
+    fn bump(&mut self) {
+        self.value = self.value + 1;
+    }
+
+    fn add(self, n: i64) -> Counter {
+        return Counter { value: self.value + n };
+    }
+}
+
+enum Shape {
+    Circle(f64),
+    Square(f64),
+}
+
+impl Shape {
+    fn area(&self) -> f64 {
+        match self {
+            Shape::Circle(r) => {
+                return 3.0 * r * r;
+            }
+            Shape::Square(w) => {
+                return w * w;
+            }
+        }
+    }
+}
+
+fn main() {
+    let mut c = Counter::new();
+    c.bump();
+    c.bump();
+    println(c.get());
+    println(c.get());
+    let d = c.add(10);
+    println(d.get());
+
+    let s = Shape::Circle(2.0);
+    println(s.area());
+}

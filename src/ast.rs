@@ -138,6 +138,8 @@ pub enum ExprKind {
     StructLit(String, Vec<Type>, Vec<(String, Expr)>),
     /// `&place` or `&mut place`.
     Borrow(Box<Expr>, bool),
+    /// `receiver.method(args)`
+    MethodCall(Box<Expr>, String, Vec<Expr>),
     ArrayLit(Vec<Expr>),
     ArrayRepeat(Box<Expr>, usize),
     Cast(Box<Expr>, Type),
@@ -233,6 +235,8 @@ pub enum Item {
     Fn(FnDecl),
     Struct(StructDecl),
     Enum(EnumDecl),
+    /// `impl Type { fn ... }`
+    Impl { ty: Type, methods: Vec<FnDecl>, span: Span },
     /// `mod name;` - loads `name.kr` next to the current file.
     Mod { name: String, span: Span },
     /// `use a::b::c;` - imports the last segment.

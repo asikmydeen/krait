@@ -139,7 +139,31 @@ fn area(s: Shape) -> f64 {
 - Enum values have move semantics and are not printable by the C backend yet
   (match on them and print the fields instead).
 
-## 7. Types
+## 7. Methods
+
+```krait
+impl Counter {
+    fn new() -> Counter { return Counter { value: 0 }; }
+    fn get(&self) -> i64 { return self.value; }
+    fn bump(&mut self) { self.value = self.value + 1; }
+    fn add(self, n: i64) -> Counter { return Counter { value: self.value + n }; }
+}
+
+fn main() {
+    let mut c = Counter::new();
+    c.bump();
+    println(c.get());
+}
+```
+
+- `impl Type { ... }` adds inherent methods; `x.m(a)` calls the method whose
+  receiver is `x`.
+- Receivers: `self` moves the value, `&self` borrows it, `&mut self` needs a
+  mutable variable and writes back.
+- Methods are resolved statically by the receiver's type; on structs and enums.
+- There is no trait system yet: methods belong to one concrete type.
+
+## 8. Types
 
 | Type | Description |
 |---|---|
@@ -154,7 +178,7 @@ fn area(s: Shape) -> f64 {
 Names are capitalised by convention for structs; a struct literal `Point { x: 1, y: 2 }`
 is recognised when an identifier is followed by `{` and starts uppercase.
 
-## 8. Expressions
+## 9. Expressions
 
 Precedence, loosest first:
 
@@ -174,7 +198,7 @@ literal count `N`.
 `&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
 by zero and `i64::MIN / -1` are runtime errors.
 
-## 9. Statements
+## 10. Statements
 
 ```
 let [mut] name [: T] = expr;
@@ -189,7 +213,7 @@ while expr block         // break / continue allowed inside
 `if`/`while` conditions must be `bool`. A function whose return type is not `()`
 must return on every control path (checked structurally on the last statement).
 
-## 10. Ownership
+## 11. Ownership
 
 Values of struct and array type have move semantics:
 
@@ -203,7 +227,7 @@ Values of struct and array type have move semantics:
 
 There are no references, lifetimes or borrows yet: pass-by-value and moves only.
 
-## 11. Contracts
+## 12. Contracts
 
 ```
 fn f(x: i64) -> i64
@@ -221,7 +245,7 @@ fn f(x: i64) -> i64
 - `krait run --no-check` skips runtime contract checks.
 - A violated contract is a runtime error and exits with status 2.
 
-## 12. Builtins
+## 13. Builtins
 
 | Call | Type | Notes |
 |---|---|---|
@@ -237,7 +261,7 @@ Printing: integers in decimal, booleans as `true`/`false`, strings as their
 raw bytes, and floats with exactly six fractional digits (as C's `%.6f`).
 Both backends print identically by construction.
 
-## 13. Backends
+## 14. Backends
 
 There are two, and they must agree:
 
@@ -312,7 +336,7 @@ arguments because they may reallocate.
 
 Heap memory is currently never freed: there is no destructor or `drop` yet.
 
-## 14. Error model
+## 15. Error model
 
 - Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
   exit with status 1.
@@ -320,7 +344,7 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
   position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 15. Not implemented yet
+## 16. Not implemented yet
 
 Stored references and lifetimes, traits, enums and pattern matching,
 closures, `for` loops, concurrency in the language, FFI, printing aggregates

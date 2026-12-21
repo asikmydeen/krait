@@ -110,6 +110,7 @@ impl Parser {
             Tok::Fn => Ok(Item::Fn(self.parse_fn()?)),
             Tok::Struct => Ok(Item::Struct(self.parse_struct()?)),
             Tok::Enum => Ok(Item::Enum(self.parse_enum()?)),
+            Tok::Impl => self.parse_impl(),
             Tok::Mod => {
                 let span = self.bump().span;
                 let (name, _) = self.expect_ident()?;
@@ -168,6 +169,24 @@ impl Parser {
         Ok(StructDecl { name, type_params, fields, span })
     }
 
+    fn parse_impl(&mut self) -> PResult<Item> {
+        let span = self.expect(Tok::Impl)?.span;
+        let ty = self.parse_type()?;
+        self.expect(Tok::LBrace)?;
+        let mut methods = Vec::new();
+        while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+            if !self.at(&Tok::Fn) {
+                return Err(ParseError {
+                    span: self.peek_span(),
+                    msg: format!("expected `fn` in impl block, found {}", self.peek().describe()),
+                });
+            }
+            methods.push(self.parse_fn_with_self(Some(ty.clone()))?);
+        }
+        self.expect(Tok::RBrace)?;
+        Ok(Item::Impl { ty, methods, span })
+    }
+
     fn parse_enum(&mut self) -> PResult<EnumDecl> {
         let span = self.expect(Tok::Enum)?.span;
         let (name, _) = self.expect_ident()?;
@@ -195,6 +214,12 @@ impl Parser {
     }
 
     fn parse_fn(&mut self) -> PResult<FnDecl> {
+        self.parse_fn_with_self(None)
+    }
+
+    /// Parses a function, allowing `self`, `&self` and `&mut self` as the
+    /// first parameter when `self_ty` is given (inside an impl block).
+    fn parse_fn_with_self(&mut self, self_ty: Option<Type>) -> PResult<FnDecl> {
         let span = self.expect(Tok::Fn)?.span;
         let (name, _) = self.expect_ident()?;
         let mut type_params = Vec::new();
@@ -215,10 +240,7 @@ impl Parser {
         self.expect(Tok::LParen)?;
         let mut params = Vec::new();
         while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
-            let (pname, _) = self.expect_ident()?;
-            self.expect(Tok::Colon)?;
-            let ty = self.parse_type()?;
-            params.push((pname, ty));
+            params.push(self.parse_param(&self_ty)?);
             if !self.eat(&Tok::Comma) {
                 break;
             }
@@ -245,6 +267,34 @@ impl Parser {
         let body = self.parse_block()?;
         self.type_params = outer;
         Ok(FnDecl { name, type_params, params, ret, requires, ensures, body, span })
+    }
+
+    fn parse_param(&mut self, self_ty: &Option<Type>) -> PResult<(String, Type)> {
+        if let Some(st) = self_ty {
+            if self.at(&Tok::Amp) {
+                self.bump();
+                let m = self.eat(&Tok::Mut);
+                let (n, span) = self.expect_ident()?;
+                if n != "self" {
+                    return Err(ParseError { span, msg: "expected `self` after `&`".to_string() });
+                }
+                return Ok(("self".to_string(), Type::Ref(Box::new(st.clone()), m)));
+            }
+            if let Tok::Ident(n) = self.peek().clone() {
+                if n == "self" {
+                    self.bump();
+                    if self.eat(&Tok::Colon) {
+                        let t = self.parse_type()?;
+                        return Ok(("self".to_string(), t));
+                    }
+                    return Ok(("self".to_string(), st.clone()));
+                }
+            }
+        }
+        let (name, _) = self.expect_ident()?;
+        self.expect(Tok::Colon)?;
+        let ty = self.parse_type()?;
+        Ok((name, ty))
     }
 
     fn parse_type(&mut self) -> PResult<Type> {
@@ -539,7 +589,20 @@ impl Parser {
                 Tok::Dot => {
                     self.bump();
                     let (name, _) = self.expect_ident()?;
-                    e = Expr { kind: ExprKind::Field(Box::new(e), name), span };
+                    if self.at(&Tok::LParen) {
+                        self.bump();
+                        let mut args = Vec::new();
+                        while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+                            args.push(self.parse_expr()?);
+                            if !self.eat(&Tok::Comma) {
+                                break;
+                            }
+                        }
+                        self.expect(Tok::RParen)?;
+                        e = Expr { kind: ExprKind::MethodCall(Box::new(e), name, args), span };
+                    } else {
+                        e = Expr { kind: ExprKind::Field(Box::new(e), name), span };
+                    }
                 }
                 _ => break,
             }

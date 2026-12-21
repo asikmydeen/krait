@@ -142,6 +142,7 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
                     let child = qualify(&unit.prefix, name);
                     children.insert(name.clone(), child);
                 }
+                Item::Impl { .. } => {}
                 Item::Use { .. } => {}
             }
         }
@@ -217,6 +218,7 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
                     en.name = info.items.get(&en.name).cloned().unwrap_or(en.name);
                     out.items.push(Item::Enum(en));
                 }
+                other @ Item::Impl { .. } => out.items.push(other),
             }
         }
     }
@@ -342,6 +344,25 @@ impl<'a> Rewriter<'a> {
                         for t in payload {
                             self.rewrite_type(t);
                         }
+                    }
+                }
+                Item::Impl { ty, methods, .. } => {
+                    self.rewrite_type(ty);
+                    for m in methods {
+                        self.locals.clear();
+                        self.push();
+                        for (p, _) in &mut m.params {
+                            self.declare(p);
+                        }
+                        for t in m.params.iter_mut().map(|(_, t)| t) {
+                            self.rewrite_type(t);
+                        }
+                        self.rewrite_type(&mut m.ret);
+                        for c in m.requires.iter_mut().chain(m.ensures.iter_mut()) {
+                            self.rewrite_expr(c);
+                        }
+                        self.rewrite_block(&mut m.body);
+                        self.pop();
                     }
                 }
                 Item::Mod { .. } | Item::Use { .. } => {}
@@ -470,6 +491,12 @@ impl<'a> Rewriter<'a> {
             }
             ExprKind::Field(a, _) => self.rewrite_expr(a),
             ExprKind::Borrow(x, _) => self.rewrite_expr(x),
+            ExprKind::MethodCall(base, _, args) => {
+                self.rewrite_expr(base);
+                for a in args {
+                    self.rewrite_expr(a);
+                }
+            }
             ExprKind::ArrayLit(es) => {
                 for x in es {
                     self.rewrite_expr(x);

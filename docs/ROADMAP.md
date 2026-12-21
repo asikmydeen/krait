@@ -74,7 +74,10 @@ Progress:
 - [x] enums + pattern matching (`enum Shape { Circle(f64), Empty }`, `match`
       with variant/wildcard patterns, payload bindings, exhaustiveness) -
       tests/pass/enums.kr
-- [ ] traits
+- [x] methods: `impl Type { fn m(self) / fn m(&self) / fn m(&mut self, ..) }`
+      with `x.m(...)` call syntax, desugared to `Type::m` functions -
+      tests/pass/methods.kr
+- [ ] traits (trait declarations, bounds on generic parameters, dispatch)
 - [ ] closures
 - [x] reference parameters (`&T`, `&mut T`) with implicit dereference, borrow
       arguments and call-site aliasing checks - tests/pass/refs.kr

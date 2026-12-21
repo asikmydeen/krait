@@ -615,6 +615,52 @@ impl<'a> Interp<'a> {
                 }
                 Ok(result)
             }
+            ExprKind::MethodCall(base, method, args) => {
+                // Dispatch on the receiver's runtime type: methods live as
+                // plain functions named `Type::method`.
+                let base_val = self.eval(base, env)?;
+                let type_name = match &base_val {
+                    Value::Struct(n, _) => n.clone(),
+                    Value::Enum(n, _, _) => n.clone(),
+                    other => {
+                        return Err(self.err(
+                            e.span,
+                            ErrorKind::Type,
+                            format!("type `{}` has no methods", other.type_name()),
+                        ))
+                    }
+                };
+                let fn_name = format!("{}::{}", type_name, method);
+                let self_ty = match self.fns.get(fn_name.as_str()) {
+                    Some(d) => d.params.first().map(|(_, t)| t.clone()),
+                    None => {
+                        return Err(self.err(e.span, ErrorKind::Type, format!("type `{}` has no method `{}`", type_name, method)));
+                    }
+                };
+                let mut vals = Vec::with_capacity(args.len() + 1);
+                match self_ty {
+                    Some(Type::Ref(_, want_mut)) => {
+                        let cell = Rc::new(RefCell::new(base_val));
+                        vals.push(Value::Ref(cell.clone()));
+                        for a in args {
+                            vals.push(self.eval(a, env)?);
+                        }
+                        let r = self.call(&fn_name, vals, e.span)?;
+                        if want_mut {
+                            let v = cell.borrow().clone();
+                            self.assign(base, v, env)?;
+                        }
+                        Ok(r)
+                    }
+                    _ => {
+                        vals.push(base_val);
+                        for a in args {
+                            vals.push(self.eval(a, env)?);
+                        }
+                        self.call(&fn_name, vals, e.span)
+                    }
+                }
+            }
             ExprKind::Borrow(_, _) => Err(self.err(
                 e.span,
                 ErrorKind::Unsupported,
@@ -659,8 +705,9 @@ impl<'a> Interp<'a> {
                 }
             }
             ExprKind::Field(base, field) => {
-                // Same rule as indexing: reading a field borrows the struct.
-                if is_place(base) {
+                // Same rule as indexing: reading a field borrows the struct,
+                // unless the root is a reference (then read through the cell).
+                if is_place(base) && !self.root_is_ref(base, env) {
                     let container = self.lvalue(base, env)?;
                     return match container {
                         Value::Struct(_, fields) => fields

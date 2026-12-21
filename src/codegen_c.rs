@@ -556,6 +556,12 @@ fn collect_calls_expr(e: &Expr, out: &mut Vec<String>) {
             collect_calls_expr(inner, out)
         }
         ExprKind::Borrow(inner, _) => collect_calls_expr(inner, out),
+        ExprKind::MethodCall(base, _, args) => {
+            collect_calls_expr(base, out);
+            for a in args {
+                collect_calls_expr(a, out);
+            }
+        }
         ExprKind::Binary(_, l, r) => {
             collect_calls_expr(l, out);
             collect_calls_expr(r, out);
@@ -731,6 +737,18 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Borrow(x, m) => Type::Ref(Box::new(self.type_of(x)), *m),
+            ExprKind::MethodCall(base, method, _) => {
+                let bt = self.type_of(base);
+                match bt {
+                    Type::Named(n) => self
+                        .checked
+                        .fns
+                        .get(&format!("{}::{}", n, method))
+                        .map(|sig| sig.ret.clone())
+                        .unwrap_or(Type::Never),
+                    _ => Type::Never,
+                }
+            }
             ExprKind::Unary(_, inner) => {
                 let t = self.type_of(inner);
                 if t == Type::IntLit {
@@ -1214,6 +1232,51 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Borrow(place, _) => format!("(&{})", self.lvalue(place)?),
+            ExprKind::MethodCall(base, method, args) => {
+                let bt = self.type_of(base);
+                let type_name = match &bt {
+                    Type::Named(n) => n.clone(),
+                    other => {
+                        return Err(format!("type `{}` has no methods (line {})", other, e.span.line))
+                    }
+                };
+                let fn_name = format!("{}::{}", type_name, method);
+                let sig = self
+                    .checked
+                    .fns
+                    .get(&fn_name)
+                    .cloned()
+                    .ok_or_else(|| format!("type `{}` has no method `{}`", type_name, method))?;
+                let mut parts = Vec::new();
+                match sig.params.first() {
+                    Some(Type::Ref(..)) => {
+                        let place = self.lvalue(base)?;
+                        parts.push(format!("(&{})", place));
+                    }
+                    _ => {
+                        let c = self.expr(base, Some(&bt))?;
+                        parts.push(c);
+                    }
+                }
+                for (i, a) in args.iter().enumerate() {
+                    let pt = sig.params.get(i + 1).cloned().unwrap_or(Type::Never);
+                    if let Type::Ref(..) = &pt {
+                        match &a.kind {
+                            ExprKind::Borrow(place, _) => {
+                                let place_code = self.lvalue(place)?;
+                                parts.push(format!("(&{})", place_code));
+                            }
+                            ExprKind::Var(n) => parts.push(format!("v_{}", n)),
+                            _ => return Err(format!("argument {} is not a borrow (line {})", i + 1, e.span.line)),
+                        }
+                        continue;
+                    }
+                    let at = self.type_of(a);
+                    let c = self.expr(a, Some(&pt))?;
+                    parts.push(self.coerce(c, &at, &pt));
+                }
+                format!("{}({})", self.fn_c(&fn_name), parts.join(", "))
+            }
             ExprKind::Unary(op, inner) => match op {
                 UnOp::Neg => {
                     let c = self.expr(inner, Some(&t))?;
@@ -1693,6 +1756,7 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
         ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) => expr_mentions(x, name),
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
         ExprKind::Field(a, _) | ExprKind::Borrow(a, _) => expr_mentions(a, name),
+        ExprKind::MethodCall(base, _, args) => expr_mentions(base, name) || args.iter().any(|a| expr_mentions(a, name)),
         ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| expr_mentions(a, name)),
         ExprKind::StructLit(_, _, fs) => fs.iter().any(|(_, v)| expr_mentions(v, name)),
         _ => false,
@@ -1749,6 +1813,19 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) => self.count_reads(x, facts),
+            ExprKind::MethodCall(base, _, args) => {
+                // A method may write through `&mut self`, so treat the
+                // receiver as a potential write unless it is loop-local.
+                if let Some(root) = root_var(base) {
+                    if !facts.declared.contains(root) {
+                        facts.bad_write = true;
+                    }
+                }
+                self.count_reads(base, facts);
+                for a in args {
+                    self.count_reads(a, facts);
+                }
+            }
             ExprKind::Borrow(x, m) => {
                 if *m {
                     if let Some(root) = root_var(x) {
