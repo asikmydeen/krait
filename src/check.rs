@@ -1774,6 +1774,16 @@ pub fn check(
 
     let mut has_main = false;
 
+    // Every function, so call-site precondition checks can look up callees.
+    let fn_decls: HashMap<String, &FnDecl> = program
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Fn(f) => Some((f.name.clone(), f)),
+            _ => None,
+        })
+        .collect();
+
     for item in &program.items {
         if let Item::Fn(f) = item {
             if f.name == "main" {
@@ -1781,9 +1791,24 @@ pub fn check(
                 checked.main_ret = f.ret.clone();
             }
             let mut pending_reports: Vec<ContractReport> = Vec::new();
-            let range_facts = crate::range::analyze(f);
+            let range_facts = crate::range::analyze(f, &fn_decls);
             for (span, msg) in &range_facts.invariant_errors {
                 errors.push(CheckError { span: *span, msg: msg.clone() });
+            }
+            for ob in &range_facts.call_obligations {
+                if ob.violated {
+                    errors.push(CheckError {
+                        span: ob.span,
+                        msg: format!("precondition of `{}` cannot hold here: `{}` is false", ob.callee, ob.clause),
+                    });
+                }
+                pending_reports.push(ContractReport {
+                    span: ob.span,
+                    fn_name: format!("{} -> {}", f.name, ob.callee),
+                    kind: "call",
+                    text: ob.clause.clone(),
+                    status: if ob.proved { ContractStatus::Proved } else { ContractStatus::Runtime },
+                });
             }
             let range_proved = range_facts.ensures.clone();
             let proved_bounds: Vec<usize> = range_facts.in_bounds.iter().cloned().collect();

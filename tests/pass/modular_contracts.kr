@@ -1,0 +1,15 @@
+fn checked_div(a: i64, b: i64) -> i64
+    requires { b > 0 }
+{
+    return a / b;
+}
+
+fn scale(x: i64) -> i64
+    requires { x >= 0 }
+{
+    return checked_div(x + 100, 5);
+}
+
+fn main() {
+    println(scale(25));
+}

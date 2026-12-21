@@ -289,13 +289,15 @@ struct ReturnPoint {
     expr: Option<Expr>,
 }
 
-#[derive(Default)]
-struct Ctx {
+struct Ctx<'a> {
     returns: Vec<ReturnPoint>,
     /// Pointer identity of `Index` expressions proved in bounds.
     in_bounds: HashSet<usize>,
     safe_arith: HashSet<usize>,
     invariant_errors: Vec<(Span, String)>,
+    call_obligations: Vec<CallObligation>,
+    /// Functions of the program, for checking their preconditions.
+    fns: &'a HashMap<String, &'a FnDecl>,
 }
 
 pub struct FnFacts {
@@ -306,15 +308,30 @@ pub struct FnFacts {
     pub safe_arith: HashSet<usize>,
     /// Loop invariants that could not be proved (entry or preservation).
     pub invariant_errors: Vec<(Span, String)>,
+    /// Preconditions of callees checked at their call sites.
+    pub call_obligations: Vec<CallObligation>,
+}
+
+/// A callee's `requires` clause checked against the caller's state.
+#[derive(Clone, Debug)]
+pub struct CallObligation {
+    pub callee: String,
+    pub span: Span,
+    pub clause: String,
+    /// The precondition holds at this call site.
+    pub proved: bool,
+    /// The precondition is provably false here.
+    pub violated: bool,
 }
 
 /// Proves contracts and index bounds of one function.
-pub fn analyze(f: &FnDecl) -> FnFacts {
+pub fn analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts {
     let mut facts = FnFacts {
         ensures: vec![false; f.ensures.len()],
         in_bounds: HashSet::new(),
         safe_arith: HashSet::new(),
         invariant_errors: Vec::new(),
+        call_obligations: Vec::new(),
     };
     if f.is_extern {
         return facts;
@@ -327,11 +344,19 @@ pub fn analyze(f: &FnDecl) -> FnFacts {
     for c in &f.requires {
         an.refine(&mut st, c, true);
     }
-    let mut ctx = Ctx::default();
+    let mut ctx: Ctx = Ctx {
+        returns: Vec::new(),
+        in_bounds: HashSet::new(),
+        safe_arith: HashSet::new(),
+        invariant_errors: Vec::new(),
+        call_obligations: Vec::new(),
+        fns,
+    };
     let final_state = an.exec_block(&f.body, st, &mut ctx);
     facts.in_bounds = ctx.in_bounds;
     facts.safe_arith = ctx.safe_arith;
     facts.invariant_errors = ctx.invariant_errors;
+    facts.call_obligations = ctx.call_obligations;
     if f.ensures.is_empty() {
         return facts;
     }
@@ -637,6 +662,78 @@ impl Analyzer {
         }
     }
 
+    /// Checks every call in `e` against the callees' preconditions.
+    fn check_calls(&self, e: &Expr, st: &State, ctx: &mut Ctx) {
+        match &e.kind {
+            ExprKind::Call(name, args) => {
+                if let Some(callee) = ctx.fns.get(name.as_str()).copied() {
+                    if !callee.requires.is_empty() {
+                        let mut call_st = st.clone();
+                        for (i, (pname, pty)) in callee.params.iter().enumerate() {
+                            let iv = match args.get(i) {
+                                Some(a) => self.eval(a, st).unwrap_or(TOP),
+                                None => TOP,
+                            };
+                            call_st.set(pname, iv);
+                            call_st.types.insert(pname.clone(), pty.clone());
+                        }
+                        for c in &callee.requires {
+                            let t = self.truth(&call_st, c);
+                            ctx.call_obligations.push(CallObligation {
+                                callee: name.clone(),
+                                span: e.span,
+                                clause: crate::check::expr_source(c),
+                                proved: t == Truth::True,
+                                violated: t == Truth::False,
+                            });
+                        }
+                    }
+                }
+                for a in args {
+                    self.check_calls(a, st, ctx);
+                }
+            }
+            ExprKind::GenericCall(_, _, args) | ExprKind::ArrayLit(args) => {
+                for a in args {
+                    self.check_calls(a, st, ctx);
+                }
+            }
+            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) => {
+                self.check_calls(x, st, ctx)
+            }
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+                self.check_calls(a, st, ctx);
+                self.check_calls(b, st, ctx);
+            }
+            ExprKind::Field(a, _) => self.check_calls(a, st, ctx),
+            ExprKind::StructLit(_, _, fs) => {
+                for (_, v) in fs {
+                    self.check_calls(v, st, ctx);
+                }
+            }
+            ExprKind::MethodCall(base, _, args) => {
+                self.check_calls(base, st, ctx);
+                for a in args {
+                    self.check_calls(a, st, ctx);
+                }
+            }
+            ExprKind::CallValue(callee, args) => {
+                self.check_calls(callee, st, ctx);
+                for a in args {
+                    self.check_calls(a, st, ctx);
+                }
+            }
+            ExprKind::TupleLit(items) => {
+                for it in items {
+                    self.check_calls(it, st, ctx);
+                }
+            }
+            // Closures run later with captured values; not checked here.
+            ExprKind::Closure(_) => {}
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
+        }
+    }
+
     fn exec_block(&self, b: &Block, mut st: State, ctx: &mut Ctx) -> State {
         // Declarations inside the block go out of scope at its end: restore
         // whatever the same names meant outside, or nothing at all.
@@ -673,6 +770,7 @@ impl Analyzer {
     fn exec_stmt(&self, s: &Stmt, mut st: State, ctx: &mut Ctx) -> State {
         match &s.kind {
             StmtKind::Let { name, init, ty, .. } => {
+                self.check_calls(init, &st, ctx);
                 self.record_bounds_with(init, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 let iv = match ty {
                     Some(t) if !t.is_integer() => TOP,
@@ -699,6 +797,8 @@ impl Analyzer {
                 st
             }
             StmtKind::Assign { target, value } => {
+                self.check_calls(target, &st, ctx);
+                self.check_calls(value, &st, ctx);
                 self.record_bounds_with(target, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 self.record_bounds_with(value, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 let iv = self.eval(value, &st).unwrap_or(TOP);
@@ -714,12 +814,14 @@ impl Analyzer {
             }
             StmtKind::Return(v) => {
                 if let Some(e) = v {
+                    self.check_calls(e, &st, ctx);
                     self.record_bounds_with(e, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 }
                 ctx.returns.push(ReturnPoint { state: st.clone(), expr: v.clone() });
                 st
             }
             StmtKind::If { cond, then_block, else_block } => {
+                self.check_calls(cond, &st, ctx);
                 self.record_bounds_with(cond, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 let mut then_st = st.clone();
                 self.refine(&mut then_st, cond, true);
@@ -742,6 +844,7 @@ impl Analyzer {
                 }
             }
             StmtKind::While { cond, invariants, body } => {
+                self.check_calls(cond, &st, ctx);
                 self.record_bounds_with(cond, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 // Invariants are proved by induction: they must hold on entry,
                 // they are assumed at the top of the body, and they must hold
@@ -816,6 +919,7 @@ impl Analyzer {
             }
             StmtKind::Block(inner) => self.exec_block(inner, st, ctx),
             StmtKind::Expr(e) => {
+                self.check_calls(e, &st, ctx);
                 self.record_bounds_with(e, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 st
             }

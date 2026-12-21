@@ -7,5 +7,9 @@ fn div(a: i64, b: i64) -> i64
 
 fn main() {
     println(div(10, 3));
-    println(div(10, 0));
+    // `arg_count() - 1` is 0 at run time but unknown to the static analysis, so
+    // this reaches the run-time precondition check instead of being rejected at
+    // compile time.
+    let zero = arg_count() - 1;
+    println(div(10, zero));
 }

@@ -1,0 +1,9 @@
+fn checked_div(a: i64, b: i64) -> i64
+    requires { b > 0 }
+{
+    return a / b;
+}
+
+fn main() {
+    println(checked_div(10, 0));
+}

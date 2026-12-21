@@ -399,8 +399,15 @@ Progress:
       longer reported as proved.
 - [x] `docs/SEMANTICS.md`: values, evaluation, traps, the static checks, the
       range analysis rules, the backend-agreement testing, trusted base.
-- [ ] Modular checking of call preconditions: prove a caller satisfies each
-      callee's `requires` at the call site (today checked at run time).
+- [x] Modular checking of call preconditions: at each call to a function with
+      `requires`, the callee's precondition is evaluated in the caller's
+      abstract state with parameters bound to the arguments' intervals.
+      `krait contracts` reports `caller -> callee call` obligations as
+      `[proved]` or `[runtime-checked]`, and a provably false precondition is a
+      compile error (tests/pass/modular_contracts.kr,
+      tests/fail/precondition_violated.kr). tests/runtime_fail/contract_violation.kr
+      now hides the zero behind `arg_count() - 1` so the run-time check stays
+      covered.
 - [ ] Proof certificates in `krait contracts`: for each clause, which rule
       discharged it (constant, interval, invariant) or why it is only checked.
 - [ ] Optional SMT backend for contracts the interval domain cannot decide.

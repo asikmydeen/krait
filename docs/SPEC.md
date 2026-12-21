@@ -361,6 +361,24 @@ when it cannot: `P` must hold on entry, and must hold again after the body
 (which assumes `P`). After the loop, `P` and the negated condition are assumed.
 This is what lets contracts about loop results be proved statically.
 
+```krait
+fn sum_to(n: i64) -> i64
+    requires { n >= 0 }
+    ensures { result >= 0 }
+{
+    let mut i = 0;
+    let mut total = 0;
+    while i < n
+        invariant { i >= 0 }
+        invariant { total >= 0 }
+    {
+        total = total + i;
+        i = i + 1;
+    }
+    return total;
+}
+```
+
 `for` loops iterate a range or an array:
 
 ```krait
@@ -402,9 +420,15 @@ fn f(x: i64) -> i64
 - Contracts may appear in any order and multiple times.
 - `krait contracts file.kr` prints each contract as `proved` (discharged at
   compile time) or `runtime-checked`. An `ensures` clause is proved when
-  constant evaluation or the range analysis (intervals with path refinement)
-  shows it holds on every return path; `requires` clauses are assumed by the
-  analysis and only proved when constant.
+  constant evaluation or the range analysis (intervals with path refinement and
+  loop invariants) shows it holds on every return path; `requires` clauses are
+  assumed by the analysis.
+- **Modular preconditions**: at each call to a function with `requires`, the
+  compiler checks the precondition against the caller's abstract state. It
+  reports a `caller -> callee call` obligation in `krait contracts`: `proved`
+  when the precondition is implied at the call site, `runtime-checked`
+  otherwise. A precondition that is provably false at a call site is a compile
+  error (`precondition of `f` cannot hold here`).
 - `krait run --no-check` skips runtime contract checks.
 - A violated contract is a runtime error and exits with status 2.
 

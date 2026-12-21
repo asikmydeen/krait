@@ -324,6 +324,22 @@ for f in tests/fail/invariant_entry.kr tests/fail/invariant_preserve.kr; do
     fi
 done
 
+# Modular preconditions: calls whose preconditions are proved are reported, and
+# a call with a provably false precondition is a compile error.
+total=$((total + 1))
+call_proofs=$("$BIN" contracts tests/pass/modular_contracts.kr 2>&1 | grep -c 'scale -> checked_div call .*\[proved\]')
+main_proofs=$("$BIN" contracts tests/pass/modular_contracts.kr 2>&1 | grep -c 'main -> scale call .*\[proved\]')
+if [ "$call_proofs" -ne 1 ] || [ "$main_proofs" -ne 1 ]; then
+    echo "FAIL (modular precondition proving: scale->checked_div=$call_proofs main->scale=$main_proofs)"
+    "$BIN" contracts tests/pass/modular_contracts.kr 2>&1 | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+total=$((total + 1))
+if "$BIN" check tests/fail/precondition_violated.kr >/dev/null 2>&1; then
+    echo "FAIL (provably false precondition should be rejected)"
+    fail=$((fail + 1))
+fi
+
 # Static contract proving: range analysis must discharge the provable clauses
 # and leave the precondition (which is assumed, not proved) runtime-checked.
 total=$((total + 1))

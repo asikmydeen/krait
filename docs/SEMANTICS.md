@@ -96,6 +96,10 @@ What the analysis is used for:
 - **Contract proving**: an `ensures` clause is reported as `proved` when
   constant evaluation or the range analysis shows it true on every return path.
   Everything else is `runtime-checked`.
+- **Modular preconditions**: at each call to a function with `requires`, the
+  callee's precondition is evaluated in the caller's abstract state with the
+  parameters bound to the arguments' intervals. Reported as a `caller -> callee`
+  obligation; a precondition that is provably false is a compile error.
 - **Bounds-check elimination**: an index expression whose interval lies inside
   the array's static length is emitted without a check.
 - **Overflow-check elimination**: an arithmetic expression whose result
