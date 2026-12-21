@@ -442,6 +442,8 @@ growable, heap-allocated string with move semantics.
 | `int_to_str(n)` `float_to_str(x)` | `String` |
 | `arg_count()` `arg(i)` | `i64`, `str` |
 | `env(name)` | `String` (empty when unset) |
+| `stdin_read_all()` | `String` - everything left on stdin |
+| `assert(cond, msg)` | `()` - runtime error with `msg` when `cond` is false |
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
 | `read_line()` | `String` (no trailing newline) |
 | `ptr_offset(p, bytes)` `ptr_read_i64(p)` `ptr_read_ptr(p)` `ptr_read_str(p)` | unsafe reads through a `Ptr` |

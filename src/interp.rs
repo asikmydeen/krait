@@ -1152,6 +1152,19 @@ impl<'a> Interp<'a> {
                 }
             }
             ("env", [Value::Str(n)]) => Ok(Value::OwnedStr(std::env::var(n).unwrap_or_default())),
+            ("stdin_read_all", []) => {
+                let mut buf = String::new();
+                match std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf) {
+                    Ok(_) => Ok(Value::OwnedStr(buf)),
+                    Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read stdin: {}", e))),
+                }
+            }
+            ("assert", [Value::Bool(true), _]) => Ok(Value::Unit),
+            ("assert", [Value::Bool(false), Value::Str(msg)]) => Err(self.err(
+                span,
+                ErrorKind::Contract,
+                format!("assertion failed: {}", msg),
+            )),
             ("arg_count", []) => Ok(Value::Int(ARGS.with(|a| a.borrow().len() as i64))),
             ("arg", [Value::Int(i)]) => {
                 let i = *i;

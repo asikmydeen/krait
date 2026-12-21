@@ -1,0 +1,6 @@
+fn main() {
+    assert(1 + 1 == 2, "math works");
+    let a = [1, 2, 3];
+    assert(len(a) == 3, "array length");
+    println("all assertions held");
+}

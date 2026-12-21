@@ -220,6 +220,17 @@ if command -v python3 >/dev/null 2>&1 && [ -f tests/fuzz.py ]; then
     fi
 fi
 
+# stdin_read_all with piped input, on both backends.
+total=$((total + 1))
+printf 'fn main() {\n    let input = stdin_read_all();\n    println(str_len(input));\n}\n' > "$TMP/stdin.kr"
+a=$(printf 'hello world' | "$BIN" run "$TMP/stdin.kr" 2>&1)
+"$BIN" build "$TMP/stdin.kr" -o "$TMP/stdin_bin" >/dev/null 2>&1
+b=$(printf 'hello world' | "$TMP/stdin_bin" 2>&1)
+if [ "$a" != "11" ] || [ "$b" != "11" ]; then
+    echo "FAIL (stdin_read_all: interpreter $a, native $b)"
+    fail=$((fail + 1))
+fi
+
 # Exit status parity: main's integer return value is the process exit code,
 # in both the interpreter and a native build.
 total=$((total + 1))

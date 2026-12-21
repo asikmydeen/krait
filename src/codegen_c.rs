@@ -496,6 +496,13 @@ fn prelude(opts: &COptions) -> String {
          \x20   krait_str s = { c, c ? (int64_t)strlen(c) : 0 };\n\
          \x20   return s;\n\
          }\n\
+         static krait_string krait_stdin_read_all(void) {\n\
+         \x20   krait_string s = krait_string_new();\n\
+         \x20   char buf[65536];\n\
+         \x20   size_t n;\n\
+         \x20   while ((n = fread(buf, 1, sizeof buf, stdin)) > 0) s = krait_string_push(s, buf, (int64_t)n);\n\
+         \x20   return s;\n\
+         }\n\
          static krait_string krait_env_var(krait_str name) {\n\
          \x20   char* p = (char*)malloc((size_t)name.len + 1);\n\
          \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
@@ -814,7 +821,7 @@ fn is_pure_builtin(name: &str) -> bool {
 fn is_effectful_builtin(name: &str) -> bool {
     matches!(
         name,
-        "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count" | "env"
+        "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count" | "env" | "stdin_read_all"
     )
 }
 
@@ -1022,7 +1029,8 @@ impl<'a> CGen<'a> {
                 "str_find" | "str_parse_int" => Type::I64,
                 "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
                 "arg_count" | "arg" => if name == "arg" { Type::Str } else { Type::I64 },
-                "file_read" | "read_line" | "format" | "env" => Type::String,
+                "file_read" | "read_line" | "format" | "env" | "stdin_read_all" => Type::String,
+                "assert" => Type::Unit,
                 "buffer_filled" => {
                     let t = if let Some(a) = args.get(1) { self.type_of(a) } else { Type::Never };
                     Type::App("Buffer".to_string(), vec![if t == Type::IntLit { Type::I64 } else { t }])
@@ -1987,6 +1995,16 @@ impl<'a> CGen<'a> {
             "ptr_is_null" => {
                 let c = self.expr(&args[0], Some(&Type::Ptr))?;
                 Ok(format!("(({}) == NULL)", c))
+            }
+            "stdin_read_all" => Ok("krait_stdin_read_all()".to_string()),
+            "assert" => {
+                let c = self.expr(&args[0], Some(&Type::Bool))?;
+                let m = self.expr_str(&args[1])?;
+                let f = self.cur_fn.clone();
+                Ok(format!(
+                    "(({}) || (krait_fail(\"assert\", \"{}\", ({m}).ptr, {}), 0))",
+                    c, f, span.line, m = m
+                ))
             }
             "env" => {
                 let c = self.expr(&args[0], Some(&Type::Str))?;
