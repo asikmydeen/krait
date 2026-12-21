@@ -1,0 +1,29 @@
+fn classify(s: String) -> i64 {
+    match s {
+        "alpha" => {
+            return 1;
+        }
+        "beta" => {
+            return 2;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
+fn main() {
+    let a = str_from("ab");
+    let b = str_from("ab");
+    let c = str_from("cd");
+    println(a == b);
+    println(a == c);
+    println(a != c);
+    println(a == "ab");
+    println("ab" == a);
+    println(classify(str_from("alpha")));
+    println(classify(str_from("beta")));
+    println(classify(str_from("gamma")));
+    // comparison borrows: `a` is still usable
+    println(a);
+}

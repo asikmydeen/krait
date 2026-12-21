@@ -304,6 +304,18 @@ fn coerce_str_args(name: &str, vals: &mut [Value]) {
     }
 }
 
+/// Equality treats `str` and `String` as the same text.
+pub fn val_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Str(x), Value::OwnedStr(y))
+        | (Value::OwnedStr(x), Value::Str(y))
+        | (Value::Str(x), Value::Str(y))
+        | (Value::OwnedStr(x), Value::OwnedStr(y)) => x == y,
+        (Value::Int(x), Value::Float(y)) | (Value::Float(y), Value::Int(x)) => (*x as f64) == *y,
+        _ => a == b,
+    }
+}
+
 fn unwrap_buffer(v: &Value) -> Option<Rc<RefCell<Vec<Value>>>> {
     match v {
         Value::Buffer(b) => Some(b.clone()),
@@ -647,7 +659,7 @@ impl<'a> Interp<'a> {
                         Pattern::Wildcard => return self.exec_block(&arm.body, env),
                         Pattern::Lit(pat) => {
                             let pv = self.eval(pat, env)?;
-                            if pv == value {
+                            if val_eq(&pv, &value) {
                                 return self.exec_block(&arm.body, env);
                             }
                         }
@@ -1222,8 +1234,8 @@ impl<'a> Interp<'a> {
     fn binop(&self, op: BinOp, a: Value, b: Value, span: Span) -> Result<Value, RuntimeError> {
         use Value::*;
         match op {
-            BinOp::Eq => Ok(Bool(a == b)),
-            BinOp::Ne => Ok(Bool(a != b)),
+            BinOp::Eq => Ok(Bool(val_eq(&a, &b))),
+            BinOp::Ne => Ok(Bool(!val_eq(&a, &b))),
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let (x, y) = (a.as_num(), b.as_num());
                 match (x, y) {

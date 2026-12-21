@@ -290,6 +290,10 @@ Progress:
   `Vec<String>`. Impls now work on the builtin `String` type, and temporary
   method receivers are supported by a by-value wrapper in the C backend.
 
+- String equality: `==`/`!=` compare `String` and `str` by text in both
+  backends and no longer move the operands; `match` works on `String` values
+  against `str` literals; comparing aggregates is now a clean compile error.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

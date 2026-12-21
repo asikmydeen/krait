@@ -152,9 +152,13 @@ fn area(s: Shape) -> f64 {
 - `match` is a statement. Patterns are `Enum::Variant`, `Enum::Variant(a, b)`
   (binding the payload by value), a literal (`0`, `-1`, `true`, `"text"`) or
   `_`. Arms are tried in order and each has a braced body.
-- Matching works on enums and on integer, bool and `str` values. Scalar
-  matches must be exhaustive via a `_` arm (a bool is exhausted by `true`
-  and `false` together); enum matches must cover every variant or use `_`.
+- Matching works on enums and on integer, bool, `str` and `String` values.
+  Scalar matches must be exhaustive via a `_` arm (a bool is exhausted by
+  `true` and `false` together); enum matches must cover every variant or use
+  `_`. A `String` scrutinee matches `str` literals by text.
+- `==` and `!=` compare numbers, bools, `str` and `String` (String and str
+  literals compare by text) without consuming the operands; comparing other
+  types is a compile error.
 - Matching must be exhaustive: every variant covered or a `_` arm present,
   and duplicate variant arms are rejected.
 - Enum values have move semantics; `println` renders them as

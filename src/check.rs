@@ -292,6 +292,24 @@ impl<'a> FnCtx<'a> {
                 }
             }
             ExprKind::Binary(op, l, r) => {
+                // `==` and `!=` borrow: comparing must not consume a String.
+                if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    let lt = self.place_expr(l);
+                    let rt = self.place_expr(r);
+                    // Either direction: a String and a str literal compare as text.
+                    if !compatible(&lt, &rt) && !compatible(&rt, &lt) {
+                        self.err(e.span, format!("cannot compare `{}` with `{}`", lt, rt));
+                    }
+                    let scalar = |t: &Type| {
+                        t.is_numeric() || matches!(t, Type::Bool | Type::Str | Type::String | Type::Never)
+                    };
+                    if !scalar(&lt) {
+                        self.err(l.span, format!("cannot compare values of type `{}`", lt));
+                    } else if !scalar(&rt) {
+                        self.err(r.span, format!("cannot compare values of type `{}`", rt));
+                    }
+                    return Type::Bool;
+                }
                 let lt = self.expr(l);
                 let rt = self.expr(r);
                 match op {
@@ -1157,7 +1175,7 @@ impl<'a> FnCtx<'a> {
                         None
                     }
                     Type::Never => None,
-                    other if other.is_integer() || *other == Type::Bool || *other == Type::Str => None,
+                    other if other.is_integer() || *other == Type::Bool || *other == Type::Str || *other == Type::String => None,
                     other => {
                         self.err(scrutinee.span, format!("cannot match on `{}`", other));
                         None
@@ -1186,7 +1204,9 @@ impl<'a> FnCtx<'a> {
                             }
                             seen_literals.push(key);
                             let lt = self.expr(lit);
-                            self.unify(&lt, &st, lit.span, "match pattern");
+                            if !compatible(&lt, &st) && !compatible(&st, &lt) {
+                                self.err(lit.span, format!("match pattern: expected `{}`, found `{}`", st, lt));
+                            }
                         }
                         Pattern::Variant { enum_name: penum, variant, bindings } => {
                             if enum_name.is_none() {

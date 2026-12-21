@@ -1479,9 +1479,9 @@ impl<'a> CGen<'a> {
                         }
                         out.push_str("        }\n");
                     }
-                    Type::Str => {
+                    Type::Str | Type::String => {
                         let _ = writeln!(out, "        {{");
-                        let _ = writeln!(out, "            krait_str {} = {};", tmp, scrut);
+                        let _ = writeln!(out, "            krait_str {t} = {{ ({e}).ptr, ({e}).len }};", t = tmp, e = scrut);
                         let mut first = true;
                         let mut has_wildcard = false;
                         for arm in arms {
@@ -1892,7 +1892,10 @@ impl<'a> CGen<'a> {
                     let lc = self.coerce(lc, &lt, &Type::F64);
                     let rc = self.coerce(rc, &rt, &Type::F64);
                     Ok(format!("((double)({}) {} (double)({}))", lc, sym, rc))
-                } else if matches!(lt, Type::Str) && matches!(rt, Type::Str) && matches!(op, BinOp::Eq | BinOp::Ne) {
+                } else if matches!(lt, Type::Str | Type::String)
+                    && matches!(rt, Type::Str | Type::String)
+                    && matches!(op, BinOp::Eq | BinOp::Ne)
+                {
                     let lc = self.expr(l, Some(&Type::Str))?;
                     let rc = self.expr(r, Some(&Type::Str))?;
                     let cmp = if op == BinOp::Eq { "==" } else { "!=" };

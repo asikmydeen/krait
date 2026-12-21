@@ -150,6 +150,17 @@ def gen_string_program(rng):
         "    println(str_len(s));",
         "    println(s);",
         "    println(str_find(s, \"d\"));",
+        "    let t = str_from(\"abcd\");",
+        "    println(s == t);",
+        "    println(s == \"abcd\");",
+        "    match s {",
+        "        \"abcd\" => {",
+        "            println(1);",
+        "        }",
+        "        _ => {",
+        "            println(0);",
+        "        }",
+        "    }",
         "}",
     ]
     return "\n".join(lines) + "\n"
