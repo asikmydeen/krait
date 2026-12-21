@@ -276,6 +276,10 @@ Progress:
 - Tuples: `(i64, bool)` types, `(a, b)` literals, `.0` access and
   `let (a, b) = e;` destructuring.
 
+- Generic inherent impls (`impl<T> Vec<T> { ... }`): templates are instantiated
+  for every specialization, so method calls infer the type arguments from the
+  receiver (no turbofish). Generic trait impls are still rejected.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

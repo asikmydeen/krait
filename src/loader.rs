@@ -24,10 +24,6 @@ struct Unit {
     program: Program,
 }
 
-pub fn load(root: &Path) -> Result<Program, Vec<LoadError>> {
-    load_with_deps(root, &[])
-}
-
 /// `deps` are path dependencies: a `mod name;` that is not found next to the
 /// file or in the working directory is looked up as `<dep>/src/lib.kr`.
 pub fn load_with_deps(root: &Path, deps: &[(String, PathBuf)]) -> Result<Program, Vec<LoadError>> {
@@ -39,10 +35,6 @@ pub fn load_with_deps(root: &Path, deps: &[(String, PathBuf)]) -> Result<Program
 
 /// Like `load`, but the root file's contents come from memory (an editor
 /// buffer). Modules it declares are still read from disk.
-pub fn load_source(root: &Path, root_src: &str) -> Result<Program, Vec<LoadError>> {
-    load_source_with_deps(root, root_src, &[])
-}
-
 pub fn load_source_with_deps(
     root: &Path,
     root_src: &str,

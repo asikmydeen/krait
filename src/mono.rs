@@ -19,6 +19,15 @@ pub struct TraitRegistry {
     pub traits: HashMap<String, Vec<TraitMethodSig>>,
     /// (type name, trait name) pairs that have an impl.
     pub type_traits: HashSet<(String, String)>,
+    /// `impl<T> Type<T> { ... }`, instantiated for every specialization.
+    pub templates: Vec<ImplTemplate>,
+}
+
+#[derive(Clone)]
+pub struct ImplTemplate {
+    pub base: String,
+    pub params: Vec<String>,
+    pub methods: Vec<FnDecl>,
 }
 
 #[derive(Clone)]
@@ -40,6 +49,10 @@ struct Mono<'a> {
     struct_generated: HashSet<String>,
     struct_worklist: Vec<(String, Vec<Type>)>,
     struct_specs: Vec<StructDecl>,
+    /// (base, type arguments) of every struct/enum specialization.
+    specialized: Vec<(String, Vec<Type>)>,
+    specialized_names: HashSet<String>,
+    generated_methods: HashSet<String>,
     generic_enums: HashMap<String, &'a EnumDecl>,
     enum_worklist: Vec<(String, Vec<Type>)>,
     enum_specs: Vec<EnumDecl>,
@@ -75,6 +88,9 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
         struct_generated: HashSet::new(),
         struct_worklist: Vec::new(),
         struct_specs: Vec::new(),
+        specialized: Vec::new(),
+        specialized_names: HashSet::new(),
+        generated_methods: HashSet::new(),
         generic_enums: HashMap::new(),
         enum_worklist: Vec::new(),
         enum_specs: Vec::new(),
@@ -115,14 +131,49 @@ pub fn monomorphize(program: &Program, traits: &TraitRegistry) -> Result<Program
         }
     }
 
-    while let Some((base, targs)) = mono.worklist.pop() {
-        mono.instantiate(&base, &targs);
-    }
-    while let Some((base, targs)) = mono.struct_worklist.pop() {
-        mono.specialize_struct(&base, &targs);
-    }
-    while let Some((base, targs)) = mono.enum_worklist.pop() {
-        mono.specialize_enum(&base, &targs);
+    loop {
+        while let Some((base, targs)) = mono.worklist.pop() {
+            mono.instantiate(&base, &targs);
+        }
+        while let Some((base, targs)) = mono.struct_worklist.pop() {
+            mono.specialize_struct(&base, &targs);
+        }
+        while let Some((base, targs)) = mono.enum_worklist.pop() {
+            mono.specialize_enum(&base, &targs);
+        }
+        // Instantiate `impl<T> Type<T>` methods for every specialization.
+        let mut progressed = false;
+        let specs = mono.specialized.clone();
+        for (base, targs) in specs {
+            for tpl in mono.traits.templates.clone() {
+                if tpl.base != base || tpl.params.len() != targs.len() {
+                    continue;
+                }
+                let type_name = spec_name(&base, &targs);
+                for m in &tpl.methods {
+                    let name = format!("{}::{}", type_name, m.name);
+                    if !mono.generated_methods.insert(name.clone()) {
+                        continue;
+                    }
+                    let subst: HashMap<String, Type> =
+                        tpl.params.iter().cloned().zip(targs.iter().cloned()).collect();
+                    let mut inst = m.clone();
+                    inst.name = name;
+                    subst_fn(&mut inst, &subst);
+                    check_fn_types(&inst, &mut mono.errors);
+                    mono.expand_fn(&mut inst);
+                    mono.specializations.push(inst);
+                    progressed = true;
+                }
+            }
+        }
+        if !progressed
+            && mono.worklist.is_empty()
+            && mono.struct_worklist.is_empty()
+            && mono.enum_worklist.is_empty()
+        {
+            break;
+        }
     }
 
     if !mono.errors.is_empty() {
@@ -169,7 +220,33 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
     for item in program.items.drain(..) {
         match item {
             Item::Trait(_) => {}
-            Item::Impl { trait_name, ty, methods: ms, span } => {
+            Item::Impl { trait_name, ty, methods: ms, span, .. } => {
+                // A generic inherent impl is a template: monomorphization
+                // instantiates it for each specialization of its type.
+                if let Type::App(base, args) = &ty {
+                    let params: Vec<String> = args
+                        .iter()
+                        .filter_map(|a| match a {
+                            Type::Param(n) => Some(n.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    if !params.is_empty() {
+                        if trait_name.is_some() {
+                            errors.push(MonoError {
+                                span,
+                                msg: "generic trait impls are not supported yet".to_string(),
+                            });
+                        } else {
+                            registry.templates.push(ImplTemplate {
+                                base: base.clone(),
+                                params,
+                                methods: ms,
+                            });
+                        }
+                        continue;
+                    }
+                }
                 let type_name = ty.to_string();
                 if !matches!(ty, Type::Named(_)) {
                     errors.push(MonoError {
@@ -485,6 +562,9 @@ impl<'a> Mono<'a> {
         for (_, t) in &mut inst.fields {
             self.mono_type(t);
         }
+        if self.specialized_names.insert(inst.name.clone()) {
+            self.specialized.push((base.to_string(), targs.to_vec()));
+        }
         self.struct_specs.push(inst);
     }
 
@@ -514,6 +594,9 @@ impl<'a> Mono<'a> {
             for t in payload {
                 self.mono_type(t);
             }
+        }
+        if self.specialized_names.insert(inst.name.clone()) {
+            self.specialized.push((base.to_string(), targs.to_vec()));
         }
         self.enum_specs.push(inst);
     }

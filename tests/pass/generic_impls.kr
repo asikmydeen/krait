@@ -1,0 +1,29 @@
+struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+impl<T> Pair<T, T> {
+    fn both(self) -> T {
+        return self.first;
+    }
+}
+
+impl<T> Wrap<T> {
+    fn get(&self) -> T {
+        return self.inner;
+    }
+}
+
+struct Wrap<U> {
+    inner: U,
+}
+
+fn main() {
+    let p = Pair<i64, i64> { first: 3, second: 4 };
+    println(p.both());
+    let w = Wrap<bool> { inner: true };
+    println(w.get());
+    let w2 = Wrap<i64> { inner: 9 };
+    println(w2.get());
+}

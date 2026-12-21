@@ -182,6 +182,9 @@ fn main() {
 - Receivers: `self` moves the value, `&self` borrows it, `&mut self` needs a
   mutable variable and writes back.
 - Methods are resolved statically by the receiver's type; on structs and enums.
+- Impl blocks may be generic (`impl<T> Vec<T> { ... }`): each method is
+  instantiated for every specialization of the type, so `v.push(x)` needs no
+  explicit type arguments. Generic *trait* impls are not supported yet.
 ### Traits
 
 ```krait

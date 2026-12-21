@@ -292,7 +292,13 @@ pub enum Item {
     Struct(StructDecl),
     Enum(EnumDecl),
     /// `impl Type { fn ... }` or `impl Trait for Type { fn ... }`
-    Impl { trait_name: Option<String>, ty: Type, methods: Vec<FnDecl>, span: Span },
+    Impl {
+        trait_name: Option<String>,
+        ty: Type,
+        methods: Vec<FnDecl>,
+        type_params: Vec<String>,
+        span: Span,
+    },
     /// `trait Name { fn m(&self) -> T; ... }`
     Trait(TraitDecl),
     /// `mod name;` - loads `name.kr` next to the current file.

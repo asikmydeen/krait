@@ -219,6 +219,21 @@ impl Parser {
 
     fn parse_impl(&mut self) -> PResult<Item> {
         let span = self.expect(Tok::Impl)?.span;
+        let mut outer = Vec::new();
+        let mut impl_params: Vec<String> = Vec::new();
+        if self.eat(&Tok::Lt) {
+            let mut params = Vec::new();
+            while !self.at(&Tok::Gt) && !self.at(&Tok::Eof) {
+                let (tp, _) = self.expect_ident()?;
+                params.push(tp);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::Gt)?;
+            impl_params = params.clone();
+            outer = std::mem::replace(&mut self.type_params, params);
+        }
         let first = self.parse_type()?;
         let (trait_name, ty) = if self.eat(&Tok::For) {
             let tname = first.to_string();
@@ -238,7 +253,8 @@ impl Parser {
             methods.push(self.parse_fn_with_self(Some(ty.clone()))?);
         }
         self.expect(Tok::RBrace)?;
-        Ok(Item::Impl { trait_name, ty, methods, span })
+        self.type_params = outer;
+        Ok(Item::Impl { trait_name, ty, methods, type_params: impl_params, span })
     }
 
     fn parse_enum(&mut self) -> PResult<EnumDecl> {
@@ -341,7 +357,10 @@ impl Parser {
             }
             self.expect(Tok::Gt)?;
         }
-        let names: Vec<String> = type_params.iter().map(|(n, _)| n.clone()).collect();
+        // A function's own parameters extend the enclosing scope (an impl
+        // block's parameters stay visible inside its methods).
+        let mut names: Vec<String> = self.type_params.clone();
+        names.extend(type_params.iter().map(|(n, _)| n.clone()));
         let outer = std::mem::replace(&mut self.type_params, names);
         self.expect(Tok::LParen)?;
         let mut params = Vec::new();

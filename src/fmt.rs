@@ -116,11 +116,16 @@ impl Formatter {
                 self.indent -= 1;
                 self.line("}");
             }
-            Item::Impl { trait_name, ty, methods, span } => {
+            Item::Impl { trait_name, ty, methods, type_params, span } => {
                 self.flush_comments(span.line);
+                let generics = if type_params.is_empty() {
+                    String::new()
+                } else {
+                    format!("<{}>", type_params.join(", "))
+                };
                 match trait_name {
-                    Some(t) => self.line(&format!("impl {} for {} {{", t, ty)),
-                    None => self.line(&format!("impl {} {{", ty)),
+                    Some(t) => self.line(&format!("impl{} {} for {} {{", generics, t, ty)),
+                    None => self.line(&format!("impl{} {} {{", generics, ty)),
                 }
                 self.indent += 1;
                 for (i, m) in methods.iter().enumerate() {
