@@ -25,6 +25,7 @@ usage:
   krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
                     [--memoize] [--parallel] [--link <lib>]
+                    [--target <triple>] [--static]
   krait check <file.kr>
   krait contracts <file.kr>
 ";
@@ -59,7 +60,7 @@ fn main() -> ExitCode {
     }
 
     // Positional arguments only: skip flags and the values they consume.
-    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags", "--link"];
+    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target"];
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -233,6 +234,35 @@ fn main() -> ExitCode {
             }
             for l in &links {
                 cmd.arg(format!("-l{}", l));
+            }
+            if let Some(target) = flag_value(&args, "--target") {
+                let host_macos = cfg!(target_os = "macos");
+                match target.as_str() {
+                    "aarch64-apple-darwin" | "arm64-apple-darwin" => {
+                        if !host_macos {
+                            eprintln!("error: `-arch arm64` needs a macOS host; use a cross toolchain via CC/--cc-flags");
+                            return ExitCode::from(1);
+                        }
+                        cmd.args(["-arch", "arm64"]);
+                    }
+                    "x86_64-apple-darwin" => {
+                        if !host_macos {
+                            eprintln!("error: `-arch x86_64` needs a macOS host; use a cross toolchain via CC/--cc-flags");
+                            return ExitCode::from(1);
+                        }
+                        cmd.args(["-arch", "x86_64"]);
+                    }
+                    "x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu" | "x86_64-unknown-linux-musl" | "aarch64-unknown-linux-musl" => {
+                        cmd.arg(format!("--target={}", target));
+                        if flags.iter().any(|f| f == "--static") {
+                            cmd.arg("-static");
+                        }
+                    }
+                    other => {
+                        eprintln!("error: unsupported target `{}` (known: aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl)", other);
+                        return ExitCode::from(1);
+                    }
+                }
             }
             match cmd.status() {
                 Ok(st) if st.success() => {

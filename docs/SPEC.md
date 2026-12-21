@@ -303,7 +303,23 @@ Printing: integers in decimal, booleans as `true`/`false`, strings as their
 raw bytes, and floats with exactly six fractional digits (as C's `%.6f`).
 Both backends print identically by construction.
 
-## 15. Backends
+## 15. Targets
+
+`krait build --target <triple>` selects the target architecture. Because the
+backend emits C, targets are exactly those the C compiler supports:
+
+| Triple | Toolchain flags |
+|---|---|
+| `aarch64-apple-darwin`, `arm64-apple-darwin` | `-arch arm64` (macOS host) |
+| `x86_64-apple-darwin` | `-arch x86_64` (macOS host) |
+| `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | `--target=<triple>` + a cross toolchain |
+| `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` | as above, `--static` allowed |
+
+Unknown triples are rejected. `CC` may include flags (`CC="cc -arch x86_64"`).
+Cross-compiling to Linux from macOS additionally needs the target's C
+toolchain and sysroot installed.
+
+## 16. Backends
 
 There are two, and they must agree:
 
@@ -378,7 +394,7 @@ arguments because they may reallocate.
 
 Heap memory is currently never freed: there is no destructor or `drop` yet.
 
-## 16. Error model
+## 17. Error model
 
 - Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
   exit with status 1.
@@ -386,7 +402,7 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
   position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 17. Not implemented yet
+## 18. Not implemented yet
 
 Stored references and lifetimes, pointer types, traits,
 closures, `for` loops, concurrency in the language, FFI, printing aggregates

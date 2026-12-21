@@ -120,6 +120,17 @@ C compiler supports; this milestone makes it a supported, tested promise.
 **Verified by:** binaries for both architectures, run (natively or emulated)
 in the test suite.
 
+Progress:
+- [x] `krait build --target <triple>` (aarch64/x86_64 apple-darwin,
+      x86_64/aarch64 linux gnu/musl), `--static` for Linux targets
+- [x] `CC` may carry flags (e.g. `CC="cc -arch x86_64"`)
+- [x] per-target tests: the native target must build and run, the other Apple
+      architecture must produce a binary of the right architecture, unknown
+      triples must be rejected (tests/run.sh)
+- [ ] running the non-native architecture in the suite (this host has no
+      Rosetta, so x86_64 binaries build but cannot execute here)
+- [ ] cross-compiling to Linux (needs a Linux cross toolchain on the host)
+
 ### M5 - Agent ergonomics
 Machine-readable diagnostics (`krait check --json` with stable error codes),
 incremental check daemon, LSP, and a formatter. This is the "coding AI agents"

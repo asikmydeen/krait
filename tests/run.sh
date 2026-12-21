@@ -145,5 +145,33 @@ for f in tests/native/*.kr; do
     fi
 done
 
+# Targets: the native target must build and run; the other Apple architecture
+# must at least produce a binary of the right architecture.
+if [ "$(uname -s)" = "Darwin" ]; then
+    total=$((total + 1))
+    if "$BIN" build tests/pass/hello.kr -o "$TMP/hello_arm" --target aarch64-apple-darwin >/dev/null 2>&1; then
+        if [ "$("$TMP/hello_arm" 2>&1)" != "$(cat tests/pass/hello.out)" ]; then
+            echo "FAIL (arm64 target output)"
+            fail=$((fail + 1))
+        fi
+    else
+        echo "FAIL (arm64 target build)"
+        fail=$((fail + 1))
+    fi
+    total=$((total + 1))
+    if "$BIN" build tests/pass/hello.kr -o "$TMP/hello_x86" --target x86_64-apple-darwin >/dev/null 2>&1 &&
+        file "$TMP/hello_x86" | grep -q x86_64; then
+        :
+    else
+        echo "FAIL (x86_64 target build)"
+        fail=$((fail + 1))
+    fi
+    total=$((total + 1))
+    if "$BIN" build tests/pass/hello.kr -o "$TMP/hello_bad" --target no-such-target >/dev/null 2>&1; then
+        echo "FAIL (unknown target should be rejected)"
+        fail=$((fail + 1))
+    fi
+fi
+
 echo "$((total - fail))/$total tests passed"
 [ "$fail" -eq 0 ]
