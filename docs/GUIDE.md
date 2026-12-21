@@ -375,7 +375,7 @@ file argument.
 
 | Module | Contents |
 |---|---|
-| `std::vec` | `Vec<T>`: new, len, capacity, get, set, push, pop, sort, contains, index_of, remove_at, reverse, min_i64, max_i64, map_i64, filter_i64, fold_i64, each_i64 |
+| `std::vec` | `Vec<T>`: `new<T>(cap, seed)` and methods `len`, `capacity`, `is_empty`, `get`, `set`, `push`, `pop`; on `Vec<i64>`: `sort`, `contains`, `index_of`, `remove_at`, `reverse`, `min`, `max`, `sum`, `each`, `map`, `filter`, `fold` |
 | `std::str` | split, join, replace, starts_with, ends_with, repeat, pad_left, lines |
 | `std::map` | a string-keyed map to i64: new, len, contains, get, insert, key_at, value_at |
 | `std::set` | a string set: new, insert, contains, len, key_at |
@@ -388,7 +388,7 @@ mod std;
 
 fn main() {
     let parts = std::str::split(str_from("a,b,c"), ",");
-    println(std::vec::len<String>(&parts));
+    println(parts.len());
     let mut m = std::map::new();
     std::map::insert(&mut m, str_from("k"), 1);
     println(std::map::len(&m));

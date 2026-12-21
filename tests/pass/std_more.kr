@@ -2,24 +2,24 @@ mod std;
 
 fn main() {
     let mut v = std::vec::new<i64>(4, 0);
-    std::vec::push<i64>(&mut v, 3);
-    std::vec::push<i64>(&mut v, 8);
-    std::vec::push<i64>(&mut v, 5);
-    println(std::vec::index_of(&v, 8));
-    println(std::vec::index_of(&v, 99));
-    println(std::vec::min_i64(&v));
-    println(std::vec::max_i64(&v));
-    std::vec::reverse(&mut v);
-    println(std::vec::get<i64>(&v, 0));
-    std::vec::remove_at(&mut v, 1);
-    println(std::vec::len<i64>(&v));
-    println(std::vec::get<i64>(&v, 1));
+    v.push(3);
+    v.push(8);
+    v.push(5);
+    println(v.index_of(8));
+    println(v.index_of(99));
+    println(v.min());
+    println(v.max());
+    v.reverse();
+    println(v.get(0));
+    v.remove_at(1);
+    println(v.len());
+    println(v.get(1));
 
     println(std::str::pad_left(str_from("7"), 4, "0"));
     println(std::str::pad_left(str_from("abc"), 2, "0"));
     let ls = std::str::lines(str_from("a\nbb\nccc"));
-    println(std::vec::len<String>(&ls));
-    println(std::vec::get<String>(&ls, 1));
+    println(ls.len());
+    println(ls.get(1));
 
     let mut set = std::set::new();
     std::set::insert(&mut set, str_from("x"));

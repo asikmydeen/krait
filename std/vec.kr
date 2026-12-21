@@ -1,9 +1,12 @@
-// A growable vector, written in Krait on top of the heap-allocated Buffer<T>.
+// A growable vector on top of the heap-allocated Buffer<T>.
 //
-// There are no generic impl blocks yet, so the API is free functions:
 //   let mut v = vec::new<i64>(4, 0);
-//   vec::push(&mut v, 7);
-//   println(vec::get(&v, 0));
+//   v.push(7);
+//   println(v.get(0));
+//
+// Container operations are generic methods (impl<T> Vec<T>); operations that
+// need arithmetic or comparisons live on the concrete Vec<i64>.
+// `new` stays a free function because it needs the element type argument.
 
 struct Vec<T> {
     buf: Buffer<T>,
@@ -19,185 +22,193 @@ fn new<T>(cap: i64, seed: T) -> Vec<T> {
     return Vec<T> { buf: buffer_filled(c, seed), len: 0, cap: c };
 }
 
-fn len<T>(v: &Vec<T>) -> i64 {
-    return v.len;
-}
-
-fn capacity<T>(v: &Vec<T>) -> i64 {
-    return v.cap;
-}
-
-fn get<T>(v: &Vec<T>, i: i64) -> T {
-    return buffer_get(v.buf, i);
-}
-
-fn set<T>(v: &mut Vec<T>, i: i64, x: T) {
-    buffer_set(v.buf, i, x);
-}
-
-fn grow<T>(v: &mut Vec<T>) {
-    let newcap = v.cap * 2;
-    let mut nb = buffer_filled(newcap, buffer_get(v.buf, 0));
-    let mut i = 0;
-    while i < v.len {
-        buffer_set(nb, i, buffer_get(v.buf, i));
-        i = i + 1;
+impl<T> Vec<T> {
+    fn len(&self) -> i64 {
+        return self.len;
     }
-    v.buf = nb;
-    v.cap = newcap;
-}
 
-fn push<T>(v: &mut Vec<T>, x: T) {
-    if v.len == v.cap {
-        grow<T>(v);
+    fn capacity(&self) -> i64 {
+        return self.cap;
     }
-    buffer_set(v.buf, v.len, x);
-    v.len = v.len + 1;
-}
 
-fn pop<T>(v: &mut Vec<T>) -> T {
-    if v.len == 0 {
-        return buffer_get(v.buf, 0);
+    fn is_empty(&self) -> bool {
+        return self.len == 0;
     }
-    v.len = v.len - 1;
-    return buffer_get(v.buf, v.len);
-}
 
-fn sum(v: &Vec<i64>) -> i64 {
-    let mut total = 0;
-    let mut i = 0;
-    while i < v.len {
-        total = total + buffer_get(v.buf, i);
-        i = i + 1;
+    fn get(&self, i: i64) -> T {
+        return buffer_get(self.buf, i);
     }
-    return total;
-}
 
-fn sort(v: &mut Vec<i64>) {
-    let n = len<i64>(v);
-    let mut i = 1;
-    while i < n {
-        let mut j = i;
-        while j > 0 && get<i64>(v, j - 1) > get<i64>(v, j) {
-            let a = get<i64>(v, j - 1);
-            let b = get<i64>(v, j);
-            set<i64>(v, j - 1, b);
-            set<i64>(v, j, a);
-            j = j - 1;
+    fn set(&mut self, i: i64, x: T) {
+        buffer_set(self.buf, i, x);
+    }
+
+    fn grow(&mut self) {
+        let newcap = self.cap * 2;
+        let mut nb = buffer_filled(newcap, buffer_get(self.buf, 0));
+        let mut i = 0;
+        while i < self.len {
+            buffer_set(nb, i, buffer_get(self.buf, i));
+            i = i + 1;
         }
-        i = i + 1;
+        self.buf = nb;
+        self.cap = newcap;
     }
-}
 
-fn contains(v: &Vec<i64>, x: i64) -> bool {
-    let mut i = 0;
-    while i < len<i64>(v) {
-        if get<i64>(v, i) == x {
-            return true;
+    fn push(&mut self, x: T) {
+        if self.len == self.cap {
+            self.grow();
         }
-        i = i + 1;
+        buffer_set(self.buf, self.len, x);
+        self.len = self.len + 1;
     }
-    return false;
-}
 
-fn each_i64(v: &Vec<i64>, f: fn(i64)) {
-    let mut i = 0;
-    while i < len<i64>(v) {
-        f(get<i64>(v, i));
-        i = i + 1;
-    }
-}
-
-fn map_i64(v: &Vec<i64>, f: fn(i64) -> i64) -> Vec<i64> {
-    let mut out = new<i64>(len<i64>(v), 0);
-    let mut i = 0;
-    while i < len<i64>(v) {
-        push<i64>(&mut out, f(get<i64>(v, i)));
-        i = i + 1;
-    }
-    return out;
-}
-
-fn filter_i64(v: &Vec<i64>, keep: fn(i64) -> bool) -> Vec<i64> {
-    let mut out = new<i64>(len<i64>(v), 0);
-    let mut i = 0;
-    while i < len<i64>(v) {
-        let x = get<i64>(v, i);
-        if keep(x) {
-            push<i64>(&mut out, x);
+    fn pop(&mut self) -> T {
+        if self.len == 0 {
+            return buffer_get(self.buf, 0);
         }
-        i = i + 1;
+        self.len = self.len - 1;
+        return buffer_get(self.buf, self.len);
     }
-    return out;
 }
 
-fn fold_i64(v: &Vec<i64>, init: i64, f: fn(i64, i64) -> i64) -> i64 {
-    let mut acc = init;
-    let mut i = 0;
-    while i < len<i64>(v) {
-        acc = f(acc, get<i64>(v, i));
-        i = i + 1;
-    }
-    return acc;
-}
-
-fn index_of(v: &Vec<i64>, x: i64) -> i64 {
-    let mut i = 0;
-    while i < len<i64>(v) {
-        if get<i64>(v, i) == x {
-            return i;
+impl Vec<i64> {
+    fn sort(&mut self) {
+        let n = self.len();
+        let mut i = 1;
+        while i < n {
+            let mut j = i;
+            while j > 0 && self.get(j - 1) > self.get(j) {
+                let a = self.get(j - 1);
+                let b = self.get(j);
+                self.set(j - 1, b);
+                self.set(j, a);
+                j = j - 1;
+            }
+            i = i + 1;
         }
-        i = i + 1;
     }
-    return -1;
-}
 
-fn remove_at(v: &mut Vec<i64>, at: i64) {
-    let n = len<i64>(v);
-    if at < 0 || at >= n {
-        return;
-    }
-    let mut i = at;
-    while i < n - 1 {
-        let next = get<i64>(v, i + 1);
-        set<i64>(v, i, next);
-        i = i + 1;
-    }
-    v.len = v.len - 1;
-}
-
-fn reverse(v: &mut Vec<i64>) {
-    let n = len<i64>(v);
-    let mut i = 0;
-    while i < n / 2 {
-        let a = get<i64>(v, i);
-        let b = get<i64>(v, n - 1 - i);
-        set<i64>(v, i, b);
-        set<i64>(v, n - 1 - i, a);
-        i = i + 1;
-    }
-}
-
-fn min_i64(v: &Vec<i64>) -> i64 {
-    let mut m = get<i64>(v, 0);
-    let mut i = 1;
-    while i < len<i64>(v) {
-        if get<i64>(v, i) < m {
-            m = get<i64>(v, i);
+    fn contains(&self, x: i64) -> bool {
+        let mut i = 0;
+        while i < self.len() {
+            if self.get(i) == x {
+                return true;
+            }
+            i = i + 1;
         }
-        i = i + 1;
+        return false;
     }
-    return m;
-}
 
-fn max_i64(v: &Vec<i64>) -> i64 {
-    let mut m = get<i64>(v, 0);
-    let mut i = 1;
-    while i < len<i64>(v) {
-        if get<i64>(v, i) > m {
-            m = get<i64>(v, i);
+    fn index_of(&self, x: i64) -> i64 {
+        let mut i = 0;
+        while i < self.len() {
+            if self.get(i) == x {
+                return i;
+            }
+            i = i + 1;
         }
-        i = i + 1;
+        return -1;
     }
-    return m;
+
+    fn remove_at(&mut self, at: i64) {
+        let n = self.len();
+        if at < 0 || at >= n {
+            return;
+        }
+        let mut i = at;
+        while i < n - 1 {
+            let next = self.get(i + 1);
+            self.set(i, next);
+            i = i + 1;
+        }
+        self.len = self.len - 1;
+    }
+
+    fn reverse(&mut self) {
+        let n = self.len();
+        let mut i = 0;
+        while i < n / 2 {
+            let a = self.get(i);
+            let b = self.get(n - 1 - i);
+            self.set(i, b);
+            self.set(n - 1 - i, a);
+            i = i + 1;
+        }
+    }
+
+    fn min(&self) -> i64 {
+        let mut m = self.get(0);
+        let mut i = 1;
+        while i < self.len() {
+            if self.get(i) < m {
+                m = self.get(i);
+            }
+            i = i + 1;
+        }
+        return m;
+    }
+
+    fn max(&self) -> i64 {
+        let mut m = self.get(0);
+        let mut i = 1;
+        while i < self.len() {
+            if self.get(i) > m {
+                m = self.get(i);
+            }
+            i = i + 1;
+        }
+        return m;
+    }
+
+    fn sum(&self) -> i64 {
+        let mut total = 0;
+        let mut i = 0;
+        while i < self.len() {
+            total = total + self.get(i);
+            i = i + 1;
+        }
+        return total;
+    }
+
+    fn each(&self, f: fn(i64)) {
+        let mut i = 0;
+        while i < self.len() {
+            f(self.get(i));
+            i = i + 1;
+        }
+    }
+
+    fn map(&self, f: fn(i64) -> i64) -> Vec<i64> {
+        let mut out = new<i64>(self.len() + 1, 0);
+        let mut i = 0;
+        while i < self.len() {
+            out.push(f(self.get(i)));
+            i = i + 1;
+        }
+        return out;
+    }
+
+    fn filter(&self, keep: fn(i64) -> bool) -> Vec<i64> {
+        let mut out = new<i64>(self.len() + 1, 0);
+        let mut i = 0;
+        while i < self.len() {
+            let x = self.get(i);
+            if keep(x) {
+                out.push(x);
+            }
+            i = i + 1;
+        }
+        return out;
+    }
+
+    fn fold(&self, init: i64, f: fn(i64, i64) -> i64) -> i64 {
+        let mut acc = init;
+        let mut i = 0;
+        while i < self.len() {
+            acc = f(acc, self.get(i));
+            i = i + 1;
+        }
+        return acc;
+    }
 }

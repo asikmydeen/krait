@@ -2,17 +2,17 @@ mod std;
 
 fn main() {
     let parts = std::str::split(str_from("a,b,,c"), ",");
-    println(std::vec::len<String>(&parts));
+    println(parts.len());
     println(std::str::join(&parts, "|"));
     println(std::str::replace(str_from("one two two"), "two", "2"));
 
     let mut nums = std::vec::new<i64>(2, 0);
-    std::vec::push<i64>(&mut nums, 3);
-    std::vec::push<i64>(&mut nums, 1);
-    std::vec::push<i64>(&mut nums, 2);
-    std::vec::sort(&mut nums);
-    println(std::vec::get<i64>(&nums, 0));
-    println(std::vec::get<i64>(&nums, 2));
-    println(std::vec::contains(&nums, 2));
-    println(std::vec::contains(&nums, 9));
+    nums.push(3);
+    nums.push(1);
+    nums.push(2);
+    nums.sort();
+    println(nums.get(0));
+    println(nums.get(2));
+    println(nums.contains(2));
+    println(nums.contains(9));
 }

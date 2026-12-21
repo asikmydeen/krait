@@ -4,25 +4,25 @@ fn main() {
     let mut v = std::vec::new<i64>(4, 0);
     let mut i = 0;
     while i < 5 {
-        std::vec::push<i64>(&mut v, i);
+        v.push(i);
         i = i + 1;
     }
 
-    let doubled = std::vec::map_i64(&v, |x: i64| -> i64 {
+    let doubled = v.map(|x: i64| -> i64 {
         return x * 2;
     });
-    println(std::vec::get<i64>(&doubled, 3));
+    println(doubled.get(3));
 
-    let evens = std::vec::filter_i64(&v, |x: i64| -> bool {
+    let evens = v.filter(|x: i64| -> bool {
         return x % 2 == 0;
     });
-    println(std::vec::len<i64>(&evens));
+    println(evens.len());
 
-    println(std::vec::fold_i64(&v, 0, |a: i64, b: i64| -> i64 {
+    println(v.fold(0, |a: i64, b: i64| -> i64 {
         return a + b;
     }));
 
-    std::vec::each_i64(&v, |x: i64| {
+    v.each(|x: i64| {
         println(x * x);
     });
 

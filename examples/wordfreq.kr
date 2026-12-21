@@ -21,8 +21,8 @@ fn main() {
     let words = std::str::split(text, " ");
     let mut counts = std::map::new();
     let mut i = 0;
-    while i < std::vec::len<String>(&words) {
-        let w = str_trim(std::vec::get<String>(&words, i));
+    while i < words.len() {
+        let w = str_trim(words.get(i));
         if str_len(w) > 0 {
             let mut c = 0;
             if std::map::contains(&counts, &w) {

@@ -248,7 +248,9 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
                     }
                 }
                 let type_name = ty.to_string();
-                if !matches!(ty, Type::Named(_)) {
+                // A generic type is still an application here; it is
+                // specialized later.
+                if !matches!(ty, Type::Named(_) | Type::App(..)) {
                     errors.push(MonoError {
                         span,
                         msg: format!("`impl` is only supported for struct and enum types, found `{}`", type_name),

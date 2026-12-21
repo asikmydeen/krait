@@ -22,10 +22,10 @@ fn main() {
 
     // Splitting: empty fields and an empty separator
     let parts = std::str::split(str_from("a,,b"), ",");
-    println(std::vec::len<String>(&parts));
+    println(parts.len());
     println(std::str::join(&parts, "-"));
     let chars = std::str::split(str_from("abc"), "");
-    println(std::vec::len<String>(&chars));
+    println(chars.len());
 
     // Arrays of structs and of enums
     let pts = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }];

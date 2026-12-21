@@ -14,10 +14,10 @@ fn main() {
     println(std::path::basename(&plain));
 
     let lines = std::fs::read_lines("examples/sample.txt");
-    println(std::vec::len<String>(&lines));
-    println(std::vec::get<String>(&lines, 0));
+    println(lines.len());
+    println(lines.get(0));
     let ok = std::fs::write_lines("/tmp/krait_lines.txt", &lines);
     println(ok);
     let again = std::fs::read_lines("/tmp/krait_lines.txt");
-    println(std::vec::len<String>(&again));
+    println(again.len());
 }

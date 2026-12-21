@@ -280,6 +280,10 @@ Progress:
   for every specialization, so method calls infer the type arguments from the
   receiver (no turbofish). Generic trait impls are still rejected.
 
+- `std::vec` migrated to methods: generic container operations in
+  `impl<T> Vec<T>` and numeric ones in `impl Vec<i64>` (`new` stays a free
+  function since it needs the element type argument).
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

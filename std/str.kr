@@ -6,7 +6,7 @@ fn split(s: String, sep: str) -> std::vec::Vec<String> {
     if len(sep) == 0 {
         // An empty separator would match forever: the whole string is one part.
         let mut one = std::vec::new<String>(1, str_new());
-        std::vec::push<String>(&mut one, str_slice(s, 0, str_len(s)));
+        one.push(str_slice(s, 0, str_len(s)));
         return one;
     }
     let n = str_len(s);
@@ -18,7 +18,7 @@ fn split(s: String, sep: str) -> std::vec::Vec<String> {
         if found >= 0 {
             end = start + found;
         }
-        std::vec::push<String>(&mut out, str_slice(s, start, end));
+        out.push(str_slice(s, start, end));
         if found < 0 {
             start = n + 1;
         } else {
@@ -31,11 +31,11 @@ fn split(s: String, sep: str) -> std::vec::Vec<String> {
 fn join(parts: &std::vec::Vec<String>, sep: str) -> String {
     let mut out = str_new();
     let mut i = 0;
-    while i < std::vec::len<String>(parts) {
+    while i < parts.len() {
         if i > 0 {
             out = str_concat(out, str_from(sep));
         }
-        out = str_concat(out, std::vec::get<String>(parts, i));
+        out = str_concat(out, parts.get(i));
         i = i + 1;
     }
     return out;
