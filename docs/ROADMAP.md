@@ -146,7 +146,9 @@ Progress:
 - [x] `krait fmt [--write]`: canonical formatting, comments re-attached by
       position, property-tested for idempotence and unchanged behaviour on
       every program in tests/ and examples/
-- [ ] LSP (diagnostics, hover, go-to-definition)
+- [x] LSP (`krait lsp`): JSON-RPC over stdio, document sync, published
+      diagnostics, hover (declaration signature) and go-to-definition for
+      items; tested by a scripted session in tests/lsp_test.py
 - [x] `krait check --watch`: re-checks on change and reports its latency.
       Measured on this machine: 7.6 ms edit-to-diagnostic (dominated by the
       20 ms poll interval), with the check itself at 0.08-0.2 ms for a small

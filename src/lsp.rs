@@ -1,0 +1,583 @@
+//! A Language Server Protocol server over stdio.
+//!
+//! Hand-rolled: the project has no dependencies, so JSON parsing, JSON-RPC
+//! framing and the LSP subset (initialize, document sync, diagnostics, hover,
+//! go-to-definition, shutdown) are implemented here.
+//!
+//! Positions: LSP lines and characters are 0-based; Krait spans are 1-based.
+//! Characters are counted as chars (not UTF-16 code units), which is exact for
+//! ASCII sources.
+
+use crate::analyze;
+use crate::ast::{Item, Span};
+use crate::check::Checked;
+use crate::ast::Program;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+
+// ---------------------------------------------------------------------------
+// JSON
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Json {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    Arr(Vec<Json>),
+    Obj(Vec<(String, Json)>),
+}
+
+impl Json {
+    pub fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Obj(fields) => fields.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_usize(&self) -> Option<usize> {
+        match self {
+            Json::Num(n) if *n >= 0.0 => Some(*n as usize),
+            _ => None,
+        }
+    }
+
+    pub fn obj(fields: Vec<(&str, Json)>) -> Json {
+        Json::Obj(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    }
+
+    pub fn str(s: impl Into<String>) -> Json {
+        Json::Str(s.into())
+    }
+}
+
+pub fn parse(src: &str) -> Option<Json> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut i = 0;
+    let v = parse_value(&chars, &mut i)?;
+    skip_ws(&chars, &mut i);
+    if i != chars.len() {
+        return None;
+    }
+    Some(v)
+}
+
+fn skip_ws(c: &[char], i: &mut usize) {
+    while *i < c.len() && c[*i].is_ascii_whitespace() {
+        *i += 1;
+    }
+}
+
+fn parse_value(c: &[char], i: &mut usize) -> Option<Json> {
+    skip_ws(c, i);
+    match c.get(*i)? {
+        '{' => {
+            *i += 1;
+            let mut fields = Vec::new();
+            skip_ws(c, i);
+            if c.get(*i) == Some(&'}') {
+                *i += 1;
+                return Some(Json::Obj(fields));
+            }
+            loop {
+                skip_ws(c, i);
+                let key = match parse_value(c, i)? {
+                    Json::Str(s) => s,
+                    _ => return None,
+                };
+                skip_ws(c, i);
+                if c.get(*i) != Some(&':') {
+                    return None;
+                }
+                *i += 1;
+                let value = parse_value(c, i)?;
+                fields.push((key, value));
+                skip_ws(c, i);
+                match c.get(*i) {
+                    Some(',') => *i += 1,
+                    Some('}') => {
+                        *i += 1;
+                        return Some(Json::Obj(fields));
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        '[' => {
+            *i += 1;
+            let mut items = Vec::new();
+            skip_ws(c, i);
+            if c.get(*i) == Some(&']') {
+                *i += 1;
+                return Some(Json::Arr(items));
+            }
+            loop {
+                items.push(parse_value(c, i)?);
+                skip_ws(c, i);
+                match c.get(*i) {
+                    Some(',') => *i += 1,
+                    Some(']') => {
+                        *i += 1;
+                        return Some(Json::Arr(items));
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        '"' => {
+            *i += 1;
+            let mut out = String::new();
+            while let Some(&ch) = c.get(*i) {
+                *i += 1;
+                match ch {
+                    '"' => return Some(Json::Str(out)),
+                    '\\' => {
+                        let esc = *c.get(*i)?;
+                        *i += 1;
+                        match esc {
+                            '"' => out.push('"'),
+                            '\\' => out.push('\\'),
+                            '/' => out.push('/'),
+                            'n' => out.push('\n'),
+                            't' => out.push('\t'),
+                            'r' => out.push('\r'),
+                            'b' => out.push('\u{8}'),
+                            'f' => out.push('\u{c}'),
+                            'u' => {
+                                let hex: String = c.get(*i..*i + 4)?.iter().collect();
+                                *i += 4;
+                                let n = u32::from_str_radix(&hex, 16).ok()?;
+                                out.push(char::from_u32(n).unwrap_or('\u{fffd}'));
+                            }
+                            _ => return None,
+                        }
+                    }
+                    other => out.push(other),
+                }
+            }
+            None
+        }
+        't' => {
+            expect(c, i, "true")?;
+            Some(Json::Bool(true))
+        }
+        'f' => {
+            expect(c, i, "false")?;
+            Some(Json::Bool(false))
+        }
+        'n' => {
+            expect(c, i, "null")?;
+            Some(Json::Null)
+        }
+        _ => {
+            let start = *i;
+            while *i < c.len() && (c[*i].is_ascii_digit() || matches!(c[*i], '-' | '+' | '.' | 'e' | 'E')) {
+                *i += 1;
+            }
+            let text: String = c[start..*i].iter().collect();
+            text.parse::<f64>().ok().map(Json::Num)
+        }
+    }
+}
+
+fn expect(c: &[char], i: &mut usize, word: &str) -> Option<()> {
+    for ch in word.chars() {
+        if c.get(*i) != Some(&ch) {
+            return None;
+        }
+        *i += 1;
+    }
+    Some(())
+}
+
+pub fn to_string(j: &Json) -> String {
+    let mut out = String::new();
+    write_json(j, &mut out);
+    out
+}
+
+fn write_json(j: &Json, out: &mut String) {
+    match j {
+        Json::Null => out.push_str("null"),
+        Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Json::Num(n) => {
+            if n.fract() == 0.0 && n.abs() < 9e15 {
+                out.push_str(&format!("{}", *n as i64));
+            } else {
+                out.push_str(&format!("{}", n));
+            }
+        }
+        Json::Str(s) => {
+            out.push('"');
+            for ch in s.chars() {
+                match ch {
+                    '"' => out.push_str("\\\""),
+                    '\\' => out.push_str("\\\\"),
+                    '\n' => out.push_str("\\n"),
+                    '\t' => out.push_str("\\t"),
+                    '\r' => out.push_str("\\r"),
+                    c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+        }
+        Json::Arr(items) => {
+            out.push('[');
+            for (i, it) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_json(it, out);
+            }
+            out.push(']');
+        }
+        Json::Obj(fields) => {
+            out.push('{');
+            for (i, (k, v)) in fields.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_json(&Json::Str(k.clone()), out);
+                out.push(':');
+                write_json(v, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// JSON-RPC framing
+// ---------------------------------------------------------------------------
+
+fn read_message(r: &mut impl BufRead) -> std::io::Result<Option<String>> {
+    let mut len: Option<usize> = None;
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line)? == 0 {
+            return Ok(None);
+        }
+        let t = line.trim_end();
+        if t.is_empty() {
+            break;
+        }
+        if let Some(v) = t.strip_prefix("Content-Length:") {
+            len = v.trim().parse().ok();
+        }
+    }
+    let len = match len {
+        Some(l) => l,
+        None => return Ok(None),
+    };
+    let mut buf = vec![0u8; len];
+    std::io::Read::read_exact(r, &mut buf)?;
+    Ok(Some(String::from_utf8_lossy(&buf).to_string()))
+}
+
+fn write_message(w: &mut impl Write, j: &Json) {
+    let body = to_string(j);
+    let _ = write!(w, "Content-Length: {}\r\n\r\n{}", body.len(), body);
+    let _ = w.flush();
+}
+
+fn respond(w: &mut impl Write, id: Option<Json>, result: Json) {
+    let msg = Json::obj(vec![
+        ("jsonrpc", Json::str("2.0")),
+        ("id", id.unwrap_or(Json::Null)),
+        ("result", result),
+    ]);
+    write_message(w, &msg);
+}
+
+fn notify(w: &mut impl Write, method: &str, params: Json) {
+    let msg = Json::obj(vec![
+        ("jsonrpc", Json::str("2.0")),
+        ("method", Json::str(method)),
+        ("params", params),
+    ]);
+    write_message(w, &msg);
+}
+
+// ---------------------------------------------------------------------------
+// Server
+// ---------------------------------------------------------------------------
+
+pub fn run() -> std::process::ExitCode {
+    let stdin = std::io::stdin();
+    let mut reader = BufReader::new(stdin.lock());
+    let stdout = std::io::stdout();
+    let mut writer = std::io::BufWriter::new(stdout.lock());
+    let mut docs: HashMap<String, String> = HashMap::new();
+
+    loop {
+        let body = match read_message(&mut reader) {
+            Ok(Some(b)) => b,
+            Ok(None) => break,
+            Err(e) => {
+                eprintln!("krait lsp: {}", e);
+                break;
+            }
+        };
+        let msg = match parse(&body) {
+            Some(m) => m,
+            None => continue,
+        };
+        let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("").to_string();
+        let id = msg.get("id").cloned();
+        let params = msg.get("params").cloned().unwrap_or(Json::Null);
+
+        match method.as_str() {
+            "initialize" => {
+                let caps = Json::obj(vec![
+                    (
+                        "capabilities",
+                        Json::obj(vec![
+                            ("textDocumentSync", Json::Num(1.0)),
+                            ("hoverProvider", Json::Bool(true)),
+                            ("definitionProvider", Json::Bool(true)),
+                        ]),
+                    ),
+                    (
+                        "serverInfo",
+                        Json::obj(vec![("name", Json::str("krait")), ("version", Json::str("0.1"))]),
+                    ),
+                ]);
+                respond(&mut writer, id, caps);
+            }
+            "initialized" => {}
+            "textDocument/didOpen" => {
+                if let Some(doc) = params.get("textDocument") {
+                    let uri = doc.get("uri").and_then(|u| u.as_str()).unwrap_or("").to_string();
+                    let text = doc.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
+                    docs.insert(uri.clone(), text.clone());
+                    publish_diagnostics(&mut writer, &uri, &text);
+                }
+            }
+            "textDocument/didChange" => {
+                let uri = params
+                    .get("textDocument")
+                    .and_then(|d| d.get("uri"))
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if let Some(changes) = params.get("contentChanges").and_then(|c| match c {
+                    Json::Arr(items) => items.last(),
+                    _ => None,
+                }) {
+                    if let Some(text) = changes.get("text").and_then(|t| t.as_str()) {
+                        docs.insert(uri.clone(), text.to_string());
+                        publish_diagnostics(&mut writer, &uri, text);
+                    }
+                }
+            }
+            "textDocument/didClose" => {
+                let uri = params
+                    .get("textDocument")
+                    .and_then(|d| d.get("uri"))
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                docs.remove(&uri);
+                let p = Json::obj(vec![("uri", Json::str(uri.clone())), ("diagnostics", Json::Arr(Vec::new()))]);
+                notify(&mut writer, "textDocument/publishDiagnostics", p);
+            }
+            "textDocument/hover" => {
+                let result = hover_or_definition(&params, &docs, false);
+                respond(&mut writer, id, result);
+            }
+            "textDocument/definition" => {
+                let result = hover_or_definition(&params, &docs, true);
+                respond(&mut writer, id, result);
+            }
+            "shutdown" => respond(&mut writer, id, Json::Null),
+            "exit" => break,
+            _ => {
+                if id.is_some() {
+                    respond(&mut writer, id, Json::Null);
+                }
+            }
+        }
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+fn publish_diagnostics(w: &mut impl Write, uri: &str, text: &str) {
+    let path = path_from_uri(uri);
+    let mut diagnostics = Vec::new();
+    if let Err(errs) = analyze(&path, Some(text)) {
+        for d in errs {
+            let line = d.line.saturating_sub(1);
+            let col = d.col.saturating_sub(1);
+            diagnostics.push(Json::obj(vec![
+                (
+                    "range",
+                    Json::obj(vec![
+                        ("start", Json::obj(vec![("line", Json::Num(line as f64)), ("character", Json::Num(col as f64))])),
+                        ("end", Json::obj(vec![("line", Json::Num(line as f64)), ("character", Json::Num((col + 1) as f64))])),
+                    ]),
+                ),
+                ("severity", Json::Num(1.0)),
+                ("source", Json::str("krait")),
+                ("code", Json::str(d.phase)),
+                ("message", Json::str(d.msg)),
+            ]));
+        }
+    }
+    let params = Json::obj(vec![("uri", Json::str(uri)), ("diagnostics", Json::Arr(diagnostics))]);
+    notify(w, "textDocument/publishDiagnostics", params);
+}
+
+/// Hover shows the declaration's signature; definition returns its location.
+fn hover_or_definition(params: &Json, docs: &HashMap<String, String>, want_definition: bool) -> Json {
+    let uri = match params.get("textDocument").and_then(|d| d.get("uri")).and_then(|u| u.as_str()) {
+        Some(u) => u.to_string(),
+        None => return Json::Null,
+    };
+    let text = match docs.get(&uri) {
+        Some(t) => t,
+        None => return Json::Null,
+    };
+    let pos = match params.get("position") {
+        Some(p) => p,
+        None => return Json::Null,
+    };
+    let line = pos.get("line").and_then(|l| l.as_usize()).unwrap_or(0);
+    let character = pos.get("character").and_then(|c| c.as_usize()).unwrap_or(0);
+    let word = match word_at(text, line, character) {
+        Some(w) => w,
+        None => return Json::Null,
+    };
+
+    let path = path_from_uri(&uri);
+    let compiled = match analyze(&path, Some(text)) {
+        Ok(c) => c,
+        Err(_) => return Json::Null,
+    };
+    let (signature, span) = match symbol(&compiled.program, &compiled.checked, &word) {
+        Some(x) => x,
+        None => return Json::Null,
+    };
+
+    if want_definition {
+        let range = Json::obj(vec![
+            ("start", Json::obj(vec![("line", Json::Num(span.line.saturating_sub(1) as f64)), ("character", Json::Num(span.col.saturating_sub(1) as f64))])),
+            ("end", Json::obj(vec![("line", Json::Num(span.line.saturating_sub(1) as f64)), ("character", Json::Num(span.col as f64))])),
+        ]);
+        Json::obj(vec![("uri", Json::str(uri)), ("range", range)])
+    } else {
+        Json::obj(vec![(
+            "contents",
+            Json::obj(vec![
+                ("kind", Json::str("markdown")),
+                ("value", Json::str(format!("```krait\n{}\n```", signature))),
+            ]),
+        )])
+    }
+}
+
+fn symbol(program: &Program, _checked: &Checked, word: &str) -> Option<(String, Span)> {
+    for item in &program.items {
+        match item {
+            Item::Fn(f) if f.name == word => {
+                let params: Vec<String> = f
+                    .params
+                    .iter()
+                    .map(|(n, t)| {
+                        if n == "self" {
+                            match t {
+                                crate::ast::Type::Ref(_, true) => "&mut self".to_string(),
+                                crate::ast::Type::Ref(_, false) => "&self".to_string(),
+                                _ => "self".to_string(),
+                            }
+                        } else {
+                            format!("{}: {}", n, t)
+                        }
+                    })
+                    .collect();
+                let ret = if f.ret == crate::ast::Type::Unit { String::new() } else { format!(" -> {}", f.ret) };
+                return Some((format!("fn {}({}){}", f.name, params.join(", "), ret), f.span));
+            }
+            Item::Struct(sd) if sd.name == word => {
+                let fields: Vec<String> = sd.fields.iter().map(|(n, t)| format!("{}: {}", n, t)).collect();
+                return Some((format!("struct {} {{ {} }}", sd.name, fields.join(", ")), sd.span));
+            }
+            Item::Enum(en) if en.name == word => {
+                let variants: Vec<String> = en
+                    .variants
+                    .iter()
+                    .map(|(n, p)| {
+                        if p.is_empty() {
+                            n.clone()
+                        } else {
+                            format!("{}({})", n, p.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", "))
+                        }
+                    })
+                    .collect();
+                return Some((format!("enum {} {{ {} }}", en.name, variants.join(", ")), en.span));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn word_at(text: &str, line0: usize, ch0: usize) -> Option<String> {
+    let line = text.lines().nth(line0)?;
+    let chars: Vec<char> = line.chars().collect();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
+    let mut i = ch0;
+    if i >= chars.len() {
+        i = chars.len().checked_sub(1)?;
+    }
+    if !is_word(chars[i]) {
+        i = i.checked_sub(1)?;
+    }
+    if !is_word(chars[i]) {
+        return None;
+    }
+    let mut a = i;
+    while a > 0 && is_word(chars[a - 1]) {
+        a -= 1;
+    }
+    let mut b = i;
+    while b + 1 < chars.len() && is_word(chars[b + 1]) {
+        b += 1;
+    }
+    let word: String = chars[a..=b].iter().collect();
+    let word = word.trim_matches(':').to_string();
+    if word.is_empty() {
+        None
+    } else {
+        Some(word)
+    }
+}
+
+fn path_from_uri(uri: &str) -> String {
+    let rest = uri.strip_prefix("file://").unwrap_or(uri);
+    let mut out = String::new();
+    let bytes: Vec<char> = rest.chars().collect();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == '%' && i + 2 < bytes.len() {
+            let hex: String = bytes[i + 1..i + 3].iter().collect();
+            if let Ok(b) = u8::from_str_radix(&hex, 16) {
+                out.push(b as char);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}

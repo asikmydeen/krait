@@ -319,21 +319,29 @@ Unknown triples are rejected. `CC` may include flags (`CC="cc -arch x86_64"`).
 Cross-compiling to Linux from macOS additionally needs the target's C
 toolchain and sysroot installed.
 
-## 16. Watching
+## 16. Language server
+
+`krait lsp` speaks the Language Server Protocol over stdio: full document
+sync, `textDocument/publishDiagnostics`, `textDocument/hover` (the declaration's
+signature) and `textDocument/definition` (the declaration's location) for
+top-level items, plus `initialize`, `shutdown` and `exit`. Positions use LSP's
+0-based lines and characters counted in chars.
+
+## 17. Watching
 
 `krait check --watch file.kr` re-checks the file whenever it changes and
 reports each check's duration and the edit-to-diagnostic latency. It exits
 when `--max-checks N` checks have run (used by the test suite) or on
 interrupt.
 
-## 17. Formatting
+## 18. Formatting
 
 `krait fmt file.kr` prints a canonically formatted program; `--write` rewrites
 the file. Formatting is idempotent and never changes behaviour (both are
 property-tested). Comments are preserved by re-attaching them to the following
 node, so their exact placement may shift.
 
-## 18. Backends
+## 19. Backends
 
 There are two, and they must agree:
 
@@ -408,7 +416,7 @@ arguments because they may reallocate.
 
 Heap memory is currently never freed: there is no destructor or `drop` yet.
 
-## 19. Error model
+## 20. Error model
 
 - Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
   exit with status 1.
@@ -416,7 +424,7 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
   position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 20. Not implemented yet
+## 21. Not implemented yet
 
 Stored references and lifetimes, pointer types, traits,
 closures, `for` loops, concurrency in the language, FFI, printing aggregates

@@ -6,6 +6,7 @@ mod codegen_c;
 mod fmt;
 mod lexer;
 mod loader;
+mod lsp;
 mod manifest;
 mod mono;
 mod parser;
@@ -27,21 +28,11 @@ usage:
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
                     [--memoize] [--parallel] [--link <lib>]
                     [--target <triple>] [--static]
+  krait lsp                             start the language server on stdio
   krait fmt <file.kr> [--write]
   krait check <file.kr> [--json]
   krait contracts <file.kr>
 ";
-
-struct Diag {
-    file: String,
-    line: usize,
-    col: usize,
-    msg: String,
-}
-
-fn render(d: &Diag) -> String {
-    format!("error: {}\n  --> {}:{}:{}", d.msg, d.file, d.line, d.col)
-}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -50,6 +41,9 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let cmd = args[0].clone();
+    if cmd == "lsp" {
+        return lsp::run();
+    }
     if cmd == "new" {
         let dir = match args.iter().skip(1).find(|a| !a.starts_with("--")) {
             Some(d) => d.clone(),
@@ -421,64 +415,82 @@ fn print_runtime_error(file: &str, e: &RuntimeError) {
     );
 }
 
-#[allow(dead_code)]
-fn print_check_errors(file: &str, errs: &[CheckError]) {
-    for e in errs {
-        eprintln!("{}", render(&Diag { file: file.to_string(), line: e.span.line, col: e.span.col, msg: e.msg.clone() }));
-    }
+pub struct Compiled {
+    pub program: ast::Program,
+    pub checked: check::Checked,
 }
 
-struct Compiled {
-    program: ast::Program,
-    checked: check::Checked,
+pub struct Diag {
+    pub file: String,
+    pub line: usize,
+    pub col: usize,
+    pub phase: &'static str,
+    pub msg: String,
 }
 
 /// Front end: load modules, desugar impls, monomorphize and check.
-/// Prints diagnostics and returns the exit code on failure.
-fn compile(file: &str, json: bool) -> Result<Compiled, ExitCode> {
-    // Front end: load the root file and every module it reaches.
-    let program = match loader::load(std::path::Path::new(&file)) {
+/// `source` overrides the root file's contents (an unsaved editor buffer).
+pub fn analyze(file: &str, source: Option<&str>) -> Result<Compiled, Vec<Diag>> {
+    let mut diags: Vec<Diag> = Vec::new();
+    let push = |diags: &mut Vec<Diag>, line: usize, col: usize, phase: &'static str, msg: String| {
+        diags.push(Diag { file: file.to_string(), line, col, phase, msg });
+    };
+
+    let loaded = match source {
+        Some(text) => loader::load_source(std::path::Path::new(file), text),
+        None => loader::load(std::path::Path::new(file)),
+    };
+    let program = match loaded {
         Ok(p) => p,
         Err(errs) => {
             for e in errs {
-                emit(json, &e.file, e.line, e.col, "load", &e.msg);
+                diags.push(Diag { file: e.file, line: e.line, col: e.col, phase: "load", msg: e.msg });
             }
-            return Err(ExitCode::from(1));
+            return Err(diags);
         }
     };
-    // `impl` blocks become ordinary functions and trait impls are validated.
     let mut program = program;
     let registry = match mono::desugar_impls(&mut program) {
         Ok(r) => r,
         Err(errs) => {
             for e in errs {
-                emit(json, &file, e.span.line, e.span.col, "mono", &e.msg);
+                push(&mut diags, e.span.line, e.span.col, "mono", e.msg);
             }
-            return Err(ExitCode::from(1));
+            return Err(diags);
         }
     };
-    // Generic functions are expanded into specialized copies before checking.
     let program = match mono::monomorphize(&program, &registry) {
         Ok(p) => p,
         Err(errs) => {
             for e in errs {
-                emit(json, &file, e.span.line, e.span.col, "check", &e.msg);
+                push(&mut diags, e.span.line, e.span.col, "mono", e.msg);
             }
-            return Err(ExitCode::from(1));
+            return Err(diags);
         }
     };
-
-    let checked = match check::check(&program) {
-        Ok((c, _)) => c,
+    match check::check(&program) {
+        Ok((checked, _)) => Ok(Compiled { program, checked }),
         Err(errs) => {
             for e in errs {
-                emit(json, file, e.span.line, e.span.col, "check", &e.msg);
+                push(&mut diags, e.span.line, e.span.col, "check", e.msg);
             }
-            return Err(ExitCode::from(1));
+            Err(diags)
         }
-    };
-    Ok(Compiled { program, checked })
+    }
 }
+
+fn compile(file: &str, json: bool) -> Result<Compiled, ExitCode> {
+    match analyze(file, None) {
+        Ok(c) => Ok(c),
+        Err(diags) => {
+            for d in &diags {
+                emit(json, &d.file, d.line, d.col, d.phase, &d.msg);
+            }
+            Err(ExitCode::from(1))
+        }
+    }
+}
+
 
 /// Re-checks the file whenever it changes. Full re-checking is cheap enough
 /// that no incremental analysis is needed; the daemon only removes process
@@ -500,7 +512,7 @@ fn watch_check(file: &str, json: bool, max_checks: Option<usize>) -> ExitCode {
             }
         }
         let t0 = std::time::Instant::now();
-        let ok = match compile(file, json) {
+        let ok = match analyze(file, None) {
             Ok(_) => true,
             Err(_) => false,
         };

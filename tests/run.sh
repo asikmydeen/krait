@@ -181,6 +181,17 @@ for f in tests/pass/*.kr examples/*.kr; do
     fi
 done
 
+# Language server: a scripted session (initialize, diagnostics, hover,
+# definition, shutdown) over real JSON-RPC framing.
+if command -v python3 >/dev/null 2>&1; then
+    total=$((total + 1))
+    if ! python3 tests/lsp_test.py >/dev/null 2>&1; then
+        echo "FAIL (lsp session)"
+        python3 tests/lsp_test.py 2>&1 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+fi
+
 # Machine-readable diagnostics for agents: valid JSON, with file and phase.
 if command -v python3 >/dev/null 2>&1; then
     total=$((total + 1))

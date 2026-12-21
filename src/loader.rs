@@ -25,6 +25,15 @@ struct Unit {
 }
 
 pub fn load(root: &Path) -> Result<Program, Vec<LoadError>> {
+    let src = std::fs::read_to_string(root).map_err(|e| {
+        vec![LoadError { file: root.display().to_string(), line: 0, col: 0, msg: format!("cannot read file: {}", e) }]
+    })?;
+    load_source(root, &src)
+}
+
+/// Like `load`, but the root file's contents come from memory (an editor
+/// buffer). Modules it declares are still read from disk.
+pub fn load_source(root: &Path, root_src: &str) -> Result<Program, Vec<LoadError>> {
     let mut errors = Vec::new();
     let mut units: Vec<Unit> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -35,7 +44,10 @@ pub fn load(root: &Path) -> Result<Program, Vec<LoadError>> {
         if !seen.insert(canonical) {
             continue;
         }
-        let src = match std::fs::read_to_string(&path) {
+        let src = if path == root {
+            root_src.to_string()
+        } else {
+            match std::fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) => {
                 errors.push(LoadError {
@@ -45,6 +57,7 @@ pub fn load(root: &Path) -> Result<Program, Vec<LoadError>> {
                     msg: format!("cannot read file: {}", e),
                 });
                 continue;
+            }
             }
         };
         let file_str = path.display().to_string();
