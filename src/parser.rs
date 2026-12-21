@@ -14,13 +14,15 @@ pub struct Parser {
     pub errors: Vec<ParseError>,
     /// Type parameters in scope, innermost last.
     type_params: Vec<String>,
+    /// Unique names for desugared bindings.
+    desugar_counter: usize,
 }
 
 type PResult<T> = Result<T, ParseError>;
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new() }
+        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new(), desugar_counter: 0 }
     }
 
     fn peek(&self) -> &Tok {
@@ -419,6 +421,21 @@ impl Parser {
             let inner = self.parse_type()?;
             return Ok(Type::Ref(Box::new(inner), mutable));
         }
+        if self.at(&Tok::LParen) {
+            self.bump();
+            if self.eat(&Tok::RParen) {
+                return Ok(Type::Unit);
+            }
+            let mut items = vec![self.parse_type()?];
+            while self.eat(&Tok::Comma) {
+                if self.at(&Tok::RParen) {
+                    break;
+                }
+                items.push(self.parse_type()?);
+            }
+            self.expect(Tok::RParen)?;
+            return Ok(if items.len() == 1 { items.pop().unwrap() } else { Type::Tuple(items) });
+        }
         if self.at(&Tok::Fn) {
             self.bump();
             self.expect(Tok::LParen)?;
@@ -539,7 +556,23 @@ impl Parser {
         let span = self.expect(Tok::LBrace)?.span;
         let mut stmts = Vec::new();
         while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
-            stmts.push(self.parse_stmt()?);
+            // `let (a, b) = e;` expands to several statements in this scope.
+            let mut tuple_let = false;
+            if self.at(&Tok::Let) {
+                let save = self.pos;
+                self.bump();
+                let _ = self.eat(&Tok::Mut);
+                tuple_let = self.at(&Tok::LParen);
+                self.pos = save;
+            }
+            if tuple_let {
+                let span = self.peek_span();
+                self.bump();
+                let mutable = self.eat(&Tok::Mut);
+                stmts.extend(self.parse_let_tuple(mutable, span)?);
+            } else {
+                stmts.push(self.parse_stmt()?);
+            }
         }
         self.expect(Tok::RBrace)?;
         Ok(Block { stmts, span })
@@ -638,6 +671,40 @@ impl Parser {
                 }
             }
         }
+    }
+
+    /// `let (a, b) = e;` becomes a hidden binding plus one `let` per element.
+    fn parse_let_tuple(&mut self, mutable: bool, span: Span) -> PResult<Vec<Stmt>> {
+        self.expect(Tok::LParen)?;
+        let mut names = Vec::new();
+        while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+            names.push(self.expect_ident()?.0);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RParen)?;
+        self.expect(Tok::Eq)?;
+        let init = self.parse_expr()?;
+        self.expect(Tok::Semi)?;
+        let tmp = format!("__tuple_let_{}", self.desugar_counter);
+        self.desugar_counter += 1;
+        let tmp = tmp.as_str();
+        let mut stmts = vec![Stmt {
+            kind: StmtKind::Let { name: tmp.to_string(), ty: None, mutable: false, init },
+            span,
+        }];
+        for (i, name) in names.iter().enumerate() {
+            let elem = Expr {
+                kind: ExprKind::Field(Box::new(Expr { kind: ExprKind::Var(tmp.to_string()), span }), i.to_string()),
+                span,
+            };
+            stmts.push(Stmt {
+                kind: StmtKind::Let { name: name.clone(), ty: None, mutable, init: elem },
+                span,
+            });
+        }
+        Ok(stmts)
     }
 
     pub fn parse_expr(&mut self) -> PResult<Expr> {
@@ -740,7 +807,13 @@ impl Parser {
                 }
                 Tok::Dot => {
                     self.bump();
-                    let (name, _) = self.expect_ident()?;
+                    let name = match self.peek().clone() {
+                        Tok::Int(n) if n >= 0 => {
+                            self.bump();
+                            n.to_string()
+                        }
+                        _ => self.expect_ident()?.0,
+                    };
                     if self.at(&Tok::LParen) {
                         self.bump();
                         let mut args = Vec::new();
@@ -860,9 +933,20 @@ impl Parser {
             }
             Tok::LParen => {
                 self.bump();
-                let e = self.parse_expr()?;
+                let first = self.parse_expr()?;
+                if self.eat(&Tok::Comma) {
+                    let mut items = vec![first];
+                    while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+                        items.push(self.parse_expr()?);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(Tok::RParen)?;
+                    return Ok(Expr { kind: ExprKind::TupleLit(items), span });
+                }
                 self.expect(Tok::RParen)?;
-                Ok(e)
+                Ok(first)
             }
             Tok::Pipe | Tok::PipePipe => {
                 let mut params = Vec::new();

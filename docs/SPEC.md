@@ -219,7 +219,26 @@ types, since `impl` is restricted to them.
 Names are capitalised by convention for structs; a struct literal `Point { x: 1, y: 2 }`
 is recognised when an identifier is followed by `{` and starts uppercase.
 
-## 9. Closures
+## 9. Tuples
+
+```krait
+fn divmod(a: i64, b: i64) -> (i64, i64) {
+    return (a / b, a % b);
+}
+
+fn main() {
+    let (q, r) = divmod(17, 5);   // destructuring
+    let t = (true, 2.5);
+    println(t.0);
+    println(q);
+}
+```
+
+Tuples group values of any types, accessed with `.0`, `.1`, ... and
+destructured with `let (a, b) = e;` (each name may be made mutable with
+`let mut (a, b) = e;`). A one-element parenthesised type is just that type.
+
+## 10. Closures
 
 ```krait
 fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }
@@ -241,7 +260,7 @@ fn main() {
   Calling `f(x)` where `f` is a variable of function type is an indirect call.
 - There is no trait-object-style dynamic dispatch: closures are concrete values.
 
-## 10. Expressions
+## 11. Expressions
 
 Precedence, loosest first:
 
@@ -261,7 +280,7 @@ literal count `N`.
 `&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
 by zero and `i64::MIN / -1` are runtime errors.
 
-## 11. Statements
+## 12. Statements
 
 ```
 let [mut] name [: T] = expr;
@@ -286,7 +305,7 @@ the loop, and the loop is a candidate for parallelization like any other.
 `if`/`while` conditions must be `bool`. A function whose return type is not `()`
 must return on every control path (checked structurally on the last statement).
 
-## 12. Ownership
+## 13. Ownership
 
 Values of struct and array type have move semantics:
 
@@ -300,7 +319,7 @@ Values of struct and array type have move semantics:
 
 There are no references, lifetimes or borrows yet: pass-by-value and moves only.
 
-## 13. Contracts
+## 14. Contracts
 
 ```
 fn f(x: i64) -> i64
@@ -320,7 +339,7 @@ fn f(x: i64) -> i64
 - `krait run --no-check` skips runtime contract checks.
 - A violated contract is a runtime error and exits with status 2.
 
-## 14. Builtins
+## 15. Builtins
 
 | Call | Type | Notes |
 |---|---|---|
@@ -336,7 +355,7 @@ Printing: integers in decimal, booleans as `true`/`false`, strings as their
 raw bytes, and floats with exactly six fractional digits (as C's `%.6f`).
 Both backends print identically by construction.
 
-## 15. Targets
+## 16. Targets
 
 `krait build --target <triple>` selects the target architecture. Because the
 backend emits C, targets are exactly those the C compiler supports:
@@ -352,7 +371,7 @@ Unknown triples are rejected. `CC` may include flags (`CC="cc -arch x86_64"`).
 Cross-compiling to Linux from macOS additionally needs the target's C
 toolchain and sysroot installed.
 
-## 16. Language server
+## 17. Language server
 
 `krait lsp` speaks the Language Server Protocol over stdio: full document
 sync, `textDocument/publishDiagnostics`, `textDocument/hover` (the declaration's
@@ -360,21 +379,21 @@ signature) and `textDocument/definition` (the declaration's location) for
 top-level items, plus `initialize`, `shutdown` and `exit`. Positions use LSP's
 0-based lines and characters counted in chars.
 
-## 17. Watching
+## 18. Watching
 
 `krait check --watch file.kr` re-checks the file whenever it changes and
 reports each check's duration and the edit-to-diagnostic latency. It exits
 when `--max-checks N` checks have run (used by the test suite) or on
 interrupt.
 
-## 18. Formatting
+## 19. Formatting
 
 `krait fmt file.kr` prints a canonically formatted program; `--write` rewrites
 the file. Formatting is idempotent and never changes behaviour (both are
 property-tested). Comments are preserved by re-attaching them to the following
 node, so their exact placement may shift.
 
-## 19. Backends
+## 20. Backends
 
 There are two, and they must agree:
 
@@ -461,7 +480,7 @@ arguments because they may reallocate.
 
 Heap memory is currently never freed: there is no destructor or `drop` yet.
 
-## 20. Error model
+## 21. Error model
 
 - Compile errors (lex, parse, check) print
   `error[CODE]: ... --> file:line:col` with the source line, and exit with
@@ -477,7 +496,7 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
   byte), in both the interpreter and native builds; a unit `main` exits 0. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
-## 21. Not implemented yet
+## 22. Not implemented yet
 
 Stored references and lifetimes, pointer types, traits,
 closures, `for` loops, concurrency in the language, FFI, printing aggregates

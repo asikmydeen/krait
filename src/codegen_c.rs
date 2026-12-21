@@ -77,6 +77,17 @@ impl TypeRegistry {
                 self.add(name.clone(), code, vec![ec]);
                 name
             }
+            Type::Tuple(items) => {
+                let fields: Vec<String> = items.iter().map(|t| self.ctype(t)).collect();
+                let name = format!("krait_tup_{}", mangle(&t.to_string()));
+                let mut body = String::new();
+                for (i, f) in fields.iter().enumerate() {
+                    let _ = writeln!(body, "    {} f{};", f, i);
+                }
+                let code = format!("typedef struct {{\n{}}} {};", body, name);
+                self.add(name.clone(), code, fields);
+                name
+            }
             Type::Fn(params, ret) => {
                 let rc = self.ctype(ret);
                 let pcs: Vec<String> = params.iter().map(|p| self.ctype(p)).collect();
@@ -678,6 +689,11 @@ fn collect_calls_expr(e: &Expr, out: &mut Vec<String>) {
             collect_calls_expr(inner, out)
         }
         ExprKind::Borrow(inner, _) => collect_calls_expr(inner, out),
+        ExprKind::TupleLit(items) => {
+            for t in items {
+                collect_calls_expr(t, out);
+            }
+        }
         ExprKind::MethodCall(base, _, args) => {
             collect_calls_expr(base, out);
             for a in args {
@@ -1009,6 +1025,7 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Borrow(x, m) => Type::Ref(Box::new(self.type_of(x)), *m),
+            ExprKind::TupleLit(items) => Type::Tuple(items.iter().map(|e| self.type_of(e)).collect()),
             ExprKind::Closure(cl) => {
                 Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()))
             }
@@ -1109,6 +1126,11 @@ impl<'a> CGen<'a> {
                     .get(&n)
                     .and_then(|fs| fs.iter().find(|(f, _)| f == field))
                     .map(|(_, t)| t.clone())
+                    .unwrap_or(Type::Never),
+                Type::Tuple(items) => field
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| items.get(i).cloned())
                     .unwrap_or(Type::Never),
                 _ => Type::Never,
             },
@@ -1576,15 +1598,14 @@ impl<'a> CGen<'a> {
                 ))
             }
             ExprKind::Field(base, field) => {
-                let raw = match self.type_of(base) {
-                    Type::Named(n) => self.extern_structs.contains(&n),
-                    _ => false,
-                };
+                let bt = self.type_of(base);
                 let base_code = self.lvalue(base)?;
-                if raw {
-                    Ok(format!("({}).{}", base_code, field))
-                } else {
-                    Ok(format!("({}).v_{}", base_code, field))
+                match bt {
+                    Type::Tuple(_) => Ok(format!("({}).f{}", base_code, field)),
+                    Type::Named(n) if self.extern_structs.contains(&n) => {
+                        Ok(format!("({}).{}", base_code, field))
+                    }
+                    _ => Ok(format!("({}).v_{}", base_code, field)),
                 }
             }
             _ => Err(format!("invalid assignment target at line {}", e.span.line)),
@@ -1627,6 +1648,20 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Borrow(place, _) => format!("(&{})", self.lvalue(place)?),
+            ExprKind::TupleLit(items) => {
+                let ct = self.reg.ctype(&t);
+                let mut parts = Vec::new();
+                for (i, it) in items.iter().enumerate() {
+                    let et = self.type_of(it);
+                    let want = match &t {
+                        Type::Tuple(ts) => ts.get(i).cloned().unwrap_or(Type::Never),
+                        _ => Type::Never,
+                    };
+                    let c = self.expr(it, Some(&want))?;
+                    parts.push(format!(".f{} = {}", i, self.coerce(c, &et, &want)));
+                }
+                format!("({}){{ {} }}", ct, parts.join(", "))
+            }
             ExprKind::Closure(cl) => self.closure_expr(cl)?,
             ExprKind::CallValue(callee, args) => {
                 let ft = self.type_of(callee);
@@ -2481,7 +2516,7 @@ impl<'a> CGen<'a> {
             Type::CStr => Ok(format!("fputs(({}).ptr, stdout)", code)),
             Type::Ptr => Ok(format!("printf(\"%p\", {})", code)),
             Type::Unit => Ok("printf(\"()\")".to_string()),
-            Type::Array(..) | Type::Named(_) => {
+            Type::Array(..) | Type::Named(_) | Type::Tuple(_) => {
                 let f = self.render_fn(t)?;
                 Ok(format!("{}({})", f, code))
             }
@@ -2508,6 +2543,17 @@ impl<'a> CGen<'a> {
         let ct = self.reg.ctype(t);
         let mut body = format!("static void {}({} v) {{\n", name, ct);
         match t {
+            Type::Tuple(items) => {
+                body.push_str("    printf(\"(\");\n");
+                for (i, it) in items.iter().enumerate() {
+                    if i > 0 {
+                        body.push_str("    printf(\", \");\n");
+                    }
+                    let c = self.print_stmt(it, &format!("v.f{}", i))?;
+                    let _ = writeln!(body, "    {};", c);
+                }
+                body.push_str("    printf(\")\") ;\n");
+            }
             Type::Array(elem, n) => {
                 body.push_str("    printf(\"[\");\n");
                 let _ = writeln!(body, "    for (int64_t i = 0; i < {}; i++) {{", n);
@@ -2614,6 +2660,7 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
         ExprKind::Field(a, _) | ExprKind::Borrow(a, _) => expr_mentions(a, name),
         ExprKind::MethodCall(base, _, args) => expr_mentions(base, name) || args.iter().any(|a| expr_mentions(a, name)),
+        ExprKind::TupleLit(items) => items.iter().any(|a| expr_mentions(a, name)),
         // A closure may capture `name`; be conservative.
         ExprKind::Closure(cl) => crate::ast::free_vars(&cl.body, &cl.params).iter().any(|n| n == name),
         ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| expr_mentions(a, name)),
@@ -2705,6 +2752,11 @@ impl<'a> CGen<'a> {
             ExprKind::CallValue(callee, args) => {
                 self.count_reads(callee, facts);
                 for a in args {
+                    self.count_reads(a, facts);
+                }
+            }
+            ExprKind::TupleLit(items) => {
+                for a in items {
                     self.count_reads(a, facts);
                 }
             }

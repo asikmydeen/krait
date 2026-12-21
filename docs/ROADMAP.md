@@ -273,6 +273,9 @@ Progress:
 - `exec(cmd)` / `exec_status(cmd)` for running subprocesses, plus `assert` and
   `stdin_read_all`.
 
+- Tuples: `(i64, bool)` types, `(a, b)` literals, `.0` access and
+  `let (a, b) = e;` destructuring.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

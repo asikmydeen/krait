@@ -466,6 +466,11 @@ impl<'a> Rewriter<'a> {
                 }
                 self.rewrite_type(ret);
             }
+            Type::Tuple(items) => {
+                for t in items {
+                    self.rewrite_type(t);
+                }
+            }
             _ => {}
         }
     }
@@ -578,6 +583,11 @@ impl<'a> Rewriter<'a> {
                 self.rewrite_expr(base);
                 for a in args {
                     self.rewrite_expr(a);
+                }
+            }
+            ExprKind::TupleLit(items) => {
+                for t in items {
+                    self.rewrite_expr(t);
                 }
             }
             ExprKind::CallValue(callee, args) => {

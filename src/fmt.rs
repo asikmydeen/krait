@@ -420,6 +420,10 @@ impl Formatter {
                 (10, format!("[{}]", es.join(", ")))
             }
             ExprKind::ArrayRepeat(el, n) => (10, format!("[{}; {}]", self.expr(el, 0), n)),
+            ExprKind::TupleLit(items) => {
+                let items: Vec<String> = items.iter().map(|x| self.expr(x, 0)).collect();
+                (10, format!("({})", items.join(", ")))
+            }
             ExprKind::Closure(cl) => {
                 let ps: Vec<String> = cl.params.iter().map(|(n, t)| format!("{}: {}", n, t)).collect();
                 let ret = if cl.ret == Type::Unit { String::new() } else { format!(" -> {}", cl.ret) };

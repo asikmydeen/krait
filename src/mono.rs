@@ -439,6 +439,11 @@ impl<'a> Mono<'a> {
                     self.mono_types_expr(a);
                 }
             }
+            ExprKind::TupleLit(items) => {
+                for t in items {
+                    self.mono_types_expr(t);
+                }
+            }
             ExprKind::Closure(cl) => {
                 for (_, t) in &mut cl.params {
                     self.mono_type(t);
@@ -641,6 +646,11 @@ impl<'a> Mono<'a> {
                     self.expand_expr(a);
                 }
             }
+            ExprKind::TupleLit(items) => {
+                for t in items {
+                    self.expand_expr(t);
+                }
+            }
             ExprKind::Closure(cl) => self.expand_block(&mut cl.body),
             ExprKind::GenericCall(..) => unreachable!(),
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
@@ -655,6 +665,7 @@ fn find_param(t: &Type) -> Option<String> {
         Type::App(_, args) => args.iter().find_map(find_param),
         Type::Ref(inner, _) => find_param(inner),
         Type::Fn(args, ret) => args.iter().find_map(find_param).or_else(|| find_param(ret)),
+        Type::Tuple(items) => items.iter().find_map(find_param),
         _ => None,
     }
 }
@@ -678,6 +689,11 @@ fn subst_type(t: &mut Type, subst: &HashMap<String, Type>) {
                 subst_type(a, subst);
             }
             subst_type(ret, subst);
+        }
+        Type::Tuple(items) => {
+            for t in items {
+                subst_type(t, subst);
+            }
         }
         _ => {}
     }
@@ -780,6 +796,11 @@ fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
             subst_expr(callee, subst);
             for a in args {
                 subst_expr(a, subst);
+            }
+        }
+        ExprKind::TupleLit(items) => {
+            for t in items {
+                subst_expr(t, subst);
             }
         }
         ExprKind::Closure(cl) => {

@@ -39,6 +39,7 @@ pub enum Value {
     CStr(String),
     /// Opaque C pointer.
     Ptr(usize),
+    Tuple(Vec<Value>),
     Unit,
 }
 
@@ -74,6 +75,7 @@ impl Value {
             Value::Buffer(_) => "Buffer",
             Value::CStr(_) => "CStr",
             Value::Ptr(_) => "Ptr",
+            Value::Tuple(_) => "tuple",
             Value::Unit => "()",
         }
     }
@@ -128,6 +130,10 @@ impl Value {
             Value::Closure(_) => "<closure>".to_string(),
             Value::CStr(s) => s.clone(),
             Value::Ptr(p) => format!("0x{:x}", p),
+            Value::Tuple(items) => {
+                let items: Vec<String> = items.iter().map(|v| v.render()).collect();
+                format!("({})", items.join(", "))
+            }
             Value::Buffer(items) => {
                 let items: Vec<String> = items.borrow().iter().map(|v| v.render()).collect();
                 format!("Buffer[{}]", items.join(", "))
@@ -698,6 +704,12 @@ impl<'a> Interp<'a> {
             ExprKind::Field(base, field) => {
                 let base_val = self.lvalue(base, env)?;
                 match base_val {
+                    Value::Tuple(items) => match field.parse::<usize>() {
+                        Ok(i) => items
+                            .get_mut(i)
+                            .ok_or_else(|| self.err(e.span, ErrorKind::Bounds, format!("tuple has no field `{}`", field))),
+                        Err(_) => Err(self.err(e.span, ErrorKind::Type, format!("tuple has no field `{}`", field))),
+                    },
                     Value::Struct(_, fields) => fields
                         .iter_mut()
                         .find(|(k, _)| k == field)
@@ -927,6 +939,12 @@ impl<'a> Interp<'a> {
                 if is_place(base) && !self.root_is_ref(base, env) {
                     let container = self.lvalue(base, env)?;
                     return match container {
+                        Value::Tuple(items) => match field.parse::<usize>() {
+                            Ok(i) => items.get(i).cloned().ok_or_else(|| {
+                                self.err(e.span, ErrorKind::Bounds, format!("tuple has no field `{}`", field))
+                            }),
+                            Err(_) => Err(self.err(e.span, ErrorKind::Type, format!("tuple has no field `{}`", field))),
+                        },
                         Value::Struct(_, fields) => fields
                             .iter()
                             .find(|(k, _)| k == field)
@@ -986,6 +1004,13 @@ impl<'a> Interp<'a> {
                     out.push(self.eval(el, env)?);
                 }
                 Ok(Value::Array(out))
+            }
+            ExprKind::TupleLit(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for it in items {
+                    out.push(self.eval(it, env)?);
+                }
+                Ok(Value::Tuple(out))
             }
         }
     }

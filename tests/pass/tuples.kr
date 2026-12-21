@@ -1,0 +1,36 @@
+fn divmod(a: i64, b: i64) -> (i64, i64) {
+    return (a / b, a % b);
+}
+
+fn stats(a: [i64; 4]) -> (i64, i64) {
+    let mut lo = a[0];
+    let mut hi = a[0];
+    for x in a {
+        if x < lo {
+            lo = x;
+        }
+        if x > hi {
+            hi = x;
+        }
+    }
+    return (lo, hi);
+}
+
+fn main() {
+    let (q, r) = divmod(17, 5);
+    println(q);
+    println(r);
+
+    let t = stats([3, 9, -2, 7]);
+    println(t.0);
+    println(t.1);
+
+    let (lo, hi) = stats([1, 1, 1, 1]);
+    println(lo + hi);
+
+    let pair = (true, 2.5);
+    println(pair.0);
+    println(pair.1);
+
+    println(divmod(10, 3));
+}

@@ -43,6 +43,8 @@ pub enum Type {
     Ref(Box<Type>, bool),
     /// `fn(A, B) -> C`
     Fn(Vec<Type>, Box<Type>),
+    /// `(A, B)`
+    Tuple(Vec<Type>),
     /// Internal: type of an integer literal before it is pinned down.
     IntLit,
     /// Internal: type of a `return`/`break` expression position.
@@ -89,6 +91,10 @@ impl std::fmt::Display for Type {
             Type::Named(n) => write!(f, "{}", n),
             Type::Param(n) => write!(f, "{}", n),
             Type::Ref(inner, m) => write!(f, "&{}{}", if *m { "mut " } else { "" }, inner),
+            Type::Tuple(items) => {
+                let items: Vec<String> = items.iter().map(|t| t.to_string()).collect();
+                write!(f, "({})", items.join(", "))
+            }
             Type::Fn(params, ret) => {
                 let params: Vec<String> = params.iter().map(|t| t.to_string()).collect();
                 write!(f, "fn({}) -> {}", params.join(", "), ret)
@@ -152,6 +158,8 @@ pub enum ExprKind {
     Borrow(Box<Expr>, bool),
     /// `receiver.method(args)`
     MethodCall(Box<Expr>, String, Vec<Expr>),
+    /// `(a, b)`
+    TupleLit(Vec<Expr>),
     /// `|x: i64| -> i64 { ... }`
     Closure(ClosureExpr),
     /// Calling a value of function type: `f(args)` where `f` is not a name.
@@ -393,6 +401,11 @@ fn walk_expr(
             walk_expr(b, bound, out);
         }
         ExprKind::Field(a, _) => walk_expr(a, bound, out),
+        ExprKind::TupleLit(items) => {
+            for t in items {
+                walk_expr(t, bound, out);
+            }
+        }
         ExprKind::StructLit(_, _, fs) => {
             for (_, v) in fs {
                 walk_expr(v, bound, out);

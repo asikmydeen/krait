@@ -191,6 +191,13 @@ impl<'a> FnCtx<'a> {
                             Type::Never
                         }
                     },
+                    Type::Tuple(items) => match field.parse::<usize>() {
+                        Ok(i) if i < items.len() => items[i].clone(),
+                        _ => {
+                            self.err(e.span, format!("tuple has no field `{}`", field));
+                            Type::Never
+                        }
+                    },
                     Type::Never => Type::Never,
                     other => {
                         self.err(e.span, format!("cannot access field `{}` on `{}`", field, other));
@@ -358,6 +365,13 @@ impl<'a> FnCtx<'a> {
                             }
                         }
                     }
+                    Type::Tuple(items) => match field.parse::<usize>() {
+                        Ok(i) if i < items.len() => items[i].clone(),
+                        _ => {
+                            self.err(e.span, format!("tuple has no field `{}`", field));
+                            Type::Never
+                        }
+                    },
                     Type::Never => Type::Never,
                     other => {
                         self.err(e.span, format!("cannot access field `{}` on `{}`", field, other));
@@ -465,6 +479,7 @@ impl<'a> FnCtx<'a> {
                 }
                 ty.clone()
             }
+            ExprKind::TupleLit(items) => Type::Tuple(items.iter().map(|e| self.expr(e)).collect()),
             ExprKind::ArrayLit(elems) => {
                 if elems.is_empty() {
                     self.err(e.span, "empty array literal needs a type annotation".to_string());
@@ -1320,6 +1335,7 @@ pub fn always_returns(b: &Block) -> bool {
 pub fn is_copy(t: &Type) -> bool {
     match t {
         Type::Ref(_, _) => true,
+        Type::Tuple(items) => items.iter().all(is_copy),
         Type::Array(elem, _) => is_copy(elem),
         Type::Named(_) => false,
         Type::String => false,
@@ -1756,6 +1772,10 @@ pub fn expr_source(e: &Expr) -> String {
             format!("{} {{ {} }}", n, fs.join(", "))
         }
         ExprKind::ArrayRepeat(elem, n) => format!("[{}; {}]", expr_source(elem), n),
+        ExprKind::TupleLit(items) => {
+            let items: Vec<String> = items.iter().map(expr_source).collect();
+            format!("({})", items.join(", "))
+        }
         ExprKind::Closure(cl) => {
             let params: Vec<String> = cl.params.iter().map(|(n, t)| format!("{}: {}", n, t)).collect();
             format!("|{}| -> {} {{ ... }}", params.join(", "), cl.ret)
