@@ -240,8 +240,9 @@ Progress:
 
 - A random-program differential fuzzer (tests/fuzz.py): generates terminating,
   non-trapping programs (arithmetic, loops, arrays, structs, `&mut` references,
-  enums with `match`, closures, heap strings) and requires the interpreter and
-  the C backend to agree. A short run is part of tests/run.sh; ~550 programs
+  enums with `match`, closures, heap strings, local `&mut` bindings,
+  heap buffers) and requires the interpreter and
+  the C backend to agree. A short run is part of tests/run.sh; ~710 programs
   across seeds found no mismatch.
 
 ## Blocked items (this environment)

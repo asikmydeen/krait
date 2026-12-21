@@ -155,6 +155,50 @@ def gen_string_program(rng):
     return "\n".join(lines) + "\n"
 
 
+def gen_ref_program(rng):
+    """A local &mut binding: writes go through the cell and back."""
+    lines = [
+        "fn main() {",
+        "    let mut x = %d;" % rng.randint(0, 5),
+        "    let mut i = 0;",
+        "    while i < %d {" % rng.randint(1, 5),
+        "        {",
+        "            let mut r = &mut x;",
+        "            r = r + i;",
+        "            r = r * 2;",
+        "        }",
+        "        i = i + 1;",
+        "    }",
+        "    println(x);",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def gen_buffer_program(rng):
+    """Heap buffer writes and reads."""
+    n = rng.randint(1, 5)
+    lines = [
+        "fn main() {",
+        "    let b = buffer_filled(%d, %d);" % (n, rng.randint(0, 3)),
+        "    let mut i = 0;",
+        "    while i < %d {" % n,
+        "        buffer_set(b, i, i * %d);" % rng.randint(1, 4),
+        "        i = i + 1;",
+        "    }",
+        "    let mut total = 0;",
+        "    let mut j = 0;",
+        "    while j < %d {" % n,
+        "        total = total + buffer_get(b, j);",
+        "        j = j + 1;",
+        "    }",
+        "    println(total);",
+        "    println(buffer_len(b));",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def gen_program(rng):
     roll = rng.random()
     if roll < 0.25:
@@ -165,6 +209,10 @@ def gen_program(rng):
         return gen_closure_program(rng)
     if roll < 0.75:
         return gen_string_program(rng)
+    if roll < 0.85:
+        return gen_ref_program(rng)
+    if roll < 0.95:
+        return gen_buffer_program(rng)
     n = rng.randint(1, 6)
     lines = ["fn main() {"]
     lines.append("    let mut acc = %d;" % rng.randint(0, 5))
