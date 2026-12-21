@@ -62,6 +62,8 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
   `krait check --watch`, `krait new`.
 - **C interop**: `extern fn`, `extern struct`, `CStr`, `Ptr`, callbacks,
   `[link] libs` / `--link`, `--target`/`--static`; sqlite3 bound and run.
+  Rust libraries work through the C ABI (staticlib), and Python/Node.js are
+  runnable as child processes via `std::py` / `std::node`.
 - **Targets**: macOS arm64 native; Linux/aarch64 verified in a container;
   x86_64 builds.
 
@@ -103,8 +105,8 @@ python3 tests/fuzz.py --runs 100     # random differential fuzzing
 python3 tests/prove_fuzz.py --runs 100   # prover soundness fuzzing
 ```
 
-Latest snapshot: `tests/run.sh` passes 322 checks, the Linux container check
-matches 67/67 programs, the differential fuzzer agrees, and the native build is
+Latest snapshot: `tests/run.sh` passes 338 checks, the Linux container check
+matches 70/70 programs, the differential fuzzer agrees, and the native build is
 at hand-written C `-O2` parity (1.0x) with the default checked build except
 `fib` at 1.4x, and faster than C with `--memoize --parallel` (0.1x `fib`, 0.4x
 `mandelbrot`). `krait check` takes about 2.5 ms.

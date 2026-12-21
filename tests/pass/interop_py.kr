@@ -1,0 +1,11 @@
+mod std;
+
+fn main() {
+    let out = std::py::run("import json; print(json.dumps({\"a\": 1, \"b\": [2, 3]}))");
+    println(str_trim(out));
+    let quoted = std::py::run("print(\"it's ok\")");
+    println(str_trim(quoted));
+    let echoed = std::py::run_with_input("import sys; print(sys.stdin.read().upper())", str_from("hello from krait"));
+    println(str_trim(echoed));
+    println(exec_status("python3 -c 'import sys; sys.exit(3)'"));
+}

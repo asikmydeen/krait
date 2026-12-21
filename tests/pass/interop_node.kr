@@ -1,0 +1,10 @@
+mod std;
+
+fn main() {
+    let out = std::node::run("console.log(JSON.stringify({a: 1, b: [2, 3]}))");
+    println(str_trim(out));
+    let quoted = std::node::run("console.log(\"it's ok\")");
+    println(str_trim(quoted));
+    let echoed = std::node::run_with_input("let d=''; process.stdin.on('data', c => d += c); process.stdin.on('end', () => console.log(d.toUpperCase()));", str_from("hello from krait"));
+    println(str_trim(echoed));
+}

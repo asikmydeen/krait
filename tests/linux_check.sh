@@ -34,6 +34,9 @@ done
 # Native-only tests are compared against their recorded output.
 for f in tests/native/*.kr; do
     [ -e "$f" ] || continue
+    if grep -q '^// host-only' "$f"; then
+        continue
+    fi
     name=$(basename "$f" .kr)
     total=$((total + 1))
     "$BIN" build "$f" --emit-c "$WORK/$name.c" -o "$WORK/$name.host" >/dev/null 2>&1

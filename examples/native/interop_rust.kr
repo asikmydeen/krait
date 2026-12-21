@@ -1,0 +1,18 @@
+// Calls a Rust library compiled as a static library through the C ABI.
+//
+// Build the Rust library first:
+//   (cd examples/rustlib && cargo build --release)
+// Then build this program natively (the interpreter cannot call custom externs):
+//   krait build examples/native/interop_rust.kr -o /tmp/interop_rust \
+//       --link krait_rustlib --cc-flags "-Lexamples/rustlib/target/release"
+
+extern fn krait_rust_add(a: i64, b: i64) -> i64;
+extern fn krait_rust_len(s: CStr) -> i64;
+extern fn krait_rust_greeting() -> Ptr;
+
+fn main() {
+    println(krait_rust_add(2, 40));
+    println(krait_rust_len(cstr_from("hello")));
+    let p = krait_rust_greeting();
+    println(ptr_read_str(p));
+}

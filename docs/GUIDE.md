@@ -521,6 +521,8 @@ file argument.
 | `std::set` | a string set: `new()` plus methods insert, remove, contains, len, key_at |
 | `std::result` | `Maybe<T>`, `Result<T, E>`, is_yes, is_ok |
 | `std::json` | flat-object JSON: escape, quote, object, parse (returns a JsonObject) |
+| `std::py` | run Python code in a child process: run, run_with_input, run_file |
+| `std::node` | run Node.js code in a child process: run, run_with_input, run_file |
 | `std::path` | join, basename, dirname, extension |
 | `std::fs` | read_lines, write_lines |
 

@@ -351,6 +351,11 @@ Progress:
   functions, so the `&&`/`||` right-hand side no longer leaks while still
   evaluating only when needed.
 
+- Interop beyond C: Rust (any C-ABI library) via staticlib linking - verified
+  end to end with `examples/rustlib` and `tests/native/rustlib.kr`; Python and
+  Node.js via child-process bridges in `std/py.kr` and `std/node.kr`
+  (`run`, `run_with_input`, `run_file`) with `tests/pass/interop_py.kr` and
+  `tests/pass/interop_node.kr`; documented in `docs/FFI.md`.
 - Documentation set completed: `docs/GUIDE.md` (tutorial), `docs/SPEC.md`
   (language reference), `docs/STDLIB.md` (standard library and builtins),
   `docs/CLI.md` (commands, flags, env vars, exit codes), `docs/FFI.md`

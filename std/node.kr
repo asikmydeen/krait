@@ -1,0 +1,49 @@
+// Running Node.js from Krait: the code runs in a `node` child process and its
+// standard output is returned as a String.
+// Any npm package that child can import
+// can be used from that code.
+//
+// This is process-level interop; it needs `node` on PATH.
+// Both backends use
+// `sh -c`, so they behave the same.
+
+/// Quotes a string for a POSIX shell (single-quote escaping).
+fn shell_quote(s: str) -> String {
+    let mut out = str_from("'");
+    let mut i = 0;
+    let n = len(s);
+    while i < n {
+        let c = str_slice(s, i, i + 1);
+        if str_eq(c, "'") {
+            out = str_concat(out, str_from("'\\''"));
+        } else {
+            out = str_concat(out, c);
+        }
+        i = i + 1;
+    }
+    out = str_concat(out, str_from("'"));
+    return out;
+}
+
+/// Runs JavaScript (`node -e`) and returns its stdout.
+fn run(code: str) -> String {
+    return exec(str_concat(str_from("node -e "), shell_quote(code)));
+}
+
+/// Runs JavaScript with `input` on stdin, returning its stdout.
+fn run_with_input(code: str, input: String) -> String {
+    let path = str_concat(str_from("/tmp/krait_node_"), int_to_str(process_id()));
+    file_write(path, input);
+    let mut cmd = str_from("node -e ");
+    cmd = str_concat(cmd, shell_quote(code));
+    cmd = str_push(cmd, str_from(" < "));
+    cmd = str_push(cmd, path);
+    let out = exec(cmd);
+    remove_file(path);
+    return out;
+}
+
+/// Runs a JavaScript file and returns its stdout.
+fn run_file(path: str) -> String {
+    return exec(str_concat(str_from("node "), shell_quote(path)));
+}

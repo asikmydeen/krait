@@ -1,0 +1,15 @@
+// Calls a Rust library (examples/rustlib) through the C ABI.
+// The harness builds the Rust staticlib with cargo and passes -L via cc-flags.
+// link: krait_rustlib
+// cc-flags: -Lexamples/rustlib/target/release
+// host-only: the Rust staticlib is built on the host, not inside the Linux container
+
+extern fn krait_rust_add(a: i64, b: i64) -> i64;
+extern fn krait_rust_len(s: CStr) -> i64;
+extern fn krait_rust_greeting() -> Ptr;
+
+fn main() {
+    println(krait_rust_add(2, 40));
+    println(krait_rust_len(cstr_from("hello")));
+    println(ptr_read_str(krait_rust_greeting()));
+}

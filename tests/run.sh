@@ -154,16 +154,33 @@ else
     echo "note: cc not found, skipping C backend differential tests"
 fi
 
+# The Rust library example is built (if cargo is available) so that
+# tests/native/rustlib.kr can link against it.
+RUSTLIB_OK=0
+if command -v cargo >/dev/null 2>&1 && [ -f examples/rustlib/Cargo.toml ]; then
+    if cargo build --release --quiet --manifest-path examples/rustlib/Cargo.toml >/dev/null 2>&1 &&
+        [ -f examples/rustlib/target/release/libkrait_rustlib.a ]; then
+        RUSTLIB_OK=1
+    fi
+fi
+
 # Native-only programs (e.g. real C libraries with opaque handles): built and
 # run with the C backend, compared against a recorded .out file, and the
 # interpreter must reject them cleanly.
 for f in tests/native/*.kr; do
     [ -e "$f" ] || continue
-    total=$((total + 1))
     name=$(basename "$f" .kr)
+    if [ "$name" = "rustlib" ] && [ "$RUSTLIB_OK" -ne 1 ]; then
+        continue
+    fi
+    total=$((total + 1))
     links=$(sed -n 's|^// link: *||p' "$f" | tr '\n' ' ')
+    ccflags=$(sed -n 's|^// cc-flags: *||p' "$f" | tr '\n' ' ')
     link_flags=()
     for l in $links; do link_flags+=(--link "$l"); done
+    if [ -n "$ccflags" ]; then
+        link_flags+=(--cc-flags "$ccflags")
+    fi
     # bash 3.2 (macOS) treats an empty array expansion as unbound under `set -u`.
     if [ ${#link_flags[@]} -gt 0 ]; then
         "$BIN" build "$f" -o "$TMP/$name" "${link_flags[@]}" >/dev/null 2>&1

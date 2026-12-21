@@ -238,6 +238,101 @@ Any other extern function is a clear run-time error in the interpreter
 (`extern function ... is not available in the interpreter`) and works only in
 native builds.
 
+## Using Rust, Python and Node.js libraries
+
+Krait cannot import Rust crates, Python modules or npm packages as native
+Krait modules. There are two supported routes:
+
+### Rust (or C++, Zig, Swift, Go) libraries through the C ABI - native
+
+Any Rust crate can be used if you expose the functions you need with the C
+ABI (`#[no_mangle] pub extern "C" fn`). The same applies to C++ with
+`extern "C"`, Zig `export`, Swift `@_cdecl` or Go `//export`.
+
+1. In the Rust crate, set `crate-type = ["staticlib"]` in `Cargo.toml` and
+   export functions:
+
+   ```rust
+   use std::ffi::CStr;
+   use std::os::raw::c_char;
+
+   #[no_mangle]
+   pub extern "C" fn krait_rust_add(a: i64, b: i64) -> i64 {
+       a + b
+   }
+
+   #[no_mangle]
+   pub extern "C" fn krait_rust_len(s: *const c_char) -> i64 {
+       if s.is_null() { return -1; }
+       unsafe { CStr::from_ptr(s) }.to_bytes().len() as i64
+   }
+   ```
+
+2. Build it: `cargo build --release` produces
+   `target/release/libkrait_rustlib.a`.
+
+3. Declare the functions in Krait and call them:
+
+   ```krait
+   extern fn krait_rust_add(a: i64, b: i64) -> i64;
+   extern fn krait_rust_len(s: CStr) -> i64;
+
+   fn main() {
+       println(krait_rust_add(2, 40));
+       println(krait_rust_len(cstr_from("hello")));
+   }
+   ```
+
+4. Link the static library and pass its directory:
+
+   ```sh
+   krait build app.kr -o app \
+       --link krait_rustlib \
+       --cc-flags "-Lexamples/rustlib/target/release"
+   ./app
+   ```
+
+The repository has a complete working example: `examples/rustlib` (the Rust
+crate) and `examples/native/interop_rust.kr` (the Krait program), tested as
+`tests/native/rustlib.kr`.
+
+### Python and Node.js - as child processes (both backends)
+
+When you want to use an installed Python module or npm package, run that
+runtime as a child process and exchange text over stdout/stdin.
+The standard library includes two small bridges:
+
+```krait
+mod std;
+
+fn main() {
+    let out = std::py::run("import json; print(json.dumps({\"a\": 1}))");
+    println(str_trim(out));
+
+    let echoed = std::py::run_with_input(
+        "import sys; print(sys.stdin.read().upper())",
+        str_from("hello from krait")
+    );
+    println(str_trim(echoed));
+}
+```
+
+`std::py` (`std/py.kr`) provides:
+
+| Function | Meaning |
+|---|---|
+| `run(code: str) -> String` | run `python3 -c <code>`, return stdout |
+| `run_with_input(code: str, input: String) -> String` | same, with `input` on stdin |
+| `run_file(path: str) -> String` | run `python3 <path>`, return stdout |
+
+`std::node` (`std/node.kr`) provides the same with `node -e` and `node <path>`.
+Both use `sh -c` internally, so they behave identically in the interpreter and
+the native backend.
+They need `python3` / `node` on `PATH`.
+Data crosses as text - `std::json` is a convenient format for flat objects.
+This is process-level interop: it starts a child process per call and does not
+embed the Python or Node runtime in the Krait process.
+
 ## Full working examples in the repository
 
 | File | Shows |

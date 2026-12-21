@@ -209,6 +209,31 @@ fn main() {
 }
 ```
 
+## `std::py` and `std::node`
+
+Process-level bridges to Python and Node.js: the code runs in a child process
+and its stdout is returned. Both modules need the corresponding runtime on
+`PATH` and work identically in the interpreter and the C backend.
+
+| Function | Meaning |
+|---|---|
+| `std::py::run(code: str) -> String` | run `python3 -c <code>`, return stdout |
+| `std::py::run_with_input(code: str, input: String) -> String` | same, with `input` on stdin |
+| `std::py::run_file(path: str) -> String` | run `python3 <path>`, return stdout |
+| `std::node::run(code: str) -> String` | run `node -e <code>`, return stdout |
+| `std::node::run_with_input(code: str, input: String) -> String` | same, with `input` on stdin |
+| `std::node::run_file(path: str) -> String` | run `node <path>`, return stdout |
+| `std::py::shell_quote(s: str) -> String` / `std::node::shell_quote(s: str) -> String` | POSIX single-quote quoting used internally |
+
+```krait
+mod std;
+
+fn main() {
+    let out = std::py::run("print(6 * 7)");
+    println(str_trim(out));
+}
+```
+
 ## Builtin functions
 
 ### Output

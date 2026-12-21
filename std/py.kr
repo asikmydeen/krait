@@ -1,0 +1,49 @@
+// Running Python from Krait: the code runs in a `python3` child process and
+// its standard output is returned as a String.
+// Any Python module that interpreter
+// can import can be used from that code.
+//
+// This is process-level interop; it needs `python3` on PATH.
+// Both backends use
+// `sh -c`, so they behave the same.
+
+/// Quotes a string for a POSIX shell (single-quote escaping).
+fn shell_quote(s: str) -> String {
+    let mut out = str_from("'");
+    let mut i = 0;
+    let n = len(s);
+    while i < n {
+        let c = str_slice(s, i, i + 1);
+        if str_eq(c, "'") {
+            out = str_concat(out, str_from("'\\''"));
+        } else {
+            out = str_concat(out, c);
+        }
+        i = i + 1;
+    }
+    out = str_concat(out, str_from("'"));
+    return out;
+}
+
+/// Runs Python code (`python3 -c`) and returns its stdout.
+fn run(code: str) -> String {
+    return exec(str_concat(str_from("python3 -c "), shell_quote(code)));
+}
+
+/// Runs Python code with `input` on stdin, returning its stdout.
+fn run_with_input(code: str, input: String) -> String {
+    let path = str_concat(str_from("/tmp/krait_py_"), int_to_str(process_id()));
+    file_write(path, input);
+    let mut cmd = str_from("python3 -c ");
+    cmd = str_concat(cmd, shell_quote(code));
+    cmd = str_push(cmd, str_from(" < "));
+    cmd = str_push(cmd, path);
+    let out = exec(cmd);
+    remove_file(path);
+    return out;
+}
+
+/// Runs a Python file and returns its stdout.
+fn run_file(path: str) -> String {
+    return exec(str_concat(str_from("python3 "), shell_quote(path)));
+}
