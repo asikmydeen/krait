@@ -998,6 +998,9 @@ impl<'a> CGen<'a> {
         if from == to {
             return code;
         }
+        if matches!(to, Type::Str) && matches!(from, Type::String) {
+            return format!("((krait_str){{ ({0}).ptr, ({0}).len }})", code);
+        }
         if to.is_float() && from.is_integer() {
             return format!("((double)({}))", code);
         }
@@ -1770,7 +1773,7 @@ impl<'a> CGen<'a> {
                 Ok(format!("krait_buf_set_{}(&{}, {}, {}, \"{}\", {})", m, place, i, v, f, span.line))
             }
             "cstr_from" => {
-                let c = self.expr(&args[0], Some(&Type::Str))?;
+                let c = self.expr_str(&args[0])?;
                 Ok(format!("krait_cstring_from(({c}).ptr, ({c}).len)", c = c))
             }
             "cstr_from_string" => {
@@ -1813,7 +1816,7 @@ impl<'a> CGen<'a> {
             }
             "str_push" => {
                 let a = self.expr(&args[0], Some(&Type::String))?;
-                let b = self.expr(&args[1], Some(&Type::Str))?;
+                let b = self.expr_str(&args[1])?;
                 Ok(format!("krait_string_push({}, ({1}).ptr, ({1}).len)", a, b))
             }
             "str_concat" => {
@@ -1834,12 +1837,12 @@ impl<'a> CGen<'a> {
             }
             "str_find" => {
                 let a = self.expr(&args[0], Some(&Type::String))?;
-                let b = self.expr(&args[1], Some(&Type::Str))?;
+                let b = self.expr_str(&args[1])?;
                 Ok(format!("krait_string_find({}, {})", a, b))
             }
             "str_contains" => {
                 let a = self.expr(&args[0], Some(&Type::String))?;
-                let b = self.expr(&args[1], Some(&Type::Str))?;
+                let b = self.expr_str(&args[1])?;
                 Ok(format!("(krait_string_find({}, {}) >= 0)", a, b))
             }
             "str_eq" => {
@@ -2073,6 +2076,12 @@ impl<'a> CGen<'a> {
                 Ok(self.coerce(c, &at, pt))
             }
         }
+    }
+
+    fn expr_str(&mut self, e: &'a Expr) -> Result<String, String> {
+        let t = self.type_of(e);
+        let c = self.expr(e, Some(&Type::Str))?;
+        Ok(self.coerce(c, &t, &Type::Str))
     }
 
     fn indirect_call(

@@ -1333,6 +1333,11 @@ fn compatible(a: &Type, b: &Type) -> bool {
     if let (Type::Ref(ai, _), Type::Ref(bi, false)) = (a, b) {
         return compatible(ai, bi);
     }
+    // An owned String can be used where a borrowed str is expected: the
+    // callee only reads it, and it cannot outlive the call.
+    if matches!((a, b), (Type::String, Type::Str)) {
+        return true;
+    }
     match (a, b) {
         (Type::Never, _) | (_, Type::Never) => true,
         (Type::IntLit, t) => t.is_numeric(),

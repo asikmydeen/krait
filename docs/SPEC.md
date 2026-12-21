@@ -430,6 +430,9 @@ growable, heap-allocated string with move semantics.
 | `buffer_ptr(b)` | `Ptr` to a `Buffer`'s first element |
 | `format(template, args)` | `String` - `{}` is replaced in order from an array of `String`; `{{` and `}}` are literal braces |
 
+A `String` may be passed where a `str` is expected (the callee only reads it
+and cannot store it), so `str_find(s, "x")` works with `s: String`.
+
 Read-only builtin arguments are borrowed, not moved: `println(s)` and
 `str_len(s)` leave `s` usable. `str_push` and `str_concat` consume their
 arguments because they may reallocate.

@@ -1,0 +1,13 @@
+// A String can be passed where a str is expected.
+fn main() {
+    let s = str_from("hello world");
+    println(str_find(s, "world"));
+    println(str_contains(s, "hello"));
+    let n = str_from("hello");
+    println(str_find(s, str_slice(n, 0, 5)));
+    println(cstr_from(s));
+    let mut t = str_new();
+    t = str_push(t, s);
+    println(t);
+    println(str_len(s));
+}

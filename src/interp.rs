@@ -281,6 +281,23 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
     Some(Ok(Value::Float(r)))
 }
 
+/// A `String` passed where a `str` is expected is viewed as a `str`.
+/// Only the read-only `str` parameters are listed.
+fn coerce_str_args(name: &str, vals: &mut [Value]) {
+    let positions: &[usize] = match name {
+        "str_push" => &[1],
+        "str_find" | "str_contains" => &[1],
+        "str_from" | "cstr_from" => &[0],
+        _ => &[],
+    };
+    for &i in positions {
+        if let Some(Value::OwnedStr(s)) = vals.get(i) {
+            let s = s.clone();
+            vals[i] = Value::Str(s);
+        }
+    }
+}
+
 fn unwrap_buffer(v: &Value) -> Option<Rc<RefCell<Vec<Value>>>> {
     match v {
         Value::Buffer(b) => Some(b.clone()),
@@ -740,6 +757,7 @@ impl<'a> Interp<'a> {
                         _ => vals.push(self.eval(a, env)?),
                     }
                 }
+                coerce_str_args(name, &mut vals);
                 let result = self.call_or_builtin(name, vals, e.span)?;
                 for (place, cell) in writeback {
                     let v = cell.borrow().clone();
