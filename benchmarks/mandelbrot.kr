@@ -1,0 +1,32 @@
+// Floating-point heavy: 120x120 grid, 50 iterations max.
+fn main() {
+    let w = 120;
+    let h = 120;
+    let max_iter = 50;
+    let mut total = 0;
+    let mut y = 0;
+    while y < h {
+        let mut x = 0;
+        while x < w {
+            let cx = (x as f64) * 3.0 / (w as f64) - 2.0;
+            let cy = (y as f64) * 2.0 / (h as f64) - 1.0;
+            let mut zx = 0.0;
+            let mut zy = 0.0;
+            let mut it = 0;
+            while it < max_iter {
+                let nx = zx * zx - zy * zy + cx;
+                let ny = 2.0 * zx * zy + cy;
+                zx = nx;
+                zy = ny;
+                if zx * zx + zy * zy > 4.0 {
+                    break;
+                }
+                it = it + 1;
+            }
+            total = total + it;
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    println(total);
+}

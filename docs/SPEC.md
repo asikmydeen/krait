@@ -1,0 +1,133 @@
+# Krait language specification (v0.1)
+
+This describes what `krait` implements today. It is a living document: anything
+not listed under "Semantics" is not part of the language yet.
+
+## 1. Program structure
+
+A program is a sequence of items: `fn` declarations and `struct` declarations.
+Declarations are order-independent; a function may call one declared later.
+Exactly one function must be named `main`, and it is the entry point.
+
+```
+program := item*
+item    := fnDecl | structDecl
+```
+
+## 2. Lexical elements
+
+- Identifiers: `[A-Za-z_][A-Za-z0-9_]*`.
+- Line comments: `// ...`.
+- Literals: integers (`42`), floats (`1.5`, requires a digit on both sides of
+  the dot), strings (`"..."` with `\n \t \r \0 \\ \"` escapes), `true`, `false`.
+- Keywords: `fn let mut return if else while struct as requires ensures true
+  false break continue`.
+
+## 3. Types
+
+| Type | Description |
+|---|---|
+| `i8 i16 i32 i64 u8 u16 u32 u64` | integers (stored as 64-bit values) |
+| `f32 f64` | floats (stored as 64-bit) |
+| `bool` | boolean |
+| `str` | string |
+| `[T; N]` | fixed-size array of `N > 0` elements |
+| `Name` | struct type |
+| `()` | unit, the implicit return type |
+
+Names are capitalised by convention for structs; a struct literal `Point { x: 1, y: 2 }`
+is recognised when an identifier is followed by `{` and starts uppercase.
+
+## 4. Expressions
+
+Precedence, loosest first:
+
+1. `||`
+2. `&&`
+3. `== !=`
+4. `< <= > >=`
+5. `+ -`
+6. `* / %`
+7. `as T` (numeric cast)
+8. unary `-` `!`
+9. calls `f(a, b)`, indexing `a[i]`, field access `p.x`
+
+Array literals are `[a, b, c]` and repeat literals are `[value; N]` with a
+literal count `N`.
+
+`&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
+by zero and `i64::MIN / -1` are runtime errors.
+
+## 5. Statements
+
+```
+let [mut] name [: T] = expr;
+lvalue = expr;              // lvalue := var | lvalue[i] | lvalue.field
+expr;
+return [expr];
+if expr block [else (block | ifStmt)]
+while expr block         // break / continue allowed inside
+{ ... }                  // nested block
+```
+
+`if`/`while` conditions must be `bool`. A function whose return type is not `()`
+must return on every control path (checked structurally on the last statement).
+
+## 6. Ownership
+
+Values of struct and array type have move semantics:
+
+- Reading a variable of non-`Copy` type as a value moves it; any later use is a
+  compile error (`use of moved value`).
+- Assigning to a variable re-initialises it.
+- Reading through a place (`a[i]`, `p.x`) does **not** move the container.
+- Primitives, `bool`, `str` and arrays of `Copy` elements are `Copy`.
+- Branches merge conservatively: if any path moved a value, it counts as moved
+  afterwards.
+
+There are no references, lifetimes or borrows yet: pass-by-value and moves only.
+
+## 7. Contracts
+
+```
+fn f(x: i64) -> i64
+    requires { x > 0 }
+    ensures  { result >= x }
+{ ... }
+```
+
+- `requires` is checked on entry, `ensures` on exit with `result` bound to the
+  return value. Both must be `bool`.
+- Contracts may appear in any order and multiple times.
+- `krait contracts file.kr` prints each contract as `proved` (discharged at
+  compile time - currently only constant `true` expressions) or
+  `runtime-checked`.
+- `krait run --no-check` skips runtime contract checks.
+- A violated contract is a runtime error and exits with status 2.
+
+## 8. Builtins
+
+| Call | Type | Notes |
+|---|---|---|
+| `print(v)` | `()` | prints without newline |
+| `println([v])` | `()` | prints with newline |
+| `len(a)` | `u64` | array length or string character count |
+| `sqrt(x) floor(x) sin(x) cos(x)` | `f64` | |
+| `pow(a, b)` | `f64` | |
+| `abs(x)` | numeric | |
+| `min(a, b) max(a, b)` | numeric | |
+
+## 9. Error model
+
+- Compile errors (lex, parse, check) print `error: ... --> file:line:col` and
+  exit with status 1.
+- Runtime errors print `runtime error (kind) in function: ...` with the source
+  position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
+  `overflow`, `contract`, `stack`, `unsupported`.
+
+## 10. Not implemented yet
+
+References and borrows, generics, traits, enums and pattern matching, modules
+and imports, heap allocation, strings beyond literals, closures, `for` loops,
+concurrency, FFI, a native backend (interpreter only so far), and any form of
+static proof of contracts beyond constant evaluation.

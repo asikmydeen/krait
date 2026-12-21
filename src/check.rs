@@ -1,0 +1,888 @@
+//! Type checking, move checking and contract classification for Krait.
+
+use crate::ast::*;
+use std::collections::HashMap;
+
+#[derive(Clone, Debug)]
+pub struct CheckError {
+    pub span: Span,
+    pub msg: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct FnSig {
+    pub params: Vec<Type>,
+    pub ret: Type,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ContractStatus {
+    /// Discharged at compile time (v0: by constant evaluation).
+    Proved,
+    /// Checked when the program runs (always in the interpreter).
+    Runtime,
+}
+
+#[derive(Clone, Debug)]
+pub struct ContractReport {
+    pub span: Span,
+    pub fn_name: String,
+    pub kind: &'static str,
+    pub text: String,
+    pub status: ContractStatus,
+}
+
+#[derive(Clone, Debug)]
+pub struct Checked {
+    pub structs: HashMap<String, Vec<(String, Type)>>,
+    pub fns: HashMap<String, FnSig>,
+    pub main_ret: Type,
+    pub reports: Vec<ContractReport>,
+}
+
+#[derive(Clone)]
+struct VarInfo {
+    ty: Type,
+    moved: bool,
+    mutable: bool,
+}
+
+struct FnCtx<'a> {
+    checked: &'a Checked,
+    scopes: Vec<HashMap<String, VarInfo>>,
+    ret: Type,
+    errors: Vec<CheckError>,
+    in_loop: usize,
+}
+
+impl<'a> FnCtx<'a> {
+    fn err(&mut self, span: Span, msg: impl Into<String>) {
+        self.errors.push(CheckError { span, msg: msg.into() });
+    }
+
+    fn declare(&mut self, name: &str, ty: Type, mutable: bool, span: Span) {
+        let duplicate = self.scopes.last().map(|s| s.contains_key(name)).unwrap_or(false);
+        if duplicate {
+            self.err(span, format!("`{}` is already declared in this scope", name));
+        }
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string(), VarInfo { ty, moved: false, mutable });
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<&VarInfo> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(v) = scope.get(name) {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    fn lookup_mut(&mut self, name: &str) -> Option<&mut VarInfo> {
+        for scope in self.scopes.iter_mut().rev() {
+            if scope.contains_key(name) {
+                return scope.get_mut(name);
+            }
+        }
+        None
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    /// Checks an expression and returns its type.
+    fn expr(&mut self, e: &Expr) -> Type {
+        self.expr_inner(e)
+    }
+
+    /// Checks an expression used as the base of a field access or index.
+    /// Reading through a place borrows it: the base is not moved.
+    fn place_expr(&mut self, e: &Expr) -> Type {
+        match &e.kind {
+            ExprKind::Var(name) => match self.lookup(name).cloned() {
+                Some(v) => {
+                    if v.moved {
+                        self.err(e.span, format!("use of moved value `{}`", name));
+                    }
+                    v.ty
+                }
+                None => {
+                    self.err(e.span, format!("unknown variable `{}`", name));
+                    Type::Never
+                }
+            },
+            ExprKind::Field(base, field) => {
+                let bt = self.place_expr(base);
+                match bt {
+                    Type::Named(n) => match self.checked.structs.get(&n).and_then(|fs| {
+                        fs.iter().find(|(f, _)| f == field).map(|(_, t)| t.clone())
+                    }) {
+                        Some(t) => t,
+                        None => {
+                            self.err(e.span, format!("struct `{}` has no field `{}`", n, field));
+                            Type::Never
+                        }
+                    },
+                    Type::Never => Type::Never,
+                    other => {
+                        self.err(e.span, format!("cannot access field `{}` on `{}`", field, other));
+                        Type::Never
+                    }
+                }
+            }
+            ExprKind::Index(base, idx) => {
+                let bt = self.place_expr(base);
+                let it = self.expr(idx);
+                if !it.is_integer() && it != Type::Never {
+                    self.err(idx.span, format!("array index must be an integer, found `{}`", it));
+                }
+                match bt {
+                    Type::Array(elem, _) => *elem,
+                    Type::Never => Type::Never,
+                    other => {
+                        self.err(e.span, format!("cannot index value of type `{}`", other));
+                        Type::Never
+                    }
+                }
+            }
+            _ => self.expr(e),
+        }
+    }
+
+    fn expr_inner(&mut self, e: &Expr) -> Type {
+        match &e.kind {
+            ExprKind::Int(_) => Type::IntLit,
+            ExprKind::Float(_) => Type::F64,
+            ExprKind::Str(_) => Type::Str,
+            ExprKind::Bool(_) => Type::Bool,
+            ExprKind::Var(name) => match self.lookup(name).cloned() {
+                Some(v) => {
+                    if v.moved {
+                        self.err(e.span, format!("use of moved value `{}`", name));
+                    } else if !is_copy(&v.ty) {
+                        if let Some(info) = self.lookup_mut(name) {
+                            info.moved = true;
+                        }
+                    }
+                    v.ty
+                }
+                None => {
+                    self.err(e.span, format!("unknown variable `{}`", name));
+                    Type::Never
+                }
+            },
+            ExprKind::Unary(op, inner) => {
+                let t = self.expr(inner);
+                match op {
+                    UnOp::Neg => {
+                        if !t.is_numeric() && t != Type::Never {
+                            self.err(e.span, format!("cannot negate value of type `{}`", t));
+                        }
+                        if t == Type::IntLit {
+                            Type::I64
+                        } else {
+                            t
+                        }
+                    }
+                    UnOp::Not => {
+                        if t != Type::Bool && t != Type::Never {
+                            self.err(e.span, format!("cannot apply `!` to `{}`", t));
+                        }
+                        Type::Bool
+                    }
+                }
+            }
+            ExprKind::Binary(op, l, r) => {
+                let lt = self.expr(l);
+                let rt = self.expr(r);
+                match op {
+                    BinOp::And | BinOp::Or => {
+                        if lt != Type::Bool && lt != Type::Never {
+                            self.err(l.span, format!("`{:?}` expects bool, found `{}`", op, lt));
+                        }
+                        if rt != Type::Bool && rt != Type::Never {
+                            self.err(r.span, format!("`{:?}` expects bool, found `{}`", op, rt));
+                        }
+                        Type::Bool
+                    }
+                    BinOp::Eq | BinOp::Ne => {
+                        if !compatible(&lt, &rt) {
+                            self.err(e.span, format!("cannot compare `{}` with `{}`", lt, rt));
+                        }
+                        Type::Bool
+                    }
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        if !(lt.is_numeric() && rt.is_numeric()) && lt != Type::Never && rt != Type::Never {
+                            self.err(e.span, format!("cannot order `{}` and `{}`", lt, rt));
+                        }
+                        Type::Bool
+                    }
+                    _ => {
+                        if !(lt.is_numeric() && rt.is_numeric()) && lt != Type::Never && rt != Type::Never {
+                            self.err(e.span, format!("cannot apply `{:?}` to `{}` and `{}`", op, lt, rt));
+                            return Type::Never;
+                        }
+                        arith_result(&lt, &rt)
+                    }
+                }
+            }
+            ExprKind::Call(name, args) => self.call(name, args, e.span),
+            ExprKind::Index(base, idx) => {
+                let bt = self.place_expr(base);
+                let it = self.expr(idx);
+                if !it.is_integer() && it != Type::Never {
+                    self.err(idx.span, format!("array index must be an integer, found `{}`", it));
+                }
+                match bt {
+                    Type::Array(elem, _) => *elem,
+                    Type::Never => Type::Never,
+                    other => {
+                        self.err(e.span, format!("cannot index value of type `{}`", other));
+                        Type::Never
+                    }
+                }
+            }
+            ExprKind::Field(base, field) => {
+                let bt = self.place_expr(base);
+                match bt {
+                    Type::Named(n) => {
+                        let fields = self.checked.structs.get(&n).cloned();
+                        match fields {
+                            Some(fs) => match fs.iter().find(|(fname, _)| fname == field) {
+                                Some((_, ty)) => ty.clone(),
+                                None => {
+                                    self.err(e.span, format!("struct `{}` has no field `{}`", n, field));
+                                    Type::Never
+                                }
+                            },
+                            None => {
+                                self.err(e.span, format!("unknown struct `{}`", n));
+                                Type::Never
+                            }
+                        }
+                    }
+                    Type::Never => Type::Never,
+                    other => {
+                        self.err(e.span, format!("cannot access field `{}` on `{}`", field, other));
+                        Type::Never
+                    }
+                }
+            }
+            ExprKind::StructLit(name, fields) => {
+                let decl = self.checked.structs.get(name).cloned();
+                match decl {
+                    None => {
+                        self.err(e.span, format!("unknown struct `{}`", name));
+                        Type::Never
+                    }
+                    Some(decl) => {
+                        for (fname, fexpr) in fields {
+                            let ft = self.expr(fexpr);
+                            match decl.iter().find(|(n, _)| n == fname) {
+                                Some((_, ty)) => self.unify(&ft, ty, fexpr.span, "struct field"),
+                                None => self.err(fexpr.span, format!("struct `{}` has no field `{}`", name, fname)),
+                            }
+                        }
+                        for (fname, _) in &decl {
+                            if !fields.iter().any(|(f, _)| f == fname) {
+                                self.err(e.span, format!("missing field `{}` in `{}` literal", fname, name));
+                            }
+                        }
+                        Type::Named(name.clone())
+                    }
+                }
+            }
+            ExprKind::ArrayRepeat(elem, n) => {
+                if *n == 0 {
+                    self.err(e.span, "array repeat count must be at least 1".to_string());
+                }
+                let t = self.expr(elem);
+                let t = if t == Type::IntLit { Type::I64 } else { t };
+                Type::Array(Box::new(t), *n)
+            }
+            ExprKind::Cast(inner, ty) => {
+                let t = self.expr(inner);
+                if !(t.is_numeric() && ty.is_numeric()) && t != Type::Never {
+                    self.err(e.span, format!("cannot cast `{}` to `{}`", t, ty));
+                }
+                ty.clone()
+            }
+            ExprKind::ArrayLit(elems) => {
+                if elems.is_empty() {
+                    self.err(e.span, "empty array literal needs a type annotation".to_string());
+                    return Type::Never;
+                }
+                let first = self.expr(&elems[0]);
+                let mut elem_ty = if first == Type::IntLit { Type::I64 } else { first };
+                for el in &elems[1..] {
+                    let t = self.expr(el);
+                    if !compatible(&t, &elem_ty) {
+                        self.err(el.span, format!("array elements differ: `{}` vs `{}`", t, elem_ty));
+                    }
+                    elem_ty = join(&elem_ty, &t);
+                }
+                Type::Array(Box::new(elem_ty), elems.len())
+            }
+        }
+    }
+
+    fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Type {
+        // Builtins first.
+        match name {
+            "print" | "println" => {
+                for a in args {
+                    self.expr(a);
+                }
+                if name == "println" && args.len() > 1 {
+                    self.err(span, "println takes at most one argument".to_string());
+                }
+                if name == "print" && args.len() != 1 {
+                    self.err(span, "print takes one argument".to_string());
+                }
+                return Type::Unit;
+            }
+            "len" => {
+                if args.len() != 1 {
+                    self.err(span, "len takes one argument".to_string());
+                    return Type::Never;
+                }
+                let t = self.expr(&args[0]);
+                match t {
+                    Type::Array(_, _) => return Type::U64,
+                    Type::Str => return Type::U64,
+                    Type::Never => return Type::Never,
+                    other => {
+                        self.err(args[0].span, format!("len expects an array or str, found `{}`", other));
+                        return Type::Never;
+                    }
+                }
+            }
+            "sqrt" | "floor" | "sin" | "cos" => {
+                if args.len() != 1 {
+                    self.err(span, format!("{} takes one argument", name));
+                    return Type::Never;
+                }
+                let t = self.expr(&args[0]);
+                if !(t.is_numeric() || t == Type::Never) {
+                    self.err(args[0].span, format!("{} expects a number, found `{}`", name, t));
+                }
+                return Type::F64;
+            }
+            "pow" => {
+                if args.len() != 2 {
+                    self.err(span, "pow takes two arguments".to_string());
+                    return Type::Never;
+                }
+                for a in args {
+                    let t = self.expr(a);
+                    if !(t.is_numeric() || t == Type::Never) {
+                        self.err(a.span, format!("pow expects numbers, found `{}`", t));
+                    }
+                }
+                return Type::F64;
+            }
+            "abs" | "min" | "max" => {
+                let want = if name == "abs" { 1 } else { 2 };
+                if args.len() != want {
+                    self.err(span, format!("{} takes {} argument(s)", name, want));
+                    return Type::Never;
+                }
+                let mut t = Type::Never;
+                for a in args {
+                    let at = self.expr(a);
+                    if !(at.is_numeric() || at == Type::Never) {
+                        self.err(a.span, format!("{} expects numbers, found `{}`", name, at));
+                    }
+                    t = join(&t, &at);
+                }
+                return if t == Type::IntLit { Type::I64 } else { t };
+            }
+            _ => {}
+        }
+
+        let sig = self.checked.fns.get(name).cloned();
+        match sig {
+            None => {
+                self.err(span, format!("unknown function `{}`", name));
+                Type::Never
+            }
+            Some(sig) => {
+                if sig.params.len() != args.len() {
+                    self.err(
+                        span,
+                        format!("`{}` expects {} argument(s), found {}", name, sig.params.len(), args.len()),
+                    );
+                }
+                for (i, a) in args.iter().enumerate() {
+                    let at = self.expr(a);
+                    if let Some(pt) = sig.params.get(i) {
+                        self.unify(&at, pt, a.span, &format!("argument {} of `{}`", i + 1, name));
+                    }
+                }
+                sig.ret
+            }
+        }
+    }
+
+    fn unify(&mut self, actual: &Type, expected: &Type, span: Span, what: &str) {
+        if !compatible(actual, expected) {
+            self.err(span, format!("{}: expected `{}`, found `{}`", what, expected, actual));
+        }
+    }
+
+    fn block(&mut self, b: &Block) {
+        self.push_scope();
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+        self.pop_scope();
+    }
+
+    fn stmt(&mut self, s: &Stmt) -> bool {
+        // returns whether this statement always transfers control (return/break/continue)
+        match &s.kind {
+            StmtKind::Let { name, ty, mutable, init } => {
+                let it = self.expr(init);
+                let final_ty = match ty {
+                    Some(declared) => {
+                        self.unify(&it, declared, init.span, &format!("`let {}`", name));
+                        declared.clone()
+                    }
+                    None => {
+                        if it == Type::IntLit {
+                            Type::I64
+                        } else {
+                            it
+                        }
+                    }
+                };
+                self.declare(name, final_ty, *mutable, s.span);
+                false
+            }
+            StmtKind::Assign { target, value } => {
+                let vt = self.expr(value);
+                match &target.kind {
+                    ExprKind::Var(name) => {
+                        let info = self.lookup(name).cloned();
+                        match info {
+                            Some(v) => {
+                                if !v.mutable {
+                                    self.err(s.span, format!("cannot assign to immutable `{}`; declare it with `let mut`", name));
+                                }
+                                self.unify(&vt, &v.ty, value.span, "assignment");
+                                if let Some(i) = self.lookup_mut(name) {
+                                    i.moved = false;
+                                }
+                            }
+                            None => self.err(target.span, format!("unknown variable `{}`", name)),
+                        }
+                    }
+                    ExprKind::Index(base, idx) => {
+                        let bt = self.place_expr(base);
+                        let it = self.expr(idx);
+                        if !it.is_integer() && it != Type::Never {
+                            self.err(idx.span, "array index must be an integer".to_string());
+                        }
+                        match bt {
+                            Type::Array(elem, _) => self.unify(&vt, &elem, value.span, "assignment"),
+                            Type::Never => {}
+                            other => self.err(target.span, format!("cannot index `{}`", other)),
+                        }
+                        self.require_mutable_root(base);
+                    }
+                    ExprKind::Field(base, field) => {
+                        let bt = self.place_expr(base);
+                        let ft = match bt {
+                            Type::Named(n) => self
+                                .checked
+                                .structs
+                                .get(&n)
+                                .and_then(|fs| fs.iter().find(|(f, _)| f == field).map(|(_, t)| t.clone()))
+                                .unwrap_or(Type::Never),
+                            Type::Never => Type::Never,
+                            other => {
+                                self.err(target.span, format!("cannot access field on `{}`", other));
+                                Type::Never
+                            }
+                        };
+                        self.unify(&vt, &ft, value.span, "assignment");
+                        self.require_mutable_root(base);
+                    }
+                    _ => self.err(target.span, "invalid assignment target".to_string()),
+                }
+                false
+            }
+            StmtKind::Expr(e) => {
+                self.expr(e);
+                false
+            }
+            StmtKind::Return(v) => {
+                let t = match v {
+                    Some(e) => self.expr(e),
+                    None => Type::Unit,
+                };
+                let ret = self.ret.clone();
+                self.unify(&t, &ret, s.span, "return");
+                true
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                let ct = self.expr(cond);
+                if ct != Type::Bool && ct != Type::Never {
+                    self.err(cond.span, format!("`if` condition must be bool, found `{}`", ct));
+                }
+                let before = self.scopes.clone();
+                self.block(then_block);
+                let after_then = self.scopes.clone();
+                self.scopes = before.clone();
+                if let Some(eb) = else_block {
+                    self.block(eb);
+                }
+                let after_else = self.scopes.clone();
+                self.scopes = merge_scopes(&before, &after_then, &after_else, else_block.is_some());
+                let then_returns = always_returns(then_block);
+                let else_returns = else_block.as_ref().map(always_returns).unwrap_or(false);
+                then_returns && else_returns
+            }
+            StmtKind::While { cond, body } => {
+                let ct = self.expr(cond);
+                if ct != Type::Bool && ct != Type::Never {
+                    self.err(cond.span, format!("`while` condition must be bool, found `{}`", ct));
+                }
+                let before = self.scopes.clone();
+                self.in_loop += 1;
+                self.block(body);
+                self.in_loop -= 1;
+                let after_body = self.scopes.clone();
+                self.scopes = merge_scopes(&before, &after_body, &before, true);
+                false
+            }
+            StmtKind::Break | StmtKind::Continue => {
+                if self.in_loop == 0 {
+                    self.err(s.span, "`break`/`continue` outside of a loop".to_string());
+                }
+                true
+            }
+            StmtKind::Block(b) => {
+                self.block(b);
+                always_returns(b)
+            }
+        }
+    }
+
+    fn require_mutable_root(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Var(name) => {
+                if let Some(v) = self.lookup(name) {
+                    if !v.mutable {
+                        self.err(e.span, format!("cannot mutate `{}`; declare it with `let mut`", name));
+                    }
+                }
+            }
+            ExprKind::Index(base, _) | ExprKind::Field(base, _) => self.require_mutable_root(base),
+            _ => {}
+        }
+    }
+}
+
+/// Conservative merge after a branch: a variable counts as moved if any path moved it.
+fn merge_scopes(
+    before: &[HashMap<String, VarInfo>],
+    a: &[HashMap<String, VarInfo>],
+    b: &[HashMap<String, VarInfo>],
+    both: bool,
+) -> Vec<HashMap<String, VarInfo>> {
+    let depth = before.len();
+    let mut out = before.to_vec();
+    for d in 0..depth {
+        for (name, info) in out[d].iter_mut() {
+            let moved_a = a.get(d).and_then(|s| s.get(name)).map(|v| v.moved).unwrap_or(info.moved);
+            let moved_b = if both {
+                b.get(d).and_then(|s| s.get(name)).map(|v| v.moved).unwrap_or(info.moved)
+            } else {
+                info.moved
+            };
+            info.moved = info.moved || moved_a || moved_b;
+        }
+    }
+    out
+}
+
+pub fn always_returns(b: &Block) -> bool {
+    match b.stmts.last() {
+        None => false,
+        Some(s) => match &s.kind {
+            StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => true,
+            StmtKind::If { then_block, else_block, .. } => {
+                always_returns(then_block) && else_block.as_ref().map(always_returns).unwrap_or(false)
+            }
+            StmtKind::Block(inner) => always_returns(inner),
+            _ => false,
+        },
+    }
+}
+
+pub fn is_copy(t: &Type) -> bool {
+    match t {
+        Type::Array(elem, _) => is_copy(elem),
+        Type::Named(_) => false,
+        Type::Never | Type::IntLit => true,
+        _ => true,
+    }
+}
+
+fn compatible(a: &Type, b: &Type) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a, b) {
+        (Type::Never, _) | (_, Type::Never) => true,
+        (Type::IntLit, t) => t.is_numeric(),
+        (t, Type::IntLit) => t.is_numeric(),
+        _ => false,
+    }
+}
+
+fn join(a: &Type, b: &Type) -> Type {
+    match (a, b) {
+        (Type::Never, x) | (x, Type::Never) => x.clone(),
+        (Type::IntLit, x) | (x, Type::IntLit) => x.clone(),
+        (Type::F64, _) | (_, Type::F64) => Type::F64,
+        (Type::F32, _) | (_, Type::F32) => Type::F32,
+        (Type::I64, _) | (_, Type::I64) => Type::I64,
+        (Type::U64, _) | (_, Type::U64) => Type::U64,
+        (x, _) => x.clone(),
+    }
+}
+
+fn arith_result(a: &Type, b: &Type) -> Type {
+    let j = join(a, b);
+    if j == Type::IntLit {
+        Type::I64
+    } else {
+        j
+    }
+}
+
+/// Constant-evaluates a contract expression using only literals.
+/// Returns `Some(true)` when the expression is statically `true`.
+pub fn const_eval(e: &Expr) -> Option<bool> {
+    match &e.kind {
+        ExprKind::Bool(b) => Some(*b),
+        ExprKind::Unary(UnOp::Not, inner) => const_eval(inner).map(|b| !b),
+        ExprKind::Binary(op, l, r) => {
+            let a = const_eval(l)?;
+            let b = const_eval(r)?;
+            match op {
+                BinOp::And => Some(a && b),
+                BinOp::Or => Some(a || b),
+                BinOp::Eq => Some(a == b),
+                BinOp::Ne => Some(a != b),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckError>> {
+    let mut structs: HashMap<String, Vec<(String, Type)>> = HashMap::new();
+    let mut fns: HashMap<String, FnSig> = HashMap::new();
+    let mut errors: Vec<CheckError> = Vec::new();
+
+    for item in &program.items {
+        match item {
+            Item::Struct(s) => {
+                if structs.contains_key(&s.name) {
+                    errors.push(CheckError { span: s.span, msg: format!("duplicate struct `{}`", s.name) });
+                }
+                let mut seen = Vec::new();
+                for (fname, fty) in &s.fields {
+                    if seen.contains(fname) {
+                        errors.push(CheckError {
+                            span: s.span,
+                            msg: format!("duplicate field `{}` in struct `{}`", fname, s.name),
+                        });
+                    }
+                    seen.push(fname.clone());
+                    validate_type(fty, &s.name, s.span, &mut errors);
+                }
+                structs.insert(s.name.clone(), s.fields.clone());
+            }
+            Item::Fn(f) => {
+                let params: Vec<Type> = f.params.iter().map(|(_, t)| t.clone()).collect();
+                if fns.insert(f.name.clone(), FnSig { params, ret: f.ret.clone() }).is_some() {
+                    errors.push(CheckError { span: f.span, msg: format!("duplicate function `{}`", f.name) });
+                }
+            }
+        }
+    }
+
+    // Struct field types may name other structs, so validate after collection.
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            let mut names = Vec::new();
+            for (pname, pty) in &f.params {
+                if names.contains(pname) {
+                    errors.push(CheckError { span: f.span, msg: format!("duplicate parameter `{}`", pname) });
+                }
+                names.push(pname.clone());
+                validate_type(pty, &f.name, f.span, &mut errors);
+            }
+            validate_type(&f.ret, &f.name, f.span, &mut errors);
+        }
+    }
+
+    let mut checked = Checked {
+        structs: structs.clone(),
+        fns: fns.clone(),
+        main_ret: Type::Unit,
+        reports: Vec::new(),
+    };
+
+    let mut has_main = false;
+
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            if f.name == "main" {
+                has_main = true;
+                checked.main_ret = f.ret.clone();
+            }
+            let mut pending_reports: Vec<ContractReport> = Vec::new();
+            let mut ctx = FnCtx {
+                checked: &checked,
+                scopes: vec![HashMap::new()],
+                ret: f.ret.clone(),
+                errors: Vec::new(),
+                in_loop: 0,
+            };
+            for (pname, pty) in &f.params {
+                ctx.declare(pname, pty.clone(), false, f.span);
+            }
+
+            // Contracts: requires sees parameters; ensures also sees `result`.
+            for c in &f.requires {
+                let t = ctx.expr(c);
+                if t != Type::Bool && t != Type::Never {
+                    ctx.err(c.span, format!("`requires` must be bool, found `{}`", t));
+                }
+                pending_reports.push(ContractReport {
+                    span: c.span,
+                    fn_name: f.name.clone(),
+                    kind: "requires",
+                    text: expr_source(c),
+                    status: if const_eval(c) == Some(true) { ContractStatus::Proved } else { ContractStatus::Runtime },
+                });
+                // Re-declare params: checking a contract may have "moved" them.
+                for (pname, pty) in &f.params {
+                    if let Some(v) = ctx.lookup_mut(pname) {
+                        v.moved = false;
+                        let _ = pty;
+                    }
+                }
+            }
+            for c in &f.ensures {
+                ctx.push_scope();
+                ctx.declare("result", f.ret.clone(), false, f.span);
+                let t = ctx.expr(c);
+                if t != Type::Bool && t != Type::Never {
+                    ctx.err(c.span, format!("`ensures` must be bool, found `{}`", t));
+                }
+                ctx.pop_scope();
+                pending_reports.push(ContractReport {
+                    span: c.span,
+                    fn_name: f.name.clone(),
+                    kind: "ensures",
+                    text: expr_source(c),
+                    status: if const_eval(c) == Some(true) { ContractStatus::Proved } else { ContractStatus::Runtime },
+                });
+                for (pname, pty) in &f.params {
+                    if let Some(v) = ctx.lookup_mut(pname) {
+                        v.moved = false;
+                        let _ = pty;
+                    }
+                }
+            }
+
+            ctx.block(&f.body);
+            if f.ret != Type::Unit && !always_returns(&f.body) {
+                ctx.err(f.body.span, format!("function `{}` must return a value of type `{}`", f.name, f.ret));
+            }
+            errors.extend(ctx.errors);
+            checked.reports.extend(pending_reports);
+        }
+    }
+
+    if !has_main {
+        errors.push(CheckError { span: Span::default(), msg: "no `main` function".to_string() });
+    }
+
+    if errors.is_empty() {
+        Ok((checked, errors))
+    } else {
+        Err(errors)
+    }
+}
+
+fn validate_type(t: &Type, owner: &str, span: Span, errors: &mut Vec<CheckError>) {
+    if let Type::Array(elem, n) = t {
+        if *n == 0 {
+            errors.push(CheckError { span, msg: format!("`{}`: zero-length arrays are not supported", owner) });
+        }
+        validate_type(elem, owner, span, errors);
+    }
+}
+
+/// Renders an expression back to source for contract reports.
+pub fn expr_source(e: &Expr) -> String {
+    match &e.kind {
+        ExprKind::Int(n) => n.to_string(),
+        ExprKind::Float(x) => format!("{}", x),
+        ExprKind::Str(s) => format!("{:?}", s),
+        ExprKind::Bool(b) => b.to_string(),
+        ExprKind::Var(n) => n.clone(),
+        ExprKind::Unary(op, inner) => match op {
+            UnOp::Neg => format!("-{}", expr_source(inner)),
+            UnOp::Not => format!("!{}", expr_source(inner)),
+        },
+        ExprKind::Binary(op, l, r) => {
+            let sym = match op {
+                BinOp::Add => "+",
+                BinOp::Sub => "-",
+                BinOp::Mul => "*",
+                BinOp::Div => "/",
+                BinOp::Rem => "%",
+                BinOp::Eq => "==",
+                BinOp::Ne => "!=",
+                BinOp::Lt => "<",
+                BinOp::Le => "<=",
+                BinOp::Gt => ">",
+                BinOp::Ge => ">=",
+                BinOp::And => "&&",
+                BinOp::Or => "||",
+            };
+            format!("{} {} {}", expr_source(l), sym, expr_source(r))
+        }
+        ExprKind::Call(name, args) => {
+            let args: Vec<String> = args.iter().map(expr_source).collect();
+            format!("{}({})", name, args.join(", "))
+        }
+        ExprKind::Index(b, i) => format!("{}[{}]", expr_source(b), expr_source(i)),
+        ExprKind::Field(b, f) => format!("{}.{}", expr_source(b), f),
+        ExprKind::StructLit(n, fs) => {
+            let fs: Vec<String> = fs.iter().map(|(k, v)| format!("{}: {}", k, expr_source(v))).collect();
+            format!("{} {{ {} }}", n, fs.join(", "))
+        }
+        ExprKind::ArrayRepeat(elem, n) => format!("[{}; {}]", expr_source(elem), n),
+        ExprKind::Cast(inner, ty) => format!("{} as {}", expr_source(inner), ty),
+        ExprKind::ArrayLit(es) => {
+            let es: Vec<String> = es.iter().map(expr_source).collect();
+            format!("[{}]", es.join(", "))
+        }
+    }
+}

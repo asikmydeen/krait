@@ -1,0 +1,11 @@
+fn div(a: i64, b: i64) -> i64
+    requires { b != 0 }
+    ensures { result * b <= a }
+{
+    return a / b;
+}
+
+fn main() {
+    println(div(10, 3));
+    println(div(10, 0));
+}

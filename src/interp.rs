@@ -1,0 +1,733 @@
+//! Tree-walking interpreter for Krait.
+//!
+//! This is the semantic reference for the language: it defines what a program
+//! means. Contracts are checked here at every call boundary, and array
+//! indexing is always bounds-checked.
+
+use crate::ast::*;
+use crate::check::Checked;
+use std::collections::HashMap;
+use std::io::Write;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(String),
+    Array(Vec<Value>),
+    Struct(String, Vec<(String, Value)>),
+    Unit,
+}
+
+impl Value {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Value::Int(_) => "integer",
+            Value::Float(_) => "float",
+            Value::Bool(_) => "bool",
+            Value::Str(_) => "str",
+            Value::Array(_) => "array",
+            Value::Struct(..) => "struct",
+            Value::Unit => "()",
+        }
+    }
+
+    fn as_int(&self) -> Option<i64> {
+        match self {
+            Value::Int(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    fn as_num(&self) -> Option<f64> {
+        match self {
+            Value::Int(n) => Some(*n as f64),
+            Value::Float(x) => Some(*x),
+            _ => None,
+        }
+    }
+
+    fn truthy(&self) -> Option<bool> {
+        match self {
+            Value::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+
+    pub fn render(&self) -> String {
+        match self {
+            Value::Int(n) => n.to_string(),
+            Value::Float(x) => {
+                let s = format!("{}", x);
+                if s.contains('.') {
+                    s
+                } else {
+                    format!("{}.0", s)
+                }
+            }
+            Value::Bool(b) => b.to_string(),
+            Value::Str(s) => s.clone(),
+            Value::Array(items) => {
+                let items: Vec<String> = items.iter().map(|v| v.render()).collect();
+                format!("[{}]", items.join(", "))
+            }
+            Value::Struct(name, fields) => {
+                let fields: Vec<String> = fields.iter().map(|(k, v)| format!("{}: {}", k, v.render())).collect();
+                format!("{} {{ {} }}", name, fields.join(", "))
+            }
+            Value::Unit => "()".to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ErrorKind {
+    Type,
+    Bounds,
+    DivZero,
+    Overflow,
+    Contract,
+    StackOverflow,
+    Unsupported,
+}
+
+#[derive(Clone, Debug)]
+pub struct RuntimeError {
+    pub span: Span,
+    pub fn_name: String,
+    pub kind: ErrorKind,
+    pub msg: String,
+}
+
+pub struct RunOptions {
+    pub check_contracts: bool,
+    pub max_depth: usize,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        RunOptions { check_contracts: true, max_depth: 20_000 }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RunStats {
+    pub contract_checks: u64,
+    pub function_calls: u64,
+}
+
+enum Flow {
+    Normal,
+    Return(Value),
+    Break,
+    Continue,
+}
+
+/// One flat slot stack with scope markers. Binding a name never allocates:
+/// names are borrowed from the AST, and scopes are cut back by truncation.
+#[derive(Default)]
+struct Env<'a> {
+    slots: Vec<(&'a str, Value)>,
+}
+
+impl<'a> Env<'a> {
+    fn new() -> Self {
+        Env { slots: Vec::with_capacity(16) }
+    }
+
+    fn mark(&self) -> usize {
+        self.slots.len()
+    }
+
+    fn rewind(&mut self, mark: usize) {
+        self.slots.truncate(mark);
+    }
+
+    fn get(&self, name: &str) -> Option<&Value> {
+        self.slots.iter().rev().find(|(k, _)| *k == name).map(|(_, v)| v)
+    }
+
+    fn insert(&mut self, name: &'a str, v: Value) {
+        self.slots.push((name, v));
+    }
+
+    fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
+        self.slots.iter_mut().rev().find(|(k, _)| *k == name).map(|(_, v)| v)
+    }
+}
+
+fn is_place(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..))
+}
+
+pub struct Interp<'a> {
+    fns: HashMap<String, &'a FnDecl>,
+    structs: HashMap<String, Vec<(String, Type)>>,
+    opts: RunOptions,
+    depth: usize,
+    fn_stack: Vec<&'a str>,
+    stats: RunStats,
+    out: Box<dyn Write>,
+}
+
+impl<'a> Interp<'a> {
+    pub fn new(program: &'a Program, checked: &Checked, opts: RunOptions, out: Box<dyn Write>) -> Self {
+        let mut fns = HashMap::new();
+        for item in &program.items {
+            if let Item::Fn(f) = item {
+                fns.insert(f.name.clone(), f);
+            }
+        }
+        Interp {
+            fns,
+            structs: checked.structs.clone(),
+            opts,
+            depth: 0,
+            fn_stack: Vec::new(),
+            stats: RunStats { contract_checks: 0, function_calls: 0 },
+            out,
+        }
+    }
+
+    pub fn run_main(&mut self) -> Result<(), RuntimeError> {
+        let main = self.fns.get("main").copied().expect("checker guarantees main exists");
+        let span = main.span;
+        let v = self.call("main", Vec::new(), span)?;
+        let _ = v;
+        Ok(())
+    }
+
+    pub fn stats(&self) -> &RunStats {
+        &self.stats
+    }
+
+    pub fn flush(&mut self) {
+        let _ = self.out.flush();
+    }
+
+    fn err(&self, span: Span, kind: ErrorKind, msg: impl Into<String>) -> RuntimeError {
+        RuntimeError {
+            span,
+            fn_name: self.fn_stack.last().map(|s| s.to_string()).unwrap_or_else(|| "<top>".to_string()),
+            kind,
+            msg: msg.into(),
+        }
+    }
+
+    fn call(&mut self, name: &str, args: Vec<Value>, call_span: Span) -> Result<Value, RuntimeError> {
+        if self.depth >= self.opts.max_depth {
+            return Err(self.err(
+                call_span,
+                ErrorKind::StackOverflow,
+                format!("call depth limit ({}) reached while calling `{}`", self.opts.max_depth, name),
+            ));
+        }
+        let decl = match self.fns.get(name).copied() {
+            Some(d) => d,
+            None => {
+                return Err(self.err(call_span, ErrorKind::Unsupported, format!("unknown function `{}`", name)))
+            }
+        };
+        self.stats.function_calls += 1;
+        self.depth += 1;
+        self.fn_stack.push(decl.name.as_str());
+
+        let mut env: Env<'a> = Env::new();
+        for (i, (pname, pty)) in decl.params.iter().enumerate() {
+            let raw = args.get(i).cloned().unwrap_or(Value::Unit);
+            let coerced = self.coerce(raw, pty, call_span)?;
+            env.insert(pname.as_str(), coerced);
+        }
+
+        // `requires` on entry.
+        if self.opts.check_contracts {
+            for c in &decl.requires {
+                self.stats.contract_checks += 1;
+                let v = self.eval(c, &mut env)?;
+                if v.truthy() != Some(true) {
+                    self.depth -= 1;
+                    self.fn_stack.pop();
+                    return Err(self.err(
+                        c.span,
+                        ErrorKind::Contract,
+                        format!(
+                            "precondition violated in `{}`: requires {{ {} }} (evaluated to {})",
+                            name,
+                            crate::check::expr_source(c),
+                            v.render()
+                        ),
+                    ));
+                }
+            }
+        }
+
+        let flow = self.exec_block(&decl.body, &mut env)?;
+        let mut result = match flow {
+            Flow::Return(v) => v,
+            _ => Value::Unit,
+        };
+        result = self.coerce(result, &decl.ret, call_span)?;
+
+        // `ensures` on exit.
+        if self.opts.check_contracts {
+            for c in &decl.ensures {
+                self.stats.contract_checks += 1;
+                let mark = env.mark();
+                env.insert("result", result.clone());
+                let v = self.eval(c, &mut env)?;
+                env.rewind(mark);
+                if v.truthy() != Some(true) {
+                    self.depth -= 1;
+                    self.fn_stack.pop();
+                    return Err(self.err(
+                        c.span,
+                        ErrorKind::Contract,
+                        format!(
+                            "postcondition violated in `{}`: ensures {{ {} }} (evaluated to {})",
+                            name,
+                            crate::check::expr_source(c),
+                            v.render()
+                        ),
+                    ));
+                }
+            }
+        }
+
+        self.depth -= 1;
+        self.fn_stack.pop();
+        Ok(result)
+    }
+
+    fn coerce(&self, v: Value, ty: &Type, span: Span) -> Result<Value, RuntimeError> {
+        match (v, ty) {
+            (Value::Int(n), t) if t.is_float() => Ok(Value::Float(n as f64)),
+            (v, Type::Unit) => Ok(v),
+            (v, t) if matches!(t, Type::Str) => match v {
+                Value::Str(_) => Ok(v),
+                other => Err(self.err(span, ErrorKind::Type, format!("expected str, found {}", other.type_name()))),
+            },
+            (v, _) => Ok(v),
+        }
+    }
+
+    fn exec_block(&mut self, b: &'a Block, env: &mut Env<'a>) -> Result<Flow, RuntimeError> {
+        let mark = env.mark();
+        let mut result = Flow::Normal;
+        for s in &b.stmts {
+            match self.exec_stmt(s, env)? {
+                Flow::Normal => {}
+                flow => {
+                    result = flow;
+                    break;
+                }
+            }
+        }
+        env.rewind(mark);
+        Ok(result)
+    }
+
+    fn exec_stmt(&mut self, s: &'a Stmt, env: &mut Env<'a>) -> Result<Flow, RuntimeError> {
+        match &s.kind {
+            StmtKind::Let { name, ty, init, .. } => {
+                let mut v = self.eval(init, env)?;
+                if let Some(t) = ty {
+                    v = self.coerce(v, t, init.span)?;
+                }
+                env.insert(name.as_str(), v);
+                Ok(Flow::Normal)
+            }
+            StmtKind::Assign { target, value } => {
+                let v = self.eval(value, env)?;
+                let place = self.lvalue(target, env)?;
+                *place = v;
+                Ok(Flow::Normal)
+            }
+            StmtKind::Expr(e) => {
+                self.eval(e, env)?;
+                Ok(Flow::Normal)
+            }
+            StmtKind::Return(v) => {
+                let val = match v {
+                    Some(e) => self.eval(e, env)?,
+                    None => Value::Unit,
+                };
+                Ok(Flow::Return(val))
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                let c = self.eval(cond, env)?;
+                match c.truthy() {
+                    Some(true) => self.exec_block(then_block, env),
+                    Some(false) => match else_block {
+                        Some(b) => self.exec_block(b, env),
+                        None => Ok(Flow::Normal),
+                    },
+                    None => Err(self.err(cond.span, ErrorKind::Type, format!("`if` condition is {}, not bool", c.type_name()))),
+                }
+            }
+            StmtKind::While { cond, body } => {
+                loop {
+                    let c = self.eval(cond, env)?;
+                    match c.truthy() {
+                        Some(true) => {}
+                        Some(false) => break,
+                        None => {
+                            return Err(self.err(
+                                cond.span,
+                                ErrorKind::Type,
+                                format!("`while` condition is {}, not bool", c.type_name()),
+                            ))
+                        }
+                    }
+                    match self.exec_block(body, env)? {
+                        Flow::Normal | Flow::Continue => {}
+                        Flow::Break => break,
+                        Flow::Return(v) => return Ok(Flow::Return(v)),
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            StmtKind::Break => Ok(Flow::Break),
+            StmtKind::Continue => Ok(Flow::Continue),
+            StmtKind::Block(b) => self.exec_block(b, env),
+        }
+    }
+
+    fn lvalue<'b>(&mut self, e: &'a Expr, env: &'b mut Env<'a>) -> Result<&'b mut Value, RuntimeError> {
+        match &e.kind {
+            ExprKind::Var(name) => env
+                .get_mut(name)
+                .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name))),
+            ExprKind::Index(base, idx) => {
+                let idx_val = self.eval(idx, env)?;
+                let i = idx_val
+                    .as_int()
+                    .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
+                let base_val = self.lvalue(base, env)?;
+                match base_val {
+                    Value::Array(items) => {
+                        let len = items.len();
+                        if i < 0 || (i as usize) >= len {
+                            return Err(self.err(
+                                e.span,
+                                ErrorKind::Bounds,
+                                format!("index {} out of bounds for array of length {}", i, len),
+                            ));
+                        }
+                        Ok(&mut items[i as usize])
+                    }
+                    other => Err(self.err(e.span, ErrorKind::Type, format!("cannot index {}", other.type_name()))),
+                }
+            }
+            ExprKind::Field(base, field) => {
+                let base_val = self.lvalue(base, env)?;
+                match base_val {
+                    Value::Struct(_, fields) => fields
+                        .iter_mut()
+                        .find(|(k, _)| k == field)
+                        .map(|(_, v)| v)
+                        .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field))),
+                    other => Err(self.err(e.span, ErrorKind::Type, format!("cannot access field on {}", other.type_name()))),
+                }
+            }
+            _ => Err(self.err(e.span, ErrorKind::Type, "invalid assignment target".to_string())),
+        }
+    }
+
+    fn eval(&mut self, e: &'a Expr, env: &mut Env<'a>) -> Result<Value, RuntimeError> {
+        match &e.kind {
+            ExprKind::Int(n) => Ok(Value::Int(*n)),
+            ExprKind::Float(x) => Ok(Value::Float(*x)),
+            ExprKind::Str(s) => Ok(Value::Str(s.clone())),
+            ExprKind::Bool(b) => Ok(Value::Bool(*b)),
+            ExprKind::Var(name) => env
+                .get(name)
+                .cloned()
+                .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name))),
+            ExprKind::Unary(op, inner) => {
+                let v = self.eval(inner, env)?;
+                match (op, v) {
+                    (UnOp::Neg, Value::Int(n)) => n
+                        .checked_neg()
+                        .map(Value::Int)
+                        .ok_or_else(|| self.err(e.span, ErrorKind::Overflow, "integer negation overflow".to_string())),
+                    (UnOp::Neg, Value::Float(x)) => Ok(Value::Float(-x)),
+                    (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
+                    (op, v) => Err(self.err(
+                        e.span,
+                        ErrorKind::Type,
+                        format!("cannot apply `{:?}` to {}", op, v.type_name()),
+                    )),
+                }
+            }
+            ExprKind::Binary(op, l, r) => {
+                // Short-circuit logic.
+                if matches!(op, BinOp::And | BinOp::Or) {
+                    let a = self.eval(l, env)?;
+                    let av = a.truthy().ok_or_else(|| {
+                        self.err(l.span, ErrorKind::Type, format!("expected bool, found {}", a.type_name()))
+                    })?;
+                    match (op, av) {
+                        (BinOp::And, false) => return Ok(Value::Bool(false)),
+                        (BinOp::Or, true) => return Ok(Value::Bool(true)),
+                        _ => {}
+                    }
+                    let b = self.eval(r, env)?;
+                    let bv = b.truthy().ok_or_else(|| {
+                        self.err(r.span, ErrorKind::Type, format!("expected bool, found {}", b.type_name()))
+                    })?;
+                    return Ok(Value::Bool(bv));
+                }
+                let a = self.eval(l, env)?;
+                let b = self.eval(r, env)?;
+                self.binop(*op, a, b, e.span)
+            }
+            ExprKind::Call(name, args) => {
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    vals.push(self.eval(a, env)?);
+                }
+                self.call_or_builtin(name, vals, e.span)
+            }
+            ExprKind::Index(base, idx) => {
+                let i = self.eval(idx, env)?;
+                let i = i
+                    .as_int()
+                    .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
+                // Read through a place: clone the element, never the container.
+                if is_place(base) {
+                    let container = self.lvalue(base, env)?;
+                    return match container {
+                        Value::Array(items) => {
+                            let len = items.len();
+                            if i < 0 || (i as usize) >= len {
+                                return Err(self.err(
+                                    e.span,
+                                    ErrorKind::Bounds,
+                                    format!("index {} out of bounds for array of length {}", i, len),
+                                ));
+                            }
+                            Ok(items[i as usize].clone())
+                        }
+                        other => Err(self.err(e.span, ErrorKind::Type, format!("cannot index {}", other.type_name()))),
+                    };
+                }
+                let b = self.eval(base, env)?;
+                match b {
+                    Value::Array(items) => {
+                        if i < 0 || (i as usize) >= items.len() {
+                            return Err(self.err(
+                                e.span,
+                                ErrorKind::Bounds,
+                                format!("index {} out of bounds for array of length {}", i, items.len()),
+                            ));
+                        }
+                        Ok(items[i as usize].clone())
+                    }
+                    other => Err(self.err(e.span, ErrorKind::Type, format!("cannot index {}", other.type_name()))),
+                }
+            }
+            ExprKind::Field(base, field) => {
+                // Same rule as indexing: reading a field borrows the struct.
+                if is_place(base) {
+                    let container = self.lvalue(base, env)?;
+                    return match container {
+                        Value::Struct(_, fields) => fields
+                            .iter()
+                            .find(|(k, _)| k == field)
+                            .map(|(_, v)| v.clone())
+                            .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field))),
+                        other => Err(self.err(
+                            e.span,
+                            ErrorKind::Type,
+                            format!("cannot access field `{}` on {}", field, other.type_name()),
+                        )),
+                    };
+                }
+                let b = self.eval(base, env)?;
+                match b {
+                    Value::Struct(_, fields) => fields
+                        .into_iter()
+                        .find(|(k, _)| k == field)
+                        .map(|(_, v)| v)
+                        .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field))),
+                    other => Err(self.err(
+                        e.span,
+                        ErrorKind::Type,
+                        format!("cannot access field `{}` on {}", field, other.type_name()),
+                    )),
+                }
+            }
+            ExprKind::StructLit(name, fields) => {
+                let decl = self
+                    .structs
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("unknown struct `{}`", name)))?;
+                let mut vals = Vec::with_capacity(decl.len());
+                for (fname, fty) in &decl {
+                    let fe = fields.iter().find(|(k, _)| k == fname);
+                    let raw = match fe {
+                        Some((_, ex)) => self.eval(ex, env)?,
+                        None => {
+                            return Err(self.err(e.span, ErrorKind::Type, format!("missing field `{}`", fname)));
+                        }
+                    };
+                    vals.push((fname.clone(), self.coerce(raw, fty, e.span)?));
+                }
+                Ok(Value::Struct(name.clone(), vals))
+            }
+            ExprKind::ArrayRepeat(elem, n) => {
+                let v = self.eval(elem, env)?;
+                Ok(Value::Array(vec![v; *n]))
+            }
+            ExprKind::Cast(inner, ty) => {
+                let v = self.eval(inner, env)?;
+                self.cast(v, ty, e.span)
+            }
+            ExprKind::ArrayLit(elems) => {
+                let mut out = Vec::with_capacity(elems.len());
+                for el in elems {
+                    out.push(self.eval(el, env)?);
+                }
+                Ok(Value::Array(out))
+            }
+        }
+    }
+
+    fn cast(&self, v: Value, ty: &Type, span: Span) -> Result<Value, RuntimeError> {
+        match ty {
+            t if t.is_float() => match v {
+                Value::Int(n) => Ok(Value::Float(n as f64)),
+                Value::Float(x) => Ok(Value::Float(x)),
+                other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
+            },
+            t if t.is_integer() => match v {
+                Value::Int(n) => Ok(Value::Int(n)),
+                Value::Float(x) => Ok(Value::Int(x as i64)),
+                other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
+            },
+            t => Err(self.err(span, ErrorKind::Unsupported, format!("casts to `{}` are not supported yet", t))),
+        }
+    }
+
+    fn call_or_builtin(&mut self, name: &str, args: Vec<Value>, span: Span) -> Result<Value, RuntimeError> {
+        match (name, args.as_slice()) {
+            ("print", [v]) => {
+                write!(self.out, "{}", v.render()).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
+                Ok(Value::Unit)
+            }
+            ("println", []) => {
+                writeln!(self.out).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
+                Ok(Value::Unit)
+            }
+            ("println", [v]) => {
+                writeln!(self.out, "{}", v.render()).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
+                Ok(Value::Unit)
+            }
+            ("len", [Value::Array(items)]) => Ok(Value::Int(items.len() as i64)),
+            ("len", [Value::Str(s)]) => Ok(Value::Int(s.chars().count() as i64)),
+            ("sqrt", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).sqrt())),
+            ("floor", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).floor())),
+            ("sin", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).sin())),
+            ("cos", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).cos())),
+            ("abs", [Value::Int(n)]) => Ok(Value::Int(n.wrapping_abs())),
+            ("abs", [Value::Float(x)]) => Ok(Value::Float(x.abs())),
+            ("pow", [a, b]) => Ok(Value::Float(a.as_num().unwrap_or(f64::NAN).powf(b.as_num().unwrap_or(f64::NAN)))),
+            ("min", [a, b]) => Ok(if a.as_num() <= b.as_num() { a.clone() } else { b.clone() }),
+            ("max", [a, b]) => Ok(if a.as_num() >= b.as_num() { a.clone() } else { b.clone() }),
+            _ => {
+                if self.fns.contains_key(name) {
+                    self.call(name, args, span)
+                } else {
+                    Err(self.err(span, ErrorKind::Unsupported, format!("unknown function `{}`", name)))
+                }
+            }
+        }
+    }
+
+    fn binop(&self, op: BinOp, a: Value, b: Value, span: Span) -> Result<Value, RuntimeError> {
+        use Value::*;
+        match op {
+            BinOp::Eq => Ok(Bool(a == b)),
+            BinOp::Ne => Ok(Bool(a != b)),
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let (x, y) = (a.as_num(), b.as_num());
+                match (x, y) {
+                    (Some(x), Some(y)) => Ok(Bool(match op {
+                        BinOp::Lt => x < y,
+                        BinOp::Le => x <= y,
+                        BinOp::Gt => x > y,
+                        _ => x >= y,
+                    })),
+                    _ => match (&a, &b) {
+                        (Str(x), Str(y)) => Ok(Bool(match op {
+                            BinOp::Lt => x < y,
+                            BinOp::Le => x <= y,
+                            BinOp::Gt => x > y,
+                            _ => x >= y,
+                        })),
+                        _ => Err(self.err(span, ErrorKind::Type, format!("cannot order {} and {}", a.type_name(), b.type_name()))),
+                    },
+                }
+            }
+            BinOp::Add => match (&a, &b) {
+                (Int(x), Int(y)) => x
+                    .checked_add(*y)
+                    .map(Int)
+                    .ok_or_else(|| self.err(span, ErrorKind::Overflow, format!("integer overflow: {} + {}", x, y))),
+                (Str(x), Str(y)) => Ok(Str(format!("{}{}", x, y))),
+                _ => self.float_op(op, &a, &b, span),
+            },
+            BinOp::Sub => match (&a, &b) {
+                (Int(x), Int(y)) => x
+                    .checked_sub(*y)
+                    .map(Int)
+                    .ok_or_else(|| self.err(span, ErrorKind::Overflow, format!("integer overflow: {} - {}", x, y))),
+                _ => self.float_op(op, &a, &b, span),
+            },
+            BinOp::Mul => match (&a, &b) {
+                (Int(x), Int(y)) => x
+                    .checked_mul(*y)
+                    .map(Int)
+                    .ok_or_else(|| self.err(span, ErrorKind::Overflow, format!("integer overflow: {} * {}", x, y))),
+                _ => self.float_op(op, &a, &b, span),
+            },
+            BinOp::Div => match (&a, &b) {
+                (Int(_), Int(0)) => Err(self.err(span, ErrorKind::DivZero, "integer division by zero".to_string())),
+                (Int(x), Int(y)) => x
+                    .checked_div(*y)
+                    .map(Int)
+                    .ok_or_else(|| self.err(span, ErrorKind::Overflow, format!("integer overflow: {} / {}", x, y))),
+                _ => self.float_op(op, &a, &b, span),
+            },
+            BinOp::Rem => match (&a, &b) {
+                (Int(_), Int(0)) => Err(self.err(span, ErrorKind::DivZero, "integer remainder by zero".to_string())),
+                (Int(x), Int(y)) => x
+                    .checked_rem(*y)
+                    .map(Int)
+                    .ok_or_else(|| self.err(span, ErrorKind::Overflow, format!("integer overflow: {} % {}", x, y))),
+                _ => self.float_op(op, &a, &b, span),
+            },
+            BinOp::And | BinOp::Or => Err(self.err(span, ErrorKind::Type, "logical op reached arithmetic path".to_string())),
+        }
+    }
+
+    fn float_op(&self, op: BinOp, a: &Value, b: &Value, span: Span) -> Result<Value, RuntimeError> {
+        match (a.as_num(), b.as_num()) {
+            (Some(x), Some(y)) => Ok(Value::Float(match op {
+                BinOp::Add => x + y,
+                BinOp::Sub => x - y,
+                BinOp::Mul => x * y,
+                BinOp::Div => x / y,
+                BinOp::Rem => x % y,
+                _ => unreachable!(),
+            })),
+            _ => Err(self.err(
+                span,
+                ErrorKind::Type,
+                format!("cannot apply `{:?}` to {} and {}", op, a.type_name(), b.type_name()),
+            )),
+        }
+    }
+}

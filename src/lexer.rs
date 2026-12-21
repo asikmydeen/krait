@@ -1,0 +1,364 @@
+//! Lexer for Krait.
+
+use crate::ast::Span;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tok {
+    Ident(String),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    // keywords
+    Fn,
+    Let,
+    Mut,
+    Return,
+    If,
+    Else,
+    While,
+    Struct,
+    As,
+    Requires,
+    Ensures,
+    True,
+    False,
+    Break,
+    Continue,
+    // punctuation
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
+    Semi,
+    Colon,
+    Arrow,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Eq,
+    EqEq,
+    Bang,
+    BangEq,
+    Lt,
+    LtEq,
+    Gt,
+    GtEq,
+    AmpAmp,
+    PipePipe,
+    Dot,
+    Eof,
+}
+
+impl Tok {
+    pub fn describe(&self) -> String {
+        match self {
+            Tok::Ident(s) => format!("identifier `{}`", s),
+            Tok::Int(n) => format!("integer `{}`", n),
+            Tok::Float(x) => format!("float `{}`", x),
+            Tok::Str(_) => "string literal".to_string(),
+            Tok::Eof => "end of file".to_string(),
+            other => format!("`{}`", other.text()),
+        }
+    }
+
+    pub fn text(&self) -> &'static str {
+        match self {
+            Tok::Fn => "fn",
+            Tok::Let => "let",
+            Tok::Mut => "mut",
+            Tok::Return => "return",
+            Tok::If => "if",
+            Tok::Else => "else",
+            Tok::While => "while",
+            Tok::Struct => "struct",
+            Tok::As => "as",
+            Tok::Requires => "requires",
+            Tok::Ensures => "ensures",
+            Tok::True => "true",
+            Tok::False => "false",
+            Tok::Break => "break",
+            Tok::Continue => "continue",
+            Tok::LParen => "(",
+            Tok::RParen => ")",
+            Tok::LBrace => "{",
+            Tok::RBrace => "}",
+            Tok::LBracket => "[",
+            Tok::RBracket => "]",
+            Tok::Comma => ",",
+            Tok::Semi => ";",
+            Tok::Colon => ":",
+            Tok::Arrow => "->",
+            Tok::Plus => "+",
+            Tok::Minus => "-",
+            Tok::Star => "*",
+            Tok::Slash => "/",
+            Tok::Percent => "%",
+            Tok::Eq => "=",
+            Tok::EqEq => "==",
+            Tok::Bang => "!",
+            Tok::BangEq => "!=",
+            Tok::Lt => "<",
+            Tok::LtEq => "<=",
+            Tok::Gt => ">",
+            Tok::GtEq => ">=",
+            Tok::AmpAmp => "&&",
+            Tok::PipePipe => "||",
+            Tok::Dot => ".",
+            Tok::Ident(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Eof => "",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Token {
+    pub tok: Tok,
+    pub span: Span,
+}
+
+pub struct LexError {
+    pub span: Span,
+    pub msg: String,
+}
+
+pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut i = 0usize;
+    let mut line = 1usize;
+    let mut col = 1usize;
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+
+    macro_rules! bump {
+        () => {{
+            if chars[i] == '\n' {
+                line += 1;
+                col = 1;
+            } else {
+                col += 1;
+            }
+            i += 1;
+        }};
+    }
+
+    while i < chars.len() {
+        let c = chars[i];
+        let start = Span::new(line, col);
+
+        if c == '\n' || c == ' ' || c == '\t' || c == '\r' {
+            bump!();
+            continue;
+        }
+
+        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            while i < chars.len() && chars[i] != '\n' {
+                bump!();
+            }
+            continue;
+        }
+
+        if c.is_ascii_alphabetic() || c == '_' {
+            let mut s = String::new();
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                s.push(chars[i]);
+                bump!();
+            }
+            let tok = match s.as_str() {
+                "fn" => Tok::Fn,
+                "let" => Tok::Let,
+                "mut" => Tok::Mut,
+                "return" => Tok::Return,
+                "if" => Tok::If,
+                "else" => Tok::Else,
+                "while" => Tok::While,
+                "struct" => Tok::Struct,
+                "as" => Tok::As,
+                "requires" => Tok::Requires,
+                "ensures" => Tok::Ensures,
+                "true" => Tok::True,
+                "false" => Tok::False,
+                "break" => Tok::Break,
+                "continue" => Tok::Continue,
+                _ => Tok::Ident(s),
+            };
+            out.push(Token { tok, span: start });
+            continue;
+        }
+
+        if c.is_ascii_digit() {
+            let mut s = String::new();
+            let mut is_float = false;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                s.push(chars[i]);
+                bump!();
+            }
+            if i + 1 < chars.len() && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
+                is_float = true;
+                s.push('.');
+                bump!();
+                while i < chars.len() && chars[i].is_ascii_digit() {
+                    s.push(chars[i]);
+                    bump!();
+                }
+            }
+            let tok = if is_float {
+                match s.parse::<f64>() {
+                    Ok(v) => Tok::Float(v),
+                    Err(_) => {
+                        errors.push(LexError { span: start, msg: format!("invalid float literal `{}`", s) });
+                        Tok::Float(0.0)
+                    }
+                }
+            } else {
+                match s.parse::<i64>() {
+                    Ok(v) => Tok::Int(v),
+                    Err(_) => {
+                        errors.push(LexError {
+                            span: start,
+                            msg: format!("integer literal `{}` does not fit in i64", s),
+                        });
+                        Tok::Int(0)
+                    }
+                }
+            };
+            out.push(Token { tok, span: start });
+            continue;
+        }
+
+        if c == '"' {
+            bump!();
+            let mut s = String::new();
+            let mut closed = false;
+            while i < chars.len() {
+                let ch = chars[i];
+                if ch == '"' {
+                    bump!();
+                    closed = true;
+                    break;
+                }
+                if ch == '\\' {
+                    bump!();
+                    if i >= chars.len() {
+                        break;
+                    }
+                    let esc = chars[i];
+                    let decoded = match esc {
+                        'n' => '\n',
+                        't' => '\t',
+                        'r' => '\r',
+                        '0' => '\0',
+                        '\\' => '\\',
+                        '"' => '"',
+                        other => {
+                            errors.push(LexError {
+                                span: Span::new(line, col),
+                                msg: format!("unknown escape sequence `\\{}`", other),
+                            });
+                            other
+                        }
+                    };
+                    s.push(decoded);
+                    bump!();
+                    continue;
+                }
+                s.push(ch);
+                bump!();
+            }
+            if !closed {
+                errors.push(LexError { span: start, msg: "unterminated string literal".to_string() });
+            }
+            out.push(Token { tok: Tok::Str(s), span: start });
+            continue;
+        }
+
+        let two = if i + 1 < chars.len() {
+            Some((c, chars[i + 1]))
+        } else {
+            None
+        };
+
+        let tok = match two {
+            Some(('-', '>')) => {
+                bump!();
+                bump!();
+                Tok::Arrow
+            }
+            Some(('=', '=')) => {
+                bump!();
+                bump!();
+                Tok::EqEq
+            }
+            Some(('!', '=')) => {
+                bump!();
+                bump!();
+                Tok::BangEq
+            }
+            Some(('<', '=')) => {
+                bump!();
+                bump!();
+                Tok::LtEq
+            }
+            Some(('>', '=')) => {
+                bump!();
+                bump!();
+                Tok::GtEq
+            }
+            Some(('&', '&')) => {
+                bump!();
+                bump!();
+                Tok::AmpAmp
+            }
+            Some(('|', '|')) => {
+                bump!();
+                bump!();
+                Tok::PipePipe
+            }
+            _ => {
+                let one = match c {
+                    '(' => Tok::LParen,
+                    ')' => Tok::RParen,
+                    '{' => Tok::LBrace,
+                    '}' => Tok::RBrace,
+                    '[' => Tok::LBracket,
+                    ']' => Tok::RBracket,
+                    ',' => Tok::Comma,
+                    ';' => Tok::Semi,
+                    ':' => Tok::Colon,
+                    '+' => Tok::Plus,
+                    '-' => Tok::Minus,
+                    '*' => Tok::Star,
+                    '/' => Tok::Slash,
+                    '%' => Tok::Percent,
+                    '=' => Tok::Eq,
+                    '!' => Tok::Bang,
+                    '<' => Tok::Lt,
+                    '>' => Tok::Gt,
+                    '.' => Tok::Dot,
+                    other => {
+                        errors.push(LexError {
+                            span: start,
+                            msg: format!("unexpected character `{}`", other),
+                        });
+                        bump!();
+                        continue;
+                    }
+                };
+                bump!();
+                one
+            }
+        };
+        out.push(Token { tok, span: start });
+    }
+
+    out.push(Token { tok: Tok::Eof, span: Span::new(line, col) });
+
+    if errors.is_empty() {
+        Ok(out)
+    } else {
+        Err(errors)
+    }
+}
