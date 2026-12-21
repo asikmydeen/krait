@@ -105,6 +105,15 @@ What the analysis is used for:
 - **Overflow-check elimination**: an arithmetic expression whose result
   interval is exact and bounded is emitted as plain arithmetic.
 
+When intervals cannot decide a comparison, a small linear-arithmetic prover is
+consulted. It encodes the state's interval bounds and `a <= b` facts as linear
+inequalities, negates the goal, and checks infeasibility over the rationals by
+Fourier-Motzkin elimination (with coefficient and size limits; overflow or
+size overruns fall back to "unknown"). Since a system unsatisfiable over the
+rationals is unsatisfiable over the integers, every proof it reports is sound.
+It is used for contract clauses and call preconditions only - it never removes
+a run-time check it did not prove.
+
 The analysis is deliberately incomplete: when it cannot prove a fact it widens
 to "any value" and reports nothing, so a missing proof costs speed, not
 safety. Invariants are the mechanism for loops: without them a loop's written

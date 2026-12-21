@@ -1,0 +1,34 @@
+fn add(a: i64, b: i64) -> i64
+    requires { a >= 0 }
+    ensures { result == a + b }
+    ensures { result >= b }
+    ensures { a + b >= b }
+{
+    return a + b;
+}
+
+fn double_neg(x: i64) -> i64
+    ensures { result == x }
+{
+    return 0 - (0 - x);
+}
+
+fn commute(a: i64, b: i64) -> i64
+    ensures { result == b + a }
+{
+    return a + b;
+}
+
+fn not_proved(a: i64) -> i64
+    requires { a >= 0 }
+    ensures { result >= 1 }
+{
+    return a;
+}
+
+fn main() {
+    println(add(3, 4));
+    println(double_neg(5));
+    println(commute(2, 3));
+    println(not_proved(2));
+}

@@ -499,7 +499,10 @@ impl Analyzer {
                     }
                     let (a, b) = match (self.eval(l, st), self.eval(r, st)) {
                         (Some(a), Some(b)) => (a, b),
-                        _ => return Truth::Unknown,
+                        _ => {
+                            // Linear arithmetic may still decide it.
+                            return if linear_proves(st, e) { Truth::True } else { Truth::Unknown };
+                        }
                     };
                     let base = match op {
                         BinOp::Lt => Interval::lt(a, b),
@@ -528,6 +531,10 @@ impl Analyzer {
                     };
                     if base != Truth::Unknown {
                         return base;
+                    }
+                    // Linear arithmetic over the integer assumptions.
+                    if linear_proves(st, e) {
+                        return Truth::True;
                     }
                     // Fall back to relational facts between variables.
                     match (name_of(l), name_of(r), op) {
@@ -1201,5 +1208,287 @@ fn collect_declared_block(b: &Block, out: &mut Vec<String>) {
             StmtKind::Block(inner) => collect_declared_block(inner, out),
             _ => {}
         }
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Small in-process linear arithmetic prover
+//
+// To prove a goal, the assumptions (intervals, `a <= b` facts) and the
+// negation of the goal are checked for infeasibility over the rationals by
+// Fourier-Motzkin elimination. Rational infeasibility implies integer
+// infeasibility, so every proof it reports is sound; it simply says "unknown"
+// when it cannot decide or the system grows too large.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct Lin {
+    constant: i128,
+    coeffs: std::collections::BTreeMap<String, i128>,
+}
+
+impl Lin {
+    fn constant(n: i64) -> Lin {
+        Lin { constant: n as i128, coeffs: Default::default() }
+    }
+
+    fn var(name: &str) -> Lin {
+        let mut coeffs = std::collections::BTreeMap::new();
+        coeffs.insert(name.to_string(), 1i128);
+        Lin { constant: 0, coeffs }
+    }
+
+    fn add(&self, other: &Lin) -> Lin {
+        let mut coeffs = self.coeffs.clone();
+        for (k, v) in &other.coeffs {
+            let e = coeffs.entry(k.clone()).or_insert(0);
+            *e += v;
+        }
+        coeffs.retain(|_, v| *v != 0);
+        Lin { constant: self.constant + other.constant, coeffs }
+    }
+
+    fn neg(&self) -> Lin {
+        Lin {
+            constant: -self.constant,
+            coeffs: self.coeffs.iter().map(|(k, v)| (k.clone(), -v)).collect(),
+        }
+    }
+
+    fn scale(&self, k: i128) -> Option<Lin> {
+        let mut coeffs = std::collections::BTreeMap::new();
+        for (key, v) in &self.coeffs {
+            let nv = v.checked_mul(k)?;
+            if nv != 0 {
+                coeffs.insert(key.clone(), nv);
+            }
+        }
+        let constant = self.constant.checked_mul(k)?;
+        Some(Lin { constant, coeffs })
+    }
+
+    fn is_constant(&self) -> bool {
+        self.coeffs.is_empty()
+    }
+
+    fn magnitude_ok(&self, limit: i128) -> bool {
+        self.constant.abs() <= limit && self.coeffs.values().all(|v| v.abs() <= limit)
+    }
+}
+
+fn lin_from_expr(e: &Expr) -> Option<Lin> {
+    match &e.kind {
+        ExprKind::Int(n) => Some(Lin::constant(*n)),
+        ExprKind::Var(v) => Some(Lin::var(v)),
+        ExprKind::Unary(UnOp::Neg, inner) => Some(lin_from_expr(inner)?.neg()),
+        ExprKind::Binary(BinOp::Add, l, r) => Some(lin_from_expr(l)?.add(&lin_from_expr(r)?)),
+        ExprKind::Binary(BinOp::Sub, l, r) => Some(lin_from_expr(l)?.add(&lin_from_expr(r)?.neg())),
+        ExprKind::Binary(BinOp::Mul, l, r) => {
+            let a = lin_from_expr(l)?;
+            let b = lin_from_expr(r)?;
+            if b.is_constant() {
+                a.scale(b.constant)
+            } else if a.is_constant() {
+                b.scale(a.constant)
+            } else {
+                None
+            }
+        }
+        ExprKind::Cast(inner, ty) if ty.is_integer() => lin_from_expr(inner),
+        _ => None,
+    }
+}
+
+/// Linear inequalities (`Lin <= 0`) that hold in this state.
+fn linear_assumptions(st: &State) -> Vec<Lin> {
+    let mut out = Vec::new();
+    for (name, iv) in &st.vars {
+        if let Bound::Int(lo) = iv.lo {
+            // name >= lo  <=>  lo - name <= 0
+            let mut coeffs = std::collections::BTreeMap::new();
+            coeffs.insert(name.clone(), -1i128);
+            out.push(Lin { constant: lo as i128, coeffs });
+        }
+        if let Bound::Int(hi) = iv.hi {
+            // name <= hi  <=>  name - hi <= 0
+            let mut coeffs = std::collections::BTreeMap::new();
+            coeffs.insert(name.clone(), 1i128);
+            out.push(Lin { constant: -(hi as i128), coeffs });
+        }
+    }
+    for (a, b) in &st.le_facts {
+        if a == b {
+            continue;
+        }
+        let mut coeffs = std::collections::BTreeMap::new();
+        coeffs.insert(a.clone(), 1i128);
+        coeffs.insert(b.clone(), -1i128);
+        out.push(Lin { constant: 0, coeffs });
+    }
+    out
+}
+
+/// Fourier-Motzkin elimination: is `constraints` (each `Lin <= 0`) infeasible?
+/// Returns true only when it is provably infeasible.
+fn linear_infeasible(constraints: &[Lin]) -> bool {
+    const LIMIT: i128 = 1 << 50;
+    let mut vars: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut rows: Vec<(std::collections::BTreeMap<usize, i128>, i128)> = Vec::new();
+    for c in constraints {
+        if !c.magnitude_ok(LIMIT) {
+            return false;
+        }
+        let mut row = std::collections::BTreeMap::new();
+        for (name, coeff) in &c.coeffs {
+            let idx = match vars.get(name) {
+                Some(i) => *i,
+                None => {
+                    let i = vars.len();
+                    vars.insert(name.clone(), i);
+                    i
+                }
+            };
+            row.insert(idx, *coeff);
+        }
+        if row.is_empty() {
+            if c.constant > 0 {
+                return true;
+            }
+            continue;
+        }
+        rows.push((row, c.constant));
+    }
+    let nvars = vars.len();
+    if rows.len() > 120 || nvars > 24 {
+        return false;
+    }
+    for v in 0..nvars {
+        let mut pos: Vec<(std::collections::BTreeMap<usize, i128>, i128)> = Vec::new();
+        let mut neg: Vec<(std::collections::BTreeMap<usize, i128>, i128)> = Vec::new();
+        let mut next: Vec<(std::collections::BTreeMap<usize, i128>, i128)> = Vec::new();
+        for row in rows {
+            match row.0.get(&v).copied() {
+                Some(c) if c > 0 => pos.push(row),
+                Some(c) if c < 0 => neg.push(row),
+                _ => next.push(row),
+            }
+        }
+        for p in &pos {
+            for n in &neg {
+                let pc = p.0[&v];
+                let nc = n.0[&v];
+                let mp = -nc;
+                let mn = pc;
+                let mut coeffs = std::collections::BTreeMap::new();
+                for (k, c) in &p.0 {
+                    if *k != v {
+                        let val = match c.checked_mul(mp) {
+                            Some(x) => x,
+                            None => return false,
+                        };
+                        *coeffs.entry(*k).or_insert(0) += val;
+                    }
+                }
+                for (k, c) in &n.0 {
+                    if *k != v {
+                        let val = match c.checked_mul(mn) {
+                            Some(x) => x,
+                            None => return false,
+                        };
+                        *coeffs.entry(*k).or_insert(0) += val;
+                    }
+                }
+                let constant = match p
+                    .1
+                    .checked_mul(mp)
+                    .and_then(|a| n.1.checked_mul(mn).and_then(|b| a.checked_add(b)))
+                {
+                    Some(x) => x,
+                    None => return false,
+                };
+                if coeffs.values().any(|c| c.abs() > LIMIT) || constant.abs() > LIMIT {
+                    return false;
+                }
+                coeffs.retain(|_, c| *c != 0);
+                if coeffs.is_empty() {
+                    if constant > 0 {
+                        return true;
+                    }
+                } else {
+                    next.push((coeffs, constant));
+                }
+            }
+        }
+        if next.len() > 400 {
+            return false;
+        }
+        rows = next;
+    }
+    rows.iter().any(|(coeffs, constant)| coeffs.is_empty() && *constant > 0)
+}
+
+fn is_cmp(op: BinOp) -> bool {
+    matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
+}
+
+fn negate_cmp(op: BinOp) -> BinOp {
+    match op {
+        BinOp::Eq => BinOp::Ne,
+        BinOp::Ne => BinOp::Eq,
+        BinOp::Lt => BinOp::Ge,
+        BinOp::Le => BinOp::Gt,
+        BinOp::Gt => BinOp::Le,
+        _ => BinOp::Lt,
+    }
+}
+
+fn linear_proves_cmp(st: &State, op: BinOp, l: &Expr, r: &Expr) -> bool {
+    let (ll, rr) = match (lin_from_expr(l), lin_from_expr(r)) {
+        (Some(a), Some(b)) => (a, b),
+        _ => return false,
+    };
+    let diff = ll.add(&rr.neg()); // l - r
+    let base = linear_assumptions(st);
+    let check = |extra: Vec<Lin>| -> bool {
+        let mut all = base.clone();
+        all.extend(extra);
+        linear_infeasible(&all)
+    };
+    match op {
+        // l <= r  <=>  diff <= 0; its negation is diff >= 1.
+        BinOp::Le => check(vec![diff.neg().add(&Lin::constant(1))]),
+        // l < r  <=>  diff <= -1; its negation is diff >= 0.
+        BinOp::Lt => check(vec![diff.neg()]),
+        // l >= r  <=>  -diff <= 0; its negation is -diff >= 1.
+        BinOp::Ge => check(vec![diff.add(&Lin::constant(1))]),
+        // l > r  <=>  -diff <= -1; its negation is -diff >= 0.
+        BinOp::Gt => check(vec![diff]),
+        // l == r: both directions.
+        BinOp::Eq => check(vec![diff.neg().add(&Lin::constant(1))]) && check(vec![diff.add(&Lin::constant(1))]),
+        // l != r: refute l == r.
+        BinOp::Ne => {
+            let mut extra = base.clone();
+            extra.push(diff.clone());
+            extra.push(diff.neg());
+            linear_infeasible(&extra)
+        }
+        _ => false,
+    }
+}
+
+/// True only when the state's assumptions imply `e`, by linear arithmetic.
+fn linear_proves(st: &State, e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Bool(true) => true,
+        ExprKind::Bool(false) => false,
+        ExprKind::Unary(UnOp::Not, inner) => match &inner.kind {
+            ExprKind::Binary(op, l, r) if is_cmp(*op) => linear_proves_cmp(st, negate_cmp(*op), l, r),
+            _ => false,
+        },
+        ExprKind::Binary(BinOp::And, l, r) => linear_proves(st, l) && linear_proves(st, r),
+        ExprKind::Binary(BinOp::Or, l, r) => linear_proves(st, l) || linear_proves(st, r),
+        ExprKind::Binary(op, l, r) if is_cmp(*op) => linear_proves_cmp(st, *op, l, r),
+        _ => false,
     }
 }

@@ -420,9 +420,15 @@ fn f(x: i64) -> i64
 - Contracts may appear in any order and multiple times.
 - `krait contracts file.kr` prints each contract as `proved` (discharged at
   compile time) or `runtime-checked`. An `ensures` clause is proved when
-  constant evaluation or the range analysis (intervals with path refinement and
-  loop invariants) shows it holds on every return path; `requires` clauses are
-  assumed by the analysis.
+  constant evaluation, the range analysis (intervals with path refinement and
+  loop invariants) or a small linear-arithmetic prover shows it holds on every
+  return path; `requires` clauses are assumed by the analysis.
+- The linear prover checks whether the assumptions (intervals, `a <= b`
+  facts, branch conditions) together with the negation of a clause are
+  infeasible over the rationals by Fourier-Motzkin elimination. Rational
+  infeasibility implies integer infeasibility, so its proofs are sound; when
+  it cannot decide, the clause stays `runtime-checked`. It handles goals such
+  as `result == a + b`, `result >= b` given `a >= 0`, or `a + b == b + a`.
 - **Modular preconditions**: at each call to a function with `requires`, the
   compiler checks the precondition against the caller's abstract state. It
   reports a `caller -> callee call` obligation in `krait contracts`: `proved`

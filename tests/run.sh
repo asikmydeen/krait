@@ -324,6 +324,20 @@ for f in tests/fail/invariant_entry.kr tests/fail/invariant_preserve.kr; do
     fi
 done
 
+# Linear arithmetic proving: clauses needing linear reasoning are proved, and a
+# clause that is merely not provable stays runtime-checked.
+total=$((total + 1))
+lin_proved=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result == a + b  \[proved\]')
+lin_ge=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result >= b  \[proved\]')
+lin_comm=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result == b + a  \[proved\]')
+lin_neg=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result == x  \[proved\]')
+lin_not=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'not_proved ensures      result >= 1  \[runtime-checked\]')
+if [ "$lin_proved" -ne 1 ] || [ "$lin_ge" -ne 1 ] || [ "$lin_comm" -ne 1 ] || [ "$lin_neg" -ne 1 ] || [ "$lin_not" -ne 1 ]; then
+    echo "FAIL (linear proving: sum=$lin_proved ge=$lin_ge comm=$lin_comm dneg=$lin_neg unproved=$lin_not)"
+    "$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
 # Modular preconditions: calls whose preconditions are proved are reported, and
 # a call with a provably false precondition is a compile error.
 total=$((total + 1))

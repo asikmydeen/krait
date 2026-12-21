@@ -410,7 +410,13 @@ Progress:
       covered.
 - [ ] Proof certificates in `krait contracts`: for each clause, which rule
       discharged it (constant, interval, invariant) or why it is only checked.
-- [ ] Optional SMT backend for contracts the interval domain cannot decide.
+- [x] In-process linear-arithmetic prover: assumptions plus the negated goal are
+      checked for infeasibility over the rationals by Fourier-Motzkin
+      elimination. Proves e.g. `result == a + b`, `result >= b` from
+      `requires { a >= 0 }`, `a + b == b + a`, `0 - (0 - x) == x` -
+      tests/pass/linear_contracts.kr. A merely unprovable clause stays
+      runtime-checked.
+- [ ] Optional external SMT backend for contracts beyond linear arithmetic.
 - [ ] Mechanized soundness proof of the checker and range analysis (long
       term; requires a proof assistant, as Rattle does with AnTT).
 
