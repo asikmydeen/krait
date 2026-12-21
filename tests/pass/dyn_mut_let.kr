@@ -1,0 +1,33 @@
+trait Bump {
+    fn bump(&mut self);
+    fn value(&self) -> i64;
+}
+
+struct Tally {
+    n: i64,
+}
+
+impl Bump for Tally {
+    fn bump(&mut self) {
+        self.n = self.n + 1;
+    }
+    fn value(&self) -> i64 {
+        return self.n;
+    }
+}
+
+fn main() {
+    let mut t = Tally { n: 10 };
+    {
+        let r: &mut dyn Bump = &mut t;
+        r.bump();
+        r.bump();
+        println(r.value());
+    }
+    println(t.n);
+    {
+        let r: &dyn Bump = &t;
+        println(r.value());
+    }
+    println(t.value());
+}

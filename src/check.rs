@@ -1121,17 +1121,6 @@ impl<'a> FnCtx<'a> {
                     }
                     _ => self.expr(init),
                 };
-                if let (Some(declared), Some(root)) = (ty, borrow_of.clone()) {
-                    if let Type::Ref(inner, true) = declared {
-                        if matches!(**inner, Type::Dyn(_)) && root.1 {
-                            self.err(
-                                s.span,
-                                "binding a `&mut dyn Trait` to a local is not supported yet; pass it to a function"
-                                    .to_string(),
-                            );
-                        }
-                    }
-                }
                 let final_ty = match ty {
                     Some(declared) => {
                         self.unify(&it, declared, init.span, &format!("`let {}`", name));

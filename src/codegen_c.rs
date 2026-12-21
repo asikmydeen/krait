@@ -209,6 +209,8 @@ pub struct CGen<'a> {
     protos: String,
     bodies: String,
     locals: Vec<Vec<(String, Type)>>,
+    /// Code to run when a scope ends, before its drops (one list per scope).
+    finalizers: Vec<Vec<String>>,
     cur_ret: Type,
     cur_fn: String,
     result_binding: Option<String>,
@@ -274,6 +276,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         protos: String::new(),
         bodies: String::new(),
         locals: Vec::new(),
+        finalizers: Vec::new(),
         cur_ret: Type::Unit,
         cur_fn: "main".to_string(),
         result_binding: None,
@@ -1436,6 +1439,7 @@ impl<'a> CGen<'a> {
         self.current_decl = Some(f);
         self.result_binding = None;
         self.locals = vec![Vec::new()];
+        self.finalizers = vec![Vec::new()];
         for (pname, pty) in &f.params {
             self.declare_local(pname, pty.clone());
         }
@@ -1575,15 +1579,14 @@ impl<'a> CGen<'a> {
 
     fn block_into(&mut self, b: &'a Block, out: &mut String) -> Result<(), String> {
         out.push_str("    {\n");
-        self.locals.push(Vec::new());
+        self.push_scope();
         for s in &b.stmts {
             self.stmt_into(s, out)?;
         }
         if !crate::check::always_returns(b) {
-            let scope = self.locals.last().cloned().unwrap_or_default();
-            self.emit_drops(out, "        ", &scope)?;
+            self.emit_scope_end(out, "        ")?;
         }
-        self.locals.pop();
+        self.pop_scope();
         out.push_str("    }\n");
         Ok(())
     }
@@ -1627,32 +1630,51 @@ impl<'a> CGen<'a> {
                 // hidden variable of this scope, which the binding points at and
                 // which is dropped when the scope ends.
                 let mut special = false;
-                if let (Type::Ref(inner, false), ExprKind::Borrow(place, false)) = (&final_ty, &init.kind) {
+                if let Type::Ref(inner, want_mut) = &final_ty {
                     if let Type::Dyn(trait_name) = &**inner {
-                        let place_ty = self.type_of(place);
-                        if !matches!(&place_ty, Type::Dyn(t) if t == trait_name) {
-                            let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
-                            let idx = impls
-                                .iter()
-                                .position(|t| *t == place_ty.to_string())
-                                .ok_or_else(|| format!("type `{}` does not implement `{}`", place_ty, trait_name))?;
-                            let dyn_ct = self.reg.ctype(inner);
-                            let mut val = self.expr(place, Some(&place_ty))?;
-                            if let Some(cl) = self.clone_fn(&place_ty)? {
-                                val = format!("{}({})", cl, val);
+                        if let ExprKind::Borrow(place, _) = &init.kind {
+                            let place_ty = self.type_of(place);
+                            if !matches!(&place_ty, Type::Dyn(t) if t == trait_name) {
+                                let impls = self.dyn_impls.get(trait_name).cloned().unwrap_or_default();
+                                let idx = impls
+                                    .iter()
+                                    .position(|t| *t == place_ty.to_string())
+                                    .ok_or_else(|| format!("type `{}` does not implement `{}`", place_ty, trait_name))?;
+                                let dyn_ct = self.reg.ctype(inner);
+                                let mut val = self.expr(place, Some(&place_ty))?;
+                                if let Some(cl) = self.clone_fn(&place_ty)? {
+                                    val = format!("{}({})", cl, val);
+                                }
+                                self.tmp_counter += 1;
+                                let hidden = format!("__dyn_{}", self.tmp_counter);
+                                let _ = writeln!(
+                                    out,
+                                    "        {} v_{} = ({}){{ .tag = {}, .u.f{} = {} }};",
+                                    dyn_ct, hidden, dyn_ct, idx, idx, val
+                                );
+                                let ref_ct = self.reg.ctype(&final_ty);
+                                let _ = writeln!(out, "        {} v_{} = &v_{};", ref_ct, name, hidden);
+                                if *want_mut {
+                                    // Copy the (possibly mutated) union member back into the
+                                    // place when the scope ends, before the temporary is dropped.
+                                    let place_code = self.lvalue(place)?;
+                                    let zero = self.zero_value(&place_ty);
+                                    let mut fin = String::new();
+                                    if let Some(d) = self.drop_fn(&place_ty)? {
+                                        fin.push_str(&format!("{}(&{}); ", d, place_code));
+                                    }
+                                    fin.push_str(&format!(
+                                        "{} = v_{}.u.f{}; v_{}.u.f{} = {};",
+                                        place_code, hidden, idx, hidden, idx, zero
+                                    ));
+                                    if let Some(scope) = self.finalizers.last_mut() {
+                                        scope.push(fin);
+                                    }
+                                }
+                                self.declare_local(&hidden, (**inner).clone());
+                                self.declare_local(name, final_ty.clone());
+                                special = true;
                             }
-                            self.tmp_counter += 1;
-                            let hidden = format!("__dyn_{}", self.tmp_counter);
-                            let _ = writeln!(
-                                out,
-                                "        {} v_{} = ({}){{ .tag = {}, .u.f{} = {} }};",
-                                dyn_ct, hidden, dyn_ct, idx, idx, val
-                            );
-                            let ref_ct = self.reg.ctype(&final_ty);
-                            let _ = writeln!(out, "        {} v_{} = &v_{};", ref_ct, name, hidden);
-                            self.declare_local(&hidden, (**inner).clone());
-                            self.declare_local(name, final_ty.clone());
-                            special = true;
                         }
                     }
                 }
@@ -1764,7 +1786,7 @@ impl<'a> CGen<'a> {
                                         mangle(&enum_name),
                                         mangle(variant)
                                     );
-                                    self.locals.push(Vec::new());
+                                    self.push_scope();
                                     for (j, b) in bindings.iter().enumerate() {
                                         let pt = payload.get(j).cloned().unwrap_or(Type::Never);
                                         let pct = self.reg.ctype(&pt);
@@ -1781,10 +1803,9 @@ impl<'a> CGen<'a> {
                                     }
                                     self.block_into_inline(&arm.body, out)?;
                                     if !crate::check::always_returns(&arm.body) {
-                                        let scope = self.locals.last().cloned().unwrap_or_default();
-                                        self.emit_drops(out, "            ", &scope)?;
+                                        self.emit_scope_end(out, "            ")?;
                                     }
-                                    self.locals.pop();
+                                    self.pop_scope();
                                     out.push_str("            break;\n        }\n");
                                 }
                                 Pattern::Lit(_) => {}
@@ -1888,15 +1909,14 @@ impl<'a> CGen<'a> {
 
     /// Like `block_into` but without the extra braces (the caller emitted them).
     fn block_into_inline(&mut self, b: &'a Block, out: &mut String) -> Result<(), String> {
-        self.locals.push(Vec::new());
+        self.push_scope();
         for s in &b.stmts {
             self.stmt_into(s, out)?;
         }
         if !crate::check::always_returns(b) {
-            let scope = self.locals.last().cloned().unwrap_or_default();
-            self.emit_drops(out, "            ", &scope)?;
+            self.emit_scope_end(out, "            ")?;
         }
-        self.locals.pop();
+        self.pop_scope();
         Ok(())
     }
 
@@ -3948,15 +3968,14 @@ impl<'a> CGen<'a> {
         // Body, generated once and reused by the worker and the serial path.
         self.in_parallel_body = true;
         let mut body_code = String::new();
-        self.locals.push(Vec::new());
+        self.push_scope();
         for s in &plan.body.stmts {
             self.stmt_into(s, &mut body_code)?;
         }
         if !crate::check::always_returns(plan.body) {
-            let scope = self.locals.last().cloned().unwrap_or_default();
-            self.emit_drops(&mut body_code, "            ", &scope)?;
+            self.emit_scope_end(&mut body_code, "            ")?;
         }
-        self.locals.pop();
+        self.pop_scope();
         self.in_parallel_body = false;
 
         let ind = plan.ind.clone();
@@ -4403,6 +4422,26 @@ impl<'a> CGen<'a> {
         self.expr_str(e)
     }
 
+    fn push_scope(&mut self) {
+        self.locals.push(Vec::new());
+        self.finalizers.push(Vec::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.locals.pop();
+        self.finalizers.pop();
+    }
+
+    /// Emits a scope's finalizers (in reverse) followed by its drops.
+    fn emit_scope_end(&mut self, out: &mut String, indent: &str) -> Result<(), String> {
+        let fin = self.finalizers.last().cloned().unwrap_or_default();
+        for f in fin.iter().rev() {
+            let _ = writeln!(out, "{}{}", indent, f);
+        }
+        let scope = self.locals.last().cloned().unwrap_or_default();
+        self.emit_drops(out, indent, &scope)
+    }
+
     fn emit_drops(&mut self, out: &mut String, indent: &str, scope: &[(String, Type)]) -> Result<(), String> {
         for (name, ty) in scope.iter().rev() {
             if let Some(d) = self.drop_fn(ty)? {
@@ -4415,6 +4454,11 @@ impl<'a> CGen<'a> {
     /// Drops every live variable in all active scopes (used before `return`),
     /// including hoisted temporaries of enclosing statements.
     fn emit_all_drops(&mut self, out: &mut String) -> Result<(), String> {
+        for scope_fin in self.finalizers.clone().iter().rev() {
+            for f in scope_fin.iter().rev() {
+                let _ = writeln!(out, "            {}", f);
+            }
+        }
         for frame in self.hoist_stack.clone().iter().rev() {
             for after in frame.afters.iter().rev() {
                 let _ = writeln!(out, "            {}", after);

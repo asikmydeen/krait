@@ -241,10 +241,11 @@ println(announce(a));
   dereferences to a `dyn Trait`, so methods dispatch dynamically. For
   `&mut dyn` in the C backend the value is copied into a temporary, mutated
   there, and copied back after the call.
-- `let` bindings of type `&dyn Trait` work (`let r: &dyn Trait = &p;`):
-  the dyn value lives in a hidden variable of the same scope and is dropped
-  when the scope ends. `&mut dyn Trait` cannot be bound to a local yet (pass it
-  to a function instead).
+- `let` bindings of type `&dyn Trait` and `&mut dyn Trait` work
+  (`let r: &dyn Trait = &p;`, `let r: &mut dyn Trait = &mut p;`): the dyn
+  value lives in a hidden variable of the same scope and is dropped when the
+  scope ends; a `&mut dyn` binding copies its (possibly mutated) value back
+  into the original place at scope exit.
 - `println` renders a `dyn` value as the concrete value it holds, in both
   backends.
 - Not supported yet: comparing `dyn` values.

@@ -376,7 +376,9 @@ Progress:
       pthreads in the C backend, immediate execution in the single-threaded
       interpreter (same observable result for race-free programs);
       tests/pass/threads.kr
-- [ ] `&mut dyn Trait` let bindings (copy-back at scope exit)
+- [x] `&mut dyn Trait` let bindings: the dyn value is stored in a hidden
+      variable of the scope, and the (possibly mutated) value is copied back
+      into the original place when the scope ends - tests/pass/dyn_mut_let.kr
 - [ ] References inside structs, with lifetimes
 - [ ] More std: `std::markdown`? no - `std::time` helpers, `file_size`,
       `path_is_file` / `path_is_dir`, `std::json` subset
