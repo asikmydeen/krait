@@ -302,6 +302,8 @@ struct Ctx<'a> {
 
 pub struct FnFacts {
     pub ensures: Vec<bool>,
+    /// For each `ensures`: "interval", "linear" or "runtime".
+    pub ensures_rules: Vec<&'static str>,
     pub in_bounds: HashSet<usize>,
     /// Arithmetic expressions whose result range is bounded, so the operation
     /// cannot overflow (and division has a non-zero, non-`-1`-overflow divisor).
@@ -322,12 +324,15 @@ pub struct CallObligation {
     pub proved: bool,
     /// The precondition is provably false here.
     pub violated: bool,
+    /// "interval", "linear", "violated" or "runtime".
+    pub rule: &'static str,
 }
 
 /// Proves contracts and index bounds of one function.
 pub fn analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts {
     let mut facts = FnFacts {
         ensures: vec![false; f.ensures.len()],
+        ensures_rules: vec!["runtime"; f.ensures.len()],
         in_bounds: HashSet::new(),
         safe_arith: HashSet::new(),
         invariant_errors: Vec::new(),
@@ -336,7 +341,8 @@ pub fn analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts {
     if f.is_extern {
         return facts;
     }
-    let an = Analyzer;
+    let an = Analyzer { use_linear: true };
+    let an_no_linear = Analyzer { use_linear: false };
     let mut st = State::default();
     for (pname, pty) in &f.params {
         st.types.insert(pname.clone(), pty.clone());
@@ -366,8 +372,10 @@ pub fn analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts {
     }
 
     let mut out = Vec::new();
+    let mut rules = Vec::new();
     for c in &f.ensures {
         let mut proved = true;
+        let mut needs_linear = false;
         for rp in &returns {
             let st = rp.state.clone();
             let clause = match &rp.expr {
@@ -378,14 +386,29 @@ pub fn analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts {
                 proved = false;
                 break;
             }
+            if !needs_linear && an_no_linear.truth(&st, &clause) != Truth::True {
+                needs_linear = true;
+            }
         }
         out.push(proved);
+        rules.push(if !proved {
+            "runtime"
+        } else if needs_linear {
+            "linear"
+        } else {
+            "interval"
+        });
     }
     facts.ensures = out;
+    facts.ensures_rules = rules;
     facts
 }
 
-struct Analyzer;
+#[derive(Clone, Copy)]
+struct Analyzer {
+    /// Whether the linear arithmetic prover may be consulted.
+    use_linear: bool,
+}
 
 impl Analyzer {
     fn eval(&self, e: &Expr, st: &State) -> Option<Interval> {
@@ -501,7 +524,11 @@ impl Analyzer {
                         (Some(a), Some(b)) => (a, b),
                         _ => {
                             // Linear arithmetic may still decide it.
-                            return if linear_proves(st, e) { Truth::True } else { Truth::Unknown };
+                            return if self.use_linear && linear_proves(st, e) {
+                                Truth::True
+                            } else {
+                                Truth::Unknown
+                            };
                         }
                     };
                     let base = match op {
@@ -533,7 +560,7 @@ impl Analyzer {
                         return base;
                     }
                     // Linear arithmetic over the integer assumptions.
-                    if linear_proves(st, e) {
+                    if self.use_linear && linear_proves(st, e) {
                         return Truth::True;
                     }
                     // Fall back to relational facts between variables.
@@ -686,12 +713,26 @@ impl Analyzer {
                         }
                         for c in &callee.requires {
                             let t = self.truth(&call_st, c);
+                            let rule = if t == Truth::True {
+                                if self.use_linear
+                                    && (Analyzer { use_linear: false }).truth(&call_st, c) != Truth::True
+                                {
+                                    "linear"
+                                } else {
+                                    "interval"
+                                }
+                            } else if t == Truth::False {
+                                "violated"
+                            } else {
+                                "runtime"
+                            };
                             ctx.call_obligations.push(CallObligation {
                                 callee: name.clone(),
                                 span: e.span,
                                 clause: crate::check::expr_source(c),
                                 proved: t == Truth::True,
                                 violated: t == Truth::False,
+                                rule,
                             });
                         }
                     }

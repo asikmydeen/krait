@@ -309,9 +309,9 @@ done
 # Loop invariants: the ensures of tests/pass/loop_invariants.kr is proved only
 # with the invariants, and a false contract after a loop must NOT be proved.
 total=$((total + 1))
-with_inv=$("$BIN" contracts tests/pass/loop_invariants.kr 2>&1 | grep -c 'ensures      result >= 0  \[proved\]')
-without_inv=$(sed 's/invariant { i >= 0 }//; s/invariant { total >= 0 }//' tests/pass/loop_invariants.kr > "$TMP/noinv.kr"; "$BIN" contracts "$TMP/noinv.kr" 2>&1 | grep -c 'ensures      result >= 0  \[proved\]')
-false_proved=$("$BIN" contracts tests/fail/invariant_unsound.kr 2>&1 | grep -c 'ensures      result == 0  \[proved\]')
+with_inv=$("$BIN" contracts tests/pass/loop_invariants.kr 2>&1 | grep -c 'ensures      result >= 0  \[proved: interval\]')
+without_inv=$(sed 's/invariant { i >= 0 }//; s/invariant { total >= 0 }//' tests/pass/loop_invariants.kr > "$TMP/noinv.kr"; "$BIN" contracts "$TMP/noinv.kr" 2>&1 | grep -c 'ensures      result >= 0  \[proved: interval\]')
+false_proved=$("$BIN" contracts tests/fail/invariant_unsound.kr 2>&1 | grep -c 'ensures      result == 0  \[proved')
 if [ "$with_inv" -ne 1 ] || [ "$without_inv" -ne 0 ] || [ "$false_proved" -ne 0 ]; then
     echo "FAIL (loop invariant proving: with=$with_inv without=$without_inv false_proved=$false_proved)"
     fail=$((fail + 1))
@@ -324,13 +324,39 @@ for f in tests/fail/invariant_entry.kr tests/fail/invariant_preserve.kr; do
     fi
 done
 
+# Proof explanations: the report says which rule discharged each clause, and
+# --json is machine-readable.
+total=$((total + 1))
+expl=$("$BIN" contracts tests/pass/features.kr 2>&1)
+if ! printf '%s' "$expl" | grep -q 'requires     true  \[proved: constant\]' ||
+    ! printf '%s' "$expl" | grep -q 'ensures      result >= 0  \[proved: interval\]'; then
+    echo "FAIL (proof explanations)"
+    printf '%s\n' "$expl" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+if command -v python3 >/dev/null 2>&1; then
+    total=$((total + 1))
+    "$BIN" contracts --json tests/pass/linear_contracts.kr 2>/dev/null | python3 -c '
+import json, sys
+reports = [json.loads(l) for l in sys.stdin if l.strip()]
+assert reports, "no reports"
+lin = [r for r in reports if r["text"] == "result == a + b"][0]
+assert lin["status"] == "proved" and lin["rule"] == "linear", lin
+rt = [r for r in reports if r["fn"] == "not_proved" and r["kind"] == "ensures"][0]
+assert rt["status"] == "runtime-checked" and rt["rule"] == "runtime", rt
+' || {
+        echo "FAIL (contracts --json)"
+        fail=$((fail + 1))
+    }
+fi
+
 # Linear arithmetic proving: clauses needing linear reasoning are proved, and a
 # clause that is merely not provable stays runtime-checked.
 total=$((total + 1))
-lin_proved=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result == a + b  \[proved\]')
-lin_ge=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result >= b  \[proved\]')
-lin_comm=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result == b + a  \[proved\]')
-lin_neg=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result == x  \[proved\]')
+lin_proved=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result == a + b  \[proved: linear\]')
+lin_ge=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result >= b  \[proved: linear\]')
+lin_comm=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result == b + a  \[proved: linear\]')
+lin_neg=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'ensures      result == x  \[proved: linear\]')
 lin_not=$("$BIN" contracts tests/pass/linear_contracts.kr 2>&1 | grep -c 'not_proved ensures      result >= 1  \[runtime-checked\]')
 if [ "$lin_proved" -ne 1 ] || [ "$lin_ge" -ne 1 ] || [ "$lin_comm" -ne 1 ] || [ "$lin_neg" -ne 1 ] || [ "$lin_not" -ne 1 ]; then
     echo "FAIL (linear proving: sum=$lin_proved ge=$lin_ge comm=$lin_comm dneg=$lin_neg unproved=$lin_not)"
@@ -341,8 +367,8 @@ fi
 # Modular preconditions: calls whose preconditions are proved are reported, and
 # a call with a provably false precondition is a compile error.
 total=$((total + 1))
-call_proofs=$("$BIN" contracts tests/pass/modular_contracts.kr 2>&1 | grep -c 'scale -> checked_div call .*\[proved\]')
-main_proofs=$("$BIN" contracts tests/pass/modular_contracts.kr 2>&1 | grep -c 'main -> scale call .*\[proved\]')
+call_proofs=$("$BIN" contracts tests/pass/modular_contracts.kr 2>&1 | grep -c 'scale -> checked_div call .*\[proved: interval\]')
+main_proofs=$("$BIN" contracts tests/pass/modular_contracts.kr 2>&1 | grep -c 'main -> scale call .*\[proved: interval\]')
 if [ "$call_proofs" -ne 1 ] || [ "$main_proofs" -ne 1 ]; then
     echo "FAIL (modular precondition proving: scale->checked_div=$call_proofs main->scale=$main_proofs)"
     "$BIN" contracts tests/pass/modular_contracts.kr 2>&1 | sed 's/^/    /'
@@ -358,7 +384,7 @@ fi
 # and leave the precondition (which is assumed, not proved) runtime-checked.
 total=$((total + 1))
 proofs=$("$BIN" contracts tests/pass/provable.kr 2>&1)
-proved=$(printf '%s\n' "$proofs" | grep -c '\[proved\]')
+proved=$(printf '%s\n' "$proofs" | grep -c '\[proved')
 if [ "$proved" -lt 5 ]; then
     echo "FAIL (static proving: expected at least 5 proved clauses, got $proved)"
     printf '%s\n' "$proofs" | sed 's/^/    /'

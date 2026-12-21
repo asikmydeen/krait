@@ -30,6 +30,8 @@ pub struct ContractReport {
     pub kind: &'static str,
     pub text: String,
     pub status: ContractStatus,
+    /// Which rule discharged it: "constant", "interval", "linear" or "runtime".
+    pub rule: &'static str,
 }
 
 #[derive(Clone, Debug)]
@@ -1808,6 +1810,7 @@ pub fn check(
                     kind: "call",
                     text: ob.clause.clone(),
                     status: if ob.proved { ContractStatus::Proved } else { ContractStatus::Runtime },
+                    rule: if ob.proved { ob.rule } else { "runtime" },
                 });
             }
             let range_proved = range_facts.ensures.clone();
@@ -1833,12 +1836,14 @@ pub fn check(
                 if t != Type::Bool && t != Type::Never {
                     ctx.err(c.span, format!("`requires` must be bool, found `{}`", t));
                 }
+                let req_proved = const_eval(c) == Some(true);
                 pending_reports.push(ContractReport {
                     span: c.span,
                     fn_name: f.name.clone(),
                     kind: "requires",
                     text: expr_source(c),
-                    status: if const_eval(c) == Some(true) { ContractStatus::Proved } else { ContractStatus::Runtime },
+                    status: if req_proved { ContractStatus::Proved } else { ContractStatus::Runtime },
+                    rule: if req_proved { "constant" } else { "runtime" },
                 });
                 // Re-declare params: checking a contract may have "moved" them.
                 for (pname, pty) in &f.params {
@@ -1856,16 +1861,20 @@ pub fn check(
                     ctx.err(c.span, format!("`ensures` must be bool, found `{}`", t));
                 }
                 ctx.pop_scope();
+                let (status, rule) = if const_eval(c) == Some(true) {
+                    (ContractStatus::Proved, "constant")
+                } else if range_proved.get(ci).copied().unwrap_or(false) {
+                    (ContractStatus::Proved, range_facts.ensures_rules.get(ci).copied().unwrap_or("interval"))
+                } else {
+                    (ContractStatus::Runtime, "runtime")
+                };
                 pending_reports.push(ContractReport {
                     span: c.span,
                     fn_name: f.name.clone(),
                     kind: "ensures",
                     text: expr_source(c),
-                    status: if const_eval(c) == Some(true) || range_proved.get(ci).copied().unwrap_or(false) {
-                        ContractStatus::Proved
-                    } else {
-                        ContractStatus::Runtime
-                    },
+                    status,
+                    rule,
                 });
                 for (pname, pty) in &f.params {
                     if let Some(v) = ctx.lookup_mut(pname) {

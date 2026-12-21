@@ -91,6 +91,10 @@ An interval abstract interpretation over `i64`:
 - a variable's interval survives a narrowing of its value set; a widening
   drops facts about it.
 
+Each proved clause reports the rule that discharged it: `constant` (the clause
+is literally `true`), `interval` (intervals, path refinement and invariants
+suffice) or `linear` (the Fourier-Motzkin prover was needed).
+
 What the analysis is used for:
 
 - **Contract proving**: an `ensures` clause is reported as `proved` when

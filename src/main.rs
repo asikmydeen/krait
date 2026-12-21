@@ -292,17 +292,35 @@ fn main() -> ExitCode {
         }
         "contracts" => {
             if checked.reports.is_empty() {
-                println!("no contracts");
+                if json {
+                    println!("{{}}");
+                } else {
+                    println!("no contracts");
+                }
             }
             for r in &checked.reports {
                 let status = match r.status {
-                    ContractStatus::Proved => "proved",
-                    ContractStatus::Runtime => "runtime-checked",
+                    ContractStatus::Proved => format!("proved: {}", r.rule),
+                    ContractStatus::Runtime => "runtime-checked".to_string(),
                 };
-                println!(
-                    "{}:{}:{}  {:<8} {:<12} {}  [{}]",
-                    file, r.span.line, r.span.col, r.fn_name, r.kind, r.text, status
-                );
+                if json {
+                    println!(
+                        "{{\"file\":{},\"line\":{},\"col\":{},\"fn\":{},\"kind\":{},\"text\":{},\"status\":{},\"rule\":{}}}",
+                        json_str(&file),
+                        r.span.line,
+                        r.span.col,
+                        json_str(&r.fn_name),
+                        json_str(r.kind),
+                        json_str(&r.text),
+                        json_str(if matches!(r.status, ContractStatus::Proved) { "proved" } else { "runtime-checked" }),
+                        json_str(r.rule)
+                    );
+                } else {
+                    println!(
+                        "{}:{}:{}  {:<8} {:<12} {}  [{}]",
+                        file, r.span.line, r.span.col, r.fn_name, r.kind, r.text, status
+                    );
+                }
             }
             ExitCode::SUCCESS
         }

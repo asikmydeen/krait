@@ -419,7 +419,11 @@ fn f(x: i64) -> i64
   return value. Both must be `bool`.
 - Contracts may appear in any order and multiple times.
 - `krait contracts file.kr` prints each contract as `proved` (discharged at
-  compile time) or `runtime-checked`. An `ensures` clause is proved when
+  compile time) or `runtime-checked`. Proved clauses name the rule: `proved:
+  constant` for constant `true`, `proved: interval` when the interval analysis
+  alone suffices, and `proved: linear` when the Fourier-Motzkin prover was
+  needed. `--json` prints one JSON object per clause with
+  `file`, `line`, `col`, `fn`, `kind`, `text`, `status` and `rule`. An `ensures` clause is proved when
   constant evaluation, the range analysis (intervals with path refinement and
   loop invariants) or a small linear-arithmetic prover shows it holds on every
   return path; `requires` clauses are assumed by the analysis.

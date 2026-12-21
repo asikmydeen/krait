@@ -408,8 +408,9 @@ Progress:
       tests/fail/precondition_violated.kr). tests/runtime_fail/contract_violation.kr
       now hides the zero behind `arg_count() - 1` so the run-time check stays
       covered.
-- [ ] Proof certificates in `krait contracts`: for each clause, which rule
-      discharged it (constant, interval, invariant) or why it is only checked.
+- [x] Proof explanations in `krait contracts`: each proved clause names its
+      rule (`constant`, `interval`, `linear`), and `--json` prints the report
+      as JSON lines (file, line, col, fn, kind, text, status, rule).
 - [x] In-process linear-arithmetic prover: assumptions plus the negated goal are
       checked for infeasibility over the rationals by Fourier-Motzkin
       elimination. Proves e.g. `result == a + b`, `result >= b` from
