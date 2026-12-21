@@ -371,6 +371,11 @@ Progress:
 All runnable snippets in the docs are compiled by
 `tests/guide_check.py`.
 
+- Top-level `const` declarations (integer, float, bool, str) with constant
+  expression evaluation, type range checks, immutability, cross-module access,
+  and range analysis awareness - tests/pass/constants.kr and tests/fail/const_*.kr.
+- Parser: speculative struct-literal parsing and "no struct literal" headers so
+  uppercase constants work in `if x > MAX { ... }` and `match MAX { ... }`.
 - Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) and inclusive ranges
   (`for i in 0..=n`), desugared in the parser (index expressions evaluated
   once).

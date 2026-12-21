@@ -527,7 +527,13 @@ pub struct CallObligation {
 }
 
 /// Proves contracts and index bounds of one function.
-pub fn analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts {
+/// `consts` are the program's top-level constants (name -> (type, value)), used
+/// to seed the initial state.
+pub fn analyze(
+    f: &FnDecl,
+    fns: &HashMap<String, &FnDecl>,
+    consts: &HashMap<String, (Type, crate::ast::ConstValue)>,
+) -> FnFacts {
     let mut facts = FnFacts {
         ensures: vec![false; f.ensures.len()],
         ensures_rules: vec!["runtime"; f.ensures.len()],
@@ -543,6 +549,12 @@ pub fn analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts {
     let an_no_linear = Analyzer { use_linear: false, use_smt: false };
     let an_no_smt = Analyzer { use_linear: true, use_smt: false };
     let mut st = State::default();
+    for (cname, (cty, cval)) in consts {
+        st.types.insert(cname.clone(), cty.clone());
+        if let crate::ast::ConstValue::Int(n) = cval {
+            st.vars.insert(cname.clone(), Interval::singleton(*n));
+        }
+    }
     for (pname, pty) in &f.params {
         st.types.insert(pname.clone(), pty.clone());
     }

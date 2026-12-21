@@ -469,13 +469,15 @@ def gen_string_methods_program(rng):
 
 
 def gen_arith_program(rng):
-    """Arithmetic and array loop."""
+    """Arithmetic and array loop, with a top-level constant bound."""
     n = rng.randint(1, 6)
-    lines = ["fn main() {"]
+    lines = ["const LIMIT: i64 = %d * 2;" % n]
+    lines.append("")
+    lines.append("fn main() {")
     lines.append("    let mut acc = %d;" % rng.randint(0, 5))
     lines.append("    let mut arr = [0; 8];")
     lines.append("    let mut i = 0;")
-    lines.append("    while i < %d {" % n)
+    lines.append("    while i < LIMIT {")
     lines += gen_loop_body(rng, ["acc", "i"])
     lines.append("    }")
     lines.append("    println(acc);")

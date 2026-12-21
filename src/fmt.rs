@@ -85,6 +85,11 @@ impl Formatter {
 
     fn item(&mut self, item: &Item) {
         match item {
+            Item::Const(c) => {
+                self.flush_comments(c.span.line);
+                let value = self.expr(&c.value, 0);
+                self.line(&format!("const {}: {} = {};", c.name, c.ty, value));
+            }
             Item::Fn(f) => self.fn_decl(f),
             Item::Struct(s) => {
                 self.flush_comments(s.span.line);

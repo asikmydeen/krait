@@ -189,6 +189,11 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
                     items.insert(en.name.clone(), q.clone());
                     all_items.insert(q);
                 }
+                Item::Const(c) => {
+                    let q = qualify(&unit.prefix, &c.name);
+                    items.insert(c.name.clone(), q.clone());
+                    all_items.insert(q);
+                }
                 Item::Mod { name, .. } => {
                     let child = qualify(&unit.prefix, name);
                     children.insert(name.clone(), child);
@@ -267,6 +272,10 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
                 Item::Enum(mut en) => {
                     en.name = info.items.get(&en.name).cloned().unwrap_or(en.name);
                     out.items.push(Item::Enum(en));
+                }
+                Item::Const(mut c) => {
+                    c.name = info.items.get(&c.name).cloned().unwrap_or(c.name);
+                    out.items.push(Item::Const(c));
                 }
                 other @ Item::Impl { .. } => out.items.push(other),
                 other @ Item::Trait(_) => out.items.push(other),
@@ -411,6 +420,13 @@ impl<'a> Rewriter<'a> {
                         }
                         self.rewrite_type(&mut m.ret);
                     }
+                }
+                Item::Const(c) => {
+                    self.locals.clear();
+                    self.push();
+                    self.rewrite_type(&mut c.ty);
+                    self.rewrite_expr(&mut c.value);
+                    self.pop();
                 }
                 Item::Impl { ty, methods, .. } => {
                     self.rewrite_type(ty);

@@ -51,6 +51,8 @@ pub struct Checked {
     pub type_traits: std::collections::HashSet<(String, String)>,
     /// Trait method signatures, for `dyn Trait` method calls.
     pub traits: HashMap<String, Vec<crate::mono::TraitMethodSig>>,
+    /// Top-level constants: name -> (type, value).
+    pub consts: HashMap<String, (Type, ConstValue)>,
 }
 
 #[derive(Clone)]
@@ -191,6 +193,9 @@ impl<'a> FnCtx<'a> {
                     }
                 }
                 None => {
+                    if let Some((ty, _)) = self.checked.consts.get(name) {
+                        return ty.clone();
+                    }
                     self.err(e.span, format!("unknown variable `{}`", name));
                     Type::Never
                 }
@@ -282,6 +287,9 @@ impl<'a> FnCtx<'a> {
                     v.ty
                 }
                 None => {
+                    if let Some((ty, _)) = self.checked.consts.get(name) {
+                        return ty.clone();
+                    }
                     self.err(e.span, format!("unknown variable `{}`", name));
                     Type::Never
                 }
@@ -1337,7 +1345,13 @@ impl<'a> FnCtx<'a> {
                                     }
                                 }
                             },
-                            None => self.err(target.span, format!("unknown variable `{}`", name)),
+                            None => {
+                                if self.checked.consts.contains_key(name) {
+                                    self.err(target.span, format!("cannot assign to constant `{}`", name));
+                                } else {
+                                    self.err(target.span, format!("unknown variable `{}`", name));
+                                }
+                            }
                         }
                     }
                     ExprKind::Index(base, idx) => {
@@ -1553,6 +1567,10 @@ impl<'a> FnCtx<'a> {
         match &e.kind {
             ExprKind::Var(name) => {
                 self.check_write(name, e.span);
+                if self.lookup(name).is_none() && self.checked.consts.contains_key(name) {
+                    self.err(e.span, format!("cannot mutate constant `{}`", name));
+                    return;
+                }
                 if let Some(v) = self.lookup(name) {
                     match &v.ty {
                         Type::Ref(_, true) => {}
@@ -1863,12 +1881,93 @@ pub fn check(
             // The loader resolves modules and imports before checking, and
             // `impl` blocks are desugared to functions before monomorphization.
             Item::Mod { .. } | Item::Use { .. } | Item::Impl { .. } | Item::Trait(_) => {}
+            Item::Const(_) => {}
             Item::Fn(f) => {
                 let params: Vec<Type> = f.params.iter().map(|(_, t)| t.clone()).collect();
                 if fns.insert(f.name.clone(), FnSig { params, ret: f.ret.clone() }).is_some() {
                     errors.push(CheckError { span: f.span, msg: format!("duplicate function `{}`", f.name) });
                 }
             }
+        }
+    }
+
+    // Top-level constants are evaluated once, in dependency order.
+    let mut consts: HashMap<String, (Type, ConstValue)> = HashMap::new();
+    {
+        let mut pending: Vec<&ConstDecl> = program
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Const(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        loop {
+            let mut progressed = false;
+            let mut still: Vec<&ConstDecl> = Vec::new();
+            for c in pending {
+                if consts.contains_key(&c.name) {
+                    errors.push(CheckError { span: c.span, msg: format!("duplicate constant `{}`", c.name) });
+                    continue;
+                }
+                if !matches!(
+                    c.ty,
+                    Type::I8
+                        | Type::I16
+                        | Type::I32
+                        | Type::I64
+                        | Type::U8
+                        | Type::U16
+                        | Type::U32
+                        | Type::U64
+                        | Type::F32
+                        | Type::F64
+                        | Type::Bool
+                        | Type::Str
+                ) {
+                    errors.push(CheckError {
+                        span: c.span,
+                        msg: format!(
+                            "constant `{}`: only integer, float, bool and str constants are supported, found `{}`",
+                            c.name, c.ty
+                        ),
+                    });
+                    continue;
+                }
+                match eval_const_value(&c.value, &consts) {
+                    Ok(v) => match fit_const_value(&v, &c.ty) {
+                        Ok(fitted) => {
+                            consts.insert(c.name.clone(), (c.ty.clone(), fitted));
+                            progressed = true;
+                        }
+                        Err(msg) => errors.push(CheckError {
+                            span: c.span,
+                            msg: format!("constant `{}`: {}", c.name, msg),
+                        }),
+                    },
+                    Err(ConstEvalErr::Unresolved) => still.push(c),
+                    Err(ConstEvalErr::Msg(msg)) => errors.push(CheckError {
+                        span: c.span,
+                        msg: format!("constant `{}`: {}", c.name, msg),
+                    }),
+                }
+            }
+            if still.is_empty() {
+                break;
+            }
+            if !progressed {
+                for c in still {
+                    errors.push(CheckError {
+                        span: c.span,
+                        msg: format!(
+                            "constant `{}`: value is not a constant expression (or depends on a cycle)",
+                            c.name
+                        ),
+                    });
+                }
+                break;
+            }
+            pending = still;
         }
     }
 
@@ -1933,6 +2032,7 @@ pub fn check(
     }
 
     let mut checked = Checked {
+        consts: consts.clone(),
         proved_bounds: std::collections::HashSet::new(),
         proved_arith: std::collections::HashSet::new(),
         type_traits: registry.type_traits.clone(),
@@ -1963,7 +2063,7 @@ pub fn check(
                 checked.main_ret = f.ret.clone();
             }
             let mut pending_reports: Vec<ContractReport> = Vec::new();
-            let range_facts = crate::range::analyze(f, &fn_decls);
+            let range_facts = crate::range::analyze(f, &fn_decls, &consts);
             for (span, msg) in &range_facts.invariant_errors {
                 errors.push(CheckError { span: *span, msg: msg.clone() });
             }
@@ -2271,5 +2371,182 @@ fn collect_expr_names(e: &Expr, out: &mut Vec<String>) {
             }
         }
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Constant expression evaluation
+// ---------------------------------------------------------------------------
+
+pub enum ConstEvalErr {
+    /// Refers to a constant not evaluated yet.
+    Unresolved,
+    /// Not a constant expression.
+    Msg(String),
+}
+
+/// Evaluates a constant expression from literals and already-known constants.
+pub fn eval_const_value(
+    e: &Expr,
+    consts: &HashMap<String, (Type, ConstValue)>,
+) -> Result<ConstValue, ConstEvalErr> {
+    let num = |v: &ConstValue| -> Result<f64, ConstEvalErr> {
+        match v {
+            ConstValue::Int(n) => Ok(*n as f64),
+            ConstValue::Float(x) => Ok(*x),
+            other => Err(ConstEvalErr::Msg(format!("expected a number, found {:?}", other))),
+        }
+    };
+    match &e.kind {
+        ExprKind::Int(n) => Ok(ConstValue::Int(*n)),
+        ExprKind::Float(x) => Ok(ConstValue::Float(*x)),
+        ExprKind::Bool(b) => Ok(ConstValue::Bool(*b)),
+        ExprKind::Str(s) => Ok(ConstValue::Str(s.clone())),
+        ExprKind::Var(name) => match consts.get(name) {
+            Some((_, v)) => Ok(v.clone()),
+            None => Err(ConstEvalErr::Unresolved),
+        },
+        ExprKind::Unary(op, inner) => {
+            let v = eval_const_value(inner, consts)?;
+            match (op, v) {
+                (UnOp::Neg, ConstValue::Int(n)) => n
+                    .checked_neg()
+                    .map(ConstValue::Int)
+                    .ok_or_else(|| ConstEvalErr::Msg("integer overflow in constant".to_string())),
+                (UnOp::Neg, ConstValue::Float(x)) => Ok(ConstValue::Float(-x)),
+                (UnOp::Not, ConstValue::Bool(b)) => Ok(ConstValue::Bool(!b)),
+                (op, other) => Err(ConstEvalErr::Msg(format!("cannot apply {:?} to {:?}", op, other))),
+            }
+        }
+        ExprKind::Binary(op, l, r) => {
+            let a = eval_const_value(l, consts)?;
+            let b = eval_const_value(r, consts)?;
+            match op {
+                BinOp::And => match (a, b) {
+                    (ConstValue::Bool(x), ConstValue::Bool(y)) => Ok(ConstValue::Bool(x && y)),
+                    _ => Err(ConstEvalErr::Msg("`&&` needs bool constants".to_string())),
+                },
+                BinOp::Or => match (a, b) {
+                    (ConstValue::Bool(x), ConstValue::Bool(y)) => Ok(ConstValue::Bool(x || y)),
+                    _ => Err(ConstEvalErr::Msg("`||` needs bool constants".to_string())),
+                },
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                    let outcome = match (&a, &b) {
+                        (ConstValue::Int(x), ConstValue::Int(y)) => match op {
+                            BinOp::Eq => x == y,
+                            BinOp::Ne => x != y,
+                            BinOp::Lt => x < y,
+                            BinOp::Le => x <= y,
+                            BinOp::Gt => x > y,
+                            _ => x >= y,
+                        },
+                        (ConstValue::Float(_), ConstValue::Float(_))
+                        | (ConstValue::Float(_), ConstValue::Int(_))
+                        | (ConstValue::Int(_), ConstValue::Float(_)) => {
+                            let (x, y) = (num(&a)?, num(&b)?);
+                            match op {
+                                BinOp::Eq => x == y,
+                                BinOp::Ne => x != y,
+                                BinOp::Lt => x < y,
+                                BinOp::Le => x <= y,
+                                BinOp::Gt => x > y,
+                                _ => x >= y,
+                            }
+                        }
+                        (ConstValue::Bool(x), ConstValue::Bool(y)) => match op {
+                            BinOp::Eq => x == y,
+                            BinOp::Ne => x != y,
+                            _ => return Err(ConstEvalErr::Msg("bools can only be compared with == or !=".to_string())),
+                        },
+                        (ConstValue::Str(x), ConstValue::Str(y)) => match op {
+                            BinOp::Eq => x == y,
+                            BinOp::Ne => x != y,
+                            _ => return Err(ConstEvalErr::Msg("strings can only be compared with == or !=".to_string())),
+                        },
+                        _ => return Err(ConstEvalErr::Msg("cannot compare these constants".to_string())),
+                    };
+                    Ok(ConstValue::Bool(outcome))
+                }
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                    if let (ConstValue::Int(x), ConstValue::Int(y)) = (&a, &b) {
+                        let (x, y) = (*x, *y);
+                        let v = match op {
+                            BinOp::Add => x.checked_add(y),
+                            BinOp::Sub => x.checked_sub(y),
+                            BinOp::Mul => x.checked_mul(y),
+                            BinOp::Div => {
+                                if y == 0 {
+                                    return Err(ConstEvalErr::Msg("division by zero in constant".to_string()));
+                                }
+                                x.checked_div(y)
+                            }
+                            _ => {
+                                if y == 0 {
+                                    return Err(ConstEvalErr::Msg("remainder by zero in constant".to_string()));
+                                }
+                                x.checked_rem(y)
+                            }
+                        };
+                        v.map(ConstValue::Int)
+                            .ok_or_else(|| ConstEvalErr::Msg("integer overflow in constant".to_string()))
+                    } else {
+                        let (x, y) = (num(&a)?, num(&b)?);
+                        let v = match op {
+                            BinOp::Add => x + y,
+                            BinOp::Sub => x - y,
+                            BinOp::Mul => x * y,
+                            BinOp::Div => x / y,
+                            _ => x % y,
+                        };
+                        Ok(ConstValue::Float(v))
+                    }
+                }
+            }
+        }
+        ExprKind::Cast(inner, ty) => {
+            let v = eval_const_value(inner, consts)?;
+            fit_const_value(&v, ty).map_err(ConstEvalErr::Msg)
+        }
+        _ => Err(ConstEvalErr::Msg("not a constant expression".to_string())),
+    }
+}
+
+/// The inclusive range of an integer type, if `t` is one.
+pub fn int_type_range(t: &Type) -> Option<(i64, i64)> {
+    match t {
+        Type::I8 => Some((i8::MIN as i64, i8::MAX as i64)),
+        Type::I16 => Some((i16::MIN as i64, i16::MAX as i64)),
+        Type::I32 => Some((i32::MIN as i64, i32::MAX as i64)),
+        Type::I64 => Some((i64::MIN, i64::MAX)),
+        Type::U8 => Some((0, u8::MAX as i64)),
+        Type::U16 => Some((0, u16::MAX as i64)),
+        Type::U32 => Some((0, u32::MAX as i64)),
+        // The front end only produces i64-sized literals, so u64 tops out at i64::MAX.
+        Type::U64 => Some((0, i64::MAX)),
+        _ => None,
+    }
+}
+
+/// Checks a constant value against a declared type and converts it (e.g.
+/// integer to float).
+pub fn fit_const_value(v: &ConstValue, ty: &Type) -> Result<ConstValue, String> {
+    if let Some((lo, hi)) = int_type_range(ty) {
+        return match v {
+            ConstValue::Int(n) => {
+                if *n < lo || *n > hi {
+                    Err(format!("value {} does not fit in `{}`", n, ty))
+                } else {
+                    Ok(ConstValue::Int(*n))
+                }
+            }
+            other => Err(format!("expected an integer for `{}`, found {:?}", ty, other)),
+        };
+    }
+    match (ty, v) {
+        (Type::F32 | Type::F64, ConstValue::Int(n)) => Ok(ConstValue::Float(*n as f64)),
+        (Type::F32 | Type::F64, ConstValue::Float(x)) => Ok(ConstValue::Float(*x)),
+        (Type::Bool, ConstValue::Bool(b)) => Ok(ConstValue::Bool(*b)),
+        (Type::Str, ConstValue::Str(s)) => Ok(ConstValue::Str(s.clone())),
+        (_, other) => Err(format!("value {:?} does not match type `{}`", other, ty)),
     }
 }

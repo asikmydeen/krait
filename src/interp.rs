@@ -459,6 +459,8 @@ pub struct Interp<'a> {
     env_pool: Vec<Env<'a>>,
     /// Which parameters of each function are references.
     ref_params: FnvMap<String, Vec<bool>>,
+    /// Top-level constants.
+    consts: FnvMap<String, Value>,
     out: Box<dyn Write>,
 }
 
@@ -482,9 +484,20 @@ impl<'a> Interp<'a> {
                 _ => {}
             }
         }
+        let mut consts: FnvMap<String, Value> = FnvMap::default();
+        for (name, (_, val)) in &checked.consts {
+            let v = match val {
+                crate::ast::ConstValue::Int(n) => Value::Int(*n),
+                crate::ast::ConstValue::Float(x) => Value::Float(*x),
+                crate::ast::ConstValue::Bool(b) => Value::Bool(*b),
+                crate::ast::ConstValue::Str(s) => Value::Str(s.clone()),
+            };
+            consts.insert(name.clone(), v);
+        }
         Interp {
             fns,
             variants,
+            consts,
             structs: checked.structs.clone(),
             opts,
             depth: 0,
@@ -843,7 +856,10 @@ impl<'a> Interp<'a> {
                 match env.get(name) {
                     Some(Value::Ref(cell)) => Ok(cell.borrow().clone()),
                     Some(v) => Ok(v.clone()),
-                    None => Err(self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name))),
+                    None => match self.consts.get(name) {
+                        Some(v) => Ok(v.clone()),
+                        None => Err(self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name))),
+                    },
                 }
             }
             ExprKind::Unary(op, inner) => {
@@ -957,9 +973,12 @@ impl<'a> Interp<'a> {
                 for name in frees {
                     match env.get(&name) {
                         Some(v) => captured.push((name.clone(), v.clone())),
-                        None => {
-                            return Err(self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name)))
-                        }
+                        None => match self.consts.get(&name) {
+                            Some(v) => captured.push((name.clone(), v.clone())),
+                            None => {
+                                return Err(self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name)))
+                            }
+                        },
                     }
                 }
                 let id = self.next_closure;

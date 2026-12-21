@@ -20,13 +20,15 @@ pub struct Parser {
     pending_docs: Vec<String>,
     /// `//!` lines of the module.
     module_docs: Vec<String>,
+    /// Inside an `if`/`while`/`match`/`for` header: `Name {` is not a struct literal.
+    no_struct_lit: bool,
 }
 
 type PResult<T> = Result<T, ParseError>;
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new(), desugar_counter: 0, pending_docs: Vec::new(), module_docs: Vec::new() }
+        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new(), desugar_counter: 0, pending_docs: Vec::new(), module_docs: Vec::new(), no_struct_lit: false }
     }
 
     fn peek(&self) -> &Tok {
@@ -138,6 +140,22 @@ impl Parser {
     fn parse_item(&mut self) -> PResult<Item> {
         match self.peek() {
             Tok::Fn => Ok(Item::Fn(self.parse_fn()?)),
+            Tok::Const => {
+                let span = self.bump().span;
+                let (name, _) = self.expect_ident()?;
+                self.expect(Tok::Colon)?;
+                let ty = self.parse_type()?;
+                self.expect(Tok::Eq)?;
+                let value = self.parse_expr()?;
+                self.expect(Tok::Semi)?;
+                Ok(Item::Const(ConstDecl {
+                    name,
+                    doc: std::mem::take(&mut self.pending_docs),
+                    ty,
+                    value,
+                    span,
+                }))
+            }
             Tok::Extern => {
                 self.bump();
                 match self.peek() {
@@ -701,10 +719,10 @@ impl Parser {
             Tok::If => {
                 self.bump();
                 // `if let P = e { A } else { B }` is a `match e { P => A, _ => B }`.
-if self.eat(&Tok::Let) {
+                if self.eat(&Tok::Let) {
                     let pattern = self.parse_pattern()?;
                     self.expect(Tok::Eq)?;
-                    let scrutinee = self.parse_expr()?;
+                    let scrutinee = self.parse_header_expr()?;
                     let then_block = self.parse_block()?;
                     let else_block = if self.eat(&Tok::Else) {
                         if self.at(&Tok::If) {
@@ -722,7 +740,7 @@ if self.eat(&Tok::Let) {
                     }
                     return Ok(Stmt { kind: StmtKind::Match { scrutinee, arms }, span });
                 }
-                let cond = self.parse_expr()?;
+                let cond = self.parse_header_expr()?;
                 let then_block = self.parse_block()?;
                 let else_block = if self.eat(&Tok::Else) {
                     if self.at(&Tok::If) {
@@ -739,10 +757,10 @@ if self.eat(&Tok::Let) {
             Tok::While => {
                 self.bump();
                 // `while let P = e { B }` is `while true { match e { P => B, _ => { break; } } }`.
-if self.eat(&Tok::Let) {
+                if self.eat(&Tok::Let) {
                     let pattern = self.parse_pattern()?;
                     self.expect(Tok::Eq)?;
-                    let scrutinee = self.parse_expr()?;
+                    let scrutinee = self.parse_header_expr()?;
                     let body = self.parse_block()?;
                     let mut arms = vec![MatchArm { pattern: pattern.clone(), body, span }];
                     if !matches!(pattern, Pattern::Wildcard) {
@@ -761,7 +779,7 @@ if self.eat(&Tok::Let) {
                         span,
                     });
                 }
-                let cond = self.parse_expr()?;
+                let cond = self.parse_header_expr()?;
                 let mut invariants = Vec::new();
                 while matches!(self.peek(), Tok::Ident(n) if n == "invariant") {
                     self.bump();
@@ -790,7 +808,7 @@ if self.eat(&Tok::Let) {
                 self.bump();
                 let (var, _) = self.expect_ident()?;
                 self.expect(Tok::In)?;
-                let start = self.parse_expr()?;
+                let start = self.parse_header_expr()?;
                 let mut inclusive = false;
                 let is_range = if self.eat(&Tok::DotDotEq) {
                     inclusive = true;
@@ -798,13 +816,13 @@ if self.eat(&Tok::Let) {
                 } else {
                     self.eat(&Tok::DotDot)
                 };
-                let end = if is_range { Some(self.parse_expr()?) } else { None };
+                let end = if is_range { Some(self.parse_header_expr()?) } else { None };
                 let body = self.parse_block()?;
                 Ok(desugar_for(var, start, end, inclusive, body, span))
             }
             Tok::Match => {
                 self.bump();
-                let scrutinee = self.parse_expr()?;
+                let scrutinee = self.parse_header_expr()?;
                 self.expect(Tok::LBrace)?;
                 let mut arms = Vec::new();
                 while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
@@ -878,6 +896,15 @@ if self.eat(&Tok::Let) {
             });
         }
         Ok(stmts)
+    }
+
+    /// Parses an `if`/`while`/`match`/`for` header expression, where `Name {`
+    /// starts a block rather than a struct literal (parentheses re-enable it).
+    fn parse_header_expr(&mut self) -> PResult<Expr> {
+        let saved = std::mem::replace(&mut self.no_struct_lit, true);
+        let r = self.parse_expr();
+        self.no_struct_lit = saved;
+        r
     }
 
     pub fn parse_expr(&mut self) -> PResult<Expr> {
@@ -1085,28 +1112,47 @@ if self.eat(&Tok::Let) {
                     self.expect(Tok::RParen)?;
                     return Ok(Expr { kind: ExprKind::GenericCall(name, type_args, args), span });
                 }
-                // Struct literal? `Name { field: expr, ... }`
-                if self.at(&Tok::LBrace) && last.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
-                    self.bump();
-                    let mut fields = Vec::new();
-                    while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
-                        let (fname, _) = self.expect_ident()?;
-                        self.expect(Tok::Colon)?;
-                        let val = self.parse_expr()?;
-                        fields.push((fname, val));
-                        if !self.eat(&Tok::Comma) {
-                            break;
+                // Struct literal? `Name { field: expr, ... }`.
+                // Parsed
+                // speculatively so that an uppercase name in `if x > MAX { ... }`
+                // (or `match MAX { ... }`) is not mistaken for a struct literal.
+                if !self.no_struct_lit
+                    && self.at(&Tok::LBrace)
+                    && last.chars().next().map(|c| c.is_uppercase()).unwrap_or(false)
+                {
+                    let save = self.pos;
+                    let attempt = (|p: &mut Parser| -> PResult<Vec<(String, Expr)>> {
+                        p.expect(Tok::LBrace)?;
+                        let mut fields = Vec::new();
+                        while !p.at(&Tok::RBrace) && !p.at(&Tok::Eof) {
+                            let (fname, _) = p.expect_ident()?;
+                            p.expect(Tok::Colon)?;
+                            let val = p.parse_expr()?;
+                            fields.push((fname, val));
+                            if !p.eat(&Tok::Comma) {
+                                break;
+                            }
+                        }
+                        p.expect(Tok::RBrace)?;
+                        Ok(fields)
+                    })(self);
+                    match attempt {
+                        Ok(fields) => Ok(Expr { kind: ExprKind::StructLit(name, type_args, fields), span }),
+                        Err(_) => {
+                            self.pos = save;
+                            Ok(Expr { kind: ExprKind::Var(name), span })
                         }
                     }
-                    self.expect(Tok::RBrace)?;
-                    Ok(Expr { kind: ExprKind::StructLit(name, type_args, fields), span })
                 } else {
                     Ok(Expr { kind: ExprKind::Var(name), span })
                 }
             }
             Tok::LParen => {
                 self.bump();
-                let first = self.parse_expr()?;
+                let saved = std::mem::replace(&mut self.no_struct_lit, false);
+                let first = self.parse_expr();
+                self.no_struct_lit = saved;
+                let first = first?;
                 if self.eat(&Tok::Comma) {
                     let mut items = vec![first];
                     while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {

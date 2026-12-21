@@ -1,0 +1,36 @@
+mod std;
+
+const MAX: i64 = 100;
+const GREETING: str = "hello";
+const PI: f64 = 3.14;
+const ENABLED: bool = true;
+const DOUBLE_MAX: i64 = MAX * 2;
+const LIMIT: u8 = 255;
+
+fn clamp(x: i64) -> i64
+    requires { MAX > 0 }
+    ensures { result <= MAX }
+{
+    if x > MAX {
+        return MAX;
+    }
+    return x;
+}
+
+fn main() {
+    println(MAX);
+    println(DOUBLE_MAX);
+    println(GREETING);
+    println(PI);
+    println(ENABLED);
+    println(LIMIT);
+    println(clamp(150));
+    println(clamp(42));
+    println(GREETING.len());
+    let f = |x: i64| -> i64 {
+        return x + MAX;
+    };
+    println(f(1));
+    let arr = [1, 2, 3];
+    println(arr[MAX - 99]);
+}

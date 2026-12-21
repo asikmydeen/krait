@@ -1,0 +1,5 @@
+const BAD: i64 = "text";
+
+fn main() {
+    println(BAD);
+}

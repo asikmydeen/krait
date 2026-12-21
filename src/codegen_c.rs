@@ -241,6 +241,8 @@ pub struct CGen<'a> {
     externs: HashMap<String, String>,
     enums: HashMap<String, Vec<(String, Vec<Type>)>>,
     extern_structs: HashSet<String>,
+    /// Top-level constants: name -> (type, value).
+    consts: HashMap<String, (Type, ConstValue)>,
     /// "Enum::Variant" -> (enum, variant, payload types)
     variants: HashMap<String, (String, String, Vec<Type>)>,
     match_counter: usize,
@@ -314,6 +316,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
             .collect(),
         enums,
         extern_structs,
+        consts: checked.consts.clone(),
         variants,
         match_counter: 0,
         closures: String::new(),
@@ -1280,6 +1283,8 @@ impl<'a> CGen<'a> {
                     Type::Named(en)
                 } else if n == "result" && self.result_binding.is_some() {
                     self.cur_ret.clone()
+                } else if let Some((ty, _)) = self.consts.get(n) {
+                    ty.clone()
                 } else {
                     match self.local_ty(n) {
                         Some(Type::Ref(inner, _)) => *inner,
@@ -2044,7 +2049,20 @@ impl<'a> CGen<'a> {
         match &e.kind {
             ExprKind::Var(n) => match self.local_ty(n) {
                 Some(Type::Ref(..)) => Ok(format!("(*v_{})", n)),
-                _ => Ok(format!("v_{}", n)),
+                Some(_) => Ok(format!("v_{}", n)),
+                None => match self.consts.get(n).cloned() {
+                    // Constants have no storage of their own; a compound literal
+                    // is an lvalue, so `&CONST` and methods on a constant work.
+                    Some((ty, cv)) => {
+                        let lit = self.const_c_expr(&ty, &cv);
+                        match ty {
+                            // const_c_expr already emits a compound literal for str.
+                            Type::Str => Ok(lit),
+                            _ => Ok(format!("(({}){{{}}})", self.reg.ctype(&ty), lit)),
+                        }
+                    }
+                    None => Ok(format!("v_{}", n)),
+                },
             },
             ExprKind::Index(base, idx) => {
                 let base_code = self.lvalue(base)?;
@@ -2128,6 +2146,8 @@ impl<'a> CGen<'a> {
                         Some(b) => b.clone(),
                         None => format!("v_{}", n),
                     }
+                } else if let Some((ty, cv)) = self.consts.get(n).cloned() {
+                    self.const_c_expr(&ty, &cv)
                 } else {
                     match self.local_ty(n) {
                         Some(Type::Ref(..)) => format!("(*v_{})", n),
@@ -3208,6 +3228,25 @@ impl<'a> CGen<'a> {
         Ok(format!("{}({})", helper, parts.join(", ")))
     }
 
+    /// C literal for a constant value of type `ty`.
+fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
+        match cv {
+            ConstValue::Int(n) => {
+                if *n < 0 {
+                    format!("(-INT64_C({}))", n.unsigned_abs())
+                } else {
+                    format!("INT64_C({})", n)
+                }
+            }
+            ConstValue::Float(x) => format!("{:?}", x),
+            ConstValue::Bool(b) => (if *b { "true" } else { "false" }).to_string(),
+            ConstValue::Str(v) => {
+                let _ = ty;
+                format!("(krait_str){{ {}, {} }}", c_string(v), v.len())
+            }
+        }
+    }
+
     /// Emits (once) the box, pthread trampoline and spawn function for a
     /// `fn()` closure, and returns the spawn function's name.
     fn spawn_helper(&mut self, ft: &Type) -> Result<String, String> {
@@ -3278,6 +3317,8 @@ impl<'a> CGen<'a> {
         for name in frees {
             match self.local_ty(&name) {
                 Some(t) => caps.push((name, t)),
+                // Constants are emitted inline, so they are not captured.
+None if self.consts.contains_key(&name) => {}
                 None => return Err(format!("closure captures unknown variable `{}`", name)),
             }
         }
@@ -4178,7 +4219,15 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             if *count == 0 || written.contains(name) || facts.declared.contains(name) || *name == ind {
                 continue;
             }
-            let ty = self.local_ty(name)?;
+            let ty = match self.local_ty(name) {
+                Some(t) => t,
+                None => {
+                    if self.consts.contains_key(name) {
+                        continue;
+                    }
+                    return None;
+                }
+            };
             captured.push((name.clone(), ty));
         }
         for name in &disjoint_roots {

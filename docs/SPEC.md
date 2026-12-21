@@ -5,13 +5,49 @@ not listed under "Semantics" is not part of the language yet.
 
 ## 1. Program structure
 
-A program is a sequence of items: `fn` declarations and `struct` declarations.
-Declarations are order-independent; a function may call one declared later.
-Exactly one function must be named `main`, and it is the entry point.
+A program is a sequence of items: `fn`, `const`, `struct`, `enum`, `trait` and
+`impl` declarations (plus `mod` and `use`).
+Declarations are order-independent; a
+function may call, or a constant refer to, one declared later.
+Exactly one
+function must be named `main`, and it is the entry point.
 
 ```
 program := item*
-item    := fnDecl | structDecl
+item    := fnDecl | constDecl | structDecl | enumDecl | traitDecl | implDecl | modDecl | useDecl
+```
+
+### Constants
+
+```
+const NAME: Type = expr;
+```
+
+- Top-level, compile-time constants of scalar type: any integer type, `f32`,
+  `f64`, `bool` or `str`.
+- The value must be a constant expression: literals, other constants, unary
+`-`/`!`, arithmetic and comparisons, and casts.
+- The value is checked to fit the declared type (`const SMALL: u8 = 300;` is a
+  compile error) and evaluated once; later uses are substituted with the literal
+  value, including in contracts and in the range analysis.
+- Constants are immutable: assigning to one or taking `&mut` of one is a
+  compile error.
+They can be read anywhere, including from another module as
+  `module::NAME`.
+
+```krait
+const MAX: i64 = 100;
+const DOUBLE_MAX: i64 = MAX * 2;
+
+fn clamp(x: i64) -> i64
+    requires { MAX > 0 }
+    ensures { result <= MAX }
+{
+    if x > MAX {
+        return MAX;
+    }
+    return x;
+}
 ```
 
 ## 2. Modules and packages

@@ -1,0 +1,5 @@
+const SMALL: u8 = 300;
+
+fn main() {
+    println(SMALL);
+}

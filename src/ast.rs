@@ -273,6 +273,24 @@ pub enum Pattern {
     Or(Vec<Pattern>),
 }
 
+/// A compile-time constant value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConstValue {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Str(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct ConstDecl {
+    pub name: String,
+    pub doc: Vec<String>,
+    pub ty: Type,
+    pub value: Expr,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug)]
 pub struct FnDecl {
     pub name: String,
@@ -332,6 +350,7 @@ pub struct StructDecl {
 #[derive(Clone, Debug)]
 pub enum Item {
     Fn(FnDecl),
+    Const(ConstDecl),
     Struct(StructDecl),
     Enum(EnumDecl),
     /// `impl Type { fn ... }` or `impl Trait for Type { fn ... }`

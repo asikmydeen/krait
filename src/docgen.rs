@@ -25,6 +25,7 @@ pub fn render(file: &str, program: &Program) -> String {
     let mut traits: Vec<&TraitDecl> = Vec::new();
     let mut fns: Vec<&FnDecl> = Vec::new();
     let mut impls: Vec<&Item> = Vec::new();
+    let mut consts: Vec<&ConstDecl> = Vec::new();
     for item in &program.items {
         match item {
             Item::Struct(s) => structs.push(s),
@@ -32,7 +33,20 @@ pub fn render(file: &str, program: &Program) -> String {
             Item::Trait(t) => traits.push(t),
             Item::Fn(f) => fns.push(f),
             Item::Impl { .. } => impls.push(item),
+            Item::Const(c) => consts.push(c),
             _ => {}
+        }
+    }
+
+    if !consts.is_empty() {
+        out.push_str("## Constants\n\n");
+        for c in consts {
+            out.push_str(&format!(
+                "### `const {}: {}`\n\n",
+                c.name,
+                c.ty
+            ));
+            docs(&c.doc, &mut out);
         }
     }
 

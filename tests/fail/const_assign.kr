@@ -1,0 +1,5 @@
+const MAX: i64 = 10;
+
+fn main() {
+    MAX = 5;
+}

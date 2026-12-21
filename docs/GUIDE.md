@@ -63,6 +63,27 @@ fn main() {
 }
 ```
 
+## Constants
+
+```krait
+const MAX: i64 = 100;
+const DOUBLE_MAX: i64 = MAX * 2;
+const NAME: str = "krait";
+const PI: f64 = 3.14;
+
+fn main() {
+    println(MAX);
+    println(DOUBLE_MAX);
+    println(NAME);
+    println(PI);
+}
+```
+
+Top-level `const` declarations are compile-time constants of scalar type.
+They
+are visible across modules as `module::NAME`, can be used in contracts and are
+known to the range analysis.
+
 ## Control flow
 
 ```krait

@@ -1,0 +1,10 @@
+const MAX: i64 = 10;
+
+fn bump(n: &mut i64) {
+    n = n + 1;
+}
+
+fn main() {
+    bump(&mut MAX);
+    println(MAX);
+}

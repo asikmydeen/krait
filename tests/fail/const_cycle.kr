@@ -1,0 +1,5 @@
+const CYCLE: i64 = CYCLE + 1;
+
+fn main() {
+    println(CYCLE);
+}
