@@ -24,7 +24,7 @@ usage:
   krait run [<file.kr>] [--no-check] [--stats]
   krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
-                    [--memoize] [--parallel]
+                    [--memoize] [--parallel] [--link <lib>]
   krait check <file.kr>
   krait contracts <file.kr>
 ";
@@ -59,7 +59,7 @@ fn main() -> ExitCode {
     }
 
     // Positional arguments only: skip flags and the values they consume.
-    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags"];
+    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags", "--link"];
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -201,6 +201,18 @@ fn main() -> ExitCode {
             let native = flags.iter().any(|f| f == "--native");
             let lto = flags.iter().any(|f| f == "--lto");
             let extra = flag_value(&args, "--cc-flags").unwrap_or_default();
+            let mut links = Vec::new();
+            let mut li = 0;
+            while li < args.len() {
+                if args[li] == "--link" {
+                    if let Some(v) = args.get(li + 1) {
+                        links.push(v.clone());
+                        li += 2;
+                        continue;
+                    }
+                }
+                li += 1;
+            }
             let mut cmd = std::process::Command::new(&cc);
             cmd.args(["-std=c11", &format!("-O{}", opt_level), "-o", &out_path, &c_path, "-lm"]);
             if native {
@@ -218,6 +230,9 @@ fn main() -> ExitCode {
             }
             for f in extra.split_whitespace() {
                 cmd.arg(f);
+            }
+            for l in &links {
+                cmd.arg(format!("-l{}", l));
             }
             match cmd.status() {
                 Ok(st) if st.success() => {

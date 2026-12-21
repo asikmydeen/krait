@@ -108,6 +108,7 @@ impl Parser {
     fn parse_item(&mut self) -> PResult<Item> {
         match self.peek() {
             Tok::Fn => Ok(Item::Fn(self.parse_fn()?)),
+            Tok::Extern => Ok(Item::Fn(self.parse_extern_fn()?)),
             Tok::Struct => Ok(Item::Struct(self.parse_struct()?)),
             Tok::Enum => Ok(Item::Enum(self.parse_enum()?)),
             Tok::Impl => self.parse_impl(),
@@ -249,6 +250,36 @@ impl Parser {
         self.parse_fn_with_self(None)
     }
 
+    /// `extern fn name(params) -> ret;` - a declaration with no body.
+    fn parse_extern_fn(&mut self) -> PResult<FnDecl> {
+        let span = self.expect(Tok::Extern)?.span;
+        self.expect(Tok::Fn)?;
+        let (name, _) = self.expect_ident()?;
+        self.expect(Tok::LParen)?;
+        let mut params = Vec::new();
+        while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+            params.push(self.parse_param(&None)?);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RParen)?;
+        let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
+        self.expect(Tok::Semi)?;
+        Ok(FnDecl {
+            name: name.clone(),
+            c_symbol: Some(name),
+            is_extern: true,
+            type_params: Vec::new(),
+            params,
+            ret,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            body: Block { stmts: Vec::new(), span },
+            span,
+        })
+    }
+
     /// Parses a function, allowing `self`, `&self` and `&mut self` as the
     /// first parameter when `self_ty` is given (inside an impl block).
     fn parse_fn_with_self(&mut self, self_ty: Option<Type>) -> PResult<FnDecl> {
@@ -308,7 +339,18 @@ impl Parser {
         }
         let body = self.parse_block()?;
         self.type_params = outer;
-        Ok(FnDecl { name, type_params, params, ret, requires, ensures, body, span })
+        Ok(FnDecl {
+            name,
+            c_symbol: None,
+            is_extern: false,
+            type_params,
+            params,
+            ret,
+            requires,
+            ensures,
+            body,
+            span,
+        })
     }
 
     fn parse_param(&mut self, self_ty: &Option<Type>) -> PResult<(String, Type)> {

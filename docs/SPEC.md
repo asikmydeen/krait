@@ -388,7 +388,7 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
 
 ## 17. Not implemented yet
 
-Stored references and lifetimes, traits, enums and pattern matching,
+Stored references and lifetimes, pointer types, traits,
 closures, `for` loops, concurrency in the language, FFI, printing aggregates
 from the C backend, general heap containers, and any form of static proof of
 contracts beyond constant evaluation.

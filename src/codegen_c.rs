@@ -160,6 +160,8 @@ pub struct CGen<'a> {
     main_ret: Type,
     current_decl: Option<&'a FnDecl>,
     impure: HashSet<String>,
+    /// Krait extern name -> C symbol.
+    externs: HashMap<String, String>,
     enums: HashMap<String, Vec<(String, Vec<Type>)>>,
     /// "Enum::Variant" -> (enum, variant, payload types)
     variants: HashMap<String, (String, String, Vec<Type>)>,
@@ -201,6 +203,14 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         main_ret: Type::Unit,
         current_decl: None,
         impure: compute_impure(program),
+        externs: program
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Fn(f) if f.is_extern => Some((f.name.clone(), f.c_symbol.clone().unwrap_or_else(|| f.name.clone()))),
+                _ => None,
+            })
+            .collect(),
         enums,
         variants,
         match_counter: 0,
@@ -664,7 +674,14 @@ fn collect_calls_block(b: &Block, out: &mut Vec<String>) {
 /// Functions that can print, directly or transitively. Everything else is
 /// deterministic, since the language has no global mutable state.
 fn compute_impure(program: &Program) -> HashSet<String> {
-    let mut impure = HashSet::new();
+    let mut impure: HashSet<String> = program
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Fn(f) if f.is_extern => Some(f.name.clone()),
+            _ => None,
+        })
+        .collect();
     let mut changed = true;
     while changed {
         changed = false;
@@ -735,6 +752,26 @@ fn c_string(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// C types for values crossing the C ABI. Krait stores every integer in
+/// 64 bits internally; extern declarations must name the real widths.
+fn abi_ctype(t: &Type) -> String {
+    match t {
+        Type::I8 => "int8_t".to_string(),
+        Type::I16 => "int16_t".to_string(),
+        Type::I32 => "int32_t".to_string(),
+        Type::I64 | Type::IntLit => "int64_t".to_string(),
+        Type::U8 => "uint8_t".to_string(),
+        Type::U16 => "uint16_t".to_string(),
+        Type::U32 => "uint32_t".to_string(),
+        Type::U64 => "uint64_t".to_string(),
+        Type::F32 => "float".to_string(),
+        Type::F64 => "double".to_string(),
+        Type::Bool => "bool".to_string(),
+        Type::Unit => "void".to_string(),
+        other => format!("krait_abi_{}", mangle(&other.to_string())),
+    }
 }
 
 fn is_uint(t: &Type) -> bool {
@@ -913,6 +950,15 @@ impl<'a> CGen<'a> {
     }
 
     fn function(&mut self, f: &'a FnDecl) -> Result<(), String> {
+        if f.is_extern {
+            // Declaration only: ABI-correct prototype, no definition.
+            let symbol = f.c_symbol.clone().unwrap_or_else(|| f.name.clone());
+            let ret = abi_ctype(&f.ret);
+            let params: Vec<String> =
+                f.params.iter().map(|(n, t)| format!("{} v_{}", abi_ctype(t), n)).collect();
+            let _ = writeln!(self.protos, "extern {} {}({});", ret, symbol, params.join(", "));
+            return Ok(());
+        }
         self.cur_fn = f.name.clone();
         self.cur_ret = f.ret.clone();
         self.current_decl = Some(f);
@@ -1784,7 +1830,11 @@ impl<'a> CGen<'a> {
                     let c = self.expr(a, Some(&pt))?;
                     parts.push(self.coerce(c, &at, &pt));
                 }
-                Ok(format!("{}({})", self.fn_c(name), parts.join(", ")))
+                let callee = match self.externs.get(name) {
+                    Some(symbol) => symbol.clone(),
+                    None => self.fn_c(name),
+                };
+                Ok(format!("{}({})", callee, parts.join(", ")))
             }
         }
     }

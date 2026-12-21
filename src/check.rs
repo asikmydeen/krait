@@ -1163,6 +1163,14 @@ pub fn is_copy(t: &Type) -> bool {
     }
 }
 
+/// Types that can cross the C ABI in the current FFI subset.
+fn is_ffi_scalar(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::F32 | Type::F64 | Type::Bool
+    )
+}
+
 fn root_name(e: &Expr) -> Option<&str> {
     match &e.kind {
         ExprKind::Var(n) => Some(n),
@@ -1334,6 +1342,28 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                 validate_type(pty, &f.name, f.span, &mut errors);
             }
             validate_type(&f.ret, &f.name, f.span, &mut errors);
+            if f.is_extern {
+                for (pname, pty) in &f.params {
+                    if !is_ffi_scalar(pty) {
+                        errors.push(CheckError {
+                            span: f.span,
+                            msg: format!("extern `{}` parameter `{}`: only integers, floats and bool can cross the C boundary, found `{}`", f.name, pname, pty),
+                        });
+                    }
+                }
+                if f.ret != Type::Unit && !is_ffi_scalar(&f.ret) {
+                    errors.push(CheckError {
+                        span: f.span,
+                        msg: format!("extern `{}`: only integers, floats, bool or () can be returned, found `{}`", f.name, f.ret),
+                    });
+                }
+                if !f.requires.is_empty() || !f.ensures.is_empty() {
+                    errors.push(CheckError {
+                        span: f.span,
+                        msg: format!("extern `{}`: contracts on extern functions are not supported yet", f.name),
+                    });
+                }
+            }
             if contains_ref(&f.ret) {
                 errors.push(CheckError {
                     span: f.span,
@@ -1416,6 +1446,10 @@ pub fn check(program: &Program) -> Result<(Checked, Vec<CheckError>), Vec<CheckE
                 }
             }
 
+            if f.is_extern {
+                errors.extend(ctx.errors);
+                continue;
+            }
             ctx.block(&f.body);
             if f.ret != Type::Unit && !always_returns(&f.body) {
                 ctx.err(f.body.span, format!("function `{}` must return a value of type `{}`", f.name, f.ret));

@@ -100,6 +100,17 @@ C FFI (`extern fn`, `link`), easy binding to existing C libraries, and
 consuming system headers.
 **Verified by:** calling a real C library (e.g. sqlite or libcurl) from Krait.
 
+Progress:
+- [x] `extern fn` declarations with ABI-correct prototypes (scalar types:
+      integers, floats, bool), called by their C symbol
+- [x] `--link <lib>` to link libraries
+- [x] verified against a real C library (libm: `atan2`, `hypot`, `tgamma`, ...)
+      from both the interpreter (a libc-math subset) and the native backend
+- [ ] pointer, C string and opaque handle types - needed by most real
+      libraries (sqlite, curl, zlib take pointers)
+- [ ] generating bindings from C headers
+- [ ] calling back from C into Krait (function pointers as extern arguments)
+
 ### M4 - Targets
 Explicit target control for x86_64 and arm64, cross-compilation, static
 linking, and per-target testing. The C backend already inherits any target the

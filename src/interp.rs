@@ -237,6 +237,36 @@ pub fn render_format(tmpl: &str, args: &[String]) -> Result<String, String> {
     Ok(out)
 }
 
+/// The interpreter can stand in for a subset of libc math so FFI programs
+/// stay testable without a C toolchain. Anything else is native-only.
+fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
+    let num = |i: usize| -> Option<f64> {
+        match args.get(i) {
+            Some(Value::Int(n)) => Some(*n as f64),
+            Some(Value::Float(x)) => Some(*x),
+            _ => None,
+        }
+    };
+    let (a, b) = (num(0), num(1));
+    let r: f64 = match symbol {
+        "atan2" => a?.atan2(b?),
+        "hypot" => a?.hypot(b?),
+        "cbrt" => a?.cbrt(),
+        "exp" => a?.exp(),
+        "log" => a?.ln(),
+        "log10" => a?.log10(),
+        "ceil" => a?.ceil(),
+        "round" => a?.round(),
+        "trunc" => a?.trunc(),
+        "fmod" => a? % b?,
+        "copysign" => a?.copysign(b?),
+        "fmin" => a?.min(b?),
+        "fmax" => a?.max(b?),
+        _ => return None,
+    };
+    Some(Ok(Value::Float(r)))
+}
+
 fn unwrap_buffer(v: &Value) -> Option<Rc<RefCell<Vec<Value>>>> {
     match v {
         Value::Buffer(b) => Some(b.clone()),
@@ -345,6 +375,18 @@ impl<'a> Interp<'a> {
                 return Err(self.err(call_span, ErrorKind::Unsupported, format!("unknown function `{}`", name)))
             }
         };
+        if decl.is_extern {
+            let symbol = decl.c_symbol.clone().unwrap_or_else(|| decl.name.clone());
+            return match call_extern(&symbol, &args) {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(msg)) => Err(self.err(call_span, ErrorKind::Unsupported, msg)),
+                None => Err(self.err(
+                    call_span,
+                    ErrorKind::Unsupported,
+                    format!("extern function `{}` is not available in the interpreter", symbol),
+                )),
+            };
+        }
         self.stats.function_calls += 1;
         self.depth += 1;
         self.fn_stack.push(decl.name.as_str());

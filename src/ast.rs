@@ -224,6 +224,9 @@ pub enum Pattern {
 #[derive(Clone, Debug)]
 pub struct FnDecl {
     pub name: String,
+    /// For `extern fn`: the C symbol to call (no body is generated).
+    pub c_symbol: Option<String>,
+    pub is_extern: bool,
     /// Type parameters with their trait bounds: `fn f<T: Show, U>`.
     pub type_params: Vec<(String, Vec<String>)>,
     pub params: Vec<(String, Type)>,

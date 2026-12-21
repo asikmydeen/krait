@@ -1,0 +1,25 @@
+// Foreign functions: declared with `extern fn`, called directly.
+// The interpreter stands in for these libc math functions; arbitrary C
+// libraries are native-only.
+extern fn atan2(y: f64, x: f64) -> f64;
+extern fn hypot(a: f64, b: f64) -> f64;
+extern fn cbrt(x: f64) -> f64;
+extern fn exp(x: f64) -> f64;
+extern fn log(x: f64) -> f64;
+extern fn ceil(x: f64) -> f64;
+extern fn round(x: f64) -> f64;
+extern fn trunc(x: f64) -> f64;
+extern fn fmod(a: f64, b: f64) -> f64;
+
+fn main() {
+    println(atan2(1.0, 1.0));
+    println(hypot(3.0, 4.0));
+    println(cbrt(27.0));
+    println(exp(0.0));
+    println(log(1.0));
+    println(ceil(1.2));
+    println(round(2.5));
+    println(round(-2.5));
+    println(trunc(-2.7));
+    println(fmod(7.0, 3.0));
+}
