@@ -435,6 +435,7 @@ growable, heap-allocated string with move semantics.
 | `str_parse_int(s)` | `i64` (runtime error if invalid) |
 | `int_to_str(n)` `float_to_str(x)` | `String` |
 | `arg_count()` `arg(i)` | `i64`, `str` |
+| `env(name)` | `String` (empty when unset) |
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
 | `read_line()` | `String` (no trailing newline) |
 | `ptr_offset(p, bytes)` `ptr_read_i64(p)` `ptr_read_ptr(p)` `ptr_read_str(p)` | unsafe reads through a `Ptr` |
@@ -461,8 +462,9 @@ Heap memory is currently never freed: there is no destructor or `drop` yet.
   `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_CONTRACT`, `E_RUNTIME_TYPE`,
   `E_RUNTIME_STACK`, `E_RUNTIME_UNSUPPORTED`. `--json` emits the same code in
   a JSON object.
-- Runtime errors print `runtime error (kind) in function: ...` with the source
-  position and exit with status 2. Kinds: `type`, `bounds`, `division by zero`,
+- Runtime errors exit with status 2.
+- Otherwise the process exit status is `main`'s integer return value (its low
+  byte), in both the interpreter and native builds; a unit `main` exits 0. Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
 ## 21. Not implemented yet

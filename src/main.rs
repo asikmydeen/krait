@@ -299,11 +299,18 @@ fn main() -> ExitCode {
                     let mut it = Interp::new(&program, &checked, opts, out);
                     let res = it.run_main();
                     it.flush();
-                    (res, it.stats().clone())
+                    // Same exit status as a native build: the low byte of
+                    // main's integer return value.
+                    let code = match &res {
+                        Ok(interp::Value::Int(n)) => (*n & 0xFF) as u8,
+                        Ok(_) => 0,
+                        Err(_) => 2,
+                    };
+                    (res.map(|_| code), it.stats().clone())
                 })
                 .expect("spawn interpreter thread");
             match handle.join() {
-                Ok((Ok(()), st)) => {
+                Ok((Ok(code), st)) => {
                     let elapsed = start.elapsed();
                     if stats {
                         eprintln!(
@@ -313,7 +320,7 @@ fn main() -> ExitCode {
                             elapsed.as_secs_f64() * 1000.0
                         );
                     }
-                    ExitCode::SUCCESS
+                    ExitCode::from(code)
                 }
                 Ok((Err(e), _)) => {
                     if json {

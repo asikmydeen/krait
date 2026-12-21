@@ -290,6 +290,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         }
     }
 
+    gen.main_ret = checked.main_ret.clone();
     for item in &program.items {
         if let Item::Fn(f) = item {
             gen.function(f)?;
@@ -494,6 +495,16 @@ fn prelude(opts: &COptions) -> String {
          \x20   const char* c = (const char*)p;\n\
          \x20   krait_str s = { c, c ? (int64_t)strlen(c) : 0 };\n\
          \x20   return s;\n\
+         }\n\
+         static krait_string krait_env_var(krait_str name) {\n\
+         \x20   char* p = (char*)malloc((size_t)name.len + 1);\n\
+         \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   memcpy(p, name.ptr, (size_t)name.len);\n\
+         \x20   p[name.len] = 0;\n\
+         \x20   const char* v = getenv(p);\n\
+         \x20   free(p);\n\
+         \x20   if (!v) return krait_string_new();\n\
+         \x20   return krait_string_from(v, (int64_t)strlen(v));\n\
          }\n\
          static int krait_argc = 0;\n\
          static char** krait_argv = NULL;\n\
@@ -803,7 +814,7 @@ fn is_pure_builtin(name: &str) -> bool {
 fn is_effectful_builtin(name: &str) -> bool {
     matches!(
         name,
-        "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count"
+        "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count" | "env"
     )
 }
 
@@ -998,7 +1009,7 @@ impl<'a> CGen<'a> {
                 "str_find" | "str_parse_int" => Type::I64,
                 "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
                 "arg_count" | "arg" => if name == "arg" { Type::Str } else { Type::I64 },
-                "file_read" | "read_line" | "format" => Type::String,
+                "file_read" | "read_line" | "format" | "env" => Type::String,
                 "buffer_filled" => {
                     let t = if let Some(a) = args.get(1) { self.type_of(a) } else { Type::Never };
                     Type::App("Buffer".to_string(), vec![if t == Type::IntLit { Type::I64 } else { t }])
@@ -1883,6 +1894,10 @@ impl<'a> CGen<'a> {
             "ptr_is_null" => {
                 let c = self.expr(&args[0], Some(&Type::Ptr))?;
                 Ok(format!("(({}) == NULL)", c))
+            }
+            "env" => {
+                let c = self.expr(&args[0], Some(&Type::Str))?;
+                Ok(format!("krait_env_var({})", c))
             }
             "str_new" => Ok("krait_string_new()".to_string()),
             "str_from" => {

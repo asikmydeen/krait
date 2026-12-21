@@ -261,6 +261,9 @@ Progress:
   and enums render exactly as the interpreter renders them, closing a real
   two-backend divergence.
 
+- `env(name)` and exit-status parity: `krait run` used to exit 0 while a
+  native build returned `main`'s value. Both now use its low byte.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

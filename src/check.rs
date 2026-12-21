@@ -646,6 +646,7 @@ impl<'a> FnCtx<'a> {
             "buffer_filled" | "buffer_len" | "buffer_get" | "buffer_set" => {
                 return self.buffer_builtin(name, args, span)
             }
+            "env" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
             "arg_count" => return self.string_builtin(name, args, span, &[], Type::I64),
             "arg" => return self.string_builtin(name, args, span, &[Type::I64], Type::Str),
             "file_read" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),

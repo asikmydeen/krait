@@ -208,6 +208,20 @@ if command -v python3 >/dev/null 2>&1 && [ -f tests/fuzz.py ]; then
     fi
 fi
 
+# Exit status parity: main's integer return value is the process exit code,
+# in both the interpreter and a native build.
+total=$((total + 1))
+printf 'fn main() -> i64 {\n    return 3;\n}\n' > "$TMP/exit3.kr"
+"$BIN" run "$TMP/exit3.kr" >/dev/null 2>&1
+icode=$?
+"$BIN" build "$TMP/exit3.kr" -o "$TMP/exit3" >/dev/null 2>&1
+"$TMP/exit3" >/dev/null 2>&1
+ncode=$?
+if [ "$icode" -ne 3 ] || [ "$ncode" -ne 3 ]; then
+    echo "FAIL (exit status: interpreter $icode, native $ncode, expected 3)"
+    fail=$((fail + 1))
+fi
+
 # The formatter must be idempotent and must not change program behaviour.
 for f in tests/pass/*.kr examples/*.kr; do
     [ -e "$f" ] || continue

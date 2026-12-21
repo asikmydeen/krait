@@ -405,12 +405,10 @@ impl<'a> Interp<'a> {
         }
     }
 
-    pub fn run_main(&mut self) -> Result<(), RuntimeError> {
+    pub fn run_main(&mut self) -> Result<Value, RuntimeError> {
         let main = self.fns.get("main").copied().expect("checker guarantees main exists");
         let span = main.span;
-        let v = self.call("main", Vec::new(), span)?;
-        let _ = v;
-        Ok(())
+        self.call("main", Vec::new(), span)
     }
 
     pub fn stats(&self) -> &RunStats {
@@ -1147,6 +1145,7 @@ impl<'a> Interp<'a> {
                     Err(msg) => Err(self.err(span, ErrorKind::Type, msg)),
                 }
             }
+            ("env", [Value::Str(n)]) => Ok(Value::OwnedStr(std::env::var(n).unwrap_or_default())),
             ("arg_count", []) => Ok(Value::Int(ARGS.with(|a| a.borrow().len() as i64))),
             ("arg", [Value::Int(i)]) => {
                 let i = *i;
