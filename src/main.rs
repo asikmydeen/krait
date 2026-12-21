@@ -380,7 +380,33 @@ fn emit(json: bool, file: &str, line: usize, col: usize, phase: &str, msg: &str)
         );
     } else {
         eprintln!("error: {}\n  --> {}:{}:{}", msg, file, line, col);
+        if let Some(snippet) = source_snippet(file, line, col) {
+            eprintln!("{}", snippet);
+        }
     }
+}
+
+/// The offending source line with a caret, when the file is readable.
+fn source_snippet(file: &str, line: usize, col: usize) -> Option<String> {
+    if line == 0 {
+        return None;
+    }
+    let src = std::fs::read_to_string(file).ok()?;
+    let text = src.lines().nth(line - 1)?;
+    if text.trim().is_empty() {
+        return None;
+    }
+    let gutter = line.to_string();
+    let pad = " ".repeat(gutter.len());
+    let caret_col = col.max(1);
+    Some(format!(
+        "{} |\n{} | {}\n{} | {}^",
+        pad,
+        gutter,
+        text.replace('\t', "    "),
+        pad,
+        " ".repeat(caret_col.saturating_sub(1))
+    ))
 }
 
 fn json_str(s: &str) -> String {
@@ -414,6 +440,9 @@ fn print_runtime_error(file: &str, e: &RuntimeError) {
         "runtime error ({}) in `{}`: {}\n  --> {}:{}:{}",
         kind, e.fn_name, e.msg, file, e.span.line, e.span.col
     );
+    if let Some(snippet) = source_snippet(file, e.span.line, e.span.col) {
+        eprintln!("{}", snippet);
+    }
 }
 
 pub struct Compiled {

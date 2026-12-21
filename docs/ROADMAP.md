@@ -146,6 +146,8 @@ Progress:
 - [x] `--json` diagnostics on stdout as JSON Lines: file, line, col, phase
       (load/mono/check/codegen/runtime), code and message; tested in
       tests/run.sh
+- [x] diagnostics show the offending source line with a caret (compile and
+      runtime errors, human-readable output)
 - [ ] finer error codes than the phase (e.g. E_MOVED_VALUE, E_TYPE_MISMATCH)
 - [x] `krait fmt [--write]`: canonical formatting, comments re-attached by
       position, property-tested for idempotence and unchanged behaviour on
@@ -215,6 +217,15 @@ Progress:
       branch-on-overflow per call, which C simply omits (undefined behaviour if
       it fires); the other checks are already gone
 - [x] keep recording results for every change (benchmarks/results.json)
+
+## Blocked items (this environment)
+
+- Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that
+  are not installed here; running x86_64 binaries needs Rosetta, also absent.
+- SMT integration needs a solver binary.
+- Header-generated bindings are a large C parser; not started.
+
+These stay on the roadmap rather than being dropped.
 
 ## Analysis inputs
 

@@ -1,0 +1,57 @@
+// String utilities built on the heap string and Vec<T>.
+// The std library is ordinary Krait code, not compiler builtins.
+
+fn split(s: String, sep: str) -> std::vec::Vec<String> {
+    let mut out = std::vec::new<String>(4, str_new());
+    let n = str_len(s);
+    let mut start = 0;
+    while start <= n {
+        let rest = str_slice(s, start, n);
+        let found = str_find(rest, sep);
+        let mut end = n;
+        if found >= 0 {
+            end = start + found;
+        }
+        std::vec::push<String>(&mut out, str_slice(s, start, end));
+        if found < 0 {
+            start = n + 1;
+        } else {
+            start = end + len(sep);
+        }
+    }
+    return out;
+}
+
+fn join(parts: &std::vec::Vec<String>, sep: str) -> String {
+    let mut out = str_new();
+    let mut i = 0;
+    while i < std::vec::len<String>(parts) {
+        if i > 0 {
+            out = str_concat(out, str_from(sep));
+        }
+        out = str_concat(out, std::vec::get<String>(parts, i));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn replace(s: String, from: str, to: str) -> String {
+    let mut out = str_new();
+    let mut i = 0;
+    let n = str_len(s);
+    while i < n {
+        let rest = str_slice(s, i, n);
+        let found = str_find(rest, from);
+        if found < 0 {
+            out = str_concat(out, rest);
+            i = n;
+        } else if found == 0 {
+            out = str_concat(out, str_from(to));
+            i = i + len(from);
+        } else {
+            out = str_concat(out, str_slice(s, i, i + found));
+            i = i + found;
+        }
+    }
+    return out;
+}
