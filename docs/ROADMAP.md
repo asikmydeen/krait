@@ -298,6 +298,9 @@ Progress:
   runs them in the interpreter, reports per-test ok/FAILED with the reason and
   exits non-zero on failure.
 
+- Default trait methods: a method declared with a body in a trait is inherited
+  by impls that do not define it.
+
 ## Blocked items (this environment)
 
 - Cross-compiling to Linux needs a Linux cross C toolchain and sysroot that

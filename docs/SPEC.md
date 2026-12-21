@@ -205,8 +205,9 @@ impl Show for Point {
 fn describe<T: Show>(value: &T) -> String { return value.show(); }
 ```
 
-Traits declare method signatures; `impl Trait for Type` must provide each of
-them with the declared number of arguments. Generic parameters may carry
+Traits declare method signatures; a method may also have a default body, which
+`impl Trait for Type` inherits unless it defines its own. Impls must otherwise
+provide each method with the declared number of arguments. Generic parameters may carry
 bounds (`<T: Show, U>`), checked when the generic is instantiated: the concrete
 type must have an impl of every bound. Dispatch is static - each instantiation
 calls the impl's method - so there are no trait objects, default methods,

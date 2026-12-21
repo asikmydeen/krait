@@ -203,15 +203,21 @@ impl Parser {
             self.expect(Tok::LParen)?;
             let mut params = Vec::new();
             while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
-                params.push(self.parse_param(&Some(Type::Named("Self".to_string())))?);
+                params.push(self.parse_param(&Some(Type::Param("Self".to_string())))?);
                 if !self.eat(&Tok::Comma) {
                     break;
                 }
             }
             self.expect(Tok::RParen)?;
             let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
-            self.expect(Tok::Semi)?;
-            methods.push(TraitMethodSig { name: mname, params, ret, span: mspan });
+            // `;` declares a method, a block gives it a default body.
+            let default = if self.at(&Tok::LBrace) {
+                Some(self.parse_block()?)
+            } else {
+                self.expect(Tok::Semi)?;
+                None
+            };
+            methods.push(TraitMethodSig { name: mname, params, ret, default, span: mspan });
         }
         self.expect(Tok::RBrace)?;
         Ok(Item::Trait(TraitDecl { name, methods, span }))

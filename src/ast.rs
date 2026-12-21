@@ -258,6 +258,8 @@ pub struct TraitMethodSig {
     pub name: String,
     pub params: Vec<(String, Type)>,
     pub ret: Type,
+    /// An optional default body, copied into impls that do not define it.
+    pub default: Option<Block>,
     pub span: Span,
 }
 

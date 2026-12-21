@@ -144,7 +144,18 @@ impl Formatter {
                 for m in &t.methods {
                     let ps: Vec<String> = m.params.iter().map(|(n, t)| format!("{}: {}", n, t)).collect();
                     let ret = if m.ret == Type::Unit { String::new() } else { format!(" -> {}", m.ret) };
-                    self.line(&format!("fn {}({}){};", m.name, ps.join(", "), ret));
+                    match &m.default {
+                        None => self.line(&format!("fn {}({}){};", m.name, ps.join(", "), ret)),
+                        Some(body) => {
+                            self.line(&format!("fn {}({}){} {{", m.name, ps.join(", "), ret));
+                            self.indent += 1;
+                            for stmt in &body.stmts {
+                                self.stmt(stmt);
+                            }
+                            self.indent -= 1;
+                            self.line("}");
+                        }
+                    }
                 }
                 self.indent -= 1;
                 self.line("}");

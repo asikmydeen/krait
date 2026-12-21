@@ -215,12 +215,27 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
         }
     }
 
+    // Default bodies of trait methods, keyed by trait and method.
+    let mut tr_defaults: HashMap<(String, String), (crate::ast::TraitMethodSig, Vec<String>)> = HashMap::new();
+    for item in &program.items {
+        if let Item::Trait(tr) = item {
+            for m in &tr.methods {
+                if m.default.is_some() {
+                    tr_defaults.insert(
+                        (tr.name.clone(), m.name.clone()),
+                        (m.clone(), tr.methods.iter().map(|x| x.name.clone()).collect()),
+                    );
+                }
+            }
+        }
+    }
+
     let mut methods = Vec::new();
     let mut kept = Vec::new();
     for item in program.items.drain(..) {
         match item {
             Item::Trait(_) => {}
-            Item::Impl { trait_name, ty, methods: ms, span, .. } => {
+            Item::Impl { trait_name, ty, methods: mut ms, span, .. } => {
                 // A generic inherent impl is a template: monomorphization
                 // instantiates it for each specialization of its type.
                 if let Type::App(base, args) = &ty {
@@ -262,10 +277,13 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
                         Some(sigs) => {
                             for sig in sigs.clone() {
                                 match ms.iter().find(|m| m.name == sig.name) {
-                                    None => errors.push(MonoError {
-                                        span,
-                                        msg: format!("`impl {} for {}` is missing method `{}`", tn, type_name, sig.name),
-                                    }),
+                                    None => match default_method_for(&tr_defaults, tn, &sig.name, &ty) {
+                                        Some(m) => ms.push(m),
+                                        None => errors.push(MonoError {
+                                            span,
+                                            msg: format!("`impl {} for {}` is missing method `{}`", tn, type_name, sig.name),
+                                        }),
+                                    },
                                     Some(m) => {
                                         if m.params.len().saturating_sub(1) != sig.arity {
                                             errors.push(MonoError {
@@ -320,6 +338,39 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
 /// Generic types provided by the compiler rather than declared in source.
 pub fn is_builtin_generic(name: &str) -> bool {
     name == "Buffer"
+}
+
+/// Builds a concrete impl method from a trait's default body, replacing
+/// `Self` with the implementing type.
+fn default_method_for(
+    defaults: &HashMap<(String, String), (crate::ast::TraitMethodSig, Vec<String>)>,
+    trait_name: &str,
+    method: &str,
+    ty: &Type,
+) -> Option<FnDecl> {
+    let (sig, _) = defaults.get(&(trait_name.to_string(), method.to_string()))?;
+    let mut subst: HashMap<String, Type> = HashMap::new();
+    subst.insert("Self".to_string(), ty.clone());
+    let mut params = sig.params.clone();
+    for (_, t) in &mut params {
+        subst_type(t, &subst);
+    }
+    let mut ret = sig.ret.clone();
+    subst_type(&mut ret, &subst);
+    let mut body = sig.default.clone()?;
+    subst_block(&mut body, &subst);
+    Some(FnDecl {
+        name: sig.name.clone(),
+        c_symbol: None,
+        is_extern: false,
+        type_params: Vec::new(),
+        params,
+        ret,
+        requires: Vec::new(),
+        ensures: Vec::new(),
+        body,
+        span: sig.span,
+    })
 }
 
 fn spec_name(base: &str, targs: &[Type]) -> String {
