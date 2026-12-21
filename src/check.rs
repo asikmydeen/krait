@@ -1693,6 +1693,12 @@ pub fn check(
                         });
                     }
                 }
+                if f.ret == Type::CStr {
+                    errors.push(CheckError {
+                        span: f.span,
+                        msg: format!("extern `{}`: returning CStr is not supported yet (the returned pointer is borrowed, not owned)", f.name),
+                    });
+                }
                 if f.ret != Type::Unit && !is_ffi_scalar(&f.ret) && !returns_extern_struct(&f.ret) {
                     errors.push(CheckError {
                         span: f.span,

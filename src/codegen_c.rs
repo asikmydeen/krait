@@ -218,6 +218,10 @@ pub struct CGen<'a> {
     emitted_clone: HashSet<String>,
     emitted_drop: HashSet<String>,
     emitted_vcalls: HashSet<String>,
+    /// One frame per statement being lowered: its hoisted temporaries as
+    /// (ctype, name, init, drop-call).
+    hoist_stack: Vec<Vec<(String, String, String, String)>>,
+    hoist_enabled: bool,
     dyn_impls: HashMap<String, Vec<String>>,
     tmp_counter: usize,
     callback_counter: usize,
@@ -284,6 +288,8 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         emitted_clone: HashSet::new(),
         emitted_drop: HashSet::new(),
         emitted_vcalls: HashSet::new(),
+        hoist_stack: Vec::new(),
+        hoist_enabled: true,
         dyn_impls: HashMap::new(),
         tmp_counter: 0,
         callback_counter: 0,
@@ -401,7 +407,23 @@ fn prelude(opts: &COptions) -> String {
     let _ = writeln!(s, "#define KRAIT_FILE {}", src);
     s.push_str(
         "typedef int64_t krait_unit;\n\
-         typedef struct { const char* ptr; int64_t len; } krait_str;\n\n\
+         typedef struct { const char* ptr; int64_t len; } krait_str;\n\
+         typedef struct { int64_t rc; } krait_hdr;\n\
+         static void* krait_hdr_alloc(int64_t bytes) {\n\
+         \x20   krait_hdr* h = (krait_hdr*)malloc(sizeof(krait_hdr) + (size_t)bytes);\n\
+         \x20   if (!h) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   h->rc = 1;\n\
+         \x20   return (void*)(h + 1);\n\
+         }\n\
+         static void* krait_hdr_clone(void* data) {\n\
+         \x20   if (data) ((krait_hdr*)data)[-1].rc++;\n\
+         \x20   return data;\n\
+         }\n\
+         static void krait_hdr_drop(void* data) {\n\
+         \x20   if (!data) return;\n\
+         \x20   krait_hdr* h = ((krait_hdr*)data) - 1;\n\
+         \x20   if (--h->rc <= 0) free(h);\n\
+         }\n\
          typedef struct { char* ptr; } krait_cstring;\n\
          static int krait_str_cmp(krait_str a, krait_str b) {\n\
          \x20   int64_t n = a.len < b.len ? a.len : b.len;\n\
@@ -410,8 +432,7 @@ fn prelude(opts: &COptions) -> String {
          \x20   return (a.len > b.len) - (a.len < b.len);\n\
          }\n\
          static krait_cstring krait_cstring_from(const char* p, int64_t n) {\n\
-         \x20   char* b = (char*)malloc((size_t)n + 1);\n\
-         \x20   if (!b) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   char* b = (char*)krait_hdr_alloc(n + 1);\n\
          \x20   memcpy(b, p, (size_t)n);\n\
          \x20   b[n] = 0;\n\
          \x20   krait_cstring s = { b };\n\
@@ -470,23 +491,7 @@ fn prelude(opts: &COptions) -> String {
          }\n\n",
     );
     s.push_str(
-        r#"typedef struct { int64_t rc; } krait_hdr;
-typedef struct { char* ptr; int64_t len; int64_t cap; } krait_string;
-static void* krait_hdr_alloc(int64_t bytes) {
-    krait_hdr* h = (krait_hdr*)malloc(sizeof(krait_hdr) + (size_t)bytes);
-    if (!h) { fputs("runtime error: out of memory\n", stderr); exit(2); }
-    h->rc = 1;
-    return (void*)(h + 1);
-}
-static void* krait_hdr_clone(void* data) {
-    if (data) ((krait_hdr*)data)[-1].rc++;
-    return data;
-}
-static void krait_hdr_drop(void* data) {
-    if (!data) return;
-    krait_hdr* h = ((krait_hdr*)data) - 1;
-    if (--h->rc <= 0) free(h);
-}
+        r#"typedef struct { char* ptr; int64_t len; int64_t cap; } krait_string;
 static krait_string krait_string_new(void) { krait_string s = { NULL, 0, 0 }; return s; }
 static krait_string krait_string_alloc(int64_t cap) {
     krait_string s;
@@ -585,6 +590,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20       else if (c == '{' && i + 1 < tmpl.len && tmpl.ptr[i + 1] == '}') {\n\
          \x20           if (ai >= n) krait_fail(\"type\", fn, \"format: not enough arguments\", line);\n\
          \x20           out = krait_string_push(out, args[ai].ptr, args[ai].len);\n\
+         \x20           krait_string_drop(args[ai]);\n\
          \x20           ai++; i++;\n\
          \x20       } else out = krait_string_push(out, &c, 1);\n\
          \x20   }\n\
@@ -1508,6 +1514,24 @@ impl<'a> CGen<'a> {
     }
 
     fn stmt_into(&mut self, s: &'a Stmt, out: &mut String) -> Result<(), String> {
+        // Temporaries created while lowering one statement are declared before
+        // it and dropped after it - or, on an early return, before the return.
+        self.hoist_stack.push(Vec::new());
+        let mut body = String::new();
+        let result = self.stmt_into_inner(s, &mut body);
+        let frame = self.hoist_stack.pop().unwrap();
+        result?;
+        for (ct, name, init, _) in &frame {
+            let _ = writeln!(out, "            {} {} = {};", ct, name, init);
+        }
+        out.push_str(&body);
+        for (_, _, _, drop) in frame.iter().rev() {
+            let _ = writeln!(out, "            {}", drop);
+        }
+        Ok(())
+    }
+
+    fn stmt_into_inner(&mut self, s: &'a Stmt, out: &mut String) -> Result<(), String> {
         match &s.kind {
             StmtKind::Let { name, ty, init, .. } => {
                 let it = self.type_of(init);
@@ -1596,7 +1620,7 @@ impl<'a> CGen<'a> {
             }
             StmtKind::Match { scrutinee, arms } => {
                 let st = self.type_of(scrutinee);
-                let scrut = self.expr(scrutinee, Some(&st))?;
+                let scrut = self.borrowed_expr(scrutinee, Some(&st))?;
                 self.match_counter += 1;
                 let tmp = format!("__m_{}", self.match_counter);
                 match &st {
@@ -2055,7 +2079,13 @@ impl<'a> CGen<'a> {
         match op {
             BinOp::And | BinOp::Or => {
                 let lc = self.expr(l, Some(&Type::Bool))?;
-                let rc = self.expr(r, Some(&Type::Bool))?;
+                // The right operand is only evaluated when the left one does not
+                // decide the result, so its temporaries must not be hoisted out
+                // of the short-circuit.
+                let saved = std::mem::replace(&mut self.hoist_enabled, false);
+                let rc = self.expr(r, Some(&Type::Bool));
+                self.hoist_enabled = saved;
+                let rc = rc?;
                 let sym = if op == BinOp::And { "&&" } else { "||" };
                 Ok(format!("(({}) {} ({}))", lc, sym, rc))
             }
@@ -2068,9 +2098,10 @@ impl<'a> CGen<'a> {
                     BinOp::Gt => ">",
                     _ => ">=",
                 };
+                // Comparisons only read their operands: fresh temporaries are dropped.
                 if float {
-                    let lc = self.expr(l, Some(&Type::F64))?;
-                    let rc = self.expr(r, Some(&Type::F64))?;
+                    let lc = self.borrowed_expr(l, Some(&Type::F64))?;
+                    let rc = self.borrowed_expr(r, Some(&Type::F64))?;
                     let lc = self.coerce(lc, &lt, &Type::F64);
                     let rc = self.coerce(rc, &rt, &Type::F64);
                     Ok(format!("((double)({}) {} (double)({}))", lc, sym, rc))
@@ -2078,8 +2109,8 @@ impl<'a> CGen<'a> {
                     && matches!(rt, Type::Str | Type::String)
                     && matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
                 {
-                    let lc = self.expr(l, Some(&lt))?;
-                    let rc = self.expr(r, Some(&rt))?;
+                    let lc = self.borrowed_expr(l, Some(&lt))?;
+                    let rc = self.borrowed_expr(r, Some(&rt))?;
                     Ok(format!(
                         "(krait_str_cmp((krait_str){{ ({l}).ptr, ({l}).len }}, (krait_str){{ ({r}).ptr, ({r}).len }}) {} 0)",
                         sym,
@@ -2090,8 +2121,8 @@ impl<'a> CGen<'a> {
                     && matches!(op, BinOp::Eq | BinOp::Ne)
                 {
                     let inner = self.eq_fn(&lt)?;
-                    let lc = self.expr(l, Some(&lt))?;
-                    let rc = self.expr(r, Some(&lt))?;
+                    let lc = self.borrowed_expr(l, Some(&lt))?;
+                    let rc = self.borrowed_expr(r, Some(&lt))?;
                     if op == BinOp::Eq {
                         Ok(format!("{}({}, {})", inner, lc, rc))
                     } else {
@@ -2101,8 +2132,8 @@ impl<'a> CGen<'a> {
                     && matches!(rt, Type::Str | Type::String)
                     && matches!(op, BinOp::Eq | BinOp::Ne)
                 {
-                    let lc = self.expr(l, Some(&Type::Str))?;
-                    let rc = self.expr(r, Some(&Type::Str))?;
+                    let lc = self.borrowed_expr(l, Some(&Type::Str))?;
+                    let rc = self.borrowed_expr(r, Some(&Type::Str))?;
                     let cmp = if op == BinOp::Eq { "==" } else { "!=" };
                     Ok(format!(
                         "((({l}).len == ({r}).len) && memcmp(({l}).ptr, ({r}).ptr, (size_t)({l}).len) == 0) {c} 1",
@@ -2111,8 +2142,8 @@ impl<'a> CGen<'a> {
                         c = cmp
                     ))
                 } else {
-                    let lc = self.expr(l, Some(&Type::I64))?;
-                    let rc = self.expr(r, Some(&Type::I64))?;
+                    let lc = self.borrowed_expr(l, Some(&Type::I64))?;
+                    let rc = self.borrowed_expr(r, Some(&Type::I64))?;
                     Ok(format!("((int64_t)({}) {} (int64_t)({}))", lc, sym, rc))
                 }
             }
@@ -2210,7 +2241,7 @@ impl<'a> CGen<'a> {
                     return Ok(if name == "println" { "(printf(\"\\n\"), (krait_unit)0)".to_string() } else { "(krait_unit)0".to_string() });
                 }
                 let at = self.type_of(&args[0]);
-                let c = self.expr(&args[0], Some(&at))?;
+                let c = self.borrowed_expr(&args[0], Some(&at))?;
                 let newline = name == "println";
                 self.print_code(&at, &c, newline)
             }
@@ -2219,7 +2250,7 @@ impl<'a> CGen<'a> {
                 match at {
                     Type::Array(_, n) => Ok(format!("INT64_C({})", n)),
                     Type::Str | Type::String => {
-                        let c = self.expr(&args[0], Some(&at))?;
+                        let c = self.borrowed_expr(&args[0], Some(&at))?;
                         Ok(format!("((int64_t)({}).len)", c))
                     }
                     other => Err(format!("len on `{}` (line {})", other, span.line)),
@@ -2271,11 +2302,11 @@ impl<'a> CGen<'a> {
                 Ok(format!("krait_buf_set_{}(&{}, {}, {}, \"{}\", {})", m, place, i, v, f, span.line))
             }
             "cstr_from" => {
-                let c = self.expr_str(&args[0])?;
+                let c = self.borrowed_str_expr(&args[0])?;
                 Ok(format!("krait_cstring_from(({c}).ptr, ({c}).len)", c = c))
             }
             "cstr_from_string" => {
-                let c = self.expr(&args[0], Some(&Type::String))?;
+                let c = self.borrowed_expr(&args[0], Some(&Type::String))?;
                 Ok(format!("krait_cstring_from(({c}).ptr, ({c}).len)", c = c))
             }
             "null_ptr" => Ok("((void*)0)".to_string()),
@@ -2309,16 +2340,16 @@ impl<'a> CGen<'a> {
             }
             "stdin_read_all" => Ok("krait_stdin_read_all()".to_string()),
             "exec" => {
-                let c = self.expr_str(&args[0])?;
+                let c = self.borrowed_str_expr(&args[0])?;
                 Ok(format!("krait_exec({})", c))
             }
             "exec_status" => {
-                let c = self.expr_str(&args[0])?;
+                let c = self.borrowed_str_expr(&args[0])?;
                 Ok(format!("krait_exec_status({})", c))
             }
             "assert" => {
                 let c = self.expr(&args[0], Some(&Type::Bool))?;
-                let m = self.expr_str(&args[1])?;
+                let m = self.borrowed_str_expr(&args[1])?;
                 let f = self.cur_fn.clone();
                 Ok(format!(
                     "(({}) || (krait_fail(\"assert\", \"{}\", ({m}).ptr, {}), 0))",
@@ -2327,7 +2358,7 @@ impl<'a> CGen<'a> {
             }
             "process_id" => Ok("((int64_t)getpid())".to_string()),
             "env" => {
-                let c = self.expr(&args[0], Some(&Type::Str))?;
+                let c = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 Ok(format!("krait_env_var({})", c))
             }
             "str_new" => Ok("krait_string_new()".to_string()),
@@ -2346,45 +2377,45 @@ impl<'a> CGen<'a> {
                 Ok(format!("krait_string_concat({}, {})", a, b))
             }
             "str_len" => {
-                let a = self.expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
                 Ok(format!("((int64_t)({}).len)", a))
             }
             "str_slice" => {
-                let a = self.expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
                 let b = self.expr(&args[1], Some(&Type::I64))?;
                 let c = self.expr(&args[2], Some(&Type::I64))?;
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_string_slice({}, {}, {}, \"{}\", {})", a, b, c, f, span.line))
             }
             "str_find" => {
-                let a = self.expr(&args[0], Some(&Type::String))?;
-                let b = self.expr_str(&args[1])?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
+                let b = self.borrowed_str_expr(&args[1])?;
                 Ok(format!("krait_string_find({}, {})", a, b))
             }
             "str_contains" => {
-                let a = self.expr(&args[0], Some(&Type::String))?;
-                let b = self.expr_str(&args[1])?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
+                let b = self.borrowed_str_expr(&args[1])?;
                 Ok(format!("(krait_string_find({}, {}) >= 0)", a, b))
             }
             "str_eq" => {
-                let a = self.expr(&args[0], Some(&Type::String))?;
-                let b = self.expr(&args[1], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
+                let b = self.borrowed_expr(&args[1], Some(&Type::String))?;
                 Ok(format!("krait_string_eq({}, {})", a, b))
             }
             "str_upper" => {
-                let a = self.expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
                 Ok(format!("krait_string_map({}, 1)", a))
             }
             "str_lower" => {
-                let a = self.expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
                 Ok(format!("krait_string_map({}, 0)", a))
             }
             "str_trim" => {
-                let a = self.expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
                 Ok(format!("krait_string_trim({})", a))
             }
             "str_parse_int" => {
-                let a = self.expr(&args[0], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::String))?;
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_string_parse_int({}, \"{}\", {})", a, f, span.line))
             }
@@ -2413,34 +2444,34 @@ impl<'a> CGen<'a> {
                 Ok(format!("krait_arg((int64_t)({}))", i))
             }
             "file_read" => {
-                let a = self.expr(&args[0], Some(&Type::Str))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_file_read({}, \"{}\", {})", a, f, span.line))
             }
             "file_write" => {
-                let a = self.expr(&args[0], Some(&Type::Str))?;
-                let b = self.expr(&args[1], Some(&Type::String))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
+                let b = self.borrowed_expr(&args[1], Some(&Type::String))?;
                 Ok(format!("krait_file_write({}, {})", a, b))
             }
             "list_dir" => {
-                let a = self.expr_str(&args[0])?;
+                let a = self.borrowed_str_expr(&args[0])?;
                 Ok(format!("krait_list_dir({})", a))
             }
             "remove_file" => {
-                let a = self.expr_str(&args[0])?;
+                let a = self.borrowed_str_expr(&args[0])?;
                 Ok(format!("krait_remove_file({})", a))
             }
             "create_dir" => {
-                let a = self.expr_str(&args[0])?;
+                let a = self.borrowed_str_expr(&args[0])?;
                 Ok(format!("krait_create_dir({})", a))
             }
             "file_append" => {
-                let a = self.expr_str(&args[0])?;
-                let b = self.expr(&args[1], Some(&Type::String))?;
+                let a = self.borrowed_str_expr(&args[0])?;
+                let b = self.borrowed_expr(&args[1], Some(&Type::String))?;
                 Ok(format!("krait_file_append({}, {})", a, b))
             }
             "file_exists" => {
-                let a = self.expr(&args[0], Some(&Type::Str))?;
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 Ok(format!("krait_file_exists({})", a))
             }
             "read_line" => Ok("krait_read_line()".to_string()),
@@ -2583,7 +2614,7 @@ impl<'a> CGen<'a> {
     fn abi_arg(&mut self, pt: &Type, a: &'a Expr) -> Result<String, String> {
         match pt {
             Type::CStr => {
-                let c = self.expr(a, Some(&Type::CStr))?;
+                let c = self.borrowed_expr(a, Some(&Type::CStr))?;
                 Ok(format!("({}).ptr", c))
             }
             Type::Ref(inner, _) if matches!(**inner, Type::Ptr) => match &a.kind {
@@ -3209,8 +3240,37 @@ fn red_combine(op: BinOp, a: &str, b: &str, ty: &Type, fn_name: &str, line: usiz
 
 impl<'a> CGen<'a> {
     fn serial_while(&mut self, cond: &'a Expr, body: &'a Block, out: &mut String) -> Result<(), String> {
-        let c = self.expr(cond, Some(&Type::Bool))?;
-        let _ = writeln!(out, "        while ({}) {{", c);
+        // A loop condition is evaluated on every iteration, so its temporaries
+        // are declared and dropped inside the loop head, not hoisted out.
+        self.hoist_stack.push(Vec::new());
+        let saved = self.hoist_enabled;
+        self.hoist_enabled = true;
+        let c = self.expr(cond, Some(&Type::Bool));
+        self.hoist_enabled = saved;
+        let frame = self.hoist_stack.pop().unwrap();
+        let c = c?;
+        if frame.is_empty() {
+            let _ = writeln!(out, "        while ({}) {{", c);
+            self.block_into_inline(body, out)?;
+            out.push_str("        }\n");
+            return Ok(());
+        }
+        out.push_str("        while (1) {\n");
+        for (ct, name, init, _) in &frame {
+            let _ = writeln!(out, "            {} {} = {};", ct, name, init);
+        }
+        let _ = writeln!(out, "            if (!({})) {{", c);
+        for (_, _, _, drop) in frame.iter().rev() {
+            if !drop.is_empty() {
+                let _ = writeln!(out, "                {}", drop);
+            }
+        }
+        out.push_str("                break;\n            }\n");
+        for (_, _, _, drop) in frame.iter().rev() {
+            if !drop.is_empty() {
+                let _ = writeln!(out, "            {}", drop);
+            }
+        }
         self.block_into_inline(body, out)?;
         out.push_str("        }\n");
         Ok(())
@@ -3580,8 +3640,12 @@ impl<'a> CGen<'a> {
         w.push_str("    return NULL;\n}\n\n");
         self.workers.push_str(&w);
 
-        let bound_code = self.expr(plan.bound, Some(&Type::I64))?;
-        let cond_code = self.expr(plan.cond, Some(&Type::Bool))?;
+        let saved = std::mem::replace(&mut self.hoist_enabled, false);
+        let bound_code = self.expr(plan.bound, Some(&Type::I64));
+        let cond_code = self.expr(plan.cond, Some(&Type::Bool));
+        self.hoist_enabled = saved;
+        let bound_code = bound_code?;
+        let cond_code = cond_code?;
         let line = plan.cond.span.line;
         let fname = self.cur_fn.clone();
 
@@ -3685,6 +3749,7 @@ impl<'a> CGen<'a> {
     fn owns(&self, t: &Type) -> bool {
         match t {
             Type::String => true,
+            Type::CStr => true,
             Type::App(base, _) if base == "Buffer" => true,
             Type::Fn(..) => true,
             Type::Array(el, _) => self.owns(el),
@@ -3722,6 +3787,9 @@ impl<'a> CGen<'a> {
         match t {
             Type::String => {
                 let _ = writeln!(body, "static krait_string {}(krait_string v) {{ return krait_string_clone(v); }}", name);
+            }
+            Type::CStr => {
+                let _ = writeln!(body, "static krait_cstring {}(krait_cstring v) {{ krait_hdr_clone(v.ptr); return v; }}", name);
             }
             Type::App(_, _) => {
                 let _ = writeln!(body, "static {} {}({} v) {{ krait_hdr_clone(v.data); return v; }}", ct, name, ct);
@@ -3814,6 +3882,9 @@ impl<'a> CGen<'a> {
         match t {
             Type::String => {
                 let _ = writeln!(body, "static void {}(krait_string* v) {{ krait_drop_string(v); }}", name);
+            }
+            Type::CStr => {
+                let _ = writeln!(body, "static void {}(krait_cstring* v) {{ krait_hdr_drop(v->ptr); v->ptr = NULL; }}", name);
             }
             Type::App(_, _) => {
                 let elem = match t {
@@ -3920,6 +3991,58 @@ impl<'a> CGen<'a> {
         Ok(self.coerce(code, &t, expected))
     }
 
+    /// Binds an owning expression to a hidden temporary of the current
+    /// statement; the temporary is dropped once the statement finishes.
+    fn hoist(&mut self, t: &Type, init: String) -> Option<String> {
+        if self.hoist_stack.is_empty() {
+            return None;
+        }
+        self.tmp_counter += 1;
+        let name = format!("__t_{}", self.tmp_counter);
+        let ct = self.reg.ctype(t);
+        let drop = match self.drop_fn(t).unwrap_or(None) {
+            Some(d) => format!("{}(&{});", d, name),
+            None => String::new(),
+        };
+        self.hoist_stack.last_mut().unwrap().push((ct, name.clone(), init, drop));
+        Some(name)
+    }
+
+    /// Evaluates an expression that is only read (not transferred).
+    /// Fresh temporaries of owning types are hoisted so they can be dropped.
+    fn borrowed_expr(&mut self, e: &'a Expr, expected: Option<&Type>) -> Result<String, String> {
+        let t = self.type_of(e);
+        let want = expected.cloned().unwrap_or_else(|| t.clone());
+        let code = self.expr(e, Some(&want))?;
+        let code = self.coerce(code, &t, &want);
+        if self.hoist_enabled
+            && !self.hoist_stack.is_empty()
+            && self.owns(&t)
+            && !matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..))
+        {
+            if let Some(name) = self.hoist(&t, code.clone()) {
+                return Ok(name);
+            }
+        }
+        Ok(code)
+    }
+
+    /// Like `expr_str`, but hoists a temporary String so it is dropped.
+    fn borrowed_str_expr(&mut self, e: &'a Expr) -> Result<String, String> {
+        let t = self.type_of(e);
+        if self.hoist_enabled
+            && !self.hoist_stack.is_empty()
+            && self.owns(&t)
+            && !matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..))
+        {
+            let owned = self.expr(e, Some(&t))?;
+            if let Some(name) = self.hoist(&t, owned) {
+                return Ok(format!("(krait_str){{ ({0}).ptr, ({0}).len }}", name));
+            }
+        }
+        self.expr_str(e)
+    }
+
     fn emit_drops(&mut self, out: &mut String, indent: &str, scope: &[(String, Type)]) -> Result<(), String> {
         for (name, ty) in scope.iter().rev() {
             if let Some(d) = self.drop_fn(ty)? {
@@ -3929,8 +4052,16 @@ impl<'a> CGen<'a> {
         Ok(())
     }
 
-    /// Drops every live variable in all active scopes (used before `return`).
+    /// Drops every live variable in all active scopes (used before `return`),
+    /// including hoisted temporaries of enclosing statements.
     fn emit_all_drops(&mut self, out: &mut String) -> Result<(), String> {
+        for frame in self.hoist_stack.clone().iter().rev() {
+            for (_, _, _, drop) in frame.iter().rev() {
+                if !drop.is_empty() {
+                    let _ = writeln!(out, "            {}", drop);
+                }
+            }
+        }
         let scopes = self.locals.clone();
         let mut seen: HashSet<String> = HashSet::new();
         for scope in scopes.iter().rev() {

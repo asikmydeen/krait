@@ -534,12 +534,19 @@ Read-only builtin arguments are borrowed, not moved: `println(s)` and
 arguments because they may reallocate.
 
 Heap memory is reference-counted and freed deterministically: every variable
-of a heap-owning type (String, Buffer, closures, aggregates containing them)
-owns one reference; passing or copying a value into another variable, argument,
-field, element or return value clones it when the source is a place; and scope
-exit, assignment and `return` drop every owning variable exactly once. Values
-created and consumed inside a single expression (temporaries) are not dropped
-yet.
+of a heap-owning type (String, CStr, Buffer, closures, and aggregates
+containing them) owns one reference; passing or copying a value into another
+variable, argument, field, element or return value clones it when the source is
+a place; and scope exit, assignment and `return` drop every owning variable
+exactly once.
+
+Temporaries created inside an expression are dropped too: at a position that
+only reads a value (arguments of `print`, comparisons, read-only builtins, a
+`match` scrutinee), a fresh owning temporary is bound to a hidden variable and
+dropped when the statement ends (or before an early `return`). Loop conditions
+create and drop their temporaries on every iteration. The one exception is the
+right-hand side of `&&` / `||`, which is only evaluated conditionally: its
+temporaries are not hoisted and so are not dropped yet.
 
 ## 22. Error model
 

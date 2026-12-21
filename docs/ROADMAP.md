@@ -333,7 +333,11 @@ Progress:
   drop exactly once. Verified by tests/pass/heap_free.kr (200000 iterations of
   128-byte string building keep RSS flat: 128 KB growth natively, 160 KB in the
   interpreter; `leaks` reports 320 bytes total, all from unbound temporaries).
-  Temporaries inside a single expression are not dropped yet.
+  Temporaries inside a single expression are dropped too: hoisted to a hidden
+  statement temporary at borrowing positions and to loop-head temporaries for
+  loop conditions; the right-hand side of `&&`/`||` is the documented exception.
+  A sweep of every program in `tests/pass` (plus the sqlite native tests and
+  `examples/wordfreq.kr`) with macOS `leaks --atExit` reports 0 leaked bytes.
 
 ## Blocked items (this environment)
 
