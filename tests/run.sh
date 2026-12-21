@@ -145,6 +145,21 @@ for f in tests/native/*.kr; do
     fi
 done
 
+# Watch daemon: re-checks a file after it changes and reports its latency.
+total=$((total + 1))
+printf 'fn main() {\n    println(1);\n}\n' > "$TMP/w.kr"
+"$BIN" check --watch --max-checks 2 "$TMP/w.kr" >/dev/null 2>"$TMP/w.log" &
+WPID=$!
+sleep 0.3
+printf 'fn main() {\n    println(2);\n}\n' > "$TMP/w.kr"
+if wait "$WPID" && grep -q "edit-to-diagnostic" "$TMP/w.log"; then
+    :
+else
+    echo "FAIL (watch daemon)"
+    sed 's/^/    /' "$TMP/w.log"
+    fail=$((fail + 1))
+fi
+
 # The formatter must be idempotent and must not change program behaviour.
 for f in tests/pass/*.kr examples/*.kr; do
     [ -e "$f" ] || continue

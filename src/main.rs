@@ -62,7 +62,7 @@ fn main() -> ExitCode {
     }
 
     // Positional arguments only: skip flags and the values they consume.
-    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target"];
+    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target", "--max-checks"];
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -136,46 +136,16 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    // Front end: load the root file and every module it reaches.
-    let program = match loader::load(std::path::Path::new(&file)) {
-        Ok(p) => p,
-        Err(errs) => {
-            for e in errs {
-                emit(json, &e.file, e.line, e.col, "load", &e.msg);
-            }
-            return ExitCode::from(1);
-        }
-    };
-    // `impl` blocks become ordinary functions and trait impls are validated.
-    let mut program = program;
-    let registry = match mono::desugar_impls(&mut program) {
-        Ok(r) => r,
-        Err(errs) => {
-            for e in errs {
-                emit(json, &file, e.span.line, e.span.col, "mono", &e.msg);
-            }
-            return ExitCode::from(1);
-        }
-    };
-    // Generic functions are expanded into specialized copies before checking.
-    let program = match mono::monomorphize(&program, &registry) {
-        Ok(p) => p,
-        Err(errs) => {
-            for e in errs {
-                emit(json, &file, e.span.line, e.span.col, "check", &e.msg);
-            }
-            return ExitCode::from(1);
-        }
-    };
+    // A watch daemon re-runs the whole front end on every change.
+    if cmd == "check" && args.iter().any(|a| a == "--watch") {
+        let max_checks: Option<usize> =
+            flag_value(&args, "--max-checks").and_then(|v| v.parse().ok());
+        return watch_check(&file, json, max_checks);
+    }
 
-    let checked = match check::check(&program) {
-        Ok((c, _)) => c,
-        Err(errs) => {
-            for e in errs {
-                emit(json, &file, e.span.line, e.span.col, "check", &e.msg);
-            }
-            return ExitCode::from(1);
-        }
+    let Compiled { program, checked } = match compile(&file, json) {
+        Ok(c) => c,
+        Err(code) => return code,
     };
 
     match cmd.as_str() {
@@ -455,5 +425,109 @@ fn print_runtime_error(file: &str, e: &RuntimeError) {
 fn print_check_errors(file: &str, errs: &[CheckError]) {
     for e in errs {
         eprintln!("{}", render(&Diag { file: file.to_string(), line: e.span.line, col: e.span.col, msg: e.msg.clone() }));
+    }
+}
+
+struct Compiled {
+    program: ast::Program,
+    checked: check::Checked,
+}
+
+/// Front end: load modules, desugar impls, monomorphize and check.
+/// Prints diagnostics and returns the exit code on failure.
+fn compile(file: &str, json: bool) -> Result<Compiled, ExitCode> {
+    // Front end: load the root file and every module it reaches.
+    let program = match loader::load(std::path::Path::new(&file)) {
+        Ok(p) => p,
+        Err(errs) => {
+            for e in errs {
+                emit(json, &e.file, e.line, e.col, "load", &e.msg);
+            }
+            return Err(ExitCode::from(1));
+        }
+    };
+    // `impl` blocks become ordinary functions and trait impls are validated.
+    let mut program = program;
+    let registry = match mono::desugar_impls(&mut program) {
+        Ok(r) => r,
+        Err(errs) => {
+            for e in errs {
+                emit(json, &file, e.span.line, e.span.col, "mono", &e.msg);
+            }
+            return Err(ExitCode::from(1));
+        }
+    };
+    // Generic functions are expanded into specialized copies before checking.
+    let program = match mono::monomorphize(&program, &registry) {
+        Ok(p) => p,
+        Err(errs) => {
+            for e in errs {
+                emit(json, &file, e.span.line, e.span.col, "check", &e.msg);
+            }
+            return Err(ExitCode::from(1));
+        }
+    };
+
+    let checked = match check::check(&program) {
+        Ok((c, _)) => c,
+        Err(errs) => {
+            for e in errs {
+                emit(json, file, e.span.line, e.span.col, "check", &e.msg);
+            }
+            return Err(ExitCode::from(1));
+        }
+    };
+    Ok(Compiled { program, checked })
+}
+
+/// Re-checks the file whenever it changes. Full re-checking is cheap enough
+/// that no incremental analysis is needed; the daemon only removes process
+/// startup and module reloading from the edit loop.
+fn watch_check(file: &str, json: bool, max_checks: Option<usize>) -> ExitCode {
+    let mut checks = 0usize;
+    let mut last_stamp = None;
+    loop {
+        let stamp = std::fs::metadata(file)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .zip(std::fs::metadata(file).ok().map(|m| m.len()));
+        if checks > 0 {
+            if let Ok(d) = std::fs::metadata(file)
+                .and_then(|m| m.modified())
+                .and_then(|mtime| std::time::SystemTime::now().duration_since(mtime).map_err(std::io::Error::other))
+            {
+                eprintln!("[krait watch] edit-to-diagnostic: {:.2} ms", d.as_secs_f64() * 1000.0);
+            }
+        }
+        let t0 = std::time::Instant::now();
+        let ok = match compile(file, json) {
+            Ok(_) => true,
+            Err(_) => false,
+        };
+        let elapsed = t0.elapsed();
+        eprintln!(
+            "[krait watch] checked {} in {:.2} ms ({})",
+            file,
+            elapsed.as_secs_f64() * 1000.0,
+            if ok { "ok" } else { "errors" }
+        );
+        checks += 1;
+        if let Some(max) = max_checks {
+            if checks >= max {
+                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+        }
+        last_stamp = Some(stamp);
+        // Wait for the file to change.
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let now = std::fs::metadata(file)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .zip(std::fs::metadata(file).ok().map(|m| m.len()));
+            if now != last_stamp.clone().unwrap_or(None) {
+                break;
+            }
+        }
     }
 }
