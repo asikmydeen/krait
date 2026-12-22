@@ -122,7 +122,8 @@ Requires PowerShell 5.1 or PowerShell 7+.
 ## Release assets and supported targets
 
 Each [release](https://github.com/asikmydeen/krait/releases) publishes one
-archive per target plus a `SHA256SUMS` file:
+archive per platform, the installer scripts themselves (`install.sh`, `install.ps1`) and a
+`SHA256SUMS` file covering all of them:
 
 | Platform | Archive | Rust target |
 |---|---|---|
