@@ -21,7 +21,7 @@ use interp::{ErrorKind, Interp, RunOptions, RuntimeError};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const VERSION: &str = "krait 0.1.0";
+const VERSION: &str = concat!("krait ", env!("CARGO_PKG_VERSION"));
 
 const USAGE: &str = "\
 Krait 0.1 - a fast-compiling systems language with checkable contracts

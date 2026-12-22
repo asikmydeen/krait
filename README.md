@@ -23,6 +23,25 @@ fn main() {
 }
 ```
 
+## Install
+
+```sh
+# macOS and Linux
+curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/asikmydeen/krait/main/install.ps1 | iex"
+```
+
+Both installers download the prebuilt `krait` compiler for your platform from
+[GitHub Releases](https://github.com/asikmydeen/krait/releases) (verifying its
+SHA-256), add the install directory to your PATH, and fall back to building
+from source with Cargo when no prebuilt binary is available.
+See [docs/INSTALL.md](docs/INSTALL.md) for every option (`--dir`, `--version`,
+`--from-source`, `--no-modify-path`, ...) and the supported targets.
+
 ## Quick start
 
 ```sh
@@ -72,6 +91,7 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
 
 | Document | What it covers |
 |---|---|
+| [docs/INSTALL.md](docs/INSTALL.md) | Installing Krait on Linux, macOS and Windows (installers, release assets, building from source) |
 | [docs/GUIDE.md](docs/GUIDE.md) | A tutorial: from hello world to closures, modules, std and calling C |
 | [docs/STDLIB.md](docs/STDLIB.md) | Every standard library function and builtin |
 | [docs/CLI.md](docs/CLI.md) | Every command, flag, environment variable and exit code |

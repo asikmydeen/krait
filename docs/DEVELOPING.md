@@ -47,8 +47,13 @@ krait/
     sanitize_check.sh builds and runs every pass program under ASan + UBSan
   benchmarks/           equal-algorithm .kr/.py/.c programs + bench.py + results.json
   examples/             runnable sample programs
-  docs/                 GUIDE, SPEC, STDLIB, CLI, FFI, PERFORMANCE, SEMANTICS,
-                        TRUST, THESIS, ROADMAP, this file
+  docs/                 INSTALL, GUIDE, SPEC, STDLIB, CLI, FFI, PERFORMANCE,
+                        SEMANTICS, TRUST, THESIS, ROADMAP, this file
+  install.sh            installer for Linux and macOS (release download, SHA-256
+                         check, cargo fallback, PATH setup in the shell profile)
+  install.ps1           installer for Windows (PowerShell 5.1+/7+)
+  .github/workflows/release.yml  builds every target and publishes the
+                        release archives + SHA256SUMS when a v* tag is pushed
 ```
 
 ## Build and run
