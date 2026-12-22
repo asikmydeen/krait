@@ -17,7 +17,7 @@
 #   -FromSource         build with cargo instead of downloading a binary
 #   -SourceDir <path>   build from this checkout (implies -FromSource)
 #   -BaseUrl <url>      download release assets from this URL instead of GitHub
-#   -Target <triple>    override the detected target triple
+#   -Target <name>      override the detected platform (windows-x64, windows-arm64) or a Rust target triple
 #   -NoModifyPath       do not add the install directory to the user PATH
 #   -Help                 show this help
 [CmdletBinding()]
@@ -45,7 +45,7 @@ usage: install.ps1 [options]
   -FromSource         build with cargo instead of downloading a binary
   -SourceDir <path>   build from this checkout (implies -FromSource)
   -BaseUrl <url>      download release assets from this URL instead of GitHub
-  -Target <triple>    override the detected target triple
+  -Target <name>      override the detected platform (windows-x64, windows-arm64) or a Rust target triple
   -NoModifyPath       do not add the install directory to the user PATH
   -Help                 show this help
 
@@ -94,9 +94,11 @@ if (-not $Target) {
 }
 
 switch ($Target) {
-    "x86_64-pc-windows-msvc" { }
-    "aarch64-pc-windows-msvc" { }
-    default { throw "krait install: unsupported target '$Target' (supported: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc)" }
+    "x86_64-pc-windows-msvc" { $Asset = "krait-windows-x64" }
+    "aarch64-pc-windows-msvc" { $Asset = "krait-windows-arm64" }
+    "windows-x64" { $Asset = "krait-windows-x64" }
+    "windows-arm64" { $Asset = "krait-windows-arm64" }
+    default { throw "krait install: unsupported target '$Target' (supported: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc, windows-x64, windows-arm64)" }
 }
 
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("krait-install-" + [System.Guid]::NewGuid().ToString("N"))
@@ -231,7 +233,7 @@ function Build-KraitFromSource {
 
 try {
     if (-not $FromSource) {
-        $archive = "krait-$Target.zip"
+        $archive = "$Asset.zip"
         if ($BaseUrl) {
             $base = $BaseUrl.TrimEnd("/")
             $assetUrl = "$base/$archive"

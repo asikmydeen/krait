@@ -16,7 +16,7 @@
 #   --from-source       build with cargo instead of downloading a binary
 #   --source-dir <dir>  build from this checkout (implies --from-source)
 #   --base-url <url>    download release assets from this URL instead of GitHub
-#   --target <triple>   override the detected target triple
+#   --target <name>     override the detected platform (linux-x86_64, linux-arm64, macos-x86_64, macos-arm64, or a Rust triple)
 #   --no-modify-path    do not add the install directory to PATH in your shell profile
 #   -h, --help           show this help
 set -eu
@@ -43,7 +43,8 @@ usage: install.sh [options]
   --from-source       build with cargo instead of downloading a binary
   --source-dir <dir>  build from this checkout (implies --from-source)
   --base-url <url>    download release assets from this URL instead of GitHub
-  --target <triple>   override the detected target triple
+  --target <name>     override the detected platform (linux-x86_64, linux-arm64,
+                        macos-x86_64, macos-arm64) or a Rust target triple
   --no-modify-path    do not add the install directory to PATH in your shell profile
   -h, --help           show this help
 
@@ -154,43 +155,45 @@ if [ -z "$TARGET" ]; then
     os="$(uname -s)"
     arch="$(uname -m)"
     case "$os" in
-        Darwin) os_part="apple-darwin" ;;
-        Linux) os_part="unknown-linux-gnu" ;;
+        Darwin) os_part="macos" ;;
+        Linux) os_part="linux" ;;
         MINGW*|MSYS*|CYGWIN*) die "Windows detected: use install.ps1 (PowerShell) instead" ;;
         *) die "unsupported operating system: $os (supported: Linux, macOS)" ;;
     esac
     case "$arch" in
         x86_64|amd64) arch_part="x86_64" ;;
-        arm64|aarch64) arch_part="aarch64" ;;
-        *) die "unsupported architecture: $arch (supported: x86_64, aarch64)" ;;
+        arm64|aarch64) arch_part="arm64" ;;
+        *) die "unsupported architecture: $arch (supported: x86_64, arm64/aarch64)" ;;
     esac
-    TARGET="$arch_part-$os_part"
+    TARGET="$os_part-$arch_part"
 fi
 
 case "$TARGET" in
     *windows*)
         die "Windows target $TARGET: use install.ps1 (PowerShell) instead"
         ;;
-    x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|x86_64-apple-darwin|aarch64-apple-darwin)
+    # Short platform names and Rust target triples are both accepted.
+    linux-x86_64|x86_64-unknown-linux-gnu|x86_64-unknown-linux-musl)
+        PLATFORM="linux-x86_64"
+        ;;
+    linux-arm64|aarch64-unknown-linux-gnu|aarch64-unknown-linux-musl)
+        PLATFORM="linux-arm64"
+        ;;
+    macos-x86_64|x86_64-apple-darwin)
+        PLATFORM="macos-x86_64"
+        ;;
+    macos-arm64|aarch64-apple-darwin)
+        PLATFORM="macos-arm64"
         ;;
     *)
-        die "unsupported target: $TARGET (supported: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin)"
-        ;;
-esac
-
-case "$TARGET" in
-    *linux*)
-        if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; then
-            echo "krait install: musl libc detected; the prebuilt Linux binary needs glibc, so building from source" >&2
-            FROM_SOURCE=1
-        fi
+        die "unsupported target: $TARGET (supported: linux-x86_64, linux-arm64, macos-x86_64, macos-arm64; Rust triples such as aarch64-apple-darwin are accepted too)"
         ;;
 esac
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/krait-install.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 
-ARCHIVE="krait-$TARGET.tar.gz"
+ARCHIVE="krait-$PLATFORM.tar.gz"
 
 download() {
     # download <url> <dest>: exit status 0 on success.
@@ -358,7 +361,7 @@ if [ "$FROM_SOURCE" -eq 0 ]; then
     fi
 
     if command -v cargo >/dev/null 2>&1; then
-        echo "==> No prebuilt binary for $TARGET at $asset_url; building from source instead" >&2
+        echo "==> No prebuilt binary for $PLATFORM at $asset_url; building from source instead" >&2
         FROM_SOURCE=1
     else
         die "could not download $asset_url, and cargo is not installed; install Rust from https://rustup.rs or try again once a release is published"

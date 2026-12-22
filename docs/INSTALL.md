@@ -47,7 +47,7 @@ Options for `install.sh`:
 | `--from-source` | Build with `cargo` instead of downloading a binary |
 | `--source-dir <dir>` | Build from this checkout (implies `--from-source`) |
 | `--base-url <url>` | Download release assets from this base URL instead of GitHub |
-| `--target <triple>` | Override the detected target triple |
+| `--target <name>` | Override the detected platform (`linux-x86_64`, `linux-arm64`, `macos-x86_64`, `macos-arm64`) or a Rust target triple |
 | `--no-modify-path` | Do not edit your shell profile; print the `export PATH` line instead |
 | `-h`, `--help` | Show usage |
 
@@ -56,14 +56,13 @@ Examples:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --dir /usr/local/bin
-curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --version 0.1.0
+curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --version 0.1.1
 sh install.sh --from-source --source-dir .
 ```
 
-`install.sh` runs under any POSIX `sh` (`dash`, `bash`, `zsh`).
-On Alpine/musl Linux it
-falls back to building from source because the prebuilt Linux binary is linked
-against glibc.
+`install.sh` runs under any POSIX `sh` (`dash`, `bash`, `zsh`). The prebuilt Linux
+binaries are statically linked (musl), so they run on any Linux distribution,
+glibc or musl (including Alpine).
 
 ### Windows
 
@@ -82,7 +81,7 @@ The script:
 1.
 Detects the architecture (`x64` or `arm64`).
 2.
-Downloads `krait-<target>.zip` from
+Downloads `krait-windows-x64.zip` (or `krait-windows-arm64.zip`) from
 [GitHub Releases](https://github.com/asikmydeen/krait/releases) and verifies it
 against `SHA256SUMS` when present.
 3.
@@ -106,7 +105,7 @@ Parameters for `install.ps1`:
 | `-FromSource` | Build with `cargo` instead of downloading a binary |
 | `-SourceDir <path>` | Build from this checkout (implies `-FromSource`) |
 | `-BaseUrl <url>` | Download release assets from this base URL instead of GitHub |
-| `-Target <triple>` | Override the detected target triple |
+| `-Target <name>` | Override the detected platform (`windows-x64`, `windows-arm64`) or a Rust target triple |
 | `-NoModifyPath` | Do not add the install directory to `PATH` |
 | `-Help` | Show usage |
 
@@ -125,14 +124,14 @@ Requires PowerShell 5.1 or PowerShell 7+.
 Each [release](https://github.com/asikmydeen/krait/releases) publishes one
 archive per target plus a `SHA256SUMS` file:
 
-| Target triple | Archive | Platform |
+| Platform | Archive | Rust target |
 |---|---|---|
-| `x86_64-unknown-linux-gnu` | `krait-x86_64-unknown-linux-gnu.tar.gz` | Linux x86-64 (glibc) |
-| `aarch64-unknown-linux-gnu` | `krait-aarch64-unknown-linux-gnu.tar.gz` | Linux arm64 (glibc) |
-| `x86_64-apple-darwin` | `krait-x86_64-apple-darwin.tar.gz` | macOS Intel |
-| `aarch64-apple-darwin` | `krait-aarch64-apple-darwin.tar.gz` | macOS Apple Silicon |
-| `x86_64-pc-windows-msvc` | `krait-x86_64-pc-windows-msvc.zip` | Windows x64 |
-| `aarch64-pc-windows-msvc` | `krait-aarch64-pc-windows-msvc.zip` | Windows on ARM (experimental build; falls back to source if no asset is published) |
+| Linux x86-64 | `krait-linux-x86_64.tar.gz` | `x86_64-unknown-linux-musl` (static) |
+| Linux arm64 | `krait-linux-arm64.tar.gz` | `aarch64-unknown-linux-musl` (static) |
+| macOS Intel | `krait-macos-x86_64.tar.gz` | `x86_64-apple-darwin` |
+| macOS Apple Silicon (M1/M2/M3/M4/M5) | `krait-macos-arm64.tar.gz` | `aarch64-apple-darwin` |
+| Windows x64 | `krait-windows-x64.zip` | `x86_64-pc-windows-msvc` |
+| Windows on ARM | `krait-windows-arm64.zip` | `aarch64-pc-windows-msvc` (experimental; falls back to source if no asset is published) |
 
 Archives contain the `krait` binary (or `krait.exe` on Windows).
 The installers look
@@ -143,8 +142,8 @@ Releases are built by
 matching `v*` is pushed:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
 The workflow builds every target with `cargo build --release --locked`, runs
@@ -168,7 +167,7 @@ is all that is needed.
 ## Verify the installation
 
 ```sh
-krait version     # prints: krait 0.1.0
+krait version     # prints: krait 0.1.1
 krait help        # lists every command
 ```
 

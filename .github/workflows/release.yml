@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.asset }}
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.experimental == true }}
     strategy:
@@ -18,22 +18,28 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
+            target: x86_64-unknown-linux-musl
+            asset: krait-linux-x86_64
             experimental: false
           - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
+            target: aarch64-unknown-linux-musl
+            asset: krait-linux-arm64
             experimental: false
           - os: macos-latest
             target: aarch64-apple-darwin
+            asset: krait-macos-arm64
             experimental: false
           - os: macos-latest
             target: x86_64-apple-darwin
+            asset: krait-macos-x86_64
             experimental: false
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            asset: krait-windows-x64
             experimental: false
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
+            asset: krait-windows-arm64
             experimental: true
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +58,10 @@ jobs:
         run: rustup target add ${{ matrix.target }}
 
       - name: Build
+        env:
+          # Static musl binaries (Linux) are linked with rustc's bundled linker.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
         run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Package (Unix)
@@ -59,7 +69,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          name="krait-${{ matrix.target }}"
+          name="${{ matrix.asset }}"
           mkdir -p "dist/$name"
           cp "target/${{ matrix.target }}/release/krait" "dist/$name/krait"
           "dist/$name/krait" version
@@ -71,7 +81,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $name = "krait-${{ matrix.target }}"
+          $name = "${{ matrix.asset }}"
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/krait.exe" "dist/$name/krait.exe"
           & "dist/$name/krait.exe" version
@@ -81,7 +91,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: krait-${{ matrix.target }}
+          name: ${{ matrix.asset }}
           path: dist/*
           if-no-files-found: error
 
@@ -90,17 +100,24 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      - name: Include the installer scripts
+        run: |
+          set -euo pipefail
+          cp install.sh install.ps1 dist/
 
       - name: Write SHA256SUMS
         run: |
           set -euo pipefail
           cd dist
           rm -f SHA256SUMS
-          files=$(ls *.tar.gz *.zip 2>/dev/null || true)
+          files=$(ls *.tar.gz *.zip install.sh install.ps1 2>/dev/null || true)
           if [ -z "$files" ]; then
             echo "no release archives were produced" >&2
             exit 1
@@ -118,4 +135,4 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Krait $TAG" --generate-notes
           fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-            dist/*.tar.gz dist/*.zip dist/SHA256SUMS
+            dist/*.tar.gz dist/*.zip dist/SHA256SUMS dist/install.sh dist/install.ps1

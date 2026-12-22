@@ -6,7 +6,7 @@ self-contained.
 
 ```
 krait help                              show the usage message
-krait version                           print the version (krait 0.1.0)
+krait version                           print the version (krait 0.1.1)
 
 krait new <dir>                       create a package (krait.toml + src/main.kr)
 krait run [<file.kr>] [--no-check] [--stats]
