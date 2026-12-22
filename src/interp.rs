@@ -30,7 +30,7 @@ pub struct EnumData {
     pub payload: Vec<Value>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Value {
     Int(i64),
     Float(f64),
@@ -71,6 +71,30 @@ pub struct ClosureData {
 impl PartialEq for ClosureData {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
+    }
+}
+
+impl Clone for Value {
+    #[inline]
+    fn clone(&self) -> Value {
+        match self {
+            Value::Int(n) => Value::Int(*n),
+            Value::Float(x) => Value::Float(*x),
+            Value::Bool(b) => Value::Bool(*b),
+            Value::Str(s) => Value::Str(s.clone()),
+            Value::OwnedStr(s) => Value::OwnedStr(s.clone()),
+            Value::Array(items) => Value::Array(items.clone()),
+            Value::Struct(sd) => Value::Struct(sd.clone()),
+            Value::Ref(cell) => Value::Ref(cell.clone()),
+            Value::Enum(ed) => Value::Enum(ed.clone()),
+            Value::Closure(c) => Value::Closure(c.clone()),
+            Value::Buffer(b) => Value::Buffer(b.clone()),
+            Value::CStr(s) => Value::CStr(s.clone()),
+            Value::Ptr(p) => Value::Ptr(*p),
+            Value::Tuple(items) => Value::Tuple(items.clone()),
+            Value::Thread(id) => Value::Thread(*id),
+            Value::Unit => Value::Unit,
+        }
     }
 }
 
@@ -511,8 +535,10 @@ impl<'a> Interp<'a> {
             match item {
                 Item::Fn(f) => {
                     fns.insert(f.name.clone(), f);
-                    ref_params
-                        .insert(f.name.clone(), Rc::new(f.params.iter().map(|(_, t)| matches!(t, Type::Ref(..))).collect()));
+                    let refs: Vec<bool> = f.params.iter().map(|(_, t)| matches!(t, Type::Ref(..))).collect();
+                    if refs.iter().any(|r| *r) {
+                        ref_params.insert(f.name.clone(), Rc::new(refs));
+                    }
                 }
                 Item::Enum(en) => {
                     for (vname, _) in &en.variants {
@@ -625,7 +651,11 @@ impl<'a> Interp<'a> {
         let mut args = args.into_iter();
         for (pname, pty) in decl.params.iter() {
             let raw = args.next().unwrap_or(Value::Unit);
-            let coerced = self.coerce(raw, pty, call_span)?;
+            // coerce only changes values for float and str parameters.
+            let coerced = match pty {
+                Type::Str | Type::F64 | Type::F32 => self.coerce(raw, pty, call_span)?,
+                _ => raw,
+            };
             env.insert(pname.as_str(), coerced);
         }
 
@@ -656,7 +686,9 @@ impl<'a> Interp<'a> {
             Flow::Return(v) => v,
             _ => Value::Unit,
         };
-        result = self.coerce(result, &decl.ret, call_span)?;
+        if matches!(decl.ret, Type::Str | Type::F64 | Type::F32) {
+            result = self.coerce(result, &decl.ret, call_span)?;
+        }
 
         // `ensures` on exit.
         if self.opts.check_contracts {
@@ -923,6 +955,9 @@ impl<'a> Interp<'a> {
                 }
                 match env.get(name) {
                     Some(Value::Ref(cell)) => Ok(cell.borrow().clone()),
+                    Some(Value::Int(n)) => Ok(Value::Int(*n)),
+                    Some(Value::Float(x)) => Ok(Value::Float(*x)),
+                    Some(Value::Bool(b)) => Ok(Value::Bool(*b)),
                     Some(v) => Ok(v.clone()),
                     None => match self.consts.get(name) {
                         Some(v) => Ok(v.clone()),
@@ -1695,7 +1730,11 @@ impl<'a> Interp<'a> {
     ) -> Result<(Vec<Value>, Vec<(&'x Expr, Rc<RefCell<Value>>)>), RuntimeError> {
         let mut vals = Vec::with_capacity(args.len());
         let mut writeback: Vec<(&'x Expr, Rc<RefCell<Value>>)> = Vec::new();
-        let ref_flags = callee.and_then(|c| self.ref_params.get(c)).cloned();
+        let ref_flags = if self.ref_params.is_empty() {
+            None
+        } else {
+            callee.and_then(|c| self.ref_params.get(c)).cloned()
+        };
         for (arg_i, a) in args.iter().enumerate() {
             let wants_ref = ref_flags.as_ref().and_then(|p| p.get(arg_i)).copied().unwrap_or(false);
             if wants_ref {

@@ -52,12 +52,12 @@ implementation printing the same result (`benchmarks/results.json`):
 
 ```
 benchmark            krait    kraitc-chk        kraitc    kraitc-opt        python             c  interp/C   chk/C  kraitc/C    opt/C    py/C
-fib                2.9510s       0.0241s       0.0154s       0.0020s       1.0936s       0.0155s    190.4x    1.6x      1.0x     0.1x   70.6x
-loop_sum           1.4167s       0.0682s       0.0680s       0.0679s       1.0353s       0.0682s     20.8x    1.0x      1.0x     1.0x   15.2x
-mandelbrot         0.9738s       0.0070s       0.0066s       0.0025s       0.8763s       0.0067s    145.3x    1.0x      1.0x     0.4x  130.8x
-sieve              1.2142s       0.0096s       0.0093s       0.0091s       0.8292s       0.0096s    126.5x    1.0x      1.0x     0.9x   86.4x
+fib                2.4362s       0.0238s       0.0159s       0.0020s       1.1036s       0.0159s    153.2x    1.5x      1.0x     0.1x   69.4x
+loop_sum           1.2994s       0.0683s       0.0685s       0.0682s       1.0654s       0.0687s     18.9x    1.0x      1.0x     1.0x   15.5x
+mandelbrot         0.8907s       0.0070s       0.0077s       0.0029s       0.8760s       0.0073s    122.0x    1.0x      1.1x     0.4x  120.0x
+sieve              1.1301s       0.0096s       0.0092s       0.0096s       0.7931s       0.0097s    116.5x    1.0x      0.9x     1.0x   81.8x
 
-compile latency (krait check benchmarks/sieve.kr): 2.5 ms
+compile latency (krait check benchmarks/sieve.kr): 2.7 ms
 ```
 
 `krait` is the interpreter, `kraitc-chk` the default (checked) native build,
