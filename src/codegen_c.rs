@@ -2196,9 +2196,15 @@ impl<'a> CGen<'a> {
                     .ok_or_else(|| format!("type `{}` has no method `{}`", type_name, method))?;
                 let mut parts = Vec::new();
                 match sig.params.first() {
-                    Some(Type::Ref(_, want_mut)) => {
+                    Some(Type::Ref(inner, want_mut)) => {
                         let is_place = matches!(base.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..));
-                        if is_place || *want_mut {
+                        if bt == Type::Str && **inner == Type::String {
+                            // A `str` receiver calling a `String` method: lend a
+                            // temporary `krait_string` view over the same bytes.
+                            // The view owns nothing; the original value keeps
+                            // the buffer alive for the duration of the call.
+                            parts.push(self.str_receiver_view(base)?);
+                        } else if is_place || *want_mut {
                             let place = self.lvalue(base)?;
                             parts.push(format!("(&{})", place));
                         } else {
@@ -3050,6 +3056,19 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                 Ok(self.coerce(c, &at, pt))
             }
         }
+    }
+
+    /// The receiver of a `String` method called on a `str` value: a temporary
+    /// `krait_string` view (ptr/len/cap) over the borrowed bytes.
+    /// `String`
+    /// methods take `&self` and only read through it; the buffer stays owned by
+    /// the original value.
+    fn str_receiver_view(&mut self, base: &'a Expr) -> Result<String, String> {
+        let code = self.expr_str(base)?;
+        if let Some(name) = self.hoist(&Type::Str, code.clone()) {
+            return Ok(format!("(&(krait_string){{ (char*){0}.ptr, {0}.len, {0}.len }})", name));
+        }
+        Ok(format!("(&(krait_string){{ (char*)({0}).ptr, ({0}).len, ({0}).len }})", code))
     }
 
     fn expr_str(&mut self, e: &'a Expr) -> Result<String, String> {

@@ -1164,6 +1164,26 @@ impl<'a> FnCtx<'a> {
                 return Type::Never;
             }
         };
+        // A `str` is an immutable borrowed view: it can only be used with
+        // `&self` methods. A by-value `self` would try to own/free the view,
+        // and `&mut self` would mutate a temporary instead of the source.
+        if bt == Type::Str {
+            match sig.params.first() {
+                Some(Type::Ref(_, true)) => {
+                    self.err(
+                        span,
+                        format!("`{}` takes `&mut self`, but a `str` is an immutable borrowed view", fn_name),
+                    );
+                }
+                Some(Type::Ref(_, false)) => {}
+                _ => {
+                    self.err(
+                        span,
+                        format!("`{}` takes `self` by value, but a `str` is a borrowed view", fn_name),
+                    );
+                }
+            }
+        }
         // Receiver: by value moves, `&self` reads, `&mut self` needs a mutable place.
         match sig.params.first() {
             Some(Type::Ref(_, true)) => {

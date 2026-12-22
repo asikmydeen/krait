@@ -1,0 +1,26 @@
+// `String` methods called on a `str` receiver must build a read-only view,
+// not pass a `krait_str*` where a `krait_string*` is expected.
+mod std;
+
+const GREETING: str = "hello";
+
+struct Label {
+    text: str,
+}
+
+fn view_len(s: str) -> i64 {
+    return s.trim_start().len();
+}
+
+fn main() {
+    println("literal".len());
+    println(GREETING.len());
+    println(view_len("  padded"));
+    let l = Label { text: "field" };
+    println(l.text.len());
+    let arr: [str; 3] = ["a", "bb", "ccc"];
+    println(arr[2].len());
+    let owned = str_from("owned");
+    println(owned.len());
+    println(owned.contains("wn"));
+}

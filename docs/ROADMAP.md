@@ -384,6 +384,18 @@ elements (temporaries).
 method, trait method or function value no longer counts as a move (`arg_expr`
 in `src/check.rs`), so the variable stays usable after the call - covered by
 `tests/pass/str_param_borrow.kr`.
+- Fixed an AddressSanitizer/UBSan finding: calling a `String` method on a
+`str` receiver (a literal, a `str` constant, a `str` parameter, a field or an
+array element) passed a `krait_str*` where the method expects a `krait_string*`
+(smaller object -> undefined behaviour).
+The C backend now lends a temporary
+`krait_string` view over the same bytes, and the checker rejects `&mut self`
+and by-value `self` `String` methods on a `str` receiver with `E_BORROW` -
+tests/pass/str_receiver.kr, tests/fail/str_mut_method.kr,
+tests/fail/str_consume_method.kr.
+- Added `tests/sanitize_check.sh`: builds and runs every `tests/pass` program
+under `-fsanitize=address,undefined` (78/78 clean; `heap_free.kr` is skipped
+because its RSS threshold is invalid under sanitizers).
 - Top-level `const` declarations (integer, float, bool, str) with constant
   expression evaluation, type range checks, immutability, cross-module access,
   and range analysis awareness - tests/pass/constants.kr and tests/fail/const_*.kr.

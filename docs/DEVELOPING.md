@@ -44,6 +44,7 @@ krait/
     lsp_test.py        scripted LSP session
     linux_check.sh     compiles and runs the generated C on Linux/aarch64 (docker)
     leak_check.sh      runs every pass program under macOS leaks --atExit
+    sanitize_check.sh builds and runs every pass program under ASan + UBSan
   benchmarks/           equal-algorithm .kr/.py/.c programs + bench.py + results.json
   examples/             runnable sample programs
   docs/                 GUIDE, SPEC, STDLIB, CLI, FFI, PERFORMANCE, SEMANTICS,
@@ -428,6 +429,7 @@ python3 tests/prove_fuzz.py --runs 100  # more prover soundness fuzzing
 tests/linux_check.sh                 # generated C must compile and run on Linux/aarch64
 python3 benchmarks/bench.py          # verify benchmarks still agree and match speed
 tests/leak_check.sh                  # macOS leaks --atExit over every tests/pass program (0 bytes)
+tests/sanitize_check.sh              # every pass program under ASan + UBSan
 ```
 
 What each harness checks:
@@ -451,6 +453,11 @@ on random inputs and fails if any proved clause is violated.
 - **`tests/linux_check.sh`**: emits C for all pass tests and native tests, then
 compiles and runs them inside a Debian (aarch64) container with `gcc -std=c11
 -O2`, comparing outputs with the host.
+- **`tests/sanitize_check.sh`**: builds every `tests/pass` program with the C
+  backend under `-fsanitize=address,undefined`, runs it, and requires the
+output to match the recorded `.out` with no sanitizer report.
+`heap_free.kr`
+  (an RSS threshold) is skipped because sanitizer overhead makes it meaningless.
 - **`tests/guide_check.py`**: compiles every complete program embedded in
 `README.md`, `docs/GUIDE.md`, `docs/STDLIB.md`, `docs/FFI.md`,
 `docs/PERFORMANCE.md`, `docs/CLI.md` and `docs/DEVELOPING.md` (blocks containing

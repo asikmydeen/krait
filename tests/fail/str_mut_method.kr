@@ -1,0 +1,13 @@
+// A `str` is an immutable borrowed view: it cannot provide `&mut self`.
+mod std;
+
+impl String {
+    fn mutate_me(&mut self) -> i64 {
+        return len(self);
+    }
+}
+
+fn main() {
+    let mut s: str = "abc";
+    println(s.mutate_me());
+}

@@ -1,0 +1,13 @@
+// A `str` is a borrowed view: a by-value `self` method cannot own it.
+mod std;
+
+impl String {
+    fn consume_me(self) -> i64 {
+        return len(self);
+    }
+}
+
+fn main() {
+    let s: str = "abc";
+    println(s.consume_me());
+}

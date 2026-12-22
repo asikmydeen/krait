@@ -720,6 +720,14 @@ method or function value is borrowed too: passing a `String` variable (or a
 stays usable afterwards.
 Parameters of every other type keep move semantics.
 
+`String` methods can be called on a `str` value (a literal, a `str` constant,
+a `str` parameter, a field or an array element), because the callee only reads
+it: the receiver is passed as a read-only view.
+Because a `str` is an
+immutable borrowed view, only `&self` methods are allowed on it: a
+`String` method taking `&mut self` or `self` by value is rejected with
+`E_BORROW`.
+
 Heap memory is reference-counted and freed deterministically: every variable
 of a heap-owning type (String, CStr, Buffer, closures, and aggregates
 containing them) owns one reference; passing or copying a value into another
