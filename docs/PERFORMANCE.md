@@ -136,12 +136,15 @@ clauses are exactly the checks that can be removed.
 ### Interpreter speed
 
 The tree-walking interpreter (`krait run`) is the reference semantics, used
-for testing and fast iteration. It is roughly 30-227x slower than C: `fib(35)`
-takes about 3.8 s, `loop_sum` about 2.1 s. It has had modest optimization work
+for testing and fast iteration. It is roughly 20-190x slower than C: `fib(35)`
+takes about 3.0 s, `loop_sum` about 1.4 s. It has had modest optimization work
 (flat slot-stack environments with borrowed names, no per-call allocation for
 environments, FNV hashing for name maps, inline short-name comparison in
-`Env`, one function-map lookup per call, and no enum-variant hash lookup for
-plain variable names); the native backend is the fast path.
+`Env`, one function-map lookup per call, direct user-function dispatch without
+builtin-name matching, a numeric fast path for binary operators, a fast path
+for variable assignment, and 32-byte `Value`/`Result` values with boxed
+struct/enum payloads); the native backend is the fast path. It is still
+1.1-2.7x slower than CPython 3 on the benchmark programs.
 
 ## 3. Benchmarks
 
@@ -176,22 +179,22 @@ checked with `--memoize --parallel`:
 
 ```
 benchmark    krait(interp)  kraitc-chk   kraitc(fast)  kraitc-opt   python      c
-fib               3.8097s      0.0236s       0.0160s      0.0019s    1.0780s   0.0168s
-loop_sum          2.0771s      0.0681s       0.0683s      0.0685s    1.0387s   0.0687s
-mandelbrot        1.3695s      0.0069s       0.0070s      0.0029s    0.8878s   0.0068s
-sieve              1.5767s      0.0095s       0.0090s      0.0096s    0.7971s   0.0097s
+fib               2.9510s      0.0241s       0.0154s      0.0020s    1.0936s   0.0155s
+loop_sum          1.4167s      0.0682s       0.0680s      0.0679s    1.0353s   0.0682s
+mandelbrot        0.9738s      0.0070s       0.0066s      0.0025s    0.8763s   0.0067s
+sieve              1.2142s      0.0096s       0.0093s      0.0091s    0.8292s   0.0096s
 
-compile latency (krait check benchmarks/sieve.kr): 2.7 ms
+compile latency (krait check benchmarks/sieve.kr): 2.5 ms
 ```
 
 Ratios to C:
 
 | Benchmark | checked/C | fast/C | optimized/C |
 |---|---|---|---|
-| `fib` | 1.4x | 1.0x | 0.1x (10x faster) |
+| `fib` | 1.6x | 1.0x | 0.1x (10x faster) |
 | `loop_sum` | 1.0x | 1.0x | 1.0x |
 | `mandelbrot` | 1.0x | 1.0x | 0.4x (2.5x faster) |
-| `sieve` | 1.0x | 0.9x | 1.0x |
+| `sieve` | 1.0x | 1.0x | 0.9x |
 
 ### How to run and add benchmarks
 

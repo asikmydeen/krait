@@ -18,6 +18,19 @@ thread_local! {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct StructData {
+    pub name: String,
+    pub fields: Vec<(String, Value)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnumData {
+    pub name: String,
+    pub variant: String,
+    pub payload: Vec<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Int(i64),
     Float(f64),
@@ -26,11 +39,11 @@ pub enum Value {
     /// Heap-allocated, growable string (the `String` type).
     OwnedStr(String),
     Array(Vec<Value>),
-    Struct(String, Vec<(String, Value)>),
+    Struct(Box<StructData>),
     /// A reference to a caller's storage, shared for the duration of a call.
     Ref(Rc<RefCell<Value>>),
     /// Enum value: enum name, variant name, payload.
-    Enum(String, String, Vec<Value>),
+    Enum(Box<EnumData>),
     /// A closure: parameters, body and captured environment.
     Closure(Rc<ClosureData>),
     /// Heap array: a handle to shared storage.
@@ -117,17 +130,17 @@ impl Value {
                 let items: Vec<String> = items.iter().map(|v| v.render()).collect();
                 format!("[{}]", items.join(", "))
             }
-            Value::Struct(name, fields) => {
-                let fields: Vec<String> = fields.iter().map(|(k, v)| format!("{}: {}", k, v.render())).collect();
-                format!("{} {{ {} }}", name, fields.join(", "))
+            Value::Struct(sd) => {
+                let fields: Vec<String> = sd.fields.iter().map(|(k, v)| format!("{}: {}", k, v.render())).collect();
+                format!("{} {{ {} }}", sd.name, fields.join(", "))
             }
             Value::Ref(cell) => cell.borrow().render(),
-            Value::Enum(en, v, payload) => {
-                let payload: Vec<String> = payload.iter().map(|p| p.render()).collect();
+            Value::Enum(ed) => {
+                let payload: Vec<String> = ed.payload.iter().map(|p| p.render()).collect();
                 if payload.is_empty() {
-                    format!("{}::{}", en, v)
+                    format!("{}::{}", ed.name, ed.variant)
                 } else {
-                    format!("{}::{}({})", en, v, payload.join(", "))
+                    format!("{}::{}({})", ed.name, ed.variant, payload.join(", "))
                 }
             }
             Value::Closure(_) => "<closure>".to_string(),
@@ -365,13 +378,16 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
         (Value::Int(x), Value::Float(y)) | (Value::Float(y), Value::Int(x)) => (*x as f64) == *y,
         (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| val_eq(p, q)),
         (Value::Tuple(x), Value::Tuple(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| val_eq(p, q)),
-        (Value::Struct(n1, f1), Value::Struct(n2, f2)) => {
-            n1 == n2
-                && f1.len() == f2.len()
-                && f1.iter().zip(f2).all(|((k1, v1), (k2, v2))| k1 == k2 && val_eq(v1, v2))
+        (Value::Struct(s1), Value::Struct(s2)) => {
+            s1.name == s2.name
+                && s1.fields.len() == s2.fields.len()
+                && s1.fields.iter().zip(&s2.fields).all(|((k1, v1), (k2, v2))| k1 == k2 && val_eq(v1, v2))
         }
-        (Value::Enum(e1, v1, p1), Value::Enum(e2, v2, p2)) => {
-            e1 == e2 && v1 == v2 && p1.len() == p2.len() && p1.iter().zip(p2).all(|(x, y)| val_eq(x, y))
+        (Value::Enum(e1), Value::Enum(e2)) => {
+            e1.name == e2.name
+                && e1.variant == e2.variant
+                && e1.payload.len() == e2.payload.len()
+                && e1.payload.iter().zip(&e2.payload).all(|(x, y)| val_eq(x, y))
         }
         _ => a == b,
     }
@@ -382,8 +398,8 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
 fn vec_storage(v: &Value) -> Option<Rc<RefCell<Vec<Value>>>> {
     match v {
         Value::Ref(cell) => vec_storage(&cell.borrow()),
-        Value::Struct(_, fields) => {
-            for (k, val) in fields {
+        Value::Struct(sd) => {
+            for (k, val) in &sd.fields {
                 if k == "buf" {
                     if let Value::Buffer(b) = val {
                         return Some(b.clone());
@@ -399,8 +415,8 @@ fn vec_storage(v: &Value) -> Option<Rc<RefCell<Vec<Value>>>> {
 /// The logical length of a `Vec`-like struct (its `len` field), which may be
 /// smaller than the capacity of its backing buffer.
 fn vec_len_of(v: &Value) -> Option<i64> {
-    if let Value::Struct(_, fields) = v {
-        for (k, val) in fields {
+    if let Value::Struct(sd) = v {
+        for (k, val) in &sd.fields {
             if k == "len" {
                 if let Value::Int(n) = val {
                     return Some(*n);
@@ -480,7 +496,7 @@ pub struct Interp<'a> {
     /// Reusable call environments: one allocation per depth instead of per call.
     env_pool: Vec<Env<'a>>,
     /// Which parameters of each function are references.
-    ref_params: FnvMap<String, Vec<bool>>,
+    ref_params: FnvMap<String, Rc<Vec<bool>>>,
     /// Top-level constants.
     consts: FnvMap<String, Value>,
     out: Box<dyn Write>,
@@ -490,13 +506,13 @@ impl<'a> Interp<'a> {
     pub fn new(program: &'a Program, checked: &Checked, opts: RunOptions, out: Box<dyn Write>) -> Self {
         let mut fns = FnvMap::default();
         let mut variants = FnvMap::default();
-        let mut ref_params: FnvMap<String, Vec<bool>> = FnvMap::default();
+        let mut ref_params: FnvMap<String, Rc<Vec<bool>>> = FnvMap::default();
         for item in &program.items {
             match item {
                 Item::Fn(f) => {
                     fns.insert(f.name.clone(), f);
                     ref_params
-                        .insert(f.name.clone(), f.params.iter().map(|(_, t)| matches!(t, Type::Ref(..))).collect());
+                        .insert(f.name.clone(), Rc::new(f.params.iter().map(|(_, t)| matches!(t, Type::Ref(..))).collect()));
                 }
                 Item::Enum(en) => {
                     for (vname, _) in &en.variants {
@@ -606,8 +622,9 @@ impl<'a> Interp<'a> {
         self.fn_stack.push(decl.name.as_str());
 
         let mut env: Env<'a> = self.env_pool.pop().unwrap_or_else(Env::new);
-        for (i, (pname, pty)) in decl.params.iter().enumerate() {
-            let raw = args.get(i).cloned().unwrap_or(Value::Unit);
+        let mut args = args.into_iter();
+        for (pname, pty) in decl.params.iter() {
+            let raw = args.next().unwrap_or(Value::Unit);
             let coerced = self.coerce(raw, pty, call_span)?;
             env.insert(pname.as_str(), coerced);
         }
@@ -674,6 +691,7 @@ impl<'a> Interp<'a> {
         Ok(result)
     }
 
+    #[inline]
     fn coerce(&self, v: Value, ty: &Type, span: Span) -> Result<Value, RuntimeError> {
         match (v, ty) {
             (Value::Int(n), t) if t.is_float() => Ok(Value::Float(n as f64)),
@@ -740,6 +758,25 @@ impl<'a> Interp<'a> {
             }
             StmtKind::Assign { target, value } => {
                 let v = self.eval(value, env)?;
+                // Fast path for plain variables: one slot lookup instead of
+                // root_name + lookup + lvalue + lookup.
+                if let ExprKind::Var(name) = &target.kind {
+                    if !env.pending.is_empty() {
+                        self.flush_pending_for(name, env)?;
+                    }
+                    match env.get_mut(name) {
+                        Some(Value::Ref(cell)) => {
+                            let cell = cell.clone();
+                            *cell.borrow_mut() = v;
+                            return Ok(Flow::Normal);
+                        }
+                        Some(slot) => {
+                            *slot = v;
+                            return Ok(Flow::Normal);
+                        }
+                        None => {}
+                    }
+                }
                 self.assign(target, v, env)?;
                 Ok(Flow::Normal)
             }
@@ -849,7 +886,8 @@ impl<'a> Interp<'a> {
                             .ok_or_else(|| self.err(e.span, ErrorKind::Bounds, format!("tuple has no field `{}`", field))),
                         Err(_) => Err(self.err(e.span, ErrorKind::Type, format!("tuple has no field `{}`", field))),
                     },
-                    Value::Struct(_, fields) => fields
+                    Value::Struct(sd) => sd
+                        .fields
                         .iter_mut()
                         .find(|(k, _)| k == field)
                         .map(|(_, v)| v)
@@ -877,7 +915,7 @@ impl<'a> Interp<'a> {
                 if !self.variants.is_empty() && name.contains("::") {
                     if let Some(enum_name) = self.variants.get(name) {
                         let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
-                        return Ok(Value::Enum(enum_name.clone(), variant, Vec::new()));
+                        return Ok(Value::Enum(Box::new(EnumData { name: enum_name.clone(), variant, payload: Vec::new() })));
                     }
                 }
                 if !env.pending.is_empty() {
@@ -928,6 +966,52 @@ impl<'a> Interp<'a> {
                 }
                 let a = self.eval(l, env)?;
                 let b = self.eval(r, env)?;
+                // Fast path for numbers: avoids the generic binop dispatch.
+                // Overflow, division by zero and mixed types fall through to
+                // binop, which reports the exact error.
+                match (&a, &b) {
+                    (Value::Int(x), Value::Int(y)) => {
+                        let (x, y) = (*x, *y);
+                        let fast = match op {
+                            BinOp::Add => x.checked_add(y).map(Value::Int),
+                            BinOp::Sub => x.checked_sub(y).map(Value::Int),
+                            BinOp::Mul => x.checked_mul(y).map(Value::Int),
+                            BinOp::Div => x.checked_div(y).map(Value::Int),
+                            BinOp::Rem => x.checked_rem(y).map(Value::Int),
+                            BinOp::Lt => Some(Value::Bool(x < y)),
+                            BinOp::Le => Some(Value::Bool(x <= y)),
+                            BinOp::Gt => Some(Value::Bool(x > y)),
+                            BinOp::Ge => Some(Value::Bool(x >= y)),
+                            BinOp::Eq => Some(Value::Bool(x == y)),
+                            BinOp::Ne => Some(Value::Bool(x != y)),
+                            BinOp::And | BinOp::Or => None,
+                        };
+                        if let Some(v) = fast {
+                            return Ok(v);
+                        }
+                    }
+                    (Value::Float(x), Value::Float(y)) => {
+                        let (x, y) = (*x, *y);
+                        let fast = match op {
+                            BinOp::Add => Some(Value::Float(x + y)),
+                            BinOp::Sub => Some(Value::Float(x - y)),
+                            BinOp::Mul => Some(Value::Float(x * y)),
+                            BinOp::Div => Some(Value::Float(x / y)),
+                            BinOp::Rem => Some(Value::Float(x % y)),
+                            BinOp::Lt => Some(Value::Bool(x < y)),
+                            BinOp::Le => Some(Value::Bool(x <= y)),
+                            BinOp::Gt => Some(Value::Bool(x > y)),
+                            BinOp::Ge => Some(Value::Bool(x >= y)),
+                            BinOp::Eq => Some(Value::Bool(x == y)),
+                            BinOp::Ne => Some(Value::Bool(x != y)),
+                            BinOp::And | BinOp::Or => None,
+                        };
+                        if let Some(v) = fast {
+                            return Ok(v);
+                        }
+                    }
+                    _ => {}
+                }
                 self.binop(*op, a, b, e.span)
             }
             ExprKind::Call(name, args) => {
@@ -947,8 +1031,16 @@ impl<'a> Interp<'a> {
                     return Ok(Value::Thread(self.next_thread));
                 }
                 let (mut vals, writeback) = self.eval_args(args, env, Some(name.as_str()))?;
-                coerce_str_args(name, &mut vals);
-                let result = self.call_or_builtin(name, vals, e.span)?;
+                // User functions are dispatched directly: no builtin-name
+                // matching and no str-argument coercion (call_decl coerces
+                // parameters itself).
+                let result = match self.fns.get(name).copied() {
+                    Some(decl) => self.call_decl(decl, vals, e.span)?,
+                    None => {
+                        coerce_str_args(name, &mut vals);
+                        self.call_or_builtin(name, vals, e.span)?
+                    }
+                };
                 self.write_back(writeback, env)?;
                 Ok(result)
             }
@@ -957,8 +1049,8 @@ impl<'a> Interp<'a> {
                 // plain functions named `Type::method`.
                 let base_val = self.eval(base, env)?;
                 let type_name = match &base_val {
-                    Value::Struct(n, _) => n.clone(),
-                    Value::Enum(n, _, _) => n.clone(),
+                    Value::Struct(sd) => sd.name.clone(),
+                    Value::Enum(ed) => ed.name.clone(),
                     Value::OwnedStr(_) | Value::Str(_) => "String".to_string(),
                     Value::Buffer(_) => "Buffer".to_string(),
                     other => {
@@ -1104,7 +1196,8 @@ impl<'a> Interp<'a> {
                             }),
                             Err(_) => Err(self.err(e.span, ErrorKind::Type, format!("tuple has no field `{}`", field))),
                         },
-                        Value::Struct(_, fields) => fields
+                        Value::Struct(sd) => sd
+                            .fields
                             .iter()
                             .find(|(k, _)| k == field)
                             .map(|(_, v)| deref_value(v.clone()))
@@ -1118,7 +1211,8 @@ impl<'a> Interp<'a> {
                 }
                 let b = self.eval(base, env)?;
                 match b {
-                    Value::Struct(_, fields) => fields
+                    Value::Struct(sd) => sd
+                        .fields
                         .into_iter()
                         .find(|(k, _)| k == field)
                         .map(|(_, v)| deref_value(v))
@@ -1158,7 +1252,7 @@ impl<'a> Interp<'a> {
                     };
                     vals.push((fname.clone(), self.coerce(raw, fty, e.span)?));
                 }
-                Ok(Value::Struct(name.clone(), vals))
+                Ok(Value::Struct(Box::new(StructData { name: name.clone(), fields: vals })))
             }
             ExprKind::ArrayRepeat(elem, n) => {
                 let v = self.eval(elem, env)?;
@@ -1205,7 +1299,7 @@ impl<'a> Interp<'a> {
         if !self.variants.is_empty() && name.contains("::") {
             if let Some(enum_name) = self.variants.get(name) {
                 let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
-                return Ok(Value::Enum(enum_name.clone(), variant, args));
+                return Ok(Value::Enum(Box::new(EnumData { name: enum_name.clone(), variant, payload: args })));
             }
         }
         // User functions first: avoids comparing against every builtin name,
@@ -1502,6 +1596,7 @@ impl<'a> Interp<'a> {
         }
     }
 
+    #[inline]
     fn binop(&self, op: BinOp, a: Value, b: Value, span: Span) -> Result<Value, RuntimeError> {
         use Value::*;
         match op {
@@ -1600,12 +1695,9 @@ impl<'a> Interp<'a> {
     ) -> Result<(Vec<Value>, Vec<(&'x Expr, Rc<RefCell<Value>>)>), RuntimeError> {
         let mut vals = Vec::with_capacity(args.len());
         let mut writeback: Vec<(&'x Expr, Rc<RefCell<Value>>)> = Vec::new();
+        let ref_flags = callee.and_then(|c| self.ref_params.get(c)).cloned();
         for (arg_i, a) in args.iter().enumerate() {
-            let wants_ref = callee
-                .and_then(|c| self.ref_params.get(c))
-                .and_then(|p| p.get(arg_i))
-                .copied()
-                .unwrap_or(false);
+            let wants_ref = ref_flags.as_ref().and_then(|p| p.get(arg_i)).copied().unwrap_or(false);
             if wants_ref {
                 if let ExprKind::Var(n) = &a.kind {
                     if let Some(v @ Value::Ref(_)) = env.get(n) {
@@ -1660,8 +1752,8 @@ impl<'a> Interp<'a> {
                 }
             }
             Pattern::Variant { variant, bindings, .. } => match value {
-                Value::Enum(_, v, payload) if v == variant => Ok(Some(
-                    bindings.iter().map(|b| b.as_str()).zip(payload.iter().cloned()).collect(),
+                Value::Enum(ed) if ed.variant == *variant => Ok(Some(
+                    bindings.iter().map(|b| b.as_str()).zip(ed.payload.iter().cloned()).collect(),
                 )),
                 _ => Ok(None),
             },
@@ -1848,7 +1940,7 @@ impl<'a> Interp<'a> {
                 Ok(())
             }
             Some(Step::Field(f)) => match cur {
-                Value::Struct(_, fields) => match fields.iter_mut().find(|(k, _)| k == f) {
+                Value::Struct(sd) => match sd.fields.iter_mut().find(|(k, _)| k == f) {
                     Some((_, v)) => self.apply_steps(v, &steps[1..], value, span),
                     None => Err(self.err(span, ErrorKind::Type, format!("no field `{}`", f))),
                 },

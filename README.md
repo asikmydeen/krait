@@ -133,5 +133,5 @@ Latest snapshot: `tests/run.sh` passes 408 checks, the Linux container check
 matches 83/83 programs, the differential fuzzer agrees, the leak and sanitizer
 sweeps are clean (79/79 leak-free, 78/78 ASan+UBSan), and the native build is
 at hand-written C `-O2` parity (1.0x) with the default checked build except
-`fib` at 1.4x, and faster than C with `--memoize --parallel` (0.1x `fib`, 0.4x
+`fib` at 1.4-1.6x, and faster than C with `--memoize --parallel` (0.1x `fib`, 0.4x
 `mandelbrot`). `krait check` takes about 2.5 ms.
