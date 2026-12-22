@@ -261,7 +261,14 @@ Measured facts about the interop paths:
 **Krait-side memory.**
 - `String`, `CStr`, `Buffer` and closure environments are reference-counted and
   dropped deterministically (scope exit, assignment, `return`); temporaries at
-borrowing positions and discarded statement results are dropped too.
+borrowing positions, `Vec` indexing temporaries, `String` arguments bound to
+`str` parameters and discarded statement results are dropped too.
+- `tests/leak_check.sh` builds every program in `tests/pass` with the C backend
+  and runs it under macOS `leaks --atExit`: all 78 programs report
+0 leaked bytes.
+The native FFI tests (`sqlite3`, `sqlite_cb`, `sqlite_cb_inline`,
+`cstruct`, `rustlib`, `pyembed`, `nodeembed`) and `examples/wordfreq.kr` also
+report 0 leaked bytes.
 - Results returned by embedded Python/Node (`embed_eval`, `embed_run`) are
   copied into Krait strings before the runtime's object is released, so Krait
   never holds a dangling pointer.
@@ -273,6 +280,14 @@ borrowing positions and discarded statement results are dropped too.
 - A discarded owning call result used to leak (e.g.
 `std::py::embed_run(x);` as a statement).
 The codegen now drops such results.
+- Passing a fresh `String` temporary or a `String` variable to a user function's
+`str` parameter used to leak (the clone was never dropped).
+`owned_expr` now
+only clones when the target takes ownership, and hoists/drops temporaries for
+borrowing targets.
+`Vec` element reads (`v[i]`, an owned copy) are treated as
+temporaries by `borrowed_expr`, and `str_from` / `format` arguments are hoisted
+the same way.
 
 **Embedded Python (in-process).**
 - `embed_start()` calls `Py_Initialize()`, installs the `__krait_run__` helper

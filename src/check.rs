@@ -247,6 +247,19 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    /// Checks a call argument against its parameter type.
+    /// A `str` parameter is a borrowed view (`compatible` lets `String` coerce
+    /// to it), so passing a `String` variable does not move it.
+    /// Every other
+    /// parameter type is checked as a value, which moves non-`Copy` arguments.
+    fn arg_expr(&mut self, a: &Expr, param: &Type) -> Type {
+        if *param == Type::Str {
+            self.place_expr(a)
+        } else {
+            self.expr(a)
+        }
+    }
+
     fn expr_inner(&mut self, e: &Expr) -> Type {
         match &e.kind {
             ExprKind::Int(n) => {
@@ -543,7 +556,10 @@ impl<'a> FnCtx<'a> {
                             );
                         }
                         for (i, a) in args.iter().enumerate() {
-                            let at = self.expr(a);
+                            let at = match params.get(i) {
+                                Some(pt) => self.arg_expr(a, pt),
+                                None => self.expr(a),
+                            };
                             if let Some(pt) = params.get(i) {
                                 self.unify(&at, pt, a.span, &format!("argument {}", i + 1));
                             }
@@ -601,7 +617,10 @@ impl<'a> FnCtx<'a> {
                         );
                     }
                     for (i, a) in args.iter().enumerate() {
-                        let at = self.expr(a);
+                        let at = match payload.get(i) {
+                            Some(pt) => self.arg_expr(a, pt),
+                            None => self.expr(a),
+                        };
                         if let Some(pt) = payload.get(i) {
                             self.unify(&at, pt, a.span, &format!("payload {} of `{}`", i + 1, name));
                         }
@@ -616,7 +635,10 @@ impl<'a> FnCtx<'a> {
                 self.err(span, format!("function expects {} argument(s), found {}", params.len(), args.len()));
             }
             for (i, a) in args.iter().enumerate() {
-                let at = self.expr(a);
+                let at = match params.get(i) {
+                    Some(pt) => self.arg_expr(a, pt),
+                    None => self.expr(a),
+                };
                 if let Some(pt) = params.get(i) {
                     self.unify(&at, pt, a.span, &format!("argument {}", i + 1));
                 }
@@ -874,7 +896,7 @@ impl<'a> FnCtx<'a> {
                                 );
                                 continue;
                             }
-                            let at = self.expr(a);
+                            let at = self.arg_expr(a, &pt);
                             self.unify(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, name));
                         }
                     }
@@ -1105,7 +1127,10 @@ impl<'a> FnCtx<'a> {
                 );
             }
             for (i, a) in args.iter().enumerate() {
-                let at = self.expr(a);
+                let at = match sig.params.get(i) {
+                    Some(pt) => self.arg_expr(a, pt),
+                    None => self.expr(a),
+                };
                 if let Some(pt) = sig.params.get(i) {
                     self.unify(&at, pt, a.span, &format!("argument {} of `{}`", i + 1, method));
                 }
@@ -1199,7 +1224,7 @@ impl<'a> FnCtx<'a> {
                         self.err(a.span, format!("argument {} of `{}` is a borrow, but the parameter is not a reference", i + 1, fn_name));
                         continue;
                     }
-                    let at = self.expr(a);
+                    let at = self.arg_expr(a, &pt);
                     self.unify(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, fn_name));
                 }
             }

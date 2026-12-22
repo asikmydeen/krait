@@ -714,6 +714,11 @@ read-only string builtins (`str_len`, `str_find`, `str_contains`, `str_eq`,
 Read-only builtin arguments are borrowed, not moved: `println(s)` and
 `str_len(s)` leave `s` usable. `str_push` and `str_concat` consume their
 arguments because they may reallocate.
+A parameter declared `str` in a user function, method, trait
+method or function value is borrowed too: passing a `String` variable (or a
+`Vec<String>` element) to `fn width(s: str)` does not move it, so the variable
+stays usable afterwards.
+Parameters of every other type keep move semantics.
 
 Heap memory is reference-counted and freed deterministically: every variable
 of a heap-owning type (String, CStr, Buffer, closures, and aggregates

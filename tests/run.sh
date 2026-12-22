@@ -522,7 +522,6 @@ fi
 
 # --require-proved: every ensures and every call-site precondition must be
 # statically discharged.
-Check
 total=$((total + 1))
 if ! "$BIN" check --require-proved tests/pass/features.kr >/dev/null 2>&1; then
     echo "FAIL (check --require-proved should pass for a fully proved file)"

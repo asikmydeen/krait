@@ -1,0 +1,57 @@
+// Owning Strings and Vec elements passed to `str` parameters must be borrowed,
+// not moved, and fresh temporaries must be dropped (tests/leak_check.sh checks
+// that no pass program leaks).
+mod std;
+
+fn width(s: str) -> i64 {
+    return len(s);
+}
+
+struct Greeter {
+    prefix: i64,
+}
+
+impl Greeter {
+    fn shout(&self, s: str) -> i64 {
+        return self.prefix + len(s);
+    }
+}
+
+trait Measure {
+    fn measure(&self, s: str) -> i64;
+}
+
+struct Meter {
+    base: i64,
+}
+
+impl Measure for Meter {
+    fn measure(&self, s: str) -> i64 {
+        return self.base + len(s);
+    }
+}
+
+fn main() {
+    let owned = str_from("hello");
+    println(width(owned));
+    println(width(str_from("world")));
+    let mut v = std::vec::new<String>(4, str_new());
+    v.push(str_from("alpha"));
+    v.push(str_from("beta"));
+    println(width(v[0]));
+    println(str_len(str_from(str_trim(str_from("  padded  ")))));
+
+    let g = Greeter { prefix: 100 };
+    println(g.shout(owned));
+    println(owned);
+
+    let m: dyn Measure = Meter { base: 50 };
+    println(m.measure(owned));
+    println(owned);
+
+    let doubled = |s: str| -> i64 {
+        return len(s) * 2;
+    };
+    println(doubled(owned));
+    println(owned);
+}

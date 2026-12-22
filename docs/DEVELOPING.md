@@ -43,6 +43,7 @@ krait/
     guide_check.py     compiles the code blocks in the runnable docs
     lsp_test.py        scripted LSP session
     linux_check.sh     compiles and runs the generated C on Linux/aarch64 (docker)
+    leak_check.sh      runs every pass program under macOS leaks --atExit
   benchmarks/           equal-algorithm .kr/.py/.c programs + bench.py + results.json
   examples/             runnable sample programs
   docs/                 GUIDE, SPEC, STDLIB, CLI, FFI, PERFORMANCE, SEMANTICS,
@@ -426,6 +427,7 @@ python3 tests/fuzz.py --runs 100     # more random differential testing
 python3 tests/prove_fuzz.py --runs 100  # more prover soundness fuzzing
 tests/linux_check.sh                 # generated C must compile and run on Linux/aarch64
 python3 benchmarks/bench.py          # verify benchmarks still agree and match speed
+tests/leak_check.sh                  # macOS leaks --atExit over every tests/pass program (0 bytes)
 ```
 
 What each harness checks:

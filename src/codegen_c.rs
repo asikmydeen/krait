@@ -2737,7 +2737,7 @@ impl<'a> CGen<'a> {
             }
             "str_new" => Ok("krait_string_new()".to_string()),
             "str_from" => {
-                let c = self.expr(&args[0], Some(&Type::Str))?;
+                let c = self.borrowed_str_expr(&args[0])?;
                 Ok(format!("krait_string_from(({c}).ptr, ({c}).len)", c = c))
             }
             "str_push" => {
@@ -2806,7 +2806,7 @@ impl<'a> CGen<'a> {
                 Ok(format!("krait_string_from_f64((double)({}))", a))
             }
             "format" => {
-                let tmpl = self.expr(&args[0], Some(&Type::Str))?;
+                let tmpl = self.borrowed_str_expr(&args[0])?;
                 let arr_ty = self.type_of(&args[1]);
                 let arr = self.owned_expr(&args[1], &arr_ty)?;
                 let n = match arr_ty {
@@ -4658,14 +4658,38 @@ impl<'a> CGen<'a> {
 
     /// Evaluates an expression as an owned value of `expected` type: clones
     /// when the expression is a place whose storage stays owned elsewhere.
+    /// True when reading `e` borrows existing storage instead of producing a
+    /// fresh owned value.
+    /// Variables, struct/tuple fields and array elements are places;
+    /// a `Vec` element (`v[i]`) is an owned copy returned by the buffer helper.
+    fn is_place_read(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Var(_) => true,
+            ExprKind::Field(base, _) => self.is_place_read(base),
+            ExprKind::Index(base, _) => {
+                matches!(self.type_of(base), Type::Array(..)) && self.is_place_read(base)
+            }
+            _ => false,
+        }
+    }
+
     fn owned_expr(&mut self, e: &'a Expr, expected: &Type) -> Result<String, String> {
         let t = self.type_of(e);
         let mut code = self.expr(e, Some(expected))?;
-        if matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..)) {
-            // Clone the source value (if it owns memory) before coercing,
-            // so wrapping a concrete value into `dyn Trait` keeps its own ref.
-            if let Some(clone) = self.clone_fn(&t)? {
-                code = format!("{}({})", clone, code);
+        if self.owns(&t) && self.owns(expected) {
+            if self.is_place_read(e) {
+                // Clone the source value (if it owns memory) before coercing,
+                // so wrapping a concrete value into `dyn Trait` keeps its own ref.
+                if let Some(clone) = self.clone_fn(&t)? {
+                    code = format!("{}({})", clone, code);
+                }
+            }
+        } else if self.owns(&t) && !self.owns(expected) && !self.is_place_read(e) {
+            // A fresh owning value handed to a borrowing parameter (e.g. `str`):
+            // hoist it so it is dropped at the end of the statement.
+            if let Some(name) = self.hoist(&t, code.clone()) {
+                code = self.coerce(name, &t, expected);
+                return Ok(code);
             }
         }
         Ok(self.coerce(code, &t, expected))
@@ -4708,7 +4732,7 @@ impl<'a> CGen<'a> {
         if self.hoist_enabled
             && !self.hoist_stack.is_empty()
             && self.owns(&t)
-            && !matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..))
+            && !self.is_place_read(e)
         {
             // Hoist the owned value, then view/coerce it as needed.
             if let Some(name) = self.hoist(&t, code.clone()) {
@@ -4724,7 +4748,7 @@ impl<'a> CGen<'a> {
         if self.hoist_enabled
             && !self.hoist_stack.is_empty()
             && self.owns(&t)
-            && !matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..))
+            && !self.is_place_read(e)
         {
             let owned = self.expr(e, Some(&t))?;
             if let Some(name) = self.hoist(&t, owned) {

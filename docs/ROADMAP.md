@@ -371,6 +371,19 @@ Progress:
 All runnable snippets in the docs are compiled by
 `tests/guide_check.py`.
 
+- Fixed three more ownership/leak bugs found by a full `leaks --atExit` sweep:
+  - `owned_expr` cloned a `String` for a borrowing `str` parameter (and never
+dropped the clone); now it clones only for owning targets, and hoists+drops
+temporaries passed to borrowing targets.
+- `borrowed_expr` treated `v[i]` on a `Vec` as a place, but it returns an owned
+clone; `is_place_read` now distinguishes array elements (places) from Vec
+elements (temporaries).
+- `str_from` / `format` arguments were not hoisted for temporaries.
+- Added `tests/leak_check.sh` (78/78 programs report 0 leaked bytes).
+- Checker: passing a `String` variable to a `str` parameter of a user function,
+method, trait method or function value no longer counts as a move (`arg_expr`
+in `src/check.rs`), so the variable stays usable after the call - covered by
+`tests/pass/str_param_borrow.kr`.
 - Top-level `const` declarations (integer, float, bool, str) with constant
   expression evaluation, type range checks, immutability, cross-module access,
   and range analysis awareness - tests/pass/constants.kr and tests/fail/const_*.kr.
