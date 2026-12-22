@@ -190,7 +190,29 @@ enum Flow {
     Continue,
 }
 
-/// One flat slot stack with scope markers. Binding a name never allocates:
+/// Equality for variable names.
+/// A plain `==` compiles to a `memcmp` call even for one-byte names; in hot loops
+/// variable lookup compares a few short names per expression, so the first few lengths are
+/// compared inline.
+#[inline(always)]
+fn name_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    match a.len() {
+        0 => true,
+        1 => a[0] == b[0],
+        2 => a[0] == b[0] && a[1] == b[1],
+        3 => a[0] == b[0] && a[1] == b[1] && a[2] == b[2],
+        4 => a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3],
+        _ => a == b,
+    }
+}
+
+/// One flat slot stack with scope markers.
+/// Binding a name never allocates:
 /// names are borrowed from the AST, and scopes are cut back by truncation.
 #[derive(Default)]
 struct Env<'a> {
@@ -216,7 +238,7 @@ impl<'a> Env<'a> {
     }
 
     fn get(&self, name: &str) -> Option<&Value> {
-        self.slots.iter().rev().find(|(k, _)| k.as_ref() == name).map(|(_, v)| v)
+        self.slots.iter().rev().find(|(k, _)| name_eq(k.as_ref(), name)).map(|(_, v)| v)
     }
 
     fn insert(&mut self, name: impl Into<Cow<'a, str>>, v: Value) {
@@ -224,7 +246,7 @@ impl<'a> Env<'a> {
     }
 
     fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
-        self.slots.iter_mut().rev().find(|(k, _)| k.as_ref() == name).map(|(_, v)| v)
+        self.slots.iter_mut().rev().find(|(k, _)| name_eq(k.as_ref(), name)).map(|(_, v)| v)
     }
 }
 
@@ -525,13 +547,13 @@ impl<'a> Interp<'a> {
             }
         };
         let span = decl.span;
-        self.call(name, Vec::new(), span)
+        self.call_decl(decl, Vec::new(), span)
     }
 
     pub fn run_main(&mut self) -> Result<Value, RuntimeError> {
         let main = self.fns.get("main").copied().expect("checker guarantees main exists");
         let span = main.span;
-        self.call("main", Vec::new(), span)
+        self.call_decl(main, Vec::new(), span)
     }
 
     pub fn stats(&self) -> &RunStats {
@@ -552,6 +574,14 @@ impl<'a> Interp<'a> {
     }
 
     fn call(&mut self, name: &str, args: Vec<Value>, call_span: Span) -> Result<Value, RuntimeError> {
+        match self.fns.get(name).copied() {
+            Some(decl) => self.call_decl(decl, args, call_span),
+            None => Err(self.err(call_span, ErrorKind::Unsupported, format!("unknown function `{}`", name))),
+        }
+    }
+
+    fn call_decl(&mut self, decl: &'a FnDecl, args: Vec<Value>, call_span: Span) -> Result<Value, RuntimeError> {
+        let name = decl.name.as_str();
         if self.depth >= self.opts.max_depth {
             return Err(self.err(
                 call_span,
@@ -559,12 +589,6 @@ impl<'a> Interp<'a> {
                 format!("call depth limit ({}) reached while calling `{}`", self.opts.max_depth, name),
             ));
         }
-        let decl = match self.fns.get(name).copied() {
-            Some(d) => d,
-            None => {
-                return Err(self.err(call_span, ErrorKind::Unsupported, format!("unknown function `{}`", name)))
-            }
-        };
         if decl.is_extern {
             let symbol = decl.c_symbol.clone().unwrap_or_else(|| decl.name.clone());
             return match call_extern(&symbol, &args) {
@@ -848,11 +872,17 @@ impl<'a> Interp<'a> {
             ExprKind::Str(s) => Ok(Value::Str(s.clone())),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Var(name) => {
-                if let Some(enum_name) = self.variants.get(name) {
-                    let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
-                    return Ok(Value::Enum(enum_name.clone(), variant, Vec::new()));
+                // Variant names are always qualified (`Enum::Variant`), so a
+                // plain variable name never needs a hash lookup.
+                if !self.variants.is_empty() && name.contains("::") {
+                    if let Some(enum_name) = self.variants.get(name) {
+                        let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
+                        return Ok(Value::Enum(enum_name.clone(), variant, Vec::new()));
+                    }
                 }
-                self.flush_pending_for(name, env)?;
+                if !env.pending.is_empty() {
+                    self.flush_pending_for(name, env)?;
+                }
                 match env.get(name) {
                     Some(Value::Ref(cell)) => Ok(cell.borrow().clone()),
                     Some(v) => Ok(v.clone()),
@@ -901,8 +931,11 @@ impl<'a> Interp<'a> {
                 self.binop(*op, a, b, e.span)
             }
             ExprKind::Call(name, args) => {
-                if let Some(v @ Value::Closure(_)) = env.get(name).cloned() {
-                    return self.invoke_closure(v, args, env, e.span);
+                if let Some(v) = env.get(name) {
+                    if matches!(v, Value::Closure(_)) {
+                        let f = v.clone();
+                        return self.invoke_closure(f, args, env, e.span);
+                    }
                 }
                 if name == "spawn" {
                     // The interpreter is single-threaded: the closure runs now,
@@ -1169,14 +1202,16 @@ impl<'a> Interp<'a> {
     }
 
     fn call_or_builtin(&mut self, name: &str, args: Vec<Value>, span: Span) -> Result<Value, RuntimeError> {
-        if let Some(enum_name) = self.variants.get(name) {
-            let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
-            return Ok(Value::Enum(enum_name.clone(), variant, args));
+        if !self.variants.is_empty() && name.contains("::") {
+            if let Some(enum_name) = self.variants.get(name) {
+                let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
+                return Ok(Value::Enum(enum_name.clone(), variant, args));
+            }
         }
         // User functions first: avoids comparing against every builtin name,
         // and lets a user definition shadow a builtin of the same name.
-        if self.fns.contains_key(name) {
-            return self.call(name, args, span);
+        if let Some(decl) = self.fns.get(name).copied() {
+            return self.call_decl(decl, args, span);
         }
         match (name, args.as_slice()) {
             ("print", [v]) => {

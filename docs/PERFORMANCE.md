@@ -135,11 +135,13 @@ clauses are exactly the checks that can be removed.
 
 ### Interpreter speed
 
-The tree-walking interpreter (`krait run`) is the reference semantics, used for
-testing and fast iteration. It is roughly 30-280x slower than C: `fib(35)` takes
-about 4 s, `loop_sum` about 2 s. It has had modest optimization work (flat
-slot-stack environments with borrowed names, no per-call allocation for
-environments, FNV hashing for name maps); the native backend is the fast path.
+The tree-walking interpreter (`krait run`) is the reference semantics, used
+for testing and fast iteration. It is roughly 30-227x slower than C: `fib(35)`
+takes about 3.8 s, `loop_sum` about 2.1 s. It has had modest optimization work
+(flat slot-stack environments with borrowed names, no per-call allocation for
+environments, FNV hashing for name maps, inline short-name comparison in
+`Env`, one function-map lookup per call, and no enum-variant hash lookup for
+plain variable names); the native backend is the fast path.
 
 ## 3. Benchmarks
 
@@ -174,12 +176,12 @@ checked with `--memoize --parallel`:
 
 ```
 benchmark    krait(interp)  kraitc-chk   kraitc(fast)  kraitc-opt   python      c
-fib               4.0421s      0.0228s       0.0153s      0.0018s    1.0612s   0.0156s
-loop_sum          2.1634s      0.0638s       0.0662s      0.0652s    1.0203s   0.0638s
-mandelbrot        1.8189s      0.0067s       0.0065s      0.0025s    0.8553s   0.0063s
-sieve              1.6181s      0.0098s       0.0092s      0.0091s    0.7165s   0.0091s
+fib               3.8097s      0.0236s       0.0160s      0.0019s    1.0780s   0.0168s
+loop_sum          2.0771s      0.0681s       0.0683s      0.0685s    1.0387s   0.0687s
+mandelbrot        1.3695s      0.0069s       0.0070s      0.0029s    0.8878s   0.0068s
+sieve              1.5767s      0.0095s       0.0090s      0.0096s    0.7971s   0.0097s
 
-compile latency (krait check benchmarks/sieve.kr): 2.5 ms
+compile latency (krait check benchmarks/sieve.kr): 2.7 ms
 ```
 
 Ratios to C:
@@ -187,9 +189,9 @@ Ratios to C:
 | Benchmark | checked/C | fast/C | optimized/C |
 |---|---|---|---|
 | `fib` | 1.4x | 1.0x | 0.1x (10x faster) |
-| `loop_sum` | 1.0x | 1.04x | 1.02x |
-| `mandelbrot` | 1.06x | 1.03x | 0.4x (2.5x faster) |
-| `sieve` | 1.08x | 1.01x | 1.0x |
+| `loop_sum` | 1.0x | 1.0x | 1.0x |
+| `mandelbrot` | 1.0x | 1.0x | 0.4x (2.5x faster) |
+| `sieve` | 1.0x | 0.9x | 1.0x |
 
 ### How to run and add benchmarks
 
