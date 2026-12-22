@@ -56,7 +56,7 @@ Examples:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --dir /usr/local/bin
-curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --version 0.1.1
+curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --version 0.1.2
 sh install.sh --from-source --source-dir .
 ```
 
@@ -143,8 +143,8 @@ Releases are built by
 matching `v*` is pushed:
 
 ```sh
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.1.2
+git push origin v0.1.2
 ```
 
 The workflow builds every target with `cargo build --release --locked`, runs
@@ -168,7 +168,7 @@ is all that is needed.
 ## Verify the installation
 
 ```sh
-krait version     # prints: krait 0.1.1
+krait version     # prints: krait 0.1.2
 krait help        # lists every command
 ```
 
