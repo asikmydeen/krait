@@ -244,6 +244,10 @@ fn name_eq(a: &str, b: &str) -> bool {
         2 => a[0] == b[0] && a[1] == b[1],
         3 => a[0] == b[0] && a[1] == b[1] && a[2] == b[2],
         4 => a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3],
+        5 => a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] && a[4] == b[4],
+        6 => a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] && a[4] == b[4] && a[5] == b[5],
+        7 => a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] && a[4] == b[4] && a[5] == b[5] && a[6] == b[6],
+        8 => a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3] && a[4] == b[4] && a[5] == b[5] && a[6] == b[6] && a[7] == b[7],
         _ => a == b,
     }
 }
@@ -824,7 +828,7 @@ impl<'a> Interp<'a> {
                 Ok(Flow::Return(val))
             }
             StmtKind::If { cond, then_block, else_block } => {
-                let c = self.eval(cond, env)?;
+                let c = self.eval_quick(cond, env)?;
                 match c.truthy() {
                     Some(true) => self.exec_block(then_block, env),
                     Some(false) => match else_block {
@@ -836,7 +840,7 @@ impl<'a> Interp<'a> {
             }
             StmtKind::While { cond, body, .. } => {
                 loop {
-                    let c = self.eval(cond, env)?;
+                    let c = self.eval_quick(cond, env)?;
                     match c.truthy() {
                         Some(true) => {}
                         Some(false) => break,
@@ -931,6 +935,47 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// Evaluates a variable reference: enum variant, pending `&mut` write-back, slot lookup, constant.
+    #[inline]
+    fn eval_var<'x>(&mut self, name: &'x str, span: Span, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
+        // Variant names are always qualified (`Enum::Variant`), so a plain
+        // variable name never needs a hash lookup.
+        if !self.variants.is_empty() && name.contains("::") {
+            if let Some(enum_name) = self.variants.get(name) {
+                let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
+                return Ok(Value::Enum(Box::new(EnumData { name: enum_name.clone(), variant, payload: Vec::new() })));
+            }
+        }
+        if !env.pending.is_empty() {
+            self.flush_pending_for(name, env)?;
+        }
+        match env.get(name) {
+            Some(Value::Ref(cell)) => Ok(cell.borrow().clone()),
+            Some(Value::Int(n)) => Ok(Value::Int(*n)),
+            Some(Value::Float(x)) => Ok(Value::Float(*x)),
+            Some(Value::Bool(b)) => Ok(Value::Bool(*b)),
+            Some(v) => Ok(v.clone()),
+            None => match self.consts.get(name) {
+                Some(v) => Ok(v.clone()),
+                None => Err(self.err(span, ErrorKind::Type, format!("unknown variable `{}`", name))),
+            },
+        }
+    }
+
+    /// Evaluates an operand: literals and variables are handled inline so
+    /// binary/unary operators and conditions avoid a recursive `eval` call.
+    #[inline(always)]
+    fn eval_quick<'x>(&mut self, e: &'x Expr, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
+        match &e.kind {
+            ExprKind::Int(n) => Ok(Value::Int(*n)),
+            ExprKind::Float(x) => Ok(Value::Float(*x)),
+            ExprKind::Bool(b) => Ok(Value::Bool(*b)),
+            ExprKind::Str(s) => Ok(Value::Str(s.clone())),
+            ExprKind::Var(name) => self.eval_var(name, e.span, env),
+            _ => self.eval(e, env),
+        }
+    }
+
     fn eval<'x>(&mut self, e: &'x Expr, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
         match &e.kind {
             // Monomorphization expands generic calls before execution.
@@ -941,32 +986,9 @@ impl<'a> Interp<'a> {
             ExprKind::Float(x) => Ok(Value::Float(*x)),
             ExprKind::Str(s) => Ok(Value::Str(s.clone())),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
-            ExprKind::Var(name) => {
-                // Variant names are always qualified (`Enum::Variant`), so a
-                // plain variable name never needs a hash lookup.
-                if !self.variants.is_empty() && name.contains("::") {
-                    if let Some(enum_name) = self.variants.get(name) {
-                        let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
-                        return Ok(Value::Enum(Box::new(EnumData { name: enum_name.clone(), variant, payload: Vec::new() })));
-                    }
-                }
-                if !env.pending.is_empty() {
-                    self.flush_pending_for(name, env)?;
-                }
-                match env.get(name) {
-                    Some(Value::Ref(cell)) => Ok(cell.borrow().clone()),
-                    Some(Value::Int(n)) => Ok(Value::Int(*n)),
-                    Some(Value::Float(x)) => Ok(Value::Float(*x)),
-                    Some(Value::Bool(b)) => Ok(Value::Bool(*b)),
-                    Some(v) => Ok(v.clone()),
-                    None => match self.consts.get(name) {
-                        Some(v) => Ok(v.clone()),
-                        None => Err(self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name))),
-                    },
-                }
-            }
+            ExprKind::Var(name) => self.eval_var(name, e.span, env),
             ExprKind::Unary(op, inner) => {
-                let v = self.eval(inner, env)?;
+                let v = self.eval_quick(inner, env)?;
                 match (op, v) {
                     (UnOp::Neg, Value::Int(n)) => n
                         .checked_neg()
@@ -984,7 +1006,7 @@ impl<'a> Interp<'a> {
             ExprKind::Binary(op, l, r) => {
                 // Short-circuit logic.
                 if matches!(op, BinOp::And | BinOp::Or) {
-                    let a = self.eval(l, env)?;
+                    let a = self.eval_quick(l, env)?;
                     let av = a.truthy().ok_or_else(|| {
                         self.err(l.span, ErrorKind::Type, format!("expected bool, found {}", a.type_name()))
                     })?;
@@ -993,14 +1015,14 @@ impl<'a> Interp<'a> {
                         (BinOp::Or, true) => return Ok(Value::Bool(true)),
                         _ => {}
                     }
-                    let b = self.eval(r, env)?;
+                    let b = self.eval_quick(r, env)?;
                     let bv = b.truthy().ok_or_else(|| {
                         self.err(r.span, ErrorKind::Type, format!("expected bool, found {}", b.type_name()))
                     })?;
                     return Ok(Value::Bool(bv));
                 }
-                let a = self.eval(l, env)?;
-                let b = self.eval(r, env)?;
+                let a = self.eval_quick(l, env)?;
+                let b = self.eval_quick(r, env)?;
                 // Fast path for numbers: avoids the generic binop dispatch.
                 // Overflow, division by zero and mixed types fall through to
                 // binop, which reports the exact error.
@@ -1076,7 +1098,9 @@ impl<'a> Interp<'a> {
                         self.call_or_builtin(name, vals, e.span)?
                     }
                 };
-                self.write_back(writeback, env)?;
+                if !writeback.is_empty() {
+                    self.write_back(writeback, env)?;
+                }
                 Ok(result)
             }
             ExprKind::MethodCall(base, method, args) => {
