@@ -23,14 +23,17 @@ structs, header binding generation). The C backend is verified on Linux/aarch64
 in a container, and the benchmark suite is at C parity with semantic
 optimizations beyond it.
 
-Verification today: `tests/run.sh` (234 checks, both backends byte-identical),
-`tests/linux_check.sh` (51 programs compiled and run on Linux), `tests/fuzz.py`
-(a random-program differential fuzzer with 15 templates), `tests/guide_check.py`
-(every guide program compiles), `benchmarks/bench.py`.
+Verification today: `tests/run.sh` (408 checks, both backends byte-identical),
+`tests/linux_check.sh` (83 programs compiled and run on Linux), `tests/fuzz.py`
+(a random-program differential fuzzer with 18 templates), `tests/prove_fuzz.py`
+(prover soundness), `tests/guide_check.py` (every guide program compiles),
+`tests/leak_check.sh` (macOS `leaks --atExit` over every pass program),
+`tests/sanitize_check.sh` (ASan + UBSan over every pass program),
+`benchmarks/bench.py`.
 
 Still genuinely missing (see the "Not implemented yet" section of SPEC.md):
-language-level threads/channels, references with lifetimes and in structs, and
-constant-time/bounds-preserving proofs beyond the interval domain.
+channels/async and race checking, lifetimes for returned references, and the
+mechanized soundness proof for M9.
 
 ## Milestones
 
@@ -147,7 +150,7 @@ Progress:
       execute here; Linux/aarch64 execution is covered by the container check.
 - [x] Linux verification via a container: the C emitted on macOS is compiled
       with gcc `-std=c11` on Linux/aarch64 (Debian bookworm) and every program
-      must produce the same output - `tests/linux_check.sh`, 51/51 programs
+      must produce the same output - `tests/linux_check.sh`, 83/83 programs
       matched. This found a real portability bug: glibc hides `popen`,
       `strdup`, `opendir` and `clock_gettime` under strict `-std=c11` unless
       `_POSIX_C_SOURCE` is defined.
@@ -379,7 +382,7 @@ temporaries passed to borrowing targets.
 clone; `is_place_read` now distinguishes array elements (places) from Vec
 elements (temporaries).
 - `str_from` / `format` arguments were not hoisted for temporaries.
-- Added `tests/leak_check.sh` (78/78 programs report 0 leaked bytes).
+- Added `tests/leak_check.sh` (79/79 programs report 0 leaked bytes).
 - Checker: passing a `String` variable to a `str` parameter of a user function,
 method, trait method or function value no longer counts as a move (`arg_expr`
 in `src/check.rs`), so the variable stays usable after the call - covered by
@@ -547,7 +550,7 @@ Evidence for every milestone, as of the last commit:
 | M1 - Real programs | complete | modules/manifest (`tests/modules`, `tests/packages`), strings and IO (`tests/pass/strings.kr`, `io.kr`, `fs_ops.kr`), `format`, `examples/wordfreq.kr` |
 | M2 - Abstraction | complete | generics (`generic_structs.kr`, `generic_impls.kr`, `generic_trait_impl.kr`), references (`refs.kr`, `borrows.kr`), enums and match (`enums.kr`, `match_scalars.kr`), methods (`methods.kr`), traits (`traits.kr`, `trait_defaults.kr`), closures (`closures.kr`), tuples (`tuples.kr`), heap arrays and collections (`vec.kr`, `map.kr`, `std_collections.kr`) |
 | M3 - Interop | complete for the supported subset | `extern fn`, `--link`, `[link] libs`, `CStr`/`Ptr`, `extern struct`, callbacks, `krait bind`; `tests/native/sqlite3.kr`, `sqlite_cb.kr`, `cstruct.kr`, `tests/pass/ffi.kr`, `cstr.kr` |
-| M4 - Targets | complete except the non-native host run | `--target` / `--static` tests in `tests/run.sh`; Linux/aarch64 container check 71/71 |
+| M4 - Targets | complete except the non-native host run | `--target` / `--static` tests in `tests/run.sh`; Linux/aarch64 container check 83/83 |
 | M5 - Agent ergonomics | complete | `--json` diagnostics with stable codes, `krait fmt`, `krait lsp` (scripted session in `tests/lsp_test.py`), `krait check --watch` (7.6 ms edit-to-diagnostic), `krait test` |
 | M6 - Assurance | complete | `src/range.rs` proving (`provable.kr`, `linear_contracts.kr`, `integer_contracts.kr`), bounds-check elimination (`bounds.kr`), lexical/NLL borrow checking (`borrow_conflict.kr`, `nll.kr`), `docs/TRUST.md` |
 | M7 - Performance | complete | `benchmarks/results.json`: native at C parity (1.0x) in fast mode and in the default checked build except call-heavy fib (~1.4-1.5x); 0.1x on fib and 0.4x on mandelbrot with `--memoize --parallel` |

@@ -494,7 +494,11 @@ Values of struct and array type have move semantics:
 - Branches merge conservatively: if any path moved a value, it counts as moved
   afterwards.
 
-There are no references, lifetimes or borrows yet: pass-by-value and moves only.
+References (`&T`, `&mut T`) borrow instead of moving: see §5.
+A `String`
+passed to a `str` parameter is a borrowed view and is not moved either.
+There are
+no explicit lifetime annotations and references cannot be returned.
 
 ## 14. Contracts
 
@@ -773,9 +777,9 @@ preserving short-circuit evaluation.
   `Ptr`), no generics on traits or on enums' methods beyond implementations,
   no `impl` for primitive numeric types (only `String`).
 - **Memory**: reference counting frees values at scope exit and for dropped
-  temporaries, but temporaries on the right-hand side of `&&` / `||` are not
-  hoisted (they stay alive until the program ends); there are no user-defined
-  destructors.
+  temporaries, including temporaries on the right-hand side of `&&` / `||`
+  (compiled into a helper so they are created and dropped only when that
+  operand is evaluated); there are no user-defined destructors.
 - **Concurrency**: `spawn`/`join` exist, but the checker does not prevent data
   races on shared heap handles; the interpreter runs spawned closures
   immediately.

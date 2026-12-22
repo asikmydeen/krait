@@ -57,7 +57,10 @@ than a machine-checked proof, and it is the honest description.
   a parallelized loop never contains an extern call or a call through a
   function value (both count as effects), but the proof is by construction of
   the analysis rules.
-- **No concurrency in the language yet**: no threads, channels or async.
+- **Concurrency is minimal**: `spawn(f: fn()) -> Thread` and `join(t)` exist
+  (pthreads in the C backend; the interpreter runs the closure immediately), but
+  there are no channels or async, and the checker does not prevent data races
+  on shared heap handles.
 
 ## Compared with Rattle
 
