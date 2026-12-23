@@ -1,0 +1,115 @@
+// Times recursive programs. Build with and without --parallel to compare.
+mod std;
+
+use std::vec::Vec;
+
+enum Tree {
+    Leaf(i64),
+    Branch(Vec<Tree>),
+}
+
+fn fib(n: i64) -> i64 {
+    if n < 2 {
+        n
+    } else {
+        fib(n - 1) + fib(n - 2)
+    }
+}
+
+// Three calls, and work of its own.
+fn steps(n: i64) -> u64 {
+    if n <= 0 {
+        return if n == 0 { 1 as u64 } else { 0 as u64 };
+    }
+    steps(n - 1) % 1000000007 + steps(n - 2) + steps(n - 3)
+}
+
+// Calls in `let`s, as arguments, and of different depth.
+fn deepest(n: i64, seed: i64) -> i64 {
+    if n <= 0 {
+        return seed % 7;
+    }
+    let left = deepest(n - 1, seed * 31 % 1009);
+    let right = deepest(n - 2, seed * 17 % 1013);
+    1 + max(left, right)
+}
+
+fn grow(depth: i64, seed: i64) -> Tree {
+    if depth == 0 {
+        return Tree::Leaf(seed % 100);
+    }
+    let left = grow(depth - 1, seed * 3 % 10007);
+    let right = grow(depth - 1, seed * 5 % 10009);
+    let mut kids = std::vec::new(2, Tree::Leaf(0));
+    kids.push(left);
+    kids.push(right);
+    Tree::Branch(kids)
+}
+
+fn sum(t: &Tree) -> i64 {
+    match t {
+        Tree::Leaf(v) => v,
+        Tree::Branch(kids) => sum(&kids[0]) + sum(&kids[1]),
+    }
+}
+
+fn merge(a: &Vec<i64>, b: &Vec<i64>) -> Vec<i64> {
+    let mut out = std::vec::new(len(a) + len(b), 0);
+    let mut i = 0;
+    let mut j = 0;
+    while i < len(a) || j < len(b) {
+        if j == len(b) || i < len(a) && a[i] <= b[j] {
+            out.push(a[i]);
+            i += 1;
+        } else {
+            out.push(b[j]);
+            j += 1;
+        }
+    }
+    out
+}
+
+fn sorted(v: &Vec<i64>, from: i64, to: i64) -> Vec<i64> {
+    if to - from < 2 {
+        let mut one = std::vec::new(1, 0);
+        if from < to {
+            one.push(v[from]);
+        }
+        return one;
+    }
+    let mid = (from + to) / 2;
+    merge(&sorted(v, from, mid), &sorted(v, mid, to))
+}
+
+fn hanoi(n: i64, a: str, b: str, c: str) -> String {
+    if n == 0 {
+        return str_from("");
+    }
+    str_concat(str_concat(hanoi(n - 1, a, c, b), str_concat(str_from(a), str_from(c))), hanoi(n - 1, b, a, c))
+}
+
+fn main() {
+    let mut v = std::vec::new(100000, 0);
+    let mut x = 12345;
+    for i in 0..3000000 {
+        x = x * 1103515245 % 2147483648 + 12345;
+        v.push(x % 100000);
+    }
+    let mut t0 = monotonic_ms();
+    println("fib", fib(40), monotonic_ms() - t0);
+    t0 = monotonic_ms();
+    println("steps", steps(32), monotonic_ms() - t0);
+    t0 = monotonic_ms();
+    println("deepest", deepest(38, 5), monotonic_ms() - t0);
+    t0 = monotonic_ms();
+    let t = grow(22, 7);
+    println("grow", monotonic_ms() - t0);
+    t0 = monotonic_ms();
+    println("sum", sum(&t), monotonic_ms() - t0);
+    t0 = monotonic_ms();
+    let s = sorted(&v, 0, len(v));
+    println("sorted", len(s), s[0], s[50000], monotonic_ms() - t0);
+    t0 = monotonic_ms();
+    let h = hanoi(20, "a", "b", "c");
+    println("hanoi", str_len(h), monotonic_ms() - t0);
+}

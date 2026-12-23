@@ -110,8 +110,36 @@ impl<'a> Sharing<'a> {
             StmtKind::Match { arms, .. } => arms.iter().map(|a| &a.body).collect(),
             _ => Vec::new(),
         };
+        // What an arm binds from an enum is another name for a part of it.
+        if let StmtKind::Match { scrutinee, arms } = &s.kind {
+            if self.on_root(scrutinee, r) {
+                return self.indexes(scrutinee, r) && self.place(scrutinee, r).is_some_and(|t| arms.iter().all(|a| self.arm(a, &t, r)));
+            }
+        }
         let conditions: &[Expr] = if let StmtKind::While { invariants, .. } = &s.kind { invariants } else { &[] };
         stmt_exprs(s).into_iter().chain(conditions).all(|e| self.expr(e, r)) && blocks.iter().all(|b| self.block(b, r))
+    }
+
+    fn arm(&self, arm: &MatchArm, t: &Type, r: &Root) -> bool {
+        self.block(&arm.body, r) && self.bindings(&arm.pattern, t).is_some_and(|all| {
+            all.iter().all(|(name, t)| !self.has_handle(t) || self.only_reads(&arm.body.stmts, name, t))
+        })
+    }
+
+    /// The names a pattern for a `t` binds, and their types.
+    fn bindings(&self, p: &Pattern, t: &Type) -> Option<Vec<(String, Type)>> {
+        match p {
+            Pattern::Wildcard | Pattern::Lit(_) => Some(Vec::new()),
+            Pattern::Or(alts) => alts.iter().try_fold(Vec::new(), |mut all, p| {
+                all.extend(self.bindings(p, t)?);
+                Some(all)
+            }),
+            Pattern::Variant { variant, bindings, .. } => {
+                let Type::Named(n) = t else { return None };
+                let (_, payload) = self.enums.get(n)?.iter().find(|(v, _)| v == variant)?;
+                (payload.len() == bindings.len()).then(|| bindings.iter().cloned().zip(payload.iter().cloned()).collect())
+            }
+        }
     }
 
     fn block(&self, b: &Block, r: &Root) -> bool {

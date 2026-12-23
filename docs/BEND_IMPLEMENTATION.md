@@ -19,7 +19,7 @@ This work is additive to [Krait 5a6e7b8](AGENT_FIRST_AUDIT_5a6e7b8.md). See the 
 | 03 | Conservative pure functions, disjoint ranges and separate host buffers | General source-level alias, region and transitive effect summaries across arbitrary calls |
 | 04 | Required project laws, non-vacuity witnesses, replay, finite blocks and counted loops | Structural and lexicographic recursive termination, formal semantics and checked native translation |
 | 05 | Fused maps, paired input, checked eligibility, inclusive scan and sum | General task and cancellation API, associative user-defined reductions |
-| 06 | Bounded pthread pool with static partitioning, adaptive work stealing, [recursive fork/join](CPU_POOL.md#recursive-fork-and-join) runtime and opt-in range splitting | Automatic lowering of recursive Krait functions and irregular workload benchmarks |
+| 06 | Bounded pthread pool with static partitioning, adaptive work stealing, [recursive fork/join](CPU_POOL.md#recursive-fork-and-join) runtime, opt-in range splitting, and [automatic lowering of recursive functions](SPEC.md) with `--parallel` | Per-thread queues instead of one lock, recursion through `&mut` parameters or several mutually recursive functions |
 | 07 | Apple Metal pipeline cache, tracked buffers, device diagnostics and allocation tests | Persistent archives, resident data across user calls, M4 testing |
 | 08 | Metal map, hierarchical u64 sum and inclusive scan, mixed execution and optional CPU retry | CUDA and mixed device reductions, float parity and general control flow |
 | 09 | Reproducible CPU Bend baseline and native Krait scheduling comparisons | Direct adapted Bend scheduler experiment and hand-tuned shader comparison |

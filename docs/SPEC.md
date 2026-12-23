@@ -760,6 +760,34 @@ overrides the thread count (default: online CPUs, capped at 64), and loops
 under 64 iterations run serially. Anything not provably independent runs
 serially.
 
+`--parallel` also runs recursion on several threads. No annotation is needed:
+
+```krait
+fn sum(t: &Tree) -> i64 {
+    match t {
+        Tree::Leaf(v) => v,
+        Tree::Branch(kids) => sum(&kids[0]) + sum(&kids[1]),
+    }
+}
+```
+
+A function qualifies when it has no effects and no `&mut` parameter, and calls
+itself at least twice where neither call needs the other's result: as operands
+of one operator (not `&&` or `||`), as arguments of one call or literal, or in
+`let`s that follow each other. The calls may only read storage that existed
+before them. A function that changes a shared buffer, or whose second call
+depends on the first, runs serially. So does everything in `--library` and
+`--memoize` builds.
+
+The result is that of the serial program. If several calls fail, the error
+reported is the one the serial program would have stopped at. Work starts on the
+calling thread, and more threads join the longer the first calls take: from
+about 0.1 ms on, one more for every 0.4 ms. Finding that out costs some tens of
+nanoseconds per call from outside, which only shows in a program that makes
+millions of tiny ones. Tasks can use more stack than the serial
+program, so recursion that nearly fills the stack may overflow with
+`--parallel`.
+
 Both backends hold every integer in 64 bits, signed ones and those narrower than
 `u64` with a sign. A value that would leave its type traps.
 

@@ -1,0 +1,82 @@
+"""Random recursive programs: --parallel must print what the serial build prints,
+including which run-time error comes first. fuzz.py KRAIT [runs] [seed]"""
+import os
+import random
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+krait = Path(sys.argv[1]).resolve()
+runs = int(sys.argv[2]) if len(sys.argv) > 2 else 20
+seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+
+
+def expression(r, calls):
+    """Combines the calls, in some order of evaluation, into one value."""
+    if len(calls) == 1:
+        k = r.randrange(6)
+        c = calls[0]
+        return [c, c, f'({c} + {r.randrange(9)})', f'abs({c})', f'({c} % {r.randrange(2, 99)})', f'(n + {c})'][k]
+    cut = r.randrange(1, len(calls))
+    a, b = expression(r, calls[:cut]), expression(r, calls[cut:])
+    return r.choice([f'({a} + {b})', f'({a} - {b})', f'max({a}, {b})', f'min({a}, {b})', f'({a} ^ {b})',
+                     f'pick({a}, {b})', f'({a} * 3 % 1009 + {b})'])
+
+
+def program(r):
+    steps = [r.randrange(1, 4) for _ in range(r.randrange(2, 5))]
+    trap = r.random() < .6
+    where = [r.randrange(1, 60) for _ in range(2)]
+    call = [f'f(n - {d}, (s * {r.randrange(3, 99)} + {r.randrange(9)}) % 100003, v)' for d in steps]
+    base = 'v[s % len(v)] + s % 5'
+    if trap:
+        kind = r.choice(['v[s % len(v) + len(v) * (1 / (1 + s % 2))]', '100 / (s % 97 - 13)', '9223372036854775800 + s % 50'])
+        base = f'if s % {r.choice([501, 5003, 40009])} == {where[0]} {{ {kind} }} else {{ {base} }}'
+    lines = []
+    if r.random() < .5:
+        for i, c in enumerate(call):
+            lines.append(f'    let a{i} = {c};')
+        value = expression(r, [f'a{i}' for i in range(len(call))])
+    else:
+        value = expression(r, call)
+    check = f'    if n == {r.randrange(1, 9)} && s % {r.choice([997, 20011])} == {where[1]} {{ assert(false, int_to_str(s)); }}\n' if trap and r.random() < .5 else ''
+    depth = {2: 27, 3: 17, 4: 13}[len(steps)] * min(3, sum(steps)) // len(steps)
+    return f'''mod std;
+use std::vec::Vec;
+fn pick(a: i64, b: i64) -> i64 {{ if a % 2 == 0 {{ a }} else {{ b }} }}
+fn f(n: i64, s: i64, v: &Vec<i64>) -> i64 {{
+    if n <= 0 {{ return {base}; }}
+{check}{chr(10).join(lines)}
+    ({value}) % 1000003
+}}
+fn main() {{
+    let mut v = std::vec::new(4, 0);
+    for i in 0..7 {{ v.push(i * i); }}
+    for i in 0..3 {{ println(f({min(depth, 26)} + i, i * 77 + 1, &v)); }}
+}}
+'''
+
+
+def run(exe, threads):
+    p = subprocess.run([exe], capture_output=True, text=True, timeout=120, env=dict(os.environ, KRAIT_THREADS=str(threads)))
+    return p.returncode, p.stdout, p.stderr
+
+
+failed = 0
+with tempfile.TemporaryDirectory() as tmp:
+    for i in range(runs):
+        r = random.Random(f'{seed}-{i}')
+        text = program(r)
+        path = Path(tmp) / 'p.kr'
+        path.write_text(text)
+        for name, extra in (('serial', []), ('parallel', ['--parallel', '--emit-c', Path(tmp) / 'p.c'])):
+            subprocess.run([krait, 'build', path, '-o', Path(tmp) / name, *extra], check=True, capture_output=True)
+        assert 'krait_job__task' in (Path(tmp) / 'p.c').read_text(), text
+        want = run(Path(tmp) / 'serial', 1)
+        failed += want[0] != 0
+        for threads in (1, 2, 3, 8, 8, 18):
+            got = run(Path(tmp) / 'parallel', threads)
+            if got != want:
+                sys.exit(f'{text}\nseed {seed}, program {i}, {threads} threads:\n{got}\nserial:\n{want}')
+print(f'{runs} recursive programs agree with their serial build, {failed} of them end in an error')

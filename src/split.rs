@@ -178,6 +178,7 @@ pub fn runtime() -> String {
         "void kr_shutdown(",
         "int kr_fork_join(",
         "void kr_fork(",
+        "void kr_settle(",
     ] {
         code = code.replace(signature, &format!("static {signature}"));
     }

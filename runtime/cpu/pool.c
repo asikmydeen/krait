@@ -64,6 +64,9 @@ static void kr_pool_execute(kr_pool_job *job, uint32_t lane) {
 static void *kr_pool_worker(void *unused) {
     (void)unused;
     kr_pool_inside = 1;
+#ifdef KR_WORKER_START
+    KR_WORKER_START();
+#endif
     pthread_mutex_lock(&kr_pool_state.lock);
     for (;;) {
         while (!kr_pool_state.stopping &&
@@ -94,6 +97,21 @@ static void *kr_pool_worker(void *unused) {
     }
     pthread_mutex_unlock(&kr_pool_state.lock);
     return NULL;
+}
+
+// Define KR_WORKER_STACK, in bytes, for callbacks that recurse deeply.
+static int kr_pool_start(pthread_t *thread) {
+#ifdef KR_WORKER_STACK
+    pthread_attr_t attr;
+    int err = pthread_attr_init(&attr);
+    if (err) return err;
+    err = pthread_attr_setstacksize(&attr, KR_WORKER_STACK);
+    if (!err) err = pthread_create(thread, &attr, kr_pool_worker, NULL);
+    pthread_attr_destroy(&attr);
+    return err;
+#else
+    return pthread_create(thread, NULL, kr_pool_worker, NULL);
+#endif
 }
 
 int kr_parallel(uint32_t count, uint32_t workers, uint32_t grain, int adaptive,
@@ -133,8 +151,7 @@ int kr_parallel(uint32_t count, uint32_t workers, uint32_t grain, int adaptive,
         unsigned target = kr_pool_state.active + kr_pool_state.pending + lanes;
         if (target > KR_POOL_LIMIT) target = KR_POOL_LIMIT;
         while (kr_pool_state.live < target) {
-            int err = pthread_create(&kr_pool_state.threads[kr_pool_state.live], NULL,
-                                     kr_pool_worker, NULL);
+            int err = kr_pool_start(&kr_pool_state.threads[kr_pool_state.live]);
             if (err) {
                 if (!kr_pool_state.live && kr_pool_state.active == KR_POOL_LIMIT) {
                     pthread_mutex_unlock(&kr_pool_state.lock);

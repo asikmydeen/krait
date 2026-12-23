@@ -94,10 +94,35 @@ test](../tests/cpu_pool/fork.c) for a complete example.
 
 The first lane starts the root. A fork publishes a right branch and executes
 the left locally. The parent reclaims a pending right branch at join or waits
-for the helper already executing it. Each scope holds at most workers minus
-one pending branches. A full queue causes local execution. Nested calls to
+for the helper already executing it, and meanwhile runs pending branches that
+were forked inside it. Each scope holds at most twice as many pending branches
+as workers. A full queue causes local execution. Nested calls to
 `kr_fork_join` run serially. Use `kr_fork` on the current scope to share
 workers across recursive levels. No extra pthreads are created per fork.
+
+`kr_settle` is for a task that is about to end the process: it returns once
+everything before the task in serial order has returned.
+
+## Recursive Krait functions
+
+`krait build --parallel` lowers recursion to these tasks by itself; the
+[specification](SPEC.md) says which functions qualify. One M5 Max run of
+[the comparison](../benchmarks/recursion/stages.kr), median of 7, in
+milliseconds:
+
+| Program | Serial | Parallel | Speedup |
+|---|---:|---:|---:|
+| fib | 232 | 23 | 10.1x |
+| steps | 464 | 50 | 9.3x |
+| deepest | 316 | 31 | 10.2x |
+| grow | 104 | 18 | 5.8x |
+| sum | 43 | 9 | 4.8x |
+| sorted | 332 | 81 | 4.1x |
+| hanoi | 49 | 12 | 4.1x |
+
+Allocation and the merge at the root limit the ones that build data. All tasks
+share one locked queue, which is why more than about 8 threads add little to
+work of some milliseconds.
 
 ## Scheduler comparison
 

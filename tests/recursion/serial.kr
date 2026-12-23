@@ -1,0 +1,44 @@
+// Calls that must stay in order, because the first changes what the second reads.
+mod std;
+use std::vec::Vec;
+
+struct Dice { state: i64 }
+
+impl Dice {
+    fn next(&mut self) -> i64 {
+        self.state = self.state * 48271 % 2147483647;
+        self.state % 3 + 1
+    }
+}
+
+fn walk(n: i64, seed: i64) -> i64 {
+    if n <= 0 { return seed % 5; }
+    let mut d = Dice { state: seed + 1 };
+    walk(n - d.next(), seed + 1) * 3 % 1009 - walk(n - d.next(), seed + 2)
+}
+
+fn mark(v: &Buffer<i64>, from: i64, to: i64) -> i64 {
+    if to - from <= 1 {
+        let before = buffer_get(v, 0);
+        buffer_set(v, 0, (before * 7 + from) % 1000003);
+        return before;
+    }
+    let mid = (from + to) / 2;
+    mark(v, from, mid) + mark(v, mid, to)
+}
+
+fn total(v: &Buffer<i64>, from: i64, to: i64) -> i64 {
+    if to - from <= 1 { return buffer_get(v, from); }
+    let mid = (from + to) / 2;
+    let l = total(v, from, mid);
+    let r = total(v, mid, to);
+    buffer_set(v, from, l + 1);
+    (l + r) % 1000003
+}
+
+fn main() {
+    println(walk(38, 11));
+    let b = buffer_filled(1 << 16, 3);
+    println(mark(&b, 0, 1 << 16), buffer_get(b, 0));
+    println(total(&b, 0, 1 << 16), total(&b, 0, 1 << 16));
+}

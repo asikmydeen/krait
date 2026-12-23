@@ -5,6 +5,9 @@
 //! and contracts at call boundaries. The interpreter remains the reference
 //! semantics; `tests/run.sh` runs every program through both and diffs.
 
+#[path = "fork.rs"]
+mod fork;
+
 use crate::ast::*;
 use crate::check::{arith_result, Checked};
 use std::collections::{HashMap, HashSet};
@@ -308,6 +311,9 @@ pub struct CGen<'a> {
     workers: String,
     par_counter: usize,
     in_parallel_body: bool,
+    /// Functions with a parallel version, and whether one is being generated.
+    forked: HashSet<String>,
+    forking: bool,
 }
 
 pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<String, String> {
@@ -387,6 +393,8 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         workers: String::new(),
         par_counter: 0,
         in_parallel_body: false,
+        forked: HashSet::new(),
+        forking: false,
     };
 
     // Enums become a tag enum plus a struct holding a union of payloads.
@@ -449,26 +457,40 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     gen.dyn_impls = gen.reg.dyn_impls.clone();
     for item in &program.items {
         if let Item::Fn(f) = item {
-            gen.function(f)?;
+            if gen.forks(f) {
+                gen.forked.insert(f.name.clone());
+            }
         }
     }
-
-    let mut out = String::new();
-    out.push_str(&prelude(&gen.opts, gen.opts.parallel || program_uses_spawn(program)));
-    out.push('\n');
-    if gen.opts.parallel && gen.opts.library.is_none() && !gen.opts.memoize
-        && program.items.iter().any(|i| matches!(i, Item::Fn(f) if crate::split::Split::detect(f).is_some())) {
-        out.push_str(&crate::split::runtime());
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            gen.function(f)?;
+            if gen.forked.contains(&f.name) {
+                gen.forking = true;
+                gen.function(f)?;
+                gen.forking = false;
+            }
+        }
     }
-    out.push_str(&gen.reg.emit());
-    out.push('\n');
-    out.push_str(&gen.protos);
-    out.push('\n');
+    let tasks = !gen.forked.is_empty()
+        || gen.opts.parallel && gen.opts.library.is_none() && !gen.opts.memoize
+            && program.items.iter().any(|i| matches!(i, Item::Fn(f) if crate::split::Split::detect(f).is_some()));
     // `krait run` gives the program a stack of its own: the interpreter allows
     // deep recursion and large local arrays, and the system's main stack is
     // small. C libraries may insist on the main thread, so programs that call
     // them stay on it.
     let own_stack = gen.opts.run.is_some() && !program.items.iter().any(|i| matches!(i, Item::Fn(f) if f.is_extern));
+
+    let mut out = String::new();
+    out.push_str(&prelude(&gen.opts, gen.opts.parallel || program_uses_spawn(program), tasks));
+    out.push('\n');
+    if tasks {
+        out.push_str(&fork::runtime(own_stack));
+    }
+    out.push_str(&gen.reg.emit());
+    out.push('\n');
+    out.push_str(&gen.protos);
+    out.push('\n');
     let call = match (&gen.opts.tests, &gen.main_ret) {
         (Some(tests), _) => {
             let mut code = String::from("switch (krait_test) {");
@@ -520,7 +542,7 @@ fn program_uses_spawn(program: &Program) -> bool {
     false
 }
 
-fn prelude(opts: &COptions, threads: bool) -> String {
+fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
     let src = c_string(&opts.source_name);
     let mut s = String::new();
     // POSIX functions (popen, strdup, opendir, clock_gettime, ...) are hidden
@@ -554,6 +576,12 @@ fn prelude(opts: &COptions, threads: bool) -> String {
     // A host may call a library from several threads.
     s.push_str(if threads || opts.library.is_some() { "#define KRAIT_PER_THREAD _Thread_local\n" } else { "#define KRAIT_PER_THREAD\n" });
     s.push_str("#define KRAIT_SETTLE() ((void)0)\n");
+    // Tasks report errors in serial order, and do not start threads of their own.
+    s.push_str(if tasks {
+        "static void kr_settle(void);\nstatic _Thread_local int kr_pool_inside;\n#define KRAIT_IN_ORDER() kr_settle()\n#define KRAIT_ALONE kr_pool_inside\n"
+    } else {
+        "#define KRAIT_IN_ORDER() ((void)0)\n#define KRAIT_ALONE 0\n"
+    });
     s.push_str("typedef struct { int file, line, col; } krait_site;\nstatic const krait_site krait_sites[] = { {0, 0, 0}");
     for site in sites() {
         let _ = write!(s, ", {{{}, {}, {}}}", site.file, site.line, site.col);
@@ -678,6 +706,7 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          \x20       _longjmp(*krait_catch, 1);\n\
          \x20   }\n\
          #endif\n\
+         \x20   KRAIT_IN_ORDER();\n\
          \x20   krait_report(kind, fn, msg, line);\n\
          \x20   exit(KRAIT_ERROR_EXIT);\n\
          }\n\
@@ -690,6 +719,7 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          \x20       _longjmp(*krait_catch, 1);\n\
          \x20   }\n\
          #endif\n\
+         \x20   KRAIT_IN_ORDER();\n\
          \x20   fputs(\"runtime error: out of memory\\n\", stderr);\n\
          \x20   exit(2);\n\
          }\n\
@@ -738,6 +768,7 @@ fn prelude(opts: &COptions, threads: bool) -> String {
             "#define KRAIT_MAX_THREADS 64\n\
              static int64_t krait_thread_count(void) {\n\
              \x20   static _Thread_local int64_t cached = 0;\n\
+             \x20   if (KRAIT_ALONE) return 1;\n\
              \x20   if (cached > 0) return cached;\n\
              \x20   int64_t n = 1;\n\
              \x20   const char* e = getenv(\"KRAIT_THREADS\");\n\
@@ -1096,7 +1127,9 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
 
 /// Runs `krait_main` on a large stack of its own.
 const OWN_STACK: &str = r#"#include <pthread.h>
+#ifndef KRAIT_RUN_STACK
 #define KRAIT_RUN_STACK ((size_t)256 << 20)
+#endif
 static void* krait_main_thread(void* code) { krait_stack_guard(KRAIT_RUN_STACK); *(int*)code = krait_main(); return NULL; }
 static int krait_start(void) {
     pthread_attr_t attr; pthread_t t; int code = 0;
@@ -1416,12 +1449,13 @@ const STACK_GUARD: &str = r#"
 #define KRAIT_NO_STACK_GUARD 1
 #endif
 #ifndef KRAIT_NO_STACK_GUARD
-static uintptr_t krait_stack_top, krait_stack_size;
+static KRAIT_PER_THREAD uintptr_t krait_stack_top, krait_stack_size;
 static void krait_on_fault(int sig, siginfo_t* info, void* ctx) {
     (void)ctx;
     uintptr_t at = (uintptr_t)info->si_addr;
     // A large local array faults well past the end, hence the wide margin.
     if (at < krait_stack_top && krait_stack_top - at < krait_stack_size + ((uintptr_t)1 << 30)) {
+        KRAIT_IN_ORDER();
         krait_report("stack", NULL, "stack overflow: recursion is too deep or a local array is too large", 0);
         _exit(KRAIT_ERROR_EXIT);
     }
@@ -1430,7 +1464,7 @@ static void krait_on_fault(int sig, siginfo_t* info, void* ctx) {
 }
 // `size` is the calling thread's stack, 0 for the main one.
 static void krait_stack_guard(size_t size) {
-    static char alt[65536];
+    static KRAIT_PER_THREAD char alt[65536];
     int here = 0;
     struct rlimit lim;
     if (size == 0) {
@@ -1683,12 +1717,14 @@ fn collect_calls_block(b: &Block, out: &mut Vec<String>) {
 /// Functions that can print, directly or transitively. Everything else is
 /// deterministic, since the language has no global mutable state.
 fn compute_impure(program: &Program) -> HashSet<String> {
+    // Building an enum value is written like a call.
     let all_fns: HashSet<String> = program
         .items
         .iter()
-        .filter_map(|i| match i {
-            Item::Fn(f) => Some(f.name.clone()),
-            _ => None,
+        .flat_map(|i| match i {
+            Item::Fn(f) => vec![f.name.clone()],
+            Item::Enum(e) => e.variants.iter().map(|(v, _)| format!("{}::{}", e.name, v)).collect(),
+            _ => Vec::new(),
         })
         .collect();
     let mut impure: HashSet<String> = program
@@ -1777,6 +1813,7 @@ fn is_pure_builtin(name: &str) -> bool {
             | "cstr_from_string"
             | "null_ptr"
             | "ptr_is_null"
+            | "assert"
     )
 }
 
@@ -2182,9 +2219,16 @@ impl<'a> CGen<'a> {
         }
         let params_str = params.join(", ");
         let memo = self.memoizable(f);
-        let impl_name = if memo { format!("{}_impl", self.fn_c(&f.name)) } else { self.fn_c(&f.name) };
-
-        self.protos.push_str(&format!("static {} {}({});\n", ret_c, self.fn_c(&f.name), params_str));
+        let mut impl_name = if memo { format!("{}_impl", self.fn_c(&f.name)) } else { self.fn_c(&f.name) };
+        let mut params_str = params_str;
+        if self.forking {
+            impl_name.push_str("_par");
+            params.insert(0, "kr_scope* krait_s, int krait_d".to_string());
+            params_str = params.join(", ");
+            self.protos.push_str(&format!("static {} {}({});\n", ret_c, impl_name, params_str));
+        } else {
+            self.protos.push_str(&format!("static {} {}({});\n", ret_c, self.fn_c(&f.name), params_str));
+        }
         if memo {
             self.protos.push_str(&format!("static {} {}({});\n", ret_c, impl_name, params_str));
         }
@@ -2194,6 +2238,9 @@ impl<'a> CGen<'a> {
             body.push_str(&self.memo_wrapper(f, &ret_c, &params_str));
         }
         body.push_str(&format!("static {} {}({}) {{\n", ret_c, impl_name, params_str));
+        if self.forking {
+            body.push_str(&self.fork_guard(f));
+        }
 
         if self.opts.check_contracts && !f.requires.is_empty() {
             for c in &f.requires {
@@ -2335,10 +2382,7 @@ impl<'a> CGen<'a> {
         out.push_str("    {\n");
         self.push_scope();
         let outer = self.following;
-        for (i, s) in b.stmts.iter().enumerate() {
-            self.following = &b.stmts[i + 1..];
-            self.stmt_into(s, out)?;
-        }
+        self.stmts_into(&b.stmts, out)?;
         self.following = outer;
         if !crate::check::always_returns(b) {
             self.emit_scope_end(out, "        ")?;
@@ -2746,10 +2790,7 @@ impl<'a> CGen<'a> {
     fn block_into_inline(&mut self, b: &'a Block, out: &mut String) -> Result<(), String> {
         self.push_scope();
         let outer = self.following;
-        for (i, s) in b.stmts.iter().enumerate() {
-            self.following = &b.stmts[i + 1..];
-            self.stmt_into(s, out)?;
-        }
+        self.stmts_into(&b.stmts, out)?;
         self.following = outer;
         if !crate::check::always_returns(b) {
             self.emit_scope_end(out, "            ")?;
@@ -3185,7 +3226,7 @@ impl<'a> CGen<'a> {
                                 }
                                 let ret_c = self.reg.ctype(&sig.ret);
                                 let mut code = format!("static {} {}({}) {{\n", ret_c, helper, wparams.join(", "));
-                                code.push_str(&format!("    {} __r = {}({});\n", ret_c, self.fn_c(&fn_name), wargs.join(", ")));
+                                code.push_str(&format!("    {} __r = {}{});\n", ret_c, self.callee_alone(&fn_name), wargs.join(", ")));
                                 // The wrapper owns `recv` (a temporary), so it drops it.
                                 if let Some(d) = self.drop_fn(&bt)? {
                                     code.push_str(&format!("    {}(&recv);\n", d));
@@ -3220,7 +3261,7 @@ impl<'a> CGen<'a> {
                     }
                     parts.push(self.owned_expr(a, &pt)?);
                 }
-                format!("{}({})", self.fn_c(&fn_name), parts.join(", "))
+                format!("{}{})", self.callee(&fn_name), parts.join(", "))
             }
             ExprKind::Unary(op, inner) => match op {
                 UnOp::Neg => {
@@ -3948,10 +3989,10 @@ impl<'a> CGen<'a> {
                     parts.push(self.owned_expr(a, &pt)?);
                 }
                 let callee = match self.externs.get(name) {
-                    Some(symbol) => symbol.clone(),
-                    None => self.fn_c(name),
+                    Some(symbol) => format!("{}(", symbol),
+                    None => self.callee(name),
                 };
-                Ok(format!("{}({})", callee, parts.join(", ")))
+                Ok(format!("{}{})", callee, parts.join(", ")))
             }
         }
     }
@@ -4670,7 +4711,15 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
 
     /// A closure value. One for a `thread` runs once, and shares no storage
     /// that anyone could write meanwhile.
-    fn closure_expr(&mut self, cl: &'a ClosureExpr, thread: bool) -> Result<String, String> {
+    /// A closure is a function of its own, outside the tasks of this one.
+    fn closure_expr(&mut self, cl: &'a ClosureExpr, borrow: bool) -> Result<String, String> {
+        let forking = std::mem::replace(&mut self.forking, false);
+        let code = self.closure_code(cl, borrow);
+        self.forking = forking;
+        code
+    }
+
+    fn closure_code(&mut self, cl: &'a ClosureExpr, thread: bool) -> Result<String, String> {
         let id = self.closure_counter;
         self.closure_counter += 1;
 
@@ -5675,6 +5724,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
 
         // Body, generated once and reused by the worker and the serial path.
         self.in_parallel_body = true;
+        let forking = std::mem::replace(&mut self.forking, false);
         let mut body_code = String::new();
         self.push_scope();
         for s in &plan.body.stmts {
@@ -5685,6 +5735,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
         }
         self.pop_scope();
         self.in_parallel_body = false;
+        self.forking = forking;
 
         let ind = plan.ind.clone();
         let mut w = String::new();
