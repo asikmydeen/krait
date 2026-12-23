@@ -48,6 +48,7 @@ non_exhaustive E_NOT_EXHAUSTIVE
 or_pattern_bindings E_CHECK
 precondition_violated E_CONTRACT
 receiver_changed E_BORROW
+receiver_text E_BORROW
 str_consume_method E_BORROW
 str_mut_method E_BORROW
 str_outlives_string E_TYPE_MISMATCH

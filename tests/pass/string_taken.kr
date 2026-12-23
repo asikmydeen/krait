@@ -1,0 +1,14 @@
+enum E { A(String), B }
+fn mk(n: i64) -> E { if n > 0 { E::A(str_from("payload")) } else { E::B } }
+fn f(e: E) -> String { match e { E::A(s) => { return s; } E::B => { return str_from("b"); } } }
+fn g(e: E) -> String { match e { E::A(s) => { let t = str_push(s, "!"); return t; } E::B => { return str_from("b"); } } }
+fn h(e: &E) -> String { match e { E::A(s) => str_push(s, "?"), E::B => str_from("b") } }
+fn main() {
+    println(f(mk(1)), g(mk(1)), g(mk(0)));
+    let e = mk(1); println(h(&e), h(&e), g(e));
+    let xs = [str_from("p"), str_from("q")];
+    for x in xs { let y = str_push(x, "1"); println(y); }
+    let (a, b) = (str_from("l"), str_from("r")); let c = str_push(a, b); println(c, b);
+    match mk(1) { E::A(s) => { let u = s; println(u); } E::B => {} }
+    let t = (str_from("t0"), 1); let mut w = t.0; w = str_push(w, "x"); println(w, t.0);
+}

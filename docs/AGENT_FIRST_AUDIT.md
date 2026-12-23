@@ -117,7 +117,7 @@ Universal correctness and leadership on every resource are unsuitable release cr
 | `std::map` linear scan | done: hashed beyond 8 entries |
 | `benchmarks/bench.py` | done: fresh builds, medians, every output checked, separate tracks |
 | Agent skill | done: `skills/krait` |
-| Paired trial with models | not run; it costs money |
+| Paired trial with models | run on 12 small tasks, not the 60 proposed: Krait costs agents 3 to 4 times as much as Rust, with equal success. See [the results](AGENT_TRIAL.md) |
 | Proof evidence with stable IDs and an independent checker | done for contracts, invariants, array bounds and integer arithmetic: `src/proof.rs`, `krait proofs`, `tools/check_evidence.py`. Open: a formal semantics, and evidence for answers of an SMT solver |
 | Typed core, validated transformations and native translation | open |
 | Reproducible build manifest, adapter manifests | open |

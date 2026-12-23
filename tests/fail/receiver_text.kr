@@ -1,0 +1,3 @@
+struct D { text: String }
+impl D { fn add(&mut self, s: str) { self.text = str_push(self.text, s); } }
+fn main() { let mut d = D { text: str_from("abcdefghijkl") }; d.add(d.text); println(d.text); }

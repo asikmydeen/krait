@@ -24,7 +24,7 @@ This work is additive to [Krait 5a6e7b8](AGENT_FIRST_AUDIT_5a6e7b8.md). See the 
 | 08 | Metal map, hierarchical u64 sum and inclusive scan, mixed execution and optional CPU retry | CUDA and mixed device reductions, float parity and general control flow |
 | 09 | Reproducible CPU Bend baseline and native Krait scheduling comparisons | Direct adapted Bend scheduler experiment and hand-tuned shader comparison |
 | 10 | Offline calibration, explicit thresholds, worker and element limits, reporting | Cross-device placement profiles, held-out shape evaluation, hard CPU and allocator budgets |
-| 11 | Symbol queries, body edits, law gate and bounded repair | Arbitrary typed holes, editor integration, measured model trials |
+| 11 | Symbol queries, body edits, law gate and bounded repair | Arbitrary typed holes, editor integration |
 | 12 | Offline inputs, explicit native and adapter artifacts, CPU host conformance | Cross-ecosystem dependency resolution, generic binding generator and device-resident ownership |
 | 13 | Local CPU and GPU evidence plus Linux and macOS host CI workflow | Actual hosted results, formal validation, independent sessions, energy and portability reporting |
 | 14 | CUDA 12.8 Linux arm64 executable and shared library builds, missing-driver checks | Execution on NVIDIA hardware, conformance and performance testing |

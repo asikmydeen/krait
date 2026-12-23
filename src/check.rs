@@ -46,6 +46,9 @@ pub struct Checked {
     /// Index expressions of a `Vec`: their elements are in storage that copies
     /// of the `Vec` share.
     pub vec_reads: std::collections::HashSet<usize>,
+    /// Variables, by address of the expression, whose value goes elsewhere
+    /// here: nothing reads them until they get a new one.
+    pub moves: std::collections::HashSet<usize>,
     /// Pointer identity of arithmetic expressions proved not to overflow.
     pub proved_arith: std::collections::HashSet<usize>,
     pub structs: HashMap<String, Vec<(String, Type)>>,
@@ -208,6 +211,7 @@ struct FnCtx<'a> {
     /// Literals that take their type from the context they appear in.
     literal_as: HashMap<usize, Type>,
     rewrites: HashMap<usize, Rewrite>,
+    moves: std::collections::HashSet<usize>,
     vec_reads: std::collections::HashSet<usize>,
     fn_name: String,
     registry: &'a crate::mono::TraitRegistry,
@@ -951,6 +955,7 @@ impl<'a> FnCtx<'a> {
                         if self.active_borrow(name) == Some(false) {
                             self.err(e.span, format!("cannot move `{}` while it is borrowed", name));
                         }
+                        self.moves.insert(e as *const Expr as usize);
                         if let Some(info) = self.lookup_mut(name) {
                             info.moved = true;
                         }
@@ -2080,6 +2085,15 @@ impl<'a> FnCtx<'a> {
                         continue;
                     }
                     let at = self.arg_expr(a, &pt);
+                    // Text lent as `str` is not copied, so the method must not be
+                    // able to change or free it.
+                    if by_mut && at == Type::String && pt == Type::Str && overlaps(base, a) {
+                        let root = root_name(base).unwrap_or_default();
+                        self.err(
+                            a.span,
+                            format!("cannot borrow `{}` as mutable while it is also used here; pass a copy: `{}.clone()`", root, expr_source(a)),
+                        );
+                    }
                     self.unify_arg(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, fn_name));
                     types[i] = at;
                 }
@@ -3404,6 +3418,7 @@ pub fn check(
         consts: consts.clone(),
         proved_bounds: std::collections::HashSet::new(),
         vec_reads: std::collections::HashSet::new(),
+        moves: std::collections::HashSet::new(),
         proved_arith: std::collections::HashSet::new(),
         analysis: HashMap::new(),
         type_traits: registry.type_traits.clone(),
@@ -3472,6 +3487,7 @@ pub fn check(
                 locals: LocalTypes::default(),
                 literal_as: HashMap::new(),
                 rewrites: HashMap::new(),
+                moves: std::collections::HashSet::new(),
                 vec_reads: std::collections::HashSet::new(),
                 fn_name: f.name.clone(),
                 registry,
@@ -3548,6 +3564,7 @@ pub fn check(
             errors.extend(ctx.errors);
             let rewrites = ctx.rewrites;
             let vec_reads = ctx.vec_reads;
+            let moves = ctx.moves;
             closures.extend(ctx.closures);
             thread_values.extend(ctx.thread_values);
             let thread_reads = ctx.thread_reads;
@@ -3640,6 +3657,7 @@ pub fn check(
             checked.analysis.insert(f.name.clone(), std::sync::Arc::new((locals, guesses)));
             checked.rewrites.extend(rewrites);
             checked.vec_reads.extend(vec_reads);
+            checked.moves.extend(moves);
             checked.thread_reads.extend(thread_reads);
             checked.reports.extend(pending_reports);
         }
@@ -3778,6 +3796,36 @@ pub fn claim_source(e: &Expr) -> String {
 }
 
 /// Renders an expression back to source for contract reports.
+/// Whether two places may share storage: one is part of the other, as far as
+/// their fields tell. Elements of the same thing count as shared.
+fn overlaps(a: &Expr, b: &Expr) -> bool {
+    fn path<'e>(e: &'e Expr, out: &mut Vec<&'e str>) -> bool {
+        match &e.kind {
+            ExprKind::Var(n) => {
+                out.push(n);
+                true
+            }
+            // Whatever is inside an element is as good as the whole.
+            ExprKind::Field(base, f) => {
+                let exact = path(base, out);
+                if exact {
+                    out.push(f);
+                }
+                exact
+            }
+            ExprKind::Index(base, _) => {
+                path(base, out);
+                false
+            }
+            _ => false,
+        }
+    }
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    path(a, &mut x);
+    path(b, &mut y);
+    !x.is_empty() && !y.is_empty() && x.iter().zip(&y).all(|(p, q)| p == q)
+}
+
 pub fn expr_source(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Int(n) => n.to_string(),

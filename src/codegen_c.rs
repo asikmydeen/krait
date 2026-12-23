@@ -314,6 +314,13 @@ pub struct CGen<'a> {
     /// Functions with a parallel version, and whether one is being generated.
     forked: HashSet<String>,
     forking: bool,
+    /// Strings, by address of the expression, that this statement can hand over
+    /// instead of sharing: nothing reads them before they get a new value.
+    takes: HashSet<usize>,
+    /// Whether code of a closure is being generated.
+    in_closure: bool,
+    /// Parameters that `ensures` reads when the function returns.
+    kept: HashSet<String>,
 }
 
 pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<String, String> {
@@ -395,6 +402,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         in_parallel_body: false,
         forked: HashSet::new(),
         forking: false,
+        takes: HashSet::new(),
+        in_closure: false,
+        kept: HashSet::new(),
     };
 
     // Enums become a tag enum plus a struct holding a union of payloads.
@@ -2193,6 +2203,7 @@ impl<'a> CGen<'a> {
             let _ = writeln!(self.protos, "extern {} {}({});", ret, symbol, params.join(", "));
             return Ok(());
         }
+        self.kept = f.ensures.iter().flat_map(crate::range::clause_names).collect();
         if self.opts.parallel && self.opts.library.is_none() && !self.opts.memoize {
             if let Some(split) = crate::split::Split::detect(f) {
                 let name = self.fn_c(&f.name);
@@ -2397,7 +2408,10 @@ impl<'a> CGen<'a> {
         // it and dropped after it - or, on an early return, before the return.
         self.hoist_stack.push(HoistFrame::default());
         let mut body = String::new();
+        let takes = self.takes_of(s);
+        let takes = std::mem::replace(&mut self.takes, takes);
         let result = self.stmt_into_inner(s, &mut body);
+        self.takes = takes;
         let frame = self.hoist_stack.pop().unwrap();
         result?;
         for (ct, name, init) in &frame.decls {
@@ -4714,7 +4728,11 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
     /// A closure is a function of its own, outside the tasks of this one.
     fn closure_expr(&mut self, cl: &'a ClosureExpr, borrow: bool) -> Result<String, String> {
         let forking = std::mem::replace(&mut self.forking, false);
+        let outside = std::mem::replace(&mut self.in_closure, true);
+        let takes = std::mem::take(&mut self.takes);
         let code = self.closure_code(cl, borrow);
+        self.takes = takes;
+        self.in_closure = outside;
         self.forking = forking;
         code
     }
@@ -6136,6 +6154,45 @@ impl<'a> CGen<'a> {
     /// fresh owned value.
     /// Variables, struct/tuple fields and array elements are places;
     /// a `Vec` element (`v[i]`) is an owned copy returned by the buffer helper.
+    /// Which strings a statement can hand over. A string that two values share is
+    /// copied when one of them grows, so `out = str_push(out, s)` must not share.
+    fn takes_of(&self, s: &Stmt) -> HashSet<usize> {
+        fn walk<'e>(e: &'e Expr, all: &mut Vec<&'e Expr>) -> bool {
+            all.push(e);
+            // These may leave the statement half way, or read variables later.
+            !matches!(e.kind, ExprKind::Value(_) | ExprKind::Closure(_)) && e.children().into_iter().all(|x| walk(x, all))
+        }
+        let (target, value) = match &s.kind {
+            StmtKind::Assign { target, value } => (Some(target), value),
+            StmtKind::Let { init: e, .. } | StmtKind::Return(Some(e)) | StmtKind::Expr(e) | StmtKind::Give(e) => (None, e),
+            _ => return HashSet::new(),
+        };
+        let mut all = Vec::new();
+        if self.in_closure || self.in_parallel_body || !walk(value, &mut all) {
+            return HashSet::new();
+        }
+        let once = |n: &str| all.iter().filter(|e| matches!(&e.kind, ExprKind::Var(m) if m == n)).count() == 1;
+        let place = target.filter(|t| {
+            let mut e = *t;
+            while let ExprKind::Field(x, _) = &e.kind {
+                e = x;
+            }
+            matches!(&e.kind, ExprKind::Var(n) if self.local_ty(n).is_some_and(|t| self.opts.library.is_none() || !matches!(t, Type::Ref(..))) && once(n))
+        });
+        let place = place.map(crate::check::expr_source);
+        all.iter()
+            .filter(|e| match &e.kind {
+                ExprKind::Var(n) if self.checked.moves.contains(&(**e as *const Expr as usize)) => {
+                    self.local_ty(n) == Some(Type::String) && once(n) && !self.kept.contains(n)
+                }
+                _ => false,
+            } || matches!(e.kind, ExprKind::Var(_) | ExprKind::Field(..))
+                && self.type_of(e) == Type::String
+                && place.as_ref().is_some_and(|p| *p == crate::check::expr_source(e)))
+            .map(|e| *e as *const Expr as usize)
+            .collect()
+    }
+
     fn is_place_read(&self, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Var(_) => true,
@@ -6153,7 +6210,8 @@ impl<'a> CGen<'a> {
             return self.borrowed_expr(e, Some(expected));
         }
         let mut code = self.expr(e, Some(expected))?;
-        if matches!(&e.kind, ExprKind::Var(n) if n == TRY_BINDING) && self.owns(&t) {
+        let last = matches!(&e.kind, ExprKind::Var(n) if n == TRY_BINDING) || self.takes.contains(&(e as *const Expr as usize));
+        if last && self.owns(&t) {
             // Its only read, so it moves.
             let ct = self.reg.ctype(&t);
             code = format!("({{ {ct} __m = {code}; {code} = ({ct}){{0}}; __m; }})");

@@ -15,8 +15,16 @@ def case(seed):
     size = r.choice([3, 9, 20, 200])
     keys = ["", "é", "a b"] + [f"k{i}" for i in range(size)]
     model, code, want = {}, [], []
+    grow = 0.55
     for _ in range(r.randrange(5, 40 + 2 * size)):
+        # A map that shrinks again after it got its table is a case of its own.
+        if r.random() < 0.05:
+            grow = r.choice([0.1, 0.3, 0.55, 0.7])
         k, op = r.choice(keys), r.random()
+        if grow < 0.55 and op >= grow and op < 0.6 and model:
+            k, op = r.choice(list(model)), 0.6
+        elif op < grow:
+            op = 0
         if op < 0.55:
             v = r.randrange(-99, 99)
             code.append(f'm.insert(str_from("{k}"), {v});')

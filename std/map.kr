@@ -106,7 +106,7 @@ impl Map {
         self.keys.push(key);
         self.values.push(value);
         let count = self.keys.len();
-        if count <= SMALL {
+        if count <= SMALL && self.table.len() == 0 {
             return;
         }
         if count * 2 > self.table.len() {
@@ -123,12 +123,42 @@ impl Map {
         if at < 0 {
             return false;
         }
+        if self.table.len() > 0 {
+            self.leave(at);
+        }
         self.keys.remove_at(at);
         self.values.remove_at(at);
-        if self.table.len() > 0 {
-            self.index(self.table.len());
-        }
         return true;
+    }
+
+    /// Takes position `at` out of the table; those behind it move up by one.
+    fn leave(&mut self, at: i64) {
+        let mask = self.table.len() - 1;
+        let mut hole = std::map::hash(&self.keys[at]) & mask;
+        while self.table[hole] != at {
+            hole = (hole + 1) & mask;
+        }
+        // An entry that is past its own place because of this one moves back.
+        let mut slot = (hole + 1) & mask;
+        while self.table[slot] >= 0 {
+            let home = std::map::hash(&self.keys[self.table[slot]]) & mask;
+            if ((slot - home) & mask) >= ((slot - hole) & mask) {
+                self.table[hole] = self.table[slot];
+                hole = slot;
+            }
+            slot = (slot + 1) & mask;
+        }
+        self.table[hole] = -1;
+        if at == self.keys.len() - 1 {
+            return;
+        }
+        slot = 0;
+        while slot <= mask {
+            if self.table[slot] > at {
+                self.table[slot] = self.table[slot] - 1;
+            }
+            slot += 1;
+        }
     }
 
     /// A copy of all keys, in insertion order.

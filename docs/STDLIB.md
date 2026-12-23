@@ -69,7 +69,7 @@ Methods on `Vec<i64>`:
 
 | Method | Meaning |
 |---|---|
-| `sort()` | in-place insertion sort, ascending |
+| `sort()` | in-place stable merge sort, ascending |
 | `contains(x) -> bool` | whether `x` is present |
 | `index_of(x) -> i64` | first index of `x`, or -1 |
 | `remove_at(at: i64)` | remove the element at `at`, shifting the rest left |
@@ -85,7 +85,7 @@ Methods on `Vec<String>`:
 
 | Method | Meaning |
 |---|---|
-| `sort()` | in-place sort in byte order |
+| `sort()` | in-place stable merge sort, in byte order |
 | `contains(x: &String) -> bool` | whether `x` is present |
 | `remove_at(at: i64)` | remove the element at `at` |
 | `join(sep: str) -> String` | concatenate elements with `sep` between them |

@@ -577,6 +577,43 @@ fn reach<'v>(e: &Expr, env: &'v Env) -> Option<&'v Value> {
     }
 }
 
+/// Appends to the string at `place`, a variable or field of one, whose variable
+/// holds `root`; false when there is no string.
+fn append(root: &mut Value, place: &Expr, more: &str) -> bool {
+    fn at(v: &mut Value, place: &Expr, then: &mut dyn FnMut(&mut Value) -> bool) -> bool {
+        match &place.kind {
+            ExprKind::Field(base, field) => at(v, base, &mut |v| match v {
+                Value::Struct(sd) => sd.fields.iter_mut().find(|(k, _)| k == field).is_some_and(|(_, v)| through(v, then)),
+                Value::Tuple(items) => field.parse::<usize>().ok().and_then(|i| items.get_mut(i)).is_some_and(|v| through(v, then)),
+                _ => false,
+            }),
+            _ => through(v, then),
+        }
+    }
+    fn through(v: &mut Value, then: &mut dyn FnMut(&mut Value) -> bool) -> bool {
+        match v {
+            Value::Ref(cell) => through(&mut cell.borrow_mut(), then),
+            v => then(v),
+        }
+    }
+    at(root, place, &mut |v| match v {
+        Value::OwnedStr(s) => {
+            s.push_str(more);
+            true
+        }
+        _ => false,
+    })
+}
+
+/// Whether both are the same variable, or the same field of one.
+fn same_place(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (ExprKind::Var(x), ExprKind::Var(y)) => x == y,
+        (ExprKind::Field(x, f), ExprKind::Field(y, g)) => f == g && same_place(x, y),
+        _ => false,
+    }
+}
+
 pub struct Interp<'a> {
     fns: FnvMap<String, &'a FnDecl>,
     variants: FnvMap<String, String>,
@@ -896,6 +933,20 @@ impl<'a> Interp<'a> {
                 Ok(Flow::Normal)
             }
             StmtKind::Assign { target, value } => {
+                // `s = str_push(s, t)` grows `s` where it is.
+                if let ExprKind::Call(name, args) = &value.kind {
+                    if name == "str_push" && args.len() == 2 && same_place(target, &args[0]) && !self.fns.contains_key(name) && env.get(name).is_none() {
+                        let more = self.eval(&args[1], env)?;
+                        let root = root_name(target).unwrap_or_default();
+                        self.flush_pending_for(root, env)?;
+                        if let (Some(v), Some(more)) = (env.get_mut(root), str_of(&more)) {
+                            if append(v, target, more) {
+                                return Ok(Flow::Normal);
+                            }
+                        }
+                        return Err(self.err(value.span, ErrorKind::Type, "str_push expects strings".to_string()));
+                    }
+                }
                 let v = self.eval(value, env)?;
                 // Fast path for plain variables: one slot lookup instead of
                 // root_name + lookup + lvalue + lookup.

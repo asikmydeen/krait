@@ -628,6 +628,8 @@ Values of struct and array type have move semantics:
 References (`&T`, `&mut T`) borrow instead of moving: see §5.
 A `String`
 passed to a `str` parameter is a borrowed view and is not moved either.
+A method that may change its receiver cannot be given a view of the receiver's own
+text: write `d.add(d.text.clone())`.
 There are
 no explicit lifetime annotations and references cannot be returned.
 

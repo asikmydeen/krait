@@ -1,0 +1,72 @@
+// A string that nothing else can see is handed over, not shared, so appending to
+// it stays cheap. What is still read must keep its value.
+mod std;
+use std::vec::Vec;
+use std::result::Result;
+
+struct Doc { text: String, n: i64 }
+
+impl Doc {
+    fn add(&mut self, s: str) { str_push(self.text, s); self.n += 1; }
+    fn wrap(&mut self) { self.text = str_concat(str_push(self.text, "<"), str_push(str_from(">"), self.text)); }
+}
+
+fn more(s: String, t: str) -> String { str_push(s, t) }
+
+fn kept(s: String) -> String ensures { str_len(result) == str_len(s) + 1 } {
+    str_push(s, "!")
+}
+
+fn via(out: &mut String, t: str) { out = str_push(out, t); }
+
+fn tail(s: String) -> Result<String, String> {
+    if str_len(s) > 3 { return Result::Err(s); }
+    Result::Ok(str_push(s, "."))
+}
+
+fn both(s: String) -> Result<String, String> {
+    let mut out = s;
+    out = str_push(out, tail(str_from("ab"))?);
+    out = str_push(out, tail(str_from("abcd"))?);
+    Result::Ok(out)
+}
+
+fn main() {
+    let mut a = str_from("a");
+    let b = a.clone();
+    for i in 0..3 { a = more(a, int_to_str(i)); }
+    println(a, b);
+    a = str_push(a, str_slice(&b, 0, 1));
+    let c = a;
+    a = str_from("new");
+    println(a, c, kept(str_from("k")));
+    let mut d = Doc { text: str_from("d"), n: 0 };
+    let before = d.text.clone();
+    d.add("1");
+    d.wrap();
+    via(&mut d.text, "v");
+    println(d.text, before, d.n);
+    match both(str_from("x")) { Result::Ok(s) => println("ok", s), Result::Err(e) => println("err", e) }
+    let mut parts: Vec<String> = std::vec::empty();
+    let mut line = str_new();
+    for i in 0..5 {
+        line = str_push(line, int_to_str(i));
+        parts.push(line.clone());
+        if i % 2 == 1 { parts.push(line); line = str_new(); }
+    }
+    println(parts.join(","), line);
+    let f = |s: String| -> String { str_push(s, "f") };
+    println(f(str_from("x")), f(b));
+    // Copying all of it each time would take minutes.
+    let mut long = str_new();
+    let mut doc = Doc { text: str_new(), n: 0 };
+    for i in 0..400000 {
+        str_push(long, "1234567\n");
+        if i < 2000 { long = more(long, "8"); }
+        if i < 5000 { doc.add("1234567\n"); }
+    }
+    println(len(long), len(doc.text), doc.n);
+    let mut all: Vec<String> = std::vec::empty();
+    for i in 0..200000 { all.push(int_to_str(i)); }
+    println(len(all.join(" ")));
+}
