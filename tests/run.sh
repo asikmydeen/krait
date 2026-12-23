@@ -821,6 +821,18 @@ if command -v cc >/dev/null 2>&1; then
     printf 'fn at(a: &[i64; 4], x: i64) -> i64 requires { x >= 0 && x < 4 } { return a[x]; }\nfn main() { let a = [1, 2, 3, 4]; println(at(&a, arg_count() + 8)); }\n' > "$TMP/nc.kr"
     check "--no-check" "$("$BIN" run --interp --no-check "$TMP/nc.kr" 2>&1)" "$("$BIN" run --no-check "$TMP/nc.kr" 2>&1)"
 fi
+# `krait test`: both backends report the same, except where the stack ran out,
+# and one broken test does not touch the next.
+for j in "" --json; do
+    for f in tests/runner/*.kr; do
+        check "test $f $j" \
+            "$("$BIN" test --interp $j "$f" 2>&1 | grep -v 'test_deep\|:2:37'; echo "${PIPESTATUS[0]}")" \
+            "$("$BIN" test $j "$f" 2>&1 | grep -v 'test_deep\|:2:37'; echo "${PIPESTATUS[0]}")"
+    done
+done
+check "tests after a crash" "test test_after ... ok
+8 test(s), 5 failed" "$("$BIN" test tests/runner/crash_test.kr 2>&1 | tail -2)"
+
 # Without a compiler the interpreter takes over silently; with a broken one, or
 # no place for the cache, it says so.
 printf 'fn main() { println(5); }\n' > "$TMP/five.kr"

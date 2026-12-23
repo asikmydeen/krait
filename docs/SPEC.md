@@ -603,7 +603,8 @@ programs matched the host outputs. The emitted C defines `_POSIX_C_SOURCE
 `krait test [file.kr] [--json]` runs every zero-argument function whose name
 starts with `test_` (in the root module or any module). A test passes when it
 returns `true` or `()`, fails when it returns `false` or hits a runtime error
-(e.g. a failing `assert`). It prints one line per test, a summary, and exits 1
+(e.g. a failing `assert`). Tests run as native code, each in its own process, or
+in the interpreter with `--interp`. It prints one line per test, a summary, and exits 1
 if anything failed. Test files need no `main`. `--json` prints one JSON object
 per test plus a final `{"tests": N, "failed": M}`.
 

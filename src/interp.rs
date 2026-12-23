@@ -590,6 +590,9 @@ impl<'a> Interp<'a> {
 
     /// Runs a zero-argument function by name (used by `krait test`).
     pub fn run_named(&mut self, name: &str) -> Result<Value, RuntimeError> {
+        // An earlier call may have ended in the middle.
+        self.depth = 0;
+        self.fn_stack.clear();
         let decl = match self.fns.get(name) {
             Some(d) => *d,
             None => {

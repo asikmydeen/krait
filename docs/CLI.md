@@ -19,7 +19,7 @@ krait contracts [<file.kr>] [--json]
 krait fmt <file.kr> [--write]
 krait doc <file.kr> [--out <dir>]
 krait bind <header.h> [--only a,b] [--out file.kr]
-krait test [<file.kr>] [--json]       run every zero-argument `test_*` function
+krait test [<file.kr>] [--json] [--interp]  run every zero-argument `test_*` function
 krait lsp                             start the language server on stdio
 ```
 
@@ -210,12 +210,15 @@ stderr:
 
 `--only a,b` restricts to named functions; `--out file.kr` writes the result.
 
-### `krait test [<file.kr>] [--json]`
+### `krait test [<file.kr>] [--json] [--interp]`
 
 Runs every zero-argument function whose name starts with `test_` (in the root
-module or any module) in the interpreter. A test passes when it returns `true`
-or `()`, fails when it returns `false` or hits a run-time error (such as a
-failing `assert`). Test files need no `main`.
+module or any module) as cached native code, like `krait run`; `--interp`, or a
+machine without a C compiler, runs them in the interpreter. A test passes when
+it returns `true` or `()`, fails when it returns `false` or hits a run-time
+error (such as a failing `assert`). Natively each test is its own process, so
+one that crashes does not stop the rest. A failure names its place
+(`--> file:line:col`). Test files need no `main`.
 
 ```
 test test_add ... ok
@@ -224,7 +227,8 @@ test test_assert ... ok
 ```
 
 Exits 1 if anything failed. With `--json`, one object per test plus a summary
-`{"tests": N, "failed": M}`.
+`{"tests": N, "failed": M}`. A failed test also has `code`, `file`, `line` and
+`col` when a run-time error stopped it.
 
 ### `krait lsp`
 

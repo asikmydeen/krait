@@ -1,0 +1,18 @@
+// Every way a test can end; each only affects itself.
+fn deep(n: i64) -> i64 { return deep(n + 1) + 1; }
+
+fn test_prints() { println("hello"); }
+
+fn test_overflow() { let a = arg_count(); println(9223372036854775807 + a); }
+
+fn test_bounds() { let a = [1, 2]; println(a[arg_count() + 4]); }
+
+fn test_false() -> bool { return arg_count() > 100; }
+
+fn test_status() -> i64 { return 5; }
+
+fn test_quote() { assert(false, "say \"no\"\n"); }
+
+fn test_deep() { println(deep(0)); }
+
+fn test_after() -> bool { return true; }

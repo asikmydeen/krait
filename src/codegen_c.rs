@@ -26,6 +26,8 @@ pub struct COptions {
     /// Built for `krait run`, whose errors show the source line; `Some(true)`
     /// prints them as JSON.
     pub run: Option<bool>,
+    /// Built for `krait test`: functions to run, each in its own process.
+    pub tests: Option<Vec<String>>,
 }
 
 impl Default for COptions {
@@ -38,6 +40,7 @@ impl Default for COptions {
             parallel: false,
             library: None,
             run: None,
+            tests: None,
         }
     }
 }
@@ -425,33 +428,28 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     // small. C libraries may insist on the main thread, so programs that call
     // them stay on it.
     let own_stack = gen.opts.run.is_some() && !program.items.iter().any(|i| matches!(i, Item::Fn(f) if f.is_extern));
-    let call = match gen.main_ret {
-        Type::I64 | Type::I32 | Type::I8 | Type::I16 | Type::IntLit => "return (int)krait_f_main();",
-        _ => "krait_f_main(); return 0;",
+    let call = match (&gen.opts.tests, &gen.main_ret) {
+        (Some(tests), _) => {
+            let mut code = String::from("switch (krait_test) {");
+            for (i, name) in tests.iter().enumerate() {
+                let is_bool = checked.fns.get(name).is_some_and(|f| f.ret == Type::Bool);
+                let _ = write!(code, " case {}: {}{}();{}", i, if is_bool { "return " } else { "" }, c_name(name), if is_bool { "" } else { " break;" });
+            }
+            code + " } return 1;"
+        }
+        (None, Type::I64 | Type::I32 | Type::I8 | Type::I16 | Type::IntLit) => "return (int)krait_f_main();".to_string(),
+        _ => "krait_f_main(); return 0;".to_string(),
     };
     if gen.opts.library.is_none() {
         // Not inlined: its locals may need more stack than `main` has, and the
         // stack guard has to be up first.
         let _ = writeln!(out, "__attribute__((noinline)) static int krait_main(void) {{ {} }}", call);
-    }
-    if gen.opts.library.is_some() {
-    } else if own_stack {
-        let _ = writeln!(
-            out,
-            "#include <pthread.h>\n\
-             #define KRAIT_RUN_STACK ((size_t)256 << 20)\n\
-             static void* krait_main_thread(void* code) {{ krait_stack_guard(KRAIT_RUN_STACK); *(int*)code = krait_main(); return NULL; }}\n\
-             int main(int argc, char** argv) {{\n\
-             \x20   krait_argc = argc; krait_argv = argv;\n\
-             \x20   pthread_attr_t attr; pthread_t t; int code = 0;\n\
-             \x20   if (pthread_attr_init(&attr) == 0 && pthread_attr_setstacksize(&attr, KRAIT_RUN_STACK) == 0 &&\n\
-             \x20       pthread_create(&t, &attr, krait_main_thread, &code) == 0) {{ pthread_join(t, NULL); return code; }}\n\
-             \x20   krait_stack_guard(0);\n\
-             \x20   return krait_main();\n\
-             }}"
-        );
-    } else {
-        out.push_str("int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; krait_stack_guard(0); return krait_main(); }\n");
+        out.push_str(if own_stack { OWN_STACK } else { "static int krait_start(void) { krait_stack_guard(0); return krait_main(); }\n" });
+        out.push_str(if gen.opts.tests.is_some() {
+            TEST_MAIN
+        } else {
+            "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; return krait_start(); }\n"
+        });
     }
     out.push('\n');
     // Workers are referenced from the bodies below, so they come first.
@@ -520,6 +518,15 @@ fn prelude(opts: &COptions, threads: bool) -> String {
         Some(true) => s.push_str("#define KRAIT_RUN 1\n#define KRAIT_RUN_JSON 1\n"),
         Some(false) => s.push_str("#define KRAIT_RUN 1\n"),
         None => {}
+    }
+    if let Some(tests) = &opts.tests {
+        let names: Vec<String> = tests.iter().map(|t| c_string(t)).collect();
+        let _ = writeln!(
+            s,
+            "#define KRAIT_TEST 1\nstatic const char* const krait_tests[] = {{ {}{}NULL }};\nstatic int krait_test;\nenum {{ KRAIT_TEST_OK = 96, KRAIT_TEST_FAILED = 97 }};",
+            names.join(", "),
+            if names.is_empty() { "" } else { ", " }
+        );
     }
     s.push_str(
         "typedef int64_t krait_unit;\n\
@@ -614,7 +621,7 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          \x20   }\n\
          #endif\n\
          \x20   krait_report(kind, fn, msg, line);\n\
-         \x20   exit(2);\n\
+         \x20   exit(KRAIT_ERROR_EXIT);\n\
          }\n\
          __attribute__((noreturn)) static void krait_assert_fail(const char* fn, krait_str msg, int line) {\n\
          \x20   char text[1024];\n\
@@ -1001,6 +1008,55 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
     s
 }
 
+/// Runs `krait_main` on a large stack of its own.
+const OWN_STACK: &str = r#"#include <pthread.h>
+#define KRAIT_RUN_STACK ((size_t)256 << 20)
+static void* krait_main_thread(void* code) { krait_stack_guard(KRAIT_RUN_STACK); *(int*)code = krait_main(); return NULL; }
+static int krait_start(void) {
+    pthread_attr_t attr; pthread_t t; int code = 0;
+    if (pthread_attr_init(&attr) == 0 && pthread_attr_setstacksize(&attr, KRAIT_RUN_STACK) == 0 &&
+        pthread_create(&t, &attr, krait_main_thread, &code) == 0) { pthread_join(t, NULL); return code; }
+    krait_stack_guard(0);
+    return krait_main();
+}
+"#;
+
+/// Each test runs in a process of its own, so that one that crashes, runs out
+/// of stack or exits only fails itself. The child prints its result; the
+/// parent speaks up when it could not.
+const TEST_MAIN: &str = r#"
+int main(int argc, char** argv) {
+    krait_argc = argc; krait_argv = argv;
+    int count = (int)(sizeof krait_tests / sizeof krait_tests[0]) - 1, failed = 0;
+    for (krait_test = 0; krait_test < count; krait_test++) {
+        fflush(stdout);
+        pid_t pid = fork();
+        if (pid == 0) {
+            int ok = krait_start();
+            krait_test_result(ok ? NULL : "returned false");
+            fflush(stdout);
+            _exit(ok ? KRAIT_TEST_OK : KRAIT_TEST_FAILED);
+        }
+        int st = 0;
+        while (pid > 0 && waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+        if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == KRAIT_TEST_OK) continue;
+        failed++;
+        if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == KRAIT_TEST_FAILED) continue;
+        char why[96];
+        if (pid < 0) snprintf(why, sizeof why, "cannot start a process");
+        else if (WIFSIGNALED(st)) snprintf(why, sizeof why, "killed by signal %d (%s)", WTERMSIG(st), strsignal(WTERMSIG(st)));
+        else snprintf(why, sizeof why, "the process exited with status %d", WEXITSTATUS(st));
+        krait_test_result(why);
+    }
+#ifdef KRAIT_RUN_JSON
+    printf("{\"tests\":%d,\"failed\":%d}\n", count, failed);
+#else
+    printf("%d test(s), %d failed\n", count, failed);
+#endif
+    return failed ? 1 : 0;
+}
+"#;
+
 /// Prints a runtime error the way the interpreter does. `krait run` adds the
 /// source line, or prints JSON with `--json`.
 const REPORT: &str = r#"
@@ -1026,21 +1082,50 @@ static void krait_json(const char* s) {
     }
 }
 #endif
+#ifdef KRAIT_TEST
+#define KRAIT_ERROR_EXIT KRAIT_TEST_FAILED
+static void krait_test_result(const char* why) {
+#ifdef KRAIT_RUN_JSON
+    printf("{\"test\":\"%s\",\"status\":\"%s\"", krait_tests[krait_test], why ? "failed" : "ok");
+    if (why) { fputs(",\"message\":\"", stdout); krait_json(why); putchar('"'); }
+    fputs("}\n", stdout);
+#else
+    if (why) printf("test %s ... FAILED (%s)\n", krait_tests[krait_test], why);
+    else printf("test %s ... ok\n", krait_tests[krait_test]);
+#endif
+}
+#else
+#define KRAIT_ERROR_EXIT 2
+#endif
+// `fn` is NULL when the function is not known, `at` 0 when the place is not.
 static void krait_report(const char* kind, const char* fn, const char* msg, int at) {
     krait_site site = krait_sites[at];
     const char* file = krait_files[site.file];
-#ifdef KRAIT_RUN_JSON
+#if defined(KRAIT_TEST) && defined(KRAIT_RUN_JSON)
+    printf("{\"test\":\"%s\",\"status\":\"failed\",\"message\":\"", krait_tests[krait_test]);
+    if (fn) { krait_json(fn); fputs(": ", stdout); }
+    krait_json(msg);
+    printf("\",\"code\":\"%s\",\"file\":\"", krait_error_code(kind));
+    krait_json(file);
+    printf("\",\"line\":%d,\"col\":%d}\n", site.line, site.col);
+    fflush(stdout);
+#elif defined(KRAIT_TEST)
+    printf("test %s ... FAILED (%s%s%s)\n", krait_tests[krait_test], fn ? fn : "", fn ? ": " : "", msg);
+    if (at) printf("  --> %s:%d:%d\n", file, site.line, site.col);
+    fflush(stdout);
+#elif defined(KRAIT_RUN_JSON)
     fputs("{\"file\":\"", stdout);
     krait_json(file);
     printf("\",\"line\":%d,\"col\":%d,\"phase\":\"runtime\",\"code\":\"%s\",\"message\":\"", site.line, site.col, krait_error_code(kind));
-    krait_json(fn);
-    fputs(": ", stdout);
+    if (fn) { krait_json(fn); fputs(": ", stdout); }
     krait_json(msg);
     fputs("\"}\n", stdout);
     fflush(stdout);
 #else
     fflush(stdout);
-    fprintf(stderr, "runtime error[%s] (%s) in `%s`: %s\n", krait_error_code(kind), kind, fn, msg);
+    fprintf(stderr, "runtime error[%s] (%s)", krait_error_code(kind), kind);
+    if (fn) fprintf(stderr, " in `%s`", fn);
+    fprintf(stderr, ": %s\n", msg);
     if (at == 0) return;
     fprintf(stderr, "  --> %s:%d:%d\n", file, site.line, site.col);
 #ifdef KRAIT_RUN
@@ -1081,18 +1166,8 @@ static void krait_on_fault(int sig, siginfo_t* info, void* ctx) {
     uintptr_t at = (uintptr_t)info->si_addr;
     // A large local array faults well past the end, hence the wide margin.
     if (at < krait_stack_top && krait_stack_top - at < krait_stack_size + ((uintptr_t)1 << 30)) {
-        fflush(stdout);
-#ifdef KRAIT_RUN_JSON
-        fputs("{\"file\":\"", stdout);
-        krait_json(krait_files[0]);
-        fflush(stdout);
-        static const char msg[] = "\",\"line\":0,\"col\":0,\"phase\":\"runtime\",\"code\":\"E_RUNTIME_STACK\",\"message\":\"stack overflow: recursion is too deep or a local array is too large\"}\n";
-        if (write(1, msg, sizeof msg - 1) < 0) _exit(2);
-#else
-        static const char msg[] = "runtime error[E_RUNTIME_STACK] (stack): stack overflow: recursion is too deep or a local array is too large\n";
-        if (write(2, msg, sizeof msg - 1) < 0) _exit(2);
-#endif
-        _exit(2);
+        krait_report("stack", NULL, "stack overflow: recursion is too deep or a local array is too large", 0);
+        _exit(KRAIT_ERROR_EXIT);
     }
     signal(sig, SIG_DFL);
     raise(sig);

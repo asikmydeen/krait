@@ -326,7 +326,7 @@ Progress:
   against `str` literals; comparing aggregates is now a clean compile error.
 
 - `krait test [file.kr] [--json]`: discovers zero-argument `test_*` functions,
-  runs them in the interpreter, reports per-test ok/FAILED with the reason and
+  runs them natively (one process each; `--interp` for the interpreter), reports per-test ok/FAILED with the reason and
   exits non-zero on failure.
 
 - Default trait methods: a method declared with a body in a trait is inherited

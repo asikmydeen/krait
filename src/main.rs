@@ -45,7 +45,7 @@ usage:
   krait bind <header.h> [--only a,b] [--out file.kr]   emit extern fn declarations
   krait doc <file.kr> [--out <dir>]     render documentation from /// and //! comments
   krait fmt <file.kr> [--write]
-  krait test [<file.kr>] [--json]       run every zero-argument `test_*` function
+  krait test [<file.kr>] [--json] [--interp]   run every zero-argument `test_*` function
   krait check <file.kr> [--json] [--require-proved]
   krait contracts <file.kr>
 ";
@@ -307,74 +307,67 @@ fn main() -> ExitCode {
                     _ => None,
                 })
                 .collect();
+            let program_args = if positional.is_empty() { vec![file.clone()] } else { positional.clone() };
+            #[cfg(unix)]
+            if !flags.iter().any(|f| f == "--interp") {
+                if let Some(code) = run_native(&file, &args, &program_args, &program, &mut checked, Some(names.clone())) {
+                    return code;
+                }
+            }
             let opts = RunOptions::default();
+            let root = file.clone();
             let handle = std::thread::Builder::new()
                 .stack_size(512 * 1024 * 1024)
                 .spawn(move || {
+                    interp::ARGS.with(|a| *a.borrow_mut() = program_args);
                     let out = Box::new(std::io::BufWriter::new(std::io::stdout()));
                     let mut it = Interp::new(&program, &checked, opts, out);
-                    let mut results: Vec<(String, Result<bool, String>)> = Vec::new();
-                    for name in names {
-                        let r = it.run_named(&name);
-                        let outcome = match r {
-                            Ok(interp::Value::Bool(b)) => Ok(b),
-                            Ok(_) => Ok(true),
-                            Err(e) => Err(format!("{}: {}", e.fn_name, e.msg)),
+                    let mut failed = 0usize;
+                    for name in &names {
+                        let r = it.run_named(name);
+                        // What the test printed comes before its result.
+                        it.flush();
+                        let (why, place) = match r {
+                            Ok(interp::Value::Bool(false)) => ("returned false".to_string(), None),
+                            Ok(_) => {
+                                if json {
+                                    println!("{{\"test\":{},\"status\":\"ok\"}}", json_str(name));
+                                } else {
+                                    println!("test {} ... ok", name);
+                                }
+                                continue;
+                            }
+                            Err(e) => (format!("{}: {}", e.fn_name, e.msg), Some((runtime_code(&e.kind), e.span))),
                         };
-                        results.push((name, outcome));
+                        failed += 1;
+                        let at = place.map(|(code, span)| (code, span.file_name(&root), span.line, span.col));
+                        if json {
+                            let at = at
+                                .map(|(code, f, l, c)| format!(",\"code\":\"{}\",\"file\":{},\"line\":{},\"col\":{}", code, json_str(&f), l, c))
+                                .unwrap_or_default();
+                            println!("{{\"test\":{},\"status\":\"failed\",\"message\":{}{}}}", json_str(name), json_str(&why), at);
+                        } else {
+                            println!("test {} ... FAILED ({})", name, why);
+                            if let Some((_, f, l, c)) = at {
+                                println!("  --> {}:{}:{}", f, l, c);
+                            }
+                        }
                     }
-                    it.flush();
-                    results
+                    if json {
+                        println!("{{\"tests\":{},\"failed\":{}}}", names.len(), failed);
+                    } else {
+                        println!("{} test(s), {} failed", names.len(), failed);
+                    }
+                    failed
                 })
                 .expect("spawn test thread");
-            let results = match handle.join() {
-                Ok(r) => r,
+            match handle.join() {
+                Ok(0) => ExitCode::SUCCESS,
+                Ok(_) => ExitCode::from(1),
                 Err(_) => {
                     eprintln!("error: test thread panicked");
-                    return ExitCode::from(3);
+                    ExitCode::from(3)
                 }
-            };
-            let mut failed = 0usize;
-            for (name, outcome) in &results {
-                match outcome {
-                    Ok(true) => {
-                        if json {
-                            println!("{{\"test\":{},\"status\":\"ok\"}}", json_str(name));
-                        } else {
-                            println!("test {} ... ok", name);
-                        }
-                    }
-                    Ok(false) => {
-                        failed += 1;
-                        if json {
-                            println!("{{\"test\":{},\"status\":\"failed\",\"message\":\"returned false\"}}", json_str(name));
-                        } else {
-                            println!("test {} ... FAILED (returned false)", name);
-                        }
-                    }
-                    Err(msg) => {
-                        failed += 1;
-                        if json {
-                            println!("{{\"test\":{},\"status\":\"failed\",\"message\":{}}}", json_str(name), json_str(msg));
-                        } else {
-                            println!("test {} ... FAILED ({})", name, msg);
-                        }
-                    }
-                }
-            }
-            if json {
-                println!(
-                    "{{\"tests\":{},\"failed\":{}}}",
-                    results.len(),
-                    failed
-                );
-            } else {
-                println!("{} test(s), {} failed", results.len(), failed);
-            }
-            if failed == 0 {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(1)
             }
         }
         "check" => {
@@ -459,6 +452,7 @@ fn main() -> ExitCode {
                 parallel,
                 library: exports_c,
                 run: None,
+                tests: None,
             };
             let c_src = match codegen_c::generate(&program, &checked, opts) {
                 Ok(src) => src,
@@ -567,12 +561,7 @@ fn main() -> ExitCode {
             let program_args: Vec<String> = if positional.is_empty() { vec![file.clone()] } else { positional.clone() };
             #[cfg(unix)]
             if !stats && !flags.iter().any(|f| f == "--interp") {
-                if no_check {
-                    // Proofs may rest on contracts that nothing checks now.
-                    checked.proved_bounds.clear();
-                    checked.proved_arith.clear();
-                }
-                if let Some(code) = run_native(&file, &args, &program_args, &program, &checked) {
+                if let Some(code) = run_native(&file, &args, &program_args, &program, &mut checked, None) {
                     return code;
                 }
             }
@@ -670,15 +659,30 @@ fn link_libs(file: &str, args: &[String]) -> Vec<String> {
     links
 }
 
-/// Runs the program as native code, replacing this process. Returns when it
+/// Runs the program, or its `tests`, as native code, replacing this process.
+/// Returns when it
 /// has to be interpreted instead, or with the exit status of a program that
 /// can only run natively and did not build.
 #[cfg(unix)]
-fn run_native(file: &str, args: &[String], program_args: &[String], program: &ast::Program, checked: &check::Checked) -> Option<ExitCode> {
+fn run_native(
+    file: &str,
+    args: &[String],
+    program_args: &[String],
+    program: &ast::Program,
+    checked: &mut check::Checked,
+    tests: Option<Vec<String>>,
+) -> Option<ExitCode> {
+    let no_check = tests.is_none() && args.iter().any(|a| a == "--no-check");
+    if no_check {
+        // Proofs may rest on contracts that nothing checks now.
+        checked.proved_bounds.clear();
+        checked.proved_arith.clear();
+    }
     let opts = codegen_c::COptions {
-        check_contracts: !args.iter().any(|a| a == "--no-check"),
+        check_contracts: !no_check,
         source_name: file.to_string(),
         run: Some(args.iter().any(|a| a == "--json")),
+        tests,
         ..Default::default()
     };
     let c = codegen_c::generate(program, checked, opts).ok()?;
