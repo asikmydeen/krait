@@ -1,0 +1,2252 @@
+[
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 1,
+    "output": "9227465\n",
+    "wall_ms": 16.718666,
+    "cpu_ms": 15.399,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 1,
+    "output": "9227465\n",
+    "wall_ms": 25.485167,
+    "cpu_ms": 24.281999999999996,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 1,
+    "output": "9227465\n",
+    "wall_ms": 17.199875,
+    "cpu_ms": 16.133,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 2,
+    "output": "9227465\n",
+    "wall_ms": 26.931458,
+    "cpu_ms": 25.777,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 2,
+    "output": "9227465\n",
+    "wall_ms": 17.34875,
+    "cpu_ms": 16.308999999999997,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 2,
+    "output": "9227465\n",
+    "wall_ms": 17.631083,
+    "cpu_ms": 16.564,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 3,
+    "output": "9227465\n",
+    "wall_ms": 17.126583,
+    "cpu_ms": 15.987000000000002,
+    "rss_bytes": 1654784,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 3,
+    "output": "9227465\n",
+    "wall_ms": 17.2555,
+    "cpu_ms": 15.888,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 3,
+    "output": "9227465\n",
+    "wall_ms": 25.813875,
+    "cpu_ms": 24.605999999999998,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 4,
+    "output": "9227465\n",
+    "wall_ms": 16.83775,
+    "cpu_ms": 15.77,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 4,
+    "output": "9227465\n",
+    "wall_ms": 17.714542,
+    "cpu_ms": 16.358999999999998,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 4,
+    "output": "9227465\n",
+    "wall_ms": 23.434875,
+    "cpu_ms": 22.075999999999997,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 5,
+    "output": "9227465\n",
+    "wall_ms": 17.113917,
+    "cpu_ms": 15.979999999999997,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 5,
+    "output": "9227465\n",
+    "wall_ms": 17.43775,
+    "cpu_ms": 16.31,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 5,
+    "output": "9227465\n",
+    "wall_ms": 25.815833,
+    "cpu_ms": 24.866,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 6,
+    "output": "9227465\n",
+    "wall_ms": 16.432708,
+    "cpu_ms": 15.401,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 6,
+    "output": "9227465\n",
+    "wall_ms": 25.265959,
+    "cpu_ms": 24.328999999999997,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 6,
+    "output": "9227465\n",
+    "wall_ms": 16.641875,
+    "cpu_ms": 15.722999999999997,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 7,
+    "output": "9227465\n",
+    "wall_ms": 25.333667,
+    "cpu_ms": 24.375,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 7,
+    "output": "9227465\n",
+    "wall_ms": 16.580541,
+    "cpu_ms": 15.443,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 7,
+    "output": "9227465\n",
+    "wall_ms": 16.6935,
+    "cpu_ms": 15.748999999999999,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 8,
+    "output": "9227465\n",
+    "wall_ms": 16.330584,
+    "cpu_ms": 15.279,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 8,
+    "output": "9227465\n",
+    "wall_ms": 18.033667,
+    "cpu_ms": 16.869000000000003,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 8,
+    "output": "9227465\n",
+    "wall_ms": 24.411792,
+    "cpu_ms": 23.157999999999998,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 9,
+    "output": "9227465\n",
+    "wall_ms": 17.563791,
+    "cpu_ms": 16.383,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 9,
+    "output": "9227465\n",
+    "wall_ms": 17.083791,
+    "cpu_ms": 15.698,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 9,
+    "output": "9227465\n",
+    "wall_ms": 24.044709,
+    "cpu_ms": 23.016,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 10,
+    "output": "9227465\n",
+    "wall_ms": 17.00825,
+    "cpu_ms": 15.813999999999998,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 10,
+    "output": "9227465\n",
+    "wall_ms": 16.688292,
+    "cpu_ms": 15.66,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 10,
+    "output": "9227465\n",
+    "wall_ms": 24.624583,
+    "cpu_ms": 23.38,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 11,
+    "output": "9227465\n",
+    "wall_ms": 25.487917,
+    "cpu_ms": 24.342999999999996,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 11,
+    "output": "9227465\n",
+    "wall_ms": 18.102,
+    "cpu_ms": 16.884,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 11,
+    "output": "9227465\n",
+    "wall_ms": 16.969333,
+    "cpu_ms": 15.761000000000001,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 12,
+    "output": "9227465\n",
+    "wall_ms": 25.932292,
+    "cpu_ms": 24.787999999999997,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 12,
+    "output": "9227465\n",
+    "wall_ms": 17.39525,
+    "cpu_ms": 16.482,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 12,
+    "output": "9227465\n",
+    "wall_ms": 18.007375,
+    "cpu_ms": 16.763,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 13,
+    "output": "9227465\n",
+    "wall_ms": 17.456791,
+    "cpu_ms": 16.124,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 13,
+    "output": "9227465\n",
+    "wall_ms": 16.266709,
+    "cpu_ms": 15.300999999999998,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 13,
+    "output": "9227465\n",
+    "wall_ms": 25.361333,
+    "cpu_ms": 24.005,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 14,
+    "output": "9227465\n",
+    "wall_ms": 16.897583,
+    "cpu_ms": 15.761000000000001,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 14,
+    "output": "9227465\n",
+    "wall_ms": 16.407792,
+    "cpu_ms": 15.358,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 14,
+    "output": "9227465\n",
+    "wall_ms": 24.744292,
+    "cpu_ms": 23.624,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "Rust",
+    "trial": 15,
+    "output": "9227465\n",
+    "wall_ms": 17.061125,
+    "cpu_ms": 15.965,
+    "rss_bytes": 1884160,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "fib",
+    "language": "Krait",
+    "trial": 15,
+    "output": "9227465\n",
+    "wall_ms": 25.271667,
+    "cpu_ms": 24.316,
+    "rss_bytes": 1687552,
+    "file_bytes": 34456
+  },
+  {
+    "kernel": "fib",
+    "language": "C",
+    "trial": 15,
+    "output": "9227465\n",
+    "wall_ms": 16.81175,
+    "cpu_ms": 15.754999999999999,
+    "rss_bytes": 1671168,
+    "file_bytes": 33440
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 1,
+    "output": "227699\n",
+    "wall_ms": 68.637375,
+    "cpu_ms": 67.32199999999999,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 1,
+    "output": "227699\n",
+    "wall_ms": 70.268167,
+    "cpu_ms": 69.272,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 1,
+    "output": "227699\n",
+    "wall_ms": 72.07725,
+    "cpu_ms": 70.97,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 2,
+    "output": "227699\n",
+    "wall_ms": 68.903583,
+    "cpu_ms": 67.677,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 2,
+    "output": "227699\n",
+    "wall_ms": 72.6425,
+    "cpu_ms": 71.213,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 2,
+    "output": "227699\n",
+    "wall_ms": 70.883958,
+    "cpu_ms": 69.67399999999999,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 3,
+    "output": "227699\n",
+    "wall_ms": 71.921375,
+    "cpu_ms": 70.747,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 3,
+    "output": "227699\n",
+    "wall_ms": 70.306166,
+    "cpu_ms": 69.13999999999999,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 3,
+    "output": "227699\n",
+    "wall_ms": 68.910834,
+    "cpu_ms": 67.722,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 4,
+    "output": "227699\n",
+    "wall_ms": 68.567542,
+    "cpu_ms": 67.422,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 4,
+    "output": "227699\n",
+    "wall_ms": 69.84675,
+    "cpu_ms": 68.83,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 4,
+    "output": "227699\n",
+    "wall_ms": 69.814167,
+    "cpu_ms": 68.36099999999999,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 5,
+    "output": "227699\n",
+    "wall_ms": 69.007,
+    "cpu_ms": 67.883,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 5,
+    "output": "227699\n",
+    "wall_ms": 71.747083,
+    "cpu_ms": 70.27499999999999,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 5,
+    "output": "227699\n",
+    "wall_ms": 70.395334,
+    "cpu_ms": 69.34400000000001,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 6,
+    "output": "227699\n",
+    "wall_ms": 71.71475,
+    "cpu_ms": 70.589,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 6,
+    "output": "227699\n",
+    "wall_ms": 72.025417,
+    "cpu_ms": 70.635,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 6,
+    "output": "227699\n",
+    "wall_ms": 70.714125,
+    "cpu_ms": 69.645,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 7,
+    "output": "227699\n",
+    "wall_ms": 68.844375,
+    "cpu_ms": 67.84799999999998,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 7,
+    "output": "227699\n",
+    "wall_ms": 72.075375,
+    "cpu_ms": 70.84,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 7,
+    "output": "227699\n",
+    "wall_ms": 69.175667,
+    "cpu_ms": 67.878,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 8,
+    "output": "227699\n",
+    "wall_ms": 71.879708,
+    "cpu_ms": 70.92499999999998,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 8,
+    "output": "227699\n",
+    "wall_ms": 70.321958,
+    "cpu_ms": 69.02,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 8,
+    "output": "227699\n",
+    "wall_ms": 69.866541,
+    "cpu_ms": 68.85999999999999,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 9,
+    "output": "227699\n",
+    "wall_ms": 71.942417,
+    "cpu_ms": 70.714,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 9,
+    "output": "227699\n",
+    "wall_ms": 71.321833,
+    "cpu_ms": 69.98499999999999,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 9,
+    "output": "227699\n",
+    "wall_ms": 69.526125,
+    "cpu_ms": 68.024,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 10,
+    "output": "227699\n",
+    "wall_ms": 74.677625,
+    "cpu_ms": 73.42699999999999,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 10,
+    "output": "227699\n",
+    "wall_ms": 71.25775,
+    "cpu_ms": 70.123,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 10,
+    "output": "227699\n",
+    "wall_ms": 71.825875,
+    "cpu_ms": 70.863,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 11,
+    "output": "227699\n",
+    "wall_ms": 71.876917,
+    "cpu_ms": 70.882,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 11,
+    "output": "227699\n",
+    "wall_ms": 71.481833,
+    "cpu_ms": 70.18900000000001,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 11,
+    "output": "227699\n",
+    "wall_ms": 71.836666,
+    "cpu_ms": 70.712,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 12,
+    "output": "227699\n",
+    "wall_ms": 69.816417,
+    "cpu_ms": 68.484,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 12,
+    "output": "227699\n",
+    "wall_ms": 71.596875,
+    "cpu_ms": 70.473,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 12,
+    "output": "227699\n",
+    "wall_ms": 71.178583,
+    "cpu_ms": 70.081,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 13,
+    "output": "227699\n",
+    "wall_ms": 71.384125,
+    "cpu_ms": 70.268,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 13,
+    "output": "227699\n",
+    "wall_ms": 73.824791,
+    "cpu_ms": 72.691,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 13,
+    "output": "227699\n",
+    "wall_ms": 71.666792,
+    "cpu_ms": 70.506,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 14,
+    "output": "227699\n",
+    "wall_ms": 72.072584,
+    "cpu_ms": 70.84800000000001,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 14,
+    "output": "227699\n",
+    "wall_ms": 71.992833,
+    "cpu_ms": 70.80499999999999,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 14,
+    "output": "227699\n",
+    "wall_ms": 72.410584,
+    "cpu_ms": 71.41199999999999,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Rust",
+    "trial": 15,
+    "output": "227699\n",
+    "wall_ms": 73.11325,
+    "cpu_ms": 71.681,
+    "rss_bytes": 1884160,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "Krait",
+    "trial": 15,
+    "output": "227699\n",
+    "wall_ms": 73.17575,
+    "cpu_ms": 72.09599999999999,
+    "rss_bytes": 1703936,
+    "file_bytes": 34280
+  },
+  {
+    "kernel": "loop_sum",
+    "language": "C",
+    "trial": 15,
+    "output": "227699\n",
+    "wall_ms": 71.75075,
+    "cpu_ms": 70.53499999999998,
+    "rss_bytes": 1671168,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 1,
+    "output": "283146\n",
+    "wall_ms": 9.816542,
+    "cpu_ms": 8.813999999999998,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 1,
+    "output": "283146\n",
+    "wall_ms": 10.171584,
+    "cpu_ms": 8.981,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 1,
+    "output": "283146\n",
+    "wall_ms": 9.15175,
+    "cpu_ms": 8.123,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 2,
+    "output": "283146\n",
+    "wall_ms": 9.496833,
+    "cpu_ms": 8.403,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 2,
+    "output": "283146\n",
+    "wall_ms": 9.8155,
+    "cpu_ms": 8.812000000000001,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 2,
+    "output": "283146\n",
+    "wall_ms": 10.451,
+    "cpu_ms": 9.286999999999999,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 3,
+    "output": "283146\n",
+    "wall_ms": 8.977292,
+    "cpu_ms": 8.001999999999999,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 3,
+    "output": "283146\n",
+    "wall_ms": 10.182542,
+    "cpu_ms": 9.158,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 3,
+    "output": "283146\n",
+    "wall_ms": 10.728083,
+    "cpu_ms": 9.444,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 4,
+    "output": "283146\n",
+    "wall_ms": 10.158208,
+    "cpu_ms": 9.044,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 4,
+    "output": "283146\n",
+    "wall_ms": 10.010959,
+    "cpu_ms": 9.017,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 4,
+    "output": "283146\n",
+    "wall_ms": 10.440708,
+    "cpu_ms": 9.269,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 5,
+    "output": "283146\n",
+    "wall_ms": 9.267625,
+    "cpu_ms": 8.246,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 5,
+    "output": "283146\n",
+    "wall_ms": 10.440667,
+    "cpu_ms": 9.252,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 5,
+    "output": "283146\n",
+    "wall_ms": 11.082458,
+    "cpu_ms": 9.62,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 6,
+    "output": "283146\n",
+    "wall_ms": 10.075541,
+    "cpu_ms": 9.046,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 6,
+    "output": "283146\n",
+    "wall_ms": 10.604209,
+    "cpu_ms": 9.177,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 6,
+    "output": "283146\n",
+    "wall_ms": 10.208958,
+    "cpu_ms": 9.22,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 7,
+    "output": "283146\n",
+    "wall_ms": 10.477042,
+    "cpu_ms": 9.402,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 7,
+    "output": "283146\n",
+    "wall_ms": 9.589584,
+    "cpu_ms": 8.418999999999999,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 7,
+    "output": "283146\n",
+    "wall_ms": 10.478875,
+    "cpu_ms": 9.266,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 8,
+    "output": "283146\n",
+    "wall_ms": 10.157583,
+    "cpu_ms": 8.924999999999999,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 8,
+    "output": "283146\n",
+    "wall_ms": 10.035625,
+    "cpu_ms": 8.875999999999998,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 8,
+    "output": "283146\n",
+    "wall_ms": 9.6145,
+    "cpu_ms": 8.543999999999999,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 9,
+    "output": "283146\n",
+    "wall_ms": 10.293042,
+    "cpu_ms": 9.071,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 9,
+    "output": "283146\n",
+    "wall_ms": 10.08925,
+    "cpu_ms": 9.159,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 9,
+    "output": "283146\n",
+    "wall_ms": 8.869708,
+    "cpu_ms": 7.887,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 10,
+    "output": "283146\n",
+    "wall_ms": 9.911209,
+    "cpu_ms": 8.819,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 10,
+    "output": "283146\n",
+    "wall_ms": 10.231916,
+    "cpu_ms": 9.328999999999999,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 10,
+    "output": "283146\n",
+    "wall_ms": 9.431625,
+    "cpu_ms": 8.204999999999998,
+    "rss_bytes": 5652480,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 11,
+    "output": "283146\n",
+    "wall_ms": 10.4135,
+    "cpu_ms": 9.311,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 11,
+    "output": "283146\n",
+    "wall_ms": 10.055042,
+    "cpu_ms": 8.814,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 11,
+    "output": "283146\n",
+    "wall_ms": 10.352916,
+    "cpu_ms": 8.916,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 12,
+    "output": "283146\n",
+    "wall_ms": 11.792625,
+    "cpu_ms": 10.657,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 12,
+    "output": "283146\n",
+    "wall_ms": 9.015625,
+    "cpu_ms": 7.967999999999999,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 12,
+    "output": "283146\n",
+    "wall_ms": 10.244083,
+    "cpu_ms": 9.203,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 13,
+    "output": "283146\n",
+    "wall_ms": 10.366,
+    "cpu_ms": 9.044,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 13,
+    "output": "283146\n",
+    "wall_ms": 10.084792,
+    "cpu_ms": 8.995999999999999,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 13,
+    "output": "283146\n",
+    "wall_ms": 9.630458,
+    "cpu_ms": 8.507000000000001,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 14,
+    "output": "283146\n",
+    "wall_ms": 10.31975,
+    "cpu_ms": 9.27,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 14,
+    "output": "283146\n",
+    "wall_ms": 9.280041,
+    "cpu_ms": 7.844,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 14,
+    "output": "283146\n",
+    "wall_ms": 9.5755,
+    "cpu_ms": 8.591,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "sieve",
+    "language": "Rust",
+    "trial": 15,
+    "output": "283146\n",
+    "wall_ms": 9.798333,
+    "cpu_ms": 8.803999999999998,
+    "rss_bytes": 5914624,
+    "file_bytes": 472264
+  },
+  {
+    "kernel": "sieve",
+    "language": "Krait",
+    "trial": 15,
+    "output": "283146\n",
+    "wall_ms": 9.714917,
+    "cpu_ms": 8.461,
+    "rss_bytes": 5668864,
+    "file_bytes": 34664
+  },
+  {
+    "kernel": "sieve",
+    "language": "C",
+    "trial": 15,
+    "output": "283146\n",
+    "wall_ms": 9.944333,
+    "cpu_ms": 9.002999999999998,
+    "rss_bytes": 5685248,
+    "file_bytes": 33488
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 1,
+    "output": "4343929\n",
+    "wall_ms": 9.774416,
+    "cpu_ms": 8.767,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 1,
+    "output": "4343929\n",
+    "wall_ms": 7.40325,
+    "cpu_ms": 6.478999999999999,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 1,
+    "output": "4343929\n",
+    "wall_ms": 7.503583,
+    "cpu_ms": 6.609999999999999,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 2,
+    "output": "4343929\n",
+    "wall_ms": 7.154958,
+    "cpu_ms": 6.208,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 2,
+    "output": "4343929\n",
+    "wall_ms": 7.208833,
+    "cpu_ms": 6.2829999999999995,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 2,
+    "output": "4343929\n",
+    "wall_ms": 9.531125,
+    "cpu_ms": 8.329999999999998,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 3,
+    "output": "4343929\n",
+    "wall_ms": 7.415917,
+    "cpu_ms": 6.4799999999999995,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 3,
+    "output": "4343929\n",
+    "wall_ms": 9.356667,
+    "cpu_ms": 8.338999999999999,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 3,
+    "output": "4343929\n",
+    "wall_ms": 7.375625,
+    "cpu_ms": 6.4639999999999995,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 4,
+    "output": "4343929\n",
+    "wall_ms": 7.62,
+    "cpu_ms": 6.683,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 4,
+    "output": "4343929\n",
+    "wall_ms": 9.045542,
+    "cpu_ms": 8.079999999999998,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 4,
+    "output": "4343929\n",
+    "wall_ms": 7.328417,
+    "cpu_ms": 6.186000000000001,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 5,
+    "output": "4343929\n",
+    "wall_ms": 7.286667,
+    "cpu_ms": 6.173,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 5,
+    "output": "4343929\n",
+    "wall_ms": 9.350416,
+    "cpu_ms": 8.215,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 5,
+    "output": "4343929\n",
+    "wall_ms": 7.312125,
+    "cpu_ms": 6.4399999999999995,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 6,
+    "output": "4343929\n",
+    "wall_ms": 7.875625,
+    "cpu_ms": 6.843,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 6,
+    "output": "4343929\n",
+    "wall_ms": 9.185292,
+    "cpu_ms": 8.113,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 6,
+    "output": "4343929\n",
+    "wall_ms": 7.395209,
+    "cpu_ms": 6.201,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 7,
+    "output": "4343929\n",
+    "wall_ms": 7.571834,
+    "cpu_ms": 6.481,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 7,
+    "output": "4343929\n",
+    "wall_ms": 7.374125,
+    "cpu_ms": 6.390999999999999,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 7,
+    "output": "4343929\n",
+    "wall_ms": 9.231833,
+    "cpu_ms": 8.01,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 8,
+    "output": "4343929\n",
+    "wall_ms": 8.956458,
+    "cpu_ms": 7.972999999999999,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 8,
+    "output": "4343929\n",
+    "wall_ms": 7.540417,
+    "cpu_ms": 6.3889999999999985,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 8,
+    "output": "4343929\n",
+    "wall_ms": 7.313167,
+    "cpu_ms": 6.346,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 9,
+    "output": "4343929\n",
+    "wall_ms": 7.464416,
+    "cpu_ms": 6.473,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 9,
+    "output": "4343929\n",
+    "wall_ms": 7.049375,
+    "cpu_ms": 6.002999999999999,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 9,
+    "output": "4343929\n",
+    "wall_ms": 9.70325,
+    "cpu_ms": 8.719,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 10,
+    "output": "4343929\n",
+    "wall_ms": 7.1585,
+    "cpu_ms": 6.119,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 10,
+    "output": "4343929\n",
+    "wall_ms": 9.117667,
+    "cpu_ms": 8.074,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 10,
+    "output": "4343929\n",
+    "wall_ms": 7.377292,
+    "cpu_ms": 6.334,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 11,
+    "output": "4343929\n",
+    "wall_ms": 9.231667,
+    "cpu_ms": 8.022,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 11,
+    "output": "4343929\n",
+    "wall_ms": 9.072667,
+    "cpu_ms": 7.935,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 11,
+    "output": "4343929\n",
+    "wall_ms": 7.7645,
+    "cpu_ms": 6.592,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 12,
+    "output": "4343929\n",
+    "wall_ms": 8.999584,
+    "cpu_ms": 8.136,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 12,
+    "output": "4343929\n",
+    "wall_ms": 7.491709,
+    "cpu_ms": 6.406000000000001,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 12,
+    "output": "4343929\n",
+    "wall_ms": 7.398375,
+    "cpu_ms": 6.446999999999999,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 13,
+    "output": "4343929\n",
+    "wall_ms": 7.384208,
+    "cpu_ms": 6.338,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 13,
+    "output": "4343929\n",
+    "wall_ms": 9.880041,
+    "cpu_ms": 8.815,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 13,
+    "output": "4343929\n",
+    "wall_ms": 7.594459,
+    "cpu_ms": 6.403,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 14,
+    "output": "4343929\n",
+    "wall_ms": 7.131417,
+    "cpu_ms": 6.143,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 14,
+    "output": "4343929\n",
+    "wall_ms": 7.581292,
+    "cpu_ms": 6.348000000000001,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 14,
+    "output": "4343929\n",
+    "wall_ms": 9.197834,
+    "cpu_ms": 8.075000000000001,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "C",
+    "trial": 15,
+    "output": "4343929\n",
+    "wall_ms": 7.057875,
+    "cpu_ms": 6.069,
+    "rss_bytes": 1654784,
+    "file_bytes": 33424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Krait",
+    "trial": 15,
+    "output": "4343929\n",
+    "wall_ms": 7.357667,
+    "cpu_ms": 6.233,
+    "rss_bytes": 1687552,
+    "file_bytes": 34424
+  },
+  {
+    "kernel": "mandelbrot",
+    "language": "Rust",
+    "trial": 15,
+    "output": "4343929\n",
+    "wall_ms": 9.139041,
+    "cpu_ms": 8.142999999999999,
+    "rss_bytes": 1867776,
+    "file_bytes": 472200
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 1,
+    "output": "499994016\n",
+    "wall_ms": 3.507084,
+    "cpu_ms": 2.2680000000000002,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 1,
+    "output": "499994016\n",
+    "wall_ms": 4.310875,
+    "cpu_ms": 3.2239999999999998,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 1,
+    "output": "499994016\n",
+    "wall_ms": 4.152666,
+    "cpu_ms": 3.1580000000000004,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 2,
+    "output": "499994016\n",
+    "wall_ms": 4.028167,
+    "cpu_ms": 3.016,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 2,
+    "output": "499994016\n",
+    "wall_ms": 3.104084,
+    "cpu_ms": 2.0289999999999995,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 2,
+    "output": "499994016\n",
+    "wall_ms": 3.936792,
+    "cpu_ms": 3.0730000000000004,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 3,
+    "output": "499994016\n",
+    "wall_ms": 3.997875,
+    "cpu_ms": 2.969,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 3,
+    "output": "499994016\n",
+    "wall_ms": 2.984834,
+    "cpu_ms": 1.9529999999999998,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 3,
+    "output": "499994016\n",
+    "wall_ms": 5.017584,
+    "cpu_ms": 4.007000000000001,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 4,
+    "output": "499994016\n",
+    "wall_ms": 4.388792,
+    "cpu_ms": 3.368,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 4,
+    "output": "499994016\n",
+    "wall_ms": 2.946666,
+    "cpu_ms": 1.9819999999999998,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 4,
+    "output": "499994016\n",
+    "wall_ms": 5.749625,
+    "cpu_ms": 4.617,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 5,
+    "output": "499994016\n",
+    "wall_ms": 4.526083,
+    "cpu_ms": 3.2750000000000004,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 5,
+    "output": "499994016\n",
+    "wall_ms": 3.164167,
+    "cpu_ms": 2.111,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 5,
+    "output": "499994016\n",
+    "wall_ms": 3.8425,
+    "cpu_ms": 2.947,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 6,
+    "output": "499994016\n",
+    "wall_ms": 4.159166,
+    "cpu_ms": 3.13,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 6,
+    "output": "499994016\n",
+    "wall_ms": 4.796083,
+    "cpu_ms": 3.5319999999999996,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 6,
+    "output": "499994016\n",
+    "wall_ms": 3.288,
+    "cpu_ms": 2.162,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 7,
+    "output": "499994016\n",
+    "wall_ms": 3.064958,
+    "cpu_ms": 2.086,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 7,
+    "output": "499994016\n",
+    "wall_ms": 4.097459,
+    "cpu_ms": 3.026,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 7,
+    "output": "499994016\n",
+    "wall_ms": 4.37175,
+    "cpu_ms": 3.156,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 8,
+    "output": "499994016\n",
+    "wall_ms": 2.90825,
+    "cpu_ms": 2.0229999999999997,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 8,
+    "output": "499994016\n",
+    "wall_ms": 4.248208,
+    "cpu_ms": 3.247,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 8,
+    "output": "499994016\n",
+    "wall_ms": 4.483916,
+    "cpu_ms": 3.3609999999999993,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 9,
+    "output": "499994016\n",
+    "wall_ms": 5.595875,
+    "cpu_ms": 3.5839999999999996,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 9,
+    "output": "499994016\n",
+    "wall_ms": 2.931333,
+    "cpu_ms": 2.034,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 9,
+    "output": "499994016\n",
+    "wall_ms": 4.092083,
+    "cpu_ms": 3.128,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 10,
+    "output": "499994016\n",
+    "wall_ms": 2.99625,
+    "cpu_ms": 1.9789999999999999,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 10,
+    "output": "499994016\n",
+    "wall_ms": 3.88325,
+    "cpu_ms": 2.9829999999999997,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 10,
+    "output": "499994016\n",
+    "wall_ms": 4.074916,
+    "cpu_ms": 3.0549999999999997,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 11,
+    "output": "499994016\n",
+    "wall_ms": 3.212125,
+    "cpu_ms": 2.0869999999999997,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 11,
+    "output": "499994016\n",
+    "wall_ms": 3.830667,
+    "cpu_ms": 2.871,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 11,
+    "output": "499994016\n",
+    "wall_ms": 4.116,
+    "cpu_ms": 3.1670000000000003,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 12,
+    "output": "499994016\n",
+    "wall_ms": 4.0945,
+    "cpu_ms": 3.129,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 12,
+    "output": "499994016\n",
+    "wall_ms": 3.060458,
+    "cpu_ms": 2.041,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 12,
+    "output": "499994016\n",
+    "wall_ms": 4.552084,
+    "cpu_ms": 3.2239999999999998,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 13,
+    "output": "499994016\n",
+    "wall_ms": 3.99525,
+    "cpu_ms": 3.09,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 13,
+    "output": "499994016\n",
+    "wall_ms": 2.97325,
+    "cpu_ms": 2.037,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 13,
+    "output": "499994016\n",
+    "wall_ms": 4.024042,
+    "cpu_ms": 3.0109999999999997,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 14,
+    "output": "499994016\n",
+    "wall_ms": 3.295791,
+    "cpu_ms": 2.2569999999999997,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 14,
+    "output": "499994016\n",
+    "wall_ms": 4.390416,
+    "cpu_ms": 3.2049999999999996,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 14,
+    "output": "499994016\n",
+    "wall_ms": 4.554417,
+    "cpu_ms": 3.2179999999999995,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  },
+  {
+    "kernel": "bytes",
+    "language": "C",
+    "trial": 15,
+    "output": "499994016\n",
+    "wall_ms": 3.239833,
+    "cpu_ms": 2.109,
+    "rss_bytes": 5701632,
+    "file_bytes": 33504
+  },
+  {
+    "kernel": "bytes",
+    "language": "Krait",
+    "trial": 15,
+    "output": "499994016\n",
+    "wall_ms": 4.065667,
+    "cpu_ms": 3.0239999999999996,
+    "rss_bytes": 5718016,
+    "file_bytes": 34632
+  },
+  {
+    "kernel": "bytes",
+    "language": "Rust",
+    "trial": 15,
+    "output": "499994016\n",
+    "wall_ms": 4.026916,
+    "cpu_ms": 3.038,
+    "rss_bytes": 5914624,
+    "file_bytes": 472216
+  }
+]
