@@ -1,0 +1,1 @@
+mod std; struct P { x: i64 } fn bump(x: &mut i64) { x += 1; } fn mk() -> std::vec::Vec<P> { let mut v = std::vec::new<P>(1, P { x: 1 }); v.push(P { x: 2 }); v } fn two(x: &mut i64, y: i64) { x += y; } fn main() { let mut v = mk(); two(&mut v[0].x, v[0].x); }

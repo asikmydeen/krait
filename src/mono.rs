@@ -516,6 +516,11 @@ impl<'a> Mono<'a> {
             }
             Type::Array(el, _) => self.mono_type(el),
             Type::Ref(inner, _) => self.mono_type(inner),
+            Type::Tuple(items) => {
+                for t in items {
+                    self.mono_type(t);
+                }
+            }
             Type::Fn(params, ret) => {
                 for p in params {
                     self.mono_type(p);

@@ -1318,7 +1318,7 @@ impl<'a> Interp<'a> {
                             return Err(self.err(
                                 e.span,
                                 ErrorKind::Bounds,
-                                format!("index {} out of bounds for array of length {}", i, items.len()),
+                                format!("index {} out of bounds for buffer of length {}", i, items.len()),
                             ));
                         }
                         return Ok(items[i as usize].clone());
@@ -1348,7 +1348,7 @@ impl<'a> Interp<'a> {
                         return Err(self.err(
                             e.span,
                             ErrorKind::Bounds,
-                            format!("index {} out of bounds for array of length {}", i, items.len()),
+                            format!("index {} out of bounds for buffer of length {}", i, items.len()),
                         ));
                     }
                     return Ok(items[i as usize].clone());
@@ -2109,11 +2109,8 @@ impl<'a> Interp<'a> {
                 let i = i
                     .as_int()
                     .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
-                if i < 0 {
-                    return Err(self.err(e.span, ErrorKind::Bounds, format!("negative index {}", i)));
-                }
                 let mut steps = self.path_steps(base, env)?;
-                steps.push(Step::Index(i as usize));
+                steps.push(Step::Index(i, e.span));
                 Ok(steps)
             }
             _ => Err(self.err(e.span, ErrorKind::Type, "invalid assignment target".to_string())),
@@ -2181,7 +2178,7 @@ impl<'a> Interp<'a> {
                     return Err(self.err(
                         target.span,
                         ErrorKind::Bounds,
-                        format!("index {} out of bounds for array of length {}", i, items.len()),
+                        format!("index {} out of bounds for buffer of length {}", i, items.len()),
                     ));
                 }
                 items[i as usize] = value;
@@ -2198,6 +2195,15 @@ impl<'a> Interp<'a> {
         };
         match cell {
             None => {
+                if !self.is_place(target, env) {
+                    // Inside an element of a `Vec`.
+                    let steps = self.path_steps(target, env)?;
+                    self.flush_pending_for(root, env)?;
+                    return match env.get_mut(root) {
+                        Some(v) => self.apply_steps(v, &steps, value, target.span),
+                        None => Err(self.err(target.span, ErrorKind::Type, format!("unknown variable `{}`", root))),
+                    };
+                }
                 let place = self.lvalue(target, env)?;
                 if let Value::Ref(inner) = place {
                     let inner = inner.clone();
@@ -2232,6 +2238,10 @@ impl<'a> Interp<'a> {
                 Ok(())
             }
             Some(Step::Field(f)) => match cur {
+                Value::Tuple(items) => match f.parse::<usize>().ok().and_then(|i| items.get_mut(i)) {
+                    Some(v) => self.apply_steps(v, &steps[1..], value, span),
+                    None => Err(self.err(span, ErrorKind::Type, format!("tuple has no field `{}`", f))),
+                },
                 Value::Struct(sd) => match sd.fields.iter_mut().find(|(k, _)| k == f) {
                     Some((_, v)) => self.apply_steps(v, &steps[1..], value, span),
                     None => Err(self.err(span, ErrorKind::Type, format!("no field `{}`", f))),
@@ -2242,11 +2252,24 @@ impl<'a> Interp<'a> {
                     format!("cannot access field `{}` on {}", f, other.type_name()),
                 )),
             },
-            Some(Step::Index(i)) => match cur {
-                Value::Array(items) => match items.get_mut(*i) {
+            Some(Step::Index(i, at)) if vec_storage(cur).is_some() => {
+                let storage = vec_storage(cur).unwrap();
+                let mut items = storage.borrow_mut();
+                let len = items.len();
+                match usize::try_from(*i).ok().and_then(|i| items.get_mut(i)) {
                     Some(v) => self.apply_steps(v, &steps[1..], value, span),
                     None => Err(self.err(
-                        span,
+                        *at,
+                        ErrorKind::Bounds,
+                        format!("index {} out of bounds for buffer of length {}", i, len),
+                    )),
+                }
+            }
+            Some(Step::Index(i, at)) => match cur {
+                Value::Array(items) => match usize::try_from(*i).ok().and_then(|i| items.get_mut(i)) {
+                    Some(v) => self.apply_steps(v, &steps[1..], value, span),
+                    None => Err(self.err(
+                        *at,
                         ErrorKind::Bounds,
                         format!("index {} out of bounds for array of length {}", i, items.len()),
                     )),
@@ -2260,7 +2283,7 @@ impl<'a> Interp<'a> {
 #[derive(Clone)]
 enum Step {
     Field(String),
-    Index(usize),
+    Index(i64, Span),
 }
 
 fn root_name(e: &Expr) -> Option<&str> {

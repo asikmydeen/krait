@@ -114,8 +114,8 @@ fn main() {
 - Struct, enum, `String` and `Vec` values move. Pass `&x` or `&mut x` to keep them.
 - `&` in a call takes any value: `area(&Shape::Empty)`, `load(&Config { ... })`.
   `&mut` and `let r = &...` need a variable.
-- A `Vec` element is read as a copy: `v[i].x` works, `v[i].x = 1` does not. Write
-  `let mut e = v[i]; e.x = 1; v[i] = e;`.
+- `Vec` elements change in place: `v[i].x = 1`, `f(&mut v[i])`, `v[i].push(x)`.
+  `let e = v[i]` is a copy, and `let r = &mut v[i]` is not allowed.
 - References cannot be returned.
 - Integers trap on overflow at the width of their type. Mixed widths give the
   type that holds both (`u8 + i32` is `i32`). Convert with `x as u8`: integers

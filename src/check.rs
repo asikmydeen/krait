@@ -40,7 +40,8 @@ pub struct Checked {
     /// Pointer identity of `Index` expressions the range analysis proved in
     /// bounds, so the backend can omit their checks.
     pub proved_bounds: std::collections::HashSet<usize>,
-    /// Index expressions that read an element out of a `Vec`: a copy, not a place.
+    /// Index expressions of a `Vec`: their elements are in storage that copies
+    /// of the `Vec` share.
     pub vec_reads: std::collections::HashSet<usize>,
     /// Pointer identity of arithmetic expressions proved not to overflow.
     pub proved_arith: std::collections::HashSet<usize>,
@@ -2211,6 +2212,13 @@ impl<'a> FnCtx<'a> {
                                 .get(n)
                                 .and_then(|fs| fs.iter().find(|(f, _)| f == field).map(|(_, t)| t.clone()))
                                 .unwrap_or(Type::Never),
+                            Type::Tuple(items) => match field.parse::<usize>().ok().and_then(|i| items.get(i)) {
+                                Some(t) => t.clone(),
+                                None => {
+                                    self.err(target.span, format!("tuple has no field `{}`", field));
+                                    Type::Never
+                                }
+                            },
                             Type::Never => Type::Never,
                             other => {
                                 self.err(target.span, format!("cannot access field on `{}`", other));
@@ -2496,7 +2504,7 @@ impl<'a> FnCtx<'a> {
     }
 
     /// Rejects a borrow that would outlive the statement when `place`, already
-    /// checked, only looks like a place: a copy out of a `Vec`, or a variant.
+    /// checked, can go away before that: in the storage of a `Vec`, or a variant.
     fn lasting_place(&mut self, place: &Expr) {
         let mut e = place;
         loop {
@@ -2504,7 +2512,7 @@ impl<'a> FnCtx<'a> {
                 ExprKind::Index(b, _) if !self.vec_reads.contains(&(e as *const Expr as usize)) => e = b,
                 ExprKind::Field(b, _) => e = b,
                 ExprKind::Index(..) => {
-                    self.err(place.span, "cannot keep a borrow of a `Vec` element, which is read as a copy; bind it to a variable first".to_string());
+                    self.err(place.span, "a borrow of a `Vec` element cannot be kept in a variable; pass it to a call, or use the element directly: `v[i].x = 1`".to_string());
                     return;
                 }
                 ExprKind::Var(n) if self.lookup(n).is_none() && !self.checked.consts.contains_key(n) => {
@@ -2536,9 +2544,6 @@ impl<'a> FnCtx<'a> {
                         _ => {}
                     }
                 }
-            }
-            ExprKind::Index(..) if self.vec_reads.contains(&(e as *const Expr as usize)) => {
-                self.err(e.span, "reading a `Vec` element gives a copy, so this change would be lost; put it in a variable, change that, and store it back with `v[i] = x`".to_string());
             }
             ExprKind::Index(base, _) | ExprKind::Field(base, _) => self.require_mutable_root(base),
             _ => {}

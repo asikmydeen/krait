@@ -280,6 +280,11 @@ pub struct CGen<'a> {
     /// What the call being lowered does once it returns: copy `&mut dyn`
     /// arguments back to where they came from.
     copy_back: Vec<String>,
+    /// Lent places inside a `Vec` that the callee could also reach through
+    /// another handle: it gets a copy, which is stored back after the call.
+    lent_copies: HashSet<usize>,
+    /// Indexes that were already computed, and the variables that hold them.
+    fixed: HashMap<usize, String>,
     /// The variables `Give` statements assign, innermost last.
     value_slots: Vec<(String, Type)>,
     dyn_impls: HashMap<String, Vec<String>>,
@@ -355,6 +360,8 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         hoist_enabled: true,
         spill: HashSet::new(),
         copy_back: Vec::new(),
+        lent_copies: HashSet::new(),
+        fixed: HashMap::new(),
         value_slots: Vec::new(),
         dyn_impls: HashMap::new(),
         tmp_counter: 0,
@@ -2052,6 +2059,9 @@ impl<'a> CGen<'a> {
                                     .position(|t| *t == place_ty.to_string())
                                     .ok_or_else(|| format!("type `{}` does not implement `{}`", place_ty, trait_name))?;
                                 let dyn_ct = self.reg.ctype(inner);
+                                if *want_mut {
+                                    self.fix_indexes(place)?;
+                                }
                                 let mut val = self.expr(place, Some(&place_ty))?;
                                 if let Some(cl) = self.clone_fn(&place_ty)? {
                                     val = format!("{}({})", cl, val);
@@ -2069,6 +2079,7 @@ impl<'a> CGen<'a> {
                                     // Copy the (possibly mutated) union member back into the
                                     // place when the scope ends, before the temporary is dropped.
                                     let place_code = self.lvalue(place)?;
+                                    self.unfix_indexes(place);
                                     let zero = self.zero_value(&place_ty);
                                     let mut fin = String::new();
                                     if let Some(d) = self.drop_fn(&place_ty)? {
@@ -2450,11 +2461,17 @@ impl<'a> CGen<'a> {
                 let bt = self.type_of(base);
                 let n = match &bt {
                     Type::Array(_, n) => *n,
-                    // An element of a `Vec` is a copy, which needs somewhere to be.
+                    // The slot in the storage of a `Vec`.
                     _ if self.checked.vec_reads.contains(&(e as *const Expr as usize)) => {
-                        let t = self.type_of(e);
-                        let code = self.expr_now(e, Some(&t))?;
-                        return self.hoist_named(&t, code);
+                        let elem = self.type_of(e);
+                        let m = self.buffer_helpers(&elem);
+                        self.order(&place_indexes(e));
+                        let base_code = self.lvalue(base)?;
+                        let it = self.expr(idx, Some(&Type::I64))?;
+                        return Ok(format!(
+                            "(*krait_buf_at_{}(({}).v_buf, (int64_t)({}), \"{}\", {}))",
+                            m, base_code, it, self.cur_fn, e.span.code()
+                        ));
                     }
                     _ => return Err(format!("indexing non-array at line {}", e.span.line)),
                 };
@@ -2571,7 +2588,7 @@ impl<'a> CGen<'a> {
         match &e.kind {
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => true,
             ExprKind::Var(n) => !written.contains(n) && !matches!(self.local_ty(n), Some(Type::Ref(..))),
-            ExprKind::Borrow(x, _) => root_var(x).is_some() && place_indexes(x).iter().all(|i| matches!(i.kind, ExprKind::Int(_))),
+            ExprKind::Borrow(x, _) => root_var(x).is_some() && !self.in_vec(x) && place_indexes(x).iter().all(|i| matches!(i.kind, ExprKind::Int(_))),
             ExprKind::Binary(op, l, r) => {
                 let traps = !proved
                     && !(self.type_of(l).is_float() || self.type_of(r).is_float())
@@ -2655,6 +2672,7 @@ impl<'a> CGen<'a> {
     }
 
     fn order_parts(&mut self, e: &'a Expr) {
+        self.mark_lent_copies(e);
         match &e.kind {
             ExprKind::Binary(BinOp::And | BinOp::Or, ..) => {}
             // Fields are evaluated in the order the struct declares them.
@@ -2679,6 +2697,9 @@ impl<'a> CGen<'a> {
 
     /// Lowers `e` to a C expression.
     fn expr(&mut self, e: &'a Expr, expected: Option<&Type>) -> Result<String, String> {
+        if let Some(name) = self.fixed.get(&(e as *const Expr as usize)) {
+            return Ok(name.clone());
+        }
         let code = self.expr_now(e, expected)?;
         // The statements of a value cannot sit in the middle of a C expression
         // that is only partly evaluated.
@@ -2827,8 +2848,8 @@ impl<'a> CGen<'a> {
                             // the buffer alive for the duration of the call.
                             parts.push(self.str_receiver_view(base)?);
                         } else if is_place || *want_mut {
-                            let place = self.lvalue(base)?;
-                            parts.push(format!("(&{})", place));
+                            let place = self.lend(base, *want_mut)?;
+                            parts.push(place);
                         } else {
                             // A temporary receiver has no address to lend, so call a
                             // by-value wrapper that evaluates it exactly once.
@@ -2906,7 +2927,10 @@ impl<'a> CGen<'a> {
                 if !matches!(bt, Type::Array(..)) {
                     if let Some(elem) = self.indexable_elem_of(&bt) {
                         let m = self.buffer_helpers(&elem);
-                        let base_code = self.borrowed_expr(base, Some(&bt))?;
+                        let base_code = match root_var(base) {
+                            Some(_) => self.lvalue(base)?,
+                            None => self.borrowed_expr(base, Some(&bt))?,
+                        };
                         let idx_code = self.expr(idx, Some(&Type::I64))?;
                         let f = self.cur_fn.clone();
                         return Ok(format!(
@@ -3578,6 +3602,11 @@ impl<'a> CGen<'a> {
         }
         code.push_str("}\n");
 
+        // Where an element is, to read or change a part of it.
+        let _ = writeln!(code, "static {}* krait_buf_at_{}({} b, int64_t i, const char* fn, int line) {{", ec, m, bt);
+        code.push_str("    if (i < 0 || i >= b.len) { char msg[128]; snprintf(msg, sizeof msg, \"index %lld out of bounds for buffer of length %lld\", (long long)i, (long long)b.len); krait_fail(\"bounds\", fn, msg, line); }\n");
+        code.push_str("    return &b.data[i];\n}\n");
+
         // Writing an element takes ownership of `v` and releases the old one.
         let _ = writeln!(code, "static void krait_buf_set_{}({}* b, int64_t i, {} v, const char* fn, int line) {{", m, bt, ec);
         code.push_str("    if (i < 0 || i >= b->len) { char msg[128]; snprintf(msg, sizeof msg, \"index %lld out of bounds for buffer of length %lld\", (long long)i, (long long)b->len); krait_fail(\"bounds\", fn, msg, line); }\n");
@@ -3729,7 +3758,7 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
 
         let is_place = matches!(base.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..));
         if is_place {
-            let mut parts = vec![format!("(&{})", self.lvalue(base)?)];
+            let mut parts = vec![self.lend(base, sig.self_mut == Some(true))?];
             for (i, a) in args.iter().enumerate() {
                 let pt = sig.params.get(i).cloned().unwrap_or(Type::Never);
                 let code = match self.ref_arg_code(&pt, a)? {
@@ -3779,6 +3808,132 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
         Ok(format!("{}({})", wrap, call_parts.join(", ")))
     }
 
+    /// Whether `e` is inside an element of a `Vec`.
+    fn in_vec(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Index(b, _) => self.checked.vec_reads.contains(&(e as *const Expr as usize)) || self.in_vec(b),
+            ExprKind::Field(b, _) => self.in_vec(b),
+            _ => false,
+        }
+    }
+
+    /// Whether a value of type `t` could lead to a `Buffer` of one of `elems`.
+    fn reaches(&self, t: &Type, elems: &[Type], seen: &mut Vec<String>) -> bool {
+        match t {
+            Type::App(n, args) if n == "Buffer" => args.iter().any(|a| elems.contains(a) || self.reaches(a, elems, seen)),
+            // What is captured or behind a trait is unknown.
+            Type::App(..) | Type::Fn(..) | Type::Dyn(_) => true,
+            Type::Array(el, _) | Type::Ref(el, _) => self.reaches(el, elems, seen),
+            Type::Tuple(items) => items.iter().any(|t| self.reaches(t, elems, seen)),
+            Type::Named(n) => {
+                if seen.contains(n) {
+                    return false;
+                }
+                seen.push(n.clone());
+                match self.enums.get(n) {
+                    Some(vs) => vs.iter().any(|(_, p)| p.iter().any(|t| self.reaches(t, elems, seen))),
+                    None => self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(_, t)| self.reaches(t, elems, seen))),
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Finds the places inside a `Vec` that the call `e` lends but whose storage
+    /// something else in the call may reach. Copies of a `Vec` share storage, so
+    /// the callee could free the element while it holds a pointer to it.
+    fn mark_lent_copies(&mut self, e: &'a Expr) {
+        let (parts, unknown): (Vec<&Expr>, bool) = match &e.kind {
+            ExprKind::Call(name, args) => (args.iter().collect(), self.local_ty(name).is_some()),
+            ExprKind::CallValue(_, args) => (args.iter().collect(), true),
+            ExprKind::MethodCall(base, _, args) => (std::iter::once(&**base).chain(args).collect(), false),
+            _ => return,
+        };
+        for (i, part) in parts.iter().enumerate() {
+            let place = match &part.kind {
+                ExprKind::Borrow(x, _) => x,
+                _ => *part,
+            };
+            if !self.in_vec(place) {
+                continue;
+            }
+            let mut elems = Vec::new();
+            let mut at = place;
+            while let ExprKind::Index(b, _) | ExprKind::Field(b, _) = &at.kind {
+                if self.checked.vec_reads.contains(&(at as *const Expr as usize)) {
+                    elems.push(self.type_of(at));
+                }
+                at = b;
+            }
+            let shared = unknown
+                || self.reaches(&self.type_of(place), &elems, &mut Vec::new())
+                || parts.iter().enumerate().any(|(j, other)| {
+                    i != j && (self.acts(other) || self.reaches(&self.type_of(other), &elems, &mut Vec::new()))
+                });
+            let key = place as *const Expr as usize;
+            if shared {
+                self.lent_copies.insert(key);
+            } else {
+                self.lent_copies.remove(&key);
+            }
+        }
+    }
+
+    /// The address of a place, for the duration of a call.
+    fn lend(&mut self, place: &'a Expr, mutable: bool) -> Result<String, String> {
+        if !self.lent_copies.contains(&(place as *const Expr as usize)) {
+            return Ok(format!("(&{})", self.lvalue(place)?));
+        }
+        if mutable {
+            self.fix_indexes(place)?;
+        }
+        let t = self.type_of(place);
+        let mut value = self.lvalue(place)?;
+        if let Some(clone) = self.clone_fn(&t)? {
+            value = format!("{}({})", clone, value);
+        }
+        let name = self.hoist_named(&t, value)?;
+        if mutable {
+            self.store_back(place, &t, &name)?;
+        }
+        Ok(format!("(&{})", name))
+    }
+
+    /// Computes the indexes in `place` now, for a place that is used twice.
+    fn fix_indexes(&mut self, place: &'a Expr) -> Result<(), String> {
+        for i in place_indexes(place) {
+            if !matches!(i.kind, ExprKind::Int(_)) {
+                let code = self.expr(i, Some(&Type::I64))?;
+                let name = self.hoist_named(&Type::I64, format!("(int64_t)({})", code))?;
+                self.fixed.insert(i as *const Expr as usize, name);
+            }
+        }
+        Ok(())
+    }
+
+    fn unfix_indexes(&mut self, place: &Expr) {
+        for i in place_indexes(place) {
+            self.fixed.remove(&(i as *const Expr as usize));
+        }
+    }
+
+    /// After the call, moves the value in the C variable `from` to `place`,
+    /// whose indexes were fixed.
+    fn store_back(&mut self, place: &'a Expr, t: &Type, from: &str) -> Result<(), String> {
+        let to = self.lvalue(place)?;
+        self.unfix_indexes(place);
+        let code = match self.drop_fn(t)? {
+            Some(drop) => {
+                let ct = self.reg.ctype(t);
+                let zero = self.zero_value(t);
+                format!("{{ {ct}* __to = &{to}; {ct} __old = *__to; *__to = {from}; {from} = {zero}; {drop}(&__old); }}")
+            }
+            None => format!("{} = {};", to, from),
+        };
+        self.copy_back.push(code);
+        Ok(())
+    }
+
     /// Lowers an argument for a reference parameter, or returns None when the
     /// parameter is not a reference. A `&Concrete`/`&mut Concrete` argument
     /// for `&dyn Trait` materialises a temporary `dyn` value; for `&mut dyn`
@@ -3800,6 +3955,9 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                             .position(|t| *t == place_ty.to_string())
                             .ok_or_else(|| format!("type `{}` does not implement `{}`", place_ty, trait_name))?;
                         let dyn_c = self.reg.ctype(inner);
+                        if want_mut {
+                            self.fix_indexes(place)?;
+                        }
                         let mut val = self.expr(place, Some(&place_ty))?;
                         if self.is_place_read(place) {
                             if let Some(cl) = self.clone_fn(&place_ty)? {
@@ -3809,17 +3967,7 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                         let init = format!("({}){{ .tag = {}, .u.f{} = {} }}", dyn_c, idx, idx, val);
                         let name = self.hoist_named(inner, init)?;
                         if want_mut {
-                            let place_code = self.lvalue(place)?;
-                            let zero = self.zero_value(&place_ty);
-                            let mut after = String::new();
-                            if let Some(d) = self.drop_fn(&place_ty)? {
-                                after.push_str(&format!("{}(&{}); ", d, place_code));
-                            }
-                            after.push_str(&format!(
-                                "{} = {}.u.f{}; {}.u.f{} = {};",
-                                place_code, name, idx, name, idx, zero
-                            ));
-                            self.copy_back.push(after);
+                            self.store_back(place, &place_ty, &format!("{}.u.f{}", name, idx))?;
                         }
                         return Ok(Some(format!("(&{})", name)));
                     }
@@ -3827,7 +3975,7 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                 let named = match &place.kind {
                     // Not an enum variant or a function.
                     ExprKind::Var(n) => self.local_ty(n).is_some() || self.consts.contains_key(n),
-                    _ => self.is_place_read(place),
+                    _ => self.is_place_read(place) || self.in_vec(place),
                 };
                 if !named {
                     // A temporary lives until the statement ends.
@@ -3838,8 +3986,7 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                     let code = self.expr_now(place, Some(&t))?;
                     return Ok(Some(format!("(&{})", self.hoist_named(&t, code)?)));
                 }
-                let place_code = self.lvalue(place)?;
-                Ok(Some(format!("(&{})", place_code)))
+                Ok(Some(self.lend(place, want_mut)?))
             }
             _ => Err(format!("argument is not a borrow or reference (line {})", a.span.line)),
         }
@@ -4055,6 +4202,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         let gen = self.block_into(&cl.body, &mut body);
         // Fall-through epilogue (unit closures may reach the end).
         if cl.ret == Type::Unit {
+            let scope = self.locals.first().cloned().unwrap_or_default();
+            self.emit_drops(&mut body, "    ", &scope)?;
             body.push_str("    return 0;\n");
         } else {
             let z = self.zero_value(&cl.ret);
@@ -5349,8 +5498,8 @@ impl<'a> CGen<'a> {
                 let name = self.hoist_named(&t, code)?;
                 return Ok(self.coerce(name, &t, &want));
             }
-            if self.spilled(e) {
-                // Something later in the statement may change the place.
+            if self.spilled(e) || self.in_vec(e) {
+                // Something may change the place while the value is in use.
                 let mut code = self.expr(e, Some(&want))?;
                 if let Some(clone) = self.clone_fn(&t)? {
                     code = format!("{}({})", clone, code);

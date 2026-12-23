@@ -25,6 +25,11 @@ TYPES = ["i64", "i64", "i64", "i32", "u8", "i8", "u16", "u64"]
 
 HELPERS = """fn poke(x: &mut i64, by: i64) { x = by; }
 fn bump(x: &mut i64, by: i64) -> i64 { x = x + by; x }
+struct P { x: i64, s: String, a: [i64; 2] }
+fn mk(n: i64) -> P { P { x: n, s: int_to_str(n), a: [n, 1] } }
+fn both(p: &mut P, q: &mut std::vec::Vec<P>, i: i64) -> i64 { p.x = p.x + 1; q[i & 1] = mk(i & 63); p.a[0] = p.x; println("both", p.x, p.s); p.x }
+fn view(p: &P, s: str, by: i64) -> i64 { println("view", p.x, p.s, s, by); p.a[0] - by }
+fn fresh() -> std::vec::Vec<P> { let mut v = std::vec::new<P>(2, mk(7)); v.push(mk(10)); v.push(mk(20)); v }
 fn look(x: &i64, y: &i64) -> i64 { println("look", x, y); x - y }
 fn say(x: i64) -> i64 { println("say", x); x }
 """
@@ -74,7 +79,15 @@ class Gen:
             return "((%s) as %s as i64)" % (self.expr(depth - 1), r.choice(["u8", "i8", "i32", "u16"]))
         if roll < 0.96:
             return "%s(%s, %s)" % (r.choice(["min", "max"]), self.expr(depth - 1), self.expr(depth - 1))
+        if r.random() < 0.5:
+            return self.element()
         return "xs[%s]" % self.index()
+
+    def element(self):
+        """A number inside an element; `ps` and `qs` share their elements."""
+        r = self.rng
+        i = r.choice(["0", "1", "%s & 1" % self.expr(0)])
+        return "%s[%s].%s" % (r.choice(["ps", "qs"]), i, r.choice(["x", "a[0]", "a[1]"]))
 
     def effect(self):
         """An expression that prints or writes, so its place in the order shows."""
@@ -82,6 +95,15 @@ class Gen:
         if ints and self.rng.random() < 0.6:
             f = self.rng.choice(["bump", "held", "fs[%d]" % self.rng.randint(0, 1)])
             return "%s(&mut %s, %d)" % (f, self.rng.choice(ints), self.rng.randint(-2, 5))
+        if self.rng.random() < 0.3:
+            a, b = self.rng.choice([("ps", "qs"), ("qs", "ps")])
+            i = self.rng.choice(["0", "1", "say(1)"])
+            return self.rng.choice([
+                "both(&mut %s[%s], &mut %s, %s)" % (a, i, b, self.expr(0)),
+                "bump(&mut %s[%s].x, { %s[0].x = %s; 2 })" % (a, i, b, self.expr(0)),
+                "view(&%s[%s], %s[0].s, { %s[0] = mk(3); 1 })" % (a, i, a, b),
+                "view(&%s[%s], %s[1].s, %s)" % (a, i, b, self.expr(0)),
+                "bump(&mut %s, 1)" % self.element()])
         if self.nested < 3 and self.rng.random() < 0.5:
             # Values lent for the call.
             self.nested += 1
@@ -172,7 +194,12 @@ class Gen:
                 else:
                     self.emit("%s = (%s) as %s;" % (n, self.expr(1), t if t != "u64" else "u8 as u64"))
         elif roll < 0.5:
-            self.emit("xs[%s] = %s;" % (self.index(), self.expr(1)))
+            if r.random() < 0.5:
+                self.emit("%s = %s;" % (self.element(), self.expr(1)))
+            elif r.random() < 0.3:
+                self.emit("%s[%d] = mk(%s & 127);" % (r.choice(["ps", "qs"]), r.randint(0, 1), self.expr(0)))
+            else:
+                self.emit("xs[%s] = %s;" % (self.index(), self.expr(1)))
         elif roll < 0.58 and ints:
             n = r.choice(ints)
             by = r.choice([x for x in ints if x != n] + [str(r.randint(-9, 99))])
@@ -223,6 +250,9 @@ class Gen:
     def program(self):
         self.emit("let mut xs = [3, 1, 4, 1, 5, 9];")
         self.emit("let held = bump;")
+        self.emit("let both_ways = [fresh()];")
+        self.emit("let mut ps = both_ways[0];")
+        self.emit("let mut qs = both_ways[0];")
         self.emit("let fs = [bump, |x: &mut i64, by: i64| -> i64 { x = x - by; x }];")
         for _ in range(3):
             self.let()
@@ -231,7 +261,8 @@ class Gen:
         for n, _ in list(self.scopes[0].items()):
             self.emit("println(%s);" % n)
         self.emit("println(xs[0] ^ xs[5]);")
-        return HELPERS + "\nfn main() {\n%s\n}\n" % "\n".join(self.lines)
+        self.emit("println(ps[0].x, ps[0].s, ps[0].a, ps[1].x, ps[1].s, ps[1].a);")
+        return "mod std;\n" + HELPERS + "\nfn main() {\n%s\n}\n" % "\n".join(self.lines)
 
 
 def one(seed, tmp):

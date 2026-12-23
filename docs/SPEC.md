@@ -161,9 +161,13 @@ Rules:
   `f(&Config { ... })` or `f(&make())`, is kept until the statement ends.
 - Outside a call, in `let r = &x` or a struct field, only a place can be
   borrowed.
-- Reading an element of a `Vec` gives a copy. `v[i].x` and `f(&v[i])` work, but
-  the element cannot be changed in place or borrowed for longer than a call;
-  write `let mut e = v[i]; e.x = 1; v[i] = e;`.
+- An element of a `Vec` is a place too: `v[i].x = 1`, `f(&mut v[i])` and
+  `v[i].push(x)` change it where it is, and `v` must be mutable. A borrow of one
+  lasts for one call; it cannot be kept with `let r = &v[i]` or in a struct.
+  `let e = v[i]` makes a copy.
+- Copies of a `Vec` share their elements. When a callee could reach the element
+  through such a copy as well, it works on a copy of the element, which is stored
+  back when the call returns.
 - `&mut T` can be passed where `&T` is expected, not the other way round.
 - Within one call, a mutable borrow may not overlap another argument that uses
   the same variable.

@@ -1,0 +1,179 @@
+// Elements of a `Vec` change in place, also when a copy of the `Vec` (which
+// shares the elements) is reachable from the callee.
+mod std;
+
+use std::vec::Vec;
+
+struct P {
+    x: i64,
+    s: String,
+    a: [i64; 2],
+}
+
+impl P {
+    fn inc(&mut self) {
+        self.x += 1;
+    }
+}
+
+trait Go {
+    fn go(&mut self, by: &i64);
+}
+
+impl Go for P {
+    fn go(&mut self, by: &i64) {
+        self.x += by;
+    }
+}
+
+struct World {
+    all: Vec<P>,
+    at: i64,
+}
+
+impl World {
+    fn step(&mut self) {
+        self.all[self.at].x += 1;
+        self.all[self.at].inc();
+        bump(&mut self.all[self.at].a[0]);
+    }
+}
+
+fn mk(n: i64) -> P {
+    P { x: n, s: int_to_str(n), a: [n, n + 1] }
+}
+
+fn vec() -> Vec<P> {
+    let mut v = std::vec::new<P>(2, mk(0));
+    v.push(mk(8));
+    v
+}
+
+fn say(n: i64) -> i64 {
+    println("say", n);
+    n
+}
+
+fn bump(x: &mut i64) {
+    x += 1;
+}
+
+fn rename(p: &mut P, to: str) {
+    p.s = str_from(to);
+}
+
+fn through(v: &mut Vec<P>, i: i64) {
+    v[i].x = 40;
+    bump(&mut v[i].x);
+    v[i].a[1] = 9;
+}
+
+fn go(t: &mut dyn Go) {
+    t.go(&100);
+}
+
+fn both(a: &mut P, w: &mut Vec<P>) {
+    a.x += 1;
+    w[0] = mk(50);
+    a.x += 1;
+    println(a.x, a.s);
+}
+
+fn see(a: &P, w: &mut Vec<P>) {
+    w[0] = mk(60);
+    println(a.x, a.s);
+}
+
+fn text(a: str, w: &mut Vec<P>) {
+    w[0] = mk(70);
+    println(a);
+}
+
+fn add(a: &mut i64, b: i64) -> i64 {
+    a += b;
+    b
+}
+
+fn tuple(p: &mut (Vec<P>, i64)) {
+    p.0[0] = mk(6);
+    p.1 = p.0[0].x + 1;
+    p.0[0].x = 9;
+}
+
+fn main() {
+    let mut v = vec();
+    v[0].x = 5;
+    v[say(0)].a[say(1)] += say(4);
+    v[0].s = str_from("new");
+    let copy = v[0];
+    v[0].inc();
+    rename(&mut v[0], "renamed");
+    println(copy.x, copy.s, v[0].x, v[0].s, v[0].a);
+    through(&mut v, 0);
+    go(&mut v[say(0)]);
+    println(v[0].x, v[0].a);
+    v[0].x = {
+        v[0].x = 3;
+        v[0].x + 1
+    };
+    println(v[0].x, {
+        v[0].x += 1;
+        v[0].x
+    });
+    for k in 1..5 {
+        v.push(mk(k));
+    }
+    for k in 0..len(v) {
+        v[k].x *= 2;
+    }
+    let mut t = 0;
+    for p in v {
+        t += p.x;
+    }
+    println(t);
+    let mut w = World { all: vec(), at: 0 };
+    w.step();
+    println(w.all[0].x, w.all[0].a);
+    // `Vec`s and tuples as elements.
+    let mut grid = std::vec::new<Vec<P>>(1, vec());
+    grid.push(vec());
+    grid[0][0].x = 4;
+    bump(&mut grid[0][0].x);
+    grid[0].push(mk(1));
+    grid[say(0)].push(mk(2));
+    grid[0][1] = mk(33);
+    println(len(grid[0]), grid[0][0].x, grid[0][1].s, grid[0][2].x);
+    let mut pairs = std::vec::new<(i64, String)>(1, (0, str_new()));
+    pairs.push((1, str_from("a")));
+    pairs[0].0 = 5;
+    pairs[0].1 = str_from("b");
+    println(pairs[0].0, pairs[0].1);
+    let mut one = (vec(), 0 as i64);
+    tuple(&mut one);
+    println(one.0[0].x, one.0[0].s, one.1);
+    // The same elements through two handles.
+    let shared = [vec()];
+    let mut p = shared[0];
+    let mut q = shared[0];
+    both(&mut p[0], &mut q);
+    both(&mut p[say(0)], &mut q);
+    println(p[0].x, q[0].x, p[0].s);
+    see(&p[0], &mut q);
+    text(p[0].s, &mut q);
+    println(add(&mut p[0].x, {
+        let mut z = shared[0];
+        z[0].x = 100;
+        1
+    }), q[0].x);
+    let f = |a: &mut P| {
+        q[0] = mk(9);
+        a.x += 1;
+        println(a.s);
+    };
+    f(&mut p[0]);
+    println(p[0].x, p[0].s);
+    // An index in a `&mut dyn` argument is computed once.
+    let mut arr = [mk(1), mk(2)];
+    go(&mut arr[say(1)]);
+    println(arr[0].x, arr[1].x);
+}
