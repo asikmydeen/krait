@@ -125,11 +125,13 @@ fn main() {
 - Integers trap on overflow at the width of their type. Mixed widths give the
   type that holds both (`u8 + i32` is `i32`). Convert with `x as u8`: integers
   keep their low bits, floats saturate.
-- `u64` holds `0..=9223372036854775807` only.
+- `u64` holds all of `0..=18446744073709551615`; a literal above `i64::MAX` is a
+  `u64`. `+ - * / %` and comparisons of a `u64` with a signed integer are exact; the
+  result is an `i64` and traps if it does not fit. `& | ^ min max` need an `as`.
 - `<<` drops bits past 64; `>>` keeps the sign; a shift outside `0..=63` traps.
   `&`, `|` and `^` bind tighter than comparisons, unlike in C.
 - Closure parameters need types: `|x: i64| -> i64 { x + 1 }`.
-- There is no `?`, no exceptions and no global mutable state.
+- There are no exceptions and no global mutable state.
 - A generic function nobody calls is not checked.
 
 ## Builtins

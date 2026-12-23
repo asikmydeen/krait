@@ -1,0 +1,107 @@
+// `u64` holds every value of 64 bits.
+mod std;
+
+const TOP: u64 = 18446744073709551615;
+const HIGH: u64 = 1 << 63;
+const PRIME: u64 = 0x100000001b3;
+
+struct Id {
+    raw: u64,
+    name: String,
+}
+
+enum Key {
+    Number(u64),
+    None,
+}
+
+/// FNV-1a: multiplication that wraps, from halves that do not.
+fn wrapping_mul(a: u64, b: u64) -> u64 {
+    let lo = a & 0xFFFFFFFF;
+    let hi = a >> 32;
+    let cross = (hi * (b & 0xFFFFFFFF) & 0xFFFFFFFF) + (lo * (b >> 32) & 0xFFFFFFFF);
+    let low = lo * (b & 0xFFFFFFFF);
+    return ((cross + (low >> 32)) << 32) | (low & 0xFFFFFFFF);
+}
+
+fn fnv(s: str) -> u64 {
+    let mut h = 14695981039346656037;
+    let mut i = 0;
+    while i < str_len(s) {
+        h = wrapping_mul(h ^ str_byte(s, i), PRIME);
+        i = i + 1;
+    }
+    return h;
+}
+
+fn half(x: u64) -> u64 ensures { result <= x } {
+    return x / 2;
+}
+
+fn bump(x: &mut u64) {
+    x = x + 1;
+}
+
+fn kind(x: u64) -> str {
+    return match x {
+        0 => "zero",
+        18446744073709551615 => "top",
+        9223372036854775808 => "high",
+        _ => "other",
+    };
+}
+
+fn main() {
+    println(TOP, HIGH, PRIME);
+    println(fnv(""), fnv("a"), fnv("foobar"));
+
+    // Order, equality and arithmetic past i64::MAX.
+    let big: u64 = 9223372036854775807;
+    let next = big + 1;
+    println(next, next > big, next == HIGH, big < next, next != big);
+    println(TOP - next, TOP / 10, TOP % 10, half(TOP), TOP / 2 * 2 < TOP);
+    println(TOP - 1 + 1, TOP + -1, min(TOP, 5), max(TOP, big), abs(TOP));
+
+    // With signed numbers: the exact result, as an `i64`.
+    let minus: i64 = -1;
+    println(TOP > minus, minus < TOP, big + minus, next + minus, minus * 3 + (5 as u64));
+    println(next / (minus - 1), TOP % 7 * minus);
+
+    // Bits.
+    println(TOP >> 63, TOP >> 1, TOP << 1, (1 as u64) << 63, TOP ^ HIGH, HIGH | 1, TOP & 255);
+
+    // Conversions keep the bits; floats saturate.
+    println(TOP as i64, HIGH as i64, minus as u64, TOP as u8, TOP as i32, (-128 as i8) as u64);
+    println(TOP as f64, HIGH as f32, 1e30 as u64, -5.0 as u64, 1.5e19 as u64, TOP as f64 > 1.0);
+
+    // Text, places, containers.
+    println(int_to_str(TOP), int_to_str(HIGH), int_to_str(7));
+    let mut id = Id { raw: TOP - 1, name: str_from("last") };
+    bump(&mut id.raw);
+    println(id.raw, id.name, kind(id.raw), kind(HIGH), kind(0), kind(12));
+    let mut all: [u64; 3] = [1, 18446744073709551615, HIGH];
+    all[0] = all[1] - 1;
+    println(all, all[2 as u64]);
+    let mut v = std::vec::new<u64>(2, 0);
+    v.push(TOP);
+    v.push(3);
+    v[1 as u64] = v[0] - v[1];
+    println(v[0], v[1], v.len());
+    let b = buffer_filled(2, HIGH);
+    println(buffer_get(b, 1));
+    let key = Key::Number(TOP);
+    match key {
+        Key::Number(n) => println(n, n as f64),
+        Key::None => println("none"),
+    }
+    let add = |x: u64| -> u64 { return x + id.raw; };
+    println(add(0), if big < HIGH { TOP } else { 0 });
+
+    let mut sum: u64 = 0;
+    let mut i = 0;
+    while i < 1000 {
+        sum = sum + 18446744073709551;
+        i = i + 1;
+    }
+    println(sum);
+}

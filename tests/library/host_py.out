@@ -1,4 +1,4 @@
-12 héllo w ABC 1.5 1.5 7 False 3 1000
+12 héllo w ABC 1.5 1.5 18446744073709551615 False 3 1000
 hi
 KraitError bounds in `at`: index 9 out of bounds for array of length 3 (geo.kr:6)
 KraitError contract in `area`: precondition violated in `area`: requires { w >= 0 } (geo.kr:3)

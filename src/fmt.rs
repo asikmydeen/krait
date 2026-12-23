@@ -592,7 +592,8 @@ impl Formatter {
     fn expr_prec(&mut self, e: &Expr) -> (u8, String) {
         match &e.kind {
             // Numbers keep the spelling they have in the source: 0xFF, 1_000.
-            ExprKind::Int(n) => (13, self.spelling(e.span, &Tok::Int(*n)).unwrap_or_else(|| n.to_string())),
+            ExprKind::Int(n) => (13, self.spelling(e.span, &Tok::Int(*n as i128)).unwrap_or_else(|| n.to_string())),
+            ExprKind::Big(n) => (13, self.spelling(e.span, &Tok::Int(*n as i128)).unwrap_or_else(|| n.to_string())),
             ExprKind::Float(x) => (13, self.spelling(e.span, &Tok::Float(*x)).unwrap_or_else(|| format!("{:?}", x))),
             ExprKind::Str(s) => (13, format!("{:?}", s)),
             ExprKind::Bool(b) => (13, b.to_string()),
@@ -633,7 +634,11 @@ impl Formatter {
                     BinOp::Shl => (8, "<<"),
                     BinOp::Shr => (8, ">>"),
                 };
-                let lt = self.expr(l, prec);
+                let mut lt = self.expr(l, prec);
+                // `x as u64 < y` would start type arguments.
+                if matches!(op, BinOp::Lt | BinOp::Shl) && ends_in_type(l) && !lt.ends_with(')') {
+                    lt = format!("({})", lt);
+                }
                 let rt = self.expr(r, prec + 1);
                 (prec, format!("{} {} {}", lt, sym, rt))
             }
@@ -735,4 +740,13 @@ fn join(items: &[String], sep: &str) -> String {
         let _ = write!(out, "{}", it);
     }
     out
+}
+
+/// Whether the text of `e` ends with the type of a cast.
+fn ends_in_type(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Cast(..) => true,
+        ExprKind::Binary(_, _, x) | ExprKind::Unary(_, x) | ExprKind::Check(x, _) => ends_in_type(x),
+        _ => false,
+    }
 }

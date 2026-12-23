@@ -2,7 +2,7 @@
 6 -8
 5 16
 7 7
-replaced: bounds in `replaces`: `b` was replaced by a buffer of another length, which does not fit the caller's memory (spans.kr:34)
+replaced: bounds in `replaces`: `b` was replaced by a buffer of another length, which does not fit the caller's memory (spans.kr:40)
 null: bounds in `total`: `b` was given no memory but a length (spans.kr:7)
 negative: bounds in `total`: `b` was given a negative length (spans.kr:7)
 unaligned: bounds in `scale`: `xs` was given unaligned memory (spans.kr:20)

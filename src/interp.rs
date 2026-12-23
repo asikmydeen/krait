@@ -33,6 +33,8 @@ pub struct EnumData {
 #[derive(Debug, PartialEq)]
 pub enum Value {
     Int(i64),
+    /// A `u64` above `i64::MAX`; a smaller one is an `Int`.
+    Big(u64),
     Float(f64),
     Bool(bool),
     Str(String),
@@ -102,6 +104,7 @@ impl Clone for Value {
     fn clone(&self) -> Value {
         match self {
             Value::Int(n) => Value::Int(*n),
+            Value::Big(n) => Value::Big(*n),
             Value::Float(x) => Value::Float(*x),
             Value::Bool(b) => Value::Bool(*b),
             Value::Str(s) => Value::Str(s.clone()),
@@ -124,7 +127,7 @@ impl Clone for Value {
 impl Value {
     pub fn type_name(&self) -> &'static str {
         match self {
-            Value::Int(_) => "integer",
+            Value::Int(_) | Value::Big(_) => "integer",
             Value::Float(_) => "float",
             Value::Bool(_) => "bool",
             Value::Str(_) => "str",
@@ -143,9 +146,16 @@ impl Value {
         }
     }
 
-    fn as_int(&self) -> Option<i64> {
+    /// `n` is in the range of an integer type.
+    #[inline(always)]
+    pub fn int(n: i128) -> Value {
+        if n as i64 as i128 == n { Value::Int(n as i64) } else { Value::Big(n as u64) }
+    }
+
+    fn wide(&self) -> Option<i128> {
         match self {
-            Value::Int(n) => Some(*n),
+            Value::Int(n) => Some((*n).into()),
+            Value::Big(n) => Some((*n).into()),
             _ => None,
         }
     }
@@ -153,6 +163,7 @@ impl Value {
     fn as_num(&self) -> Option<f64> {
         match self {
             Value::Int(n) => Some(*n as f64),
+            Value::Big(n) => Some(*n as f64),
             Value::Float(x) => Some(*x),
             _ => None,
         }
@@ -168,6 +179,7 @@ impl Value {
     pub fn render(&self) -> String {
         match self {
             Value::Int(n) => n.to_string(),
+            Value::Big(n) => n.to_string(),
             // Fixed 6 fractional digits: exactly what printf("%.6f") does,
             // so the interpreter and the C backend print identical output.
             Value::Float(x) => format!("{:.6}", x),
@@ -365,6 +377,7 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
     let num = |i: usize| -> Option<f64> {
         match args.get(i) {
             Some(Value::Int(n)) => Some(*n as f64),
+            Some(Value::Big(n)) => Some(*n as f64),
             Some(Value::Float(x)) => Some(*x),
             _ => None,
         }
@@ -441,6 +454,7 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
         | (Value::Str(x), Value::Str(y))
         | (Value::OwnedStr(x), Value::OwnedStr(y)) => x == y,
         (Value::Int(x), Value::Float(y)) | (Value::Float(y), Value::Int(x)) => (*x as f64) == *y,
+        (Value::Big(x), Value::Float(y)) | (Value::Float(y), Value::Big(x)) => (*x as f64) == *y,
         (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| val_eq(p, q)),
         (Value::Tuple(x), Value::Tuple(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| val_eq(p, q)),
         (Value::Struct(s1), Value::Struct(s2)) => {
@@ -504,15 +518,16 @@ fn unwrap_buffer(v: &Value) -> Option<Rc<RefCell<Vec<Value>>>> {
     }
 }
 
-fn truncate_int(n: i64, ty: &Type) -> i64 {
+fn truncate_int(n: i128, ty: &Type) -> i128 {
     match ty {
-        Type::I8 => n as i8 as i64,
-        Type::I16 => n as i16 as i64,
-        Type::I32 => n as i32 as i64,
-        Type::U8 => n as u8 as i64,
-        Type::U16 => n as u16 as i64,
-        Type::U32 => n as u32 as i64,
-        _ => n,
+        Type::I8 => (n as i8).into(),
+        Type::I16 => (n as i16).into(),
+        Type::I32 => (n as i32).into(),
+        Type::U8 => (n as u8).into(),
+        Type::U16 => (n as u16).into(),
+        Type::U32 => (n as u32).into(),
+        Type::U64 => (n as u64).into(),
+        _ => (n as i64).into(),
     }
 }
 
@@ -615,7 +630,7 @@ impl<'a> Interp<'a> {
         let mut consts: FnvMap<String, Value> = FnvMap::default();
         for (name, (_, val)) in &checked.consts {
             let v = match val {
-                crate::ast::ConstValue::Int(n) => Value::Int(*n),
+                crate::ast::ConstValue::Int(n) => Value::int(*n),
                 crate::ast::ConstValue::Float(x) => Value::Float(*x),
                 crate::ast::ConstValue::Bool(b) => Value::Bool(*b),
                 crate::ast::ConstValue::Str(s) => Value::Str(s.clone()),
@@ -808,6 +823,8 @@ impl<'a> Interp<'a> {
         match (v, ty) {
             (Value::Int(n), Type::F32) => Ok(Value::Float(n as f32 as f64)),
             (Value::Int(n), t) if t.is_float() => Ok(Value::Float(n as f64)),
+            (Value::Big(n), Type::F32) => Ok(Value::Float(n as f32 as f64)),
+            (Value::Big(n), t) if t.is_float() => Ok(Value::Float(n as f64)),
             (v, Type::Unit) => Ok(v),
             (v, t) if matches!(t, Type::Str) => match v {
                 Value::Str(_) => Ok(v),
@@ -1011,9 +1028,7 @@ impl<'a> Interp<'a> {
             }
             ExprKind::Index(base, idx) => {
                 let idx_val = self.index_value(idx, env)?;
-                let i = idx_val
-                    .as_int()
-                    .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
+                let i = self.index_int(&idx_val, idx, e)?;
                 let base_val = self.lvalue(base, env)?;
                 match base_val {
                     Value::Array(items) => {
@@ -1082,6 +1097,7 @@ impl<'a> Interp<'a> {
     fn eval_quick<'x>(&mut self, e: &'x Expr, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
         match &e.kind {
             ExprKind::Int(n) => Ok(Value::Int(*n)),
+            ExprKind::Big(n) => Ok(Value::Big(*n)),
             ExprKind::Float(x) => Ok(Value::Float(*x)),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Str(s) => Ok(Value::Str(s.clone())),
@@ -1098,6 +1114,7 @@ impl<'a> Interp<'a> {
                 Err(self.err(e.span, ErrorKind::Unsupported, format!("generic call `{}` was not monomorphized", name)))
             }
             ExprKind::Int(n) => Ok(Value::Int(*n)),
+            ExprKind::Big(n) => Ok(Value::Big(*n)),
             ExprKind::Float(x) => Ok(Value::Float(*x)),
             ExprKind::Str(s) => Ok(Value::Str(s.clone())),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
@@ -1341,9 +1358,7 @@ impl<'a> Interp<'a> {
                 }
                 let computed = if self.is_place(base, env) { None } else { Some(self.eval(base, env)?) };
                 let i = self.index_value(idx, env)?;
-                let i = i
-                    .as_int()
-                    .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
+                let i = self.index_int(&i, idx, e)?;
                 // Fast path: `arr[i]` where `arr` is a plain local array.
                 // Avoids the root_is_ref + lvalue lookups of the general path.
                 if let ExprKind::Var(name) = &base.kind {
@@ -1490,6 +1505,7 @@ impl<'a> Interp<'a> {
                 let v = self.eval(elem, env)?;
                 Ok(Value::Array(vec![v; *n]))
             }
+            ExprKind::Check(inner, Type::U64) => self.eval_unsigned(e, inner, env),
             ExprKind::Check(inner, ty) => {
                 let v = self.eval(inner, env)?;
                 self.fit(v, ty, e.span).map_err(|x| self.missed(e, x.kind, x.msg))
@@ -1516,6 +1532,69 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// `Check(inner, u64)`: what `inner` computes is a `u64` from the start.
+    // Out of line: the frames of `eval` nest as deeply as the program does.
+    #[inline(never)]
+    fn eval_unsigned<'x>(&mut self, e: &'x Expr, inner: &'x Expr, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
+        let (op, a, b) = match &inner.kind {
+            ExprKind::Binary(op, l, r) => (*op, self.eval_quick(l, env)?, self.eval_quick(r, env)?),
+            ExprKind::Unary(UnOp::Neg, x) => (BinOp::Sub, Value::Int(0), self.eval_quick(x, env)?),
+            _ => {
+                let v = self.eval(inner, env)?;
+                return self.fit(v, &Type::U64, e.span).map_err(|x| self.missed(e, x.kind, x.msg));
+            }
+        };
+        let (Some(a), Some(b)) = (a.wide(), b.wide()) else {
+            return Err(self.err(e.span, ErrorKind::Type, "a `u64` is computed from integers".to_string()));
+        };
+        self.exact(op, a, b, true, e.span).map_err(|x| {
+            // A zero divisor and a shift amount are checks of the operation itself.
+            let own = x.kind == ErrorKind::DivZero || matches!(op, BinOp::Shl | BinOp::Shr);
+            let at = if own { inner } else { e };
+            self.missed(at, x.kind, x.msg)
+        })
+    }
+
+    /// Arithmetic with a `u64`: the exact result, which has to fit `u64` or `i64`.
+    #[inline(never)]
+    fn exact(&self, op: BinOp, a: i128, b: i128, unsigned: bool, span: Span) -> Result<Value, RuntimeError> {
+        let Some(n) = op.exact(a, b, unsigned) else {
+            return Err(match op {
+                BinOp::Div => self.err(span, ErrorKind::DivZero, "integer division by zero".to_string()),
+                BinOp::Rem => self.err(span, ErrorKind::DivZero, "integer remainder by zero".to_string()),
+                _ => self.err(span, ErrorKind::Overflow, format!("shift amount {} is outside 0..=63", b)),
+            });
+        };
+        let ty = if unsigned { Type::U64 } else { Type::I64 };
+        if crate::check::int_type_range(&ty).is_some_and(|(lo, hi)| (lo..=hi).contains(&n)) {
+            return Ok(Value::int(n));
+        }
+        if !self.opts.check_contracts {
+            let n = if op == BinOp::Mul { a.wrapping_mul(b) } else { n };
+            return Ok(Value::int(truncate_int(n, &ty)));
+        }
+        let text = crate::check::op_text(op);
+        Err(self.err(span, ErrorKind::Overflow, format!("integer overflow: {} {} {} does not fit in `{}`", a, text, b, ty)))
+    }
+
+    /// The index `v` has. No storage is as long as what an `i64` cannot hold.
+    #[inline(always)]
+    fn index_int(&self, v: &Value, idx: &Expr, at: &Expr) -> Result<i64, RuntimeError> {
+        match v {
+            Value::Int(n) => Ok(*n),
+            v => Err(self.no_index(v, idx, at)),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn no_index(&self, v: &Value, idx: &Expr, at: &Expr) -> RuntimeError {
+        match v {
+            Value::Big(n) => self.missed(at, ErrorKind::Bounds, format!("index {} out of bounds", n)),
+            _ => self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()),
+        }
+    }
+
     /// The error of a check in `e`. Native code leaves out checks that are proved;
     /// here they all run, so a proof that is wrong shows.
     fn missed(&self, e: &Expr, kind: ErrorKind, msg: String) -> RuntimeError {
@@ -1525,36 +1604,39 @@ impl<'a> Interp<'a> {
 
     /// Traps when an integer is outside `ty`'s range; with checks off it wraps
     /// at the type's width, like a `--no-check` build.
-    #[inline]
+    #[inline(never)]
     fn fit(&self, v: Value, ty: &Type, span: Span) -> Result<Value, RuntimeError> {
-        let (Value::Int(n), Some((lo, hi))) = (&v, crate::check::int_type_range(ty)) else {
+        let (Some(n), Some((lo, hi))) = (v.wide(), crate::check::int_type_range(ty)) else {
             return Ok(v);
         };
-        if *n >= lo && *n <= hi {
+        if n >= lo && n <= hi {
             Ok(v)
         } else if self.opts.check_contracts {
             Err(self.err(span, ErrorKind::Overflow, format!("integer overflow: {} does not fit in `{}`", n, ty)))
         } else {
-            Ok(Value::Int(truncate_int(*n, ty)))
+            Ok(Value::int(truncate_int(n, ty)))
         }
     }
 
+    #[inline(never)]
     fn cast(&self, v: Value, ty: &Type, span: Span) -> Result<Value, RuntimeError> {
         match ty {
             t if t.is_float() => match v {
                 Value::Int(n) if *t == Type::F32 => Ok(Value::Float(n as f32 as f64)),
                 Value::Float(x) if *t == Type::F32 => Ok(Value::Float(x as f32 as f64)),
                 Value::Int(n) => Ok(Value::Float(n as f64)),
+                Value::Big(n) if *t == Type::F32 => Ok(Value::Float(n as f32 as f64)),
+                Value::Big(n) => Ok(Value::Float(n as f64)),
                 Value::Float(x) => Ok(Value::Float(x)),
                 other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
             },
             t if t.is_integer() => match v {
-                // A `u64` holds 0..=i64::MAX, so there is no bit pattern to keep.
-                Value::Int(_) if *t == Type::U64 => self.fit(v, t, span),
-                Value::Int(n) => Ok(Value::Int(truncate_int(n, t))),
+                Value::Int(n) => Ok(Value::int(truncate_int(n.into(), t))),
+                Value::Big(n) => Ok(Value::int(truncate_int(n.into(), t))),
+                Value::Float(x) if *t == Type::U64 => Ok(Value::int((x as u64).into())),
                 Value::Float(x) => {
-                    let (lo, hi) = crate::check::int_type_range(t).unwrap_or((i64::MIN, i64::MAX));
-                    Ok(Value::Int((x as i64).clamp(lo, hi)))
+                    let (lo, hi) = crate::check::int_type_range(t).unwrap_or((i64::MIN.into(), i64::MAX.into()));
+                    Ok(Value::int((x as i64 as i128).clamp(lo, hi)))
                 }
                 other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
             },
@@ -1601,10 +1683,13 @@ impl<'a> Interp<'a> {
                 None if !self.opts.check_contracts => Ok(Value::Int(*n)),
                 None => Err(self.err(span, ErrorKind::Overflow, format!("integer overflow: abs({})", n))),
             },
+            ("abs", [Value::Big(n)]) => Ok(Value::Big(*n)),
             ("abs", [Value::Float(x)]) => Ok(Value::Float(x.abs())),
             ("pow", [a, b]) => Ok(Value::Float(a.as_num().unwrap_or(f64::NAN).powf(b.as_num().unwrap_or(f64::NAN)))),
             ("min", [Value::Int(a), Value::Int(b)]) => Ok(Value::Int(*a.min(b))),
             ("max", [Value::Int(a), Value::Int(b)]) => Ok(Value::Int(*a.max(b))),
+            ("min", [a, b]) if a.wide().zip(b.wide()).is_some() => Ok(if a.wide() < b.wide() { a.clone() } else { b.clone() }),
+            ("max", [a, b]) if a.wide().zip(b.wide()).is_some() => Ok(if a.wide() > b.wide() { a.clone() } else { b.clone() }),
             ("min", [a, b]) => Ok(if a.as_num() <= b.as_num() { a.clone() } else { b.clone() }),
             ("buffer_empty", []) => Ok(Value::Buffer(Rc::new(RefCell::new(Vec::new())))),
             ("buffer_filled", [Value::Int(n), seed]) => {
@@ -1738,6 +1823,7 @@ impl<'a> Interp<'a> {
                 },
                 None => Err(self.err(span, ErrorKind::Type, "str_parse_int expects a string".to_string())),
             },
+            ("int_to_str", [Value::Big(n)]) => Ok(Value::OwnedStr(n.to_string())),
             ("int_to_str", [Value::Int(n)]) => Ok(Value::OwnedStr(n.to_string())),
             ("float_to_str", [Value::Float(x)]) => Ok(Value::OwnedStr(format!("{:.6}", x))),
             ("float_to_str", [Value::Int(n)]) => Ok(Value::OwnedStr(format!("{:.6}", *n as f64))),
@@ -1888,9 +1974,28 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// An operation with a number above `i64::MAX` whose result is no `u64`.
+    #[inline(never)]
+    fn big(&self, op: BinOp, x: i128, y: i128, span: Span) -> Result<Value, RuntimeError> {
+        Ok(Value::Bool(match op {
+            BinOp::Eq => x == y,
+            BinOp::Ne => x != y,
+            BinOp::Lt => x < y,
+            BinOp::Le => x <= y,
+            BinOp::Gt => x > y,
+            BinOp::Ge => x >= y,
+            _ => return self.exact(op, x, y, false, span),
+        }))
+    }
+
     #[inline]
     fn binop(&self, op: BinOp, a: Value, b: Value, span: Span) -> Result<Value, RuntimeError> {
         use Value::*;
+        if matches!(a, Big(_)) || matches!(b, Big(_)) {
+            if let (Some(x), Some(y)) = (a.wide(), b.wide()) {
+                return self.big(op, x, y, span);
+            }
+        }
         match op {
             BinOp::Eq => Ok(Bool(val_eq(&a, &b))),
             BinOp::Ne => Ok(Bool(!val_eq(&a, &b))),
@@ -2169,9 +2274,7 @@ impl<'a> Interp<'a> {
             }
             ExprKind::Index(base, idx) => {
                 let i = self.index_value(idx, env)?;
-                let i = i
-                    .as_int()
-                    .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
+                let i = self.index_int(&i, idx, e)?;
                 let mut steps = self.path_steps(base, env)?;
                 steps.push(Step::Index(i, e.span));
                 Ok(steps)
@@ -2201,9 +2304,7 @@ impl<'a> Interp<'a> {
                 let is_array = matches!(env.get(name), Some(Value::Array(_)));
                 if is_array {
                     let i_val = self.index_value(idx, env)?;
-                    let i = i_val.as_int().ok_or_else(|| {
-                        self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string())
-                    })?;
+                    let i = self.index_int(&i_val, idx, target)?;
                     if let Some(Value::Array(items)) = env.get_mut(name) {
                         let len = items.len();
                         if i < 0 || (i as usize) >= len {
@@ -2230,9 +2331,7 @@ impl<'a> Interp<'a> {
             };
             if let Some((buf, len)) = storage {
                 let i = self.index_value(idx, env)?;
-                let i = i
-                    .as_int()
-                    .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
+                let i = self.index_int(&i, idx, target)?;
                 let mut items = buf.borrow_mut();
                 if i < 0 || (i as usize) >= len {
                     return Err(self.err(

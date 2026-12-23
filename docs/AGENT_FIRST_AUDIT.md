@@ -124,5 +124,5 @@ Universal correctness and leadership on every resource are unsuitable release cr
 | `check --watch` applies the same policies as `check`, and follows imports | done: one code path, `tests/watch_test.py` |
 | Memory of failed library calls | done: a call owns its allocations; `tests/library/retain_host.c`. Handles from C are the program's to close |
 | `Vec::clear` drops elements; true `f32` | done |
-| `u64` above `i64::MAX` | open |
+| `u64` above `i64::MAX` | done: `uint64_t` in C, exact in the interpreter and the proof checker; `tests/u64_model.py` |
 | Data races on shared handles captured by threads | done: storage is separated when a thread starts; `--parallel` no longer splits loops over storage with a second handle |

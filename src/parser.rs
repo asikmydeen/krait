@@ -641,7 +641,7 @@ impl Parser {
         match self.peek().clone() {
             Tok::Int(_) | Tok::Str(_) | Tok::True | Tok::False | Tok::Minus => {
                 let e = self.parse_unary()?;
-                if !matches!(e.kind, ExprKind::Int(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Unary(UnOp::Neg, _)) {
+                if !matches!(e.kind, ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Unary(UnOp::Neg, _)) {
                     return Err(ParseError { span, msg: "unsupported literal pattern".to_string() });
                 }
                 return Ok(Pattern::Lit(e));
@@ -1036,7 +1036,8 @@ impl Parser {
             }
             Tok::Minus => {
                 self.bump();
-                if self.at(&Tok::Int(i64::MIN)) {
+                // Its positive counterpart is a `u64`.
+                if self.at(&Tok::Int(1 << 63)) {
                     self.bump();
                     return Ok(Expr { kind: ExprKind::Int(i64::MIN), span });
                 }
@@ -1177,16 +1178,14 @@ impl Parser {
     fn parse_primary(&mut self) -> PResult<Expr> {
         let span = self.peek_span();
         match self.peek().clone() {
-            Tok::Int(i64::MIN) => Err(ParseError {
-                span,
-                msg: "integer literal 9223372036854775808 is too large (the largest is 9223372036854775807)".to_string(),
-            }),
             Tok::If | Tok::Match => self.parse_value(),
             // In a header, `{` opens the body.
             Tok::LBrace if !self.no_struct_lit => self.parse_value(),
             Tok::Int(n) => {
                 self.bump();
-                Ok(Expr { kind: ExprKind::Int(n), span })
+                // The lexer has no number past `u64::MAX`.
+                let kind = i64::try_from(n).map_or(ExprKind::Big(n as u64), ExprKind::Int);
+                Ok(Expr { kind, span })
             }
             Tok::Float(x) => {
                 self.bump();

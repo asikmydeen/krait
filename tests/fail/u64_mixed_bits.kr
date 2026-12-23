@@ -1,0 +1,8 @@
+// The bits of a `u64` and of a signed number mean different things.
+fn main() {
+    let a: u64 = 9223372036854775808;
+    let b: i64 = -1;
+    println(a & b);
+    println(max(a, b));
+    println(a | -1);
+}

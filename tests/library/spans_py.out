@@ -3,6 +3,10 @@
 [2.0, 5.0] array('q', [0, 1, 4, 9]) array('q') b'x\x00y' 9 0
 [7, 7] 65535
 True True
+array('Q', [18446744073709551615, 9223372036854775807])
+KraitError overflow in `sums`: integer overflow: 9223372036854775808 + 9223372036854775808 does not fit in `u64`
+OverflowError -1 is outside 0..=18446744073709551615
+TypeError expected elements of c_ulong, found format 'q'
 KraitError bounds in `copy`: index 2 out of bounds for buffer of length 2
 TypeError the memory to write to is read-only
 TypeError expected elements of c_ubyte, found format 'i'

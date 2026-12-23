@@ -56,7 +56,7 @@ geo.area(-1, 4)     # raises geo.KraitError: contract in `area`: ...
 
 ### Buffers
 
-A `Buffer` of `i8`..`i64`, `u8`..`u32`, `f32` or `f64` crosses as a pointer and a count:
+A `Buffer` of `i8`..`i64`, `u8`..`u64`, `f32` or `f64` crosses as a pointer and a count:
 
 | Krait | C | Python |
 |---|---|---|

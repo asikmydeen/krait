@@ -363,7 +363,7 @@ Integers print as signed or unsigned according to their type.
 | `str_contains(s, needle) -> bool` | substring test |
 | `str_eq(a, b) -> bool` | text equality |
 | `str_parse_int(s) -> i64` | parse, run-time error when invalid |
-| `int_to_str(n) -> String` | decimal string |
+| `int_to_str(n) -> String` | decimal string of an `i64` or `u64` |
 | `float_to_str(x) -> String` | six-decimal string |
 | `format(template: str, args: [String; N]) -> String` | replace `{}` in order with `args`; `{{` and `}}` are literal braces |
 | `cstr_from(s: str) -> CStr` | NUL-terminated C string |

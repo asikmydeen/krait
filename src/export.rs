@@ -66,7 +66,7 @@ enum Access {
 
 /// A number that is stored the way C stores it.
 fn element(t: &Type) -> bool {
-    matches!(t, Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32 | Type::F32 | Type::F64)
+    matches!(t, Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::F32 | Type::F64)
 }
 
 fn buffer_of(t: &Type) -> Option<&Type> {
@@ -111,6 +111,7 @@ fn py_codes(t: &Type) -> (&'static str, &'static str) {
         Type::U8 => ("B", "Bc"),
         Type::U16 => ("H", "H"),
         Type::U32 => ("I", "IL"),
+        Type::U64 => ("Q", "QLN"),
         Type::F32 => ("f", "f"),
         _ => ("d", "d"),
     }
@@ -224,7 +225,6 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
             .map(|(i, (_, t))| match t {
                 Type::Str => format!("krait_take(a{})", i),
                 Type::String => format!("krait_string_from(krait_take(a{0}).ptr, krait_take(a{0}).len)", i),
-                Type::U64 => format!("krait_fit((int64_t)a{}, 0, INT64_MAX, \"{}\", {})", i, own, f.span.code()),
                 _ => match param(t).unwrap() {
                     Pass::Plain => format!("a{}", i),
                     Pass::Span(_, Access::Own) => format!("s{}", i),

@@ -1,0 +1,7 @@
+// A `u64` does not go below 0, also when it is above `i64::MAX`.
+fn main() {
+    let a: u64 = 9223372036854775808;
+    let b: u64 = 18446744073709551615;
+    println(b - a);
+    println(a - b);
+}

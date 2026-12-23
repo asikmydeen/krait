@@ -202,6 +202,29 @@ impl BinOp {
 
     /// The operator on 64-bit integers; `None` for a shift outside 0..=63.
     /// Shifting left drops the bits that leave, shifting right keeps the sign.
+    /// The exact result of an operation on integers of 64 bits, before it has to fit
+    /// `unsigned` (`u64`) or `i64`. `None` for a division by 0, a shift by an amount
+    /// outside 0..=63, and what is not arithmetic. A left shift drops the bits that
+    /// leave the 64.
+    pub fn exact(self, a: i128, b: i128, unsigned: bool) -> Option<i128> {
+        match self {
+            BinOp::Add => Some(a + b),
+            BinOp::Sub => Some(a - b),
+            // Two numbers near 2^64 have a product that only 128 unsigned bits hold;
+            // anything outside the type will do for it.
+            BinOp::Mul => Some(a.checked_mul(b).unwrap_or(i128::MAX)),
+            BinOp::Div => a.checked_div(b),
+            BinOp::Rem => a.checked_rem(b),
+            BinOp::BitAnd => Some(a & b),
+            BinOp::BitOr => Some(a | b),
+            BinOp::BitXor => Some(a ^ b),
+            BinOp::Shl if unsigned => (0..64).contains(&b).then(|| ((a as u64) << b).into()),
+            BinOp::Shl => (0..64).contains(&b).then(|| (((a as u64) << b) as i64).into()),
+            BinOp::Shr => (0..64).contains(&b).then(|| a >> b),
+            _ => None,
+        }
+    }
+
     pub fn bitwise(self, a: i64, b: i64) -> Option<i64> {
         match self {
             BinOp::BitAnd => Some(a & b),
@@ -223,6 +246,8 @@ pub struct Expr {
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Int(i64),
+    /// A literal above `i64::MAX`, which is a `u64`. Apart, to keep the others small.
+    Big(u64),
     Float(f64),
     Str(String),
     Bool(bool),
@@ -270,6 +295,7 @@ impl Expr {
     pub fn children(&self) -> Vec<&Expr> {
         match &self.kind {
             ExprKind::Int(_)
+            | ExprKind::Big(_)
             | ExprKind::Float(_)
             | ExprKind::Str(_)
             | ExprKind::Bool(_)
@@ -299,6 +325,7 @@ impl Expr {
     pub fn children_mut(&mut self) -> Vec<&mut Expr> {
         match &mut self.kind {
             ExprKind::Int(_)
+            | ExprKind::Big(_)
             | ExprKind::Float(_)
             | ExprKind::Str(_)
             | ExprKind::Bool(_)
@@ -449,7 +476,7 @@ pub enum Pattern {
 /// A compile-time constant value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConstValue {
-    Int(i64),
+    Int(i128),
     Float(f64),
     Bool(bool),
     Str(String),
@@ -686,6 +713,6 @@ fn walk_expr(
             bound.pop();
         }
         ExprKind::Value(b) => walk_block(b, bound, out),
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
+        ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
     }
 }

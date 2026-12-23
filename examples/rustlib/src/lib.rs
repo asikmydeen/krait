@@ -27,3 +27,20 @@ pub extern "C" fn krait_rust_len(s: *const c_char) -> i64 {
 pub extern "C" fn krait_rust_greeting() -> *const c_char {
     b"hello from rust\0".as_ptr() as *const c_char
 }
+
+/// All 64 bits of a `uint64_t`, as a result and in a struct.
+#[no_mangle]
+pub extern "C" fn krait_rust_top() -> u64 {
+    u64::MAX
+}
+
+#[repr(C)]
+pub struct Ids {
+    pub small: u8,
+    pub id: u64,
+}
+
+#[no_mangle]
+pub extern "C" fn krait_rust_flip(ids: &mut Ids) {
+    ids.id = !ids.id;
+}

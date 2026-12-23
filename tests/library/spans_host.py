@@ -14,7 +14,11 @@ spans.replaces(ints, 2)
 print(list(ints), spans.takes(array.array("H", [65535])))
 fs = array.array("f", [0.1, 3])
 print(spans.halves(fs) == array.array("f", [0.05, 0.05]), fs == array.array("f", [0.05, 1.5]))
+print(spans.sums(array.array("Q", [2**63, 0]), 2**63 - 1))
 for call in (
+    lambda: spans.sums(array.array("Q", [2**63]), 2**63),
+    lambda: spans.sums(array.array("Q", [1]), -1),
+    lambda: spans.sums(array.array("q", [1]), 1),
     lambda: spans.copy(b"abc", bytearray(2)),
     lambda: spans.copy(b"abc", b"abc"),
     lambda: spans.total(array.array("i", [1])),

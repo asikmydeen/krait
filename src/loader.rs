@@ -738,7 +738,7 @@ impl<'a> Rewriter<'a> {
                     self.rewrite_expr(x);
                 }
             }
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
+            ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
         }
     }
 }

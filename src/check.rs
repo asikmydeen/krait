@@ -191,7 +191,7 @@ struct FnCtx<'a> {
     /// Active borrows.
     borrows: Vec<Borrow>,
     /// Integer literal values by source position, for range checking.
-    literal_at: HashMap<Span, i64>,
+    literal_at: HashMap<Span, i128>,
     ret: Type,
     errors: Vec<CheckError>,
     in_loop: usize,
@@ -913,8 +913,12 @@ impl<'a> FnCtx<'a> {
         match &e.kind {
             ExprKind::Value(b) => self.value(e, b),
             ExprKind::Try(x) => self.try_expr(e, x),
+            ExprKind::Big(n) => {
+                self.literal_at.insert(e.span, (*n).into());
+                Type::U64
+            }
             ExprKind::Int(n) => {
-                self.literal_at.insert(e.span, *n);
+                self.literal_at.insert(e.span, (*n).into());
                 Type::IntLit
             }
             ExprKind::Float(_) => Type::F64,
@@ -967,8 +971,11 @@ impl<'a> FnCtx<'a> {
             }
             ExprKind::Unary(op, inner) => {
                 let t = self.expr(inner);
-                if let (UnOp::Neg, ExprKind::Int(n)) = (op, &inner.kind) {
-                    self.literal_at.insert(e.span, n.wrapping_neg());
+                if let (UnOp::Neg, Some(n)) = (op, literal_int(inner)) {
+                    self.literal_at.insert(e.span, -n);
+                    if t == Type::U64 {
+                        self.err(e.span, format!("literal -{} does not fit in `i64`", n));
+                    }
                 }
                 match op {
                     UnOp::Neg => {
@@ -1056,7 +1063,13 @@ impl<'a> FnCtx<'a> {
                         }
                         // A shift has the type of the value being shifted.
                         let shift = matches!(op, BinOp::Shl | BinOp::Shr) && lt != Type::IntLit;
-                        let t = if shift { lt } else { arith_result(&lt, &rt) };
+                        let shifts = matches!(op, BinOp::Shl | BinOp::Shr);
+                        let t = if shift { lt.clone() } else { arith_result(&lt, &rt) };
+                        if shifts && t == Type::U64 && literal_int(l).is_some_and(|n| n < 0) {
+                            self.err(l.span, "a negative number has no bits as a `u64`; convert it with `as u64`".to_string());
+                        } else if !shifts {
+                            self.same_sign(op_text(*op), &[(l, &lt), (r, &rt)], e.span);
+                        }
                         self.note_narrow(e, &t);
                         t
                     }
@@ -1085,8 +1098,9 @@ impl<'a> FnCtx<'a> {
                     });
                     self.rewrites.insert(e as *const Expr as usize, Rewrite::Answer(yes));
                 }
-                if name == "abs" && self.lookup(name).is_none() {
-                    // -128i8 has no positive counterpart.
+                let negative = || args.iter().any(|a| literal_int(a).is_some_and(|n| n < 0));
+                if (name == "abs" || matches!(name.as_str(), "min" | "max") && negative()) && !self.checked.fns.contains_key(name) && self.lookup(name).is_none() {
+                    // -128i8 has no positive counterpart; `min(x, -1)` is no `u8`.
                     self.note_narrow(e, &t);
                 }
                 t
@@ -1506,12 +1520,17 @@ impl<'a> FnCtx<'a> {
                     return Type::Never;
                 }
                 let mut t = Type::Never;
+                let mut types = Vec::new();
                 for a in args {
                     let at = self.expr(a);
+                    types.push((a, at.clone()));
                     if !(at.is_numeric() || at == Type::Never) {
                         self.err(a.span, format!("{} expects numbers, found `{}`", name, at));
                     }
                     t = join(&t, &at);
+                }
+                if !t.is_float() {
+                    self.same_sign(name, &types.iter().map(|(a, t)| (*a, t)).collect::<Vec<_>>(), span);
                 }
                 return if t == Type::IntLit { Type::I64 } else { t };
             }
@@ -1747,6 +1766,9 @@ impl<'a> FnCtx<'a> {
         };
         for (i, a) in args.iter().enumerate() {
             let at = if consumes.contains(&i) { self.expr(a) } else { self.place_expr(a) };
+            if name == "int_to_str" && at == Type::U64 {
+                continue;
+            }
             if let Some(pt) = params.get(i) {
                 self.unify_arg(&at, pt, a.span, &format!("argument {} of `{}`", i + 1, name));
             }
@@ -2076,6 +2098,12 @@ impl<'a> FnCtx<'a> {
                 self.err(span, format!("unknown trait `{}`", t));
             }
         }
+        if let (Type::U64, Some(v)) = (actual, self.literal_at.get(&span).copied()) {
+            // `as` would make another number of it.
+            if expected.is_integer() && *expected != Type::U64 {
+                return self.check_literal_range(v, expected, span);
+            }
+        }
         if !compatible(actual, expected) && !self.coerces_to(actual, expected) {
             let hint = match (actual, expected) {
                 (Type::String, Type::Str) => "; a `str` cannot own text, declare it as `String`",
@@ -2092,20 +2120,21 @@ impl<'a> FnCtx<'a> {
         }
     }
 
-    /// Rejects an integer literal that does not fit the target type.
-    fn check_literal_range(&mut self, value: i64, expected: &Type, span: Span) {
-        let (lo, hi) = match expected {
-            Type::I8 => (-128, 127),
-            Type::I16 => (-32768, 32767),
-            Type::I32 => (-2147483648, 2147483647),
-            Type::I64 => (i64::MIN, i64::MAX),
-            Type::U8 => (0, 255),
-            Type::U16 => (0, 65535),
-            Type::U32 => (0, 4294967295),
-            // The lexer only produces i64-sized literals.
-            Type::U64 => (0, i64::MAX),
-            _ => return,
+    /// The bits of a `u64` and of a signed number mean different things, and no type
+    /// has every value of both.
+    fn same_sign(&mut self, what: &str, args: &[(&Expr, &Type)], span: Span) {
+        let signed = |(a, t): &(&Expr, &Type)| match t {
+            Type::IntLit => literal_int(a).is_some_and(|n| n < 0),
+            t => int_type_range(t).is_some_and(|(lo, _)| lo < 0),
         };
+        if args.iter().any(|(_, t)| **t == Type::U64) && args.iter().any(signed) {
+            self.err(span, format!("`{}` cannot mix `u64` and a signed integer; convert one of them with `as`", what));
+        }
+    }
+
+    /// Rejects an integer literal that does not fit the target type.
+    fn check_literal_range(&mut self, value: i128, expected: &Type, span: Span) {
+        let Some((lo, hi)) = int_type_range(expected) else { return };
         if value < lo || value > hi {
             self.err(span, format!("literal {} does not fit in `{}`", value, expected));
         }
@@ -2675,11 +2704,13 @@ fn may_leave(s: &Stmt) -> bool {
 }
 
 /// The value of an integer literal, negated or not.
-fn literal_int(e: &Expr) -> Option<i64> {
+fn literal_int(e: &Expr) -> Option<i128> {
     match &e.kind {
-        ExprKind::Int(n) => Some(*n),
+        ExprKind::Int(n) => Some((*n).into()),
+        ExprKind::Big(n) => Some((*n).into()),
         ExprKind::Unary(UnOp::Neg, x) => match x.kind {
-            ExprKind::Int(n) => Some(n.wrapping_neg()),
+            ExprKind::Int(n) => Some(-i128::from(n)),
+            ExprKind::Big(n) => Some(-i128::from(n)),
             _ => None,
         },
         _ => None,
@@ -2873,15 +2904,15 @@ fn compatible(a: &Type, b: &Type) -> bool {
     }
 }
 
-fn join(a: &Type, b: &Type) -> Type {
+pub fn join(a: &Type, b: &Type) -> Type {
     match (a, b) {
         (Type::Never, x) | (x, Type::Never) => x.clone(),
         (Type::IntLit, x) | (x, Type::IntLit) => x.clone(),
         (Type::F64, _) | (_, Type::F64) => Type::F64,
         (Type::F32, _) | (_, Type::F32) => Type::F32,
         _ => match (int_type_range(a), int_type_range(b)) {
-            // The first type that holds every value of both. `i64` always
-            // does: a `u64` never exceeds `i64::MAX`.
+            // The first type that holds every value of both. None does for `u64`
+            // and a signed type: their results are `i64`, and trap unless they fit.
             (Some((alo, ahi)), Some((blo, bhi))) => {
                 let (lo, hi) = (alo.min(blo), ahi.max(bhi));
                 [Type::U8, Type::I8, Type::U16, Type::I16, Type::U32, Type::I32, Type::U64]
@@ -3170,7 +3201,7 @@ pub fn check(
                     });
                     continue;
                 }
-                match eval_const_value(&c.value, &consts) {
+                match eval_const_value(&c.value, &consts, &c.ty) {
                     Ok(v) => match fit_const_value(&v, &c.ty) {
                         Ok(fitted) => {
                             consts.insert(c.name.clone(), (c.ty.clone(), fitted));
@@ -3636,6 +3667,7 @@ fn grouped(e: &Expr) -> String {
 pub fn expr_source(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Int(n) => n.to_string(),
+        ExprKind::Big(n) => n.to_string(),
         ExprKind::Float(x) => format!("{}", x),
         ExprKind::Str(s) => format!("{:?}", s),
         ExprKind::Bool(b) => b.to_string(),
@@ -3791,11 +3823,42 @@ pub enum ConstEvalErr {
     Msg(String),
 }
 
+/// The type of a constant expression; `IntLit` while only literals make it up.
+fn const_type(e: &Expr, consts: &HashMap<String, (Type, ConstValue)>) -> Type {
+    match &e.kind {
+        ExprKind::Big(_) => Type::U64,
+        ExprKind::Int(_) => Type::IntLit,
+        ExprKind::Var(n) => consts.get(n).map_or(Type::IntLit, |(t, _)| t.clone()),
+        ExprKind::Cast(_, t) => t.clone(),
+        ExprKind::Unary(_, x) => const_type(x, consts),
+        ExprKind::Binary(op, a, b) => match (op, const_type(a, consts)) {
+            (BinOp::Shl | BinOp::Shr, t) if t != Type::IntLit => t,
+            (_, t) => join(&t, &const_type(b, consts)),
+        },
+        ExprKind::Float(_) => Type::F64,
+        _ => Type::Never,
+    }
+}
+
 /// Evaluates a constant expression from literals and already-known constants.
 pub fn eval_const_value(
     e: &Expr,
     consts: &HashMap<String, (Type, ConstValue)>,
+    // The type the value goes to, which numbers without one take.
+    want: &Type,
 ) -> Result<ConstValue, ConstEvalErr> {
+    let ty = match const_type(e, consts) {
+        Type::IntLit => want.clone(),
+        t => t,
+    };
+    let unsigned = ty == Type::U64;
+    // Literals on the way to a `u64` may pass below 0.
+    let least = if unsigned && *want != Type::U64 { 0 } else { i64::MIN.into() };
+    let most = if unsigned { u64::MAX.into() } else { i64::MAX.into() };
+    let int = |n: i128| match (least..=most).contains(&n) {
+        true => Ok(ConstValue::Int(n)),
+        false => Err(ConstEvalErr::Msg("integer overflow in constant".to_string())),
+    };
     let num = |v: &ConstValue| -> Result<f64, ConstEvalErr> {
         match v {
             ConstValue::Int(n) => Ok(*n as f64),
@@ -3804,7 +3867,8 @@ pub fn eval_const_value(
         }
     };
     match &e.kind {
-        ExprKind::Int(n) => Ok(ConstValue::Int(*n)),
+        ExprKind::Int(n) => Ok(ConstValue::Int((*n).into())),
+        ExprKind::Big(n) => Ok(ConstValue::Int((*n).into())),
         ExprKind::Float(x) => Ok(ConstValue::Float(*x)),
         ExprKind::Bool(b) => Ok(ConstValue::Bool(*b)),
         ExprKind::Str(s) => Ok(ConstValue::Str(s.clone())),
@@ -3813,20 +3877,17 @@ pub fn eval_const_value(
             None => Err(ConstEvalErr::Unresolved),
         },
         ExprKind::Unary(op, inner) => {
-            let v = eval_const_value(inner, consts)?;
+            let v = eval_const_value(inner, consts, &ty)?;
             match (op, v) {
-                (UnOp::Neg, ConstValue::Int(n)) => n
-                    .checked_neg()
-                    .map(ConstValue::Int)
-                    .ok_or_else(|| ConstEvalErr::Msg("integer overflow in constant".to_string())),
+                (UnOp::Neg, ConstValue::Int(n)) => int(-n),
                 (UnOp::Neg, ConstValue::Float(x)) => Ok(ConstValue::Float(-x)),
                 (UnOp::Not, ConstValue::Bool(b)) => Ok(ConstValue::Bool(!b)),
                 (op, other) => Err(ConstEvalErr::Msg(format!("cannot apply {:?} to {:?}", op, other))),
             }
         }
         ExprKind::Binary(op, l, r) => {
-            let a = eval_const_value(l, consts)?;
-            let b = eval_const_value(r, consts)?;
+            let a = eval_const_value(l, consts, &ty)?;
+            let b = eval_const_value(r, consts, &ty)?;
             match op {
                 BinOp::And => match (a, b) {
                     (ConstValue::Bool(x), ConstValue::Bool(y)) => Ok(ConstValue::Bool(x && y)),
@@ -3875,33 +3936,17 @@ pub fn eval_const_value(
                 }
                 BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => match (&a, &b) {
                     (ConstValue::Int(x), ConstValue::Int(y)) => op
-                        .bitwise(*x, *y)
-                        .map(ConstValue::Int)
-                        .ok_or_else(|| ConstEvalErr::Msg("shift amount outside 0..=63 in constant".to_string())),
+                        .exact(*x, *y, unsigned)
+                        .ok_or_else(|| ConstEvalErr::Msg("shift amount outside 0..=63 in constant".to_string()))
+                        .and_then(int),
                     _ => Err(ConstEvalErr::Msg(format!("`{}` needs integer constants", op_text(*op)))),
                 },
                 BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                     if let (ConstValue::Int(x), ConstValue::Int(y)) = (&a, &b) {
-                        let (x, y) = (*x, *y);
-                        let v = match op {
-                            BinOp::Add => x.checked_add(y),
-                            BinOp::Sub => x.checked_sub(y),
-                            BinOp::Mul => x.checked_mul(y),
-                            BinOp::Div => {
-                                if y == 0 {
-                                    return Err(ConstEvalErr::Msg("division by zero in constant".to_string()));
-                                }
-                                x.checked_div(y)
-                            }
-                            _ => {
-                                if y == 0 {
-                                    return Err(ConstEvalErr::Msg("remainder by zero in constant".to_string()));
-                                }
-                                x.checked_rem(y)
-                            }
-                        };
-                        v.map(ConstValue::Int)
-                            .ok_or_else(|| ConstEvalErr::Msg("integer overflow in constant".to_string()))
+                        let what = if *op == BinOp::Div { "division" } else { "remainder" };
+                        op.exact(*x, *y, unsigned)
+                            .ok_or_else(|| ConstEvalErr::Msg(format!("{} by zero in constant", what)))
+                            .and_then(int)
                     } else {
                         let (x, y) = (num(&a)?, num(&b)?);
                         let v = match op {
@@ -3917,7 +3962,7 @@ pub fn eval_const_value(
             }
         }
         ExprKind::Cast(inner, ty) => {
-            let v = eval_const_value(inner, consts)?;
+            let v = eval_const_value(inner, consts, &Type::I64)?;
             fit_const_value(&v, ty).map_err(ConstEvalErr::Msg)
         }
         _ => Err(ConstEvalErr::Msg("not a constant expression".to_string())),
@@ -3925,8 +3970,8 @@ pub fn eval_const_value(
 }
 
 /// The inclusive range of an integer type, if `t` is one.
-pub fn int_type_range(t: &Type) -> Option<(i64, i64)> {
-    match t {
+pub fn int_type_range(t: &Type) -> Option<(i128, i128)> {
+    let (lo, hi) = match t {
         Type::I8 => Some((i8::MIN as i64, i8::MAX as i64)),
         Type::I16 => Some((i16::MIN as i64, i16::MAX as i64)),
         Type::I32 => Some((i32::MIN as i64, i32::MAX as i64)),
@@ -3934,10 +3979,10 @@ pub fn int_type_range(t: &Type) -> Option<(i64, i64)> {
         Type::U8 => Some((0, u8::MAX as i64)),
         Type::U16 => Some((0, u16::MAX as i64)),
         Type::U32 => Some((0, u32::MAX as i64)),
-        // The front end only produces i64-sized literals, so u64 tops out at i64::MAX.
-        Type::U64 => Some((0, i64::MAX)),
+        Type::U64 => return Some((0, u64::MAX.into())),
         _ => None,
-    }
+    }?;
+    Some((lo.into(), hi.into()))
 }
 
 /// Checks a constant value against a declared type and converts it (e.g.

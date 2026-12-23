@@ -51,9 +51,6 @@ than a machine-checked proof, and it is the honest description.
 - **The C ABI edge** trusts the declared widths. Krait computes with 64-bit
   integers; a `Buffer` or `Vec` stores `i8`..`u32` at their own width, and
   variables, struct fields and arrays use 64 bits.
-- **`u64` stops at `i64::MAX`** in both backends: a larger value traps, and one
-  returned by an `extern fn` is a run-time error. A larger value in a `u64`
-  field of an `extern struct` is read as negative.
 - **Heap memory is reference-counted**: named values and expression temporaries
   are dropped deterministically at scope exit, on assignment and on return,
   including temporaries on the right-hand side of `&&`/`||`.

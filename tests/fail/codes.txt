@@ -61,6 +61,8 @@ try_maybe_in_result E_TYPE_MISMATCH
 try_moves E_MOVED_VALUE
 try_operand E_TYPE_MISMATCH
 type_contains_itself E_CHECK
+u64_literal E_SYNTAX
+u64_mixed_bits E_CHECK
 unit_as_int E_TYPE_MISMATCH
 unit_order E_CHECK
 unit_pattern E_SYNTAX

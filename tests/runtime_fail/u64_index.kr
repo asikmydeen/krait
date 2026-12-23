@@ -1,0 +1,7 @@
+// An index above `i64::MAX` is not a negative one.
+fn main() {
+    let a = [1, 2, 3];
+    let i: u64 = 18446744073709551615;
+    println(a[i - 18446744073709551614]);
+    println(a[i]);
+}

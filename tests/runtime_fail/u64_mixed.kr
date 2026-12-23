@@ -1,0 +1,7 @@
+// With a signed number the result is an `i64`, and has to fit one.
+fn main() {
+    let a: u64 = 9223372036854775808;
+    let one: i64 = 1;
+    println(a - one);
+    println(a + one);
+}

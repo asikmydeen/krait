@@ -475,6 +475,9 @@ diagnostics; targets.
   `tests/proofs_must_trap.kr` notices.
 - **`tests/watch_test.py`**: `check --watch` prints what `check` prints, for every policy
   and kind of change.
+- **`tests/u64_model.py`**: random arithmetic of `u64` with every kind of integer, against
+  Python's exact numbers: the same values and the same traps from both backends, and no
+  proof about a check that fails.
 - **`tests/f32_model.py`**: random `f32` arithmetic against Python, bit for bit.
 - **`tests/library/retain_host.c`**: calls that fail in many ways, thousands of times;
   the bytes in use must not grow.

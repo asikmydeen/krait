@@ -29,6 +29,7 @@ import check_evidence  # noqa: E402
 MAX = 2**63 - 1
 HEAD = """struct Pair { p: i64, q: i32 }
 const STEP: i64 = 3;
+const TOP: u64 = 18446744073709551615;
 fn bump(r: &mut i64) -> i64 { r = r / 2 + 1; r % 5 }
 fn twice(r: &mut i64) -> i64 { bump(r) + bump(r) }
 fn near(n: i64) -> i64 ensures { result >= 0 } ensures { result <= 3 } { if n < 0 { return 0; } n % 4 }
@@ -49,7 +50,7 @@ class Gen:
         return self.r.choice(["0", "1", "2", "3", "4", "7", "10", "STEP", "0 - 1", "100", str(MAX), str(MAX // 2), f"0 - {MAX}", str(2**31 - 1)])
 
     def atom(self):
-        return self.r.choice(["a", "b", "x", "y", "x", "y", "z", "c", "p.p", "(s as i64)", "(p.q as i64)", self.num(), self.num()])
+        return self.r.choice(["a", "b", "x", "y", "x", "y", "z", "c", "p.p", "(s as i64)", "(p.q as i64)", "(u % 10) as i64", self.num(), self.num()])
 
     def expr(self, d=2):
         r = self.r
@@ -81,10 +82,23 @@ class Gen:
 
     def index(self):
         r = self.r
-        return r.choice(["x", "y", "a", "c", "near(x)", "x % 4", "x & 3", "abs(y) % 4", "max(0, min(x, 3))", "len(arr) - 1", "z", self.expr(1)])
+        return r.choice(["x", "y", "a", "c", "near(x)", "x % 4", "x & 3", "abs(y) % 4", "max(0, min(x, 3))", "len(arr) - 1", "z", "u", "u % 4", "u >> 62", self.expr(1)])
+
+    def wide(self, d=2):
+        """An expression of type `u64`."""
+        r = self.r
+        if d <= 0 or r.random() < 0.25:
+            return r.choice(["u", "u", "w", "w", "(y & 15) as u64", "(x as u64)", "(len(arr) as u64)", "(TOP - u)", "TOP"])
+        e = lambda: self.wide(d - 1)
+        n = r.choice(["1", "2", "3", "10", "9223372036854775808", "18446744073709551615"])
+        return r.choice([f"({e()} {r.choice('+-+-*')} {e()})", f"({e()} {r.choice('+-*/%&|^')} {n})", f"({e()} {r.choice('/%&|^')} {e()})",
+                         f"({e()} {r.choice(['<<', '>>'])} {r.choice(['1', '2', '40', '63', 'u', 'z'])})", f"min({e()}, {n})", f"max({e()}, {e()})",
+                         f"({e()} + -1)", f"(if {self.cond(0)} {{ {e()} }} else {{ {e()} }})"])
 
     def cond(self, d=1):
         r = self.r
+        if r.random() < 0.12:
+            return f"{self.wide(1)} {r.choice(['<', '<=', '>', '>='])} {r.choice([self.wide(1), self.wide(0), self.atom()])}"
         if d and r.random() < 0.35:
             return f"({self.cond(d - 1)} {r.choice(['&&', '&&', '||'])} {self.cond(d - 1)})"
         if r.random() < 0.08:
@@ -111,6 +125,9 @@ class Gen:
             use = r.choice([f"{o} = {change} + arr[{w}];", f"{o} = arr[{w}] + {change};", f"{o} = {change}; {o} = arr[{w}];", f"if {change} > 0 && arr[{w}] > 0 {{ {o} = 1; }}"])
             jump = f" if {self.cond(0)} {{ break; }}" if self.loops and r.random() < 0.5 else ""
             return [f"{pad}{w} = near({self.atom()});{jump} {use}"]
+        if r.random() < 0.12:
+            w = r.choice("uw")
+            return [pad + r.choice([f"{w} = {self.wide()};", f"{w} += {r.choice(['1', '3', 'u', 'w'])};", f"{w} -= 1;", f"x = {self.wide(1)} - {self.atom()};", f"y = {self.atom()} {r.choice('+*/%')} {w};"])]
         if k < 0.3 or d <= 0 and k > 0.6:
             return [f"{pad}{v} = {self.expr()};"]
         if k < 0.36:
@@ -157,6 +174,7 @@ class Gen:
         lines = [HEAD + "fn f(a: i64, b: i64, c: i64, m: &mut i64) -> i64", *needs, *(f"    ensures {{ {clause()} }}" for _ in range(r.randrange(1, 4))), "{"]
         lines += ["    let mut fuel = 60;", f"    let mut arr = [{self.r.choice('abc')}, 1, 2, 3];", f"    let mut x = {r.choice(['a', '0', 'b', 'c'])};"]
         lines += [f"    let mut y = {r.choice(['b', '1', 'a + 0', 'm'])};", "    let mut z = near(a);", "    let mut s = 5 as i32;", "    let mut ok = a < b;"]
+        lines += [f"    let mut u: u64 = {r.choice(['0', '5', 'TOP', 'c as u64', '9223372036854775807'])};", f"    let mut w = {r.choice(['near(b) as u64', 'TOP / 2', 'b as u64'])};"]
         lines += ["    let mut p = Pair { p: b, q: 7 };"]
         if r.random() < 0.1:
             lines += [f"    let kept = &mut {r.choice('xyz')};", "    kept = 77;"]

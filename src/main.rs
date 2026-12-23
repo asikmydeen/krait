@@ -673,6 +673,7 @@ fn main() -> ExitCode {
                     // main's integer return value.
                     let code = match &res {
                         Ok(interp::Value::Int(n)) => (*n & 0xFF) as u8,
+                        Ok(interp::Value::Big(n)) => (*n & 0xFF) as u8,
                         // `main` returned a `Result`.
                         Ok(interp::Value::Enum(r)) if main_fails => match (r.variant.as_str(), &r.payload[0]) {
                             ("Err", e) => {
@@ -680,6 +681,7 @@ fn main() -> ExitCode {
                                 1
                             }
                             (_, interp::Value::Int(n)) => (*n & 0xFF) as u8,
+                            (_, interp::Value::Big(n)) => (*n & 0xFF) as u8,
                             _ => 0,
                         },
                         Ok(_) => 0,

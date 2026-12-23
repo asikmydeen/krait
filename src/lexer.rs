@@ -5,7 +5,8 @@ use crate::ast::Span;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
     Ident(String),
-    Int(i64),
+    /// Up to `u64::MAX`.
+    Int(i128),
     Float(f64),
     Str(String),
     /// `/// ...` - documentation for the next item.
@@ -297,10 +298,10 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                     }
                     bump!();
                 }
-                let n = i64::from_str_radix(&s, radix).unwrap_or_else(|_| {
+                let n = u64::from_str_radix(&s, radix).map(i128::from).unwrap_or_else(|_| {
                     errors.push(LexError {
                         span: start,
-                        msg: format!("invalid integer literal: `{}` is not a base-{} number that fits in 64 signed bits", s, radix),
+                        msg: format!("invalid integer literal: `{}` is not a base-{} number that fits in 64 bits", s, radix),
                     });
                     0
                 });
@@ -349,14 +350,12 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                     }
                 }
             } else {
-                match s.parse::<i64>() {
-                    Ok(v) => Tok::Int(v),
-                    // Only valid right after a unary minus; the parser checks.
-                    Err(_) if s == "9223372036854775808" => Tok::Int(i64::MIN),
+                match s.parse::<u64>() {
+                    Ok(v) => Tok::Int(v.into()),
                     Err(_) => {
                         errors.push(LexError {
                             span: start,
-                            msg: format!("integer literal `{}` does not fit in i64", s),
+                            msg: format!("integer literal `{}` does not fit in 64 bits", s),
                         });
                         Tok::Int(0)
                     }

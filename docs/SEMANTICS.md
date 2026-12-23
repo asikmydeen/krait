@@ -6,8 +6,8 @@ not to be a mechanized proof: the compiler is not verified.
 
 ## 1. Values
 
-Krait values are: integers (`i8`..`u64`, held in 64-bit registers in the C
-backend), floats (`f32` as `float`, `f64` as `double`; every
+Krait values are: integers (`i8`..`u32` and `i64`, held as `int64_t` in the C
+backend, and `u64`, held as `uint64_t`), floats (`f32` as `float`, `f64` as `double`; every
 `f32` operation rounds to single precision), `bool`, `str` (an immutable
 `(pointer, length)` view), `String` (owned heap string), `CStr` (owned,
 NUL-terminated), `Ptr` (opaque C pointer), `Buffer<T>` (heap array handle),

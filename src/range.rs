@@ -39,8 +39,12 @@ struct Interval {
 const TOP: Interval = Interval { lo: Bound::NegInf, hi: Bound::PosInf };
 
 impl Interval {
-    fn singleton(n: i64) -> Self {
-        Interval { lo: Bound::Int(n), hi: Bound::Int(n) }
+    /// Past `i64::MAX`, where only a `u64` goes, a bound says no more than that.
+    fn singleton(n: i128) -> Self {
+        match i64::try_from(n) {
+            Ok(n) => Interval { lo: Bound::Int(n), hi: Bound::Int(n) },
+            Err(_) => Interval { lo: Bound::Int(i64::MAX), hi: Bound::PosInf },
+        }
     }
 
     /// The values an integer type can hold (`i64` is unbounded here: its
@@ -48,8 +52,8 @@ impl Interval {
     fn of_type(t: &Type) -> Interval {
         match crate::check::int_type_range(t) {
             Some((lo, hi)) => Interval {
-                lo: if lo == i64::MIN { Bound::NegInf } else { Bound::Int(lo) },
-                hi: if hi == i64::MAX { Bound::PosInf } else { Bound::Int(hi) },
+                lo: if lo == i64::MIN.into() { Bound::NegInf } else { Bound::Int(lo as i64) },
+                hi: if hi >= i64::MAX.into() { Bound::PosInf } else { Bound::Int(hi as i64) },
             },
             None => TOP,
         }
@@ -153,7 +157,7 @@ impl Interval {
                         Some(v) => v,
                         None => return TOP,
                     };
-                    let p = Interval::singleton(v);
+                    let p = Interval::singleton(v.into());
                     acc = Some(match acc {
                         Some(prev) => Interval::join(prev, p),
                         None => p,
@@ -261,14 +265,16 @@ impl Interval {
 
     /// `& | ^ << >>` on 64-bit integers.
     fn bitwise(op: BinOp, a: Interval, b: Interval) -> Interval {
-        let top = Interval { lo: Bound::Int(i64::MIN), hi: Bound::Int(i64::MAX) };
+        let top = TOP;
         let ends = |i: Interval| {
             let lo = if let Bound::Int(x) = i.lo { x } else { i64::MIN };
             let hi = if let Bound::Int(x) = i.hi { x } else { i64::MAX };
             (lo, hi)
         };
         let ((alo, ahi), (blo, bhi)) = (ends(a), ends(b));
-        let upto = |hi: i64| Interval { lo: Bound::Int(0), hi: Bound::Int(hi) };
+        // `i64::MAX` stands for no bound: a `u64` may be larger.
+        let most = |hi: i64| if hi == i64::MAX { Bound::PosInf } else { Bound::Int(hi) };
+        let upto = |hi: i64| Interval { lo: Bound::Int(0), hi: most(hi) };
         match op {
             BinOp::BitAnd if alo >= 0 && blo >= 0 => upto(ahi.min(bhi)),
             BinOp::BitAnd if alo >= 0 => upto(ahi),
@@ -279,7 +285,7 @@ impl Interval {
                 upto(((1u64 << bits) - 1) as i64)
             }
             // Moves toward 0 or -1; an amount outside 0..=63 traps.
-            BinOp::Shr => Interval { lo: Bound::Int(alo.min(0)), hi: Bound::Int(ahi.max(-1)) },
+            BinOp::Shr => Interval { lo: Bound::Int(alo.min(0)), hi: most(ahi.max(-1)) },
             _ => top,
         }
     }
@@ -919,7 +925,8 @@ struct Analyzer {
 impl Analyzer {
     fn eval(&self, e: &Expr, st: &State) -> Option<Interval> {
         match &e.kind {
-            ExprKind::Int(n) => Some(Interval::singleton(*n)),
+            ExprKind::Int(n) => Some(Interval::singleton((*n).into())),
+            ExprKind::Big(n) => Some(Interval::singleton((*n).into())),
             ExprKind::Var(n) if st.tracked(n) => Some(st.get(n)),
             ExprKind::Borrow(x, _) => self.eval(x, st),
             ExprKind::Value(_) => st.values.get(&e.span).copied(),
@@ -956,7 +963,7 @@ impl Analyzer {
             ExprKind::Call(name, args) if st.builtin(name) => match (name.as_str(), args.len()) {
                 ("len", 1) => {
                     if let Some(Type::Array(_, n)) = type_of_expr(&args[0], st) {
-                        Some(Interval::singleton(n as i64))
+                        Some(Interval::singleton(n as i128))
                     } else {
                         Some(Interval { lo: Bound::Int(0), hi: Bound::PosInf })
                     }
@@ -2054,7 +2061,7 @@ fn step_of_a_round(body: &Block, name: &str) -> Option<i128> {
         .into_iter()
         .map(|s| match &s.kind {
             StmtKind::Assign { value, .. } => match &added_to(name, value)?.0.kind {
-                ExprKind::Int(k) => Some(*k as i128),
+                ExprKind::Int(k) => Some(i128::from(*k)),
                 _ => None,
             },
             _ => None,
@@ -2163,8 +2170,8 @@ struct Lin {
 }
 
 impl Lin {
-    fn constant(n: i64) -> Lin {
-        Lin { constant: n as i128, coeffs: Default::default() }
+    fn constant(n: i128) -> Lin {
+        Lin { constant: n, coeffs: Default::default() }
     }
 
     fn var(name: &str) -> Lin {
@@ -2214,7 +2221,8 @@ impl Lin {
 
 fn lin_from_expr(e: &Expr, st: &State) -> Option<Lin> {
     match &e.kind {
-        ExprKind::Int(n) => Some(Lin::constant(*n)),
+        ExprKind::Int(n) => Some(Lin::constant((*n).into())),
+        ExprKind::Big(n) => Some(Lin::constant((*n).into())),
         ExprKind::Var(v) if st.tracked(v) => Some(Lin::var(v)),
         ExprKind::Unary(UnOp::Neg, inner) => Some(lin_from_expr(inner, st)?.neg()),
         ExprKind::Binary(BinOp::Add, l, r) => Some(lin_from_expr(l, st)?.add(&lin_from_expr(r, st)?)),
@@ -2522,7 +2530,7 @@ mod tests {
             let ab = a.abs();
             assert!(contains(ab, x.abs()), "abs {:?} = {:?} misses |{}|", a, ab, x);
 
-            let sy = Interval::singleton(y);
+            let sy = Interval::singleton(y.into());
             if y != 0 {
                 let q = Interval::div(a, sy);
                 assert!(contains(q, x / y), "div {:?} / {} = {:?} misses {} / {}", a, y, q, x, y);
@@ -2768,10 +2776,11 @@ fn solver_args(path: String) -> (String, Vec<String>) {
 fn smt_term(e: &Expr, st: &State, vars: &mut BTreeSet<String>) -> Option<String> {
     match &e.kind {
         ExprKind::Int(n) => Some(if *n < 0 {
-            format!("(- {})", -(*n as i128))
+            format!("(- {})", -i128::from(*n))
         } else {
             n.to_string()
         }),
+        ExprKind::Big(n) => Some(n.to_string()),
         ExprKind::Bool(b) => Some(if *b { "true".to_string() } else { "false".to_string() }),
         ExprKind::Var(v) if st.tracked(v) => {
             vars.insert(v.clone());

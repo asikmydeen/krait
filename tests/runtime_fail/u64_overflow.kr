@@ -1,0 +1,7 @@
+// The largest `u64` has no successor.
+fn next(x: u64) -> u64 { x + 1 }
+
+fn main() {
+    println(next(18446744073709551614));
+    println(next(18446744073709551615));
+}

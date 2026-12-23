@@ -7,9 +7,21 @@
 extern fn krait_rust_add(a: i64, b: i64) -> i64;
 extern fn krait_rust_len(s: CStr) -> i64;
 extern fn krait_rust_greeting() -> Ptr;
+extern fn krait_rust_top() -> u64;
+
+extern struct Ids {
+    small: u8,
+    id: u64,
+}
+
+extern fn krait_rust_flip(ids: &mut Ids);
 
 fn main() {
     println(krait_rust_add(2, 40));
     println(krait_rust_len(cstr_from("hello")));
     println(ptr_read_str(krait_rust_greeting()));
+    println(krait_rust_top(), krait_rust_top() > 9223372036854775807);
+    let mut ids = Ids { small: 7, id: 1 };
+    krait_rust_flip(&mut ids);
+    println(ids.small, ids.id, ids.id / 2);
 }

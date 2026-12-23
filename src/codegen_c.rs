@@ -118,10 +118,11 @@ impl TypeRegistry {
 
     fn ctype(&mut self, t: &Type) -> String {
         match t {
-            // One representation for every width. The range of a narrower type
-            // is kept by `krait_fit` (and `u64` stops at INT64_MAX), so the
-            // interpreter and native code compute the same values.
-            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32 | Type::U64
+            // One representation for every width but `u64`, whose values need all
+            // 64 bits. The range of a narrower type is kept by `krait_fit`, so
+            // the interpreter and native code compute the same values.
+            Type::U64 => "uint64_t".to_string(),
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32
             | Type::IntLit | Type::Never => "int64_t".to_string(),
             Type::F32 => "float".to_string(),
             Type::F64 => "double".to_string(),
@@ -717,6 +718,9 @@ fn prelude(opts: &COptions, threads: bool) -> String {
     } else {
         s.push_str("static int64_t krait_idx(int64_t i, int64_t n, const char* fn, int line) { (void)n; (void)fn; (void)line; return i; }\n");
     }
+    s.push_str(UNSIGNED);
+    s.push_str(if opts.bounds_checks { UNSIGNED_INDEX } else { UNSIGNED_INDEX_FAST });
+    s.push_str(if opts.check_contracts || opts.bounds_checks { UNSIGNED_CHECKED } else { UNSIGNED_FAST });
     if opts.check_contracts || opts.bounds_checks {
         // Arithmetic: checked overflow in checked mode.
         s.push_str(&arith_checked());
@@ -880,6 +884,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   }\n\
          \x20   return (int64_t)v;\n\
          }\n\
+         static krait_string krait_string_from_u64(uint64_t n) { char buf[32]; int k = snprintf(buf, sizeof buf, \"%llu\", (unsigned long long)n); return krait_string_from(buf, k); }\n\
          static krait_string krait_string_from_i64(int64_t n) { char buf[32]; int k = snprintf(buf, sizeof buf, \"%lld\", (long long)n); return krait_string_from(buf, k); }\n\
          static krait_string krait_string_from_f64(double x) { char buf[512]; int k = snprintf(buf, sizeof buf, \"%.6f\", x); return krait_string_from(buf, k); }\n\
          static krait_string krait_format(krait_str tmpl, krait_string* args, int64_t n, const char* fn, int line) {\n\
@@ -1449,6 +1454,79 @@ static void krait_stack_guard(size_t size) { (void)size; }
 
 "#;
 
+/// Arithmetic on `u64`. An operation with a signed operand is computed in 128 bits.
+const UNSIGNED: &str = r#"__extension__ typedef __int128 krait_wide;
+static uint64_t krait_f2u(double x) {
+    if (!(x > 0)) return 0;
+    if (x >= 18446744073709551616.0) return UINT64_MAX;
+    return (uint64_t)x;
+}
+static inline uint64_t krait_min_u(uint64_t a, uint64_t b) { return a < b ? a : b; }
+static inline uint64_t krait_max_u(uint64_t a, uint64_t b) { return a > b ? a : b; }
+static uint64_t krait_shift_u(uint64_t n, const char* fn, int line) {
+    if (__builtin_expect(n > 63, 0)) {
+        char msg[80];
+        snprintf(msg, sizeof msg, "shift amount %llu is outside 0..=63", (unsigned long long)n);
+        krait_fail("overflow", fn, msg, line);
+    }
+    return n;
+}
+static uint64_t krait_div_u(uint64_t a, uint64_t b, const char* fn, int line) {
+    if (b == 0) krait_fail("division by zero", fn, "integer division by zero", line);
+    return a / b;
+}
+static uint64_t krait_rem_u(uint64_t a, uint64_t b, const char* fn, int line) {
+    if (b == 0) krait_fail("division by zero", fn, "integer remainder by zero", line);
+    return a % b;
+}
+static krait_wide krait_exact(krait_wide a, char op, krait_wide b, const char* fn, int line) {
+    if (b == 0 && op == '/') krait_fail("division by zero", fn, "integer division by zero", line);
+    if (b == 0 && op == '%') krait_fail("division by zero", fn, "integer remainder by zero", line);
+    return op == '+' ? a + b : op == '-' ? a - b : op == '*' ? a * b : op == '/' ? a / b : a % b;
+}
+"#;
+
+const UNSIGNED_INDEX: &str = r#"static int64_t krait_index_u(uint64_t i, const char* fn, int line) {
+    if (__builtin_expect(i > INT64_MAX, 0)) {
+        char msg[80];
+        snprintf(msg, sizeof msg, "index %llu out of bounds", (unsigned long long)i);
+        krait_fail("bounds", fn, msg, line);
+    }
+    return (int64_t)i;
+}
+"#;
+
+const UNSIGNED_INDEX_FAST: &str = "static int64_t krait_index_u(uint64_t i, const char* fn, int line) { (void)fn; (void)line; return (int64_t)i; }\n";
+
+const UNSIGNED_CHECKED: &str = r#"__attribute__((noreturn, noinline, cold)) static void krait_overflow_u(krait_wide a, char op, krait_wide b, int u, const char* fn, int line) {
+    char x[24], y[24], msg[128];
+    snprintf(x, sizeof x, a < 0 ? "%lld" : "%llu", (unsigned long long)a);
+    snprintf(y, sizeof y, b < 0 ? "%lld" : "%llu", (unsigned long long)b);
+    snprintf(msg, sizeof msg, "integer overflow: %s %c %s does not fit in `%s`", x, op, y, u ? "u64" : "i64");
+    krait_fail("overflow", fn, msg, line);
+}
+static uint64_t krait_add_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_add_overflow(a, b, &r)) krait_overflow_u(a, '+', b, 1, fn, line); return r; }
+static uint64_t krait_sub_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_sub_overflow(a, b, &r)) krait_overflow_u(a, '-', b, 1, fn, line); return r; }
+static uint64_t krait_mul_u(uint64_t a, uint64_t b, const char* fn, int line) { uint64_t r; if (__builtin_mul_overflow(a, b, &r)) krait_overflow_u(a, '*', b, 1, fn, line); return r; }
+static uint64_t krait_mix_u(krait_wide a, char op, krait_wide b, const char* fn, int line) {
+    krait_wide r = krait_exact(a, op, b, fn, line);
+    if (r < 0 || r > (krait_wide)UINT64_MAX) krait_overflow_u(a, op, b, 1, fn, line);
+    return (uint64_t)r;
+}
+static int64_t krait_mix_i(krait_wide a, char op, krait_wide b, const char* fn, int line) {
+    krait_wide r = krait_exact(a, op, b, fn, line);
+    if (r < (krait_wide)INT64_MIN || r > (krait_wide)INT64_MAX) krait_overflow_u(a, op, b, 0, fn, line);
+    return (int64_t)r;
+}
+"#;
+
+const UNSIGNED_FAST: &str = r#"static uint64_t krait_add_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a + b; }
+static uint64_t krait_sub_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a - b; }
+static uint64_t krait_mul_u(uint64_t a, uint64_t b, const char* fn, int line) { (void)fn; (void)line; return a * b; }
+static uint64_t krait_mix_u(krait_wide a, char op, krait_wide b, const char* fn, int line) { return (uint64_t)krait_exact(a, op, b, fn, line); }
+static int64_t krait_mix_i(krait_wide a, char op, krait_wide b, const char* fn, int line) { return (int64_t)(uint64_t)krait_exact(a, op, b, fn, line); }
+"#;
+
 fn arith_checked() -> String {
     let mut s = String::new();
     s.push_str(
@@ -1781,9 +1859,11 @@ fn c_string(s: &str) -> String {
 }
 
 /// An `int64_t` constant; INT64_MIN has no literal of its own in C.
-fn c_int(n: i64) -> String {
-    if n == i64::MIN {
+fn c_int(n: i128) -> String {
+    if n == i64::MIN.into() {
         "INT64_MIN".to_string()
+    } else if n > i64::MAX.into() {
+        format!("UINT64_C({})", n)
     } else {
         format!("INT64_C({})", n)
     }
@@ -1841,7 +1921,8 @@ fn abi_param(t: &Type, name: &str) -> String {
 /// A literal pattern as a C constant expression, when it is one.
 fn const_label(e: &Expr) -> Option<String> {
     match &e.kind {
-        ExprKind::Int(n) => Some(format!("INT64_C({})", n)),
+        ExprKind::Int(n) => Some(c_int((*n).into())),
+        ExprKind::Big(n) => Some(c_int((*n).into())),
         ExprKind::Bool(b) => Some(if *b { "1".to_string() } else { "0".to_string() }),
         ExprKind::Unary(UnOp::Neg, inner) => match &inner.kind {
             ExprKind::Int(n) => Some(format!("-INT64_C({})", n)),
@@ -1868,6 +1949,7 @@ impl<'a> CGen<'a> {
     fn type_of(&self, e: &Expr) -> Type {
         match &e.kind {
             ExprKind::GenericCall(..) | ExprKind::Try(_) => Type::Never,
+            ExprKind::Big(_) => Type::U64,
             ExprKind::Int(_) => Type::IntLit,
             ExprKind::Float(_) => Type::F64,
             ExprKind::Str(_) => Type::Str,
@@ -1970,15 +2052,7 @@ impl<'a> CGen<'a> {
                     let mut t = Type::Never;
                     for a in args {
                         let at = self.type_of(a);
-                        t = if matches!(t, Type::Never) {
-                            at
-                        } else if matches!(at, Type::Never) {
-                            t
-                        } else if t == Type::IntLit {
-                            at
-                        } else {
-                            t
-                        };
+                        t = crate::check::join(&t, &at);
                     }
                     if t == Type::IntLit {
                         Type::I64
@@ -2052,6 +2126,9 @@ impl<'a> CGen<'a> {
                     return format!("({}){{ .tag = {}, .u.f{} = {} }}", dyn_c, idx, idx, code);
                 }
             }
+        }
+        if to.is_float() && *from == Type::U64 {
+            return format!("(({})(uint64_t)({}))", if *to == Type::F32 { "float" } else { "double" }, code);
         }
         if to.is_float() && from.is_integer() {
             return format!("(({})({}))", if *to == Type::F32 { "float" } else { "double" }, code);
@@ -2701,9 +2778,12 @@ impl<'a> CGen<'a> {
                 };
                 self.order(&place_indexes(e));
                 let base_code = self.lvalue(base)?;
-                let it = self.expr(idx, Some(&Type::I64))?;
+                let mut it = self.expr(idx, Some(&Type::I64))?;
                 if self.checked.proved_bounds.contains(&(e as *const Expr as usize)) {
                     return Ok(format!("({}).data[(int64_t)({})]", base_code, it));
+                }
+                if self.type_of(idx) == Type::U64 {
+                    it = format!("krait_index_u({}, \"{}\", {})", it, self.cur_fn, e.span.code());
                 }
                 Ok(format!(
                     "({}).data[krait_idx((int64_t)({}), {}, \"{}\", {})]",
@@ -2810,7 +2890,7 @@ impl<'a> CGen<'a> {
         let kids = |s: &Self| e.children().into_iter().all(|x| s.still(x, written));
         let proved = self.checked.proved_arith.contains(&(e as *const Expr as usize));
         match &e.kind {
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => true,
+            ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => true,
             ExprKind::Var(n) => !written.contains(n) && !matches!(self.local_ty(n), Some(Type::Ref(..))),
             ExprKind::Borrow(x, _) => root_var(x).is_some() && !self.in_vec(x) && place_indexes(x).iter().all(|i| matches!(i.kind, ExprKind::Int(_))),
             ExprKind::Binary(op, l, r) => {
@@ -2821,7 +2901,7 @@ impl<'a> CGen<'a> {
             }
             ExprKind::Unary(UnOp::Neg, x) => (matches!(x.kind, ExprKind::Int(_)) || self.type_of(x).is_float()) && kids(self),
             ExprKind::Check(..) => proved && kids(self),
-            ExprKind::Cast(_, t) => *t != Type::U64 && kids(self),
+            ExprKind::Cast(..) => kids(self),
             ExprKind::Unary(..)
             | ExprKind::Field(..)
             | ExprKind::TupleLit(_)
@@ -2999,9 +3079,10 @@ impl<'a> CGen<'a> {
                 if expected.map(|x| x.is_float()).unwrap_or(false) {
                     format!("{}.0", n)
                 } else {
-                    c_int(*n)
+                    c_int((*n).into())
                 }
             }
+            ExprKind::Big(n) => c_int((*n).into()),
             ExprKind::Float(x) => format!("{:?}", x),
             ExprKind::Str(s) => format!("(krait_str){{ {}, {} }}", c_string(s), s.len()),
             ExprKind::Bool(b) => if *b { "true".to_string() } else { "false".to_string() },
@@ -3204,6 +3285,7 @@ impl<'a> CGen<'a> {
                 let v = self.owned_expr(el, &elem_ty)?;
                 format!("{}({})", self.repeat_fn(&t, &elem_ty, *n)?, v)
             }
+            ExprKind::Check(inner, Type::U64) => self.unsigned(e, inner)?,
             ExprKind::Check(inner, ty) => {
                 let c = self.expr(inner, Some(ty))?;
                 if self.checked.proved_arith.contains(&(e as *const Expr as usize)) {
@@ -3216,7 +3298,9 @@ impl<'a> CGen<'a> {
                 let from = self.type_of(inner);
                 let c = self.expr(inner, Some(ty))?;
                 if ty.is_float() {
-                    if *ty == Type::F32 {
+                    if from == Type::U64 {
+                        self.coerce(c, &from, ty)
+                    } else if *ty == Type::F32 {
                         format!("((float)({}))", c)
                     } else if from.is_integer() {
                         format!("((double)({}))", c)
@@ -3224,7 +3308,9 @@ impl<'a> CGen<'a> {
                         c
                     }
                 } else if ty.is_integer() {
-                    if from.is_float() {
+                    if from.is_float() && *ty == Type::U64 {
+                        format!("krait_f2u({})", c)
+                    } else if from.is_float() {
                         // Saturates at the target type's range; NaN is 0.
                         match crate::check::int_type_range(ty) {
                             Some((lo, hi)) if *ty != Type::I64 => {
@@ -3233,11 +3319,7 @@ impl<'a> CGen<'a> {
                             _ => format!("(krait_f2i({}))", c),
                         }
                     } else if *ty == Type::U64 {
-                        if matches!(from, Type::U8 | Type::U16 | Type::U32 | Type::U64) {
-                            c
-                        } else {
-                            self.fit(c, ty, e.span)
-                        }
+                        format!("((uint64_t)({}))", c)
                     } else {
                         // Integer-to-integer casts narrow at the target width,
                         // matching the interpreter's truncation.
@@ -3258,6 +3340,69 @@ impl<'a> CGen<'a> {
             }
         };
         Ok(code)
+    }
+
+    /// `Check(inner, u64)`: `inner` computed as a `u64`.
+    fn unsigned(&mut self, e: &'a Expr, inner: &'a Expr) -> Result<String, String> {
+        let proved = |s: &Self, x: &Expr| s.checked.proved_arith.contains(&(x as *const Expr as usize));
+        let at = format!("\"{}\", {}", self.cur_fn, e.span.code());
+        let (op, l, r) = match &inner.kind {
+            ExprKind::Binary(op, l, r) if !matches!(op, BinOp::And | BinOp::Or) => (*op, l, r),
+            ExprKind::Unary(UnOp::Neg, x) => {
+                let c = self.expr(x, Some(&Type::U64))?;
+                return Ok(format!("krait_sub_u(0, {}, {})", c, at));
+            }
+            // `abs`, `min`, `max`: one of their arguments.
+            _ => return self.expr(inner, Some(&Type::U64)),
+        };
+        let lc = self.expr(l, Some(&Type::U64))?;
+        let rc = self.expr(r, Some(&Type::U64))?;
+        let text = crate::check::op_text(op);
+        if matches!(op, BinOp::Shl | BinOp::Shr) {
+            let n = self.shift_amount(rc, r, proved(self, inner), e.span);
+            return Ok(format!("((uint64_t)({}) {} {})", lc, text, n));
+        }
+        if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor) {
+            return Ok(format!("((uint64_t)({}) {} (uint64_t)({}))", lc, text, rc));
+        }
+        // `x + -1`
+        if !self.never_negative(l) || !self.never_negative(r) {
+            return Ok(format!("krait_mix_u({}, '{}', {}, {})", self.widened(lc, l), text, self.widened(rc, r), at));
+        }
+        let divides = matches!(op, BinOp::Div | BinOp::Rem);
+        if proved(self, if divides { inner } else { e }) {
+            return Ok(format!("((uint64_t)({}) {} (uint64_t)({}))", lc, text, rc));
+        }
+        let name = match op {
+            BinOp::Add => "add",
+            BinOp::Sub => "sub",
+            BinOp::Mul => "mul",
+            BinOp::Div => "div",
+            _ => "rem",
+        };
+        Ok(format!("krait_{}_u({}, {}, {})", name, lc, rc, at))
+    }
+
+    /// Whether the type of an operand says that it is not below 0.
+    fn never_negative(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Int(n) => *n >= 0,
+            _ => matches!(self.type_of(e), Type::U8 | Type::U16 | Type::U32 | Type::U64),
+        }
+    }
+
+    /// An integer in 128 bits.
+    fn widened(&self, code: String, e: &Expr) -> String {
+        let ty = if self.type_of(e) == Type::U64 { "uint64_t" } else { "int64_t" };
+        format!("(krait_wide)({})({})", ty, code)
+    }
+
+    fn shift_amount(&self, code: String, e: &Expr, proved: bool, span: Span) -> String {
+        if proved {
+            return format!("(int64_t)({})", code);
+        }
+        let of = if self.type_of(e) == Type::U64 { "_u" } else { "" };
+        format!("krait_shift{}({}, \"{}\", {})", of, code, self.cur_fn, span.code())
     }
 
     fn binary(&mut self, op: BinOp, l: &'a Expr, r: &'a Expr, span: Span, ptr: usize) -> Result<String, String> {
@@ -3325,19 +3470,19 @@ impl<'a> CGen<'a> {
                 } else {
                     let lc = self.borrowed_expr(l, Some(&Type::I64))?;
                     let rc = self.borrowed_expr(r, Some(&Type::I64))?;
+                    if lt == Type::U64 || rt == Type::U64 {
+                        if self.never_negative(l) && self.never_negative(r) {
+                            return Ok(format!("((uint64_t)({}) {} (uint64_t)({}))", lc, sym, rc));
+                        }
+                        return Ok(format!("({} {} {})", self.widened(lc, l), sym, self.widened(rc, r)));
+                    }
                     Ok(format!("((int64_t)({}) {} (int64_t)({}))", lc, sym, rc))
                 }
             }
             _ if op.is_bitwise() => {
                 let lc = self.expr(l, Some(&Type::I64))?;
                 let rc = self.expr(r, Some(&Type::I64))?;
-                let checked = |rc: String| {
-                    if self.checked.proved_arith.contains(&ptr) {
-                        format!("(int64_t)({})", rc)
-                    } else {
-                        format!("krait_shift({}, \"{}\", {})", rc, self.cur_fn, span.code())
-                    }
-                };
+                let checked = |rc: String| self.shift_amount(rc, r, self.checked.proved_arith.contains(&ptr), span);
                 Ok(match op {
                     BinOp::Shl => format!("((int64_t)((uint64_t)({}) << {}))", lc, checked(rc)),
                     BinOp::Shr => format!("((int64_t)({}) >> {})", lc, checked(rc)),
@@ -3355,6 +3500,12 @@ impl<'a> CGen<'a> {
                     }
                     let sym = crate::check::op_text(op);
                     Ok(format!("((double)({}) {} (double)({}))", lc, sym, rc))
+                } else if lt == Type::U64 || rt == Type::U64 {
+                    // Only an `i64` has room for the result with a signed number.
+                    let lc = self.expr(l, Some(&Type::I64))?;
+                    let rc = self.expr(r, Some(&Type::I64))?;
+                    let (lc, rc) = (self.widened(lc, l), self.widened(rc, r));
+                    Ok(format!("krait_mix_i({}, '{}', {}, \"{}\", {})", lc, crate::check::op_text(op), rc, self.cur_fn, span.code()))
                 } else {
                     // The range analysis proved this cannot overflow.
                     if self.checked.proved_arith.contains(&ptr) {
@@ -3419,8 +3570,7 @@ impl<'a> CGen<'a> {
             }
             let symbol = self.externs.get(name).cloned().unwrap_or_else(|| name.to_string());
             let call = format!("{}({})", symbol, parts.join(", "));
-            // C can return a `uint64_t` that Krait's `u64` cannot hold.
-            return Ok(if sig.ret == Type::U64 { self.fit(call, &Type::U64, span) } else { call });
+            return Ok(call);
         }
         // A local of function type is called through its value.
         if let Some(t @ Type::Fn(_, _)) = self.local_ty(name) {
@@ -3660,6 +3810,9 @@ impl<'a> CGen<'a> {
             }
             "int_to_str" => {
                 let a = self.expr(&args[0], Some(&Type::I64))?;
+                if self.type_of(&args[0]) == Type::U64 {
+                    return Ok(format!("krait_string_from_u64({})", a));
+                }
                 Ok(format!("krait_string_from_i64((int64_t)({}))", a))
             }
             "float_to_str" => {
@@ -3744,7 +3897,9 @@ impl<'a> CGen<'a> {
             "abs" => {
                 let at = self.type_of(&args[0]);
                 let c = self.expr(&args[0], Some(&at))?;
-                if at.is_integer() {
+                if at == Type::U64 {
+                    Ok(c)
+                } else if at.is_integer() {
                     Ok(format!("krait_abs_i({}, \"{}\", {})", c, self.cur_fn, span.code()))
                 } else {
                     Ok(format!("fabs({})", c))
@@ -3753,12 +3908,20 @@ impl<'a> CGen<'a> {
             "min" | "max" => {
                 let at = self.type_of(&args[0]);
                 let bt = self.type_of(&args[1]);
-                let common = if at.is_float() || bt.is_float() { Type::F64 } else { Type::I64 };
+                let common = match crate::check::join(&at, &bt) {
+                    t if t.is_float() => Type::F64,
+                    Type::U64 => Type::U64,
+                    _ => Type::I64,
+                };
                 let a = self.expr(&args[0], Some(&common))?;
                 let a = self.coerce(a, &at, &common);
                 let b = self.expr(&args[1], Some(&common))?;
                 let b = self.coerce(b, &bt, &common);
-                let suffix = if common == Type::F64 { "d" } else { "i" };
+                let suffix = match common {
+                    Type::F64 => "d",
+                    Type::U64 => "u",
+                    _ => "i",
+                };
                 Ok(format!("krait_{}_{}({}, {})", name, suffix, a, b))
             }
             _ => {
@@ -3808,7 +3971,10 @@ impl<'a> CGen<'a> {
             self.closures.push_str("    return &v->v_buf.data[i];\n}\n");
         }
         let base_code = self.lvalue(base)?;
-        let it = self.expr(idx, Some(&Type::I64))?;
+        let mut it = self.expr(idx, Some(&Type::I64))?;
+        if self.type_of(idx) == Type::U64 {
+            it = format!("krait_index_u({}, \"{}\", {})", it, self.cur_fn, span.code());
+        }
         Ok(format!("(*{}(&({}), (int64_t)({}), \"{}\", {}))", helper, base_code, it, self.cur_fn, span.code()))
     }
 
@@ -4272,11 +4438,7 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
 fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         match cv {
             ConstValue::Int(n) => {
-                if *n < 0 {
-                    format!("(-INT64_C({}))", n.unsigned_abs())
-                } else {
-                    format!("INT64_C({})", n)
-                }
+                c_int(*n)
             }
             ConstValue::Float(x) => format!("{:?}", x),
             ConstValue::Bool(b) => (if *b { "true" } else { "false" }).to_string(),
@@ -4710,6 +4872,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
     /// A C expression that prints `code` of type `t` (no newline).
     fn print_stmt(&mut self, t: &Type, code: &str) -> Result<String, String> {
         match t {
+            Type::U64 => Ok(format!("printf(\"%llu\", (unsigned long long)({}))", code)),
             t if t.is_integer() => Ok(format!("printf(\"%lld\", (long long)({}))", code)),
             Type::F32 | Type::F64 => Ok(format!("printf(\"%.6f\", (double)({}))", code)),
             Type::Bool => Ok(format!("printf(\"%s\", ({}) ? \"true\" : \"false\")", code)),
@@ -5348,7 +5511,8 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             },
             _ => return None,
         };
-        if !self.local_ty(&ind)?.is_integer() {
+        let counts = |t: &Type| t.is_integer() && *t != Type::U64;
+        if !counts(&self.local_ty(&ind)?) || self.type_of(bound) == Type::U64 {
             return None;
         }
 
@@ -5408,7 +5572,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
                 continue;
             }
             let ty = self.local_ty(v)?;
-            if !ty.is_integer() {
+            if !counts(&ty) {
                 return None;
             }
             let shapes: Vec<&Shape> = facts.shapes.iter().filter(|s| s.var == *v).collect();

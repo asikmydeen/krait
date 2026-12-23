@@ -378,6 +378,8 @@ struct Kernel<'a, 'e> {
     /// What is read also runs, so what follows can rely on it not having trapped.
     /// Not so for a clause that is to be proved, nor for an invariant.
     runs: bool,
+    /// The operation being read computes a `u64`.
+    unsigned: bool,
     /// Guesses that hold on the way into a loop but not on every round.
     wrong: Vec<(usize, Guess)>,
     out: Vec<Obligation<'a>>,
@@ -417,6 +419,7 @@ pub fn check<'a>(
             consts: 0,
             clause: false,
             runs: true,
+            unsigned: false,
             wrong: Vec::new(),
             out: Vec::new(),
             found: HashMap::new(),
@@ -446,7 +449,7 @@ fn number(t: &Type) -> Option<&Type> {
 }
 
 fn type_range(t: &Type) -> (i128, i128) {
-    crate::check::int_type_range(t).map_or((MIN, MAX), |(lo, hi)| (lo as i128, hi as i128))
+    crate::check::int_type_range(t).map_or((MIN, MAX), |r| r)
 }
 
 impl<'a> Kernel<'a, '_> {
@@ -459,7 +462,7 @@ impl<'a> Kernel<'a, '_> {
         for n in names {
             let (ty, value) = &consts[n];
             let val = match value {
-                ConstValue::Int(i) => Val::Int(Lin::int(*i as i128)),
+                ConstValue::Int(i) => Val::Int(Lin::int(*i)),
                 _ => Val::Other,
             };
             self.env.push(Binding { name: n.clone(), ty: Some(ty.clone()), val, owned: true });
@@ -800,7 +803,8 @@ impl<'a> Kernel<'a, '_> {
     fn eval_in(&mut self, e: &'a Expr, to: Option<&ReturnTo<'a>>) -> Val {
         let place = (e as *const Expr as usize, 0);
         match &e.kind {
-            ExprKind::Int(n) => Val::Int(Lin::int(*n as i128)),
+            ExprKind::Int(n) => Val::Int(Lin::int((*n).into())),
+            ExprKind::Big(n) => Val::Int(Lin::int((*n).into())),
             ExprKind::Bool(b) => Val::Bool(if *b { Claim::All(Vec::new()) } else { Claim::Any(Vec::new()) }),
             ExprKind::Var(n) => self.read(n),
             ExprKind::Borrow(x, writes) => {
@@ -835,7 +839,20 @@ impl<'a> Kernel<'a, '_> {
                 }
             }
             ExprKind::Check(x, ty) => {
-                let v = self.eval_in(x, to);
+                let v = match &x.kind {
+                    // Computed in 64 unsigned bits, not in the signed ones.
+                    ExprKind::Binary(op, a, b) if *ty == Type::U64 && !matches!(op, BinOp::And | BinOp::Or) => {
+                        let vals = self.operands(&[a, b], to);
+                        self.unsigned = true;
+                        let v = match vals.as_slice() {
+                            [Val::Int(a), Val::Int(b)] => self.binary(*op, a, b, x, (&**x as *const Expr as usize, 0)),
+                            _ => Val::Other,
+                        };
+                        self.unsigned = false;
+                        v
+                    }
+                    _ => self.eval_in(x, to),
+                };
                 let (lo, hi) = type_range(ty);
                 let fits = match &v {
                     Val::Int(l) => Claim::within(l, lo, hi).unwrap_or(Claim::Unknown),
@@ -900,6 +917,7 @@ impl<'a> Kernel<'a, '_> {
 
     fn binary(&mut self, op: BinOp, x: &Lin, y: &Lin, e: &'a Expr, place: (usize, usize)) -> Val {
         let known = |c: Option<Claim>| c.map_or(Val::Other, Val::Bool);
+        let (min, max) = if self.unsigned { type_range(&Type::U64) } else { (MIN, MAX) };
         match op {
             BinOp::Lt => known(Claim::below(x, y)),
             BinOp::Le => known(Claim::at_most(x, y)),
@@ -923,14 +941,19 @@ impl<'a> Kernel<'a, '_> {
                 // Traps for 0, and for the smallest number by -1.
                 let safe = (|| {
                     let not_edge = Claim::Any(vec![Claim::NonZero(y.add(1)?), Claim::at_most(&Lin::int(MIN + 1), x)?]);
-                    Some(Claim::All(vec![Claim::NonZero(y.clone()), not_edge]))
+                    let mut all = vec![Claim::NonZero(y.clone()), not_edge];
+                    if op == BinOp::Div && !self.unsigned && self.upper(x).is_none_or(|n| n > MAX) {
+                        // A `u64` by a signed number, which gives an `i64`.
+                        all.push(Claim::at_most(x, &Lin::int(MAX))?);
+                    }
+                    Some(Claim::All(all))
                 })();
                 self.oblige(Kind::Arithmetic, place, e, safe.unwrap_or(Claim::Unknown));
                 let parts = if y.is_int() && y.constant != 0 { self.divided(x, y.constant, e.span) } else { None };
                 match parts {
                     Some((q, _)) if op == BinOp::Div => Val::Int(q),
                     Some((_, r)) => Val::Int(r),
-                    None => Val::Int(self.fresh(if op == BinOp::Div { "quotient" } else { "remainder" }, MIN, MAX)),
+                    None => Val::Int(self.fresh(if op == BinOp::Div { "quotient" } else { "remainder" }, min, max)),
                 }
             }
             BinOp::Shl | BinOp::Shr => {
@@ -945,12 +968,12 @@ impl<'a> Kernel<'a, '_> {
                         }
                     }
                 }
-                Val::Int(self.fresh("shifted", MIN, MAX))
+                Val::Int(self.fresh("shifted", min, max))
             }
             BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor => {
                 let positive = [self.lower(x), self.lower(y)].map(|n| n.is_some_and(|n| n >= 0));
                 if op == BinOp::BitAnd {
-                    let r = self.fresh("bits", if positive[0] || positive[1] { 0 } else { MIN }, MAX);
+                    let r = self.fresh("bits", if positive[0] || positive[1] { 0 } else { min }, max);
                     for (side, _) in [x, y].into_iter().zip(positive).filter(|(_, p)| *p) {
                         if let Some(c) = Claim::at_most(&r, side) {
                             self.know(c, "bits", e.span);
@@ -961,10 +984,10 @@ impl<'a> Kernel<'a, '_> {
                 let tops = [self.upper(x), self.upper(y)];
                 let hi = match (positive, tops) {
                     // No bit above the highest one of either.
-                    ([true, true], [Some(a), Some(b)]) if (0..=MAX).contains(&a) && (0..=MAX).contains(&b) => {
+                    ([true, true], [Some(a), Some(b)]) if (0..=max).contains(&a) && (0..=max).contains(&b) => {
                         (1i128 << (128 - (a | b).leading_zeros())) - 1
                     }
-                    _ => return Val::Int(self.fresh("bits", MIN, MAX)),
+                    _ => return Val::Int(self.fresh("bits", min, max)),
                 };
                 Val::Int(self.fresh("bits", 0, hi))
             }
@@ -974,6 +997,10 @@ impl<'a> Kernel<'a, '_> {
 
     /// The result `v` of an operation that traps unless it fits.
     fn arithmetic(&mut self, v: Option<Lin>, e: &'a Expr, place: (usize, usize)) -> Val {
+        if self.unsigned {
+            // The `Check` around it is about the same range.
+            return v.map_or(Val::Other, Val::Int);
+        }
         let fits = v.as_ref().and_then(|v| Claim::within(v, MIN, MAX)).unwrap_or(Claim::Unknown);
         self.oblige(Kind::Arithmetic, place, e, fits.clone());
         match v {
@@ -1066,7 +1093,7 @@ impl<'a> Kernel<'a, '_> {
                 let least = builtin == "min";
                 let ends = if least { [self.lower(x), self.lower(y)] } else { [self.upper(x), self.upper(y)] };
                 let (lo, hi) = match (ends, least) {
-                    ([Some(a), Some(b)], true) => (a.min(b), MAX.max(a).max(b)),
+                    ([Some(a), Some(b)], true) => (a.min(b), type_range(&Type::U64).1.max(a).max(b)),
                     ([Some(a), Some(b)], false) => (MIN.min(a).min(b), a.max(b)),
                     _ => return Val::Other,
                 };
@@ -1534,7 +1561,7 @@ mod tests {
         }
 
         fn claim(&mut self, depth: usize) -> Claim {
-            let mut some = |r: &mut Rng| (0..r.below(3)).map(|_| r.claim(depth - 1)).collect();
+            let some = |r: &mut Rng| (0..r.below(3)).map(|_| r.claim(depth - 1)).collect();
             match self.below(if depth > 0 { 5 } else { 3 }) {
                 0 | 1 => Claim::AtMost(self.sum()),
                 2 => Claim::NonZero(self.sum()),

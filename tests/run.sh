@@ -958,6 +958,7 @@ rec stack" "$("$BIN" audit --json $P/requires.kr | sed -nE 's/.*"event":"trap".*
 if command -v python3 >/dev/null 2>&1; then
     check "audit lists every runtime error" 0 "$(python3 tests/audit_check.py >"$TMP/note" 2>&1; echo $?)"
     check "f32 has the bits Python gets" 0 "$(python3 tests/f32_model.py --runs 12 >"$TMP/note" 2>&1; echo $?)"
+    check "u64 has the values Python predicts" 0 "$(python3 tests/u64_model.py --runs 12 >"$TMP/note" 2>&1; echo $?)"
     check "proofs of random programs" 0 "$(python3 tests/proof_fuzz.py --runs 120 >"$TMP/note" 2>&1; echo $?)"
     "$BIN" proofs examples/closures.kr -o "$TMP/evidence.json" >/dev/null 2>&1
     check "evidence: verified from the file" 0 "$("$BIN" proofs examples/closures.kr --verify "$TMP/evidence.json" >"$TMP/note" 2>&1; echo $?)"

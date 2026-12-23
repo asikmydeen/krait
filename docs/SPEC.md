@@ -325,7 +325,7 @@ types, since `impl` is restricted to them.
 
 | Type | Description |
 |---|---|
-| `i8 i16 i32 i64 u8 u16 u32 u64` | integers (computed in 64 bits, checked against their own width; `u64` holds `0..=i64::MAX`) |
+| `i8 i16 i32 i64 u8 u16 u32 u64` | integers (computed in 64 bits, checked against their own width) |
 | `f32 f64` | IEEE 754 floats of 32 and 64 bits; `+ - * /` on `f32` round to `f32` |
 | `bool` | boolean |
 | `str` | string |
@@ -340,9 +340,15 @@ Arithmetic on two integer types gives the narrowest type that holds both
 (`u8 + i32` is `i32`, `u32 + i32` is `i64`) and traps when the result does not
 fit that type. `as` between integers keeps the low bits; a float saturates.
 
+No type holds both a `u64` and a signed integer. Comparing them is exact
+(`-1 < 18446744073709551615` is true), and `+ - * / %` compute the exact result as an
+`i64`, which traps when it does not fit. `&`, `|`, `^`, `min` and `max` of the two are
+errors: convert one with `as`. A literal takes the type of the other side, and one
+above `i64::MAX` is a `u64`.
+
 Binary operators, tightest first: `as`; `* / %`; `+ -`; `<< >>`; `&`; `^`; `|`;
 `< <= > >=`; `== !=`; `&&`; `||`. The bitwise ones need integers. `<<` drops
-bits past the 64th, `>>` keeps the sign, and a shift amount outside `0..=63`
+bits past the 64th, `>>` keeps the sign (a `u64` has none), and a shift amount outside `0..=63`
 traps.
 
 The last expression of a function or closure body, written without `;`, is its
@@ -754,8 +760,8 @@ overrides the thread count (default: online CPUs, capped at 64), and loops
 under 64 iterations run serially. Anything not provably independent runs
 serially.
 
-Both backends hold every integer in 64 signed bits. A value that would leave its
-type, including a `u64` above `i64::MAX`, traps.
+Both backends hold every integer in 64 bits, signed ones and those narrower than
+`u64` with a sign. A value that would leave its type traps.
 
 ### String and IO builtins
 

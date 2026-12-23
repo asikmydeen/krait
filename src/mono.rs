@@ -943,7 +943,7 @@ impl<'a> Mono<'a> {
             ExprKind::Closure(cl) => self.expand_block(&mut cl.body),
             ExprKind::Value(b) => self.expand_block(b),
             ExprKind::GenericCall(..) => unreachable!(),
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
+            ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
         }
     }
 }
@@ -1104,7 +1104,7 @@ fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
             subst_block(&mut cl.body, subst);
         }
         ExprKind::Value(b) => subst_block(b, subst),
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
+        ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
     }
 }
 
