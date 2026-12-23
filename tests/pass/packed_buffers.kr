@@ -1,0 +1,70 @@
+// Narrow integers are packed in a `Buffer` and a `Vec`; values, references and
+// range checks stay the same.
+mod std;
+
+struct Row {
+    name: String,
+    cells: std::vec::Vec<i16>,
+}
+
+fn bump(x: &mut u8) {
+    x += 1;
+}
+
+fn both(a: &mut i16, b: i16) {
+    a = a + b;
+}
+
+fn read(x: &u32) -> i64 {
+    x as i64
+}
+
+fn show<T>(v: &std::vec::Vec<T>, f: fn(T) -> i64) {
+    let mut line = str_new();
+    let mut i = 0;
+    while i < v.len() {
+        line = str_push(line, format("{} ", [int_to_str(f(v[i]))]));
+        i += 1;
+    }
+    println(line);
+}
+
+fn main() {
+    let mut b = std::vec::new<u8>(2, 0);
+    for i in 0..6 {
+        b.push((i * 51) as u8);
+    }
+    bump(&mut b[0]);
+    b[1] += 4;
+    b[2] = b[0] + b[1];
+    println(b[5], b[0] * 2 - 1, b[4] as i8, b[5] == 255, b[1] / 2);
+    show(&b, |x: u8| -> i64 {
+        x as i64
+    });
+    let mut signed = std::vec::empty<i8>();
+    signed.push(-128);
+    signed.push(127);
+    println(signed[0], signed[1], signed[0] < signed[1], -signed[1]);
+    let mut wide = std::vec::empty<u32>();
+    wide.push(4294967295);
+    wide.push(0);
+    println(wide[0], read(&wide[0]), wide[0] as i64 * 4);
+    let mut ints = std::vec::empty<i32>();
+    ints.push(-2147483648);
+    ints.push(2147483647);
+    println(ints[0], ints[1], ints.pop() as i64 - ints.pop() as i64);
+    let mut row = Row { name: str_from("r"), cells: std::vec::new<i16>(1, 0) };
+    row.cells.push(-32768);
+    row.cells.push(32767);
+    let last = row.cells[1];
+    both(&mut row.cells[0], last);
+    println(row.name, row.cells[0], row.cells[1]);
+    let mut words = buffer_filled(3, 65535 as u16);
+    buffer_set(words, 1, 7);
+    println(buffer_get(words, 0), buffer_get(words, 1), buffer_get(words, 2), buffer_len(words));
+    let mut total = 0;
+    for x in b {
+        total += x as i64;
+    }
+    println(total);
+}

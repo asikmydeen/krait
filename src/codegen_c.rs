@@ -109,6 +109,13 @@ impl TypeRegistry {
         self.entities.push(Entity { name, code, deps });
     }
 
+    /// How an element of a `Buffer` is stored. Narrow integers take only their
+    /// own width there; reading one gives the `int64_t` that `ctype` says, and
+    /// what is written was already checked to fit.
+    fn stored_ctype(&mut self, t: &Type) -> String {
+        packed(t).map_or_else(|| self.ctype(t), str::to_string)
+    }
+
     fn ctype(&mut self, t: &Type) -> String {
         match t {
             // One representation for every width. The range of a narrower type
@@ -146,7 +153,7 @@ impl TypeRegistry {
             // Monomorphization runs before code generation; reaching here is a bug.
             Type::Param(n) => format!("krait_param_{}", mangle(n)),
             Type::App(base, args) if base == "Buffer" && args.len() == 1 => {
-                let ec = self.ctype(&args[0]);
+                let ec = self.stored_ctype(&args[0]);
                 let name = format!("krait_buf_{}", mangle(&args[0].to_string()));
                 let code = format!("typedef struct {{ {}* data; int64_t len; }} {};", ec, name);
                 self.add(name.clone(), code, Vec::new());
@@ -1495,11 +1502,24 @@ fn block_calls_self(b: &Block, name: &str) -> bool {
 /// `[A-Za-z0-9]` becomes `_<hex>_`, which is injective: distinct Krait names
 /// (including generic specializations like `id<i64>`) never collide.
 /// The generated C function for a Krait function.
+/// The C type of a `Buffer` element that is stored narrower than its value.
+fn packed(t: &Type) -> Option<&'static str> {
+    Some(match t {
+        Type::I8 => "int8_t",
+        Type::I16 => "int16_t",
+        Type::I32 => "int32_t",
+        Type::U8 => "uint8_t",
+        Type::U16 => "uint16_t",
+        Type::U32 => "uint32_t",
+        _ => return None,
+    })
+}
+
 pub fn c_name(name: &str) -> String {
     format!("krait_f_{}", mangle(name))
 }
 
-fn mangle(name: &str) -> String {
+pub fn mangle(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -2916,6 +2936,7 @@ impl<'a> CGen<'a> {
                         let slot = self.vec_slot(base, idx, e.span)?;
                         return Ok(match self.clone_fn(&elem)? {
                             Some(clone) => format!("{}({})", clone, slot),
+                            None if packed(&elem).is_some() => format!("((int64_t){})", slot),
                             None => slot,
                         });
                     }
@@ -3545,7 +3566,7 @@ impl<'a> CGen<'a> {
     fn vec_slot(&mut self, base: &'a Expr, idx: &'a Expr, span: Span) -> Result<String, String> {
         let bt = self.type_of(base);
         let elem = self.indexable_elem_of(&bt).ok_or_else(|| format!("cannot index `{}` (line {})", bt, span.line))?;
-        let (vc, ec) = (self.reg.ctype(&bt), self.reg.ctype(&elem));
+        let (vc, ec) = (self.reg.ctype(&bt), self.reg.stored_ctype(&elem));
         let helper = format!("krait_at_{}", mangle(&bt.to_string()));
         if self.emitted_call_helpers.insert(helper.clone()) {
             let has_len = matches!(&bt, Type::Named(n) if self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(f, t)| f == "len" && t.is_integer())));
@@ -3566,6 +3587,7 @@ impl<'a> CGen<'a> {
             return m;
         }
         let ec = self.reg.ctype(elem);
+        let sc = self.reg.stored_ctype(elem);
         let bt = self.reg.ctype(&Type::App("Buffer".to_string(), vec![elem.clone()]));
         let clone = self.clone_fn(elem).unwrap_or(None);
         let drop = self.drop_fn(elem).unwrap_or(None);
@@ -3580,7 +3602,7 @@ impl<'a> CGen<'a> {
         let _ = writeln!(
             code,
             "    b.data = n > 0 ? ({}*)krait_hdr_alloc((int64_t)sizeof({}) * n) : NULL;",
-            ec, ec
+            sc, sc
         );
         if let Some(cl) = &clone {
             let _ = writeln!(code, "    for (int64_t i = 0; i < n; i++) b.data[i] = {}(seed);", cl);
@@ -3861,7 +3883,10 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                 }
                 at = b;
             }
+            // A reference is to a whole `int64_t`, which a packed element is not.
+            let is_packed = matches!(place.kind, ExprKind::Index(..)) && packed(&self.type_of(place)).is_some();
             let shared = unknown
+                || is_packed
                 || self.reaches(&self.type_of(place), &elems, &mut Vec::new())
                 || parts.iter().enumerate().any(|(j, other)| {
                     i != j && (self.acts(other) || self.reaches(&self.type_of(other), &elems, &mut Vec::new()))
