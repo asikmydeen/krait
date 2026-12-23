@@ -176,20 +176,22 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
     let mut skipped = Vec::new();
     for item in &program.items {
         let Item::Fn(f) = item else { continue };
-        if f.is_extern || f.name == "main" || f.name.contains("::") || f.name.contains('<') || f.name.starts_with("test_") {
+        // A function that has the name of a builtin.
+        let own = f.name.strip_prefix("self::").unwrap_or(&f.name);
+        if f.is_extern || own == "main" || own.contains("::") || own.contains('<') || own.starts_with("test_") {
             continue;
         }
         if let Some((n, t)) = f.params.iter().find(|(_, t)| param(t).is_none()) {
-            skipped.push((f.name.clone(), format!("parameter `{}` has type `{}`", n, t)));
+            skipped.push((own.to_string(), format!("parameter `{}` has type `{}`", n, t)));
             continue;
         }
         let given = result_span(&f.ret);
         if f.ret != Type::Unit && types(&f.ret).is_none() && given.is_none() {
-            skipped.push((f.name.clone(), format!("it returns `{}`", f.ret)));
+            skipped.push((own.to_string(), format!("it returns `{}`", f.ret)));
             continue;
         }
-        if f.name == "error" || f.name == "free" {
-            skipped.push((f.name.clone(), format!("`{}_{}` is part of the library's interface", lib, f.name)));
+        if own == "error" || own == "free" {
+            skipped.push((own.to_string(), format!("`{}_{}` is part of the library's interface", lib, own)));
             continue;
         }
         let text = matches!(f.ret, Type::Str | Type::String);
@@ -221,7 +223,7 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
             .map(|(i, (_, t))| match t {
                 Type::Str => format!("krait_take(a{})", i),
                 Type::String => format!("krait_string_from(krait_take(a{0}).ptr, krait_take(a{0}).len)", i),
-                Type::U64 => format!("krait_fit((int64_t)a{}, 0, INT64_MAX, \"{}\", {})", i, f.name, f.span.code()),
+                Type::U64 => format!("krait_fit((int64_t)a{}, 0, INT64_MAX, \"{}\", {})", i, own, f.span.code()),
                 _ => match param(t).unwrap() {
                     Pass::Plain => format!("a{}", i),
                     Pass::Span(_, Access::Own) => format!("s{}", i),
@@ -235,7 +237,7 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
             let Some(Pass::Span(e, access)) = param(t) else { continue };
             let (ct, m, at) = (types(&e).unwrap().0, mangle(&e.to_string()), f.span.code());
             let whole = mangle(&format!("Buffer<{}>", e));
-            before.push_str(&format!("krait_span(a{i}, n{i}, sizeof({ct}), \"{}\", \"{n}\", {at}); ", f.name));
+            before.push_str(&format!("krait_span(a{i}, n{i}, sizeof({ct}), \"{}\", \"{n}\", {at}); ", own));
             let may = |what: &str| graph.is_none_or(|g| g.may_run(&c_name(&f.name), &format!("krait_{}_{}", what, whole)));
             // What separates threads looks at the count that Krait's own
             // buffers have.
@@ -260,7 +262,7 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
                     let msg = format!("`{}` was replaced by a buffer of another length, which does not fit the caller's memory", n);
                     after.push_str(&format!(
                         "if (s{i}.len != n{i}) krait_fail(\"bounds\", \"{}\", \"{msg}\", {at}); krait_copy(a{i}, s{i}.data, (size_t)n{i} * sizeof({ct})); krait_hdr_drop(s{i}.data); ",
-                        f.name
+                        own
                     ));
                 }
             }
@@ -288,7 +290,7 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
             + &if fail.is_empty() { String::new() } else { format!("{} volatile out = 0; ", ret) };
         c.push_str(&format!(
             "KRAIT_EXPORT {ret} {lib}_{name}({list}) {{\n    {slot}jmp_buf here; jmp_buf* outer = krait_catch;\n    krait_failed = 0;\n    if (_setjmp(here) == 0) {{ krait_catch = &here; {body} }}\n    krait_catch = outer;\n    {cleanup}return {fail};\n}}\n",
-            name = f.name
+            name = own
         ));
 
         let taken = |n: &str| f.params.iter().any(|(p, _)| p == n);
@@ -321,7 +323,7 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
         if !notes.is_empty() {
             header.push_str(&format!("/* {} */\n", notes.join("\n   ").replace("*/", "* /")));
         }
-        header.push_str(&format!("{} {}_{}({});\n", ret, lib, f.name, named));
+        header.push_str(&format!("{} {}_{}({});\n", ret, lib, own, named));
 
         let mut ctypes: Vec<String> = f
             .params
@@ -372,9 +374,9 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
         python.push_str(&format!(
             "\n\n_lib.{lib}_{name}.argtypes = [{}]\n_lib.{lib}_{name}.restype = {restype}\n\n\ndef {}({}) -> {py_ann}:\n",
             ctypes.join(", "),
-            py_name(&f.name),
+            py_name(own),
             py_params.join(", "),
-            name = f.name
+            name = own
         ));
         if text || given.is_some() {
             notes.pop();
@@ -383,7 +385,7 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
             python.push_str(&format!("    {:?}\n", notes.join("\n")));
         }
         python.push_str(&spans);
-        let call = format!("_lib.{}_{}({})", lib, f.name, py_args.join(", "));
+        let call = format!("_lib.{}_{}({})", lib, own, py_args.join(", "));
         if let Some((e, _)) = &given {
             let size = types(e).unwrap().1;
             let data = format!("(_c.c_char * (_n.value * _c.sizeof(_c.{}))).from_address(_r).raw", size);
@@ -400,7 +402,7 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
         } else {
             python.push_str(&format!("    return _done({})\n", call));
         }
-        exported.push(f.name.clone());
+        exported.push(own.to_string());
     }
     header.push_str("\n#ifdef __cplusplus\n}\n#endif\n#endif\n");
     Exports { c, header, python, exported, skipped }

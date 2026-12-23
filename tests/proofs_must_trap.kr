@@ -1,0 +1,285 @@
+// Each test here must stop with an error, natively and in the interpreter. Whatever
+// proves the check that stops it has misread the program.
+
+struct Cell {
+    n: i64,
+}
+
+fn v(n: i64) -> i64 {
+    n
+}
+
+fn arr() -> [i64; 4] {
+    [1, 2, 3, 4]
+}
+
+fn grow(r: &mut i64) -> i64 {
+    r = 50;
+    1
+}
+
+fn i_plus(r: &mut i64) {
+    r += 1;
+}
+
+fn grow_twice(r: &mut i64) -> i64 {
+    grow(r)
+}
+
+// A function with the name of a builtin.
+fn min(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+fn abs(a: i64) -> i64 {
+    a - 100
+}
+
+fn test_write_before_read_in_one_expression() {
+    let a = arr();
+    let mut i = 1;
+    println(grow(&mut i) + a[i]);
+}
+
+fn test_write_before_condition() {
+    let a = arr();
+    let mut i = 1;
+    if grow(&mut i) == 1 && a[i] > 0 {
+        println(1);
+    }
+}
+
+fn test_block_writes_in_expression() {
+    let a = arr();
+    let mut i = 1;
+    println({
+        i = 9;
+        1
+    } + a[i]);
+}
+
+fn use_param(p: &mut i64) -> i64 {
+    let a = arr();
+    p = 1;
+    grow_twice(p) + a[p]
+}
+
+fn test_param_handed_on() {
+    let mut n = 0;
+    println(use_param(&mut n));
+}
+
+fn use_param_after(p: &mut i64) -> i64 {
+    let a = arr();
+    p = 1;
+    grow_twice(p);
+    a[p]
+}
+
+fn test_param_handed_on_before() {
+    let mut n = 0;
+    println(use_param_after(&mut n));
+}
+
+fn test_kept_reference() {
+    let a = arr();
+    let mut i = 1;
+    let r = &mut i;
+    r = 50;
+    println(a[r]);
+}
+
+fn test_kept_reference_ends() {
+    let a = arr();
+    let mut i = 1;
+    {
+        let r = &mut i;
+        i_plus(r);
+        r = 50;
+    }
+    println(a[i]);
+}
+
+fn test_closure_takes_reference() {
+    let a = arr();
+    let mut i = 1;
+    let f = |r: &mut i64| {
+        r = 50;
+    };
+    f(&mut i);
+    println(a[i]);
+}
+
+fn test_loop_changes_index() {
+    let a = arr();
+    let mut i = 0;
+    let mut s = 0;
+    while s < 1000 {
+        s += a[i] + 1;
+        i += 1;
+    }
+    println(s);
+}
+
+fn test_break_with_other_value() {
+    let a = arr();
+    let mut i = 0;
+    while i < 4 {
+        if v(i) == 2 {
+            i = 77;
+            break;
+        }
+        i += 1;
+    }
+    println(a[i % 80]);
+}
+
+fn test_break_skips_invariant() {
+    let a = arr();
+    let mut i = 0;
+    while i < 3
+        invariant { i >= 0 }
+        invariant { i <= 3 }
+    {
+        if v(i) == 2 {
+            i = 77;
+            break;
+        }
+        i += 1;
+    }
+    println(a[i]);
+}
+
+fn test_continue_with_other_value() {
+    let a = arr();
+    let mut i = 0;
+    let mut n = 0;
+    while n < 3 {
+        println(a[i]);
+        n += 1;
+        if n == 2 {
+            i = 9;
+            continue;
+        }
+        i = 1;
+    }
+}
+
+fn test_break_inside_expression() {
+    let a = arr();
+    let mut i = 7;
+    while true {
+        i = 1;
+        println(grow(&mut i) + {
+            if v(1) == 1 {
+                break;
+            }
+            1
+        });
+    }
+    println(a[i]);
+}
+
+fn test_only_one_branch() {
+    let a = arr();
+    let mut i = 1;
+    if v(1) == 1 {
+        i = 4;
+    }
+    println(a[i]);
+}
+
+fn test_other_half_unknown() {
+    let a = arr();
+    let i = v(9);
+    if i < 4 || v(1) == 1 {
+        println(a[i]);
+    }
+}
+
+fn test_not_and() {
+    let a = arr();
+    let i = v(9);
+    if !(i > 3 && v(1) == 2) {
+        println(a[i]);
+    }
+}
+
+fn test_right_side_not_reached() {
+    let a = arr();
+    let i = v(9);
+    let small = i < 4 && a[i] > 0;
+    println(small, a[i]);
+}
+
+fn test_negative_remainder() {
+    let a = arr();
+    println(a[v(-7) % 4]);
+}
+
+fn test_divide_by_minus_one() {
+    let least = -9223372036854775807 - 1;
+    println(v(least) / v(-1));
+}
+
+fn test_shift_too_far() {
+    println(v(1) << v(64));
+}
+
+fn test_program_min() {
+    let a = arr();
+    println(a[min(v(3), 3)]);
+}
+
+fn test_program_abs() {
+    let a = arr();
+    println(a[abs(v(1))]);
+}
+
+fn test_narrow_sum() {
+    let x = v(120) as i8;
+    let y = v(100) as i8;
+    println(x + y);
+}
+
+fn test_cast_changes_value() {
+    let a = arr();
+    let i = v(-1);
+    if i < 4 {
+        println(a[(i as u8) as i64]);
+    }
+}
+
+fn test_shadowed() {
+    let a = arr();
+    let i = v(9);
+    {
+        let i = 2;
+        println(a[i]);
+    }
+    println(a[i]);
+}
+
+fn test_field_changes() {
+    let a = arr();
+    let mut c = Cell { n: 1 };
+    let i = c.n;
+    c.n = 9;
+    println(a[i], a[c.n]);
+}
+
+fn test_product() {
+    let x = v(4000000000);
+    if x > 0 {
+        println(x * x);
+    }
+}
+
+fn test_last_round() {
+    let a = arr();
+    for i in 0..=len(a) {
+        println(a[i]);
+    }
+}
+
+fn main() {}

@@ -228,7 +228,12 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
         for item in &unit.program.items {
             match item {
                 Item::Fn(f) => {
-                    let q = qualify(&unit.prefix, &f.name);
+                    let mut q = qualify(&unit.prefix, &f.name);
+                    // The program's own `min` is another function than the builtin,
+                    // which `std` and other modules go on using.
+                    if unit.prefix.is_empty() && !f.is_extern && crate::check::BUILTINS.contains(&f.name.as_str()) {
+                        q = qualify("self", &f.name);
+                    }
                     items.insert(f.name.clone(), q.clone());
                     all_items.insert(q);
                 }

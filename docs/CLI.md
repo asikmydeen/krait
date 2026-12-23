@@ -17,6 +17,8 @@ krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
 krait check [<file.kr>] [--json] [--require-proved] [--require-contracts] [--no-traps] [--allow-effects <list>]
 krait audit [<file.kr>] [--json]
 krait contracts [<file.kr>] [--json]
+krait proofs [<file.kr>] [--json] [-o <evidence.json>]
+krait proofs [<file.kr>] --verify <evidence.json>
 krait fmt <file.kr> [--write]
 krait doc <file.kr> [--out <dir>]
 krait bind <header.h> [--only a,b] [--out file.kr]
@@ -208,12 +210,35 @@ lines are preconditions checked at a call site. `[runtime-checked]` means the cl
 is checked when the program runs. With `--json`, one object per clause:
 
 ```json
-{"file":"tests/pass/modular_contracts.kr","line":10,"col":23,"fn":"scale -> checked_div","kind":"call","text":"b > 0","status":"proved","rule":"interval","role":"obligation"}
+{"file":"tests/pass/modular_contracts.kr","line":10,"col":23,"fn":"scale -> checked_div","kind":"call","text":"b > 0","status":"proved","rule":"interval","role":"obligation","id":"call-1f0e…"}
 ```
 
 `file` is the module the clause is in. `role` is `assumption` for a `requires`
 on a declaration and `obligation` for everything else. A program without
 contracts prints nothing.
+
+### `krait proofs [<file.kr>] [--json] [-o <evidence.json>] [--verify <evidence.json>]`
+
+Lists what the proof checker had to decide: contracts, invariants, indexes into
+arrays, and integer arithmetic. Each obligation has a stable ID, which is the `id` of
+`krait contracts --json`, and each proof the facts it rests on:
+
+```
+clamp
+  clamp.kr:3  ensures  result >= lo  [proved] ensures-f180e605ea96e264
+      shows lo <= x
+      from  lo <= x  (branch, clamp.kr:6)
+```
+
+An `[unproved]` one is checked while the program runs. The ID stays the same when the
+code around it changes: it is made from the names of the function and callee, the
+text, and the number of equal ones before it in the function.
+
+`-o` writes the evidence to a file and `--json` prints it. `--verify` derives the
+obligations from the program again and takes every proof from the file; it exits 1 if
+one does not hold, or if the file is not about this program.
+`tools/check_evidence.py` checks the same file without the compiler. What either of
+them shows is described in [TRUST.md](TRUST.md).
 
 ### `krait audit [<file.kr>] [--json]`
 

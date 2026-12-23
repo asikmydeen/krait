@@ -568,6 +568,9 @@ Verified by
       wrapped natively instead of trapping.
 It now requires a finite result
       interval (or a linear/SMT proof that `e` fits in `i64`).
+- [x] Proof evidence: `src/proof.rs` derives the obligations itself and accepts a
+      proof only when it adds up; nothing else leaves out a check. SMT answers
+      no longer do. `krait proofs`, `tools/check_evidence.py`.
 - [ ] Mechanized soundness proof of the checker and range analysis (long
       term; requires a proof assistant, as Rattle does with AnTT).
 

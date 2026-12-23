@@ -121,18 +121,9 @@ What the analysis is used for:
   callee's precondition is evaluated in the caller's abstract state with the
   parameters bound to the arguments' intervals. Reported as a `caller -> callee`
   obligation; a precondition that is provably false is a compile error.
-- **Bounds-check elimination**: an index expression whose interval lies inside
-  the array's static length is emitted without a check.
-Otherwise the linear
-  prover and (if enabled) SMT are asked to prove `0 <= index < length`;
-  an unconstrained index always keeps its check.
-- **Overflow-check elimination**: an arithmetic expression whose result
-  interval is finite is emitted as plain arithmetic.
-Otherwise, for `+`, `-`,
-  `*`, the linear prover and (if enabled) SMT are asked to prove the result is
-  within `[i64::MIN, i64::MAX]`.
-Division and remainder still require a finite
-  interval (so the divisor is a known non-zero constant).
+- **Check elimination**: an index into an array, or integer arithmetic, is emitted
+  without its check when `src/proof.rs` accepts a proof that it cannot fail. SMT
+  answers do not count here.
 
 When intervals cannot decide a comparison, a small linear-arithmetic prover is
 consulted. It encodes the state's interval bounds and `a <= b` facts as linear
@@ -140,8 +131,8 @@ inequalities, negates the goal, and checks infeasibility over the rationals by
 Fourier-Motzkin elimination (with coefficient and size limits; overflow or
 size overruns fall back to "unknown"). Since a system unsatisfiable over the
 rationals is unsatisfiable over the integers, every proof it reports is sound.
-It is used for contract clauses and call preconditions only - it never removes
-a run-time check it did not prove.
+Whatever either finds is checked again by `src/proof.rs`, which also decides which
+run-time checks are left out (TRUST.md, "How a proof is checked").
 
 The analysis is deliberately incomplete: when it cannot prove a fact it widens
 to "any value" and reports nothing, so a missing proof costs speed, not

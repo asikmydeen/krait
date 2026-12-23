@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Tests the proof checker (src/proof.rs) on random functions.
+
+- Checks that are proved still run in the interpreter, which says "wrong proof" when
+  one fails. Each function runs on many inputs, small ones and extreme ones.
+- An `ensures` that is proved must hold on every run.
+- The evidence must pass `krait proofs --verify` and tools/check_evidence.py, and
+  must not pass once a number in it is changed so that it says something else.
+
+usage: python3 tests/proof_fuzz.py [--runs N] [--seed S]
+"""
+import argparse
+import copy
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = ROOT / "target/release/krait"
+sys.path.insert(0, str(ROOT / "tools"))
+import check_evidence  # noqa: E402
+
+MAX = 2**63 - 1
+HEAD = """struct Pair { p: i64, q: i32 }
+const STEP: i64 = 3;
+fn bump(r: &mut i64) -> i64 { r = r / 2 + 1; r % 5 }
+fn twice(r: &mut i64) -> i64 { bump(r) + bump(r) }
+fn near(n: i64) -> i64 ensures { result >= 0 } ensures { result <= 3 } { if n < 0 { return 0; } n % 4 }
+fn half(n: i64, d: i64) -> i64 requires { d != 0 } requires { n >= 0 } ensures { d <= 1 || result <= n } { if d > 1 { return n / d; } n }
+fn even(n: i64) -> bool { n % 2 == 0 }
+fn v(n: i64) -> i64 { n }
+fn change(p: &mut Pair, n: i64) { p.p = n; }
+"""
+
+
+class Gen:
+    def __init__(self, r):
+        self.r = r
+        self.loops = 0
+        self.names = 0
+
+    def num(self):
+        return self.r.choice(["0", "1", "2", "3", "4", "7", "10", "STEP", "0 - 1", "100", str(MAX), str(MAX // 2), f"0 - {MAX}", str(2**31 - 1)])
+
+    def atom(self):
+        return self.r.choice(["a", "b", "x", "y", "x", "y", "z", "c", "p.p", "(s as i64)", "(p.q as i64)", self.num(), self.num()])
+
+    def expr(self, d=2):
+        r = self.r
+        if d <= 0 or r.random() < 0.25:
+            return self.atom()
+        k = r.random()
+        e = lambda: self.expr(d - 1)
+        if k < 0.42:
+            return f"({e()} {r.choice('+-+-*')} {e()})"
+        if k < 0.52:
+            return f"({e()} {r.choice('/%')} {r.choice(['2', '3', '4', '7', '(0 - 2)', 'STEP', self.atom()])})"
+        if k < 0.6:
+            return f"({e()} {r.choice(['&', '|', '^'])} {r.choice(['3', '1', '15', self.atom()])})"
+        if k < 0.65:
+            return f"({e()} {r.choice(['<<', '>>'])} {r.choice(['1', '2', '40', self.atom()])})"
+        if k < 0.75:
+            return r.choice([f"abs({e()})", f"min({e()}, {e()})", f"max({e()}, {e()})"])
+        if k < 0.82:
+            return f"arr[{self.index()}]"
+        if k < 0.88:
+            return f"(if {self.cond()} {{ {e()} }} else {{ {e()} }})"
+        if k < 0.92:
+            return f"near({e()})"
+        if k < 0.94:
+            return f"half({e()}, {e()})"
+        if k < 0.97:
+            return r.choice(["bump(&mut x)", "twice(&mut y)", "bump(m)", "twice(m)"])
+        return f"({{ {r.choice('xy')} = {e()}; {e()} }})"
+
+    def index(self):
+        r = self.r
+        return r.choice(["x", "y", "a", "c", "near(x)", "x % 4", "x & 3", "abs(y) % 4", "max(0, min(x, 3))", "len(arr) - 1", "z", self.expr(1)])
+
+    def cond(self, d=1):
+        r = self.r
+        if d and r.random() < 0.35:
+            return f"({self.cond(d - 1)} {r.choice(['&&', '&&', '||'])} {self.cond(d - 1)})"
+        if r.random() < 0.08:
+            return r.choice(["ok", "!ok", "even(x)", f"!({self.cond(0)})"])
+        if r.random() < 0.15:
+            v = r.choice(["x", "y", "a", "b"])
+            return f"({v} >= 0 && {v} < {r.choice(['4', 'len(arr)', '3'])})"
+        return f"{self.expr(r.choice([0, 0, 1]))} {r.choice(['<', '<=', '>', '>=', '==', '!='])} {self.expr(r.choice([0, 0, 1]))}"
+
+    def block(self, d, pad):
+        out = []
+        for _ in range(self.r.randrange(1, 4)):
+            out += self.stmt(d, pad)
+        return out
+
+    def stmt(self, d, pad):
+        r = self.r
+        k = r.random()
+        v = r.choice(["x", "y", "x", "y", "z", "m"])
+        if r.random() < 0.12:
+            # Something known, a write in the same expression or loop, and a use.
+            w, o = r.sample(["x", "y"], 2)
+            change = r.choice([f"bump(&mut {w})", f"twice(&mut {w})", f"({{ {w} = {self.atom()}; 1 }})", f"(if {self.cond(0)} {{ {w} = {self.atom()}; 1 }} else {{ 2 }})"])
+            use = r.choice([f"{o} = {change} + arr[{w}];", f"{o} = arr[{w}] + {change};", f"{o} = {change}; {o} = arr[{w}];", f"if {change} > 0 && arr[{w}] > 0 {{ {o} = 1; }}"])
+            jump = f" if {self.cond(0)} {{ break; }}" if self.loops and r.random() < 0.5 else ""
+            return [f"{pad}{w} = near({self.atom()});{jump} {use}"]
+        if k < 0.3 or d <= 0 and k > 0.6:
+            return [f"{pad}{v} = {self.expr()};"]
+        if k < 0.36:
+            return [f"{pad}arr[{self.index()}] = {self.expr(1)};"]
+        if k < 0.4:
+            return [f"{pad}s = {r.choice(['s + 1', 's * 2', 's - 7', '(x % 100) as i32', 's / 3', 'p.q', '(s & 7) + 1'])};"]
+        if k < 0.43:
+            return [f"{pad}ok = {self.cond()};"]
+        if k < 0.47:
+            return [pad + r.choice(["bump(&mut x);", "twice(m);", "change(&mut p, x);", "p.p = y;", "{ let f = || { println(x); }; f(); }"])]
+        if k < 0.52:
+            w = r.choice(["x", "y", "z", "c"])
+            return [f"{pad}{{", f"{pad}    let mut {w} = {self.expr(1)};", *self.block(d - 1, pad + "    "), f"{pad}}}"]
+        if k < 0.55 and self.loops:
+            return [f"{pad}if {self.cond()} {{ {r.choice(['break', 'continue'])}; }}"]
+        if k < 0.6:
+            return [f"{pad}if {self.cond()} {{ return {self.expr(1)}; }}"]
+        if k < 0.82:
+            out = [f"{pad}if {self.cond()} {{", *self.block(d - 1, pad + "    ")]
+            if r.random() < 0.5:
+                out += [pad + "} else {", *self.block(d - 1, pad + "    ")]
+            return out + [pad + "}"]
+        self.loops += 1
+        if r.random() < 0.5:
+            w = r.choice(["i", "i", "c"])
+            low, high = r.choice([("0", "4"), ("0", "len(arr)"), ("1", "3"), ("0", "a"), ("x", "y"), ("0", "z"), ("STEP", "9")])
+            out = [f"{pad}for {w} in {low}..{high} {{", f"{pad}    fuel -= 1; if fuel < 0 {{ return 0; }}"]
+            if w == "i":
+                out.append(f"{pad}    {r.choice(['x = i;', 'arr[i] = y;', 'y = arr[i];', 'z = i + 1;', 'm = i;'])}")
+        else:
+            w = r.choice(["x", "y", "z"])
+            step = r.choice([f"{w} += 1;", f"{w} -= 1;", f"{w} += 2;", f"{w} = {w} + STEP;"])
+            out = [f"{pad}while {r.choice([f'{w} < {self.atom()}', f'{w} > {self.atom()}', self.cond()])} {{", f"{pad}    fuel -= 1; if fuel < 0 {{ return 0; }}"]
+            if r.random() < 0.8:
+                out.append(f"{pad}    {step}")
+        out += self.block(d - 1, pad + "    ")
+        self.loops -= 1
+        return out + [pad + "}"]
+
+    def program(self):
+        r = self.r
+        clause = lambda: r.choice(["result >= 0", "result <= 3", "result >= a", "result <= b", "result == a", "result != 0", "result + b >= a", "a > b || result >= b", "result >= 0 - 9"])
+        needs = [f"    requires {{ {r.choice(['a <= b', 'a >= 0', 'b > 0', 'b != 0', 'a + 1 <= b', 'a >= 0 && a < 4'])} }}" for _ in range(r.randrange(3))]
+        lines = [HEAD + "fn f(a: i64, b: i64, c: i64, m: &mut i64) -> i64", *needs, *(f"    ensures {{ {clause()} }}" for _ in range(r.randrange(1, 4))), "{"]
+        lines += ["    let mut fuel = 60;", f"    let mut arr = [{self.r.choice('abc')}, 1, 2, 3];", f"    let mut x = {r.choice(['a', '0', 'b', 'c'])};"]
+        lines += [f"    let mut y = {r.choice(['b', '1', 'a + 0', 'm'])};", "    let mut z = near(a);", "    let mut s = 5 as i32;", "    let mut ok = a < b;"]
+        lines += ["    let mut p = Pair { p: b, q: 7 };"]
+        if r.random() < 0.1:
+            lines += [f"    let kept = &mut {r.choice('xyz')};", "    kept = 77;"]
+        lines += self.block(3, "    ")
+        if r.random() < 0.5:
+            lines.append(f"    if {self.cond()} {{ return {self.expr(1)}; }}")
+        lines += [f"    {r.choice(['x', 'y', 'z', 'a', 'near(x)', 'abs(y)', 'm', 'x % 4'])}", "}"]
+        small = lambda: r.choice([r.randrange(-6, 12), r.randrange(-6, 12), r.randrange(0, 5), r.choice([MAX, -MAX, MAX - 1, 2**31, -(2**31), 2**62])])
+        for i in range(30):
+            args = ", ".join(f"v(0 - {-n})" if n < 0 else f"v({n})" for n in (small() for _ in range(3)))
+            m = r.choice(["0", "3", "9", str(MAX)])
+            lines.append(f"fn test_{i}() {{ let mut m = {m}; f({args}, &mut m); }}")
+        return "\n".join(lines) + "\nfn main() {}\n"
+
+
+def tampered(r, evidence):
+    """The evidence with one number of one proof changed, or None."""
+    e = copy.deepcopy(evidence)
+    sites = []
+
+    def walk(p):
+        if p[0] == "sum":
+            sites.extend((p, u) for u in p[2])
+        elif p[0] in ("above", "below"):
+            walk(p[1])
+        elif p[0] == "all":
+            [walk(q) for q in p[1]]
+        elif p[0] == "pick":
+            walk(p[2])
+
+    for f in e["functions"]:
+        for a in f["answers"]:
+            if a and isinstance(a[0], str):
+                walk(a)
+    if not sites:
+        return None
+    proof, use = r.choice(sites)
+    how = r.randrange(3)
+    if how == 0:
+        use[2] = -int(use[2]) - 1
+    elif how == 1:
+        proof[2].remove(use)
+    else:
+        use[1] = use[1] + 1
+        use[0] = {"low": "high", "high": "low", "fact": "fact"}[use[0]]
+    return e
+
+
+def one(seed, tmp):
+    r = random.Random(seed)
+    text = Gen(r).program()
+    src, out = Path(tmp) / f"p{seed}.kr", Path(tmp) / f"p{seed}.json"
+    src.write_text(text)
+    # Every other time the checker is offered facts that are mostly wrong.
+    env = dict(os.environ, **({"KRAIT_WILD_GUESSES": str(seed)} if seed % 2 else {}))
+    run = lambda *a: subprocess.run([str(BIN), *map(str, a)], capture_output=True, text=True, env=env)
+    made = run("proofs", src, "-o", out)
+    if made.returncode:
+        bad = "panicked" in made.stderr or made.returncode not in (1,)
+        return ("FAIL" if bad else "rejected"), made.stderr[:600] + text
+    evidence = json.loads(out.read_text())
+    proved = sum(o["status"] == "proved" for f in evidence["functions"] for o in f["obligations"])
+    ran = run("test", src, "--interp")
+    shown = ran.stdout + ran.stderr
+    if "wrong proof" in shown or "panicked" in shown:
+        return "FAIL", shown[shown.find("wrong proof") - 200:][:700] + "\n" + text
+    good = {(c["fn"], c["text"]) for c in map(json.loads, run("contracts", src, "--json").stdout.splitlines())
+            if c["kind"] == "ensures" and c["status"] == "proved"}
+    for broken in re.findall(r"postcondition violated in `(\w+)`: ensures \{ (.*?) \}", shown):
+        if broken in good:
+            return "FAIL", f"proved but false: {broken}\n{text}"
+    if "test_" not in shown:
+        return "FAIL", "ran nothing: " + shown[:300] + text
+    try:
+        check_evidence.check_file(out)
+    except check_evidence.Wrong as e:
+        return "FAIL", f"the evidence does not add up: {e}\n{text}"
+    v = run("proofs", src, "--verify", out)
+    if v.returncode:
+        return "FAIL", "its own evidence is refused: " + v.stderr[:400] + "\n" + text
+    refused = 0
+    for _ in range(3):
+        bad = tampered(r, evidence)
+        if bad is None:
+            break
+        out.write_text(json.dumps(bad))
+        v = run("proofs", src, "--verify", out)
+        if v.returncode not in (0, 1) or "panicked" in v.stderr:
+            return "FAIL", "tampered evidence: " + v.stderr[:400] + "\n" + text
+        refused += v.returncode
+    return "ok", (proved, refused, len(re.findall("wrong|FAIL|fail", shown)) > 0)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--runs", type=int, default=200)
+    ap.add_argument("--seed", type=int, default=1)
+    args = ap.parse_args()
+    seen, proved, refused = {}, 0, 0
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(8) as pool:
+        seeds = range(args.seed, args.seed + args.runs)
+        for seed, (what, info) in zip(seeds, pool.map(lambda s: one(s, tmp), seeds)):
+            if what == "FAIL":
+                print(f"FAIL (seed {seed}): {info}")
+                return 1
+            if what == "rejected" and "rejected" not in seen:
+                first = info
+            if what == "ok":
+                proved += info[0]
+                refused += info[1]
+            seen[what] = seen.get(what, 0) + 1
+    ok = seen.get("ok", 0)
+    print(f"proof fuzz: {ok} programs, {proved} proofs hold on every run; {refused} of about {3 * ok} changed files refused")
+    if ok * 2 < args.runs or refused * 10 < 3 * ok * 9:
+        print(f"FAIL: too few of them say anything {seen}\n" + (first if "rejected" in seen else ""))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

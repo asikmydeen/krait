@@ -16,7 +16,10 @@ krait/
     loader.rs           module loading, imports, name qualification
     mono.rs             impl desugaring, traits, generics (monomorphization)
     check.rs            type checker, ownership/move checker, borrow checker, contracts
-    range.rs            interval analysis + linear prover (contracts, bounds, arithmetic)
+    range.rs            interval analysis + linear prover: finds facts and contract proofs
+    proof.rs            the proof checker: derives obligations, accepts or refuses proofs
+    evidence.rs         finds proofs for the checker; reads, writes and prints evidence
+    share.rs            what a thread or parallel loop only reads
     interp.rs           tree-walking interpreter (reference semantics)
     cache.rs            compiled programs kept for `krait run`
     codegen_c.rs        C11 backend, runtime, optimizations (memoize, parallel)
@@ -465,6 +468,13 @@ check elimination; LSP session; `krait bind`; `krait doc`; `--json`
 diagnostics; targets.
 - **`tests/fuzz.py`**: generates terminating, non-trapping programs from 15
   templates and requires identical output and exit status from both backends.
+- **`tests/proof_fuzz.py`**: random functions whose proved checks still run in the
+  interpreter, which reports "wrong proof" when one fails. `KRAIT_WILD_GUESSES=<seed>`
+  makes the compiler offer its own checker wrong facts. When you change `proof.rs`,
+  also break it on purpose and see that this, `cargo test` or
+  `tests/proofs_must_trap.kr` notices.
+- **`tests/race_fuzz.py`**: random programs with threads or `--parallel` loops over
+  shared storage, against the interpreter and under ThreadSanitizer.
 - **`tests/prove_fuzz.py`**: generates random functions with contracts, reads
 which clauses the compiler reports as `proved`, then runs the compiled program
 on random inputs and fails if any proved clause is violated.

@@ -1,0 +1,27 @@
+// A function of the program with the name of a builtin is the one that is called,
+// here and as a value, and `std` goes on using the builtin.
+mod std;
+
+use std::vec::Vec;
+
+fn min(a: i64, b: i64) -> i64 {
+    a * 100 + b
+}
+
+fn str_len(s: str) -> i64 {
+    -1
+}
+
+fn sqrt(x: f64) -> f64 {
+    x + 0.5
+}
+
+fn main() {
+    let mut v: Vec<i64> = std::vec::empty();
+    for i in 0..20 {
+        v.push(i);
+    }
+    let f = min;
+    println(min(1, 2), f(3, 4), str_len("abc"), sqrt(4.0), v.len());
+    println(max(1, 2));
+}

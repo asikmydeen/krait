@@ -11,7 +11,11 @@ compile error where that can be seen, and else a run-time error.
 
 It follows ranges of integers and linear facts such as `lo <= hi`. It does not
 know what is in a `Vec`, does no induction, and learns about a call only what the
-callee's `ensures` says. If `z3` is installed, `--smt` asks it about the rest.
+callee's `ensures` says. If `z3` is installed it is asked about the rest.
+
+`krait proofs f.kr` shows what each proof rests on, down to index and overflow checks
+that are left out. If something you expect to be proved is `[unproved]`, look at which
+facts the proofs near it use, and add the missing one as a `requires` or `invariant`.
 
 Proved:
 

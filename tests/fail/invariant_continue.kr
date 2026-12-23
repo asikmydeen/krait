@@ -1,0 +1,18 @@
+// The invariant is lost on the way back to the head by `continue`.
+fn main() {
+    let a = [1, 2, 3, 4];
+    let mut i = 0;
+    let mut n = 0;
+    while n < 3
+        invariant { i >= 0 }
+        invariant { i < 4 }
+    {
+        println(a[i]);
+        n += 1;
+        if n == 2 {
+            i = 9;
+            continue;
+        }
+        i = 1;
+    }
+}

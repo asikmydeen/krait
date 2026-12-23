@@ -8,6 +8,7 @@ mod cache;
 mod check;
 mod codegen_c;
 mod docgen;
+mod evidence;
 mod export;
 mod fmt;
 mod lexer;
@@ -16,6 +17,7 @@ mod lsp;
 mod manifest;
 mod mono;
 mod parser;
+mod proof;
 mod range;
 mod share;
 mod interp;
@@ -52,7 +54,9 @@ usage:
   krait check <file.kr> [--json] [--require-proved] [--require-contracts]
                     [--no-traps] [--allow-effects <none|print,files,...>]
   krait audit <file.kr> [--json]        where it may stop with an error, and its effects
-  krait contracts <file.kr>
+  krait contracts <file.kr> [--json]    each contract, and whether it is proved
+  krait proofs <file.kr> [--json] [-o <evidence.json>]   what each proof rests on
+  krait proofs <file.kr> --verify <evidence.json>        check it again, from the file alone
 ";
 
 fn main() -> ExitCode {
@@ -143,7 +147,7 @@ fn main() -> ExitCode {
     }
 
     // Positional arguments only: skip flags and the values they consume.
-    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target", "--max-checks", "--out", "--allow-effects"];
+    let takes_value = ["-o", "--verify", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target", "--max-checks", "--out", "--allow-effects"];
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -426,7 +430,7 @@ fn main() -> ExitCode {
                 };
                 if json {
                     println!(
-                        "{{\"file\":{},\"line\":{},\"col\":{},\"fn\":{},\"kind\":{},\"text\":{},\"status\":{},\"rule\":{},\"role\":{}}}",
+                        "{{\"file\":{},\"line\":{},\"col\":{},\"fn\":{},\"kind\":{},\"text\":{},\"status\":{},\"rule\":{},\"role\":{},\"id\":{}}}",
                         json_str(&at),
                         r.span.line,
                         r.span.col,
@@ -435,7 +439,8 @@ fn main() -> ExitCode {
                         json_str(&r.text),
                         json_str(if matches!(r.status, ContractStatus::Proved) { "proved" } else { "runtime-checked" }),
                         json_str(r.rule),
-                        json_str(if r.kind == "requires" { "assumption" } else { "obligation" })
+                        json_str(if r.kind == "requires" { "assumption" } else { "obligation" }),
+                        if r.id.is_empty() { "null".to_string() } else { json_str(&r.id) }
                     );
                 } else {
                     println!(
@@ -443,6 +448,38 @@ fn main() -> ExitCode {
                         at, r.span.line, r.span.col, r.fn_name, r.kind, r.text, status
                     );
                 }
+            }
+            ExitCode::SUCCESS
+        }
+        "proofs" => {
+            if let Some(path) = flag_value(&args, "--verify") {
+                let read = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {}", path, e));
+                let found = match read.and_then(|t| lsp::parse(&t).ok_or(format!("{} is not JSON", path))) {
+                    Ok(j) => evidence::verify(&program, &checked, &j),
+                    Err(e) => Err(vec![e]),
+                };
+                return match found {
+                    Ok(n) => {
+                        println!("{}: {} proofs hold", file, n);
+                        ExitCode::SUCCESS
+                    }
+                    Err(wrong) => {
+                        wrong.iter().for_each(|w| eprintln!("error: {}", w));
+                        ExitCode::from(1)
+                    }
+                };
+            }
+            let all = evidence::collect(&program, &checked, &file);
+            if let Some(path) = flag_value(&args, "-o") {
+                if let Err(e) = std::fs::write(&path, lsp::to_string(&all) + "\n") {
+                    eprintln!("error: cannot write {}: {}", path, e);
+                    return ExitCode::from(1);
+                }
+                println!("wrote {}", path);
+            } else if json {
+                println!("{}", lsp::to_string(&all));
+            } else {
+                print!("{}", evidence::print(&all));
             }
             ExitCode::SUCCESS
         }

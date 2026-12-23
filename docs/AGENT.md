@@ -12,6 +12,7 @@ For anyone (or any model) about to write Krait. `krait guide` prints this page.
     krait audit f.kr --json     where it may stop with an error; which effects it has
     krait check f.kr --no-traps --require-contracts --allow-effects print   demand more
     krait contracts f.kr --json which contracts are proved, which are checked at run time
+    krait proofs f.kr           the facts each proof rests on; -o and --verify for evidence
     krait fmt f.kr --write      format
 
 Exit status: 0 fine, 1 did not compile, 2 run-time error.

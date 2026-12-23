@@ -26,6 +26,7 @@ fn_value_type E_TYPE_MISMATCH
 generic_arity E_ARITY
 generic_type_mismatch E_TYPE_MISMATCH
 infer_unknown E_CANNOT_INFER
+invariant_continue E_CONTRACT
 invariant_entry E_CONTRACT
 invariant_preserve E_CONTRACT
 invariant_unsound

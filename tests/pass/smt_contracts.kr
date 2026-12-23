@@ -1,21 +1,24 @@
-// Contracts that need nonlinear reasoning: the interval analysis and the
-// Fourier-Motzkin linear prover cannot prove these; an SMT solver can.
+// Contracts about products of variables: the range analysis and the linear prover
+// cannot prove these; an SMT solver can.
 // Without a solver they stay runtime-checked and the program still runs.
 
-fn square(x: i64) -> i64
-    ensures { result >= 0 }
+fn at_least_left(x: i64, y: i64) -> i64
+    requires { x >= 2 }
+    requires { y >= 2 }
+    ensures { result >= x }
 {
-    return x * x;
+    return x * y;
 }
 
-fn square_plus_one(x: i64) -> i64
-    ensures { result >= 1 }
+fn at_least_right(x: i64, y: i64) -> i64
+    requires { x >= 2 }
+    requires { y >= 2 }
+    ensures { result >= y + 1 }
 {
-    return x * x + 1;
+    return x * y;
 }
 
 fn main() {
-    println(square(-7));
-    println(square(0));
-    println(square_plus_one(-3));
+    println(at_least_left(7, 2));
+    println(at_least_right(2, 9));
 }

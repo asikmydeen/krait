@@ -118,7 +118,7 @@ Universal correctness and leadership on every resource are unsuitable release cr
 | `benchmarks/bench.py` | done: fresh builds, medians, every output checked, separate tracks |
 | Agent skill | done: `skills/krait` |
 | Paired trial with models | not run; it costs money |
-| Proof evidence with stable IDs and an independent checker | open |
+| Proof evidence with stable IDs and an independent checker | done for contracts, invariants, array bounds and integer arithmetic: `src/proof.rs`, `krait proofs`, `tools/check_evidence.py`. Open: a formal semantics, and evidence for answers of an SMT solver |
 | Typed core, validated transformations and native translation | open |
 | Reproducible build manifest, adapter manifests | open |
 | Data races on shared handles captured by threads | done: storage is separated when a thread starts; `--parallel` no longer splits loops over storage with a second handle |

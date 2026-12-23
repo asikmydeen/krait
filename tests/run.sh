@@ -537,10 +537,10 @@ fi
 [ "$solver_ok" -eq 1 ] || skipped+=("SMT proofs (z3)")
 smt_rep=$("$BIN" contracts tests/pass/smt_contracts.kr 2>&1)
 if [ "$solver_ok" -eq 1 ]; then
-    a=$(printf '%s\n' "$smt_rep" | grep -c 'ensures      result >= 0  \[proved: smt\]')
-    b=$(printf '%s\n' "$smt_rep" | grep -c 'ensures      result >= 1  \[proved: smt\]')
+    a=$(printf '%s\n' "$smt_rep" | grep -c 'ensures      result >= x  \[proved: smt\]')
+    b=$(printf '%s\n' "$smt_rep" | grep -c 'ensures      result >= y + 1  \[proved: smt\]')
     if [ "$a" -ne 1 ] || [ "$b" -ne 1 ]; then
-        echo "FAIL (SMT proving: square=$a square_plus_one=$b)"
+        echo "FAIL (SMT proving: left=$a right=$b)"
         printf '%s\n' "$smt_rep" | sed 's/^/    /'
         fail=$((fail + 1))
     fi
@@ -553,21 +553,14 @@ else
     fi
 fi
 
-# SMT-based bounds elimination: only a solver can show 0 <= x*x < 4 for x in [-1,1].
+# Bounds elimination for a square: 0 <= x*x < 4 for x in [-1,1].
 total=$((total + 1))
 "$BIN" build tests/pass/smt_bounds.kr -o "$TMP/smtbounds" --cc-flags "" >/dev/null 2>&1
 "$BIN" build tests/pass/smt_bounds.kr -o "$TMP/smtbounds" --emit-c "$TMP/smtbounds.c" >/dev/null 2>&1
 sq_checks=$(sed -n '/static int64_t krait_f_pick_5f_sq(/,/^}/p' "$TMP/smtbounds.c" | grep -c 'krait_idx(')
-if [ "$solver_ok" -eq 1 ]; then
-    if [ "$sq_checks" -ne 0 ]; then
-        echo "FAIL (SMT should eliminate the bounds check, found $sq_checks)"
-        fail=$((fail + 1))
-    fi
-else
-    if [ "$sq_checks" -ne 1 ]; then
-        echo "FAIL (without a solver the bounds check must remain, found $sq_checks)"
-        fail=$((fail + 1))
-    fi
+if [ "$sq_checks" -ne 0 ]; then
+    echo "FAIL (the index is a square below 4, but its check remains: $sq_checks)"
+    fail=$((fail + 1))
 fi
 
 # --require-proved: every ensures and every call-site precondition must be
@@ -947,6 +940,16 @@ meth contract
 rec stack" "$("$BIN" audit --json $P/requires.kr | sed -nE 's/.*"event":"trap".*"fn":"([^"]*)","kind":"([a-z]*)".*/\1 \2/p' | grep -v overflow | sort)"
 if command -v python3 >/dev/null 2>&1; then
     check "audit lists every runtime error" 0 "$(python3 tests/audit_check.py >"$TMP/note" 2>&1; echo $?)"
+    check "proofs of random programs" 0 "$(python3 tests/proof_fuzz.py --runs 120 >"$TMP/note" 2>&1; echo $?)"
+    "$BIN" proofs examples/closures.kr -o "$TMP/evidence.json" >/dev/null 2>&1
+    check "evidence: verified from the file" 0 "$("$BIN" proofs examples/closures.kr --verify "$TMP/evidence.json" >"$TMP/note" 2>&1; echo $?)"
+    check "evidence: adds up without the compiler" 0 "$(python3 tools/check_evidence.py "$TMP/evidence.json" >"$TMP/note" 2>&1; echo $?)"
+    check "evidence: of another program is refused" 1 "$("$BIN" proofs examples/threads.kr --verify "$TMP/evidence.json" >"$TMP/note" 2>&1; echo $?)"
+    for how in "" --interp; do
+        # shellcheck disable=SC2086
+        "$BIN" test tests/proofs_must_trap.kr $how >"$TMP/note" 2>&1
+        check "programs that must stop do ($how)" "0 same" "$(grep -cE 'wrong proof|\.\.\. ok' "$TMP/note") $(sed -n 's/^\([0-9]*\) test(s), \([0-9]*\) failed$/\1 \2/p' "$TMP/note" | awk '{ print ($1 == $2 && $1 > 20) ? "same" : "different" }')"
+    done
     check "threads and shared storage" 0 "$(python3 tests/race_fuzz.py --plain --runs 40 >"$TMP/note" 2>&1; echo $?)"
     check "facts across assignments" 0 "$(python3 tests/assign_fuzz.py --runs 300 >"$TMP/note" 2>&1; echo $?)"
     check "Map against a dict" 0 "$(python3 tests/map_model.py 25 >"$TMP/note" 2>&1; echo $?)"

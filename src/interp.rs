@@ -577,6 +577,8 @@ pub struct Interp<'a> {
     /// the expression. See `freeze`.
     frozen: Vec<(usize, Value)>,
     next_thread: i64,
+    /// Expressions whose checks native code leaves out.
+    proved: std::collections::HashSet<usize>,
     /// See `Checked::thread_reads`.
     thread_reads: std::collections::HashSet<(usize, String)>,
     /// Reusable call environments: one allocation per depth instead of per call.
@@ -620,6 +622,12 @@ impl<'a> Interp<'a> {
             };
             consts.insert(name.clone(), v);
         }
+        // Proofs may rest on contracts, which `--no-check` leaves out.
+        let proved = if opts.check_contracts {
+            checked.proved_bounds.union(&checked.proved_arith).copied().collect()
+        } else {
+            Default::default()
+        };
         Interp {
             fns,
             variants,
@@ -633,6 +641,7 @@ impl<'a> Interp<'a> {
             jump: None,
             frozen: Vec::new(),
             next_thread: 0,
+            proved,
             thread_reads: checked.thread_reads.clone(),
             env_pool: Vec::new(),
             ref_params,
@@ -1009,10 +1018,7 @@ impl<'a> Interp<'a> {
                     Value::Array(items) => {
                         let len = items.len();
                         if i < 0 || (i as usize) >= len {
-                            return Err(self.err(
-                                e.span,
-                                ErrorKind::Bounds,
-                                format!("index {} out of bounds for array of length {}", i, len),
+                            return Err(self.missed(e, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, len),
                             ));
                         }
                         Ok(&mut items[i as usize])
@@ -1185,7 +1191,10 @@ impl<'a> Interp<'a> {
                     }
                     _ => {}
                 }
-                self.binop(*op, a, b, e.span)
+                self.binop(*op, a, b, e.span).map_err(|x| match x.kind {
+                    ErrorKind::Type => x,
+                    kind => self.missed(e, kind, x.msg),
+                })
             }
             ExprKind::Call(name, args) => {
                 if let Some(v) = env.get(name) {
@@ -1343,10 +1352,7 @@ impl<'a> Interp<'a> {
                     if let Some(Value::Array(items)) = env.get(name) {
                         let len = items.len();
                         if i < 0 || (i as usize) >= len {
-                            return Err(self.err(
-                                e.span,
-                                ErrorKind::Bounds,
-                                format!("index {} out of bounds for array of length {}", i, len),
+                            return Err(self.missed(e, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, len),
                             ));
                         }
                         return Ok(items[i as usize].clone());
@@ -1370,10 +1376,7 @@ impl<'a> Interp<'a> {
                         Value::Array(items) => {
                             let len = items.len();
                             if i < 0 || (i as usize) >= len {
-                                return Err(self.err(
-                                    e.span,
-                                    ErrorKind::Bounds,
-                                    format!("index {} out of bounds for array of length {}", i, len),
+                                return Err(self.missed(e, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, len),
                                 ));
                             }
                             Ok(items[i as usize].clone())
@@ -1399,10 +1402,7 @@ impl<'a> Interp<'a> {
                 match b {
                     Value::Array(items) => {
                         if i < 0 || (i as usize) >= items.len() {
-                            return Err(self.err(
-                                e.span,
-                                ErrorKind::Bounds,
-                                format!("index {} out of bounds for array of length {}", i, items.len()),
+                            return Err(self.missed(e, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, items.len()),
                             ));
                         }
                         Ok(items[i as usize].clone())
@@ -1491,7 +1491,7 @@ impl<'a> Interp<'a> {
             }
             ExprKind::Check(inner, ty) => {
                 let v = self.eval(inner, env)?;
-                self.fit(v, ty, e.span)
+                self.fit(v, ty, e.span).map_err(|x| self.missed(e, x.kind, x.msg))
             }
             ExprKind::Cast(inner, ty) => {
                 let v = self.eval(inner, env)?;
@@ -1513,6 +1513,13 @@ impl<'a> Interp<'a> {
                 Ok(Value::Tuple(out))
             }
         }
+    }
+
+    /// The error of a check in `e`. Native code leaves out checks that are proved;
+    /// here they all run, so a proof that is wrong shows.
+    fn missed(&self, e: &Expr, kind: ErrorKind, msg: String) -> RuntimeError {
+        let proved = self.proved.contains(&(e as *const Expr as usize));
+        self.err(e.span, kind, if proved { format!("wrong proof: {}", msg) } else { msg })
     }
 
     /// Traps when an integer is outside `ty`'s range; with checks off it wraps
@@ -2197,10 +2204,7 @@ impl<'a> Interp<'a> {
                     if let Some(Value::Array(items)) = env.get_mut(name) {
                         let len = items.len();
                         if i < 0 || (i as usize) >= len {
-                            return Err(self.err(
-                                target.span,
-                                ErrorKind::Bounds,
-                                format!("index {} out of bounds for array of length {}", i, len),
+                            return Err(self.missed(target, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, len),
                             ));
                         }
                         items[i as usize] = value;

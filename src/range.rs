@@ -16,6 +16,7 @@
 //! - facts about a shadowing name die with its scope.
 
 use crate::ast::*;
+use crate::proof::{Guess, RESULT};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -66,11 +67,6 @@ impl Interval {
 
     fn is_top(self) -> bool {
         self == TOP
-    }
-
-    /// Both bounds are finite integers (the value range cannot overflow).
-    fn is_finite(self) -> bool {
-        matches!((self.lo, self.hi), (Bound::Int(_), Bound::Int(_)))
     }
 
     fn join(a: Interval, b: Interval) -> Interval {
@@ -444,12 +440,14 @@ fn not(t: Truth) -> Truth {
 
 /// Types the checker inferred, keyed by AST address: `let` statements, and
 /// (match arm, name) for pattern bindings.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct LocalTypes {
     pub lets: HashMap<usize, Type>,
     pub arms: HashMap<(usize, String), Type>,
     pub values: HashMap<usize, Type>,
 }
+
+const BUILTINS: [&str; 5] = ["len", "abs", "min", "max", "str_len"];
 
 #[derive(Clone, Default)]
 struct State {
@@ -486,6 +484,11 @@ impl State {
             t if t.is_integer() => Some(t),
             _ => None,
         }
+    }
+
+    /// Whether a call of `name` is one of the builtins that only compute.
+    fn builtin(&self, name: &str) -> bool {
+        BUILTINS.contains(&name) && !self.untracked.contains(&format!("{}()", name))
     }
 
     fn tracked(&self, name: &str) -> bool {
@@ -608,6 +611,32 @@ impl State {
         self.lt_facts.contains(&(a.to_string(), b.to_string()))
     }
 
+    /// What is known about variables that were just written.
+    fn guesses(&self, names: &[String]) -> Vec<Guess> {
+        let mut out = Vec::new();
+        let names: BTreeSet<&String> = names.iter().filter(|n| self.tracked(n)).collect();
+        for n in &names {
+            bounds(n, self.get(n), &mut out);
+            if self.notzero.contains(*n) {
+                out.push(Guess { terms: vec![(n.to_string(), 1)], constant: 0, nonzero: true });
+            }
+        }
+        let mut pairs: Vec<_> = self.le_facts.iter().map(|p| (p, 0)).chain(self.lt_facts.iter().map(|p| (p, 1))).collect();
+        pairs.sort();
+        for ((a, b), constant) in pairs {
+            if a != b && (names.contains(a) || names.contains(b)) {
+                out.push(Guess { terms: vec![(a.clone(), 1), (b.clone(), -1)], constant, nonzero: false });
+            }
+        }
+        for l in &self.linear_facts {
+            if l.coeffs.keys().any(|n| names.contains(n)) {
+                let terms = l.coeffs.iter().map(|(n, k)| (n.clone(), *k)).collect();
+                out.push(Guess { terms, constant: l.constant, nonzero: false });
+            }
+        }
+        out
+    }
+
     fn merge(a: &State, b: &State) -> State {
         if a.dead {
             return b.clone();
@@ -649,6 +678,16 @@ impl State {
             }
         }
         out
+    }
+}
+
+/// An interval as facts about `name`.
+fn bounds(name: &str, i: Interval, out: &mut Vec<Guess>) {
+    if let Bound::Int(lo) = i.lo {
+        out.push(Guess { terms: vec![(name.to_string(), -1)], constant: lo as i128, nonzero: false });
+    }
+    if let Bound::Int(hi) = i.hi {
+        out.push(Guess { terms: vec![(name.to_string(), 1)], constant: -(hi as i128), nonzero: false });
     }
 }
 
@@ -711,11 +750,9 @@ struct ReturnPoint {
 
 struct Ctx<'a> {
     returns: Vec<ReturnPoint>,
-    /// Pointer identity of `Index` expressions proved in bounds.
-    in_bounds: HashSet<usize>,
-    safe_arith: HashSet<usize>,
     invariant_errors: Vec<(Span, String)>,
     call_obligations: Vec<CallObligation>,
+    guesses: HashMap<(usize, bool), Vec<Guess>>,
     /// One entry per enclosing loop.
     loops: Vec<LoopExits>,
     /// One entry per enclosing `ExprKind::Value`: what its branches gave.
@@ -733,24 +770,22 @@ pub struct FnFacts {
     pub ensures: Vec<bool>,
     /// For each `ensures`: "interval", "linear" or "runtime".
     pub ensures_rules: Vec<&'static str>,
-    pub in_bounds: HashSet<usize>,
-    /// Arithmetic expressions whose result range is bounded, so the operation
-    /// cannot overflow (and division has a non-zero, non-`-1`-overflow divisor).
-    pub safe_arith: HashSet<usize>,
     /// Loop invariants that could not be proved (entry or preservation).
     pub invariant_errors: Vec<(Span, String)>,
     /// Preconditions of callees checked at their call sites.
     pub call_obligations: Vec<CallObligation>,
+    /// What is known where paths meet, for the proof checker to confirm.
+    pub guesses: HashMap<(usize, bool), Vec<Guess>>,
 }
 
 /// A callee's `requires` clause checked against the caller's state.
 #[derive(Clone, Debug)]
 pub struct CallObligation {
+    /// The call, by address, and which clause.
+    pub place: (usize, usize),
     pub callee: String,
     pub span: Span,
     pub clause: String,
-    /// The precondition holds at this call site.
-    pub proved: bool,
     /// The precondition is provably false here.
     pub violated: bool,
     /// "interval", "linear", "violated" or "runtime".
@@ -769,10 +804,9 @@ pub fn analyze(
     let mut facts = FnFacts {
         ensures: vec![false; f.ensures.len()],
         ensures_rules: vec!["runtime"; f.ensures.len()],
-        in_bounds: HashSet::new(),
-        safe_arith: HashSet::new(),
         invariant_errors: Vec::new(),
         call_obligations: Vec::new(),
+        guesses: HashMap::new(),
     };
     if f.is_extern {
         return facts;
@@ -790,6 +824,8 @@ pub fn analyze(
     collect_aliased_block(&f.body, fns, locals, &mut_params, &mut untracked);
     let mut declared = HashSet::new();
     collect_declared_block(&f.body, &mut declared);
+    // A function of the program that has the name of a builtin is not the builtin.
+    untracked.extend(BUILTINS.iter().filter(|b| fns.contains_key(**b)).map(|b| format!("{}()", b)));
     let mut st = State { untracked: Rc::new(untracked), ..State::default() };
     for (cname, (cty, cval)) in consts {
         st.types.insert(cname.clone(), cty.clone());
@@ -806,10 +842,9 @@ pub fn analyze(
     }
     let mut ctx: Ctx = Ctx {
         returns: Vec::new(),
-        in_bounds: HashSet::new(),
-        safe_arith: HashSet::new(),
         invariant_errors: Vec::new(),
         call_obligations: Vec::new(),
+        guesses: HashMap::new(),
         loops: Vec::new(),
         gives: Vec::new(),
         locals,
@@ -818,10 +853,9 @@ pub fn analyze(
         fns,
     };
     let final_state = an.exec_block(&f.body, st, &mut ctx);
-    facts.in_bounds = std::mem::take(&mut ctx.in_bounds);
-    facts.safe_arith = std::mem::take(&mut ctx.safe_arith);
     facts.invariant_errors = std::mem::take(&mut ctx.invariant_errors);
     facts.call_obligations = std::mem::take(&mut ctx.call_obligations);
+    facts.guesses = std::mem::take(&mut ctx.guesses);
     if f.ensures.is_empty() {
         return facts;
     }
@@ -916,7 +950,7 @@ impl Analyzer {
             }
             // An element holds what its type can.
             ExprKind::Index(..) => type_of_expr(e, st).filter(|t| t.is_integer()).map(|t| Interval::of_type(&t)),
-            ExprKind::Call(name, args) => match (name.as_str(), args.len()) {
+            ExprKind::Call(name, args) if st.builtin(name) => match (name.as_str(), args.len()) {
                 ("len", 1) => {
                     if let Some(Type::Array(_, n)) = type_of_expr(&args[0], st) {
                         Some(Interval::singleton(n as i64))
@@ -1134,7 +1168,7 @@ impl Analyzer {
     fn refine_comparison(&self, st: &mut State, op: BinOp, l: &Expr, r: &Expr, want: bool) {
         // Code that runs between reading a variable and comparing it may have
         // changed the variable.
-        if runs_code(l) || runs_code(r) {
+        if runs_code(l, st) || runs_code(r, st) {
             return;
         }
         let (li, ri) = match (self.eval(l, st), self.eval(r, st)) {
@@ -1236,7 +1270,7 @@ impl Analyzer {
     fn check_calls(&self, e: &Expr, st: &State, ctx: &mut Ctx) {
         if let ExprKind::Call(name, args) = &e.kind {
             if let Some(callee) = ctx.fns.get(name.as_str()).copied() {
-                for c in &callee.requires {
+                for (i, c) in callee.requires.iter().enumerate() {
                     let clause = instantiate_clause(c, callee, args, None);
                     // The clause may name a constant that a local hides here.
                     let captured = clause_names(c)
@@ -1257,10 +1291,10 @@ impl Analyzer {
                         "runtime"
                     };
                     ctx.call_obligations.push(CallObligation {
+                        place: (e as *const Expr as usize, i),
                         callee: name.clone(),
                         span: e.span,
                         clause: crate::check::expr_source(c),
-                        proved: t == Truth::True,
                         violated: t == Truth::False,
                         rule,
                     });
@@ -1300,7 +1334,6 @@ impl Analyzer {
             let lone = matches!(&e.kind, ExprKind::Call(_, args) if !args.iter().any(contains_call));
             self.check_calls(e, if lone { &before } else { st }, ctx);
         }
-        self.record_bounds_with(e, st, &mut ctx.in_bounds, &mut ctx.safe_arith);
     }
 
     /// Runs the block of a value; returns the state after it and the result.
@@ -1308,7 +1341,13 @@ impl Analyzer {
         ctx.gives.push(Vec::new());
         let after = self.exec_block(b, st, ctx);
         let given = ctx.gives.pop().unwrap_or_default();
-        (after, given.into_iter().reduce(Interval::join).unwrap_or(TOP))
+        let given = given.into_iter().reduce(Interval::join).unwrap_or(TOP);
+        let mut writes = Vec::new();
+        collect_writes_block(b, &ctx.mut_params, &mut writes);
+        let mut list = after.guesses(&writes);
+        bounds(RESULT, given, &mut list);
+        ctx.guesses.insert((b as *const Block as usize, false), list);
+        (after, given)
     }
 
     /// Analyses the values inside a larger expression, whose writes `st`
@@ -1380,7 +1419,18 @@ impl Analyzer {
         st
     }
 
-    fn exec_stmt(&self, s: &Stmt, mut st: State, ctx: &mut Ctx) -> State {
+    fn exec_stmt(&self, s: &Stmt, st: State, ctx: &mut Ctx) -> State {
+        let after = self.exec_stmt_inner(s, st, ctx);
+        if !after.dead && matches!(s.kind, StmtKind::If { .. } | StmtKind::Match { .. } | StmtKind::While { .. }) {
+            let mut writes = Vec::new();
+            collect_writes_stmt(s, &ctx.mut_params, &mut writes);
+            let list = after.guesses(&writes);
+            ctx.guesses.insert((s as *const Stmt as usize, false), list);
+        }
+        after
+    }
+
+    fn exec_stmt_inner(&self, s: &Stmt, mut st: State, ctx: &mut Ctx) -> State {
         match &s.kind {
             StmtKind::Let { name, init, .. } => {
                 self.visit_expr(init, &mut st, ctx);
@@ -1470,6 +1520,7 @@ impl Analyzer {
                         },
                     );
                 }
+                ctx.guesses.insert((s as *const Stmt as usize, true), head.guesses(&writes));
                 for inv in invariants {
                     self.refine(&mut head, inv, true);
                 }
@@ -1613,13 +1664,13 @@ pub fn contains_call(e: &Expr) -> bool {
 }
 
 /// Like `contains_call`, without the builtins that only compute.
-fn runs_code(e: &Expr) -> bool {
+fn runs_code(e: &Expr, st: &State) -> bool {
     match &e.kind {
-        ExprKind::Call(f, _) if matches!(f.as_str(), "len" | "abs" | "min" | "max" | "str_len") => {}
+        ExprKind::Call(f, _) if st.builtin(f) => {}
         ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..) | ExprKind::Value(_) => return true,
         _ => {}
     }
-    e.children().into_iter().any(runs_code)
+    e.children().into_iter().any(|x| runs_code(x, st))
 }
 
 
@@ -1678,6 +1729,20 @@ fn collect_writes_expr(e: &Expr, mut_params: &HashSet<String>, out: &mut Vec<Str
     }
     for x in e.children() {
         collect_writes_expr(x, mut_params, out);
+    }
+}
+
+fn collect_writes_stmt(s: &Stmt, mut_params: &HashSet<String>, out: &mut Vec<String>) {
+    let e = stmt_exprs(s);
+    e.into_iter().for_each(|e| collect_writes_expr(e, mut_params, out));
+    match &s.kind {
+        StmtKind::If { then_block, else_block, .. } => {
+            collect_writes_block(then_block, mut_params, out);
+            else_block.iter().for_each(|b| collect_writes_block(b, mut_params, out));
+        }
+        StmtKind::While { body, .. } => collect_writes_block(body, mut_params, out),
+        StmtKind::Match { arms, .. } => arms.iter().for_each(|a| collect_writes_block(&a.body, mut_params, out)),
+        _ => {}
     }
 }
 
@@ -1815,144 +1880,6 @@ fn kept_references(
         _ => {
             for x in e.children() {
                 kept_references(x, fns, mut_params, out);
-            }
-        }
-    }
-}
-
-impl Analyzer {
-    /// Marks every `Index` expression whose index is provably within the
-    /// array's static length at this point.
-    fn record_bounds_with(
-        &self,
-        e: &Expr,
-        st: &State,
-        out: &mut HashSet<usize>,
-        safe_arith: &mut HashSet<usize>,
-    ) {
-        match &e.kind {
-            ExprKind::Index(base, idx) => {
-                if let Some(Type::Array(_, n)) = type_of_expr(base, st) {
-                    let mut proven = false;
-                    if let Some(iv) = self.eval(idx, st) {
-                        let lo_ok = matches!(iv.lo, Bound::Int(x) if x >= 0);
-                        let hi_ok = match iv.hi {
-                            Bound::Int(y) => y < n as i64,
-                            Bound::NegInf => true,
-                            Bound::PosInf => false,
-                        };
-                        proven = lo_ok && hi_ok;
-                    }
-                    if !proven {
-                        // Ask the linear prover and (if available) SMT to show
-                        // 0 <= idx < n.
-                        let ge0 = Expr {
-                            kind: ExprKind::Binary(
-                                BinOp::Ge,
-                                Box::new((**idx).clone()),
-                                Box::new(Expr { kind: ExprKind::Int(0), span: e.span }),
-                            ),
-                            span: e.span,
-                        };
-                        let lt_n = Expr {
-                            kind: ExprKind::Binary(
-                                BinOp::Lt,
-                                Box::new((**idx).clone()),
-                                Box::new(Expr { kind: ExprKind::Int(n as i64), span: e.span }),
-                            ),
-                            span: e.span,
-                        };
-                        if self.truth(st, &ge0) == Truth::True && self.truth(st, &lt_n) == Truth::True {
-                            proven = true;
-                        }
-                    }
-                    if proven {
-                        out.insert(e as *const Expr as usize);
-                    }
-                }
-                self.record_bounds_with(base, st, out, safe_arith);
-                self.record_bounds_with(idx, st, out, safe_arith);
-            }
-            // `b` runs only when `a` is true (`&&`) or false (`||`).
-            ExprKind::Binary(op @ (BinOp::And | BinOp::Or), a, b) => {
-                self.record_bounds_with(a, st, out, safe_arith);
-                let mut rhs = st.clone();
-                self.refine(&mut rhs, a, *op == BinOp::And);
-                self.record_bounds_with(b, &rhs, out, safe_arith);
-            }
-            // The value is already known to fit, so nothing to check.
-            ExprKind::Check(x, ty) => {
-                if self.eval(x, st).is_some_and(|iv| iv.is_finite() && Interval::subset(iv, Interval::of_type(ty))) {
-                    safe_arith.insert(e as *const Expr as usize);
-                }
-                self.record_bounds_with(x, st, out, safe_arith);
-            }
-            ExprKind::Unary(_, x)
-            | ExprKind::Cast(x, _)
-            | ExprKind::ArrayRepeat(x, _)
-            | ExprKind::Borrow(x, _)
-            | ExprKind::Field(x, _) => self.record_bounds_with(x, st, out, safe_arith),
-            ExprKind::Binary(op, a, b) => {
-                // If the result interval is finite, the operation cannot
-                // overflow and (for / and %) the divisor is a non-zero
-                // constant (Interval::div/rem return top otherwise). Division
-                // is also safe by any divisor that is never 0 or -1.
-                if matches!(op, BinOp::Shl | BinOp::Shr) {
-                    if let Some(Interval { lo: Bound::Int(lo), hi: Bound::Int(hi) }) = self.eval(b, st) {
-                        if lo >= 0 && hi < 64 {
-                            safe_arith.insert(e as *const Expr as usize);
-                        }
-                    }
-                }
-                if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem) {
-                    let mut proven = false;
-                    if let Some(iv) = self.eval(e, st) {
-                        if iv.is_finite() {
-                            proven = true;
-                        }
-                    }
-                    if !proven && matches!(op, BinOp::Div | BinOp::Rem) {
-                        if let (Some(_), Some(d)) = (self.eval(a, st), self.eval(b, st)) {
-                            proven = matches!(d.lo, Bound::Int(x) if x > 0)
-                                || matches!(d.hi, Bound::Int(x) if x < -1);
-                        }
-                    }
-                    if !proven && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
-                        // Prove the mathematical result fits in i64 through the
-                        // linear prover and (if available) SMT.
-                        let le_max = Expr {
-                            kind: ExprKind::Binary(
-                                BinOp::Le,
-                                Box::new(e.clone()),
-                                Box::new(Expr { kind: ExprKind::Int(i64::MAX), span: e.span }),
-                            ),
-                            span: e.span,
-                        };
-                        let ge_min = Expr {
-                            kind: ExprKind::Binary(
-                                BinOp::Ge,
-                                Box::new(e.clone()),
-                                Box::new(Expr { kind: ExprKind::Int(i64::MIN), span: e.span }),
-                            ),
-                            span: e.span,
-                        };
-                        if self.truth(st, &le_max) == Truth::True && self.truth(st, &ge_min) == Truth::True {
-                            proven = true;
-                        }
-                    }
-                    if proven {
-                        safe_arith.insert(e as *const Expr as usize);
-                    }
-                }
-                self.record_bounds_with(a, st, out, safe_arith);
-                self.record_bounds_with(b, st, out, safe_arith);
-            }
-            // Closures run later, in some other state.
-            ExprKind::Closure(_) => {}
-            _ => {
-                for x in e.children() {
-                    self.record_bounds_with(x, st, out, safe_arith);
-                }
             }
         }
     }
@@ -2625,6 +2552,11 @@ fn find_in_path(name: &str) -> Option<String> {
     None
 }
 
+/// Whether an answer may come from an external solver, which gives no evidence.
+pub fn has_solver() -> bool {
+    solver_command().is_some()
+}
+
 fn solver_command() -> Option<(String, Vec<String>)> {
     static CACHE: OnceLock<Option<(String, Vec<String>)>> = OnceLock::new();
     CACHE
@@ -2689,11 +2621,11 @@ fn smt_term(e: &Expr, st: &State, vars: &mut BTreeSet<String>) -> Option<String>
         }
         ExprKind::Borrow(inner, _) | ExprKind::Check(inner, _) => smt_term(inner, st, vars),
         ExprKind::Cast(inner, ty) if cast_keeps_value(inner, ty, st) => smt_term(inner, st, vars),
-        ExprKind::Call(name, args) if name == "abs" && args.len() == 1 => {
+        ExprKind::Call(name, args) if name == "abs" && args.len() == 1 && st.builtin(name) => {
             let x = smt_term(&args[0], st, vars)?;
             Some(format!("(ite (>= {x} 0) {x} (- {x}))", x = x))
         }
-        ExprKind::Call(name, args) if (name == "min" || name == "max") && args.len() == 2 => {
+        ExprKind::Call(name, args) if (name == "min" || name == "max") && args.len() == 2 && st.builtin(name) => {
             let a = smt_term(&args[0], st, vars)?;
             let b = smt_term(&args[1], st, vars)?;
             let cmp = if name == "min" { "<=" } else { ">=" };

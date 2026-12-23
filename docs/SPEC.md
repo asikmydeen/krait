@@ -603,7 +603,7 @@ fn f(x: i64) -> i64
   constant` for constant `true`, `proved: interval` when the interval analysis
   alone suffices, and `proved: linear` when the Fourier-Motzkin prover was
   needed. `--json` prints one JSON object per clause with
-  `file`, `line`, `col`, `fn`, `kind`, `text`, `status` and `rule`. An `ensures` clause is proved when
+  `file`, `line`, `col`, `fn`, `kind`, `text`, `status`, `rule`, `role` and `id`. An `ensures` clause is proved when
   constant evaluation, the range analysis (intervals with path refinement and
   loop invariants) or a small linear-arithmetic prover shows it holds on every
   return path; `requires` clauses are assumed by the analysis.
@@ -618,6 +618,10 @@ fn f(x: i64) -> i64
   `x <= y - 1`), and refining `x != 0` tightens an interval that touches
   zero (`x >= 0 && x != 0` becomes `x >= 1`). Non-strict assumptions never
   prove strict conclusions.
+- A proof counts only when a separate checker accepts it; the same checker decides
+  which array bounds and overflow checks are left out. `krait proofs file.kr` shows
+  each obligation, its stable ID and what its proof rests on, and can write and
+  re-check evidence (TRUST.md, "How a proof is checked").
 - `krait check --require-proved` (also `krait build --require-proved`) turns
   any `ensures` clause or call obligation that is only `runtime-checked` into
   a compile error with code `E_UNPROVED_CONTRACT`.
@@ -631,6 +635,10 @@ fn f(x: i64) -> i64
 - A violated contract is a runtime error and exits with status 2.
 
 ## 15. Builtins
+
+A function of the program with the name of a builtin takes its place in the file
+that declares it, and is called `self::name` in reports. Other modules and `std` go
+on using the builtin.
 
 | Call | Type | Notes |
 |---|---|---|
@@ -713,7 +721,7 @@ several threads (both described below).
 
 By default both check contracts and array bounds at run time, and integer
 overflow is an error. Array bounds checks and integer overflow checks are
-omitted when the range analysis has proved them unnecessary. `--no-check` turns contracts and bounds checks off and
+omitted when they are proved unnecessary. `--no-check` turns contracts and bounds checks off and
 makes integer overflow wrap instead (the C backend also compiles with
 `-fwrapv` so signed overflow stays defined); division by zero is still
 checked. `tests/run.sh` runs every test program through both backends and
@@ -893,14 +901,13 @@ operand is actually evaluated, preserving short-circuit evaluation.
   temporaries, including temporaries on the right-hand side of `&&` / `||`
   (compiled into a helper so they are created and dropped only when that
   operand is evaluated); there are no user-defined destructors.
-- **Concurrency**: `spawn`/`join` exist, but the checker does not prevent data
-  races on shared heap handles; the interpreter runs spawned closures
-  immediately.
+- **Concurrency**: `spawn`/`join` only: no channels, locks or async. The
+  interpreter runs spawned closures immediately.
 - **Packages**: path dependencies only (no registry, no transitive
   dependencies).
 - **Verification**: contracts are proved by interval analysis, a small
   linear-arithmetic prover, and an optional external SMT solver (used when
-  `KRAIT_SMT` names a solver or `z3` is on `PATH`); no mechanized soundness
-  proof.
+  `KRAIT_SMT` names a solver or `z3` is on `PATH`). A separate checker confirms
+  the proofs of the first two; it has no mechanized soundness proof itself.
 - **Targets**: cross-compiling to Linux from macOS needs a Linux toolchain;
   running the non-native macOS architecture needs Rosetta.

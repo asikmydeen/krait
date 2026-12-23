@@ -31,8 +31,11 @@ pub struct ContractReport {
     pub kind: &'static str,
     pub text: String,
     pub status: ContractStatus,
-    /// Which rule discharged it: "constant", "interval", "linear" or "runtime".
+    /// Which rule discharged it: "constant", "interval", "linear", "smt" or "runtime".
     pub rule: &'static str,
+    /// Stays the same while the function, the clause and the ones like it do. Empty
+    /// for `requires`, which is assumed.
+    pub id: String,
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +67,8 @@ pub struct Checked {
     pub rewrites: HashMap<usize, Rewrite>,
     /// Types of `ExprKind::Value` expressions, by address.
     pub values: HashMap<usize, Type>,
+    /// For each function, what is needed to derive its obligations again.
+    pub analysis: HashMap<String, std::sync::Arc<(LocalTypes, crate::evidence::Guesses)>>,
     /// Shared references that threads capture: the address of the closure
     /// given to `spawn`, and the variable.
     pub thread_reads: std::collections::HashSet<(usize, String)>,
@@ -218,6 +223,19 @@ fn is_std_enum(base: &str, name: &str) -> bool {
 }
 
 /// Builtins that check their own arguments.
+/// Every function that needs no declaration.
+pub const BUILTINS: &[&str] = &[
+    "abs", "arg", "arg_count", "assert", "buffer_empty", "buffer_filled", "buffer_get", "buffer_len",
+    "buffer_ptr", "buffer_set", "clock_ms", "cos", "create_dir", "cstr_from", "cstr_from_string", "env",
+    "exec", "exec_status", "file_append", "file_exists", "file_read", "file_size", "file_write",
+    "float_to_str", "floor", "format", "int_to_str", "is_dir", "is_file", "join", "len", "list_dir", "max",
+    "min", "monotonic_ms", "null_ptr", "pow", "print", "println", "process_id", "ptr_is_null", "ptr_offset",
+    "ptr_read_i64", "ptr_read_ptr", "ptr_read_str", "rand_i64", "read_line", "remove_file", "sin",
+    "sleep_ms", "spawn", "sqrt", "stdin_read_all", "str_byte", "str_concat", "str_contains", "str_eq",
+    "str_find", "str_from", "str_len", "str_lower", "str_new", "str_parse_int", "str_push", "str_slice",
+    "str_trim", "str_upper",
+];
+
 const BUILTINS_OF_ANY_TYPE: &[&str] =
     &["print", "println", "len", "pow", "abs", "min", "max", "format", "buffer_filled", "buffer_empty", "buffer_len", "buffer_get", "buffer_set", "buffer_ptr"];
 
@@ -3236,6 +3254,7 @@ pub fn check(
         proved_bounds: std::collections::HashSet::new(),
         vec_reads: std::collections::HashSet::new(),
         proved_arith: std::collections::HashSet::new(),
+        analysis: HashMap::new(),
         type_traits: registry.type_traits.clone(),
         traits: registry.traits.clone(),
         structs: structs.clone(),
@@ -3340,6 +3359,7 @@ pub fn check(
                     text: expr_source(c),
                     status: if req_proved { ContractStatus::Proved } else { ContractStatus::Runtime },
                     rule: if req_proved { "constant" } else { "runtime" },
+                    id: String::new(),
                 });
                 // Re-declare params: checking a contract may have "moved" them.
                 for (pname, pty) in &f.params {
@@ -3383,7 +3403,50 @@ pub fn check(
             let locals = ctx.locals;
             checked.values.extend(locals.values.iter().map(|(k, t)| (*k, t.clone())));
             let requires_reports = std::mem::take(&mut pending_reports);
-            let range_facts = crate::range::analyze(f, &fn_decls, &consts, &locals);
+            let mut range_facts = crate::range::analyze(f, &fn_decls, &consts, &locals);
+            // The analysis finds proofs, the checker decides. An external solver
+            // gives no evidence: what only it proved is trusted.
+            let guesses = std::mem::take(&mut range_facts.guesses);
+            let known = crate::proof::Program { fns: &fn_decls, consts: &consts, structs: &checked.structs };
+            let mut finder = crate::evidence::Finder { guesses: guesses.clone() };
+            let (obligations, _) = crate::proof::check(f, known, &locals, &mut finder, false);
+            use crate::proof::Kind;
+            let trusts = crate::range::has_solver();
+            let mut confirmed: HashMap<(Kind, (usize, usize)), (bool, String)> = HashMap::new();
+            let (contracts, checks): (Vec<_>, Vec<_>) =
+                obligations.into_iter().partition(|o| matches!(o.kind, Kind::Call | Kind::Ensures | Kind::Invariant));
+            let ids = crate::evidence::ids(&f.name, &contracts);
+            for (o, id) in contracts.iter().zip(ids).chain(checks.iter().map(|o| (o, String::new()))) {
+                match o.kind {
+                    Kind::Bounds if o.proved => {
+                        checked.proved_bounds.insert(o.place.0);
+                    }
+                    Kind::Arithmetic if o.proved => {
+                        checked.proved_arith.insert(o.place.0);
+                    }
+                    Kind::Invariant => {
+                        // Nothing checks it while the program runs, so it must be proved.
+                        if o.proved {
+                            range_facts.invariant_errors.retain(|(span, _)| *span != o.span);
+                        } else if !trusts && !range_facts.invariant_errors.iter().any(|(span, _)| *span == o.span) {
+                            let text = expr_source(o.at);
+                            range_facts.invariant_errors.push((o.span, format!("loop invariant `{}` could not be proved", text)));
+                        }
+                    }
+                    _ => {}
+                }
+                confirmed.insert((o.kind, o.place), (o.proved, id));
+            }
+            let verdict = |kind, place, rule: &'static str| {
+                let (proved, id) = confirmed.get(&(kind, place)).cloned().unwrap_or_default();
+                let rule = match rule {
+                    "smt" if !proved && trusts => "smt",
+                    "interval" | "constant" if proved => rule,
+                    _ if proved => "linear",
+                    _ => "runtime",
+                };
+                (if rule == "runtime" { ContractStatus::Runtime } else { ContractStatus::Proved }, rule, id)
+            };
             for (span, msg) in &range_facts.invariant_errors {
                 errors.push(CheckError { span: *span, msg: msg.clone() });
             }
@@ -3394,27 +3457,21 @@ pub fn check(
                         msg: format!("precondition of `{}` cannot hold here: `{}` is false", ob.callee, ob.clause),
                     });
                 }
+                let (status, rule, id) = verdict(Kind::Call, ob.place, ob.rule);
                 pending_reports.push(ContractReport {
                     span: ob.span,
                     fn_name: format!("{} -> {}", f.name, ob.callee),
                     kind: "call",
                     text: ob.clause.clone(),
-                    status: if ob.proved { ContractStatus::Proved } else { ContractStatus::Runtime },
-                    rule: if ob.proved { ob.rule } else { "runtime" },
+                    status,
+                    rule,
+                    id,
                 });
             }
-            let range_proved = range_facts.ensures.clone();
-            let proved_bounds: Vec<usize> = range_facts.in_bounds.iter().cloned().collect();
-            let proved_arith: Vec<usize> = range_facts.safe_arith.iter().cloned().collect();
             pending_reports.extend(requires_reports);
             for (ci, c) in f.ensures.iter().enumerate() {
-                let (status, rule) = if const_eval(c) == Some(true) {
-                    (ContractStatus::Proved, "constant")
-                } else if range_proved.get(ci).copied().unwrap_or(false) {
-                    (ContractStatus::Proved, range_facts.ensures_rules.get(ci).copied().unwrap_or("interval"))
-                } else {
-                    (ContractStatus::Runtime, "runtime")
-                };
+                let found = if const_eval(c) == Some(true) { "constant" } else { range_facts.ensures_rules[ci] };
+                let (status, rule, id) = verdict(Kind::Ensures, (c as *const Expr as usize, ci), found);
                 pending_reports.push(ContractReport {
                     span: c.span,
                     fn_name: f.name.clone(),
@@ -3422,14 +3479,14 @@ pub fn check(
                     text: expr_source(c),
                     status,
                     rule,
+                    id,
                 });
             }
+            checked.analysis.insert(f.name.clone(), std::sync::Arc::new((locals, guesses)));
             checked.rewrites.extend(rewrites);
             checked.vec_reads.extend(vec_reads);
             checked.thread_reads.extend(thread_reads);
             checked.reports.extend(pending_reports);
-            checked.proved_bounds.extend(proved_bounds);
-            checked.proved_arith.extend(proved_arith);
         }
     }
 
