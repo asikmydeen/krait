@@ -25,6 +25,7 @@ mod parser;
 mod proof;
 mod range;
 mod share;
+mod sugar;
 mod interp;
 
 
@@ -1219,6 +1220,12 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
             span: ast::Span::default(),
         }));
     }
+    for (span, msg) in sugar::desugar(&mut program) {
+        push(&mut diags, span, "check", msg);
+    }
+    if !diags.is_empty() {
+        return Err(diags);
+    }
     let mut registry = match mono::desugar_impls(&mut program) {
         Ok(r) => r,
         Err(errs) => {
@@ -1243,9 +1250,16 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
                 return Err(diags);
             }
         };
-        let outcome = check::check(&program, &reg);
+        let mut program = program;
+        let mut outcome = check::check(&program, &reg);
         let found = reg.found.take();
         if found.is_empty() {
+            // `s.len()` on a string is `str_len(s)`.
+            let methods = reg.string_methods.take();
+            if !methods.is_empty() {
+                check::apply_string_methods(&mut program, &methods);
+                outcome = check::check(&program, &reg);
+            }
             registry = reg;
             break (program, outcome);
         }

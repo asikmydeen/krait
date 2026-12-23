@@ -596,8 +596,8 @@ fn main() {
 ```krait
 fn main() {
     let mut s = str_new();
-    s = str_push(s, "hello");
-    s = str_push(s, ", world");
+    str_push(s, "hello");
+    str_push(s, ", world");
     println(s);
     println(str_len(s));
     println(str_find(s, "world"));

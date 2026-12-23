@@ -178,6 +178,11 @@ impl String {
     }
 
     fn lines(&self) -> std::vec::Vec<String> {
-        return self.split("\n");
+        let mut all = self.split("\n");
+        // The newline at the end of a text ends its last line.
+        if self.len() == 0 || self.ends_with("\n") {
+            all.pop();
+        }
+        return all;
     }
 }

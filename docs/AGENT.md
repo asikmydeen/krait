@@ -134,6 +134,11 @@ fn main() {
   result is an `i64` and traps if it does not fit. `& | ^ min max` need an `as`.
 - `<<` drops bits past 64; `>>` keeps the sign; a shift outside `0..=63` traps.
   `&`, `|` and `^` bind tighter than comparisons, unlike in C.
+- `loop { ... }` is `while true { ... }`; there is no `break` with a value.
+- A reference is read and assigned like the variable itself: `n += 1` for an
+  `n: &mut i64`, never `*n`.
+- `mod std;` goes only into the file with `main` (or the tests); every file needs
+  its own `use std::vec::Vec;`.
 - Closure parameters need types: `|x: i64| -> i64 { x + 1 }`.
 - There are no exceptions and no global mutable state.
 - A generic function nobody calls is not checked.
@@ -141,7 +146,7 @@ fn main() {
 ## Builtins
 
     print println assert(cond, msg) len(x) abs min max pow sqrt floor sin cos
-    str_from str_push(s, t) str_concat(a, b) str_slice(s, from, to) str_len
+    str_from str_push(s, t); str_concat(a, b) str_slice(s, from, to) str_len
     str_byte(s, i) str_find str_contains str_eq str_upper str_lower str_trim str_parse_int
     int_to_str float_to_str format(template, [strings])
     file_read file_write file_append file_exists file_size remove_file
@@ -149,7 +154,11 @@ fn main() {
     stdin_read_all exec exec_status clock_ms monotonic_ms sleep_ms rand_i64
     spawn(closure) join(thread)      a thread never shares storage that anyone writes
 
-Lengths and `str_slice` positions count bytes; a slice through the middle of a
+`str_push(s, t);` appends to the variable `s`; as a value it takes `s` and gives
+the longer string. `str_concat` takes two `String`s. The others only read, and
+`&x` works for them as well as `x`. On strings, `s.len()`, `clone`, `trim`,
+`upper`, `lower`, `slice(from, to)`, `byte(i)`, `find(t)` and `contains(t)` are
+short for them. Lengths and `str_slice` positions count bytes; a slice through the middle of a
 character is a run-time error.
 
 ## Standard library

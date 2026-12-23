@@ -5,6 +5,9 @@ fn read_lines(path: str) -> std::vec::Vec<String> {
 }
 
 fn write_lines(path: str, lines: &std::vec::Vec<String>) -> bool {
-    let text = lines.join("\n");
+    let mut text = lines.join("\n");
+    if len(lines) > 0 {
+        str_push(text, "\n");
+    }
     return file_write(path, text);
 }

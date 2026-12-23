@@ -38,6 +38,7 @@ lent_argument_changed E_BORROW
 literal_range E_LITERAL_RANGE
 main_error_unprintable E_CHECK
 main_maybe E_CHECK
+method_errors E_SYNTAX
 move_error E_MOVED_VALUE
 move_in_loop E_MOVED_VALUE
 move_while_borrowed E_BORROW
@@ -66,6 +67,7 @@ u64_mixed_bits E_CHECK
 unit_as_int E_TYPE_MISMATCH
 unit_order E_CHECK
 unit_pattern E_SYNTAX
+unknown_type E_CHECK
 value_all_leave E_CHECK
 value_borrow E_BORROW
 value_empty_branch E_SYNTAX

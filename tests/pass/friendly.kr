@@ -1,0 +1,52 @@
+// Spellings people and agents reach for first.
+mod std;
+use std::vec::Vec;
+
+struct Doc { text: String, parts: Vec<String> }
+
+impl Doc {
+    fn add(&mut self, s: str) {
+        str_push(self.text, s);
+        str_push(&mut self.text, ";");
+    }
+}
+
+fn append(out: &mut String, s: &String) {
+    str_push(out, s);
+}
+
+fn first_over(limit: i64) -> i64 {
+    let mut n = 1;
+    loop {
+        n = n * 3;
+        if n > limit { return n; }
+    }
+}
+
+fn main() {
+    let mut out = str_new();
+    let word = "abc";
+    str_push(&mut out, "x");
+    str_push(out, &word);
+    for i in 0..3 { str_push(out, int_to_str(i)); }
+    println(&out, len(&out), str_eq(&out, "xabc012"), str_len(&word));
+    let mut d = Doc { text: str_from("t"), parts: std::vec::empty() };
+    d.add("one");
+    d.add("two");
+    d.parts.push(str_from("  padded "));
+    str_push(d.parts[0], "!");
+    append(&mut d.text, &out);
+    println(d.text, d.parts[0].trim(), str_byte(&d.text, 0));
+    let copy = d.text.clone();
+    println(copy.len() + 1, copy.upper().slice(0, 4), copy.find("two"), copy.contains("zz"), "a b".len());
+    let mut k = 0;
+    loop {
+        k += 1;
+        if k % 2 == 0 { continue; }
+        if k > 5 { break; }
+    }
+    println(k, first_over(100));
+    let _ = k;
+    let _ = word;
+    println(min(&k, &3));
+}

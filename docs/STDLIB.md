@@ -108,7 +108,7 @@ Methods on `Vec<String>`:
 | `starts_with(prefix: str) -> bool` / `ends_with(suffix: str) -> bool` | prefix/suffix test |
 | `repeat(n: i64) -> String` | concatenate `n` copies |
 | `pad_left(width: i64, fill: str) -> String` | left-pad with `fill` to `width` bytes (no-op if already wider) |
-| `lines() -> Vec<String>` | split on `\n` |
+| `lines() -> Vec<String>` | the lines, without their `\n`; one at the end starts no further line |
 
 ## `std::map`
 
@@ -250,8 +250,8 @@ All take `&String`:
 
 | Function | Meaning |
 |---|---|
-| `read_lines(path: str) -> Vec<String>` | file contents split on newlines |
-| `write_lines(path: str, lines: &Vec<String>) -> bool` | join with `\n` and write |
+| `read_lines(path: str) -> Vec<String>` | the lines of a file, as `lines()` gives them |
+| `write_lines(path: str, lines: &Vec<String>) -> bool` | write the lines, each with `\n` after it |
 
 ## `std::json`
 
@@ -353,7 +353,7 @@ Integers print as signed or unsigned according to their type.
 |---|---|
 | `str_new() -> String` | empty string |
 | `str_from(s: str) -> String` | owned copy of a `str` |
-| `str_push(s: String, t: str) -> String` | append, returning the string (consumes `s`) |
+| `str_push(s: String, t: str) -> String` | append, returning the string (consumes `s`); the statement `str_push(s, t);` appends in place |
 | `str_concat(a: String, b: String) -> String` | concatenate (consumes both) |
 | `str_slice(s, start, end) -> String` | byte range; run-time error when out of range or inside a UTF-8 character |
 | `str_upper(s)`, `str_lower(s)`, `str_trim(s)` | ASCII case conversion, trim whitespace |

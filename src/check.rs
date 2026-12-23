@@ -1938,7 +1938,26 @@ impl<'a> FnCtx<'a> {
         let sig = match self.checked.fns.get(&fn_name).cloned() {
             Some(s) => s,
             None => {
-                self.err(span, format!("type `{}` has no method `{}`", type_name, method));
+                if let (Type::String | Type::Str, Some((name, params, ret))) = (&bt, string_method(method)) {
+                    if args.len() != params.len() {
+                        self.err(span, format!("`{}` expects {} argument(s), found {}", method, params.len(), args.len()));
+                    }
+                    for (i, a) in args.iter().enumerate() {
+                        let t = self.place_expr(a);
+                        if let Some(p) = params.get(i) {
+                            self.unify_arg(&t, p, a.span, &format!("argument {} of `{}`", i + 1, method));
+                        }
+                    }
+                    self.registry.string_methods.borrow_mut().insert(base as *const Expr as usize, name);
+                    return ret;
+                }
+                let hint = match (type_name.as_str(), method) {
+                    ("String", "as_str" | "borrow" | "as_ref") => "; a `String` can be passed as it is where a `str` is wanted",
+                    ("String", "push" | "push_str" | "append") => "; write `str_push(s, \"text\");`",
+                    ("String", "len" | "char_at" | "index_of" | "contains" | "trim_start" | "trim_end" | "to_upper" | "to_lower" | "to_int" | "looks_like_int" | "try_to_int" | "split" | "replace" | "starts_with" | "ends_with" | "repeat" | "pad_left" | "lines") => "; it is in the standard library: add `mod std;` to the file with `main`",
+                    _ => "",
+                };
+                self.err(span, format!("type `{}` has no method `{}`{}", type_name, method, hint));
                 for a in args {
                     self.expr(a);
                 }
@@ -2735,8 +2754,90 @@ pub fn always_returns(b: &Block) -> bool {
             }
             StmtKind::Block(inner) => always_returns(inner),
             StmtKind::Match { arms, .. } => !arms.is_empty() && arms.iter().all(|a| always_returns(&a.body)),
+            StmtKind::While { cond, body, .. } => matches!(cond.kind, ExprKind::Bool(true)) && !breaks(body),
             _ => false,
         },
+    }
+}
+
+/// Whether a `break` in a loop's body leaves that loop.
+fn breaks(b: &Block) -> bool {
+    b.stmts.iter().any(|s| match &s.kind {
+        StmtKind::Break => true,
+        StmtKind::If { then_block, else_block, .. } => breaks(then_block) || else_block.as_ref().is_some_and(breaks),
+        StmtKind::Block(b) => breaks(b),
+        StmtKind::Match { arms, .. } => arms.iter().any(|a| breaks(&a.body)),
+        _ => false,
+    })
+}
+
+/// The builtin a method of `String` and `str` stands for, the arguments after
+/// the string, and the result.
+fn string_method(name: &str) -> Option<(&'static str, Vec<Type>, Type)> {
+    Some(match name {
+        "len" => ("str_len", vec![], Type::I64),
+        "clone" | "to_string" => ("str_from", vec![], Type::String),
+        "trim" => ("str_trim", vec![], Type::String),
+        "upper" => ("str_upper", vec![], Type::String),
+        "lower" => ("str_lower", vec![], Type::String),
+        "slice" => ("str_slice", vec![Type::I64, Type::I64], Type::String),
+        "byte" => ("str_byte", vec![Type::I64], Type::U8),
+        "find" => ("str_find", vec![Type::Str], Type::I64),
+        "contains" => ("str_contains", vec![Type::Str], Type::Bool),
+        _ => return None,
+    })
+}
+
+/// Replaces the marked method calls (by the address of what they are called on).
+pub fn apply_string_methods(program: &mut Program, methods: &HashMap<usize, &'static str>) {
+    fn expr(e: &mut Expr, m: &HashMap<usize, &'static str>) {
+        match &mut e.kind {
+            ExprKind::Closure(c) => block(&mut c.body, m),
+            ExprKind::Value(b) => block(b, m),
+            _ => {}
+        }
+        e.children_mut().into_iter().for_each(|x| expr(x, m));
+        let ExprKind::MethodCall(base, _, args) = &mut e.kind else { return };
+        if let Some(name) = m.get(&(&**base as *const Expr as usize)) {
+            let mut all = vec![std::mem::replace(&mut **base, Expr { kind: ExprKind::Bool(false), span: e.span })];
+            all.append(args);
+            e.kind = ExprKind::Call(name.to_string(), all);
+        }
+    }
+    fn block(b: &mut Block, m: &HashMap<usize, &'static str>) {
+        for s in &mut b.stmts {
+            match &mut s.kind {
+                StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => expr(e, m),
+                StmtKind::Assign { target, value } => {
+                    expr(target, m);
+                    expr(value, m);
+                }
+                StmtKind::If { cond, then_block, else_block } => {
+                    expr(cond, m);
+                    block(then_block, m);
+                    if let Some(b) = else_block {
+                        block(b, m);
+                    }
+                }
+                StmtKind::While { cond, invariants, body } => {
+                    expr(cond, m);
+                    invariants.iter_mut().for_each(|e| expr(e, m));
+                    block(body, m);
+                }
+                StmtKind::Match { scrutinee, arms } => {
+                    expr(scrutinee, m);
+                    arms.iter_mut().for_each(|a| block(&mut a.body, m));
+                }
+                StmtKind::Block(b) => block(b, m),
+                StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+            }
+        }
+    }
+    for item in &mut program.items {
+        if let Item::Fn(f) = item {
+            f.requires.iter_mut().chain(f.ensures.iter_mut()).for_each(|e| expr(e, methods));
+            block(&mut f.body, methods);
+        }
     }
 }
 

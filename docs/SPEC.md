@@ -800,7 +800,7 @@ growable, heap-allocated string with move semantics.
 |---|---|
 | `str_new()` | `String` |
 | `str_from(s)` | `String` |
-| `str_push(s, t)` | `String` (consumes `s`) |
+| `str_push(s, t)` | `String` (consumes `s`); as a statement, appends to the place `s` |
 | `str_concat(a, b)` | `String` (consumes both) |
 | `str_len(s)` | `i64` |
 | `str_slice(s, start, end)` | `String` |
@@ -868,8 +868,19 @@ read-only string builtins (`str_len`, `str_find`, `str_contains`, `str_eq`,
 `file_write`, `file_append`) accept both `str` and `String`.
 
 Read-only builtin arguments are borrowed, not moved: `println(s)` and
-`str_len(s)` leave `s` usable. `str_push` and `str_concat` consume their
-arguments because they may reallocate.
+`str_len(s)` leave `s` usable, and `&s` there means the same as `s`. `str_push`
+and `str_concat` consume their arguments because they may reallocate. As a
+statement of its own, `str_push(s, t);` means `s = str_push(s, t);`, for a
+variable, field or element `s`; so does `str_push(&mut s, t);`.
+
+`loop { B }` means `while true { B }`. A function may end in such a loop without
+a `return` after it when no `break` leaves the loop. `let _ = e;` evaluates `e`
+and declares nothing.
+
+These methods of `String` and `str` are the builtins of the same name:
+`len`, `trim`, `upper`, `lower`, `slice`, `byte`, `find`, `contains`, and
+`clone` or `to_string` for `str_from`. A method declared in an `impl String`
+comes first.
 A parameter declared `str` in a user function, method, trait
 method or function value is borrowed too: passing a `String` variable (or a
 `Vec<String>` element) to `fn width(s: str)` does not move it, so the variable

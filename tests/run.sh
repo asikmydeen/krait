@@ -157,8 +157,16 @@ if command -v cc >/dev/null 2>&1; then
             fail=$((fail + 1))
         fi
     done
-    # The parallel build must also agree with the interpreter.
+    # The parallel build must also agree with the interpreter. Memoized
+    # functions run no tasks, so there is a build without that as well.
     for f in tests/pass/*.kr; do
+        total=$((total + 1))
+        if ! "$BIN" build "$f" -o "$TMP/tasks" --parallel >/dev/null 2>&1 ||
+            ! diff <("$BIN" run --interp "$f" 2>&1) <("$TMP/tasks" 2>&1) >"$TMP/note"; then
+            echo "FAIL (parallel build without memoization disagrees): $f"
+            sed 's/^/    /' "$TMP/note"
+            fail=$((fail + 1))
+        fi
         total=$((total + 1))
         name="par_$(basename "$f" .kr)"
         if ! "$BIN" build "$f" -o "$TMP/$name" --memoize --parallel >/dev/null 2>&1; then

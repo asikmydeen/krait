@@ -43,6 +43,8 @@ pub struct TraitRegistry {
     pub inferred: Inferred,
     /// Newly inferred by the last check.
     pub found: std::cell::RefCell<Inferred>,
+    /// Method calls (by address) that are calls of a string builtin.
+    pub string_methods: std::cell::RefCell<HashMap<usize, &'static str>>,
 }
 
 #[derive(Clone)]

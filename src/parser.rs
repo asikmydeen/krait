@@ -329,7 +329,29 @@ impl Parser {
                     msg: format!("expected `fn` in impl block, found {}", self.peek().describe()),
                 });
             }
-            methods.push(self.parse_fn_with_self(Some(ty.clone()))?);
+            let col = self.peek_span().col;
+            match self.parse_fn_with_self(Some(ty.clone())) {
+                Ok(f) => methods.push(f),
+                Err(e) => {
+                    // Go on with the next method, so one error stays one.
+                    self.errors.push(e);
+                    while !self.at(&Tok::Eof) {
+                        let here = self.peek_span().col;
+                        if here == col && self.at(&Tok::Fn) || here == span.col && self.at(&Tok::RBrace) {
+                            break;
+                        }
+                        if here == 1 && matches!(self.peek(), Tok::Fn | Tok::Struct | Tok::Enum | Tok::Impl | Tok::Trait | Tok::Const | Tok::Extern | Tok::Mod | Tok::Use) {
+                            self.type_params = outer;
+                            return Ok(Item::Impl { trait_name, ty, methods, type_params: impl_params, span });
+                        }
+                        self.bump();
+                    }
+                    if self.at(&Tok::Eof) {
+                        self.type_params = outer;
+                        return Ok(Item::Impl { trait_name, ty, methods, type_params: impl_params, span });
+                    }
+                }
+            }
         }
         self.expect(Tok::RBrace)?;
         self.type_params = outer;
@@ -820,6 +842,13 @@ impl Parser {
                 }
                 let body = self.parse_block()?;
                 Ok(Stmt { kind: StmtKind::While { cond, invariants, body }, span })
+            }
+            // `loop { B }` is `while true { B }`.
+            Tok::Ident(n) if n == "loop" && self.toks.get(self.pos + 1).is_some_and(|t| t.tok == Tok::LBrace) => {
+                self.bump();
+                let body = self.parse_block()?;
+                let cond = Expr { kind: ExprKind::Bool(true), span };
+                Ok(Stmt { kind: StmtKind::While { cond, invariants: Vec::new(), body }, span })
             }
             Tok::Break => {
                 self.bump();
@@ -1334,6 +1363,10 @@ impl Parser {
                 self.expect(Tok::RBracket)?;
                 Ok(Expr { kind: ExprKind::ArrayLit(elems), span })
             }
+            Tok::Star => Err(ParseError {
+                span,
+                msg: "expected expression, found `*`; a reference is read and assigned without it: `x`, not `*x`".to_string(),
+            }),
             other => Err(ParseError { span, msg: format!("expected expression, found {}", other.describe()) }),
         }
     }
