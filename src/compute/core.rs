@@ -1,6 +1,7 @@
 //! Straight-line, single-assignment map core. Reject any expression whose
 //! evaluation could observe another lane, perform IO, or fail on any input.
 use crate::ast::{BinOp, Expr, ExprKind, FnDecl, StmtKind, Type};
+use crate::split::Split;
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -12,6 +13,8 @@ enum Op {
     Right,
     Const(u32),
     Binary(BinOp, usize, usize),
+    Split(Split, usize),
+    Select(usize, usize, usize, usize),
 }
 
 #[derive(Clone, Copy)]
@@ -21,7 +24,10 @@ struct Value {
     line: usize,
 }
 
-pub(super) struct Core {
+pub(super) struct Core<'a> {
+    functions: HashMap<&'a str, &'a FnDecl>,
+    active: Vec<&'a str>,
+    budget: usize,
     values: Vec<Value>,
     result: usize,
 }
@@ -62,9 +68,19 @@ fn symbol(op: BinOp) -> &'static str {
     }
 }
 
-impl Core {
-    pub fn new() -> Self {
+impl<'a> Core<'a> {
+    pub fn new(program: &'a crate::ast::Program) -> Self {
         Self {
+            functions: program
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    crate::ast::Item::Fn(f) => Some((f.name.as_str(), f)),
+                    _ => None,
+                })
+                .collect(),
+            active: Vec::new(),
+            budget: 16384,
             values: vec![Value {
                 op: Op::Input,
                 bounds: (0, u32::MAX),
@@ -75,6 +91,10 @@ impl Core {
     }
 
     fn lower(&mut self, e: &Expr, env: &HashMap<String, usize>) -> Result<usize, String> {
+        self.budget = self
+            .budget
+            .checked_sub(1)
+            .ok_or("map expansion limit exceeded")?;
         let line = e.span.line;
         let (op, bounds) = match &e.kind {
             ExprKind::Var(name) => {
@@ -90,6 +110,13 @@ impl Core {
             // Reprove each wrapped expression over the input interval instead
             // of relying on a check removed by a previous compiler pass.
             ExprKind::Check(x, Type::U32) => return self.lower(x, env),
+            ExprKind::Call(name, args) => {
+                let f = *self.functions.get(name.as_str())
+                    .ok_or_else(|| format!("unsupported call {name}"))?;
+                let inputs = args.iter().map(|arg| self.lower(arg, env))
+                    .collect::<Result<Vec<_>,_>>()?;
+                return self.inline(f, &inputs);
+            }
             ExprKind::Binary(op, x, y) => {
                 let i = self.lower(x, env)?;
                 let j = self.lower(y, env)?;
@@ -108,31 +135,65 @@ impl Core {
         Ok(self.values.len() - 1)
     }
 
-    pub fn append(&mut self, f: &FnDecl, zip: bool) -> Result<(), String> {
-        let arity = if zip { 2 } else { 1 };
-        if f.is_extern
-            || f.params.len() != arity
-            || f.params.iter().any(|(_, t)| *t != Type::U32)
-            || f.ret != Type::U32
-            || !f.requires.is_empty()
-            || !f.ensures.is_empty()
-        {
-            return Err(format!(
-                "{} must be a defined fn({}) -> u32 without boundary contracts",
-                f.name,
-                if zip { "u32, u32" } else { "u32" }
-            ));
-        }
-        let mut env = HashMap::from([(f.params[0].0.clone(), self.result)]);
+    pub fn append(&mut self, f: &'a FnDecl, zip: bool) -> Result<(), String> {
+        let mut inputs = vec![self.result];
         if zip {
             self.values.push(Value {
                 op: Op::Right,
                 bounds: (0, u32::MAX),
                 line: 0,
             });
-            env.insert(f.params[1].0.clone(), 1);
+            inputs.push(1);
         }
-        for (i, s) in f.body.stmts.iter().enumerate() {
+        self.result = self.inline(f, &inputs)?;
+        Ok(())
+    }
+
+    fn inline(&mut self, f: &'a FnDecl, inputs: &[usize]) -> Result<usize, String> {
+        if f.is_extern
+            || f.params.len() != inputs.len()
+            || f.params.iter().any(|(_, t)| *t != Type::U32)
+            || f.ret != Type::U32
+            || !f.requires.is_empty()
+            || (!f.ensures.is_empty() && Split::detect(f).is_none())
+            || !f.type_params.is_empty()
+        {
+            return Err(format!(
+                "{} needs {} u32 parameters and a u32 return without contracts or externs",
+                f.name,
+                inputs.len()
+            ));
+        }
+        if let Some(split) = Split::detect(f) {
+            let arg = inputs[0];
+            self.values.push(Value {
+                op: Op::Split(split, arg),
+                bounds: (0, self.values[arg].bounds.1),
+                line: f.span.line,
+            });
+            return Ok(self.values.len() - 1);
+        }
+        if self.active.len() >= 32 || self.active.contains(&f.name.as_str()) {
+            return Err(format!("unsupported recursion or call depth in {}", f.name));
+        }
+        self.active.push(&f.name);
+        let mut env = f
+            .params
+            .iter()
+            .zip(inputs)
+            .map(|((n, _), v)| (n.clone(), *v))
+            .collect();
+        let result = self.block(&f.body, &mut env);
+        self.active.pop();
+        result
+    }
+
+    fn block(
+        &mut self,
+        body: &crate::ast::Block,
+        env: &mut HashMap<String, usize>,
+    ) -> Result<usize, String> {
+        for (i, s) in body.stmts.iter().enumerate() {
             match &s.kind {
                 StmtKind::Let {
                     name,
@@ -140,12 +201,33 @@ impl Core {
                     ty,
                     init,
                 } if ty.as_ref() == Some(&Type::U32) => {
-                    let v = self.lower(init, &env)?;
+                    let v = self.lower(init, env)?;
                     env.insert(name.clone(), v);
                 }
-                StmtKind::Return(Some(e)) if i + 1 == f.body.stmts.len() => {
-                    self.result = self.lower(e, &env)?;
-                    return Ok(());
+                StmtKind::Return(Some(e)) if i + 1 == body.stmts.len() => {
+                    return self.lower(e, env);
+                }
+                StmtKind::If {
+                    cond,
+                    then_block,
+                    else_block: Some(other),
+                } if i + 1 == body.stmts.len() => {
+                    let ExprKind::Binary(BinOp::Lt, l, r) = &cond.kind else {
+                        return Err("map branch requires u32 less-than".into());
+                    };
+                    let a = self.lower(l, env)?;
+                    let b = self.lower(r, env)?;
+                    // Both arms must be independently pure and total even when predicated.
+                    let yes = self.block(then_block, &mut env.clone())?;
+                    let no = self.block(other, env)?;
+                    let (x, y) = self.values[yes].bounds;
+                    let (z, w) = self.values[no].bounds;
+                    self.values.push(Value {
+                        op: Op::Select(a, b, yes, no),
+                        bounds: (x.min(z), y.max(w)),
+                        line: s.span.line,
+                    });
+                    return Ok(self.values.len() - 1);
                 }
                 _ => {
                     return Err(format!(
@@ -165,6 +247,14 @@ impl Core {
                 Op::Input => x,
                 Op::Right => right,
                 Op::Const(k) => k,
+                Op::Split(s, i) => s.eval(v[i]),
+                Op::Select(a, b, y, n) => {
+                    if v[a] < v[b] {
+                        v[y]
+                    } else {
+                        v[n]
+                    }
+                }
                 Op::Binary(op, i, j) => {
                     let (a, b) = (v[i], v[j]);
                     use BinOp::*;
@@ -193,6 +283,11 @@ impl Core {
         for (k, value) in self.values.iter().enumerate().skip(1) {
             let rhs = match value.op {
                 Op::Right => continue,
+                Op::Split(s, i) => {
+                    code.push_str(&s.emit(&format!("v{i}"), &format!("v{k}")));
+                    continue;
+                }
+                Op::Select(a, b, y, n) => format!("v{a} < v{b} ? v{y} : v{n}"),
                 Op::Const(n) => format!("{n}u"),
                 Op::Binary(op, i, j) => format!("v{i} {} v{j}", symbol(op)),
                 _ => unreachable!(),
@@ -211,6 +306,11 @@ impl Core {
                 let op = match v.op {
                     Op::Right => r#""right""#.to_string(),
                     Op::Input => "\"input\"".to_string(),
+                    Op::Split(s, i) => format!(
+                        r#""split","args":[{i},{},{},{},{}],"join":"{}""#,
+                        s.cutoff, s.mask, s.a, s.b, s.join
+                    ),
+                    Op::Select(a, b, y, n) => format!(r#""select_lt","args":[{a},{b},{y},{n}]"#),
                     Op::Const(n) => format!("\"const\",\"value\":{n}"),
                     Op::Binary(o, i, j) => format!("\"{}\",\"args\":[{i},{j}]", symbol(o)),
                 };
@@ -222,6 +322,15 @@ impl Core {
             .collect::<Vec<_>>()
             .join(",")
     }
+    pub fn single_split(&self) -> Option<Split> {
+        if self.values.len() == 2 && self.result == 1 {
+            if let Op::Split(split, 0) = self.values[1].op {
+                return Some(split);
+            }
+        }
+        None
+    }
+
     pub fn result(&self) -> usize {
         self.result
     }

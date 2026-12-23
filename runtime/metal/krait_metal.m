@@ -184,8 +184,18 @@ static int runMap(const char *source, const void *input, void *output,
     [encoder setBuffer:src offset:0 atIndex:0];
     [encoder setBuffer:dst offset:0 atIndex:1];
     [encoder setBytes:&count length:sizeof(count) atIndex:2];
+#ifdef KR_TREE_GROUP
+    if (limit < KR_TREE_GROUP) {
+        [encoder endEncoding];
+        return failure(error, capacity, "tree threadgroup unavailable", nil);
+    }
+    group = KR_TREE_GROUP;
+    [encoder dispatchThreadgroups:MTLSizeMake(count, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(group, 1, 1)];
+#else
     [encoder dispatchThreads:MTLSizeMake(count, 1, 1)
        threadsPerThreadgroup:MTLSizeMake(group, 1, 1)];
+#endif
     [encoder endEncoding];
 #ifdef KR_PREFIX
     if (KR_PREFIX && count > device.maxBufferLength / 8)

@@ -75,3 +75,47 @@ The C suite checks exact boundaries through UINT32_MAX, validation, partial
 and total worker creation failure, nested joins under saturation, concurrent
 submissions, worker reuse and restart. The ctypes test checks reentry from
 native worker threads across concurrent Python calls.
+
+## Recursive fork and join
+
+Include [fork.h](../runtime/cpu/fork.h) and [fork.c](../runtime/cpu/fork.c)
+after the pool in the same C translation unit. See the [recursive Fibonacci
+test](../tests/cpu_pool/fork.c) for a complete example.
+
+- `kr_fork_join(workers, root, ctx)` runs the root once and returns zero
+  after all descendants finish. Initialization errors precede callbacks.
+- Inside a task, call `kr_fork(scope, left, a, right, b)` to run two
+  non-null callbacks and wait for both. Each receives the same scope and
+  its own argument. Child results are visible on return. Stack arguments
+  remain valid until the join. Keep parallel writes disjoint or synchronized.
+- Only use the scope inside its tasks. Never retain it or pass it to another
+  thread. Tasks must return normally and tolerate serial execution. Bound
+  recursion depth and choose a cutoff to amortize synchronization.
+
+The first lane starts the root. A fork publishes a right branch and executes
+the left locally. The parent reclaims a pending right branch at join or waits
+for the helper already executing it. Each scope holds at most workers minus
+one pending branches. A full queue causes local execution. Nested calls to
+`kr_fork_join` run serially. Use `kr_fork` on the current scope to share
+workers across recursive levels. No extra pthreads are created per fork.
+
+## Scheduler comparison
+
+Run from the root after a release build.
+
+```sh
+python3 -B benchmarks/compute/compare.py target/release/krait --workers 18 --backends serial cpu adaptive fork-join
+```
+
+One [M5 Max session](../benchmarks/compute/m5-max-schedulers.json) measured
+30 shuffled warm calls per configuration and compared every output against
+Python. Median milliseconds at 1,048,576 elements with the default grain
+of 16,384 were as follows.
+
+| Map | Serial | Static | Adaptive | Fork-join |
+|---|---:|---:|---:|---:|
+| intensity | 0.0647 | 0.0812 | 0.0999 | 0.4853 |
+| tone (64 stages) | 27.1366 | 3.0348 | 2.3970 | 2.8439 |
+
+These uniform maps measure scheduling overhead and throughput. They do not
+predict the best schedule for irregular recursion.

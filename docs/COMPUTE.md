@@ -49,7 +49,7 @@ Set `KRAIT_COMPUTE_REPORT=1` to check the selected map and `cpu_reduction` field
 | Backend | Behavior |
 |---|---|
 | serial | A native loop on the caller |
-| cpu | Default. [Reusable pthread pool](CPU_POOL.md) with static ranges or --adaptive |
+| cpu | Default. [Reusable pthread pool](CPU_POOL.md) with static ranges, --adaptive or --fork-join |
 | metal | Required Apple GPU. [Metal host](METAL_RUNTIME.md) compiles and caches the generated shader. A failed GPU request returns an error |
 | mixed | Requires Metal. One worker dispatches a suffix while the remaining workers compute the prefix. --gpu-percent 1–99, default 50. Static only, minimum two workers |
 | auto | CPU until --metal-min N is supplied on macOS. --cpu-min N controls when to use host workers. A failed Metal map can safely retry on CPU because the accepted map is pure |
@@ -116,3 +116,18 @@ The compiler warned that its default GPU target predates SM 75 and future releas
 On an NVIDIA host with a working driver and toolkit, run
 `python3 tests/compute/check.py target/release/krait --cuda`
 to compare nonempty results with independent reference values. Sum and scan use the GPU for mapping and the host for reduction.
+
+
+## Recursive CPU scheduling
+
+```sh
+target/release/krait compute examples/compute/pixels.kr --map tone --backend cpu --fork-join --workers 8 --grain 16384 -o /tmp/krait-tone
+```
+
+With CPU or auto placement, `--fork-join` splits CPU ranges in half until
+each map or zip leaf fits the requested grain. Host reductions split on
+whole blocks and join before the offset pass. Auto placement still honors
+its thresholds. This mode cannot be combined with `--adaptive`. See the
+[CPU scheduler measurements](CPU_POOL.md#scheduler-comparison) before
+choosing a grain. Ordinary recursive Krait functions still require their
+own lowering and independence checks.

@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b'kernel void kr_map' in build('--emit-metal').stdout
     for v in values[:8]:
         assert int(build('--eval', str(v)).stdout) == 255 - ((v >> 8) & 255)
-    cases = [('serial', []), ('cpu', ['--adaptive']), ('auto', [])]
+    cases = [('serial', []), ('cpu', ['--adaptive']), ('cpu', ['--fork-join']), ('auto', [])]
     if args.metal:
         cases += [('metal', []), ('mixed', ['--gpu-percent', '61']), ('auto', ['--metal-min', '4096'])]
     if args.cuda:
@@ -102,6 +102,8 @@ with tempfile.TemporaryDirectory() as tmp:
         build('--explain', file=bad, name='f', success=False)
     bad.write_text('fn f(x: u32) -> u32 ensures { result == x } { x }')
     build('--explain', file=bad, name='f', success=False)
+    build('--fork-join', '--adaptive', '--explain', success=False)
+    build('--fork-join', '--backend', 'serial', '--explain', success=False)
     build('--workers', '0', '--explain', success=False)
     build('--backend', 'missing', '--explain', success=False)
     build('--max-elements', '0', '--explain', success=False)

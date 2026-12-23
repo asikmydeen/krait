@@ -3,6 +3,7 @@
 
 import argparse
 import json
+from functools import lru_cache
 import operator
 import sys
 
@@ -83,7 +84,7 @@ def definition(node, bounds, paired=False):
             raise InvalidCertificate("zip requires a second input")
         return 0, MAX
     base = "id op line min max"
-    fields(node, base + {"input": "", "const": " value"}.get(op, " args"))
+    fields(node, base + {"input": "", "const": " value", "split": " args join"}.get(op, " args"))
     number(node["id"], "id", i, i)
     if i == 0:
         if op != "input":
@@ -94,6 +95,24 @@ def definition(node, bounds, paired=False):
     if op == "const":
         k = number(node["value"], "literal")
         return k, k
+    if op in ("split", "select_lt"):
+        args = node["args"]
+        if not isinstance(args, list) or len(args) != (5 if op == "split" else 4):
+            raise InvalidCertificate("bad branch arity")
+        if op == "select_lt":
+            _, _, yes, no = [bounds[number(k, "value", 0, i-1)] for k in args]
+            return min(yes[0], no[0]), max(yes[1], no[1])
+        x, cutoff, mask, a, b = args
+        source = bounds[number(x, "value", 0, i-1)]
+        number(cutoff, "cutoff")
+        number(mask, "mask")
+        number(a, "left divisor", 2)
+        number(b, "right divisor", 2)
+        if node["join"] not in ("+", "&", "|", "^"):
+            raise InvalidCertificate("unsupported recursive join")
+        # Inductive invariant 0 <= f(n) <= n. Both calls strictly
+        # decrease and their combined bound is at most n.
+        return 0, source[1]
     if op not in OPS:
         raise InvalidCertificate(f"unsupported operation {op!r}")
     args = node["args"]
@@ -147,6 +166,18 @@ def evaluate(record, x, right=None):
             value = number(right, "right")
         elif op == "const":
             value = node["value"]
+        elif op == "select_lt":
+            a, b, yes, no = node["args"]
+            value = values[yes if values[a] < values[b] else no]
+        elif op == "split":
+            x_id, cutoff, mask, a, b = node["args"]
+            @lru_cache(maxsize=None)
+            def tree(n):
+                if n <= cutoff:
+                    return n & mask
+                return OPS[node["join"]](tree(n // a), tree(n // b))
+            value = tree(values[x_id])
+            tree.cache_clear()
         else:
             left, right = node["args"]
             value = OPS[op](values[left], values[right])

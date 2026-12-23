@@ -27,8 +27,12 @@ def run(args, tmp, name, function):
     libs = {}
     for b in args.backends:
         path = tmp / (name + '-' + b + ('.dylib' if sys.platform == 'darwin' else '.so'))
+        schedule = b in ('adaptive', 'fork-join')
+        backend = 'cpu' if schedule else b
         cmd = [args.compiler, 'compute', root / 'examples/compute/pixels.kr', '--map',
-               maps, '--lib', '--backend', b, '--workers', str(args.workers), '-o', path]
+               maps, '--lib', '--backend', backend, '--workers', str(args.workers), '-o', path]
+        if schedule:
+            cmd.append('--' + b)
         subprocess.run(cmd, check=True)
         libs[b] = Compute(path)
     order = list(libs)

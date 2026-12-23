@@ -10,11 +10,14 @@ python3 -B tests/agent_edits/repair.py "$bin"
 python3 -B tests/locks/check.py "$bin"
 python3 -B tests/compute_evidence/test_replay.py "$bin"
 python3 -B tests/compute/check.py "$bin" "$@"
+python3 -B tests/compute/recursive.py "$bin" "$@"
 sh tests/compute_hosts/run.sh "$bin"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 "${CC:-cc}" -std=c11 -pthread -O3 tests/cpu_pool/test.c -o "$tmp/pool"
 "$tmp/pool"
+"${CC:-cc}" -std=c11 -pthread -O3 tests/cpu_pool/fork.c -o "$tmp/fork"
+"$tmp/fork"
 "${CC:-cc}" -std=c11 -pthread -shared -fPIC runtime/cpu/pool.c -o "$tmp/pool.so"
 python3 -B tests/cpu_pool/foreign.py "$tmp/pool.so"
 for arg do

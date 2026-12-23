@@ -1,0 +1,20 @@
+// Each child receives at most half the parent input.
+fn tree(n: u32) -> u32
+    ensures { result <= n }
+{
+    if n <= 7 { return n & 5; }
+    return tree(n / 2) + tree(n / 3);
+}
+
+fn byte(x: u32) -> u32 {
+    return x & 255;
+}
+
+fn classify(n: u32) -> u32 {
+    let v: u32 = tree(n);
+    if v < 128 {
+        return byte(v);
+    } else {
+        return 255 - byte(v);
+    }
+}

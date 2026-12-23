@@ -12,7 +12,7 @@ const HELP: &str = "krait compute FILE --map NAME[,NAME...] [-o FILE] [--lib]
   --backend serial|cpu|metal|auto|mixed|cuda   default cpu
   --gpu-percent N                        mixed backend, 1..99 (default 50)
   --op map|sum|scan|zip                      native u32 input, u64 reductions
-  --workers N --grain N --adaptive       up to 64 workers
+  --workers N --grain N [--adaptive | --fork-join]       up to 64 workers
   --max-elements N                       default 16777216
   --metal-min N                          auto threshold on macOS
   --cpu-min N                            auto worker pool threshold
@@ -32,6 +32,7 @@ struct Opt {
     gpu_percent: Option<u32>,
     lib: bool,
     adaptive: bool,
+    fork_join: bool,
     explain: bool,
     emit: bool,
     eval: Option<u32>,
@@ -54,6 +55,7 @@ impl Opt {
             gpu_percent: None,
             lib: false,
             adaptive: false,
+            fork_join: false,
             explain: false,
             emit: false,
             eval: None,
@@ -88,6 +90,7 @@ impl Opt {
                 "--right" => o.right = Some(number()?),
                 "--eval" => o.eval = Some(number()?),
                 "--lib" => o.lib = true,
+                "--fork-join" => o.fork_join = true,
                 "--adaptive" => o.adaptive = true,
                 "--explain" => o.explain = true,
                 "--emit-metal" => o.emit = true,
@@ -101,6 +104,7 @@ impl Opt {
             )
             || !matches!(o.op.as_str(), "map" | "sum" | "scan" | "zip")
             || !(1..=64).contains(&o.workers)
+            || (o.fork_join && (o.adaptive || !matches!(o.backend.as_str(), "cpu" | "auto")))
             || o.grain == 0
             || o.right.is_some() != (o.op == "zip" && o.eval.is_some())
             || o.limit == 0
@@ -146,7 +150,11 @@ fn params(zip: bool) -> &'static str {
     }
 }
 
-fn metal(body: &str, zip: bool) -> String {
+fn metal(core: &Core, zip: bool) -> String {
+    if let Some(tree) = core.single_split() {
+        return tree.metal();
+    }
+    let body = core.body();
     let params = params(zip);
     let input = if zip {
         "src[size_t(i)*2], src[size_t(i)*2+1]"
@@ -156,7 +164,8 @@ fn metal(body: &str, zip: bool) -> String {
     format!("#include <metal_stdlib>\nusing namespace metal;\ninline uint kr_scalar({params}) {{\n{body}}}\nkernel void kr_map(device const uint *src [[buffer(0)]], device uint *dst [[buffer(1)]], constant uint &count [[buffer(2)]], uint i [[thread_position_in_grid]]) {{ if (i < count) dst[i] = kr_scalar({input}); }}\n")
 }
 
-fn build(o: &Opt, body: &str, out: &Path) -> Result<(), String> {
+fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
+    let body = core.body();
     let metal_enabled = matches!(o.backend.as_str(), "metal" | "mixed")
         || (o.backend == "auto" && o.metal_min.is_some() && cfg!(target_os = "macos"));
     if metal_enabled && !cfg!(target_os = "macos") {
@@ -193,6 +202,7 @@ fn build(o: &Opt, body: &str, out: &Path) -> Result<(), String> {
         ("SCAN", o.op == "scan"),
         ("SUM", o.op == "sum"),
         ("ADAPTIVE", o.adaptive),
+        ("FORK_JOIN", o.fork_join),
     ] {
         if name != "LIBRARY" || v {
             src.push_str(&format!("#define KR_{name} {}\n", u8::from(v)));
@@ -215,10 +225,14 @@ fn build(o: &Opt, body: &str, out: &Path) -> Result<(), String> {
     if metal_enabled {
         src.push_str(&format!(
             "static const char *kr_source = {:?};\n",
-            metal(body, zip)
+            metal(core, zip)
         ));
     }
     src.push_str(include_str!("../../runtime/cpu/pool.c"));
+    if o.fork_join {
+        src.push_str(include_str!("../../runtime/cpu/fork.h"));
+        src.push_str(include_str!("../../runtime/cpu/fork.c"));
+    }
     src.push_str(include_str!("../../runtime/compute.c"));
     let write = |name: &str, text: &str| fs::write(dir.join(name), text).map_err(|e| e.to_string());
     write("host.c", &src)?;
@@ -251,6 +265,9 @@ fn build(o: &Opt, body: &str, out: &Path) -> Result<(), String> {
                 let shader = include_str!("../../runtime/metal/reduce.metal");
                 write("metal/reduce.h", &format!("#define KR_SHADER {shader:?}\n"))?;
                 c.arg(format!("-DKR_PREFIX={}", u8::from(o.op == "scan")));
+            }
+            if core.single_split().is_some() {
+                c.arg("-DKR_TREE_GROUP=32");
             }
             c.arg(format!("-DKR_STRIDE={stride}"));
             c.args([
@@ -289,7 +306,7 @@ fn execute(args: &[String]) -> Result<(), String> {
             .collect::<Vec<_>>()
             .join("\n")
     })?;
-    let mut core = Core::new();
+    let mut core = Core::new(&c.program);
     for (index, name) in o.names.split(',').enumerate() {
         let f = c
             .program
@@ -317,9 +334,9 @@ fn execute(args: &[String]) -> Result<(), String> {
     } else if let Some(n) = o.eval {
         println!("{}", core.evaluate(n, o.right.unwrap_or(0)));
     } else if o.emit {
-        print!("{}", metal(&core.body(), o.op == "zip"));
+        print!("{}", metal(&core, o.op == "zip"));
     } else if let Some(out) = &o.output {
-        build(&o, &core.body(), out)?;
+        build(&o, &core, out)?;
     }
     Ok(())
 }

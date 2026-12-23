@@ -456,6 +456,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     let mut out = String::new();
     out.push_str(&prelude(&gen.opts, gen.opts.parallel || program_uses_spawn(program)));
     out.push('\n');
+    if gen.opts.parallel && gen.opts.library.is_none() && !gen.opts.memoize
+        && program.items.iter().any(|i| matches!(i, Item::Fn(f) if crate::split::Split::detect(f).is_some())) {
+        out.push_str(&crate::split::runtime());
+    }
     out.push_str(&gen.reg.emit());
     out.push('\n');
     out.push_str(&gen.protos);
@@ -733,7 +737,7 @@ fn prelude(opts: &COptions, threads: bool) -> String {
         s.push_str(
             "#define KRAIT_MAX_THREADS 64\n\
              static int64_t krait_thread_count(void) {\n\
-             \x20   static int64_t cached = 0;\n\
+             \x20   static _Thread_local int64_t cached = 0;\n\
              \x20   if (cached > 0) return cached;\n\
              \x20   int64_t n = 1;\n\
              \x20   const char* e = getenv(\"KRAIT_THREADS\");\n\
@@ -2151,6 +2155,14 @@ impl<'a> CGen<'a> {
                 f.params.iter().map(|(n, t)| abi_param(t, &format!("v_{}", n))).collect();
             let _ = writeln!(self.protos, "extern {} {}({});", ret, symbol, params.join(", "));
             return Ok(());
+        }
+        if self.opts.parallel && self.opts.library.is_none() && !self.opts.memoize {
+            if let Some(split) = crate::split::Split::detect(f) {
+                let name = self.fn_c(&f.name);
+                let _ = writeln!(self.protos, "static int64_t {name}(int64_t);");
+                self.bodies.push_str(&split.native(&name, &f.params[0].0));
+                return Ok(());
+            }
         }
         self.cur_fn = f.name.clone();
         self.cur_ret = f.ret.clone();

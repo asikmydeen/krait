@@ -87,12 +87,38 @@ size_t kr_output_bytes(uint32_t n) {
     return KR_SUM ? 8 : (size_t)n * (KR_SCAN ? 8 : 4);
 }
 
+#if KR_FORK_JOIN
+typedef struct {
+    void (*fn)(void *, uint32_t, uint32_t);
+    void *ctx;
+    uint32_t begin, end, grain;
+} kr_span;
+
+static void kr_split(kr_scope *scope, void *arg) {
+    kr_span *span = arg;
+    uint32_t n = span->end - span->begin;
+    if (n <= span->grain) {
+        span->fn(span->ctx, span->begin, span->end);
+        return;
+    }
+    kr_span a = *span, b = *span;
+    a.end = b.begin = span->begin + n / 2;
+    kr_fork(scope, kr_split, &a, kr_split, &b);
+}
+#endif
+
 static int kr_launch(uint32_t n, uint32_t grain, void (*fn)(void *,uint32_t,uint32_t), void *ctx) {
     if (KR_SERIAL || n <= grain || KR_WORKERS == 1) {
         fn(ctx, 0, n);
         return 0;
     }
+#if KR_FORK_JOIN
+    kr_span span = {fn, ctx, 0, n, grain};
+    uint32_t lanes = 1 + (n - 1) / grain;
+    return kr_fork_join(lanes < KR_WORKERS ? lanes : KR_WORKERS, kr_split, &span);
+#else
     return kr_parallel(n, KR_WORKERS, grain, KR_ADAPTIVE, fn, ctx);
+#endif
 }
 
 #if KR_STRIDE == 2
