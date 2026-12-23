@@ -2,7 +2,16 @@
 """Benchmark harness for Krait.
 
 Every implementation of a benchmark must print the same result: a benchmark
-that disagrees is reported as a mismatch and never counted as a time.
+that disagrees is reported as a mismatch and never counted as a time. Every
+run is checked, programs are built afresh, and the order of the
+implementations changes from round to round. Times are medians of whole
+processes. Three separate questions:
+
+  checked    krait build            against C -O2 and Python: the same algorithm
+  unchecked  krait build --no-check: what the run-time checks cost
+  rewritten  --memoize --parallel, checked: not the same algorithm as C any more
+
+`benchmarks/audit/compare.py` adds Rust and memory use.
 
 usage: python3 benchmarks/bench.py [--runs N] [--json PATH] [bench ...]
 """
@@ -10,8 +19,11 @@ usage: python3 benchmarks/bench.py [--runs N] [--json PATH] [bench ...]
 import argparse
 import json
 import os
+import shutil
+import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -21,31 +33,27 @@ CC = os.environ.get("CC", "cc")
 BENCHES = ["fib", "loop_sum", "mandelbrot", "sieve"]
 
 
-def command(impl, bench):
-    ext = {"krait": "kr", "kraitc": "kr", "kraitc-chk": "kr", "kraitc-opt": "kr", "python": "py", "c": "c"}[impl]
-    src = os.path.join(ROOT, "benchmarks", f"{bench}.{ext}")
-    if impl == "krait":
+IMPLS = {
+    "interpreter": None,
+    "checked": [],
+    "unchecked": ["--no-check"],
+    "rewritten": ["--memoize", "--parallel"],
+    "python": None,
+    "c": None,
+}
+
+
+def command(impl, bench, tmp):
+    """Builds the program and returns how to run it."""
+    src = os.path.join(ROOT, "benchmarks", bench + {"python": ".py", "c": ".c"}.get(impl, ".kr"))
+    if impl == "interpreter":
         return [KRAT, "run", "--interp", src]
-    if impl in ("kraitc", "kraitc-chk", "kraitc-opt"):
-        opt = impl == "kraitc-opt"
-        chk = impl == "kraitc-chk"
-        exe = os.path.join("/tmp", f"krait_native_{'opt_' if opt else 'chk_' if chk else ''}{bench}")
-        if not os.path.exists(exe) or os.path.getmtime(exe) < os.path.getmtime(src):
-            cmd = [KRAT, "build", src, "-o", exe]
-            if not chk:
-                cmd.append("--no-check")
-            if opt:
-                cmd += ["--memoize", "--parallel"]
-            subprocess.run(cmd, check=True, capture_output=True)
-        return [exe]
     if impl == "python":
         return [sys.executable, src]
-    if impl == "c":
-        exe = os.path.join("/tmp", f"krait_bench_{bench}")
-        if not os.path.exists(exe) or os.path.getmtime(exe) < os.path.getmtime(src):
-            subprocess.run([CC, "-O2", "-o", exe, src], check=True)
-        return [exe]
-    raise ValueError(impl)
+    exe = os.path.join(tmp, f"{bench}_{impl}")
+    build = [CC, "-O2", "-o", exe, src] if impl == "c" else [KRAT, "build", src, "-o", exe, *IMPLS[impl]]
+    subprocess.run(build, check=True, capture_output=True)
+    return [exe]
 
 
 def run_once(cmd):
@@ -56,7 +64,7 @@ def run_once(cmd):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--runs", type=int, default=7)
     ap.add_argument("--json", default=os.path.join(ROOT, "benchmarks", "results.json"))
     ap.add_argument("benches", nargs="*", default=None)
     args = ap.parse_args()
@@ -65,43 +73,32 @@ def main():
         sys.exit(f"error: {KRAT} not found; run `cargo build --release` first")
 
     benches = args.benches or BENCHES
-    impls = ["krait", "kraitc-chk", "kraitc", "kraitc-opt", "python", "c"]
-    results = {}
-    mismatches = []
+    results, samples, mismatches = {}, {}, []
+    tmp = tempfile.mkdtemp(prefix="krait_bench_")
+    try:
+        for bench in benches:
+            cmds = {impl: command(impl, bench, tmp) for impl in IMPLS}
+            expected = run_once(cmds["c"])[1]
+            times = {impl: [] for impl in IMPLS}
+            for n in range(args.runs + 1):
+                order = list(IMPLS)
+                order = order[n % len(order) :] + order[: n % len(order)]
+                for impl in order:
+                    dt, out = run_once(cmds[impl])
+                    if out != expected:
+                        mismatches.append((bench, impl, expected, out))
+                    if n > 0:  # the first round warms up
+                        times[impl].append(dt)
+            samples[bench] = {impl: [round(t, 5) for t in ts] for impl, ts in times.items()}
+            results[bench] = {impl: round(statistics.median(ts), 5) for impl, ts in times.items()}
+    finally:
+        shutil.rmtree(tmp)
 
-    for bench in benches:
-        outputs = {}
-        times = {}
-        for impl in impls:
-            cmd = command(impl, bench)
-            run_once(cmd)  # warmup
-            best = None
-            out = None
-            for _ in range(args.runs):
-                dt, out = run_once(cmd)
-                best = dt if best is None else min(best, dt)
-            outputs[impl] = out
-            times[impl] = best
-        baseline = outputs["c"]
-        for impl, out in outputs.items():
-            if out != baseline:
-                mismatches.append((bench, impl, baseline, out))
-        results[bench] = {impl: round(times[impl], 4) for impl in impls}
-
-    header = (
-        f"{'benchmark':<12}"
-        + "".join(f"{i:>14}" for i in impls)
-        + f"{'interp/C':>10}{'chk/C':>8}{'kraitc/C':>10}{'opt/C':>9}{'py/C':>8}"
-    )
-    print(header)
-    print("-" * len(header))
+    print("median time, and how many times that of C")
+    print(f"{'benchmark':<12}" + "".join(f"{i:>20}" for i in IMPLS))
     for bench in benches:
         r = results[bench]
-        print(
-            f"{bench:<12}"
-            + "".join(f"{r[i]:>13.4f}s" for i in impls)
-            + f"{r['krait'] / r['c']:>9.1f}x{r['kraitc-chk'] / r['c']:>7.1f}x{r['kraitc'] / r['c']:>9.1f}x{r['kraitc-opt'] / r['c']:>8.1f}x{r['python'] / r['c']:>7.1f}x"
-        )
+        print(f"{bench:<12}" + "".join(f"{r[i] * 1000:>10.1f} ms{r[i] / r['c']:>6.1f}x" for i in IMPLS))
 
     # Compile latency: front end + checker, no execution.
     check_src = os.path.join(ROOT, "benchmarks", "sieve.kr")
@@ -120,7 +117,8 @@ def main():
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "platform": subprocess.run(["uname", "-sm"], capture_output=True, text=True).stdout.strip(),
         "runs": args.runs,
-        "results_seconds": results,
+        "median_seconds": results,
+        "samples_seconds": samples,
         "compile_check_seconds": round(best_check, 4),
         "mismatches": mismatches,
     }

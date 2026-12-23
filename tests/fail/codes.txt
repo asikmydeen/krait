@@ -1,0 +1,75 @@
+bitwise_float E_CHECK
+borrow_conflict E_BORROW
+borrow_conflict2 E_BORROW E_IMMUTABLE
+closure_escapes_borrow E_BORROW
+closure_returns_reference E_CHECK
+code_from_names E_ARITY E_TYPE_MISMATCH E_UNKNOWN_NAME
+compare_closure E_CHECK
+compound_type E_CHECK
+const_assign E_IMMUTABLE
+const_cycle E_CHECK E_UNKNOWN_NAME
+const_mut_borrow E_IMMUTABLE
+const_range E_LITERAL_RANGE E_UNKNOWN_NAME
+const_type E_TYPE_MISMATCH E_UNKNOWN_NAME
+dyn_contains_itself E_CHECK
+dyn_method_alias E_BORROW
+dyn_not_impl E_TYPE_MISMATCH
+ensures_shadow E_CHECK
+enum_contains_itself E_CHECK
+fn_value_alias E_BORROW
+fn_value_any_type E_CHECK
+fn_value_by_value E_TYPE_MISMATCH
+fn_value_captured_alias E_BORROW
+fn_value_generic E_CANNOT_INFER
+fn_value_mut E_TYPE_MISMATCH
+fn_value_type E_TYPE_MISMATCH
+generic_arity E_ARITY
+generic_type_mismatch E_TYPE_MISMATCH
+infer_unknown E_CANNOT_INFER
+invariant_entry E_CONTRACT
+invariant_preserve E_CONTRACT
+invariant_unsound
+keep_temporary_borrow E_BORROW
+lend_temporary_moves E_MOVED_VALUE
+lend_temporary_mut E_CHECK
+lend_temporary_type E_TYPE_MISMATCH
+lent_argument_changed E_BORROW
+literal_range E_LITERAL_RANGE
+main_error_unprintable E_CHECK
+main_maybe E_CHECK
+move_error E_MOVED_VALUE
+move_in_loop E_MOVED_VALUE
+move_while_borrowed E_BORROW
+narrow_mix E_TYPE_MISMATCH
+non_exhaustive E_NOT_EXHAUSTIVE
+or_pattern_bindings E_CHECK
+precondition_violated E_CONTRACT
+receiver_changed E_BORROW
+str_consume_method E_BORROW
+str_mut_method E_BORROW
+str_outlives_string E_TYPE_MISMATCH
+stray_tail E_SYNTAX
+trait_bound E_MONO
+try_error_type E_TYPE_MISMATCH
+try_in_contract E_SYNTAX
+try_in_main E_TYPE_MISMATCH
+try_kinds E_TYPE_MISMATCH
+try_maybe_in_result E_TYPE_MISMATCH
+try_moves E_MOVED_VALUE
+try_operand E_TYPE_MISMATCH
+type_contains_itself E_CHECK
+unit_as_int E_TYPE_MISMATCH
+unit_order E_CHECK
+unit_pattern E_SYNTAX
+value_all_leave E_CHECK
+value_borrow E_BORROW
+value_empty_branch E_SYNTAX
+value_in_contract E_CHECK
+value_literal_range E_LITERAL_RANGE
+value_moved E_MOVED_VALUE
+value_no_else E_SYNTAX
+value_types E_TYPE_MISMATCH
+vec_element_alias E_BORROW
+vec_element_immutable E_IMMUTABLE
+vec_element_kept_borrow E_BORROW
+vec_element_shared_ref E_IMMUTABLE

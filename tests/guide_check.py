@@ -2,7 +2,9 @@
 """Checks that the complete programs in the runnable docs still compile.
 
 Scans README.md, docs/GUIDE.md, docs/STDLIB.md, docs/FFI.md,
-docs/PERFORMANCE.md, docs/CLI.md and docs/DEVELOPING.md. Blocks marked
+docs/PERFORMANCE.md, docs/CLI.md, docs/DEVELOPING.md and the agent skill. A block
+opened with "krait proved" must have all its contracts proved, and one with
+"krait error CODE" must be rejected with that code first. Blocks marked
 `fragment` (e.g. `guide: fragment`) are skipped: they are pieces that only make
 sense in context (a module file without its main, or vice versa). docs/SPEC.md
 is excluded on purpose: it is a syntax reference full of grammar fragments.
@@ -27,6 +29,9 @@ DOCS = [
     "docs/CLI.md",
     "docs/DEVELOPING.md",
     "docs/INTEROP.md",
+    "skills/krait/SKILL.md",
+    "skills/krait/references/contracts.md",
+    "skills/krait/references/errors.md",
 ]
 
 
@@ -40,17 +45,22 @@ def main():
         if not os.path.exists(full):
             continue
         src = open(full).read()
-        blocks = re.findall(r"```krait\n(.*?)```", src, re.S)
-        for block in blocks:
+        blocks = re.findall(r"```krait(?: (proved)| error (\w+))?\n(.*?)```", src, re.S)
+        for proved, code, block in blocks:
             if "fragment" in block:
                 continue
             path = os.path.join(tmp, "b%d.kr" % i)
             i += 1
             with open(path, "w") as f:
                 f.write(block)
-            r = subprocess.run([BIN, "check", path], capture_output=True, text=True)
+            how = ["--json"] if code else ["--require-proved"] if proved else []
+            r = subprocess.run([BIN, "check", path, *how], capture_output=True, text=True)
             checked += 1
-            if r.returncode != 0:
+            if code:
+                got = (r.stdout.splitlines() or [""])[0]
+                if r.returncode != 1 or '"code":"%s"' % code not in got:
+                    failures.append((doc, code, "got " + got))
+            elif r.returncode != 0:
                 first = block.splitlines()[0] if block.splitlines() else ""
                 failures.append((doc, first, r.stderr.strip()))
     for name in os.listdir(tmp):

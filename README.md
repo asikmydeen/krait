@@ -102,6 +102,7 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
 | [docs/SPEC.md](docs/SPEC.md) | The language reference (grammar, types, semantics, error model) |
 | [docs/SEMANTICS.md](docs/SEMANTICS.md) | Evaluation, traps, analyses and soundness notes |
 | [docs/DEVELOPING.md](docs/DEVELOPING.md) | Compiler architecture, how to add features, tests, invariants |
+| [skills/krait](skills/krait/SKILL.md) | A skill for coding agents: the loop, contracts, errors by code. Copy the folder to `.claude/skills/` of a project, or to `~/.claude/skills/` |
 | [docs/TRUST.md](docs/TRUST.md) | What is trusted and the known holes |
 | [docs/THESIS.md](docs/THESIS.md) | Positioning against Rattle, with measured numbers |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones M1-M9, what is done and what is blocked |

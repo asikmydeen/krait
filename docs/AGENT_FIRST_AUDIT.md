@@ -104,3 +104,21 @@ Ship a machine-readable adapter manifest for each supported library with support
 4. **Stronger assurance.** Introduce the typed core for that library, validate proof-based transformations and publish the remaining trusted components. Expand to concurrency and additional targets only with explicit semantics and independent evidence.
 
 Universal correctness and leadership on every resource are unsuitable release criteria. A concrete claim can name the workload, specification, supported inputs, target, trust assumptions, competitor versions and measured budgets. That claim can be reproduced and improved.
+
+## What has been done since
+
+| Finding | State |
+|---|---|
+| Vec bounds, module locations, versioned output, coverage, required tests | done |
+| Packed integers in Buffer and Vec | done |
+| Byte spans in exports, strict mode, repeated and concurrent calls | done; text still ends at the first NUL |
+| CSV library with C and Python hosts, malformed input, bounded memory | done: `examples/csv` |
+| Diagnostic codes | they ignore names from the program and a test freezes them; still derived from the message, not typed at the source |
+| `std::map` linear scan | done: hashed beyond 8 entries |
+| `benchmarks/bench.py` | done: fresh builds, medians, every output checked, separate tracks |
+| Agent skill | done: `skills/krait` |
+| Paired trial with models | not run; it costs money |
+| Proof evidence with stable IDs and an independent checker | open |
+| Typed core, validated transformations and native translation | open |
+| Reproducible build manifest, adapter manifests | open |
+| Data races on shared handles captured by threads | open |

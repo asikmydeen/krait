@@ -112,7 +112,9 @@ Methods on `Vec<String>`:
 
 ## `std::map`
 
-A string-keyed map to `i64` (linear scan; keys keep insertion order).
+A string-keyed map to `i64`. Keys keep insertion order. Finding a key takes about
+the same time however many there are, except in `remove`, which goes through
+the whole map. The hash is not meant for keys an attacker chooses.
 
 | Function / method | Meaning |
 |---|---|
@@ -356,6 +358,7 @@ Integers print as signed or unsigned according to their type.
 | `str_slice(s, start, end) -> String` | byte range; run-time error when out of range or inside a UTF-8 character |
 | `str_upper(s)`, `str_lower(s)`, `str_trim(s)` | ASCII case conversion, trim whitespace |
 | `str_len(s) -> i64` | byte length |
+| `str_byte(s, i) -> u8` | the byte at `i`; run-time error when out of range |
 | `str_find(s, needle) -> i64` | first offset or -1 |
 | `str_contains(s, needle) -> bool` | substring test |
 | `str_eq(a, b) -> bool` | text equality |

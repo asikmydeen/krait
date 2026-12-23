@@ -1,0 +1,27 @@
+// Builtins that read text take it from a Vec element without copying it, unless
+// an argument may change the Vec.
+mod std;
+
+struct Row {
+    name: String,
+}
+
+fn grow(v: &mut std::vec::Vec<String>) -> i64 {
+    for i in 0..100 {
+        v.push(str_from("filler"));
+    }
+    v[0] = str_from("changed");
+    0
+}
+
+fn main() {
+    let mut v: std::vec::Vec<String> = std::vec::empty();
+    v.push(str_from("one"));
+    v.push(str_from("two"));
+    let rows = [Row { name: str_from("one") }];
+    println(str_eq(v[0], v[1]), str_eq(v[0], rows[0].name), str_len(v[1]), str_byte(v[1], 1));
+    println(str_find(v[1], "o"), str_contains(v[0], v[0]), str_contains("x two", v[1]));
+    let same = str_eq(v[0], v[grow(&mut v)]);
+    println(same, str_len(v[0]), str_byte(v[grow(&mut v)], 0), v.len());
+    println(str_byte("é", 0), str_byte(str_from("é"), 1));
+}

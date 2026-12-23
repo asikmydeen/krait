@@ -535,6 +535,49 @@ impl State {
         }
     }
 
+    /// What is known about `name` once `value` is assigned to it. Arithmetic is
+    /// exact or stops the program, so for `x = x + r` the old value is the new one
+    /// less `r`, in every fact about it; otherwise the new value equals `value`.
+    fn after_assignment(&self, name: &str, value: &Expr) -> Vec<Lin> {
+        const LIMIT: i128 = 1 << 40;
+        let Some(mut rest) = lin_from_expr(value, self) else { return Vec::new() };
+        let new = Lin::var(name);
+        let mut known = match rest.coeffs.remove(name) {
+            None if rest.is_constant() => Vec::new(), // the interval says it
+            None => {
+                let equal = new.add(&rest.neg());
+                vec![equal.neg(), equal]
+            }
+            Some(sign @ (1 | -1)) => {
+                let Some(old) = new.add(&rest.neg()).scale(sign) else { return Vec::new() };
+                linear_assumptions(self)
+                    .iter()
+                    // A bound on `name` alone moves with the interval.
+                    .filter(|f| f.coeffs.contains_key(name) && (f.coeffs.len() > 1 || !rest.is_constant()))
+                    .filter_map(|f| {
+                        let mut others = f.clone();
+                        let k = others.coeffs.remove(name)?;
+                        Some(others.add(&old.scale(k)?))
+                    })
+                    .collect()
+            }
+            Some(_) => Vec::new(),
+        };
+        known.retain(|f| !f.is_constant() && f.magnitude_ok(LIMIT));
+        known
+    }
+
+    /// Adds facts from `after_assignment`, when `name` can be reasoned about.
+    fn add_linear(&mut self, name: &str, facts: Vec<Lin>) {
+        if self.tracked(name) {
+            for f in facts {
+                if self.linear_facts.len() < 32 && !self.linear_facts.contains(&f) {
+                    self.linear_facts.push(f);
+                }
+            }
+        }
+    }
+
     /// Something may have written `name`: only its type is still known.
     fn havoc(&mut self, name: &str) {
         self.assign(name, TOP);
@@ -1343,7 +1386,9 @@ impl Analyzer {
                 self.visit_expr(init, &mut st, ctx);
                 let iv = self.eval(init, &st).unwrap_or(TOP);
                 let ty = ctx.locals.lets.get(&(s as *const Stmt as usize)).cloned();
+                let known = st.after_assignment(name, init);
                 st.declare(name, ty, iv);
+                st.add_linear(name, known);
                 self.assume_ensures(name, init, &mut st, ctx);
                 st
             }
@@ -1353,7 +1398,9 @@ impl Analyzer {
                 let iv = self.eval(value, &st).unwrap_or(TOP);
                 match &target.kind {
                     ExprKind::Var(n) => {
+                        let known = st.after_assignment(n, value);
                         st.assign(n, iv);
+                        st.add_linear(n, known);
                         self.assume_ensures(n, value, &mut st, ctx);
                     }
                     _ => {

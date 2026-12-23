@@ -1,0 +1,133 @@
+# Errors by code
+
+The code is stable, the wording is not. Each example fails with the code above it.
+
+## E_MOVED_VALUE
+
+Values that own memory move when passed or assigned. Lend with `&`.
+
+```krait error E_MOVED_VALUE
+fn size(s: String) -> i64 { str_len(s) }
+fn main() {
+    let s = str_from("abc");
+    println(size(s));
+    println(s);
+}
+```
+
+```krait
+fn size(s: &String) -> i64 { str_len(s) }
+fn main() {
+    let s = str_from("abc");
+    println(size(&s));
+    println(s);
+}
+```
+
+## E_BORROW
+
+Something is changed or moved while a reference to it is still used. End the use
+first, or copy out what you need.
+
+```krait error E_BORROW
+fn main() {
+    let mut x = 1;
+    let r = &x;
+    x = 2;
+    println(r);
+}
+```
+
+## E_IMMUTABLE
+
+Declare with `let mut`, or take `&mut`.
+
+```krait error E_IMMUTABLE
+fn main() {
+    let x = 1;
+    x = 2;
+}
+```
+
+## E_TYPE_MISMATCH
+
+The message has both types. For text, `str` is a view and `String` owns:
+`str_from(view)` makes a `String`. Integers convert with `as`.
+
+```krait error E_TYPE_MISMATCH
+fn main() {
+    let s: String = "abc";
+}
+```
+
+## E_LITERAL_RANGE
+
+```krait error E_LITERAL_RANGE
+fn main() {
+    let b: u8 = 256;
+}
+```
+
+## E_NOT_EXHAUSTIVE
+
+Add the missing arms, or `_ =>`.
+
+```krait error E_NOT_EXHAUSTIVE
+enum Light { Red, Green }
+fn main() {
+    match Light::Red {
+        Light::Red => println("stop"),
+    }
+}
+```
+
+## E_CANNOT_INFER
+
+```krait error E_CANNOT_INFER
+enum Opt<T> { Some(T), None }
+fn main() {
+    let x = Opt::None;
+}
+```
+
+## E_UNKNOWN_NAME, E_ARITY
+
+Read `krait guide` for the name; the `hint` often has it. `std::` needs `mod std;`.
+
+```krait error E_UNKNOWN_NAME
+fn main() {
+    println(lenght([1, 2]));
+}
+```
+
+## E_CONTRACT
+
+A precondition that is false at a call, or a loop invariant that may not hold at the
+start or after a round. The second is often an invariant too strong for the last
+round: `i <= n`, not `i < n`.
+
+```krait error E_CONTRACT
+fn half(n: i64) -> i64
+    requires { n >= 0 }
+{
+    n / 2
+}
+fn main() {
+    println(half(-2));
+}
+```
+
+## E_UNPROVED_CONTRACT, E_UNPROVED_TRAP, E_MISSING_CONTRACT, E_EFFECT
+
+Only with `--require-proved`, `--no-traps`, `--require-contracts` and
+`--allow-effects`. See [contracts.md](contracts.md).
+
+## At run time
+
+| Code | Cause |
+|---|---|
+| E_RUNTIME_BOUNDS | an index, a slice, or a slice through the middle of a character |
+| E_RUNTIME_OVERFLOW | the result does not fit in the type |
+| E_RUNTIME_DIV_ZERO | division or remainder by zero |
+| E_RUNTIME_CONTRACT | a contract or `assert` that was not proved is false |
+| E_RUNTIME_STACK | recursion too deep; write a loop |

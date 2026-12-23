@@ -47,23 +47,23 @@ adopted in practice, each of which is measurable:
 ## Where the numbers stand now
 
 Measured on this machine (macOS arm64, Apple M5 Max, 6 performance + 12
-efficiency cores) by `python3 benchmarks/bench.py --runs 3`, every
-implementation printing the same result (`benchmarks/results.json`):
+efficiency cores) by `python3 benchmarks/bench.py --runs 9`, every run
+printing the same result (`benchmarks/results.json`):
 
 ```
-benchmark            krait    kraitc-chk        kraitc    kraitc-opt        python             c  interp/C   chk/C  kraitc/C    opt/C    py/C
-fib                2.4362s       0.0238s       0.0159s       0.0020s       1.1036s       0.0159s    153.2x    1.5x      1.0x     0.1x   69.4x
-loop_sum           1.2994s       0.0683s       0.0685s       0.0682s       1.0654s       0.0687s     18.9x    1.0x      1.0x     1.0x   15.5x
-mandelbrot         0.8907s       0.0070s       0.0077s       0.0029s       0.8760s       0.0073s    122.0x    1.0x      1.1x     0.4x  120.0x
-sieve              1.1301s       0.0096s       0.0092s       0.0096s       0.7931s       0.0097s    116.5x    1.0x      0.9x     1.0x   81.8x
+median time, and how many times that of C
+benchmark            interpreter             checked           unchecked           rewritten              python                   c
+fib             2155.5 ms 134.0x      22.9 ms   1.4x      15.1 ms   0.9x       2.2 ms   0.1x    1083.9 ms  67.4x      16.1 ms   1.0x
+loop_sum        1039.2 ms  16.2x      63.9 ms   1.0x      63.8 ms   1.0x      63.8 ms   1.0x    1032.3 ms  16.1x      64.1 ms   1.0x
+mandelbrot       810.8 ms 113.1x       7.3 ms   1.0x       6.9 ms   1.0x       2.9 ms   0.4x     871.2 ms 121.5x       7.2 ms   1.0x
+sieve            993.4 ms 103.6x       8.8 ms   0.9x       9.2 ms   1.0x       8.3 ms   0.9x     750.5 ms  78.3x       9.6 ms   1.0x
 
-compile latency (krait check benchmarks/sieve.kr): 2.7 ms
+compile latency (krait check benchmarks/sieve.kr): 2.2 ms
 ```
 
-`krait` is the interpreter, `kraitc-chk` the default (checked) native build,
-`kraitc` the fast (`--no-check`) build, `kraitc-opt` the checked build with
-`--memoize --parallel`, and `c` the hand-written C program of the same
-algorithm at `cc -O2`.
+`checked` is what `krait build` gives, `unchecked` adds `--no-check`,
+`rewritten` is checked with `--memoize --parallel`, which no longer runs the
+same algorithm, and `c` is the hand-written C program at `cc -O2`.
 
 ### What tuning actually bought
 

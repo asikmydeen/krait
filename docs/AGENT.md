@@ -135,7 +135,7 @@ fn main() {
 
     print println assert(cond, msg) len(x) abs min max pow sqrt floor sin cos
     str_from str_push(s, t) str_concat(a, b) str_slice(s, from, to) str_len
-    str_find str_contains str_eq str_upper str_lower str_trim str_parse_int
+    str_byte(s, i) str_find str_contains str_eq str_upper str_lower str_trim str_parse_int
     int_to_str float_to_str format(template, [strings])
     file_read file_write file_append file_exists file_size remove_file
     list_dir create_dir is_file is_dir env arg arg_count read_line
@@ -149,7 +149,7 @@ character is a run-time error.
 
     std::vec     new; push pop get set len first last extend reverse sort contains
                  (i64 only: index_of map filter fold sum min max each)
-    std::map     new; insert get contains remove len keys values      String -> i64
+    std::map     new; insert get contains remove len keys values      String -> i64, hashed
     std::set     new; insert contains remove len key_at               String
     String       split replace lines starts_with ends_with to_int try_to_int char_at
     std::result  Maybe<T> { Yes(T), No }   Result<T, E> { Ok(T), Err(E) }

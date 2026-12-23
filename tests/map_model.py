@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Compares `std::map` with a Python dict on random programs: values, order,
+removal, and enough keys to grow the table several times."""
+import random
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent.parent / "target/release/krait"
+
+
+def case(seed):
+    r = random.Random(seed)
+    size = r.choice([3, 9, 20, 200])
+    keys = ["", "é", "a b"] + [f"k{i}" for i in range(size)]
+    model, code, want = {}, [], []
+    for _ in range(r.randrange(5, 40 + 2 * size)):
+        k, op = r.choice(keys), r.random()
+        if op < 0.55:
+            v = r.randrange(-99, 99)
+            code.append(f'm.insert(str_from("{k}"), {v});')
+            model[k] = v
+        elif op < 0.7:
+            code.append(f'println(m.remove(&str_from("{k}")));')
+            want.append(str(k in model).lower())
+            model.pop(k, None)
+        else:
+            code.append(f'println(m.get(&str_from("{k}")), m.contains(&str_from("{k}")), m.len());')
+            want.append(f"{model.get(k, 0)} {str(k in model).lower()} {len(model)}")
+    code.append('for i in 0..m.len() { println(format("[{}] {}", [m.key_at(i), int_to_str(m.value_at(i))])); }')
+    want += [f"[{k}] {v}" for k, v in model.items()]
+    return "mod std;\nfn main() {\n let mut m = std::map::new();\n " + "\n ".join(code) + "\n}\n", "".join(w + "\n" for w in want)
+
+
+def main():
+    runs = int(sys.argv[1]) if len(sys.argv) > 1 else 30
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.kr"
+        for seed in range(runs):
+            text, want = case(seed)
+            path.write_text(text)
+            for how in ([], ["--interp"]):
+                r = subprocess.run([str(BIN), "run", str(path), *how], capture_output=True, text=True, timeout=60)
+                if (r.returncode, r.stdout) != (0, want):
+                    print(f"FAIL (map model) seed {seed} {how}: {r.stderr[:500]}\n{text}\nwanted {want}\ngot {r.stdout}")
+                    return 1
+    print(f"map model: {runs} programs behaved like a dict")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

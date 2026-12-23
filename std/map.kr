@@ -1,17 +1,34 @@
-// A string-keyed map to i64, written in Krait on top of Vec<String> and
-// Vec<i64>. Linear scan for now: it becomes a hash map once the language has
-// the pieces for it.
+// A map from String to i64 that keeps the order of insertion. The entries are in
+// two vectors; past a few of them, a table of their positions, looked up by hash,
+// saves comparing with every key.
 
 struct Map {
     keys: std::vec::Vec<String>,
     values: std::vec::Vec<i64>,
+    /// Positions in `keys`, or -1. The length is 0 for a small map, else a power
+    /// of two at least twice the number of entries.
+    table: std::vec::Vec<i64>,
 }
+
+const SMALL: i64 = 8;
 
 fn new() -> Map {
     return Map {
-        keys: std::vec::new<String>(4, str_new()),
-        values: std::vec::new<i64>(4, 0),
+        keys: std::vec::empty(),
+        values: std::vec::empty(),
+        table: std::vec::empty(),
     };
+}
+
+/// FNV-1a over the bytes, in 32 bits.
+fn hash(key: &String) -> i64 {
+    let mut h = 2166136261;
+    let mut i = 0;
+    while i < str_len(key) {
+        h = ((h ^ str_byte(key, i) as i64) * 16777619) & 0xFFFFFFFF;
+        i += 1;
+    }
+    h
 }
 
 impl Map {
@@ -19,55 +36,99 @@ impl Map {
         return self.keys.len();
     }
 
-    fn contains(&self, key: &String) -> bool {
-        let mut i = 0;
-        while i < self.len() {
-            if str_eq(self.keys.get(i), key) {
-                return true;
+    /// The position of `key`, or -1.
+    fn find(&self, key: &String) -> i64 {
+        let slots = self.table.len();
+        if slots == 0 {
+            let mut i = 0;
+            while i < self.keys.len() {
+                if str_eq(self.keys[i], key) {
+                    return i;
+                }
+                i += 1;
             }
-            i = i + 1;
+            return -1;
         }
-        return false;
+        let mut slot = std::map::hash(key) & (slots - 1);
+        while self.table[slot] >= 0 {
+            if str_eq(self.keys[self.table[slot]], key) {
+                return self.table[slot];
+            }
+            slot = (slot + 1) & (slots - 1);
+        }
+        return -1;
     }
 
-    fn get(&self, key: &String) -> i64 {
-        let mut i = 0;
-        while i < self.len() {
-            if str_eq(self.keys.get(i), key) {
-                return self.values.get(i);
-            }
-            i = i + 1;
+    /// Enters position `at` in the table, which has room.
+    fn enter(&mut self, at: i64) {
+        let slots = self.table.len();
+        let mut slot = std::map::hash(&self.keys[at]) & (slots - 1);
+        while self.table[slot] >= 0 {
+            slot = (slot + 1) & (slots - 1);
         }
-        return 0;
+        self.table[slot] = at;
+    }
+
+    /// Makes a table with `slots` places for the entries there are.
+    fn index(&mut self, slots: i64) {
+        self.table = std::vec::new<i64>(slots, 0);
+        let mut i = 0;
+        while i < slots {
+            self.table.push(-1);
+            i += 1;
+        }
+        i = 0;
+        while i < self.keys.len() {
+            self.enter(i);
+            i += 1;
+        }
+    }
+
+    fn contains(&self, key: &String) -> bool {
+        return self.find(key) >= 0;
+    }
+
+    /// The value of `key`, or 0 when it is not there.
+    fn get(&self, key: &String) -> i64 {
+        let at = self.find(key);
+        if at < 0 {
+            return 0;
+        }
+        return self.values[at];
     }
 
     fn insert(&mut self, key: String, value: i64) {
-        let mut i = 0;
-        let mut found = false;
-        while i < self.keys.len() {
-            if str_eq(self.keys.get(i), key) {
-                found = true;
-                self.values.set(i, value);
-            }
-            i = i + 1;
+        let at = self.find(&key);
+        if at >= 0 {
+            self.values[at] = value;
+            return;
         }
-        if !found {
-            self.keys.push(key);
-            self.values.push(value);
+        self.keys.push(key);
+        self.values.push(value);
+        let count = self.keys.len();
+        if count <= SMALL {
+            return;
+        }
+        if count * 2 > self.table.len() {
+            self.index(max(self.table.len() * 2, SMALL * 4));
+        } else {
+            self.enter(count - 1);
         }
     }
 
+    /// Removes `key`, keeping the order of the others; takes time in proportion
+    /// to the size of the map.
     fn remove(&mut self, key: &String) -> bool {
-        let mut i = 0;
-        while i < self.len() {
-            if str_eq(self.keys.get(i), key) {
-                self.keys.remove_at(i);
-                self.values.remove_at(i);
-                return true;
-            }
-            i = i + 1;
+        let at = self.find(key);
+        if at < 0 {
+            return false;
         }
-        return false;
+        self.keys.remove_at(at);
+        self.values.remove_at(at);
+        if self.table.len() > 0 {
+            self.index(self.table.len());
+        }
+        return true;
     }
 
     /// A copy of all keys, in insertion order.

@@ -32,6 +32,7 @@ jobs:
       - run: bash tests/sanitize_check.sh
       - run: python3 tests/state_fuzz.py --runs 400 --seed ${{ github.run_number }}000
       - run: python3 tests/vec_model.py --runs 300 --seed ${{ github.run_number }}000
+      - run: python3 tests/assign_fuzz.py --runs 3000 --seed ${{ github.run_number }}0000
 
   macos:
     runs-on: macos-latest

@@ -804,6 +804,17 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static int krait_str_eq(krait_str a, krait_str b) {\n\
          \x20   return a.len == b.len && krait_cmp(a.ptr, b.ptr, (size_t)a.len) == 0;\n\
          }\n\
+         static inline krait_str krait_text(const krait_string* s) {\n\
+         \x20   return (krait_str){ s->ptr, s->len };\n\
+         }\n\
+         static inline int64_t krait_str_byte(krait_str s, int64_t i, const char* fn, int line) {\n\
+         \x20   if (i < 0 || i >= s.len) {\n\
+         \x20       char msg[128];\n\
+         \x20       snprintf(msg, sizeof msg, \"byte %lld out of range for string of length %lld\", (long long)i, (long long)s.len);\n\
+         \x20       krait_fail(\"bounds\", fn, msg, line);\n\
+         \x20   }\n\
+         \x20   return (unsigned char)s.ptr[i];\n\
+         }\n\
          static krait_string krait_string_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
          \x20   if (a < 0 || b > s.len || a > b) {\n\
          \x20       char msg[160];\n\
@@ -1471,6 +1482,7 @@ fn is_pure_builtin(name: &str) -> bool {
             | "str_push"
             | "str_concat"
             | "str_slice"
+            | "str_byte"
             | "str_upper"
             | "str_lower"
             | "str_trim"
@@ -1743,6 +1755,7 @@ impl<'a> CGen<'a> {
                 "spawn" => Type::Thread,
                 "join" => Type::Unit,
                 "str_len" => Type::I64,
+                "str_byte" => Type::U8,
                 "str_find" | "str_parse_int" => Type::I64,
                 "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
                 "arg_count" | "arg" => if name == "arg" { Type::Str } else { Type::I64 },
@@ -3393,34 +3406,35 @@ impl<'a> CGen<'a> {
                 Ok(format!("krait_string_concat({}, {})", a, b))
             }
             "str_len" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
+                let a = self.read_text(args, 0)?;
                 Ok(format!("((int64_t)({}).len)", a))
             }
             "str_slice" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
+                let a = self.read_text(args, 0)?;
                 let b = self.expr(&args[1], Some(&Type::I64))?;
                 let c = self.expr(&args[2], Some(&Type::I64))?;
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_string_slice({}, {}, {}, \"{}\", {})", a, b, c, f, span.code()))
             }
+            "str_byte" => {
+                let a = self.read_text(args, 0)?;
+                let i = self.expr(&args[1], Some(&Type::I64))?;
+                Ok(format!("krait_str_byte({}, {}, \"{}\", {})", a, i, self.cur_fn, span.code()))
+            }
             "str_find" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                let b = self.borrowed_str_expr(&args[1])?;
+                let a = self.read_text(args, 0)?;
+                let b = self.read_text(args, 1)?;
                 Ok(format!("krait_string_find({}, {})", a, b))
             }
             "str_contains" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                let b = self.borrowed_str_expr(&args[1])?;
+                let a = self.read_text(args, 0)?;
+                let b = self.read_text(args, 1)?;
                 Ok(format!("(krait_string_find({}, {}) >= 0)", a, b))
             }
             "str_eq" => {
-                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
-                let b = self.borrowed_expr(&args[1], Some(&Type::Str))?;
-                Ok(format!(
-                    "krait_str_eq((krait_str){{ ({a}).ptr, ({a}).len }}, (krait_str){{ ({b}).ptr, ({b}).len }})",
-                    a = a,
-                    b = b
-                ))
+                let a = self.read_text(args, 0)?;
+                let b = self.read_text(args, 1)?;
+                Ok(format!("krait_str_eq({}, {})", a, b))
             }
             "str_upper" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
@@ -5553,6 +5567,16 @@ impl<'a> CGen<'a> {
             return self.hoist_named(&t, code);
         }
         Ok(self.coerce(code, &t, &want))
+    }
+
+    /// Text that a builtin only reads. An element of a `Vec` is read where it is
+    /// when no argument runs code that could change the `Vec` meanwhile.
+    fn read_text(&mut self, args: &'a [Expr], i: usize) -> Result<String, String> {
+        let e = &args[i];
+        if self.in_vec(e) && root_var(e).is_some() && self.type_of(e) == Type::String && !args.iter().any(crate::range::contains_call) {
+            return Ok(format!("krait_text(&{})", self.lvalue(e)?));
+        }
+        self.borrowed_expr(e, Some(&Type::Str))
     }
 
     /// `borrowed_expr` for text.

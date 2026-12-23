@@ -68,10 +68,25 @@ than a machine-checked proof, and it is the honest description.
 
 ## Compared with Rattle
 
-Rattle aims at end-to-end verification: contracts in a proof assistant, a
-verified backend, and proofs against a formal x86 + Linux model - with a
-trusted frontend, as its own documentation states. Krait does not have proofs
-of that kind. What Krait offers is speed of iteration (milliseconds), a
-checker that catches common classes of errors, and optimizations that come
-from knowing the language's semantics. Different bets, and Rattle's assurance
-is stronger.
+[Rattle](https://github.com/anthropics/rattle) proves programs. Contracts are
+stated and proved in AnTT, a proof assistant with two independent checkers and a
+translation of most of Mathlib (all but 88 of its 230,940 theorems), and a proven
+backend carries the proofs down to an x86-64 Linux model. **Krait has none of
+this**: no proof assistant, no mathematical library, no formal semantics and no
+verified code generation. In their place:
+
+| | Rattle | Krait |
+|---|---|---|
+| What a contract can say | mathematics | expressions of the language |
+| How it is proved | proofs, checked by a small kernel | ranges and linear facts; optionally z3, which is trusted |
+| What is not proved | does not build, except with `--unproved` | checked at run time, or an error with `--require-proved` |
+| Who checks the prover | the kernel, and a second one | random programs, whose results are compared with what was "proved" |
+| The compiler | backend proved, frontend trusted | trusted, with clang or gcc; tested against an interpreter |
+| Targets | x86-64 Linux | what the C compiler supports; tested on macOS and Linux |
+
+Rattle's own documentation calls it a research preview that is not for production,
+trusts its frontend and the contracts of foreign functions, and does not rule out
+running out of stack or memory. Its assurance is still of a different kind than
+Krait's, where "proved" means "follows from ranges and linear facts, if the
+compiler has no bug". Krait's bet is short feedback, checks that stay in the
+program, and use from C and Python.

@@ -1624,6 +1624,15 @@ impl<'a> Interp<'a> {
                 Some(s) => Ok(Value::Int(s.len() as i64)),
                 None => Err(self.err(span, ErrorKind::Type, "str_len expects a string".to_string())),
             },
+            ("str_byte", [a, Value::Int(i)]) => {
+                let Some(s) = str_of(a) else {
+                    return Err(self.err(span, ErrorKind::Type, "str_byte expects a string".to_string()));
+                };
+                match usize::try_from(*i).ok().and_then(|i| s.as_bytes().get(i)) {
+                    Some(b) => Ok(Value::Int(*b as i64)),
+                    None => Err(self.err(span, ErrorKind::Bounds, format!("byte {} out of range for string of length {}", i, s.len()))),
+                }
+            }
             ("str_slice", [a, Value::Int(start), Value::Int(end)]) => {
                 let (start, end) = (*start, *end);
                 let a = match str_of(a) {

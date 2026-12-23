@@ -1478,6 +1478,7 @@ impl<'a> FnCtx<'a> {
                 return self.string_builtin(name, args, span, &[Type::Str], Type::String)
             }
             "str_len" => return self.string_builtin(name, args, span, &[Type::Str], Type::I64),
+            "str_byte" => return self.string_builtin(name, args, span, &[Type::Str, Type::I64], Type::U8),
             "str_find" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::I64),
             "str_contains" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
             "str_eq" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),

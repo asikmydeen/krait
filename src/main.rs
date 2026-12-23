@@ -909,7 +909,9 @@ fn flag_value(args: &[String], flag: &str) -> Option<String> {
 
 /// A stable code per diagnostic, derived from the phase and the message.
 /// The messages are defined in this crate, so the mapping is maintained
-/// next to them; unknown messages fall back to the phase's code.
+/// next to them; unknown messages fall back to the phase's code. What stands
+/// in backticks comes from the program and never decides. `tests/fail/codes.txt`
+/// holds the code of every failing example.
 pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
     // Everything the lexer and parser report, whatever words it uses.
     if phase == "load" && (msg.starts_with("expected") || msg.starts_with("unexpected") || msg.contains("literal")) {
@@ -932,6 +934,17 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
     }
     if msg.starts_with("no `ensures`") {
         return "E_MISSING_CONTRACT";
+    }
+    let own: String = msg.split('`').step_by(2).collect::<Vec<_>>().join("`");
+    let msg = own.as_str();
+    if msg.starts_with("precondition of") || msg.starts_with("loop invariant") {
+        return "E_CONTRACT";
+    }
+    if msg.starts_with("cannot infer") {
+        return "E_CANNOT_INFER";
+    }
+    if msg.starts_with("cannot mutate") || msg.starts_with("cannot assign to") {
+        return "E_IMMUTABLE";
     }
     if msg.starts_with("effect not allowed") {
         return "E_EFFECT";

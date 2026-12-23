@@ -1,0 +1,9 @@
+struct borrowed { x: i64 }
+fn unresolved(a: i64) -> i64 { a }
+fn main() {
+    let borrow_count: i64 = "x";
+    let b: borrowed = 5;
+    let k = unresolved(1, 2);
+    let z: i64 = b;
+    does_not_fit(1);
+}

@@ -416,6 +416,10 @@ because its RSS threshold is invalid under sanitizers).
   arguments in the interpreter's order (`tests/pass/evaluation_order.kr`).
 - `?` on `Result` and `Maybe` (`tests/pass/try_operator.kr`), expanded into a
   `match` value by monomorphization; `std::result::ok_or` and `map_err`.
+- `skills/krait`, an Agent Skill whose examples are compiled by
+  `tests/guide_check.py`; codes of diagnostics no longer depend on names in the
+  program and are frozen in `tests/fail/codes.txt`; `std::map` hashes; the prover
+  keeps linear facts across assignments (`tests/assign_fuzz.py`).
 - Buffers of numbers cross to C and Python in place (`docs/INTEROP.md`), and
   `examples/csv`, a streaming CSV filter called from both.
 - From the agent-first audit ([AGENT_FIRST_AUDIT.md](AGENT_FIRST_AUDIT.md)):

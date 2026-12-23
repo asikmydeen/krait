@@ -45,6 +45,17 @@ for f in tests/fail/*.kr; do
     fi
 done
 
+# The code of each of these, which agents and tools go by.
+total=$((total + 1))
+codes=$(for f in tests/fail/*.kr; do
+    echo "$(basename "$f" .kr) $("$BIN" check --json "$f" 2>/dev/null | sed -n 's/.*"code":"\(E_[A-Z_]*\)".*/\1/p' | sort -u | tr '\n' ' ' | sed 's/ $//')"
+done | sed 's/ $//')
+if ! diff <(printf '%s\n' "$codes") tests/fail/codes.txt >"$TMP/note"; then
+    echo "FAIL (diagnostic codes changed; tests/fail/codes.txt has the expected ones)"
+    head -20 "$TMP/note" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
 for f in tests/runtime_fail/*.kr; do
     total=$((total + 1))
     "$BIN" run --interp "$f" >/dev/null 2>&1
@@ -934,6 +945,8 @@ meth contract
 rec stack" "$("$BIN" audit --json $P/requires.kr | sed -nE 's/.*"event":"trap".*"fn":"([^"]*)","kind":"([a-z]*)".*/\1 \2/p' | grep -v overflow | sort)"
 if command -v python3 >/dev/null 2>&1; then
     check "audit lists every runtime error" 0 "$(python3 tests/audit_check.py >"$TMP/note" 2>&1; echo $?)"
+    check "facts across assignments" 0 "$(python3 tests/assign_fuzz.py --runs 300 >"$TMP/note" 2>&1; echo $?)"
+    check "Map against a dict" 0 "$(python3 tests/map_model.py 25 >"$TMP/note" 2>&1; echo $?)"
     check "Vec against a list" 0 "$(python3 tests/vec_model.py --runs 60 >"$TMP/note" 2>&1; echo $?)"
 fi
 

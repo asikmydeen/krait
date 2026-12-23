@@ -22,7 +22,7 @@ impl JsonObject {
     fn contains(&self, key: &String) -> bool {
         let mut i = 0;
         while i < self.len() {
-            if str_eq(self.keys.get(i), key) {
+            if str_eq(self.keys[i], key) {
                 return true;
             }
             i = i + 1;
@@ -33,7 +33,7 @@ impl JsonObject {
     fn get(&self, key: &String) -> String {
         let mut i = 0;
         while i < self.len() {
-            if str_eq(self.keys.get(i), key) {
+            if str_eq(self.keys[i], key) {
                 return self.values.get(i);
             }
             i = i + 1;

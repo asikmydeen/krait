@@ -172,8 +172,9 @@ C:
 
 - every implementation must print **the same result** - a benchmark that
   disagrees is reported as a mismatch and never counted;
-- one warm-up run, then `--runs N` timed runs (default 3), taking the **best**
-  time;
+- one warm-up round, then `--runs N` timed rounds (default 7) in changing order,
+  reported as the **median**; every single output is checked;
+- programs are built afresh each time;
 - process startup is included in every time (fair across implementations);
 - results are written to `benchmarks/results.json` with a timestamp and platform
   string.
@@ -189,34 +190,30 @@ C:
 
 ### Results
 
-Best of 3 runs, `benchmarks/results.json` (Darwin arm64, Apple M5 Max);
-`chk` is the default checked native build, `fast` is `--no-check`, `opt` is
-checked with `--memoize --parallel`:
+`python3 benchmarks/bench.py --runs 9` on Darwin arm64, Apple M5 Max. `checked`
+is the default native build, `unchecked` adds `--no-check`. `rewritten` is checked
+with `--memoize --parallel`: it no longer runs the same algorithm as C, so its
+ratio says nothing about code quality.
 
 ```
-benchmark    krait(interp)  kraitc-chk   kraitc(fast)  kraitc-opt   python      c
-fib               2.4362s      0.0238s       0.0159s      0.0020s    1.1036s   0.0159s
-loop_sum          1.2994s      0.0683s       0.0685s      0.0682s    1.0654s   0.0687s
-mandelbrot        0.8907s      0.0070s       0.0077s      0.0029s    0.8760s   0.0073s
-sieve              1.1301s      0.0096s       0.0092s      0.0096s    0.7931s   0.0097s
+median time, and how many times that of C
+benchmark            interpreter             checked           unchecked           rewritten              python                   c
+fib             2155.5 ms 134.0x      22.9 ms   1.4x      15.1 ms   0.9x       2.2 ms   0.1x    1083.9 ms  67.4x      16.1 ms   1.0x
+loop_sum        1039.2 ms  16.2x      63.9 ms   1.0x      63.8 ms   1.0x      63.8 ms   1.0x    1032.3 ms  16.1x      64.1 ms   1.0x
+mandelbrot       810.8 ms 113.1x       7.3 ms   1.0x       6.9 ms   1.0x       2.9 ms   0.4x     871.2 ms 121.5x       7.2 ms   1.0x
+sieve            993.4 ms 103.6x       8.8 ms   0.9x       9.2 ms   1.0x       8.3 ms   0.9x     750.5 ms  78.3x       9.6 ms   1.0x
 
-compile latency (krait check benchmarks/sieve.kr): 2.7 ms
+compile latency (krait check benchmarks/sieve.kr): 2.2 ms
 ```
 
-Ratios to C:
-
-| Benchmark | checked/C | fast/C | optimized/C |
-|---|---|---|---|
-| `fib` | 1.5x | 1.0x | 0.1x (10x faster) |
-| `loop_sum` | 1.0x | 1.0x | 1.0x |
-| `mandelbrot` | 1.0x | 1.1x | 0.4x (2.5x faster) |
-| `sieve` | 1.0x | 0.9x | 1.0x |
+In `fib` the run-time checks (overflow and stack depth in every call) are the whole
+difference to C; without them it is as fast.
 
 ### How to run and add benchmarks
 
 ```sh
 cargo build --release
-python3 benchmarks/bench.py                 # all benchmarks, 3 runs
+python3 benchmarks/bench.py                 # all benchmarks, 7 rounds
 python3 benchmarks/bench.py --runs 5 --json /tmp/results.json
 python3 benchmarks/bench.py fib sieve
 ```

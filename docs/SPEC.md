@@ -758,6 +758,7 @@ growable, heap-allocated string with move semantics.
 | `str_concat(a, b)` | `String` (consumes both) |
 | `str_len(s)` | `i64` |
 | `str_slice(s, start, end)` | `String` |
+| `str_byte(s, i)` | `u8` |
 | `str_find(s, needle)` | `i64` (-1 if absent) |
 | `str_contains(s, needle)` | `bool` |
 | `str_eq(a, b)` | `bool` |
@@ -841,7 +842,8 @@ operand is actually evaluated, preserving short-circuit evaluation.
   status 1. Codes are stable strings such as `E_MOVED_VALUE`,
   `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`, `E_BORROW`, `E_LITERAL_RANGE`,
   `E_UNKNOWN_NAME`, `E_DUPLICATE`, `E_ARITY`, `E_UNRESOLVED`, `E_LOAD`,
-  `E_MONO`; runtime errors use `E_RUNTIME_BOUNDS`, `E_RUNTIME_OVERFLOW`,
+  `E_MONO`, `E_IMMUTABLE`, `E_CANNOT_INFER`, `E_CONTRACT` (a precondition or
+  loop invariant that is false or may be); runtime errors use `E_RUNTIME_BOUNDS`, `E_RUNTIME_OVERFLOW`,
   `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_CONTRACT`, `E_RUNTIME_TYPE`,
   `E_RUNTIME_STACK`, `E_RUNTIME_UNSUPPORTED`. `--json` emits the same code in
   a JSON object.
