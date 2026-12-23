@@ -660,6 +660,12 @@ impl Parser {
         let mut bindings = Vec::new();
         if self.eat(&Tok::LParen) {
             while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+                if self.at(&Tok::LParen) {
+                    return Err(ParseError {
+                        span: self.peek_span(),
+                        msg: "a pattern cannot look inside a payload; use a name or `_`".to_string(),
+                    });
+                }
                 let (b, _) = self.expect_ident()?;
                 bindings.push(b);
                 if !self.eat(&Tok::Comma) {
@@ -906,7 +912,9 @@ impl Parser {
                     Ok(Stmt { kind: StmtKind::Assign { target: e, value }, span })
                 } else {
                     if self.at(&Tok::RBrace) {
-                        self.tails.push((span, true));
+                        // `{ () }` drops nothing, wherever it stands.
+                        let unit = matches!(&e.kind, ExprKind::TupleLit(items) if items.is_empty());
+                        self.tails.push((span, !unit));
                     } else {
                         self.expect(Tok::Semi)?;
                     }
@@ -1260,6 +1268,9 @@ impl Parser {
             }
             Tok::LParen => {
                 self.bump();
+                if self.eat(&Tok::RParen) {
+                    return Ok(Expr { kind: ExprKind::TupleLit(Vec::new()), span });
+                }
                 let saved = std::mem::replace(&mut self.no_struct_lit, false);
                 let first = self.parse_expr();
                 self.no_struct_lit = saved;

@@ -1,0 +1,120 @@
+// `()` is a value like any other, so a function that only succeeds or fails
+// returns `Result<(), E>`.
+mod std;
+
+use std::result::Maybe;
+
+use std::result::Result;
+
+use std::vec::Vec;
+
+struct Marker {
+    u: (),
+    n: i64,
+}
+
+fn say(s: str) {
+    println("say", s);
+}
+
+fn check(n: i64) -> Result<(), String> {
+    if n < 0 {
+        return Result::Err(format("{} is negative", [int_to_str(n)]));
+    }
+    say("fine");
+    Result::Ok(())
+}
+
+fn check_all(v: &Vec<i64>) -> Result<(), String> {
+    for n in v {
+        check(n)?;
+    }
+    Result::Ok(())
+}
+
+fn wrapped(n: i64) -> Result<(), String> {
+    let done = check(n)?;
+    println(done);
+    Result::Ok(done)
+}
+
+fn early(n: i64) {
+    if n > 1 {
+        return ();
+    }
+    println("small");
+    ();
+}
+
+fn explicit(n: i64) {
+    match n {
+        0 => (),
+        1 => say("one"),
+        _ => {
+            say("many");
+        }
+    }
+}
+
+fn same<T>(x: T) -> T {
+    x
+}
+
+fn pass(u: (), n: i64) -> i64 {
+    println(u);
+    n
+}
+
+fn main() {
+    let mut v = std::vec::new<i64>(4, 0);
+    v.push(1);
+    v.push(2);
+    println(check_all(&v));
+    v.push(-3);
+    match check_all(&v) {
+        Result::Ok(_) => println("all fine"),
+        Result::Err(e) => println(e),
+    }
+    match wrapped(4) {
+        Result::Ok(u) => println(u),
+        Result::Err(e) => println(e),
+    }
+    let good: Result<(), String> = Result::Ok(());
+    println(check(1) == good, check(-1) == good);
+    early(1);
+    early(2);
+    explicit(0);
+    explicit(1);
+    explicit(2);
+    let u: () = ();
+    println(u, (), say("printed"), say("twice") == ());
+    let m = Maybe::Yes(());
+    println(m, (u, 1), [(), u], Marker { u: (), n: 2 });
+    println(same(()), same(say("same")), pass((), 5), pass(say("arg"), 6));
+    let w = if v[0] == 1 { say("yes") } else { () };
+    println(w != ());
+    let quiet = |n: i64| -> Result<(), i64> {
+        if n > 0 {
+            return Result::Err(n);
+        }
+        Result::Ok(())
+    };
+    println(quiet(0), quiet(3));
+    let mut slot = ();
+    slot = say("assigned");
+    println(slot);
+    let mut units = std::vec::new<()>(2, ());
+    units.push(());
+    units.push(say("pushed"));
+    println(len(units), units[1]);
+    if v[0] == 1 {
+        ();
+    } else {
+        ();
+    }
+    match v[1] {
+        2 => (),
+        _ => say("other"),
+    }
+    ();
+}

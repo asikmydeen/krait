@@ -1450,6 +1450,7 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Array(out))
             }
+            ExprKind::TupleLit(items) if items.is_empty() => Ok(Value::Unit),
             ExprKind::TupleLit(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for it in items {

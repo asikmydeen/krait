@@ -415,7 +415,8 @@ because its RSS threshold is invalid under sanitizers).
   `return`/`break`/`continue` in branches; native code evaluates operands and
   arguments in the interpreter's order (`tests/pass/evaluation_order.kr`).
 - `?` on `Result` and `Maybe` (`tests/pass/try_operator.kr`), expanded into a
-  `match` value by monomorphization.
+  `match` value by monomorphization; `std::result::ok_or` and `map_err`.
+- `()` as a value, so `Result<(), E>` works (`tests/pass/unit_value.kr`).
 - `if let` and `while let` pattern-matching statements (parser-desugared to
   `match`), plus a fix so `break`/`continue` inside a `match` inside a loop
   target the loop and drop loop-body locals - tests/pass/if_let.kr,

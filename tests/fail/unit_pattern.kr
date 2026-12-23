@@ -1,0 +1,4 @@
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+fn main() { let r: Result<(), i64> = Result::Ok(()); match r { Result::Ok(()) => println("a"), Result::Err(_) => println("b") } }

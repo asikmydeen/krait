@@ -1,0 +1,6 @@
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+fn m() -> Maybe<i64> { Maybe::No }
+fn f() -> Result<i64, String> { Result::Ok(m()?) }
+fn main() { f(); }

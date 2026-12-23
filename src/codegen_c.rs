@@ -1637,6 +1637,7 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Borrow(x, m) => Type::Ref(Box::new(self.type_of(x)), *m),
+            ExprKind::TupleLit(items) if items.is_empty() => Type::Unit,
             ExprKind::TupleLit(items) => Type::Tuple(items.iter().map(|e| self.type_of(e)).collect()),
             ExprKind::Closure(cl) => {
                 Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()))
@@ -2751,6 +2752,7 @@ impl<'a> CGen<'a> {
                 }
             }
             ExprKind::Borrow(place, _) => format!("(&{})", self.lvalue(place)?),
+            ExprKind::TupleLit(items) if items.is_empty() => "((krait_unit)0)".to_string(),
             ExprKind::TupleLit(items) => {
                 let ct = self.reg.ctype(&t);
                 let mut parts = Vec::new();
@@ -4064,7 +4066,8 @@ None if self.consts.contains_key(&name) => {}
             }
             Type::CStr => Ok(format!("fputs(({}).ptr, stdout)", code)),
             Type::Ptr => Ok(format!("printf(\"%p\", {})", code)),
-            Type::Unit => Ok("printf(\"()\")".to_string()),
+            // The code may be a call.
+            Type::Unit => Ok(format!("((void)({}), printf(\"()\"))", code)),
             Type::Array(..) | Type::Named(_) | Type::Tuple(_) | Type::Dyn(_) => {
                 let f = self.render_fn(t)?;
                 Ok(format!("{}({})", f, code))

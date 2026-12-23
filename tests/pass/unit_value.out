@@ -1,0 +1,30 @@
+say fine
+say fine
+std::result::Result<(), String>::Ok(())
+say fine
+say fine
+-3 is negative
+say fine
+()
+()
+say fine
+true false
+small
+say one
+say many
+say printed
+say twice
+() () () true
+std::result::Maybe<()>::Yes(()) ((), 1) [(), ()] Marker { u: (), n: 2 }
+say same
+()
+say arg
+()
+() () 5 6
+say yes
+false
+std::result::Result<(), i64>::Ok(()) std::result::Result<(), i64>::Err(3)
+say assigned
+()
+say pushed
+2 ()

@@ -1,0 +1,77 @@
+// `ok_or` and `map_err` make a failure fit the function `?` returns it from.
+mod std;
+
+use std::result::Maybe;
+
+use std::result::Result;
+
+use std::result::ok_or;
+
+use std::result::map_err;
+
+fn half(n: i64) -> Maybe<i64> {
+    if n % 2 == 0 {
+        return Maybe::Yes(n / 2);
+    }
+    Maybe::No
+}
+
+fn low(n: i64) -> Result<String, i64> {
+    if n > 5 {
+        return Result::Err(n);
+    }
+    Result::Ok(int_to_str(n))
+}
+
+fn describe(code: i64) -> String {
+    format("code {}", [int_to_str(code)])
+}
+
+fn run(n: i64) -> Result<String, String> {
+    let h = ok_or(half(n), str_from("odd"))?;
+    let a = map_err(low(h), |c: i64| -> String {
+        describe(c)
+    })?;
+    let what = "low";
+    let b = map_err(low(h + 1), |c: i64| -> String {
+        format("{} {}", [str_from(what), int_to_str(c)])
+    })?;
+    Result::Ok(str_concat(a, b))
+}
+
+struct Failure {
+    step: i64,
+    why: String,
+}
+
+fn staged(n: i64) -> Result<(), Failure> {
+    let step = 2;
+    let text = map_err(run(n), |why: String| -> Failure {
+        Failure { step: step, why: why }
+    })?;
+    println("staged", text);
+    Result::Ok(())
+}
+
+fn name(n: i64) -> Maybe<String> {
+    if n > 0 {
+        return Maybe::Yes(int_to_str(n));
+    }
+    Maybe::No
+}
+
+fn main() {
+    for n in [3, 4] {
+        match staged(n) {
+            Result::Ok(_) => println("done"),
+            Result::Err(f) => println(f.step, f.why),
+        }
+    }
+    println(ok_or(name(1), 404), ok_or(name(0), 404));
+    for n in [3, 4, 10, 20] {
+        match run(n) {
+            Result::Ok(s) => println("ok", s),
+            Result::Err(e) => println("err", e),
+        }
+    }
+}

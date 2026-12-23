@@ -97,6 +97,10 @@ fn main() {
 - `f()?` gives the `Ok` or `Yes` payload, or returns the `Err` or `No` from this
   function (or closure), which must return the same enum with the same error
   type. So not in `main` returning nothing; use `match` there.
+  `map_err(r, |e: E| -> F { ... })?` changes the error, `ok_or(m, error)?` turns
+  a `Maybe` into a `Result`.
+- `()` is a value: a function that only succeeds or fails returns
+  `Result<(), E>` and ends in `Result::Ok(())`. Match it with `Result::Ok(_)`.
 - In one call, an argument cannot change what an earlier `&x`, `&mut x` or the
   receiver borrows: `v.push(v.pop())` needs a `let` for `v.pop()`.
 - `print`/`println` take values, not a template. Templates: `format("{}", [a, b])`,

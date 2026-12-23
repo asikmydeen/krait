@@ -494,10 +494,14 @@ impl<'a> FnCtx<'a> {
                 } else {
                     self.err(
                         e.span,
-                        format!("`?` returns the error: expected `{}` like this function returns, found `{}`; convert it with `match`", rs[1], targs[1]),
+                        format!("`?` returns the error: expected `{}` like this function returns, found `{}`; convert it with `std::result::map_err`", rs[1], targs[1]),
                     );
                 }
             }
+            Some(("Result", _)) => self.err(
+                e.span,
+                format!("`?` on a `Maybe` returns its `No`: expected a function that returns a `Maybe`, found `{}`; give the `No` an error with `std::result::ok_or`", self.ret),
+            ),
             _ => self.err(
                 e.span,
                 format!("`?` on a `{}` leaves the function with it: expected a function that returns a `{}`, found `{}`", name, name, self.ret),
@@ -1155,6 +1159,7 @@ impl<'a> FnCtx<'a> {
                 }
                 ty.clone()
             }
+            ExprKind::TupleLit(items) if items.is_empty() => Type::Unit,
             ExprKind::TupleLit(items) => Type::Tuple(items.iter().map(|e| self.expr(e)).collect()),
             ExprKind::ArrayLit(elems) => {
                 if elems.is_empty() {
@@ -2539,7 +2544,7 @@ pub fn indexable_elem(t: &Type, structs: &HashMap<String, Vec<(String, Type)>>) 
 pub fn is_comparable(t: &Type) -> bool {
     match t {
         t if t.is_numeric() => true,
-        Type::Bool | Type::Str | Type::String | Type::Never => true,
+        Type::Bool | Type::Str | Type::String | Type::Unit | Type::Never => true,
         Type::Dyn(_) | Type::Thread => false,
         Type::Array(el, _) => is_comparable(el),
         Type::Tuple(items) => items.iter().all(is_comparable),

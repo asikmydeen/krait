@@ -240,7 +240,7 @@ pub enum ExprKind {
     Borrow(Box<Expr>, bool),
     /// `receiver.method(args)`
     MethodCall(Box<Expr>, String, Vec<Expr>),
-    /// `(a, b)`
+    /// `(a, b)`; `()` when empty, the only value of type `()`.
     TupleLit(Vec<Expr>),
     /// `|x: i64| -> i64 { ... }`
     Closure(ClosureExpr),

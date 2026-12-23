@@ -317,7 +317,7 @@ types, since `impl` is restricted to them.
 | `str` | string |
 | `[T; N]` | fixed-size array of `N > 0` elements |
 | `Name` | struct type |
-| `()` | unit, the implicit return type |
+| `()` | unit, the implicit return type; its only value is written `()` |
 
 Integer literals may be decimal, `0xFF`, `0b1010` or `0o17`; floats may have an
 exponent (`2.5e-3`); `_` may separate digits (`1_000_000`).
@@ -445,8 +445,9 @@ It is `match e { Result::Ok(v) => v, Result::Err(x) => return Result::Err(x) }`,
 or the same with `Maybe::Yes(v)` and `Maybe::No`.
 
 - The enclosing function, or closure if there is one, returns the same enum. A
-  `Result` has the same error type; there is no conversion. The other payload
-  type may differ.
+  `Result` has the same error type; convert another one with
+  `std::result::map_err`, or a `Maybe` with `std::result::ok_or`. The other
+  payload type may differ.
 - It binds like a call or a field access: `-f()?` is `-(f()?)`, and `f()?.x` and
   `f()??` work.
 - Like `match`, it moves the variable it is applied to.

@@ -1,0 +1,8 @@
+2 odd
+staged 23
+done
+std::result::Result<String, i64>::Ok(1) std::result::Result<String, i64>::Err(404)
+err odd
+ok 23
+err low 6
+err code 10

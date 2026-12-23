@@ -32,3 +32,19 @@ fn is_ok<T, E>(r: &Result<T, E>) -> bool {
         }
     }
 }
+
+// The value, or `error` where there is none: `ok_or(find(x), "missing")?`.
+fn ok_or<T, E>(m: Maybe<T>, error: E) -> Result<T, E> {
+    match m {
+        Maybe::Yes(v) => Result::Ok(v),
+        Maybe::No => Result::Err(error),
+    }
+}
+
+// The same result with its error turned into another by `f`.
+fn map_err<T, E, F>(r: Result<T, E>, f: fn(E) -> F) -> Result<T, F> {
+    match r {
+        Result::Ok(v) => Result::Ok(v),
+        Result::Err(e) => Result::Err(f(e)),
+    }
+}

@@ -145,6 +145,8 @@ enum Result<T, E> { Ok(T), Err(E) }
 
 fn is_yes<T>(m: &Maybe<T>) -> bool
 fn is_ok<T, E>(r: &Result<T, E>) -> bool
+fn ok_or<T, E>(m: Maybe<T>, error: E) -> Result<T, E>
+fn map_err<T, E, F>(r: Result<T, E>, f: fn(E) -> F) -> Result<T, F>
 ```
 
 `Result` and `Maybe` take their type arguments from the context
@@ -193,6 +195,37 @@ fn main() {
     }
 }
 ```
+
+`ok_or` and `map_err` make a failure fit the function it is passed on from. A
+function that only succeeds or fails returns `Result<(), E>`:
+
+```krait
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+use std::result::map_err;
+use std::result::ok_or;
+
+fn half(n: i64) -> Maybe<i64> {
+    if n % 2 == 0 { Maybe::Yes(n / 2) } else { Maybe::No }
+}
+
+fn small(n: i64) -> Result<(), i64> {
+    if n > 9 { Result::Err(n) } else { Result::Ok(()) }
+}
+
+fn check(n: i64) -> Result<(), String> {
+    let h = ok_or(half(n), str_from("odd"))?;
+    map_err(small(h), |bad: i64| -> String { format("{} is too big", [int_to_str(bad)]) })?;
+    Result::Ok(())
+}
+
+fn main() {
+    println(check(4), check(5), check(50));
+}
+```
+
+The error given to `ok_or` is built even when there is a value.
 
 ## `std::path`
 
