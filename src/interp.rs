@@ -1188,6 +1188,24 @@ impl<'a> Interp<'a> {
                 let i = i
                     .as_int()
                     .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
+                // Fast path: `arr[i]` where `arr` is a plain local array.
+                // Avoids the root_is_ref + lvalue lookups of the general path.
+                if let ExprKind::Var(name) = &base.kind {
+                    if !env.pending.is_empty() {
+                        self.flush_pending_for(name, env)?;
+                    }
+                    if let Some(Value::Array(items)) = env.get(name) {
+                        let len = items.len();
+                        if i < 0 || (i as usize) >= len {
+                            return Err(self.err(
+                                e.span,
+                                ErrorKind::Bounds,
+                                format!("index {} out of bounds for array of length {}", i, len),
+                            ));
+                        }
+                        return Ok(items[i as usize].clone());
+                    }
+                }
                 // Read through a place: clone the element, never the container.
                 if is_place(base) && !self.root_is_ref(base, env) {
                     let container = self.lvalue(base, env)?;
@@ -1929,6 +1947,31 @@ impl<'a> Interp<'a> {
         // `v[i] = x` where v is a Vec-like struct: the elements live in a
         // shared Buffer, so the write goes through the buffer's cell.
         if let ExprKind::Index(base, idx) = &target.kind {
+            // Fast path: `arr[i] = x` where `arr` is a plain local array.
+            if let ExprKind::Var(name) = &base.kind {
+                if !env.pending.is_empty() {
+                    self.flush_pending_for(name, env)?;
+                }
+                let is_array = matches!(env.get(name), Some(Value::Array(_)));
+                if is_array {
+                    let i_val = self.eval(idx, env)?;
+                    let i = i_val.as_int().ok_or_else(|| {
+                        self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string())
+                    })?;
+                    if let Some(Value::Array(items)) = env.get_mut(name) {
+                        let len = items.len();
+                        if i < 0 || (i as usize) >= len {
+                            return Err(self.err(
+                                target.span,
+                                ErrorKind::Bounds,
+                                format!("index {} out of bounds for array of length {}", i, len),
+                            ));
+                        }
+                        items[i as usize] = value;
+                        return Ok(());
+                    }
+                }
+            }
             // Only Vec-like structs take this path. Variables are inspected by
             // reference so that plain array writes stay O(1) instead of
             // cloning the container.
