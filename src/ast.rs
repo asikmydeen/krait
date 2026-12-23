@@ -549,7 +549,8 @@ pub struct Program {
     pub items: Vec<Item>,
 }
 
-/// Names a block uses that it does not declare (parameters count as declared).
+/// Names a block uses that it does not declare (parameters count as declared),
+/// including the functions it calls and bare enum variants.
 /// Used to decide what a closure captures.
 pub fn free_vars(b: &Block, params: &[(String, Type)]) -> Vec<String> {
     let mut bound: Vec<std::collections::HashSet<String>> =
@@ -627,7 +628,14 @@ fn walk_expr(
 ) {
     match &e.kind {
         ExprKind::Var(n) => mention(bound, out, n),
-        ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => {
+        ExprKind::Call(name, args) => {
+            // The callee may be a variable that holds a function.
+            mention(bound, out, name);
+            for a in args {
+                walk_expr(a, bound, out);
+            }
+        }
+        ExprKind::ArrayLit(args) => {
             for a in args {
                 walk_expr(a, bound, out);
             }

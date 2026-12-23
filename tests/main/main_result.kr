@@ -1,0 +1,17 @@
+// `main` returns a `Result`; tests/run.sh checks the exit status and stderr.
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+use std::result::ok_or;
+
+fn number(s: str) -> Result<i64, String> {
+    ok_or(s.try_to_int(), format("bad number {}", [str_from(s)]))
+}
+
+fn main() -> Result<i64, String> {
+    println("start");
+    if arg_count() < 2 {
+        return Result::Err(str_from("no argument"));
+    }
+    Result::Ok(number(arg(1))?)
+}

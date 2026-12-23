@@ -30,7 +30,8 @@ fn main() {
 ```
 
 `main` is the entry point. Its integer return value, if any, becomes the
-process exit status.
+process exit status. It may also return a `Result`: an `Err` is printed to stderr
+and the exit status is 1.
 
 ## Values and variables
 
@@ -290,7 +291,21 @@ fn main() {
 ```
 
 The function must return the same kind: a `Result` with the same error type, or a
-`Maybe`.
+`Maybe`. `main` can return a `Result` too, so `?` works there:
+
+```krait
+mod std;
+use std::result::Result;
+
+fn load(n: i64) -> Result<i64, String> {
+    if n > 0 { Result::Ok(n * 10) } else { Result::Err(str_from("nothing to load")) }
+}
+
+fn main() -> Result<(), String> {
+    println(load(4)?);
+    Result::Ok(())
+}
+```
 
 ## Ownership
 
@@ -543,6 +558,19 @@ fn main() {
 
 Closures capture by value at creation and are `Copy`; a captured variable is a
 snapshot, so assignments inside the closure do not escape it.
+
+The name of a function works as a value too:
+
+```krait
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 { f(x) }
+fn double(x: i64) -> i64 { x * 2 }
+
+fn main() {
+    println(apply(double, 4));
+}
+```
+
+A function that takes a reference cannot be used this way.
 
 ## Strings
 

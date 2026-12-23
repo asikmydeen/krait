@@ -150,6 +150,8 @@ and `//!` become doc tokens.
   signatures (name, arity, return type, parameter types, self kind), validates
   `impl Trait for Type`, fills in default trait method bodies, and keeps
   generic inherent impls as `ImplTemplate`s.
+- A function's name as a value: `fn_value` in `check.rs` records its type the same
+  way and `apply_fn_value` writes a closure that calls it.
 - `e?` (`ExprKind::Try`) needs types too: `check.rs` `try_expr` records the enclosing
   return type in `TraitRegistry::found`, and `apply_try` then writes the `match`.
 - `monomorphize(&Program, &mut TraitRegistry) -> Result<Program, Vec<MonoError>>`:

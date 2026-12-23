@@ -1,0 +1,147 @@
+// A function's name is a value: it stands for a closure that calls it.
+mod std;
+
+use std::result::Maybe;
+
+use std::result::Result;
+
+use std::result::map_err;
+
+use std::vec::Vec;
+
+struct Op {
+    name: String,
+    run: fn(i64, i64) -> i64,
+}
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+impl Point {
+    fn diagonal(n: i64) -> Point {
+        Point { x: n, y: n }
+    }
+}
+
+fn add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+fn mul(a: i64, b: i64) -> i64 {
+    a * b
+}
+
+fn describe(code: i64) -> String {
+    format("code {}", [int_to_str(code)])
+}
+
+fn loud(s: String) -> String {
+    str_upper(s)
+}
+
+fn low(n: i64) -> Result<i64, i64> {
+    if n > 5 {
+        Result::Err(n)
+    } else {
+        Result::Ok(n)
+    }
+}
+
+fn show(n: i64) {
+    println("show", n);
+}
+
+fn identity<T>(x: T) -> T {
+    x
+}
+
+fn twice<T>(f: fn(T) -> T, x: T) -> T {
+    f(f(x))
+}
+
+fn apply<A, B>(f: fn(A) -> B, x: A) -> B {
+    f(x)
+}
+
+fn each(v: &Vec<i64>, f: fn(i64) -> ()) {
+    for x in v {
+        f(x);
+    }
+}
+
+fn pick(sum: bool) -> fn(i64, i64) -> i64 {
+    if sum {
+        add
+    } else {
+        mul
+    }
+}
+
+fn positive(n: i64) -> i64
+    requires { n > 0 }
+{
+    n
+}
+
+fn run(n: i64) -> Result<i64, String> {
+    Result::Ok(map_err(low(n), describe)? + 1)
+}
+
+fn worker() {
+    println("worker");
+}
+
+enum Mode {
+    On,
+    Off,
+}
+
+// A closure captures a function it calls.
+fn chained<T>(x: T, f: fn(T) -> T) -> T {
+    let g = f;
+    let h = |y: T| -> T {
+        g(g(y))
+    };
+    h(x)
+}
+
+fn main() {
+    println(run(3), run(8));
+    let f = add;
+    println(f(2, 3), pick(false)(4, 5), pick(true)(4, 5));
+    let ops = [Op { name: str_from("add"), run: add }, Op { name: str_from("mul"), run: mul }];
+    for op in ops {
+        let run = op.run;
+        println(op.name, run(6, 7));
+    }
+    println(twice(loud, str_from("abc")), twice(identity, 7), apply(describe, 9));
+    println(apply(int_to_str, 12), apply(str_len, "four"), apply(sqrt, 16.0), apply(identity, str_from("own")));
+    println(apply(Point::diagonal, 3), apply(positive, 4));
+    let mut v = std::vec::new<i64>(2, 0);
+    v.push(1);
+    v.push(2);
+    each(&v, show);
+    // A variable hides a function of the same name.
+    let mul = |a: i64| -> i64 {
+        a * 100
+    };
+    println(apply(mul, 2));
+    join(spawn(worker));
+    let table = [add, |a: i64, b: i64| -> i64 {
+        a - b
+    }];
+    println(table[0](9, 1), table[1](9, 1));
+    println(chained(2, |n: i64| -> i64 {
+        n * 3
+    }), chained(16.0, sqrt), chained("s", identity));
+    let mode = |on: bool| -> Mode {
+        if on {
+            Mode::On
+        } else {
+            Mode::Off
+        }
+    };
+    println(mode(true), mode(false));
+}

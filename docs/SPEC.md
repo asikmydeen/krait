@@ -375,6 +375,11 @@ fn main() {
   captures move). A captured variable is a copy: assignments inside the closure
   do not update the original.
 - Closure parameters must be annotated.
+- The name of a function, builtin or generic function is a value too:
+  `apply(double, 5)`, `map_err(r, describe)`. It is a closure that calls the
+  function; a generic one takes its types from the context. Builtins that accept
+  several types (`len`, `println`, `min`, ...) need a closure.
+- A function value cannot take references.
 - Function values are Copy, passable as arguments and stored in variables.
   Calling `f(x)` where `f` is a variable of function type is an indirect call.
 - There is no trait-object-style dynamic dispatch: closures are concrete values.
@@ -826,7 +831,11 @@ operand is actually evaluated, preserving short-circuit evaluation.
   a JSON object.
 - Runtime errors exit with status 2.
 - Otherwise the process exit status is `main`'s integer return value (its low
-  byte), in both the interpreter and native builds; a unit `main` exits 0. Kinds: `type`, `bounds`, `division by zero`,
+  byte), in both the interpreter and native builds; a unit `main` exits 0.
+- `main` may return a `std::result::Result`. An `Err(e)` prints `error: e` to
+  stderr, as `println` would show `e`, and exits with status 1. An `Ok` exits
+  with its integer, or 0. The error must be printable; `Maybe` is rejected.
+- Kinds: `type`, `bounds`, `division by zero`,
   `overflow`, `contract`, `stack`, `unsupported`.
 
 ## 23. Not implemented yet

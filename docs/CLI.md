@@ -48,7 +48,8 @@ then `KRAIT_PATH`, then the standard library built into `krait`.
 | 3 | internal error (interpreter thread panicked) |
 
 For `krait run`, a successful program exits with `main`'s integer return value
-(low byte) when `main` returns an integer, or 0 otherwise. A successful native
+(low byte) when `main` returns an integer, or 0 otherwise. When `main` returns an
+`Err`, it prints `error: ...` to stderr and exits with 1. A successful native
 build behaves the same way.
 
 ## Commands

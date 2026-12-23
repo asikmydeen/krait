@@ -1,0 +1,3 @@
+mod std;
+use std::result::Maybe;
+fn main() -> Maybe<i64> { Maybe::No }

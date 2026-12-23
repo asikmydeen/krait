@@ -214,9 +214,11 @@ fn small(n: i64) -> Result<(), i64> {
     if n > 9 { Result::Err(n) } else { Result::Ok(()) }
 }
 
+fn too_big(n: i64) -> String { format("{} is too big", [int_to_str(n)]) }
+
 fn check(n: i64) -> Result<(), String> {
     let h = ok_or(half(n), str_from("odd"))?;
-    map_err(small(h), |bad: i64| -> String { format("{} is too big", [int_to_str(bad)]) })?;
+    map_err(small(h), too_big)?;
     Result::Ok(())
 }
 

@@ -449,9 +449,20 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
             }
             code + " } return 1;"
         }
-        (None, Type::I64 | Type::I32 | Type::I8 | Type::I16 | Type::IntLit) => "return (int)krait_f_main();".to_string(),
+        (None, t) if t.is_integer() => "return (int)krait_f_main();".to_string(),
+        (None, t) if checked.main_fails => gen.failing_main(&t.clone())?,
         _ => "krait_f_main(); return 0;".to_string(),
     };
+    out.push('\n');
+    // Workers are referenced from the bodies below, so they come first.
+    out.push_str(&gen.closures);
+    out.push('\n');
+    out.push_str(&gen.workers);
+    out.push('\n');
+    out.push_str(&gen.bodies);
+    if let Some(exports) = &gen.opts.library {
+        out.push_str(exports);
+    }
     if gen.opts.library.is_none() {
         // Not inlined: its locals may need more stack than `main` has, and the
         // stack guard has to be up first.
@@ -462,16 +473,6 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         } else {
             "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; return krait_start(); }\n"
         });
-    }
-    out.push('\n');
-    // Workers are referenced from the bodies below, so they come first.
-    out.push_str(&gen.closures);
-    out.push('\n');
-    out.push_str(&gen.workers);
-    out.push('\n');
-    out.push_str(&gen.bodies);
-    if let Some(exports) = &gen.opts.library {
-        out.push_str(exports);
     }
     Ok(out)
 }
@@ -3924,9 +3925,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         for name in frees {
             match self.local_ty(&name) {
                 Some(t) => caps.push((name, t)),
-                // Constants are emitted inline, so they are not captured.
-None if self.consts.contains_key(&name) => {}
-                None => return Err(format!("closure captures unknown variable `{}`", name)),
+                // A constant, function or enum variant: nothing to capture.
+                None => {}
             }
         }
 
@@ -4051,6 +4051,25 @@ None if self.consts.contains_key(&name) => {}
             id,
             env_args.join(", "),
             id
+        ))
+    }
+
+    /// Runs a `main` that returns a `Result`: an `Err` goes to stderr and makes
+    /// the exit status 1.
+    fn failing_main(&mut self, t: &Type) -> Result<String, String> {
+        let Type::Named(name) = t else { return Err("internal: `main` returns no enum".to_string()) };
+        let payload = |v: &str| self.enums[name].iter().find(|(n, _)| n == v).map(|(_, p)| p[0].clone()).unwrap_or(Type::Unit);
+        let (ok, err) = (payload("Ok"), payload("Err"));
+        let print = self.print_stmt(&err, "r.u.Err.f0")?;
+        let drop = self.drop_fn(t)?.map_or(String::new(), |d| format!("{}(&r); ", d));
+        let code = if ok.is_integer() { "(int)r.u.Ok.f0" } else { "0" };
+        Ok(format!(
+            "{} r = krait_f_main(); int code = 1; if (r.tag == krait_tag_{}_Err) {{ fflush(stdout); dup2(2, 1); printf(\"error: \"); {}; printf(\"\\n\"); fflush(stdout); }} else {{ code = {}; }} {}return code;",
+            self.reg.ctype(t),
+            mangle(name),
+            print,
+            code,
+            drop
         ))
     }
 

@@ -565,6 +565,7 @@ fn main() -> ExitCode {
                     return code;
                 }
             }
+            let main_fails = checked.main_fails;
             // Big stack: the tree-walking interpreter recurses on Krait calls.
             let handle = std::thread::Builder::new()
                 .stack_size(512 * 1024 * 1024)
@@ -578,6 +579,15 @@ fn main() -> ExitCode {
                     // main's integer return value.
                     let code = match &res {
                         Ok(interp::Value::Int(n)) => (*n & 0xFF) as u8,
+                        // `main` returned a `Result`.
+                        Ok(interp::Value::Enum(r)) if main_fails => match (r.variant.as_str(), &r.payload[0]) {
+                            ("Err", e) => {
+                                eprintln!("error: {}", e.render());
+                                1
+                            }
+                            (_, interp::Value::Int(n)) => (*n & 0xFF) as u8,
+                            _ => 0,
+                        },
                         Ok(_) => 0,
                         Err(_) => 2,
                     };

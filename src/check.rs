@@ -47,6 +47,8 @@ pub struct Checked {
     pub enums: HashMap<String, Vec<(String, Vec<Type>)>>,
     pub fns: HashMap<String, FnSig>,
     pub main_ret: Type,
+    /// `main` returns a `Result`: its `Err` is the program's failure.
+    pub main_fails: bool,
     pub reports: Vec<ContractReport>,
     /// (concrete type name, trait name) pairs that have an impl.
     pub type_traits: std::collections::HashSet<(String, String)>,
@@ -193,9 +195,20 @@ struct FnCtx<'a> {
     registry: &'a crate::mono::TraitRegistry,
     /// The type the context wants of an expression, for inference.
     wanted: HashMap<usize, Type>,
+    /// What the last builtin called takes and gives, for `fn_value`.
+    builtin: Option<(Vec<Type>, Type)>,
     /// Values being checked, innermost last.
     gives: Vec<Gives>,
 }
+
+/// Whether `base` is `Maybe` or `Result` from `std::result`.
+fn is_std_enum(base: &str, name: &str) -> bool {
+    base.strip_suffix(name).is_some_and(|module| module.ends_with("std::result::"))
+}
+
+/// Builtins that check their own arguments.
+const BUILTINS_OF_ANY_TYPE: &[&str] =
+    &["print", "println", "len", "pow", "abs", "min", "max", "format", "buffer_filled", "buffer_len", "buffer_get", "buffer_set", "buffer_ptr"];
 
 /// Matches a generic declaration's type against a concrete one.
 fn bind(p: &Type, t: &Type, reg: &crate::mono::TraitRegistry, out: &mut HashMap<String, Type>) {
@@ -312,7 +325,11 @@ impl<'a> FnCtx<'a> {
             bind(&ret, &want, reg, &mut found);
         }
         let mut unknown = false;
-        for ((_, a), p) in args.iter().zip(&params) {
+        // The name of a generic function says nothing about types: it takes them
+        // from the other arguments.
+        let mut order: Vec<_> = args.iter().map(|(_, a)| a).zip(&params).collect();
+        order.sort_by_key(|(a, _)| matches!(&a.kind, ExprKind::Var(n) if self.lookup(n).is_none() && matches!(reg.generics.get(n), Some((_, Generic::Fn(..))))));
+        for (a, p) in order {
             let t = match &a.kind {
                 ExprKind::Borrow(place, m) => Type::Ref(Box::new(self.place_expr(place)), *m),
                 _ => match p {
@@ -469,6 +486,57 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    /// A function's name used as a value. Monomorphization writes it out as a
+    /// closure that calls the function, from what is recorded here.
+    fn fn_value(&mut self, e: &Expr, name: &str) -> Option<Type> {
+        let reg = self.registry;
+        let mut targs = Vec::new();
+        let (params, ret) = if let Some((tparams, crate::mono::Generic::Fn(ps, ret))) = reg.generics.get(name) {
+            let mut found = HashMap::new();
+            if let Some(want) = self.wanted.get(&(e as *const Expr as usize)) {
+                bind(&Type::Fn(ps.clone(), Box::new(ret.clone())), want, reg, &mut found);
+            }
+            found.values_mut().filter(|t| **t == Type::IntLit).for_each(|t| *t = Type::I64);
+            let open = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never));
+            if let Some(p) = tparams.iter().find(|p| found.get(*p).is_none_or(open)) {
+                self.err(e.span, format!("cannot infer type parameter `{}` of `{}` here; use a closure that calls it", p, name));
+                return Some(Type::Never);
+            }
+            targs = tparams.iter().map(|p| unnamed(&found[p], reg)).collect();
+            (ps.iter().map(|p| fill(p, &found)).collect(), fill(ret, &found))
+        } else {
+            // Builtins come first, as in a call. Calling one without arguments
+            // tells what it takes; the errors that gives are dropped.
+            let errors = self.errors.len();
+            self.builtin = None;
+            let known = self.call(name, &[], e.span);
+            self.errors.truncate(errors);
+            match (self.builtin.take(), self.checked.fns.get(name)) {
+                (Some(_), _) if matches!(name, "spawn" | "join") => {
+                    self.err(e.span, format!("`{}` cannot be used as a value; call it", name));
+                    return Some(Type::Never);
+                }
+                (Some(sig), _) => sig,
+                (None, _) if matches!(name, "sqrt" | "floor" | "sin" | "cos") => (vec![Type::F64], Type::F64),
+                (None, Some(sig)) => (sig.params.clone(), sig.ret.clone()),
+                (None, None) if known != Type::Never || BUILTINS_OF_ANY_TYPE.contains(&name) => {
+                    self.err(e.span, format!("`{}` takes values of several types, so it is not a value itself; use a closure that calls it", name));
+                    return Some(Type::Never);
+                }
+                (None, None) => return None,
+            }
+        };
+        if params.iter().any(|p| matches!(p, Type::Ref(..))) {
+            self.err(e.span, format!("`{}` takes a reference, which a function value cannot; call it directly", name));
+            return Some(Type::Never);
+        }
+        let t = Type::Fn(params, Box::new(ret));
+        let mut record = vec![Type::Never, unnamed(&t, reg)];
+        record.append(&mut targs);
+        reg.found.borrow_mut().insert((self.fn_name.clone(), e.span), record);
+        Some(t)
+    }
+
     /// Checks `x?` and records what monomorphization needs to write it out.
     fn try_expr(&mut self, e: &Expr, x: &Expr) -> Type {
         let before = self.errors.len();
@@ -476,7 +544,7 @@ impl<'a> FnCtx<'a> {
         let kind = |t: &Type| match t {
             Type::App(base, ts) => ["Maybe", "Result"]
                 .into_iter()
-                .find(|k| base.strip_suffix(k).is_some_and(|m| m.ends_with("std::result::")))
+                .find(|k| is_std_enum(base, k))
                 .map(|k| (k, ts.clone())),
             _ => None,
         };
@@ -729,6 +797,9 @@ impl<'a> FnCtx<'a> {
                     if let Some((ty, _)) = self.checked.consts.get(name) {
                         return ty.clone();
                     }
+                    if let Some(t) = self.fn_value(e, name) {
+                        return t;
+                    }
                     self.err(e.span, format!("unknown variable `{}`", name));
                     Type::Never
                 }
@@ -845,6 +916,9 @@ impl<'a> FnCtx<'a> {
                 None => {
                     if let Some((ty, _)) = self.checked.consts.get(name) {
                         return ty.clone();
+                    }
+                    if let Some(t) = self.fn_value(e, name) {
+                        return t;
                     }
                     self.err(e.span, format!("unknown variable `{}`", name));
                     Type::Never
@@ -1579,6 +1653,7 @@ impl<'a> FnCtx<'a> {
     }
 
     fn string_builtin(&mut self, name: &str, args: &[Expr], span: Span, params: &[Type], ret: Type) -> Type {
+        self.builtin = Some((params.to_vec(), ret.clone()));
         if args.len() != params.len() {
             self.err(span, format!("{} expects {} argument(s), found {}", name, params.len(), args.len()));
         }
@@ -3012,6 +3087,7 @@ pub fn check(
         enums: enums.clone(),
         fns: fns.clone(),
         main_ret: Type::Unit,
+        main_fails: false,
         reports: Vec::new(),
         rewrites: HashMap::new(),
     };
@@ -3033,6 +3109,23 @@ pub fn check(
             if f.name == "main" {
                 has_main = true;
                 checked.main_ret = f.ret.clone();
+                if let Type::App(base, targs) = unnamed(&f.ret, registry) {
+                    checked.main_fails = is_std_enum(&base, "Result");
+                    let err = match &f.ret {
+                        Type::Named(n) => checked.enums.get(n).and_then(|vs| vs.iter().find(|(v, _)| v == "Err")).map(|(_, p)| p[0].clone()),
+                        _ => None,
+                    };
+                    let hidden = |t: &Type| matches!(t, Type::Fn(..) | Type::Thread) || matches!(t, Type::App(b, _) if b == "Buffer");
+                    if checked.main_fails && err.is_some_and(|t| type_contains(&t, &checked.structs, &checked.enums, &hidden)) {
+                        errors.push(CheckError { span: f.span, msg: format!("`main` cannot fail with a `{}`, which cannot be printed", targs[1]) });
+                    }
+                    if is_std_enum(&base, "Maybe") {
+                        errors.push(CheckError {
+                            span: f.span,
+                            msg: "`main` cannot return a `Maybe`: a `No` would not say what failed; return a `Result`".to_string(),
+                        });
+                    }
+                }
             }
             let mut pending_reports: Vec<ContractReport> = Vec::new();
             let mut ctx = FnCtx {
@@ -3051,6 +3144,7 @@ pub fn check(
                 fn_name: f.name.clone(),
                 registry,
                 wanted: HashMap::new(),
+                builtin: None,
                 gives: Vec::new(),
             };
             for (pname, pty) in &f.params {

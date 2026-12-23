@@ -1,0 +1,3 @@
+mod std;
+use std::result::Result;
+fn main() -> Result<(), fn(i64) -> i64> { Result::Ok(()) }

@@ -49,6 +49,27 @@ for f in tests/runtime_fail/*.kr; do
     fi
 done
 
+# A `main` that returns a `Result`: an `Err` goes to stderr with exit status 1,
+# an integer in `Ok` is the exit status. Both backends agree.
+total=$((total + 1))
+main_result_ok=1
+for arg in "7" "x" ""; do
+    case "$arg" in
+        7) want_code=7; want_err="" ;;
+        x) want_code=1; want_err="error: bad number x" ;;
+        *) want_code=1; want_err="error: no argument" ;;
+    esac
+    for mode in "" "--interp"; do
+        err=$("$BIN" run $mode tests/main/main_result.kr ${arg:+"$arg"} 2>&1 >"$TMP/main_result.out")
+        code=$?
+        if [ "$code" -ne "$want_code" ] || [ "$err" != "$want_err" ] || [ "$(cat "$TMP/main_result.out")" != "start" ]; then
+            echo "FAIL (main returning a Result, argument '$arg' $mode): exit $code, $err"
+            main_result_ok=0
+        fi
+    done
+done
+[ "$main_result_ok" -eq 1 ] || fail=$((fail + 1))
+
 # Multi-file modules: interpreter output matches the recorded file, and the C
 # backend agrees with the interpreter.
 if [ -f tests/modules/main.kr ]; then

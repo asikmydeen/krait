@@ -1239,12 +1239,8 @@ impl<'a> Interp<'a> {
                 for name in frees {
                     match env.get(&name) {
                         Some(v) => captured.push((name.clone(), v.clone())),
-                        None => match self.consts.get(&name) {
-                            Some(v) => captured.push((name.clone(), v.clone())),
-                            None => {
-                                return Err(self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name)))
-                            }
-                        },
+                        // A constant, function or enum variant: nothing to capture.
+                        None => {}
                     }
                 }
                 let id = self.next_closure;

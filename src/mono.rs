@@ -818,8 +818,35 @@ impl<'a> Mono<'a> {
         e.kind = ExprKind::Value(Box::new(Block { stmts, span }));
     }
 
+    /// Writes a function used as a value as a closure that calls it.
+    fn apply_fn_value(&mut self, e: &mut Expr) {
+        // The arguments in the closure written here share its position.
+        let ExprKind::Var(name) = &e.kind else { return };
+        if name.starts_with("__arg") {
+            return;
+        }
+        let Some([Type::Never, Type::Fn(params, ret), targs @ ..]) =
+            self.traits.inferred.get(&(self.cur_fn.clone(), e.span)).map(Vec::as_slice)
+        else {
+            return;
+        };
+        let (span, mut ret, mut targs) = (e.span, (**ret).clone(), targs.to_vec());
+        let mut params: Vec<(String, Type)> = params.iter().enumerate().map(|(i, t)| (format!("__arg{}", i), t.clone())).collect();
+        params.iter_mut().map(|(_, t)| t).chain(&mut targs).chain([&mut ret]).for_each(|t| self.mono_type(t));
+        let args = params.iter().map(|(n, _)| Expr { kind: ExprKind::Var(n.clone()), span }).collect();
+        let call = match targs.is_empty() {
+            true => ExprKind::Call(name.clone(), args),
+            false => ExprKind::GenericCall(name.clone(), targs, args),
+        };
+        let call = Expr { kind: call, span };
+        let kind = if ret == Type::Unit { StmtKind::Expr(call) } else { StmtKind::Return(Some(call)) };
+        let body = Block { stmts: vec![Stmt { kind, span }], span };
+        e.kind = ExprKind::Closure(ClosureExpr { params, ret, body, span });
+    }
+
     fn expand_expr(&mut self, e: &mut Expr) {
         self.apply_try(e);
+        self.apply_fn_value(e);
         self.apply_inferred(e);
         if let ExprKind::GenericCall(name, targs, _) = &e.kind {
             let base = name.clone();

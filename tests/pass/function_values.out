@@ -1,0 +1,14 @@
+std::result::Result<i64, String>::Ok(4) std::result::Result<i64, String>::Err(code 8)
+5 20 9
+add 13
+mul 42
+ABC 7 code 9
+12 4 4.000000 own
+Point { x: 3, y: 3 } 4
+show 1
+show 2
+200
+worker
+10 8
+18 2.000000 s
+Mode::On Mode::Off
