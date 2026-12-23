@@ -1,6 +1,10 @@
 //! Krait command line.
 
 mod ast;
+mod agent;
+mod compute;
+mod laws;
+mod lock;
 mod audit;
 mod bind;
 #[cfg(unix)]
@@ -36,6 +40,10 @@ Krait 0.1 - a fast-compiling systems language with checkable contracts
 usage:
   krait help                              show this message
   krait guide                             print the language on one page
+  krait compute FILE --map FN -o OUTPUT   compile a typed map (see compute --help)
+  krait laws FILE --require NAME          check named project laws
+  krait agent symbols|symbol|edit FILE    query and edit typed functions
+  krait lock [FILE] [--verify]            record or verify offline build inputs
   krait version                           print the version
   krait new <dir>                       create a package (krait.toml + src/main.kr)
   krait run [<file.kr>] [--no-check] [--json] [--link <lib>] [--cc-flags \"<flags>\"]
@@ -66,6 +74,13 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let cmd = args[0].clone();
+    match cmd.as_str() {
+        "compute" => return compute::run(&args[1..]),
+        "agent" => return agent::run(&args[1..]),
+        "laws" => return laws::run(&args[1..]),
+        "lock" => return lock::run(&args[1..]),
+        _ => {}
+    }
     if cmd == "help" || cmd == "--help" || cmd == "-h" {
         print!("{}", USAGE);
         return ExitCode::SUCCESS;
@@ -1157,6 +1172,10 @@ pub fn analyze(file: &str, source: Option<&str>) -> Result<Compiled, Vec<Diag>> 
 
 /// `need_main` is false for `krait test`, where test files need no `main`.
 fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Compiled, Vec<Diag>> {
+    analyze_overlay(file, source, need_main, None)
+}
+
+fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: Option<(&std::path::Path, &str)>) -> Result<Compiled, Vec<Diag>> {
     let mut diags: Vec<Diag> = Vec::new();
     let push = |diags: &mut Vec<Diag>, span: ast::Span, phase: &'static str, msg: String| {
         diags.push(Diag { file: span.file_name(file), line: span.line, col: span.col, phase, msg });
@@ -1168,7 +1187,7 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
         .map(|m| m.deps)
         .unwrap_or_default();
     let loaded = match source {
-        Some(text) => loader::load_source_with_deps(std::path::Path::new(file), text, &deps),
+        Some(text) => loader::load_overlay(std::path::Path::new(file), text, &deps, overlay),
         None => loader::load_with_deps(std::path::Path::new(file), &deps),
     };
     let mut program = match loaded {

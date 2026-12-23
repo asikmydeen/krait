@@ -1,0 +1,89 @@
+"""Offline CLI regression suite. Pass the Krait executable as argv[1]."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve()
+options = ["--adapter", 'python=a"b.py', "--tool", "generator=tool",
+           "--native", "lib.a", "--target", "aarch64-apple-darwin", "--link", "m"]
+
+
+def invoke(*args, ok=True):
+    p = subprocess.run([binary, "lock", "--json", *args], cwd=root,
+                       env=environment, capture_output=True, text=True)
+    assert (p.returncode == 0) == ok, (args, p.stdout, p.stderr)
+    result = json.loads(p.stdout)
+    assert result["ok"] == ok, result
+    return result
+
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp) / "project"
+    environment = dict(os.environ, CC="./driver", KRAIT_PATH="")
+    contents = {
+        "krait.toml": '[package]\nname = "demo"\n[dependencies]\ndep = "vendor"\n'
+                      '[link]\nlibs = "m, z"\n',
+        "src/main.kr": "mod dep;\nfn double(x: i64) -> i64 { x + x }\nfn main() {}\n",
+        "vendor/src/lib.kr": "mod inner;\n",
+        "vendor/src/inner.kr": "extern fn ceil(x: f64) -> f64;\n",
+        "driver": "#!/bin/sh\nexit 1\n",
+        "tool": "generator",
+        'a"b.py': "pass",
+        "lib.a": "x" * 56,
+    }
+    for name, text in contents.items():
+        file = root / name
+        file.parent.mkdir(exist_ok=True, parents=True)
+        file.write_text(text)
+    (root / "driver").chmod(0o755)
+    lock = root / "krait.lock"
+    result = invoke(*options)["manifest"]
+    original = lock.read_bytes()
+    assert json.loads(original) == result
+    assert result["links"] == ["m", "z", "m"]
+    assert result["externs"][0]["symbol"] == "ceil"
+    assert result["adapter_candidates"] == [{"name": "double", "params": ["i64"], "returns": "i64"}]
+    assert result["target"] == options[-3]
+    assert result["compiler"]["sha256"] == hashlib.sha256(binary.read_bytes()).hexdigest()
+    assert {s["path"] for s in result["sources"]} == {n for n in contents if n.endswith(".kr")}
+    for obj in result["sources"] + [a["file"] for a in result["artifacts"]]:
+        assert obj["sha256"] == hashlib.sha256((root / obj["path"]).read_bytes()).hexdigest()
+    invoke("--offline", "--verify", *options)
+    invoke(*options)
+    assert original == lock.read_bytes()
+    moved = Path(temp) / "moved"
+    shutil.copytree(root, moved)
+    root = moved
+    lock = root / "krait.lock"
+    invoke("--verify", *options)
+    for name, text in contents.items():
+        file = root / name
+        file.write_text(text + "\n")
+        invoke("--verify", *options, ok=False)
+        assert original == lock.read_bytes()
+        file.write_text(text)
+    invoke("--verify", *options, "--link", "other", ok=False)
+    invoke("--verify", *options, "--target", "other", ok=False)
+    invoke("--out", "src/main.kr", ok=False)
+    assert (root / "src/main.kr").read_text() == contents["src/main.kr"]
+    lock.write_bytes(original + b" ")
+    invoke("--verify", *options, ok=False)
+    lock.unlink()
+    invoke("--verify", *options, ok=False)
+    assert not lock.exists()
+    (root / "vendor/src/inner.kr").unlink()
+    invoke(*options, ok=False)
+    assert not lock.exists()
+    root = Path(temp) / "single"
+    root.mkdir()
+    environment["CC"] = str(moved / "driver")
+    (root / "app.kr").write_text("mod std;\nfn main() {}\n")
+    std = invoke("app.kr", "--out", "custom.lock")["manifest"]
+    assert any(s["path"] == "<krait>/std/mod.kr" for s in std["sources"])
+    invoke("app.kr", "--out", "custom.lock", "--verify")
+print("offline lock checks passed")

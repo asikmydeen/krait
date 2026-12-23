@@ -1,0 +1,407 @@
+[
+  {
+    "binary": "fibR",
+    "trial": 1,
+    "output": "9227465\n",
+    "wall_ms": 25.398209,
+    "cpu_ms": 23.969,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibC",
+    "trial": 1,
+    "output": "9227465\n",
+    "wall_ms": 25.224042,
+    "cpu_ms": 23.648,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibK",
+    "trial": 1,
+    "output": "9227465\n",
+    "wall_ms": 25.262416,
+    "cpu_ms": 23.632,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibC",
+    "trial": 2,
+    "output": "9227465\n",
+    "wall_ms": 24.951,
+    "cpu_ms": 23.483,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibK",
+    "trial": 2,
+    "output": "9227465\n",
+    "wall_ms": 24.874583,
+    "cpu_ms": 23.778,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibR",
+    "trial": 2,
+    "output": "9227465\n",
+    "wall_ms": 24.875792,
+    "cpu_ms": 23.860999999999997,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibK",
+    "trial": 3,
+    "output": "9227465\n",
+    "wall_ms": 23.212584,
+    "cpu_ms": 21.764,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibR",
+    "trial": 3,
+    "output": "9227465\n",
+    "wall_ms": 25.4175,
+    "cpu_ms": 23.340999999999998,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibC",
+    "trial": 3,
+    "output": "9227465\n",
+    "wall_ms": 24.92325,
+    "cpu_ms": 23.795,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibR",
+    "trial": 4,
+    "output": "9227465\n",
+    "wall_ms": 24.894875,
+    "cpu_ms": 23.778000000000002,
+    "rss_bytes": 1851392,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibK",
+    "trial": 4,
+    "output": "9227465\n",
+    "wall_ms": 22.477541,
+    "cpu_ms": 21.308999999999997,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibC",
+    "trial": 4,
+    "output": "9227465\n",
+    "wall_ms": 24.450208,
+    "cpu_ms": 23.527999999999995,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibR",
+    "trial": 5,
+    "output": "9227465\n",
+    "wall_ms": 25.011792,
+    "cpu_ms": 23.639999999999997,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibK",
+    "trial": 5,
+    "output": "9227465\n",
+    "wall_ms": 24.135125,
+    "cpu_ms": 22.838,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibC",
+    "trial": 5,
+    "output": "9227465\n",
+    "wall_ms": 24.274,
+    "cpu_ms": 23.378,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibK",
+    "trial": 6,
+    "output": "9227465\n",
+    "wall_ms": 24.241667,
+    "cpu_ms": 23.217000000000002,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibC",
+    "trial": 6,
+    "output": "9227465\n",
+    "wall_ms": 25.34875,
+    "cpu_ms": 23.507,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibR",
+    "trial": 6,
+    "output": "9227465\n",
+    "wall_ms": 24.56775,
+    "cpu_ms": 23.474,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibC",
+    "trial": 7,
+    "output": "9227465\n",
+    "wall_ms": 25.8055,
+    "cpu_ms": 23.02,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibR",
+    "trial": 7,
+    "output": "9227465\n",
+    "wall_ms": 24.582541,
+    "cpu_ms": 23.379,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibK",
+    "trial": 7,
+    "output": "9227465\n",
+    "wall_ms": 24.266542,
+    "cpu_ms": 23.266,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibR",
+    "trial": 8,
+    "output": "9227465\n",
+    "wall_ms": 24.793459,
+    "cpu_ms": 23.753999999999998,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibK",
+    "trial": 8,
+    "output": "9227465\n",
+    "wall_ms": 24.178583,
+    "cpu_ms": 22.775,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibC",
+    "trial": 8,
+    "output": "9227465\n",
+    "wall_ms": 24.601416,
+    "cpu_ms": 23.570999999999998,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibK",
+    "trial": 9,
+    "output": "9227465\n",
+    "wall_ms": 24.101917,
+    "cpu_ms": 23.153999999999996,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibR",
+    "trial": 9,
+    "output": "9227465\n",
+    "wall_ms": 24.7165,
+    "cpu_ms": 23.706999999999997,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibC",
+    "trial": 9,
+    "output": "9227465\n",
+    "wall_ms": 24.564875,
+    "cpu_ms": 23.458,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibK",
+    "trial": 10,
+    "output": "9227465\n",
+    "wall_ms": 25.097459,
+    "cpu_ms": 23.991,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibR",
+    "trial": 10,
+    "output": "9227465\n",
+    "wall_ms": 26.005833,
+    "cpu_ms": 24.019,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibC",
+    "trial": 10,
+    "output": "9227465\n",
+    "wall_ms": 24.325459,
+    "cpu_ms": 23.346,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibC",
+    "trial": 11,
+    "output": "9227465\n",
+    "wall_ms": 24.725917,
+    "cpu_ms": 23.674,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibR",
+    "trial": 11,
+    "output": "9227465\n",
+    "wall_ms": 25.057166,
+    "cpu_ms": 23.708999999999996,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibK",
+    "trial": 11,
+    "output": "9227465\n",
+    "wall_ms": 23.613667,
+    "cpu_ms": 22.59,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibC",
+    "trial": 12,
+    "output": "9227465\n",
+    "wall_ms": 24.446958,
+    "cpu_ms": 23.477999999999998,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibR",
+    "trial": 12,
+    "output": "9227465\n",
+    "wall_ms": 24.2785,
+    "cpu_ms": 23.337,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibK",
+    "trial": 12,
+    "output": "9227465\n",
+    "wall_ms": 24.994916,
+    "cpu_ms": 23.874,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibR",
+    "trial": 13,
+    "output": "9227465\n",
+    "wall_ms": 25.135,
+    "cpu_ms": 23.906,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibK",
+    "trial": 13,
+    "output": "9227465\n",
+    "wall_ms": 24.689417,
+    "cpu_ms": 23.746999999999996,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibC",
+    "trial": 13,
+    "output": "9227465\n",
+    "wall_ms": 24.996958,
+    "cpu_ms": 23.761999999999997,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibR",
+    "trial": 14,
+    "output": "9227465\n",
+    "wall_ms": 24.65725,
+    "cpu_ms": 23.547999999999995,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibK",
+    "trial": 14,
+    "output": "9227465\n",
+    "wall_ms": 24.237584,
+    "cpu_ms": 23.146,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  },
+  {
+    "binary": "fibC",
+    "trial": 14,
+    "output": "9227465\n",
+    "wall_ms": 24.67,
+    "cpu_ms": 23.726,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibR",
+    "trial": 15,
+    "output": "9227465\n",
+    "wall_ms": 25.301542,
+    "cpu_ms": 24.049999999999997,
+    "rss_bytes": 1867776,
+    "file_bytes": 472408
+  },
+  {
+    "binary": "fibC",
+    "trial": 15,
+    "output": "9227465\n",
+    "wall_ms": 24.272042,
+    "cpu_ms": 23.274,
+    "rss_bytes": 1654784,
+    "file_bytes": 33448
+  },
+  {
+    "binary": "fibK",
+    "trial": 15,
+    "output": "9227465\n",
+    "wall_ms": 24.340333,
+    "cpu_ms": 23.333,
+    "rss_bytes": 1703936,
+    "file_bytes": 34456
+  }
+]

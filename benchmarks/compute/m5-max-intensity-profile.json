@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "platform": "macOS-27.3-arm64-arm-64bit",
+  "source": "examples/compute/pixels.kr",
+  "map": "intensity",
+  "certificate_sha256": "1aa6b272319820c90a009a0171502b193003076a7acd16238b7e311d6db2e368",
+  "median_ns": [
+    [
+      4096,
+      {
+        "serial": 3291.0,
+        "cpu": 3937.5,
+        "metal": 437646.0
+      }
+    ],
+    [
+      65536,
+      {
+        "cpu": 19041.5,
+        "metal": 211896.0,
+        "serial": 8750.0
+      }
+    ],
+    [
+      262144,
+      {
+        "cpu": 64437.0,
+        "serial": 16625.0,
+        "metal": 317042.0
+      }
+    ],
+    [
+      1048576,
+      {
+        "cpu": 98250.0,
+        "serial": 64062.5,
+        "metal": 860125.5
+      }
+    ]
+  ],
+  "rounds": 30,
+  "flags": [
+    "--backend",
+    "auto",
+    "--workers",
+    "18",
+    "--max-elements",
+    "1048576",
+    "--cpu-min",
+    "1048577"
+  ]
+}

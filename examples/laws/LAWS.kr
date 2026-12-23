@@ -1,0 +1,14 @@
+mod numbers;
+
+fn floor_zero(x: i64) -> i64
+    ensures { result >= 0 }
+{
+    return numbers::clamp(x);
+}
+
+fn keep_positive(x: i64) -> i64
+    requires { x > 0 }
+    ensures { result == x }
+{
+    return numbers::clamp(x);
+}

@@ -1,0 +1,15 @@
+const assert = require('node:assert/strict');
+const {mapInto} = require(process.argv[2]);
+const src = Uint32Array.of(0, 0x12345678, 0xffffffff, 0x100);
+const dst = new Uint32Array(6).fill(42);
+assert.throws(() => mapInto(src, dst.subarray(0, 3)), /capacity/);
+assert.throws(() => mapInto(src, src), /overlap/);
+assert.throws(() => mapInto(src, new Int32Array(4)), TypeError);
+assert.throws(() => mapInto(new Uint32Array(new SharedArrayBuffer(16)), dst), TypeError);
+mapInto(src, dst.subarray(1));
+assert.deepEqual([...dst], [42, 0, 7396, 65025, 1, 42]);
+mapInto(new Uint32Array(), new Uint32Array());
+assert.throws(() => mapInto(dst, dst.slice()), /limit/);
+const detached = new Uint32Array(4);
+structuredClone(detached.buffer, {transfer: [detached.buffer]});
+assert.throws(() => mapInto(detached, dst), TypeError);

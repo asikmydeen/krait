@@ -1,0 +1,9 @@
+fn clamp(x: i64) -> i64
+    ensures { result >= 0 }
+    ensures { x <= 0 || result == x }
+{
+    if x < 0 {
+        return 0;
+    }
+    return x;
+}

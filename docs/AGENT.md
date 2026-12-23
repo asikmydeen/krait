@@ -13,6 +13,10 @@ For anyone (or any model) about to write Krait. `krait guide` prints this page.
     krait check f.kr --no-traps --require-contracts --allow-effects print   demand more
     krait contracts f.kr --json which contracts are proved, which are checked at run time
     krait proofs f.kr           the facts each proof rests on; -o and --verify for evidence
+    krait laws LAWS.kr --require NAME --json   verify named project laws
+    krait agent symbols f.kr    typed root symbols and revision for agent edit
+    krait compute --help        compile independent u32 kernels for CPU or Metal
+    krait lock --verify         compare a package with its offline input lock
     krait fmt f.kr --write      format
 
 Exit status: 0 fine, 1 did not compile, 2 run-time error.

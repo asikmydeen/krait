@@ -1,0 +1,23 @@
+// Packed pixels. Green is a single byte, so the square always fits u32.
+fn green(pixel: u32) -> u32 {
+    return (pixel >> 8) & 255;
+}
+
+fn intensity(pixel: u32) -> u32 {
+    let value: u32 = (pixel >> 8) & 255;
+    return value * value;
+}
+
+fn invert_byte(value: u32) -> u32 {
+    return 255 - (value & 255);
+}
+
+// Nonlinear intensity transform. The largest intermediate is 65520^2 + 13.
+fn tone(x: u32) -> u32 {
+    let v: u32 = x % 65521;
+    return v * v + 13;
+}
+
+fn blend(a: u32, b: u32) -> u32 {
+    return ((a & 255) + (b & 255)) / 2;
+}

@@ -127,6 +127,17 @@ pub fn load_source_with_deps(
     root_src: &str,
     deps: &[(String, PathBuf)],
 ) -> Result<Program, Vec<LoadError>> {
+    load_overlay(root, root_src, deps, None)
+}
+
+/// Check a dependent root against a proposed edit without publishing the edit.
+/// The path of the proposed module must already be canonical.
+pub fn load_overlay(
+    root: &Path,
+    root_src: &str,
+    deps: &[(String, PathBuf)],
+    overlay: Option<(&Path, &str)>,
+) -> Result<Program, Vec<LoadError>> {
     let mut errors = Vec::new();
     let mut units: Vec<Unit> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -134,11 +145,14 @@ pub fn load_source_with_deps(
 
     while let Some((path, prefix)) = queue.pop() {
         let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let replacement = overlay.filter(|(p, _)| *p == canonical);
         if !seen.insert(canonical) {
             continue;
         }
         let src = if path == root {
             root_src.to_string()
+        } else if let Some((_, text)) = replacement {
+            text.to_string()
         } else {
             match read_module(&path) {
             Ok(s) => s,

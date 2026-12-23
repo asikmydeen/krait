@@ -90,6 +90,17 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
 
 ## Documentation
 
+### Project laws, agent edits and parallel compute
+
+Use [project laws](docs/LAWS.md) to check named claims and
+[agent edits](docs/AGENT_EDITS.md) to check a proposed body before writing it.
+[Offline locks](docs/LOCK.md) record the source and host inputs.
+The opt-in [compute compiler](docs/COMPUTE.md) builds independent integer
+maps, paired maps, sums and scans for CPU and Apple Metal.
+See [host adapters](docs/COMPUTE_HOSTS.md) for C, C++, Rust, Python and Node.js.
+
+### Reference
+
 | Document | What it covers |
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | Installing Krait on Linux, macOS and Windows (installers, release assets, building from source) |

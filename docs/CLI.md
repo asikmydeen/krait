@@ -1,12 +1,17 @@
 # Krait command line reference
 
-`krait` is a single binary with no runtime dependencies. Building a native
-binary shells out to a C compiler (see `CC` below); everything else is
-self-contained.
+`krait` is a single binary. Native builds use a C compiler. Optional
+device backends also require the platform SDK and a compatible device.
+See [compute](COMPUTE.md), [project laws](LAWS.md), [agent edits](AGENT_EDITS.md)
+and [offline locks](LOCK.md) for their flags and examples.
 
 ```
 krait help                              show the usage message
 krait version                           print the version (krait 0.1.2)
+krait compute FILE --map NAME -o FILE   compile an independent data-parallel map
+krait laws LAWS.kr --require NAME       verify project claims
+krait agent symbols FILE                inspect editable symbols
+krait lock [FILE] [--verify]            generate or verify an offline input manifest
 
 krait new <dir>                       create a package (krait.toml + src/main.kr)
 krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]
@@ -28,8 +33,9 @@ krait lsp                             start the language server on stdio
 
 ## Choosing the file
 
-Every command except `new`, `help`, `version`, `lsp` and `bind` takes an
-optional Krait source file.
+The ordinary build, check, run and test commands accept an optional source
+file. Compute and agent queries require an explicit path. Laws defaults to
+LAWS.kr. Lock also accepts a package directory.
 
 - If a file is given, it is compiled together with every module it reaches.
 - If no file is given, `krait` searches upward from the current directory for

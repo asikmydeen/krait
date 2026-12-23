@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "platform": "macOS-27.3-arm64-arm-64bit",
+  "source": "examples/compute/pixels.kr",
+  "map": "tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone,tone",
+  "certificate_sha256": "da3ccb5e05f42e41d0bb4e5b1e16346621e36b8ab396ee23aea08f4fd76f1f22",
+  "median_ns": [
+    [
+      4096,
+      {
+        "serial": 102603.5,
+        "cpu": 101916.5,
+        "metal": 570937.5
+      }
+    ],
+    [
+      65536,
+      {
+        "cpu": 435500.0,
+        "metal": 705458.5,
+        "serial": 1552208.5
+      }
+    ],
+    [
+      262144,
+      {
+        "cpu": 804520.5,
+        "serial": 6590500.0,
+        "metal": 908479.5
+      }
+    ],
+    [
+      1048576,
+      {
+        "cpu": 3022229.5,
+        "serial": 25266812.0,
+        "metal": 1926312.5
+      }
+    ]
+  ],
+  "rounds": 30,
+  "flags": [
+    "--backend",
+    "auto",
+    "--workers",
+    "18",
+    "--max-elements",
+    "1048576",
+    "--cpu-min",
+    "65536",
+    "--metal-min",
+    "1048576"
+  ]
+}
