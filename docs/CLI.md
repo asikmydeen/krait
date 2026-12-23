@@ -182,14 +182,17 @@ Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
 
 ### `krait check --watch [<file.kr>] [--max-checks N] [--json]`
 
-Re-checks the file whenever it changes. Prints a line per check on stderr:
+Checks again whenever something the check looked at changes: the file, its modules, a
+place where a missing module could appear, `krait.toml`. Each check does what `krait
+check` does with the same options, `--no-traps`, `--allow-effects`, `--require-proved`
+and `--require-contracts` included, and prints the same on stdout. On stderr:
 
 ```
 [krait watch] checked file.kr in 0.08 ms (ok)
 [krait watch] edit-to-diagnostic: 7.57 ms
 ```
 
-`--max-checks N` exits after N checks (used by the test suite).
+`--max-checks N` exits after N checks, with the status of the last one.
 
 ### `krait contracts [<file.kr>] [--json]`
 

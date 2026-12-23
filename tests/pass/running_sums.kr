@@ -1,0 +1,74 @@
+// Sums and counts over a loop: the bound of each is found and proved, so no
+// addition here is checked at run time (see "running sums" in tests/run.sh).
+
+fn bytes(b: &Buffer<u8>) -> i64
+    ensures { result >= 0 }
+{
+    let mut total = 0;
+    for i in 0..buffer_len(b) {
+        total += buffer_get(b, i) as i64;
+    }
+    total
+}
+
+fn downwards(b: &Buffer<i16>) -> i64 {
+    let mut t = 0;
+    let mut even = 0;
+    let mut i = buffer_len(b);
+    while i > 0 {
+        i -= 1;
+        if i % 2 == 0 {
+            t -= buffer_get(b, i) as i64;
+            even += 1;
+        }
+    }
+    t + even
+}
+
+fn steps(n: i64) -> i64
+    requires { n >= 0 && n < 1000 }
+    ensures { result <= 2 * n + 4 }
+{
+    let mut t = 0;
+    let mut i = 0;
+    while i < n {
+        t += 6;
+        i += 3;
+    }
+    t
+}
+
+fn count(s: str, c: u8) -> i64
+    ensures { result >= 0 }
+{
+    let mut n = 0;
+    let mut balance = 0;
+    for i in 0..str_len(s) {
+        if str_byte(s, i) == c {
+            n += 1;
+            balance += 2;
+        } else {
+            balance -= 1;
+        }
+    }
+    println(balance);
+    n
+}
+
+fn positive(v: &[i32; 5]) -> i64 {
+    let mut t = 0;
+    for i in 0..5 {
+        if v[i] < 0 {
+            continue;
+        }
+        t = v[i] as i64 + t;
+    }
+    t
+}
+
+fn main() {
+    let b = buffer_filled(10, 200 as u8);
+    println(bytes(&b), downwards(&buffer_filled(5, 3 as i16)));
+    println(steps(10), count("abcab", 97));
+    println(positive(&[5, -7, 2147483647, 1, 0]));
+}

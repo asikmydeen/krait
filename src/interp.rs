@@ -806,6 +806,7 @@ impl<'a> Interp<'a> {
     #[inline]
     fn coerce(&self, v: Value, ty: &Type, span: Span) -> Result<Value, RuntimeError> {
         match (v, ty) {
+            (Value::Int(n), Type::F32) => Ok(Value::Float(n as f32 as f64)),
             (Value::Int(n), t) if t.is_float() => Ok(Value::Float(n as f64)),
             (v, Type::Unit) => Ok(v),
             (v, t) if matches!(t, Type::Str) => match v {
@@ -1541,6 +1542,8 @@ impl<'a> Interp<'a> {
     fn cast(&self, v: Value, ty: &Type, span: Span) -> Result<Value, RuntimeError> {
         match ty {
             t if t.is_float() => match v {
+                Value::Int(n) if *t == Type::F32 => Ok(Value::Float(n as f32 as f64)),
+                Value::Float(x) if *t == Type::F32 => Ok(Value::Float(x as f32 as f64)),
                 Value::Int(n) => Ok(Value::Float(n as f64)),
                 Value::Float(x) => Ok(Value::Float(x)),
                 other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),

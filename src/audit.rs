@@ -177,7 +177,8 @@ fn effect_of(name: &str) -> Option<&'static str> {
         "clock_gettime" | "gettimeofday" | "mach_absolute_time" | "usleep" | "syscall" | "getpid" => "time",
         // `exit` is how a helper reports that memory ran out.
         // On what one of the above opened, or on nothing but memory.
-        "fclose" | "fread" | "closedir" | "readdir" | "pclose" | "pthread_join" | "mach_timebase_info" | "malloc"
+        "fclose" | "fread" | "closedir" | "readdir" | "pclose" | "pthread_join" | "pthread_detach" | "pthread_self" | "pthread_equal"
+        | "pthread_mutex_init" | "pthread_mutex_destroy" | "pthread_mutex_lock" | "pthread_mutex_unlock" | "mach_timebase_info" | "malloc"
         | "calloc" | "realloc" | "free" | "memcmp" | "memcpy" | "memmove" | "memset" | "snprintf" | "strcmp" | "strdup" | "strerror"
         | "strlen" | "strtoll" | "strtod" | "fmod" | "sqrt" | "floor" | "sin" | "cos" | "pow" | "fabs" | "isnan" | "isfinite"
         | "S_ISDIR" | "S_ISREG" | "WIFEXITED" | "WEXITSTATUS" | "INT64_C" | "sizeof" | "if" | "while" | "for" | "switch" | "return" | "case"

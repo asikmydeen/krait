@@ -473,6 +473,11 @@ diagnostics; targets.
   makes the compiler offer its own checker wrong facts. When you change `proof.rs`,
   also break it on purpose and see that this, `cargo test` or
   `tests/proofs_must_trap.kr` notices.
+- **`tests/watch_test.py`**: `check --watch` prints what `check` prints, for every policy
+  and kind of change.
+- **`tests/f32_model.py`**: random `f32` arithmetic against Python, bit for bit.
+- **`tests/library/retain_host.c`**: calls that fail in many ways, thousands of times;
+  the bytes in use must not grow.
 - **`tests/race_fuzz.py`**: random programs with threads or `--parallel` loops over
   shared storage, against the interpreter and under ThreadSanitizer.
 - **`tests/prove_fuzz.py`**: generates random functions with contracts, reads

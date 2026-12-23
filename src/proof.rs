@@ -26,6 +26,10 @@ type Names = BTreeSet<String>;
 
 pub type Sym = usize;
 
+/// No text or buffer has more elements: processes do not have more memory to
+/// address. `krait_span` refuses a longer one from outside.
+pub const LONGEST: i128 = 1 << 47;
+
 /// `constant + sum of factor * symbol`, by ascending symbol, without zero factors.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Lin {
@@ -1029,8 +1033,17 @@ impl<'a> Kernel<'a, '_> {
             ("len", [a], _) => {
                 return match self.type_of(a) {
                     Some(Type::Array(_, n)) => Val::Int(Lin::int(n as i128)),
+                    Some(Type::Str | Type::String) => Val::Int(self.fresh("len", 0, LONGEST)),
                     _ => Val::Int(self.fresh("len", 0, MAX)),
                 };
+            }
+            ("buffer_len" | "str_len", [_], _) => return Val::Int(self.fresh("len", 0, LONGEST)),
+            ("str_byte", [_, _], _) => return Val::Int(self.fresh("byte", 0, 255)),
+            ("buffer_get", [b, _], _) => {
+                return match self.type_of(b) {
+                    Some(Type::App(name, el)) if name == "Buffer" && el.len() == 1 => self.any("element", Some(&el[0])),
+                    _ => Val::Other,
+                }
             }
             ("abs", _, [Val::Int(x)]) => {
                 let (lo, hi) = (self.lower(x), self.upper(x));

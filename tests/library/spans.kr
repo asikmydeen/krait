@@ -22,6 +22,12 @@ fn scale(xs: &mut Buffer<f64>, by: f64) {
     while i < buffer_len(xs) { buffer_set(xs, i, buffer_get(xs, i) * by); i += 1; }
 }
 
+fn halves(xs: &mut Buffer<f32>) -> Buffer<f32> {
+    for i in 0..buffer_len(xs) { buffer_set(xs, i, buffer_get(xs, i) / 2 as f32); }
+    let out = buffer_filled(2, buffer_get(xs, 0));
+    out
+}
+
 // These keep a reference or replace the buffer, so they work on a copy.
 fn keeps(b: &Buffer<u8>) -> i64 { let k = Kept { b: b }; buffer_set(k.b, 0, 9); buffer_get(k.b, 0) as i64 }
 fn echo(b: &Buffer<u8>) -> Buffer<u8> { b }

@@ -45,3 +45,27 @@ fn fails(rounds: i64, zero: i64) -> i64 {
     join(t);
     bad
 }
+
+fn slowly(b: &Buffer<i64>, ms: i64) -> i64 {
+    sleep_ms(ms);
+    let mine = buffer_filled(100, 1);
+    add(b) + buffer_len(mine)
+}
+
+/// Nobody joins the threads. When the call fails they still run, and read what it
+/// had allocated.
+fn leaves(ms: i64, zero: i64) -> i64 {
+    for i in 0..3 {
+        let own = buffer_filled(1000, i);
+        let other = own;
+        spawn(|| {
+            let mine = buffer_filled(1000, 1);
+            spawn(|| {
+                assert(slowly(&mine, ms) == 1100, "what the inner thread reads");
+            });
+            assert(slowly(&other, ms) == 1000 * i + 100, "what the thread reads");
+        });
+    }
+    let more = buffer_filled(1000, 1);
+    1 / zero + buffer_len(more)
+}

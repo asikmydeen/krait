@@ -182,6 +182,8 @@ fn main() -> ExitCode {
 
     let src = match std::fs::read_to_string(&file) {
         Ok(s) => s,
+        // The loader reports this one as JSON.
+        Err(_) if json && cmd == "check" => String::new(),
         Err(e) => {
             eprintln!("error: cannot read {}: {}", file, e);
             return ExitCode::from(1);
@@ -265,19 +267,6 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    // A watch daemon re-runs the whole front end on every change.
-    if cmd == "check" && args.iter().any(|a| a == "--watch") {
-        let max_checks: Option<usize> =
-            flag_value(&args, "--max-checks").and_then(|v| v.parse().ok());
-        return watch_check(&file, json, max_checks);
-    }
-
-    #[allow(unused_mut)]
-    let Compiled { program, mut checked } = match compile_as(&file, json, cmd != "test" && !flags.iter().any(|f| f == "--lib")) {
-        Ok(c) => c,
-        Err(code) => return code,
-    };
-
     let policies = match Policies::read(&args) {
         Ok(p) => p,
         Err(e) => {
@@ -285,8 +274,32 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let need_main = cmd != "test" && !flags.iter().any(|f| f == "--lib");
+    if cmd == "check" {
+        let max_checks = match flag_value(&args, "--max-checks").map(|v| v.parse::<usize>()) {
+            None if args.iter().any(|a| a == "--max-checks") => Err(()),
+            None => Ok(None),
+            Some(Ok(n)) if n > 0 => Ok(Some(n)),
+            Some(_) => Err(()),
+        };
+        let Ok(max_checks) = max_checks else {
+            eprintln!("error: --max-checks needs a number above 0");
+            return ExitCode::from(2);
+        };
+        if args.iter().any(|a| a == "--watch") {
+            return watch_check(&file, json, need_main, &policies, max_checks);
+        }
+        return if check_once(&file, json, need_main, &policies) { ExitCode::SUCCESS } else { ExitCode::from(1) };
+    }
+
+    #[allow(unused_mut)]
+    let Compiled { program, mut checked } = match compile_as(&file, json, need_main) {
+        Ok(c) => c,
+        Err(code) => return code,
+    };
+
     let mut audited = None;
-    if cmd == "audit" || (cmd == "check" || cmd == "build") && (policies.no_traps || policies.effects.is_some()) {
+    if cmd == "audit" || cmd == "build" && policies.need_audit() {
         match audit_program(&file, &program, &checked) {
             Ok(a) => audited = Some(a),
             Err(e) => {
@@ -295,14 +308,8 @@ fn main() -> ExitCode {
             }
         }
     }
-    if cmd == "check" || cmd == "build" {
-        let broken = policies.enforce(&file, json, &program, &checked, audited.as_ref());
-        if broken > 0 {
-            if cmd == "check" {
-                print_summary(&file, json, "rejected", &program, &checked, audited.as_ref(), policies.any());
-            }
-            return ExitCode::from(1);
-        }
+    if cmd == "build" && policies.enforce(&file, json, &program, &checked, audited.as_ref()) > 0 {
+        return ExitCode::from(1);
     }
 
     match cmd.as_str() {
@@ -383,10 +390,6 @@ fn main() -> ExitCode {
                     ExitCode::from(3)
                 }
             }
-        }
-        "check" => {
-            print_summary(&file, json, "ok", &program, &checked, audited.as_ref(), policies.any());
-            ExitCode::SUCCESS
         }
         "audit" => {
             let found = audited.as_ref().expect("made above");
@@ -841,7 +844,11 @@ impl Policies {
     }
 
     fn any(&self) -> bool {
-        self.require_proved || self.require_contracts || self.no_traps || self.effects.is_some()
+        self.require_proved || self.require_contracts || self.need_audit()
+    }
+
+    fn need_audit(&self) -> bool {
+        self.no_traps || self.effects.is_some()
     }
 
     /// Reports everything that breaks a policy; the result is how many things did.
@@ -1256,37 +1263,42 @@ fn compile_as(file: &str, json: bool, need_main: bool) -> Result<Compiled, ExitC
     }
 }
 
-
-/// Re-checks the file whenever it changes. Full re-checking is cheap enough
-/// that no incremental analysis is needed; the daemon only removes process
-/// startup and module reloading from the edit loop.
-fn watch_check(file: &str, json: bool, max_checks: Option<usize>) -> ExitCode {
-    let stamp = || {
-        std::fs::metadata(file)
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .zip(std::fs::metadata(file).ok().map(|m| m.len()))
-    };
-    let mut checks = 0usize;
-    loop {
-        if checks > 0 {
-            if let Ok(d) = std::fs::metadata(file)
-                .and_then(|m| m.modified())
-                .and_then(|mtime| std::time::SystemTime::now().duration_since(mtime).map_err(std::io::Error::other))
-            {
-                eprintln!("[krait watch] edit-to-diagnostic: {:.2} ms", d.as_secs_f64() * 1000.0);
+/// `krait check`: reports every error and everything that breaks a policy, then
+/// the summary. This is the only place that decides whether a check passed.
+fn check_once(file: &str, json: bool, need_main: bool, policies: &Policies) -> bool {
+    let Ok(Compiled { program, checked }) = compile_as(file, json, need_main) else { return false };
+    let mut audited = None;
+    if policies.need_audit() {
+        match audit_program(file, &program, &checked) {
+            Ok(a) => audited = Some(a),
+            Err(e) => {
+                emit(json, file, 0, 0, "codegen", &e);
+                return false;
             }
         }
+    }
+    let ok = policies.enforce(file, json, &program, &checked, audited.as_ref()) == 0;
+    print_summary(file, json, if ok { "ok" } else { "rejected" }, &program, &checked, audited.as_ref(), policies.any());
+    ok
+}
+
+/// Runs `check_once` again whenever a file changes that the last check looked
+/// at: the program, its modules, places where a module could have been, and
+/// `krait.toml`. Full re-checking is cheap enough that no incremental analysis
+/// is needed.
+fn watch_check(file: &str, json: bool, need_main: bool, policies: &Policies, max_checks: Option<usize>) -> ExitCode {
+    let mut checks = 0usize;
+    let mut changed: Option<std::time::SystemTime> = None;
+    loop {
         let t0 = std::time::Instant::now();
-        let ok = match analyze(file, None) {
-            Ok(_) => true,
-            Err(diags) => {
-                for d in &diags {
-                    emit(json, &d.file, d.line, d.col, d.phase, &d.msg);
-                }
-                false
-            }
-        };
+        // The file itself, also when it cannot be read.
+        loader::seen::start();
+        loader::seen::note(std::path::Path::new(file));
+        let ok = check_once(file, json, need_main, policies);
+        let files = loader::seen::take();
+        if let Some(d) = changed.and_then(|at| at.elapsed().ok()) {
+            eprintln!("[krait watch] edit-to-diagnostic: {:.2} ms", d.as_secs_f64() * 1000.0);
+        }
         eprintln!(
             "[krait watch] checked {} in {:.2} ms ({})",
             file,
@@ -1294,18 +1306,15 @@ fn watch_check(file: &str, json: bool, max_checks: Option<usize>) -> ExitCode {
             if ok { "ok" } else { "errors" }
         );
         checks += 1;
-        if let Some(max) = max_checks {
-            if checks >= max {
-                return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
-            }
+        if max_checks.is_some_and(|max| checks >= max) {
+            return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
         }
-        // Wait for the file to change.
-        let last = stamp();
-        loop {
+        changed = loop {
+            if let Some((path, _)) = files.iter().find(|(path, stamp)| loader::seen::stamp(path) != *stamp) {
+                // A deleted file has no time of its own.
+                break Some(loader::seen::stamp(path).map_or_else(std::time::SystemTime::now, |s| s.0));
+            }
             std::thread::sleep(std::time::Duration::from_millis(20));
-            if stamp() != last {
-                break;
-            }
-        }
+        };
     }
 }

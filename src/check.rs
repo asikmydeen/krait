@@ -158,6 +158,8 @@ pub enum Rewrite {
     /// A literal inside a larger literal that takes its type from the context,
     /// such as `[1, 2]` for a `[u8; 2]`.
     Cast(Type),
+    /// A question about a type, which has its answer now.
+    Answer(bool),
 }
 
 #[derive(Clone)]
@@ -226,7 +228,7 @@ fn is_std_enum(base: &str, name: &str) -> bool {
 /// Every function that needs no declaration.
 pub const BUILTINS: &[&str] = &[
     "abs", "arg", "arg_count", "assert", "buffer_empty", "buffer_filled", "buffer_get", "buffer_len",
-    "buffer_ptr", "buffer_set", "clock_ms", "cos", "create_dir", "cstr_from", "cstr_from_string", "env",
+    "buffer_owns", "buffer_ptr", "buffer_set", "clock_ms", "cos", "create_dir", "cstr_from", "cstr_from_string", "env",
     "exec", "exec_status", "file_append", "file_exists", "file_read", "file_size", "file_write",
     "float_to_str", "floor", "format", "int_to_str", "is_dir", "is_file", "join", "len", "list_dir", "max",
     "min", "monotonic_ms", "null_ptr", "pow", "print", "println", "process_id", "ptr_is_null", "ptr_offset",
@@ -237,7 +239,7 @@ pub const BUILTINS: &[&str] = &[
 ];
 
 const BUILTINS_OF_ANY_TYPE: &[&str] =
-    &["print", "println", "len", "pow", "abs", "min", "max", "format", "buffer_filled", "buffer_empty", "buffer_len", "buffer_get", "buffer_set", "buffer_ptr"];
+    &["print", "println", "len", "pow", "abs", "min", "max", "format", "buffer_filled", "buffer_empty", "buffer_len", "buffer_owns", "buffer_get", "buffer_set", "buffer_ptr"];
 
 /// Matches a generic declaration's type against a concrete one.
 fn bind(p: &Type, t: &Type, reg: &crate::mono::TraitRegistry, out: &mut HashMap<String, Type>) {
@@ -711,8 +713,11 @@ impl<'a> FnCtx<'a> {
     }
 
     /// Records arithmetic whose result must be checked against a type narrower
-    /// than the 64-bit integers it is computed in.
+    /// than the 64-bit integers it is computed in, and rounds that of `f32`s.
     fn note_narrow(&mut self, e: &Expr, t: &Type) {
+        if *t == Type::F32 {
+            self.rewrites.insert(e as *const Expr as usize, Rewrite::Cast(Type::F32));
+        }
         if t.is_integer() && !matches!(t, Type::I64 | Type::IntLit) {
             self.rewrites.insert(e as *const Expr as usize, Rewrite::Check(t.clone()));
         }
@@ -1068,6 +1073,18 @@ impl<'a> FnCtx<'a> {
             }
             ExprKind::Call(name, args) => {
                 let t = self.call(name, args, e.span);
+                if name == "buffer_owns" && t == Type::Bool {
+                    // Both backends see the answer instead of the question.
+                    let of = match &args[0].kind {
+                        ExprKind::Borrow(place, _) => self.place_expr(place),
+                        _ => self.place_expr(&args[0]),
+                    };
+                    let yes = type_contains(&of, &self.checked.structs, &self.checked.enums, &|t| match t {
+                        Type::App(name, _) => name != "Buffer" || *t != of,
+                        t => matches!(t, Type::String | Type::CStr | Type::Fn(..) | Type::Dyn(_)),
+                    });
+                    self.rewrites.insert(e as *const Expr as usize, Rewrite::Answer(yes));
+                }
                 if name == "abs" && self.lookup(name).is_none() {
                     // -128i8 has no positive counterpart.
                     self.note_narrow(e, &t);
@@ -1561,7 +1578,7 @@ impl<'a> FnCtx<'a> {
                 // Fits a buffer of any type.
                 return Type::App("Buffer".to_string(), vec![Type::Never]);
             }
-            "buffer_filled" | "buffer_len" | "buffer_get" | "buffer_set" => {
+            "buffer_filled" | "buffer_len" | "buffer_owns" | "buffer_get" | "buffer_set" => {
                 return self.buffer_builtin(name, args, span)
             }
             "env" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
@@ -1670,7 +1687,7 @@ impl<'a> FnCtx<'a> {
                 }
                 Type::App("Buffer".to_string(), vec![elem])
             }
-            "buffer_len" | "buffer_get" | "buffer_set" => {
+            "buffer_len" | "buffer_owns" | "buffer_get" | "buffer_set" => {
                 let want = if name == "buffer_set" { 3 } else if name == "buffer_get" { 2 } else { 1 };
                 if args.len() != want {
                     self.err(span, format!("{} expects {} argument(s)", name, want));
@@ -1696,6 +1713,7 @@ impl<'a> FnCtx<'a> {
                 };
                 match name {
                     "buffer_len" => Type::I64,
+                    "buffer_owns" => Type::Bool,
                     "buffer_get" => {
                         let i = self.expr(&args[1]);
                         self.unify(&i, &Type::I64, args[1].span, "buffer index");
@@ -1723,7 +1741,7 @@ impl<'a> FnCtx<'a> {
             self.err(span, format!("{} expects {} argument(s), found {}", name, params.len(), args.len()));
         }
         let consumes: &[usize] = match name {
-            "str_push" => &[0],
+            "str_push" | "join" => &[0],
             "str_concat" => &[0, 1],
             _ => &[],
         };
@@ -2938,6 +2956,7 @@ fn rewrite_expr(e: &mut Expr, rw: &HashMap<usize, Rewrite>) {
         e.kind = match r {
             Rewrite::Check(t) => ExprKind::Check(inner, t.clone()),
             Rewrite::Cast(t) => ExprKind::Cast(inner, t.clone()),
+            Rewrite::Answer(yes) => ExprKind::Bool(*yes),
         };
     }
 }
@@ -3937,8 +3956,10 @@ pub fn fit_const_value(v: &ConstValue, ty: &Type) -> Result<ConstValue, String> 
         };
     }
     match (ty, v) {
-        (Type::F32 | Type::F64, ConstValue::Int(n)) => Ok(ConstValue::Float(*n as f64)),
-        (Type::F32 | Type::F64, ConstValue::Float(x)) => Ok(ConstValue::Float(*x)),
+        (Type::F32, ConstValue::Int(n)) => Ok(ConstValue::Float(*n as f32 as f64)),
+        (Type::F32, ConstValue::Float(x)) => Ok(ConstValue::Float(*x as f32 as f64)),
+        (Type::F64, ConstValue::Int(n)) => Ok(ConstValue::Float(*n as f64)),
+        (Type::F64, ConstValue::Float(x)) => Ok(ConstValue::Float(*x)),
         (Type::Bool, ConstValue::Bool(b)) => Ok(ConstValue::Bool(*b)),
         (Type::Str, ConstValue::Str(s)) => Ok(ConstValue::Str(s.clone())),
         (_, other) => Err(format!("value {:?} does not match type `{}`", other, ty)),

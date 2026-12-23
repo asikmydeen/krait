@@ -34,7 +34,7 @@ default. That means Krait inherits the C compiler's optimizations (inlining,
 register allocation, vectorization) for free, and the generated C maps Krait
 values directly to C values:
 
-- integers and floats -> `int64_t`/`uint64_t`/`double` (no boxing)
+- integers and floats -> `int64_t`/`uint64_t`/`float`/`double` (no boxing)
 - structs/arrays -> C structs (value semantics = C struct assignment)
 - enums -> tag + union
 - `Vec<T>` -> struct with a heap `Buffer<T>`
@@ -67,6 +67,13 @@ it ever overflowed).
 
 `--no-check` removes checks (and adds `-fwrapv` so signed overflow wraps
 instead of being undefined); it is for benchmarks and trusted input only.
+
+What is left of the checks in the five workloads of `benchmarks/audit`: a sum over a
+loop (`total += b[i] as i64`) is bounded by the rounds so far, which is proved, so it
+needs no overflow check and the C compiler can vectorize it. `fib` takes about 1.4
+times as long as C, and as long as C that checks its additions: without checks a C
+compiler adds in another order and saves half of the calls, but then an overflow
+would not be found where it happens.
 
 ### Semantic optimizations a C compiler cannot do
 

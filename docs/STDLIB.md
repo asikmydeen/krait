@@ -375,6 +375,7 @@ Integers print as signed or unsigned according to their type.
 |---|---|
 | `buffer_filled(n, seed) -> Buffer<T>` | heap array of `n` copies of `seed`; element type is the seed's type |
 | `buffer_len(b) -> i64` | element count |
+| `buffer_owns(b) -> bool` | whether elements of this type own memory, such as `String`s; known at compile time |
 | `buffer_get(b, i) -> T` | read; bounds-checked |
 | `buffer_set(b, i, x)` | write; bounds-checked |
 | `buffer_ptr(b) -> Ptr` | pointer to the first element (native only); `i8`..`u32` elements have their C layout, `u8` is one byte |

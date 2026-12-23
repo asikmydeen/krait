@@ -54,7 +54,6 @@ than a machine-checked proof, and it is the honest description.
 - **`u64` stops at `i64::MAX`** in both backends: a larger value traps, and one
   returned by an `extern fn` is a run-time error. A larger value in a `u64`
   field of an `extern struct` is read as negative.
-- **`f32` is computed in double precision** and rounded only at the C ABI.
 - **Heap memory is reference-counted**: named values and expression temporaries
   are dropped deterministically at scope exit, on assignment and on return,
   including temporaries on the right-hand side of `&&`/`||`.

@@ -1,0 +1,55 @@
+// `clear` gives back what the elements own, and keeps storage of plain values.
+mod std;
+
+use std::vec::Vec;
+
+struct Point {
+    x: i64,
+    y: f64,
+}
+
+struct Named {
+    p: Point,
+    name: String,
+}
+
+enum Shape {
+    Dot,
+    Many(Vec<Point>),
+}
+
+fn refill<T>(v: &mut Vec<T>, first: T) {
+    v.push(first);
+    for i in 0..4 {
+        v.push(v.get(0));
+    }
+    let x = v.get(3);
+    println(v.len(), v.capacity());
+    v.clear();
+    println(v.len(), v.capacity(), v.is_empty());
+    v.push(x);
+    println(v.len(), v.capacity());
+}
+
+fn main() {
+    let mut a: Vec<i64> = std::vec::empty();
+    refill(&mut a, 7);
+    println(a[0]);
+    let mut b: Vec<Point> = std::vec::empty();
+    refill(&mut b, Point { x: 1, y: 2.0 });
+    let mut c: Vec<String> = std::vec::empty();
+    refill(&mut c, str_from("text"));
+    println(c[0]);
+    let mut d: Vec<Named> = std::vec::empty();
+    refill(&mut d, Named { p: Point { x: 1, y: 2.0 }, name: str_from("n") });
+    println(d[0].name);
+    let mut e: Vec<Shape> = std::vec::empty();
+    refill(&mut e, Shape::Dot);
+    let mut f: Vec<Vec<i64>> = std::vec::empty();
+    refill(&mut f, std::vec::empty());
+    let mut g: Vec<[i64; 2]> = std::vec::empty();
+    refill(&mut g, [1, 2]);
+    let mut never: Vec<String> = std::vec::empty();
+    never.clear();
+    println(never.len(), buffer_owns(buffer_filled(1, 1.5)));
+}

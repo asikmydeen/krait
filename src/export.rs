@@ -66,7 +66,7 @@ enum Access {
 
 /// A number that is stored the way C stores it.
 fn element(t: &Type) -> bool {
-    matches!(t, Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32 | Type::F64)
+    matches!(t, Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32 | Type::F32 | Type::F64)
 }
 
 fn buffer_of(t: &Type) -> Option<&Type> {
@@ -94,7 +94,7 @@ fn result_span(t: &Type) -> Option<(Type, bool)> {
         return Some((e.clone(), false));
     }
     let Type::Named(n) = t else { return None };
-    [Type::I8, Type::I16, Type::I32, Type::I64, Type::U8, Type::U16, Type::U32, Type::F64]
+    [Type::I8, Type::I16, Type::I32, Type::I64, Type::U8, Type::U16, Type::U32, Type::F32, Type::F64]
         .into_iter()
         .find(|e| *n == format!("std::vec::Vec<{}>", e))
         .map(|e| (e, true))
@@ -111,6 +111,7 @@ fn py_codes(t: &Type) -> (&'static str, &'static str) {
         Type::U8 => ("B", "Bc"),
         Type::U16 => ("H", "H"),
         Type::U32 => ("I", "IL"),
+        Type::F32 => ("f", "f"),
         _ => ("d", "d"),
     }
 }
@@ -145,7 +146,7 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
          KRAIT_EXPORT void {0}_free(void* p) {{ free(p); }}\n\
          static char* krait_give(const char* p, int64_t n) {{ char* out = malloc((size_t)n + 1); if (!out) krait_no_memory(); if (n) memcpy(out, p, (size_t)n); out[n] = 0; return out; }}\n\
          static inline void krait_span(const void* p, int64_t n, size_t size, const char* fn, const char* name, int at) {{\n\
-         \x20   const char* why = n < 0 ? \"a negative length\" : n > INT64_MAX / 16 ? \"too many elements\" : !p && n ? \"no memory but a length\" : (uintptr_t)p % size ? \"unaligned memory\" : NULL;\n\
+         \x20   const char* why = n < 0 ? \"a negative length\" : n > (int64_t)1 << 47 ? \"too many elements\" : !p && n ? \"no memory but a length\" : (uintptr_t)p % size ? \"unaligned memory\" : NULL;\n\
          \x20   if (why) {{ char msg[160]; snprintf(msg, sizeof msg, \"`%s` was given %s\", name, why); krait_fail(\"bounds\", fn, msg, at); }}\n\
          }}\n\
          static krait_str krait_take(const char* s) {{ krait_str v; v.ptr = s ? s : \"\"; v.len = (int64_t)strlen(v.ptr); return v; }}\n",
@@ -231,8 +232,9 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
                 },
             })
             .collect();
-        // Before the call, after it, and once more when it failed.
-        let (mut before, mut after, mut cleanup, mut held) = (String::new(), String::new(), String::new(), String::new());
+        // Before the call and after it. What a failed call leaves is freed with
+        // everything else it allocated.
+        let (mut before, mut after) = (String::new(), String::new());
         for (i, (n, t)) in f.params.iter().enumerate() {
             let Some(Pass::Span(e, access)) = param(t) else { continue };
             let (ct, m, at) = (types(&e).unwrap().0, mangle(&e.to_string()), f.span.code());
@@ -254,9 +256,8 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
             match access {
                 Access::Own => {}
                 Access::Read => {
-                    held.push_str(&format!("void* volatile h{i} = NULL; "));
-                    before.push_str(&format!("h{i} = s{i}.data; "));
-                    cleanup.push_str(&format!("krait_hdr_drop(h{i}); "));
+                    before.push_str(&format!("void* h{i} = s{i}.data; "));
+                    after.push_str(&format!("krait_hdr_drop(h{i}); "));
                 }
                 Access::Write => {
                     let msg = format!("`{}` was replaced by a buffer of another length, which does not fit the caller's memory", n);
@@ -285,11 +286,20 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
             _ => (format!("out = {};", call), "out"),
         };
         let body = format!("{}{} {}", before, body, after);
-        let slot = if given.is_some() { "if (count) *count = 0; ".to_string() } else { String::new() }
-            + &held
-            + &if fail.is_empty() { String::new() } else { format!("{} volatile out = 0; ", ret) };
+        let slot = if fail.is_empty() { String::new() } else { format!("{} volatile out = 0; ", ret) };
+        // What `after` finds may stop the call when there is a result already.
+        let mut undo = String::new();
+        if text || given.is_some() {
+            undo.push_str("free((void*)out); ");
+        }
+        if !fail.is_empty() {
+            undo.push_str("out = 0; ");
+        }
+        if given.is_some() {
+            undo.push_str("if (count) *count = 0; ");
+        }
         c.push_str(&format!(
-            "KRAIT_EXPORT {ret} {lib}_{name}({list}) {{\n    {slot}jmp_buf here; jmp_buf* outer = krait_catch;\n    krait_failed = 0;\n    if (_setjmp(here) == 0) {{ krait_catch = &here; {body} }}\n    krait_catch = outer;\n    {cleanup}return {fail};\n}}\n",
+            "KRAIT_EXPORT {ret} {lib}_{name}({list}) {{\n    {slot}jmp_buf here; jmp_buf* outer = krait_catch;\n    krait_call record; krait_call* before = krait_now; krait_call* call = krait_call_begin(&record);\n    bool volatile failed = false;\n    krait_now = call;\n    if (_setjmp(here) == 0) {{ krait_catch = &here; {body} }}\n    else {{ failed = true; {undo}}}\n    krait_catch = outer;\n    krait_now = before;\n    krait_failed = failed;\n    krait_call_leave(call, failed);\n    return {fail};\n}}\n",
             name = own
         ));
 

@@ -1,0 +1,71 @@
+// Every way for a call to fail while it holds memory. The hosts check that none of
+// it stays behind.
+mod std;
+use std::vec::Vec;
+
+struct Tree {
+    name: String,
+    kids: Vec<Tree>,
+}
+
+fn tree(depth: i64) -> Tree {
+    let mut kids: Vec<Tree> = std::vec::empty();
+    if depth > 0 {
+        for i in 0..3 {
+            kids.push(tree(depth - 1));
+        }
+    }
+    Tree { name: format("node {}", [int_to_str(depth)]), kids: kids }
+}
+
+fn at(b: &Buffer<i64>, i: i64) -> i64 {
+    buffer_get(b, i)
+}
+
+/// The example of the audit.
+fn read_at(i: i64) -> i64 {
+    let b = buffer_filled(131072, 42);
+    buffer_get(b, i)
+}
+
+/// Fails in the middle of a tree, a closure and a string.
+fn nested(i: i64) -> i64 {
+    let t = tree(4);
+    let b = buffer_filled(1000, 7);
+    let label = str_concat(str_from("x"), t.name);
+    let f = |k: i64| -> i64 { len(label) + at(&b, k) };
+    f(i) + t.kids.len()
+}
+
+fn parse(s: String) -> i64 {
+    let whole = str_push(str_from("a number, one hopes: "), s);
+    str_parse_int(s) + len(whole)
+}
+
+fn keep(b: Buffer<i64>) -> Buffer<i64> {
+    b
+}
+
+/// Works on a copy, since a reference to the buffer escapes into `kept`.
+fn change(b: &mut Buffer<i64>, i: i64) {
+    let kept = b;
+    buffer_set(b, 0, 1);
+    buffer_set(b, i, buffer_get(kept, 0));
+}
+
+/// The result exists when the call finds that `b` no longer fits.
+fn replace(b: &mut Buffer<i64>, n: i64) -> String {
+    b = buffer_filled(n, 5);
+    str_from("a result that has been copied for the caller already")
+}
+
+fn give(n: i64) -> Buffer<i64> {
+    let b = buffer_filled(1000, 1);
+    buffer_set(b, n, 2);
+    b
+}
+
+fn file(path: str) -> i64 {
+    let before = buffer_filled(5000, 1);
+    len(file_read(path)) + buffer_get(before, 0)
+}

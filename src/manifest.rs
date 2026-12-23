@@ -41,6 +41,7 @@ pub fn find(start: &Path) -> Option<PathBuf> {
     };
     loop {
         let candidate = dir.join("krait.toml");
+        crate::loader::seen::note(&candidate);
         if candidate.is_file() {
             return Some(candidate);
         }

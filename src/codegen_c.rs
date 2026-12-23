@@ -123,7 +123,8 @@ impl TypeRegistry {
             // interpreter and native code compute the same values.
             Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::U8 | Type::U16 | Type::U32 | Type::U64
             | Type::IntLit | Type::Never => "int64_t".to_string(),
-            Type::F32 | Type::F64 => "double".to_string(),
+            Type::F32 => "float".to_string(),
+            Type::F64 => "double".to_string(),
             Type::Bool => "bool".to_string(),
             Type::Str => "krait_str".to_string(),
             Type::CStr => "krait_cstring".to_string(),
@@ -623,8 +624,12 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          \x20   if (hi <= lo) return lo;\n\
          \x20   return lo + (int64_t)(state % (uint64_t)(hi - lo));\n\
          }\n\
-         static void* krait_hdr_alloc(int64_t bytes) {\n\
-         \x20   krait_hdr* h = (krait_hdr*)malloc(sizeof(krait_hdr) + (size_t)bytes);\n\
+",
+    );
+    s.push_str(CALLS);
+    s.push_str(
+        "static void* krait_hdr_alloc(int64_t bytes) {\n\
+         \x20   krait_hdr* h = (krait_hdr*)krait_malloc(sizeof(krait_hdr) + (size_t)bytes);\n\
          \x20   if (!h) krait_no_memory();\n\
          \x20   h->rc = 1;\n\
          \x20   return (void*)(h + 1);\n\
@@ -636,7 +641,7 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          static void krait_hdr_drop(void* data) {\n\
          \x20   if (!data) return;\n\
          \x20   krait_hdr* h = ((krait_hdr*)data) - 1;\n\
-         \x20   if (KRAIT_RC_DEC(h)) free(h);\n\
+         \x20   if (KRAIT_RC_DEC(h)) krait_free(h);\n\
          }\n\
          typedef struct { char* ptr; } krait_cstring;\n\
          static int krait_str_cmp(krait_str a, krait_str b) {\n\
@@ -860,14 +865,14 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   return krait_string_from(s.ptr + a, b - a);\n\
          }\n\
          static int64_t krait_string_parse_int(krait_str s, const char* fn, int line) {\n\
-         \x20   char* buf = (char*)malloc((size_t)s.len + 1);\n\
+         \x20   char* buf = (char*)krait_malloc((size_t)s.len + 1);\n\
          \x20   if (!buf) krait_no_memory();\n\
          \x20   krait_copy(buf, s.ptr, (size_t)s.len); buf[s.len] = 0;\n\
          \x20   char* end = NULL;\n\
          \x20   long long v = strtoll(buf, &end, 10);\n\
          \x20   int ok = end != buf;\n\
          \x20   for (char* q = end; q && *q; q++) if (!krait_ws(*q)) ok = 0;\n\
-         \x20   free(buf);\n\
+         \x20   krait_free(buf);\n\
          \x20   if (!ok) {\n\
          \x20       char msg[256];\n\
          \x20       snprintf(msg, sizeof msg, \"cannot parse `%.*s` as an integer\", (int)(s.len > 200 ? 200 : s.len), s.ptr);\n\
@@ -900,7 +905,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   return s;\n\
          }\n\
          static char* krait_cmd(krait_str cmd) {\n\
-         \x20   char* p = (char*)malloc((size_t)cmd.len + 1);\n\
+         \x20   char* p = (char*)krait_malloc((size_t)cmd.len + 1);\n\
          \x20   if (!p) krait_no_memory();\n\
          \x20   krait_copy(p, cmd.ptr, (size_t)cmd.len);\n\
          \x20   p[cmd.len] = 0;\n\
@@ -909,7 +914,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static krait_string krait_exec(krait_str cmd) {\n\
          \x20   char* p = krait_cmd(cmd);\n\
          \x20   FILE* f = popen(p, \"r\");\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   if (!f) return krait_string_new();\n\
          \x20   krait_string s = krait_string_new();\n\
          \x20   char buf[65536];\n\
@@ -921,7 +926,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static int64_t krait_exec_status(krait_str cmd) {\n\
          \x20   char* p = krait_cmd(cmd);\n\
          \x20   int rc = system(p);\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   if (rc == -1) return -1;\n\
          \x20   return (int64_t)WEXITSTATUS(rc);\n\
          }\n\
@@ -933,12 +938,12 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   return s;\n\
          }\n\
          static krait_string krait_env_var(krait_str name) {\n\
-         \x20   char* p = (char*)malloc((size_t)name.len + 1);\n\
+         \x20   char* p = (char*)krait_malloc((size_t)name.len + 1);\n\
          \x20   if (!p) krait_no_memory();\n\
          \x20   krait_copy(p, name.ptr, (size_t)name.len);\n\
          \x20   p[name.len] = 0;\n\
          \x20   const char* v = getenv(p);\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   if (!v) return krait_string_new();\n\
          \x20   return krait_string_from(v, (int64_t)strlen(v));\n\
          }\n\
@@ -955,7 +960,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   return s;\n\
          }\n\
          static char* krait_cstr(krait_str s) {\n\
-         \x20   char* p = (char*)malloc((size_t)s.len + 1);\n\
+         \x20   char* p = (char*)krait_malloc((size_t)s.len + 1);\n\
          \x20   if (!p) krait_no_memory();\n\
          \x20   krait_copy(p, s.ptr, (size_t)s.len); p[s.len] = 0;\n\
          \x20   return p;\n\
@@ -969,7 +974,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   char* p = krait_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"rb\");\n\
          \x20   if (!f) krait_file_fail(path, fn, line);\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   krait_string s = krait_string_new();\n\
          \x20   char buf[65536];\n\
          \x20   size_t n;\n\
@@ -980,7 +985,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static bool krait_file_write(krait_str path, krait_str contents) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"wb\");\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   if (!f) return false;\n\
          \x20   bool ok = krait_write(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
          \x20   fclose(f);\n\
@@ -989,7 +994,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static bool krait_file_exists(krait_str path) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"rb\");\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   if (!f) return false;\n\
          \x20   fclose(f);\n\
          \x20   return true;\n\
@@ -997,16 +1002,17 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static krait_string krait_list_dir(krait_str path) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   DIR* d = opendir(p);\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   krait_string out = krait_string_new();\n\
          \x20   if (!d) return out;\n\
          \x20   size_t cap = 16, n = 0;\n\
-         \x20   char** names = (char**)malloc(cap * sizeof(char*));\n\
+         \x20   char** names = (char**)krait_malloc(cap * sizeof(char*));\n\
+         \x20   if (!names) krait_no_memory();\n\
          \x20   struct dirent* ent;\n\
          \x20   while ((ent = readdir(d)) != NULL) {\n\
          \x20       if (strcmp(ent->d_name, \".\") == 0 || strcmp(ent->d_name, \"..\") == 0) continue;\n\
-         \x20       if (n == cap) { cap *= 2; names = (char**)realloc(names, cap * sizeof(char*)); }\n\
-         \x20       names[n] = strdup(ent->d_name);\n\
+         \x20       if (n == cap) { cap *= 2; char** more = (char**)krait_malloc(cap * sizeof(char*)); if (!more) krait_no_memory(); memcpy(more, names, n * sizeof(char*)); krait_free(names); names = more; }\n\
+         \x20       names[n] = krait_cstr((krait_str){ ent->d_name, (int64_t)strlen(ent->d_name) });\n\
          \x20       n++;\n\
          \x20   }\n\
          \x20   closedir(d);\n\
@@ -1019,16 +1025,16 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   for (size_t x = 0; x < n; x++) {\n\
          \x20       if (x > 0) out = krait_string_push(out, \"\\n\", 1);\n\
          \x20       out = krait_string_push(out, names[x], (int64_t)strlen(names[x]));\n\
-         \x20       free(names[x]);\n\
+         \x20       krait_free(names[x]);\n\
          \x20   }\n\
-         \x20   free(names);\n\
+         \x20   krait_free(names);\n\
          \x20   return out;\n\
          }\n\
          static int64_t krait_file_size(krait_str path) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   struct stat st;\n\
          \x20   int rc = stat(p, &st);\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   if (rc != 0) return -1;\n\
          \x20   return (int64_t)st.st_size;\n\
          }\n\
@@ -1036,32 +1042,32 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   char* p = krait_cstr(path);\n\
          \x20   struct stat st;\n\
          \x20   int rc = stat(p, &st);\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   return rc == 0 && S_ISREG(st.st_mode);\n\
          }\n\
          static bool krait_is_dir(krait_str path) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   struct stat st;\n\
          \x20   int rc = stat(p, &st);\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   return rc == 0 && S_ISDIR(st.st_mode);\n\
          }\n\
          static bool krait_remove_file(krait_str path) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   int rc = remove(p);\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   return rc == 0;\n\
          }\n\
          static bool krait_create_dir(krait_str path) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   int rc = mkdir(p, 0755);\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   return rc == 0;\n\
          }\n\
          static bool krait_file_append(krait_str path, krait_str contents) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"ab\");\n\
-         \x20   free(p);\n\
+         \x20   krait_free(p);\n\
          \x20   if (!f) return false;\n\
          \x20   bool ok = krait_write(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
          \x20   fclose(f);\n\
@@ -1219,33 +1225,169 @@ static void krait_report(const char* kind, const char* fn, const char* msg, int 
 }
 "#;
 
+/// Memory of a library belongs to the call that allocated it, so that a call
+/// that fails, and leaves its frames without dropping anything, gives it all
+/// back. A thread may still be using some of it: the last one out frees it.
+const CALLS: &str = r#"#ifdef KRAIT_LIBRARY
+typedef struct krait_block { struct krait_block *prev, *next; struct krait_call* call; } krait_block;
+typedef struct krait_call {
+    krait_block blocks; /* the ends of a ring */
+    int64_t running;    /* the call itself, and its threads */
+    bool failed;
+#ifdef KRAIT_ATOMIC_RC
+    pthread_mutex_t lock;
+    struct krait_spawned* threads; /* not joined yet */
+#endif
+} krait_call;
+static _Thread_local krait_call* krait_now;
+#ifdef KRAIT_ATOMIC_RC
+typedef struct krait_spawned { struct krait_spawned* next; krait_call* call; pthread_t t, lender; bool lends; } krait_spawned;
+#define KRAIT_LOCK(c) ((void)pthread_mutex_lock(&(c)->lock))
+#define KRAIT_UNLOCK(c) ((void)pthread_mutex_unlock(&(c)->lock))
+#else
+#define KRAIT_LOCK(c) ((void)0)
+#define KRAIT_UNLOCK(c) ((void)0)
+#endif
+/* Without threads a call ends last, so its record can be in its frame. */
+static krait_call* krait_call_begin(krait_call* c) {
+#ifdef KRAIT_ATOMIC_RC
+    c = (krait_call*)malloc(sizeof *c);
+    if (!c) return NULL;
+    pthread_mutex_init(&c->lock, NULL);
+    c->threads = NULL;
+#endif
+    c->blocks.prev = c->blocks.next = &c->blocks;
+    c->running = 1;
+    c->failed = false;
+    return c;
+}
+static void krait_call_gone(krait_call* c) {
+#ifdef KRAIT_ATOMIC_RC
+    pthread_mutex_destroy(&c->lock);
+    free(c);
+#else
+    (void)c;
+#endif
+}
+static void* krait_malloc(size_t n) {
+    krait_block* b = (krait_block*)malloc(sizeof *b + n);
+    if (!b) return NULL;
+    krait_call* c = b->call = krait_now;
+    if (c) {
+        KRAIT_LOCK(c);
+        b->prev = &c->blocks;
+        b->next = c->blocks.next;
+        b->next->prev = b;
+        c->blocks.next = b;
+        KRAIT_UNLOCK(c);
+    }
+    return b + 1;
+}
+static void krait_free(void* p) {
+    if (!p) return;
+    krait_block* b = (krait_block*)p - 1;
+    krait_call* c = b->call;
+    if (c) {
+        KRAIT_LOCK(c);
+        b->prev->next = b->next;
+        b->next->prev = b->prev;
+        bool last = c->running == 0 && c->blocks.next == &c->blocks;
+        KRAIT_UNLOCK(c);
+        if (last) krait_call_gone(c);
+    }
+    free(b);
+}
+static void krait_call_leave(krait_call* c, bool failed) {
+    if (!c) return;
+    krait_block* rest = NULL;
+    KRAIT_LOCK(c);
+    if (failed) c->failed = true;
+    bool last = --c->running == 0;
+    if (last && c->failed && c->blocks.next != &c->blocks) {
+        rest = c->blocks.next;
+        c->blocks.prev->next = NULL;
+        c->blocks.prev = c->blocks.next = &c->blocks;
+    }
+#ifndef KRAIT_ATOMIC_RC
+    /* Something that outlives its call must not point to the record. */
+    if (last) for (krait_block* b = c->blocks.next; b != &c->blocks; b = b->next) b->call = NULL;
+#endif
+    bool gone = last && c->blocks.next == &c->blocks;
+#ifdef KRAIT_ATOMIC_RC
+    krait_spawned* ended = last ? c->threads : NULL;
+    if (last) c->threads = NULL;
+#endif
+    KRAIT_UNLOCK(c);
+#ifdef KRAIT_ATOMIC_RC
+    /* Nobody has the handles of these any more, and they have all left. */
+    while (ended) {
+        krait_spawned* next = ended->next;
+        if (pthread_equal(ended->t, pthread_self())) pthread_detach(ended->t);
+        else pthread_join(ended->t, NULL);
+        free(ended);
+        ended = next;
+    }
+#endif
+    while (rest) {
+        krait_block* next = rest->next;
+        free(rest);
+        rest = next;
+    }
+    if (gone) krait_call_gone(c);
+}
+#ifdef KRAIT_ATOMIC_RC
+static krait_call* krait_call_enter(void) {
+    krait_call* c = krait_now;
+    if (c) {
+        KRAIT_LOCK(c);
+        c->running++;
+        KRAIT_UNLOCK(c);
+    }
+    return c;
+}
+#endif
+#else
+#define krait_malloc(n) malloc(n)
+#define krait_free(p) free(p)
+#endif
+"#;
+
 /// A failed call into a library leaves its frames, so it first waits for the
 /// threads that hold references into them.
 const LENT_THREADS: &str = r#"
 #ifdef KRAIT_LIBRARY
-typedef struct krait_lent { pthread_t t; bool done; struct krait_lent* next; } krait_lent;
-static _Thread_local krait_lent* krait_lents;
-static krait_thread krait_lend(pthread_t t) {
-    krait_lent* l = (krait_lent*)malloc(sizeof *l);
-    if (!l) { pthread_join(t, NULL); krait_no_memory(); }
-    *l = (krait_lent){ t, false, krait_lents };
-    krait_lents = l;
-    return (krait_thread)(uintptr_t)l | 1;
+/* The new thread waits for the lock before it leaves, so it is in the list by then. */
+static krait_thread krait_spawned_new(krait_spawned* s, bool lends) {
+    krait_call* c = s->call;
+    s->lends = lends;
+    s->lender = pthread_self();
+    s->next = c->threads;
+    c->threads = s;
+    KRAIT_UNLOCK(c);
+    return (krait_thread)(uintptr_t)s | 1;
 }
-static void krait_lent_join(krait_lent* l) {
-    if (l->done) return;
-    pthread_join(l->t, NULL);
-    krait_lent** at = &krait_lents;
-    while (*at != l) at = &(*at)->next;
-    *at = l->next;
-    free(l);
+static void krait_spawned_join(krait_spawned* s) {
+    /* A copy of a handle may be joined a second time. */
+    krait_call* c = krait_now;
+    KRAIT_LOCK(c);
+    krait_spawned** at = &c->threads;
+    while (*at && *at != s) at = &(*at)->next;
+    bool here = *at != NULL;
+    if (here) *at = s->next;
+    KRAIT_UNLOCK(c);
+    if (!here) return;
+    pthread_join(s->t, NULL);
+    free(s);
 }
 static void krait_settle(void) {
-    while (krait_lents) {
-        krait_lent* l = krait_lents;
-        krait_lents = l->next;
-        pthread_join(l->t, NULL);
-        l->done = true;
+    krait_call* c = krait_now;
+    while (c) {
+        KRAIT_LOCK(c);
+        krait_spawned* s = c->threads;
+        while (s && !(s->lends && pthread_equal(s->lender, pthread_self()))) s = s->next;
+        KRAIT_UNLOCK(c);
+        if (!s) return;
+        krait_spawned_join(s);
     }
 }
 #undef KRAIT_SETTLE
@@ -1912,7 +2054,7 @@ impl<'a> CGen<'a> {
             }
         }
         if to.is_float() && from.is_integer() {
-            return format!("((double)({}))", code);
+            return format!("(({})({}))", if *to == Type::F32 { "float" } else { "double" }, code);
         }
         code
     }
@@ -3074,7 +3216,9 @@ impl<'a> CGen<'a> {
                 let from = self.type_of(inner);
                 let c = self.expr(inner, Some(ty))?;
                 if ty.is_float() {
-                    if from.is_integer() {
+                    if *ty == Type::F32 {
+                        format!("((float)({}))", c)
+                    } else if from.is_integer() {
                         format!("((double)({}))", c)
                     } else {
                         c
@@ -4154,30 +4298,51 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             let mut code = String::new();
             code.push_str("typedef struct { ");
             code.push_str(&ct);
-            code.push_str(" c; } krait_thread_box;\n");
+            code.push_str(" c;\n#ifdef KRAIT_LIBRARY\n    krait_call* call;\n#endif\n} krait_thread_box;\n");
             code.push_str("static void* krait_thread_start(void* arg) {\n");
             code.push_str("    krait_thread_box* b = (krait_thread_box*)arg;\n");
+            code.push_str("#ifdef KRAIT_LIBRARY\n    krait_now = b->call;\n#endif\n");
             code.push_str(&format!("    {}(b->c);\n", call));
             if !drop.is_empty() {
                 code.push_str(&format!("    {}(&b->c);\n", drop));
             }
-            code.push_str("    free(b);\n    return NULL;\n}\n");
+            code.push_str("    krait_free(b);\n#ifdef KRAIT_LIBRARY\n    krait_call_leave(krait_now, false);\n#endif\n    return NULL;\n}\n");
             code.push_str(&format!("static krait_thread {}({} c, bool lends) {{\n", name, ct));
-            code.push_str("    krait_thread_box* b = (krait_thread_box*)malloc(sizeof(krait_thread_box));\n");
+            code.push_str("    krait_thread_box* b = (krait_thread_box*)krait_malloc(sizeof(krait_thread_box));\n");
             code.push_str("    if (!b) krait_no_memory();\n");
-            code.push_str("    b->c = c;\n");
-            code.push_str("    pthread_t th;\n");
-            code.push_str("    if (pthread_create(&th, NULL, krait_thread_start, b) != 0) {\n");
-            if !drop.is_empty() {
-                code.push_str(&format!("        {}(&b->c);\n", drop));
-            }
-            code.push_str("        free(b);\n");
-            code.push_str("        krait_fail(\"unsupported\", \"spawn\", \"cannot start thread\", 0);\n");
-            code.push_str("    }\n");
-            code.push_str("#ifdef KRAIT_LIBRARY\n    if (lends && krait_catch) return krait_lend(th);\n#endif\n    (void)lends;\n");
-            code.push_str("    return (krait_thread)(uintptr_t)th;\n}\n");
+            code.push_str("    b->c = c;\n#ifdef KRAIT_LIBRARY\n    b->call = krait_call_enter();\n#endif\n");
+            let undo = if drop.is_empty() { String::new() } else { format!("{}(&b->c); ", drop) };
+            let _ = write!(
+                code,
+                r#"#ifdef KRAIT_LIBRARY
+    if (b->call) {{
+        krait_spawned* s = (krait_spawned*)malloc(sizeof *s);
+        bool ok = false;
+        if (s) {{
+            s->call = b->call;
+            KRAIT_LOCK(s->call);
+            ok = pthread_create(&s->t, NULL, krait_thread_start, b) == 0;
+            if (ok) return krait_spawned_new(s, lends);
+            KRAIT_UNLOCK(s->call);
+            free(s);
+        }}
+        {undo}krait_free(b);
+        krait_call_leave(krait_now, false);
+        krait_fail("unsupported", "spawn", "cannot start thread", 0);
+    }}
+#endif
+    (void)lends;
+    pthread_t th;
+    if (pthread_create(&th, NULL, krait_thread_start, b) != 0) {{
+        {undo}krait_free(b);
+        krait_fail("unsupported", "spawn", "cannot start thread", 0);
+    }}
+    return (krait_thread)(uintptr_t)th;
+}}
+"#
+            );
             code.push_str("static void krait_thread_join(krait_thread t) {\n");
-            code.push_str("#ifdef KRAIT_LIBRARY\n    if (t & 1) { krait_lent_join((krait_lent*)(t - 1)); return; }\n#endif\n");
+            code.push_str("#ifdef KRAIT_LIBRARY\n    if (t & 1) { krait_spawned_join((krait_spawned*)(t - 1)); return; }\n#endif\n");
             code.push_str("    pthread_t th = (pthread_t)t;\n");
             code.push_str("    pthread_join(th, NULL);\n}\n");
             self.closures.push_str(&code);
@@ -4383,7 +4548,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             });
         }
         let _ = writeln!(pre, "static void* krait_env_new_{}({}) {{", id, env_params.join(", "));
-        let _ = writeln!(pre, "    {}* e = ({}*)malloc(sizeof({}));", env_name, env_name, env_name);
+        let _ = writeln!(pre, "    {}* e = ({}*)krait_malloc(sizeof({}));", env_name, env_name, env_name);
         pre.push_str("    if (!e) krait_no_memory();\n");
         pre.push_str("    e->hdr.rc = 1;\n");
         for (n, t) in &caps {
@@ -4438,7 +4603,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 }
             }
         }
-        pre.push_str("    free(e);\n}\n");
+        pre.push_str("    krait_free(e);\n}\n");
 
         // The closure function itself.
         let ret_c = self.reg.ctype(&cl.ret);
@@ -5664,7 +5829,7 @@ impl<'a> CGen<'a> {
                 if let Some(ed) = elem_drop {
                     let _ = writeln!(body, "        for (int64_t i = 0; i < v->len; i++) {}(&v->data[i]);", ed);
                 }
-                body.push_str("        free(h);\n    }\n");
+                body.push_str("        krait_free(h);\n    }\n");
                 body.push_str("    v->data = NULL;\n    v->len = 0;\n}\n");
             }
             Type::Dyn(trait_name) => {

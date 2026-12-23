@@ -43,8 +43,11 @@ geo.area(-1, 4)     # raises geo.KraitError: contract in `area`: ...
   Others are listed as notes, or are an error with `--strict-exports`. Functions
   of modules stay inside. `main` is optional. In C, `area` is `geo_area`.
 - A run-time error does not end the host. The C function returns zero and
-  `geo_error()` gives the message; it is NULL after a call that worked. Memory
-  the failed call had allocated is not freed.
+  `geo_error()` gives the message; it is NULL after a call that worked.
+- A call owns the memory it allocates. When it fails, all of it is freed before the
+  call returns, or, if threads it started still run, when the last of them ends.
+  Not included is what the program got from C itself: a database handle, a file, a
+  Python object. Close those before an operation that may fail.
 - C frees returned strings with `geo_free`; the Python module does it itself.
 - Text ends at the first NUL. Pass bytes as `&Buffer<u8>`.
 - A failed call waits for the threads it lent something to, before it returns.
@@ -53,7 +56,7 @@ geo.area(-1, 4)     # raises geo.KraitError: contract in `area`: ...
 
 ### Buffers
 
-A `Buffer` of `i8`..`i64`, `u8`..`u32` or `f64` crosses as a pointer and a count:
+A `Buffer` of `i8`..`i64`, `u8`..`u32`, `f32` or `f64` crosses as a pointer and a count:
 
 | Krait | C | Python |
 |---|---|---|

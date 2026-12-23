@@ -12,6 +12,8 @@ print(list(xs), spans.squares(4), spans.squares(0), spans.echo(b"x\0y"), spans.k
 ints = array.array("i", [1, 2])
 spans.replaces(ints, 2)
 print(list(ints), spans.takes(array.array("H", [65535])))
+fs = array.array("f", [0.1, 3])
+print(spans.halves(fs) == array.array("f", [0.05, 0.05]), fs == array.array("f", [0.05, 1.5]))
 for call in (
     lambda: spans.copy(b"abc", bytearray(2)),
     lambda: spans.copy(b"abc", b"abc"),

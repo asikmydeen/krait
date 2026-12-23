@@ -51,6 +51,7 @@ str_mut_method E_BORROW
 str_outlives_string E_TYPE_MISMATCH
 stray_tail E_SYNTAX
 thread_hidden_storage E_THREAD
+thread_joined_twice E_MOVED_VALUE
 trait_bound E_MONO
 try_error_type E_TYPE_MISMATCH
 try_in_contract E_SYNTAX

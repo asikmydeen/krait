@@ -447,7 +447,7 @@ pub struct LocalTypes {
     pub values: HashMap<usize, Type>,
 }
 
-const BUILTINS: [&str; 5] = ["len", "abs", "min", "max", "str_len"];
+const BUILTINS: [&str; 8] = ["len", "abs", "min", "max", "str_len", "str_byte", "buffer_len", "buffer_get"];
 
 #[derive(Clone, Default)]
 struct State {
@@ -753,6 +753,8 @@ struct Ctx<'a> {
     invariant_errors: Vec<(Span, String)>,
     call_obligations: Vec<CallObligation>,
     guesses: HashMap<(usize, bool), Vec<Guess>>,
+    /// For each `x += e`, by address: what `e` can be.
+    added: HashMap<usize, Interval>,
     /// One entry per enclosing loop.
     loops: Vec<LoopExits>,
     /// One entry per enclosing `ExprKind::Value`: what its branches gave.
@@ -845,6 +847,7 @@ pub fn analyze(
         invariant_errors: Vec::new(),
         call_obligations: Vec::new(),
         guesses: HashMap::new(),
+        added: HashMap::new(),
         loops: Vec::new(),
         gives: Vec::new(),
         locals,
@@ -958,6 +961,12 @@ impl Analyzer {
                         Some(Interval { lo: Bound::Int(0), hi: Bound::PosInf })
                     }
                 }
+                ("buffer_len" | "str_len", 1) => Some(Interval { lo: Bound::Int(0), hi: Bound::Int(crate::proof::LONGEST as i64) }),
+                ("str_byte", 2) => Some(Interval { lo: Bound::Int(0), hi: Bound::Int(255) }),
+                ("buffer_get", 2) => match type_of_expr(&args[0], st)? {
+                    Type::App(name, el) if name == "Buffer" && el.len() == 1 && el[0].is_integer() => Some(Interval::of_type(&el[0])),
+                    _ => None,
+                },
                 ("abs", 1) => {
                     let a = self.eval(&args[0], st)?;
                     Some(a.abs())
@@ -1405,6 +1414,43 @@ impl Analyzer {
         }
     }
 
+    /// `x < e` held when a round began that then added at most `k` to `x`, so at the
+    /// head `x <= e + k - 1`, unless `x` had more on the way in. Narrows `head`, and
+    /// gives the same as guesses that name `e`.
+    fn bound_counters(&self, cond: &Expr, body: &Block, counters: &[(String, bool)], st: &State, head: &mut State) -> Vec<Guess> {
+        let mut out = Vec::new();
+        let mut tests = Vec::new();
+        conjuncts(cond, &mut tests);
+        for t in tests {
+            let ExprKind::Binary(op, l, r) = &t.kind else { continue };
+            // As `x < e` or `x <= e` for one that grows, `x > e` or `x >= e` for one that shrinks.
+            for (x, e, less) in [(l, r, matches!(op, BinOp::Lt | BinOp::Le)), (r, l, matches!(op, BinOp::Gt | BinOp::Ge))] {
+                let (ExprKind::Var(x), BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) = (&x.kind, op) else { continue };
+                let Some((_, up)) = counters.iter().find(|(n, up)| n == x && *up == less) else { continue };
+                let Some(step) = step_of_a_round(body, x).filter(|_| st.tracked(x)) else { continue };
+                let past = step - matches!(op, BinOp::Lt | BinOp::Gt) as i128;
+                let (old, cur) = (st.get(x), head.get(x));
+                let end = self.eval(e, head).unwrap_or(TOP);
+                let fits = |n: i128| i64::try_from(n).ok();
+                if let (true, Bound::Int(a), Bound::Int(b)) = (*up, old.hi, end.hi) {
+                    if let Some(hi) = fits((a as i128).max(b as i128 + past)) {
+                        head.set(x, Interval { lo: cur.lo, hi: min_bound(cur.hi, Bound::Int(hi)) });
+                    }
+                }
+                if let (false, Bound::Int(a), Bound::Int(b)) = (*up, old.lo, end.lo) {
+                    if let Some(lo) = fits((a as i128).min(b as i128 - past)) {
+                        head.set(x, Interval { lo: max_bound(cur.lo, Bound::Int(lo)), hi: cur.hi });
+                    }
+                }
+                if let ExprKind::Var(y) = &e.kind {
+                    let sign = if *up { 1 } else { -1 };
+                    out.push(Guess { terms: vec![(x.clone(), sign), (y.clone(), -sign)], constant: -past, nonzero: false });
+                }
+            }
+        }
+        out
+    }
+
     fn exec_block(&self, b: &Block, mut st: State, ctx: &mut Ctx) -> State {
         // Declarations inside the block go out of scope at its end: restore
         // whatever the same names meant outside, or nothing at all.
@@ -1448,6 +1494,10 @@ impl Analyzer {
                 let iv = self.eval(value, &st).unwrap_or(TOP);
                 match &target.kind {
                     ExprKind::Var(n) => {
+                        if let Some((e, minus)) = added_to(n, value) {
+                            let by = self.eval(e, &st).unwrap_or(TOP);
+                            ctx.added.insert(s as *const Stmt as usize, if minus { Interval::neg(by) } else { by });
+                        }
                         let known = st.after_assignment(n, value);
                         st.assign(n, iv);
                         st.add_linear(n, known);
@@ -1506,21 +1556,23 @@ impl Analyzer {
                 for name in &writes {
                     head.havoc(name);
                 }
-                for (name, up) in monotone_counters(cond, body, &ctx.mut_params) {
-                    if !st.tracked(&name) {
+                let counters = monotone_counters(cond, body, &ctx.mut_params);
+                for (name, up) in &counters {
+                    if !st.tracked(name) {
                         continue;
                     }
-                    let (old, cur) = (st.get(&name), head.get(&name));
+                    let (old, cur) = (st.get(name), head.get(name));
                     head.set(
-                        &name,
-                        if up {
+                        name,
+                        if *up {
                             Interval { lo: max_bound(old.lo, cur.lo), hi: cur.hi }
                         } else {
                             Interval { lo: cur.lo, hi: min_bound(old.hi, cur.hi) }
                         },
                     );
                 }
-                ctx.guesses.insert((s as *const Stmt as usize, true), head.guesses(&writes));
+                let mut list = self.bound_counters(cond, body, &counters, &st, &mut head);
+                list.extend(head.guesses(&writes));
                 for inv in invariants {
                     self.refine(&mut head, inv, true);
                 }
@@ -1531,6 +1583,17 @@ impl Analyzer {
                 self.refine(&mut body_st, cond, true);
                 let after_body = self.exec_block(body, body_st, ctx);
                 let exits = ctx.loops.pop().unwrap_or_default();
+                let sums = running_sums(cond, body, &counters, &writes, &st, &ctx.added);
+                for (g, most) in &sums {
+                    // Where branches inside meet, a part of this round is done.
+                    for place in meetings(body, &g.terms[0].0) {
+                        let list = ctx.guesses.entry((place, false)).or_default();
+                        list.push(g.clone());
+                        list.push(Guess { constant: g.constant - most, ..g.clone() });
+                    }
+                }
+                list.extend(sums.into_iter().map(|(g, _)| g));
+                ctx.guesses.insert((s as *const Stmt as usize, true), list);
 
                 for inv in invariants {
                     let kept = exits
@@ -1928,6 +1991,123 @@ fn monotone_counters(cond: &Expr, body: &Block, mut_params: &HashSet<String>) ->
         .filter(|(n, _)| !other.contains(n))
         .filter_map(|(n, d)| d.map(|up| (n, up)))
         .collect()
+}
+
+/// The `e` of `name + e`, `e + name` or `name - e`, and whether it is subtracted.
+fn added_to<'e>(name: &str, value: &'e Expr) -> Option<(&'e Expr, bool)> {
+    let is = |e: &Expr| matches!(&e.kind, ExprKind::Var(n) if n == name);
+    match &value.kind {
+        ExprKind::Check(x, _) => added_to(name, x),
+        ExprKind::Binary(BinOp::Add, l, r) if is(l) => Some((r, false)),
+        ExprKind::Binary(BinOp::Add, l, r) if is(r) => Some((l, false)),
+        ExprKind::Binary(BinOp::Sub, l, r) if is(l) => Some((r, true)),
+        _ => None,
+    }
+}
+
+fn conjuncts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match &e.kind {
+        ExprKind::Binary(BinOp::And, l, r) => {
+            conjuncts(l, out);
+            conjuncts(r, out);
+        }
+        _ => out.push(e),
+    }
+}
+
+/// The assignments to `name` in one round of a loop; `None` if an inner loop has
+/// some, so that nobody knows how many there will be.
+fn writes_of_a_round<'b>(body: &'b Block, name: &str) -> Option<Vec<&'b Stmt>> {
+    let writes = |s: &Stmt| matches!(&s.kind, StmtKind::Assign { target, .. } if crate::check::root_name(target) == Some(name));
+    let (mut all, mut inner) = (Vec::new(), false);
+    for_each_stmt(body, &mut |s| {
+        if writes(s) {
+            all.push(s);
+        }
+        let mut within = |b: &'b Block| for_each_stmt(b, &mut |s| inner |= writes(s));
+        if let StmtKind::While { cond, body, .. } = &s.kind {
+            within(body);
+            cond.values().into_iter().for_each(within);
+        }
+    });
+    (!inner).then_some(all)
+}
+
+/// The `if`s and `match`es of a loop body that write `name`.
+fn meetings(body: &Block, name: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    for_each_stmt(body, &mut |s| {
+        if matches!(s.kind, StmtKind::If { .. } | StmtKind::Match { .. }) {
+            let mut writes = Vec::new();
+            collect_writes_stmt(s, &HashSet::new(), &mut writes);
+            if writes.iter().any(|w| w == name) {
+                out.push(s as *const Stmt as usize);
+            }
+        }
+    });
+    out
+}
+
+/// The most one round can add to (or take from) a counter of `monotone_counters`.
+fn step_of_a_round(body: &Block, name: &str) -> Option<i128> {
+    writes_of_a_round(body, name)?
+        .into_iter()
+        .map(|s| match &s.kind {
+            StmtKind::Assign { value, .. } => match &added_to(name, value)?.0.kind {
+                ExprKind::Int(k) => Some(*k as i128),
+                _ => None,
+            },
+            _ => None,
+        })
+        .sum()
+}
+
+/// For a loop that counts in `c` and adds up in `x`: `x` is at most what it was, plus
+/// the most a round adds times the rounds so far; and the same from below. With each,
+/// what one round makes of it.
+fn running_sums(
+    cond: &Expr,
+    body: &Block,
+    counters: &[(String, bool)],
+    writes: &[String],
+    st: &State,
+    added: &HashMap<usize, Interval>,
+) -> Vec<(Guess, i128)> {
+    let mut out = Vec::new();
+    let mut tested = Vec::new();
+    let mut tests = Vec::new();
+    conjuncts(cond, &mut tests);
+    for t in tests {
+        if let ExprKind::Binary(_, l, r) = &t.kind {
+            tested.extend([l, r].into_iter().filter_map(|e| if let ExprKind::Var(n) = &e.kind { Some(n) } else { None }));
+        }
+    }
+    let known = |b: Bound| if let Bound::Int(n) = b { Some(n as i128) } else { None };
+    let names: BTreeSet<&String> = writes.iter().filter(|n| st.tracked(n)).collect();
+    for (c, up) in counters.iter().filter(|(c, _)| tested.contains(&c) && st.tracked(c)) {
+        let Some(step) = step_of_a_round(body, c).filter(|k| *k > 0) else { continue };
+        let start = st.get(c);
+        for x in names.iter().filter(|x| **x != c) {
+            let Some(sums) = writes_of_a_round(body, x) else { continue };
+            let by: Option<Vec<Interval>> = sums.iter().map(|s| added.get(&(*s as *const Stmt as usize)).copied()).collect();
+            let Some(by) = by else { continue };
+            // `sign` 1 is for the upper bound, -1 for the lower one.
+            for sign in [1, -1] {
+                let ends = by.iter().map(|i| known(if sign == 1 { i.hi } else { i.lo }).map(|n| (sign * n).max(0)));
+                let (Some(most), Some(before)) = (ends.sum::<Option<i128>>(), known(if sign == 1 { st.get(x).hi } else { st.get(x).lo })) else { continue };
+                // The rounds so far are at most (c - start) / step, or (start - c) / step.
+                let along = if *up { 1 } else { -1 };
+                let Some(first) = known(if *up { start.lo } else { start.hi }) else { continue };
+                let mut terms = vec![(x.to_string(), sign * step)];
+                if most != 0 {
+                    terms.push((c.clone(), -along * most));
+                }
+                let constant = (|| (along * most).checked_mul(first)?.checked_sub(sign * step * before))();
+                out.extend(constant.map(|constant| (Guess { terms, constant, nonzero: false }, step * most)));
+            }
+        }
+    }
+    out
 }
 
 /// Whether `name = value` is `name + k` (true) or `name - k` (false), `k >= 0`.

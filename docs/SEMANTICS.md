@@ -7,7 +7,8 @@ not to be a mechanized proof: the compiler is not verified.
 ## 1. Values
 
 Krait values are: integers (`i8`..`u64`, held in 64-bit registers in the C
-backend), floats (`f32`/`f64` as `double`), `bool`, `str` (an immutable
+backend), floats (`f32` as `float`, `f64` as `double`; every
+`f32` operation rounds to single precision), `bool`, `str` (an immutable
 `(pointer, length)` view), `String` (owned heap string), `CStr` (owned,
 NUL-terminated), `Ptr` (opaque C pointer), `Buffer<T>` (heap array handle),
 fixed-size arrays `[T; N]`, tuples, structs, enums, closures, references

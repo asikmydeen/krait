@@ -1,0 +1,6 @@
+// A thread ends once.
+fn main() {
+    let t = spawn(|| { println(1); });
+    join(t);
+    join(t);
+}

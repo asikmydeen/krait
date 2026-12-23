@@ -49,6 +49,49 @@ pub fn std_files() -> Vec<bool> {
         .collect()
 }
 
+/// The files a check depends on, for `krait check --watch`.
+pub mod seen {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+    use std::time::SystemTime;
+
+    /// When the file was written and how long it is; `None` without a file.
+    pub type Stamp = Option<(SystemTime, u64)>;
+
+    thread_local!(static SEEN: RefCell<Option<Vec<(PathBuf, Stamp)>>> = const { RefCell::new(None) });
+
+    pub fn stamp(path: &Path) -> Stamp {
+        let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+        Some((m.modified().ok()?, m.len()))
+    }
+
+    pub fn start() {
+        SEEN.with(|s| *s.borrow_mut() = Some(Vec::new()));
+    }
+
+    /// Call this before reading the file or testing for it, so that a change
+    /// in between is noticed.
+    pub fn note(path: &Path) {
+        SEEN.with(|s| {
+            if let Some(seen) = s.borrow_mut().as_mut() {
+                if !path.starts_with(super::BUNDLED) && !seen.iter().any(|(p, _)| p == path) {
+                    seen.push((path.to_path_buf(), stamp(path)));
+                }
+            }
+        });
+    }
+
+    pub fn take() -> Vec<(PathBuf, Stamp)> {
+        SEEN.with(|s| s.borrow_mut().take()).unwrap_or_default()
+    }
+
+    /// Whether the file exists, which the result of a check may depend on.
+    pub fn exists(path: &Path) -> bool {
+        note(path);
+        path.exists()
+    }
+}
+
 /// Reads a module from disk, or from the compiler itself for a bundled one.
 pub fn read_module(path: &Path) -> std::io::Result<String> {
     match path.strip_prefix(Path::new(BUNDLED).join("std")) {
@@ -70,6 +113,7 @@ struct Unit {
 /// `deps` are path dependencies: a `mod name;` that is not found next to the
 /// file or in the working directory is looked up as `<dep>/src/lib.kr`.
 pub fn load_with_deps(root: &Path, deps: &[(String, PathBuf)]) -> Result<Program, Vec<LoadError>> {
+    seen::note(root);
     let src = std::fs::read_to_string(root).map_err(|e| {
         vec![LoadError { file: root.display().to_string(), line: 0, col: 0, msg: format!("cannot read file: {}", e) }]
     })?;
@@ -156,7 +200,7 @@ pub fn load_source_with_deps(
                         dir.join(format!("{}.kr", name)),
                     ]
                     .into_iter()
-                    .find(|p| p.exists())
+                    .find(|p| seen::exists(p))
                 });
                 // KRAIT_PATH is a colon-separated list of module roots.
                 let path_entry = std::env::var("KRAIT_PATH").ok().and_then(|v| {
@@ -165,16 +209,16 @@ pub fn load_source_with_deps(
                             let d = PathBuf::from(d);
                             [d.join(format!("{}.kr", name)), d.join(name).join("mod.kr")]
                         })
-                        .find(|p| p.exists())
+                        .find(|p| seen::exists(p))
                 });
                 let bundled = Path::new(BUNDLED).join(name).join("mod.kr");
-                let child = if dir.starts_with(BUNDLED) || flat.exists() {
+                let child = if dir.starts_with(BUNDLED) || seen::exists(&flat) {
                     flat
-                } else if nested.exists() {
+                } else if seen::exists(&nested) {
                     nested
-                } else if cwd_flat.exists() {
+                } else if seen::exists(&cwd_flat) {
                     cwd_flat
-                } else if cwd_nested.exists() {
+                } else if seen::exists(&cwd_nested) {
                     cwd_nested
                 } else if let Some(dep) = dep_entry {
                     dep

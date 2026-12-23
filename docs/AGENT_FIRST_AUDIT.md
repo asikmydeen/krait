@@ -121,4 +121,8 @@ Universal correctness and leadership on every resource are unsuitable release cr
 | Proof evidence with stable IDs and an independent checker | done for contracts, invariants, array bounds and integer arithmetic: `src/proof.rs`, `krait proofs`, `tools/check_evidence.py`. Open: a formal semantics, and evidence for answers of an SMT solver |
 | Typed core, validated transformations and native translation | open |
 | Reproducible build manifest, adapter manifests | open |
+| `check --watch` applies the same policies as `check`, and follows imports | done: one code path, `tests/watch_test.py` |
+| Memory of failed library calls | done: a call owns its allocations; `tests/library/retain_host.c`. Handles from C are the program's to close |
+| `Vec::clear` drops elements; true `f32` | done |
+| `u64` above `i64::MAX` | open |
 | Data races on shared handles captured by threads | done: storage is separated when a thread starts; `--parallel` no longer splits loops over storage with a second handle |

@@ -326,7 +326,7 @@ types, since `impl` is restricted to them.
 | Type | Description |
 |---|---|
 | `i8 i16 i32 i64 u8 u16 u32 u64` | integers (computed in 64 bits, checked against their own width; `u64` holds `0..=i64::MAX`) |
-| `f32 f64` | floats (stored as 64-bit) |
+| `f32 f64` | IEEE 754 floats of 32 and 64 bits; `+ - * /` on `f32` round to `f32` |
 | `bool` | boolean |
 | `str` | string |
 | `[T; N]` | fixed-size array of `N > 0` elements |
@@ -693,7 +693,8 @@ top-level items, plus `initialize`, `shutdown` and `exit`. Positions use LSP's
 
 ## 19. Watching
 
-`krait check --watch file.kr` re-checks the file whenever it changes and
+`krait check --watch file.kr` runs the same check, with the same policies and
+output, whenever the file, a module it imports or `krait.toml` changes, and
 reports each check's duration and the edit-to-diagnostic latency. It exits
 when `--max-checks N` checks have run (used by the test suite) or on
 interrupt.

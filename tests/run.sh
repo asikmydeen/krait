@@ -286,6 +286,14 @@ else
     fail=$((fail + 1))
 fi
 
+# ... and says the same as a check without --watch.
+total=$((total + 1))
+if ! python3 tests/watch_test.py "$BIN" >"$TMP/w.log" 2>&1; then
+    echo "FAIL (watch: not the same as check)"
+    sed 's/^/    /' "$TMP/w.log"
+    fail=$((fail + 1))
+fi
+
 # The guide's complete programs must still compile.
 if command -v python3 >/dev/null 2>&1 && [ -f tests/guide_check.py ]; then
     total=$((total + 1))
@@ -551,6 +559,13 @@ else
         printf '%s\n' "$smt_rep" | sed 's/^/    /'
         fail=$((fail + 1))
     fi
+fi
+
+# Running sums are proved not to overflow.
+total=$((total + 1))
+if "$BIN" proofs tests/pass/running_sums.kr | grep '\[unproved\]'; then
+    echo "FAIL (every addition of running_sums.kr should be proved)"
+    fail=$((fail + 1))
 fi
 
 # Bounds elimination for a square: 0 <= x*x < 4 for x in [-1,1].
@@ -819,6 +834,8 @@ if command -v cc >/dev/null 2>&1; then
     library "buffers from Python" "$(cat tests/library/spans_py.out)" 'python3 -u spans_host.py'
     (cd "$TMP/library" && "$krait_bin" build crew.kr --lib) >/dev/null 2>&1
     library "threads in a library" "$(cat tests/library/crew_c.out)" 'cc crew_host.c "$(built crew)" -lpthread -o crew_host && ./crew_host'
+    (cd "$TMP/library" && "$krait_bin" build retain.kr --lib) >/dev/null 2>&1
+    library "failed calls keep no memory" "13 of 13" 'cc retain_host.c "$(built retain)" -o rh && ./rh >rh.txt; echo "$(grep -cE "nothing kept|^wrong: 0$" rh.txt) of $(wc -l <rh.txt | tr -d " ")"'
     library "strict exports" 1 '"$krait_bin" build spans.kr --lib --strict-exports >/dev/null 2>&1; echo $?'
     library "CSV filter" 0 'python3 -B check.py csvfilter.py --runs 1500 >check.txt || cat check.txt; echo $?'
     printf 'name,city\n"a ""b""",Oslo\nc,Rome\n' > "$TMP/library/p.csv"
@@ -940,6 +957,7 @@ meth contract
 rec stack" "$("$BIN" audit --json $P/requires.kr | sed -nE 's/.*"event":"trap".*"fn":"([^"]*)","kind":"([a-z]*)".*/\1 \2/p' | grep -v overflow | sort)"
 if command -v python3 >/dev/null 2>&1; then
     check "audit lists every runtime error" 0 "$(python3 tests/audit_check.py >"$TMP/note" 2>&1; echo $?)"
+    check "f32 has the bits Python gets" 0 "$(python3 tests/f32_model.py --runs 12 >"$TMP/note" 2>&1; echo $?)"
     check "proofs of random programs" 0 "$(python3 tests/proof_fuzz.py --runs 120 >"$TMP/note" 2>&1; echo $?)"
     "$BIN" proofs examples/closures.kr -o "$TMP/evidence.json" >/dev/null 2>&1
     check "evidence: verified from the file" 0 "$("$BIN" proofs examples/closures.kr --verify "$TMP/evidence.json" >"$TMP/note" 2>&1; echo $?)"

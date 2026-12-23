@@ -1,6 +1,8 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+#include "memory.h"
 #include "crew.h"
 
 static void* work(void* arg) {
@@ -27,4 +29,18 @@ int main(void) {
     printf("wrong: %d %d %d %d\n", seeds[0], seeds[1], seeds[2], seeds[3]);
     crew_fails(3, 0);
     printf("%s\n", crew_error());
+
+    /* Threads that outlive their call, whether it failed or not. */
+    int64_t before = 0;
+    for (int zero = 0; zero < 2; zero++) {
+        for (int k = 0; k < 600; k++) {
+            if (k == 100) usleep(50000), before = in_use();
+            crew_leaves(k % 3, zero);
+            if ((crew_error() == NULL) != zero) printf("wrong result\n");
+            if (k % 20 == 0) usleep(5000);
+        }
+        usleep(50000);
+        int64_t more = in_use() - before;
+        printf("%s: %s\n", zero ? "worked" : "failed", more < 500 * 1000 ? "nothing kept" : "KEEPS MEMORY");
+    }
 }

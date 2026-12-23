@@ -107,7 +107,13 @@ impl<T> Vec<T> {
         return self.get(self.len() - 1);
     }
 
+    /// Removes every element. Those that own memory, like `String`s, are dropped
+    /// with the storage; storage of plain values is kept for the next ones.
     fn clear(&mut self) {
+        if buffer_owns(self.buf) {
+            self.buf = buffer_empty();
+            self.cap = 0;
+        }
         self.len = 0;
     }
 
