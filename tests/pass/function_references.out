@@ -1,0 +1,14 @@
+true false
+web!! 6
+Config { name: web!!!, limit: 7, sizes: [1, 2, 3] } std::result::Result<i64, String>::Ok(7) std::result::Result<i64, String>::Ok(8)
+17 7 [1, 7, 3] 17
+39 6
+600
+[a?, b??]
+named true true
+big false false
+7 8 8
+50 3 55
+9 16 61 6
+12 true 144
+24

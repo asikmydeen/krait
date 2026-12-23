@@ -379,7 +379,9 @@ fn main() {
   `apply(double, 5)`, `map_err(r, describe)`. It is a closure that calls the
   function; a generic one takes its types from the context. Builtins that accept
   several types (`len`, `println`, `min`, ...) need a closure.
-- A function value cannot take references.
+- Function values take `&T` and `&mut T` parameters, with the same rules as a
+  direct call: `f(&c)`, `f(&mut c)`, or `f(r)` for a variable that is a
+  reference. A closure cannot return a reference or a struct that holds one.
 - Function values are Copy, passable as arguments and stored in variables.
   Calling `f(x)` where `f` is a variable of function type is an indirect call.
 - There is no trait-object-style dynamic dispatch: closures are concrete values.

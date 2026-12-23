@@ -79,7 +79,8 @@ class Gen:
         """An expression that prints or writes, so its place in the order shows."""
         ints = [n for n, t in self.names().items() if t == "i64" and not n.startswith(("fuel", "i"))]
         if ints and self.rng.random() < 0.6:
-            return "bump(&mut %s, %d)" % (self.rng.choice(ints), self.rng.randint(-2, 5))
+            f = self.rng.choice(["bump", "held", "fs[%d]" % self.rng.randint(0, 1)])
+            return "%s(&mut %s, %d)" % (f, self.rng.choice(ints), self.rng.randint(-2, 5))
         return "say(%s)" % self.expr(0)
 
     def branch(self, leave=True):
@@ -214,6 +215,8 @@ class Gen:
 
     def program(self):
         self.emit("let mut xs = [3, 1, 4, 1, 5, 9];")
+        self.emit("let held = bump;")
+        self.emit("let fs = [bump, |x: &mut i64, by: i64| -> i64 { x = x - by; x }];")
         for _ in range(3):
             self.let()
         for _ in range(self.rng.randint(4, 12)):

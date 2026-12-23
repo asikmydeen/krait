@@ -526,10 +526,6 @@ impl<'a> FnCtx<'a> {
                 (None, None) => return None,
             }
         };
-        if params.iter().any(|p| matches!(p, Type::Ref(..))) {
-            self.err(e.span, format!("`{}` takes a reference, which a function value cannot; call it directly", name));
-            return Some(Type::Never);
-        }
         let t = Type::Fn(params, Box::new(ret));
         let mut record = vec![Type::Never, unnamed(&t, reg)];
         record.append(&mut targs);
@@ -1161,6 +1157,9 @@ impl<'a> FnCtx<'a> {
             }
             ExprKind::MethodCall(base, method, args) => self.method_call(base, method, args, e.span),
             ExprKind::Closure(cl) => {
+                if self.has_ref(&cl.ret) {
+                    self.err(cl.span, "a closure cannot return a reference (or a struct that holds one)".to_string());
+                }
                 self.push_scope();
                 for (pname, pty) in &cl.params {
                     self.declare(pname, pty.clone(), false, e.span);
@@ -1207,7 +1206,7 @@ impl<'a> FnCtx<'a> {
                                 format!("function expects {} argument(s), found {}", params.len(), args.len()),
                             );
                         }
-                        self.value_args("this function value", &params, &ret, args);
+                        self.call_args("this function value", &params, &ret, args);
                         *ret
                     }
                     Type::Never => {
@@ -1254,20 +1253,100 @@ impl<'a> FnCtx<'a> {
         }
     }
 
-    /// Checks the arguments of a call through a function value.
-    fn value_args(&mut self, what: &str, params: &[Type], ret: &Type, args: &[Expr]) {
-        let mut types = Vec::new();
+    /// Checks the arguments of a call to a function or a function value.
+    fn call_args(&mut self, name: &str, params: &[Type], ret: &Type, args: &[Expr]) {
+        // Aliasing: a mutable borrow may not overlap another argument.
+        let mut mut_roots: Vec<(usize, String)> = Vec::new();
         for (i, a) in args.iter().enumerate() {
-            let at = match params.get(i) {
-                Some(pt) => self.arg_expr(a, pt),
-                None => self.expr(a),
-            };
-            if let Some(pt) = params.get(i) {
-                self.unify_arg(&at, pt, a.span, &format!("argument {}", i + 1));
+            match &a.kind {
+                ExprKind::Borrow(place, true) => {
+                    if let Some(r) = root_name(place) {
+                        mut_roots.push((i, r.to_string()));
+                    }
+                }
+                ExprKind::Var(n) => {
+                    if let Some(v) = self.lookup(n) {
+                        if matches!(v.ty, Type::Ref(_, true)) {
+                            mut_roots.push((i, n.clone()));
+                        }
+                    }
+                }
+                _ => {}
             }
-            types.push(at);
         }
-        self.check_escapes(what, params, ret, &args.iter().collect::<Vec<_>>(), &types);
+        for (i, root) in &mut_roots {
+            for (j, other) in args.iter().enumerate() {
+                if j != *i && expr_mentions(other, root) {
+                    self.err(
+                        other.span,
+                        format!("cannot borrow `{}` as mutable while it is also used here", root),
+                    );
+                }
+            }
+        }
+        let mut types = vec![Type::Never; args.len()];
+        for (i, a) in args.iter().enumerate() {
+            let pt = match params.get(i) {
+                Some(t) => t.clone(),
+                None => {
+                    self.expr(a);
+                    continue;
+                }
+            };
+            match &pt {
+                Type::Ref(inner, want_mut) => match &a.kind {
+                    ExprKind::Borrow(place, is_mut) => {
+                        if *want_mut && !*is_mut {
+                            self.err(
+                                a.span,
+                                format!(
+                                    "argument {} of `{}`: expected `&mut {}`, found `&{}`",
+                                    i + 1, name, inner, inner
+                                ),
+                            );
+                        }
+                        self.borrow_place(place, *is_mut, a.span);
+                        let place_ty = self.place_expr(place);
+                        if !lends(&place_ty, inner) && !self.coerces_to(&place_ty, inner) {
+                            self.err(
+                                place.span,
+                                format!("argument {} of `{}`: expected `{}`, found `{}`", i + 1, name, inner, place_ty),
+                            );
+                        }
+                        if *is_mut {
+                            self.require_mutable_root(place);
+                        }
+                    }
+                    _ => {
+                        let declared = self.declared_type(a);
+                        let ok = match &declared {
+                            Some(Type::Ref(ai, am)) => lends(ai, inner) && !(*want_mut && !*am),
+                            _ => false,
+                        };
+                        if !ok {
+                            let shown = declared.map(|t| t.to_string()).unwrap_or_else(|| "non-reference".to_string());
+                            self.err(
+                                a.span,
+                                format!("argument {} of `{}`: expected `{}`, found `{}`", i + 1, name, pt, shown),
+                            );
+                        }
+                    }
+                },
+                _ => {
+                    if matches!(a.kind, ExprKind::Borrow(..)) {
+                        self.err(
+                            a.span,
+                            format!("argument {} of `{}` is a borrow, but the parameter is not a reference", i + 1, name),
+                        );
+                        continue;
+                    }
+                    let at = self.arg_expr(a, &pt);
+                    self.unify_arg(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, name));
+                    types[i] = at;
+                }
+            }
+        }
+        self.check_escapes(name, params, ret, &args.iter().collect::<Vec<_>>(), &types);
     }
 
     fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Type {
@@ -1299,7 +1378,7 @@ impl<'a> FnCtx<'a> {
             if params.len() != args.len() {
                 self.err(span, format!("function expects {} argument(s), found {}", params.len(), args.len()));
             }
-            self.value_args(name, &params, &ret, args);
+            self.call_args(name, &params, &ret, args);
             return *ret;
         }
         // Builtins first.
@@ -1483,98 +1562,7 @@ impl<'a> FnCtx<'a> {
                         format!("`{}` expects {} argument(s), found {}", name, sig.params.len(), args.len()),
                     );
                 }
-                // Aliasing: a mutable borrow may not overlap another argument.
-                let mut mut_roots: Vec<(usize, String)> = Vec::new();
-                for (i, a) in args.iter().enumerate() {
-                    match &a.kind {
-                        ExprKind::Borrow(place, true) => {
-                            if let Some(r) = root_name(place) {
-                                mut_roots.push((i, r.to_string()));
-                            }
-                        }
-                        ExprKind::Var(n) => {
-                            if let Some(v) = self.lookup(n) {
-                                if matches!(v.ty, Type::Ref(_, true)) {
-                                    mut_roots.push((i, n.clone()));
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                for (i, root) in &mut_roots {
-                    for (j, other) in args.iter().enumerate() {
-                        if j != *i && expr_mentions(other, root) {
-                            self.err(
-                                other.span,
-                                format!("cannot borrow `{}` as mutable while it is also used here", root),
-                            );
-                        }
-                    }
-                }
-                let mut types = vec![Type::Never; args.len()];
-                for (i, a) in args.iter().enumerate() {
-                    let pt = match sig.params.get(i) {
-                        Some(t) => t.clone(),
-                        None => {
-                            self.expr(a);
-                            continue;
-                        }
-                    };
-                    match &pt {
-                        Type::Ref(inner, want_mut) => match &a.kind {
-                            ExprKind::Borrow(place, is_mut) => {
-                                if *want_mut && !*is_mut {
-                                    self.err(
-                                        a.span,
-                                        format!(
-                                            "argument {} of `{}`: expected `&mut {}`, found `&{}`",
-                                            i + 1, name, inner, inner
-                                        ),
-                                    );
-                                }
-                                self.borrow_place(place, *is_mut, a.span);
-                                let place_ty = self.place_expr(place);
-                                if !lends(&place_ty, inner) && !self.coerces_to(&place_ty, inner) {
-                                    self.err(
-                                        place.span,
-                                        format!("argument {} of `{}`: expected `{}`, found `{}`", i + 1, name, inner, place_ty),
-                                    );
-                                }
-                                if *is_mut {
-                                    self.require_mutable_root(place);
-                                }
-                            }
-                            _ => {
-                                let declared = self.declared_type(a);
-                                let ok = match &declared {
-                                    Some(Type::Ref(ai, am)) => lends(ai, inner) && !(*want_mut && !*am),
-                                    _ => false,
-                                };
-                                if !ok {
-                                    let shown = declared.map(|t| t.to_string()).unwrap_or_else(|| "non-reference".to_string());
-                                    self.err(
-                                        a.span,
-                                        format!("argument {} of `{}`: expected `{}`, found `{}`", i + 1, name, pt, shown),
-                                    );
-                                }
-                            }
-                        },
-                        _ => {
-                            if matches!(a.kind, ExprKind::Borrow(..)) {
-                                self.err(
-                                    a.span,
-                                    format!("argument {} of `{}` is a borrow, but the parameter is not a reference", i + 1, name),
-                                );
-                                continue;
-                            }
-                            let at = self.arg_expr(a, &pt);
-                            self.unify_arg(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, name));
-                            types[i] = at;
-                        }
-                    }
-                }
-                self.check_escapes(name, &sig.params, &sig.ret, &args.iter().collect::<Vec<_>>(), &types);
+                self.call_args(name, &sig.params, &sig.ret, args);
                 sig.ret
             }
         }

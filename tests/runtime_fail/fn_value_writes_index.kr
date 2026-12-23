@@ -1,0 +1,14 @@
+// The prover must forget what it knew about `i` after a function value writes it.
+fn go(i: &mut i64, step: fn(&mut i64)) -> i64 {
+    let a = [1, 2, 3];
+    if i < 3 && i >= 0 {
+        step(i);
+        return a[i];
+    }
+    0
+}
+
+fn main() {
+    let mut i = 2;
+    println(go(&mut i, |x: &mut i64| { x += 1; }));
+}

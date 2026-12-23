@@ -100,8 +100,9 @@ fn main() {
   `error: ...` to stderr and exits with 1.
   `map_err(r, describe)?` changes the error, `ok_or(m, error)?` turns
   a `Maybe` into a `Result`.
-- A function's name is a value (`apply(double, 5)`), unless it takes a reference
-  or is a builtin for several types (`len`, `println`); wrap those in a closure.
+- A function's name is a value (`apply(double, 5)`), except builtins for several
+  types (`len`, `println`); wrap those in a closure. Function values take
+  references too: `fn(&Config) -> bool`, called as `f(&c)`.
 - `()` is a value: a function that only succeeds or fails returns
   `Result<(), E>` and ends in `Result::Ok(())`. Match it with `Result::Ok(_)`.
 - In one call, an argument cannot change what an earlier `&x`, `&mut x` or the

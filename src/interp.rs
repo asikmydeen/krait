@@ -1164,7 +1164,8 @@ impl<'a> Interp<'a> {
                     return Ok(Value::Thread(self.next_thread));
                 }
                 let frozen = self.frozen.len();
-                let (mut vals, writeback) = self.eval_args(args, env, Some(name.as_str()))?;
+                let refs = if self.ref_params.is_empty() { None } else { self.ref_params.get(name.as_str()).cloned() };
+                let (mut vals, writeback) = self.eval_args(args, env, refs.as_ref().map(|r| r.as_slice()))?;
                 // User functions are dispatched directly: no builtin-name
                 // matching and no str-argument coercion (call_decl coerces
                 // parameters itself).
@@ -1924,17 +1925,13 @@ impl<'a> Interp<'a> {
         &mut self,
         args: &'x [Expr],
         env: &mut Env<'x>,
-        callee: Option<&str>,
+        // Which parameters are references.
+        ref_flags: Option<&[bool]>,
     ) -> Result<(Vec<Value>, Vec<(&'x Expr, Rc<RefCell<Value>>)>), RuntimeError> {
         let mut vals = Vec::with_capacity(args.len());
         let mut writeback: Vec<(&'x Expr, Rc<RefCell<Value>>)> = Vec::new();
-        let ref_flags = if self.ref_params.is_empty() {
-            None
-        } else {
-            callee.and_then(|c| self.ref_params.get(c)).cloned()
-        };
         for (arg_i, a) in args.iter().enumerate() {
-            let wants_ref = ref_flags.as_ref().and_then(|p| p.get(arg_i)).copied().unwrap_or(false);
+            let wants_ref = ref_flags.and_then(|p| p.get(arg_i)).copied().unwrap_or(false);
             if wants_ref {
                 if let ExprKind::Var(n) = &a.kind {
                     if let Some(v @ Value::Ref(_)) = env.get(n) {
@@ -2038,12 +2035,11 @@ impl<'a> Interp<'a> {
         env: &mut Env<'x>,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        let mut vals = Vec::with_capacity(args.len());
-        for a in args {
-            vals.push(self.eval(a, env)?);
-        }
         match f {
             Value::Closure(data) => {
+                let outer = self.frozen.len();
+                let refs: Vec<bool> = data.params.iter().map(|(_, t)| matches!(t, Type::Ref(..))).collect();
+                let (vals, writeback) = self.eval_args(args, env, Some(&refs))?;
                 if self.depth >= self.opts.max_depth {
                     return Err(self.err(span, ErrorKind::StackOverflow, "call depth limit reached".to_string()));
                 }
@@ -2059,10 +2055,13 @@ impl<'a> Interp<'a> {
                 let flow = self.exec_block(&data.body, &mut cenv);
                 self.frozen = frozen;
                 self.depth -= 1;
-                match flow? {
-                    Flow::Return(v) => Ok(v),
-                    _ => Ok(Value::Unit),
-                }
+                let result = match flow? {
+                    Flow::Return(v) => v,
+                    _ => Value::Unit,
+                };
+                self.write_back(writeback, env)?;
+                self.frozen.truncate(outer);
+                Ok(result)
             }
             other => Err(self.err(span, ErrorKind::Type, format!("cannot call {}", other.type_name()))),
         }

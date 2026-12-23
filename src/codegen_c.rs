@@ -3831,7 +3831,11 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
         let mut parts = vec![callee_code];
         for (i, a) in args.iter().enumerate() {
             let pt = params.get(i).cloned().unwrap_or(Type::Never);
-            parts.push(self.owned_expr(a, &pt)?);
+            let code = match self.ref_arg_code(&pt, a)? {
+                Some(code) => code,
+                None => self.owned_expr(a, &pt)?,
+            };
+            parts.push(code);
         }
         Ok(format!("{}({})", helper, parts.join(", ")))
     }
@@ -4510,6 +4514,8 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             }
             ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) => self.count_reads(x, facts),
             ExprKind::CallValue(callee, args) => {
+                // Unknown code runs.
+                facts.effect = true;
                 self.count_reads(callee, facts);
                 for a in args {
                     self.count_reads(a, facts);

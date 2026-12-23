@@ -416,6 +416,8 @@ because its RSS threshold is invalid under sanitizers).
   arguments in the interpreter's order (`tests/pass/evaluation_order.kr`).
 - `?` on `Result` and `Maybe` (`tests/pass/try_operator.kr`), expanded into a
   `match` value by monomorphization; `std::result::ok_or` and `map_err`.
+- Function values with reference parameters
+  (`tests/pass/function_references.kr`).
 - Function names as values (`tests/pass/function_values.kr`) and `main` returning a
   `Result` (`tests/main/main_result.kr`).
 - `()` as a value, so `Result<(), E>` works (`tests/pass/unit_value.kr`).

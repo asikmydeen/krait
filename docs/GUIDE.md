@@ -570,7 +570,21 @@ fn main() {
 }
 ```
 
-A function that takes a reference cannot be used this way.
+Function values can take references, so large values need no copy:
+
+```krait
+struct Config { name: String, limit: i64 }
+
+fn check(c: &Config, rule: fn(&Config) -> bool) -> bool { rule(c) }
+fn named(c: &Config) -> bool { str_len(c.name) > 0 }
+
+fn main() {
+    let mut c = Config { name: str_from("web"), limit: 5 };
+    let raise = |c: &mut Config| { c.limit += 1; };
+    raise(&mut c);
+    println(check(&c, named), check(&c, |c: &Config| -> bool { c.limit > 5 }));
+}
+```
 
 ## Strings
 
