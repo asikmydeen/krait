@@ -1,0 +1,95 @@
+// Enums that hold values of their own type, directly or through other types.
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+use std::vec::Vec;
+
+enum Tree { Leaf(u64), Branch(Tree, Tree) }
+
+enum List<T> { Nil, Cons(T, List<T>) }
+
+enum Expr { Num(i64), Name(String), Add((Expr, Expr)), Neg(Expr), Sum([Expr; 3]), Call(String, Vec<Expr>) }
+
+struct Node { name: String, next: Maybe<Node> }
+
+enum Json { Null, Text(String), Object(Field) }
+struct Field { key: String, value: Json, rest: Json }
+
+fn build(depth: i64, x: u64) -> Tree {
+    if depth == 0 { return Tree::Leaf(x); }
+    Tree::Branch(build(depth - 1, x * 2), build(depth - 1, x * 2 + 1))
+}
+
+fn sum(t: &Tree) -> u64 {
+    match t { Tree::Leaf(x) => x, Tree::Branch(l, r) => sum(&l) + sum(&r) }
+}
+
+fn mirror(t: Tree) -> Tree {
+    match t { Tree::Leaf(x) => Tree::Leaf(x), Tree::Branch(l, r) => Tree::Branch(mirror(r), mirror(l)) }
+}
+
+fn insert(t: Tree, x: u64) -> Tree {
+    match t { Tree::Leaf(y) => Tree::Branch(Tree::Leaf(y), Tree::Leaf(x)), Tree::Branch(l, r) => Tree::Branch(l, insert(r, x)) }
+}
+
+fn total<T>(l: &List<T>) -> i64 {
+    match l { List::Nil => 0, List::Cons(_, rest) => 1 + total(&rest) }
+}
+
+fn eval(e: &Expr) -> Result<i64, String> {
+    match e {
+        Expr::Num(n) => Result::Ok(n),
+        Expr::Name(s) => Result::Err(str_push(str_from("unknown "), s)),
+        Expr::Add(p) => Result::Ok(eval(&p.0)? + eval(&p.1)?),
+        Expr::Neg(x) => Result::Ok(-eval(&x)?),
+        Expr::Sum(xs) => { let mut t = 0; for i in 0..3 { t += eval(&xs[i])?; } Result::Ok(t) }
+        Expr::Call(f, args) => { let mut t = len(f); for i in 0..len(args) { t += eval(&args[i])?; } Result::Ok(t) }
+    }
+}
+
+fn show(r: Result<i64, String>) { match r { Result::Ok(n) => println(n), Result::Err(e) => println("error:", e) } }
+
+fn last(n: &Node) -> String {
+    match n.next { Maybe::Yes(m) => last(&m), Maybe::No => n.name.clone() }
+}
+
+fn keys(j: &Json) -> String {
+    match j {
+        Json::Object(f) => str_concat(str_push(f.key.clone(), ";"), str_concat(keys(&f.value), keys(&f.rest))),
+        _ => str_new(),
+    }
+}
+
+fn main() {
+    let t = build(3, 0);
+    println(sum(&t), t);
+    let m = mirror(t.clone());
+    println(m, m == t, mirror(m.clone()) == t);
+    // The old tree does not change with the new one.
+    let more = insert(t.clone(), 100);
+    println(sum(&more), sum(&t));
+
+    let mut words: List<String> = List::Nil;
+    for i in 0..5 { words = List::Cons(int_to_str(i), words); }
+    println(words, total(&words));
+    // Long enough to break anything that drops or copies one level per call.
+    let mut long: List<i64> = List::Nil;
+    for i in 0..300000 { long = List::Cons(i, long); }
+    match long { List::Cons(x, _) => println(x), List::Nil => println("none") }
+
+    let mut args: Vec<Expr> = std::vec::empty();
+    args.push(Expr::Num(4));
+    args.push(Expr::Neg(Expr::Num(1)));
+    let e = Expr::Add((Expr::Call(str_from("abc"), args), Expr::Sum([Expr::Num(1), Expr::Num(2), Expr::Num(3)])));
+    show(eval(&e));
+    show(eval(&Expr::Neg(Expr::Add((Expr::Num(1), Expr::Name(str_from("y")))))));
+
+    let c = Node { name: str_from("c"), next: Maybe::No };
+    let mut a = Node { name: str_from("a"), next: Maybe::Yes(Node { name: str_from("b"), next: Maybe::Yes(c) }) };
+    let b = a.clone();
+    a.next = Maybe::No;
+    println(last(&a), last(&b), b);
+
+    let j = Json::Object(Field { key: str_from("k"), value: Json::Text(str_from("v")), rest: Json::Object(Field { key: str_from("l"), value: Json::Null, rest: Json::Null }) });
+    println(keys(&j), j == j.clone());
+}

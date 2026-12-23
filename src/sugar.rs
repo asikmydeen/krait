@@ -62,6 +62,13 @@ impl Sugar {
     }
 
     fn stmt(&mut self, s: &mut Stmt) {
+        // `return if c { a } else { b };` returns from each branch: what holds in
+        // one is then not lost where they meet.
+        if let StmtKind::Return(Some(Expr { kind: ExprKind::Value(b), .. })) = &mut s.kind {
+            let mut b = std::mem::replace(&mut **b, Block { stmts: Vec::new(), span: s.span });
+            gives_return(&mut b);
+            s.kind = StmtKind::Block(b);
+        }
         match &mut s.kind {
             StmtKind::Let { name, init, .. } => {
                 self.expr(init);
@@ -146,6 +153,25 @@ impl Sugar {
 }
 
 /// A place that can be written twice without computing anything twice.
+fn gives_return(b: &mut Block) {
+    let Some(last) = b.stmts.last_mut() else { return };
+    match &mut last.kind {
+        StmtKind::Give(e) => {
+            let e = std::mem::replace(e, Expr { kind: ExprKind::Bool(false), span: last.span });
+            last.kind = StmtKind::Return(Some(e));
+        }
+        StmtKind::If { then_block, else_block, .. } => {
+            gives_return(then_block);
+            if let Some(b) = else_block {
+                gives_return(b);
+            }
+        }
+        StmtKind::Match { arms, .. } => arms.iter_mut().for_each(|a| gives_return(&mut a.body)),
+        StmtKind::Block(b) => gives_return(b),
+        _ => {}
+    }
+}
+
 fn simple_place(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Var(_) => true,

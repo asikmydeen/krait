@@ -321,6 +321,46 @@ pub struct CGen<'a> {
     in_closure: bool,
     /// Parameters that `ensures` reads when the function returns.
     kept: HashSet<String>,
+    /// Payloads, as enum, variant and position, that lead back to their enum.
+    /// They are behind a counted pointer, which nothing else can see: values
+    /// of the type behave like all others.
+    boxed: HashSet<(String, String, usize)>,
+    /// Variables that one of the same name hides in C, which leaving the
+    /// function still has to drop: the scopes of both, the name, and a pointer.
+    hidden: Vec<(usize, usize, String, String)>,
+    /// Whether code of a task is being generated. It cannot leave the function.
+    in_task: bool,
+}
+
+/// See `CGen::boxed`.
+fn boxed_payloads(program: &Program, checked: &Checked) -> HashSet<(String, String, usize)> {
+    fn leads(t: &Type, to: &str, checked: &Checked, seen: &mut HashSet<String>) -> bool {
+        match t {
+            Type::Array(x, _) => leads(x, to, checked, seen),
+            Type::Tuple(ts) => ts.iter().any(|t| leads(t, to, checked, seen)),
+            Type::Dyn(tr) => {
+                checked.type_traits.iter().filter(|(_, x)| x == tr).any(|(n, _)| leads(&type_from_name(n), to, checked, seen))
+            }
+            Type::Named(n) if n == to => true,
+            Type::Named(n) if seen.insert(n.clone()) => {
+                checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(_, t)| leads(t, to, checked, seen)))
+                    || checked.enums.get(n).is_some_and(|vs| vs.iter().any(|(_, p)| p.iter().any(|t| leads(t, to, checked, seen))))
+            }
+            _ => false,
+        }
+    }
+    let mut all = HashSet::new();
+    for item in &program.items {
+        let Item::Enum(en) = item else { continue };
+        for (v, payload) in &en.variants {
+            for (j, t) in payload.iter().enumerate() {
+                if leads(t, &en.name, checked, &mut HashSet::new()) {
+                    all.insert((en.name.clone(), v.clone(), j));
+                }
+            }
+        }
+    }
+    all
 }
 
 pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<String, String> {
@@ -405,6 +445,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         takes: HashSet::new(),
         in_closure: false,
         kept: HashSet::new(),
+        boxed: boxed_payloads(program, checked),
+        hidden: Vec::new(),
+        in_task: false,
     };
 
     // Enums become a tag enum plus a struct holding a union of payloads.
@@ -422,6 +465,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
                 } else {
                     let mut fields = String::new();
                     for (j, t) in payload.iter().enumerate() {
+                        if gen.is_boxed(&en.name, vname, j) {
+                            let _ = writeln!(fields, "            void* f{};", j);
+                            continue;
+                        }
                         let ct = gen.reg.ctype(t);
                         deps.push(ct.clone());
                         let _ = writeln!(fields, "            {} f{};", ct, j);
@@ -2187,6 +2234,19 @@ impl<'a> CGen<'a> {
         code
     }
 
+    /// Call this before the C declaration of a variable.
+    fn hide(&mut self, name: &str, out: &mut String) {
+        if self.in_task || self.in_parallel_body {
+            return;
+        }
+        let found = self.locals.iter().enumerate().rev().find_map(|(i, s)| Some((i, s.iter().rev().find(|(n, _)| n == name)?.1.clone())));
+        let Some((at, ty)) = found.filter(|(_, t)| self.owns(t)) else { return };
+        self.tmp_counter += 1;
+        let old = format!("__hidden_{}", self.tmp_counter);
+        let _ = writeln!(out, "        {}* {} = &v_{}; (void){};", self.reg.ctype(&ty), old, name, old);
+        self.hidden.push((at, self.locals.len(), name.to_string(), old));
+    }
+
     fn declare_local(&mut self, name: &str, ty: Type) {
         if let Some(scope) = self.locals.last_mut() {
             scope.push((name.to_string(), ty));
@@ -2217,6 +2277,7 @@ impl<'a> CGen<'a> {
         self.current_decl = Some(f);
         self.result_binding = None;
         self.locals = vec![Vec::new()];
+        self.hidden.clear();
         self.finalizers = vec![Vec::new()];
         for (pname, pty) in &f.params {
             self.declare_local(pname, pty.clone());
@@ -2507,6 +2568,7 @@ impl<'a> CGen<'a> {
                     } else {
                         code
                     };
+                    self.hide(name, out);
                     let _ = writeln!(out, "        {} v_{} = {};", ct, name, code);
                     self.declare_local(name, final_ty);
                 }
@@ -2627,13 +2689,14 @@ impl<'a> CGen<'a> {
                                             mangle(variant)
                                         );
                                         self.push_scope();
-                                        for (j, b) in bindings.iter().enumerate() {
+                                        for (j, b) in bindings.iter().enumerate().filter(|(_, b)| *b != "_") {
                                             let pt = payload.get(j).cloned().unwrap_or(Type::Never);
                                             let pct = self.reg.ctype(&pt);
-                                            let field = format!("({}).u.{}.f{}", tmp, mangle(variant), j);
+                                            let field = self.payload_at(&format!("({})", tmp), &enum_name, variant, j, &pt);
+                                            self.hide(b, out);
                                             match self.clone_fn(&pt)? {
                                                 // `f()?` takes the payload out of the hidden temporary.
-                                                Some(_) if b == TRY_BINDING && scrut.strip_prefix("__t_").is_some_and(|n| n.bytes().all(|c| c.is_ascii_digit())) => {
+                                                Some(_) if b == TRY_BINDING && !self.is_boxed(&enum_name, variant, j) && scrut.strip_prefix("__t_").is_some_and(|n| n.bytes().all(|c| c.is_ascii_digit())) => {
                                                     let from = format!("({}).u.{}.f{}", scrut, mangle(variant), j);
                                                     let _ = writeln!(out, "            {} v_{} = {}; {} = ({}){{0}};", pct, b, from, from, pct);
                                                 }
@@ -2646,7 +2709,10 @@ impl<'a> CGen<'a> {
                                             }
                                             self.declare_local(b, pt);
                                         }
+                                        // The body may declare the names again.
+                                        out.push_str("            {\n");
                                         self.block_into_inline(&arm.body, out)?;
+                                        out.push_str("            }\n");
                                         if !crate::check::always_returns(&arm.body) {
                                             self.emit_scope_end(out, "            ")?;
                                         }
@@ -2658,11 +2724,8 @@ impl<'a> CGen<'a> {
                             }
                         }
                         if !has_wildcard {
-                            let _ = writeln!(
-                                out,
-                                "        default: krait_fail(\"type\", \"{}\", \"no match arm matched\", {});",
-                                self.cur_fn, s.span.code()
-                            );
+                            // The checker has seen an arm for every variant.
+                            out.push_str("        default: __builtin_trap();\n");
                         }
                         out.push_str("        }\n");
                     }
@@ -2939,16 +3002,69 @@ impl<'a> CGen<'a> {
 
     /// Whether the type holds storage that copies of the value share.
     fn has_handle(&self, t: &Type) -> bool {
+        self.holds(t, true, &mut HashSet::new(), &|t| matches!(t, Type::App(..) | Type::Fn(..) | Type::Dyn(_)))
+    }
+
+    /// Whether a value of type `t` has a part that is a `leaf`, also behind
+    /// references if `refs`.
+    fn holds(&self, t: &Type, refs: bool, seen: &mut HashSet<String>, leaf: &dyn Fn(&Type) -> bool) -> bool {
+        if leaf(t) {
+            return true;
+        }
         match t {
-            Type::App(..) | Type::Fn(..) | Type::Dyn(_) => true,
-            Type::Array(el, _) | Type::Ref(el, _) => self.has_handle(el),
-            Type::Tuple(items) => items.iter().any(|t| self.has_handle(t)),
-            Type::Named(n) => match self.enums.get(n) {
-                Some(vs) => vs.iter().any(|(_, p)| p.iter().any(|t| self.has_handle(t))),
-                None => self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(_, t)| self.has_handle(t))),
+            Type::Ref(el, _) => refs && self.holds(el, refs, seen, leaf),
+            Type::Array(el, _) => self.holds(el, refs, seen, leaf),
+            Type::Tuple(items) => items.iter().any(|t| self.holds(t, refs, seen, leaf)),
+            Type::Named(n) if seen.insert(n.clone()) => match self.enums.get(n) {
+                Some(vs) => vs.iter().any(|(_, p)| p.iter().any(|t| self.holds(t, refs, seen, leaf))),
+                None => self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(_, t)| self.holds(t, refs, seen, leaf))),
             },
             _ => false,
         }
+    }
+
+    fn is_boxed(&self, enum_name: &str, variant: &str, j: usize) -> bool {
+        // Most programs have none.
+        !self.boxed.is_empty() && self.boxed.contains(&(enum_name.to_string(), variant.to_string(), j))
+    }
+
+    /// C for payload `j`, of type `t`, of the enum value `v`.
+    fn payload_at(&mut self, v: &str, enum_name: &str, variant: &str, j: usize, t: &Type) -> String {
+        let slot = format!("{}.u.{}.f{}", v, mangle(variant), j);
+        if self.is_boxed(enum_name, variant, j) {
+            format!("(*({}*){})", self.reg.ctype(t), slot)
+        } else {
+            slot
+        }
+    }
+
+    /// The function that makes (`new`) or drops (`drop`) the box of a `t`, or
+    /// gives a box storage of its own (`own`).
+    fn box_fn(&mut self, what: &str, t: &Type) -> Result<String, String> {
+        let name = format!("krait_box_{}_{}", what, mangle(&t.to_string()));
+        if !self.emitted_clone.insert(name.clone()) {
+            return Ok(name);
+        }
+        let ct = self.reg.ctype(t);
+        let body = match what {
+            "new" => format!("static void* {name}({ct} v) {{ {ct}* p = ({ct}*)krait_hdr_alloc((int64_t)sizeof v); *p = v; return p; }}"),
+            "drop" => {
+                let _ = writeln!(self.protos, "static void {name}(void** p);");
+                let inner = self.drop_fn(t)?.map_or(String::new(), |f| format!("{f}(({ct}*)*p); "));
+                format!(
+                    "static void {name}(void** p) {{ if (!*p) return; krait_hdr* h = (krait_hdr*)*p - 1; if (KRAIT_RC_DEC(h)) {{ {inner}krait_free(h); }} *p = NULL; }}"
+                )
+            }
+            _ => {
+                let (new, drop) = (self.box_fn("new", t)?, self.box_fn("drop", t)?);
+                let copy = self.clone_fn(t)?.map_or(String::new(), |f| f.to_string());
+                format!(
+                    "static void {name}(void** p) {{ if (*p && KRAIT_RC_SHARED((krait_hdr*)*p - 1)) {{ void* n = {new}({copy}(*({ct}*)*p)); {drop}(p); *p = n; }} }}"
+                )
+            }
+        };
+        let _ = writeln!(self.closures, "{body}");
+        Ok(name)
     }
 
     /// Whether evaluating `e` earlier or later makes no difference, given that
@@ -3613,7 +3729,10 @@ impl<'a> CGen<'a> {
             let mut parts = Vec::new();
             for (j, a) in args.iter().enumerate() {
                 let pt = payload.get(j).cloned().unwrap_or(Type::Never);
-                let c = self.owned_expr(a, &pt)?;
+                let mut c = self.owned_expr(a, &pt)?;
+                if self.is_boxed(&enum_name, &variant, j) {
+                    c = format!("{}({})", self.box_fn("new", &pt)?, c);
+                }
                 parts.push(format!(".f{} = {}", j, c));
             }
             if parts.is_empty() {
@@ -4702,7 +4821,17 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                         let _ = write!(body, "    case krait_tag_{}_{}:", mangle(n), mangle(vn));
                         for (j, pt) in payload.iter().enumerate() {
                             if let Some(f) = self.each_buffer(what, pt)? {
-                                let _ = write!(body, " {}", step(&f, format!("v->u.{}.f{}", mangle(vn), j)));
+                                if self.is_boxed(n, vn, j) {
+                                    let slot = format!("v->u.{}.f{}", mangle(vn), j);
+                                    let alone = if own {
+                                        format!("{}(&{});", self.box_fn("own", pt)?, slot)
+                                    } else {
+                                        format!("if (KRAIT_RC_SHARED((krait_hdr*){} - 1)) return false;", slot)
+                                    };
+                                    let _ = write!(body, " {}", alone);
+                                }
+                                let at = self.payload_at("(*v)", n, vn, j, pt);
+                                let _ = write!(body, " {}", step(&f, at));
                             }
                         }
                         body.push_str(" break;\n");
@@ -4858,6 +4987,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         sig.push_str(") {\n");
 
         let saved_locals = std::mem::replace(&mut self.locals, vec![Vec::new()]);
+        let saved_hidden = std::mem::take(&mut self.hidden);
+        let saved_task = std::mem::replace(&mut self.in_task, false);
         // A closure body is a separate C function: the enclosing function's
         // finalizers, hoisted temporaries, loop labels and parallel flag do
         // not apply inside it.
@@ -4905,6 +5036,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         body.push_str("}\n");
 
         self.locals = saved_locals;
+        self.hidden = saved_hidden;
+        self.in_task = saved_task;
         self.finalizers = saved_finalizers;
         self.hoist_stack = saved_hoist;
         self.loop_stack = saved_loops;
@@ -4935,7 +5068,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         let Type::Named(name) = t else { return Err("internal: `main` returns no enum".to_string()) };
         let payload = |v: &str| self.enums[name].iter().find(|(n, _)| n == v).map(|(_, p)| p[0].clone()).unwrap_or(Type::Unit);
         let (ok, err) = (payload("Ok"), payload("Err"));
-        let print = self.print_stmt(&err, "r.u.Err.f0")?;
+        let at = self.payload_at("r", name, "Err", 0, &err);
+        let print = self.print_stmt(&err, &at)?;
         let drop = self.drop_fn(t)?.map_or(String::new(), |d| format!("{}(&r); ", d));
         let code = if ok.is_integer() { "(int)r.u.Ok.f0" } else { "0" };
         Ok(format!(
@@ -5022,15 +5156,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                         let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
                         for (j, pt) in payload.iter().enumerate() {
                             let inner = self.eq_fn(pt)?;
-                            let _ = writeln!(
-                                body,
-                                "        if (!{}(a.u.{}.f{}, b.u.{}.f{})) return false;",
-                                inner,
-                                mangle(vname),
-                                j,
-                                mangle(vname),
-                                j
-                            );
+                            let (x, y) = (self.payload_at("a", n, vname, j, pt), self.payload_at("b", n, vname, j, pt));
+                            let _ = writeln!(body, "        if (!{}({}, {})) return false;", inner, x, y);
                         }
                         body.push_str("        break;\n    }\n");
                     }
@@ -5115,7 +5242,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                                 if j > 0 {
                                     body.push_str("        printf(\", \");\n");
                                 }
-                                let access = format!("v.u.{}.f{}", mangle(vname), j);
+                                let access = self.payload_at("v", n, vname, j, pt);
                                 let c = self.print_stmt(pt, &access)?;
                                 let _ = writeln!(body, "        {};", c);
                             }
@@ -5359,19 +5486,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
                 let _ = writeln!(out, "            {}", drop);
             }
         }
-        let scopes = self.locals.clone();
-        let mut seen: HashSet<String> = HashSet::new();
-        for scope in scopes.iter().skip(locals_depth).collect::<Vec<_>>().iter().rev() {
-            for (name, ty) in scope.iter().rev() {
-                if !seen.insert(name.clone()) {
-                    continue;
-                }
-                if let Some(d) = self.drop_fn(ty)? {
-                    let _ = writeln!(out, "            {}(&v_{});", d, name);
-                }
-            }
-        }
-        Ok(())
+        self.drop_scopes(locals_depth, out)
     }
 
     fn count_reads(&self, e: &Expr, facts: &mut Facts) {
@@ -5901,31 +6016,13 @@ impl<'a> CGen<'a> {
 
     /// Whether values of this type own heap memory.
     fn owns(&self, t: &Type) -> bool {
-        match t {
-            Type::String => true,
-            Type::CStr => true,
-            Type::App(base, _) if base == "Buffer" => true,
-            Type::Fn(..) => true,
-            Type::Array(el, _) => self.owns(el),
-            Type::Tuple(items) => items.iter().any(|i| self.owns(i)),
-            Type::Dyn(trait_name) => self
-                .dyn_impls
-                .get(trait_name)
-                .map(|impls| impls.iter().any(|n| self.owns(&type_from_name(n))))
-                .unwrap_or(false),
-            Type::Named(n) => {
-                if let Some(variants) = self.enums.get(n) {
-                    variants.iter().any(|(_, payload)| payload.iter().any(|t| self.owns(t)))
-                } else {
-                    self.checked
-                        .structs
-                        .get(n)
-                        .map(|fs| fs.iter().any(|(_, t)| self.owns(t)))
-                        .unwrap_or(false)
-                }
-            }
+        self.holds(t, false, &mut HashSet::new(), &|t| match t {
+            Type::String | Type::CStr | Type::Fn(..) => true,
+            Type::App(base, _) => base == "Buffer",
+            Type::Dyn(tr) => self.dyn_impls.get(tr).is_some_and(|impls| impls.iter().any(|n| self.owns(&type_from_name(n)))),
+            Type::Named(n) => self.boxed.iter().any(|(e, _, _)| e == n),
             _ => false,
-        }
+        })
     }
 
     /// Fills an array with one value. A loop, since an initializer would list
@@ -6009,7 +6106,9 @@ impl<'a> CGen<'a> {
                     for (vname, payload) in &variants {
                         let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
                         for (j, pt) in payload.iter().enumerate() {
-                            if let Some(inner) = self.clone_fn(pt)? {
+                            if self.is_boxed(n, vname, j) {
+                                let _ = writeln!(body, "        krait_hdr_clone(v.u.{}.f{});", mangle(vname), j);
+                            } else if let Some(inner) = self.clone_fn(pt)? {
                                 let _ = writeln!(
                                     body,
                                     "        v.u.{}.f{} = {}(v.u.{}.f{});",
@@ -6113,12 +6212,24 @@ impl<'a> CGen<'a> {
             }
             Type::Named(n) => {
                 if let Some(variants) = self.enums.get(n).cloned() {
+                    // The last value of its own type is dropped by going round
+                    // again, so that a long list needs no deep stack.
+                    let again = |v: &str, p: &[Type]| (0..p.len()).rev().find(|j| p[*j] == *t && self.is_boxed(n, v, *j));
+                    let rounds: Vec<Option<usize>> = variants.iter().map(|(v, p)| again(v, p)).collect();
+                    let loops = rounds.iter().any(|r| r.is_some());
                     let _ = writeln!(body, "static void {}({t}* v) {{", name, t = ct);
+                    if loops {
+                        let _ = writeln!(body, "    {ct} next;\n    for (;;) {{\n    void* rest = NULL;");
+                    }
                     body.push_str("    switch (v->tag) {\n");
-                    for (vname, payload) in &variants {
+                    for ((vname, payload), round) in variants.iter().zip(&rounds) {
                         let _ = writeln!(body, "    case krait_tag_{}_{}: {{", mangle(n), mangle(vname));
                         for (j, pt) in payload.iter().enumerate() {
-                            if let Some(inner) = self.drop_fn(pt)? {
+                            if *round == Some(j) {
+                                let _ = writeln!(body, "        rest = v->u.{0}.f{1}; v->u.{0}.f{1} = NULL;", mangle(vname), j);
+                            } else if self.is_boxed(n, vname, j) {
+                                let _ = writeln!(body, "        {}(&v->u.{}.f{});", self.box_fn("drop", pt)?, mangle(vname), j);
+                            } else if let Some(inner) = self.drop_fn(pt)? {
                                 let _ = writeln!(
                                     body,
                                     "        {}(&v->u.{}.f{});",
@@ -6128,7 +6239,14 @@ impl<'a> CGen<'a> {
                         }
                         body.push_str("        break;\n    }\n");
                     }
-                    body.push_str("    }\n}\n");
+                    body.push_str("    }\n");
+                    if loops {
+                        let _ = writeln!(
+                            body,
+                            "    if (!rest) return;\n    krait_hdr* h = (krait_hdr*)rest - 1;\n    if (!KRAIT_RC_DEC(h)) return;\n    next = *({ct}*)rest;\n    krait_free(h);\n    v = &next;\n    }}"
+                        );
+                    }
+                    body.push_str("}\n");
                 } else {
                     let fields = self.checked.structs.get(n).cloned().unwrap_or_default();
                     let raw = self.extern_structs.contains(n);
@@ -6319,6 +6437,8 @@ impl<'a> CGen<'a> {
     }
 
     fn pop_scope(&mut self) {
+        let open = self.locals.len();
+        self.hidden.retain(|(_, by, _, _)| *by < open);
         self.locals.pop();
         self.finalizers.pop();
     }
@@ -6355,11 +6475,20 @@ impl<'a> CGen<'a> {
                 let _ = writeln!(out, "            {}", drop);
             }
         }
+        self.drop_scopes(0, out)
+    }
+
+    /// Drops the variables of all scopes from number `from` on.
+    fn drop_scopes(&mut self, from: usize, out: &mut String) -> Result<(), String> {
         let scopes = self.locals.clone();
         let mut seen: HashSet<String> = HashSet::new();
-        for scope in scopes.iter().rev() {
+        for (i, scope) in scopes.iter().enumerate().skip(from).rev() {
             for (name, ty) in scope.iter().rev() {
                 if !seen.insert(name.clone()) {
+                    let old = self.hidden.iter().find(|(at, _, n, _)| *at == i && n == name).map(|h| h.3.clone());
+                    if let (Some(old), Some(d)) = (old, self.drop_fn(ty)?) {
+                        let _ = writeln!(out, "            {}({});", d, old);
+                    }
                     continue;
                 }
                 if let Some(d) = self.drop_fn(ty)? {

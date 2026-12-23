@@ -1,0 +1,17 @@
+mod std;
+use std::result::Maybe;
+fn f(m: Maybe<String>, v: String) -> String { let mut v = str_push(v, "!"); match m { Maybe::Yes(v) => { let mut v = v; str_push(v, "?"); v } Maybe::No => { let v = str_push(v, "."); v } } }
+fn main() { println(f(Maybe::Yes(str_from("a")), str_from("b")), f(Maybe::No, str_from("b"))); show(); }
+
+enum Color { Red, Mix(i64, i64, i64) }
+
+// `_` may stand several times, and an arm that binds nothing leaves the value.
+fn blue(c: Color) -> i64 { match c { Color::Mix(_, _, b) => b, _ => 0 } }
+
+fn or_red(c: Color) -> Color { match c { Color::Mix(_, _, _) => c, _ => Color::Red } }
+
+fn show() {
+    let c = Color::Mix(1, 2, 3);
+    for i in 0..2 { match c { Color::Red => println("red"), Color::Mix(_, _, _) => println("mix") } }
+    println(blue(or_red(c)), or_red(Color::Red));
+}

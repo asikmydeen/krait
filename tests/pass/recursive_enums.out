@@ -1,0 +1,9 @@
+28 Tree::Branch(Tree::Branch(Tree::Branch(Tree::Leaf(0), Tree::Leaf(1)), Tree::Branch(Tree::Leaf(2), Tree::Leaf(3))), Tree::Branch(Tree::Branch(Tree::Leaf(4), Tree::Leaf(5)), Tree::Branch(Tree::Leaf(6), Tree::Leaf(7))))
+Tree::Branch(Tree::Branch(Tree::Branch(Tree::Leaf(7), Tree::Leaf(6)), Tree::Branch(Tree::Leaf(5), Tree::Leaf(4))), Tree::Branch(Tree::Branch(Tree::Leaf(3), Tree::Leaf(2)), Tree::Branch(Tree::Leaf(1), Tree::Leaf(0)))) false true
+128 28
+List<String>::Cons(4, List<String>::Cons(3, List<String>::Cons(2, List<String>::Cons(1, List<String>::Cons(0, List<String>::Nil))))) 5
+299999
+12
+error: unknown y
+a c Node { name: a, next: std::result::Maybe<Node>::Yes(Node { name: b, next: std::result::Maybe<Node>::Yes(Node { name: c, next: std::result::Maybe<Node>::No }) }) }
+k;l; true

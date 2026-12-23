@@ -109,3 +109,38 @@ with tempfile.TemporaryDirectory() as tmp:
         lib.write_text(good.replace(old, new, 1))
         check(1, 'LAWS.kr', *required, message=message)
 print('recursive termination checks passed')
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    lib = work / 'lib.kr'
+    good = (EXAMPLE / 'trees/lib.kr').read_text()
+    (work / 'LAWS.kr').write_text((EXAMPLE / 'trees/LAWS.kr').read_text())
+    required = ['--require', 'height_bounded,largest_within']
+    lib.write_text(good)
+    check(0, 'LAWS.kr', *required)
+    ends = 'not on a part of the same argument'
+    for old, new, message in [
+        # Calls on the whole tree, on another one, or on one that was changed.
+        ('height(&l)', 'height(t)', ends),
+        ('height(&l)', 'height(&Tree::Branch(l.clone(), l))', ends),
+        ('let a = height(&l);', 'let l = Tree::Branch(l, Tree::Leaf(0)); let a = height(&l);', ends),
+        ('let a = height(&l);', 'let mut l = l; l = Tree::Branch(l, Tree::Leaf(0)); let a = height(&l);', ends),
+        ('let a = height(&l);', 'let whole = t; let a = height(&whole);', ends),
+        ('let a = height(&l);', 'let a = height(&other(l));', ends),
+        ('let a = height(&l);', 'let a = match Tree::Leaf(1) { Tree::Leaf(_) => height(&l), Tree::Branch(l, _) => height(&l) };', ends),
+        # The claims themselves.
+        ('m + 1', 'm + 2', 'no replayable proof'),
+        ('x < lo || x > hi', 'x < lo', 'no replayable proof'),
+    ]:
+        assert old in good, old
+        text = good.replace(old, new, 1)
+        lib.write_text(text + '\nfn other(t: Tree) -> Tree { t }\n')
+        check(1, 'LAWS.kr', *required, message=message)
+    # Parts of parts are parts, also through a struct or another name.
+    for old, new in [
+        ('let a = height(&l);', 'let part = l; let a = height(&part);'),
+        ('let a = height(&l);', 'let a = 1; match l { Tree::Leaf(_) => {} Tree::Branch(x, _) => { return height(&x); } }'),
+    ]:
+        lib.write_text(good.replace(old, new, 1))
+        check(0, 'LAWS.kr', *required)
+print('laws about trees passed')

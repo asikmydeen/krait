@@ -1,0 +1,44 @@
+//! Laws about every tree, proved by induction: each call may use the contract of
+//! the calls on the subtrees, and `krait laws` checks that subtrees run out.
+enum Tree {
+    Leaf(i64),
+    Branch(Tree, Tree),
+}
+
+/// The height, counted up to 1000.
+fn height(t: &Tree) -> i64
+    ensures { result >= 0 && result <= 1000 }
+{
+    match t {
+        Tree::Leaf(_) => 0,
+        Tree::Branch(l, r) => {
+            let a = height(&l);
+            let b = height(&r);
+            let m = if a > b { a } else { b };
+            if m < 1000 {
+                m + 1
+            } else {
+                m
+            }
+        }
+    }
+}
+
+/// The largest leaf within `lo..=hi`, or `lo`.
+fn largest(lo: i64, hi: i64, t: Tree) -> i64
+    requires { lo <= hi }
+    ensures { result >= lo && result <= hi }
+{
+    match t {
+        Tree::Leaf(x) => if x < lo || x > hi { lo } else { x },
+        Tree::Branch(l, r) => {
+            let a = largest(lo, hi, l);
+            let b = largest(lo, hi, r);
+            if a > b {
+                a
+            } else {
+                b
+            }
+        }
+    }
+}

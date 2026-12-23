@@ -1003,6 +1003,7 @@ if command -v python3 >/dev/null 2>&1; then
     check "random parallel recursion" 0 "$(python3 tests/recursion/fuzz.py "$BIN" 25 3 >"$TMP/note" 2>&1; echo $?)"
     check "facts across assignments" 0 "$(python3 tests/assign_fuzz.py --runs 300 >"$TMP/note" 2>&1; echo $?)"
     check "Map against a dict" 0 "$(python3 tests/map_model.py 25 >"$TMP/note" 2>&1; echo $?)"
+    check "Recursive enums against tuples" 0 "$(python3 tests/tree_model.py 12 >"$TMP/note" 2>&1; echo $?)"
     check "Vec against a list" 0 "$(python3 tests/vec_model.py --runs 60 >"$TMP/note" 2>&1; echo $?)"
 fi
 

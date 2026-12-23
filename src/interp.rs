@@ -45,7 +45,7 @@ pub enum Value {
     /// A reference to a caller's storage, shared for the duration of a call.
     Ref(Rc<RefCell<Value>>),
     /// Enum value: enum name, variant name, payload.
-    Enum(Box<EnumData>),
+    Enum(Rc<EnumData>),
     /// A closure: parameters, body and captured environment.
     Closure(Rc<ClosureData>),
     /// Heap array: a handle to shared storage.
@@ -90,9 +90,7 @@ impl Value {
                 Value::Struct(s)
             }
             Value::Enum(e) => {
-                let mut e = e.clone();
-                e.payload = all(&e.payload);
-                Value::Enum(e)
+                Value::Enum(Rc::new(EnumData { name: e.name.clone(), variant: e.variant.clone(), payload: all(&e.payload) }))
             }
             v => v.clone(),
         }
@@ -1123,7 +1121,7 @@ impl<'a> Interp<'a> {
         if !self.variants.is_empty() && name.contains("::") {
             if let Some(enum_name) = self.variants.get(name) {
                 let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
-                return Ok(Value::Enum(Box::new(EnumData { name: enum_name.clone(), variant, payload: Vec::new() })));
+                return Ok(Value::Enum(Rc::new(EnumData { name: enum_name.clone(), variant, payload: Vec::new() })));
             }
         }
         if !env.pending.is_empty() {
@@ -1699,7 +1697,7 @@ impl<'a> Interp<'a> {
         if !self.variants.is_empty() && name.contains("::") {
             if let Some(enum_name) = self.variants.get(name) {
                 let variant = name.rsplit_once("::").map(|(_, v)| v.to_string()).unwrap_or_default();
-                return Ok(Value::Enum(Box::new(EnumData { name: enum_name.clone(), variant, payload: args })));
+                return Ok(Value::Enum(Rc::new(EnumData { name: enum_name.clone(), variant, payload: args })));
             }
         }
         // User functions first: avoids comparing against every builtin name,

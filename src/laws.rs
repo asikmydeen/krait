@@ -94,7 +94,7 @@ fn nonvacuous(f: &FnDecl, claim: &Expr) -> bool {
     samples.iter().any(|&base| {
         for step in [0, 1, -1] {
             env.clear();
-            for (i, (name, _)) in f.params.iter().enumerate() {
+            for (i, (name, _)) in f.params.iter().enumerate().filter(|(_, (_, t))| *t == Type::I64) {
                 env.insert(name.as_str(), base.saturating_add(step * i as i64));
             }
             if f.requires.iter().all(|r| holds(r, &env) == Some(true))
@@ -139,6 +139,7 @@ fn target<'a>(f: &'a FnDecl, functions: &Functions) -> Option<&'a str> {
 /// made of those have to be proved like everything else.
 struct Ends<'a> {
     functions: &'a Functions<'a>,
+    checked: &'a crate::check::Checked,
     /// The functions that the one being checked can get back to itself through.
     cycle: std::collections::HashSet<String>,
 }
@@ -148,8 +149,8 @@ const SHAPE: &str = "unsupported expression or control flow";
 
 impl Ends<'_> {
     fn function(&self, f: &FnDecl) -> Result<(), Unending> {
-        if !self.cycle.is_empty() && f.decreases.is_empty() {
-            return Err((f.span, "recursion without `decreases`"));
+        if !self.cycle.is_empty() && f.decreases.is_empty() && !self.takes_apart(f) {
+            return Err((f.span, "recursion without `decreases`, and not on a part of the same argument in every call"));
         }
         for c in f.requires.iter().chain(&f.ensures) {
             self.expr(c)?;
@@ -161,8 +162,24 @@ impl Ends<'_> {
         self.block(&f.body)
     }
 
+    /// Whether every call `f` makes to itself passes, for one and the same
+    /// parameter, something from inside an enum in the argument it got. Values
+    /// are finite, nothing can put one inside itself, and what a `match` binds
+    /// is a copy, so that comes to an end.
+    fn takes_apart(&self, f: &FnDecl) -> bool {
+        self.cycle.len() == 1
+            && self.cycle.contains(&f.name)
+            && (0..f.params.len()).any(|i| {
+                let (name, t) = &f.params[i];
+                is_data(t, self.checked)
+                    && Parts { of: f, at: i }.block(&f.body, &HashMap::from([(name.clone(), false)]))
+            })
+    }
+
     fn expr(&self, e: &Expr) -> Result<(), Unending> {
         match &e.kind {
+            E::Borrow(_, false) | E::Field(..) | E::TupleLit(_) | E::StructLit(..) => (),
+            E::Call(n, _) if self.variant(n) => (),
             E::Int(_) | E::Bool(_) | E::Var(_) | E::Unary(..) | E::Binary(..) => (),
             E::Call(n, _) if self.functions.contains_key(n.as_str()) => (),
             E::Call(n, args) if matches!(n.as_str(), "abs" | "min" | "max" | "assert") => {
@@ -197,10 +214,110 @@ impl Ends<'_> {
                         self.block(b)?;
                     }
                 }
+                S::Match { scrutinee, arms } => {
+                    self.expr(scrutinee)?;
+                    arms.iter().try_for_each(|a| self.block(&a.body))?;
+                }
                 _ => return Err((stmt.span, SHAPE)),
             }
         }
         Ok(())
+    }
+
+    fn variant(&self, name: &str) -> bool {
+        name.rsplit_once("::").is_some_and(|(en, v)| self.checked.enums.get(en).is_some_and(|vs| vs.iter().any(|(n, _)| n == v)))
+    }
+}
+
+/// Whether a `t` is made of integers, booleans, structs and enums only: a value
+/// that nothing else shares or changes.
+fn is_data(t: &Type, checked: &crate::check::Checked) -> bool {
+    fn walk(t: &Type, checked: &crate::check::Checked, seen: &mut Vec<String>) -> bool {
+        match t {
+            Type::I64 | Type::Bool | Type::Unit => true,
+            Type::Tuple(ts) => ts.iter().all(|t| walk(t, checked, seen)),
+            Type::Named(n) if seen.contains(n) => true,
+            Type::Named(n) => {
+                seen.push(n.clone());
+                match (checked.enums.get(n), checked.structs.get(n)) {
+                    (Some(vs), _) => vs.iter().flat_map(|(_, p)| p).all(|t| walk(t, checked, seen)),
+                    (_, Some(fs)) => fs.iter().all(|(_, t)| walk(t, checked, seen)),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+    walk(if let Type::Ref(x, false) = t { x } else { t }, checked, &mut Vec::new())
+}
+
+/// Finds out where the calls of `of` to itself take their argument `at` from.
+/// Known variables hold (part of) the argument: true for a part from inside an
+/// enum, false for one that may be all of it.
+struct Parts<'a> {
+    of: &'a FnDecl,
+    at: usize,
+}
+
+type Known = HashMap<String, bool>;
+
+impl Parts<'_> {
+    /// What `e` is of the argument, when it is a known variable or a field of one.
+    fn part(&self, e: &Expr, known: &Known) -> Option<bool> {
+        match &e.kind {
+            // A variable that changes could be anything.
+            E::Var(n) => known.get(n).copied().filter(|_| !assigns(&self.of.body, n)),
+            E::Field(x, _) | E::Borrow(x, false) => self.part(x, known),
+            _ => None,
+        }
+    }
+
+    fn block(&self, b: &Block, known: &Known) -> bool {
+        let mut known = known.clone();
+        b.stmts.iter().all(|s| match &s.kind {
+            S::Let { name, init, .. } => {
+                let ok = self.expr(init, &known);
+                match self.part(init, &known) {
+                    Some(part) => known.insert(name.clone(), part),
+                    None => known.remove(name),
+                };
+                ok
+            }
+            S::Return(Some(e)) | S::Expr(e) | S::Give(e) => self.expr(e, &known),
+            S::Assign { target, value } => self.expr(target, &known) && self.expr(value, &known),
+            S::Return(None) | S::Break | S::Continue => true,
+            S::Block(b) => self.block(b, &known),
+            S::If { cond, then_block, else_block } => {
+                self.expr(cond, &known) && self.block(then_block, &known) && else_block.as_ref().map_or(true, |b| self.block(b, &known))
+            }
+            S::While { cond, invariants, decreases, body } => {
+                self.expr(cond, &known) && invariants.iter().chain(decreases).all(|e| self.expr(e, &known)) && self.block(body, &known)
+            }
+            S::Match { scrutinee, arms } => {
+                let part = self.part(scrutinee, &known);
+                self.expr(scrutinee, &known)
+                    && arms.iter().all(|a| {
+                        let mut known = known.clone();
+                        for name in a.pattern.binding_names() {
+                            match part {
+                                Some(_) => known.insert(name.to_string(), true),
+                                None => known.remove(name.as_str()),
+                            };
+                        }
+                        self.block(&a.body, &known)
+                    })
+            }
+        })
+    }
+
+    fn expr(&self, e: &Expr, known: &Known) -> bool {
+        match &e.kind {
+            E::Closure(_) => return false,
+            E::Value(b) => return self.block(b, known),
+            E::Call(n, args) if *n == self.of.name && args.get(self.at).and_then(|a| self.part(a, known)) != Some(true) => return false,
+            _ => (),
+        }
+        e.children().into_iter().all(|x| self.expr(x, known))
     }
 }
 
@@ -399,13 +516,13 @@ impl Report {
             if f.ret != Type::I64
                 || f.params
                     .iter()
-                    .any(|(n, t)| *t != Type::I64 || n == "result")
+                    .any(|(n, t)| !is_data(t, &checked) || matches!(t, Type::Bool | Type::Unit) || n == "result")
                 || f.ensures.is_empty()
             {
                 self.error(
                     file,
                     f.span,
-                    format!("`{name}` needs an i64 signature and at least one ensures clause"),
+                    format!("`{name}` needs parameters of type i64 or plain data, an i64 result and at least one ensures clause"),
                 );
             }
             for c in &f.ensures {
@@ -444,8 +561,9 @@ impl Report {
             if f.is_extern
                 || f.params
                     .iter()
-                    .any(|(_, t)| !matches!(t, Type::I64 | Type::Bool))
-                || !matches!(f.ret, Type::I64 | Type::Bool | Type::Unit)
+                    .any(|(_, t)| !is_data(t, &checked))
+                || matches!(f.ret, Type::Ref(..))
+                || !is_data(&f.ret, &checked)
             {
                 self.error(
                     file,
@@ -453,11 +571,12 @@ impl Report {
                     format!("unsupported signature or extern `{}`", f.name),
                 );
             }
-            let ends = Ends { functions: &functions, cycle: crate::decreases::cycle(&f.name, &graph) };
-            if !ends.cycle.is_empty() && !f.decreases.is_empty() {
+            let ends = Ends { functions: &functions, checked: &checked, cycle: crate::decreases::cycle(&f.name, &graph) };
+            let ended = ends.function(f);
+            if !ends.cycle.is_empty() && ended.is_ok() {
                 measured.insert(f.name.clone());
             }
-            if let Err((span, reason)) = ends.function(f) {
+            if let Err((span, reason)) = ended {
                 self.error(
                     file,
                     span,
@@ -475,9 +594,19 @@ impl Report {
         match audit_program(file, &program, &checked) {
             Err(e) => self.error(file, Span::default(), e),
             Ok(a) => {
+                // Values are finite, so freeing one ends.
+                let freed: std::collections::HashSet<String> = program
+                    .items
+                    .iter()
+                    .filter_map(|i| match i {
+                        Item::Struct(s) => Some(format!("freeing `{}`", s.name)),
+                        Item::Enum(e) => Some(format!("freeing `{}`", e.name)),
+                        _ => None,
+                    })
+                    .collect();
                 // Recursion with a proved measure ends. That the stack is deep
                 // enough for it is not among the claims.
-                for t in a.traps.into_iter().filter(|t| t.kind != "stack" || !measured.contains(&t.fn_name)) {
+                for t in a.traps.into_iter().filter(|t| t.kind != "stack" || !measured.contains(&t.fn_name) && !freed.contains(&t.fn_name)) {
                     self.error(
                         file,
                         t.span,

@@ -41,7 +41,9 @@ and 2 for invalid arguments. All checks are read-only.
   proof helpers and any saved evidence from routine implementation edits.
   Review changes to premises, targets and claims separately. The CLI cannot
   detect an intentionally weakened specification from a name alone.
-- Required laws have i64 parameters and an i64 result. For each postcondition,
+- Required laws have an i64 result and parameters that are i64 or plain data:
+  structs, tuples and enums of integers and booleans, also by `&`. Clauses can
+  speak of the i64 ones. For each postcondition,
   the checker must find inputs satisfying every premise and a hypothetical
   result violating that clause. It tries 0, ±1, ±2, 10, 100 and both i64
   endpoints, with input tuples constant or stepping by ±1. The witness evaluator
@@ -58,10 +60,15 @@ and 2 for invalid arguments. All checks are read-only.
   immutable variable and steps it by one, in every pass, towards that bound. The
   assertions made of the clauses must be proved like all others. A contract may
   not take part in the recursion.
+- Recursion on data needs no `decreases` when every call a function makes to
+  itself passes, for one and the same parameter, something that a `match` took
+  out of the argument. Such values are finite: an enum cannot contain itself, and
+  what a `match` binds is a copy that nobody else changes. Mutual recursion on
+  data is not recognized, and neither is data with a `Vec` in it.
 - Recursion that ends can still need more stack than there is. That is not among
   the claims, and `krait audit` goes on listing it.
 - Use scalar i64 or bool helpers, direct calls, `abs`, `min`, `max`, `assert`,
-  branches and assignments to variables. Indirect calls, externs, `match`,
+  branches, `match` and assignments to variables. Indirect calls, externs,
   strings and storage are excluded.
 
 [examples/laws/recursive](../examples/laws/recursive/lib.kr) has Ackermann's function, a proof by
@@ -70,6 +77,13 @@ halving loop:
 
 ```sh
 target/release/krait laws examples/laws/recursive/LAWS.kr --require counts,ack_nonneg,up,half
+```
+
+[examples/laws/trees](../examples/laws/trees/lib.kr) has claims about every tree, proved by
+induction on it:
+
+```sh
+target/release/krait laws examples/laws/trees/LAWS.kr --require height_bounded,largest_within
 ```
 
 - `--json` emits one object. Check `ok` for acceptance. `laws` includes each

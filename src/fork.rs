@@ -169,7 +169,9 @@ impl<'a> CGen<'a> {
             Type::Tuple(ts) => ts.iter().any(|t| self.bulky(t)),
             Type::Named(n) => {
                 self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(_, t)| self.bulky(t)))
-                    || self.enums.get(n).is_some_and(|vs| vs.iter().any(|(_, p)| p.iter().any(|t| self.bulky(t))))
+                    || self.enums.get(n).is_some_and(|vs| {
+                        vs.iter().any(|(v, p)| p.iter().enumerate().any(|(j, t)| !self.is_boxed(n, v, j) && self.bulky(t)))
+                    })
             }
             _ => false,
         }
@@ -221,7 +223,9 @@ impl<'a> CGen<'a> {
         let mut after = String::new();
         for e in parts {
             let ty = self.type_of(e);
+            let outside = std::mem::replace(&mut self.in_task, true);
             let code = self.task_code(e, &ty)?;
+            self.in_task = outside;
             let ct = self.reg.ctype(&ty);
             let vars: Vec<(String, String)> =
                 free(e).into_iter().filter_map(|n| self.local_ty(&n).map(|t| (n, self.reg.ctype(&t)))).collect();

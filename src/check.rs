@@ -1841,7 +1841,7 @@ impl<'a> FnCtx<'a> {
                                 ),
                             );
                         }
-                        for (b, t) in bindings.iter().zip(payload.iter()) {
+                        for (b, t) in bindings.iter().zip(payload.iter()).filter(|(b, _)| *b != "_") {
                             out.push((b.clone(), t.clone()));
                         }
                     }
@@ -1922,6 +1922,19 @@ impl<'a> FnCtx<'a> {
             }
             self.check_escapes(method, &params, &sig.ret, &args.iter().collect::<Vec<_>>(), &types);
             return sig.ret.clone();
+        }
+        if method == "clone" && !matches!(bt, Type::String | Type::Str | Type::Never) && !self.checked.fns.contains_key(&format!("{}::clone", bt)) {
+            if !args.is_empty() {
+                self.err(span, format!("`clone` expects 0 argument(s), found {}", args.len()));
+            }
+            if type_contains(&bt, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::App(..) | Type::Fn(..) | Type::Dyn(_))) {
+                let how = if indexable_elem(&bt, &self.checked.structs).is_some() { "`v.slice(0, len(v))` makes a new `Vec`" } else { "make a new value from its parts" };
+                self.err(span, format!("`{}` cannot be cloned: the copy would share the elements of a `Vec` or `Buffer` with it; {}", bt, how));
+            }
+            // Reading anything but a variable gives a copy as it is.
+            let moves = matches!(&base.kind, ExprKind::Var(n) if self.lookup(n).is_some_and(|v| !matches!(v.ty, Type::Ref(..))));
+            self.registry.string_methods.borrow_mut().insert(base as *const Expr as usize, if moves { COPY_VAR } else { COPY });
+            return bt;
         }
         let type_name = match &bt {
             Type::Named(n) => n.clone(),
@@ -2479,6 +2492,10 @@ impl<'a> FnCtx<'a> {
                 always_returns(b)
             }
             StmtKind::Match { scrutinee, arms } => {
+                let kept = match &scrutinee.kind {
+                    ExprKind::Var(n) if self.lookup(n).is_some_and(|v| !v.moved) => Some(n),
+                    _ => None,
+                };
                 let st = self.expr(scrutinee);
                 // Enum matches are checked per variant; scalar matches need a
                 // `_` arm to be exhaustive.
@@ -2521,6 +2538,10 @@ impl<'a> FnCtx<'a> {
                         &mut has_wildcard,
                         arm.span,
                     );
+                    // An arm that takes nothing out leaves the value where it is.
+                    if let (true, Some(v)) = (bindings.is_empty(), kept.and_then(|n| self.lookup_mut(n))) {
+                        v.moved = false;
+                    }
                     for (b, t) in bindings {
                         self.locals.arms.insert((arm as *const MatchArm as usize, b.clone()), t.clone());
                         let borrows = from_borrow && self.may_borrow(&t);
@@ -2802,6 +2823,11 @@ fn string_method(name: &str) -> Option<(&'static str, Vec<Type>, Type)> {
     })
 }
 
+/// What `x.clone()` stands for when `x` is no string: `x` itself, or what a
+/// reference to the variable `x` reads.
+const COPY: &str = "(copy)";
+const COPY_VAR: &str = "(copy of a variable)";
+
 /// Replaces the marked method calls (by the address of what they are called on).
 pub fn apply_string_methods(program: &mut Program, methods: &HashMap<usize, &'static str>) {
     fn expr(e: &mut Expr, m: &HashMap<usize, &'static str>) {
@@ -2813,7 +2839,22 @@ pub fn apply_string_methods(program: &mut Program, methods: &HashMap<usize, &'st
         e.children_mut().into_iter().for_each(|x| expr(x, m));
         let ExprKind::MethodCall(base, _, args) = &mut e.kind else { return };
         if let Some(name) = m.get(&(&**base as *const Expr as usize)) {
-            let mut all = vec![std::mem::replace(&mut **base, Expr { kind: ExprKind::Bool(false), span: e.span })];
+            let span = e.span;
+            let base = std::mem::replace(&mut **base, Expr { kind: ExprKind::Bool(false), span });
+            if *name == COPY {
+                *e = base;
+                return;
+            }
+            if *name == COPY_VAR {
+                let at = |kind| Expr { kind, span };
+                let init = at(ExprKind::Borrow(Box::new(base), false));
+                let lend = StmtKind::Let { name: "__copied".to_string(), mutable: false, ty: None, init };
+                let give = StmtKind::Give(at(ExprKind::Var("__copied".to_string())));
+                let stmts = [lend, give].into_iter().map(|kind| Stmt { kind, span }).collect();
+                e.kind = ExprKind::Value(Box::new(Block { stmts, span }));
+                return;
+            }
+            let mut all = vec![base];
             all.append(args);
             e.kind = ExprKind::Call(name.to_string(), all);
         }
@@ -3149,8 +3190,8 @@ fn stored_types<'t>(t: &'t Type, registry: &'t crate::mono::TraitRegistry, out: 
     }
 }
 
-/// Rejects structs and enums that store a value of their own type directly:
-/// they would have no size.
+/// Rejects structs that store a value of their own type directly: they would
+/// have no size.
 fn check_sizes(program: &Program, registry: &crate::mono::TraitRegistry, errors: &mut Vec<CheckError>) {
     let mut stores: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut spans = Vec::new();
@@ -3161,10 +3202,7 @@ fn check_sizes(program: &Program, registry: &crate::mono::TraitRegistry, errors:
                 s.fields.iter().for_each(|(_, t)| stored_types(t, registry, &mut out));
                 (&s.name, s.span)
             }
-            Item::Enum(en) => {
-                en.variants.iter().flat_map(|(_, p)| p).for_each(|t| stored_types(t, registry, &mut out));
-                (&en.name, en.span)
-            }
+            // An enum keeps payloads that lead back to it behind a pointer.
             _ => continue,
         };
         stores.insert(name, out);
@@ -3177,7 +3215,7 @@ fn check_sizes(program: &Program, registry: &crate::mono::TraitRegistry, errors:
             if n == name {
                 errors.push(CheckError {
                     span,
-                    msg: format!("`{}` contains itself, so it has no size; hold the inner values in a `std::vec::Vec`", name),
+                    msg: format!("`{}` contains itself, so it has no end; hold the inner value in an `enum` with a variant without one, like `std::result::Maybe`, or in a `std::vec::Vec`", name),
                 });
                 break;
             }

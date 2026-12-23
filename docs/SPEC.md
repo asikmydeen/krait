@@ -166,7 +166,7 @@ Rules:
   lasts for one call; it cannot be kept with `let r = &v[i]` or in a struct.
   `let e = v[i]` makes a copy.
 - An index of a `Vec` must be below its length; the capacity does not count.
-- A struct or enum may contain itself only through a `Vec`, `Buffer`, function
+- A struct may contain itself only through an enum, `Vec`, `Buffer`, function
   or reference: `struct Node { kids: Vec<Node> }`. Stored directly, it would have
   no size, which is an error.
 - Copies of a `Vec` share their elements. When a callee could reach the element
@@ -228,6 +228,15 @@ fn area(s: Shape) -> f64 {
   their operands.
 - Matching must be exhaustive: every variant covered or a `_` arm present,
   and duplicate variant arms are rejected.
+- An enum may hold values of its own type, directly or through structs, tuples,
+  arrays and other enums: `enum Tree { Leaf(i64), Branch(Tree, Tree) }`. They are
+  values like all others. A copy never changes with the original and no value can
+  contain itself, so every one is finite. Native code keeps such a payload behind
+  a counted pointer: copying a tree or taking a part of it out costs the same
+  however large it is. A struct can only contain itself through an enum (such as
+  `Maybe<Node>`) or a `Vec`.
+- `_` in a pattern ignores a payload and may stand several times. An arm that
+  binds nothing does not move the matched variable.
 - Enum values have move semantics; `println` renders them as
   `Enum::Variant(payload)` in both backends.
 
@@ -807,7 +816,7 @@ serially.
 fn sum(t: &Tree) -> i64 {
     match t {
         Tree::Leaf(v) => v,
-        Tree::Branch(kids) => sum(&kids[0]) + sum(&kids[1]),
+        Tree::Branch(l, r) => sum(&l) + sum(&r),
     }
 }
 ```
@@ -922,6 +931,10 @@ These methods of `String` and `str` are the builtins of the same name:
 `len`, `trim`, `upper`, `lower`, `slice`, `byte`, `find`, `contains`, and
 `clone` or `to_string` for `str_from`. A method declared in an `impl String`
 comes first.
+
+`x.clone()` works on every other value too, as long as no `Vec`, `Buffer`,
+function or `dyn` value is in it: copies of those share their elements. Use
+`v.slice(0, len(v))` for a new `Vec`. A type's own method `clone` comes first.
 A parameter declared `str` in a user function, method, trait
 method or function value is borrowed too: passing a `String` variable (or a
 `Vec<String>` element) to `fn width(s: str)` does not move it, so the variable

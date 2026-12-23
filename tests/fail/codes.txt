@@ -16,7 +16,6 @@ dyn_contains_itself E_CHECK
 dyn_method_alias E_BORROW
 dyn_not_impl E_TYPE_MISMATCH
 ensures_shadow E_CHECK
-enum_contains_itself E_CHECK
 fn_value_alias E_BORROW
 fn_value_any_type E_CHECK
 fn_value_by_value E_TYPE_MISMATCH
@@ -53,6 +52,7 @@ str_consume_method E_BORROW
 str_mut_method E_BORROW
 str_outlives_string E_TYPE_MISMATCH
 stray_tail E_SYNTAX
+struct_contains_itself E_CHECK
 thread_hidden_storage E_THREAD
 thread_joined_twice E_MOVED_VALUE
 trait_bound E_MONO

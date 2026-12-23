@@ -1,0 +1,16 @@
+mod std;
+use std::vec::Vec;
+use std::result::Result;
+fn a(v: String, n: i64) -> Result<String, String> {
+    let v = str_push(v, "1");
+    for i in 0..3 {
+        let v = str_push(v.clone(), "2");
+        if i == n { return Result::Ok(v); }
+        if n == 7 { let v: Result<String, String> = Result::Err(str_push(v.clone(), "3")); v?; }
+        if i == 1 { let v = str_from("c"); if len(v) == 1 { continue; } }
+    }
+    { let v: Vec<String> = std::vec::empty(); if n == 5 { return Result::Ok(str_from("five")); } }
+    Result::Ok(v)
+}
+fn show(r: Result<String, String>) { match r { Result::Ok(s) => println("ok", s), Result::Err(s) => println("err", s) } }
+fn main() { for n in 0..9 { show(a(str_from("x"), n)); } }

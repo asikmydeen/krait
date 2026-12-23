@@ -441,7 +441,8 @@ impl Pattern {
     pub fn binding_names(&self) -> Vec<String> {
         match self {
             Pattern::Wildcard | Pattern::Lit(_) => Vec::new(),
-            Pattern::Variant { bindings, .. } => bindings.clone(),
+            // `_` binds nothing.
+            Pattern::Variant { bindings, .. } => bindings.iter().filter(|b| *b != "_").cloned().collect(),
             Pattern::Or(alts) => {
                 let mut out = Vec::new();
                 for alt in alts {

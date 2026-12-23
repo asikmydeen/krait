@@ -1,0 +1,14 @@
+mod lib;
+
+fn height_bounded(t: &lib::Tree) -> i64
+    ensures { result >= 0 && result <= 1000 }
+{
+    return lib::height(t);
+}
+
+fn largest_within(lo: i64, hi: i64, t: lib::Tree) -> i64
+    requires { lo <= hi }
+    ensures { result >= lo && result <= hi }
+{
+    return lib::largest(lo, hi, t);
+}
