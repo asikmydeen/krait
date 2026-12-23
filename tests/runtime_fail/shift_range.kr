@@ -1,0 +1,1 @@
+fn main() { let n = 64; let mut k = n; k = k + 0; print(1 << k); }

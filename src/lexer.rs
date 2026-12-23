@@ -73,6 +73,10 @@ pub enum Tok {
     Pipe,
     AmpAmp,
     PipePipe,
+    Caret,
+    CaretEq,
+    PipeEq,
+    AmpEq,
     Dot,
     DotDot,
     DotDotEq,
@@ -156,6 +160,10 @@ impl Tok {
             Tok::Amp => "&",
             Tok::Pipe => "|",
             Tok::PipePipe => "||",
+            Tok::Caret => "^",
+            Tok::CaretEq => "^=",
+            Tok::PipeEq => "|=",
+            Tok::AmpEq => "&=",
             Tok::Dot => ".",
             Tok::Ident(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Doc(_) | Tok::InnerDoc(_)
             | Tok::Eof => "",
@@ -271,17 +279,63 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
         if c.is_ascii_digit() {
             let mut s = String::new();
             let mut is_float = false;
-            while i < chars.len() && chars[i].is_ascii_digit() {
-                s.push(chars[i]);
+            // 0xFF, 0b1010, 0o17
+            let radix = match (c, chars.get(i + 1)) {
+                ('0', Some('x')) => 16,
+                ('0', Some('b')) => 2,
+                ('0', Some('o')) => 8,
+                _ => 10,
+            };
+            if radix != 10 {
                 bump!();
+                bump!();
+                while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                    if chars[i] != '_' {
+                        s.push(chars[i]);
+                    }
+                    bump!();
+                }
+                let n = i64::from_str_radix(&s, radix).unwrap_or_else(|_| {
+                    errors.push(LexError {
+                        span: start,
+                        msg: format!("invalid integer literal: `{}` is not a base-{} number that fits in 64 signed bits", s, radix),
+                    });
+                    0
+                });
+                out.push(Token { tok: Tok::Int(n), span: start });
+                continue;
             }
+            // `_` may separate digits: 1_000_000.
+            macro_rules! digits {
+                () => {
+                    while i < chars.len()
+                        && (chars[i].is_ascii_digit()
+                            || (chars[i] == '_' && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit())))
+                    {
+                        if chars[i] != '_' {
+                            s.push(chars[i]);
+                        }
+                        bump!();
+                    }
+                };
+            }
+            digits!();
             if i + 1 < chars.len() && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
                 is_float = true;
                 s.push('.');
                 bump!();
-                while i < chars.len() && chars[i].is_ascii_digit() {
-                    s.push(chars[i]);
-                    bump!();
+                digits!();
+            }
+            // Exponent: 1e9, 2.5e-3.
+            if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
+                let sign = matches!(chars.get(i + 1), Some('+' | '-')) as usize;
+                if chars.get(i + 1 + sign).is_some_and(|c| c.is_ascii_digit()) {
+                    is_float = true;
+                    for _ in 0..=sign {
+                        s.push(chars[i]);
+                        bump!();
+                    }
+                    digits!();
                 }
             }
             let tok = if is_float {
@@ -295,6 +349,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
             } else {
                 match s.parse::<i64>() {
                     Ok(v) => Tok::Int(v),
+                    // Only valid right after a unary minus; the parser checks.
+                    Err(_) if s == "9223372036854775808" => Tok::Int(i64::MIN),
                     Err(_) => {
                         errors.push(LexError {
                             span: start,
@@ -401,6 +457,21 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                 bump!();
                 Tok::PercentEq
             }
+            Some(('^', '=')) => {
+                bump!();
+                bump!();
+                Tok::CaretEq
+            }
+            Some(('|', '=')) => {
+                bump!();
+                bump!();
+                Tok::PipeEq
+            }
+            Some(('&', '=')) => {
+                bump!();
+                bump!();
+                Tok::AmpEq
+            }
             Some(('!', '=')) => {
                 bump!();
                 bump!();
@@ -462,6 +533,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                     '%' => Tok::Percent,
                     '&' => Tok::Amp,
                     '|' => Tok::Pipe,
+                    '^' => Tok::Caret,
                     '=' => Tok::Eq,
                     '!' => Tok::Bang,
                     '<' => Tok::Lt,

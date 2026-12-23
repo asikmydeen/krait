@@ -34,7 +34,9 @@ optional Krait source file.
 
 Relative paths in `mod` declarations are resolved against the file's
 directory, then the working directory, then any declared path dependencies,
-then `KRAIT_PATH`.
+then `KRAIT_PATH`, then the standard library built into `krait`.
+
+`krait guide` prints the language on one page ([AGENT.md](AGENT.md)).
 
 ## Exit codes
 
@@ -92,6 +94,7 @@ Prints `built <output>` on success. Default output name is the source file stem.
 | `--no-check` | remove bounds, overflow and contract checks and add `-fwrapv` (overflow wraps; division by zero is still checked). Out-of-bounds access becomes undefined behaviour. |
 | `--memoize` | cache pure, self-recursive, integer-parameter functions (purity is provable because Krait has no global mutable state) |
 | `--parallel` | run provably independent `while` loops on several threads (count from `KRAIT_THREADS`, default online CPUs, max 64; loops under 64 iterations run serially) |
+| `--lib` | build a shared library with a C header and a Python module instead of a program; see [INTEROP.md](INTEROP.md) |
 | `--link <lib>` | add `-l<lib>` (repeatable); `[link] libs` in `krait.toml` adds more |
 | `--target <triple>` | select the target: `aarch64-apple-darwin` / `arm64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` |
 | `--static` | add `-static` (Linux targets) |
@@ -112,11 +115,12 @@ With `--json`, each diagnostic is one JSON object on stdout:
 ```
 
 Fields: `file`, `line`, `col` (1-based), `phase` (`load`, `mono`, `check`,
-`codegen`, `runtime`), `code` (stable diagnostic code), `message`.
+`codegen`, `runtime`), `code` (stable diagnostic code), `message`, and `hint`
+when the message suggests a fix. `file` is the module the problem is in.
 
 Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
 `E_BORROW`, `E_LITERAL_RANGE`, `E_UNKNOWN_NAME`, `E_DUPLICATE`, `E_ARITY`,
-`E_UNRESOLVED`, `E_UNSUPPORTED`, `E_UNPROVED_CONTRACT`, `E_LOAD`, `E_MONO`,
+`E_SYNTAX`, `E_UNRESOLVED`, `E_UNSUPPORTED`, `E_UNPROVED_CONTRACT`, `E_LOAD`, `E_MONO`,
 `E_CHECK`, `E_CODEGEN`, and run-time codes `E_RUNTIME_TYPE`,
 `E_RUNTIME_BOUNDS`, `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_OVERFLOW`,
 `E_RUNTIME_CONTRACT`, `E_RUNTIME_STACK`, `E_RUNTIME_UNSUPPORTED`.

@@ -19,6 +19,35 @@ backends because it is built on `exec`.
 
 A complete guide to plain C interop is in [FFI.md](FFI.md).
 
+## Calling Krait from other languages
+
+`krait build geo.kr --lib` writes `geo.dylib` (`.so` on Linux), `geo.h` and
+`geo.py`, so C, C++, Rust, Python and anything else with a C FFI can call it:
+
+```krait
+// geo.kr
+/// Area of a rectangle.
+fn area(w: i32, h: i32) -> i64 requires { w >= 0 } { w as i64 * h as i64 }
+
+fn main() {}
+```
+
+```python
+import geo
+geo.area(3, 4)      # 12
+geo.area(-1, 4)     # raises geo.KraitError: contract in `area`: ...
+```
+
+- Exported: every non-generic function of the root file whose parameters and
+  result are numbers, `bool`, `str` or `String`. Others are listed as notes.
+  `main` is optional. In C, `area` is `geo_area`.
+- A run-time error does not end the host. The C function returns zero and
+  `geo_error()` gives the message; it is NULL after a call that worked. Memory
+  the failed call had allocated is not freed.
+- C frees returned strings with `geo_free`; the Python module does it itself.
+- An error inside a thread the library `spawn`ed still ends the process, and
+  so does running out of stack.
+
 ## Rust libraries (C ABI, native)
 
 Any Rust crate can be used through functions marked `extern "C"`:

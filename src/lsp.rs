@@ -416,8 +416,11 @@ fn publish_diagnostics(w: &mut impl Write, uri: &str, text: &str) {
     let mut diagnostics = Vec::new();
     if let Err(errs) = analyze(&path, Some(text)) {
         for d in errs {
-            let line = d.line.saturating_sub(1);
-            let col = d.col.saturating_sub(1);
+            // An error in a module this file loads is shown at the top.
+            let here = d.file == path;
+            let line = if here { d.line.saturating_sub(1) } else { 0 };
+            let col = if here { d.col.saturating_sub(1) } else { 0 };
+            let msg = if here { d.msg } else { format!("{}:{}:{}: {}", d.file, d.line, d.col, d.msg) };
             diagnostics.push(Json::obj(vec![
                 (
                     "range",
@@ -429,7 +432,7 @@ fn publish_diagnostics(w: &mut impl Write, uri: &str, text: &str) {
                 ("severity", Json::Num(1.0)),
                 ("source", Json::str("krait")),
                 ("code", Json::str(d.phase)),
-                ("message", Json::str(d.msg)),
+                ("message", Json::str(msg)),
             ]));
         }
     }

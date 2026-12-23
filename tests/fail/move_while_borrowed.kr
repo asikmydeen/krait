@@ -1,0 +1,2 @@
+fn eat(s: String) -> i64 { return str_len(s); }
+fn main() { let s = str_from("hello"); let r = &s; println(eat(s)); println(r); }

@@ -5,6 +5,7 @@ mod bind;
 mod check;
 mod codegen_c;
 mod docgen;
+mod export;
 mod fmt;
 mod lexer;
 mod loader;
@@ -28,12 +29,14 @@ Krait 0.1 - a fast-compiling systems language with checkable contracts
 
 usage:
   krait help                              show this message
+  krait guide                             print the language on one page
   krait version                           print the version
   krait new <dir>                       create a package (krait.toml + src/main.kr)
   krait run [<file.kr>] [--no-check] [--stats]
   krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
                     [--memoize] [--parallel] [--link <lib>]
+                    [--lib]   (shared library with a C header and a Python module)
                     [--target <triple>] [--static] [--require-proved]
   krait lsp                             start the language server on stdio
   krait bind <header.h> [--only a,b] [--out file.kr]   emit extern fn declarations
@@ -57,6 +60,10 @@ fn main() -> ExitCode {
     }
     if cmd == "version" || cmd == "--version" || cmd == "-V" {
         println!("{}", VERSION);
+        return ExitCode::SUCCESS;
+    }
+    if cmd == "guide" {
+        print!("{}", include_str!("../docs/AGENT.md"));
         return ExitCode::SUCCESS;
     }
     if cmd == "lsp" {
@@ -253,7 +260,7 @@ fn main() -> ExitCode {
         return watch_check(&file, json, max_checks);
     }
 
-    let Compiled { program, checked } = match compile_as(&file, json, cmd != "test") {
+    let Compiled { program, checked } = match compile_as(&file, json, cmd != "test" && !flags.iter().any(|f| f == "--lib")) {
         Ok(c) => c,
         Err(code) => return code,
     };
@@ -267,7 +274,7 @@ fn main() -> ExitCode {
                 unproved += 1;
                 emit(
                     json,
-                    &file,
+                    &r.span.file_name(&file),
                     r.span.line,
                     r.span.col,
                     "verify",
@@ -406,13 +413,37 @@ fn main() -> ExitCode {
         }
         "build" => {
             let no_check = flags.iter().any(|f| f == "--no-check");
-            let out_path = flag_value(&args, "-o").unwrap_or_else(|| {
+            let library = flags.iter().any(|f| f == "--lib");
+            let mut out_path = flag_value(&args, "-o").unwrap_or_else(|| {
                 let stem = std::path::Path::new(&file)
                     .file_stem()
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_else(|| "a.out".to_string());
                 stem
             });
+            let mut side_files: Vec<(std::path::PathBuf, String)> = Vec::new();
+            let mut exports_c = None;
+            if library {
+                // `-o dir/name` gives dir/name.dylib (or .so), .h and .py.
+                let base = std::path::Path::new(&out_path).with_extension("");
+                let stem = base.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                let lib = export::identifier(&stem);
+                let apple = flag_value(&args, "--target").map_or(cfg!(target_os = "macos"), |t| t.contains("apple"));
+                let shared = base.with_extension(if apple { "dylib" } else { "so" });
+                let shared_name = shared.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                let ex = export::exports(&program, &lib, &shared_name, &codegen_c::c_name);
+                for (name, why) in &ex.skipped {
+                    eprintln!("note: `{}` is not exported: {}", name, why);
+                }
+                if ex.exported.is_empty() {
+                    eprintln!("error: {} has no function that C can call (numbers, bool and strings, no generics)", file);
+                    return ExitCode::from(1);
+                }
+                side_files.push((base.with_extension("h"), ex.header));
+                side_files.push((base.with_file_name(format!("{}.py", lib)), ex.python));
+                exports_c = Some(ex.c);
+                out_path = shared.display().to_string();
+            }
             let emit_c_path = flag_value(&args, "--emit-c");
             let memoize = flags.iter().any(|f| f == "--memoize");
             let parallel = flags.iter().any(|f| f == "--parallel");
@@ -422,6 +453,7 @@ fn main() -> ExitCode {
                 source_name: file.clone(),
                 memoize,
                 parallel,
+                library: exports_c,
             };
             let c_src = match codegen_c::generate(&program, &checked, opts) {
                 Ok(src) => src,
@@ -459,9 +491,12 @@ fn main() -> ExitCode {
                 li += 1;
             }
             let mut cmd = std::process::Command::new(&cc);
-            cmd.args(["-std=c11", &format!("-O{}", opt_level), "-o", &out_path, &c_path, "-lm"]);
+            cmd.args(["-std=c11", "-Wno-parentheses-equality", &format!("-O{}", opt_level), "-o", &out_path, &c_path, "-lm"]);
             if native {
                 cmd.arg("-march=native");
+            }
+            if library {
+                cmd.args(["-shared", "-fPIC", "-fvisibility=hidden"]);
             }
             // pthreads back --parallel and spawn(); harmless on macOS.
             cmd.arg("-pthread");
@@ -513,6 +548,13 @@ fn main() -> ExitCode {
                         let _ = std::fs::remove_file(&c_path);
                     }
                     println!("built {}", out_path);
+                    for (path, text) in &side_files {
+                        if let Err(e) = std::fs::write(path, text) {
+                            eprintln!("error: cannot write {}: {}", path.display(), e);
+                            return ExitCode::from(1);
+                        }
+                        println!("wrote {}", path.display());
+                    }
                     ExitCode::SUCCESS
                 }
                 Ok(st) => {
@@ -566,7 +608,7 @@ fn main() -> ExitCode {
                 }
                 Ok((Err(e), _)) => {
                     if json {
-                        emit(true, &file, e.span.line, e.span.col, "runtime", &format!("{}: {}", e.fn_name, e.msg));
+                        emit(true, &e.span.file_name(&file), e.span.line, e.span.col, "runtime", &format!("{}: {}", e.fn_name, e.msg));
                     } else {
                         print_runtime_error(&file, &e);
                     }
@@ -620,6 +662,10 @@ fn flag_value(args: &[String], flag: &str) -> Option<String> {
 /// The messages are defined in this crate, so the mapping is maintained
 /// next to them; unknown messages fall back to the phase's code.
 pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
+    // Everything the lexer and parser report, whatever words it uses.
+    if phase == "load" && (msg.starts_with("expected") || msg.starts_with("unexpected") || msg.contains("literal")) {
+        return "E_SYNTAX";
+    }
     if msg.starts_with("use of moved value") {
         return "E_MOVED_VALUE";
     }
@@ -659,6 +705,9 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
     if msg.contains("is not supported") || msg.contains("not supported yet") {
         return "E_UNSUPPORTED";
     }
+    if phase == "load" && !msg.starts_with("cannot ") {
+        return "E_SYNTAX";
+    }
     match phase {
         "load" => "E_LOAD",
         "mono" => "E_MONO",
@@ -672,13 +721,15 @@ fn emit(json: bool, file: &str, line: usize, col: usize, phase: &str, msg: &str)
     let code = diagnostic_code(phase, msg);
     if json {
         println!(
-            "{{\"file\":{},\"line\":{},\"col\":{},\"phase\":{},\"code\":{},\"message\":{}}}",
+            "{{\"file\":{},\"line\":{},\"col\":{},\"phase\":{},\"code\":{},\"message\":{}{}}}",
             json_str(file),
             line,
             col,
             json_str(phase),
             json_str(code),
-            json_str(msg)
+            json_str(msg),
+            // Messages put the suggested fix after a semicolon.
+            msg.split_once("; ").map(|(_, fix)| format!(",\"hint\":{}", json_str(fix))).unwrap_or_default()
         );
     } else {
         eprintln!("error[{}]: {}\n  --> {}:{}:{}", code, msg, file, line, col);
@@ -693,7 +744,7 @@ fn source_snippet(file: &str, line: usize, col: usize) -> Option<String> {
     if line == 0 {
         return None;
     }
-    let src = std::fs::read_to_string(file).ok()?;
+    let src = loader::read_module(std::path::Path::new(file)).ok()?;
     let text = src.lines().nth(line - 1)?;
     if text.trim().is_empty() {
         return None;
@@ -729,6 +780,7 @@ fn json_str(s: &str) -> String {
 }
 
 fn print_runtime_error(file: &str, e: &RuntimeError) {
+    let file = &e.span.file_name(file);
     let kind = match e.kind {
         ErrorKind::Type => "type",
         ErrorKind::Bounds => "bounds",
@@ -778,8 +830,8 @@ pub fn analyze(file: &str, source: Option<&str>) -> Result<Compiled, Vec<Diag>> 
 /// `need_main` is false for `krait test`, where test files need no `main`.
 fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Compiled, Vec<Diag>> {
     let mut diags: Vec<Diag> = Vec::new();
-    let push = |diags: &mut Vec<Diag>, line: usize, col: usize, phase: &'static str, msg: String| {
-        diags.push(Diag { file: file.to_string(), line, col, phase, msg });
+    let push = |diags: &mut Vec<Diag>, span: ast::Span, phase: &'static str, msg: String| {
+        diags.push(Diag { file: span.file_name(file), line: span.line, col: span.col, phase, msg });
     };
 
     // Dependencies come from the nearest krait.toml.
@@ -819,25 +871,54 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
         Ok(r) => r,
         Err(errs) => {
             for e in errs {
-                push(&mut diags, e.span.line, e.span.col, "mono", e.msg);
+                push(&mut diags, e.span, "mono", e.msg);
             }
             return Err(diags);
         }
     };
-    let program = match mono::monomorphize(&program, &mut registry) {
-        Ok(p) => p,
-        Err(errs) => {
-            for e in errs {
-                push(&mut diags, e.span.line, e.span.col, "mono", e.msg);
+    // Checking may infer type arguments that were left out; the program is then
+    // expanded again with them, until a round finds nothing new.
+    let source = program;
+    let mut rounds = 0;
+    let (mut program, mut outcome) = loop {
+        let mut reg = registry.clone();
+        let program = match mono::monomorphize(&source, &mut reg) {
+            Ok(p) => p,
+            Err(errs) => {
+                for e in errs {
+                    push(&mut diags, e.span, "mono", e.msg);
+                }
+                return Err(diags);
             }
+        };
+        let outcome = check::check(&program, &reg);
+        let found = reg.found.take();
+        if found.is_empty() {
+            registry = reg;
+            break (program, outcome);
+        }
+        rounds += 1;
+        if rounds > 100 {
+            let ((name, span), _) = found.into_iter().next().unwrap();
+            push(&mut diags, span, "mono", format!("type arguments keep growing in `{}`; write them out", name));
             return Err(diags);
         }
+        registry.inferred.extend(found);
     };
-    match check::check(&program, &registry) {
+    if let Ok((checked, _)) = &outcome {
+        if !checked.rewrites.is_empty() {
+            // Narrow arithmetic gets its overflow checks, then the proofs
+            // (keyed by AST address) are made for the final tree.
+            let rewrites = checked.rewrites.clone();
+            check::apply_rewrites(&mut program, &rewrites);
+            outcome = check::check(&program, &registry);
+        }
+    }
+    match outcome {
         Ok((checked, _)) => Ok(Compiled { program, checked }),
         Err(errs) => {
             for e in errs {
-                push(&mut diags, e.span.line, e.span.col, "check", e.msg);
+                push(&mut diags, e.span, "check", e.msg);
             }
             Err(diags)
         }

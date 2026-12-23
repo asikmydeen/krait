@@ -1,0 +1,2 @@
+fn eat(s: String) -> i64 { return str_len(s); }
+fn main() { let s = str_from("hello"); let mut i = 0; while i < 3 { println(eat(s)); i = i + 1; } }

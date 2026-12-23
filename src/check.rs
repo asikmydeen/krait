@@ -1,6 +1,7 @@
 //! Type checking, move checking and contract classification for Krait.
 
 use crate::ast::*;
+use crate::range::LocalTypes;
 use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
@@ -53,6 +54,19 @@ pub struct Checked {
     pub traits: HashMap<String, Vec<crate::mono::TraitMethodSig>>,
     /// Top-level constants: name -> (type, value).
     pub consts: HashMap<String, (Type, ConstValue)>,
+    /// Expressions (by address) that need a node wrapped around them now that
+    /// their types are known. See `apply_rewrites`.
+    pub rewrites: HashMap<usize, Rewrite>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Rewrite {
+    /// Arithmetic in a type narrower than the machine's: trap when the result
+    /// does not fit.
+    Check(Type),
+    /// A literal inside a larger literal that takes its type from the context,
+    /// such as `[1, 2]` for a `[u8; 2]`.
+    Cast(Type),
 }
 
 #[derive(Clone)]
@@ -60,7 +74,12 @@ struct VarInfo {
     ty: Type,
     moved: bool,
     mutable: bool,
+    /// The value holds a reference to a local (in a field or a closure's
+    /// captures), so it must not outlive this scope.
+    borrows: bool,
 }
+
+type Scopes = Vec<HashMap<String, VarInfo>>;
 
 #[derive(Clone)]
 struct Borrow {
@@ -75,17 +94,182 @@ struct Borrow {
 
 struct FnCtx<'a> {
     checked: &'a Checked,
-    scopes: Vec<HashMap<String, VarInfo>>,
+    scopes: Scopes,
     /// Active borrows.
     borrows: Vec<Borrow>,
     /// Integer literal values by source position, for range checking.
-    literal_at: HashMap<(usize, usize), i64>,
+    literal_at: HashMap<Span, i64>,
     ret: Type,
     errors: Vec<CheckError>,
     in_loop: usize,
+    /// The statement being checked is `let t = spawn(...)` with its `join(t)`
+    /// further down the same block.
+    spawn_joined: bool,
+    /// Per enclosing loop: scopes at each `break`, then at each `continue`.
+    loop_exits: Vec<(Vec<Scopes>, Vec<Scopes>)>,
+    locals: LocalTypes,
+    /// Literals that take their type from the context they appear in.
+    literal_as: HashMap<usize, Type>,
+    rewrites: HashMap<usize, Rewrite>,
+    fn_name: String,
+    registry: &'a crate::mono::TraitRegistry,
+    /// The type the context wants of an expression, for inference.
+    wanted: HashMap<usize, Type>,
+}
+
+/// Matches a generic declaration's type against a concrete one.
+fn bind(p: &Type, t: &Type, reg: &crate::mono::TraitRegistry, out: &mut HashMap<String, Type>) {
+    match (p, t) {
+        (Type::Param(n), t) => {
+            let t = match t {
+                Type::Ref(inner, _) => inner,
+                t => t,
+            };
+            // `5` takes whatever type another argument settles on.
+            match out.get(n) {
+                Some(old) if *old != Type::IntLit || !t.is_numeric() => {}
+                _ => {
+                    out.insert(n.clone(), t.clone());
+                }
+            }
+        }
+        (Type::Ref(p, _), Type::Ref(t, _)) => bind(p, t, reg, out),
+        (Type::Ref(p, _), t) => bind(p, t, reg, out),
+        (Type::Array(p, _), Type::Array(t, _)) => bind(p, t, reg, out),
+        (Type::Tuple(ps), Type::Tuple(ts)) => ps.iter().zip(ts).for_each(|(p, t)| bind(p, t, reg, out)),
+        (Type::Fn(ps, pr), Type::Fn(ts, tr)) => {
+            ps.iter().zip(ts).for_each(|(p, t)| bind(p, t, reg, out));
+            bind(pr, tr, reg, out);
+        }
+        (Type::App(b, ps), Type::App(tb, ts)) if b == tb => ps.iter().zip(ts).for_each(|(p, t)| bind(p, t, reg, out)),
+        (Type::App(b, ps), Type::Named(n)) => {
+            if let Some((_, ts)) = reg.specialized.get(n).filter(|(tb, _)| tb == b) {
+                ps.iter().zip(ts).for_each(|(p, t)| bind(p, t, reg, out));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Puts the bound types into a declaration's type, naming specializations the
+/// way monomorphization does.
+fn fill(t: &Type, with: &HashMap<String, Type>) -> Type {
+    let all = |ts: &[Type]| ts.iter().map(|t| fill(t, with)).collect::<Vec<_>>();
+    match t {
+        Type::Param(n) => with.get(n).cloned().unwrap_or(Type::Never),
+        Type::Ref(t, m) => Type::Ref(Box::new(fill(t, with)), *m),
+        Type::Array(t, n) => Type::Array(Box::new(fill(t, with)), *n),
+        Type::Tuple(ts) => Type::Tuple(all(ts)),
+        Type::Fn(ps, r) => Type::Fn(all(ps), Box::new(fill(r, with))),
+        Type::App(b, ts) if crate::mono::is_builtin_generic(b) => Type::App(b.clone(), all(ts)),
+        Type::App(b, ts) => Type::Named(crate::mono::spec_name(b, &all(ts))),
+        t => t.clone(),
+    }
+}
+
+/// `Vec<i64>` as an application again, so that another expansion makes it.
+fn unnamed(t: &Type, reg: &crate::mono::TraitRegistry) -> Type {
+    let all = |ts: &[Type]| ts.iter().map(|t| unnamed(t, reg)).collect::<Vec<_>>();
+    match t {
+        Type::Named(n) => match reg.specialized.get(n) {
+            Some((b, ts)) => Type::App(b.clone(), all(ts)),
+            None => t.clone(),
+        },
+        Type::Ref(t, m) => Type::Ref(Box::new(unnamed(t, reg)), *m),
+        Type::Array(t, n) => Type::Array(Box::new(unnamed(t, reg)), *n),
+        Type::Tuple(ts) => Type::Tuple(all(ts)),
+        Type::App(b, ts) => Type::App(b.clone(), all(ts)),
+        Type::Fn(ps, r) => Type::Fn(all(ps), Box::new(unnamed(r, reg))),
+        t => t.clone(),
+    }
 }
 
 impl<'a> FnCtx<'a> {
+    /// `name(args)`, `Enum::Variant(args)` or `Name { .. }` for a generic
+    /// declaration, without type arguments: works them out from the arguments
+    /// and the type the context wants. The program is then expanded and checked
+    /// again, so this only has to find types, not judge them.
+    fn infer(&mut self, e: &Expr) -> Option<Type> {
+        use crate::mono::Generic;
+        let (name, args): (&str, Vec<(Option<&str>, &Expr)>) = match &e.kind {
+            ExprKind::Var(n) => (n, Vec::new()),
+            ExprKind::Call(n, args) => (n, args.iter().map(|a| (None, a)).collect()),
+            ExprKind::StructLit(n, _, fields) => (n, fields.iter().map(|(f, x)| (Some(f.as_str()), x)).collect()),
+            _ => return None,
+        };
+        if self.lookup(name).is_some() {
+            return None;
+        }
+        let reg = self.registry;
+        let (base, (tparams, shape)) = match reg.generics.get(name) {
+            Some(g) => (name, g),
+            None => {
+                let base = name.rsplit_once("::")?.0;
+                (base, reg.generics.get(base).filter(|(_, s)| matches!(s, Generic::Enum(_)))?)
+            }
+        };
+        let own = Type::App(base.to_string(), tparams.iter().map(|p| Type::Param(p.clone())).collect());
+        let (params, ret): (Vec<Option<Type>>, Type) = match shape {
+            Generic::Fn(ps, ret) if matches!(e.kind, ExprKind::Call(..)) => {
+                ((0..args.len()).map(|i| ps.get(i).cloned()).collect(), ret.clone())
+            }
+            Generic::Struct(fs) => {
+                let field = |n: Option<&str>| fs.iter().find(|(f, _)| Some(f.as_str()) == n).map(|(_, t)| t.clone());
+                (args.iter().map(|(n, _)| field(*n)).collect(), own)
+            }
+            Generic::Enum(vs) => {
+                let variant = name.rsplit("::").next().unwrap_or("");
+                let Some((_, payload)) = vs.iter().find(|(v, _)| v == variant) else {
+                    self.err(e.span, format!("enum `{}` has no variant `{}`", base, variant));
+                    return Some(Type::Never);
+                };
+                ((0..args.len()).map(|i| payload.get(i).cloned()).collect(), own)
+            }
+            _ => return None,
+        };
+        let mut found = HashMap::new();
+        if let Some(want) = self.wanted.get(&(e as *const Expr as usize)).cloned() {
+            bind(&ret, &want, reg, &mut found);
+        }
+        let mut unknown = false;
+        for ((_, a), p) in args.iter().zip(&params) {
+            let t = match &a.kind {
+                ExprKind::Borrow(place, m) => Type::Ref(Box::new(self.place_expr(place)), *m),
+                _ => match p {
+                    Some(p) => {
+                        let want = fill(p, &found);
+                        self.arg_expr(a, &want)
+                    }
+                    None => self.expr(a),
+                },
+            };
+            unknown |= t == Type::Never;
+            if let Some(p) = p {
+                bind(p, &t, reg, &mut found);
+            }
+        }
+        found.values_mut().filter(|t| **t == Type::IntLit).for_each(|t| *t = Type::I64);
+        let open = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never));
+        match tparams.iter().find(|p| found.get(*p).is_none_or(open)) {
+            None => {
+                let targs = tparams.iter().map(|p| unnamed(&found[p], reg)).collect();
+                reg.found.borrow_mut().insert((self.fn_name.clone(), e.span), targs);
+                Some(fill(&ret, &found))
+            }
+            Some(p) => {
+                // An argument that failed to check already has its own error.
+                if !unknown {
+                    let call = if matches!(shape, Generic::Struct(_)) { "{ ... }" } else { "(...)" };
+                    self.err(
+                        e.span,
+                        format!("cannot infer type parameter `{}` of `{}`; write it: `{}<{}>{}`", p, base, name, tparams.join(", "), call),
+                    );
+                }
+                Some(Type::Never)
+            }
+        }
+    }
+
     fn err(&mut self, span: Span, msg: impl Into<String>) {
         self.errors.push(CheckError { span, msg: msg.into() });
     }
@@ -96,7 +280,7 @@ impl<'a> FnCtx<'a> {
             self.err(span, format!("`{}` is already declared in this scope", name));
         }
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), VarInfo { ty, moved: false, mutable });
+            scope.insert(name.to_string(), VarInfo { ty, moved: false, mutable, borrows: false });
         }
     }
 
@@ -160,7 +344,128 @@ impl<'a> FnCtx<'a> {
 
     /// Checks an expression and returns its type.
     fn expr(&mut self, e: &Expr) -> Type {
-        self.expr_inner(e)
+        let t = self.expr_inner(e);
+        let Some(want) = self.literal_as.get(&(e as *const Expr as usize)).cloned() else {
+            return t;
+        };
+        if let Some(v) = literal_int(e) {
+            self.check_literal_range(v, &want, e.span);
+        }
+        self.rewrites.insert(e as *const Expr as usize, Rewrite::Cast(want.clone()));
+        want
+    }
+
+    /// Like `expr`, where a value of type `want` is wanted: literals nested in
+    /// `e` take their type from it.
+    fn expr_as(&mut self, e: &Expr, want: &Type) -> Type {
+        self.expect(e, want, true);
+        self.expr(e)
+    }
+
+    fn expect(&mut self, e: &Expr, want: &Type, top: bool) {
+        if matches!(e.kind, ExprKind::Var(_) | ExprKind::Call(..) | ExprKind::StructLit(..)) {
+            self.wanted.insert(e as *const Expr as usize, want.clone());
+        }
+        match (&e.kind, want) {
+            (ExprKind::ArrayLit(items), Type::Array(el, _)) => {
+                for x in items {
+                    self.expect(x, el, false);
+                }
+            }
+            (ExprKind::ArrayRepeat(x, _), Type::Array(el, _)) => self.expect(x, el, false),
+            (ExprKind::TupleLit(items), Type::Tuple(tys)) => {
+                for (x, ty) in items.iter().zip(tys) {
+                    self.expect(x, ty, false);
+                }
+            }
+            _ => {
+                // A lone integer literal already adapts to any numeric type.
+                let int = literal_int(e).is_some();
+                let adapts = (int && !top && want.is_numeric()) || (is_float_literal(e) && *want == Type::F32);
+                if adapts {
+                    self.literal_as.insert(e as *const Expr as usize, want.clone());
+                }
+            }
+        }
+    }
+
+    /// Records arithmetic whose result must be checked against a type narrower
+    /// than the 64-bit integers it is computed in.
+    fn note_narrow(&mut self, e: &Expr, t: &Type) {
+        if t.is_integer() && !matches!(t, Type::I64 | Type::IntLit) {
+            self.rewrites.insert(e as *const Expr as usize, Rewrite::Check(t.clone()));
+        }
+    }
+
+    /// Whether a value of type `t` could carry a reference to a local.
+    fn may_borrow(&self, t: &Type) -> bool {
+        type_contains(t, &self.checked.structs, &self.checked.enums, &|t| {
+            matches!(t, Type::Ref(..) | Type::Fn(..) | Type::Dyn(_))
+        })
+    }
+
+    fn has_ref(&self, t: &Type) -> bool {
+        type_contains(t, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::Ref(..)))
+    }
+
+    /// Whether the value of `e` (of type `t`) holds a reference to a local.
+    fn keeps_borrow(&self, e: &Expr, t: &Type) -> bool {
+        self.may_borrow(t) && self.borrows_local(e)
+    }
+
+    fn borrows_local(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Var(n) => self.lookup(n).is_some_and(|v| v.borrows),
+            ExprKind::Borrow(..) => true,
+            ExprKind::Closure(cl) => crate::ast::free_vars(&cl.body, &cl.params)
+                .iter()
+                .any(|n| self.lookup(n).is_some_and(|v| v.borrows || self.has_ref(&v.ty))),
+            ExprKind::Call(..)
+            | ExprKind::MethodCall(..)
+            | ExprKind::CallValue(..)
+            | ExprKind::StructLit(..)
+            | ExprKind::TupleLit(_)
+            | ExprKind::ArrayLit(_)
+            | ExprKind::ArrayRepeat(..)
+            | ExprKind::Field(..) => e.children().into_iter().any(|x| {
+                // An `&x` argument ends with the call; no function can return it.
+                !(matches!(x.kind, ExprKind::Borrow(..)) && !matches!(e.kind, ExprKind::StructLit(..)))
+                    && self.borrows_local(x)
+            }),
+            ExprKind::Index(base, _) => self.borrows_local(base),
+            _ => false,
+        }
+    }
+
+    /// Rules every call has to follow so that nothing it borrows outlives it.
+    /// `args` includes a method's receiver.
+    fn check_escapes(&mut self, what: &str, params: &[Type], ret: &Type, args: &[&Expr], types: &[Type]) {
+        let views = |t: &Type, this: &Self| {
+            type_contains(t, &this.checked.structs, &this.checked.enums, &|t| {
+                matches!(t, Type::Str | Type::Fn(..) | Type::Dyn(_))
+            })
+        };
+        let out_param = |t: &Type| match t {
+            Type::Ref(inner, true) => Some((**inner).clone()),
+            _ => None,
+        };
+        let leaks_view = views(ret, self) || params.iter().filter_map(out_param).any(|t| views(&t, self));
+        let stores = params.iter().filter_map(out_param).any(|t| self.may_borrow(&t));
+        for (i, a) in args.iter().enumerate() {
+            let (Some(p), Some(t)) = (params.get(i), types.get(i)) else { continue };
+            if leaks_view && *p == Type::Str && *t == Type::String {
+                self.err(
+                    a.span,
+                    format!(
+                        "cannot lend a `String` to `{}` as `str`: its result may still borrow it afterwards; make the parameter and result `String`",
+                        what
+                    ),
+                );
+            }
+            if stores && !matches!(p, Type::Ref(..)) && self.keeps_borrow(a, t) {
+                self.err(a.span, format!("cannot pass this to `{}`: it holds a borrow of a local that `{}` could store", what, what));
+            }
+        }
     }
 
     /// Checks an expression used as the base of a field access or index.
@@ -168,6 +473,11 @@ impl<'a> FnCtx<'a> {
     fn place_expr(&mut self, e: &Expr) -> Type {
         match &e.kind {
             ExprKind::Var(name) => {
+                if name.contains("::") {
+                    if let Some(t) = self.infer(e) {
+                        return t;
+                    }
+                }
                 self.check_read(name, e.span);
                 if let Some((en, variant)) = name.rsplit_once("::") {
                     if let Some(variants) = self.checked.enums.get(en).cloned() {
@@ -253,6 +563,7 @@ impl<'a> FnCtx<'a> {
     /// Every other
     /// parameter type is checked as a value, which moves non-`Copy` arguments.
     fn arg_expr(&mut self, a: &Expr, param: &Type) -> Type {
+        self.expect(a, param, true);
         if *param == Type::Str {
             self.place_expr(a)
         } else {
@@ -261,9 +572,12 @@ impl<'a> FnCtx<'a> {
     }
 
     fn expr_inner(&mut self, e: &Expr) -> Type {
+        if let Some(t) = self.infer(e) {
+            return t;
+        }
         match &e.kind {
             ExprKind::Int(n) => {
-                self.literal_at.insert((e.span.line, e.span.col), *n);
+                self.literal_at.insert(e.span, *n);
                 Type::IntLit
             }
             ExprKind::Float(_) => Type::F64,
@@ -293,6 +607,9 @@ impl<'a> FnCtx<'a> {
                         // reference itself is Copy and stays usable.
                         return *inner;
                     } else if !is_copy(&v.ty) {
+                        if self.active_borrow(name) == Some(false) {
+                            self.err(e.span, format!("cannot move `{}` while it is borrowed", name));
+                        }
                         if let Some(info) = self.lookup_mut(name) {
                             info.moved = true;
                         }
@@ -311,12 +628,15 @@ impl<'a> FnCtx<'a> {
             ExprKind::Unary(op, inner) => {
                 let t = self.expr(inner);
                 if let (UnOp::Neg, ExprKind::Int(n)) = (op, &inner.kind) {
-                    self.literal_at.insert((e.span.line, e.span.col), n.wrapping_neg());
+                    self.literal_at.insert(e.span, n.wrapping_neg());
                 }
                 match op {
                     UnOp::Neg => {
                         if !t.is_numeric() && t != Type::Never {
                             self.err(e.span, format!("cannot negate value of type `{}`", t));
+                        }
+                        if literal_int(e).is_none() {
+                            self.note_narrow(e, &t);
                         }
                         // Keep a negated literal polymorphic: `-1` must be able
                         // to fill an i32 ABI slot.
@@ -331,6 +651,12 @@ impl<'a> FnCtx<'a> {
                 }
             }
             ExprKind::Binary(op, l, r) => {
+                // `x * 0.5` with an `f32` stays `f32`.
+                for (lit, other) in [(l, r), (r, l)] {
+                    if is_float_literal(lit) && self.is_f32(other) {
+                        self.literal_as.insert(&**lit as *const Expr as usize, Type::F32);
+                    }
+                }
                 // Comparisons borrow: comparing must not consume a String.
                 if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
                     let lt = self.place_expr(l);
@@ -338,7 +664,7 @@ impl<'a> FnCtx<'a> {
                     // Equality needs matching types (either direction: a String
                     // and a str literal compare as text). Ordering only needs
                     // two numbers, or two strings.
-                    if matches!(op, BinOp::Eq | BinOp::Ne) && !compatible(&lt, &rt) && !compatible(&rt, &lt) {
+                    if matches!(op, BinOp::Eq | BinOp::Ne) && !lends(&lt, &rt) && !lends(&rt, &lt) {
                         self.err(e.span, format!("cannot compare `{}` with `{}`", lt, rt));
                     }
                     if !matches!(op, BinOp::Eq | BinOp::Ne) {
@@ -361,10 +687,10 @@ impl<'a> FnCtx<'a> {
                 match op {
                     BinOp::And | BinOp::Or => {
                         if lt != Type::Bool && lt != Type::Never {
-                            self.err(l.span, format!("`{:?}` expects bool, found `{}`", op, lt));
+                            self.err(l.span, format!("`{}` expects bool, found `{}`", op_text(*op), lt));
                         }
                         if rt != Type::Bool && rt != Type::Never {
-                            self.err(r.span, format!("`{:?}` expects bool, found `{}`", op, rt));
+                            self.err(r.span, format!("`{}` expects bool, found `{}`", op_text(*op), rt));
                         }
                         Type::Bool
                     }
@@ -383,16 +709,36 @@ impl<'a> FnCtx<'a> {
                         }
                         Type::Bool
                     }
-                    _ => {
-                        if !(lt.is_numeric() && rt.is_numeric()) && lt != Type::Never && rt != Type::Never {
-                            self.err(e.span, format!("cannot apply `{:?}` to `{}` and `{}`", op, lt, rt));
+                    _ if op.is_bitwise() => {
+                        if [&lt, &rt].iter().any(|t| !t.is_integer() && **t != Type::Never) {
+                            self.err(e.span, format!("cannot apply `{}` to `{}` and `{}`: it needs integers", op_text(*op), lt, rt));
                             return Type::Never;
                         }
-                        arith_result(&lt, &rt)
+                        // A shift has the type of the value being shifted.
+                        let shift = matches!(op, BinOp::Shl | BinOp::Shr) && lt != Type::IntLit;
+                        let t = if shift { lt } else { arith_result(&lt, &rt) };
+                        self.note_narrow(e, &t);
+                        t
+                    }
+                    _ => {
+                        if !(lt.is_numeric() && rt.is_numeric()) && lt != Type::Never && rt != Type::Never {
+                            self.err(e.span, format!("cannot apply `{}` to `{}` and `{}`", op_text(*op), lt, rt));
+                            return Type::Never;
+                        }
+                        let t = arith_result(&lt, &rt);
+                        self.note_narrow(e, &t);
+                        t
                     }
                 }
             }
-            ExprKind::Call(name, args) => self.call(name, args, e.span),
+            ExprKind::Call(name, args) => {
+                let t = self.call(name, args, e.span);
+                if name == "abs" && self.lookup(name).is_none() {
+                    // -128i8 has no positive counterpart.
+                    self.note_narrow(e, &t);
+                }
+                t
+            }
             // Monomorphization expands generic calls before checking.
             ExprKind::GenericCall(name, _, _) => {
                 self.err(e.span, format!("generic call `{}` was not monomorphized", name));
@@ -481,7 +827,10 @@ impl<'a> FnCtx<'a> {
                                     self.expr(fexpr);
                                 }
                                 _ => {
-                                    let ft = self.expr(fexpr);
+                                    let ft = match &field_ty {
+                                        Some(ty) => self.expr_as(fexpr, ty),
+                                        None => self.expr(fexpr),
+                                    };
                                     match &field_ty {
                                         Some(ty) => self.unify(&ft, ty, fexpr.span, "struct field"),
                                         None => self.err(fexpr.span, format!("struct `{}` has no field `{}`", name, fname)),
@@ -529,6 +878,9 @@ impl<'a> FnCtx<'a> {
                 for name in crate::ast::free_vars(&cl.body, &cl.params) {
                     if let Some(v) = self.lookup(&name).cloned() {
                         if !is_copy(&v.ty) {
+                            if self.active_borrow(&name).is_some() {
+                                self.err(e.span, format!("cannot move `{}` into a closure while it is borrowed", name));
+                            }
                             if let Some(i) = self.lookup_mut(&name) {
                                 i.moved = true;
                             }
@@ -555,15 +907,7 @@ impl<'a> FnCtx<'a> {
                                 format!("function expects {} argument(s), found {}", params.len(), args.len()),
                             );
                         }
-                        for (i, a) in args.iter().enumerate() {
-                            let at = match params.get(i) {
-                                Some(pt) => self.arg_expr(a, pt),
-                                None => self.expr(a),
-                            };
-                            if let Some(pt) = params.get(i) {
-                                self.unify(&at, pt, a.span, &format!("argument {}", i + 1));
-                            }
-                        }
+                        self.value_args("this function value", &params, &ret, args);
                         *ret
                     }
                     Type::Never => {
@@ -577,6 +921,10 @@ impl<'a> FnCtx<'a> {
                         Type::Never
                     }
                 }
+            }
+            ExprKind::Check(inner, ty) => {
+                self.expr(inner);
+                ty.clone()
             }
             ExprKind::Cast(inner, ty) => {
                 let t = self.expr(inner);
@@ -603,6 +951,22 @@ impl<'a> FnCtx<'a> {
                 Type::Array(Box::new(elem_ty), elems.len())
             }
         }
+    }
+
+    /// Checks the arguments of a call through a function value.
+    fn value_args(&mut self, what: &str, params: &[Type], ret: &Type, args: &[Expr]) {
+        let mut types = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let at = match params.get(i) {
+                Some(pt) => self.arg_expr(a, pt),
+                None => self.expr(a),
+            };
+            if let Some(pt) = params.get(i) {
+                self.unify_arg(&at, pt, a.span, &format!("argument {}", i + 1));
+            }
+            types.push(at);
+        }
+        self.check_escapes(what, params, ret, &args.iter().collect::<Vec<_>>(), &types);
     }
 
     fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Type {
@@ -634,15 +998,7 @@ impl<'a> FnCtx<'a> {
             if params.len() != args.len() {
                 self.err(span, format!("function expects {} argument(s), found {}", params.len(), args.len()));
             }
-            for (i, a) in args.iter().enumerate() {
-                let at = match params.get(i) {
-                    Some(pt) => self.arg_expr(a, pt),
-                    None => self.expr(a),
-                };
-                if let Some(pt) = params.get(i) {
-                    self.unify(&at, pt, a.span, &format!("argument {}", i + 1));
-                }
-            }
+            self.value_args(name, &params, &ret, args);
             return *ret;
         }
         // Builtins first.
@@ -651,11 +1007,8 @@ impl<'a> FnCtx<'a> {
                 for a in args {
                     self.place_expr(a);
                 }
-                if name == "println" && args.len() > 1 {
-                    self.err(span, "println takes at most one argument".to_string());
-                }
-                if name == "print" && args.len() != 1 {
-                    self.err(span, "print takes one argument".to_string());
+                if name == "print" && args.is_empty() {
+                    self.err(span, "print needs at least one argument".to_string());
                 }
                 return Type::Unit;
             }
@@ -733,7 +1086,7 @@ impl<'a> FnCtx<'a> {
                     return Type::String;
                 }
                 let t0 = self.place_expr(&args[0]);
-                self.unify(&t0, &Type::Str, args[0].span, "format template");
+                self.unify_arg(&t0, &Type::Str, args[0].span, "format template");
                 let t1 = self.place_expr(&args[1]);
                 match t1 {
                     Type::Array(el, _) if matches!(*el, Type::String) => {}
@@ -773,7 +1126,24 @@ impl<'a> FnCtx<'a> {
             }
             "env" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
             "spawn" => {
-                return self.string_builtin(name, args, span, &[Type::Fn(Vec::new(), Box::new(Type::Unit))], Type::Thread)
+                if let Some(a) = args.first() {
+                    if self.borrows_local(a) && !self.spawn_joined {
+                        self.err(
+                            a.span,
+                            "a thread that captures a borrow must be joined in the same block: `let t = spawn(...)`, then `join(t)` with no `return` or `break` between".to_string(),
+                        );
+                    }
+                }
+                let t = self.string_builtin(name, args, span, &[Type::Fn(Vec::new(), Box::new(Type::Unit))], Type::Thread);
+                // Two threads must not both write through one `&mut`.
+                if let Some(ExprKind::Closure(cl)) = args.first().map(|a| &a.kind) {
+                    for n in crate::ast::free_vars(&cl.body, &cl.params) {
+                        if let Some(v) = self.lookup_mut(&n) {
+                            v.moved |= matches!(v.ty, Type::Ref(_, true));
+                        }
+                    }
+                }
+                return t;
             }
             "join" => return self.string_builtin(name, args, span, &[Type::Thread], Type::Unit),
             "process_id" => return self.string_builtin(name, args, span, &[], Type::I64),
@@ -841,6 +1211,7 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                 }
+                let mut types = vec![Type::Never; args.len()];
                 for (i, a) in args.iter().enumerate() {
                     let pt = match sig.params.get(i) {
                         Some(t) => t.clone(),
@@ -863,7 +1234,7 @@ impl<'a> FnCtx<'a> {
                                 }
                                 self.borrow_place(place, *is_mut, a.span);
                                 let place_ty = self.place_expr(place);
-                                if !compatible(&place_ty, inner) && !self.coerces_to(&place_ty, inner) {
+                                if !lends(&place_ty, inner) && !self.coerces_to(&place_ty, inner) {
                                     self.err(
                                         place.span,
                                         format!("argument {} of `{}`: expected `{}`, found `{}`", i + 1, name, inner, place_ty),
@@ -876,7 +1247,7 @@ impl<'a> FnCtx<'a> {
                             _ => {
                                 let declared = self.declared_type(a);
                                 let ok = match &declared {
-                                    Some(Type::Ref(ai, am)) => compatible(ai, inner) && !(*want_mut && !*am),
+                                    Some(Type::Ref(ai, am)) => lends(ai, inner) && !(*want_mut && !*am),
                                     _ => false,
                                 };
                                 if !ok {
@@ -897,10 +1268,12 @@ impl<'a> FnCtx<'a> {
                                 continue;
                             }
                             let at = self.arg_expr(a, &pt);
-                            self.unify(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, name));
+                            self.unify_arg(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, name));
+                            types[i] = at;
                         }
                     }
                 }
+                self.check_escapes(name, &sig.params, &sig.ret, &args.iter().collect::<Vec<_>>(), &types);
                 sig.ret
             }
         }
@@ -965,7 +1338,10 @@ impl<'a> FnCtx<'a> {
                     _ => {
                         let i = self.expr(&args[1]);
                         self.unify(&i, &Type::I64, args[1].span, "buffer index");
-                        let v = self.expr(&args[2]);
+                        let v = self.expr_as(&args[2], &elem);
+                        if self.keeps_borrow(&args[2], &v) {
+                            self.err(args[2].span, "cannot store a value that holds a borrow of a local".to_string());
+                        }
                         self.unify(&v, &elem, args[2].span, "buffer value");
                         Type::Unit
                     }
@@ -987,7 +1363,7 @@ impl<'a> FnCtx<'a> {
         for (i, a) in args.iter().enumerate() {
             let at = if consumes.contains(&i) { self.expr(a) } else { self.place_expr(a) };
             if let Some(pt) = params.get(i) {
-                self.unify(&at, pt, a.span, &format!("argument {} of `{}`", i + 1, name));
+                self.unify_arg(&at, pt, a.span, &format!("argument {} of `{}`", i + 1, name));
             }
         }
         ret
@@ -1022,7 +1398,7 @@ impl<'a> FnCtx<'a> {
                 }
                 seen_literals.push(key);
                 let lt = self.expr(lit);
-                if !compatible(&lt, scrutinee_ty) && !compatible(scrutinee_ty, &lt) {
+                if !lends(&lt, scrutinee_ty) && !lends(scrutinee_ty, &lt) {
                     self.err(lit.span, format!("match pattern: expected `{}`, found `{}`", scrutinee_ty, lt));
                 }
                 Vec::new()
@@ -1126,15 +1502,23 @@ impl<'a> FnCtx<'a> {
                     format!("`{}::{}({})` expects {} argument(s), found {}", trait_name, method, "", sig.params.len(), args.len()),
                 );
             }
+            let mut types = Vec::new();
             for (i, a) in args.iter().enumerate() {
                 let at = match sig.params.get(i) {
                     Some(pt) => self.arg_expr(a, pt),
                     None => self.expr(a),
                 };
                 if let Some(pt) = sig.params.get(i) {
-                    self.unify(&at, pt, a.span, &format!("argument {} of `{}`", i + 1, method));
+                    self.unify_arg(&at, pt, a.span, &format!("argument {} of `{}`", i + 1, method));
                 }
+                types.push(at);
             }
+            // The implementation is unknown, but its `self` could store things.
+            let mut params = sig.params.clone();
+            if sig.self_mut == Some(true) {
+                params.push(Type::Ref(Box::new(bt.clone()), true));
+            }
+            self.check_escapes(method, &params, &sig.ret, &args.iter().collect::<Vec<_>>(), &types);
             return sig.ret.clone();
         }
         let type_name = match &bt {
@@ -1203,6 +1587,27 @@ impl<'a> FnCtx<'a> {
                 format!("`{}` expects {} argument(s), found {}", fn_name, sig.params.len() - 1, args.len()),
             );
         }
+        // A mutable borrow may not overlap another reference in the same call.
+        let receiver = root_name(base).map(|r| (r.to_string(), matches!(sig.params.first(), Some(Type::Ref(_, true)))));
+        let mut seen: Vec<(String, bool)> = receiver.into_iter().collect();
+        for a in args {
+            let borrowed = match &a.kind {
+                ExprKind::Borrow(place, m) => root_name(place).map(|r| (r.to_string(), *m)),
+                ExprKind::Var(n) => match self.lookup(n).map(|v| &v.ty) {
+                    Some(Type::Ref(_, m)) => Some((n.clone(), *m)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((root, m)) = borrowed {
+                if seen.iter().any(|(r, sm)| *r == root && (m || *sm)) {
+                    self.err(a.span, format!("cannot borrow `{}` as mutable while it is also used here", root));
+                }
+                seen.push((root, m));
+            }
+        }
+        let mut types = vec![Type::Never; args.len() + 1];
+        types[0] = bt.clone();
         for (i, a) in args.iter().enumerate() {
             let pt = match sig.params.get(i + 1) {
                 Some(t) => t.clone(),
@@ -1217,8 +1622,9 @@ impl<'a> FnCtx<'a> {
                         if *want_mut && !*is_mut {
                             self.err(a.span, format!("argument {} of `{}`: expected `&mut {}`", i + 1, fn_name, inner));
                         }
+                        self.borrow_place(place, *is_mut, a.span);
                         let place_ty = self.place_expr(place);
-                        if !compatible(&place_ty, inner) && !self.coerces_to(&place_ty, inner) {
+                        if !lends(&place_ty, inner) && !self.coerces_to(&place_ty, inner) {
                             self.err(
                                 place.span,
                                 format!("argument {} of `{}`: expected `{}`, found `{}`", i + 1, fn_name, inner, place_ty),
@@ -1231,7 +1637,7 @@ impl<'a> FnCtx<'a> {
                     _ => {
                         let declared = self.declared_type(a);
                         let ok = match &declared {
-                            Some(Type::Ref(ai, am)) => compatible(ai, inner) && !(*want_mut && !*am),
+                            Some(Type::Ref(ai, am)) => lends(ai, inner) && !(*want_mut && !*am),
                             _ => false,
                         };
                         if !ok {
@@ -1245,10 +1651,13 @@ impl<'a> FnCtx<'a> {
                         continue;
                     }
                     let at = self.arg_expr(a, &pt);
-                    self.unify(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, fn_name));
+                    self.unify_arg(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, fn_name));
+                    types[i + 1] = at;
                 }
             }
         }
+        let all: Vec<&Expr> = std::iter::once(base).chain(args).collect();
+        self.check_escapes(&fn_name, &sig.params, &sig.ret, &all, &types);
         sig.ret
     }
 
@@ -1267,6 +1676,14 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    /// `unify` for a call argument, where a `String` may be lent as `str`:
+    /// the callee only reads it (see `check_escapes`).
+    fn unify_arg(&mut self, actual: &Type, expected: &Type, span: Span, what: &str) {
+        if !lends(actual, expected) || actual == expected || *actual == Type::IntLit {
+            self.unify(actual, expected, span, what);
+        }
+    }
+
     fn unify(&mut self, actual: &Type, expected: &Type, span: Span, what: &str) {
         if let Type::Dyn(t) = expected {
             if !self.checked.traits.contains_key(t) && *actual != Type::Never {
@@ -1274,10 +1691,16 @@ impl<'a> FnCtx<'a> {
             }
         }
         if !compatible(actual, expected) && !self.coerces_to(actual, expected) {
-            self.err(span, format!("{}: expected `{}`, found `{}`", what, expected, actual));
+            let hint = match (actual, expected) {
+                (Type::String, Type::Str) => "; a `str` cannot own text, declare it as `String`",
+                (Type::Str, Type::String) => "; use `str_from(...)`",
+                (a, b) if a.is_numeric() && b.is_numeric() => &format!("; convert with `as {}`", b),
+                _ => "",
+            };
+            self.err(span, format!("{}: expected `{}`, found `{}`{}", what, expected, actual, hint));
         }
         if *actual == Type::IntLit {
-            if let Some(v) = self.literal_at.get(&(span.line, span.col)).copied() {
+            if let Some(v) = self.literal_at.get(&span).copied() {
                 self.check_literal_range(v, expected, span);
             }
         }
@@ -1326,9 +1749,44 @@ impl<'a> FnCtx<'a> {
                 }
                 true
             });
+            let outer = std::mem::replace(&mut self.spawn_joined, joined_later(s, &b.stmts[i + 1..]));
             self.stmt(s);
+            self.spawn_joined = outer;
         }
         self.pop_scope();
+    }
+
+    /// The type an assignment target holds, without checking the target.
+    fn assigned_type(&self, target: &Expr) -> Option<Type> {
+        let t = match &target.kind {
+            ExprKind::Var(n) => self.lookup(n)?.ty.clone(),
+            ExprKind::Index(base, _) => indexable_elem(&self.assigned_type(base)?, &self.checked.structs)?,
+            ExprKind::Field(base, field) => match self.assigned_type(base)? {
+                Type::Named(n) => self.checked.structs.get(&n)?.iter().find(|(f, _)| f == field)?.1.clone(),
+                Type::Tuple(items) => items.get(field.parse::<usize>().ok()?)?.clone(),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(match t {
+            Type::Ref(inner, _) => *inner,
+            t => t,
+        })
+    }
+
+    /// Whether `e` reads a place, call or operation of type `f32`.
+    fn is_f32(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Cast(_, t) => *t == Type::F32,
+            ExprKind::Unary(_, x) => self.is_f32(x),
+            ExprKind::Binary(op, a, b) => {
+                matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem)
+                    && (self.is_f32(a) || self.is_f32(b))
+                    && [a, b].into_iter().all(|x| self.is_f32(x) || is_float_literal(x) || literal_int(x).is_some())
+            }
+            ExprKind::Call(name, _) => self.checked.fns.get(name).is_some_and(|s| s.ret == Type::F32),
+            _ => self.assigned_type(e) == Some(Type::F32),
+        }
     }
 
     fn stmt(&mut self, s: &Stmt) -> bool {
@@ -1344,7 +1802,10 @@ impl<'a> FnCtx<'a> {
                         }
                         Type::Ref(Box::new(self.place_expr(place)), *m)
                     }
-                    _ => self.expr(init),
+                    _ => match ty {
+                        Some(declared) => self.expr_as(init, declared),
+                        None => self.expr(init),
+                    },
                 };
                 let final_ty = match ty {
                     Some(declared) => {
@@ -1359,14 +1820,28 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                 };
+                self.locals.lets.insert(s as *const Stmt as usize, final_ty.clone());
+                let borrows = self.has_ref(&final_ty) || self.keeps_borrow(init, &final_ty);
                 self.declare(name, final_ty, *mutable, s.span);
+                if let Some(v) = self.lookup_mut(name) {
+                    v.borrows = borrows;
+                }
                 if let Some((root, m)) = borrow_of {
                     self.add_borrow(&root, m, Some(name.clone()));
                 }
                 false
             }
             StmtKind::Assign { target, value } => {
+                if let Some(want) = self.assigned_type(target) {
+                    self.expect(value, &want, true);
+                }
                 let vt = self.expr(value);
+                if self.keeps_borrow(value, &vt) {
+                    self.err(
+                        value.span,
+                        "cannot assign a value that holds a borrow of a local: it could outlive it; bind it with `let`".to_string(),
+                    );
+                }
                 match &target.kind {
                     ExprKind::Var(name) => {
                         self.check_write(name, s.span);
@@ -1453,12 +1928,18 @@ impl<'a> FnCtx<'a> {
                 false
             }
             StmtKind::Return(v) => {
-                let t = match v {
-                    Some(e) => self.expr(e),
-                    None => Type::Unit,
-                };
                 let ret = self.ret.clone();
-                self.unify(&t, &ret, s.span, "return");
+                let (t, span) = match v {
+                    Some(e) => {
+                        let t = self.expr_as(e, &ret);
+                        if self.keeps_borrow(e, &t) {
+                            self.err(e.span, "cannot return a value that holds a borrow of a local".to_string());
+                        }
+                        (t, e.span)
+                    }
+                    None => (Type::Unit, s.span),
+                };
+                self.unify(&t, &ret, span, "return");
                 true
             }
             StmtKind::If { cond, then_block, else_block } => {
@@ -1483,32 +1964,52 @@ impl<'a> FnCtx<'a> {
                 } else if else_returns && !then_returns {
                     after_then
                 } else {
-                    merge_scopes(&before, &after_then, &after_else, else_block.is_some())
+                    let mut merged = after_then;
+                    absorb_moves(&mut merged, &after_else);
+                    merged
                 };
                 then_returns && else_returns
             }
             StmtKind::While { cond, invariants, body } => {
-                let ct = self.expr(cond);
-                if ct != Type::Bool && ct != Type::Never {
-                    self.err(cond.span, format!("`while` condition must be bool, found `{}`", ct));
+                let entry = self.scopes.clone();
+                let after_cond = self.loop_pass(cond, invariants, body);
+                let (breaks, continues) = self.loop_exits.pop().unwrap_or_default();
+                let mut head = entry.clone();
+                if !always_returns(body) {
+                    absorb_moves(&mut head, &self.scopes);
                 }
-                for inv in invariants {
-                    let it = self.expr(inv);
-                    if it != Type::Bool && it != Type::Never {
-                        self.err(inv.span, format!("loop invariant must be bool, found `{}`", it));
+                for c in &continues {
+                    absorb_moves(&mut head, c);
+                }
+                // Whatever one iteration moves is gone for the next: check the
+                // loop again from there, for uses of moved values only.
+                if any_newly_moved(&entry, &head) {
+                    let first = self.errors.len();
+                    self.scopes = head.clone();
+                    self.loop_pass(cond, invariants, body);
+                    self.loop_exits.pop();
+                    for err in self.errors.split_off(first) {
+                        let new = !self.errors.iter().any(|o| o.span == err.span && o.msg == err.msg);
+                        if new && err.msg.starts_with("use of moved value") {
+                            self.errors.push(CheckError { msg: format!("{}: an earlier iteration of the loop moved it", err.msg), ..err });
+                        }
                     }
                 }
-                let before = self.scopes.clone();
-                self.in_loop += 1;
-                self.block(body);
-                self.in_loop -= 1;
-                let after_body = self.scopes.clone();
-                self.scopes = merge_scopes(&before, &after_body, &before, true);
+                let mut after = head;
+                absorb_moves(&mut after, &after_cond);
+                for b in &breaks {
+                    absorb_moves(&mut after, b);
+                }
+                self.scopes = after;
                 false
             }
             StmtKind::Break | StmtKind::Continue => {
                 if self.in_loop == 0 {
                     self.err(s.span, "`break`/`continue` outside of a loop".to_string());
+                }
+                let scopes = self.scopes.clone();
+                if let Some((breaks, continues)) = self.loop_exits.last_mut() {
+                    if matches!(s.kind, StmtKind::Break) { breaks } else { continues }.push(scopes);
                 }
                 true
             }
@@ -1542,7 +2043,12 @@ impl<'a> FnCtx<'a> {
                 let mut covered: Vec<String> = Vec::new();
                 let mut has_wildcard = false;
                 let mut all_return = !arms.is_empty();
+                // Only one arm runs, so each starts from the same moves.
+                let before = self.scopes.clone();
+                let mut after: Option<Scopes> = None;
+                let from_borrow = self.borrows_local(scrutinee);
                 for arm in arms {
+                    self.scopes = before.clone();
                     self.push_scope();
                     let bindings = self.check_pattern(
                         &arm.pattern,
@@ -1555,14 +2061,24 @@ impl<'a> FnCtx<'a> {
                         arm.span,
                     );
                     for (b, t) in bindings {
+                        self.locals.arms.insert((arm as *const MatchArm as usize, b.clone()), t.clone());
+                        let borrows = from_borrow && self.may_borrow(&t);
                         self.declare(&b, t, false, arm.span);
+                        if let Some(v) = self.lookup_mut(&b) {
+                            v.borrows = borrows;
+                        }
                     }
                     self.block(&arm.body);
+                    self.pop_scope();
                     if !always_returns(&arm.body) {
                         all_return = false;
+                        match &mut after {
+                            Some(m) => absorb_moves(m, &self.scopes),
+                            None => after = Some(self.scopes.clone()),
+                        }
                     }
-                    self.pop_scope();
                 }
+                self.scopes = after.unwrap_or(before);
                 if !has_wildcard {
                     match &enum_name {
                         Some(_) => {
@@ -1587,6 +2103,27 @@ impl<'a> FnCtx<'a> {
                 all_return
             }
         }
+    }
+
+    /// Checks one iteration of a loop, leaving `self.scopes` as they are after
+    /// the body and pushing the loop's exits. Returns the scopes after `cond`.
+    fn loop_pass(&mut self, cond: &Expr, invariants: &[Expr], body: &Block) -> Scopes {
+        let ct = self.expr(cond);
+        if ct != Type::Bool && ct != Type::Never {
+            self.err(cond.span, format!("`while` condition must be bool, found `{}`", ct));
+        }
+        for inv in invariants {
+            let it = self.expr(inv);
+            if it != Type::Bool && it != Type::Never {
+                self.err(inv.span, format!("loop invariant must be bool, found `{}`", it));
+            }
+        }
+        let after_cond = self.scopes.clone();
+        self.loop_exits.push(Default::default());
+        self.in_loop += 1;
+        self.block(body);
+        self.in_loop -= 1;
+        after_cond
     }
 
     /// Checks that `place` can be borrowed with the requested mutability.
@@ -1635,27 +2172,74 @@ impl<'a> FnCtx<'a> {
     }
 }
 
-/// Conservative merge after a branch: a variable counts as moved if any path moved it.
-fn merge_scopes(
-    before: &[HashMap<String, VarInfo>],
-    a: &[HashMap<String, VarInfo>],
-    b: &[HashMap<String, VarInfo>],
-    both: bool,
-) -> Vec<HashMap<String, VarInfo>> {
-    let depth = before.len();
-    let mut out = before.to_vec();
-    for d in 0..depth {
-        for (name, info) in out[d].iter_mut() {
-            let moved_a = a.get(d).and_then(|s| s.get(name)).map(|v| v.moved).unwrap_or(info.moved);
-            let moved_b = if both {
-                b.get(d).and_then(|s| s.get(name)).map(|v| v.moved).unwrap_or(info.moved)
-            } else {
-                info.moved
-            };
-            info.moved = info.moved || moved_a || moved_b;
+/// Merges another path into `into`: a variable counts as moved if any path
+/// moved it.
+fn absorb_moves(into: &mut Scopes, from: &Scopes) {
+    for (a, b) in into.iter_mut().zip(from) {
+        for (name, info) in a.iter_mut() {
+            info.moved |= b.get(name).is_some_and(|v| v.moved);
         }
     }
-    out
+}
+
+fn any_newly_moved(before: &Scopes, after: &Scopes) -> bool {
+    before.iter().zip(after).any(|(a, b)| {
+        a.iter().any(|(name, info)| !info.moved && b.get(name).is_some_and(|v| v.moved))
+    })
+}
+
+/// `s` is `let t = spawn(...)` and `rest` always reaches `join(t)`.
+fn joined_later(s: &Stmt, rest: &[Stmt]) -> bool {
+    let StmtKind::Let { name, init, .. } = &s.kind else { return false };
+    if !matches!(&init.kind, ExprKind::Call(f, _) if f == "spawn") {
+        return false;
+    }
+    for s in rest {
+        if let StmtKind::Expr(e) = &s.kind {
+            if let ExprKind::Call(f, args) = &e.kind {
+                if f == "join" && matches!(args.first().map(|a| &a.kind), Some(ExprKind::Var(n)) if n == name) {
+                    return true;
+                }
+            }
+        }
+        if may_leave(s) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether a statement can jump out of the block it is in.
+fn may_leave(s: &Stmt) -> bool {
+    let block = |b: &Block| b.stmts.iter().any(may_leave);
+    match &s.kind {
+        StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => true,
+        StmtKind::If { then_block, else_block, .. } => block(then_block) || else_block.as_ref().is_some_and(block),
+        StmtKind::While { body, .. } => block(body),
+        StmtKind::Block(b) => block(b),
+        StmtKind::Match { arms, .. } => arms.iter().any(|a| block(&a.body)),
+        _ => false,
+    }
+}
+
+/// The value of an integer literal, negated or not.
+fn literal_int(e: &Expr) -> Option<i64> {
+    match &e.kind {
+        ExprKind::Int(n) => Some(*n),
+        ExprKind::Unary(UnOp::Neg, x) => match x.kind {
+            ExprKind::Int(n) => Some(n.wrapping_neg()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_float_literal(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Float(_) => true,
+        ExprKind::Unary(UnOp::Neg, x) => matches!(x.kind, ExprKind::Float(_)),
+        _ => false,
+    }
 }
 
 pub fn always_returns(b: &Block) -> bool {
@@ -1762,25 +2346,55 @@ pub fn root_name(e: &Expr) -> Option<&str> {
 fn expr_mentions(e: &Expr, name: &str) -> bool {
     match &e.kind {
         ExprKind::Var(n) => n == name,
-        ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) => {
-            expr_mentions(x, name)
-        }
-        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => expr_mentions(a, name) || expr_mentions(b, name),
-        ExprKind::MethodCall(base, _, args) => expr_mentions(base, name) || args.iter().any(|a| expr_mentions(a, name)),
-        ExprKind::Field(a, _) => expr_mentions(a, name),
-        ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| expr_mentions(a, name)),
-        ExprKind::GenericCall(_, _, args) => args.iter().any(|a| expr_mentions(a, name)),
-        ExprKind::StructLit(_, _, fs) => fs.iter().any(|(_, v)| expr_mentions(v, name)),
-        _ => false,
+        ExprKind::Closure(cl) => crate::ast::free_vars(&cl.body, &cl.params).iter().any(|n| n == name),
+        _ => e.children().into_iter().any(|x| expr_mentions(x, name)),
     }
 }
 
-fn contains_ref(t: &Type) -> bool {
-    match t {
-        Type::Ref(_, _) => true,
-        Type::Array(el, _) => contains_ref(el),
-        Type::App(_, args) => args.iter().any(contains_ref),
-        _ => false,
+/// Whether `leaf` holds for `t` or anything stored inside it, looking through
+/// structs and enums.
+fn type_contains(
+    t: &Type,
+    structs: &HashMap<String, Vec<(String, Type)>>,
+    enums: &HashMap<String, Vec<(String, Vec<Type>)>>,
+    leaf: &dyn Fn(&Type) -> bool,
+) -> bool {
+    fn walk(
+        t: &Type,
+        structs: &HashMap<String, Vec<(String, Type)>>,
+        enums: &HashMap<String, Vec<(String, Vec<Type>)>>,
+        leaf: &dyn Fn(&Type) -> bool,
+        seen: &mut Vec<String>,
+    ) -> bool {
+        if leaf(t) {
+            return true;
+        }
+        match t {
+            Type::Array(el, _) | Type::Ref(el, _) => walk(el, structs, enums, leaf, seen),
+            Type::App(_, items) | Type::Tuple(items) => items.iter().any(|t| walk(t, structs, enums, leaf, seen)),
+            Type::Named(n) => {
+                if seen.contains(n) {
+                    return false;
+                }
+                seen.push(n.clone());
+                structs.get(n).is_some_and(|fs| fs.iter().any(|(_, t)| walk(t, structs, enums, leaf, seen)))
+                    || enums.get(n).is_some_and(|vs| {
+                        vs.iter().any(|(_, p)| p.iter().any(|t| walk(t, structs, enums, leaf, seen)))
+                    })
+            }
+            _ => false,
+        }
+    }
+    walk(t, structs, enums, leaf, &mut Vec::new())
+}
+
+/// `a` can be passed where `b` is expected for the length of a call: like
+/// `compatible`, and a `String` can be lent as `str`.
+fn lends(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::String, Type::Str) => true,
+        (Type::Ref(ai, am), Type::Ref(bi, bm)) if *am || !*bm => lends(ai, bi),
+        _ => compatible(a, b),
     }
 }
 
@@ -1790,11 +2404,6 @@ fn compatible(a: &Type, b: &Type) -> bool {
     }
     if let (Type::Ref(ai, _), Type::Ref(bi, false)) = (a, b) {
         return compatible(ai, bi);
-    }
-    // An owned String can be used where a borrowed str is expected: the
-    // callee only reads it, and it cannot outlive the call.
-    if matches!((a, b), (Type::String, Type::Str)) {
-        return true;
     }
     match (a, b) {
         (Type::Never, _) | (_, Type::Never) => true,
@@ -1817,9 +2426,81 @@ fn join(a: &Type, b: &Type) -> Type {
         (Type::IntLit, x) | (x, Type::IntLit) => x.clone(),
         (Type::F64, _) | (_, Type::F64) => Type::F64,
         (Type::F32, _) | (_, Type::F32) => Type::F32,
-        (Type::I64, _) | (_, Type::I64) => Type::I64,
-        (Type::U64, _) | (_, Type::U64) => Type::U64,
-        (x, _) => x.clone(),
+        _ => match (int_type_range(a), int_type_range(b)) {
+            // The first type that holds every value of both. `i64` always
+            // does: a `u64` never exceeds `i64::MAX`.
+            (Some((alo, ahi)), Some((blo, bhi))) => {
+                let (lo, hi) = (alo.min(blo), ahi.max(bhi));
+                [Type::U8, Type::I8, Type::U16, Type::I16, Type::U32, Type::I32, Type::U64]
+                    .into_iter()
+                    .find(|t| int_type_range(t).is_some_and(|(l, h)| l <= lo && h >= hi))
+                    .unwrap_or(Type::I64)
+            }
+            _ => a.clone(),
+        },
+    }
+}
+
+/// Wraps the expressions the checker marked, in place: their children keep
+/// their addresses. The program must be checked again afterwards.
+pub fn apply_rewrites(program: &mut Program, rewrites: &HashMap<usize, Rewrite>) {
+    for item in &mut program.items {
+        if let Item::Fn(f) = item {
+            for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+                rewrite_expr(c, rewrites);
+            }
+            rewrite_block(&mut f.body, rewrites);
+        }
+    }
+}
+
+fn rewrite_block(b: &mut Block, rw: &HashMap<usize, Rewrite>) {
+    for s in &mut b.stmts {
+        match &mut s.kind {
+            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Return(Some(e)) => rewrite_expr(e, rw),
+            StmtKind::Assign { target, value } => {
+                rewrite_expr(target, rw);
+                rewrite_expr(value, rw);
+            }
+            StmtKind::If { cond, then_block, else_block } => {
+                rewrite_expr(cond, rw);
+                rewrite_block(then_block, rw);
+                if let Some(eb) = else_block {
+                    rewrite_block(eb, rw);
+                }
+            }
+            StmtKind::While { cond, invariants, body } => {
+                rewrite_expr(cond, rw);
+                for inv in invariants {
+                    rewrite_expr(inv, rw);
+                }
+                rewrite_block(body, rw);
+            }
+            StmtKind::Match { scrutinee, arms } => {
+                rewrite_expr(scrutinee, rw);
+                for a in arms {
+                    rewrite_block(&mut a.body, rw);
+                }
+            }
+            StmtKind::Block(inner) => rewrite_block(inner, rw),
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+}
+
+fn rewrite_expr(e: &mut Expr, rw: &HashMap<usize, Rewrite>) {
+    if let ExprKind::Closure(cl) = &mut e.kind {
+        rewrite_block(&mut cl.body, rw);
+    }
+    for x in e.children_mut() {
+        rewrite_expr(x, rw);
+    }
+    if let Some(r) = rw.get(&(e as *const Expr as usize)) {
+        let inner = Box::new(Expr { kind: std::mem::replace(&mut e.kind, ExprKind::Bool(false)), span: e.span });
+        e.kind = match r {
+            Rewrite::Check(t) => ExprKind::Check(inner, t.clone()),
+            Rewrite::Cast(t) => ExprKind::Cast(inner, t.clone()),
+        };
     }
 }
 
@@ -1887,7 +2568,7 @@ pub fn check(
                     seen.push(vname.clone());
                     for t in payload {
                         validate_type(t, &en.name, en.span, &mut errors);
-                        if contains_ref(t) {
+                        if type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Ref(..))) {
                             errors.push(CheckError {
                                 span: en.span,
                                 msg: format!("enum `{}`: references in enum payloads are not supported yet", en.name),
@@ -2067,10 +2748,10 @@ pub fn check(
                     });
                 }
             }
-            if contains_ref(&f.ret) {
+            if type_contains(&f.ret, &structs, &enums, &|t| matches!(t, Type::Ref(..))) {
                 errors.push(CheckError {
                     span: f.span,
-                    msg: format!("`{}`: returning a reference is not supported yet", f.name),
+                    msg: format!("`{}`: returning a reference (or a struct that holds one) is not supported yet", f.name),
                 });
             }
         }
@@ -2087,6 +2768,7 @@ pub fn check(
         fns: fns.clone(),
         main_ret: Type::Unit,
         reports: Vec::new(),
+        rewrites: HashMap::new(),
     };
 
     let mut has_main = false;
@@ -2108,29 +2790,6 @@ pub fn check(
                 checked.main_ret = f.ret.clone();
             }
             let mut pending_reports: Vec<ContractReport> = Vec::new();
-            let range_facts = crate::range::analyze(f, &fn_decls, &consts);
-            for (span, msg) in &range_facts.invariant_errors {
-                errors.push(CheckError { span: *span, msg: msg.clone() });
-            }
-            for ob in &range_facts.call_obligations {
-                if ob.violated {
-                    errors.push(CheckError {
-                        span: ob.span,
-                        msg: format!("precondition of `{}` cannot hold here: `{}` is false", ob.callee, ob.clause),
-                    });
-                }
-                pending_reports.push(ContractReport {
-                    span: ob.span,
-                    fn_name: format!("{} -> {}", f.name, ob.callee),
-                    kind: "call",
-                    text: ob.clause.clone(),
-                    status: if ob.proved { ContractStatus::Proved } else { ContractStatus::Runtime },
-                    rule: if ob.proved { ob.rule } else { "runtime" },
-                });
-            }
-            let range_proved = range_facts.ensures.clone();
-            let proved_bounds: Vec<usize> = range_facts.in_bounds.iter().cloned().collect();
-            let proved_arith: Vec<usize> = range_facts.safe_arith.iter().cloned().collect();
             let mut ctx = FnCtx {
                 checked: &checked,
                 scopes: vec![HashMap::new()],
@@ -2139,10 +2798,29 @@ pub fn check(
                 ret: f.ret.clone(),
                 errors: Vec::new(),
                 in_loop: 0,
+                spawn_joined: false,
+                loop_exits: Vec::new(),
+                locals: LocalTypes::default(),
+                literal_as: HashMap::new(),
+                rewrites: HashMap::new(),
+                fn_name: f.name.clone(),
+                registry,
+                wanted: HashMap::new(),
             };
             for (pname, pty) in &f.params {
                 let mutable = matches!(pty, Type::Ref(_, true));
                 ctx.declare(pname, pty.clone(), mutable, f.span);
+            }
+
+            // `ensures` is checked at every `return`, where a local of the same
+            // name would stand in for the parameter.
+            let hidden = crate::range::declared_names(&f.body);
+            for c in &f.ensures {
+                for n in crate::range::clause_names(c) {
+                    if n != "result" && hidden.contains(&n) {
+                        ctx.err(c.span, format!("`{}` is used in `ensures`, so the body cannot declare another `{}`; rename the local", n, n));
+                    }
+                }
             }
 
             // Contracts: requires sees parameters; ensures also sees `result`.
@@ -2168,7 +2846,7 @@ pub fn check(
                     }
                 }
             }
-            for (ci, c) in f.ensures.iter().enumerate() {
+            for c in &f.ensures {
                 ctx.push_scope();
                 ctx.declare("result", f.ret.clone(), false, f.span);
                 let t = ctx.expr(c);
@@ -2176,21 +2854,6 @@ pub fn check(
                     ctx.err(c.span, format!("`ensures` must be bool, found `{}`", t));
                 }
                 ctx.pop_scope();
-                let (status, rule) = if const_eval(c) == Some(true) {
-                    (ContractStatus::Proved, "constant")
-                } else if range_proved.get(ci).copied().unwrap_or(false) {
-                    (ContractStatus::Proved, range_facts.ensures_rules.get(ci).copied().unwrap_or("interval"))
-                } else {
-                    (ContractStatus::Runtime, "runtime")
-                };
-                pending_reports.push(ContractReport {
-                    span: c.span,
-                    fn_name: f.name.clone(),
-                    kind: "ensures",
-                    text: expr_source(c),
-                    status,
-                    rule,
-                });
                 for (pname, pty) in &f.params {
                     if let Some(v) = ctx.lookup_mut(pname) {
                         v.moved = false;
@@ -2208,6 +2871,51 @@ pub fn check(
                 ctx.err(f.body.span, format!("function `{}` must return a value of type `{}`", f.name, f.ret));
             }
             errors.extend(ctx.errors);
+            let rewrites = ctx.rewrites;
+            let locals = ctx.locals;
+            let requires_reports = std::mem::take(&mut pending_reports);
+            let range_facts = crate::range::analyze(f, &fn_decls, &consts, &locals);
+            for (span, msg) in &range_facts.invariant_errors {
+                errors.push(CheckError { span: *span, msg: msg.clone() });
+            }
+            for ob in &range_facts.call_obligations {
+                if ob.violated {
+                    errors.push(CheckError {
+                        span: ob.span,
+                        msg: format!("precondition of `{}` cannot hold here: `{}` is false", ob.callee, ob.clause),
+                    });
+                }
+                pending_reports.push(ContractReport {
+                    span: ob.span,
+                    fn_name: format!("{} -> {}", f.name, ob.callee),
+                    kind: "call",
+                    text: ob.clause.clone(),
+                    status: if ob.proved { ContractStatus::Proved } else { ContractStatus::Runtime },
+                    rule: if ob.proved { ob.rule } else { "runtime" },
+                });
+            }
+            let range_proved = range_facts.ensures.clone();
+            let proved_bounds: Vec<usize> = range_facts.in_bounds.iter().cloned().collect();
+            let proved_arith: Vec<usize> = range_facts.safe_arith.iter().cloned().collect();
+            pending_reports.extend(requires_reports);
+            for (ci, c) in f.ensures.iter().enumerate() {
+                let (status, rule) = if const_eval(c) == Some(true) {
+                    (ContractStatus::Proved, "constant")
+                } else if range_proved.get(ci).copied().unwrap_or(false) {
+                    (ContractStatus::Proved, range_facts.ensures_rules.get(ci).copied().unwrap_or("interval"))
+                } else {
+                    (ContractStatus::Runtime, "runtime")
+                };
+                pending_reports.push(ContractReport {
+                    span: c.span,
+                    fn_name: f.name.clone(),
+                    kind: "ensures",
+                    text: expr_source(c),
+                    status,
+                    rule,
+                });
+            }
+            checked.rewrites.extend(rewrites);
             checked.reports.extend(pending_reports);
             checked.proved_bounds.extend(proved_bounds);
             checked.proved_arith.extend(proved_arith);
@@ -2234,6 +2942,62 @@ fn validate_type(t: &Type, owner: &str, span: Span, errors: &mut Vec<CheckError>
     }
 }
 
+/// The binary operator at the top of an expression, if there is one.
+fn operator(e: &Expr) -> Option<BinOp> {
+    match &e.kind {
+        ExprKind::Binary(op, _, _) => Some(*op),
+        ExprKind::Check(x, _) => operator(x),
+        _ => None,
+    }
+}
+
+/// The operator as written in source.
+pub fn op_text(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Rem => "%",
+        BinOp::Eq => "==",
+        BinOp::Ne => "!=",
+        BinOp::Lt => "<",
+        BinOp::Le => "<=",
+        BinOp::Gt => ">",
+        BinOp::Ge => ">=",
+        BinOp::And => "&&",
+        BinOp::Or => "||",
+        BinOp::BitAnd => "&",
+        BinOp::BitOr => "|",
+        BinOp::BitXor => "^",
+        BinOp::Shl => "<<",
+        BinOp::Shr => ">>",
+    }
+}
+
+/// How tightly a binary operator binds.
+fn level(op: BinOp) -> u8 {
+    match op {
+        BinOp::Or => 1,
+        BinOp::And => 2,
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 3,
+        BinOp::BitOr => 4,
+        BinOp::BitXor => 5,
+        BinOp::BitAnd => 6,
+        BinOp::Shl | BinOp::Shr => 7,
+        BinOp::Add | BinOp::Sub => 8,
+        BinOp::Mul | BinOp::Div | BinOp::Rem => 9,
+    }
+}
+
+fn grouped(e: &Expr) -> String {
+    if operator(e).is_some() {
+        format!("({})", expr_source(e))
+    } else {
+        expr_source(e)
+    }
+}
+
 /// Renders an expression back to source for contract reports.
 pub fn expr_source(e: &Expr) -> String {
     match &e.kind {
@@ -2243,26 +3007,16 @@ pub fn expr_source(e: &Expr) -> String {
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Var(n) => n.clone(),
         ExprKind::Unary(op, inner) => match op {
-            UnOp::Neg => format!("-{}", expr_source(inner)),
-            UnOp::Not => format!("!{}", expr_source(inner)),
+            UnOp::Neg => format!("-{}", grouped(inner)),
+            UnOp::Not => format!("!{}", grouped(inner)),
         },
         ExprKind::Binary(op, l, r) => {
-            let sym = match op {
-                BinOp::Add => "+",
-                BinOp::Sub => "-",
-                BinOp::Mul => "*",
-                BinOp::Div => "/",
-                BinOp::Rem => "%",
-                BinOp::Eq => "==",
-                BinOp::Ne => "!=",
-                BinOp::Lt => "<",
-                BinOp::Le => "<=",
-                BinOp::Gt => ">",
-                BinOp::Ge => ">=",
-                BinOp::And => "&&",
-                BinOp::Or => "||",
+            let sym = op_text(*op);
+            let paren = |x: &Expr, right: bool| match operator(x) {
+                Some(o) if level(o) < level(*op) || (right && level(o) == level(*op)) => format!("({})", expr_source(x)),
+                _ => expr_source(x),
             };
-            format!("{} {} {}", expr_source(l), sym, expr_source(r))
+            format!("{} {} {}", paren(l, false), sym, paren(r, true))
         }
         ExprKind::Call(name, args) => {
             let args: Vec<String> = args.iter().map(expr_source).collect();
@@ -2299,7 +3053,8 @@ pub fn expr_source(e: &Expr) -> String {
         ExprKind::Borrow(inner, m) => {
             format!("&{}{}", if *m { "mut " } else { "" }, expr_source(inner))
         }
-        ExprKind::Cast(inner, ty) => format!("{} as {}", expr_source(inner), ty),
+        ExprKind::Cast(inner, ty) => format!("{} as {}", grouped(inner), ty),
+        ExprKind::Check(inner, _) => expr_source(inner),
         ExprKind::ArrayLit(es) => {
             let es: Vec<String> = es.iter().map(expr_source).collect();
             format!("[{}]", es.join(", "))
@@ -2367,55 +3122,16 @@ fn collect_stmt_names(s: &Stmt, out: &mut Vec<String>) {
 
 fn collect_expr_names(e: &Expr, out: &mut Vec<String>) {
     match &e.kind {
-        ExprKind::Var(n) | ExprKind::Call(n, _) => out.push(n.clone()),
-        ExprKind::Unary(_, x)
-        | ExprKind::Cast(x, _)
-        | ExprKind::ArrayRepeat(x, _)
-        | ExprKind::Borrow(x, _)
-        | ExprKind::Field(x, _) => collect_expr_names(x, out),
-        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
-            collect_expr_names(a, out);
-            collect_expr_names(b, out);
-        }
-        ExprKind::StructLit(_, _, fs) => {
-            for (_, v) in fs {
-                collect_expr_names(v, out);
-            }
-        }
-        ExprKind::ArrayLit(items) => {
-            for it in items {
-                collect_expr_names(it, out);
-            }
-        }
-        ExprKind::TupleLit(items) => {
-            for it in items {
-                collect_expr_names(it, out);
-            }
-        }
-        ExprKind::GenericCall(n, _, args) => {
-            out.push(n.clone());
-            for a in args {
-                collect_expr_names(a, out);
-            }
-        }
-        ExprKind::MethodCall(base, _, args) => {
-            collect_expr_names(base, out);
-            for a in args {
-                collect_expr_names(a, out);
-            }
-        }
-        ExprKind::CallValue(callee, args) => {
-            collect_expr_names(callee, out);
-            for a in args {
-                collect_expr_names(a, out);
-            }
-        }
+        ExprKind::Var(n) | ExprKind::Call(n, _) | ExprKind::GenericCall(n, _, _) => out.push(n.clone()),
         ExprKind::Closure(cl) => {
             for st in &cl.body.stmts {
                 collect_stmt_names(st, out);
             }
         }
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
+        _ => {}
+    }
+    for x in e.children() {
+        collect_expr_names(x, out);
     }
 }
 
@@ -2512,6 +3228,13 @@ pub fn eval_const_value(
                     };
                     Ok(ConstValue::Bool(outcome))
                 }
+                BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr => match (&a, &b) {
+                    (ConstValue::Int(x), ConstValue::Int(y)) => op
+                        .bitwise(*x, *y)
+                        .map(ConstValue::Int)
+                        .ok_or_else(|| ConstEvalErr::Msg("shift amount outside 0..=63 in constant".to_string())),
+                    _ => Err(ConstEvalErr::Msg(format!("`{}` needs integer constants", op_text(*op)))),
+                },
                 BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                     if let (ConstValue::Int(x), ConstValue::Int(y)) = (&a, &b) {
                         let (x, y) = (*x, *y);

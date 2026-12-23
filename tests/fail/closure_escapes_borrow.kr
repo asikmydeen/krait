@@ -1,0 +1,2 @@
+fn mk() -> fn() -> i64 { let mut x = 42; let r = &x; return || -> i64 { return r; }; }
+fn main() { let c = mk(); println(c()); }

@@ -1,0 +1,2 @@
+fn mk() -> str { let s = str_from("heap"); return s; }
+fn main() { println(mk()); }

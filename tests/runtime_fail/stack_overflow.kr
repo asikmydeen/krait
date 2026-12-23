@@ -1,0 +1,2 @@
+fn f(n: i64) -> i64 { let a = f(n + 1); a + f(n + 2) }
+fn main() { print("start"); print(f(0)); }

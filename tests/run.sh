@@ -711,5 +711,54 @@ if [ "$(uname -s)" = "Darwin" ]; then
     fi
 fi
 
+# Random loops, borrows, casts and narrow integers on both backends.
+if command -v cc >/dev/null 2>&1; then
+    total=$((total + 1))
+    if ! out=$(python3 tests/state_fuzz.py --runs 60 2>&1); then
+        echo "FAIL (state fuzz)"
+        printf '%s\n' "$out" | head -40
+        fail=$((fail + 1))
+    fi
+fi
+
+# Runtime errors must also stop the native program, with the same exit status.
+if command -v cc >/dev/null 2>&1; then
+    for f in tests/runtime_fail/*.kr; do
+        total=$((total + 1))
+        "$BIN" build "$f" -o "$TMP/rtf" >/dev/null 2>&1
+        ("$TMP/rtf" >/dev/null 2>&1) 2>/dev/null
+        code=$?
+        if [ "$code" -ne 2 ]; then
+            echo "FAIL (native: expected exit 2, got $code): $f"
+            fail=$((fail + 1))
+        fi
+        rm -f "$TMP/rtf"
+    done
+
+    # A shared library called from C and from Python, built away from the
+    # checkout so that `mod std;` comes from the compiler.
+    mkdir -p "$TMP/library"
+    cp tests/library/* "$TMP/library"
+    total=$((total + 1))
+    krait_bin="$PWD/target/release/krait"
+    if ! (cd "$TMP/library" && env -u KRAIT_PATH "$krait_bin" build geo.kr --lib) >/dev/null 2>&1; then
+        echo "FAIL (library build)"
+        fail=$((fail + 1))
+    else
+        actual=$(cd "$TMP/library" && cc host.c geo.dylib -o host 2>/dev/null || cc host.c ./geo.so -o host; cd "$TMP/library" && ./host)
+        if [ "$actual" != "$(cat tests/library/host_c.out)" ]; then
+            echo "FAIL (library from C)"
+            fail=$((fail + 1))
+        fi
+        total=$((total + 1))
+        actual=$(cd "$TMP/library" && python3 -u host.py 2>&1)
+        if [ "$actual" != "$(cat tests/library/host_py.out)" ]; then
+            echo "FAIL (library from Python)"
+            diff <(printf '%s\n' "$actual") tests/library/host_py.out | sed 's/^/    /'
+            fail=$((fail + 1))
+        fi
+    fi
+fi
+
 echo "$((total - fail))/$total tests passed"
 [ "$fail" -eq 0 ]

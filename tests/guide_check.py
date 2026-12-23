@@ -20,6 +20,7 @@ BIN = os.path.join(ROOT, "target", "release", "krait")
 DOCS = [
     "README.md",
     "docs/GUIDE.md",
+    "docs/AGENT.md",
     "docs/STDLIB.md",
     "docs/FFI.md",
     "docs/PERFORMANCE.md",

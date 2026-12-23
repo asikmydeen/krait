@@ -22,13 +22,17 @@ pub struct Parser {
     module_docs: Vec<String>,
     /// Inside an `if`/`while`/`match`/`for` header: `Name {` is not a struct literal.
     no_struct_lit: bool,
+    /// Statements written without a `;` before a closing `}`: allowed only as
+    /// the value of a function body. The flag is false for `P => expr` arms,
+    /// which are fine anywhere.
+    tails: Vec<(Span, bool)>,
 }
 
 type PResult<T> = Result<T, ParseError>;
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new(), desugar_counter: 0, pending_docs: Vec::new(), module_docs: Vec::new(), no_struct_lit: false }
+        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new(), desugar_counter: 0, pending_docs: Vec::new(), module_docs: Vec::new(), no_struct_lit: false, tails: Vec::new() }
     }
 
     fn peek(&self) -> &Tok {
@@ -130,7 +134,13 @@ impl Parser {
     /// Skip tokens until a plausible item boundary so one error does not cascade.
     fn recover_item(&mut self) {
         while !self.at(&Tok::Eof) {
-            if self.at(&Tok::Fn) || self.at(&Tok::Struct) {
+            let item = matches!(
+                self.peek(),
+                Tok::Fn | Tok::Struct | Tok::Enum | Tok::Impl | Tok::Trait | Tok::Const | Tok::Extern | Tok::Mod | Tok::Use
+            );
+            // A method is not an item, so `fn` only counts at the margin when
+            // the error was inside an `impl`.
+            if item && (self.peek_span().col == 1 || self.at(&Tok::Fn) || self.at(&Tok::Struct)) {
                 return;
             }
             self.bump();
@@ -268,7 +278,7 @@ impl Parser {
                 p.expect(Tok::RParen)?;
                 let ret = if p.eat(&Tok::Arrow) { p.parse_type()? } else { Type::Unit };
                 let default = if p.at(&Tok::LBrace) {
-                    Some(p.parse_block()?)
+                    Some(p.parse_body(&ret)?)
                 } else {
                     p.expect(Tok::Semi)?;
                     None
@@ -463,7 +473,7 @@ impl Parser {
                 break;
             }
         }
-        let body = self.parse_block()?;
+        let body = self.parse_body(&ret)?;
         self.type_params = outer;
         Ok(FnDecl {
             name,
@@ -667,6 +677,23 @@ impl Parser {
         Ok(Pattern::Variant { enum_name, variant, bindings })
     }
 
+    /// A function or closure body. Its last expression, written without `;`, is
+    /// the returned value - also through the branches of a final `if`/`match`.
+    fn parse_body(&mut self, ret: &Type) -> PResult<Block> {
+        let outer = std::mem::take(&mut self.tails);
+        let body = self.parse_block();
+        let mut tails = std::mem::replace(&mut self.tails, outer);
+        let mut body = body?;
+        return_tail(&mut body, *ret != Type::Unit, &mut tails);
+        match tails.iter().find(|(_, strict)| *strict) {
+            Some((span, _)) => Err(ParseError {
+                span: *span,
+                msg: "expected `;` after this expression: only the last expression of a function body is its value".to_string(),
+            }),
+            None => Ok(body),
+        }
+    }
+
     fn parse_block(&mut self) -> PResult<Block> {
         let span = self.expect(Tok::LBrace)?.span;
         let mut stmts = Vec::new();
@@ -829,7 +856,18 @@ impl Parser {
                     let arm_span = self.peek_span();
                     let pattern = self.parse_pattern()?;
                     self.expect(Tok::FatArrow)?;
-                    let body = self.parse_block()?;
+                    let body = if self.at(&Tok::LBrace) {
+                        self.parse_block()?
+                    } else {
+                        // `P => expr,`
+                        let span = self.peek_span();
+                        let e = self.parse_expr()?;
+                        if !self.at(&Tok::RBrace) && !self.at(&Tok::Comma) {
+                            self.expect(Tok::Comma)?;
+                        }
+                        self.tails.push((span, false));
+                        Block { stmts: vec![Stmt { kind: StmtKind::Expr(e), span }], span }
+                    };
                     arms.push(MatchArm { pattern, body, span: arm_span });
                     self.eat(&Tok::Comma);
                 }
@@ -844,6 +882,9 @@ impl Parser {
                     Tok::StarEq => Some(BinOp::Mul),
                     Tok::SlashEq => Some(BinOp::Div),
                     Tok::PercentEq => Some(BinOp::Rem),
+                    Tok::CaretEq => Some(BinOp::BitXor),
+                    Tok::PipeEq => Some(BinOp::BitOr),
+                    Tok::AmpEq => Some(BinOp::BitAnd),
                     _ => None,
                 };
                 if let Some(op) = compound {
@@ -857,7 +898,11 @@ impl Parser {
                     self.expect(Tok::Semi)?;
                     Ok(Stmt { kind: StmtKind::Assign { target: e, value }, span })
                 } else {
-                    self.expect(Tok::Semi)?;
+                    if self.at(&Tok::RBrace) {
+                        self.tails.push((span, true));
+                    } else {
+                        self.expect(Tok::Semi)?;
+                    }
                     Ok(Stmt { kind: StmtKind::Expr(e), span })
                 }
             }
@@ -914,7 +959,20 @@ impl Parser {
     fn parse_bin(&mut self, min_prec: u8) -> PResult<Expr> {
         let mut lhs = self.parse_unary()?;
         loop {
+            // `<<` and `>>` are two tokens, so that `Vec<Vec<i64>>` still closes.
+            let shift = match (self.peek(), self.toks.get(self.pos + 1)) {
+                (t @ (Tok::Lt | Tok::Gt), Some(next)) if next.tok == *t => {
+                    let here = self.peek_span();
+                    next.span.line == here.line && next.span.col == here.col + 1
+                }
+                _ => false,
+            };
             let (op, prec) = match self.peek() {
+                Tok::Lt if shift => (BinOp::Shl, 8),
+                Tok::Gt if shift => (BinOp::Shr, 8),
+                Tok::Pipe => (BinOp::BitOr, 5),
+                Tok::Caret => (BinOp::BitXor, 6),
+                Tok::Amp => (BinOp::BitAnd, 7),
                 Tok::PipePipe => (BinOp::Or, 1),
                 Tok::AmpAmp => (BinOp::And, 2),
                 Tok::EqEq => (BinOp::Eq, 3),
@@ -923,13 +981,13 @@ impl Parser {
                 Tok::LtEq => (BinOp::Le, 4),
                 Tok::Gt => (BinOp::Gt, 4),
                 Tok::GtEq => (BinOp::Ge, 4),
-                Tok::Plus => (BinOp::Add, 5),
-                Tok::Minus => (BinOp::Sub, 5),
-                Tok::Star => (BinOp::Mul, 6),
-                Tok::Slash => (BinOp::Div, 6),
-                Tok::Percent => (BinOp::Rem, 6),
+                Tok::Plus => (BinOp::Add, 9),
+                Tok::Minus => (BinOp::Sub, 9),
+                Tok::Star => (BinOp::Mul, 10),
+                Tok::Slash => (BinOp::Div, 10),
+                Tok::Percent => (BinOp::Rem, 10),
                 Tok::As => {
-                    if 7 < min_prec {
+                    if 11 < min_prec {
                         break;
                     }
                     let span = self.bump().span;
@@ -943,6 +1001,9 @@ impl Parser {
                 break;
             }
             let span = self.bump().span;
+            if shift {
+                self.bump();
+            }
             let rhs = self.parse_bin(prec + 1)?;
             lhs = Expr { kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span };
         }
@@ -960,6 +1021,10 @@ impl Parser {
             }
             Tok::Minus => {
                 self.bump();
+                if self.at(&Tok::Int(i64::MIN)) {
+                    self.bump();
+                    return Ok(Expr { kind: ExprKind::Int(i64::MIN), span });
+                }
                 let e = self.parse_unary()?;
                 Ok(Expr { kind: ExprKind::Unary(UnOp::Neg, Box::new(e)), span })
             }
@@ -1065,6 +1130,17 @@ impl Parser {
     fn parse_primary(&mut self) -> PResult<Expr> {
         let span = self.peek_span();
         match self.peek().clone() {
+            Tok::Int(i64::MIN) => Err(ParseError {
+                span,
+                msg: "integer literal 9223372036854775808 is too large (the largest is 9223372036854775807)".to_string(),
+            }),
+            Tok::If | Tok::Match => Err(ParseError {
+                span,
+                msg: format!(
+                    "expected expression, found `{0}`: `{0}` is a statement; declare `let mut x = ...;` first and assign it in each branch, or move the `{0}` to a function that returns the value",
+                    self.peek().text()
+                ),
+            }),
             Tok::Int(n) => {
                 self.bump();
                 Ok(Expr { kind: ExprKind::Int(n), span })
@@ -1181,7 +1257,7 @@ impl Parser {
                     self.bump(); // `||` is an empty parameter list
                 }
                 let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
-                let body = self.parse_block()?;
+                let body = self.parse_body(&ret)?;
                 Ok(Expr { kind: ExprKind::Closure(ClosureExpr { params, ret, body, span }), span })
             }
             Tok::LBracket => {
@@ -1215,6 +1291,36 @@ impl Parser {
             }
             other => Err(ParseError { span, msg: format!("expected expression, found {}", other.describe()) }),
         }
+    }
+}
+
+/// Marks the final statement of a body as its value: the expression becomes a
+/// `return` when the function returns something.
+fn return_tail(b: &mut Block, returns: bool, tails: &mut Vec<(Span, bool)>) {
+    let Some(last) = b.stmts.last_mut() else { return };
+    match &mut last.kind {
+        StmtKind::Expr(e) => {
+            if let Some(i) = tails.iter().position(|(s, _)| *s == last.span) {
+                tails.remove(i);
+                if returns {
+                    let e = std::mem::replace(e, Expr { kind: ExprKind::Bool(false), span: last.span });
+                    last.kind = StmtKind::Return(Some(e));
+                }
+            }
+        }
+        StmtKind::If { then_block, else_block, .. } => {
+            return_tail(then_block, returns, tails);
+            if let Some(eb) = else_block {
+                return_tail(eb, returns, tails);
+            }
+        }
+        StmtKind::Match { arms, .. } => {
+            for a in arms {
+                return_tail(&mut a.body, returns, tails);
+            }
+        }
+        StmtKind::Block(inner) => return_tail(inner, returns, tails),
+        _ => {}
     }
 }
 

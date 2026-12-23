@@ -5,16 +5,53 @@ pub fn is_vec_name(name: &str) -> bool {
     name.rsplit("::").next() == Some("Vec")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct Span {
     pub line: usize,
     pub col: usize,
+    /// Which source file, as an index into the list `file_id` builds. 0 is the
+    /// file the compiler was started on.
+    pub file: u32,
 }
 
 impl Span {
     pub fn new(line: usize, col: usize) -> Self {
-        Span { line, col }
+        Span { line, col, file: 0 }
     }
+
+    /// Line and file in one integer, the form native code reports errors with.
+    pub fn code(&self) -> usize {
+        self.line.min(LINE_MASK) | (self.file as usize) << LINE_BITS
+    }
+
+    /// The path of the span's file; `root` for the starting file.
+    pub fn file_name(&self, root: &str) -> String {
+        module_files().get(self.file as usize).filter(|p| !p.is_empty()).cloned().unwrap_or_else(|| root.to_string())
+    }
+}
+
+/// Bits of `Span::code` that hold the line.
+pub const LINE_BITS: usize = 20;
+const LINE_MASK: usize = (1 << LINE_BITS) - 1;
+
+static FILES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The number spans use for a module's file.
+pub fn file_id(path: &str) -> u32 {
+    let mut files = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    if files.is_empty() {
+        files.push(String::new());
+    }
+    let i = files.iter().position(|p| p == path).unwrap_or_else(|| {
+        files.push(path.to_string());
+        files.len() - 1
+    });
+    i as u32
+}
+
+/// Every module file seen so far, by id. Entry 0 is empty.
+pub fn module_files() -> Vec<String> {
+    FILES.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,6 +178,30 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+}
+
+impl BinOp {
+    pub fn is_bitwise(self) -> bool {
+        matches!(self, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr)
+    }
+
+    /// The operator on 64-bit integers; `None` for a shift outside 0..=63.
+    /// Shifting left drops the bits that leave, shifting right keeps the sign.
+    pub fn bitwise(self, a: i64, b: i64) -> Option<i64> {
+        match self {
+            BinOp::BitAnd => Some(a & b),
+            BinOp::BitOr => Some(a | b),
+            BinOp::BitXor => Some(a ^ b),
+            BinOp::Shl => (0..64).contains(&b).then(|| ((a as u64) << b) as i64),
+            BinOp::Shr => (0..64).contains(&b).then(|| a >> b),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -178,6 +239,66 @@ pub enum ExprKind {
     ArrayLit(Vec<Expr>),
     ArrayRepeat(Box<Expr>, usize),
     Cast(Box<Expr>, Type),
+    /// Inserted after type checking around `i8`..`u64` arithmetic: the value,
+    /// or an overflow trap when it does not fit the type.
+    Check(Box<Expr>, Type),
+}
+
+impl Expr {
+    /// Direct subexpressions, in evaluation order. A closure has none: its
+    /// body runs later.
+    pub fn children(&self) -> Vec<&Expr> {
+        match &self.kind {
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Str(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Var(_)
+            | ExprKind::Closure(_) => Vec::new(),
+            ExprKind::Unary(_, x)
+            | ExprKind::Cast(x, _)
+            | ExprKind::Check(x, _)
+            | ExprKind::ArrayRepeat(x, _)
+            | ExprKind::Borrow(x, _)
+            | ExprKind::Field(x, _) => vec![x],
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => vec![a, b],
+            ExprKind::Call(_, args)
+            | ExprKind::GenericCall(_, _, args)
+            | ExprKind::ArrayLit(args)
+            | ExprKind::TupleLit(args) => args.iter().collect(),
+            ExprKind::StructLit(_, _, fields) => fields.iter().map(|(_, v)| v).collect(),
+            ExprKind::MethodCall(base, _, args) | ExprKind::CallValue(base, args) => {
+                std::iter::once(&**base).chain(args).collect()
+            }
+        }
+    }
+
+    /// `children`, for rewriting them.
+    pub fn children_mut(&mut self) -> Vec<&mut Expr> {
+        match &mut self.kind {
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Str(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Var(_)
+            | ExprKind::Closure(_) => Vec::new(),
+            ExprKind::Unary(_, x)
+            | ExprKind::Cast(x, _)
+            | ExprKind::Check(x, _)
+            | ExprKind::ArrayRepeat(x, _)
+            | ExprKind::Borrow(x, _)
+            | ExprKind::Field(x, _) => vec![x],
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => vec![a, b],
+            ExprKind::Call(_, args)
+            | ExprKind::GenericCall(_, _, args)
+            | ExprKind::ArrayLit(args)
+            | ExprKind::TupleLit(args) => args.iter_mut().collect(),
+            ExprKind::StructLit(_, _, fields) => fields.iter_mut().map(|(_, v)| v).collect(),
+            ExprKind::MethodCall(base, _, args) | ExprKind::CallValue(base, args) => {
+                std::iter::once(&mut **base).chain(args).collect()
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -464,7 +585,11 @@ fn walk_expr(
                 walk_expr(a, bound, out);
             }
         }
-        ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) => {
+        ExprKind::Unary(_, x)
+        | ExprKind::Cast(x, _)
+        | ExprKind::Check(x, _)
+        | ExprKind::ArrayRepeat(x, _)
+        | ExprKind::Borrow(x, _) => {
             walk_expr(x, bound, out)
         }
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {

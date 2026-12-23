@@ -18,6 +18,35 @@ pub struct LoadError {
     pub msg: String,
 }
 
+/// Where the modules compiled into the binary appear to live.
+pub const BUNDLED: &str = "<krait>";
+
+const STD: &[(&str, &str)] = &[
+    ("mod", include_str!("../std/mod.kr")),
+    ("fs", include_str!("../std/fs.kr")),
+    ("json", include_str!("../std/json.kr")),
+    ("map", include_str!("../std/map.kr")),
+    ("node", include_str!("../std/node.kr")),
+    ("path", include_str!("../std/path.kr")),
+    ("py", include_str!("../std/py.kr")),
+    ("result", include_str!("../std/result.kr")),
+    ("set", include_str!("../std/set.kr")),
+    ("str", include_str!("../std/str.kr")),
+    ("vec", include_str!("../std/vec.kr")),
+];
+
+/// Reads a module from disk, or from the compiler itself for a bundled one.
+pub fn read_module(path: &Path) -> std::io::Result<String> {
+    match path.strip_prefix(Path::new(BUNDLED).join("std")) {
+        Ok(rest) => STD
+            .iter()
+            .find(|(name, _)| rest == Path::new(&format!("{}.kr", name)))
+            .map(|(_, text)| text.to_string())
+            .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
+        Err(_) => std::fs::read_to_string(path),
+    }
+}
+
 struct Unit {
     prefix: String,
     path: PathBuf,
@@ -53,7 +82,7 @@ pub fn load_source_with_deps(
         let src = if path == root {
             root_src.to_string()
         } else {
-            match std::fs::read_to_string(&path) {
+            match read_module(&path) {
             Ok(s) => s,
             Err(e) => {
                 errors.push(LoadError {
@@ -68,7 +97,13 @@ pub fn load_source_with_deps(
         };
         let file_str = path.display().to_string();
         let toks = match lexer::lex(&src) {
-            Ok(t) => t,
+            Ok(mut t) => {
+                if path != root {
+                    let file = file_id(&file_str);
+                    t.iter_mut().for_each(|t| t.span.file = file);
+                }
+                t
+            }
             Err(es) => {
                 for e in es {
                     errors.push(LoadError { file: file_str.clone(), line: e.span.line, col: e.span.col, msg: e.msg });
@@ -118,7 +153,8 @@ pub fn load_source_with_deps(
                         })
                         .find(|p| p.exists())
                 });
-                let child = if flat.exists() {
+                let bundled = Path::new(BUNDLED).join(name).join("mod.kr");
+                let child = if dir.starts_with(BUNDLED) || flat.exists() {
                     flat
                 } else if nested.exists() {
                     nested
@@ -130,6 +166,9 @@ pub fn load_source_with_deps(
                     dep
                 } else if let Some(p) = path_entry {
                     p
+                } else if read_module(&bundled).is_ok() {
+                    // The standard library ships inside the compiler.
+                    bundled
                 } else {
                     errors.push(LoadError {
                         file: file_str.clone(),
@@ -596,7 +635,7 @@ impl<'a> Rewriter<'a> {
                     self.rewrite_expr(v);
                 }
             }
-            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) => self.rewrite_expr(x),
+            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) => self.rewrite_expr(x),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.rewrite_expr(a);
                 self.rewrite_expr(b);

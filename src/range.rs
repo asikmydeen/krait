@@ -5,11 +5,21 @@
 //! (`a <= b` between variables), and widening to "any value" at loop heads and
 //! joins it cannot merge. It proves what it can and says nothing otherwise - a
 //! `runtime-checked` verdict is always safe.
+//!
+//! What keeps it sound:
+//! - only integer-typed variables are tracked (float order has NaN, and
+//!   `x < y` does not mean `x <= y - 1` for floats);
+//! - a variable whose `&mut` reference outlives the statement that made it is
+//!   never tracked, and a call taking `&mut x` forgets `x`;
+//! - a loop head forgets everything the condition or body may write, and the
+//!   state after a loop joins every `break`;
+//! - facts about a shadowing name die with its scope.
 
 use crate::ast::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +40,28 @@ const TOP: Interval = Interval { lo: Bound::NegInf, hi: Bound::PosInf };
 impl Interval {
     fn singleton(n: i64) -> Self {
         Interval { lo: Bound::Int(n), hi: Bound::Int(n) }
+    }
+
+    /// The values an integer type can hold (`i64` is unbounded here: its
+    /// arithmetic traps instead of leaving the type).
+    fn of_type(t: &Type) -> Interval {
+        match crate::check::int_type_range(t) {
+            Some((lo, hi)) => Interval {
+                lo: if lo == i64::MIN { Bound::NegInf } else { Bound::Int(lo) },
+                hi: if hi == i64::MAX { Bound::PosInf } else { Bound::Int(hi) },
+            },
+            None => TOP,
+        }
+    }
+
+    /// Intersection; `b` when the two do not overlap (an unreachable state).
+    fn meet(a: Interval, b: Interval) -> Interval {
+        let lo = max_bound(a.lo, b.lo);
+        let hi = min_bound(a.hi, b.hi);
+        match (lo, hi) {
+            (Bound::Int(x), Bound::Int(y)) if x > y => b,
+            _ => Interval { lo, hi },
+        }
     }
 
     fn is_top(self) -> bool {
@@ -231,9 +263,34 @@ impl Interval {
         Interval { lo, hi }
     }
 
+    /// `& | ^ << >>` on 64-bit integers.
+    fn bitwise(op: BinOp, a: Interval, b: Interval) -> Interval {
+        let top = Interval { lo: Bound::Int(i64::MIN), hi: Bound::Int(i64::MAX) };
+        let ends = |i: Interval| {
+            let lo = if let Bound::Int(x) = i.lo { x } else { i64::MIN };
+            let hi = if let Bound::Int(x) = i.hi { x } else { i64::MAX };
+            (lo, hi)
+        };
+        let ((alo, ahi), (blo, bhi)) = (ends(a), ends(b));
+        let upto = |hi: i64| Interval { lo: Bound::Int(0), hi: Bound::Int(hi) };
+        match op {
+            BinOp::BitAnd if alo >= 0 && blo >= 0 => upto(ahi.min(bhi)),
+            BinOp::BitAnd if alo >= 0 => upto(ahi),
+            BinOp::BitAnd if blo >= 0 => upto(bhi),
+            // No bit above the highest one of either operand.
+            BinOp::BitOr | BinOp::BitXor if alo >= 0 && blo >= 0 => {
+                let bits = 64 - (ahi | bhi).leading_zeros();
+                upto(((1u64 << bits) - 1) as i64)
+            }
+            // Moves toward 0 or -1; an amount outside 0..=63 traps.
+            BinOp::Shr => Interval { lo: Bound::Int(alo.min(0)), hi: Bound::Int(ahi.max(-1)) },
+            _ => top,
+        }
+    }
+
     fn rem(a: Interval, b: Interval) -> Interval {
         let d = match (b.lo, b.hi) {
-            (Bound::Int(x), Bound::Int(y)) if x == y && x != 0 => x,
+            (Bound::Int(x), Bound::Int(y)) if x == y && x != 0 && x != -1 => x,
             _ => return TOP,
         };
         let m = match d.checked_abs() {
@@ -385,6 +442,14 @@ fn not(t: Truth) -> Truth {
     }
 }
 
+/// Types the checker inferred, keyed by AST address: `let` statements, and
+/// (match arm, name) for pattern bindings.
+#[derive(Default)]
+pub struct LocalTypes {
+    pub lets: HashMap<usize, Type>,
+    pub arms: HashMap<(usize, String), Type>,
+}
+
 #[derive(Clone, Default)]
 struct State {
     vars: HashMap<String, Interval>,
@@ -395,13 +460,33 @@ struct State {
     lt_facts: HashSet<(String, String)>,
     /// General linear inequalities `Lin <= 0` from conditions, e.g. `x + y <= 3`.
     linear_facts: Vec<Lin>,
-    /// Known types, used for array lengths and bounds proofs.
+    /// Known types: which variables are integers, and array lengths.
     types: HashMap<String, Type>,
+    /// Variables that something else may write through a live reference.
+    untracked: Rc<HashSet<String>>,
+    /// Control never gets here (after `return`, `break` or `continue`).
+    dead: bool,
 }
 
 impl State {
     fn get(&self, name: &str) -> Interval {
         self.vars.get(name).copied().unwrap_or(TOP)
+    }
+
+    /// The integer type of a variable the analysis may reason about.
+    fn int_type(&self, name: &str) -> Option<&Type> {
+        if self.untracked.contains(name) {
+            return None;
+        }
+        match self.types.get(name)? {
+            Type::Ref(inner, _) if inner.is_integer() => Some(inner),
+            t if t.is_integer() => Some(t),
+            _ => None,
+        }
+    }
+
+    fn tracked(&self, name: &str) -> bool {
+        self.int_type(name).is_some()
     }
 
     fn set(&mut self, name: &str, i: Interval) {
@@ -417,19 +502,29 @@ impl State {
         // Facts survive a narrowing (the value set only shrank) but not a
         // widening.
         if !Interval::subset(i, old) {
-            self.le_facts.retain(|(a, b)| a != name && b != name);
-            self.lt_facts.retain(|(a, b)| a != name && b != name);
-            self.linear_facts.retain(|c| !c.coeffs.contains_key(name));
+            self.forget_relations(name);
         }
     }
 
-    /// Assignment (`let` or `x = e`): the old value and every fact about it
-    /// are gone.
-    fn assign(&mut self, name: &str, i: Interval) {
+    fn forget_relations(&mut self, name: &str) {
         self.le_facts.retain(|(a, b)| a != name && b != name);
         self.lt_facts.retain(|(a, b)| a != name && b != name);
         self.linear_facts.retain(|c| !c.coeffs.contains_key(name));
+    }
+
+    /// Assignment (`let` or `x = e`): the old value and every fact about it
+    /// are gone. The new value is one the variable's type can hold.
+    fn assign(&mut self, name: &str, i: Interval) {
+        self.forget_relations(name);
         self.notzero.remove(name);
+        let range = match self.int_type(name) {
+            Some(t) => Interval::of_type(t),
+            None => {
+                self.vars.remove(name);
+                return;
+            }
+        };
+        let i = if Interval::subset(i, range) { i } else { range };
         if i.is_top() {
             self.vars.remove(name);
         } else {
@@ -437,8 +532,26 @@ impl State {
         }
     }
 
+    /// Something may have written `name`: only its type is still known.
+    fn havoc(&mut self, name: &str) {
+        self.assign(name, TOP);
+    }
+
+    /// Brings a new variable into scope, hiding any other of that name.
+    fn declare(&mut self, name: &str, ty: Option<Type>, i: Interval) {
+        match ty {
+            Some(t) => {
+                self.types.insert(name.to_string(), t);
+            }
+            None => {
+                self.types.remove(name);
+            }
+        }
+        self.assign(name, i);
+    }
+
     fn is_notzero(&self, name: &str) -> bool {
-        self.notzero.contains(name) || self.get(name).excludes_zero()
+        self.notzero.contains(name) || (self.tracked(name) && self.get(name).excludes_zero())
     }
 
     fn fact_le(&self, a: &str, b: &str) -> bool {
@@ -450,7 +563,13 @@ impl State {
     }
 
     fn merge(a: &State, b: &State) -> State {
-        let mut out = State::default();
+        if a.dead {
+            return b.clone();
+        }
+        if b.dead {
+            return a.clone();
+        }
+        let mut out = State { untracked: a.untracked.clone(), ..State::default() };
         let mut names: HashSet<&String> = a.vars.keys().collect();
         names.extend(b.vars.keys());
         for n in names {
@@ -482,6 +601,58 @@ impl State {
     }
 }
 
+/// States leaving a loop other than through its condition.
+#[derive(Default)]
+struct LoopExits {
+    breaks: Vec<State>,
+    continues: Vec<State>,
+}
+
+/// Names one block (or match arm) declares, with what they meant outside.
+struct Scope {
+    saved: Vec<(String, Option<Interval>, Option<Type>, bool)>,
+    /// How many exits the innermost loop had when the scope opened.
+    exits: (usize, usize),
+}
+
+impl Scope {
+    fn open(ctx: &Ctx) -> Scope {
+        let exits = ctx.loops.last().map_or((0, 0), |l| (l.breaks.len(), l.continues.len()));
+        Scope { saved: Vec::new(), exits }
+    }
+
+    /// Call before `name` is declared in this scope.
+    fn declare(&mut self, name: &str, st: &State) {
+        if !self.saved.iter().any(|(n, ..)| n == name) {
+            self.saved.push((
+                name.to_string(),
+                st.vars.get(name).copied(),
+                st.types.get(name).cloned(),
+                st.notzero.contains(name),
+            ));
+        }
+    }
+
+    fn close(self, st: &mut State, ctx: &mut Ctx) {
+        // States that jumped out of the scope may predate the shadowing, so
+        // there only the outer variable's type is certain.
+        if let Some(l) = ctx.loops.last_mut() {
+            let (b, c) = self.exits;
+            for exit in l.breaks[b..].iter_mut().chain(l.continues[c..].iter_mut()) {
+                for (n, _, ty, _) in &self.saved {
+                    exit.declare(n, ty.clone(), TOP);
+                }
+            }
+        }
+        for (n, iv, ty, notzero) in self.saved {
+            st.declare(&n, ty, iv.unwrap_or(TOP));
+            if notzero {
+                st.notzero.insert(n);
+            }
+        }
+    }
+}
+
 struct ReturnPoint {
     state: State,
     expr: Option<Expr>,
@@ -494,6 +665,13 @@ struct Ctx<'a> {
     safe_arith: HashSet<usize>,
     invariant_errors: Vec<(Span, String)>,
     call_obligations: Vec<CallObligation>,
+    /// One entry per enclosing loop.
+    loops: Vec<LoopExits>,
+    locals: &'a LocalTypes,
+    /// Every name this function declares, in any scope.
+    declared: HashSet<String>,
+    /// Parameters of type `&mut T`.
+    mut_params: HashSet<String>,
     /// Functions of the program, for checking their preconditions.
     fns: &'a HashMap<String, &'a FnDecl>,
 }
@@ -533,6 +711,7 @@ pub fn analyze(
     f: &FnDecl,
     fns: &HashMap<String, &FnDecl>,
     consts: &HashMap<String, (Type, crate::ast::ConstValue)>,
+    locals: &LocalTypes,
 ) -> FnFacts {
     let mut facts = FnFacts {
         ensures: vec![false; f.ensures.len()],
@@ -548,7 +727,17 @@ pub fn analyze(
     let an = Analyzer { use_linear: true, use_smt: true };
     let an_no_linear = Analyzer { use_linear: false, use_smt: false };
     let an_no_smt = Analyzer { use_linear: true, use_smt: false };
-    let mut st = State::default();
+    let mut_params: HashSet<String> = f
+        .params
+        .iter()
+        .filter(|(_, t)| matches!(t, Type::Ref(_, true)))
+        .map(|(n, _)| n.clone())
+        .collect();
+    let mut untracked = HashSet::new();
+    collect_aliased_block(&f.body, fns, locals, &mut_params, &mut untracked);
+    let mut declared = HashSet::new();
+    collect_declared_block(&f.body, &mut declared);
+    let mut st = State { untracked: Rc::new(untracked), ..State::default() };
     for (cname, (cty, cval)) in consts {
         st.types.insert(cname.clone(), cty.clone());
         if let crate::ast::ConstValue::Int(n) = cval {
@@ -556,7 +745,8 @@ pub fn analyze(
         }
     }
     for (pname, pty) in &f.params {
-        st.types.insert(pname.clone(), pty.clone());
+        // `declare` also hides a constant of the same name.
+        st.declare(pname, Some(pty.clone()), TOP);
     }
     for c in &f.requires {
         an.refine(&mut st, c, true);
@@ -567,25 +757,30 @@ pub fn analyze(
         safe_arith: HashSet::new(),
         invariant_errors: Vec::new(),
         call_obligations: Vec::new(),
+        loops: Vec::new(),
+        locals,
+        declared,
+        mut_params,
         fns,
     };
     let final_state = an.exec_block(&f.body, st, &mut ctx);
-    facts.in_bounds = ctx.in_bounds;
-    facts.safe_arith = ctx.safe_arith;
-    facts.invariant_errors = ctx.invariant_errors;
-    facts.call_obligations = ctx.call_obligations;
+    facts.in_bounds = std::mem::take(&mut ctx.in_bounds);
+    facts.safe_arith = std::mem::take(&mut ctx.safe_arith);
+    facts.invariant_errors = std::mem::take(&mut ctx.invariant_errors);
+    facts.call_obligations = std::mem::take(&mut ctx.call_obligations);
     if f.ensures.is_empty() {
         return facts;
     }
-    let mut returns = ctx.returns;
-    if f.ret == Type::Unit || !crate::check::always_returns(&f.body) {
+    let mut returns = std::mem::take(&mut ctx.returns);
+    if !final_state.dead {
         returns.push(ReturnPoint { state: final_state, expr: None });
     }
 
     let mut out = Vec::new();
     let mut rules = Vec::new();
     for c in &f.ensures {
-        let mut proved = true;
+        // A local that reuses a name from the clause would be mistaken for it.
+        let mut proved = !clause_names(c).iter().any(|n| n != "result" && ctx.declared.contains(n));
         let mut needs_linear = false;
         let mut needs_smt = false;
         for rp in &returns {
@@ -634,7 +829,10 @@ impl Analyzer {
     fn eval(&self, e: &Expr, st: &State) -> Option<Interval> {
         match &e.kind {
             ExprKind::Int(n) => Some(Interval::singleton(*n)),
-            ExprKind::Var(n) => Some(st.get(n)),
+            ExprKind::Var(n) if st.tracked(n) => Some(st.get(n)),
+            ExprKind::Borrow(x, _) => self.eval(x, st),
+            // It traps unless the value fits, so past it the value does.
+            ExprKind::Check(x, ty) => Some(Interval::meet(self.eval(x, st)?, Interval::of_type(ty))),
             ExprKind::Unary(UnOp::Neg, inner) => Some(Interval::neg(self.eval(inner, st)?)),
             ExprKind::Binary(op, l, r) => {
                 let a = self.eval(l, st)?;
@@ -645,14 +843,20 @@ impl Analyzer {
                     BinOp::Mul => Some(Interval::mul(a, b)),
                     BinOp::Div => Some(Interval::div(a, b)),
                     BinOp::Rem => Some(Interval::rem(a, b)),
+                    _ if op.is_bitwise() => Some(Interval::bitwise(*op, a, b)),
                     _ => None,
                 }
             }
             ExprKind::Cast(inner, ty) => {
-                if ty.is_integer() {
-                    self.eval(inner, st)
-                } else {
-                    None
+                // A cast keeps a value that fits and may turn any other into
+                // anything the type holds.
+                if !ty.is_integer() {
+                    return None;
+                }
+                let range = Interval::of_type(ty);
+                match self.eval(inner, st) {
+                    Some(iv) if Interval::subset(iv, range) => Some(iv),
+                    _ => Some(range),
                 }
             }
             ExprKind::Call(name, args) => match (name.as_str(), args.len()) {
@@ -838,7 +1042,7 @@ impl Analyzer {
 
     /// Records `l <op> r` (or its negation) as a linear inequality `Lin <= 0`.
     fn add_linear_fact(&self, st: &mut State, l: &Expr, r: &Expr, op: BinOp, want: bool) {
-        let (ll, rr) = match (lin_from_expr(l), lin_from_expr(r)) {
+        let (ll, rr) = match (lin_from_expr(l, st), lin_from_expr(r, st)) {
             (Some(a), Some(b)) => (a, b),
             _ => return,
         };
@@ -862,7 +1066,7 @@ impl Analyzer {
                 push(c);
             }
             (BinOp::Lt, false) => push(rev),
-            (BinOp::Eq, true) | (BinOp::Ne, false) => {
+            (BinOp::Eq, true) => {
                 push(diff);
                 push(rev);
             }
@@ -875,6 +1079,7 @@ impl Analyzer {
             (Some(a), Some(b)) => (a, b),
             _ => return,
         };
+        let (op, want) = if op == BinOp::Ne { (BinOp::Eq, !want) } else { (op, want) };
         // Remember relations between variables, for the branch taken.
         let (op, l, r, li, ri) = match op {
             BinOp::Gt => (BinOp::Lt, r, l, ri, li),
@@ -937,7 +1142,7 @@ impl Analyzer {
                     }
                 }
             }
-            (BinOp::Eq, false) | (BinOp::Ne, true) => {
+            (BinOp::Eq, false) => {
                 for (one, other) in [(ri, l), (li, r)] {
                     if one == Interval::singleton(0) {
                         if let Some(n) = name_of(other) {
@@ -967,167 +1172,131 @@ impl Analyzer {
 
     /// Checks every call in `e` against the callees' preconditions.
     fn check_calls(&self, e: &Expr, st: &State, ctx: &mut Ctx) {
-        match &e.kind {
-            ExprKind::Call(name, args) => {
-                if let Some(callee) = ctx.fns.get(name.as_str()).copied() {
-                    if !callee.requires.is_empty() {
-                        let mut call_st = st.clone();
-                        for (i, (pname, pty)) in callee.params.iter().enumerate() {
-                            let iv = match args.get(i) {
-                                Some(a) => self.eval(a, st).unwrap_or(TOP),
-                                None => TOP,
-                            };
-                            call_st.set(pname, iv);
-                            call_st.types.insert(pname.clone(), pty.clone());
+        if let ExprKind::Call(name, args) = &e.kind {
+            if let Some(callee) = ctx.fns.get(name.as_str()).copied() {
+                for c in &callee.requires {
+                    let clause = instantiate_clause(c, callee, args, None);
+                    // The clause may name a constant that a local hides here.
+                    let captured = clause_names(c)
+                        .iter()
+                        .any(|n| ctx.declared.contains(n) && !callee.params.iter().any(|(p, _)| p == n));
+                    let t = if captured { Truth::Unknown } else { self.truth(st, &clause) };
+                    let rule = if t == Truth::True {
+                        if (Analyzer { use_linear: false, use_smt: false }).truth(st, &clause) == Truth::True {
+                            "interval"
+                        } else if (Analyzer { use_linear: true, use_smt: false }).truth(st, &clause) == Truth::True {
+                            "linear"
+                        } else {
+                            "smt"
                         }
-                        for c in &callee.requires {
-                            let t = self.truth(&call_st, c);
-                            let rule = if t == Truth::True {
-                                if (Analyzer { use_linear: false, use_smt: false }).truth(&call_st, c)
-                                    == Truth::True
-                                {
-                                    "interval"
-                                } else if (Analyzer { use_linear: true, use_smt: false }).truth(&call_st, c)
-                                    == Truth::True
-                                {
-                                    "linear"
-                                } else {
-                                    "smt"
-                                }
-                            } else if t == Truth::False {
-                                "violated"
-                            } else {
-                                "runtime"
-                            };
-                            ctx.call_obligations.push(CallObligation {
-                                callee: name.clone(),
-                                span: e.span,
-                                clause: crate::check::expr_source(c),
-                                proved: t == Truth::True,
-                                violated: t == Truth::False,
-                                rule,
-                            });
-                        }
-                    }
-                }
-                for a in args {
-                    self.check_calls(a, st, ctx);
+                    } else if t == Truth::False {
+                        "violated"
+                    } else {
+                        "runtime"
+                    };
+                    ctx.call_obligations.push(CallObligation {
+                        callee: name.clone(),
+                        span: e.span,
+                        clause: crate::check::expr_source(c),
+                        proved: t == Truth::True,
+                        violated: t == Truth::False,
+                        rule,
+                    });
                 }
             }
-            ExprKind::GenericCall(_, _, args) | ExprKind::ArrayLit(args) => {
-                for a in args {
-                    self.check_calls(a, st, ctx);
-                }
+        }
+        // Closures run later with captured values; not checked here.
+        for x in e.children() {
+            self.check_calls(x, st, ctx);
+        }
+    }
+
+    /// Analyses one evaluated expression. On return `st` holds after it: every
+    /// variable the expression may write is forgotten up front, because the
+    /// write can come before any other part of the same expression.
+    fn visit_expr(&self, e: &Expr, st: &mut State, ctx: &mut Ctx) {
+        let mut writes = Vec::new();
+        collect_writes_expr(e, &ctx.mut_params, &mut writes);
+        if writes.is_empty() {
+            self.check_calls(e, st, ctx);
+        } else {
+            let before = st.clone();
+            for w in &writes {
+                st.havoc(w);
             }
-            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) => {
-                self.check_calls(x, st, ctx)
+            // The arguments of a lone call are read before the callee runs.
+            let lone = matches!(&e.kind, ExprKind::Call(_, args) if !args.iter().any(contains_call));
+            self.check_calls(e, if lone { &before } else { st }, ctx);
+        }
+        self.record_bounds_with(e, st, &mut ctx.in_bounds, &mut ctx.safe_arith);
+    }
+
+    /// After `name = f(args)`, the callee's `ensures` clauses hold for `name`:
+    /// each was proved or is checked when the callee returns.
+    fn assume_ensures(&self, name: &str, value: &Expr, st: &mut State, ctx: &Ctx) {
+        let ExprKind::Call(f, args) = &value.kind else { return };
+        let Some(callee) = ctx.fns.get(f.as_str()).copied() else { return };
+        if callee.is_extern || callee.ensures.is_empty() || !st.tracked(name) {
+            return;
+        }
+        // Arguments must still mean what the callee saw.
+        let mut writes = Vec::new();
+        collect_writes_expr(value, &ctx.mut_params, &mut writes);
+        if !writes.is_empty() || args.iter().any(|a| clause_names(a).contains(name)) {
+            return;
+        }
+        let mut callee_locals = HashSet::new();
+        collect_declared_block(&callee.body, &mut callee_locals);
+        let result = Expr { kind: ExprKind::Var(name.to_string()), span: value.span };
+        for c in &callee.ensures {
+            let names = clause_names(c);
+            let hidden = names.iter().any(|n| {
+                n != "result"
+                    && (callee_locals.contains(n)
+                        || (ctx.declared.contains(n) && !callee.params.iter().any(|(p, _)| p == n)))
+            });
+            if !hidden {
+                self.refine(st, &instantiate_clause(c, callee, args, Some(&result)), true);
             }
-            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
-                self.check_calls(a, st, ctx);
-                self.check_calls(b, st, ctx);
-            }
-            ExprKind::Field(a, _) => self.check_calls(a, st, ctx),
-            ExprKind::StructLit(_, _, fs) => {
-                for (_, v) in fs {
-                    self.check_calls(v, st, ctx);
-                }
-            }
-            ExprKind::MethodCall(base, _, args) => {
-                self.check_calls(base, st, ctx);
-                for a in args {
-                    self.check_calls(a, st, ctx);
-                }
-            }
-            ExprKind::CallValue(callee, args) => {
-                self.check_calls(callee, st, ctx);
-                for a in args {
-                    self.check_calls(a, st, ctx);
-                }
-            }
-            ExprKind::TupleLit(items) => {
-                for it in items {
-                    self.check_calls(it, st, ctx);
-                }
-            }
-            // Closures run later with captured values; not checked here.
-            ExprKind::Closure(_) => {}
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
         }
     }
 
     fn exec_block(&self, b: &Block, mut st: State, ctx: &mut Ctx) -> State {
         // Declarations inside the block go out of scope at its end: restore
         // whatever the same names meant outside, or nothing at all.
-        let mut declared = Vec::new();
-        collect_declared_block(b, &mut declared);
-        let mut saved: Vec<(String, Option<Interval>, Option<Type>)> = Vec::new();
-        for n in &declared {
-            saved.push((n.clone(), st.vars.get(n).copied(), st.types.get(n).cloned()));
-        }
+        let mut scope = Scope::open(ctx);
         for s in &b.stmts {
+            if let StmtKind::Let { name, .. } = &s.kind {
+                scope.declare(name, &st);
+            }
             st = self.exec_stmt(s, st, ctx);
         }
-        for (n, iv, ty) in saved {
-            match iv {
-                Some(v) => {
-                    st.vars.insert(n.clone(), v);
-                }
-                None => {
-                    st.vars.remove(&n);
-                }
-            }
-            match ty {
-                Some(t) => {
-                    st.types.insert(n.clone(), t);
-                }
-                None => {
-                    st.types.remove(&n);
-                }
-            }
-        }
+        scope.close(&mut st, ctx);
         st
     }
 
     fn exec_stmt(&self, s: &Stmt, mut st: State, ctx: &mut Ctx) -> State {
         match &s.kind {
-            StmtKind::Let { name, init, ty, .. } => {
-                self.check_calls(init, &st, ctx);
-                self.record_bounds_with(init, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
-                let iv = match ty {
-                    Some(t) if !t.is_integer() => TOP,
-                    _ => self.eval(init, &st).unwrap_or(TOP),
-                };
-                st.assign(name, iv);
-                let inferred = match ty {
-                    Some(t) => Some(t.clone()),
-                    None => infer_type(init, &st),
-                };
-                match inferred {
-                    Some(t) => match st.types.get(name) {
-                        Some(existing) if *existing != t => {
-                            st.types.remove(name);
-                        }
-                        _ => {
-                            st.types.insert(name.to_string(), t);
-                        }
-                    },
-                    None => {
-                        st.types.remove(name);
-                    }
-                }
+            StmtKind::Let { name, init, .. } => {
+                self.visit_expr(init, &mut st, ctx);
+                let iv = self.eval(init, &st).unwrap_or(TOP);
+                let ty = ctx.locals.lets.get(&(s as *const Stmt as usize)).cloned();
+                st.declare(name, ty, iv);
+                self.assume_ensures(name, init, &mut st, ctx);
                 st
             }
             StmtKind::Assign { target, value } => {
-                self.check_calls(target, &st, ctx);
-                self.check_calls(value, &st, ctx);
-                self.record_bounds_with(target, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
-                self.record_bounds_with(value, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
+                self.visit_expr(value, &mut st, ctx);
+                self.visit_expr(target, &mut st, ctx);
                 let iv = self.eval(value, &st).unwrap_or(TOP);
                 match &target.kind {
-                    ExprKind::Var(n) => st.assign(n, iv),
+                    ExprKind::Var(n) => {
+                        st.assign(n, iv);
+                        self.assume_ensures(n, value, &mut st, ctx);
+                    }
                     _ => {
                         if let Some(root) = crate::check::root_name(target) {
-                            st.assign(root, TOP);
+                            st.havoc(root);
                         }
                     }
                 }
@@ -1135,15 +1304,16 @@ impl Analyzer {
             }
             StmtKind::Return(v) => {
                 if let Some(e) = v {
-                    self.check_calls(e, &st, ctx);
-                    self.record_bounds_with(e, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
+                    self.visit_expr(e, &mut st, ctx);
                 }
-                ctx.returns.push(ReturnPoint { state: st.clone(), expr: v.clone() });
+                if !st.dead {
+                    ctx.returns.push(ReturnPoint { state: st.clone(), expr: v.clone() });
+                }
+                st.dead = true;
                 st
             }
             StmtKind::If { cond, then_block, else_block } => {
-                self.check_calls(cond, &st, ctx);
-                self.record_bounds_with(cond, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
+                self.visit_expr(cond, &mut st, ctx);
                 let mut then_st = st.clone();
                 self.refine(&mut then_st, cond, true);
                 let after_then = self.exec_block(then_block, then_st, ctx);
@@ -1153,24 +1323,12 @@ impl Analyzer {
                     Some(eb) => self.exec_block(eb, else_st, ctx),
                     None => else_st,
                 };
-                // A branch that always returns leaves no reachable state.
-                let then_exits = crate::check::always_returns(then_block);
-                let else_exits = else_block.as_ref().map(crate::check::always_returns).unwrap_or(false);
-                if then_exits && !else_exits {
-                    after_else
-                } else if else_exits && !then_exits {
-                    after_then
-                } else {
-                    State::merge(&after_then, &after_else)
-                }
+                State::merge(&after_then, &after_else)
             }
             StmtKind::While { cond, invariants, body } => {
-                self.check_calls(cond, &st, ctx);
-                self.record_bounds_with(cond, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
                 // Invariants are proved by induction: they must hold on entry,
-                // they are assumed at the top of the body, and they must hold
-                // again after the body. After the loop they hold with the
-                // condition false.
+                // they are assumed at the loop head, and they must hold again
+                // wherever control goes back to it.
                 for inv in invariants {
                     if self.truth(&st, inv) != Truth::True {
                         ctx.invariant_errors.push((
@@ -1179,56 +1337,80 @@ impl Analyzer {
                         ));
                     }
                 }
-                let mut body_st = st.clone();
-                for name in written_vars(body) {
-                    body_st.set(&name, TOP);
+                // The state at the head on any iteration: whatever the loop
+                // writes is unknown, except that a counter which only grows
+                // keeps its lower bound (and one which only shrinks its upper).
+                let mut head = st.clone();
+                let mut writes = Vec::new();
+                collect_writes_expr(cond, &ctx.mut_params, &mut writes);
+                collect_writes_block(body, &ctx.mut_params, &mut writes);
+                for name in &writes {
+                    head.havoc(name);
                 }
-                // A counter that only grows keeps its lower bound.
-                if let Some(ind) = ascending_induction(cond, body) {
-                    let lo = st.get(&ind).lo;
-                    let hi = body_st.get(&ind).hi;
-                    body_st.set(&ind, Interval { lo, hi });
+                for (name, up) in monotone_counters(cond, body, &ctx.mut_params) {
+                    if !st.tracked(&name) {
+                        continue;
+                    }
+                    let (old, cur) = (st.get(&name), head.get(&name));
+                    head.set(
+                        &name,
+                        if up {
+                            Interval { lo: max_bound(old.lo, cur.lo), hi: cur.hi }
+                        } else {
+                            Interval { lo: cur.lo, hi: min_bound(old.hi, cur.hi) }
+                        },
+                    );
                 }
                 for inv in invariants {
-                    self.refine(&mut body_st, inv, true);
+                    self.refine(&mut head, inv, true);
                 }
+                self.visit_expr(cond, &mut head, ctx);
+
+                ctx.loops.push(LoopExits::default());
+                let mut body_st = head.clone();
                 self.refine(&mut body_st, cond, true);
                 let after_body = self.exec_block(body, body_st, ctx);
+                let exits = ctx.loops.pop().unwrap_or_default();
+
                 for inv in invariants {
-                    if self.truth(&after_body, inv) != Truth::True {
+                    let kept = exits
+                        .continues
+                        .iter()
+                        .chain(std::iter::once(&after_body))
+                        .all(|s| s.dead || self.truth(s, inv) == Truth::True);
+                    if !kept {
                         ctx.invariant_errors.push((
                             inv.span,
                             format!("loop invariant `{}` is not preserved by the loop body", crate::check::expr_source(inv)),
                         ));
                     }
                 }
-                // After the loop, variables the body writes are unknown again
-                // (the pre-loop value is not a bound), then the invariants and
-                // the negated condition are assumed.
-                let pre = st.clone();
-                let mut after = st;
-                for name in written_vars(body) {
-                    after.set(&name, TOP);
-                }
-                if let Some(ind) = ascending_induction(cond, body) {
-                    let lo = pre.get(&ind).lo;
-                    let hi = after.get(&ind).hi;
-                    after.set(&ind, Interval { lo, hi });
-                }
-                for inv in invariants {
-                    self.refine(&mut after, inv, true);
-                }
+                // The loop ends with the condition false, or at a `break`.
+                let mut after = head;
                 self.refine(&mut after, cond, false);
+                if matches!(cond.kind, ExprKind::Bool(true)) {
+                    after.dead = true;
+                }
+                for b in &exits.breaks {
+                    after = State::merge(&after, b);
+                }
+                after.dead = after.dead || st.dead;
                 after
             }
-            StmtKind::Match { arms, .. } => {
+            StmtKind::Match { scrutinee, arms } => {
+                self.visit_expr(scrutinee, &mut st, ctx);
                 let mut merged: Option<State> = None;
                 for arm in arms {
                     let mut arm_st = st.clone();
+                    let mut scope = Scope::open(ctx);
+                    let key = arm as *const MatchArm as usize;
                     for b in arm.pattern.binding_names() {
-                        arm_st.set(&b, TOP);
+                        scope.declare(&b, &arm_st);
+                        let ty = ctx.locals.arms.get(&(key, b.clone())).cloned();
+                        arm_st.declare(&b, ty, TOP);
                     }
-                    let after = self.exec_block(&arm.body, arm_st, ctx);
+                    let mut after = self.exec_block(&arm.body, arm_st, ctx);
+                    scope.close(&mut after, ctx);
                     merged = Some(match merged {
                         Some(m) => State::merge(&m, &after),
                         None => after,
@@ -1238,31 +1420,81 @@ impl Analyzer {
             }
             StmtKind::Block(inner) => self.exec_block(inner, st, ctx),
             StmtKind::Expr(e) => {
-                self.check_calls(e, &st, ctx);
-                self.record_bounds_with(e, &st, &mut ctx.in_bounds, &mut ctx.safe_arith);
+                self.visit_expr(e, &mut st, ctx);
                 st
             }
-            StmtKind::Break | StmtKind::Continue => st,
+            StmtKind::Break | StmtKind::Continue => {
+                if let (false, Some(l)) = (st.dead, ctx.loops.last_mut()) {
+                    if matches!(s.kind, StmtKind::Break) {
+                        l.breaks.push(st.clone());
+                    } else {
+                        l.continues.push(st.clone());
+                    }
+                }
+                st.dead = true;
+                st
+            }
         }
     }
 }
 
-/// Replaces `result` in a contract clause with the returned expression.
-fn replace_result(c: &Expr, result: &Expr) -> Expr {
+/// A callee's contract clause in the caller's terms: parameters become the
+/// arguments, and `result` becomes `result` when given.
+fn instantiate_clause(c: &Expr, callee: &FnDecl, args: &[Expr], result: Option<&Expr>) -> Expr {
+    let mut map: HashMap<&str, &Expr> =
+        callee.params.iter().zip(args).map(|((n, _), a)| (n.as_str(), a)).collect();
+    if let Some(r) = result {
+        map.insert("result", r);
+    }
+    substitute(c, &map)
+}
+
+/// Replaces variables in a contract clause. Forms the prover cannot read
+/// anyway are copied as they are.
+fn substitute(c: &Expr, map: &HashMap<&str, &Expr>) -> Expr {
+    let sub = |x: &Expr| Box::new(substitute(x, map));
     let kind = match &c.kind {
-        ExprKind::Var(n) if n == "result" => return result.clone(),
-        ExprKind::Unary(op, x) => ExprKind::Unary(op.clone(), Box::new(replace_result(x, result))),
-        ExprKind::Binary(op, a, b) => {
-            ExprKind::Binary(*op, Box::new(replace_result(a, result)), Box::new(replace_result(b, result)))
-        }
-        ExprKind::Cast(x, t) => ExprKind::Cast(Box::new(replace_result(x, result)), t.clone()),
-        ExprKind::Call(n, args) => ExprKind::Call(n.clone(), args.iter().map(|a| replace_result(a, result)).collect()),
-        ExprKind::Index(a, b) => ExprKind::Index(Box::new(replace_result(a, result)), Box::new(replace_result(b, result))),
-        ExprKind::Field(a, f) => ExprKind::Field(Box::new(replace_result(a, result)), f.clone()),
+        ExprKind::Var(n) => match map.get(n.as_str()) {
+            Some(r) => return (*r).clone(),
+            None => c.kind.clone(),
+        },
+        ExprKind::Unary(op, x) => ExprKind::Unary(op.clone(), sub(x)),
+        ExprKind::Binary(op, a, b) => ExprKind::Binary(*op, sub(a), sub(b)),
+        ExprKind::Cast(x, t) => ExprKind::Cast(sub(x), t.clone()),
+        ExprKind::Check(x, t) => ExprKind::Check(sub(x), t.clone()),
+        ExprKind::Call(n, args) => ExprKind::Call(n.clone(), args.iter().map(|a| substitute(a, map)).collect()),
+        ExprKind::Index(a, b) => ExprKind::Index(sub(a), sub(b)),
+        ExprKind::Field(a, f) => ExprKind::Field(sub(a), f.clone()),
         other => other.clone(),
     };
     Expr { kind, span: c.span }
 }
+
+/// Replaces `result` in a contract clause with the returned expression.
+fn replace_result(c: &Expr, result: &Expr) -> Expr {
+    substitute(c, &HashMap::from([("result", result)]))
+}
+
+/// Variables a contract clause mentions.
+pub fn clause_names(e: &Expr) -> HashSet<String> {
+    let mut out = HashSet::new();
+    fn walk(e: &Expr, out: &mut HashSet<String>) {
+        if let ExprKind::Var(n) = &e.kind {
+            out.insert(n.clone());
+        }
+        for x in e.children() {
+            walk(x, out);
+        }
+    }
+    walk(e, &mut out);
+    out
+}
+
+fn contains_call(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..))
+        || e.children().into_iter().any(contains_call)
+}
+
 
 fn add_one(b: Bound) -> Option<Bound> {
     match b {
@@ -1296,35 +1528,159 @@ fn name_of(e: &Expr) -> Option<&str> {
     }
 }
 
-fn written_vars(b: &Block) -> Vec<String> {
-    let mut out = Vec::new();
-    collect_written_block(b, &mut out);
-    out
+/// Variables evaluating `e` may write: borrowed `&mut`, `&mut` parameters
+/// handed on, method receivers, and whatever a closure body writes.
+fn collect_writes_expr(e: &Expr, mut_params: &HashSet<String>, out: &mut Vec<String>) {
+    match &e.kind {
+        ExprKind::Borrow(x, true) => out.extend(crate::check::root_name(x).map(str::to_string)),
+        ExprKind::Call(_, args) | ExprKind::CallValue(_, args) | ExprKind::MethodCall(_, _, args) => {
+            if let ExprKind::MethodCall(base, _, _) = &e.kind {
+                out.extend(crate::check::root_name(base).map(str::to_string));
+            }
+            for a in args {
+                if let ExprKind::Var(n) = &a.kind {
+                    if mut_params.contains(n) {
+                        out.push(n.clone());
+                    }
+                }
+            }
+        }
+        ExprKind::Closure(cl) => collect_writes_block(&cl.body, mut_params, out),
+        _ => {}
+    }
+    for x in e.children() {
+        collect_writes_expr(x, mut_params, out);
+    }
 }
 
-fn collect_written_block(b: &Block, out: &mut Vec<String>) {
+fn collect_writes_block(b: &Block, mut_params: &HashSet<String>, out: &mut Vec<String>) {
+    for_each_stmt(b, &mut |s| {
+        if let StmtKind::Assign { target, .. } = &s.kind {
+            out.extend(crate::check::root_name(target).map(str::to_string));
+        }
+        for e in stmt_exprs(s) {
+            collect_writes_expr(e, mut_params, out);
+        }
+    });
+}
+
+/// Runs `f` on every statement of a block, nested ones included.
+fn for_each_stmt<'b>(b: &'b Block, f: &mut dyn FnMut(&'b Stmt)) {
     for s in &b.stmts {
+        f(s);
         match &s.kind {
-            StmtKind::Let { name, .. } => out.push(name.clone()),
-            StmtKind::Assign { target, .. } => {
-                if let Some(r) = crate::check::root_name(target) {
-                    out.push(r.to_string());
-                }
-            }
             StmtKind::If { then_block, else_block, .. } => {
-                collect_written_block(then_block, out);
+                for_each_stmt(then_block, f);
                 if let Some(eb) = else_block {
-                    collect_written_block(eb, out);
+                    for_each_stmt(eb, f);
                 }
             }
-            StmtKind::While { body, .. } => collect_written_block(body, out),
+            StmtKind::While { body, .. } => for_each_stmt(body, f),
             StmtKind::Match { arms, .. } => {
                 for a in arms {
-                    collect_written_block(&a.body, out);
+                    for_each_stmt(&a.body, f);
                 }
             }
-            StmtKind::Block(inner) => collect_written_block(inner, out),
+            StmtKind::Block(inner) => for_each_stmt(inner, f),
             _ => {}
+        }
+    }
+}
+
+/// The expressions a statement evaluates itself (not those of nested blocks).
+fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
+    match &s.kind {
+        StmtKind::Let { init: e, .. }
+        | StmtKind::Expr(e)
+        | StmtKind::Return(Some(e))
+        | StmtKind::If { cond: e, .. }
+        | StmtKind::While { cond: e, .. }
+        | StmtKind::Match { scrutinee: e, .. } => vec![e],
+        StmtKind::Assign { target, value } => vec![target, value],
+        _ => Vec::new(),
+    }
+}
+
+/// Variables that may be written through a reference kept in another
+/// variable. Nothing is assumed about them anywhere in the function.
+fn collect_aliased_block(
+    b: &Block,
+    fns: &HashMap<String, &FnDecl>,
+    locals: &LocalTypes,
+    mut_params: &HashSet<String>,
+    out: &mut HashSet<String>,
+) {
+    fn closures(e: &Expr, mut_params: &HashSet<String>, out: &mut HashSet<String>) {
+        if let ExprKind::Closure(cl) = &e.kind {
+            let mut w = Vec::new();
+            collect_writes_block(&cl.body, mut_params, &mut w);
+            out.extend(w);
+        }
+        for x in e.children() {
+            closures(x, mut_params, out);
+        }
+    }
+    for_each_stmt(b, &mut |s| {
+        for e in stmt_exprs(s) {
+            closures(e, mut_params, out);
+        }
+        match &s.kind {
+            StmtKind::Let { name, init, .. } => {
+                let ty = locals.lets.get(&(s as *const Stmt as usize));
+                if matches!(ty, Some(Type::Ref(..))) {
+                    out.insert(name.clone());
+                }
+                if !ty.is_some_and(holds_no_reference) {
+                    kept_references(init, fns, mut_params, out);
+                }
+            }
+            StmtKind::Assign { value, .. } => kept_references(value, fns, mut_params, out),
+            StmtKind::Match { arms, .. } => {
+                for a in arms {
+                    for n in a.pattern.binding_names() {
+                        let ty = locals.arms.get(&(a as *const MatchArm as usize, n.clone()));
+                        if matches!(ty, Some(Type::Ref(..))) {
+                            out.insert(n);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
+/// A value of this type cannot carry a reference to an integer variable.
+fn holds_no_reference(t: &Type) -> bool {
+    t.is_numeric() || matches!(t, Type::Bool | Type::Str | Type::String | Type::Unit | Type::CStr | Type::Ptr)
+}
+
+/// Variables whose `&mut` reference may be part of the value of `e`.
+fn kept_references(
+    e: &Expr,
+    fns: &HashMap<String, &FnDecl>,
+    mut_params: &HashSet<String>,
+    out: &mut HashSet<String>,
+) {
+    match &e.kind {
+        ExprKind::Borrow(x, true) => out.extend(crate::check::root_name(x).map(str::to_string)),
+        ExprKind::Var(n) => {
+            if mut_params.contains(n) {
+                out.insert(n.clone());
+            }
+        }
+        ExprKind::Call(f, _) if fns.get(f.as_str()).is_some_and(|d| holds_no_reference(&d.ret)) => {}
+        // These compute a new number or read one out of a place.
+        ExprKind::Unary(..)
+        | ExprKind::Binary(..)
+        | ExprKind::Cast(..)
+        | ExprKind::Check(..)
+        | ExprKind::Index(..)
+        | ExprKind::Field(..) => {}
+        _ => {
+            for x in e.children() {
+                kept_references(x, fns, mut_params, out);
+            }
         }
     }
 }
@@ -1382,6 +1738,20 @@ impl Analyzer {
                 self.record_bounds_with(base, st, out, safe_arith);
                 self.record_bounds_with(idx, st, out, safe_arith);
             }
+            // `b` runs only when `a` is true (`&&`) or false (`||`).
+            ExprKind::Binary(op @ (BinOp::And | BinOp::Or), a, b) => {
+                self.record_bounds_with(a, st, out, safe_arith);
+                let mut rhs = st.clone();
+                self.refine(&mut rhs, a, *op == BinOp::And);
+                self.record_bounds_with(b, &rhs, out, safe_arith);
+            }
+            // The value is already known to fit, so nothing to check.
+            ExprKind::Check(x, ty) => {
+                if self.eval(x, st).is_some_and(|iv| iv.is_finite() && Interval::subset(iv, Interval::of_type(ty))) {
+                    safe_arith.insert(e as *const Expr as usize);
+                }
+                self.record_bounds_with(x, st, out, safe_arith);
+            }
             ExprKind::Unary(_, x)
             | ExprKind::Cast(x, _)
             | ExprKind::ArrayRepeat(x, _)
@@ -1390,12 +1760,26 @@ impl Analyzer {
             ExprKind::Binary(op, a, b) => {
                 // If the result interval is finite, the operation cannot
                 // overflow and (for / and %) the divisor is a non-zero
-                // constant (Interval::div/rem return top otherwise).
+                // constant (Interval::div/rem return top otherwise). Division
+                // is also safe by any divisor that is never 0 or -1.
+                if matches!(op, BinOp::Shl | BinOp::Shr) {
+                    if let Some(Interval { lo: Bound::Int(lo), hi: Bound::Int(hi) }) = self.eval(b, st) {
+                        if lo >= 0 && hi < 64 {
+                            safe_arith.insert(e as *const Expr as usize);
+                        }
+                    }
+                }
                 if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem) {
                     let mut proven = false;
                     if let Some(iv) = self.eval(e, st) {
                         if iv.is_finite() {
                             proven = true;
+                        }
+                    }
+                    if !proven && matches!(op, BinOp::Div | BinOp::Rem) {
+                        if let (Some(_), Some(d)) = (self.eval(a, st), self.eval(b, st)) {
+                            proven = matches!(d.lo, Bound::Int(x) if x > 0)
+                                || matches!(d.hi, Bound::Int(x) if x < -1);
                         }
                     }
                     if !proven && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
@@ -1428,29 +1812,13 @@ impl Analyzer {
                 self.record_bounds_with(a, st, out, safe_arith);
                 self.record_bounds_with(b, st, out, safe_arith);
             }
-            ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => {
-                for a in args {
-                    self.record_bounds_with(a, st, out, safe_arith);
+            // Closures run later, in some other state.
+            ExprKind::Closure(_) => {}
+            _ => {
+                for x in e.children() {
+                    self.record_bounds_with(x, st, out, safe_arith);
                 }
             }
-            ExprKind::MethodCall(base, _, args) => {
-                self.record_bounds_with(base, st, out, safe_arith);
-                for a in args {
-                    self.record_bounds_with(a, st, out, safe_arith);
-                }
-            }
-            ExprKind::CallValue(callee, args) => {
-                self.record_bounds_with(callee, st, out, safe_arith);
-                for a in args {
-                    self.record_bounds_with(a, st, out, safe_arith);
-                }
-            }
-            ExprKind::StructLit(_, _, fields) => {
-                for (_, v) in fields {
-                    self.record_bounds_with(v, st, out, safe_arith);
-                }
-            }
-            _ => {}
         }
     }
 }
@@ -1463,6 +1831,7 @@ fn type_of_expr(e: &Expr, st: &State) -> Option<Type> {
             Some(t) => Some(t.clone()),
             None => None,
         },
+        ExprKind::Borrow(x, _) => type_of_expr(x, st),
         ExprKind::Index(base, _) => match type_of_expr(base, st)? {
             Type::Array(el, _) => Some(*el),
             _ => None,
@@ -1471,109 +1840,67 @@ fn type_of_expr(e: &Expr, st: &State) -> Option<Type> {
     }
 }
 
-/// Types inferred only when certain: a wrong array length here would elide a
-/// needed bounds check.
-fn infer_type(e: &Expr, st: &State) -> Option<Type> {
-    match &e.kind {
-        ExprKind::Int(_) => Some(Type::I64),
-        ExprKind::Float(_) => Some(Type::F64),
-        ExprKind::Str(_) => Some(Type::Str),
-        ExprKind::Bool(_) => Some(Type::Bool),
-        ExprKind::Var(n) => st.types.get(n).cloned(),
-        ExprKind::ArrayLit(els) => {
-            let first = infer_type(els.first()?, st)?;
-            Some(Type::Array(Box::new(first), els.len()))
+/// Integer variables every write in the loop moves the same way by a constant:
+/// `(name, true)` when they only grow, `(name, false)` when they only shrink.
+/// Overflow traps, so the old value stays a bound.
+fn monotone_counters(cond: &Expr, body: &Block, mut_params: &HashSet<String>) -> Vec<(String, bool)> {
+    let mut steps: HashMap<String, Option<bool>> = HashMap::new();
+    let mut other = Vec::new();
+    collect_writes_expr(cond, mut_params, &mut other);
+    for_each_stmt(body, &mut |s| {
+        if let StmtKind::Assign { target, value } = &s.kind {
+            let step = match &target.kind {
+                ExprKind::Var(n) => step_direction(n, value),
+                _ => None,
+            };
+            if let Some(root) = crate::check::root_name(target) {
+                steps.entry(root.to_string()).and_modify(|d| if *d != step { *d = None }).or_insert(step);
+            }
         }
-        ExprKind::ArrayRepeat(el, n) => Some(Type::Array(Box::new(infer_type(el, st)?), *n)),
-        ExprKind::Index(base, _) => match infer_type(base, st)? {
-            Type::Array(el, _) => Some(*el),
-            _ => None,
-        },
-        ExprKind::Cast(_, t) => Some(t.clone()),
-        ExprKind::Call(name, _) if name == "len" || name == "str_len" => Some(Type::I64),
-        ExprKind::Unary(_, x) => infer_type(x, st),
+        for e in stmt_exprs(s) {
+            collect_writes_expr(e, mut_params, &mut other);
+        }
+    });
+    steps
+        .into_iter()
+        .filter(|(n, _)| !other.contains(n))
+        .filter_map(|(n, d)| d.map(|up| (n, up)))
+        .collect()
+}
+
+/// Whether `name = value` is `name + k` (true) or `name - k` (false), `k >= 0`.
+fn step_direction(name: &str, value: &Expr) -> Option<bool> {
+    match &value.kind {
+        ExprKind::Check(x, _) => step_direction(name, x),
+        ExprKind::Binary(op @ (BinOp::Add | BinOp::Sub), l, r)
+            if matches!(&l.kind, ExprKind::Var(n) if n == name) && matches!(r.kind, ExprKind::Int(k) if k >= 0) =>
+        {
+            Some(*op == BinOp::Add)
+        }
         _ => None,
     }
 }
 
-/// The loop counter of `while i < bound { ... }` when the body only ever
-/// increases it, so its lower bound is preserved across iterations.
-fn ascending_induction(cond: &Expr, body: &Block) -> Option<String> {
-    let ind = match &cond.kind {
-        ExprKind::Binary(BinOp::Lt, l, _) => match &l.kind {
-            ExprKind::Var(n) => n.clone(),
-            _ => return None,
-        },
-        _ => return None,
-    };
-    let mut assigns = Vec::new();
-    collect_assigns_block(body, &mut assigns);
-    let mut seen = 0;
-    for (root, value) in &assigns {
-        if root != &ind {
-            continue;
-        }
-        let ok = matches!(&value.kind, ExprKind::Binary(BinOp::Add, l, r)
-            if matches!(&l.kind, ExprKind::Var(n) if n == &ind)
-            && matches!(r.kind, ExprKind::Int(k) if k > 0));
-        if !ok {
-            return None;
-        }
-        seen += 1;
-    }
-    if seen == 0 {
-        None
-    } else {
-        Some(ind)
-    }
+/// `collect_declared_block` as a set.
+pub fn declared_names(b: &Block) -> HashSet<String> {
+    let mut out = HashSet::new();
+    collect_declared_block(b, &mut out);
+    out
 }
 
-fn collect_assigns_block(b: &Block, out: &mut Vec<(String, Expr)>) {
-    for s in &b.stmts {
-        match &s.kind {
-            StmtKind::Assign { target, value } => {
-                if let Some(root) = crate::check::root_name(target) {
-                    out.push((root.to_string(), value.clone()));
-                }
-            }
-            StmtKind::If { then_block, else_block, .. } => {
-                collect_assigns_block(then_block, out);
-                if let Some(eb) = else_block {
-                    collect_assigns_block(eb, out);
-                }
-            }
-            StmtKind::While { body, .. } => collect_assigns_block(body, out),
-            StmtKind::Match { arms, .. } => {
-                for a in arms {
-                    collect_assigns_block(&a.body, out);
-                }
-            }
-            StmtKind::Block(inner) => collect_assigns_block(inner, out),
-            _ => {}
+/// Every name a block declares: `let`, pattern bindings, nested scopes.
+fn collect_declared_block(b: &Block, out: &mut HashSet<String>) {
+    for_each_stmt(b, &mut |s| match &s.kind {
+        StmtKind::Let { name, .. } => {
+            out.insert(name.clone());
         }
-    }
-}
-
-fn collect_declared_block(b: &Block, out: &mut Vec<String>) {
-    for s in &b.stmts {
-        match &s.kind {
-            StmtKind::Let { name, .. } => out.push(name.clone()),
-            StmtKind::If { then_block, else_block, .. } => {
-                collect_declared_block(then_block, out);
-                if let Some(eb) = else_block {
-                    collect_declared_block(eb, out);
-                }
+        StmtKind::Match { arms, .. } => {
+            for a in arms {
+                out.extend(a.pattern.binding_names());
             }
-            StmtKind::While { body, .. } => collect_declared_block(body, out),
-            StmtKind::Match { arms, .. } => {
-                for a in arms {
-                    collect_declared_block(&a.body, out);
-                }
-            }
-            StmtKind::Block(inner) => collect_declared_block(inner, out),
-            _ => {}
         }
-    }
+        _ => {}
+    });
 }
 
 
@@ -1643,16 +1970,16 @@ impl Lin {
     }
 }
 
-fn lin_from_expr(e: &Expr) -> Option<Lin> {
+fn lin_from_expr(e: &Expr, st: &State) -> Option<Lin> {
     match &e.kind {
         ExprKind::Int(n) => Some(Lin::constant(*n)),
-        ExprKind::Var(v) => Some(Lin::var(v)),
-        ExprKind::Unary(UnOp::Neg, inner) => Some(lin_from_expr(inner)?.neg()),
-        ExprKind::Binary(BinOp::Add, l, r) => Some(lin_from_expr(l)?.add(&lin_from_expr(r)?)),
-        ExprKind::Binary(BinOp::Sub, l, r) => Some(lin_from_expr(l)?.add(&lin_from_expr(r)?.neg())),
+        ExprKind::Var(v) if st.tracked(v) => Some(Lin::var(v)),
+        ExprKind::Unary(UnOp::Neg, inner) => Some(lin_from_expr(inner, st)?.neg()),
+        ExprKind::Binary(BinOp::Add, l, r) => Some(lin_from_expr(l, st)?.add(&lin_from_expr(r, st)?)),
+        ExprKind::Binary(BinOp::Sub, l, r) => Some(lin_from_expr(l, st)?.add(&lin_from_expr(r, st)?.neg())),
         ExprKind::Binary(BinOp::Mul, l, r) => {
-            let a = lin_from_expr(l)?;
-            let b = lin_from_expr(r)?;
+            let a = lin_from_expr(l, st)?;
+            let b = lin_from_expr(r, st)?;
             if b.is_constant() {
                 a.scale(b.constant)
             } else if a.is_constant() {
@@ -1661,9 +1988,18 @@ fn lin_from_expr(e: &Expr) -> Option<Lin> {
                 None
             }
         }
-        ExprKind::Cast(inner, ty) if ty.is_integer() => lin_from_expr(inner),
+        ExprKind::Borrow(inner, _) | ExprKind::Check(inner, _) => lin_from_expr(inner, st),
+        ExprKind::Cast(inner, ty) if cast_keeps_value(inner, ty, st) => lin_from_expr(inner, st),
         _ => None,
     }
+}
+
+/// The cast changes nothing: every value `inner` can have fits in `ty`.
+fn cast_keeps_value(inner: &Expr, ty: &Type, st: &State) -> bool {
+    ty.is_integer()
+        && (Analyzer { use_linear: false, use_smt: false })
+            .eval(inner, st)
+            .is_some_and(|iv| Interval::subset(iv, Interval::of_type(ty)))
 }
 
 /// Linear inequalities (`Lin <= 0`) that hold in this state.
@@ -1839,7 +2175,7 @@ fn negate_cmp(op: BinOp) -> BinOp {
 }
 
 fn linear_proves_cmp(st: &State, op: BinOp, l: &Expr, r: &Expr) -> bool {
-    let (ll, rr) = match (lin_from_expr(l), lin_from_expr(r)) {
+    let (ll, rr) = match (lin_from_expr(l, st), lin_from_expr(r, st)) {
         (Some(a), Some(b)) => (a, b),
         _ => return false,
     };
@@ -2182,7 +2518,7 @@ fn solver_args(path: String) -> (String, Vec<String>) {
     }
 }
 
-fn smt_term(e: &Expr, vars: &mut BTreeSet<String>) -> Option<String> {
+fn smt_term(e: &Expr, st: &State, vars: &mut BTreeSet<String>) -> Option<String> {
     match &e.kind {
         ExprKind::Int(n) => Some(if *n < 0 {
             format!("(- {})", -(*n as i128))
@@ -2190,15 +2526,15 @@ fn smt_term(e: &Expr, vars: &mut BTreeSet<String>) -> Option<String> {
             n.to_string()
         }),
         ExprKind::Bool(b) => Some(if *b { "true".to_string() } else { "false".to_string() }),
-        ExprKind::Var(v) => {
+        ExprKind::Var(v) if st.tracked(v) => {
             vars.insert(v.clone());
             Some(format!("|{}|", v))
         }
-        ExprKind::Unary(UnOp::Neg, x) => Some(format!("(- {})", smt_term(x, vars)?)),
-        ExprKind::Unary(UnOp::Not, x) => Some(format!("(not {})", smt_term(x, vars)?)),
+        ExprKind::Unary(UnOp::Neg, x) => Some(format!("(- {})", smt_term(x, st, vars)?)),
+        ExprKind::Unary(UnOp::Not, x) => Some(format!("(not {})", smt_term(x, st, vars)?)),
         ExprKind::Binary(op, l, r) => {
-            let a = smt_term(l, vars)?;
-            let b = smt_term(r, vars)?;
+            let a = smt_term(l, st, vars)?;
+            let b = smt_term(r, st, vars)?;
             match op {
                 BinOp::Add => Some(format!("(+ {} {})", a, b)),
                 BinOp::Sub => Some(format!("(- {} {})", a, b)),
@@ -2213,16 +2549,18 @@ fn smt_term(e: &Expr, vars: &mut BTreeSet<String>) -> Option<String> {
                 BinOp::Or => Some(format!("(or {} {})", a, b)),
                 // Integer div/rem semantics differ between C/Rust and SMT-LIB.
                 BinOp::Div | BinOp::Rem => None,
+                _ => None,
             }
         }
-        ExprKind::Cast(inner, ty) if ty.is_integer() => smt_term(inner, vars),
+        ExprKind::Borrow(inner, _) | ExprKind::Check(inner, _) => smt_term(inner, st, vars),
+        ExprKind::Cast(inner, ty) if cast_keeps_value(inner, ty, st) => smt_term(inner, st, vars),
         ExprKind::Call(name, args) if name == "abs" && args.len() == 1 => {
-            let x = smt_term(&args[0], vars)?;
+            let x = smt_term(&args[0], st, vars)?;
             Some(format!("(ite (>= {x} 0) {x} (- {x}))", x = x))
         }
         ExprKind::Call(name, args) if (name == "min" || name == "max") && args.len() == 2 => {
-            let a = smt_term(&args[0], vars)?;
-            let b = smt_term(&args[1], vars)?;
+            let a = smt_term(&args[0], st, vars)?;
+            let b = smt_term(&args[1], st, vars)?;
             let cmp = if name == "min" { "<=" } else { ">=" };
             Some(format!("(ite ({} {} {}) {} {})", cmp, a, b, a, b))
         }
@@ -2260,7 +2598,7 @@ fn lin_to_smt(l: &Lin) -> String {
 
 fn smt_script(st: &State, goal: &Expr) -> Option<String> {
     let mut goal_vars: BTreeSet<String> = BTreeSet::new();
-    let goal_term = smt_term(goal, &mut goal_vars)?;
+    let goal_term = smt_term(goal, st, &mut goal_vars)?;
     let mut vars = goal_vars.clone();
     // Pull in variables connected to the goal by relational facts.
     loop {

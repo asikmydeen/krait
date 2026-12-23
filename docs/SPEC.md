@@ -86,8 +86,8 @@ name to a package directory: `mod libx;` then loads `libx/src/lib.kr` (or
 `src/main.kr`) when it is not found next to the file or in the working
 directory. A dependency root may contain `src/lib.kr`, `src/main.kr`,
 `mod.kr` or `<name>.kr`. `KRAIT_PATH` is a colon-separated list of module roots
-searched after that, so `mod std;` works from any project with
-`KRAIT_PATH=<krait checkout>`. Dependencies of dependencies are not resolved
+searched after that. If `mod std;` is found nowhere, the copy of the standard
+library built into the compiler is used. Dependencies of dependencies are not resolved
 yet; other sections are accepted and ignored.
 
 ## 3. Lexical elements
@@ -101,7 +101,9 @@ yet; other sections are accepted and ignored.
 
 ## 4. Generics
 
-Functions may declare type parameters, and calls must give them explicitly:
+Functions may declare type parameters. Calls may give the type arguments or
+leave them to be inferred from the arguments and from the type the context
+expects (`let e: Maybe<str> = Maybe::No;`):
 
 ```krait
 fn id<T>(x: T) -> T { return x; }
@@ -109,7 +111,7 @@ fn first<A, B>(a: A, b: B) -> A { return a; }
 
 fn main() {
     println(id<i64>(5));
-    println(first<i64, bool>(7, true));
+    println(first(7, true));
 }
 ```
 
@@ -129,9 +131,10 @@ fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
 
 Type arguments nest (`Wrap<Pair<i64, bool>>`) and may be array types
 (`Wrap<[i64; 3]>`). Enums may be generic too (`enum Maybe<T> { Yes(T), No }`),
-constructed as `Maybe::Yes<i64>(5)` and matched by their base name
-(`Maybe::Yes(v)` on a `Maybe<i64>`). Type-argument inference is not
-implemented yet, and a generic item that is never used is not checked.
+constructed as `Maybe::Yes(5)` or `Maybe::Yes<i64>(5)` and matched by their base name
+(`Maybe::Yes(v)` on a `Maybe<i64>`). Inference works one
+expression at a time: `let e = Maybe::No;` is an error even if a later line
+would settle the type. A generic item that is never used is not checked.
 
 ## 5. References
 
@@ -307,13 +310,29 @@ types, since `impl` is restricted to them.
 
 | Type | Description |
 |---|---|
-| `i8 i16 i32 i64 u8 u16 u32 u64` | integers (stored as 64-bit values) |
+| `i8 i16 i32 i64 u8 u16 u32 u64` | integers (computed in 64 bits, checked against their own width; `u64` holds `0..=i64::MAX`) |
 | `f32 f64` | floats (stored as 64-bit) |
 | `bool` | boolean |
 | `str` | string |
 | `[T; N]` | fixed-size array of `N > 0` elements |
 | `Name` | struct type |
 | `()` | unit, the implicit return type |
+
+Integer literals may be decimal, `0xFF`, `0b1010` or `0o17`; floats may have an
+exponent (`2.5e-3`); `_` may separate digits (`1_000_000`).
+
+Arithmetic on two integer types gives the narrowest type that holds both
+(`u8 + i32` is `i32`, `u32 + i32` is `i64`) and traps when the result does not
+fit that type. `as` between integers keeps the low bits; a float saturates.
+
+Binary operators, tightest first: `as`; `* / %`; `+ -`; `<< >>`; `&`; `^`; `|`;
+`< <= > >=`; `== !=`; `&&`; `||`. The bitwise ones need integers. `<<` drops
+bits past the 64th, `>>` keeps the sign, and a shift amount outside `0..=63`
+traps.
+
+The last expression of a function or closure body, written without `;`, is its
+result, also through the branches of a final `if` or `match`. A match arm may
+be a single expression: `Shape::Empty => 0,`.
 
 Names are capitalised by convention for structs; a struct literal `Point { x: 1, y: 2 }`
 is recognised when an identifier is followed by `{` and starts uppercase.
@@ -655,8 +674,8 @@ overrides the thread count (default: online CPUs, capped at 64), and loops
 under 64 iterations run serially. Anything not provably independent runs
 serially.
 
-Known modelling difference: the interpreter represents every integer as
-`i64`, so `u64` values above `i64::MAX` are not modelled faithfully there.
+Both backends hold every integer in 64 signed bits. A value that would leave its
+type, including a `u64` above `i64::MAX`, traps.
 
 ### String and IO builtins
 

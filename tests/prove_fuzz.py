@@ -48,7 +48,7 @@ def gen_program(rng):
     """Generates a function whose body and contract are correlated most of the
     time (so the prover has something to prove) and random otherwise (so it
     meets odd clauses it must not prove)."""
-    shape = rng.randrange(8)
+    shape = rng.randrange(9)
     k = rng.randint(1, 5)
 
     if shape == 0:

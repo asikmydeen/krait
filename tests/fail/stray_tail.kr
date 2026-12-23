@@ -1,0 +1,2 @@
+fn g() -> i64 { let x = 1; if x == 1 { x } println(2); 3 }
+fn main() { println(g()); }

@@ -23,8 +23,8 @@ structs, header binding generation). The C backend is verified on Linux/aarch64
 in a container, and the benchmark suite is at C parity with semantic
 optimizations beyond it.
 
-Verification today: `tests/run.sh` (408 checks, both backends byte-identical),
-`tests/linux_check.sh` (83 programs compiled and run on Linux), `tests/fuzz.py`
+Verification today: `tests/run.sh` (467 checks, both backends byte-identical),
+`tests/linux_check.sh` (87 programs compiled and run on Linux), `tests/fuzz.py`
 (a random-program differential fuzzer with 18 templates), `tests/prove_fuzz.py`
 (prover soundness), `tests/guide_check.py` (every guide program compiles),
 `tests/leak_check.sh` (macOS `leaks --atExit` over every pass program),
@@ -102,7 +102,7 @@ M2 is now complete.
 - [x] reference parameters (`&T`, `&mut T`) with implicit dereference, borrow
       arguments and call-site aliasing checks - tests/pass/refs.kr
 
-Known limit: type arguments are explicit for now; a generic function that is
+Type arguments are inferred when left out. Known limit: a generic function that is
 never called is dropped without checking its body (as with C++ templates).
 
 ### M3 - Interop

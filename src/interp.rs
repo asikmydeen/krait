@@ -1041,7 +1041,8 @@ impl<'a> Interp<'a> {
                             BinOp::Ge => Some(Value::Bool(x >= y)),
                             BinOp::Eq => Some(Value::Bool(x == y)),
                             BinOp::Ne => Some(Value::Bool(x != y)),
-                            BinOp::And | BinOp::Or => None,
+                            _ if op.is_bitwise() => op.bitwise(x, y).map(Value::Int),
+                            _ => None,
                         };
                         if let Some(v) = fast {
                             return Ok(v);
@@ -1061,7 +1062,7 @@ impl<'a> Interp<'a> {
                             BinOp::Ge => Some(Value::Bool(x >= y)),
                             BinOp::Eq => Some(Value::Bool(x == y)),
                             BinOp::Ne => Some(Value::Bool(x != y)),
-                            BinOp::And | BinOp::Or => None,
+                            _ => None,
                         };
                         if let Some(v) = fast {
                             return Ok(v);
@@ -1335,6 +1336,10 @@ impl<'a> Interp<'a> {
                 let v = self.eval(elem, env)?;
                 Ok(Value::Array(vec![v; *n]))
             }
+            ExprKind::Check(inner, ty) => {
+                let v = self.eval(inner, env)?;
+                self.fit(v, ty, e.span)
+            }
             ExprKind::Cast(inner, ty) => {
                 let v = self.eval(inner, env)?;
                 self.cast(v, ty, e.span)
@@ -1356,6 +1361,22 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// Traps when an integer is outside `ty`'s range; with checks off it wraps
+    /// at the type's width, like a `--no-check` build.
+    #[inline]
+    fn fit(&self, v: Value, ty: &Type, span: Span) -> Result<Value, RuntimeError> {
+        let (Value::Int(n), Some((lo, hi))) = (&v, crate::check::int_type_range(ty)) else {
+            return Ok(v);
+        };
+        if *n >= lo && *n <= hi {
+            Ok(v)
+        } else if self.opts.check_contracts {
+            Err(self.err(span, ErrorKind::Overflow, format!("integer overflow: {} does not fit in `{}`", n, ty)))
+        } else {
+            Ok(Value::Int(truncate_int(*n, ty)))
+        }
+    }
+
     fn cast(&self, v: Value, ty: &Type, span: Span) -> Result<Value, RuntimeError> {
         match ty {
             t if t.is_float() => match v {
@@ -1364,8 +1385,13 @@ impl<'a> Interp<'a> {
                 other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
             },
             t if t.is_integer() => match v {
+                // A `u64` holds 0..=i64::MAX, so there is no bit pattern to keep.
+                Value::Int(_) if *t == Type::U64 => self.fit(v, t, span),
                 Value::Int(n) => Ok(Value::Int(truncate_int(n, t))),
-                Value::Float(x) => Ok(Value::Int(x as i64)),
+                Value::Float(x) => {
+                    let (lo, hi) = crate::check::int_type_range(t).unwrap_or((i64::MIN, i64::MAX));
+                    Ok(Value::Int((x as i64).clamp(lo, hi)))
+                }
                 other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
             },
             t => Err(self.err(span, ErrorKind::Unsupported, format!("casts to `{}` are not supported yet", t))),
@@ -1385,16 +1411,18 @@ impl<'a> Interp<'a> {
             return self.call_decl(decl, args, span);
         }
         match (name, args.as_slice()) {
-            ("print", [v]) => {
-                write!(self.out, "{}", v.render()).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
+            ("print", vs) => {
+                let text: Vec<String> = vs.iter().map(|v| v.render()).collect();
+                write!(self.out, "{}", text.join(" ")).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
                 Ok(Value::Unit)
             }
             ("println", []) => {
                 writeln!(self.out).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
                 Ok(Value::Unit)
             }
-            ("println", [v]) => {
-                writeln!(self.out, "{}", v.render()).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
+            ("println", vs) => {
+                let text: Vec<String> = vs.iter().map(|v| v.render()).collect();
+                writeln!(self.out, "{}", text.join(" ")).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
                 Ok(Value::Unit)
             }
             ("len", [Value::Array(items)]) => Ok(Value::Int(items.len() as i64)),
@@ -1404,9 +1432,15 @@ impl<'a> Interp<'a> {
             ("floor", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).floor())),
             ("sin", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).sin())),
             ("cos", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).cos())),
-            ("abs", [Value::Int(n)]) => Ok(Value::Int(n.wrapping_abs())),
+            ("abs", [Value::Int(n)]) => match n.checked_abs() {
+                Some(v) => Ok(Value::Int(v)),
+                None if !self.opts.check_contracts => Ok(Value::Int(*n)),
+                None => Err(self.err(span, ErrorKind::Overflow, format!("integer overflow: abs({})", n))),
+            },
             ("abs", [Value::Float(x)]) => Ok(Value::Float(x.abs())),
             ("pow", [a, b]) => Ok(Value::Float(a.as_num().unwrap_or(f64::NAN).powf(b.as_num().unwrap_or(f64::NAN)))),
+            ("min", [Value::Int(a), Value::Int(b)]) => Ok(Value::Int(*a.min(b))),
+            ("max", [Value::Int(a), Value::Int(b)]) => Ok(Value::Int(*a.max(b))),
             ("min", [a, b]) => Ok(if a.as_num() <= b.as_num() { a.clone() } else { b.clone() }),
             ("buffer_filled", [Value::Int(n), seed]) => {
                 let n = *n;
@@ -1490,7 +1524,14 @@ impl<'a> Interp<'a> {
                         format!("slice {}..{} out of range for string of length {}", start, end, a.len()),
                     ));
                 }
-                Ok(Value::OwnedStr(a[start as usize..end as usize].to_string()))
+                match a.get(start as usize..end as usize) {
+                    Some(s) => Ok(Value::OwnedStr(s.to_string())),
+                    None => Err(self.err(
+                        span,
+                        ErrorKind::Bounds,
+                        format!("slice {}..{} splits a UTF-8 character", start, end),
+                    )),
+                }
             }
             ("str_find", [a, b]) => match (str_of(a), str_of(b)) {
                 (Some(x), Some(y)) => Ok(Value::Int(x.find(y).map(|i| i as i64).unwrap_or(-1))),
@@ -1680,6 +1721,15 @@ impl<'a> Interp<'a> {
             BinOp::Eq => Ok(Bool(val_eq(&a, &b))),
             BinOp::Ne => Ok(Bool(!val_eq(&a, &b))),
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                // Not through f64: it cannot tell large neighbours apart.
+                if let (Int(x), Int(y)) = (&a, &b) {
+                    return Ok(Bool(match op {
+                        BinOp::Lt => x < y,
+                        BinOp::Le => x <= y,
+                        BinOp::Gt => x > y,
+                        _ => x >= y,
+                    }));
+                }
                 let (x, y) = (a.as_num(), b.as_num());
                 match (x, y) {
                     (Some(x), Some(y)) => Ok(Bool(match op {
@@ -1737,7 +1787,17 @@ impl<'a> Interp<'a> {
                     .ok_or_else(|| self.err(span, ErrorKind::Overflow, format!("integer overflow: {} % {}", x, y))),
                 _ => self.float_op(op, &a, &b, span),
             },
-            BinOp::And | BinOp::Or => Err(self.err(span, ErrorKind::Type, "logical op reached arithmetic path".to_string())),
+            _ if op.is_bitwise() => match (&a, &b) {
+                (Int(x), Int(y)) => op.bitwise(*x, *y).map(Int).ok_or_else(|| {
+                    self.err(span, ErrorKind::Overflow, format!("shift amount {} is outside 0..=63", y))
+                }),
+                _ => Err(self.err(
+                    span,
+                    ErrorKind::Type,
+                    format!("cannot apply `{}` to {} and {}", crate::check::op_text(op), a.type_name(), b.type_name()),
+                )),
+            },
+            _ => Err(self.err(span, ErrorKind::Type, "logical op reached arithmetic path".to_string())),
         }
     }
 

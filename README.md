@@ -127,11 +127,12 @@ tests/leak_check.sh             # macOS leaks --atExit over every tests/pass pro
 tests/sanitize_check.sh         # ASan + UBSan over every tests/pass program
 python3 tests/fuzz.py --runs 100     # random differential fuzzing
 python3 tests/prove_fuzz.py --runs 100   # prover soundness fuzzing
+python3 tests/state_fuzz.py --runs 1000  # loops, borrows, casts: interpreter against sanitized native code
 ```
 
-Latest snapshot: `tests/run.sh` passes 408 checks, the Linux container check
-matches 83/83 programs, the differential fuzzer agrees, the leak and sanitizer
-sweeps are clean (79/79 leak-free, 78/78 ASan+UBSan), and the native build is
+Latest snapshot: `tests/run.sh` passes 467 checks, the Linux container check
+matches 87/87 programs, the differential fuzzer agrees, the leak and sanitizer
+sweeps are clean (83/83 leak-free, 82/82 ASan+UBSan), and the native build is
 at hand-written C `-O2` parity (1.0x) with the default checked build except
 `fib` at 1.4-1.6x, and faster than C with `--memoize --parallel` (0.1x `fib`, 0.4x
 `mandelbrot`). `krait check` takes about 2.5 ms.

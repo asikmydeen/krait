@@ -1,0 +1,26 @@
+enum Opt { Some(i64), Nothing }
+
+fn main() {
+    let x = 5;
+    let s = str_from("outer");
+    let o = Opt::Some(41);
+    {
+        let x = x + 1;
+        let s = str_concat(s, str_from("+inner"));
+        println(x, s);
+        {
+            let x = &x;
+            println(x);
+        }
+    }
+    match o {
+        Opt::Some(o) => println(o + 1),
+        Opt::Nothing => println("nothing"),
+    }
+    let f = |n: i64| -> i64 { n * 2 };
+    if x == 5 {
+        let f = f(x);
+        println(f);
+    }
+    println(x);
+}

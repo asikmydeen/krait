@@ -1,0 +1,13 @@
+mod std;
+/// Area of a rectangle.
+fn area(w: i32, h: i32) -> i64 requires { w >= 0 } { w as i64 * h as i64 }
+fn greet(name: str) -> String { str_concat(str_from("héllo "), str_from(name)) }
+fn shout(s: String) -> String { str_upper(s) }
+fn at(i: i64) -> i64 { let xs = [1, 2, 3]; xs[i] }
+fn half(x: f64) -> f64 { x / 2.0 }
+fn small(x: f32) -> f32 { x * 0.5 }
+fn big(x: u64) -> u64 { x }
+fn neg(b: bool) -> bool { !b }
+fn hi() { println("hi"); }
+fn sum(xs: [i64; 3]) -> i64 { xs[0] }
+fn deep(n: i64) -> i64 { if n == 0 { 0 } else { 1 + deep(n - 1) } }

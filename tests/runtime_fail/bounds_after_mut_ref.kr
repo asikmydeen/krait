@@ -1,0 +1,2 @@
+fn set(x: &mut i64) { x = 1000000; }
+fn main() { let a = [5; 4]; let mut i = 0; set(&mut i); println(a[i]); }

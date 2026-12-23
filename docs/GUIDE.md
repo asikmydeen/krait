@@ -52,8 +52,8 @@ fn main() {
 
 Types: `i8..i64`, `u8..u64`, `f32`, `f64`, `bool`, `str`, `String` (heap),
 `[T; N]` arrays, `Buffer<T>` heap arrays, structs, enums, references and
-function values. Integer types are strict: annotate or let them be inferred,
-and cast explicitly with `as`.
+function values. Integers of different widths may be mixed in arithmetic, which
+gives the type that holds both; anything narrower needs a cast with `as`.
 
 ```krait
 fn main() {
@@ -376,7 +376,8 @@ fn main() {
 }
 ```
 
-Type arguments are explicit for now (`id<i64>(5)`). Each use is
+Type arguments may be left out where the arguments or the expected type settle
+them: `id(5)`, `Pair { first: 1, second: true }`. Each use is
 monomorphized, so there is no runtime cost and no dynamic dispatch.
 
 ## Methods and traits

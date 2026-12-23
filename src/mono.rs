@@ -2,8 +2,10 @@
 //! copy, so the checker, interpreter and C backend only ever see ordinary
 //! monomorphic code.
 //!
-//! Type arguments are explicit for now (`id<i64>(x)`); inference is future
-//! work. A generic function that is never called is dropped and its body is
+//! Type arguments may be written (`id<i64>(x)`) or left out (`id(x)`). Finding
+//! the latter needs types, so the checker does it: it records what it inferred
+//! in `TraitRegistry::found`, and the program is expanded again with that,
+//! until nothing new turns up. A generic function that is never called is dropped and its body is
 //! never checked - the same trade-off C++ templates make.
 
 use crate::ast::*;
@@ -14,13 +16,33 @@ pub struct MonoError {
     pub msg: String,
 }
 
-#[derive(Default)]
+/// Type arguments left out at a use, by enclosing function and position. The
+/// function matters: a generic one infers separately for each specialization.
+pub type Inferred = HashMap<(String, Span), Vec<Type>>;
+
+/// The shape of a generic function, struct or enum, for inference.
+#[derive(Clone)]
+pub enum Generic {
+    Fn(Vec<Type>, Type),
+    Struct(Vec<(String, Type)>),
+    Enum(Vec<(String, Vec<Type>)>),
+}
+
+#[derive(Clone, Default)]
 pub struct TraitRegistry {
     pub traits: HashMap<String, Vec<TraitMethodSig>>,
     /// (type name, trait name) pairs that have an impl.
     pub type_traits: HashSet<(String, String)>,
     /// `impl<T> Type<T> { ... }`, instantiated for every specialization.
     pub templates: Vec<ImplTemplate>,
+    /// Generic declarations: type parameters and shape.
+    pub generics: HashMap<String, (Vec<String>, Generic)>,
+    /// `Vec<i64>` -> (`Vec`, [`i64`]) for every specialized type.
+    pub specialized: HashMap<String, (String, Vec<Type>)>,
+    /// Inferred so far; monomorphization uses these.
+    pub inferred: Inferred,
+    /// Newly inferred by the last check.
+    pub found: std::cell::RefCell<Inferred>,
 }
 
 #[derive(Clone)]
@@ -47,6 +69,8 @@ struct Mono<'a> {
     /// Trait implementations, including ones created for generic impls.
     type_traits: HashSet<(String, String)>,
     generic: HashMap<String, &'a FnDecl>,
+    /// The function being expanded.
+    cur_fn: String,
     generated: HashSet<String>,
     worklist: Vec<(String, Vec<Type>)>,
     specializations: Vec<FnDecl>,
@@ -84,11 +108,23 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
         }
     }
 
+    for (name, f) in &generic {
+        let params = f.type_params.iter().map(|(n, _)| n.clone()).collect();
+        let shape = Generic::Fn(f.params.iter().map(|(_, t)| t.clone()).collect(), f.ret.clone());
+        traits.generics.insert(name.clone(), (params, shape));
+    }
+    for (name, s) in &generic_structs {
+        traits.generics.insert(name.clone(), (s.type_params.clone(), Generic::Struct(s.fields.clone())));
+    }
+    for (name, e) in &generic_enums {
+        traits.generics.insert(name.clone(), (e.type_params.clone(), Generic::Enum(e.variants.clone())));
+    }
     let type_traits_snapshot = traits.type_traits.clone();
     let mut mono = Mono {
         traits,
         type_traits: type_traits_snapshot,
         generic,
+        cur_fn: String::new(),
         generated: HashSet::new(),
         worklist: Vec::new(),
         specializations: Vec::new(),
@@ -192,6 +228,7 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
     }
 
     let final_type_traits = mono.type_traits.clone();
+    let specialized = mono.specialized.iter().map(|(b, ts)| (spec_name(b, ts), (b.clone(), ts.clone()))).collect();
     if !mono.errors.is_empty() {
         return Err(mono.errors);
     }
@@ -206,6 +243,7 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
     }
     // Generic impls add (specialization, trait) pairs: hand them to the checker.
     traits.type_traits = final_type_traits;
+    traits.specialized = specialized;
     Ok(out)
 }
 
@@ -392,7 +430,7 @@ fn default_method_for(
     })
 }
 
-fn spec_name(base: &str, targs: &[Type]) -> String {
+pub fn spec_name(base: &str, targs: &[Type]) -> String {
     let rendered: Vec<String> = targs.iter().map(|t| t.to_string()).collect();
     format!("{}<{}>", base, rendered.join(", "))
 }
@@ -573,7 +611,9 @@ impl<'a> Mono<'a> {
                     self.mono_types_expr(v);
                 }
             }
-            ExprKind::Unary(_, x) | ExprKind::ArrayRepeat(x, _) => self.mono_types_expr(x),
+            ExprKind::Unary(_, x) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) => {
+                self.mono_types_expr(x)
+            }
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.mono_types_expr(a);
                 self.mono_types_expr(b);
@@ -677,6 +717,7 @@ impl<'a> Mono<'a> {
     }
 
     fn expand_fn(&mut self, f: &mut FnDecl) {
+        self.cur_fn = f.name.clone();
         self.mono_types_fn(f);
         for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
             self.expand_expr(c);
@@ -724,7 +765,31 @@ impl<'a> Mono<'a> {
         }
     }
 
+    /// Writes in the type arguments the checker inferred for this expression.
+    fn apply_inferred(&mut self, e: &mut Expr) {
+        let name = match &e.kind {
+            ExprKind::Call(n, _) | ExprKind::Var(n) => n,
+            ExprKind::StructLit(n, targs, _) if targs.is_empty() => n,
+            _ => return,
+        };
+        let base = name.rsplit_once("::").map_or(name.as_str(), |(b, _)| b);
+        if !self.traits.generics.contains_key(name) && !self.traits.generics.contains_key(base) {
+            return;
+        }
+        let Some(mut targs) = self.traits.inferred.get(&(self.cur_fn.clone(), e.span)).cloned() else { return };
+        targs.iter_mut().for_each(|t| self.mono_type(t));
+        match &mut e.kind {
+            ExprKind::Call(n, args) => {
+                e.kind = ExprKind::GenericCall(std::mem::take(n), targs, std::mem::take(args));
+            }
+            ExprKind::Var(n) => e.kind = ExprKind::GenericCall(std::mem::take(n), targs, Vec::new()),
+            ExprKind::StructLit(_, ts, _) => *ts = targs,
+            _ => {}
+        }
+    }
+
     fn expand_expr(&mut self, e: &mut Expr) {
+        self.apply_inferred(e);
         if let ExprKind::GenericCall(name, targs, _) = &e.kind {
             let base = name.clone();
             let ts = targs.clone();
@@ -740,7 +805,7 @@ impl<'a> Mono<'a> {
                             self.enum_worklist.push((enum_base.to_string(), ts.clone()));
                         }
                         e.kind = ExprKind::Call(spec, args);
-                        return;
+                        return self.expand_expr(e);
                     }
                 }
                 if !self.generic.contains_key(&base) {
@@ -788,7 +853,7 @@ impl<'a> Mono<'a> {
                     self.expand_expr(v);
                 }
             }
-            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::ArrayRepeat(x, _) => self.expand_expr(x),
+            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) => self.expand_expr(x),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.expand_expr(a);
                 self.expand_expr(b);
@@ -943,7 +1008,7 @@ fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
                 subst_expr(v, subst);
             }
         }
-        ExprKind::Unary(_, x) | ExprKind::ArrayRepeat(x, _) => subst_expr(x, subst),
+        ExprKind::Unary(_, x) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) => subst_expr(x, subst),
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
             subst_expr(a, subst);
             subst_expr(b, subst);

@@ -1,0 +1,2 @@
+fn f(x: f64) -> f64 ensures { result <= 0 } { if x < 1 { return x; } return 0.0; }
+fn main() { println(f(0.5)); }

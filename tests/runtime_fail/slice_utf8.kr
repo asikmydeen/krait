@@ -1,0 +1,1 @@
+fn main() { let s = str_slice("héllo", 0, 2); print(s); }

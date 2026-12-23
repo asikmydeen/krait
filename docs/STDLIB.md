@@ -147,8 +147,9 @@ fn is_yes<T>(m: &Maybe<T>) -> bool
 fn is_ok<T, E>(r: &Result<T, E>) -> bool
 ```
 
-`Result` and `Maybe` are constructed with explicit type arguments
-(`Result::Ok<i64, String>(5)`) and matched by base name:
+`Result` and `Maybe` take their type arguments from the context
+(`return Maybe::No;`) or explicitly (`Result::Ok<i64, String>(5)`), and are
+matched by base name:
 
 ```krait
 mod std;
@@ -287,7 +288,7 @@ Integers print as signed or unsigned according to their type.
 | `str_from(s: str) -> String` | owned copy of a `str` |
 | `str_push(s: String, t: str) -> String` | append, returning the string (consumes `s`) |
 | `str_concat(a: String, b: String) -> String` | concatenate (consumes both) |
-| `str_slice(s, start, end) -> String` | byte range; run-time error when out of range |
+| `str_slice(s, start, end) -> String` | byte range; run-time error when out of range or inside a UTF-8 character |
 | `str_upper(s)`, `str_lower(s)`, `str_trim(s)` | ASCII case conversion, trim whitespace |
 | `str_len(s) -> i64` | byte length |
 | `str_find(s, needle) -> i64` | first offset or -1 |

@@ -48,8 +48,10 @@ than a machine-checked proof, and it is the honest description.
   real C signature, and C code can do anything.
 - **The C ABI edge** trusts the declared widths; Krait stores integers as 64
   bits internally.
-- **The interpreter models every integer as `i64`**, so `u64` values above
-  `i64::MAX` are not faithful there.
+- **`u64` stops at `i64::MAX`** in both backends: a larger value traps, and one
+  returned by an `extern fn` is a run-time error. A larger value in a `u64`
+  field of an `extern struct` is read as negative.
+- **`f32` is computed in double precision** and rounded only at the C ABI.
 - **Heap memory is reference-counted**: named values and expression temporaries
   are dropped deterministically at scope exit, on assignment and on return,
   including temporaries on the right-hand side of `&&`/`||`.

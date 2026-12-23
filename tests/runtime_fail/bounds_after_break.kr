@@ -1,0 +1,1 @@
+fn main() { let a = [5; 4]; let mut i = 0; while i < 10 { if i == 7 { break; } i = i + 1; } if i < 12 { println(a[i - 10]); } }

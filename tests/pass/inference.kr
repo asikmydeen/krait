@@ -1,0 +1,45 @@
+mod std;
+use std::result::Maybe;
+use std::vec::Vec;
+
+struct Pair<A, B> { a: A, b: B }
+
+fn id<T>(x: T) -> T { x }
+fn pick<T>(first: bool, a: T, b: T) -> T { if first { a } else { b } }
+fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> { Pair { a: p.b, b: p.a } }
+fn apply<T, U>(x: T, f: fn(T) -> U) -> U { f(x) }
+fn twice<T>(x: T) -> T { id(id(x)) }
+fn first<T>(v: &Vec<T>) -> T { v.get(0) }
+
+fn find(n: i64) -> Maybe<i64> {
+    if n > 3 { return Maybe::No; }
+    Maybe::Yes(n * 2)
+}
+
+fn main() {
+    println(id(5), id("s"), id(2.5));
+    let small: i32 = 7;
+    println(pick(true, small, 9), pick(false, 1.5, 2.5));
+    let p = Pair { a: 1, b: "x" };
+    let q = swap(p);
+    println(q.a, q.b);
+    println(apply(20, |x: i64| -> bool { x > 10 }));
+    println(twice(4), twice(true));
+    let mut v = std::vec::new(4, 0);
+    v.push(11);
+    println(first(&v));
+    let e: Maybe<str> = Maybe::No;
+    match e { Maybe::Yes(s) => println(s), Maybe::No => println("none"), }
+    match find(2) {
+        Maybe::Yes(x) => { println(x); }
+        Maybe::No => { println("no"); }
+    }
+    for i in 0..3 {
+        if i == 0 { println("zero"); } else if i == 1 { println("one"); } else { println("many"); }
+    }
+    let mut a = [1, 2, 3];
+    a[1 + 1] += 5; // trailing
+    let (x, y) = (a[2], 3);
+    println(x, y);
+    if let Maybe::Yes(z) = find(1) { println(z); } else { println("-"); }
+}

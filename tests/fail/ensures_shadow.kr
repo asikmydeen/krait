@@ -1,0 +1,2 @@
+fn f(x: i64) -> i64 ensures { result == x } { let x = 7; return x; }
+fn main() { println(f(1)); }

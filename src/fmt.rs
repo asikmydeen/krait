@@ -6,6 +6,7 @@
 //! compares its output with the original's.
 
 use crate::ast::*;
+use crate::lexer::Tok;
 use std::fmt::Write;
 
 pub struct Formatter {
@@ -13,6 +14,7 @@ pub struct Formatter {
     indent: usize,
     comments: Vec<(usize, String)>,
     next_comment: usize,
+    source: Vec<String>,
 }
 
 pub fn format_program(program: &Program, source: &str) -> String {
@@ -21,6 +23,7 @@ pub fn format_program(program: &Program, source: &str) -> String {
         indent: 0,
         comments: collect_comments(source),
         next_comment: 0,
+        source: source.lines().map(str::to_string).collect(),
     };
     for (i, item) in program.items.iter().enumerate() {
         if i > 0 {
@@ -266,6 +269,139 @@ impl Formatter {
         self.line("}");
     }
 
+    fn stmts(&mut self, stmts: &[Stmt]) {
+        self.indent += 1;
+        for s in stmts {
+            self.stmt(s);
+        }
+        self.indent -= 1;
+    }
+
+    /// Whether the source has `word` at `span`.
+    fn written(&self, span: Span, word: &str) -> bool {
+        let line = span.line.checked_sub(1).and_then(|l| self.source.get(l));
+        line.is_some_and(|l| {
+            let mut rest = l.chars().skip(span.col.saturating_sub(1));
+            word.chars().all(|c| rest.next() == Some(c))
+        })
+    }
+
+    /// Statements the parser builds out of shorter syntax are written back in
+    /// that syntax. Everything made from one statement has that statement's
+    /// span, which is how these are told from code the author wrote out.
+    fn sugar(&mut self, s: &Stmt) -> bool {
+        match &s.kind {
+            StmtKind::Block(b) if b.span == s.span && !self.written(s.span, "{") => {
+                if self.written(s.span, "for") {
+                    return self.sugar_for(b).is_some();
+                }
+                // `xs[i + 1] += v`: hidden bindings, then the assignment.
+                let Some((last, temps)) = b.stmts.split_last() else { return false };
+                let StmtKind::Assign { target, value } = &last.kind else { return false };
+                let ExprKind::Binary(op, _, v) = &value.kind else { return false };
+                let mut target = target.clone();
+                for t in temps.iter().rev() {
+                    if let StmtKind::Let { name, init, .. } = &t.kind {
+                        put_back(&mut target, name, init);
+                    }
+                }
+                let line = format!("{} {}= {};", self.expr(&target, 0), crate::check::op_text(*op), self.expr(v, 0));
+                self.line(&line);
+                true
+            }
+            StmtKind::Assign { target, value } => match &value.kind {
+                ExprKind::Binary(op, _, v) if value.span == s.span => {
+                    let line = format!("{} {}= {};", self.expr(target, 0), crate::check::op_text(*op), self.expr(v, 0));
+                    self.line(&line);
+                    true
+                }
+                _ => false,
+            },
+            StmtKind::Match { scrutinee, arms } if self.written(s.span, "if") => {
+                self.if_let(scrutinee, arms, "");
+                true
+            }
+            StmtKind::While { cond, body, .. } if cond.span == s.span => {
+                let Some(Stmt { kind: StmtKind::Match { scrutinee, arms }, .. }) = body.stmts.first() else { return false };
+                let line = format!("while let {} = {} {{", self.pattern(&arms[0].pattern), self.expr(scrutinee, 0));
+                self.line(&line);
+                self.stmts(&arms[0].body.stmts);
+                self.line("}");
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn sugar_for(&mut self, b: &Block) -> Option<()> {
+        let [first, second, Stmt { kind: StmtKind::While { cond, body, .. }, .. }] = b.stmts.as_slice() else { return None };
+        let (StmtKind::Let { name, init: a, .. }, StmtKind::Let { init: z, .. }) = (&first.kind, &second.kind) else { return None };
+        let StmtKind::Let { name: var, .. } = &body.stmts.first()?.kind else { return None };
+        let over = if name == "__for_arr" {
+            self.expr(a, 0)
+        } else {
+            let dots = if matches!(cond.kind, ExprKind::Binary(BinOp::Le, ..)) { "..=" } else { ".." };
+            format!("{}{}{}", self.expr(a, 0), dots, self.expr(z, 0))
+        };
+        self.line(&format!("for {} in {} {{", var, over));
+        self.stmts(&body.stmts[2..]);
+        self.line("}");
+        Some(())
+    }
+
+    fn if_let(&mut self, scrutinee: &Expr, arms: &[MatchArm], lead: &str) {
+        let line = format!("{}if let {} = {} {{", lead, self.pattern(&arms[0].pattern), self.expr(scrutinee, 0));
+        self.line(&line);
+        self.stmts(&arms[0].body.stmts);
+        match arms.get(1) {
+            Some(rest) => self.else_part(&rest.body, arms[1].span),
+            None => self.line("}"),
+        }
+    }
+
+    /// Everything after an `if`'s first block; `outer` is the `if`'s span.
+    fn else_part(&mut self, b: &Block, outer: Span) {
+        if b.span == outer {
+            match b.stmts.as_slice() {
+                [] => return self.line("}"),
+                [s] => match &s.kind {
+                    StmtKind::If { cond, then_block, else_block } => {
+                        self.flush_comments(s.span.line);
+                        return self.if_chain(cond, then_block, else_block.as_ref(), s.span, "} else ");
+                    }
+                    StmtKind::Match { scrutinee, arms } => return self.if_let(scrutinee, arms, "} else "),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        self.line("} else {");
+        self.stmts(&b.stmts);
+        self.line("}");
+    }
+
+    fn if_chain(&mut self, cond: &Expr, then_block: &Block, else_block: Option<&Block>, span: Span, lead: &str) {
+        let line = format!("{}if {} {{", lead, self.expr(cond, 0));
+        self.line(&line);
+        self.stmts(&then_block.stmts);
+        match else_block {
+            Some(eb) => self.else_part(eb, span),
+            None => self.line("}"),
+        }
+    }
+
+    fn pattern(&mut self, p: &Pattern) -> String {
+        match p {
+            Pattern::Wildcard => "_".to_string(),
+            Pattern::Lit(e) => self.expr(e, 0),
+            Pattern::Or(alts) => alts.iter().map(|a| self.pattern(a)).collect::<Vec<_>>().join(" | "),
+            Pattern::Variant { enum_name, variant, bindings } if bindings.is_empty() => format!("{}::{}", enum_name, variant),
+            Pattern::Variant { enum_name, variant, bindings } => {
+                format!("{}::{}({})", enum_name, variant, bindings.join(", "))
+            }
+        }
+    }
+
     fn block_inline(&mut self, b: &Block) {
         self.line("{");
         self.indent += 1;
@@ -278,7 +414,22 @@ impl Formatter {
 
     fn stmt(&mut self, s: &Stmt) {
         self.flush_comments(s.span.line);
+        if self.sugar(s) {
+            return;
+        }
         match &s.kind {
+            // The rest of `let (a, b) = e;`, whose first part wrote it all.
+            StmtKind::Let { init: Expr { kind: ExprKind::Field(base, _), .. }, .. }
+                if matches!(&base.kind, ExprKind::Var(n) if n.starts_with("__tuple_let_")) => {}
+            StmtKind::Let { name, init, .. } if name.starts_with("__tuple_let_") => {
+                // The names are only in the source: `let mut (a, b) =`.
+                let text = self.source[s.span.line - 1..].join(" ");
+                let text: String = text.chars().skip(s.span.col - 1).collect();
+                let names = text.split('=').next().unwrap_or("");
+                let names = names.split_whitespace().collect::<Vec<_>>().join(" ");
+                let line = format!("{} = {};", names, self.expr(init, 0));
+                self.line(&line);
+            }
             StmtKind::Let { name, ty, mutable, init } => {
                 let m = if *mutable { "mut " } else { "" };
                 let value = self.expr(init, 0);
@@ -297,32 +448,13 @@ impl Formatter {
             }
             StmtKind::Return(v) => match v {
                 Some(e) => {
-                    let line = format!("return {};", self.expr(e, 0));
+                    let value = self.expr(e, 0);
+                    let line = if self.written(s.span, "return") { format!("return {};", value) } else { value };
                     self.line(&line);
                 }
                 None => self.line("return;"),
             },
-            StmtKind::If { cond, then_block, else_block } => {
-                let line = format!("if {} {{", self.expr(cond, 0));
-                self.line(&line);
-                self.indent += 1;
-                for s in &then_block.stmts {
-                    self.stmt(s);
-                }
-                self.indent -= 1;
-                match else_block {
-                    None => self.line("}"),
-                    Some(eb) => {
-                        self.line("} else {");
-                        self.indent += 1;
-                        for s in &eb.stmts {
-                            self.stmt(s);
-                        }
-                        self.indent -= 1;
-                        self.line("}");
-                    }
-                }
-            }
+            StmtKind::If { cond, then_block, else_block } => self.if_chain(cond, then_block, else_block.as_ref(), s.span, ""),
             StmtKind::While { cond, invariants, body } => {
                 let mut header = format!("while {}", self.expr(cond, 0));
                 for inv in invariants {
@@ -345,35 +477,16 @@ impl Formatter {
                 self.line(&line);
                 self.indent += 1;
                 for arm in arms {
-                    let pat = match &arm.pattern {
-                        Pattern::Wildcard => "_".to_string(),
-                        Pattern::Lit(e) => self.expr(e, 0),
-                        Pattern::Or(alts) => {
-                            let parts: Vec<String> = alts
-                                .iter()
-                                .map(|a| match a {
-                                    Pattern::Wildcard => "_".to_string(),
-                                    Pattern::Lit(e) => self.expr(e, 0),
-                                    Pattern::Variant { enum_name, variant, bindings } => {
-                                        if bindings.is_empty() {
-                                            format!("{}::{}", enum_name, variant)
-                                        } else {
-                                            format!("{}::{}({})", enum_name, variant, bindings.join(", "))
-                                        }
-                                    }
-                                    Pattern::Or(_) => String::new(),
-                                })
-                                .collect();
-                            parts.join(" | ")
+                    self.flush_comments(arm.span.line);
+                    let pat = self.pattern(&arm.pattern);
+                    // `P => expr,`
+                    if let [Stmt { kind: StmtKind::Expr(e) | StmtKind::Return(Some(e)), span }] = arm.body.stmts.as_slice() {
+                        if arm.body.span == *span && !self.written(*span, "{") {
+                            let line = format!("{} => {},", pat, self.expr(e, 0));
+                            self.line(&line);
+                            continue;
                         }
-                        Pattern::Variant { enum_name, variant, bindings } => {
-                            if bindings.is_empty() {
-                                format!("{}::{}", enum_name, variant)
-                            } else {
-                                format!("{}::{}({})", enum_name, variant, bindings.join(", "))
-                            }
-                        }
-                    };
+                    }
                     self.line(&format!("{} => {{", pat));
                     self.indent += 1;
                     for s in &arm.body.stmts {
@@ -397,27 +510,39 @@ impl Formatter {
         }
     }
 
+    /// How the source writes the number at `span`, if it is `tok`.
+    fn spelling(&self, span: Span, tok: &Tok) -> Option<String> {
+        let line = self.source.get(span.line.checked_sub(1)?)?;
+        let rest: Vec<char> = line.chars().skip(span.col.checked_sub(1)?).collect();
+        // The longest prefix that lexes to exactly this number.
+        let end = rest.iter().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '+' | '-')).count();
+        (1..=end).rev().map(|n| rest[..n].iter().collect::<String>()).find(|text| {
+            matches!(crate::lexer::lex(text).as_deref(), Ok([t, _]) if t.tok == *tok)
+        })
+    }
+
     fn expr_prec(&mut self, e: &Expr) -> (u8, String) {
         match &e.kind {
-            ExprKind::Int(n) => (10, n.to_string()),
-            ExprKind::Float(x) => (10, format!("{:?}", x)),
-            ExprKind::Str(s) => (10, format!("{:?}", s)),
-            ExprKind::Bool(b) => (10, b.to_string()),
-            ExprKind::Var(n) => (10, n.clone()),
+            // Numbers keep the spelling they have in the source: 0xFF, 1_000.
+            ExprKind::Int(n) => (13, self.spelling(e.span, &Tok::Int(*n)).unwrap_or_else(|| n.to_string())),
+            ExprKind::Float(x) => (13, self.spelling(e.span, &Tok::Float(*x)).unwrap_or_else(|| format!("{:?}", x))),
+            ExprKind::Str(s) => (13, format!("{:?}", s)),
+            ExprKind::Bool(b) => (13, b.to_string()),
+            ExprKind::Var(n) => (13, n.clone()),
             ExprKind::Unary(op, inner) => {
                 let t = match op {
-                    UnOp::Neg => format!("-{}", self.expr(inner, 8)),
-                    UnOp::Not => format!("!{}", self.expr(inner, 8)),
+                    UnOp::Neg => format!("-{}", self.expr(inner, 12)),
+                    UnOp::Not => format!("!{}", self.expr(inner, 12)),
                 };
-                (8, t)
+                (12, t)
             }
             ExprKind::Borrow(inner, m) => {
                 let t = if *m {
-                    format!("&mut {}", self.expr(inner, 8))
+                    format!("&mut {}", self.expr(inner, 12))
                 } else {
-                    format!("&{}", self.expr(inner, 8))
+                    format!("&{}", self.expr(inner, 12))
                 };
-                (8, t)
+                (12, t)
             }
             ExprKind::Binary(op, l, r) => {
                 let (prec, sym) = match op {
@@ -429,35 +554,42 @@ impl Formatter {
                     BinOp::Le => (4, "<="),
                     BinOp::Gt => (4, ">"),
                     BinOp::Ge => (4, ">="),
-                    BinOp::Add => (5, "+"),
-                    BinOp::Sub => (5, "-"),
-                    BinOp::Mul => (6, "*"),
-                    BinOp::Div => (6, "/"),
-                    BinOp::Rem => (6, "%"),
+                    BinOp::Add => (9, "+"),
+                    BinOp::Sub => (9, "-"),
+                    BinOp::Mul => (10, "*"),
+                    BinOp::Div => (10, "/"),
+                    BinOp::Rem => (10, "%"),
+                    BinOp::BitOr => (5, "|"),
+                    BinOp::BitXor => (6, "^"),
+                    BinOp::BitAnd => (7, "&"),
+                    BinOp::Shl => (8, "<<"),
+                    BinOp::Shr => (8, ">>"),
                 };
                 let lt = self.expr(l, prec);
                 let rt = self.expr(r, prec + 1);
                 (prec, format!("{} {} {}", lt, sym, rt))
             }
-            ExprKind::Cast(inner, ty) => (7, format!("{} as {}", self.expr(inner, 7), ty)),
+            // Only exists after type checking; never formatted.
+            ExprKind::Check(inner, _) => return self.expr_prec(inner),
+            ExprKind::Cast(inner, ty) => (11, format!("{} as {}", self.expr(inner, 11), ty)),
             ExprKind::Call(name, args) => {
                 let args: Vec<String> = args.iter().map(|a| self.expr(a, 0)).collect();
-                (10, format!("{}({})", name, args.join(", ")))
+                (13, format!("{}({})", name, args.join(", ")))
             }
             ExprKind::GenericCall(name, targs, args) => {
                 let ts: Vec<String> = targs.iter().map(|t| t.to_string()).collect();
                 let args: Vec<String> = args.iter().map(|a| self.expr(a, 0)).collect();
-                (10, format!("{}<{}>({})", name, ts.join(", "), args.join(", ")))
+                (13, format!("{}<{}>({})", name, ts.join(", "), args.join(", ")))
             }
-            ExprKind::Index(base, idx) => (10, format!("{}[{}]", self.expr(base, 10), self.expr(idx, 0))),
-            ExprKind::Field(base, f) => (10, format!("{}.{}", self.expr(base, 10), f)),
+            ExprKind::Index(base, idx) => (13, format!("{}[{}]", self.expr(base, 13), self.expr(idx, 0))),
+            ExprKind::Field(base, f) => (13, format!("{}.{}", self.expr(base, 13), f)),
             ExprKind::MethodCall(base, m, args) => {
                 let args: Vec<String> = args.iter().map(|a| self.expr(a, 0)).collect();
-                (10, format!("{}.{}({})", self.expr(base, 10), m, args.join(", ")))
+                (13, format!("{}.{}({})", self.expr(base, 13), m, args.join(", ")))
             }
             ExprKind::CallValue(callee, args) => {
                 let args: Vec<String> = args.iter().map(|a| self.expr(a, 0)).collect();
-                (10, format!("{}({})", self.expr(callee, 10), args.join(", ")))
+                (13, format!("{}({})", self.expr(callee, 13), args.join(", ")))
             }
             ExprKind::StructLit(name, targs, fields) => {
                 let ts = if targs.is_empty() {
@@ -467,20 +599,20 @@ impl Formatter {
                     format!("<{}>", t.join(", "))
                 };
                 if fields.is_empty() {
-                    (10, format!("{}{} {{}}", name, ts))
+                    (13, format!("{}{} {{}}", name, ts))
                 } else {
                     let fs: Vec<String> = fields.iter().map(|(k, v)| format!("{}: {}", k, self.expr(v, 0))).collect();
-                    (10, format!("{}{} {{ {} }}", name, ts, fs.join(", ")))
+                    (13, format!("{}{} {{ {} }}", name, ts, fs.join(", ")))
                 }
             }
             ExprKind::ArrayLit(els) => {
                 let es: Vec<String> = els.iter().map(|x| self.expr(x, 0)).collect();
-                (10, format!("[{}]", es.join(", ")))
+                (13, format!("[{}]", es.join(", ")))
             }
-            ExprKind::ArrayRepeat(el, n) => (10, format!("[{}; {}]", self.expr(el, 0), n)),
+            ExprKind::ArrayRepeat(el, n) => (13, format!("[{}; {}]", self.expr(el, 0), n)),
             ExprKind::TupleLit(items) => {
                 let items: Vec<String> = items.iter().map(|x| self.expr(x, 0)).collect();
-                (10, format!("({})", items.join(", ")))
+                (13, format!("({})", items.join(", ")))
             }
             ExprKind::Closure(cl) => {
                 let ps: Vec<String> = cl.params.iter().map(|(n, t)| format!("{}: {}", n, t)).collect();
@@ -492,9 +624,22 @@ impl Formatter {
                 self.block_inline(&cl.body);
                 let rendered = std::mem::replace(&mut self.out, body);
                 self.indent = saved_indent;
-                text.push_str(rendered.trim_end());
-                (10, text)
+                text.push_str(rendered.trim());
+                (13, text)
             }
+        }
+    }
+}
+
+/// Replaces the hidden variable `name` with the index it stands for.
+fn put_back(e: &mut Expr, name: &str, with: &Expr) {
+    if matches!(&e.kind, ExprKind::Var(n) if n == name) {
+        *e = with.clone();
+        return;
+    }
+    if let ExprKind::Index(..) | ExprKind::Field(..) = e.kind {
+        for c in e.children_mut() {
+            put_back(c, name, with);
         }
     }
 }
