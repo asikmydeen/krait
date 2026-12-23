@@ -1,0 +1,81 @@
+// Copies of a Buffer or Vec share their elements, but not with a thread: what a
+// thread is given has storage of its own from the moment it starts.
+mod std;
+
+use std::vec::Vec;
+
+fn copy(v: &Vec<i64>) -> Vec<i64> {
+    v
+}
+
+fn alias(b: &Buffer<i64>) -> Buffer<i64> {
+    b
+}
+
+fn poke(b: &Buffer<i64>, x: i64) {
+    let c = alias(b);
+    buffer_set(c, 0, x);
+}
+
+fn sum(v: &Vec<i64>, from: i64, to: i64) -> i64 {
+    let mut s = 0;
+    for i in from..to {
+        s += v[i];
+    }
+    s
+}
+
+fn main() {
+    // Moved in: the other handle stays as it was.
+    let a = buffer_filled(2, 1);
+    let b = alias(&a);
+    let t = spawn(|| {
+        buffer_set(b, 0, 50);
+        println("thread", buffer_get(b, 0));
+    });
+    join(t);
+    println(buffer_get(a, 0));
+    // `&`: a write by way of a second handle stays in the thread.
+    let r = &a;
+    let u = spawn(|| {
+        poke(r, 60);
+        println("thread", buffer_get(r, 0));
+    });
+    poke(&a, 7);
+    join(u);
+    println(buffer_get(a, 0));
+    // `&mut`: the change arrives, and older copies keep what they had.
+    let mut v: Vec<i64> = std::vec::empty();
+    for i in 0..100 {
+        v.push(i);
+    }
+    let mut old = copy(&v);
+    let mut w = copy(&v);
+    {
+        let m = &mut w;
+        let x = spawn(|| {
+            m[0] = 1000;
+            m.push(5);
+        });
+        old[1] = 0;
+        join(x);
+    }
+    println(w[0], w[1], w.len(), old[0], v[0], v[1], old.len());
+    // Two threads read one Vec.
+    let mut low = 0;
+    let mut high = 0;
+    {
+        let all = &w;
+        let pl = &mut low;
+        let ph = &mut high;
+        let p = spawn(|| {
+            pl = sum(all, 0, 50);
+        });
+        let q = spawn(|| {
+            ph = sum(all, 50, all.len());
+        });
+        join(p);
+        join(q);
+    }
+    println(low, high);
+}

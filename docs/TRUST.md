@@ -63,8 +63,10 @@ than a machine-checked proof, and it is the honest description.
   the analysis rules.
 - **Concurrency is minimal**: `spawn(f: fn()) -> Thread` and `join(t)` exist
   (pthreads in the C backend; the interpreter runs the closure immediately), but
-  there are no channels or async, and the checker does not prevent data races
-  on shared heap handles.
+  there are no channels or async. Threads do not share storage that anyone
+  writes (see "Concurrency" in SPEC.md); this rests on the borrow checker, on
+  `src/share.rs` and on the separation of storage in `spawn`, which are tested with
+  ThreadSanitizer on random programs (`tests/race_fuzz.py`), not proved.
 
 ## Compared with Rattle
 

@@ -1,0 +1,47 @@
+// Threads inside a library: over the caller's memory, and when a call fails
+// while they still run.
+mod std;
+
+fn fill(b: &mut Buffer<i64>, from: i64, to: i64) {
+    for i in from..to {
+        buffer_set(b, i, i);
+    }
+}
+
+fn add(b: &Buffer<i64>) -> i64 {
+    let mut s = 0;
+    for i in 0..buffer_len(b) {
+        s += buffer_get(b, i);
+    }
+    s
+}
+
+/// The sum, by a thread that reads the caller's memory or a copy of it.
+fn total(b: &Buffer<i64>) -> i64 {
+    let mut sum = 0;
+    {
+        let out = &mut sum;
+        let t = spawn(|| {
+            out = add(b);
+        });
+        join(t);
+    }
+    sum
+}
+
+/// Fails before it joins a thread that writes to this call's frame.
+fn fails(rounds: i64, zero: i64) -> i64 {
+    let mut own = buffer_filled(1000, 0);
+    let mut n = 0;
+    let r = &mut own;
+    let c = &mut n;
+    let t = spawn(|| {
+        for k in 0..rounds {
+            fill(r, 0, 1000);
+            c += 1;
+        }
+    });
+    let bad = 1 / zero;
+    join(t);
+    bad
+}

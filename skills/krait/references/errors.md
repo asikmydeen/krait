@@ -100,6 +100,32 @@ fn main() {
 }
 ```
 
+## E_THREAD
+
+A thread that borrows must be joined in the same block, and what it is given must
+not hide shared storage. Write the closure inside `spawn(...)`, and return results
+through a `&mut`.
+
+```krait error E_THREAD
+fn main() {
+    let b = buffer_filled(1, 0);
+    let f = || { buffer_set(b, 0, 1); };
+    join(spawn(f));
+}
+```
+
+```krait
+fn main() {
+    let mut n = 0;
+    {
+        let out = &mut n;
+        let t = spawn(|| { out = 42; });
+        join(t);
+    }
+    println(n);
+}
+```
+
 ## E_CONTRACT
 
 A precondition that is false at a call, or a loop invariant that may not hold at the

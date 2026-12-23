@@ -261,6 +261,10 @@ pub struct CGen<'a> {
     main_ret: Type,
     current_decl: Option<&'a FnDecl>,
     impure: HashSet<String>,
+    sharing: crate::share::Sharing<'a>,
+    /// The statements after the one being generated, in its block.
+    following: &'a [Stmt],
+    emitted_own: HashSet<String>,
     /// Krait extern name -> C symbol.
     externs: HashMap<String, String>,
     enums: HashMap<String, Vec<(String, Vec<Type>)>>,
@@ -343,6 +347,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         main_ret: Type::Unit,
         current_decl: None,
         impure: compute_impure(program),
+        sharing: crate::share::Sharing::new(program, checked),
+        following: &[],
+        emitted_own: HashSet::new(),
         externs: program
             .items
             .iter()
@@ -538,6 +545,9 @@ fn prelude(opts: &COptions, threads: bool) -> String {
             "#define KRAIT_LIBRARY 1\n#include <setjmp.h>\nstatic _Thread_local jmp_buf* krait_catch;\nstatic _Thread_local int krait_failed;\nstatic _Thread_local char krait_error_text[1024];\n",
         );
     }
+    // A host may call a library from several threads.
+    s.push_str(if threads || opts.library.is_some() { "#define KRAIT_PER_THREAD _Thread_local\n" } else { "#define KRAIT_PER_THREAD\n" });
+    s.push_str("#define KRAIT_SETTLE() ((void)0)\n");
     s.push_str("typedef struct { int file, line, col; } krait_site;\nstatic const krait_site krait_sites[] = { {0, 0, 0}");
     for site in sites() {
         let _ = write!(s, ", {{{}, {}, {}}}", site.file, site.line, site.col);
@@ -601,11 +611,11 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          \x20   }\n\
          }\n\
          static int64_t krait_rand_i64(int64_t lo, int64_t hi) {\n\
-         \x20   static uint64_t state = 0;\n\
+         \x20   static KRAIT_PER_THREAD uint64_t state = 0;\n\
          \x20   if (state == 0) {\n\
          \x20       krait_timeval tv = { 0, 0 };\n\
          \x20       gettimeofday(&tv, NULL);\n\
-         \x20       state = (uint64_t)tv.tv_usec * 6364136223846793005ULL ^ (uint64_t)getpid() ^ 0x9E3779B97F4A7C15ULL;\n\
+         \x20       state = (uint64_t)tv.tv_usec * 6364136223846793005ULL ^ (uint64_t)getpid() ^ ((uint64_t)(uintptr_t)&state * 0x9E3779B97F4A7C15ULL) ^ 0x9E3779B97F4A7C15ULL;\n\
          \x20   }\n\
          \x20   state ^= state << 13;\n\
          \x20   state ^= state >> 7;\n\
@@ -644,6 +654,9 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          }\n\
 ",
     );
+    if threads {
+        s.push_str(LENT_THREADS);
+    }
     s.push_str(REPORT);
     s.push_str(
         "__attribute__((noreturn)) static void krait_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
@@ -651,6 +664,7 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          \x20   if (krait_catch) {\n\
          \x20       snprintf(krait_error_text, sizeof krait_error_text, \"%s in `%s`: %s (%s:%d)\", kind, fn, msg, krait_files[krait_sites[line].file], krait_sites[line].line);\n\
          \x20       krait_failed = 1;\n\
+         \x20       KRAIT_SETTLE();\n\
          \x20       _longjmp(*krait_catch, 1);\n\
          \x20   }\n\
          #endif\n\
@@ -662,6 +676,7 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          \x20   if (krait_catch) {\n\
          \x20       snprintf(krait_error_text, sizeof krait_error_text, \"out of memory\");\n\
          \x20       krait_failed = 1;\n\
+         \x20       KRAIT_SETTLE();\n\
          \x20       _longjmp(*krait_catch, 1);\n\
          \x20   }\n\
          #endif\n\
@@ -1202,6 +1217,40 @@ static void krait_report(const char* kind, const char* fn, const char* msg, int 
 #endif
 #endif
 }
+"#;
+
+/// A failed call into a library leaves its frames, so it first waits for the
+/// threads that hold references into them.
+const LENT_THREADS: &str = r#"
+#ifdef KRAIT_LIBRARY
+typedef struct krait_lent { pthread_t t; bool done; struct krait_lent* next; } krait_lent;
+static _Thread_local krait_lent* krait_lents;
+static krait_thread krait_lend(pthread_t t) {
+    krait_lent* l = (krait_lent*)malloc(sizeof *l);
+    if (!l) { pthread_join(t, NULL); krait_no_memory(); }
+    *l = (krait_lent){ t, false, krait_lents };
+    krait_lents = l;
+    return (krait_thread)(uintptr_t)l | 1;
+}
+static void krait_lent_join(krait_lent* l) {
+    if (l->done) return;
+    pthread_join(l->t, NULL);
+    krait_lent** at = &krait_lents;
+    while (*at != l) at = &(*at)->next;
+    *at = l->next;
+    free(l);
+}
+static void krait_settle(void) {
+    while (krait_lents) {
+        krait_lent* l = krait_lents;
+        krait_lents = l->next;
+        pthread_join(l->t, NULL);
+        l->done = true;
+    }
+}
+#undef KRAIT_SETTLE
+#define KRAIT_SETTLE() krait_settle()
+#endif
 "#;
 
 /// Turns a fault next to the main stack's end into Krait's own error, since a
@@ -1976,7 +2025,7 @@ impl<'a> CGen<'a> {
             s.push_str(&format!("    int64_t p{};\n", i));
         }
         s.push_str(&format!("    {} r;\n    bool used;\n}} krait_memo_{}_t;\n", ret_c, id));
-        s.push_str(&format!("static krait_memo_{0}_t krait_memo_{0}[4096];\n", id));
+        s.push_str(&format!("static KRAIT_PER_THREAD krait_memo_{0}_t krait_memo_{0}[4096];\n", id));
         s.push_str(&format!("static {} {}({}) {{\n", ret_c, self.fn_c(id), params_str));
         s.push_str("    uint64_t h = 1469598103934665603ULL;\n");
         for (pname, _) in &f.params {
@@ -2054,9 +2103,12 @@ impl<'a> CGen<'a> {
     fn block_into(&mut self, b: &'a Block, out: &mut String) -> Result<(), String> {
         out.push_str("    {\n");
         self.push_scope();
-        for s in &b.stmts {
+        let outer = self.following;
+        for (i, s) in b.stmts.iter().enumerate() {
+            self.following = &b.stmts[i + 1..];
             self.stmt_into(s, out)?;
         }
+        self.following = outer;
         if !crate::check::always_returns(b) {
             self.emit_scope_end(out, "        ")?;
         }
@@ -2462,9 +2514,12 @@ impl<'a> CGen<'a> {
     /// Like `block_into` but without the extra braces (the caller emitted them).
     fn block_into_inline(&mut self, b: &'a Block, out: &mut String) -> Result<(), String> {
         self.push_scope();
-        for s in &b.stmts {
+        let outer = self.following;
+        for (i, s) in b.stmts.iter().enumerate() {
+            self.following = &b.stmts[i + 1..];
             self.stmt_into(s, out)?;
         }
+        self.following = outer;
         if !crate::check::always_returns(b) {
             self.emit_scope_end(out, "            ")?;
         }
@@ -2844,7 +2899,7 @@ impl<'a> CGen<'a> {
                 }
                 format!("({}){{ {} }}", ct, parts.join(", "))
             }
-            ExprKind::Closure(cl) => self.closure_expr(cl)?,
+            ExprKind::Closure(cl) => self.closure_expr(cl, false)?,
             ExprKind::CallValue(callee, args) => {
                 let ft = self.type_of(callee);
                 let callee_c = self.expr(callee, Some(&ft))?;
@@ -3320,8 +3375,14 @@ impl<'a> CGen<'a> {
             "spawn" => {
                 let ft = Type::Fn(Vec::new(), Box::new(Type::Unit));
                 let helper = self.spawn_helper(&ft)?;
-                let c = self.owned_expr(&args[0], &ft)?;
-                Ok(format!("{}({})", helper, c))
+                let (c, lends) = match &args[0].kind {
+                    ExprKind::Closure(cl) => {
+                        let lends = crate::ast::free_vars(&cl.body, &[]).iter().any(|n| matches!(self.local_ty(n), Some(Type::Ref(..))));
+                        (self.closure_expr(cl, true)?, lends)
+                    }
+                    _ => (self.owned_expr(&args[0], &ft)?, false),
+                };
+                Ok(format!("{}({}, {})", helper, c, lends))
             }
             "join" => {
                 let c = self.expr(&args[0], Some(&Type::Thread))?;
@@ -3689,7 +3750,7 @@ impl<'a> CGen<'a> {
                 let abi_params: Vec<String> =
                     params.iter().enumerate().map(|(i, t)| format!("{} a{}", abi_ctype(t), i)).collect();
                 let call_args: Vec<String> = (0..params.len()).map(|i| format!("a{}", i)).collect();
-                let mut code = format!("static {} {};\n", sig_c, slot);
+                let mut code = format!("static KRAIT_PER_THREAD {} {};\n", sig_c, slot);
                 if **ret == Type::Unit {
                     let _ = writeln!(
                         code,
@@ -4101,7 +4162,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 code.push_str(&format!("    {}(&b->c);\n", drop));
             }
             code.push_str("    free(b);\n    return NULL;\n}\n");
-            code.push_str(&format!("static krait_thread {}({} c) {{\n", name, ct));
+            code.push_str(&format!("static krait_thread {}({} c, bool lends) {{\n", name, ct));
             code.push_str("    krait_thread_box* b = (krait_thread_box*)malloc(sizeof(krait_thread_box));\n");
             code.push_str("    if (!b) krait_no_memory();\n");
             code.push_str("    b->c = c;\n");
@@ -4113,8 +4174,10 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             code.push_str("        free(b);\n");
             code.push_str("        krait_fail(\"unsupported\", \"spawn\", \"cannot start thread\", 0);\n");
             code.push_str("    }\n");
+            code.push_str("#ifdef KRAIT_LIBRARY\n    if (lends && krait_catch) return krait_lend(th);\n#endif\n    (void)lends;\n");
             code.push_str("    return (krait_thread)(uintptr_t)th;\n}\n");
             code.push_str("static void krait_thread_join(krait_thread t) {\n");
+            code.push_str("#ifdef KRAIT_LIBRARY\n    if (t & 1) { krait_lent_join((krait_lent*)(t - 1)); return; }\n#endif\n");
             code.push_str("    pthread_t th = (pthread_t)t;\n");
             code.push_str("    pthread_join(th, NULL);\n}\n");
             self.closures.push_str(&code);
@@ -4143,7 +4206,132 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         Ok(helper)
     }
 
-    fn closure_expr(&mut self, cl: &'a ClosureExpr) -> Result<String, String> {
+    /// Whether the thread that `cl` starts, and this one until it joins that,
+    /// only read what the shared reference `name` leads to.
+    fn only_read_meanwhile(&self, cl: &ClosureExpr, name: &str, t: &Type) -> bool {
+        if !self.sharing.only_reads(&cl.body.stmts, name, t) {
+            return false;
+        }
+        let threads = |s: &Stmt, which: &str| match &s.kind {
+            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) => match &e.kind {
+                // What a thread is given is separated from everything else.
+                ExprKind::Call(f, args) if f == "spawn" => which == f && matches!(args[0].kind, ExprKind::Closure(_)),
+                ExprKind::Call(f, args) if f == "join" => which == f && matches!(args[0].kind, ExprKind::Var(_)),
+                _ => false,
+            },
+            _ => false,
+        };
+        self.following.iter().take_while(|s| !threads(s, "join")).all(|s| {
+            let alone = Block { stmts: vec![s.clone()], span: s.span };
+            threads(s, "spawn")
+                || crate::ast::free_vars(&alone, &[]).iter().all(|n| match self.local_ty(n) {
+                    Some(t) => !self.sharing.has_handle(&t) || self.sharing.only_reads(&alone.stmts, n, &t),
+                    None => true,
+                })
+        })
+    }
+
+    /// The function that gives a value storage of its own, so that writing to
+    /// it goes unnoticed elsewhere. `None` for types without a `Buffer`.
+    fn own_fn(&mut self, t: &Type) -> Result<Option<String>, String> {
+        self.each_buffer("own", t)
+    }
+
+    /// The function that tells whether no other handle leads to the storage of
+    /// a value.
+    fn alone_fn(&mut self, t: &Type) -> Result<Option<String>, String> {
+        self.each_buffer("alone", t)
+    }
+
+    fn each_buffer(&mut self, what: &str, t: &Type) -> Result<Option<String>, String> {
+        if !self.sharing.has_buffer(t) {
+            return Ok(None);
+        }
+        let own = what == "own";
+        let name = format!("krait_{}_{}", what, mangle(&t.to_string()));
+        if !self.emitted_own.insert(name.clone()) {
+            return Ok(Some(name));
+        }
+        let ct = self.reg.ctype(t);
+        let head = format!("static {} {}({}* v)", if own { "void" } else { "bool" }, name, ct);
+        let _ = writeln!(self.protos, "{};", head);
+        // One step, for the part of the value at `at`.
+        let step = |f: &str, at: String| if own { format!("{}(&{});", f, at) } else { format!("if (!{}(&{})) return false;", f, at) };
+        let mut body = format!("{} {{\n", head);
+        match t {
+            Type::App(_, args) => {
+                let inner = self.each_buffer(what, &args[0])?;
+                body.push_str("    if (!v->data) return");
+                body.push_str(if own { ";\n" } else { " true;\n" });
+                let shared = "KRAIT_RC_SHARED((krait_hdr*)v->data - 1)";
+                if own {
+                    let copy = match self.clone_fn(&args[0])? {
+                        Some(f) => format!("for (int64_t i = 0; i < n.len; i++) n.data[i] = {}(v->data[i]);", f),
+                        None => "krait_copy(n.data, v->data, (size_t)n.len * sizeof *n.data);".to_string(),
+                    };
+                    let drop = self.drop_fn(t)?.unwrap();
+                    let _ = writeln!(
+                        body,
+                        "    if ({shared}) {{\n        {ct} n = {{ krait_hdr_alloc(v->len * (int64_t)sizeof *v->data), v->len }};\n        {copy}\n        {drop}(v);\n        *v = n;\n    }}"
+                    );
+                } else {
+                    let _ = writeln!(body, "    if ({}) return false;", shared);
+                }
+                if let Some(f) = inner {
+                    let _ = writeln!(body, "    for (int64_t i = 0; i < v->len; i++) {{ {} }}", step(&f, "v->data[i]".to_string()));
+                }
+            }
+            Type::Array(el, n) => {
+                let f = self.each_buffer(what, el)?.unwrap();
+                let _ = writeln!(body, "    for (int64_t i = 0; i < {}; i++) {{ {} }}", n, step(&f, "v->data[i]".to_string()));
+            }
+            Type::Tuple(items) => {
+                for (i, it) in items.iter().enumerate() {
+                    if let Some(f) = self.each_buffer(what, it)? {
+                        let _ = writeln!(body, "    {}", step(&f, format!("v->f{}", i)));
+                    }
+                }
+            }
+            Type::Dyn(tr) => {
+                body.push_str("    switch (v->tag) {\n");
+                for (i, n) in self.dyn_impls.get(tr).cloned().unwrap_or_default().iter().enumerate() {
+                    if let Some(f) = self.each_buffer(what, &type_from_name(n))? {
+                        let _ = writeln!(body, "    case {}: {} break;", i, step(&f, format!("v->u.f{}", i)));
+                    }
+                }
+                body.push_str("    }\n");
+            }
+            Type::Named(n) => {
+                if let Some(variants) = self.enums.get(n).cloned() {
+                    body.push_str("    switch (v->tag) {\n");
+                    for (vn, payload) in &variants {
+                        let _ = write!(body, "    case krait_tag_{}_{}:", mangle(n), mangle(vn));
+                        for (j, pt) in payload.iter().enumerate() {
+                            if let Some(f) = self.each_buffer(what, pt)? {
+                                let _ = write!(body, " {}", step(&f, format!("v->u.{}.f{}", mangle(vn), j)));
+                            }
+                        }
+                        body.push_str(" break;\n");
+                    }
+                    body.push_str("    }\n");
+                } else {
+                    for (field, ft) in self.checked.structs.get(n).cloned().unwrap_or_default() {
+                        if let Some(f) = self.each_buffer(what, &ft)? {
+                            let _ = writeln!(body, "    {}", step(&f, format!("v->v_{}", field)));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        body.push_str(if own { "}\n" } else { "    return true;\n}\n" });
+        self.closures.push_str(&body);
+        Ok(Some(name))
+    }
+
+    /// A closure value. One for a `thread` runs once, and shares no storage
+    /// that anyone could write meanwhile.
+    fn closure_expr(&mut self, cl: &'a ClosureExpr, thread: bool) -> Result<String, String> {
         let id = self.closure_counter;
         self.closure_counter += 1;
 
@@ -4165,6 +4353,14 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             let ct = self.reg.ctype(t);
             deps.push(ct.clone());
             let _ = writeln!(fields, "    {} c_{};", ct, n);
+            if let (true, Type::Ref(inner, false)) = (thread, t) {
+                if self.sharing.has_buffer(inner) {
+                    // What `c_` refers to, when that may not be shared.
+                    let it = self.reg.ctype(inner);
+                    let _ = writeln!(fields, "    {} o_{};", it, n);
+                    deps.push(it);
+                }
+            }
         }
         self.reg.add(
             env_name.clone(),
@@ -4179,17 +4375,53 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         for (n, t) in &caps {
             let ct = self.reg.ctype(t);
             env_params.push(format!("{} c_{}", ct, n));
-            env_args.push(format!("v_{}", n));
+            // A thread takes what moves into it, so nobody else holds it.
+            env_args.push(if thread && self.owns(t) && !crate::check::is_copy(t) {
+                format!("({{ {ct} __m = v_{n}; memset(&v_{n}, 0, sizeof v_{n}); __m; }})")
+            } else {
+                format!("v_{}", n)
+            });
         }
         let _ = writeln!(pre, "static void* krait_env_new_{}({}) {{", id, env_params.join(", "));
         let _ = writeln!(pre, "    {}* e = ({}*)malloc(sizeof({}));", env_name, env_name, env_name);
         pre.push_str("    if (!e) krait_no_memory();\n");
         pre.push_str("    e->hdr.rc = 1;\n");
         for (n, t) in &caps {
-            if let Some(cl) = self.clone_fn(t)? {
-                let _ = writeln!(pre, "    e->c_{} = {}(c_{});", n, cl, n);
-            } else {
-                let _ = writeln!(pre, "    e->c_{} = c_{};", n, n);
+            match self.clone_fn(t)? {
+                Some(f) if !thread || crate::check::is_copy(t) => {
+                    let _ = writeln!(pre, "    e->c_{} = {}(c_{});", n, f, n);
+                }
+                _ => {
+                    let _ = writeln!(pre, "    e->c_{} = c_{};", n, n);
+                }
+            }
+            if !thread {
+                continue;
+            }
+            match t {
+                Type::Ref(inner, false) if self.sharing.has_buffer(inner) => {
+                    let clone = self.clone_fn(inner)?.unwrap();
+                    let own = self.own_fn(inner)?.unwrap();
+                    let _ = writeln!(pre, "    memset(&e->o_{n}, 0, sizeof e->o_{n});");
+                    let copy = format!("e->o_{n} = {clone}(*c_{n}); {own}(&e->o_{n}); e->c_{n} = &e->o_{n};");
+                    if self.only_read_meanwhile(cl, n, inner) {
+                        let alone = self.alone_fn(inner)?.unwrap();
+                        let ct = self.reg.ctype(inner);
+                        let _ = writeln!(pre, "    if (!{alone}(({ct}*)c_{n})) {{ {copy} }}");
+                    } else {
+                        let _ = writeln!(pre, "    {copy}");
+                    }
+                }
+                Type::Ref(inner, true) => {
+                    if let Some(own) = self.own_fn(inner)? {
+                        let _ = writeln!(pre, "    {}(c_{});", own, n);
+                    }
+                }
+                _ => {
+                    if let Some(own) = self.own_fn(t)? {
+                        let _ = writeln!(pre, "    {}(&e->c_{});", own, n);
+                    }
+                }
             }
         }
         pre.push_str("    return e;\n}\n");
@@ -4199,6 +4431,11 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         for (n, t) in &caps {
             if let Some(d) = self.drop_fn(t)? {
                 let _ = writeln!(pre, "    {}(&e->c_{});", d, n);
+            }
+            if let (true, Type::Ref(inner, false)) = (thread, t) {
+                if self.sharing.has_buffer(inner) {
+                    let _ = writeln!(pre, "    {}(&e->o_{});", self.drop_fn(inner)?.unwrap(), n);
+                }
             }
         }
         pre.push_str("    free(e);\n}\n");
@@ -4238,6 +4475,9 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             let ct = self.reg.ctype(t);
             // The local must own its own reference: the drop at return decrements it.
             match self.clone_fn(t)? {
+                Some(_) if thread => {
+                    let _ = writeln!(body, "    {ct} v_{n} = env->c_{n}; memset(&env->c_{n}, 0, sizeof env->c_{n});");
+                }
                 Some(cl) => {
                     let _ = writeln!(body, "    {} v_{} = {}(env->c_{});", ct, n, cl, n);
                 }
@@ -4545,6 +4785,8 @@ struct Plan<'x> {
     body: &'x Block,
     captured: Vec<(String, Type)>,
     reductions: Vec<(String, BinOp, Type)>,
+    /// Whose elements each iteration writes at its own index.
+    written: Vec<String>,
 }
 
 fn expr_mentions(e: &Expr, name: &str) -> bool {
@@ -4728,6 +4970,29 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
     fn count_reads(&self, e: &Expr, facts: &mut Facts) {
         match &e.kind {
             ExprKind::Var(n) => *facts.reads.entry(n.clone()).or_insert(0) += 1,
+            ExprKind::Call(name, args) if matches!(name.as_str(), "buffer_set" | "buffer_get") => {
+                let place = if let ExprKind::Borrow(x, _) = &args[0].kind { x } else { &args[0] };
+                match (&place.kind, root_var(place)) {
+                    // Like `a[i] = v` and `a[i]`.
+                    (ExprKind::Var(root), _) => {
+                        if name == "buffer_get" {
+                            facts.index_reads.push((root.clone(), args[1].clone()));
+                            self.count_reads(place, facts);
+                        } else if !facts.declared.contains(root) {
+                            *facts.writes.entry(root.clone()).or_insert(0) += 1;
+                            facts.disjoint.push((root.clone(), args[1].clone()));
+                        }
+                    }
+                    (_, Some(root)) => {
+                        facts.bad_write |= name == "buffer_set" && !facts.declared.contains(root);
+                        self.count_reads(place, facts);
+                    }
+                    _ => self.count_reads(place, facts),
+                }
+                for a in &args[1..] {
+                    self.count_reads(a, facts);
+                }
+            }
             ExprKind::Call(name, args) => {
                 if is_effectful_builtin(name) || self.impure.contains(name) {
                     facts.effect = true;
@@ -5041,6 +5306,13 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             };
             captured.push((name.clone(), ty));
         }
+        // Iterations only read what is not theirs alone.
+        for (name, ty) in &captured {
+            let writable = matches!(ty, Type::Ref(_, true)) || self.sharing.has_handle(ty);
+            if writable && !self.sharing.only_reads(&body.stmts, name, ty) {
+                return None;
+            }
+        }
         for name in &disjoint_roots {
             let ty = self.local_ty(name)?;
             captured.push((name.clone(), ty));
@@ -5053,7 +5325,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             return None;
         }
 
-        Some(Plan { ind, bound, cond, body, captured, reductions })
+        Some(Plan { ind, bound, cond, body, captured, reductions, written: disjoint_roots })
     }
 
     fn gen_parallel(&mut self, plan: &Plan<'a>, out: &mut String) -> Result<(), String> {
@@ -5121,6 +5393,13 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             k
         ));
         out.push_str(&format!("                __t_{0} = krait_thread_count();\n", k));
+        for name in &plan.written {
+            // Reads elsewhere in the loop could reach the same storage.
+            let Some(Type::Ref(t, _)) = self.local_ty(name) else { continue };
+            if let Some(alone) = self.alone_fn(&t)? {
+                out.push_str(&format!("                if (!{}(v_{})) __t_{} = 1;\n", alone, name, k));
+            }
+        }
         out.push_str(&format!(
             "                if ((uint64_t)__t_{0} > __span_{0}) __t_{0} = (int64_t)__span_{0};\n",
             k
@@ -5132,7 +5411,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             k
         ));
         out.push_str(&format!(
-            "                pthread_t __threads_{0}[KRAIT_MAX_THREADS];\n",
+            "                pthread_t __threads_{0}[KRAIT_MAX_THREADS];\n                bool __ran_{0}[KRAIT_MAX_THREADS];\n",
             k
         ));
         out.push_str(&format!("                for (int64_t __j_{0} = 0; __j_{0} < __t_{0}; __j_{0}++) {{\n", k));
@@ -5157,12 +5436,12 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             ));
         }
         out.push_str(&format!(
-            "                    pthread_create(&__threads_{0}[__j_{0}], NULL, krait_par_{0}_worker, &__tasks_{0}[__j_{0}]);\n",
+            "                    __ran_{0}[__j_{0}] = pthread_create(&__threads_{0}[__j_{0}], NULL, krait_par_{0}_worker, &__tasks_{0}[__j_{0}]) != 0;\n                    if (__ran_{0}[__j_{0}]) krait_par_{0}_worker(&__tasks_{0}[__j_{0}]);\n",
             k
         ));
         out.push_str("                }\n");
         out.push_str(&format!(
-            "                for (int64_t __j_{0} = 0; __j_{0} < __t_{0}; __j_{0}++) pthread_join(__threads_{0}[__j_{0}], NULL);\n",
+            "                for (int64_t __j_{0} = 0; __j_{0} < __t_{0}; __j_{0}++) if (!__ran_{0}[__j_{0}]) pthread_join(__threads_{0}[__j_{0}], NULL);\n",
             k
         ));
         for (name, op, ty) in &plan.reductions {

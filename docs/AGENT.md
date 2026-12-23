@@ -140,7 +140,7 @@ fn main() {
     file_read file_write file_append file_exists file_size remove_file
     list_dir create_dir is_file is_dir env arg arg_count read_line
     stdin_read_all exec exec_status clock_ms monotonic_ms sleep_ms rand_i64
-    spawn(closure) join(thread)
+    spawn(closure) join(thread)      a thread never shares storage that anyone writes
 
 Lengths and `str_slice` positions count bytes; a slice through the middle of a
 character is a run-time error.

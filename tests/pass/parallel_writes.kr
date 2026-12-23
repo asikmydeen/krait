@@ -1,0 +1,39 @@
+fn bump(r: &mut Buffer<i64>, i: i64) {
+    buffer_set(r, 0, buffer_get(r, 0) + i);
+}
+
+fn same(a: &mut Buffer<i64>, n: i64) {
+    let mut i = 0;
+    while i < n {
+        buffer_set(a, 0, buffer_get(a, 0) + i);
+        i += 1;
+    }
+}
+
+fn call(a: &mut Buffer<i64>, n: i64) {
+    let mut i = 0;
+    while i < n {
+        bump(a, i);
+        i += 1;
+    }
+}
+
+fn fine(a: &mut Buffer<i64>, b: &Buffer<i64>, n: i64) {
+    let mut i = 0;
+    while i < n {
+        buffer_set(a, i, buffer_get(b, n - 1 - i) * 3);
+        i += 1;
+    }
+}
+
+fn main() {
+    let n = 100000;
+    let mut a = buffer_filled(n, 0);
+    let b = buffer_filled(n, 5);
+    same(&mut a, n);
+    println(buffer_get(a, 0));
+    call(&mut a, n);
+    println(buffer_get(a, 0));
+    fine(&mut a, &b, n);
+    println(buffer_get(a, 77));
+}

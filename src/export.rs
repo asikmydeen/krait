@@ -237,9 +237,12 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
             let whole = mangle(&format!("Buffer<{}>", e));
             before.push_str(&format!("krait_span(a{i}, n{i}, sizeof({ct}), \"{}\", \"{n}\", {at}); ", f.name));
             let may = |what: &str| graph.is_none_or(|g| g.may_run(&c_name(&f.name), &format!("krait_{}_{}", what, whole)));
+            // What separates threads looks at the count that Krait's own
+            // buffers have.
+            let counted = may("own") || may("alone");
             // Without a new reference to it, the caller's memory cannot outlive
             // the call; without a drop, nothing frees or replaces it.
-            if access != Access::Own && !may("clone") && (access == Access::Read || !may("drop")) {
+            if access != Access::Own && !counted && !may("clone") && (access == Access::Read || !may("drop")) {
                 before.push_str(&format!("krait_buf_{m} s{i} = {{ ({ct}*)a{i}, n{i} }}; "));
                 continue;
             }

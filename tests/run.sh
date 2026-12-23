@@ -824,6 +824,8 @@ if command -v cc >/dev/null 2>&1; then
     (cd "$TMP/library" && "$krait_bin" build spans.kr --lib && "$krait_bin" build csvfilter.kr --lib --strict-exports) >/dev/null 2>&1
     library "buffers from C" "$(cat tests/library/spans_c.out)" 'cc spans_host.c "$(built spans)" -lpthread -o spans_host && ./spans_host'
     library "buffers from Python" "$(cat tests/library/spans_py.out)" 'python3 -u spans_host.py'
+    (cd "$TMP/library" && "$krait_bin" build crew.kr --lib) >/dev/null 2>&1
+    library "threads in a library" "$(cat tests/library/crew_c.out)" 'cc crew_host.c "$(built crew)" -lpthread -o crew_host && ./crew_host'
     library "strict exports" 1 '"$krait_bin" build spans.kr --lib --strict-exports >/dev/null 2>&1; echo $?'
     library "CSV filter" 0 'python3 -B check.py csvfilter.py --runs 1500 >check.txt || cat check.txt; echo $?'
     printf 'name,city\n"a ""b""",Oslo\nc,Rome\n' > "$TMP/library/p.csv"
@@ -945,6 +947,7 @@ meth contract
 rec stack" "$("$BIN" audit --json $P/requires.kr | sed -nE 's/.*"event":"trap".*"fn":"([^"]*)","kind":"([a-z]*)".*/\1 \2/p' | grep -v overflow | sort)"
 if command -v python3 >/dev/null 2>&1; then
     check "audit lists every runtime error" 0 "$(python3 tests/audit_check.py >"$TMP/note" 2>&1; echo $?)"
+    check "threads and shared storage" 0 "$(python3 tests/race_fuzz.py --plain --runs 40 >"$TMP/note" 2>&1; echo $?)"
     check "facts across assignments" 0 "$(python3 tests/assign_fuzz.py --runs 300 >"$TMP/note" 2>&1; echo $?)"
     check "Map against a dict" 0 "$(python3 tests/map_model.py 25 >"$TMP/note" 2>&1; echo $?)"
     check "Vec against a list" 0 "$(python3 tests/vec_model.py --runs 60 >"$TMP/note" 2>&1; echo $?)"

@@ -17,6 +17,7 @@ mod manifest;
 mod mono;
 mod parser;
 mod range;
+mod share;
 mod interp;
 
 
@@ -939,6 +940,9 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
     let msg = own.as_str();
     if msg.starts_with("precondition of") || msg.starts_with("loop invariant") {
         return "E_CONTRACT";
+    }
+    if msg.contains(" to a thread: ") || msg.starts_with("a thread that captures") {
+        return "E_THREAD";
     }
     if msg.starts_with("cannot infer") {
         return "E_CANNOT_INFER";

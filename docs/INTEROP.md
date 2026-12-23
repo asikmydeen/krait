@@ -47,6 +47,7 @@ geo.area(-1, 4)     # raises geo.KraitError: contract in `area`: ...
   the failed call had allocated is not freed.
 - C frees returned strings with `geo_free`; the Python module does it itself.
 - Text ends at the first NUL. Pass bytes as `&Buffer<u8>`.
+- A failed call waits for the threads it lent something to, before it returns.
 - An error inside a thread the library `spawn`ed still ends the process, and
   so does running out of stack.
 

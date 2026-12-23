@@ -64,6 +64,9 @@ pub struct Checked {
     pub rewrites: HashMap<usize, Rewrite>,
     /// Types of `ExprKind::Value` expressions, by address.
     pub values: HashMap<usize, Type>,
+    /// Shared references that threads capture: the address of the closure
+    /// given to `spawn`, and the variable.
+    pub thread_reads: std::collections::HashSet<(usize, String)>,
 }
 
 impl Checked {
@@ -188,6 +191,10 @@ struct FnCtx<'a> {
     /// The statement being checked is `let t = spawn(...)` with its `join(t)`
     /// further down the same block.
     spawn_joined: bool,
+    /// Every closure that is a value, with the types it captures.
+    closures: Vec<(Type, Vec<Type>)>,
+    thread_values: Vec<ThreadValue>,
+    thread_reads: Vec<(usize, String)>,
     /// Per enclosing loop: scopes at each `break`, then at each `continue`.
     loop_exits: Vec<(Vec<Scopes>, Vec<Scopes>)>,
     locals: LocalTypes,
@@ -1193,6 +1200,10 @@ impl<'a> FnCtx<'a> {
                 self.ret = saved_ret;
                 self.in_loop = saved_loop;
                 self.pop_scope();
+                let sig = Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()));
+                let frees = crate::ast::free_vars(&cl.body, &cl.params);
+                let captured = frees.iter().filter_map(|n| self.lookup(n)).map(|v| v.ty.clone()).collect();
+                self.closures.push((sig, captured));
                 // Captures are by value: non-Copy captures move.
                 for name in crate::ast::free_vars(&cl.body, &cl.params) {
                     if let Some(v) = self.lookup(&name).cloned() {
@@ -1546,9 +1557,26 @@ impl<'a> FnCtx<'a> {
                     }
                 }
                 let t = self.string_builtin(name, args, span, &[Type::Fn(Vec::new(), Box::new(Type::Unit))], Type::Thread);
+                if let Some(ExprKind::Var(n)) = args.first().map(|a| &a.kind) {
+                    if self.lookup(n).is_some() {
+                        let ty = Type::Fn(Vec::new(), Box::new(Type::Unit));
+                        self.thread_values.push(ThreadValue { span, what: format!("`{}`", n), ty });
+                    }
+                } else if let Some(a) = args.first().filter(|a| !matches!(a.kind, ExprKind::Closure(_))) {
+                    let ty = Type::Fn(Vec::new(), Box::new(Type::Unit));
+                    self.thread_values.push(ThreadValue { span: a.span, what: "this".to_string(), ty });
+                }
                 // Two threads must not both write through one `&mut`.
                 if let Some(ExprKind::Closure(cl)) = args.first().map(|a| &a.kind) {
+                    // It is no value: only the thread has it.
+                    self.closures.pop();
                     for n in crate::ast::free_vars(&cl.body, &cl.params) {
+                        let Some(ty) = self.lookup(&n).map(|v| v.ty.clone()) else { continue };
+                        if let Type::Ref(_, false) = ty {
+                            self.thread_reads.push((&args[0] as *const Expr as usize, n.clone()));
+                        }
+                        let ty = if let Type::Ref(x, _) = ty { *x } else { ty };
+                        self.thread_values.push(ThreadValue { span: args[0].span, what: format!("`{}`", n), ty });
                         if let Some(v) = self.lookup_mut(&n) {
                             v.moved |= matches!(v.ty, Type::Ref(_, true));
                         }
@@ -3217,7 +3245,10 @@ pub fn check(
         main_fails: false,
         reports: Vec::new(),
         rewrites: HashMap::new(),
+        thread_reads: std::collections::HashSet::new(),
     };
+    let mut closures: Vec<(Type, Vec<Type>)> = Vec::new();
+    let mut thread_values: Vec<ThreadValue> = Vec::new();
 
     let mut has_main = false;
 
@@ -3264,6 +3295,9 @@ pub fn check(
                 errors: Vec::new(),
                 in_loop: 0,
                 spawn_joined: false,
+                closures: Vec::new(),
+                thread_values: Vec::new(),
+                thread_reads: Vec::new(),
                 loop_exits: Vec::new(),
                 locals: LocalTypes::default(),
                 literal_as: HashMap::new(),
@@ -3343,6 +3377,9 @@ pub fn check(
             errors.extend(ctx.errors);
             let rewrites = ctx.rewrites;
             let vec_reads = ctx.vec_reads;
+            closures.extend(ctx.closures);
+            thread_values.extend(ctx.thread_values);
+            let thread_reads = ctx.thread_reads;
             let locals = ctx.locals;
             checked.values.extend(locals.values.iter().map(|(k, t)| (*k, t.clone())));
             let requires_reports = std::mem::take(&mut pending_reports);
@@ -3389,9 +3426,16 @@ pub fn check(
             }
             checked.rewrites.extend(rewrites);
             checked.vec_reads.extend(vec_reads);
+            checked.thread_reads.extend(thread_reads);
             checked.reports.extend(pending_reports);
             checked.proved_bounds.extend(proved_bounds);
             checked.proved_arith.extend(proved_arith);
+        }
+    }
+
+    for v in &thread_values {
+        if let Some(problem) = hidden_from_threads(&v.ty, &checked, &closures, &mut Vec::new()) {
+            errors.push(CheckError { span: v.span, msg: format!("cannot give {} to a thread: {}", v.what, problem) });
         }
     }
 
@@ -3403,6 +3447,47 @@ pub fn check(
         Ok((checked, errors))
     } else {
         Err(errors)
+    }
+}
+
+/// Something that `spawn` gives to a thread, to be checked once every closure
+/// of the program is known.
+struct ThreadValue {
+    span: Span,
+    what: String,
+    ty: Type,
+}
+
+/// Storage is separated between threads by its type, so nothing may hide it.
+/// Says what does.
+fn hidden_from_threads(t: &Type, checked: &Checked, closures: &[(Type, Vec<Type>)], seen: &mut Vec<Type>) -> Option<String> {
+    if seen.contains(t) {
+        return None;
+    }
+    seen.push(t.clone());
+    match t {
+        Type::Ref(..) => Some("it holds a reference inside; capture the reference itself".to_string()),
+        Type::Array(x, _) => hidden_from_threads(x, checked, closures, seen),
+        Type::Tuple(ts) | Type::App(_, ts) => ts.iter().find_map(|t| hidden_from_threads(t, checked, closures, seen)),
+        Type::Named(n) => {
+            let fields = checked.structs.get(n).into_iter().flatten().map(|(_, t)| t);
+            let payloads = checked.enums.get(n).into_iter().flatten().flat_map(|(_, p)| p);
+            fields.chain(payloads).find_map(|t| hidden_from_threads(t, checked, closures, seen))
+        }
+        Type::Dyn(tr) => checked
+            .type_traits
+            .iter()
+            .filter(|(_, x)| x == tr)
+            .find_map(|(n, _)| hidden_from_threads(&Type::Named(n.clone()), checked, closures, seen)),
+        Type::Fn(..) => closures.iter().filter(|(sig, _)| sig == t).flat_map(|(_, captured)| captured).find_map(|c| {
+            let shares = type_contains(c, &checked.structs, &checked.enums, &|t| matches!(t, Type::App(..) | Type::Dyn(_)));
+            if shares || matches!(c, Type::Ref(_, true)) {
+                return Some(format!("a `{}` may hide a `{}` that others use too; write the closure in the `spawn` call", t, c));
+            }
+            let c = if let Type::Ref(x, _) = c { x } else { c };
+            hidden_from_threads(c, checked, closures, seen)
+        }),
+        _ => None,
     }
 }
 

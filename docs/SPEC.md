@@ -735,7 +735,10 @@ every read of `acc` is inside such a statement); and the body has no effects,
 no `break`/`continue`/`return`, no writes through an index or field of an outer
 variable (except disjoint element writes `a[i] = v`, where `a` is a `&mut`
 handle or `Buffer`, `i` is the induction variable and the only other accesses
-to `a` are reads of the same element `a[i]`), and no shadowing of outer names. `bound` must not depend on anything
+to `a` are reads of the same element `a[i]`; `buffer_set` and `buffer_get` count
+alike), no other use of outer storage than reading it, and no shadowing of outer
+names. A loop runs serially when, as it starts, a second handle leads to storage
+that it writes. `bound` must not depend on anything
 the loop writes. Each thread accumulates reductions privately and the results
 are combined in the original order-independent operator; `KRAIT_THREADS`
 overrides the thread count (default: online CPUs, capped at 64), and loops
@@ -783,8 +786,26 @@ waits for it. The C backend uses pthreads. The interpreter is single-threaded
 (Rust `Rc` values cannot cross threads), so it runs the closure immediately
 when `spawn` is called and `join` returns at once: for race-free programs the
 observable result is the same. Programs whose output depends on thread
-interleaving are not portable between the backends, and the checker does not
-prevent data races through shared heap handles - use disjoint data per thread.
+interleaving are not portable between the backends.
+
+Safe Krait has no data races. Variables follow the borrow rules: a `&mut` belongs
+to one thread, and nobody writes what is lent with `&`. Copies of a `Buffer` or
+`Vec` share their elements otherwise, but never with another thread:
+
+- What moves into a thread, or is lent to it with `&mut`, gets storage of its own
+  when the thread starts, if another handle leads to the same storage. Writes by
+  the thread do not show in older copies, nor the other way round.
+- What is lent with `&` is copied for the thread. The compiler leaves the copy out
+  when the storage has one handle, and the thread, and the code up to its `join`,
+  only read it: indexing, `len`, methods and functions that do no more than that.
+  Threads that read one large `Vec` then share it.
+- A function value whose type could hide shared storage or a `&mut` cannot be
+  given to a thread (`E_THREAD`); write the closure in the `spawn` call. Neither
+  can a struct that holds a reference.
+- `rand_i64` and the tables of `--memoize` are separate in each thread.
+
+What C code does with its own memory, or through a `Ptr`, is up to that code. Lines
+that threads print at the same time may mix.
 The `Thread` handle cannot be copied, and a thread that is never joined simply
 runs to completion (its runtime bookkeeping is freed by the thread itself).
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
@@ -842,7 +863,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   status 1. Codes are stable strings such as `E_MOVED_VALUE`,
   `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`, `E_BORROW`, `E_LITERAL_RANGE`,
   `E_UNKNOWN_NAME`, `E_DUPLICATE`, `E_ARITY`, `E_UNRESOLVED`, `E_LOAD`,
-  `E_MONO`, `E_IMMUTABLE`, `E_CANNOT_INFER`, `E_CONTRACT` (a precondition or
+  `E_MONO`, `E_IMMUTABLE`, `E_CANNOT_INFER`, `E_THREAD`, `E_CONTRACT` (a precondition or
   loop invariant that is false or may be); runtime errors use `E_RUNTIME_BOUNDS`, `E_RUNTIME_OVERFLOW`,
   `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_CONTRACT`, `E_RUNTIME_TYPE`,
   `E_RUNTIME_STACK`, `E_RUNTIME_UNSUPPORTED`. `--json` emits the same code in

@@ -1,0 +1,1 @@
+fn main() { let a = buffer_filled(4, 0); let f = || { buffer_set(a, 0, 1); }; let t = spawn(f); let u = spawn(|| { f(); }); join(t); join(u); }

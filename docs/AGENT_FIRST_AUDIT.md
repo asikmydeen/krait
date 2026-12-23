@@ -121,4 +121,4 @@ Universal correctness and leadership on every resource are unsuitable release cr
 | Proof evidence with stable IDs and an independent checker | open |
 | Typed core, validated transformations and native translation | open |
 | Reproducible build manifest, adapter manifests | open |
-| Data races on shared handles captured by threads | open |
+| Data races on shared handles captured by threads | done: storage is separated when a thread starts; `--parallel` no longer splits loops over storage with a second handle |

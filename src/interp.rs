@@ -74,6 +74,29 @@ impl PartialEq for ClosureData {
     }
 }
 
+impl Value {
+    /// A copy whose buffers are its own.
+    fn with_own_storage(&self) -> Value {
+        let all = |vs: &[Value]| vs.iter().map(Value::with_own_storage).collect::<Vec<_>>();
+        match self {
+            Value::Array(vs) => Value::Array(all(vs)),
+            Value::Tuple(vs) => Value::Tuple(all(vs)),
+            Value::Buffer(b) => Value::Buffer(Rc::new(RefCell::new(all(&b.borrow())))),
+            Value::Struct(s) => {
+                let mut s = s.clone();
+                s.fields.iter_mut().for_each(|f| f.1 = f.1.with_own_storage());
+                Value::Struct(s)
+            }
+            Value::Enum(e) => {
+                let mut e = e.clone();
+                e.payload = all(&e.payload);
+                Value::Enum(e)
+            }
+            v => v.clone(),
+        }
+    }
+}
+
 impl Clone for Value {
     #[inline]
     fn clone(&self) -> Value {
@@ -554,6 +577,8 @@ pub struct Interp<'a> {
     /// the expression. See `freeze`.
     frozen: Vec<(usize, Value)>,
     next_thread: i64,
+    /// See `Checked::thread_reads`.
+    thread_reads: std::collections::HashSet<(usize, String)>,
     /// Reusable call environments: one allocation per depth instead of per call.
     env_pool: Vec<Env<'a>>,
     /// Which parameters of each function are references.
@@ -608,6 +633,7 @@ impl<'a> Interp<'a> {
             jump: None,
             frozen: Vec::new(),
             next_thread: 0,
+            thread_reads: checked.thread_reads.clone(),
             env_pool: Vec::new(),
             ref_params,
             out,
@@ -1172,7 +1198,23 @@ impl<'a> Interp<'a> {
                     // The interpreter is single-threaded: the closure runs now,
                     // which is observationally the same as a thread that is
                     // joined before anything else is observed.
-                    let f = self.eval(&args[0], env)?;
+                    let mut f = self.eval(&args[0], env)?;
+                    if let (Value::Closure(c), ExprKind::Closure(_)) = (&f, &args[0].kind) {
+                        // The thread gets storage that no other handle leads to.
+                        let mut c = (**c).clone();
+                        for (name, v) in &mut c.captured {
+                            *v = match &*v {
+                                Value::Ref(cell) if !self.thread_reads.contains(&(&args[0] as *const Expr as usize, name.clone())) => {
+                                    let own = cell.borrow().with_own_storage();
+                                    *cell.borrow_mut() = own;
+                                    continue;
+                                }
+                                Value::Ref(cell) => Value::Ref(Rc::new(RefCell::new(cell.borrow().with_own_storage()))),
+                                v => v.with_own_storage(),
+                            };
+                        }
+                        f = Value::Closure(Rc::new(c));
+                    }
                     self.invoke_closure(f, &[], env, e.span)?;
                     self.next_thread += 1;
                     return Ok(Value::Thread(self.next_thread));
