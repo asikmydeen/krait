@@ -684,7 +684,7 @@ def main():
         with open(path, "w") as f:
             f.write(src)
 
-        icode, iout = run([BIN, "run", path])
+        icode, iout = run([BIN, "run", "--interp", path])
         # Integer arithmetic can overflow: both sides must agree on that too,
         # but a program that traps is less interesting, so count it separately.
         bcode, _ = run([BIN, "build", path, "-o", exe])

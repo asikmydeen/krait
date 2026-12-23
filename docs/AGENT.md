@@ -5,7 +5,7 @@ For anyone (or any model) about to write Krait. `krait guide` prints this page.
 ## Loop
 
     krait check f.kr --json     one JSON object per problem: file, line, col, code, message, hint
-    krait run f.kr              run in the interpreter
+    krait run f.kr --json       run it: native code, built once and cached; errors as JSON
     krait build f.kr -o f       native binary, same behaviour
     krait build f.kr --lib      shared library + C header + Python module
     krait test f.kr --json      run every `fn test_*()`

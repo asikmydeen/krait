@@ -18,6 +18,7 @@ krait/
     check.rs            type checker, ownership/move checker, borrow checker, contracts
     range.rs            interval analysis + linear prover (contracts, bounds, arithmetic)
     interp.rs           tree-walking interpreter (reference semantics)
+    cache.rs            compiled programs kept for `krait run`
     codegen_c.rs        C11 backend, runtime, optimizations (memoize, parallel)
     fmt.rs              formatter (`krait fmt`)
     docgen.rs           Markdown docs from doc comments (`krait doc`)
@@ -88,8 +89,8 @@ monomorphic Program
       │            contracts; calls range::analyze() per function
       ▼
 Checked + Program
-      ├── interp.rs  (krait run)       reference semantics
-      └── codegen_c.rs (krait build)   C11 source -> cc -> native binary
+      ├── interp.rs  (krait run --interp)   reference semantics
+      └── codegen_c.rs (krait build, krait run)   C11 source -> cc -> native binary
 ```
 
 `main.rs` coordinates this in `analyze_inner(file, source, need_main)`; `fmt`,
@@ -394,14 +395,14 @@ test in `tests/pass/` with its `.out`.
 
 1. Edit the relevant file in `std/` (e.g. `std/vec.kr`) - it is ordinary Krait code.
 2. Add an example or a `tests/pass/*.kr` program using it, and record its output:
-   `./target/release/krait run tests/pass/my_test.kr > tests/pass/my_test.out`.
+   `./target/release/krait run --interp tests/pass/my_test.kr > tests/pass/my_test.out`.
 3. Add it to `docs/STDLIB.md` and `docs/GUIDE.md`.
 4. The suite automatically builds every pass test with both backends.
 
 ### Adding a test
 
 - **Positive**: `tests/pass/name.kr` plus `tests/pass/name.out` with the exact
-  expected stdout (create with `krait run tests/pass/name.kr > tests/pass/name.out`).
+  expected stdout (create with `krait run --interp tests/pass/name.kr > tests/pass/name.out`).
 - **Compile error**: `tests/fail/name.kr` (any input that must fail to compile).
 - **Run-time error**: `tests/runtime_fail/name.kr` (must exit 2).
 - **Native-only** (C library, pointers, threads with nondeterminism): `tests/native/name.kr`
@@ -444,7 +445,8 @@ must fail compilation; `tests/runtime_fail/*.kr` must exit 2; multi-file modules
 `KRAIT_PATH`; manifest `[link]` libraries; path dependencies; every pass program
 rebuilt with the C backend and diffed against the interpreter; every native test
 built/run and rejected by the interpreter; watch daemon; guide snippets; random
-differential fuzzing (short run); `stdin_read_all`; `krait test` runner;
+differential fuzzing (short run); the cached `krait run` (reuse, edits, damaged
+entries, races, missing compiler); `stdin_read_all`; `krait test` runner;
 exit-status parity; prover soundness fuzzing (short run); formatter idempotence
 and behaviour preservation; loop invariants; proof explanations and JSON schema;
 linear/integer proving with negative checks; modular preconditions; bounds/overflow

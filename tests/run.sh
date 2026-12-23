@@ -18,11 +18,12 @@ fail=0
 total=0
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+export KRAIT_CACHE="$TMP/cache"
 
 for f in tests/pass/*.kr; do
     total=$((total + 1))
     expected="${f%.kr}.out"
-    actual=$("$BIN" run "$f" 2>&1)
+    actual=$("$BIN" run --interp "$f" 2>&1)
     if [ "$actual" != "$(cat "$expected")" ]; then
         echo "FAIL (wrong output): $f"
         diff <(printf '%s\n' "$actual") "$expected" | sed 's/^/    /'
@@ -32,7 +33,7 @@ done
 
 for f in tests/fail/*.kr; do
     total=$((total + 1))
-    if "$BIN" run "$f" >/dev/null 2>&1; then
+    if "$BIN" run --interp "$f" >/dev/null 2>&1; then
         echo "FAIL (compiled but should not): $f"
         fail=$((fail + 1))
     fi
@@ -40,7 +41,7 @@ done
 
 for f in tests/runtime_fail/*.kr; do
     total=$((total + 1))
-    "$BIN" run "$f" >/dev/null 2>&1
+    "$BIN" run --interp "$f" >/dev/null 2>&1
     code=$?
     if [ "$code" -ne 2 ]; then
         echo "FAIL (expected runtime failure, exit 2, got $code): $f"
@@ -52,7 +53,7 @@ done
 # backend agrees with the interpreter.
 if [ -f tests/modules/main.kr ]; then
     total=$((total + 1))
-    actual=$("$BIN" run tests/modules/main.kr 2>&1)
+    actual=$("$BIN" run --interp tests/modules/main.kr 2>&1)
     if [ "$actual" != "$(cat tests/modules/expected.out)" ]; then
         echo "FAIL (modules output)"
         diff <(printf '%s\n' "$actual") tests/modules/expected.out | sed 's/^/    /'
@@ -65,7 +66,7 @@ total=$((total + 1))
 ABS_BIN="$PWD/target/release/krait"
 ROOT_DIR="$PWD"
 printf 'mod std;\n\nfn main() {\n    let parts = str_from("a,b,c").split(",");\n    println(parts.len());\n}\n' > "$TMP/path_prog.kr"
-out=$(cd "$TMP" && KRAIT_PATH="$ROOT_DIR" "$ABS_BIN" run path_prog.kr 2>&1)
+out=$(cd "$TMP" && KRAIT_PATH="$ROOT_DIR" "$ABS_BIN" run --interp path_prog.kr 2>&1)
 if [ "$out" != "3" ]; then
     echo "FAIL (KRAIT_PATH): $out"
     fail=$((fail + 1))
@@ -86,7 +87,7 @@ fi
 # Path dependencies from krait.toml, on both backends.
 if [ -f tests/packages/app/src/main.kr ]; then
     total=$((total + 1))
-    actual=$("$BIN" run tests/packages/app/src/main.kr 2>&1)
+    actual=$("$BIN" run --interp tests/packages/app/src/main.kr 2>&1)
     if [ "$actual" != "21" ]; then
         echo "FAIL (path dependency, interpreter): $actual"
         fail=$((fail + 1))
@@ -110,7 +111,7 @@ if command -v cc >/dev/null 2>&1; then
             fail=$((fail + 1))
             continue
         fi
-        interp=$("$BIN" run "$f" 2>&1)
+        interp=$("$BIN" run --interp "$f" 2>&1)
         native=$("$TMP/$name" 2>&1)
         if [ "$interp" != "$native" ]; then
             echo "FAIL (backends disagree): $f"
@@ -127,7 +128,7 @@ if command -v cc >/dev/null 2>&1; then
             fail=$((fail + 1))
             continue
         fi
-        interp=$("$BIN" run "$f" 2>&1)
+        interp=$("$BIN" run --interp "$f" 2>&1)
         native=$("$TMP/$name" 2>&1)
         if [ "$interp" != "$native" ]; then
             echo "FAIL (parallel build disagrees): $f"
@@ -214,7 +215,7 @@ for f in tests/native/*.kr; do
         fail=$((fail + 1))
     fi
     total=$((total + 1))
-    "$BIN" run "$f" >/dev/null 2>&1
+    "$BIN" run --interp "$f" >/dev/null 2>&1
     code=$?
     if [ "$code" -ne 2 ]; then
         echo "FAIL (interpreter should reject native-only program with exit 2, got $code): $f"
@@ -262,7 +263,7 @@ fi
 # stdin_read_all with piped input, on both backends.
 total=$((total + 1))
 printf 'fn main() {\n    let input = stdin_read_all();\n    println(str_len(input));\n}\n' > "$TMP/stdin.kr"
-a=$(printf 'hello world' | "$BIN" run "$TMP/stdin.kr" 2>&1)
+a=$(printf 'hello world' | "$BIN" run --interp "$TMP/stdin.kr" 2>&1)
 "$BIN" build "$TMP/stdin.kr" -o "$TMP/stdin_bin" >/dev/null 2>&1
 b=$(printf 'hello world' | "$TMP/stdin_bin" 2>&1)
 if [ "$a" != "11" ] || [ "$b" != "11" ]; then
@@ -304,7 +305,7 @@ fi
 # in both the interpreter and a native build.
 total=$((total + 1))
 printf 'fn main() -> i64 {\n    return 3;\n}\n' > "$TMP/exit3.kr"
-"$BIN" run "$TMP/exit3.kr" >/dev/null 2>&1
+"$BIN" run --interp "$TMP/exit3.kr" >/dev/null 2>&1
 icode=$?
 "$BIN" build "$TMP/exit3.kr" -o "$TMP/exit3" >/dev/null 2>&1
 "$TMP/exit3" >/dev/null 2>&1
@@ -337,8 +338,8 @@ for f in tests/pass/*.kr examples/*.kr; do
         fail=$((fail + 1))
         continue
     fi
-    before=$("$BIN" run "$f" 2>&1)
-    after=$("$BIN" run "$TMP/fmt_a.kr" 2>&1)
+    before=$("$BIN" run --interp "$f" 2>&1)
+    after=$("$BIN" run --interp "$TMP/fmt_a.kr" 2>&1)
     if [ "$before" != "$after" ]; then
         echo "FAIL (fmt changed behaviour): $f"
         diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed 's/^/    /'
@@ -358,7 +359,7 @@ if [ "$with_inv" -ne 1 ] || [ "$without_inv" -ne 0 ] || [ "$false_proved" -ne 0 
 fi
 for f in tests/fail/invariant_entry.kr tests/fail/invariant_preserve.kr; do
     total=$((total + 1))
-    if "$BIN" run "$f" >/dev/null 2>&1; then
+    if "$BIN" run --interp "$f" >/dev/null 2>&1; then
         echo "FAIL (invariant should be rejected): $f"
         fail=$((fail + 1))
     fi
@@ -759,6 +760,77 @@ if command -v cc >/dev/null 2>&1; then
         fi
     fi
 fi
+
+# `krait run` on native code: built once, then reused. It must behave exactly
+# like the interpreter, down to the text of runtime errors.
+check() { # name, expected, actual
+    total=$((total + 1))
+    if [ "$2" != "$3" ]; then
+        echo "FAIL (cached run: $1)"
+        diff <(printf '%s\n' "$2") <(printf '%s\n' "$3") | head -10 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+}
+entries() { find "$KRAIT_CACHE" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' '; }
+if command -v cc >/dev/null 2>&1; then
+    for f in tests/pass/*.kr; do
+        check "$f, first" "$(cat "${f%.kr}.out")" "$("$BIN" run "$f" 2>&1)"
+        check "$f, again" "$(cat "${f%.kr}.out")" "$("$BIN" run "$f" 2>&1)"
+    done
+    for f in tests/runtime_fail/*.kr; do
+        # Only the interpreter knows which call used up the stack.
+        [ "$(basename "$f")" = stack_overflow.kr ] && continue
+        for j in "" --json; do
+            check "$f $j" "$("$BIN" run --interp $j "$f" 2>&1; echo $?)" "$("$BIN" run $j "$f" 2>&1; echo $?)"
+        done
+    done
+    check "stack overflow" "2" "$("$BIN" run tests/runtime_fail/stack_overflow.kr >/dev/null 2>&1; echo $?)"
+
+    KRAIT_CACHE="$TMP/cache2"
+    printf 'fn main() -> i64 {\n    println(arg(0), arg(1), stdin_read_all());\n    return 7;\n}\n' > "$TMP/a.kr"
+    want="$TMP/a.kr one two
+7"
+    check "arguments, stdin, status" "$want" "$(printf two | "$BIN" run "$TMP/a.kr" one; echo $?)"
+    check "one entry" 1 "$(entries)"
+    # A second run must not need the compiler any more.
+    printf '#!/bin/sh\necho called >> "%s/cc.log"\nexec cc "$@"\n' "$TMP" > "$TMP/mycc"
+    chmod +x "$TMP/mycc"
+    printf two | CC="$TMP/mycc" "$BIN" run "$TMP/a.kr" one >/dev/null
+    printf two | CC="$TMP/mycc" "$BIN" run "$TMP/a.kr" one >/dev/null
+    check "compiler called once" 1 "$(wc -l < "$TMP/cc.log" | tr -d ' ')"
+    # An edit, also in a module, is a new program.
+    mkdir -p "$TMP/edit"
+    printf 'mod m;\nfn main() { println(m::f()); }\n' > "$TMP/edit/main.kr"
+    printf 'fn f() -> i64 { return 1; }\n' > "$TMP/edit/m.kr"
+    a=$("$BIN" run "$TMP/edit/main.kr" 2>&1)
+    printf 'fn f() -> i64 { return 2; }\n' > "$TMP/edit/m.kr"
+    check "edited module" "1 2" "$a $("$BIN" run "$TMP/edit/main.kr" 2>&1)"
+    # An entry whose source does not match is replaced, not run.
+    for d in "$KRAIT_CACHE"/*/; do echo damaged > "$d/program.c"; printf '#!/bin/sh\necho wrong\n' > "$d/program"; done
+    check "damaged entry" 2 "$("$BIN" run "$TMP/edit/main.kr" 2>&1)"
+    # Many first runs at once.
+    KRAIT_CACHE="$TMP/cache3"
+    for i in 1 2 3 4 5 6 7 8 9 10; do "$BIN" run "$TMP/edit/main.kr" > "$TMP/race$i" 2>&1 & done
+    wait
+    check "ten at once" "10" "$(cat "$TMP"/race* | grep -cx 2)"
+    check "ten at once, entries" 1 "$(entries)"
+    # Large local arrays and deep recursion work as in the interpreter.
+    printf 'fn f(n: i64) -> i64 { let a = [n; 60]; if n == 0 { return 0; } return f(n - 1) + a[3] - a[2] + 1; }\nfn main() { let mut a = [0; 2000000]; a[1999999] = f(19000); println(a[1999999]); }\n' > "$TMP/big.kr"
+    check "big stack" 19000 "$("$BIN" run "$TMP/big.kr" 2>&1)"
+    # --no-check drops contracts only: bounds that a contract proved are back.
+    printf 'fn at(a: &[i64; 4], x: i64) -> i64 requires { x >= 0 && x < 4 } { return a[x]; }\nfn main() { let a = [1, 2, 3, 4]; println(at(&a, arg_count() + 8)); }\n' > "$TMP/nc.kr"
+    check "--no-check" "$("$BIN" run --interp --no-check "$TMP/nc.kr" 2>&1)" "$("$BIN" run --no-check "$TMP/nc.kr" 2>&1)"
+fi
+# Without a compiler the interpreter takes over silently; with a broken one, or
+# no place for the cache, it says so.
+printf 'fn main() { println(5); }\n' > "$TMP/five.kr"
+check "no compiler" 5 "$(CC=/nonexistent/cc "$BIN" run "$TMP/five.kr" 2>&1)"
+check "broken compiler" "5 1" "$(CC=/usr/bin/false "$BIN" run "$TMP/five.kr" 2>"$TMP/note") $(grep -c 'note: using the interpreter' "$TMP/note")"
+if command -v cc >/dev/null 2>&1; then
+    check "no cache directory" "5 1" "$(KRAIT_CACHE=/dev/null/x "$BIN" run "$TMP/five.kr" 2>"$TMP/note") $(grep -c 'note: using the interpreter' "$TMP/note")"
+fi
+printf 'extern fn nowhere_to_be_found(x: i64) -> i64;\nfn main() { println(1); println(nowhere_to_be_found(1)); }\n' > "$TMP/ext.kr"
+check "native-only program that does not link" 1 "$(CC=/usr/bin/false "$BIN" run "$TMP/ext.kr" 2>/dev/null; echo $?)"
 
 echo "$((total - fail))/$total tests passed"
 [ "$fail" -eq 0 ]

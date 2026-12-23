@@ -2,6 +2,8 @@
 
 mod ast;
 mod bind;
+#[cfg(unix)]
+mod cache;
 mod check;
 mod codegen_c;
 mod docgen;
@@ -32,7 +34,8 @@ usage:
   krait guide                             print the language on one page
   krait version                           print the version
   krait new <dir>                       create a package (krait.toml + src/main.kr)
-  krait run [<file.kr>] [--no-check] [--stats]
+  krait run [<file.kr>] [--no-check] [--json] [--link <lib>] [--cc-flags \"<flags>\"]
+                    [--interp] [--stats]   (either one uses the interpreter)
   krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
                     [--memoize] [--parallel] [--link <lib>]
@@ -260,7 +263,8 @@ fn main() -> ExitCode {
         return watch_check(&file, json, max_checks);
     }
 
-    let Compiled { program, checked } = match compile_as(&file, json, cmd != "test" && !flags.iter().any(|f| f == "--lib")) {
+    #[allow(unused_mut)]
+    let Compiled { program, mut checked } = match compile_as(&file, json, cmd != "test" && !flags.iter().any(|f| f == "--lib")) {
         Ok(c) => c,
         Err(code) => return code,
     };
@@ -454,6 +458,7 @@ fn main() -> ExitCode {
                 memoize,
                 parallel,
                 library: exports_c,
+                run: None,
             };
             let c_src = match codegen_c::generate(&program, &checked, opts) {
                 Ok(src) => src,
@@ -475,21 +480,7 @@ fn main() -> ExitCode {
             let native = flags.iter().any(|f| f == "--native");
             let lto = flags.iter().any(|f| f == "--lto");
             let extra = flag_value(&args, "--cc-flags").unwrap_or_default();
-            let mut links: Vec<String> = manifest::find(std::path::Path::new(&file))
-                .and_then(|p| manifest::load(&p).ok())
-                .map(|m| m.links)
-                .unwrap_or_default();
-            let mut li = 0;
-            while li < args.len() {
-                if args[li] == "--link" {
-                    if let Some(v) = args.get(li + 1) {
-                        links.push(v.clone());
-                        li += 2;
-                        continue;
-                    }
-                }
-                li += 1;
-            }
+            let links = link_libs(&file, &args);
             let mut cmd = std::process::Command::new(&cc);
             cmd.args(["-std=c11", "-Wno-parentheses-equality", &format!("-O{}", opt_level), "-o", &out_path, &c_path, "-lm"]);
             if native {
@@ -573,7 +564,18 @@ fn main() -> ExitCode {
             let opts = RunOptions { check_contracts: !no_check, ..RunOptions::default() };
             let start = Instant::now();
             // Program arguments: the script name first, like a native argv.
-            let program_args: Vec<String> = positional.clone();
+            let program_args: Vec<String> = if positional.is_empty() { vec![file.clone()] } else { positional.clone() };
+            #[cfg(unix)]
+            if !stats && !flags.iter().any(|f| f == "--interp") {
+                if no_check {
+                    // Proofs may rest on contracts that nothing checks now.
+                    checked.proved_bounds.clear();
+                    checked.proved_arith.clear();
+                }
+                if let Some(code) = run_native(&file, &args, &program_args, &program, &checked) {
+                    return code;
+                }
+            }
             // Big stack: the tree-walking interpreter recurses on Krait calls.
             let handle = std::thread::Builder::new()
                 .stack_size(512 * 1024 * 1024)
@@ -608,7 +610,7 @@ fn main() -> ExitCode {
                 }
                 Ok((Err(e), _)) => {
                     if json {
-                        emit(true, &e.span.file_name(&file), e.span.line, e.span.col, "runtime", &format!("{}: {}", e.fn_name, e.msg));
+                        emit_as(runtime_code(&e.kind), true, &e.span.file_name(&file), e.span.line, e.span.col, "runtime", &format!("{}: {}", e.fn_name, e.msg));
                     } else {
                         print_runtime_error(&file, &e);
                     }
@@ -651,6 +653,55 @@ fn new_package(dir: &str) -> ExitCode {
     }
     println!("created package `{}` in {}", name, dir);
     ExitCode::SUCCESS
+}
+
+/// Libraries from the package manifest and from `--link`.
+fn link_libs(file: &str, args: &[String]) -> Vec<String> {
+    let mut links: Vec<String> = manifest::find(std::path::Path::new(file))
+        .and_then(|p| manifest::load(&p).ok())
+        .map(|m| m.links)
+        .unwrap_or_default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--link" {
+            links.extend(it.next().cloned());
+        }
+    }
+    links
+}
+
+/// Runs the program as native code, replacing this process. Returns when it
+/// has to be interpreted instead, or with the exit status of a program that
+/// can only run natively and did not build.
+#[cfg(unix)]
+fn run_native(file: &str, args: &[String], program_args: &[String], program: &ast::Program, checked: &check::Checked) -> Option<ExitCode> {
+    let opts = codegen_c::COptions {
+        check_contracts: !args.iter().any(|a| a == "--no-check"),
+        source_name: file.to_string(),
+        run: Some(args.iter().any(|a| a == "--json")),
+        ..Default::default()
+    };
+    let c = codegen_c::generate(program, checked, opts).ok()?;
+    let build = cache::Build {
+        c: &c,
+        cc_flags: flag_value(args, "--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect(),
+        links: link_libs(file, args),
+    };
+    let problem = match cache::executable(&build) {
+        Ok(exe) => format!("cannot start {}: {}", exe.display(), cache::exec(&exe, program_args)),
+        Err(cache::Missing::Compiler) => return None,
+        Err(cache::Missing::Failed(msg)) => msg,
+    };
+    let only_native = program.items.iter().any(|i| {
+        matches!(i, ast::Item::Fn(f) if f.is_extern && !interp::knows_extern(f.c_symbol.as_deref().unwrap_or(&f.name)))
+    });
+    if only_native {
+        eprintln!("error: {}", problem);
+        return Some(ExitCode::from(1));
+    }
+    let short: Vec<&str> = problem.lines().take(3).collect();
+    eprintln!("note: using the interpreter: {}", short.join("\n"));
+    None
 }
 
 fn flag_value(args: &[String], flag: &str) -> Option<String> {
@@ -718,7 +769,10 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
 }
 
 fn emit(json: bool, file: &str, line: usize, col: usize, phase: &str, msg: &str) {
-    let code = diagnostic_code(phase, msg);
+    emit_as(diagnostic_code(phase, msg), json, file, line, col, phase, msg);
+}
+
+fn emit_as(code: &str, json: bool, file: &str, line: usize, col: usize, phase: &str, msg: &str) {
     if json {
         println!(
             "{{\"file\":{},\"line\":{},\"col\":{},\"phase\":{},\"code\":{},\"message\":{}{}}}",
@@ -779,6 +833,18 @@ fn json_str(s: &str) -> String {
     out
 }
 
+fn runtime_code(kind: &ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::Type => "E_RUNTIME_TYPE",
+        ErrorKind::Bounds => "E_RUNTIME_BOUNDS",
+        ErrorKind::DivZero => "E_RUNTIME_DIV_ZERO",
+        ErrorKind::Overflow => "E_RUNTIME_OVERFLOW",
+        ErrorKind::Contract => "E_RUNTIME_CONTRACT",
+        ErrorKind::StackOverflow => "E_RUNTIME_STACK",
+        ErrorKind::Unsupported => "E_RUNTIME_UNSUPPORTED",
+    }
+}
+
 fn print_runtime_error(file: &str, e: &RuntimeError) {
     let file = &e.span.file_name(file);
     let kind = match e.kind {
@@ -790,15 +856,7 @@ fn print_runtime_error(file: &str, e: &RuntimeError) {
         ErrorKind::StackOverflow => "stack",
         ErrorKind::Unsupported => "unsupported",
     };
-    let code = match e.kind {
-        ErrorKind::Type => "E_RUNTIME_TYPE",
-        ErrorKind::Bounds => "E_RUNTIME_BOUNDS",
-        ErrorKind::DivZero => "E_RUNTIME_DIV_ZERO",
-        ErrorKind::Overflow => "E_RUNTIME_OVERFLOW",
-        ErrorKind::Contract => "E_RUNTIME_CONTRACT",
-        ErrorKind::StackOverflow => "E_RUNTIME_STACK",
-        ErrorKind::Unsupported => "E_RUNTIME_UNSUPPORTED",
-    };
+    let code = runtime_code(&e.kind);
     eprintln!(
         "runtime error[{}] ({}) in `{}`: {}\n  --> {}:{}:{}",
         code, kind, e.fn_name, e.msg, file, e.span.line, e.span.col

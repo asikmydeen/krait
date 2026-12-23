@@ -5,7 +5,7 @@ pub fn is_vec_name(name: &str) -> bool {
     name.rsplit("::").next() == Some("Vec")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Span {
     pub line: usize,
     pub col: usize,
@@ -19,9 +19,15 @@ impl Span {
         Span { line, col, file: 0 }
     }
 
-    /// Line and file in one integer, the form native code reports errors with.
+    /// The span's index in the table of places generated C carries, which is
+    /// how native code reports errors. 0 is "no place".
     pub fn code(&self) -> usize {
-        self.line.min(LINE_MASK) | (self.file as usize) << LINE_BITS
+        let mut sites = SITES.lock().unwrap_or_else(|e| e.into_inner());
+        let (known, list) = &mut *sites;
+        *known.entry(*self).or_insert_with(|| {
+            list.push(*self);
+            list.len()
+        })
     }
 
     /// The path of the span's file; `root` for the starting file.
@@ -30,9 +36,13 @@ impl Span {
     }
 }
 
-/// Bits of `Span::code` that hold the line.
-pub const LINE_BITS: usize = 20;
-const LINE_MASK: usize = (1 << LINE_BITS) - 1;
+type Sites = (std::collections::BTreeMap<Span, usize>, Vec<Span>);
+static SITES: std::sync::Mutex<Sites> = std::sync::Mutex::new((std::collections::BTreeMap::new(), Vec::new()));
+
+/// Every span whose `code` was taken; code `i` is entry `i - 1`.
+pub fn sites() -> Vec<Span> {
+    SITES.lock().unwrap_or_else(|e| e.into_inner()).1.clone()
+}
 
 static FILES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 

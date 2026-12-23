@@ -324,6 +324,15 @@ pub fn render_format(tmpl: &str, args: &[String]) -> Result<String, String> {
 
 /// The interpreter can stand in for a subset of libc math so FFI programs
 /// stay testable without a C toolchain. Anything else is native-only.
+#[cfg(unix)]
+/// Whether `call_extern` has an implementation of this C function.
+pub fn knows_extern(symbol: &str) -> bool {
+    matches!(
+        symbol,
+        "atan2" | "hypot" | "cbrt" | "exp" | "log" | "log10" | "ceil" | "round" | "trunc" | "fmod" | "copysign" | "fmin" | "fmax" | "atoi"
+    )
+}
+
 fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
     let num = |i: usize| -> Option<f64> {
         match args.get(i) {
@@ -670,17 +679,17 @@ impl<'a> Interp<'a> {
                 let v = self.eval(c, &mut env)?;
                 if v.truthy() != Some(true) {
                     self.depth -= 1;
-                    self.fn_stack.pop();
-                    return Err(self.err(
+                    let e = self.err(
                         c.span,
                         ErrorKind::Contract,
                         format!(
-                            "precondition violated in `{}`: requires {{ {} }} (evaluated to {})",
+                            "precondition violated in `{}`: requires {{ {} }}",
                             name,
-                            crate::check::expr_source(c),
-                            v.render()
+                            crate::check::expr_source(c)
                         ),
-                    ));
+                    );
+                    self.fn_stack.pop();
+                    return Err(e);
                 }
             }
         }
@@ -704,17 +713,17 @@ impl<'a> Interp<'a> {
                 env.rewind(mark);
                 if v.truthy() != Some(true) {
                     self.depth -= 1;
-                    self.fn_stack.pop();
-                    return Err(self.err(
+                    let e = self.err(
                         c.span,
                         ErrorKind::Contract,
                         format!(
-                            "postcondition violated in `{}`: ensures {{ {} }} (evaluated to {})",
+                            "postcondition violated in `{}`: ensures {{ {} }}",
                             name,
-                            crate::check::expr_source(c),
-                            v.render()
+                            crate::check::expr_source(c)
                         ),
-                    ));
+                    );
+                    self.fn_stack.pop();
+                    return Err(e);
                 }
             }
         }

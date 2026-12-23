@@ -672,7 +672,9 @@ not prevent data races.
 
 ## Backends and errors
 
-- `krait run` uses the interpreter (the reference semantics).
+- `krait run` compiles the program once and reuses the binary; `--interp` uses
+  the interpreter (the reference semantics), as does a machine without a C
+  compiler.
 - `krait build` emits C11 and compiles it with `cc` (`--target`, `--opt-level`,
   `--native`, `--lto`, `--memoize`, `--parallel` are available).
 - `krait check --json` prints machine-readable diagnostics; runtime errors and

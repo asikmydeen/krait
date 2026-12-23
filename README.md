@@ -46,7 +46,7 @@ See [docs/INSTALL.md](docs/INSTALL.md) for every option (`--dir`, `--version`,
 
 ```sh
 cargo build --release
-./target/release/krait run tests/pass/features.kr              # interpreter (reference semantics)
+./target/release/krait run tests/pass/features.kr              # run it (cached native build; --interp interprets)
 ./target/release/krait build tests/pass/features.kr -o /tmp/features   # native via C
 ./target/release/krait contracts tests/pass/features.kr        # what is proved vs checked
 ./target/release/krait check tests/pass/features.kr            # type/borrow/contract check
@@ -68,7 +68,8 @@ cargo build --release
 - **Heap memory**: reference-counted, deterministically dropped at scope exit,
   on assignment and on return, including expression temporaries.
 - **Backends**: a tree-walking interpreter (the reference semantics) and a C11
-  code generator producing native binaries. Both must print identical output;
+  code generator producing native binaries. `krait run` builds a program once
+  and reuses the binary until its source changes. Both must print identical output;
   ~1000+ random programs are fuzzed against each other.
 - **Optimizations**: bounds-check and overflow-check elimination from proved
   ranges; `--memoize` (purity-driven memoization of recursive functions) and
@@ -130,9 +131,9 @@ python3 tests/prove_fuzz.py --runs 100   # prover soundness fuzzing
 python3 tests/state_fuzz.py --runs 1000  # loops, borrows, casts: interpreter against sanitized native code
 ```
 
-Latest snapshot: `tests/run.sh` passes 467 checks, the Linux container check
-matches 87/87 programs, the differential fuzzer agrees, the leak and sanitizer
-sweeps are clean (83/83 leak-free, 82/82 ASan+UBSan), and the native build is
+Latest snapshot: `tests/run.sh` passes 675 checks, the Linux container check
+matches 88/88 programs, the differential fuzzer agrees, the leak and sanitizer
+sweeps are clean (84/84 leak-free, 83/83 ASan+UBSan), and the native build is
 at hand-written C `-O2` parity (1.0x) with the default checked build except
 `fib` at 1.4-1.6x, and faster than C with `--memoize --parallel` (0.1x `fib`, 0.4x
 `mandelbrot`). `krait check` takes about 2.5 ms.

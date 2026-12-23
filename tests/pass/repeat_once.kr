@@ -1,0 +1,27 @@
+// The value of a repeat literal is evaluated once and copied into every slot.
+struct Point { x: i64, name: String }
+
+fn noisy(n: i64) -> i64 {
+    println("noisy");
+    return n;
+}
+
+fn main() {
+    let a = [noisy(7); 3];
+    println(a);
+    let s = str_from("s");
+    let names = [s; 2];
+    println(names[0], names[1]);
+    let fresh = [str_from("t"); 2];
+    println(fresh[0], fresh[1]);
+    let points = [Point { x: 1, name: str_from("p") }; 3];
+    println(points[2].name, points[2].x);
+    let grid = [[noisy(1); 2]; 2];
+    println(grid);
+    let small: [u8; 3] = [200; 3];
+    println(small);
+    let reals: [f64; 2] = [1; 2];
+    println(reals);
+    let big = [true; 3000000];
+    println(big[2999999]);
+}

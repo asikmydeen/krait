@@ -23,6 +23,9 @@ pub struct COptions {
     /// Appended for a library, which also has no `main` and hands runtime
     /// errors to its caller.
     pub library: Option<String>,
+    /// Built for `krait run`, whose errors show the source line; `Some(true)`
+    /// prints them as JSON.
+    pub run: Option<bool>,
 }
 
 impl Default for COptions {
@@ -34,6 +37,7 @@ impl Default for COptions {
             memoize: false,
             parallel: false,
             library: None,
+            run: None,
         }
     }
 }
@@ -416,17 +420,38 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     out.push('\n');
     out.push_str(&gen.protos);
     out.push('\n');
-    match gen.main_ret {
-        _ if gen.opts.library.is_some() => {}
-        Type::Unit => out.push_str(
-            "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; krait_stack_guard(); krait_f_main(); return 0; }\n",
-        ),
-        Type::I64 | Type::I32 | Type::I8 | Type::I16 | Type::IntLit => out.push_str(
-            "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; krait_stack_guard(); return (int)krait_f_main(); }\n",
-        ),
-        _ => out.push_str(
-            "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; krait_stack_guard(); krait_f_main(); return 0; }\n",
-        ),
+    // `krait run` gives the program a stack of its own: the interpreter allows
+    // deep recursion and large local arrays, and the system's main stack is
+    // small. C libraries may insist on the main thread, so programs that call
+    // them stay on it.
+    let own_stack = gen.opts.run.is_some() && !program.items.iter().any(|i| matches!(i, Item::Fn(f) if f.is_extern));
+    let call = match gen.main_ret {
+        Type::I64 | Type::I32 | Type::I8 | Type::I16 | Type::IntLit => "return (int)krait_f_main();",
+        _ => "krait_f_main(); return 0;",
+    };
+    if gen.opts.library.is_none() {
+        // Not inlined: its locals may need more stack than `main` has, and the
+        // stack guard has to be up first.
+        let _ = writeln!(out, "__attribute__((noinline)) static int krait_main(void) {{ {} }}", call);
+    }
+    if gen.opts.library.is_some() {
+    } else if own_stack {
+        let _ = writeln!(
+            out,
+            "#include <pthread.h>\n\
+             #define KRAIT_RUN_STACK ((size_t)256 << 20)\n\
+             static void* krait_main_thread(void* code) {{ krait_stack_guard(KRAIT_RUN_STACK); *(int*)code = krait_main(); return NULL; }}\n\
+             int main(int argc, char** argv) {{\n\
+             \x20   krait_argc = argc; krait_argv = argv;\n\
+             \x20   pthread_attr_t attr; pthread_t t; int code = 0;\n\
+             \x20   if (pthread_attr_init(&attr) == 0 && pthread_attr_setstacksize(&attr, KRAIT_RUN_STACK) == 0 &&\n\
+             \x20       pthread_create(&t, &attr, krait_main_thread, &code) == 0) {{ pthread_join(t, NULL); return code; }}\n\
+             \x20   krait_stack_guard(0);\n\
+             \x20   return krait_main();\n\
+             }}"
+        );
+    } else {
+        out.push_str("int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; krait_stack_guard(0); return krait_main(); }\n");
     }
     out.push('\n');
     // Workers are referenced from the bodies below, so they come first.
@@ -462,7 +487,7 @@ fn prelude(opts: &COptions, threads: bool) -> String {
     // by glibc under strict -std=c11 unless this is requested. macOS exposes
     // them by default and hides _SC_NPROCESSORS_ONLN if we define this.
     s.push_str("#if !defined(__APPLE__)\n#define _DEFAULT_SOURCE 1\n#define _POSIX_C_SOURCE 200809L\n#endif\n");
-    s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n");
+    s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <errno.h>\n");
     s.push_str("#include <signal.h>\n#include <sys/resource.h>\n#include <sys/wait.h>\n#include <sys/stat.h>\n#include <dirent.h>\n");
     // Time: macOS gets <mach/mach_time.h> and a private gettimeofday declaration
     // (including <sys/time.h> there pulls in <time.h>, which would clash with
@@ -486,7 +511,16 @@ fn prelude(opts: &COptions, threads: bool) -> String {
             "#define KRAIT_LIBRARY 1\n#include <setjmp.h>\nstatic _Thread_local jmp_buf* krait_catch;\nstatic _Thread_local int krait_failed;\nstatic _Thread_local char krait_error_text[1024];\n",
         );
     }
-    let _ = writeln!(s, "#define KRAIT_LINE_BITS {}", LINE_BITS);
+    s.push_str("typedef struct { int file, line, col; } krait_site;\nstatic const krait_site krait_sites[] = { {0, 0, 0}");
+    for site in sites() {
+        let _ = write!(s, ", {{{}, {}, {}}}", site.file, site.line, site.col);
+    }
+    s.push_str(" };\n");
+    match opts.run {
+        Some(true) => s.push_str("#define KRAIT_RUN 1\n#define KRAIT_RUN_JSON 1\n"),
+        Some(false) => s.push_str("#define KRAIT_RUN 1\n"),
+        None => {}
+    }
     s.push_str(
         "typedef int64_t krait_unit;\n\
          typedef uintptr_t krait_thread;\n\
@@ -567,17 +601,25 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          \x20   krait_cstring s = { b };\n\
          \x20   return s;\n\
          }\n\
-         __attribute__((noreturn)) static void krait_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
+",
+    );
+    s.push_str(REPORT);
+    s.push_str(
+        "__attribute__((noreturn)) static void krait_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
          #ifdef KRAIT_LIBRARY\n\
          \x20   if (krait_catch) {\n\
-         \x20       snprintf(krait_error_text, sizeof krait_error_text, \"%s in `%s`: %s (%s:%d)\", kind, fn, msg, krait_files[line >> KRAIT_LINE_BITS], line & ((1 << KRAIT_LINE_BITS) - 1));\n\
+         \x20       snprintf(krait_error_text, sizeof krait_error_text, \"%s in `%s`: %s (%s:%d)\", kind, fn, msg, krait_files[krait_sites[line].file], krait_sites[line].line);\n\
          \x20       krait_failed = 1;\n\
          \x20       _longjmp(*krait_catch, 1);\n\
          \x20   }\n\
          #endif\n\
-         \x20   fprintf(stderr, \"runtime error (%s) in `%s`: %s\\n  --> %s:%d\\n\", kind, fn, msg, krait_files[line >> KRAIT_LINE_BITS], line & ((1 << KRAIT_LINE_BITS) - 1));\n\
-         \x20   fflush(stdout);\n\
+         \x20   krait_report(kind, fn, msg, line);\n\
          \x20   exit(2);\n\
+         }\n\
+         __attribute__((noreturn)) static void krait_assert_fail(const char* fn, krait_str msg, int line) {\n\
+         \x20   char text[1024];\n\
+         \x20   snprintf(text, sizeof text, \"assertion failed: %.*s\", (int)(msg.len > 1000 ? 1000 : msg.len), msg.ptr);\n\
+         \x20   krait_fail(\"contract\", fn, text, line);\n\
          }\n\
          static int64_t krait_shift(int64_t n, const char* fn, int line) {\n\
          \x20   if (__builtin_expect(n < 0 || n > 63, 0)) {\n\
@@ -637,8 +679,14 @@ fn prelude(opts: &COptions, threads: bool) -> String {
     );
     s.push_str(
         r#"static inline int64_t krait_clamp(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+__attribute__((noreturn, noinline, cold)) static void krait_misfit(int64_t v, int64_t lo, int64_t hi, const char* fn, int line) {
+    char msg[96];
+    int bits = hi <= 255 ? 8 : hi <= 65535 ? 16 : hi <= 4294967295LL ? 32 : 64;
+    snprintf(msg, sizeof msg, "integer overflow: %lld does not fit in `%c%d`", (long long)v, lo < 0 ? 'i' : 'u', bits);
+    krait_fail("overflow", fn, msg, line);
+}
 static inline int64_t krait_fit(int64_t v, int64_t lo, int64_t hi, const char* fn, int line) {
-    if (v < lo || v > hi) krait_fail("overflow", fn, "integer overflow", line);
+    if (v < lo || v > hi) krait_misfit(v, lo, hi, fn, line);
     return v;
 }
 static inline int64_t krait_min_i(int64_t a, int64_t b) { return a < b ? a : b; }
@@ -742,7 +790,11 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   int ok = end != buf;\n\
          \x20   for (char* q = end; q && *q; q++) if (!krait_ws(*q)) ok = 0;\n\
          \x20   free(buf);\n\
-         \x20   if (!ok) krait_fail(\"type\", fn, \"cannot parse string as an integer\", line);\n\
+         \x20   if (!ok) {\n\
+         \x20       char msg[256];\n\
+         \x20       snprintf(msg, sizeof msg, \"cannot parse `%.*s` as an integer\", (int)(s.len > 200 ? 200 : s.len), s.ptr);\n\
+         \x20       krait_fail(\"type\", fn, msg, line);\n\
+         \x20   }\n\
          \x20   return (int64_t)v;\n\
          }\n\
          static krait_string krait_string_from_i64(int64_t n) { char buf[32]; int k = snprintf(buf, sizeof buf, \"%lld\", (long long)n); return krait_string_from(buf, k); }\n\
@@ -830,11 +882,16 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   memcpy(p, s.ptr, (size_t)s.len); p[s.len] = 0;\n\
          \x20   return p;\n\
          }\n\
+         __attribute__((noreturn)) static void krait_file_fail(krait_str path, const char* fn, int line) {\n\
+         \x20   char msg[512];\n\
+         \x20   snprintf(msg, sizeof msg, \"cannot read %.*s: %s (os error %d)\", (int)(path.len > 400 ? 400 : path.len), path.ptr, strerror(errno), errno);\n\
+         \x20   krait_fail(\"unsupported\", fn, msg, line);\n\
+         }\n\
          static krait_string krait_file_read(krait_str path, const char* fn, int line) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"rb\");\n\
+         \x20   if (!f) krait_file_fail(path, fn, line);\n\
          \x20   free(p);\n\
-         \x20   if (!f) krait_fail(\"io\", fn, \"cannot open file for reading\", line);\n\
          \x20   krait_string s = krait_string_new();\n\
          \x20   char buf[65536];\n\
          \x20   size_t n;\n\
@@ -944,6 +1001,68 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
     s
 }
 
+/// Prints a runtime error the way the interpreter does. `krait run` adds the
+/// source line, or prints JSON with `--json`.
+const REPORT: &str = r#"
+static const char* krait_error_code(const char* kind) {
+    static const char* const codes[][2] = {
+        { "bounds", "E_RUNTIME_BOUNDS" }, { "overflow", "E_RUNTIME_OVERFLOW" },
+        { "division by zero", "E_RUNTIME_DIV_ZERO" }, { "contract", "E_RUNTIME_CONTRACT" },
+        { "type", "E_RUNTIME_TYPE" }, { "stack", "E_RUNTIME_STACK" },
+    };
+    for (size_t i = 0; i < sizeof codes / sizeof codes[0]; i++) if (strcmp(kind, codes[i][0]) == 0) return codes[i][1];
+    return "E_RUNTIME_UNSUPPORTED";
+}
+#ifdef KRAIT_RUN_JSON
+static void krait_json(const char* s) {
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') printf("\\%c", c);
+        else if (c == '\n') fputs("\\n", stdout);
+        else if (c == '\t') fputs("\\t", stdout);
+        else if (c == '\r') fputs("\\r", stdout);
+        else if (c < 0x20) printf("\\u%04x", c);
+        else putchar(c);
+    }
+}
+#endif
+static void krait_report(const char* kind, const char* fn, const char* msg, int at) {
+    krait_site site = krait_sites[at];
+    const char* file = krait_files[site.file];
+#ifdef KRAIT_RUN_JSON
+    fputs("{\"file\":\"", stdout);
+    krait_json(file);
+    printf("\",\"line\":%d,\"col\":%d,\"phase\":\"runtime\",\"code\":\"%s\",\"message\":\"", site.line, site.col, krait_error_code(kind));
+    krait_json(fn);
+    fputs(": ", stdout);
+    krait_json(msg);
+    fputs("\"}\n", stdout);
+    fflush(stdout);
+#else
+    fflush(stdout);
+    fprintf(stderr, "runtime error[%s] (%s) in `%s`: %s\n", krait_error_code(kind), kind, fn, msg);
+    if (at == 0) return;
+    fprintf(stderr, "  --> %s:%d:%d\n", file, site.line, site.col);
+#ifdef KRAIT_RUN
+    FILE* f = fopen(file, "rb");
+    if (!f) return;
+    int c = 0;
+    for (int line = 1; line < site.line && c != EOF;) if ((c = getc(f)) == '\n') line++;
+    if (c != EOF && (c = getc(f)) != EOF) {
+        int pad = snprintf(NULL, 0, "%d", site.line);
+        fprintf(stderr, "%*s |\n%d | ", pad, "", site.line);
+        for (; c != EOF && c != '\n'; c = getc(f)) {
+            if (c == '\t') fputs("    ", stderr);
+            else if (c != '\r') putc(c, stderr);
+        }
+        fprintf(stderr, "\n%*s | %*s^\n", pad, "", site.col > 1 ? site.col - 1 : 0, "");
+    }
+    fclose(f);
+#endif
+#endif
+}
+"#;
+
 /// Turns a fault next to the main stack's end into Krait's own error, since a
 /// bare SIGSEGV says nothing about the runaway recursion behind it.
 const STACK_GUARD: &str = r#"
@@ -960,22 +1079,35 @@ static uintptr_t krait_stack_top, krait_stack_size;
 static void krait_on_fault(int sig, siginfo_t* info, void* ctx) {
     (void)ctx;
     uintptr_t at = (uintptr_t)info->si_addr;
-    if (at < krait_stack_top && krait_stack_top - at < krait_stack_size + (1 << 20)) {
-        static const char msg[] = "runtime error (stack): stack overflow: recursion is too deep\n";
+    // A large local array faults well past the end, hence the wide margin.
+    if (at < krait_stack_top && krait_stack_top - at < krait_stack_size + ((uintptr_t)1 << 30)) {
         fflush(stdout);
+#ifdef KRAIT_RUN_JSON
+        fputs("{\"file\":\"", stdout);
+        krait_json(krait_files[0]);
+        fflush(stdout);
+        static const char msg[] = "\",\"line\":0,\"col\":0,\"phase\":\"runtime\",\"code\":\"E_RUNTIME_STACK\",\"message\":\"stack overflow: recursion is too deep or a local array is too large\"}\n";
+        if (write(1, msg, sizeof msg - 1) < 0) _exit(2);
+#else
+        static const char msg[] = "runtime error[E_RUNTIME_STACK] (stack): stack overflow: recursion is too deep or a local array is too large\n";
         if (write(2, msg, sizeof msg - 1) < 0) _exit(2);
+#endif
         _exit(2);
     }
     signal(sig, SIG_DFL);
     raise(sig);
 }
-static void krait_stack_guard(void) {
+// `size` is the calling thread's stack, 0 for the main one.
+static void krait_stack_guard(size_t size) {
     static char alt[65536];
     int here = 0;
     struct rlimit lim;
-    if (getrlimit(RLIMIT_STACK, &lim) != 0 || lim.rlim_cur == RLIM_INFINITY) return;
+    if (size == 0) {
+        if (getrlimit(RLIMIT_STACK, &lim) != 0 || lim.rlim_cur == RLIM_INFINITY) return;
+        size = (size_t)lim.rlim_cur;
+    }
     krait_stack_top = (uintptr_t)&here + 65536;
-    krait_stack_size = (uintptr_t)lim.rlim_cur + 65536;
+    krait_stack_size = (uintptr_t)size + 65536;
     stack_t ss;
     memset(&ss, 0, sizeof ss);
     ss.ss_sp = alt;
@@ -990,7 +1122,7 @@ static void krait_stack_guard(void) {
     sigaction(SIGBUS, &sa, NULL);
 }
 #else
-static void krait_stack_guard(void) {}
+static void krait_stack_guard(size_t size) { (void)size; }
 #endif
 
 "#;
@@ -998,21 +1130,25 @@ static void krait_stack_guard(void) {}
 fn arith_checked() -> String {
     let mut s = String::new();
     s.push_str(
-        "#define KRAIT_OVF(fn, line) krait_fail(\"overflow\", fn, \"integer overflow\", line)\n\
-         static int64_t krait_add_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_add_overflow(a, b, &r)) KRAIT_OVF(fn, line); return r; }\n\
-         static int64_t krait_sub_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_sub_overflow(a, b, &r)) KRAIT_OVF(fn, line); return r; }\n\
-         static int64_t krait_mul_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_mul_overflow(a, b, &r)) KRAIT_OVF(fn, line); return r; }\n",
+        "__attribute__((noreturn, noinline, cold)) static void krait_overflow(int64_t a, char op, int64_t b, const char* fn, int line) {\n\
+         \x20   char msg[96];\n\
+         \x20   snprintf(msg, sizeof msg, \"integer overflow: %lld %c %lld\", (long long)a, op, (long long)b);\n\
+         \x20   krait_fail(\"overflow\", fn, msg, line);\n\
+         }\n\
+         static int64_t krait_add_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_add_overflow(a, b, &r)) krait_overflow(a, '+', b, fn, line); return r; }\n\
+         static int64_t krait_sub_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_sub_overflow(a, b, &r)) krait_overflow(a, '-', b, fn, line); return r; }\n\
+         static int64_t krait_mul_i(int64_t a, int64_t b, const char* fn, int line) { int64_t r; if (__builtin_mul_overflow(a, b, &r)) krait_overflow(a, '*', b, fn, line); return r; }\n",
     );
     s.push_str(
-        "static int64_t krait_abs_i(int64_t a, const char* fn, int line) { if (a == INT64_MIN) KRAIT_OVF(fn, line); return a < 0 ? -a : a; }\n\
+        "static int64_t krait_abs_i(int64_t a, const char* fn, int line) { if (a == INT64_MIN) krait_fail(\"overflow\", fn, \"integer overflow: abs(-9223372036854775808)\", line); return a < 0 ? -a : a; }\n\
          static int64_t krait_div_i(int64_t a, int64_t b, const char* fn, int line) {\n\
          \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer division by zero\", line);\n\
-         \x20   if (a == INT64_MIN && b == -1) KRAIT_OVF(fn, line);\n\
+         \x20   if (a == INT64_MIN && b == -1) krait_overflow(a, '/', b, fn, line);\n\
          \x20   return a / b;\n\
          }\n\
          static int64_t krait_rem_i(int64_t a, int64_t b, const char* fn, int line) {\n\
          \x20   if (b == 0) krait_fail(\"division by zero\", fn, \"integer remainder by zero\", line);\n\
-         \x20   if (a == INT64_MIN && b == -1) KRAIT_OVF(fn, line);\n\
+         \x20   if (a == INT64_MIN && b == -1) krait_overflow(a, '%', b, fn, line);\n\
          \x20   return a % b;\n\
          }\n",
     );
@@ -1623,7 +1759,7 @@ impl<'a> CGen<'a> {
         if self.opts.check_contracts && !f.requires.is_empty() {
             for c in &f.requires {
                 let cond = self.expr(c, Some(&Type::Bool))?;
-                let text = c_string(&format!("requires: {}", crate::check::expr_source(c)));
+                let text = c_string(&format!("precondition violated in `{}`: requires {{ {} }}", f.name, crate::check::expr_source(c)));
                 let _ = writeln!(
                     body,
                     "    if (!({})) krait_fail(\"contract\", \"{}\", {}, {});",
@@ -1718,7 +1854,7 @@ impl<'a> CGen<'a> {
                     return Err(e);
                 }
             };
-            let text = c_string(&format!("ensures: {}", crate::check::expr_source(c)));
+            let text = c_string(&format!("postcondition violated in `{}`: ensures {{ {} }}", f.name, crate::check::expr_source(c)));
             let _ = writeln!(
                 out,
                 "        if (!({})) krait_fail(\"contract\", \"{}\", {}, {});",
@@ -2237,7 +2373,7 @@ impl<'a> CGen<'a> {
     /// wraps at the type's width instead.
     fn fit(&self, code: String, ty: &Type, span: Span) -> String {
         let Some((lo, hi)) = crate::check::int_type_range(ty) else { return code };
-        if !self.opts.check_contracts {
+        if !self.opts.check_contracts && !self.opts.bounds_checks {
             return match ty {
                 Type::U64 | Type::I64 => code,
                 _ => format!("((int64_t)({})({}))", abi_ctype(ty), code),
@@ -2253,7 +2389,7 @@ impl<'a> CGen<'a> {
                 if expected.map(|x| x.is_float()).unwrap_or(false) {
                     format!("{}.0", n)
                 } else {
-                    format!("INT64_C({})", n)
+                    c_int(*n)
                 }
             }
             ExprKind::Float(x) => format!("{:?}", x),
@@ -2453,14 +2589,10 @@ impl<'a> CGen<'a> {
                     Type::Array(el, _) => (**el).clone(),
                     _ => Type::Never,
                 };
-                // Each repetition is a separately owned value: the source
-                // expression is evaluated per element, so a place is cloned.
-                let mut parts = Vec::new();
-                for _ in 0..*n {
-                    parts.push(self.owned_expr(el, &elem_ty)?);
-                }
-                let ct = self.reg.ctype(&t);
-                format!("({}){{ .data = {{ {} }} }}", ct, parts.join(", "))
+                // The element is evaluated once; every slot after the first
+                // gets a copy that is owned separately.
+                let v = self.owned_expr(el, &elem_ty)?;
+                format!("{}({})", self.repeat_fn(&t, &elem_ty, *n)?, v)
             }
             ExprKind::Check(inner, ty) => {
                 let c = self.expr(inner, Some(ty))?;
@@ -2867,7 +2999,7 @@ impl<'a> CGen<'a> {
                 let m = self.borrowed_str_expr(&args[1])?;
                 let f = self.cur_fn.clone();
                 Ok(format!(
-                    "(({}) || (krait_fail(\"assert\", \"{}\", ({m}).ptr, {}), 0))",
+                    "(({}) || (krait_assert_fail(\"{}\", {m}, {}), 0))",
                     c, f, span.code(), m = m
                 ))
             }
@@ -3441,7 +3573,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 code.push_str(&format!("        {}(&b->c);\n", drop));
             }
             code.push_str("        free(b);\n");
-            code.push_str("        krait_fail(\"runtime\", \"spawn\", \"cannot start thread\", 0);\n");
+            code.push_str("        krait_fail(\"unsupported\", \"spawn\", \"cannot start thread\", 0);\n");
             code.push_str("    }\n");
             code.push_str("    return (krait_thread)(uintptr_t)th;\n}\n");
             code.push_str("static void krait_thread_join(krait_thread t) {\n");
@@ -4608,6 +4740,22 @@ impl<'a> CGen<'a> {
             }
             _ => false,
         }
+    }
+
+    /// Fills an array with one value. A loop, since an initializer would list
+    /// every element of `[0; 1000000]` in the C source.
+    fn repeat_fn(&mut self, t: &Type, elem: &Type, n: usize) -> Result<String, String> {
+        let name = format!("krait_repeat_{}", mangle(&t.to_string()));
+        if self.emitted_clone.insert(name.clone()) {
+            let ct = self.reg.ctype(t);
+            let et = self.reg.ctype(elem);
+            let next = self.clone_fn(elem)?.map_or("v".to_string(), |f| format!("{}(v)", f));
+            let _ = writeln!(
+                self.closures,
+                "static inline {ct} {name}({et} v) {{ {ct} a; a.data[0] = v; for (int64_t i = 1; i < {n}; i++) a.data[i] = {next}; return a; }}"
+            );
+        }
+        Ok(name)
     }
 
     fn clone_fn(&mut self, t: &Type) -> Result<Option<String>, String> {

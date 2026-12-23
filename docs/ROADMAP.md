@@ -23,7 +23,7 @@ structs, header binding generation). The C backend is verified on Linux/aarch64
 in a container, and the benchmark suite is at C parity with semantic
 optimizations beyond it.
 
-Verification today: `tests/run.sh` (467 checks, both backends byte-identical),
+Verification today: `tests/run.sh` (675 checks, both backends byte-identical),
 `tests/linux_check.sh` (87 programs compiled and run on Linux), `tests/fuzz.py`
 (a random-program differential fuzzer with 18 templates), `tests/prove_fuzz.py`
 (prover soundness), `tests/guide_check.py` (every guide program compiles),

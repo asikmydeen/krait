@@ -13,8 +13,8 @@ by running another runtime as a child process.
 | Node.js | yes (native): `std::node::embed_*` | yes (both backends): `std::node::run*` | C++ shim over Node's embedder API, or `node` via `sh -c` |
 | other languages | via their C API | any runtime with a CLI | same mechanisms |
 
-"Native" means `krait build` (the C backend). The interpreter (`krait run`)
-cannot call arbitrary C functions, but child-process interop works in both
+"Native" means `krait run` or `krait build` (the C backend); both take
+`--link`. The interpreter (`krait run --interp`) cannot call arbitrary C functions, but child-process interop works in both
 backends because it is built on `exec`.
 
 A complete guide to plain C interop is in [FFI.md](FFI.md).

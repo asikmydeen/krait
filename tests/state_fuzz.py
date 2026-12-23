@@ -183,7 +183,7 @@ def one(seed, tmp):
     out = os.path.join(tmp, "s%d" % seed)
     with open(src, "w") as f:
         f.write(text)
-    run = subprocess.run([BIN, "run", src], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([BIN, "run", "--interp", src], capture_output=True, text=True, timeout=60)
     if run.returncode == 1:
         return "rejected", run.stderr
     flags = "-fsanitize=address,undefined -fno-sanitize-recover=all -g"

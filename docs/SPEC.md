@@ -393,7 +393,7 @@ Precedence, loosest first:
 9. calls `f(a, b)`, indexing `a[i]`, field access `p.x`
 
 Array literals are `[a, b, c]` and repeat literals are `[value; N]` with a
-literal count `N`.
+literal count `N`; `value` is evaluated once.
 
 `&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
 by zero and `i64::MIN / -1` are runtime errors.
@@ -633,8 +633,8 @@ node, so their exact placement may shift.
 
 There are two, and they must agree:
 
-- **The interpreter** (`krait run`) is the reference semantics.
-- **The C backend** (`krait build file.kr -o out`) emits portable C11 and
+- **The interpreter** (`krait run --interp`) is the reference semantics.
+- **The C backend** (`krait run file.kr`, `krait build file.kr -o out`) emits portable C11 and
   compiles it with `$CC` (default `cc`, `-O2`). Arrays and structs map to C
   structs so value semantics come from C's struct assignment.
 

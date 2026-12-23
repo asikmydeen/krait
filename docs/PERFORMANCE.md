@@ -133,9 +133,23 @@ than 16x.
 **Contract proving** does not make programs faster by itself, but proved
 clauses are exactly the checks that can be removed.
 
+### `krait run`
+
+`krait run` compiles a program once and then starts the cached binary. Median
+wall time on the machine of the table below:
+
+| Program | interpreter | first run | later runs |
+|---|---|---|---|
+| `examples/hello.kr` | 2.3 ms | 87 ms | 3.4 ms |
+| `examples/json.kr` | 6.9 ms | 172 ms | 9.2 ms |
+| `benchmarks/fib.kr` | 2050 ms | 111 ms | 25 ms |
+| `benchmarks/loop_sum.kr` | 1002 ms | 152 ms | 65 ms |
+| `benchmarks/mandelbrot.kr` | 794 ms | 95 ms | 8.2 ms |
+| `benchmarks/sieve.kr` | 945 ms | 99 ms | 10.4 ms |
+
 ### Interpreter speed
 
-The tree-walking interpreter (`krait run`) is the reference semantics, used
+The tree-walking interpreter (`krait run --interp`) is the reference semantics, used
 for testing and fast iteration. It is roughly 19-153x slower than C: `fib(35)`
 takes about 2.4 s, `loop_sum` about 1.3 s. It has had modest optimization work
 (flat slot-stack environments with borrowed names, no per-call allocation for

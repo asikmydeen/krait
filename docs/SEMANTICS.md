@@ -149,8 +149,8 @@ variables are unknown after the loop.
 
 Two implementations, required to agree:
 
-- the **interpreter** (`krait run`) is the reference semantics;
-- the **C backend** (`krait build`) emits C11: structs for aggregates, tagged
+- the **interpreter** (`krait run --interp`) is the reference semantics;
+- the **C backend** (`krait build`, `krait run`) emits C11: structs for aggregates, tagged
   unions for enums and `dyn Trait`, pthreads for `spawn`, reference counting
   for heap values, and `_POSIX_C_SOURCE`-guarded POSIX calls.
 

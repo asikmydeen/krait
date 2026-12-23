@@ -25,7 +25,7 @@ def command(impl, bench):
     ext = {"krait": "kr", "kraitc": "kr", "kraitc-chk": "kr", "kraitc-opt": "kr", "python": "py", "c": "c"}[impl]
     src = os.path.join(ROOT, "benchmarks", f"{bench}.{ext}")
     if impl == "krait":
-        return [KRAT, "run", src]
+        return [KRAT, "run", "--interp", src]
     if impl in ("kraitc", "kraitc-chk", "kraitc-opt"):
         opt = impl == "kraitc-opt"
         chk = impl == "kraitc-chk"

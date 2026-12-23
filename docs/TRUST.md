@@ -16,7 +16,7 @@ than a machine-checked proof, and it is the honest description.
 |---|---|---|
 | The Krait compiler (front end, checker, C backend) | It is not verified | It is small, has no dependencies, and every backend output is diffed against the interpreter by `tests/run.sh` |
 | The C compiler and libc | All native binaries are C | Standard toolchains; `-fwrapv` in fast mode so signed overflow stays defined |
-| The interpreter (`krait run`) | It defines the language's meaning | It is the reference for the C backend; the two must agree byte for byte |
+| The interpreter (`krait run --interp`) | It defines the language's meaning | It is the reference for the C backend; the two must agree byte for byte |
 | The range analysis (`src/range.rs`) | It decides which checks are removed | Designed to be sound: when unsure it widens to "any value" and proves nothing. A missed proof costs speed, not safety |
 | Contract checks at run time | They are the default assurance for `ensures` not proved statically | `krait contracts` reports which clauses are proved and which run |
 

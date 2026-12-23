@@ -9,7 +9,7 @@ krait help                              show the usage message
 krait version                           print the version (krait 0.1.2)
 
 krait new <dir>                       create a package (krait.toml + src/main.kr)
-krait run [<file.kr>] [--no-check] [--stats]
+krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]
 krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
                   [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"]
                   [--memoize] [--parallel] [--link <lib>]
@@ -63,20 +63,44 @@ Creates a package in `<dir>`:
 
 Refuses to overwrite an existing `krait.toml`.
 
-### `krait run [<file.kr>] [--no-check] [--stats] [--json]`
+### `krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]`
 
-Runs the program in the interpreter, which is the language's reference
-semantics. Flags:
+Runs the program as native code. The first run compiles it with `$CC` (default
+`cc`, `-O2`), which costs roughly 0.1 s for a small program; later runs reuse the
+binary until the program, a module it uses, the compiler or Krait changes.
+All checks stay on, and run-time errors read the same as the interpreter's.
+Flags:
 
-- `--no-check` - skip run-time contract checks (`requires`/`ensures`).
+- `--interp` - use the interpreter, the language's reference semantics. Good
+  for a very short program that runs once; much slower for real work.
+- `--no-check` - skip run-time contract checks (`requires`/`ensures`). Bounds
+  and overflow stay checked, unlike in `krait build --no-check`.
+- `--link`, `--cc-flags` - as for `krait build`. A program with linked
+  libraries (also from `krait.toml`) is compiled on every run, because a
+  library can change without the program changing.
 - `--stats` - print `stats: <calls> calls, <checks> contract checks, <ms> ms`
-  on stderr.
+  on stderr. Only the interpreter counts, so this implies `--interp`.
 - `--json` - report run-time errors as a JSON object instead of text.
 
 Reads input for `read_line()` and `stdin_read_all()` from stdin, and passes
-extra positional arguments to the program (`arg(0)` is the script path in the
-interpreter and the executable path in a native build; `arg(1)` is the first
+extra positional arguments to the program (`arg(0)` is the script path under
+`krait run` and the executable path in a native build; `arg(1)` is the first
 user argument in both).
+
+The interpreter is used without a word when there is no C compiler, and always
+on Windows. When the compiler fails or the cache cannot be written, a `note:` on
+stderr says so and the interpreter runs the program; a program that calls C
+functions the interpreter does not have stops with exit status 1 instead.
+
+Differences from `--interp`: `spawn` starts real threads; recursion is limited
+by a 256 MB stack rather than 20000 calls, and a stack overflow is reported
+without its line. Programs that declare `extern fn` run on the system's normal
+main thread and stack, which some C libraries require.
+
+The cache is `~/Library/Caches/krait` on macOS and `~/.cache/krait` elsewhere
+(`$XDG_CACHE_HOME/krait` when that is set); `KRAIT_CACHE` names another
+directory. It keeps the 200 most recently used programs, and deleting it is
+always safe.
 
 ### `krait build [<file.kr>] [-o <output>] [--emit-c <path>] [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"] [--no-check] [--memoize] [--parallel] [--link <lib>] [--target <triple>] [--static] [--json]`
 

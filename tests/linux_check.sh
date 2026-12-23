@@ -29,7 +29,7 @@ for f in tests/pass/*.kr; do
     name=$(basename "$f" .kr)
     total=$((total + 1))
     "$BIN" build "$f" --emit-c "$WORK/$name.c" -o "$WORK/$name.host" >/dev/null 2>&1
-    "$BIN" run "$f" > "$WORK/$name.expected" 2>/dev/null
+    "$BIN" run --interp "$f" > "$WORK/$name.expected" 2>/dev/null
 done
 # Native-only tests are compared against their recorded output.
 for f in tests/native/*.kr; do
