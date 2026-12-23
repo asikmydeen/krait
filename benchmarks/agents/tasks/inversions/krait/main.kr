@@ -1,0 +1,19 @@
+mod std;
+use std::vec::Vec;
+
+fn inversions(xs: &Vec<i64>) -> i64 {
+    let mut found = 0;
+    for i in 0..len(xs) {
+        for j in i + 1..len(xs) {
+            if xs[i] > xs[j] { found += 1; }
+        }
+    }
+    found
+}
+
+fn main() {
+    let n = str_parse_int(read_line());
+    let mut xs = std::vec::new(n, 0);
+    for i in 0..n { xs.push(str_parse_int(read_line())); }
+    println(inversions(&xs));
+}

@@ -1,0 +1,20 @@
+mod std;
+mod item;
+mod store;
+
+fn main() {
+    let mut s = store::empty();
+    let text = stdin_read_all();
+    let lines = text.lines();
+    for i in 0..len(lines) {
+        if len(lines[i]) == 0 { continue; }
+        let w = lines[i].split(" ");
+        if str_eq(w[0], "add") {
+            s.add(str_parse_int(w[1]), str_parse_int(w[2]), str_parse_int(w[3]));
+        } else if str_eq(w[0], "list") {
+            for k in 0..len(s.items) { println(item::describe(&s.items[k])); }
+        } else if str_eq(w[0], "value") {
+            println(s.value());
+        }
+    }
+}

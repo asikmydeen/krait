@@ -1,0 +1,24 @@
+use std::map::Map;
+
+struct Ledger { balances: Map }
+
+fn open() -> Ledger { Ledger { balances: std::map::new() } }
+
+impl Ledger {
+    fn balance(&self, name: &String) -> i64 {
+        if self.balances.contains(name) { self.balances.get(name) } else { 0 }
+    }
+
+    fn deposit(&mut self, name: &String, amount: i64) {
+        let now = self.balance(name);
+        self.balances.insert(name, now + amount);
+    }
+
+    /// False, and no change, when the balance is too small.
+    fn withdraw(&mut self, name: &String, amount: i64) -> bool {
+        let now = self.balance(name);
+        if now < amount { return false; }
+        self.balances.insert(name, now - amount);
+        true
+    }
+}

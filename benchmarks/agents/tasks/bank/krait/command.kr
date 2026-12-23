@@ -1,0 +1,17 @@
+use std::vec::Vec;
+
+enum Command { Deposit(String, i64), Withdraw(String, i64), Balance(String), Unknown }
+
+fn parse(line: &String) -> Command {
+    let words = line.split(" ");
+    if len(words) == 3 && str_eq(words[0], "deposit") {
+        return Command::Deposit(words[1], str_parse_int(words[2]));
+    }
+    if len(words) == 3 && str_eq(words[0], "withdraw") {
+        return Command::Withdraw(words[1], str_parse_int(words[2]));
+    }
+    if len(words) == 2 && str_eq(words[0], "balance") {
+        return Command::Balance(words[1]);
+    }
+    Command::Unknown
+}

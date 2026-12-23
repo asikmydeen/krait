@@ -1,0 +1,32 @@
+use std::vec::Vec;
+use item::Item;
+
+struct Store { items: Vec<Item> }
+
+fn empty() -> Store { Store { items: std::vec::empty() } }
+
+impl Store {
+    /// Position of `id`, or -1.
+    fn position(&self, id: i64) -> i64 {
+        for i in 0..len(self.items) {
+            if self.items[i].id == id { return i; }
+        }
+        -1
+    }
+
+    fn add(&mut self, id: i64, count: i64, price: i64) {
+        let at = self.position(id);
+        if at < 0 {
+            self.items.push(Item { id: id, count: count, price: price });
+        } else {
+            self.items[at].count += count;
+            self.items[at].price = price;
+        }
+    }
+
+    fn value(&self) -> i64 {
+        let mut total = 0;
+        for i in 0..len(self.items) { total += self.items[i].count * self.items[i].price; }
+        total
+    }
+}

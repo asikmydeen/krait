@@ -1,0 +1,6 @@
+
+struct Item { id: i64, count: i64, price: i64 }
+
+fn describe(item: &Item) -> String {
+    format("{} x{} @{}", [int_to_str(item.id), int_to_str(item.count), int_to_str(item.price)])
+}

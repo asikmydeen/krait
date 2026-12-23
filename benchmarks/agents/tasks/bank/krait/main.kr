@@ -1,0 +1,21 @@
+mod std;
+mod command;
+mod ledger;
+use command::Command;
+
+fn main() {
+    let mut book = ledger::open();
+    let text = stdin_read_all();
+    let lines = text.lines();
+    for i in 0..len(lines) {
+        if len(lines[i]) == 0 { continue; }
+        match command::parse(&lines[i]) {
+            Command::Deposit(name, amount) => { book.deposit(&name, amount); println("ok"); }
+            Command::Withdraw(name, amount) => {
+                if book.withdraw(&name, amount) { println("ok"); } else { println("refused"); }
+            }
+            Command::Balance(name) => println(book.balance(&name)),
+            Command::Unknown => println("unknown"),
+        }
+    }
+}

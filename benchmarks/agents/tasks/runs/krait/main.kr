@@ -1,0 +1,23 @@
+mod std;
+
+fn encode(line: &String) -> String {
+    let mut out = str_from("");
+    let mut count = 0;
+    for i in 0..str_len(line) {
+        if i > 0 && str_byte(line, i) != str_byte(line, i - 1) {
+            out = str_concat(out, int_to_str(count));
+            out = str_concat(out, str_slice(line, i - 1, i));
+            count = 0;
+        }
+        count += 1;
+    }
+    out
+}
+
+fn main() {
+    let text = stdin_read_all();
+    let lines = text.lines();
+    for i in 0..len(lines) {
+        if len(lines[i]) > 0 { println(encode(&lines[i])); }
+    }
+}

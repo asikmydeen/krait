@@ -1,0 +1,20 @@
+mod std;
+use std::vec::Vec;
+
+fn largest(xs: &Vec<i64>, from: i64, to: i64) -> i64 {
+    let mut best = xs[from];
+    for i in from..to { best = max(best, xs[i]); }
+    best
+}
+
+fn main() {
+    let head = read_line().split(" ");
+    let n = str_parse_int(head[0]);
+    let q = str_parse_int(head[1]);
+    let mut xs = std::vec::new(n, 0);
+    for i in 0..n { xs.push(str_parse_int(read_line())); }
+    for i in 0..q {
+        let w = read_line().split(" ");
+        println(largest(&xs, str_parse_int(w[0]), str_parse_int(w[1])));
+    }
+}

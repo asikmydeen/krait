@@ -1,0 +1,75 @@
+mod std;
+use std::result::Result;
+
+struct Parser { text: String, pos: i64 }
+
+impl Parser {
+    fn peek(&mut self) -> i64 {
+        while self.pos < str_len(self.text) && str_byte(self.text, self.pos) == 32 { self.pos += 1; }
+        if self.pos < str_len(self.text) { str_byte(self.text, self.pos) as i64 } else { -1 }
+    }
+
+    fn sum(&mut self) -> Result<i64, String> {
+        let left = self.product()?;
+        let c = self.peek();
+        if c == 43 || c == 45 {
+            self.pos += 1;
+            let right = self.sum()?;
+            return Result::Ok(if c == 43 { left + right } else { left - right });
+        }
+        Result::Ok(left)
+    }
+
+    fn product(&mut self) -> Result<i64, String> {
+        let left = self.atom()?;
+        let c = self.peek();
+        if c == 42 || c == 47 {
+            self.pos += 1;
+            let right = self.product()?;
+            if c == 42 { return Result::Ok(left * right); }
+            return Result::Ok(left / right);
+        }
+        Result::Ok(left)
+    }
+
+    fn atom(&mut self) -> Result<i64, String> {
+        let c = self.peek();
+        if c == 45 {
+            self.pos += 1;
+            let v = self.sum()?;
+            return Result::Ok(0 - v);
+        }
+        if c == 40 {
+            self.pos += 1;
+            let v = self.sum()?;
+            self.pos += 1;
+            return Result::Ok(v);
+        }
+        if c < 48 || c > 57 { return Result::Err(str_from("unexpected")); }
+        let mut n = 0;
+        while self.pos < str_len(self.text) {
+            let d = str_byte(self.text, self.pos) as i64;
+            if d < 48 || d > 57 { break; }
+            n = n * 10 + (d - 48);
+            self.pos += 1;
+        }
+        Result::Ok(n)
+    }
+}
+
+fn evaluate(line: &String) -> Result<i64, String> {
+    let mut p = Parser { text: str_slice(line, 0, str_len(line)), pos: 0 };
+    p.sum()
+}
+
+fn main() {
+    let text = stdin_read_all();
+    let lines = text.lines();
+    for i in 0..len(lines) {
+        if len(lines[i]) == 0 { continue; }
+        match evaluate(&lines[i]) {
+            Result::Ok(v) => println(v),
+            Result::Err(_) => println("error"),
+        }
+    }
+}
