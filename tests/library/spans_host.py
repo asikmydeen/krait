@@ -1,0 +1,26 @@
+import array
+
+import spans
+
+data = bytes(range(256)) * 4
+print(spans.total(data), spans.total(bytearray(data)), spans.total(memoryview(data)[1:3]), spans.total(b""))
+out = bytearray(6)
+print(spans.copy(b"a\0b\xff", memoryview(out)[1:5]), out)
+xs = array.array("d", [1, 2.5])
+spans.scale(xs, 2)
+print(list(xs), spans.squares(4), spans.squares(0), spans.echo(b"x\0y"), spans.keeps(data), data[0])
+ints = array.array("i", [1, 2])
+spans.replaces(ints, 2)
+print(list(ints), spans.takes(array.array("H", [65535])))
+for call in (
+    lambda: spans.copy(b"abc", bytearray(2)),
+    lambda: spans.copy(b"abc", b"abc"),
+    lambda: spans.total(array.array("i", [1])),
+    lambda: spans.total(memoryview(data)[::2]),
+    lambda: spans.scale([1.0], 2.0),
+    lambda: spans.replaces(ints, 5),
+):
+    try:
+        print("BAD", call())
+    except Exception as e:
+        print(type(e).__name__, str(e).split(" (")[0])

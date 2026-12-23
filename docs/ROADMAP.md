@@ -416,6 +416,8 @@ because its RSS threshold is invalid under sanitizers).
   arguments in the interpreter's order (`tests/pass/evaluation_order.kr`).
 - `?` on `Result` and `Maybe` (`tests/pass/try_operator.kr`), expanded into a
   `match` value by monomorphization; `std::result::ok_or` and `map_err`.
+- Buffers of numbers cross to C and Python in place (`docs/INTEROP.md`), and
+  `examples/csv`, a streaming CSV filter called from both.
 - From the agent-first audit ([AGENT_FIRST_AUDIT.md](AGENT_FIRST_AUDIT.md)):
   contracts report the file they are in, `krait check --json` ends with a
   summary, `krait audit`, `--no-traps`, `--require-contracts` and

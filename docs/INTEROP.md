@@ -39,14 +39,40 @@ geo.area(-1, 4)     # raises geo.KraitError: contract in `area`: ...
 ```
 
 - Exported: every non-generic function of the root file whose parameters and
-  result are numbers, `bool`, `str` or `String`. Others are listed as notes.
-  `main` is optional. In C, `area` is `geo_area`.
+  result are numbers, `bool`, `str`, `String` or buffers of numbers (below).
+  Others are listed as notes, or are an error with `--strict-exports`. Functions
+  of modules stay inside. `main` is optional. In C, `area` is `geo_area`.
 - A run-time error does not end the host. The C function returns zero and
   `geo_error()` gives the message; it is NULL after a call that worked. Memory
   the failed call had allocated is not freed.
 - C frees returned strings with `geo_free`; the Python module does it itself.
+- Text ends at the first NUL. Pass bytes as `&Buffer<u8>`.
 - An error inside a thread the library `spawn`ed still ends the process, and
   so does running out of stack.
+
+### Buffers
+
+A `Buffer` of `i8`..`i64`, `u8`..`u32` or `f64` crosses as a pointer and a count:
+
+| Krait | C | Python |
+|---|---|---|
+| `b: &Buffer<u8>` | `const uint8_t *b, int64_t b_len` | anything with the buffer protocol: `bytes`, `bytearray`, `memoryview`, `array`, NumPy |
+| `b: &mut Buffer<u8>` | `uint8_t *b, int64_t b_len` | the same, when writable |
+| `b: Buffer<u8>` | `const uint8_t *b, int64_t b_len`, copied | the same |
+| returns `Buffer<T>` or `Vec<T>` | `T*`, with the count in `int64_t *result_len`; free it with `geo_free` | `bytes` for `u8`, else `array.array` |
+
+- The caller's memory is used in place when nothing the function calls could
+  keep, free or replace a buffer of that type, which the compiler checks.
+  Otherwise the function works on a copy, and a `&mut` copy is written back.
+  Copies of read-only Python memory other than `bytes` are made too.
+- A null pointer with a length, a negative length and unaligned memory are
+  errors. That the memory is as long as the count says is up to the C caller.
+- Buffers that are written to must not overlap others, or change during the
+  call. After a failed call their contents are unspecified.
+- Running out of memory is an error like others: `geo_error()` says so.
+
+[examples/csv](../examples/csv/README.md) is a complete library that streams
+files through its caller's memory.
 
 ## Rust libraries (C ABI, native)
 

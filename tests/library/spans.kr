@@ -1,0 +1,39 @@
+// Buffers across the C boundary.
+mod std;
+
+struct Kept { b: Buffer<u8> }
+
+/// Adds up the bytes.
+fn total(b: &Buffer<u8>) -> i64 {
+    let mut t = 0;
+    let mut i = 0;
+    while i < buffer_len(b) { t += buffer_get(b, i) as i64; i += 1; }
+    t
+}
+
+fn copy(from: &Buffer<u8>, to: &mut Buffer<u8>) -> i64 {
+    let mut i = 0;
+    while i < buffer_len(from) { buffer_set(to, i, buffer_get(from, i)); i += 1; }
+    i
+}
+
+fn scale(xs: &mut Buffer<f64>, by: f64) {
+    let mut i = 0;
+    while i < buffer_len(xs) { buffer_set(xs, i, buffer_get(xs, i) * by); i += 1; }
+}
+
+// These keep a reference or replace the buffer, so they work on a copy.
+fn keeps(b: &Buffer<u8>) -> i64 { let k = Kept { b: b }; buffer_set(k.b, 0, 9); buffer_get(k.b, 0) as i64 }
+fn echo(b: &Buffer<u8>) -> Buffer<u8> { b }
+fn replaces(b: &mut Buffer<i32>, n: i64) { b = buffer_filled(n, 7 as i32); }
+fn takes(b: Buffer<u16>) -> i64 { buffer_get(b, 0) as i64 }
+
+fn squares(n: i64) -> std::vec::Vec<i64> {
+    let mut v = std::vec::empty<i64>();
+    for i in 0..n { v.push(i * i); }
+    v
+}
+
+fn ends(b: &Buffer<i8>, b_len: i64) -> i64 { buffer_get(b, 0) as i64 + buffer_get(b, b_len - 1) as i64 }
+fn huge() -> i64 { let mut t = 0; for i in 0..64 { let b = buffer_filled(100000000, i); t += buffer_get(b, 5); } t }
+fn names(b: &Buffer<String>) -> i64 { buffer_len(b) }

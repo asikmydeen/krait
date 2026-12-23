@@ -41,6 +41,7 @@ usage:
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
                     [--memoize] [--parallel] [--link <lib>]
                     [--lib]   (shared library with a C header and a Python module)
+                    [--strict-exports]   (with --lib: every function must be exported)
                     [--target <triple>] [--static] [--require-proved]
   krait lsp                             start the language server on stdio
   krait bind <header.h> [--only a,b] [--out file.kr]   emit extern fn declarations
@@ -465,12 +466,27 @@ fn main() -> ExitCode {
                 let apple = flag_value(&args, "--target").map_or(cfg!(target_os = "macos"), |t| t.contains("apple"));
                 let shared = if apple { base.with_extension("dylib") } else { base.with_file_name(format!("lib{}.so", stem)) };
                 let shared_name = shared.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-                let ex = export::exports(&program, &lib, &shared_name, &codegen_c::c_name);
+                let mut graph = None;
+                if export::takes_spans(&program) {
+                    let opts = codegen_c::COptions { source_name: file.clone(), library: Some(String::new()), ..Default::default() };
+                    match codegen_c::generate(&program, &checked, opts) {
+                        Ok(c) => graph = Some(audit::Graph::new(&c)),
+                        Err(e) => {
+                            emit(json, &file, 0, 0, "codegen", &e);
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+                let ex = export::exports(&program, &lib, &shared_name, graph.as_ref());
                 for (name, why) in &ex.skipped {
                     eprintln!("note: `{}` is not exported: {}", name, why);
                 }
+                if !ex.skipped.is_empty() && flags.iter().any(|f| f == "--strict-exports") {
+                    eprintln!("error: --strict-exports: {} function(s) cannot be exported", ex.skipped.len());
+                    return ExitCode::from(1);
+                }
                 if ex.exported.is_empty() {
-                    eprintln!("error: {} has no function that C can call (numbers, bool and strings, no generics)", file);
+                    eprintln!("error: {} has no function that C can call (numbers, bool, strings and buffers of numbers, no generics)", file);
                     return ExitCode::from(1);
                 }
                 side_files.push((base.with_extension("h"), ex.header));

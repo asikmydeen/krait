@@ -249,6 +249,60 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
     }
 }
 
+/// Which C functions a function of the program may run.
+pub struct Graph {
+    ids: HashMap<String, usize>,
+    names: Vec<String>,
+    next: Vec<BTreeSet<usize>>,
+}
+
+impl Graph {
+    pub fn new(c: &str) -> Graph {
+        let (ids, names, nodes) = read_nodes(&tokens(c), &BTreeSet::new());
+        let all: BTreeSet<usize> = (0..names.len()).collect();
+        let next = edges(&ids, &names, &nodes, &all);
+        Graph { ids, names, next }
+    }
+
+    /// Whether running the C function `from` may run `to`.
+    pub fn may_run(&self, from: &str, to: &str) -> bool {
+        self.ids.get(from).is_none_or(|n| reach(&self.next, *n).iter().any(|n| self.names[*n] == to))
+    }
+}
+
+fn read_nodes(t: &[Tok], externs: &BTreeSet<String>) -> (HashMap<String, usize>, Vec<String>, Vec<Node>) {
+    let defs = definitions(t);
+    let mut ids: HashMap<String, usize> = HashMap::new();
+    let mut names = Vec::new();
+    for (name, _, _) in &defs {
+        ids.entry(name.clone()).or_insert_with(|| {
+            names.push(name.clone());
+            names.len() - 1
+        });
+    }
+    let mut nodes: Vec<Node> = names.iter().map(|_| Node::default()).collect();
+    for (name, from, to) in &defs {
+        read_node(t, *from, *to, &ids, externs, &mut nodes[ids[name]]);
+    }
+    (ids, names, nodes)
+}
+
+/// What each node may run next. A call through a value may reach every function
+/// whose address something in `live` takes.
+fn edges(ids: &HashMap<String, usize>, names: &[String], nodes: &[Node], live: &BTreeSet<usize>) -> Vec<BTreeSet<usize>> {
+    let taken: BTreeSet<usize> = live.iter().filter(|n| is_written(&names[**n])).flat_map(|n| &nodes[*n].taken).map(|n| ids[n]).collect();
+    nodes
+        .iter()
+        .map(|n| {
+            let mut to: BTreeSet<usize> = n.calls.iter().map(|(c, _)| c).chain(&n.taken).map(|c| ids[c]).collect();
+            if n.indirect {
+                to.extend(&taken);
+            }
+            to
+        })
+        .collect()
+}
+
 /// Everything that running `from` may run.
 fn reach(next: &[BTreeSet<usize>], from: usize) -> BTreeSet<usize> {
     let mut seen = BTreeSet::new();
@@ -269,8 +323,6 @@ fn is_written(name: &str) -> bool {
 /// `c` is the C generated for `program`, with every check that was not proved
 /// unnecessary; `reports` says which contracts were proved.
 pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
-    let t = tokens(c);
-    let defs = definitions(&t);
     let mut externs = BTreeSet::new();
     // C name -> (Krait name, declaration).
     let mut known: HashMap<String, (String, Span)> = HashMap::new();
@@ -303,34 +355,13 @@ pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
             _ => {}
         }
     }
-    let mut ids: HashMap<String, usize> = HashMap::new();
-    let mut names = Vec::new();
-    for (name, _, _) in &defs {
-        ids.entry(name.clone()).or_insert_with(|| {
-            names.push(name.clone());
-            names.len() - 1
-        });
-    }
-    let mut nodes: Vec<Node> = names.iter().map(|_| Node::default()).collect();
-    for (name, from, to) in &defs {
-        read_node(&t, *from, *to, &ids, &externs, &mut nodes[ids[name]]);
-    }
+    let (ids, names, nodes) = read_nodes(&tokens(c), &externs);
 
     // A call through a value may reach every function whose address the running
     // part of the program takes, which in turn decides what runs.
     let mut live: BTreeSet<usize> = roots.iter().filter_map(|r| ids.get(r)).copied().collect();
     let next: Vec<BTreeSet<usize>> = loop {
-        let taken: BTreeSet<usize> = live.iter().filter(|n| is_written(&names[**n])).flat_map(|n| &nodes[*n].taken).map(|n| ids[n]).collect();
-        let next: Vec<BTreeSet<usize>> = nodes
-            .iter()
-            .map(|n| {
-                let mut to: BTreeSet<usize> = n.calls.iter().map(|(c, _)| c).chain(&n.taken).map(|c| ids[c]).collect();
-                if n.indirect {
-                    to.extend(&taken);
-                }
-                to
-            })
-            .collect();
+        let next = edges(&ids, &names, &nodes, &live);
         let before = live.len();
         for n in live.clone() {
             live.extend(reach(&next, n));

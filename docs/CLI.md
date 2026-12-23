@@ -121,6 +121,7 @@ Prints `built <output>` on success. Default output name is the source file stem.
 | `--memoize` | cache pure, self-recursive, integer-parameter functions (purity is provable because Krait has no global mutable state) |
 | `--parallel` | run provably independent `while` loops on several threads (count from `KRAIT_THREADS`, default online CPUs, max 64; loops under 64 iterations run serially) |
 | `--lib` | build a shared library with a C header and a Python module instead of a program; see [INTEROP.md](INTEROP.md) |
+| `--strict-exports` | with `--lib`: fail when a function of the file cannot be exported |
 | `--link <lib>` | add `-l<lib>` (repeatable); `[link] libs` in `krait.toml` adds more |
 | `--target <triple>` | select the target: `aarch64-apple-darwin` / `arm64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` |
 | `--static` | add `-static` (Linux targets) |

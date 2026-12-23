@@ -1,0 +1,244 @@
+//! Reads one row of CSV at a time. Nothing here allocates.
+// What `feed` returns. OK: everything complete was used, so give the rest and
+// more. OUTPUT_FULL: the next row did not fit, so empty the output.
+const OK: i32 = 0;
+
+const OUTPUT_FULL: i32 = 1;
+
+// A quote inside a field that does not start with one.
+const STRAY_QUOTE: i32 = 2;
+
+// Text after a closing quote.
+const AFTER_QUOTE: i32 = 3;
+
+// The file ends inside quotes.
+const OPEN_QUOTE: i32 = 4;
+
+const BAD_UTF8: i32 = 5;
+
+// Not as many fields as the first row.
+const FIELD_COUNT: i32 = 6;
+
+const ROW_TOO_LONG: i32 = 7;
+
+const NO_COLUMN: i32 = 8;
+
+// A carriage return without a line feed.
+const STRAY_CR: i32 = 9;
+
+// Arguments out of range, or `start` was not called.
+const BAD_CALL: i32 = 10;
+
+// Inside only: the row goes on past the input.
+const PARTIAL: i32 = 11;
+
+const QUOTE: u8 = 34;
+
+const LF: u8 = 10;
+
+const CR: u8 = 13;
+
+struct Row {
+    status: i32,
+    at: i64,
+    fields: i64,
+    from: i64,
+    to: i64,
+    doubled: bool,
+}
+
+/// Where the next row starts, or what is wrong.
+/// The wanted field, without its quotes.
+/// Whether it has doubled quotes.
+fn failed(status: i32, at: i64) -> Row {
+    Row { status: status, at: at, fields: 0, from: 0, to: 0, doubled: false }
+}
+
+/// Bytes of the character that starts at `i`: 0 when it is cut off at `n`, -1
+/// when it is not valid UTF-8.
+fn char_len(b: &Buffer<u8>, i: i64, n: i64) -> i64 {
+    let c = buffer_get(b, i);
+    if c < 0x80 {
+        return 1;
+    }
+    if c < 0xC2 || c > 0xF4 {
+        return -1;
+    }
+    let size = if c < 0xE0 { 2 } else if c < 0xF0 { 3 } else { 4 };
+    if i + size > n {
+        return 0;
+    }
+    let second = buffer_get(b, i + 1);
+    let low: u8 = if c == 0xE0 { 0xA0 } else if c == 0xF0 { 0x90 } else { 0x80 };
+    let high: u8 = if c == 0xED { 0x9F } else if c == 0xF4 { 0x8F } else { 0xBF };
+    if second < low || second > high {
+        return -1;
+    }
+    let mut k = 2;
+    while k < size {
+        let next = buffer_get(b, i + k);
+        if next < 0x80 || next > 0xBF {
+            return -1;
+        }
+        k += 1;
+    }
+    size
+}
+
+/// Reads the row at `start`, looking at the bytes up to `n`. `ended` is whether
+/// the file ends there.
+fn read_row(b: &Buffer<u8>, start: i64, n: i64, ended: bool, delimiter: u8, wanted: i64) -> Row {
+    let mut i = start;
+    let mut fields = 0;
+    let mut from = 0;
+    let mut to = 0;
+    let mut doubled = false;
+    while true {
+        let mut begin = i;
+        let mut end = i;
+        let mut twice = false;
+        if i < n && buffer_get(b, i) == QUOTE {
+            begin = i + 1;
+            i = begin;
+            let mut open = true;
+            while open {
+                if i >= n {
+                    return if ended { failed(OPEN_QUOTE, begin - 1) } else { failed(PARTIAL, i) };
+                }
+                let c = buffer_get(b, i);
+                if c == QUOTE {
+                    if i + 1 >= n && !ended {
+                        return failed(PARTIAL, i);
+                    }
+                    if i + 1 < n && buffer_get(b, i + 1) == QUOTE {
+                        twice = true;
+                        i += 2;
+                    } else {
+                        open = false;
+                    }
+                } else if c < 0x80 {
+                    i += 1;
+                } else {
+                    let size = char_len(b, i, n);
+                    if size == 0 && !ended {
+                        return failed(PARTIAL, i);
+                    }
+                    if size <= 0 {
+                        return failed(BAD_UTF8, i);
+                    }
+                    i += size;
+                }
+            }
+            end = i;
+            i += 1;
+        } else {
+            while i < n {
+                let c = buffer_get(b, i);
+                if c == delimiter || c == LF || c == CR {
+                    break;
+                }
+                if c == QUOTE {
+                    return failed(STRAY_QUOTE, i);
+                }
+                if c < 0x80 {
+                    i += 1;
+                } else {
+                    let size = char_len(b, i, n);
+                    if size == 0 && !ended {
+                        return failed(PARTIAL, i);
+                    }
+                    if size <= 0 {
+                        return failed(BAD_UTF8, i);
+                    }
+                    i += size;
+                }
+            }
+            end = i;
+        }
+        if fields == wanted {
+            from = begin;
+            to = end;
+            doubled = twice;
+        }
+        fields += 1;
+        if i >= n {
+            if !ended {
+                return failed(PARTIAL, i);
+            }
+            break;
+        }
+        let c = buffer_get(b, i);
+        if c == LF {
+            i += 1;
+            break;
+        }
+        if c == CR {
+            if i + 1 >= n && !ended {
+                return failed(PARTIAL, i);
+            }
+            if i + 1 >= n || buffer_get(b, i + 1) != LF {
+                return failed(STRAY_CR, i);
+            }
+            i += 2;
+            break;
+        }
+        if c != delimiter {
+            return failed(AFTER_QUOTE, i);
+        }
+        i += 1;
+    }
+    Row { status: OK, at: i, fields: fields, from: from, to: to, doubled: doubled }
+}
+
+/// Where `value` ends when it is in the field at `at`, else -1.
+fn match_at(b: &Buffer<u8>, at: i64, to: i64, doubled: bool, value: &Buffer<u8>) -> i64 {
+    let mut i = at;
+    let mut k = 0;
+    while k < buffer_len(value) {
+        if i >= to {
+            return -1;
+        }
+        let c = buffer_get(b, i);
+        if c != buffer_get(value, k) {
+            return -1;
+        }
+        i += if doubled && c == QUOTE { 2 } else { 1 };
+        k += 1;
+    }
+    i
+}
+
+/// `test`: 0 equal, 1 not equal, 2 contains, 3 starts with.
+fn matches(b: &Buffer<u8>, row: &Row, test: i32, value: &Buffer<u8>) -> bool {
+    let whole = match_at(b, row.from, row.to, row.doubled, value);
+    if test == 0 {
+        return whole == row.to;
+    }
+    if test == 1 {
+        return whole != row.to;
+    }
+    if test == 3 || whole >= 0 {
+        return whole >= 0;
+    }
+    let mut at = row.from;
+    while at < row.to {
+        if match_at(b, at, row.to, row.doubled, value) >= 0 {
+            return true;
+        }
+        at += if row.doubled && buffer_get(b, at) == QUOTE { 2 } else { 1 };
+    }
+    false
+}
+
+/// The first field of the header that is `name`, or -1.
+fn find_column(b: &Buffer<u8>, start: i64, n: i64, ended: bool, delimiter: u8, fields: i64, name: &Buffer<u8>) -> i64 {
+    let mut k = 0;
+    while k < fields {
+        let row = read_row(b, start, n, ended, delimiter, k);
+        if matches(b, &row, 0, name) {
+            return k;
+        }
+        k += 1;
+    }
+    -1
+}

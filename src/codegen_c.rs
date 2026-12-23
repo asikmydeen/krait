@@ -558,7 +558,8 @@ fn prelude(opts: &COptions, threads: bool) -> String {
         );
     }
     s.push_str(
-        "typedef int64_t krait_unit;\n\
+        "__attribute__((noreturn)) static void krait_no_memory(void);\n\
+         typedef int64_t krait_unit;\n\
          /* An empty string may have no storage, and libc functions must not get NULL. */\n\
          static inline void krait_copy(void* to, const void* from, size_t n) { if (n) memcpy(to, from, n); }\n\
          static inline int krait_cmp(const void* a, const void* b, size_t n) { return n ? memcmp(a, b, n) : 0; }\n\
@@ -614,7 +615,7 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          }\n\
          static void* krait_hdr_alloc(int64_t bytes) {\n\
          \x20   krait_hdr* h = (krait_hdr*)malloc(sizeof(krait_hdr) + (size_t)bytes);\n\
-         \x20   if (!h) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   if (!h) krait_no_memory();\n\
          \x20   h->rc = 1;\n\
          \x20   return (void*)(h + 1);\n\
          }\n\
@@ -655,6 +656,17 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          #endif\n\
          \x20   krait_report(kind, fn, msg, line);\n\
          \x20   exit(KRAIT_ERROR_EXIT);\n\
+         }\n\
+         __attribute__((noreturn)) static void krait_no_memory(void) {\n\
+         #ifdef KRAIT_LIBRARY\n\
+         \x20   if (krait_catch) {\n\
+         \x20       snprintf(krait_error_text, sizeof krait_error_text, \"out of memory\");\n\
+         \x20       krait_failed = 1;\n\
+         \x20       _longjmp(*krait_catch, 1);\n\
+         \x20   }\n\
+         #endif\n\
+         \x20   fputs(\"runtime error: out of memory\\n\", stderr);\n\
+         \x20   exit(2);\n\
          }\n\
          __attribute__((noreturn)) static void krait_assert_fail(const char* fn, krait_str msg, int line) {\n\
          \x20   char text[1024];\n\
@@ -823,7 +835,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          }\n\
          static int64_t krait_string_parse_int(krait_str s, const char* fn, int line) {\n\
          \x20   char* buf = (char*)malloc((size_t)s.len + 1);\n\
-         \x20   if (!buf) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   if (!buf) krait_no_memory();\n\
          \x20   krait_copy(buf, s.ptr, (size_t)s.len); buf[s.len] = 0;\n\
          \x20   char* end = NULL;\n\
          \x20   long long v = strtoll(buf, &end, 10);\n\
@@ -863,7 +875,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          }\n\
          static char* krait_cmd(krait_str cmd) {\n\
          \x20   char* p = (char*)malloc((size_t)cmd.len + 1);\n\
-         \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   if (!p) krait_no_memory();\n\
          \x20   krait_copy(p, cmd.ptr, (size_t)cmd.len);\n\
          \x20   p[cmd.len] = 0;\n\
          \x20   return p;\n\
@@ -896,7 +908,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          }\n\
          static krait_string krait_env_var(krait_str name) {\n\
          \x20   char* p = (char*)malloc((size_t)name.len + 1);\n\
-         \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   if (!p) krait_no_memory();\n\
          \x20   krait_copy(p, name.ptr, (size_t)name.len);\n\
          \x20   p[name.len] = 0;\n\
          \x20   const char* v = getenv(p);\n\
@@ -918,7 +930,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          }\n\
          static char* krait_cstr(krait_str s) {\n\
          \x20   char* p = (char*)malloc((size_t)s.len + 1);\n\
-         \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
+         \x20   if (!p) krait_no_memory();\n\
          \x20   krait_copy(p, s.ptr, (size_t)s.len); p[s.len] = 0;\n\
          \x20   return p;\n\
          }\n\
@@ -4077,7 +4089,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             code.push_str("    free(b);\n    return NULL;\n}\n");
             code.push_str(&format!("static krait_thread {}({} c) {{\n", name, ct));
             code.push_str("    krait_thread_box* b = (krait_thread_box*)malloc(sizeof(krait_thread_box));\n");
-            code.push_str("    if (!b) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n");
+            code.push_str("    if (!b) krait_no_memory();\n");
             code.push_str("    b->c = c;\n");
             code.push_str("    pthread_t th;\n");
             code.push_str("    if (pthread_create(&th, NULL, krait_thread_start, b) != 0) {\n");
@@ -4157,7 +4169,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         }
         let _ = writeln!(pre, "static void* krait_env_new_{}({}) {{", id, env_params.join(", "));
         let _ = writeln!(pre, "    {}* e = ({}*)malloc(sizeof({}));", env_name, env_name, env_name);
-        pre.push_str("    if (!e) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n");
+        pre.push_str("    if (!e) krait_no_memory();\n");
         pre.push_str("    e->hdr.rc = 1;\n");
         for (n, t) in &caps {
             if let Some(cl) = self.clone_fn(t)? {

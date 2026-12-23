@@ -1,0 +1,176 @@
+//! A streaming CSV filter: keeps the rows whose column matches a value.
+//!
+//! All memory is the caller's. `start` fills in a state of `STATE` integers, and
+//! `feed` takes the next piece of the file and an output buffer at least as
+//! long. Rows are copied as they are, so what is kept is byte for byte what was
+//! read. README.md has the format, the limits and a loop to call this from.
+mod scan;
+
+/// Length of the state.
+const STATE: i64 = 16;
+
+// Slots of the state that callers read.
+//
+// Bytes of the last input that were used.
+const CONSUMED: i64 = 0;
+
+// Bytes of the output that were filled.
+const WRITTEN: i64 = 1;
+
+// Rows read so far, without the header.
+const ROWS: i64 = 2;
+
+// Rows kept so far, without the header.
+const KEPT: i64 = 3;
+
+// Offset in the file of what is wrong.
+const ERROR_AT: i64 = 4;
+
+// The rest belongs to this library.
+const STATUS: i64 = 5;
+
+const OFFSET: i64 = 6;
+
+const COLUMNS: i64 = 7;
+
+const COLUMN: i64 = 8;
+
+const DELIMITER: i64 = 9;
+
+const HEADER: i64 = 10;
+
+const MAX_ROW: i64 = 11;
+
+const READY: i64 = 12;
+
+const MAGIC: i64 = 0x6B637376;
+
+/// Prepares `state`. `column` counts from 0; -1 finds the column by the `name`
+/// given to `feed`, which needs a `header`. A row, with its line end, may have
+/// `max_row` bytes. Returns 0, or 10 when an argument is out of range.
+fn start(state: &mut Buffer<i64>, delimiter: u8, header: bool, column: i64, max_row: i64) -> i32 {
+    if buffer_len(state) < STATE {
+        return scan::BAD_CALL;
+    }
+    let mut i = 0;
+    while i < STATE {
+        buffer_set(state, i, 0);
+        i += 1;
+    }
+    if delimiter >= 0x80 || delimiter == scan::QUOTE || delimiter == scan::LF || delimiter == scan::CR {
+        return scan::BAD_CALL;
+    }
+    if column < -1 || column == -1 && !header {
+        return scan::BAD_CALL;
+    }
+    if max_row < 1 || max_row > 1 << 40 {
+        return scan::BAD_CALL;
+    }
+    buffer_set(state, COLUMN, column);
+    buffer_set(state, DELIMITER, delimiter as i64);
+    buffer_set(state, HEADER, if header { 1 } else { 0 });
+    buffer_set(state, MAX_ROW, max_row);
+    buffer_set(state, READY, MAGIC);
+    scan::OK
+}
+
+/// Filters the complete rows of `input` into `output`, which must not overlap.
+/// `last` says that the file ends with this input. Afterwards `state[0]` bytes
+/// of the input are used and `state[1]` bytes of the output are filled.
+fn feed(state: &mut Buffer<i64>, input: &Buffer<u8>, last: bool, name: &Buffer<u8>, test: i32, value: &Buffer<u8>, output: &mut Buffer<u8>) -> i32 {
+    if buffer_len(state) < STATE || test < 0 || test > 3 {
+        return scan::BAD_CALL;
+    }
+    if buffer_get(state, READY) != MAGIC {
+        return scan::BAD_CALL;
+    }
+    buffer_set(state, CONSUMED, 0);
+    buffer_set(state, WRITTEN, 0);
+    // An error is final.
+    if buffer_get(state, STATUS) > 1 {
+        return buffer_get(state, STATUS) as i32;
+    }
+    let size = buffer_len(input);
+    let room = buffer_len(output);
+    let offset = buffer_get(state, OFFSET);
+    let delimiter = buffer_get(state, DELIMITER) as u8;
+    let max_row = buffer_get(state, MAX_ROW);
+    let mut column = buffer_get(state, COLUMN);
+    let mut columns = buffer_get(state, COLUMNS);
+    let mut header = buffer_get(state, HEADER) == 1;
+    let mut rows = buffer_get(state, ROWS);
+    let mut kept = buffer_get(state, KEPT);
+    let mut at = 0;
+    let mut filled = 0;
+    let mut status = scan::OK;
+    while at < size {
+        // A byte order mark stays in the output but is not part of a field.
+        let mut begin = at;
+        if offset + at == 0 && buffer_get(input, 0) == 0xEF {
+            if size < 3 && !last {
+                break;
+            }
+            if size >= 3 && buffer_get(input, 1) == 0xBB && buffer_get(input, 2) == 0xBF {
+                begin = 3;
+            }
+        }
+        let limit = min(size, at + max_row);
+        let row = scan::read_row(input, begin, limit, last && limit == size, delimiter, if column < 0 { 0 } else { column });
+        if row.status == scan::PARTIAL {
+            if limit == size {
+                break;
+            }
+            status = scan::ROW_TOO_LONG;
+        } else if row.status != scan::OK {
+            status = row.status;
+        } else if columns != 0 && row.fields != columns {
+            status = scan::FIELD_COUNT;
+        }
+        if status != scan::OK {
+            let whole_row = status == scan::ROW_TOO_LONG || status == scan::FIELD_COUNT;
+            buffer_set(state, ERROR_AT, offset + (if whole_row { at } else { row.at }));
+            break;
+        }
+        if columns == 0 {
+            if column < 0 {
+                column = scan::find_column(input, begin, limit, last && limit == size, delimiter, row.fields, name);
+            }
+            if column < 0 || column >= row.fields {
+                status = scan::NO_COLUMN;
+                buffer_set(state, ERROR_AT, offset + at);
+                break;
+            }
+        }
+        if header || scan::matches(input, &row, test, value) {
+            if row.at - at > room - filled {
+                status = scan::OUTPUT_FULL;
+                // Not remembered: the header is read again.
+                break;
+            }
+            while at < row.at {
+                buffer_set(output, filled, buffer_get(input, at));
+                filled += 1;
+                at += 1;
+            }
+            if !header {
+                kept += 1;
+            }
+        }
+        if !header {
+            rows += 1;
+        }
+        header = false;
+        columns = row.fields;
+        buffer_set(state, COLUMN, column);
+        at = row.at;
+    }
+    buffer_set(state, CONSUMED, at);
+    buffer_set(state, WRITTEN, filled);
+    buffer_set(state, ROWS, rows);
+    buffer_set(state, KEPT, kept);
+    buffer_set(state, STATUS, status as i64);
+    buffer_set(state, OFFSET, offset + at);
+    buffer_set(state, COLUMNS, columns);
+    buffer_set(state, HEADER, if header { 1 } else { 0 });
+    status
+}

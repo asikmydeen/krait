@@ -1,0 +1,10 @@
+130560 130560 3 0
+4 bytearray(b'\x00a\x00b\xff\x00')
+[2.0, 5.0] array('q', [0, 1, 4, 9]) array('q') b'x\x00y' 9 0
+[7, 7] 65535
+KraitError bounds in `copy`: index 2 out of bounds for buffer of length 2
+TypeError the memory to write to is read-only
+TypeError expected elements of c_ubyte, found format 'i'
+BufferError the memory has gaps
+TypeError memoryview: a bytes-like object is required, not 'list'
+KraitError bounds in `replaces`: `b` was replaced by a buffer of another length, which does not fit the caller's memory
