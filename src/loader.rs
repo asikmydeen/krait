@@ -35,6 +35,20 @@ const STD: &[(&str, &str)] = &[
     ("vec", include_str!("../std/vec.kr")),
 ];
 
+/// For every module file by id, whether it is the standard library this compiler
+/// was built with. A changed copy counts as the program's own code.
+pub fn std_files() -> Vec<bool> {
+    crate::ast::module_files()
+        .iter()
+        .map(|file| {
+            let path = Path::new(file);
+            let stem = path.file_stem().map(|s| s.to_string_lossy());
+            let bundled = STD.iter().find(|(name, _)| stem.as_deref() == Some(name));
+            path.starts_with(BUNDLED) || bundled.is_some_and(|(_, src)| std::fs::read_to_string(path).is_ok_and(|text| text == *src))
+        })
+        .collect()
+}
+
 /// Reads a module from disk, or from the compiler itself for a bundled one.
 pub fn read_module(path: &Path) -> std::io::Result<String> {
     match path.strip_prefix(Path::new(BUNDLED).join("std")) {

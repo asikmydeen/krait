@@ -871,6 +871,8 @@ impl Analyzer {
                     _ => Some(range),
                 }
             }
+            // An element holds what its type can.
+            ExprKind::Index(..) => type_of_expr(e, st).filter(|t| t.is_integer()).map(|t| Interval::of_type(&t)),
             ExprKind::Call(name, args) => match (name.as_str(), args.len()) {
                 ("len", 1) => {
                     if let Some(Type::Array(_, n)) = type_of_expr(&args[0], st) {

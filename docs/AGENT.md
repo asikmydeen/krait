@@ -9,6 +9,8 @@ For anyone (or any model) about to write Krait. `krait guide` prints this page.
     krait build f.kr -o f       native binary, same behaviour
     krait build f.kr --lib      shared library + C header + Python module
     krait test f.kr --json      run every `fn test_*()`
+    krait audit f.kr --json     where it may stop with an error; which effects it has
+    krait check f.kr --no-traps --require-contracts --allow-effects print   demand more
     krait contracts f.kr --json which contracts are proved, which are checked at run time
     krait fmt f.kr --write      format
 

@@ -45,6 +45,8 @@ krait/
     lsp_test.py        scripted LSP session
     linux_check.sh     compiles and runs the generated C on Linux/aarch64 (docker)
     leak_check.sh      runs every pass program under macOS leaks --atExit
+    audit_check.py     every run-time error the tests hit must be listed by `krait audit`
+    vec_model.py       random `Vec` programs against a Python list, an oracle outside Krait
     sanitize_check.sh builds and runs every pass program under ASan + UBSan
   benchmarks/           equal-algorithm .kr/.py/.c programs + bench.py + results.json
   examples/             runnable sample programs

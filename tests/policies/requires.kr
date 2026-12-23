@@ -1,0 +1,61 @@
+struct P {
+    v: i64,
+}
+
+impl P {
+    fn at(&self, i: i64) -> i64
+        requires { i >= 0 }
+    {
+        i
+    }
+}
+
+fn half(a: i64) -> i64
+    requires { a > 0 }
+    requires { a < 100 }
+{
+    a / 2
+}
+
+fn ok() -> i64 {
+    half(4) + half(6)
+}
+
+fn bad(x: i64) -> i64 {
+    half(x)
+}
+
+fn meth(p: &P, x: i64) -> i64 {
+    p.at(3) + p.at(x)
+}
+
+fn clos() -> i64 {
+    let f = |x: i64| -> i64 {
+        half(x)
+    };
+    f(3)
+}
+
+fn val() -> i64 {
+    let f = half;
+    f(-3)
+}
+
+fn rec(n: i64) -> i64 {
+    if n <= 0 {
+        return 0;
+    }
+    rec(n - 1)
+}
+
+fn cond(x: i64) -> i64 {
+    if x > 0 && x < 50 {
+        return half(x);
+    }
+    0
+}
+
+fn main() {
+    println(ok(), cond(4), rec(3));
+    println(meth(&P { v: 1 }, 2), clos());
+}

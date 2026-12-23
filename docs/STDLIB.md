@@ -57,6 +57,8 @@ Methods on `Vec<T>` (generic):
 | `set(i, x)` | replace element at `i`; run-time error when out of bounds |
 | `push(x)` | append, growing by doubling |
 | `pop() -> T` | remove and return the last element; error when empty |
+| `v.try_get(i) -> std::result::Maybe<T>` | the element, or `Maybe::No` when there is none |
+| `v.try_pop() -> std::result::Maybe<T>` | `pop`, or `Maybe::No` when empty |
 | `first() -> T` / `last() -> T` | element 0 / element `len-1`; error when empty |
 | `clear()` | set length to 0 (capacity kept) |
 | `extend(other: &Vec<T>)` | append every element of `other` |
@@ -372,7 +374,7 @@ Integers print as signed or unsigned according to their type.
 | `buffer_len(b) -> i64` | element count |
 | `buffer_get(b, i) -> T` | read; bounds-checked |
 | `buffer_set(b, i, x)` | write; bounds-checked |
-| `buffer_ptr(b) -> Ptr` | pointer to the first element (native only) |
+| `buffer_ptr(b) -> Ptr` | pointer to the first element (native only); `i8`..`u32` elements have their C layout, `u8` is one byte |
 
 ### OS, files, process
 

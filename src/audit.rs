@@ -1,0 +1,445 @@
+//! What a program may do when it runs: where it can stop with an error, and
+//! what it does outside its own memory.
+//!
+//! This reads the generated C instead of repeating the compiler's rules: a check
+//! that code generation left in is a place that can stop, whatever the reason it
+//! was left in. When something is not understood, it is reported.
+
+use crate::ast::{sites, Item, Program, Span};
+use crate::check::{ContractReport, ContractStatus};
+use crate::codegen_c::{c_name, mangle};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// The effects `--allow-effects` can name.
+pub const EFFECTS: [&str; 8] = ["print", "input", "files", "env", "process", "threads", "time", "extern"];
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Trap {
+    pub span: Span,
+    /// The kind the runtime error has: "bounds", "overflow", "stack", ...
+    pub kind: String,
+    pub fn_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Effect {
+    pub effect: &'static str,
+    pub fn_name: String,
+    /// The function outside Krait that has the effect.
+    pub through: String,
+    pub span: Span,
+}
+
+pub struct Audit {
+    pub traps: Vec<Trap>,
+    pub effects: Vec<Effect>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Tok {
+    Id(String),
+    Str(String),
+    Num(usize),
+    P(char),
+}
+
+#[derive(Default)]
+struct Node {
+    /// Kinds of errors raised here, with the place when the code names one.
+    fails: Vec<(String, Option<(String, usize)>)>,
+    /// Calls of other nodes, with the place they pass on.
+    calls: Vec<(String, Option<(String, usize)>)>,
+    /// Nodes whose address is taken.
+    taken: Vec<String>,
+    indirect: bool,
+    /// Called names that the generated code does not define.
+    outside: BTreeSet<String>,
+}
+
+fn tokens(c: &str) -> Vec<Tok> {
+    let b: Vec<char> = c.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut line_start = true;
+    while i < b.len() {
+        let ch = b[i];
+        if ch == '\n' {
+            line_start = true;
+            i += 1;
+        } else if ch.is_whitespace() {
+            i += 1;
+        } else if ch == '#' && line_start {
+            while i < b.len() && b[i] != '\n' {
+                i += if b[i] == '\\' { 2 } else { 1 };
+            }
+        } else if ch == '/' && b.get(i + 1) == Some(&'/') {
+            while i < b.len() && b[i] != '\n' {
+                i += 1;
+            }
+        } else if ch == '/' && b.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i < b.len() && !(b[i] == '*' && b.get(i + 1) == Some(&'/')) {
+                i += 1;
+            }
+            i += 2;
+        } else if ch == '"' || ch == '\'' {
+            line_start = false;
+            let mut text = String::new();
+            i += 1;
+            while i < b.len() && b[i] != ch {
+                if b[i] == '\\' {
+                    i += 1;
+                }
+                text.extend(b.get(i));
+                i += 1;
+            }
+            i += 1;
+            out.push(if ch == '"' { Tok::Str(text) } else { Tok::P('\'') });
+        } else if ch.is_ascii_alphabetic() || ch == '_' {
+            line_start = false;
+            let from = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == '_') {
+                i += 1;
+            }
+            out.push(Tok::Id(b[from..i].iter().collect()));
+        } else if ch.is_ascii_digit() {
+            line_start = false;
+            let from = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == '.') {
+                i += 1;
+            }
+            out.push(Tok::Num(b[from..i].iter().collect::<String>().parse().unwrap_or(0)));
+        } else {
+            line_start = false;
+            out.push(Tok::P(ch));
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The index of the bracket that closes the one at `open`.
+fn closing(t: &[Tok], open: usize) -> usize {
+    let mut depth = 0;
+    for (i, tok) in t.iter().enumerate().skip(open) {
+        match tok {
+            Tok::P('(') | Tok::P('{') => depth += 1,
+            Tok::P(')') | Tok::P('}') => {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => {}
+        }
+    }
+    t.len() - 1
+}
+
+/// Function name and body range of every definition.
+fn definitions(t: &[Tok]) -> Vec<(String, usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut params: Option<usize> = None;
+    while i < t.len() {
+        match &t[i] {
+            Tok::P('(') => {
+                params = Some(i);
+                i = closing(t, i);
+            }
+            Tok::P('{') => {
+                let end = closing(t, i);
+                if let (Some(open), Some(Tok::P(')'))) = (params, i.checked_sub(1).map(|p| &t[p])) {
+                    if let Some(Tok::Id(name)) = open.checked_sub(1).map(|p| &t[p]) {
+                        out.push((name.clone(), i, end));
+                    }
+                }
+                i = end;
+                params = None;
+            }
+            Tok::P(';') => params = None,
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The effect of a C function; `None` when it has none.
+fn effect_of(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "printf" | "putchar" | "fputs" | "fwrite" | "putc" | "fflush" | "fprintf" => "print",
+        "fgets" | "getc" => "input",
+        "fopen" | "opendir" | "remove" | "mkdir" | "stat" => "files",
+        "getenv" => "env",
+        "popen" | "system" => "process",
+        "pthread_create" => "threads",
+        "clock_gettime" | "gettimeofday" | "mach_absolute_time" | "usleep" | "syscall" | "getpid" => "time",
+        // `exit` is how a helper reports that memory ran out.
+        // On what one of the above opened, or on nothing but memory.
+        "fclose" | "fread" | "closedir" | "readdir" | "pclose" | "pthread_join" | "mach_timebase_info" | "malloc"
+        | "calloc" | "realloc" | "free" | "memcmp" | "memcpy" | "memmove" | "memset" | "snprintf" | "strcmp" | "strdup" | "strerror"
+        | "strlen" | "strtoll" | "strtod" | "fmod" | "sqrt" | "floor" | "sin" | "cos" | "pow" | "fabs" | "isnan" | "isfinite"
+        | "S_ISDIR" | "S_ISREG" | "WIFEXITED" | "WEXITSTATUS" | "INT64_C" | "sizeof" | "if" | "while" | "for" | "switch" | "return" | "case"
+        | "defined" | "exit" | "_exit" | "_setjmp" | "_longjmp" | "raise" | "signal" => return None,
+        n if n.starts_with("__builtin_") || n.starts_with("__atomic_") || n.starts_with("KRAIT_") || n == "__attribute__" => return None,
+        _ => "extern",
+    })
+}
+
+fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>, externs: &BTreeSet<String>, node: &mut Node) {
+    let mut i = from;
+    while i < to {
+        let Tok::Id(name) = &t[i] else {
+            // `(*f)(...)` calls whatever `f` holds.
+            if matches!(t[i], Tok::P(')')) && t[i + 1] == Tok::P('(') {
+                let mut open = i;
+                let mut depth = 0;
+                while open > from {
+                    match t[open] {
+                        Tok::P(')') => depth += 1,
+                        Tok::P('(') => depth -= 1,
+                        _ => {}
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                    open -= 1;
+                }
+                let holds_member = t[open..i].windows(2).any(|w| w[0] == Tok::P('.') && w[1] == Tok::Id("f".to_string()));
+                if t[open + 1] == Tok::P('*') && t[open + 2..i].iter().all(|x| matches!(x, Tok::Id(_))) && i - open == 3 || holds_member {
+                    node.indirect = true;
+                }
+            }
+            i += 1;
+            continue;
+        };
+        let called = t[i + 1] == Tok::P('(');
+        let member = i > 0 && (t[i - 1] == Tok::P('.') || (t[i - 1] == Tok::P('>') && t[i - 2] == Tok::P('-')));
+        if member {
+            node.indirect |= called;
+        } else if called {
+            let end = closing(t, i + 1);
+            let place = match (&t[end - 3], &t[end - 1]) {
+                (Tok::Str(f), Tok::Num(code)) if t[end - 2] == Tok::P(',') => Some((f.clone(), *code)),
+                _ => None,
+            };
+            if name == "krait_fail" {
+                let kind = match &t[i + 2] {
+                    Tok::Str(k) => k.clone(),
+                    _ => "error".to_string(),
+                };
+                // Its arguments are the kind, function, message and place.
+                let place = match (&t[i + 4], &t[end - 1]) {
+                    (Tok::Str(f), Tok::Num(code)) if *code > 0 => Some((f.clone(), *code)),
+                    _ => None,
+                };
+                node.fails.push((kind, place));
+            } else if t[end - 1] == Tok::Id("stderr".to_string()) || t[i + 2] == Tok::Id("stderr".to_string()) {
+                // The message of an error, which is not the program's output.
+            } else if externs.contains(name) || !defined.contains_key(name) {
+                node.outside.insert(name.clone());
+            } else {
+                node.calls.push((name.clone(), place));
+            }
+        } else if defined.contains_key(name) {
+            node.taken.push(name.clone());
+        }
+        i += 1;
+    }
+}
+
+/// Everything that running `from` may run.
+fn reach(next: &[BTreeSet<usize>], from: usize) -> BTreeSet<usize> {
+    let mut seen = BTreeSet::new();
+    let mut todo: Vec<usize> = next[from].iter().copied().collect();
+    while let Some(n) = todo.pop() {
+        if seen.insert(n) {
+            todo.extend(&next[n]);
+        }
+    }
+    seen
+}
+
+/// Whether the C function comes from a function or closure in the source.
+fn is_written(name: &str) -> bool {
+    name.starts_with("krait_f_") || name.starts_with("krait_clo_")
+}
+
+/// `c` is the C generated for `program`, with every check that was not proved
+/// unnecessary; `reports` says which contracts were proved.
+pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
+    let t = tokens(c);
+    let defs = definitions(&t);
+    let mut externs = BTreeSet::new();
+    // C name -> (Krait name, declaration).
+    let mut known: HashMap<String, (String, Span)> = HashMap::new();
+    let mut roots = Vec::new();
+    let std = crate::loader::std_files();
+    // Clauses of `requires`, by C name and by place.
+    let mut requires: HashMap<String, usize> = HashMap::new();
+    let mut required: BTreeSet<Span> = BTreeSet::new();
+    for item in &program.items {
+        match item {
+            Item::Fn(f) if f.is_extern => {
+                externs.insert(f.c_symbol.clone().unwrap_or_else(|| f.name.clone()));
+            }
+            Item::Fn(f) => {
+                known.insert(c_name(&f.name), (f.name.clone(), f.span));
+                if !f.requires.is_empty() {
+                    requires.insert(c_name(&f.name), f.requires.len());
+                    required.extend(f.requires.iter().map(|e| e.span));
+                }
+                if !std.get(f.span.file as usize).copied().unwrap_or(false) {
+                    roots.push(c_name(&f.name));
+                }
+            }
+            Item::Struct(s) => {
+                known.insert(format!("krait_drop_{}", mangle(&s.name)), (format!("freeing `{}`", s.name), s.span));
+            }
+            Item::Enum(e) => {
+                known.insert(format!("krait_drop_{}", mangle(&e.name)), (format!("freeing `{}`", e.name), e.span));
+            }
+            _ => {}
+        }
+    }
+    let mut ids: HashMap<String, usize> = HashMap::new();
+    let mut names = Vec::new();
+    for (name, _, _) in &defs {
+        ids.entry(name.clone()).or_insert_with(|| {
+            names.push(name.clone());
+            names.len() - 1
+        });
+    }
+    let mut nodes: Vec<Node> = names.iter().map(|_| Node::default()).collect();
+    for (name, from, to) in &defs {
+        read_node(&t, *from, *to, &ids, &externs, &mut nodes[ids[name]]);
+    }
+
+    // A call through a value may reach every function whose address the running
+    // part of the program takes, which in turn decides what runs.
+    let mut live: BTreeSet<usize> = roots.iter().filter_map(|r| ids.get(r)).copied().collect();
+    let next: Vec<BTreeSet<usize>> = loop {
+        let taken: BTreeSet<usize> = live.iter().filter(|n| is_written(&names[**n])).flat_map(|n| &nodes[*n].taken).map(|n| ids[n]).collect();
+        let next: Vec<BTreeSet<usize>> = nodes
+            .iter()
+            .map(|n| {
+                let mut to: BTreeSet<usize> = n.calls.iter().map(|(c, _)| c).chain(&n.taken).map(|c| ids[c]).collect();
+                if n.indirect {
+                    to.extend(&taken);
+                }
+                to
+            })
+            .collect();
+        let before = live.len();
+        for n in live.clone() {
+            live.extend(reach(&next, n));
+        }
+        if live.len() == before {
+            break next;
+        }
+    };
+    let written = |n: usize| is_written(&names[n]);
+    // The helpers a call of `n` runs before it gets to a written function.
+    let helpers = |n: usize| {
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![n];
+        while let Some(n) = todo.pop() {
+            if !written(n) && seen.insert(n) {
+                todo.extend(&next[n]);
+            }
+        }
+        seen
+    };
+
+    let places = sites();
+    let place = |code: usize| code.checked_sub(1).and_then(|i| places.get(i)).copied();
+    // A closure belongs to the function it is written in.
+    let home = |n: usize| {
+        let mut at = n;
+        for _ in 0..names.len() {
+            if let Some((name, span)) = known.get(&names[at]) {
+                return (if at == n { name.clone() } else { format!("closure in {}", name) }, *span);
+            }
+            match nodes.iter().position(|p| p.taken.contains(&names[at])) {
+                Some(outer) => at = outer,
+                None => break,
+            }
+        }
+        ("a closure".to_string(), Span::new(0, 0))
+    };
+    let mut traps = BTreeSet::new();
+    // Proved contracts are still checked, which costs little and guards against
+    // a wrong proof, but such a check is not expected to fail.
+    let mut proved: HashMap<Span, bool> = HashMap::new();
+    for r in reports {
+        *proved.entry(r.span).or_insert(true) &= matches!(r.status, ContractStatus::Proved);
+    }
+    let mut effects: BTreeMap<(&'static str, String), Effect> = BTreeMap::new();
+    for &n in &live {
+        let (fn_name, decl) = home(n);
+        if known.contains_key(&names[n]) && reach(&next, n).contains(&n) {
+            traps.insert(Trap { span: decl, kind: "stack".to_string(), fn_name: fn_name.clone() });
+        }
+        if !written(n) {
+            continue;
+        }
+        let node = &nodes[n];
+        let mut found = Vec::new();
+        let mut add = |kind: &str, at: &Option<(String, usize)>| {
+            let (fn_name, span) = match at {
+                Some((f, code)) => (f.clone(), place(*code).unwrap_or(decl)),
+                None => (fn_name.clone(), decl),
+            };
+            // Whoever calls the function answers for its `requires`, below.
+            if kind == "contract" && (required.contains(&span) || proved.get(&span) == Some(&true)) {
+                return;
+            }
+            found.push(Trap { span, kind: kind.to_string(), fn_name });
+        };
+        for (kind, at) in &node.fails {
+            add(kind, at);
+        }
+        // Each call of a function with `requires` needs a proof for every clause.
+        let mut calls: BTreeMap<&String, usize> = BTreeMap::new();
+        for (callee, _) in node.calls.iter().filter(|(c, _)| requires.contains_key(c)) {
+            *calls.entry(callee).or_default() += requires[callee];
+        }
+        for (callee, needed) in calls {
+            let what = format!("{} -> {}", fn_name, known[callee].0);
+            let (yes, no): (Vec<_>, Vec<_>) =
+                reports.iter().filter(|r| r.kind == "call" && r.fn_name == what).partition(|r| matches!(r.status, ContractStatus::Proved));
+            for r in &no {
+                traps.insert(Trap { span: r.span, kind: "contract".to_string(), fn_name: fn_name.clone() });
+            }
+            if no.is_empty() && yes.len() < needed {
+                traps.insert(Trap { span: decl, kind: "contract".to_string(), fn_name: fn_name.clone() });
+            }
+        }
+        for value in node.taken.iter().filter(|v| requires.contains_key(*v)) {
+            traps.insert(Trap { span: known[value].1, kind: "contract".to_string(), fn_name: known[value].0.clone() });
+        }
+        let mut outside: BTreeSet<&String> = node.outside.iter().collect();
+        for (callee, at) in &node.calls {
+            for h in helpers(ids[callee]) {
+                for (kind, own) in &nodes[h].fails {
+                    add(kind, if own.is_some() { own } else { at });
+                }
+                outside.extend(&nodes[h].outside);
+            }
+        }
+        traps.extend(found);
+        for name in outside {
+            let effect = if externs.contains(name) { Some("extern") } else { effect_of(name) };
+            if let Some(effect) = effect {
+                effects.entry((effect, fn_name.clone())).or_insert(Effect {
+                    effect,
+                    fn_name: fn_name.clone(),
+                    through: name.clone(),
+                    span: decl,
+                });
+            }
+        }
+    }
+    Audit { traps: traps.into_iter().collect(), effects: effects.into_values().collect() }
+}

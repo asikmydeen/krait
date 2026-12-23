@@ -83,6 +83,22 @@ impl<T> Vec<T> {
         return x;
     }
 
+    /// The element at `i`, or `Maybe::No` when there is none.
+    fn try_get(&self, i: i64) -> std::result::Maybe<T> {
+        if i < 0 || i >= self.len {
+            return std::result::Maybe::No;
+        }
+        return std::result::Maybe::Yes(self[i]);
+    }
+
+    /// Removes and returns the last element, or gives `Maybe::No` when empty.
+    fn try_pop(&mut self) -> std::result::Maybe<T> {
+        if self.len == 0 {
+            return std::result::Maybe::No;
+        }
+        return std::result::Maybe::Yes(self.pop());
+    }
+
     fn first(&self) -> T {
         return self.get(0);
     }
@@ -95,7 +111,6 @@ impl<T> Vec<T> {
         self.len = 0;
     }
 
-    /// Appends every element of `other`, in order.
     /// A new vector with the elements from `start` up to (not including) `end`.
     fn slice(&self, start: i64, end: i64) -> Vec<T> {
         let mut out = empty<T>();
@@ -107,6 +122,7 @@ impl<T> Vec<T> {
         return out;
     }
 
+    /// Appends every element of `other`, in order.
     fn extend(&mut self, other: &Vec<T>) {
         let mut i = 0;
         while i < other.len() {

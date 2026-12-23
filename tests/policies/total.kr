@@ -1,0 +1,14 @@
+// Nothing here can stop with an error, and the checker can tell.
+fn sum(xs: [u8; 8]) -> i64 ensures { result >= 0 } {
+    let mut total = 0;
+    let mut i = 0;
+    while i < 8 invariant { total >= 0 } invariant { total <= 1000000 } invariant { i >= 0 } {
+        total = (total + xs[i] as i64) % 1000000;
+        i += 1;
+    }
+    total
+}
+
+fn main() {
+    println(sum([1 as u8; 8]));
+}

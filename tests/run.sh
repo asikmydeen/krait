@@ -16,6 +16,12 @@ fi
 
 fail=0
 total=0
+# What this machine cannot test. It is listed at the end, and with
+# KRAIT_REQUIRE_ALL=1 (as in CI) it is a failure, except what starts with
+# KRAIT_MAY_SKIP.
+skipped=()
+command -v cc >/dev/null 2>&1 || skipped+=("C backend (cc)")
+command -v python3 >/dev/null 2>&1 || skipped+=("python3")
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export KRAIT_CACHE="$TMP/cache"
@@ -185,6 +191,7 @@ if command -v cargo >/dev/null 2>&1 && [ -f examples/rustlib/Cargo.toml ]; then
         RUSTLIB_OK=1
     fi
 fi
+[ "$RUSTLIB_OK" -eq 1 ] || skipped+=("Rust static library (cargo)")
 
 # The Node.js embedding shim (C++) is built when the Node headers exist.
 NODELIB_OK=0
@@ -194,6 +201,7 @@ if command -v c++ >/dev/null 2>&1 && [ -f examples/nodelib/node_shim.cc ] && [ -
         NODELIB_OK=1
     fi
 fi
+[ "$NODELIB_OK" -eq 1 ] || skipped+=("embedded Node.js (Homebrew node headers)")
 
 # Native-only programs (e.g. real C libraries with opaque handles): built and
 # run with the C backend, compared against a recorded .out file, and the
@@ -207,9 +215,17 @@ for f in tests/native/*.kr; do
     if [ "$name" = "nodeembed" ] && [ "$NODELIB_OK" -ne 1 ]; then
         continue
     fi
-    total=$((total + 1))
     links=$(sed -n 's|^// link: *||p' "$f" | tr '\n' ' ')
     ccflags=$(sed -n 's|^// cc-flags: *||p' "$f" | tr '\n' ' ')
+    # The flags in the file are for Homebrew's Python.
+    if [ "$name" = "pyembed" ] && [ "$(uname)" != Darwin ]; then
+        links=
+        if ! ccflags=$(python3-config --embed --ldflags 2>/dev/null); then
+            skipped+=("embedded Python (python3-config --embed)")
+            continue
+        fi
+    fi
+    total=$((total + 1))
     link_flags=()
     for l in $links; do link_flags+=(--link "$l"); done
     if [ -n "$ccflags" ]; then
@@ -507,6 +523,7 @@ if [ -n "${KRAIT_SMT:-}" ] && [ -x "$KRAIT_SMT" ]; then
 elif command -v z3 >/dev/null 2>&1; then
     solver_ok=1
 fi
+[ "$solver_ok" -eq 1 ] || skipped+=("SMT proofs (z3)")
 smt_rep=$("$BIN" contracts tests/pass/smt_contracts.kr 2>&1)
 if [ "$solver_ok" -eq 1 ]; then
     a=$(printf '%s\n' "$smt_rep" | grep -c 'ensures      result >= 0  \[proved: smt\]')
@@ -767,7 +784,7 @@ if command -v cc >/dev/null 2>&1; then
         echo "FAIL (library build)"
         fail=$((fail + 1))
     else
-        actual=$(cd "$TMP/library" && cc host.c geo.dylib -o host 2>/dev/null || cc host.c ./geo.so -o host; cd "$TMP/library" && ./host)
+        actual=$(cd "$TMP/library" && cc host.c geo.dylib -o host 2>/dev/null || cc host.c ./libgeo.so -o host; cd "$TMP/library" && ./host)
         if [ "$actual" != "$(cat tests/library/host_c.out)" ]; then
             echo "FAIL (library from C)"
             fail=$((fail + 1))
@@ -865,5 +882,51 @@ fi
 printf 'extern fn nowhere_to_be_found(x: i64) -> i64;\nfn main() { println(1); println(nowhere_to_be_found(1)); }\n' > "$TMP/ext.kr"
 check "native-only program that does not link" 1 "$(CC=/usr/bin/false "$BIN" run "$TMP/ext.kr" 2>/dev/null; echo $?)"
 
+# What `contracts`, `check` and `audit` report, including the right file for
+# modules, nested modules and generic functions.
+P=tests/policies
+places=$("$BIN" contracts --json $P/main.kr | sed -E 's/.*"file":"([^"]*)","line":([0-9]+).*"fn":"([^"]*)","kind":"([^"]*)".*"role":"([^"]*)".*/\1:\2 \3 \4 \5/')
+check "contracts name their file" "$P/main.kr:5 main -> shapes::area::square call obligation
+$P/shapes/area.kr:2 shapes::area::square requires assumption
+$P/shapes/area.kr:3 shapes::area::square ensures obligation
+$P/math.kr:4 math::one ensures obligation
+$P/math.kr:8 math::pick<i64> ensures obligation" "$places"
+check "no contracts, as JSON" "" "$("$BIN" contracts --json $P/divides.kr)"
+check "check --json success" "{\"event\":\"summary\",\"schema\":1,\"file\":\"$P/divides.kr\",\"status\":\"ok\",\"contracts\":{\"proved\":0,\"unproved\":0,\"assumed\":0},\"functions\":0,\"with_ensures\":0}" \
+    "$("$BIN" check --require-proved --json $P/divides.kr)"
+policy() { # file, flags...: codes with line and function, then the exit code
+    local f=$1
+    shift
+    "$BIN" check "$P/$f" --json "$@" | sed -nE 's/.*"line":([0-9]+).*"code":"([A-Z_]+)".*/\2 \1/p' | tr '\n' ' '
+    echo "${PIPESTATUS[0]}"
+}
+check "no traps: division" "E_UNPROVED_TRAP 1 E_UNPROVED_TRAP 1 1" "$(policy divides.kr --no-traps)"
+check "no traps: proved" "0" "$(policy total.kr --no-traps --require-proved --require-contracts --allow-effects print)"
+check "missing contracts" "E_MISSING_CONTRACT 3 E_MISSING_CONTRACT 7 1" "$(policy effects.kr --require-contracts)"
+check "effects" "E_EFFECT 11 E_EFFECT 3 1" "$(policy effects.kr --allow-effects print)"
+check "effects allowed" "0" "$(policy effects.kr --allow-effects print,files,env)"
+check "unknown effect" "2" "$("$BIN" check $P/effects.kr --allow-effects disk 2>/dev/null; echo $?)"
+check "preconditions at calls" "bad contract
+closure in clos contract
+closure in val contract
+meth contract
+rec stack" "$("$BIN" audit --json $P/requires.kr | sed -nE 's/.*"event":"trap".*"fn":"([^"]*)","kind":"([a-z]*)".*/\1 \2/p' | grep -v overflow | sort)"
+if command -v python3 >/dev/null 2>&1; then
+    check "audit lists every runtime error" 0 "$(python3 tests/audit_check.py >"$TMP/note" 2>&1; echo $?)"
+    check "Vec against a list" 0 "$(python3 tests/vec_model.py --runs 60 >"$TMP/note" 2>&1; echo $?)"
+fi
+
+if [ ${#skipped[@]} -gt 0 ]; then
+    echo "not tested on this machine:"
+    printf '  %s\n' "${skipped[@]}"
+    if [ "${KRAIT_REQUIRE_ALL:-0}" = 1 ]; then
+        for s in "${skipped[@]}"; do
+            [ -n "${KRAIT_MAY_SKIP:-}" ] && [[ "$s" == "$KRAIT_MAY_SKIP"* ]] && continue
+            echo "FAIL (required, but not tested: $s)"
+            total=$((total + 1))
+            fail=$((fail + 1))
+        done
+    fi
+fi
 echo "$((total - fail))/$total tests passed"
 [ "$fail" -eq 0 ]

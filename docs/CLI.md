@@ -14,7 +14,8 @@ krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
                   [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"]
                   [--memoize] [--parallel] [--link <lib>]
                   [--target <triple>] [--static] [--require-proved]
-krait check [<file.kr>] [--json] [--require-proved]
+krait check [<file.kr>] [--json] [--require-proved] [--require-contracts] [--no-traps] [--allow-effects <list>]
+krait audit [<file.kr>] [--json]
 krait contracts [<file.kr>] [--json]
 krait fmt <file.kr> [--write]
 krait doc <file.kr> [--out <dir>]
@@ -133,19 +134,45 @@ The generated C defines `KRAIT_FILE` (for run-time error messages) and
 Parses, resolves modules, monomorphizes and type/borrow/contract-checks the
 program. Prints `<file>: ok` on success.
 
+These flags, which `krait build` takes too, demand more. Breaking one is an
+error with the code shown, and the exit code is 1:
+
+| Flag | Demands | Code |
+|---|---|---|
+| `--require-proved` | every `ensures`, and every `requires` at a call, is proved. A program without contracts passes | `E_UNPROVED_CONTRACT` |
+| `--require-contracts` | every function of the program has an `ensures`, except `main` and tests | `E_MISSING_CONTRACT` |
+| `--no-traps` | no place is left where the program may stop with a run-time error | `E_UNPROVED_TRAP` |
+| `--allow-effects <list>` | the program has only the listed effects, or `none`: `print`, `input`, `files`, `env`, `process`, `threads`, `time`, `extern` | `E_EFFECT` |
+
+With any of them, `check` also prints how much the result covers. None shows
+that a program ends, that memory suffices, that `extern` functions behave, or
+that a contract says what you meant. See `krait audit`.
+
 With `--json`, each diagnostic is one JSON object on stdout:
 
 ```json
 {"file":"tests/fail/move_error.kr","line":6,"col":13,"phase":"check","code":"E_MOVED_VALUE","message":"use of moved value `a`"}
 ```
 
-Fields: `file`, `line`, `col` (1-based), `phase` (`load`, `mono`, `check`,
+After success, or when only a flag above was broken, the last line is a summary:
+
+```json
+{"event":"summary","schema":1,"file":"f.kr","status":"ok","contracts":{"proved":1,"unproved":0,"assumed":0},"functions":1,"with_ensures":1}
+```
+
+`status` is `ok` or `rejected`. `assumed` counts `requires` clauses, which
+callers must satisfy. `functions` leaves out `main`, tests and the standard
+library. `traps` and `effects` are there when they were looked for. `schema`
+changes when the meaning of these fields does.
+
+Fields of a diagnostic: `file`, `line`, `col` (1-based), `phase` (`load`, `mono`, `check`,
 `codegen`, `runtime`), `code` (stable diagnostic code), `message`, and `hint`
 when the message suggests a fix. `file` is the module the problem is in.
 
 Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
 `E_BORROW`, `E_LITERAL_RANGE`, `E_UNKNOWN_NAME`, `E_DUPLICATE`, `E_ARITY`,
-`E_SYNTAX`, `E_UNRESOLVED`, `E_UNSUPPORTED`, `E_UNPROVED_CONTRACT`, `E_LOAD`, `E_MONO`,
+`E_SYNTAX`, `E_UNRESOLVED`, `E_UNSUPPORTED`, `E_UNPROVED_CONTRACT`,
+`E_UNPROVED_TRAP`, `E_MISSING_CONTRACT`, `E_EFFECT`, `E_LOAD`, `E_MONO`,
 `E_CHECK`, `E_CODEGEN`, and run-time codes `E_RUNTIME_TYPE`,
 `E_RUNTIME_BOUNDS`, `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_OVERFLOW`,
 `E_RUNTIME_CONTRACT`, `E_RUNTIME_STACK`, `E_RUNTIME_UNSUPPORTED`.
@@ -180,8 +207,34 @@ lines are preconditions checked at a call site. `[runtime-checked]` means the cl
 is checked when the program runs. With `--json`, one object per clause:
 
 ```json
-{"file":"tests/pass/modular_contracts.kr","line":10,"col":23,"fn":"scale -> checked_div","kind":"call","text":"b > 0","status":"proved","rule":"interval"}
+{"file":"tests/pass/modular_contracts.kr","line":10,"col":23,"fn":"scale -> checked_div","kind":"call","text":"b > 0","status":"proved","rule":"interval","role":"obligation"}
 ```
+
+`file` is the module the clause is in. `role` is `assumption` for a `requires`
+on a declaration and `obligation` for everything else. A program without
+contracts prints nothing.
+
+### `krait audit [<file.kr>] [--json]`
+
+Lists every place where the program may stop with a run-time error, and every
+function with an effect outside the program's memory:
+
+```
+f.kr:4:204  main  may stop: division by zero
+f.kr:4:1  main  effect: print (printf)
+```
+
+It covers every function of the program and what they use of the standard
+library; generic functions only as they are used. It reads the generated C, so
+a check that code generation could not leave out is always listed. Kinds of
+errors: `bounds`, `overflow`, `division by zero`, `contract`, `type`,
+`unsupported` and `stack` (the function may call itself). A proved `ensures` is
+not listed, although it is still checked. A `requires` is listed at the calls
+that are not proved to satisfy it.
+
+With `--json`, each line is an object with `event` `trap` (`file`, `line`,
+`col`, `fn`, `kind`) or `effect` (`file`, `line`, `col`, `fn`, `effect`,
+`through`), and the last is the summary described under `krait check`.
 
 ### `krait fmt <file.kr> [--write]`
 

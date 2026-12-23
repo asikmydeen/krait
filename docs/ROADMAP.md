@@ -416,6 +416,11 @@ because its RSS threshold is invalid under sanitizers).
   arguments in the interpreter's order (`tests/pass/evaluation_order.kr`).
 - `?` on `Result` and `Maybe` (`tests/pass/try_operator.kr`), expanded into a
   `match` value by monomorphization; `std::result::ok_or` and `map_err`.
+- From the agent-first audit ([AGENT_FIRST_AUDIT.md](AGENT_FIRST_AUDIT.md)):
+  contracts report the file they are in, `krait check --json` ends with a
+  summary, `krait audit`, `--no-traps`, `--require-contracts` and
+  `--allow-effects`; narrow integers packed in `Buffer` and `Vec`; `Vec` tested
+  against a Python list; a workflow for pull requests.
 - Types that contain themselves through a `Vec` (`tests/pass/trees.kr`),
   `std::vec::empty`, and `Vec` indexes checked against the length.
 - Empty strings no longer pass NULL to libc functions, which gcc -O2 turned into

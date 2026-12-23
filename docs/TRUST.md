@@ -18,6 +18,7 @@ than a machine-checked proof, and it is the honest description.
 | The C compiler and libc | All native binaries are C | Standard toolchains; `-fwrapv` in fast mode so signed overflow stays defined |
 | The interpreter (`krait run --interp`) | It defines the language's meaning | It is the reference for the C backend; the two must agree byte for byte |
 | The range analysis (`src/range.rs`) | It decides which checks are removed | Designed to be sound: when unsure it widens to "any value" and proves nothing. A missed proof costs speed, not safety |
+| `krait audit` (`src/audit.rs`) | `--no-traps` and `--allow-effects` rest on it | It reads the generated C and reports what it does not know; `tests/audit_check.py` checks that every run-time error the tests hit was listed |
 | Contract checks at run time | They are the default assurance for `ensures` not proved statically | `krait contracts` reports which clauses are proved and which run |
 
 ## What the language guarantees today
@@ -46,8 +47,9 @@ than a machine-checked proof, and it is the honest description.
   back after the call.
 - **C FFI is unchecked**: an `extern fn` declaration is trusted to match the
   real C signature, and C code can do anything.
-- **The C ABI edge** trusts the declared widths; Krait stores integers as 64
-  bits internally.
+- **The C ABI edge** trusts the declared widths. Krait computes with 64-bit
+  integers; a `Buffer` or `Vec` stores `i8`..`u32` at their own width, and
+  variables, struct fields and arrays use 64 bits.
 - **`u64` stops at `i64::MAX`** in both backends: a larger value traps, and one
   returned by an `extern fn` is a run-time error. A larger value in a `u64`
   field of an `extern struct` is read as negative.

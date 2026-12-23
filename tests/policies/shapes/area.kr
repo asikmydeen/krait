@@ -1,0 +1,6 @@
+fn square(side: i64) -> i64
+    requires { side >= 0 && side < 1000 }
+    ensures { result >= 0 }
+{
+    side * side
+}

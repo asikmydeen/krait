@@ -1,6 +1,7 @@
 //! Krait command line.
 
 mod ast;
+mod audit;
 mod bind;
 #[cfg(unix)]
 mod cache;
@@ -46,7 +47,9 @@ usage:
   krait doc <file.kr> [--out <dir>]     render documentation from /// and //! comments
   krait fmt <file.kr> [--write]
   krait test [<file.kr>] [--json] [--interp]   run every zero-argument `test_*` function
-  krait check <file.kr> [--json] [--require-proved]
+  krait check <file.kr> [--json] [--require-proved] [--require-contracts]
+                    [--no-traps] [--allow-effects <none|print,files,...>]
+  krait audit <file.kr> [--json]        where it may stop with an error, and its effects
   krait contracts <file.kr>
 ";
 
@@ -138,7 +141,7 @@ fn main() -> ExitCode {
     }
 
     // Positional arguments only: skip flags and the values they consume.
-    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target", "--max-checks", "--out"];
+    let takes_value = ["-o", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target", "--max-checks", "--out", "--allow-effects"];
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -269,24 +272,29 @@ fn main() -> ExitCode {
         Err(code) => return code,
     };
 
-    // --require-proved: every ensures clause and every call-site precondition
-    // must be discharged statically (not left to run time).
-    if args.iter().any(|a| a == "--require-proved") && (cmd == "check" || cmd == "build") {
-        let mut unproved = 0usize;
-        for r in &checked.reports {
-            if matches!(r.status, ContractStatus::Runtime) && r.kind != "requires" {
-                unproved += 1;
-                emit(
-                    json,
-                    &r.span.file_name(&file),
-                    r.span.line,
-                    r.span.col,
-                    "verify",
-                    &format!("contract not proved: {} {} `{}`", r.fn_name, r.kind, r.text),
-                );
+    let policies = match Policies::read(&args) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {}", e);
+            return ExitCode::from(2);
+        }
+    };
+    let mut audited = None;
+    if cmd == "audit" || (cmd == "check" || cmd == "build") && (policies.no_traps || policies.effects.is_some()) {
+        match audit_program(&file, &program, &checked) {
+            Ok(a) => audited = Some(a),
+            Err(e) => {
+                emit(json, &file, 0, 0, "codegen", &e);
+                return ExitCode::from(1);
             }
         }
-        if unproved > 0 {
+    }
+    if cmd == "check" || cmd == "build" {
+        let broken = policies.enforce(&file, json, &program, &checked, audited.as_ref());
+        if broken > 0 {
+            if cmd == "check" {
+                print_summary(&file, json, "rejected", &program, &checked, audited.as_ref(), policies.any());
+            }
             return ExitCode::from(1);
         }
     }
@@ -371,38 +379,66 @@ fn main() -> ExitCode {
             }
         }
         "check" => {
-            println!("{}: ok", file);
+            print_summary(&file, json, "ok", &program, &checked, audited.as_ref(), policies.any());
+            ExitCode::SUCCESS
+        }
+        "audit" => {
+            let found = audited.as_ref().expect("made above");
+            for t in &found.traps {
+                let at = t.span.file_name(&file);
+                if json {
+                    println!(
+                        "{{\"event\":\"trap\",\"file\":{},\"line\":{},\"col\":{},\"fn\":{},\"kind\":{}}}",
+                        json_str(&at), t.span.line, t.span.col, json_str(&t.fn_name), json_str(&t.kind)
+                    );
+                } else {
+                    println!("{}:{}:{}  {}  may stop: {}", at, t.span.line, t.span.col, t.fn_name, t.kind);
+                }
+            }
+            for e in &found.effects {
+                let at = e.span.file_name(&file);
+                if json {
+                    println!(
+                        "{{\"event\":\"effect\",\"file\":{},\"line\":{},\"col\":{},\"fn\":{},\"effect\":{},\"through\":{}}}",
+                        json_str(&at), e.span.line, e.span.col, json_str(&e.fn_name), json_str(e.effect), json_str(&e.through)
+                    );
+                } else {
+                    println!("{}:{}:{}  {}  effect: {} ({})", at, e.span.line, e.span.col, e.fn_name, e.effect, e.through);
+                }
+            }
+            print_summary(&file, json, "ok", &program, &checked, audited.as_ref(), true);
             ExitCode::SUCCESS
         }
         "contracts" => {
             if checked.reports.is_empty() {
-                if json {
-                    println!("{{}}");
-                } else {
+                // As JSON, no contracts is no lines.
+                if !json {
                     println!("no contracts");
                 }
             }
             for r in &checked.reports {
+                let at = r.span.file_name(&file);
                 let status = match r.status {
                     ContractStatus::Proved => format!("proved: {}", r.rule),
                     ContractStatus::Runtime => "runtime-checked".to_string(),
                 };
                 if json {
                     println!(
-                        "{{\"file\":{},\"line\":{},\"col\":{},\"fn\":{},\"kind\":{},\"text\":{},\"status\":{},\"rule\":{}}}",
-                        json_str(&file),
+                        "{{\"file\":{},\"line\":{},\"col\":{},\"fn\":{},\"kind\":{},\"text\":{},\"status\":{},\"rule\":{},\"role\":{}}}",
+                        json_str(&at),
                         r.span.line,
                         r.span.col,
                         json_str(&r.fn_name),
                         json_str(r.kind),
                         json_str(&r.text),
                         json_str(if matches!(r.status, ContractStatus::Proved) { "proved" } else { "runtime-checked" }),
-                        json_str(r.rule)
+                        json_str(r.rule),
+                        json_str(if r.kind == "requires" { "assumption" } else { "obligation" })
                     );
                 } else {
                     println!(
                         "{}:{}:{}  {:<8} {:<12} {}  [{}]",
-                        file, r.span.line, r.span.col, r.fn_name, r.kind, r.text, status
+                        at, r.span.line, r.span.col, r.fn_name, r.kind, r.text, status
                     );
                 }
             }
@@ -421,12 +457,13 @@ fn main() -> ExitCode {
             let mut side_files: Vec<(std::path::PathBuf, String)> = Vec::new();
             let mut exports_c = None;
             if library {
-                // `-o dir/name` gives dir/name.dylib (or .so), .h and .py.
+                // `-o dir/name` gives dir/name.dylib, .h and .py. On Linux the library
+                // is dir/libname.so: Python would import a name.so instead of name.py.
                 let base = std::path::Path::new(&out_path).with_extension("");
                 let stem = base.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                 let lib = export::identifier(&stem);
                 let apple = flag_value(&args, "--target").map_or(cfg!(target_os = "macos"), |t| t.contains("apple"));
-                let shared = base.with_extension(if apple { "dylib" } else { "so" });
+                let shared = if apple { base.with_extension("dylib") } else { base.with_file_name(format!("lib{}.so", stem)) };
                 let shared_name = shared.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                 let ex = export::exports(&program, &lib, &shared_name, &codegen_c::c_name);
                 for (name, why) in &ex.skipped {
@@ -718,6 +755,137 @@ fn run_native(
     None
 }
 
+/// What `check` and `build` demand of a program beyond being correct Krait.
+struct Policies {
+    require_proved: bool,
+    require_contracts: bool,
+    no_traps: bool,
+    effects: Option<Vec<String>>,
+}
+
+impl Policies {
+    fn read(args: &[String]) -> Result<Policies, String> {
+        let has = |flag: &str| args.iter().any(|a| a == flag);
+        let effects = if has("--allow-effects") {
+            let list = flag_value(args, "--allow-effects").filter(|v| !v.starts_with('-')).ok_or_else(|| {
+                format!("--allow-effects needs `none` or a list of: {}", audit::EFFECTS.join(", "))
+            })?;
+            let list: Vec<String> = list.split(',').map(|e| e.trim().to_string()).filter(|e| !e.is_empty() && e != "none").collect();
+            if let Some(e) = list.iter().find(|e| !audit::EFFECTS.contains(&e.as_str())) {
+                return Err(format!("unknown effect `{}`; the effects are: {}", e, audit::EFFECTS.join(", ")));
+            }
+            Some(list)
+        } else {
+            None
+        };
+        Ok(Policies {
+            require_proved: has("--require-proved"),
+            require_contracts: has("--require-contracts"),
+            no_traps: has("--no-traps"),
+            effects,
+        })
+    }
+
+    fn any(&self) -> bool {
+        self.require_proved || self.require_contracts || self.no_traps || self.effects.is_some()
+    }
+
+    /// Reports everything that breaks a policy; the result is how many things did.
+    fn enforce(&self, file: &str, json: bool, program: &ast::Program, checked: &check::Checked, found: Option<&audit::Audit>) -> usize {
+        let mut broken = 0;
+        let mut report = |span: ast::Span, msg: String| {
+            broken += 1;
+            emit(json, &span.file_name(file), span.line, span.col, "verify", &msg);
+        };
+        // Every `ensures` and every precondition at a call must be proved,
+        // not left to run time.
+        if self.require_proved {
+            for r in &checked.reports {
+                if matches!(r.status, ContractStatus::Runtime) && r.kind != "requires" {
+                    report(r.span, format!("contract not proved: {} {} `{}`", r.fn_name, r.kind, r.text));
+                }
+            }
+        }
+        if self.require_contracts {
+            for f in own_fns(program).filter(|f| f.ensures.is_empty() && !is_entry(f)) {
+                report(f.span, format!("no `ensures` on `{}`; state what its result must satisfy", f.name));
+            }
+        }
+        if let (true, Some(found)) = (self.no_traps, found) {
+            for t in &found.traps {
+                let what = if t.kind == "stack" { "stack, by recursion" } else { &t.kind };
+                report(t.span, format!("not proved free of errors: `{}` may stop here ({})", t.fn_name, what));
+            }
+        }
+        if let (Some(allowed), Some(found)) = (&self.effects, found) {
+            for e in found.effects.iter().filter(|e| !allowed.iter().any(|a| a == e.effect)) {
+                report(e.span, format!("effect not allowed: `{}` has the effect `{}` through `{}`", e.fn_name, e.effect, e.through));
+            }
+        }
+        broken
+    }
+}
+
+/// The functions of the program itself: no declarations, nothing from `std`.
+fn own_fns(program: &ast::Program) -> impl Iterator<Item = &ast::FnDecl> {
+    let std = loader::std_files();
+    program.items.iter().filter_map(move |i| match i {
+        ast::Item::Fn(f) if !f.is_extern && !std.get(f.span.file as usize).copied().unwrap_or(false) => Some(f),
+        _ => None,
+    })
+}
+
+/// Whether the outside runs this function, so nothing uses its result.
+fn is_entry(f: &ast::FnDecl) -> bool {
+    f.name == "main" || f.params.is_empty() && f.name.rsplit("::").next().is_some_and(|n| n.starts_with("test_"))
+}
+
+fn audit_program(file: &str, program: &ast::Program, checked: &check::Checked) -> Result<audit::Audit, String> {
+    let has_main = own_fns(program).any(|f| f.name == "main");
+    let opts = codegen_c::COptions {
+        source_name: file.to_string(),
+        check_contracts: true,
+        bounds_checks: true,
+        library: (!has_main).then(String::new),
+        ..Default::default()
+    };
+    Ok(audit::audit(program, &checked.reports, &codegen_c::generate(program, checked, opts)?))
+}
+
+/// The last thing `check` and `audit` print: what was found, and how much of
+/// the program that covers.
+fn print_summary(file: &str, json: bool, status: &str, program: &ast::Program, checked: &check::Checked, found: Option<&audit::Audit>, details: bool) {
+    let count = |assumed: bool, proved: bool| {
+        checked.reports.iter().filter(|r| (r.kind == "requires") == assumed && matches!(r.status, ContractStatus::Proved) == proved).count()
+    };
+    let (proved, unproved) = (count(false, true), count(false, false));
+    let assumed = checked.reports.iter().filter(|r| r.kind == "requires").count();
+    let fns = own_fns(program).filter(|f| !is_entry(f)).count();
+    let specified = own_fns(program).filter(|f| !is_entry(f) && !f.ensures.is_empty()).count();
+    let mut effects: Vec<&str> = found.map(|f| f.effects.iter().map(|e| e.effect).collect()).unwrap_or_default();
+    effects.dedup();
+    if json {
+        let more = found.map(|f| {
+            let list: Vec<String> = effects.iter().map(|e| json_str(e)).collect();
+            format!(",\"traps\":{},\"effects\":[{}]", f.traps.len(), list.join(","))
+        });
+        println!(
+            "{{\"event\":\"summary\",\"schema\":1,\"file\":{},\"status\":{},\"contracts\":{{\"proved\":{},\"unproved\":{},\"assumed\":{}}},\"functions\":{},\"with_ensures\":{}{}}}",
+            json_str(file), json_str(status), proved, unproved, assumed, fns, specified, more.unwrap_or_default()
+        );
+        return;
+    }
+    println!("{}: {}", file, status);
+    if details {
+        println!("  contracts: {} proved, {} checked at run time, {} assumed (requires)", proved, unproved, assumed);
+        println!("  functions with `ensures`: {} of {}", specified, fns);
+        if let Some(f) = found {
+            println!("  places that may stop with an error: {}", f.traps.len());
+            println!("  effects: {}", if effects.is_empty() { "none".to_string() } else { effects.join(", ") });
+        }
+    }
+}
+
 fn flag_value(args: &[String], flag: &str) -> Option<String> {
     let i = args.iter().position(|a| a == flag)?;
     args.get(i + 1).cloned()
@@ -742,6 +910,15 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
     }
     if msg.starts_with("contract not proved") {
         return "E_UNPROVED_CONTRACT";
+    }
+    if msg.starts_with("not proved free of errors") {
+        return "E_UNPROVED_TRAP";
+    }
+    if msg.starts_with("no `ensures`") {
+        return "E_MISSING_CONTRACT";
+    }
+    if msg.starts_with("effect not allowed") {
+        return "E_EFFECT";
     }
     if msg.contains("borrow") {
         return "E_BORROW";

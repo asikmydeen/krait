@@ -21,7 +21,7 @@ A complete guide to plain C interop is in [FFI.md](FFI.md).
 
 ## Calling Krait from other languages
 
-`krait build geo.kr --lib` writes `geo.dylib` (`.so` on Linux), `geo.h` and
+`krait build geo.kr --lib` writes `geo.dylib` (`libgeo.so` on Linux), `geo.h` and
 `geo.py`, so C, C++, Rust, Python and anything else with a C FFI can call it:
 
 ```krait

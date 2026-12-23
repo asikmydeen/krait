@@ -1,0 +1,10 @@
+// The contracts are not on the lines main.kr has them on.
+
+
+fn one() -> i64 ensures { result == 1 } {
+    1
+}
+
+fn pick<T>(a: T, b: T) -> T ensures { 1 <= 2 } {
+    a
+}

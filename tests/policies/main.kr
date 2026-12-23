@@ -1,0 +1,6 @@
+mod math;
+mod shapes;
+
+fn main() {
+    println(math::one(), math::pick<i64>(4, 5), shapes::area::square(3));
+}
