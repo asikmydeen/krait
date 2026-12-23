@@ -265,6 +265,8 @@ pub enum Kind {
     Arithmetic,
     /// A callee's `requires` holds at a call.
     Call,
+    /// The condition of an `assert`.
+    Assert,
     Ensures,
     Invariant,
 }
@@ -275,6 +277,7 @@ impl Kind {
             Kind::Bounds => "bounds",
             Kind::Arithmetic => "arithmetic",
             Kind::Call => "call",
+            Kind::Assert => "assert",
             Kind::Ensures => "ensures",
             Kind::Invariant => "invariant",
         }
@@ -375,6 +378,8 @@ struct Kernel<'a, 'e> {
     consts: usize,
     /// Inside a contract clause, which makes no obligations.
     clause: bool,
+    /// How many callees' contracts the current one is inside of.
+    inside: usize,
     /// What is read also runs, so what follows can rely on it not having trapped.
     /// Not so for a clause that is to be proved, nor for an invariant.
     runs: bool,
@@ -418,6 +423,7 @@ pub fn check<'a>(
             gives: Vec::new(),
             consts: 0,
             clause: false,
+            inside: 0,
             runs: true,
             unsigned: false,
             wrong: Vec::new(),
@@ -953,7 +959,26 @@ impl<'a> Kernel<'a, '_> {
                 match parts {
                     Some((q, _)) if op == BinOp::Div => Val::Int(q),
                     Some((_, r)) => Val::Int(r),
-                    None => Val::Int(self.fresh(if op == BinOp::Div { "quotient" } else { "remainder" }, min, max)),
+                    None => {
+                        let up = self.lower(x).is_some_and(|n| n >= 0);
+                        let positive = self.lower(y).is_some_and(|n| n >= 1);
+                        let r = self.fresh(if op == BinOp::Div { "quotient" } else { "remainder" }, if up && positive { 0 } else { min }, max);
+                        if positive {
+                            // Rounded toward 0: the rest has the sign of `x` and is
+                            // smaller than `y`. Neither is further from 0 than `x`.
+                            let below = y.add(-1).filter(|_| op == BinOp::Rem);
+                            let above = below.as_ref().and_then(|b| b.times(-1)).filter(|_| !up);
+                            let claims = [
+                                below.and_then(|b| Claim::at_most(&r, &b)),
+                                above.and_then(|a| Claim::at_most(&a, &r)),
+                                up.then(|| Claim::at_most(&r, x)).flatten(),
+                            ];
+                            for c in claims.into_iter().flatten() {
+                                self.know(c, "division", e.span);
+                            }
+                        }
+                        Val::Int(r)
+                    }
                 }
             }
             BinOp::Shl | BinOp::Shr => {
@@ -1072,6 +1097,15 @@ impl<'a> Kernel<'a, '_> {
                     _ => Val::Other,
                 }
             }
+            ("assert", [c, _], [v, _]) => {
+                let claim = v.clone().claim();
+                self.oblige(Kind::Assert, (e as *const Expr as usize, 0), c, claim.clone());
+                if self.runs {
+                    // It holds, or the program has ended.
+                    self.assume(&claim, "assert", e.span);
+                }
+                return Val::Other;
+            }
             ("abs", _, [Val::Int(x)]) => {
                 let (lo, hi) = (self.lower(x), self.upper(x));
                 if lo.is_some_and(|n| n >= 0) {
@@ -1113,6 +1147,11 @@ impl<'a> Kernel<'a, '_> {
         if callee.params.len() != args.len() || (callee.requires.is_empty() && callee.ensures.is_empty()) {
             return result;
         }
+        // A contract may call its own function. Nothing is lost but a proof.
+        if self.inside >= 4 {
+            return result;
+        }
+        self.inside += 1;
         // The clauses speak of the callee's parameters, and of constants.
         let here = std::mem::take(&mut self.env);
         self.env = here[..self.consts].to_vec();
@@ -1138,6 +1177,7 @@ impl<'a> Kernel<'a, '_> {
                 self.assume(&c, "ensures", e.span);
             }
         }
+        self.inside -= 1;
         self.env = here;
         self.moving = moving;
         self.aliased = aliased;
@@ -1368,7 +1408,7 @@ impl<'a> Kernel<'a, '_> {
                 }
                 self.dead = true;
             }
-            StmtKind::While { cond, invariants, body } => self.repeat(s, cond, invariants, body, to),
+            StmtKind::While { cond, invariants, body, .. } => self.repeat(s, cond, invariants, body, to),
         }
     }
 

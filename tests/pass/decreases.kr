@@ -1,0 +1,75 @@
+// `decreases`: why recursion and loops end.
+const TOP: i64 = 50;
+
+fn ack(m: i64, n: i64) -> i64
+    requires { m >= 0 && n >= 0 }
+    ensures { result >= 0 }
+    decreases { m, n }
+{
+    if m == 0 { return if n < 100000 { n + 1 } else { 0 }; }
+    if n == 0 { return ack(m - 1, 1); }
+    ack(m - 1, ack(m, n - 1))
+}
+
+fn count(n: i64) -> i64
+    requires { n >= 0 }
+    ensures { result == n }
+    decreases { n }
+{
+    if n == 0 { return 0; }
+    count(n - 1) + 1
+}
+
+fn even(n: i64) -> bool requires { n >= 0 } decreases { n } {
+    n == 0 || odd(n - 1)
+}
+
+fn odd(n: i64) -> bool requires { n >= 0 } decreases { n } {
+    if n == 0 { false } else { even(n - 1) }
+}
+
+fn gcd(a: i64, b: i64) -> i64
+    requires { a >= 0 && b >= 0 }
+    decreases { b }
+{
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+fn climb(from: i64) -> i64 requires { from >= 0 } decreases { TOP - from } {
+    if from >= TOP { return from; }
+    climb(from + 7)
+}
+
+fn halves(n: i64) -> i64 requires { n >= 0 } {
+    let mut left = n;
+    let mut steps = 0;
+    while left > 0 decreases { left } {
+        steps += 1;
+        if left == 9 {
+            left = 3;
+            continue;
+        }
+        left = left / 2;
+        if steps > 60 { break; }
+    }
+    steps
+}
+
+struct Heap { sizes: [i64; 4] }
+
+impl Heap {
+    fn sum(&self) -> i64 {
+        let mut i = 0;
+        let mut s = 0;
+        while i < len(self.sizes) decreases { len(self.sizes) - i } {
+            s += self.sizes[i];
+            i += 1;
+        }
+        s
+    }
+}
+
+fn main() {
+    println(ack(2, 3), count(40), even(10), odd(10), gcd(1071, 462), climb(3), halves(1000), halves(9));
+    println(Heap { sizes: [1, 2, 3, 4] }.sum());
+}

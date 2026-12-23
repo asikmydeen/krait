@@ -50,16 +50,28 @@ and 2 for invalid arguments. All checks are read-only.
   can reject valid laws. Witnesses establish non-vacuity only.
 - The compiler checks the entire loaded program, including helpers. All proof
   obligations must have replayable evidence. Premises are assumptions on entry
-  and calls must discharge them. The policy audit rejects traps, recursive
-  cycles and effects. Termination checking accepts straight-line blocks and simple counted loops. It excludes other loops,
-  indirect calls, externs and unsupported syntax, even in unused functions.
-  Use scalar i64 or bool helpers, simple expressions, direct calls, immutable
-  bindings, branches and returns. For counted loops use an explicitly typed mutable i64 counter in the same
-  block, a strict comparison to a literal and a final unit step toward the
-  bound. The body before the step permits pure expressions and immutable
-  bindings that do not shadow the counter. The distance to the bound
-  strictly decreases on every back edge. Arithmetic checks must still
-  be proved independently.
+  and calls must discharge them. The policy audit rejects traps and effects.
+- Everything must be shown to end, even unused functions. A function that can
+  get back to itself needs a [`decreases`](SPEC.md) clause, and so does every
+  function on the way. A loop needs one unless it counts: `for i in a..b`, or a
+  `while` that compares an i64 declared in the same block with a literal or an
+  immutable variable and steps it by one, in every pass, towards that bound. The
+  assertions made of the clauses must be proved like all others. A contract may
+  not take part in the recursion.
+- Recursion that ends can still need more stack than there is. That is not among
+  the claims, and `krait audit` goes on listing it.
+- Use scalar i64 or bool helpers, direct calls, `abs`, `min`, `max`, `assert`,
+  branches and assignments to variables. Indirect calls, externs, `match`,
+  strings and storage are excluded.
+
+[examples/laws/recursive](../examples/laws/recursive/lib.kr) has Ackermann's function, a proof by
+induction (`count(n) == n`, from its `ensures` at `n - 1`), a `for` and a
+halving loop:
+
+```sh
+target/release/krait laws examples/laws/recursive/LAWS.kr --require counts,ack_nonneg,up,half
+```
+
 - `--json` emits one object. Check `ok` for acceptance. `laws` includes each
   requested name and resolved target after successful analysis. Missing or
   malformed laws are marked `missing` or `invalid`. Valid wrappers are marked

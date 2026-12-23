@@ -141,7 +141,7 @@ def run(args):
     work = args.work.resolve()
     (work / 'logs').mkdir(parents=True, exist_ok=True)
     spent, lock = [sum(json.loads(f.read_text().splitlines()[-1])['cost'] for f in (work / 'logs').iterdir())], threading.Lock()
-    jobs = [(m, t, l, s) for s in range(1, args.seeds + 1) for t in (args.tasks or tasks.TASKS) for m in args.models for l in LANGS]
+    jobs = [(m, t, l, s) for s in range(1, args.seeds + 1) for t in (args.tasks or tasks.TASKS) for m in args.models for l in args.langs]
     random.Random(1).shuffle(jobs)
     jobs.sort(key=lambda j: j[3])                                    # whole rounds, in case the cap is reached
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
@@ -249,6 +249,7 @@ if __name__ == '__main__':
     a.add_argument('--krait', type=Path, required=True)
     a.add_argument('--models', nargs='+', required=True)
     a.add_argument('--tasks', nargs='*')
+    a.add_argument('--langs', nargs='+', choices=LANGS, default=LANGS)
     a.add_argument('--seeds', type=int, default=3)
     a.add_argument('--cap', type=float, required=True, help='dollars')
     a.add_argument('--jobs', type=int, default=6)

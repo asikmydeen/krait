@@ -415,6 +415,8 @@ pub enum StmtKind {
         cond: Expr,
         /// `invariant { P }` clauses: proved by induction in range analysis.
         invariants: Vec<Expr>,
+        /// `decreases { a, b }`: why the loop ends.
+        decreases: Vec<Expr>,
         body: Block,
     },
     Break,
@@ -505,6 +507,8 @@ pub struct FnDecl {
     pub ret: Type,
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
+    /// `decreases { a, b }`: why the recursion ends. See `decreases.rs`.
+    pub decreases: Vec<Expr>,
     pub body: Block,
     pub span: Span,
 }
@@ -623,7 +627,7 @@ fn walk_block(
                     walk_block(eb, bound, out);
                 }
             }
-            StmtKind::While { cond, invariants, body } => {
+            StmtKind::While { cond, invariants, body, .. } => {
                 walk_expr(cond, bound, out);
                 for inv in invariants {
                     walk_expr(inv, bound, out);

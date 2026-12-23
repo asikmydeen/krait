@@ -1,0 +1,29 @@
+mod lib;
+
+fn counts(n: i64) -> i64
+    requires { n >= 0 }
+    ensures { result == n }
+{
+    return lib::count(n);
+}
+
+fn ack_nonneg(m: i64, n: i64) -> i64
+    requires { m >= 0 && n >= 0 }
+    ensures { result >= 0 }
+{
+    return lib::ack(m, n);
+}
+
+fn up(n: i64) -> i64
+    requires { n >= 0 && n < 1000000 }
+    ensures { result >= 0 }
+{
+    return lib::up_to(n);
+}
+
+fn half(n: i64) -> i64
+    requires { n >= 0 }
+    ensures { result >= 0 }
+{
+    return lib::halve(n);
+}

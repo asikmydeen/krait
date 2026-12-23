@@ -1,0 +1,9 @@
+// A contract that calls its own function once stopped the compiler.
+fn count(n: i64) -> i64
+    requires { n >= 0 }
+    ensures { result == n && count(n) == result }
+{
+    if n == 0 { return 0; }
+    count(n - 1) + 1
+}
+fn main() { println("checked"); }

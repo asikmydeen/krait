@@ -999,6 +999,7 @@ if command -v python3 >/dev/null 2>&1; then
             check "parallel recursion ($name, $threads threads)" same "$(KRAIT_THREADS=$threads "$TMP/recursion" 2>&1 | cmp -s - "$TMP/want" && echo same || echo different)"
         done
     done
+    check "random asserts and decreases" 0 "$(python3 tests/assert_fuzz.py "$BIN" 300 3 >"$TMP/note" 2>&1; echo $?)"
     check "random parallel recursion" 0 "$(python3 tests/recursion/fuzz.py "$BIN" 25 3 >"$TMP/note" 2>&1; echo $?)"
     check "facts across assignments" 0 "$(python3 tests/assign_fuzz.py --runs 300 >"$TMP/note" 2>&1; echo $?)"
     check "Map against a dict" 0 "$(python3 tests/map_model.py 25 >"$TMP/note" 2>&1; echo $?)"

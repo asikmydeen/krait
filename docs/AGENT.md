@@ -139,6 +139,9 @@ fn main() {
   `n: &mut i64`, never `*n`.
 - `mod std;` goes only into the file with `main` (or the tests); every file needs
   its own `use std::vec::Vec;`.
+- `decreases { n }` after `ensures` (or after a `while` condition) says why
+  recursion ends: `n` gets smaller and is not negative. Proved, or checked at run
+  time. `assert(c, msg)` is proved the same way, and helps the prover after it.
 - Closure parameters need types: `|x: i64| -> i64 { x + 1 }`.
 - There are no exceptions and no global mutable state.
 - A generic function nobody calls is not checked.

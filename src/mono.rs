@@ -427,6 +427,7 @@ fn default_method_for(
         ret,
         requires: Vec::new(),
         ensures: Vec::new(),
+            decreases: Vec::new(),
         body,
         span: sig.span,
     })
@@ -572,7 +573,7 @@ impl<'a> Mono<'a> {
                         self.mono_types_block(eb);
                     }
                 }
-                StmtKind::While { cond, invariants, body } => {
+                StmtKind::While { cond, invariants, body, .. } => {
                     self.mono_types_expr(cond);
                     for inv in invariants {
                         self.mono_types_expr(inv);
@@ -754,7 +755,7 @@ impl<'a> Mono<'a> {
                         self.expand_block(eb);
                     }
                 }
-                StmtKind::While { cond, invariants, body } => {
+                StmtKind::While { cond, invariants, body, .. } => {
                     self.expand_expr(cond);
                     for inv in invariants {
                         self.expand_expr(inv);
@@ -1028,7 +1029,7 @@ fn subst_block(b: &mut Block, subst: &HashMap<String, Type>) {
                     subst_block(eb, subst);
                 }
             }
-            StmtKind::While { cond, invariants, body } => {
+            StmtKind::While { cond, invariants, body, .. } => {
                 subst_expr(cond, subst);
                 for inv in invariants {
                     subst_expr(inv, subst);

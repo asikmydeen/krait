@@ -1,0 +1,5 @@
+fn f(n: i64) -> i64 decreases { n } { n }
+fn g(n: i64) -> i64 decreases { n } { h(n - 1) }
+fn h(n: i64) -> i64 { if n < 0 { 0 } else { g(n) } }
+fn k(n: i64) -> i64 decreases { n } { let n = 3; k(n) }
+fn main() {}

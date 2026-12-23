@@ -481,6 +481,11 @@ diagnostics; targets.
 - **`tests/f32_model.py`**: random `f32` arithmetic against Python, bit for bit.
 - **`tests/library/retain_host.c`**: calls that fail in many ways, thousands of times;
   the bytes in use must not grow.
+- **`tests/assert_fuzz.py`**: random functions and recursion with asserts, `/`, `%`
+  and `decreases`. An assert that is called proved must hold for every input tried.
+  It catches off-by-one mistakes planted in the kernel's rules for division.
+- **`tests/recursion/fuzz.py`**: random recursive programs. A `--parallel` build must
+  print what the serial one prints, and stop at the same error.
 - **`tests/race_fuzz.py`**: random programs with threads or `--parallel` loops over
   shared storage, against the interpreter and under ThreadSanitizer.
 - **`tests/prove_fuzz.py`**: generates random functions with contracts, reads

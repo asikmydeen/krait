@@ -282,7 +282,7 @@ impl Formatter {
             self.line(&head);
             return;
         }
-        if f.requires.is_empty() && f.ensures.is_empty() {
+        if f.requires.is_empty() && f.ensures.is_empty() && f.decreases.is_empty() {
             self.line(&format!("{} {{", head));
             self.indent += 1;
             for stmt in &f.body.stmts {
@@ -300,6 +300,10 @@ impl Formatter {
             for c in &f.ensures {
                 let text = self.expr(c, 0);
                 self.line(&format!("ensures {{ {} }}", text));
+            }
+            if !f.decreases.is_empty() {
+                let all: Vec<String> = f.decreases.iter().map(|e| self.expr(e, 0)).collect();
+                self.line(&format!("decreases {{ {} }}", all.join(", ")));
             }
             self.indent -= 1;
             self.block(&f.body);
@@ -507,10 +511,14 @@ impl Formatter {
                 None => self.line("return;"),
             },
             StmtKind::If { cond, then_block, else_block } => self.if_chain(cond, then_block, else_block.as_ref(), s.span, ""),
-            StmtKind::While { cond, invariants, body } => {
+            StmtKind::While { cond, invariants, decreases, body } => {
                 let mut header = format!("while {}", self.header(cond));
                 for inv in invariants {
                     header.push_str(&format!(" invariant {{ {} }}", self.expr(inv, 0)));
+                }
+                if !decreases.is_empty() {
+                    let all: Vec<String> = decreases.iter().map(|e| self.expr(e, 0)).collect();
+                    header.push_str(&format!(" decreases {{ {} }}", all.join(", ")));
                 }
                 let line = format!("{} {{", header);
                 self.line(&line);

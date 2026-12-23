@@ -2417,7 +2417,7 @@ impl<'a> FnCtx<'a> {
                 };
                 then_returns && else_returns
             }
-            StmtKind::While { cond, invariants, body } => {
+            StmtKind::While { cond, invariants, body, .. } => {
                 let entry = self.scopes.clone();
                 let after_cond = self.loop_pass(cond, invariants, body);
                 let (breaks, continues) = self.loop_exits.pop().unwrap_or_default();
@@ -2819,7 +2819,7 @@ pub fn apply_string_methods(program: &mut Program, methods: &HashMap<usize, &'st
                         block(b, m);
                     }
                 }
-                StmtKind::While { cond, invariants, body } => {
+                StmtKind::While { cond, invariants, body, .. } => {
                     expr(cond, m);
                     invariants.iter_mut().for_each(|e| expr(e, m));
                     block(body, m);
@@ -3054,7 +3054,7 @@ fn rewrite_block(b: &mut Block, rw: &HashMap<usize, Rewrite>) {
                     rewrite_block(eb, rw);
                 }
             }
-            StmtKind::While { cond, invariants, body } => {
+            StmtKind::While { cond, invariants, body, .. } => {
                 rewrite_expr(cond, rw);
                 for inv in invariants {
                     rewrite_expr(inv, rw);
@@ -3565,7 +3565,7 @@ pub fn check(
             let trusts = crate::range::has_solver();
             let mut confirmed: HashMap<(Kind, (usize, usize)), (bool, String)> = HashMap::new();
             let (contracts, checks): (Vec<_>, Vec<_>) =
-                obligations.into_iter().partition(|o| matches!(o.kind, Kind::Call | Kind::Ensures | Kind::Invariant));
+                obligations.into_iter().partition(|o| matches!(o.kind, Kind::Call | Kind::Assert | Kind::Ensures | Kind::Invariant));
             let ids = crate::evidence::ids(&f.name, &contracts);
             for (o, id) in contracts.iter().zip(ids).chain(checks.iter().map(|o| (o, String::new()))) {
                 match o.kind {
@@ -3618,6 +3618,10 @@ pub fn check(
                     rule,
                     id,
                 });
+            }
+            for (place, span, text, rule) in &range_facts.asserts {
+                let (status, rule, id) = verdict(Kind::Assert, (*place, 0), rule);
+                pending_reports.push(ContractReport { span: *span, fn_name: f.name.clone(), kind: "assert", text: text.clone(), status, rule, id });
             }
             pending_reports.extend(requires_reports);
             for (ci, c) in f.ensures.iter().enumerate() {
@@ -3764,6 +3768,15 @@ fn grouped(e: &Expr) -> String {
     }
 }
 
+/// `expr_source` for a claim, some of which the compiler wrote.
+pub fn claim_source(e: &Expr) -> String {
+    let text = expr_source(e);
+    if text.starts_with("0 <= __") {
+        return "`decreases` gets smaller".to_string();
+    }
+    text
+}
+
 /// Renders an expression back to source for contract reports.
 pub fn expr_source(e: &Expr) -> String {
     match &e.kind {
@@ -3867,7 +3880,7 @@ fn collect_stmt_names(s: &Stmt, out: &mut Vec<String>) {
                 }
             }
         }
-        StmtKind::While { cond, invariants, body } => {
+        StmtKind::While { cond, invariants, body, .. } => {
             collect_expr_names(cond, out);
             for inv in invariants {
                 collect_expr_names(inv, out);

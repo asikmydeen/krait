@@ -494,7 +494,7 @@ pub fn ids(function: &str, list: &[Obligation]) -> Vec<String> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut out = Vec::new();
     for o in list {
-        let text = crate::check::expr_source(o.at);
+        let text = crate::check::claim_source(o.at);
         let what = format!("{}\n{}\n{}\n{}", function, o.kind.name(), o.callee.unwrap_or(""), text);
         let n = seen.entry(what.clone()).or_insert(0);
         // FNV-1a
@@ -549,7 +549,7 @@ pub fn collect(program: &Program, checked: &Checked, root: &str) -> Json {
         let obligations = list.iter().zip(ids).map(|(o, id)| {
             let mut fields = vec![("id", Json::Str(id)), ("kind", Json::str(o.kind.name()))];
             fields.extend(o.callee.map(|c| ("callee", Json::str(c))));
-            fields.push(("text", Json::Str(crate::check::expr_source(o.at))));
+            fields.push(("text", Json::Str(crate::check::claim_source(o.at))));
             fields.extend(write_place(o.span, root));
             fields.push(("status", Json::str(if o.proved { "proved" } else { "unproved" })));
             if o.proved {
@@ -597,7 +597,7 @@ pub fn verify(program: &Program, checked: &Checked, file: &Json) -> Result<usize
             }
         }
         for (o, id) in found.iter().zip(ids(&f.name, &found)) {
-            let what = || format!("`{}`, line {}: {} `{}`", f.name, o.span.line, o.kind.name(), crate::check::expr_source(o.at));
+            let what = || format!("`{}`, line {}: {} `{}`", f.name, o.span.line, o.kind.name(), crate::check::claim_source(o.at));
             match said.remove(id.as_str()) {
                 Some(claimed) if claimed == o.proved => held += o.proved as usize,
                 Some(true) => wrong.push(format!("{}: said to be proved, but the evidence does not show it", what())),

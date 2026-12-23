@@ -21,7 +21,8 @@ fn reads(name: &str) -> &'static [usize] {
 
 /// Applies the rewrites and returns what is wrong with type names.
 pub fn desugar(program: &mut Program) -> Vec<(Span, String)> {
-    let errors = unknown_types(program);
+    let mut errors = unknown_types(program);
+    crate::decreases::apply(program, &mut errors);
     let mut own = HashSet::new();
     for item in &program.items {
         if let Item::Fn(f) = item {
@@ -87,7 +88,7 @@ impl Sugar {
                     self.block(b);
                 }
             }
-            StmtKind::While { cond, invariants, body } => {
+            StmtKind::While { cond, invariants, body, .. } => {
                 self.expr(cond);
                 invariants.iter_mut().for_each(|e| self.expr(e));
                 self.block(body);

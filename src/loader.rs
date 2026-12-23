@@ -511,7 +511,7 @@ impl<'a> Rewriter<'a> {
                         self.rewrite_type(t);
                     }
                     self.rewrite_type(&mut f.ret);
-                    for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+                    for c in f.requires.iter_mut().chain(f.ensures.iter_mut()).chain(f.decreases.iter_mut()) {
                         self.rewrite_expr(c);
                     }
                     self.rewrite_block(&mut f.body);
@@ -556,7 +556,7 @@ impl<'a> Rewriter<'a> {
                             self.rewrite_type(t);
                         }
                         self.rewrite_type(&mut m.ret);
-                        for c in m.requires.iter_mut().chain(m.ensures.iter_mut()) {
+                        for c in m.requires.iter_mut().chain(m.ensures.iter_mut()).chain(m.decreases.iter_mut()) {
                             self.rewrite_expr(c);
                         }
                         self.rewrite_block(&mut m.body);
@@ -637,9 +637,9 @@ impl<'a> Rewriter<'a> {
                     self.rewrite_block(eb);
                 }
             }
-            StmtKind::While { cond, invariants, body } => {
+            StmtKind::While { cond, invariants, decreases, body } => {
                 self.rewrite_expr(cond);
-                for inv in invariants {
+                for inv in invariants.iter_mut().chain(decreases) {
                     self.rewrite_expr(inv);
                 }
                 self.rewrite_block(body);

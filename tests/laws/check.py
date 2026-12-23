@@ -84,3 +84,28 @@ with tempfile.TemporaryDirectory() as tmp:
         impl.write_text(IMPL + '\n' + loop.replace('i = i - 1;', change))
         check(1, *required, message='termination')
 print('counted-loop termination checks passed')
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    lib = work / 'lib.kr'
+    good = (EXAMPLE / 'recursive/lib.kr').read_text()
+    (work / 'LAWS.kr').write_text((EXAMPLE / 'recursive/LAWS.kr').read_text())
+    required = ['--require', 'counts,ack_nonneg,up,half']
+    lib.write_text(good)
+    check(0, 'LAWS.kr', *required)
+    for old, new, message in [
+        ('    decreases { n }\n', '', 'recursion without'),
+        ('decreases { m, n }', 'decreases { n, m }', 'gets smaller'),
+        ('decreases { m, n }', 'decreases { m }', 'gets smaller'),
+        ('count(n - 1) + 1', 'count(n)', 'gets smaller'),
+        ('result == n }', 'result == n && count(n) == result }', 'takes part in the recursion'),
+        (' decreases { left }', '', 'neither counts'),
+        ('left = left / 2;', 'if left == 9 { continue; } left = left / 2;', 'gets smaller'),
+        ('left = left / 2;', 'if (if left == 9 { continue } else { true }) { left = left / 2; }', 'gets smaller'),
+        ('let sq = i % 7;', 'while true { break; }', 'neither counts'),
+        ('decreases { left } {', 'decreases { left * 0 + 1 } {', 'gets smaller'),
+    ]:
+        assert old in good, old
+        lib.write_text(good.replace(old, new, 1))
+        check(1, 'LAWS.kr', *required, message=message)
+print('recursive termination checks passed')

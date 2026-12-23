@@ -131,8 +131,16 @@ impl<'a> CGen<'a> {
         fn plain(e: &Expr) -> bool {
             !matches!(
                 e.kind,
-                ExprKind::Closure(_) | ExprKind::Value(_) | ExprKind::CallValue(..) | ExprKind::Try(_) | ExprKind::Borrow(_, true)
+                ExprKind::Closure(_) | ExprKind::CallValue(..) | ExprKind::Try(_) | ExprKind::Borrow(_, true)
             ) && e.children().into_iter().all(plain)
+                && !matches!(&e.kind, ExprKind::Value(b) if !contained(b))
+        }
+        // A block that ends where it began: nothing but `let`s, checks and a value.
+        fn contained(b: &Block) -> bool {
+            b.stmts.iter().all(|s| match &s.kind {
+                StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) => plain(e),
+                _ => false,
+            })
         }
         let mut names = Vec::new();
         collect_calls_expr(e, &mut names);

@@ -1,0 +1,5 @@
+// The recursion does not end, which the clause notices.
+fn f(n: i64) -> i64 decreases { n } {
+    if n == 0 { 0 } else { f(n - 3) }
+}
+fn main() { println(f(10)); }

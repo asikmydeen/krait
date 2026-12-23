@@ -11,6 +11,7 @@ mod bind;
 #[cfg(unix)]
 mod cache;
 mod check;
+mod decreases;
 mod codegen_c;
 mod docgen;
 mod evidence;
@@ -885,7 +886,7 @@ impl Policies {
         // not left to run time.
         if self.require_proved {
             for r in &checked.reports {
-                if matches!(r.status, ContractStatus::Runtime) && r.kind != "requires" {
+                if matches!(r.status, ContractStatus::Runtime) && !matches!(r.kind, "requires" | "assert") {
                     report(r.span, format!("contract not proved: {} {} `{}`", r.fn_name, r.kind, r.text));
                 }
             }
@@ -940,7 +941,7 @@ fn audit_program(file: &str, program: &ast::Program, checked: &check::Checked) -
 /// the program that covers.
 fn print_summary(file: &str, json: bool, status: &str, program: &ast::Program, checked: &check::Checked, found: Option<&audit::Audit>, details: bool) {
     let count = |assumed: bool, proved: bool| {
-        checked.reports.iter().filter(|r| (r.kind == "requires") == assumed && matches!(r.status, ContractStatus::Proved) == proved).count()
+        checked.reports.iter().filter(|r| r.kind != "assert" && (r.kind == "requires") == assumed && matches!(r.status, ContractStatus::Proved) == proved).count()
     };
     let (proved, unproved) = (count(false, true), count(false, false));
     let assumed = checked.reports.iter().filter(|r| r.kind == "requires").count();
@@ -1216,6 +1217,7 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
             ret: ast::Type::Unit,
             requires: Vec::new(),
             ensures: Vec::new(),
+            decreases: Vec::new(),
             body: ast::Block { stmts: Vec::new(), span: ast::Span::default() },
             span: ast::Span::default(),
         }));

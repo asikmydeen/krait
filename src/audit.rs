@@ -223,6 +223,11 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
             let end = closing(t, i + 1);
             let place = match (&t[end - 3], &t[end - 1]) {
                 (Tok::Str(f), Tok::Num(code)) if t[end - 2] == Tok::P(',') => Some((f.clone(), *code)),
+                // Here the message comes between the two.
+                (_, Tok::Num(code)) if name == "krait_assert_fail" => match &t[i + 2] {
+                    Tok::Str(f) => Some((f.clone(), *code)),
+                    _ => None,
+                },
                 _ => None,
             };
             if name == "krait_fail" {

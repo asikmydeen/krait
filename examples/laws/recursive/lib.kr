@@ -1,0 +1,50 @@
+//! Recursion and loops that `krait laws` accepts, each with why it ends.
+fn ack(m: i64, n: i64) -> i64
+    requires { m >= 0 && n >= 0 }
+    ensures { result >= 0 }
+    decreases { m, n }
+{
+    if m == 0 {
+        return if n < 100000 { n + 1 } else { 0 };
+    }
+    if n == 0 {
+        return ack(m - 1, 1);
+    }
+    ack(m - 1, ack(m, n - 1))
+}
+
+fn count(n: i64) -> i64
+    requires { n >= 0 }
+    ensures { result == n }
+    decreases { n }
+{
+    if n == 0 {
+        return 0;
+    }
+    count(n - 1) + 1
+}
+
+fn up_to(n: i64) -> i64
+    requires { n >= 0 && n < 1000000 }
+    ensures { result >= 0 }
+{
+    let last = 0;
+    for i in 0..n {
+        if i % 2 == 0 {
+            continue;
+        }
+        let sq = i % 7;
+    }
+    last
+}
+
+fn halve(n: i64) -> i64
+    requires { n >= 0 }
+    ensures { result >= 0 }
+{
+    let mut left = n;
+    while left > 1 invariant { left >= 0 } decreases { left } {
+        left = left / 2;
+    }
+    left
+}

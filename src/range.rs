@@ -453,7 +453,7 @@ pub struct LocalTypes {
     pub values: HashMap<usize, Type>,
 }
 
-const BUILTINS: [&str; 8] = ["len", "abs", "min", "max", "str_len", "str_byte", "buffer_len", "buffer_get"];
+const BUILTINS: [&str; 9] = ["assert", "len", "abs", "min", "max", "str_len", "str_byte", "buffer_len", "buffer_get"];
 
 #[derive(Clone, Default)]
 struct State {
@@ -758,6 +758,7 @@ struct Ctx<'a> {
     returns: Vec<ReturnPoint>,
     invariant_errors: Vec<(Span, String)>,
     call_obligations: Vec<CallObligation>,
+    asserts: Vec<(usize, Span, String, &'static str)>,
     guesses: HashMap<(usize, bool), Vec<Guess>>,
     /// For each `x += e`, by address: what `e` can be.
     added: HashMap<usize, Interval>,
@@ -782,6 +783,8 @@ pub struct FnFacts {
     pub invariant_errors: Vec<(Span, String)>,
     /// Preconditions of callees checked at their call sites.
     pub call_obligations: Vec<CallObligation>,
+    /// Each `assert` by address, its condition, and what may have proved it.
+    pub asserts: Vec<(usize, Span, String, &'static str)>,
     /// What is known where paths meet, for the proof checker to confirm.
     pub guesses: HashMap<(usize, bool), Vec<Guess>>,
 }
@@ -814,6 +817,7 @@ pub fn analyze(
         ensures_rules: vec!["runtime"; f.ensures.len()],
         invariant_errors: Vec::new(),
         call_obligations: Vec::new(),
+        asserts: Vec::new(),
         guesses: HashMap::new(),
     };
     if f.is_extern {
@@ -851,6 +855,7 @@ pub fn analyze(
     let mut ctx: Ctx = Ctx {
         returns: Vec::new(),
         invariant_errors: Vec::new(),
+        asserts: Vec::new(),
         call_obligations: Vec::new(),
         guesses: HashMap::new(),
         added: HashMap::new(),
@@ -864,6 +869,9 @@ pub fn analyze(
     let final_state = an.exec_block(&f.body, st, &mut ctx);
     facts.invariant_errors = std::mem::take(&mut ctx.invariant_errors);
     facts.call_obligations = std::mem::take(&mut ctx.call_obligations);
+    facts.asserts = std::mem::take(&mut ctx.asserts);
+    let mut seen = HashSet::new();
+    facts.asserts.retain(|(place, ..)| seen.insert(*place));
     facts.guesses = std::mem::take(&mut ctx.guesses);
     if f.ensures.is_empty() {
         return facts;
@@ -1285,6 +1293,10 @@ impl Analyzer {
     /// Checks every call in `e` against the callees' preconditions.
     fn check_calls(&self, e: &Expr, st: &State, ctx: &mut Ctx) {
         if let ExprKind::Call(name, args) = &e.kind {
+            if name == "assert" && args.len() == 2 && st.builtin(name) {
+                let smt = has_solver() && self.truth(st, &args[0]) == Truth::True;
+                ctx.asserts.push((e as *const Expr as usize, e.span, crate::check::claim_source(&args[0]), if smt { "smt" } else { "linear" }));
+            }
             if let Some(callee) = ctx.fns.get(name.as_str()).copied() {
                 for (i, c) in callee.requires.iter().enumerate() {
                     let clause = instantiate_clause(c, callee, args, None);
@@ -1340,6 +1352,11 @@ impl Analyzer {
         if writes.is_empty() {
             self.visit_nested(e, st, ctx);
             self.check_calls(e, st, ctx);
+            if let ExprKind::Call(name, args) = &e.kind {
+                if name == "assert" && args.len() == 2 && st.builtin(name) {
+                    self.refine(st, &args[0], true);
+                }
+            }
         } else {
             let before = st.clone();
             for w in &writes {
@@ -1541,7 +1558,7 @@ impl Analyzer {
                 };
                 State::merge(&after_then, &after_else)
             }
-            StmtKind::While { cond, invariants, body } => {
+            StmtKind::While { cond, invariants, body, .. } => {
                 // Invariants are proved by induction: they must hold on entry,
                 // they are assumed at the loop head, and they must hold again
                 // wherever control goes back to it.
@@ -1689,7 +1706,7 @@ fn instantiate_clause(c: &Expr, callee: &FnDecl, args: &[Expr], result: Option<&
 
 /// Replaces variables in a contract clause. Forms the prover cannot read
 /// anyway are copied as they are.
-fn substitute(c: &Expr, map: &HashMap<&str, &Expr>) -> Expr {
+pub fn substitute(c: &Expr, map: &HashMap<&str, &Expr>) -> Expr {
     let sub = |x: &Expr| Box::new(substitute(x, map));
     let kind = match &c.kind {
         ExprKind::Var(n) => match map.get(n.as_str()) {

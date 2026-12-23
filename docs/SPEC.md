@@ -525,6 +525,45 @@ expressions in the place are evaluated once into hidden bindings.
 `krait fmt`
 prints the expanded form.
 
+Recursion and `while` loops may say why they end, in a `decreases` clause after
+the other clauses:
+
+```krait
+fn ack(m: i64, n: i64) -> i64
+    requires { m >= 0 && n >= 0 }
+    ensures { result >= 0 }
+    decreases { m, n }
+{
+    if m == 0 { return n + 1; }
+    if n == 0 { return ack(m - 1, 1); }
+    ack(m - 1, ack(m, n - 1))
+}
+
+fn halvings(n: i64) -> i64 {
+    let mut left = n;
+    let mut steps = 0;
+    while left > 1 decreases { left } {
+        left = left / 2;
+        steps += 1;
+    }
+    steps
+}
+```
+
+The values are `i64`. From one call to the next, or one pass of the loop to the
+next, the first value that changes must get smaller, and must not have been
+negative before. The compiler turns this into an `assert` at each recursive call
+and at the end of each pass, `continue` included. Like every `assert`, it is
+proved where possible and checked at run time otherwise, so a mistake stops the
+program instead of running for ever. In functions that call each other, all need
+a `decreases` with the same number of values. Methods cannot have one, and calls
+through function values are not covered. The arguments that the clause needs are
+evaluated before the others.
+
+An `assert` that is proved is no longer a place where `krait audit` says the
+program may stop, and what an `assert` says is known after it. `krait contracts`
+lists asserts with their status.
+
 A `while` loop may carry `invariant { P }` clauses:
 
 ```krait

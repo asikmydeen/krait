@@ -1,6 +1,6 @@
 //! Strict project laws are checked Krait functions in the root module.
 use crate::ast::{
-    BinOp, Block, Expr, ExprKind as E, FnDecl, Item, Span, StmtKind as S, Type, UnOp,
+    BinOp, Block, Expr, ExprKind as E, FnDecl, Item, Program, Span, Stmt, StmtKind as S, Type, UnOp,
 };
 use crate::lsp::{self, Json};
 use crate::{audit_program, evidence, ContractStatus};
@@ -133,105 +133,170 @@ fn target<'a>(f: &'a FnDecl, functions: &Functions) -> Option<&'a str> {
     .then_some(name)
 }
 
-// The audit rejects recursive call cycles. Calls here take only scalars.
-fn finite_expr(e: &Expr, functions: &Functions) -> Result<(), Span> {
-    match &e.kind {
-        E::Int(_) | E::Bool(_) | E::Var(_) | E::Unary(..) | E::Binary(..) => (),
-        E::Call(n, _) if functions.contains_key(n.as_str()) => (),
-        _ => return Err(e.span),
-    }
-    for child in e.children() {
-        finite_expr(child, functions)?;
-    }
-    Ok(())
+/// Why everything a law reaches ends. Calls take only scalars, so what can run
+/// for ever is recursion and loops. Every function on a cycle of calls needs a
+/// `decreases`, and so does a loop that is not plain counting: the assertions
+/// made of those have to be proved like everything else.
+struct Ends<'a> {
+    functions: &'a Functions<'a>,
+    /// The functions that the one being checked can get back to itself through.
+    cycle: std::collections::HashSet<String>,
 }
 
-fn finite_block(block: &Block, functions: &Functions) -> Result<(), Span> {
-    for (index, stmt) in block.stmts.iter().enumerate() {
-        match &stmt.kind {
-            S::Let { init, .. } | S::Return(Some(init)) | S::Expr(init) => {
-                finite_expr(init, functions)?
+type Unending = (Span, &'static str);
+const SHAPE: &str = "unsupported expression or control flow";
+
+impl Ends<'_> {
+    fn function(&self, f: &FnDecl) -> Result<(), Unending> {
+        if !self.cycle.is_empty() && f.decreases.is_empty() {
+            return Err((f.span, "recursion without `decreases`"));
+        }
+        for c in f.requires.iter().chain(&f.ensures) {
+            self.expr(c)?;
+            // Clauses run as well, and nothing measures the calls in them.
+            if calls_any(c, &self.cycle) {
+                return Err((c.span, "a contract that takes part in the recursion"));
             }
-            S::Return(None) => (),
-            S::Block(b) => finite_block(b, functions)?,
-            S::While {
-                cond,
-                invariants,
-                body,
-            } => {
-                // The guarded distance to a fixed bound is a natural number.
-                // Only the last statement can change it. No aliases, implicit
-                // float steps, rebinding, continue or jumps past the update.
-                let E::Binary(cmp, left, right) = &cond.kind else {
-                    return Err(cond.span);
-                };
-                let (E::Var(counter), E::Int(_)) = (&left.kind, &right.kind) else {
-                    return Err(cond.span);
-                };
-                let update = match cmp {
-                    BinOp::Gt => BinOp::Sub,
-                    BinOp::Lt => BinOp::Add,
-                    _ => return Err(cond.span),
-                };
-                let decl = block.stmts[..index]
-                    .iter()
-                    .rev()
-                    .find_map(|s| match &s.kind {
-                        S::Let {
-                            name, ty, mutable, ..
-                        } if name == counter => Some(*mutable && *ty == Some(Type::I64)),
-                        _ => None,
-                    });
-                if decl != Some(true) {
-                    return Err(cond.span);
+        }
+        self.block(&f.body)
+    }
+
+    fn expr(&self, e: &Expr) -> Result<(), Unending> {
+        match &e.kind {
+            E::Int(_) | E::Bool(_) | E::Var(_) | E::Unary(..) | E::Binary(..) => (),
+            E::Call(n, _) if self.functions.contains_key(n.as_str()) => (),
+            E::Call(n, args) if matches!(n.as_str(), "abs" | "min" | "max" | "assert") => {
+                let message = usize::from(n == "assert");
+                return args[..args.len() - message].iter().try_for_each(|a| self.expr(a));
+            }
+            E::Value(b) => return self.block(b),
+            _ => return Err((e.span, SHAPE)),
+        }
+        e.children().into_iter().try_for_each(|x| self.expr(x))
+    }
+
+    fn block(&self, block: &Block) -> Result<(), Unending> {
+        for (index, stmt) in block.stmts.iter().enumerate() {
+            match &stmt.kind {
+                S::Let { init: e, .. } | S::Return(Some(e)) | S::Expr(e) | S::Give(e) => self.expr(e)?,
+                S::Assign { target, value } if matches!(target.kind, E::Var(_)) => self.expr(value)?,
+                S::Return(None) | S::Break | S::Continue => (),
+                S::Block(b) => self.block(b)?,
+                S::While { cond, invariants, decreases, body } => {
+                    if decreases.is_empty() && !counts(cond, body, &block.stmts[..index]) {
+                        return Err((cond.span, "a loop that neither counts to a bound nor has `decreases`"));
+                    }
+                    self.expr(cond)?;
+                    invariants.iter().try_for_each(|e| self.expr(e))?;
+                    self.block(body)?;
                 }
-                for inv in invariants {
-                    finite_expr(inv, functions)?;
-                }
-                let Some((last, steps)) = body.stmts.split_last() else {
-                    return Err(body.span);
-                };
-                for step in steps {
-                    match &step.kind {
-                        S::Expr(e) => finite_expr(e, functions)?,
-                        S::Let {
-                            name,
-                            mutable: false,
-                            init,
-                            ..
-                        } if name != counter => finite_expr(init, functions)?,
-                        _ => return Err(step.span),
+                S::If { cond, then_block, else_block } => {
+                    self.expr(cond)?;
+                    self.block(then_block)?;
+                    if let Some(b) = else_block {
+                        self.block(b)?;
                     }
                 }
-                let S::Assign { target, value } = &last.kind else {
-                    return Err(last.span);
-                };
-                let E::Binary(op, a, b) = &value.kind else {
-                    return Err(value.span);
-                };
-                if *op != update
-                    || !matches!(&target.kind,E::Var(n) if n==counter)
-                    || !matches!(&a.kind,E::Var(n) if n==counter)
-                    || !matches!(b.kind, E::Int(1))
-                {
-                    return Err(last.span);
-                }
+                _ => return Err((stmt.span, SHAPE)),
             }
-            S::If {
-                cond,
-                then_block,
-                else_block,
-            } => {
-                finite_expr(cond, functions)?;
-                finite_block(then_block, functions)?;
-                if let Some(b) = else_block {
-                    finite_block(b, functions)?;
-                }
-            }
-            _ => return Err(stmt.span),
         }
+        Ok(())
     }
-    Ok(())
+}
+
+/// Whether a loop steps an i64 by one towards a bound that stays, in every pass.
+/// The guarded distance is then a natural number that gets smaller.
+fn counts(cond: &Expr, body: &Block, before: &[Stmt]) -> bool {
+    let E::Binary(cmp, left, right) = &cond.kind else { return false };
+    let E::Var(counter) = &left.kind else { return false };
+    let step = match cmp {
+        BinOp::Lt => BinOp::Add,
+        BinOp::Gt => BinOp::Sub,
+        _ => return false,
+    };
+    let declared = |name: &str| {
+        before.iter().rev().find_map(|s| match &s.kind {
+            S::Let { name: n, ty, mutable, .. } if n == name => Some((ty.clone(), *mutable)),
+            _ => None,
+        })
+    };
+    let hidden = crate::range::declared_names(body);
+    let stays = match &right.kind {
+        E::Int(_) => true,
+        E::Var(n) => !hidden.contains(n) && declared(n).is_some_and(|(_, mutable)| !mutable),
+        _ => false,
+    };
+    // A `for` keeps its counter in a variable no program can write.
+    let whole = declared(counter).is_some_and(|(ty, mutable)| mutable && (ty == Some(Type::I64) || counter.starts_with("__for")));
+    let steps = |s: &Stmt| {
+        let S::Assign { target, value } = &s.kind else { return false };
+        let E::Binary(op, a, b) = &value.kind else { return false };
+        *op == step
+            && matches!(&target.kind, E::Var(n) if n == counter)
+            && matches!(&a.kind, E::Var(n) if n == counter)
+            && matches!(b.kind, E::Int(1))
+    };
+    let Some(at) = body.stmts.iter().position(steps) else { return false };
+    let rest = |s: &[Stmt]| Block { stmts: s.to_vec(), span: body.span };
+    let (first, last) = (rest(&body.stmts[..at]), rest(&body.stmts[at + 1..]));
+    stays && whole && !hidden.contains(counter) && !assigns(&first, counter) && !assigns(&last, counter) && !skips(&first)
+}
+
+fn any_stmt(b: &Block, test: &mut dyn FnMut(&Stmt) -> bool) -> bool {
+    let inside = |e: &Expr, test: &mut dyn FnMut(&Stmt) -> bool| e.values().into_iter().any(|b| any_stmt(b, test));
+    b.stmts.iter().any(|s| {
+        let head = match &s.kind {
+            S::If { cond: e, .. } | S::While { cond: e, .. } | S::Match { scrutinee: e, .. } | S::Assign { target: e, .. } => Some(e),
+            _ => None,
+        };
+        test(s)
+            || head.is_some_and(|e| inside(e, test))
+            || match &s.kind {
+                S::If { then_block, else_block, .. } => any_stmt(then_block, test) || else_block.as_ref().is_some_and(|b| any_stmt(b, test)),
+                S::While { body, .. } => any_stmt(body, test),
+                S::Block(b) => any_stmt(b, test),
+                S::Match { arms, .. } => arms.iter().any(|a| any_stmt(&a.body, test)),
+                S::Let { init: e, .. } | S::Return(Some(e)) | S::Expr(e) | S::Give(e) | S::Assign { value: e, .. } => {
+                    inside(e, test)
+                }
+                _ => false,
+            }
+    })
+}
+
+fn assigns(b: &Block, name: &str) -> bool {
+    any_stmt(b, &mut |s| matches!(&s.kind, S::Assign { target, .. } if crate::check::root_name(&target) == Some(name)))
+}
+
+fn skips(b: &Block) -> bool {
+    any_stmt(b, &mut |s| matches!(s.kind, S::Continue))
+}
+
+fn calls_any(e: &Expr, names: &std::collections::HashSet<String>) -> bool {
+    let mut e = e.clone();
+    let mut found = false;
+    let mut b = Block { stmts: Vec::new(), span: e.span };
+    b.stmts.push(Stmt { span: e.span, kind: S::Expr(std::mem::replace(&mut e, Expr { kind: E::Bool(false), span: b.span })) });
+    crate::decreases::block(&mut b, &mut |e| found |= matches!(&e.kind, E::Call(n, _) if names.contains(n)));
+    found
+}
+
+/// Who calls whom, contracts included.
+fn call_graph(program: &Program) -> HashMap<String, std::collections::HashSet<String>> {
+    let mut graph = HashMap::new();
+    for item in &program.items {
+        let Item::Fn(f) = item else { continue };
+        let mut body = f.body.clone();
+        body.stmts.extend(f.requires.iter().chain(&f.ensures).map(|c| Stmt { kind: S::Expr(c.clone()), span: c.span }));
+        let mut names = std::collections::HashSet::new();
+        crate::decreases::block(&mut body, &mut |e| {
+            if let E::Call(n, _) = &e.kind {
+                names.insert(n.clone());
+            }
+        });
+        graph.insert(f.name.clone(), names);
+    }
+    graph
 }
 
 struct Law {
@@ -372,6 +437,8 @@ impl Report {
                 failure: (self.errors.len() != before).then_some("invalid"),
             });
         }
+        let graph = call_graph(&program);
+        let mut measured = std::collections::HashSet::new();
         for item in &program.items {
             let Item::Fn(f) = item else { continue };
             if f.is_extern
@@ -386,14 +453,11 @@ impl Report {
                     format!("unsupported signature or extern `{}`", f.name),
                 );
             }
-            if let Err(span) = f
-                .requires
-                .iter()
-                .chain(&f.ensures)
-                .try_for_each(|e| finite_expr(e, &functions))
-                .and_then(|_| finite_block(&f.body, &functions))
-            {
-                let reason = "unsupported expression or control flow";
+            let ends = Ends { functions: &functions, cycle: crate::decreases::cycle(&f.name, &graph) };
+            if !ends.cycle.is_empty() && !f.decreases.is_empty() {
+                measured.insert(f.name.clone());
+            }
+            if let Err((span, reason)) = ends.function(f) {
                 self.error(
                     file,
                     span,
@@ -411,7 +475,9 @@ impl Report {
         match audit_program(file, &program, &checked) {
             Err(e) => self.error(file, Span::default(), e),
             Ok(a) => {
-                for t in a.traps {
+                // Recursion with a proved measure ends. That the stack is deep
+                // enough for it is not among the claims.
+                for t in a.traps.into_iter().filter(|t| t.kind != "stack" || !measured.contains(&t.fn_name)) {
                     self.error(
                         file,
                         t.span,

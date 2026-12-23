@@ -1698,7 +1698,7 @@ fn collect_calls_block(b: &Block, out: &mut Vec<String>) {
                     collect_calls_block(eb, out);
                 }
             }
-            StmtKind::While { cond, invariants: _, body } => {
+            StmtKind::While { cond, body, .. } => {
                 collect_calls_expr(cond, out);
                 collect_calls_block(body, out);
             }
@@ -2564,7 +2564,7 @@ impl<'a> CGen<'a> {
                     out.push('\n');
                 }
             }
-            StmtKind::While { cond, invariants: _, body } => {
+            StmtKind::While { cond, body, .. } => {
                 if self.opts.parallel && !self.in_parallel_body {
                     if let Some(plan) = self.plan_parallel(cond, body) {
                         self.gen_parallel(&plan, out)?;
@@ -5540,7 +5540,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
                     self.walk_block_facts_at(eb, facts, loop_depth);
                 }
             }
-            StmtKind::While { cond, invariants: _, body } => {
+            StmtKind::While { cond, body, .. } => {
                 self.count_reads(cond, facts);
                 self.walk_block_facts_at(body, facts, loop_depth + 1);
             }

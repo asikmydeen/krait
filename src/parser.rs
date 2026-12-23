@@ -430,6 +430,7 @@ impl Parser {
             ret,
             requires: Vec::new(),
             ensures: Vec::new(),
+            decreases: Vec::new(),
             body: Block { stmts: Vec::new(), span },
             span,
         })
@@ -480,11 +481,14 @@ impl Parser {
         let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
         let mut requires = Vec::new();
         let mut ensures = Vec::new();
+        let mut decreases = Vec::new();
         loop {
             if self.eat(&Tok::Requires) {
                 requires.push(self.parse_condition()?);
             } else if self.eat(&Tok::Ensures) {
                 ensures.push(self.parse_condition()?);
+            } else if decreases.is_empty() && matches!(self.peek(), Tok::Ident(n) if n == "decreases") {
+                decreases = self.parse_decreases()?;
             } else {
                 break;
             }
@@ -501,6 +505,7 @@ impl Parser {
             ret,
             requires,
             ensures,
+            decreases,
             body,
             span,
         })
@@ -830,7 +835,7 @@ impl Parser {
                     let loop_body = Block { stmts: vec![inner], span };
                     let cond = Expr { kind: ExprKind::Bool(true), span };
                     return Ok(Stmt {
-                        kind: StmtKind::While { cond, invariants: Vec::new(), body: loop_body },
+                        kind: StmtKind::While { cond, invariants: Vec::new(), decreases: Vec::new(), body: loop_body },
                         span,
                     });
                 }
@@ -840,15 +845,16 @@ impl Parser {
                     self.bump();
                     invariants.push(self.parse_condition()?);
                 }
+                let decreases = self.parse_decreases()?;
                 let body = self.parse_block()?;
-                Ok(Stmt { kind: StmtKind::While { cond, invariants, body }, span })
+                Ok(Stmt { kind: StmtKind::While { cond, invariants, decreases, body }, span })
             }
             // `loop { B }` is `while true { B }`.
             Tok::Ident(n) if n == "loop" && self.toks.get(self.pos + 1).is_some_and(|t| t.tok == Tok::LBrace) => {
                 self.bump();
                 let body = self.parse_block()?;
                 let cond = Expr { kind: ExprKind::Bool(true), span };
-                Ok(Stmt { kind: StmtKind::While { cond, invariants: Vec::new(), body }, span })
+                Ok(Stmt { kind: StmtKind::While { cond, invariants: Vec::new(), decreases: Vec::new(), body }, span })
             }
             Tok::Break => {
                 self.bump();
@@ -1147,6 +1153,27 @@ impl Parser {
             }
         }
         Ok(e)
+    }
+
+    /// `decreases { a, b }`, or nothing.
+    fn parse_decreases(&mut self) -> PResult<Vec<Expr>> {
+        let mut all = Vec::new();
+        if matches!(self.peek(), Tok::Ident(n) if n == "decreases") {
+            self.bump();
+            self.expect(Tok::LBrace)?;
+            loop {
+                let e = self.parse_expr()?;
+                if let Some(t) = e.find_try() {
+                    return Err(ParseError { span: t.span, msg: "`?` returns from the function, so `decreases` cannot use it".to_string() });
+                }
+                all.push(e);
+                if !self.eat(&Tok::Comma) || self.at(&Tok::RBrace) {
+                    break;
+                }
+            }
+            self.expect(Tok::RBrace)?;
+        }
+        Ok(all)
     }
 
     /// The condition of a contract or loop invariant.
@@ -1509,7 +1536,7 @@ fn desugar_for(var_name: String, start: Expr, end: Option<Expr>, inclusive: bool
     };
     inner.extend(body.stmts);
     outer.push(Stmt {
-        kind: StmtKind::While { cond, invariants: Vec::new(), body: Block { stmts: inner, span } },
+        kind: StmtKind::While { cond, invariants: Vec::new(), decreases: Vec::new(), body: Block { stmts: inner, span } },
         span,
     });
     Stmt { kind: StmtKind::Block(Block { stmts: outer, span }), span }
