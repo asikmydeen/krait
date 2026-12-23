@@ -95,7 +95,9 @@ fn main() {
     both(&Meter { n: 5 }, &mut t);
     println(t);
     let mut grid = std::vec::new<Vec<Job>>(1, jobs);
-    grid.push(std::vec::new<Job>(1, job(7)));
+    let mut more = std::vec::empty<Job>();
+    more.push(job(7));
+    grid.push(more);
     println(grid[0][0].steps);
     let mut j = grid[0][0];
     j.id = 70;

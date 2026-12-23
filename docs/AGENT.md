@@ -114,6 +114,8 @@ fn main() {
 - Struct, enum, `String` and `Vec` values move. Pass `&x` or `&mut x` to keep them.
 - `&` in a call takes any value: `area(&Shape::Empty)`, `load(&Config { ... })`.
   `&mut` and `let r = &...` need a variable.
+- A type may contain itself through a `Vec`:
+  `struct Node { v: i64, kids: Vec<Node> }`, with `kids: std::vec::empty()`.
 - `Vec` elements change in place: `v[i].x = 1`, `f(&mut v[i])`, `v[i].push(x)`.
   `let e = v[i]` is a copy, and `let r = &mut v[i]` is not allowed.
 - References cannot be returned.

@@ -35,13 +35,15 @@ struct Vec<T> {
 ```
 
 `Vec` supports indexing (`v[i]` reads, `v[i] = x` writes), `len(v)` (the logical
-length), and `for x in v` (iterates and moves the vector). Indices are
-bounds-checked unless proved.
+length), and `for x in v` (iterates and moves the vector). An index must be below
+the length, whatever the capacity; otherwise the program stops with a run-time
+error.
 
-Free function:
+Free functions:
 
 | Function | Meaning |
 |---|---|
+| `std::vec::empty<T>() -> Vec<T>` | new, empty vector that allocates on the first `push`; `T` is inferred where the context gives it |
 | `std::vec::new<T>(cap: i64, seed: T) -> Vec<T>` | new vector with capacity `cap` (at least 1), empty; `seed` gives the element type and fills unused storage |
 
 Methods on `Vec<T>` (generic):
@@ -54,7 +56,7 @@ Methods on `Vec<T>` (generic):
 | `get(i) -> T` | element at `i`; run-time error when out of bounds |
 | `set(i, x)` | replace element at `i`; run-time error when out of bounds |
 | `push(x)` | append, growing by doubling |
-| `pop() -> T` | remove and return the last element (returns element 0 when empty) |
+| `pop() -> T` | remove and return the last element; error when empty |
 | `first() -> T` / `last() -> T` | element 0 / element `len-1`; error when empty |
 | `clear()` | set length to 0 (capacity kept) |
 | `extend(other: &Vec<T>)` | append every element of `other` |

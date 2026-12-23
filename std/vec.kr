@@ -22,6 +22,11 @@ fn new<T>(cap: i64, seed: T) -> Vec<T> {
     return Vec<T> { buf: buffer_filled(c, seed), len: 0, cap: c };
 }
 
+/// A vector without storage: the first `push` allocates it.
+fn empty<T>() -> Vec<T> {
+    return Vec<T> { buf: buffer_empty(), len: 0, cap: 0 };
+}
+
 impl<T> Vec<T> {
     fn len(&self) -> i64 {
         return self.len;
@@ -36,14 +41,17 @@ impl<T> Vec<T> {
     }
 
     fn get(&self, i: i64) -> T {
-        return buffer_get(self.buf, i);
+        return self[i];
     }
 
     fn set(&mut self, i: i64, x: T) {
-        buffer_set(self.buf, i, x);
+        self[i] = x;
     }
 
     fn grow(&mut self) {
+        if self.cap == 0 {
+            return;
+        }
         let newcap = self.cap * 2;
         let mut nb = buffer_filled(newcap, buffer_get(self.buf, 0));
         let mut i = 0;
@@ -56,6 +64,12 @@ impl<T> Vec<T> {
     }
 
     fn push(&mut self, x: T) {
+        if self.cap == 0 {
+            self.buf = buffer_filled(4, x);
+            self.len = 1;
+            self.cap = 4;
+            return;
+        }
         if self.len == self.cap {
             self.grow();
         }
@@ -64,11 +78,9 @@ impl<T> Vec<T> {
     }
 
     fn pop(&mut self) -> T {
-        if self.len == 0 {
-            return buffer_get(self.buf, 0);
-        }
+        let x = self[self.len - 1];
         self.len = self.len - 1;
-        return buffer_get(self.buf, self.len);
+        return x;
     }
 
     fn first(&self) -> T {
@@ -86,7 +98,7 @@ impl<T> Vec<T> {
     /// Appends every element of `other`, in order.
     /// A new vector with the elements from `start` up to (not including) `end`.
     fn slice(&self, start: i64, end: i64) -> Vec<T> {
-        let mut out = new<T>(end - start + 1, self.get(0));
+        let mut out = empty<T>();
         let mut i = start;
         while i < end {
             out.push(self.get(i));

@@ -1,0 +1,1 @@
+trait X { fn a(&self) -> i64; } struct B { v: i64 } impl X for B { fn a(&self) -> i64 { self.v } } struct W { t: dyn X } impl X for W { fn a(&self) -> i64 { self.t.a() + 1 } } fn main() { let w = W { t: B { v: 4 } }; println(w.a()); } 

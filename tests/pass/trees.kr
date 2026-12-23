@@ -1,0 +1,158 @@
+// Types that contain themselves through a `Vec`.
+mod std;
+
+use std::vec::Vec;
+
+struct Node {
+    value: i64,
+    name: String,
+    kids: Vec<Node>,
+}
+
+fn leaf(value: i64) -> Node {
+    Node { value: value, name: str_concat(str_from("n"), int_to_str(value)), kids: std::vec::empty() }
+}
+
+fn total(n: &Node) -> i64 {
+    let mut t = n.value;
+    for i in 0..len(n.kids) {
+        t += total(&n.kids[i]);
+    }
+    t
+}
+
+fn depth(n: &Node) -> i64 {
+    let mut d = 0;
+    for i in 0..len(n.kids) {
+        d = max(d, depth(&n.kids[i]));
+    }
+    d + 1
+}
+
+fn grow(n: &mut Node, levels: i64) {
+    if levels == 0 {
+        return;
+    }
+    for i in 0..2 {
+        n.kids.push(leaf(n.value * 2 + i));
+    }
+    for i in 0..len(n.kids) {
+        grow(&mut n.kids[i], levels - 1);
+    }
+}
+
+fn show(n: &Node, indent: i64) {
+    let mut pad = str_new();
+    for i in 0..indent {
+        pad = str_push(pad, "  ");
+    }
+    println(pad, n.name);
+    for i in 0..len(n.kids) {
+        show(&n.kids[i], indent + 1);
+    }
+}
+
+impl Node {
+    fn bump(&mut self, by: i64) {
+        self.value += by;
+        for i in 0..len(self.kids) {
+            self.kids[i].bump(by);
+        }
+    }
+}
+
+enum Json {
+    Null,
+    Num(i64),
+    Text(String),
+    List(Vec<Json>),
+    Pair(Vec<Json>, Vec<String>),
+}
+
+fn render(j: &Json) -> String {
+    match j {
+        Json::Null => str_from("null"),
+        Json::Num(n) => int_to_str(n),
+        Json::Text(s) => s,
+        Json::List(items) => {
+            let mut out = str_from("[");
+            for i in 0..len(items) {
+                if i > 0 {
+                    out = str_push(out, ",");
+                }
+                out = str_concat(out, render(&items[i]));
+            }
+            str_push(out, "]")
+        }
+        Json::Pair(a, b) => str_concat(render(&Json::List(a)), b[0]),
+    }
+}
+
+// Two types that contain each other, and one that takes itself.
+struct Folder {
+    name: String,
+    entries: Vec<Entry>,
+}
+
+struct Entry {
+    size: i64,
+    inside: Vec<Folder>,
+}
+
+fn size(f: &Folder) -> i64 {
+    let mut t = 0;
+    for i in 0..len(f.entries) {
+        t += f.entries[i].size;
+        for k in 0..len(f.entries[i].inside) {
+            t += size(&f.entries[i].inside[k]);
+        }
+    }
+    t
+}
+
+struct Step {
+    n: i64,
+    next: fn(Step) -> i64,
+}
+
+fn stop(s: Step) -> i64 {
+    s.n
+}
+
+fn main() {
+    let mut root = leaf(1);
+    grow(&mut root, 3);
+    println(total(&root), depth(&root), len(root.kids));
+    root.kids[1].kids[0].name = str_from("changed");
+    root.kids[1].bump(10);
+    show(&root, 0);
+    println(total(&root), root.kids[1].kids[0].value);
+    let sub = root.kids[0];
+    root.kids[0] = leaf(100);
+    println(total(&sub), total(&root));
+    let gone = root.kids.pop();
+    println(gone.name, len(root.kids));
+    root.kids.clear();
+    println(total(&root));
+    let mut items: Vec<Json> = std::vec::empty();
+    items.push(Json::Num(1));
+    items.push(Json::Text(str_from("two")));
+    let mut inner = std::vec::empty<Json>();
+    inner.push(Json::Null);
+    items.push(Json::List(inner));
+    let mut names = std::vec::empty<String>();
+    names.push(str_from("!"));
+    println(render(&Json::Pair(items, names)));
+    let mut top = Folder { name: str_from("top"), entries: std::vec::empty() };
+    top.entries.push(Entry { size: 3, inside: std::vec::empty() });
+    top.entries[0].inside.push(Folder { name: str_from("in"), entries: std::vec::empty() });
+    top.entries[0].inside[0].entries.push(Entry { size: 4, inside: std::vec::empty() });
+    println(size(&top), top.entries[0].inside[0].name);
+    println(Step { n: 5, next: stop }.n);
+    let mut e = std::vec::empty<i64>();
+    println(len(e), e.capacity());
+    for i in 0..10 {
+        e.push(i);
+    }
+    println(e.sum(), e.first(), e.last(), len(e.slice(2, 5)));
+}

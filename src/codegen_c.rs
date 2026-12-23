@@ -84,10 +84,10 @@ fn type_from_name(name: &str) -> Type {
 
 impl TypeRegistry {
     /// Entity names this type's C declaration needs declared first.
-    /// Pointers refer to their pointee's typedef, so Refs recurse.
+    /// What it only points to is declared up front, so it may contain itself.
     fn deps_of(&mut self, t: &Type) -> Vec<String> {
         match t {
-            Type::Ref(inner, _) => self.deps_of(inner),
+            Type::Ref(..) => Vec::new(),
             Type::Array(..) | Type::Fn(..) => vec![self.ctype(t)],
             Type::Named(n) => vec![format!("krait_s_{}", mangle(n))],
             Type::Tuple(items) => {
@@ -149,7 +149,7 @@ impl TypeRegistry {
                 let ec = self.ctype(&args[0]);
                 let name = format!("krait_buf_{}", mangle(&args[0].to_string()));
                 let code = format!("typedef struct {{ {}* data; int64_t len; }} {};", ec, name);
-                self.add(name.clone(), code, vec![ec]);
+                self.add(name.clone(), code, Vec::new());
                 name
             }
             Type::Tuple(items) => {
@@ -173,9 +173,7 @@ impl TypeRegistry {
                     "typedef struct {{ {} (*f)(void*{}); void* env; void (*drop)(void*); }} {};",
                     rc, extra, name
                 );
-                let mut deps = vec![rc];
-                deps.extend(pcs);
-                self.add(name.clone(), code, deps);
+                self.add(name.clone(), code, Vec::new());
                 name
             }
             // Monomorphization removes other type applications before codegen.
@@ -201,22 +199,26 @@ impl TypeRegistry {
         }
     }
 
-    /// Emits typedefs in dependency order. Recursive types never resolve and
-    /// are reported as comments (the checker rejects them separately).
+    /// Emits typedefs in dependency order, after a forward declaration of each.
+    /// The checker rejects types that contain themselves by value.
     fn emit(&self) -> String {
         let mut out = String::new();
         let mut done: Vec<String> = Vec::new();
         let mut pending: Vec<usize> = (0..self.entities.len()).collect();
         // Dependencies on built-in C types are always satisfied.
         let names: Vec<&str> = self.entities.iter().map(|e| e.name.as_str()).collect();
+        for name in &names {
+            let _ = writeln!(out, "typedef struct {} {};", name, name);
+        }
         while !pending.is_empty() {
             let mut next = Vec::new();
             let mut progressed = false;
             for &i in &pending {
                 let e = &self.entities[i];
                 if e.deps.iter().all(|d| !names.contains(&d.as_str()) || done.contains(d)) {
-                    out.push_str(&e.code);
-                    out.push('\n');
+                    let tagged = e.code.replacen("typedef struct {", &format!("struct {} {{", e.name), 1);
+                    out.push_str(tagged.strip_suffix(&format!(" {};", e.name)).unwrap_or(&tagged));
+                    out.push_str(";\n");
                     done.push(e.name.clone());
                     progressed = true;
                 } else {
@@ -550,6 +552,10 @@ fn prelude(opts: &COptions, threads: bool) -> String {
     }
     s.push_str(
         "typedef int64_t krait_unit;\n\
+         /* An empty string may have no storage, and libc functions must not get NULL. */\n\
+         static inline void krait_copy(void* to, const void* from, size_t n) { if (n) memcpy(to, from, n); }\n\
+         static inline int krait_cmp(const void* a, const void* b, size_t n) { return n ? memcmp(a, b, n) : 0; }\n\
+         static inline size_t krait_write(const void* p, size_t size, size_t n, FILE* f) { return n ? fwrite(p, size, n, f) : 0; }\n\
          typedef uintptr_t krait_thread;\n\
          typedef struct { const char* ptr; int64_t len; } krait_str;\n\
          typedef struct { int64_t rc; } krait_hdr;\n\
@@ -617,13 +623,13 @@ fn prelude(opts: &COptions, threads: bool) -> String {
          typedef struct { char* ptr; } krait_cstring;\n\
          static int krait_str_cmp(krait_str a, krait_str b) {\n\
          \x20   int64_t n = a.len < b.len ? a.len : b.len;\n\
-         \x20   int c = memcmp(a.ptr, b.ptr, (size_t)n);\n\
+         \x20   int c = krait_cmp(a.ptr, b.ptr, (size_t)n);\n\
          \x20   if (c != 0) return c;\n\
          \x20   return (a.len > b.len) - (a.len < b.len);\n\
          }\n\
          static krait_cstring krait_cstring_from(const char* p, int64_t n) {\n\
          \x20   char* b = (char*)krait_hdr_alloc(n + 1);\n\
-         \x20   memcpy(b, p, (size_t)n);\n\
+         \x20   krait_copy(b, p, (size_t)n);\n\
          \x20   b[n] = 0;\n\
          \x20   krait_cstring s = { b };\n\
          \x20   return s;\n\
@@ -720,9 +726,9 @@ static inline int64_t krait_min_i(int64_t a, int64_t b) { return a < b ? a : b; 
 static inline int64_t krait_max_i(int64_t a, int64_t b) { return a > b ? a : b; }
 static inline double krait_min_d(double a, double b) { return a <= b ? a : b; }
 static inline double krait_max_d(double a, double b) { return a >= b ? a : b; }
-static inline void krait_put(krait_str s) { fwrite(s.ptr, 1, (size_t)s.len, stdout); }
+static inline void krait_put(krait_str s) { krait_write(s.ptr, 1, (size_t)s.len, stdout); }
 static inline bool krait_str_same(krait_str a, krait_str b) {
-    return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, (size_t)a.len) == 0);
+    return a.len == b.len && (a.len == 0 || krait_cmp(a.ptr, b.ptr, (size_t)a.len) == 0);
 }
 
 "#,
@@ -741,7 +747,7 @@ static krait_string krait_string_clone(krait_string s) { krait_hdr_clone(s.ptr);
 static void krait_string_drop(krait_string s) { krait_hdr_drop(s.ptr); }
 static krait_string krait_string_from(const char* p, int64_t n) {
     krait_string s = krait_string_alloc(n > 0 ? n : 1);
-    if (n > 0) memcpy(s.ptr, p, (size_t)n);
+    if (n > 0) krait_copy(s.ptr, p, (size_t)n);
     s.len = n;
     return s;
 }
@@ -751,12 +757,12 @@ static krait_string krait_string_push(krait_string s, const char* p, int64_t n) 
         int64_t cap = s.cap > 0 ? s.cap : 8;
         while (cap < s.len + n) cap *= 2;
         krait_string fresh = krait_string_alloc(cap);
-        if (s.len > 0) memcpy(fresh.ptr, s.ptr, (size_t)s.len);
+        if (s.len > 0) krait_copy(fresh.ptr, s.ptr, (size_t)s.len);
         fresh.len = s.len;
         krait_hdr_drop(s.ptr);
         s = fresh;
     }
-    if (n > 0) memcpy(s.ptr + s.len, p, (size_t)n);
+    if (n > 0) krait_copy(s.ptr + s.len, p, (size_t)n);
     s.len += n;
     return s;
 }
@@ -773,11 +779,11 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
         "static int64_t krait_string_find(krait_str s, krait_str n) {\n\
          \x20   if (n.len == 0) return 0;\n\
          \x20   for (int64_t i = 0; i + n.len <= s.len; i++)\n\
-         \x20       if (memcmp(s.ptr + i, n.ptr, (size_t)n.len) == 0) return i;\n\
+         \x20       if (krait_cmp(s.ptr + i, n.ptr, (size_t)n.len) == 0) return i;\n\
          \x20   return -1;\n\
          }\n\
          static int krait_str_eq(krait_str a, krait_str b) {\n\
-         \x20   return a.len == b.len && memcmp(a.ptr, b.ptr, (size_t)a.len) == 0;\n\
+         \x20   return a.len == b.len && krait_cmp(a.ptr, b.ptr, (size_t)a.len) == 0;\n\
          }\n\
          static krait_string krait_string_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
          \x20   if (a < 0 || b > s.len || a > b) {\n\
@@ -811,7 +817,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static int64_t krait_string_parse_int(krait_str s, const char* fn, int line) {\n\
          \x20   char* buf = (char*)malloc((size_t)s.len + 1);\n\
          \x20   if (!buf) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
-         \x20   memcpy(buf, s.ptr, (size_t)s.len); buf[s.len] = 0;\n\
+         \x20   krait_copy(buf, s.ptr, (size_t)s.len); buf[s.len] = 0;\n\
          \x20   char* end = NULL;\n\
          \x20   long long v = strtoll(buf, &end, 10);\n\
          \x20   int ok = end != buf;\n\
@@ -851,7 +857,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static char* krait_cmd(krait_str cmd) {\n\
          \x20   char* p = (char*)malloc((size_t)cmd.len + 1);\n\
          \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
-         \x20   memcpy(p, cmd.ptr, (size_t)cmd.len);\n\
+         \x20   krait_copy(p, cmd.ptr, (size_t)cmd.len);\n\
          \x20   p[cmd.len] = 0;\n\
          \x20   return p;\n\
          }\n\
@@ -884,7 +890,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static krait_string krait_env_var(krait_str name) {\n\
          \x20   char* p = (char*)malloc((size_t)name.len + 1);\n\
          \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
-         \x20   memcpy(p, name.ptr, (size_t)name.len);\n\
+         \x20   krait_copy(p, name.ptr, (size_t)name.len);\n\
          \x20   p[name.len] = 0;\n\
          \x20   const char* v = getenv(p);\n\
          \x20   free(p);\n\
@@ -906,7 +912,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static char* krait_cstr(krait_str s) {\n\
          \x20   char* p = (char*)malloc((size_t)s.len + 1);\n\
          \x20   if (!p) { fputs(\"runtime error: out of memory\\n\", stderr); exit(2); }\n\
-         \x20   memcpy(p, s.ptr, (size_t)s.len); p[s.len] = 0;\n\
+         \x20   krait_copy(p, s.ptr, (size_t)s.len); p[s.len] = 0;\n\
          \x20   return p;\n\
          }\n\
          __attribute__((noreturn)) static void krait_file_fail(krait_str path, const char* fn, int line) {\n\
@@ -931,7 +937,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   FILE* f = fopen(p, \"wb\");\n\
          \x20   free(p);\n\
          \x20   if (!f) return false;\n\
-         \x20   bool ok = fwrite(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
+         \x20   bool ok = krait_write(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
          \x20   fclose(f);\n\
          \x20   return ok;\n\
          }\n\
@@ -1012,7 +1018,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   FILE* f = fopen(p, \"ab\");\n\
          \x20   free(p);\n\
          \x20   if (!f) return false;\n\
-         \x20   bool ok = fwrite(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
+         \x20   bool ok = krait_write(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
          \x20   fclose(f);\n\
          \x20   return ok;\n\
          }\n\
@@ -1454,6 +1460,7 @@ fn is_pure_builtin(name: &str) -> bool {
             | "float_to_str"
             | "format"
             | "buffer_filled"
+            | "buffer_empty"
             | "buffer_len"
             | "buffer_get"
             | "buffer_set"
@@ -1719,6 +1726,7 @@ impl<'a> CGen<'a> {
                     let t = if let Some(a) = args.get(1) { self.type_of(a) } else { Type::Never };
                     Type::App("Buffer".to_string(), vec![if t == Type::IntLit { Type::I64 } else { t }])
                 }
+                "buffer_empty" => Type::App("Buffer".to_string(), vec![Type::Never]),
                 "buffer_len" => Type::I64,
                 "buffer_get" => args.first().map(|a| self.buffer_elem_of(&self.type_of(a))).unwrap_or(None).unwrap_or(Type::Never),
                 "buffer_set" => Type::Unit,
@@ -2119,25 +2127,6 @@ impl<'a> CGen<'a> {
             }
             StmtKind::Assign { target, value } => {
                 self.order(&[value, target]);
-                // Indexing a Vec writes through the buffer.
-                if let ExprKind::Index(base, idx) = &target.kind {
-                    let bt = self.type_of(base);
-                    if !matches!(bt, Type::Array(..)) {
-                        if let Some(elem) = self.indexable_elem_of(&bt) {
-                            let m = self.buffer_helpers(&elem);
-                            let val = self.owned_expr(value, &elem)?;
-                            let base_code = self.lvalue(base)?;
-                            let idx_code = self.expr(idx, Some(&Type::I64))?;
-                            let f = self.cur_fn.clone();
-                            let _ = writeln!(
-                                out,
-                                "        krait_buf_set_{}(&(({}).v_buf), (int64_t)({}), {}, \"{}\", {});",
-                                m, base_code, idx_code, val, f, s.span.code()
-                            );
-                            return Ok(());
-                        }
-                    }
-                }
                 let tt = self.type_of(target);
                 if self.owns(&tt) {
                     // Take the new value first (it may read the old one), then
@@ -2307,7 +2296,7 @@ impl<'a> CGen<'a> {
                                     Pattern::Lit(e) => {
                                         let lit = self.expr(e, Some(&Type::Str))?;
                                         conds.push(format!(
-                                            "(({t}).len == ({l}).len && memcmp(({t}).ptr, ({l}).ptr, (size_t)({t}).len) == 0)",
+                                            "(({t}).len == ({l}).len && krait_cmp(({t}).ptr, ({l}).ptr, (size_t)({t}).len) == 0)",
                                             t = tmp,
                                             l = lit
                                         ));
@@ -2462,16 +2451,9 @@ impl<'a> CGen<'a> {
                 let n = match &bt {
                     Type::Array(_, n) => *n,
                     // The slot in the storage of a `Vec`.
-                    _ if self.checked.vec_reads.contains(&(e as *const Expr as usize)) => {
-                        let elem = self.type_of(e);
-                        let m = self.buffer_helpers(&elem);
+                    _ if self.indexable_elem_of(&bt).is_some() => {
                         self.order(&place_indexes(e));
-                        let base_code = self.lvalue(base)?;
-                        let it = self.expr(idx, Some(&Type::I64))?;
-                        return Ok(format!(
-                            "(*krait_buf_at_{}(({}).v_buf, (int64_t)({}), \"{}\", {}))",
-                            m, base_code, it, self.cur_fn, e.span.code()
-                        ));
+                        return self.vec_slot(base, idx, e.span);
                     }
                     _ => return Err(format!("indexing non-array at line {}", e.span.line)),
                 };
@@ -2766,6 +2748,11 @@ impl<'a> CGen<'a> {
         let t = self.type_of(e);
         let code = match &e.kind {
             ExprKind::Value(b) => self.value_code(e, b)?,
+            ExprKind::Call(name, _) if name == "buffer_empty" => {
+                // Its type comes from where it goes.
+                let ty = expected.cloned().unwrap_or_else(|| t.clone());
+                return Ok(format!("({}){{0}}", self.reg.ctype(&ty)));
+            }
             ExprKind::Int(n) => {
                 if expected.map(|x| x.is_float()).unwrap_or(false) {
                     format!("{}.0", n)
@@ -2926,17 +2913,11 @@ impl<'a> CGen<'a> {
                 let bt = self.type_of(base);
                 if !matches!(bt, Type::Array(..)) {
                     if let Some(elem) = self.indexable_elem_of(&bt) {
-                        let m = self.buffer_helpers(&elem);
-                        let base_code = match root_var(base) {
-                            Some(_) => self.lvalue(base)?,
-                            None => self.borrowed_expr(base, Some(&bt))?,
-                        };
-                        let idx_code = self.expr(idx, Some(&Type::I64))?;
-                        let f = self.cur_fn.clone();
-                        return Ok(format!(
-                            "krait_buf_get_{}(({}).v_buf, (int64_t)({}), \"{}\", {})",
-                            m, base_code, idx_code, f, e.span.code()
-                        ));
+                        let slot = self.vec_slot(base, idx, e.span)?;
+                        return Ok(match self.clone_fn(&elem)? {
+                            Some(clone) => format!("{}({})", clone, slot),
+                            None => slot,
+                        });
                     }
                 }
                 self.lvalue(e)?
@@ -3559,6 +3540,26 @@ impl<'a> CGen<'a> {
     }
 
     /// Per-element-type heap buffer helpers, emitted once.
+    /// The element `base[idx]` of a `Vec`, as a C place. Only the elements up to
+    /// its length exist; the rest of the buffer holds fillers.
+    fn vec_slot(&mut self, base: &'a Expr, idx: &'a Expr, span: Span) -> Result<String, String> {
+        let bt = self.type_of(base);
+        let elem = self.indexable_elem_of(&bt).ok_or_else(|| format!("cannot index `{}` (line {})", bt, span.line))?;
+        let (vc, ec) = (self.reg.ctype(&bt), self.reg.ctype(&elem));
+        let helper = format!("krait_at_{}", mangle(&bt.to_string()));
+        if self.emitted_call_helpers.insert(helper.clone()) {
+            let has_len = matches!(&bt, Type::Named(n) if self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(f, t)| f == "len" && t.is_integer())));
+            let len = if has_len { "v->v_len < v->v_buf.len ? v->v_len : v->v_buf.len" } else { "v->v_buf.len" };
+            let _ = writeln!(self.closures, "static inline {ec}* {helper}(const {vc}* v, int64_t i, const char* fn, int line) {{");
+            let _ = writeln!(self.closures, "    int64_t n = {len};");
+            self.closures.push_str("    if (i < 0 || i >= n) { char msg[128]; snprintf(msg, sizeof msg, \"index %lld out of bounds for Vec of length %lld\", (long long)i, (long long)n); krait_fail(\"bounds\", fn, msg, line); }\n");
+            self.closures.push_str("    return &v->v_buf.data[i];\n}\n");
+        }
+        let base_code = self.lvalue(base)?;
+        let it = self.expr(idx, Some(&Type::I64))?;
+        Ok(format!("(*{}(&({}), (int64_t)({}), \"{}\", {}))", helper, base_code, it, self.cur_fn, span.code()))
+    }
+
     fn buffer_helpers(&mut self, elem: &Type) -> String {
         let m = mangle(&elem.to_string());
         if !self.emitted_buffer_helpers.insert(m.clone()) {
@@ -3601,11 +3602,6 @@ impl<'a> CGen<'a> {
             None => code.push_str("    return b.data[i];\n"),
         }
         code.push_str("}\n");
-
-        // Where an element is, to read or change a part of it.
-        let _ = writeln!(code, "static {}* krait_buf_at_{}({} b, int64_t i, const char* fn, int line) {{", ec, m, bt);
-        code.push_str("    if (i < 0 || i >= b.len) { char msg[128]; snprintf(msg, sizeof msg, \"index %lld out of bounds for buffer of length %lld\", (long long)i, (long long)b.len); krait_fail(\"bounds\", fn, msg, line); }\n");
-        code.push_str("    return &b.data[i];\n}\n");
 
         // Writing an element takes ownership of `v` and releases the old one.
         let _ = writeln!(code, "static void krait_buf_set_{}({}* b, int64_t i, {} v, const char* fn, int line) {{", m, bt, ec);
@@ -4294,6 +4290,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             return Ok(name);
         }
         let ct = self.reg.ctype(t);
+        // A type may contain itself through a `Buffer`.
+        let _ = writeln!(self.protos, "static bool {}({} a, {} b);", name, ct, ct);
         let mut body = format!("static bool {}({} a, {} b) {{\n", name, ct, ct);
         match t {
             Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::IntLit | Type::U8 | Type::U16 | Type::U32
@@ -4301,7 +4299,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 body.push_str("    return a == b;\n");
             }
             Type::Str | Type::String => {
-                body.push_str("    return a.len == b.len && memcmp(a.ptr, b.ptr, (size_t)a.len) == 0;\n");
+                body.push_str("    return a.len == b.len && krait_cmp(a.ptr, b.ptr, (size_t)a.len) == 0;\n");
             }
             Type::Array(elem, n) => {
                 let inner = self.eq_fn(elem)?;
@@ -4372,6 +4370,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             return Ok(name);
         }
         let ct = self.reg.ctype(t);
+        // A type may contain itself through a `Buffer`.
+        let _ = writeln!(self.protos, "static void {}({} v);", name, ct);
         let mut body = format!("static void {}({} v) {{\n", name, ct);
         match t {
             Type::Tuple(items) => {
@@ -5308,6 +5308,8 @@ impl<'a> CGen<'a> {
             return Ok(Some(name));
         }
         let ct = self.reg.ctype(t);
+        // A type may contain itself through a `Buffer`.
+        let _ = writeln!(self.protos, "static void {}({}* v);", name, ct);
         let mut body = String::new();
         match t {
             Type::String => {

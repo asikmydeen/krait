@@ -1,0 +1,1 @@
+struct Node { value: i64, next: (i64, Node) } fn main() { println(1); }

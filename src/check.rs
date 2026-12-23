@@ -212,7 +212,7 @@ fn is_std_enum(base: &str, name: &str) -> bool {
 
 /// Builtins that check their own arguments.
 const BUILTINS_OF_ANY_TYPE: &[&str] =
-    &["print", "println", "len", "pow", "abs", "min", "max", "format", "buffer_filled", "buffer_len", "buffer_get", "buffer_set", "buffer_ptr"];
+    &["print", "println", "len", "pow", "abs", "min", "max", "format", "buffer_filled", "buffer_empty", "buffer_len", "buffer_get", "buffer_set", "buffer_ptr"];
 
 /// Matches a generic declaration's type against a concrete one.
 fn bind(p: &Type, t: &Type, reg: &crate::mono::TraitRegistry, out: &mut HashMap<String, Type>) {
@@ -1523,6 +1523,13 @@ impl<'a> FnCtx<'a> {
                     self.err(args[0].span, format!("buffer_ptr expects a Buffer, found `{}`", t));
                 }
                 return Type::Ptr;
+            }
+            "buffer_empty" => {
+                if !args.is_empty() {
+                    self.err(span, "buffer_empty takes no arguments".to_string());
+                }
+                // Fits a buffer of any type.
+                return Type::App("Buffer".to_string(), vec![Type::Never]);
             }
             "buffer_filled" | "buffer_len" | "buffer_get" | "buffer_set" => {
                 return self.buffer_builtin(name, args, span)
@@ -2918,6 +2925,58 @@ pub fn const_eval(e: &Expr) -> Option<bool> {
     }
 }
 
+/// The types `t` stores in itself, not behind a buffer, function or reference.
+fn stored_types<'t>(t: &'t Type, registry: &'t crate::mono::TraitRegistry, out: &mut Vec<&'t str>) {
+    match t {
+        // Room for any type that implements the trait.
+        Type::Dyn(tr) => out.extend(registry.type_traits.iter().filter(|(_, t)| t == tr).map(|(n, _)| n.as_str())),
+        Type::Named(n) => out.push(n),
+        Type::Array(el, _) => stored_types(el, registry, out),
+        Type::Tuple(items) => items.iter().for_each(|t| stored_types(t, registry, out)),
+        _ => {}
+    }
+}
+
+/// Rejects structs and enums that store a value of their own type directly:
+/// they would have no size.
+fn check_sizes(program: &Program, registry: &crate::mono::TraitRegistry, errors: &mut Vec<CheckError>) {
+    let mut stores: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut spans = Vec::new();
+    for item in &program.items {
+        let mut out = Vec::new();
+        let (name, span) = match item {
+            Item::Struct(s) => {
+                s.fields.iter().for_each(|(_, t)| stored_types(t, registry, &mut out));
+                (&s.name, s.span)
+            }
+            Item::Enum(en) => {
+                en.variants.iter().flat_map(|(_, p)| p).for_each(|t| stored_types(t, registry, &mut out));
+                (&en.name, en.span)
+            }
+            _ => continue,
+        };
+        stores.insert(name, out);
+        spans.push((name.as_str(), span));
+    }
+    for (name, span) in spans {
+        let mut todo = stores[name].clone();
+        let mut seen: Vec<&str> = Vec::new();
+        while let Some(n) = todo.pop() {
+            if n == name {
+                errors.push(CheckError {
+                    span,
+                    msg: format!("`{}` contains itself, so it has no size; hold the inner values in a `std::vec::Vec`", name),
+                });
+                break;
+            }
+            if !seen.contains(&n) {
+                seen.push(n);
+                todo.extend(stores.get(n).into_iter().flatten());
+            }
+        }
+    }
+}
+
 pub fn check(
     program: &Program,
     registry: &crate::mono::TraitRegistry,
@@ -2926,6 +2985,7 @@ pub fn check(
     let mut fns: HashMap<String, FnSig> = HashMap::new();
     let mut errors: Vec<CheckError> = Vec::new();
 
+    check_sizes(program, registry, &mut errors);
     let mut enums: HashMap<String, Vec<(String, Vec<Type>)>> = HashMap::new();
     let mut extern_structs: std::collections::HashSet<String> = std::collections::HashSet::new();
     for item in &program.items {

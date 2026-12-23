@@ -165,6 +165,10 @@ Rules:
   `v[i].push(x)` change it where it is, and `v` must be mutable. A borrow of one
   lasts for one call; it cannot be kept with `let r = &v[i]` or in a struct.
   `let e = v[i]` makes a copy.
+- An index of a `Vec` must be below its length; the capacity does not count.
+- A struct or enum may contain itself only through a `Vec`, `Buffer`, function
+  or reference: `struct Node { kids: Vec<Node> }`. Stored directly, it would have
+  no size, which is an error.
 - Copies of a `Vec` share their elements. When a callee could reach the element
   through such a copy as well, it works on a copy of the element, which is stored
   back when the call returns.

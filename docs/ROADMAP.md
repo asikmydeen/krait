@@ -416,6 +416,10 @@ because its RSS threshold is invalid under sanitizers).
   arguments in the interpreter's order (`tests/pass/evaluation_order.kr`).
 - `?` on `Result` and `Maybe` (`tests/pass/try_operator.kr`), expanded into a
   `match` value by monomorphization; `std::result::ok_or` and `map_err`.
+- Types that contain themselves through a `Vec` (`tests/pass/trees.kr`),
+  `std::vec::empty`, and `Vec` indexes checked against the length.
+- Empty strings no longer pass NULL to libc functions, which gcc -O2 turned into
+  a crash (`tests/pass/empty_strings.kr`).
 - `Vec` elements as places: `v[i].x = 1`, `f(&mut v[i])`
   (`tests/pass/vec_element_places.kr`); assignment to tuple fields.
 - `&value` arguments for values that are not variables

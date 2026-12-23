@@ -1,0 +1,22 @@
+// An empty `String` may have no storage; every operation must accept that.
+struct Tag {
+    name: String,
+}
+
+fn size(s: str) -> i64 {
+    str_len(s)
+}
+
+fn main() {
+    let mut s = str_new();
+    print(s);
+    println("[", s, "]", size(s));
+    s = str_push(s, "");
+    println(s == str_new(), str_eq(s, ""), s == "", str_contains("abc", s));
+    s = str_concat(s, str_new());
+    let t = Tag { name: s };
+    println("<", t.name, ">", str_from(t.name) == t.name);
+    let mut grown = str_push(t.name, "x");
+    grown = str_push(grown, "");
+    println(grown, str_len(grown), format("{}|", [str_new()]));
+}

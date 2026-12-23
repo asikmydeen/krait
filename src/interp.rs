@@ -437,18 +437,19 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
 
 /// If `v` is a `Vec`-like struct (a struct whose `buf` field is a Buffer),
 /// returns its shared element storage.
-fn vec_storage(v: &Value) -> Option<Rc<RefCell<Vec<Value>>>> {
+fn vec_storage(v: &Value) -> Option<(Rc<RefCell<Vec<Value>>>, usize)> {
     match v {
         Value::Ref(cell) => vec_storage(&cell.borrow()),
         Value::Struct(sd) => {
-            for (k, val) in &sd.fields {
-                if k == "buf" {
-                    if let Value::Buffer(b) = val {
-                        return Some(b.clone());
-                    }
-                }
-            }
-            None
+            let (_, buf) = sd.fields.iter().find(|(k, _)| k == "buf")?;
+            let Value::Buffer(b) = buf else { return None };
+            let held = b.borrow().len();
+            // The rest of the buffer holds fillers.
+            let len = match sd.fields.iter().find(|(k, _)| k == "len") {
+                Some((_, Value::Int(n))) => held.min(usize::try_from(*n).unwrap_or(0)),
+                _ => held,
+            };
+            Some((b.clone(), len))
         }
         _ => None,
     }
@@ -1312,13 +1313,13 @@ impl<'a> Interp<'a> {
                 // Read through a place: clone the element, never the container.
                 if self.is_place(base, env) && !self.root_is_ref(base, env) {
                     let container = self.lvalue(base, env)?;
-                    if let Some(buf) = vec_storage(container) {
+                    if let Some((buf, len)) = vec_storage(container) {
                         let items = buf.borrow();
-                        if i < 0 || (i as usize) >= items.len() {
+                        if i < 0 || (i as usize) >= len {
                             return Err(self.err(
                                 e.span,
                                 ErrorKind::Bounds,
-                                format!("index {} out of bounds for buffer of length {}", i, items.len()),
+                                format!("index {} out of bounds for Vec of length {}", i, len),
                             ));
                         }
                         return Ok(items[i as usize].clone());
@@ -1342,13 +1343,13 @@ impl<'a> Interp<'a> {
                     Some(b) => b,
                     None => self.eval(base, env)?,
                 };
-                if let Some(buf) = vec_storage(&b) {
+                if let Some((buf, len)) = vec_storage(&b) {
                     let items = buf.borrow();
-                    if i < 0 || (i as usize) >= items.len() {
+                    if i < 0 || (i as usize) >= len {
                         return Err(self.err(
                             e.span,
                             ErrorKind::Bounds,
-                            format!("index {} out of bounds for buffer of length {}", i, items.len()),
+                            format!("index {} out of bounds for Vec of length {}", i, len),
                         ));
                     }
                     return Ok(items[i as usize].clone());
@@ -1553,6 +1554,7 @@ impl<'a> Interp<'a> {
             ("min", [Value::Int(a), Value::Int(b)]) => Ok(Value::Int(*a.min(b))),
             ("max", [Value::Int(a), Value::Int(b)]) => Ok(Value::Int(*a.max(b))),
             ("min", [a, b]) => Ok(if a.as_num() <= b.as_num() { a.clone() } else { b.clone() }),
+            ("buffer_empty", []) => Ok(Value::Buffer(Rc::new(RefCell::new(Vec::new())))),
             ("buffer_filled", [Value::Int(n), seed]) => {
                 let n = *n;
                 if n < 0 {
@@ -2168,17 +2170,17 @@ impl<'a> Interp<'a> {
                     vec_storage(&container)
                 }
             };
-            if let Some(buf) = storage {
+            if let Some((buf, len)) = storage {
                 let i = self.index_value(idx, env)?;
                 let i = i
                     .as_int()
                     .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
                 let mut items = buf.borrow_mut();
-                if i < 0 || (i as usize) >= items.len() {
+                if i < 0 || (i as usize) >= len {
                     return Err(self.err(
                         target.span,
                         ErrorKind::Bounds,
-                        format!("index {} out of bounds for buffer of length {}", i, items.len()),
+                        format!("index {} out of bounds for Vec of length {}", i, len),
                     ));
                 }
                 items[i as usize] = value;
@@ -2253,15 +2255,14 @@ impl<'a> Interp<'a> {
                 )),
             },
             Some(Step::Index(i, at)) if vec_storage(cur).is_some() => {
-                let storage = vec_storage(cur).unwrap();
+                let (storage, len) = vec_storage(cur).unwrap();
                 let mut items = storage.borrow_mut();
-                let len = items.len();
-                match usize::try_from(*i).ok().and_then(|i| items.get_mut(i)) {
+                match usize::try_from(*i).ok().and_then(|i| items[..len].get_mut(i)) {
                     Some(v) => self.apply_steps(v, &steps[1..], value, span),
                     None => Err(self.err(
                         *at,
                         ErrorKind::Bounds,
-                        format!("index {} out of bounds for buffer of length {}", i, len),
+                        format!("index {} out of bounds for Vec of length {}", i, len),
                     )),
                 }
             }
