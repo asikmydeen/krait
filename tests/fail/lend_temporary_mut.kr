@@ -1,0 +1,1 @@
+fn wr(x: &mut i64) { x += 1; } fn main() { wr(&mut (1 + 2)); }

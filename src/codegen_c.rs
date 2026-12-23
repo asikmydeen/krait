@@ -1857,7 +1857,7 @@ impl<'a> CGen<'a> {
 
         if self.opts.check_contracts && !f.requires.is_empty() {
             for c in &f.requires {
-                let cond = self.expr(c, Some(&Type::Bool))?;
+                let cond = self.self_contained(c, &Type::Bool)?;
                 let text = c_string(&format!("precondition violated in `{}`: requires {{ {} }}", f.name, crate::check::expr_source(c)));
                 let _ = writeln!(
                     body,
@@ -1939,13 +1939,37 @@ impl<'a> CGen<'a> {
         s
     }
 
+    /// A number or `bool`, computed with temporaries that live and die inside
+    /// its own code, for places that have no statement to put them in.
+    fn self_contained(&mut self, e: &'a Expr, ty: &Type) -> Result<String, String> {
+        self.hoist_stack.push(HoistFrame::default());
+        let saved = std::mem::replace(&mut self.hoist_enabled, true);
+        let value = self.expr(e, Some(ty));
+        self.hoist_enabled = saved;
+        let frame = self.hoist_stack.pop().unwrap();
+        let value = value?;
+        if frame.decls.is_empty() {
+            return Ok(value);
+        }
+        let mut code = String::from("({ ");
+        for (ct, name, init) in &frame.decls {
+            let _ = write!(code, "{} {} = {}; ", ct, name, init);
+        }
+        let _ = write!(code, "{} __r = {}; ", self.reg.ctype(ty), value);
+        for end in frame.drops.iter().rev() {
+            let _ = write!(code, "{} ", end);
+        }
+        code.push_str("__r; })");
+        Ok(code)
+    }
+
     fn ensures_into(&mut self, f: &'a FnDecl, out: &mut String) -> Result<(), String> {
         if !self.opts.check_contracts || f.ensures.is_empty() {
             return Ok(());
         }
         self.result_binding = Some("__kresult".to_string());
         for c in &f.ensures {
-            let cond = self.expr(c, Some(&Type::Bool));
+            let cond = self.self_contained(c, &Type::Bool);
             let cond = match cond {
                 Ok(c) => c,
                 Err(e) => {
@@ -2423,19 +2447,19 @@ impl<'a> CGen<'a> {
                 },
             },
             ExprKind::Index(base, idx) => {
-                self.order(&place_indexes(e));
-                let base_code = self.lvalue(base)?;
                 let bt = self.type_of(base);
                 let n = match &bt {
                     Type::Array(_, n) => *n,
-                    Type::Named(_) => {
-                        return Err(format!(
-                            "cannot take a mutable place of a Vec element (line {}); use `v[i] = x`",
-                            e.span.code()
-                        ))
+                    // An element of a `Vec` is a copy, which needs somewhere to be.
+                    _ if self.checked.vec_reads.contains(&(e as *const Expr as usize)) => {
+                        let t = self.type_of(e);
+                        let code = self.expr_now(e, Some(&t))?;
+                        return self.hoist_named(&t, code);
                     }
                     _ => return Err(format!("indexing non-array at line {}", e.span.line)),
                 };
+                self.order(&place_indexes(e));
+                let base_code = self.lvalue(base)?;
                 let it = self.expr(idx, Some(&Type::I64))?;
                 if self.checked.proved_bounds.contains(&(e as *const Expr as usize)) {
                     return Ok(format!("({}).data[(int64_t)({})]", base_code, it));
@@ -2999,27 +3023,8 @@ impl<'a> CGen<'a> {
                 // decide the result. If lowering it needs temporaries, they
                 // must live and die inside that conditional evaluation, so the
                 // operand becomes a statement expression.
-                self.hoist_stack.push(HoistFrame::default());
-                let saved = self.hoist_enabled;
-                self.hoist_enabled = true;
-                let rc = self.expr(r, Some(&Type::Bool));
-                self.hoist_enabled = saved;
-                let frame = self.hoist_stack.pop().unwrap();
-                let rc = rc?;
-                if frame.decls.is_empty() {
-                    return Ok(format!("(({}) {} ({}))", lc, sym, rc));
-                }
-
-                let mut code = String::from("({ ");
-                for (ct, name, init) in &frame.decls {
-                    let _ = write!(code, "{} {} = {}; ", ct, name, init);
-                }
-                let _ = write!(code, "bool __r = {}; ", rc);
-                for end in frame.drops.iter().rev() {
-                    let _ = write!(code, "{} ", end);
-                }
-                code.push_str("__r; })");
-                Ok(format!("(({}) {} {})", lc, sym, code))
+                let rc = self.self_contained(r, &Type::Bool)?;
+                Ok(format!("(({}) {} ({}))", lc, sym, rc))
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let sym = match op {
@@ -3727,7 +3732,11 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
             let mut parts = vec![format!("(&{})", self.lvalue(base)?)];
             for (i, a) in args.iter().enumerate() {
                 let pt = sig.params.get(i).cloned().unwrap_or(Type::Never);
-                parts.push(self.owned_expr(a, &pt)?);
+                let code = match self.ref_arg_code(&pt, a)? {
+                    Some(c) => c,
+                    None => self.owned_expr(a, &pt)?,
+                };
+                parts.push(code);
             }
             return Ok(format!("{}({})", helper, parts.join(", ")));
         }
@@ -3758,7 +3767,11 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
         let mut tail = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let pt = sig.params.get(i).cloned().unwrap_or(Type::Never);
-            tail.push(self.owned_expr(a, &pt)?);
+            let code = match self.ref_arg_code(&pt, a)? {
+                Some(c) => c,
+                None => self.owned_expr(a, &pt)?,
+            };
+            tail.push(code);
         }
         let mut call_parts = vec![receiver];
         call_parts.extend(tail);
@@ -3788,8 +3801,10 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                             .ok_or_else(|| format!("type `{}` does not implement `{}`", place_ty, trait_name))?;
                         let dyn_c = self.reg.ctype(inner);
                         let mut val = self.expr(place, Some(&place_ty))?;
-                        if let Some(cl) = self.clone_fn(&place_ty)? {
-                            val = format!("{}({})", cl, val);
+                        if self.is_place_read(place) {
+                            if let Some(cl) = self.clone_fn(&place_ty)? {
+                                val = format!("{}({})", cl, val);
+                            }
                         }
                         let init = format!("({}){{ .tag = {}, .u.f{} = {} }}", dyn_c, idx, idx, val);
                         let name = self.hoist_named(inner, init)?;
@@ -3808,6 +3823,20 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                         }
                         return Ok(Some(format!("(&{})", name)));
                     }
+                }
+                let named = match &place.kind {
+                    // Not an enum variant or a function.
+                    ExprKind::Var(n) => self.local_ty(n).is_some() || self.consts.contains_key(n),
+                    _ => self.is_place_read(place),
+                };
+                if !named {
+                    // A temporary lives until the statement ends.
+                    let t = match self.type_of(place) {
+                        Type::IntLit => inner.clone(),
+                        t => t,
+                    };
+                    let code = self.expr_now(place, Some(&t))?;
+                    return Ok(Some(format!("(&{})", self.hoist_named(&t, code)?)));
                 }
                 let place_code = self.lvalue(place)?;
                 Ok(Some(format!("(&{})", place_code)))
@@ -4874,12 +4903,8 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
         w.push_str("    return NULL;\n}\n\n");
         self.workers.push_str(&w);
 
-        let saved = std::mem::replace(&mut self.hoist_enabled, false);
-        let bound_code = self.expr(plan.bound, Some(&Type::I64));
-        let cond_code = self.expr(plan.cond, Some(&Type::Bool));
-        self.hoist_enabled = saved;
-        let bound_code = bound_code?;
-        let cond_code = cond_code?;
+        let bound_code = self.self_contained(plan.bound, &Type::I64)?;
+        let cond_code = self.self_contained(plan.cond, &Type::Bool)?;
         let line = plan.cond.span.code();
         let fname = self.cur_fn.clone();
 

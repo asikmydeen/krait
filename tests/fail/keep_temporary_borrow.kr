@@ -1,0 +1,1 @@
+enum E { A, B } fn main() { let r = &E::A; match r { E::A => { println(1); } E::B => { println(2); } } }

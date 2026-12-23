@@ -416,6 +416,9 @@ because its RSS threshold is invalid under sanitizers).
   arguments in the interpreter's order (`tests/pass/evaluation_order.kr`).
 - `?` on `Result` and `Maybe` (`tests/pass/try_operator.kr`), expanded into a
   `match` value by monomorphization; `std::result::ok_or` and `map_err`.
+- `&value` arguments for values that are not variables
+  (`tests/pass/lent_temporaries.kr`); fields of `Vec` elements, and reference
+  arguments of `&dyn` methods (`tests/pass/vec_element_fields.kr`).
 - Function values with reference parameters
   (`tests/pass/function_references.kr`).
 - Function names as values (`tests/pass/function_values.kr`) and `main` returning a

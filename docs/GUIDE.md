@@ -357,6 +357,9 @@ fn main() {
 }
 ```
 
+In a call, `&` also takes a value that is not in a variable:
+`sum(&[1, 2, 3])`, `load(&Config { ... })`. `&mut` always needs a variable.
+
 While a value is borrowed, it cannot be read, written or borrowed again. A
 `&mut` borrow may not overlap another use of the same variable in one call.
 Borrows end at the last use of the reference variable (NLL-style), so `y` is

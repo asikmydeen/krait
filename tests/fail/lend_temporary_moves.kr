@@ -1,0 +1,1 @@
+fn f(s: &String) -> i64 { str_len(s) } fn main() { let s = str_from("a"); println(f(&{ s })); println(s); }

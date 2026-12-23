@@ -1,0 +1,55 @@
+web 5 [1, 2]
+mk 1
+c1 1 [1, 2]
+mk 2
+c2 2 [2, 3]
+3
+mk 3
+say 4
+mk 5
+c3 4 c5
+35
+mk 6
+c6 6 [6, 7]
+mk 7
+mk 8
+mk 9
+6 2 18
+3 9 0
+1.500000 1.500000 0.250000 0.625000 200 3
+5 3
+6 3.500000 7
+16 25
+true true -1 8
+0 3
+moved 1 [0, 0]
+mk 3
+mk 4
+6 57
+mk 20
+21
+mk 21
+c21 21 [21, 22]
+21
+mk 22
+23
+mk 31
+c31 31 [31, 32]
+11 false true
+mk 0
+c0 0 [0, 1]
+end 0
+mk 1
+c1 1 [1, 2]
+mk 2
+c2 2 [2, 3]
+end 2
+mk 9
+mk 2
+c9 0 c2
+mk 9
+std::result::Result<i64, String>::Ok(92) std::result::Result<i64, String>::Err(big)
+mk 40
+c40 40 [40, 41]
+mk 41
+c41

@@ -155,9 +155,15 @@ fn main() {
 ```
 
 Rules:
-- Call arguments use `&place` or `&mut place`, where a place is a variable or a
-  field or element of one (not a temporary expression); `&mut place` requires
-  the root to be a mutable variable (or a `&mut` parameter).
+- Call arguments use `&value` or `&mut place`. A place is a variable or a field
+  or element of one; `&mut place` requires the root to be a mutable variable (or
+  a `&mut` parameter). Any other value lent with `&`, such as
+  `f(&Config { ... })` or `f(&make())`, is kept until the statement ends.
+- Outside a call, in `let r = &x` or a struct field, only a place can be
+  borrowed.
+- Reading an element of a `Vec` gives a copy. `v[i].x` and `f(&v[i])` work, but
+  the element cannot be changed in place or borrowed for longer than a call;
+  write `let mut e = v[i]; e.x = 1; v[i] = e;`.
 - `&mut T` can be passed where `&T` is expected, not the other way round.
 - Within one call, a mutable borrow may not overlap another argument that uses
   the same variable.

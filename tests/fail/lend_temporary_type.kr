@@ -1,0 +1,1 @@
+fn f(x: &f64) -> f64 { x } fn main() { let n = 3; println(f(&(n * 2))); }

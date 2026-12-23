@@ -25,6 +25,7 @@ TYPES = ["i64", "i64", "i64", "i32", "u8", "i8", "u16", "u64"]
 
 HELPERS = """fn poke(x: &mut i64, by: i64) { x = by; }
 fn bump(x: &mut i64, by: i64) -> i64 { x = x + by; x }
+fn look(x: &i64, y: &i64) -> i64 { println("look", x, y); x - y }
 fn say(x: i64) -> i64 { println("say", x); x }
 """
 
@@ -81,6 +82,12 @@ class Gen:
         if ints and self.rng.random() < 0.6:
             f = self.rng.choice(["bump", "held", "fs[%d]" % self.rng.randint(0, 1)])
             return "%s(&mut %s, %d)" % (f, self.rng.choice(ints), self.rng.randint(-2, 5))
+        if self.nested < 3 and self.rng.random() < 0.5:
+            # Values lent for the call.
+            self.nested += 1
+            text = "look(&(%s + 0), &%s)" % (self.expr(1), self.rng.choice([self.effect, self.value])())
+            self.nested -= 1
+            return text
         return "say(%s)" % self.expr(0)
 
     def branch(self, leave=True):

@@ -1,0 +1,107 @@
+// Reading through a `Vec` element, reference arguments of `&dyn` methods, and
+// passing on a `&mut` parameter to a method.
+mod std;
+
+use std::vec::Vec;
+
+struct Job {
+    id: i64,
+    name: String,
+    steps: [i64; 2],
+}
+
+impl Job {
+    fn total(&self) -> i64 {
+        self.steps[0] + self.steps[1]
+    }
+}
+
+trait Runner {
+    fn cost(&self, j: &Job, extra: i64) -> i64;
+    fn run(&mut self, j: &Job, spent: &mut i64);
+}
+
+struct Cpu {
+    speed: i64,
+}
+
+impl Runner for Cpu {
+    fn cost(&self, j: &Job, extra: i64) -> i64 {
+        j.total() * self.speed + extra
+    }
+
+    fn run(&mut self, j: &Job, spent: &mut i64) {
+        spent += self.cost(j, 0);
+        self.speed += 1;
+    }
+}
+
+struct Meter {
+    n: i64,
+}
+
+impl Meter {
+    fn add(&self, to: &mut i64) {
+        to += self.n;
+    }
+}
+
+fn job(id: i64) -> Job {
+    Job { id: id, name: str_concat(str_from("job"), int_to_str(id)), steps: [id, id * 2] }
+}
+
+fn id_of(n: &i64) -> i64 {
+    n
+}
+
+fn at(n: i64) -> i64 {
+    println("at", n);
+    n
+}
+
+fn both(m: &Meter, t: &mut i64) {
+    m.add(t);
+    m.add(t);
+    t += 1;
+}
+
+fn drive(r: &mut dyn Runner, jobs: &Vec<Job>, spent: &mut i64) {
+    r.run(&jobs[0], spent);
+    r.run(&job(5), spent);
+    let mut own = 0;
+    let j = job(1);
+    r.run(&j, &mut own);
+    println(own, r.cost(&j, at(3)));
+}
+
+fn first(jobs: &Vec<Job>) -> i64
+    requires { jobs[0].id > 0 && id_of(&jobs[0].steps[1]) > 0 }
+    ensures { result == jobs[0].id && job(result).total() > 0 }
+{
+    jobs[0].id
+}
+
+fn main() {
+    let mut jobs = std::vec::new<Job>(1, job(0));
+    jobs.push(job(3));
+    jobs.push(job(4));
+    println(jobs[0].id, jobs[1].name, jobs[at(1)].steps[at(0)], jobs[1].total());
+    println(id_of(&jobs[1].id), first(&jobs));
+    let mut spent = 0;
+    let mut cpu = Cpu { speed: 2 };
+    drive(&mut cpu, &jobs, &mut spent);
+    println(spent, cpu.speed);
+    let mut t = 1;
+    both(&Meter { n: 5 }, &mut t);
+    println(t);
+    let mut grid = std::vec::new<Vec<Job>>(1, jobs);
+    grid.push(std::vec::new<Job>(1, job(7)));
+    println(grid[0][0].steps);
+    let mut j = grid[0][0];
+    j.id = 70;
+    println(j.id, grid[0][0].id);
+    let pick = |i: i64| -> String {
+        grid[0][i].name
+    };
+    println(pick(0));
+}

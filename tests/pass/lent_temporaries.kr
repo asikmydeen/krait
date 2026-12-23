@@ -1,0 +1,181 @@
+// `&value` as an argument: the value lives until the statement ends.
+mod std;
+
+use std::result::Maybe;
+
+use std::result::Result;
+
+use std::vec::Vec;
+
+struct Config {
+    name: String,
+    limit: i64,
+    tags: [i64; 2],
+}
+
+struct Box2 {
+    inner: Config,
+}
+
+trait Shape {
+    fn area(&self) -> i64;
+}
+
+struct Square {
+    side: i64,
+    label: String,
+}
+
+impl Shape for Square {
+    fn area(&self) -> i64 {
+        self.side * self.side
+    }
+}
+
+struct Counter {
+    n: i64,
+}
+
+impl Counter {
+    fn more(&self, by: &i64, c: &Config) -> i64 {
+        self.n + by + c.limit
+    }
+
+    fn take(&mut self, c: &Config) {
+        self.n += c.limit;
+    }
+}
+
+fn show(c: &Config) -> i64 {
+    println(c.name, c.limit, c.tags);
+    c.limit
+}
+
+fn mk(n: i64) -> Config {
+    println("mk", n);
+    Config { name: str_concat(str_from("c"), int_to_str(n)), limit: n, tags: [n, n + 1] }
+}
+
+fn boxed(n: i64) -> Box2 {
+    Box2 { inner: mk(n) }
+}
+
+fn say(n: i64) -> i64 {
+    println("say", n);
+    n
+}
+
+fn two(a: &Config, x: i64, b: &Config) -> i64 {
+    println(a.name, x, b.name);
+    a.limit * 10 + b.limit
+}
+
+fn add(a: &i64, b: &i64) -> i64 {
+    a + b
+}
+
+fn half(x: &f64) -> f64 {
+    x / 2.0
+}
+
+fn quarter(x: &f32) -> f32 {
+    x / 4 as f32
+}
+
+fn small(x: &u8) -> u8 {
+    x
+}
+
+fn text(s: &String) -> i64 {
+    str_len(s)
+}
+
+fn sum(xs: &[i64; 3]) -> i64 {
+    xs[0] + xs[1] + xs[2]
+}
+
+fn floats(xs: &[f64; 2]) -> f64 {
+    xs[0] + xs[1]
+}
+
+fn area(s: &dyn Shape) -> i64 {
+    s.area()
+}
+
+fn has<T>(m: &Maybe<T>) -> bool {
+    match m {
+        Maybe::Yes(_) => true,
+        Maybe::No => false,
+    }
+}
+
+fn count<T>(v: &Vec<T>) -> i64 {
+    len(v)
+}
+
+fn known(m: &Maybe<i64>) -> i64 {
+    match m {
+        Maybe::Yes(n) => n,
+        Maybe::No => -1,
+    }
+}
+
+fn pair(p: &(i64, String)) -> i64 {
+    p.0 + str_len(p.1)
+}
+
+fn tried(n: i64) -> Result<Config, String> {
+    if n > 3 {
+        Result::Err(str_from("big"))
+    } else {
+        Result::Ok(mk(n))
+    }
+}
+
+fn run(n: i64) -> Result<i64, String> {
+    Result::Ok(two(&mk(9), 0, &tried(n)?))
+}
+
+fn main() {
+    show(&Config { name: str_from("web"), limit: 5, tags: [1, 2] });
+    println(show(&mk(1)) + show(&mk(2)));
+    println(two(&mk(3), say(4), &mk(5)));
+    println(show(&boxed(6).inner), text(&mk(7).name), add(&mk(8).limit, &boxed(9).inner.tags[1]));
+    let mut n = 3;
+    println(add(&1, &2), add(&(n * 2), &n), add(&-4, &({
+        let k = 2;
+        k * k
+    })));
+    println(half(&3), half(&(n as f64)), quarter(&1), quarter(&2.5), small(&200), small(&(n as u8)));
+    println(text(&str_from("hello")), text(&str_concat(str_from("a"), int_to_str(12))));
+    println(sum(&[1, 2, 3]), floats(&[1.5, 2.0]), pair(&(4, str_from("abc"))));
+    println(area(&Square { side: 4, label: str_from("sq") }), area(&(if n > 2 { Square { side: 5, label: str_from("x") } } else { Square { side: 6, label: str_from("y") } })));
+    println(has(&Maybe::Yes(3)), has(&Maybe::Yes(str_from("s"))), known(&Maybe::No), known(&Maybe::Yes(8)));
+    println(count(&std::vec::new<String>(2, str_new())), str_from("a,b,c").split(",").len());
+    let name = str_from("moved");
+    show(&Config { name: name, limit: 1, tags: [0, 0] });
+    let mut c = Counter { n: 1 };
+    println(c.more(&2, &mk(3)), Counter { n: 50 }.more(&n, &mk(4)));
+    c.take(&mk(20));
+    println(c.n);
+    let f = show;
+    println(f(&mk(21)));
+    let g = |c: &Config, by: &i64| -> i64 {
+        c.limit + by
+    };
+    println(g(&mk(22), &1));
+    // Conditions, loops, `&&`, and leaving while a temporary is alive.
+    while text(&int_to_str(n)) < 2 {
+        n += 4;
+    }
+    println(n, n > 100 && show(&mk(30)) > 0, n > 1 && show(&mk(31)) > 0);
+    for i in 0..3 {
+        if show(&mk(i)) == 1 {
+            continue;
+        }
+        println("end", i);
+    }
+    println(run(2), run(4));
+    let kept = if show(&mk(40)) > 0 { mk(41) } else { mk(42) };
+    println(kept.name);
+}

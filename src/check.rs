@@ -40,6 +40,8 @@ pub struct Checked {
     /// Pointer identity of `Index` expressions the range analysis proved in
     /// bounds, so the backend can omit their checks.
     pub proved_bounds: std::collections::HashSet<usize>,
+    /// Index expressions that read an element out of a `Vec`: a copy, not a place.
+    pub vec_reads: std::collections::HashSet<usize>,
     /// Pointer identity of arithmetic expressions proved not to overflow.
     pub proved_arith: std::collections::HashSet<usize>,
     pub structs: HashMap<String, Vec<(String, Type)>>,
@@ -191,6 +193,7 @@ struct FnCtx<'a> {
     /// Literals that take their type from the context they appear in.
     literal_as: HashMap<usize, Type>,
     rewrites: HashMap<usize, Rewrite>,
+    vec_reads: std::collections::HashSet<usize>,
     fn_name: String,
     registry: &'a crate::mono::TraitRegistry,
     /// The type the context wants of an expression, for inference.
@@ -331,7 +334,12 @@ impl<'a> FnCtx<'a> {
         order.sort_by_key(|(a, _)| matches!(&a.kind, ExprKind::Var(n) if self.lookup(n).is_none() && matches!(reg.generics.get(n), Some((_, Generic::Fn(..))))));
         for (a, p) in order {
             let t = match &a.kind {
-                ExprKind::Borrow(place, m) => Type::Ref(Box::new(self.place_expr(place)), *m),
+                ExprKind::Borrow(place, m) => {
+                    if let Some(Type::Ref(p, _)) = p {
+                        self.expect(place, &fill(p, &found), true);
+                    }
+                    Type::Ref(Box::new(self.place_expr(place)), *m)
+                }
                 _ => match p {
                     Some(p) => {
                         let want = fill(p, &found);
@@ -835,7 +843,12 @@ impl<'a> FnCtx<'a> {
                     self.err(idx.span, format!("array index must be an integer, found `{}`", it));
                 }
                 match indexable_elem(&bt, &self.checked.structs) {
-                    Some(elem) => elem,
+                    Some(elem) => {
+                        if !matches!(bt, Type::Array(..)) {
+                            self.vec_reads.insert(e as *const Expr as usize);
+                        }
+                        elem
+                    }
                     None if bt == Type::Never => Type::Never,
                     None => {
                         self.err(e.span, format!("cannot index value of type `{}`", bt));
@@ -1047,7 +1060,12 @@ impl<'a> FnCtx<'a> {
                     self.err(idx.span, format!("array index must be an integer, found `{}`", it));
                 }
                 match indexable_elem(&bt, &self.checked.structs) {
-                    Some(elem) => elem,
+                    Some(elem) => {
+                        if !matches!(bt, Type::Array(..)) {
+                            self.vec_reads.insert(e as *const Expr as usize);
+                        }
+                        elem
+                    }
                     None if bt == Type::Never => Type::Never,
                     None => {
                         self.err(e.span, format!("cannot index value of type `{}`", bt));
@@ -1109,6 +1127,7 @@ impl<'a> FnCtx<'a> {
                                     }
                                     self.borrow_place(place, *is_mut, fexpr.span);
                                     let place_ty = self.place_expr(place);
+                                    self.lasting_place(place);
                                     self.unify(&place_ty, inner, place.span, &format!("struct field `{}`", fname));
                                     if let Some(root) = root_name(place) {
                                         let root = root.to_string();
@@ -1304,6 +1323,9 @@ impl<'a> FnCtx<'a> {
                                     i + 1, name, inner, inner
                                 ),
                             );
+                        }
+                        if self.lend_temporary(place, *is_mut, inner, &format!("argument {} of `{}`", i + 1, name)) {
+                            continue;
                         }
                         self.borrow_place(place, *is_mut, a.span);
                         let place_ty = self.place_expr(place);
@@ -1792,17 +1814,7 @@ impl<'a> FnCtx<'a> {
                     format!("`{}::{}({})` expects {} argument(s), found {}", trait_name, method, "", sig.params.len(), args.len()),
                 );
             }
-            let mut types = Vec::new();
-            for (i, a) in args.iter().enumerate() {
-                let at = match sig.params.get(i) {
-                    Some(pt) => self.arg_expr(a, pt),
-                    None => self.expr(a),
-                };
-                if let Some(pt) = sig.params.get(i) {
-                    self.unify_arg(&at, pt, a.span, &format!("argument {} of `{}`", i + 1, method));
-                }
-                types.push(at);
-            }
+            let types = self.method_args(method, base, sig.self_mut == Some(true), &sig.params, args);
             // The implementation is unknown, but its `self` could store things.
             let mut params = sig.params.clone();
             if sig.self_mut == Some(true) {
@@ -1877,8 +1889,19 @@ impl<'a> FnCtx<'a> {
                 format!("`{}` expects {} argument(s), found {}", fn_name, sig.params.len() - 1, args.len()),
             );
         }
+        let mut types = vec![bt];
+        let by_mut = matches!(sig.params.first(), Some(Type::Ref(_, true)));
+        types.extend(self.method_args(&fn_name, base, by_mut, sig.params.get(1..).unwrap_or(&[]), args));
+        let all: Vec<&Expr> = std::iter::once(base).chain(args).collect();
+        self.check_escapes(&fn_name, &sig.params, &sig.ret, &all, &types);
+        sig.ret
+    }
+
+    /// Checks the arguments of a method call, without the receiver `base`, and
+    /// gives the types of those passed by value.
+    fn method_args(&mut self, fn_name: &str, base: &Expr, by_mut: bool, params: &[Type], args: &[Expr]) -> Vec<Type> {
         // A mutable borrow may not overlap another reference in the same call.
-        let receiver = root_name(base).map(|r| (r.to_string(), matches!(sig.params.first(), Some(Type::Ref(_, true)))));
+        let receiver = root_name(base).map(|r| (r.to_string(), by_mut));
         let mut seen: Vec<(String, bool)> = receiver.into_iter().collect();
         for a in args {
             let borrowed = match &a.kind {
@@ -1896,10 +1919,9 @@ impl<'a> FnCtx<'a> {
                 seen.push((root, m));
             }
         }
-        let mut types = vec![Type::Never; args.len() + 1];
-        types[0] = bt.clone();
+        let mut types = vec![Type::Never; args.len()];
         for (i, a) in args.iter().enumerate() {
-            let pt = match sig.params.get(i + 1) {
+            let pt = match params.get(i) {
                 Some(t) => t.clone(),
                 None => {
                     self.expr(a);
@@ -1911,6 +1933,9 @@ impl<'a> FnCtx<'a> {
                     ExprKind::Borrow(place, is_mut) => {
                         if *want_mut && !*is_mut {
                             self.err(a.span, format!("argument {} of `{}`: expected `&mut {}`", i + 1, fn_name, inner));
+                        }
+                        if self.lend_temporary(place, *is_mut, inner, &format!("argument {} of `{}`", i + 1, fn_name)) {
+                            continue;
                         }
                         self.borrow_place(place, *is_mut, a.span);
                         let place_ty = self.place_expr(place);
@@ -1942,13 +1967,11 @@ impl<'a> FnCtx<'a> {
                     }
                     let at = self.arg_expr(a, &pt);
                     self.unify_arg(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, fn_name));
-                    types[i + 1] = at;
+                    types[i] = at;
                 }
             }
         }
-        let all: Vec<&Expr> = std::iter::once(base).chain(args).collect();
-        self.check_escapes(&fn_name, &sig.params, &sig.ret, &all, &types);
-        sig.ret
+        types
     }
 
     /// A concrete type coerces to `dyn Trait` when it implements the trait.
@@ -2090,7 +2113,9 @@ impl<'a> FnCtx<'a> {
                         if let Some(root) = root_name(place) {
                             borrow_of = Some((root.to_string(), *m));
                         }
-                        Type::Ref(Box::new(self.place_expr(place)), *m)
+                        let t = self.place_expr(place);
+                        self.lasting_place(place);
+                        Type::Ref(Box::new(t), *m)
                     }
                     _ => match ty {
                         Some(declared) => self.expr_as(init, declared),
@@ -2428,6 +2453,29 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    /// Checks `&value` as an argument, where `value` is not a variable or part
+    /// of one: it is kept until the statement ends. False for a real place.
+    fn lend_temporary(&mut self, value: &Expr, mutable: bool, want: &Type, what: &str) -> bool {
+        // A name may also be an enum variant or a function.
+        if root_name(value).is_some_and(|n| self.lookup(n).is_some() || self.checked.consts.contains_key(n)) {
+            return false;
+        }
+        if mutable {
+            self.err(value.span, "cannot lend a temporary value as `&mut`: the change would be lost; bind it to a variable first".to_string());
+        }
+        self.expect(value, want, true);
+        let t = match value.kind {
+            ExprKind::Field(..) | ExprKind::Index(..) => self.place_expr(value),
+            _ => self.expr(value),
+        };
+        if t == Type::IntLit && want.is_float() {
+            // The callee reads it through a pointer, so it is converted here.
+            self.rewrites.insert(value as *const Expr as usize, Rewrite::Cast(want.clone()));
+        }
+        self.unify_arg(&t, want, value.span, what);
+        true
+    }
+
     /// Checks that `place` can be borrowed with the requested mutability.
     fn borrow_place(&mut self, place: &Expr, mutable: bool, span: Span) {
         let _ = span;
@@ -2444,6 +2492,27 @@ impl<'a> FnCtx<'a> {
         }
         if mutable {
             self.require_mutable_root(place);
+        }
+    }
+
+    /// Rejects a borrow that would outlive the statement when `place`, already
+    /// checked, only looks like a place: a copy out of a `Vec`, or a variant.
+    fn lasting_place(&mut self, place: &Expr) {
+        let mut e = place;
+        loop {
+            match &e.kind {
+                ExprKind::Index(b, _) if !self.vec_reads.contains(&(e as *const Expr as usize)) => e = b,
+                ExprKind::Field(b, _) => e = b,
+                ExprKind::Index(..) => {
+                    self.err(place.span, "cannot keep a borrow of a `Vec` element, which is read as a copy; bind it to a variable first".to_string());
+                    return;
+                }
+                ExprKind::Var(n) if self.lookup(n).is_none() && !self.checked.consts.contains_key(n) => {
+                    self.err(place.span, "cannot borrow a temporary value; bind it to a variable first".to_string());
+                    return;
+                }
+                _ => return,
+            }
         }
     }
 
@@ -2467,6 +2536,9 @@ impl<'a> FnCtx<'a> {
                         _ => {}
                     }
                 }
+            }
+            ExprKind::Index(..) if self.vec_reads.contains(&(e as *const Expr as usize)) => {
+                self.err(e.span, "reading a `Vec` element gives a copy, so this change would be lost; put it in a variable, change that, and store it back with `v[i] = x`".to_string());
             }
             ExprKind::Index(base, _) | ExprKind::Field(base, _) => self.require_mutable_root(base),
             _ => {}
@@ -3068,6 +3140,7 @@ pub fn check(
         values: HashMap::new(),
         consts: consts.clone(),
         proved_bounds: std::collections::HashSet::new(),
+        vec_reads: std::collections::HashSet::new(),
         proved_arith: std::collections::HashSet::new(),
         type_traits: registry.type_traits.clone(),
         traits: registry.traits.clone(),
@@ -3129,6 +3202,7 @@ pub fn check(
                 locals: LocalTypes::default(),
                 literal_as: HashMap::new(),
                 rewrites: HashMap::new(),
+                vec_reads: std::collections::HashSet::new(),
                 fn_name: f.name.clone(),
                 registry,
                 wanted: HashMap::new(),
@@ -3202,6 +3276,7 @@ pub fn check(
             }
             errors.extend(ctx.errors);
             let rewrites = ctx.rewrites;
+            let vec_reads = ctx.vec_reads;
             let locals = ctx.locals;
             checked.values.extend(locals.values.iter().map(|(k, t)| (*k, t.clone())));
             let requires_reports = std::mem::take(&mut pending_reports);
@@ -3247,6 +3322,7 @@ pub fn check(
                 });
             }
             checked.rewrites.extend(rewrites);
+            checked.vec_reads.extend(vec_reads);
             checked.reports.extend(pending_reports);
             checked.proved_bounds.extend(proved_bounds);
             checked.proved_arith.extend(proved_arith);

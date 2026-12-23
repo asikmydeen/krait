@@ -521,8 +521,21 @@ impl std::hash::BuildHasher for FnvBuild {
 
 type FnvMap<K, V> = HashMap<K, V, FnvBuild>;
 
-fn is_place(e: &Expr) -> bool {
-    root_name(e).is_some()
+/// The value at `e`, or any element of the same array: enough to know its type.
+fn reach<'v>(e: &Expr, env: &'v Env) -> Option<&'v Value> {
+    match &e.kind {
+        ExprKind::Var(n) => env.get(n),
+        ExprKind::Index(b, _) => match reach(b, env)? {
+            Value::Array(items) => items.first(),
+            _ => None,
+        },
+        ExprKind::Field(b, field) => match reach(b, env)? {
+            Value::Struct(sd) => sd.fields.iter().find(|(k, _)| k == field).map(|(_, v)| v),
+            Value::Tuple(items) => items.get(field.parse::<usize>().ok()?),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 pub struct Interp<'a> {
@@ -1208,7 +1221,8 @@ impl<'a> Interp<'a> {
                         return Err(self.err(e.span, ErrorKind::Type, format!("type `{}` has no method `{}`", type_name, method)));
                     }
                 };
-                let (rest, writeback) = self.eval_args(args, env, None)?;
+                let flags = self.ref_params.get(&fn_name).cloned();
+                let (rest, writeback) = self.eval_args(args, env, flags.as_ref().and_then(|f| f.get(1..)))?;
                 let mut vals = Vec::with_capacity(rest.len() + 1);
                 match self_ty {
                     Some(Type::Ref(_, want_mut)) => {
@@ -1272,7 +1286,7 @@ impl<'a> Interp<'a> {
                         return Ok(v);
                     }
                 }
-                let computed = if is_place(base) { None } else { Some(self.eval(base, env)?) };
+                let computed = if self.is_place(base, env) { None } else { Some(self.eval(base, env)?) };
                 let i = self.index_value(idx, env)?;
                 let i = i
                     .as_int()
@@ -1296,7 +1310,7 @@ impl<'a> Interp<'a> {
                     }
                 }
                 // Read through a place: clone the element, never the container.
-                if is_place(base) && !self.root_is_ref(base, env) {
+                if self.is_place(base, env) && !self.root_is_ref(base, env) {
                     let container = self.lvalue(base, env)?;
                     if let Some(buf) = vec_storage(container) {
                         let items = buf.borrow();
@@ -1356,7 +1370,7 @@ impl<'a> Interp<'a> {
             ExprKind::Field(base, field) => {
                 // Same rule as indexing: reading a field borrows the struct,
                 // unless the root is a reference (then read through the cell).
-                if is_place(base) && !self.root_is_ref(base, env) {
+                if self.is_place(base, env) && !self.root_is_ref(base, env) {
                     let container = self.lvalue(base, env)?;
                     return match container {
                         Value::Tuple(items) => match field.parse::<usize>() {
@@ -2065,6 +2079,12 @@ impl<'a> Interp<'a> {
             }
             other => Err(self.err(span, ErrorKind::Type, format!("cannot call {}", other.type_name()))),
         }
+    }
+
+    /// Whether `e` is a variable, or a part of one that `lvalue` can reach. The
+    /// elements of a `Vec` are copies, so nothing inside them is a place.
+    fn is_place(&self, e: &Expr, env: &Env) -> bool {
+        matches!(e.kind, ExprKind::Var(_)) || reach(e, env).is_some()
     }
 
     fn root_is_ref(&self, e: &Expr, env: &Env) -> bool {
