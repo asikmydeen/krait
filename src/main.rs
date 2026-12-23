@@ -271,6 +271,10 @@ fn main() -> ExitCode {
             }
         };
         let formatted = fmt::format_program(&program, &src);
+        if !fmt::keeps_meaning(&program, &formatted) {
+            eprintln!("error: formatting {} would change the program, so it was left as it is; please report this", file);
+            return ExitCode::from(1);
+        }
         if args.iter().any(|a| a == "--write") {
             if let Err(e) = std::fs::write(&file, formatted) {
                 eprintln!("error: cannot write {}: {}", file, e);

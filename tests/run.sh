@@ -403,6 +403,20 @@ for f in tests/pass/*.kr examples/*.kr; do
     fi
 done
 
+# The same for files that need C, a host or another file: `fmt` compares the
+# program it wrote with the one it read, and fails if they differ.
+total=$((total + 1))
+bad=""
+while IFS= read -r f; do
+    "$BIN" fmt "$f" > "$TMP/fmt_a.kr" 2>/dev/null && "$BIN" fmt "$TMP/fmt_a.kr" 2>/dev/null |
+        cmp -s - "$TMP/fmt_a.kr" || bad="$bad $f"
+done < <(find std examples tests benchmarks -name '*.kr' -not -path 'tests/fail/*')
+"$BIN" fmt tests/fmt/members.kr | diff - tests/fmt/members.out || bad="$bad members.out"
+if [ -n "$bad" ]; then
+    echo "FAIL (fmt changes the program):$bad"
+    fail=$((fail + 1))
+fi
+
 # Loop invariants: the ensures of tests/pass/loop_invariants.kr is proved only
 # with the invariants, and a false contract after a loop must NOT be proved.
 total=$((total + 1))

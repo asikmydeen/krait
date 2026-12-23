@@ -1,0 +1,22 @@
+// top
+struct One {
+    a: i64,
+    b: i64,
+}
+
+/// Doc of P.
+extern struct P {
+    /// first
+    x: i64,
+    // trailing x
+    // about y
+    y: i64,
+    // last words
+}
+
+enum E {
+    // a
+    A,
+    /// b
+    B(i64),
+}
