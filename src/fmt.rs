@@ -111,7 +111,8 @@ impl Formatter {
             }
             Item::Enum(e) => {
                 self.flush_comments(e.span.line);
-                self.line(&format!("enum {} {{", e.name));
+                let params = if e.type_params.is_empty() { String::new() } else { format!("<{}>", e.type_params.join(", ")) };
+                self.line(&format!("enum {}{} {{", e.name, params));
                 self.indent += 1;
                 for (name, payload) in &e.variants {
                     if payload.is_empty() {
@@ -323,7 +324,7 @@ impl Formatter {
             }
             StmtKind::While { cond, body, .. } if cond.span == s.span => {
                 let Some(Stmt { kind: StmtKind::Match { scrutinee, arms }, .. }) = body.stmts.first() else { return false };
-                let line = format!("while let {} = {} {{", self.pattern(&arms[0].pattern), self.expr(scrutinee, 0));
+                let line = format!("while let {} = {} {{", self.pattern(&arms[0].pattern), self.header(scrutinee));
                 self.line(&line);
                 self.stmts(&arms[0].body.stmts);
                 self.line("}");
@@ -338,10 +339,10 @@ impl Formatter {
         let (StmtKind::Let { name, init: a, .. }, StmtKind::Let { init: z, .. }) = (&first.kind, &second.kind) else { return None };
         let StmtKind::Let { name: var, .. } = &body.stmts.first()?.kind else { return None };
         let over = if name == "__for_arr" {
-            self.expr(a, 0)
+            self.header(a)
         } else {
             let dots = if matches!(cond.kind, ExprKind::Binary(BinOp::Le, ..)) { "..=" } else { ".." };
-            format!("{}{}{}", self.expr(a, 0), dots, self.expr(z, 0))
+            format!("{}{}{}", self.header(a), dots, self.header(z))
         };
         self.line(&format!("for {} in {} {{", var, over));
         self.stmts(&body.stmts[2..]);
@@ -350,7 +351,7 @@ impl Formatter {
     }
 
     fn if_let(&mut self, scrutinee: &Expr, arms: &[MatchArm], lead: &str) {
-        let line = format!("{}if let {} = {} {{", lead, self.pattern(&arms[0].pattern), self.expr(scrutinee, 0));
+        let line = format!("{}if let {} = {} {{", lead, self.pattern(&arms[0].pattern), self.header(scrutinee));
         self.line(&line);
         self.stmts(&arms[0].body.stmts);
         match arms.get(1) {
@@ -381,7 +382,7 @@ impl Formatter {
     }
 
     fn if_chain(&mut self, cond: &Expr, then_block: &Block, else_block: Option<&Block>, span: Span, lead: &str) {
-        let line = format!("{}if {} {{", lead, self.expr(cond, 0));
+        let line = format!("{}if {} {{", lead, self.header(cond));
         self.line(&line);
         self.stmts(&then_block.stmts);
         match else_block {
@@ -442,8 +443,13 @@ impl Formatter {
                 let line = format!("{} = {};", self.expr(target, 0), self.expr(value, 0));
                 self.line(&line);
             }
+            StmtKind::Give(e) => {
+                let line = self.expr(e, 0);
+                self.line(&line);
+            }
             StmtKind::Expr(e) => {
-                let line = format!("{};", self.expr(e, 0));
+                // Starting with `if`, it would read as a statement.
+                let line = format!("{};", self.expr(e, 1));
                 self.line(&line);
             }
             StmtKind::Return(v) => match v {
@@ -456,7 +462,7 @@ impl Formatter {
             },
             StmtKind::If { cond, then_block, else_block } => self.if_chain(cond, then_block, else_block.as_ref(), s.span, ""),
             StmtKind::While { cond, invariants, body } => {
-                let mut header = format!("while {}", self.expr(cond, 0));
+                let mut header = format!("while {}", self.header(cond));
                 for inv in invariants {
                     header.push_str(&format!(" invariant {{ {} }}", self.expr(inv, 0)));
                 }
@@ -473,18 +479,27 @@ impl Formatter {
             StmtKind::Continue => self.line("continue;"),
             StmtKind::Block(b) => self.block(b),
             StmtKind::Match { scrutinee, arms } => {
-                let line = format!("match {} {{", self.expr(scrutinee, 0));
+                let line = format!("match {} {{", self.header(scrutinee));
                 self.line(&line);
                 self.indent += 1;
                 for arm in arms {
                     self.flush_comments(arm.span.line);
                     let pat = self.pattern(&arm.pattern);
                     // `P => expr,`
-                    if let [Stmt { kind: StmtKind::Expr(e) | StmtKind::Return(Some(e)), span }] = arm.body.stmts.as_slice() {
-                        if arm.body.span == *span && !self.written(*span, "{") {
-                            let line = format!("{} => {},", pat, self.expr(e, 0));
-                            self.line(&line);
-                            continue;
+                    if let [Stmt { kind, span }] = arm.body.stmts.as_slice() {
+                        if arm.body.span == *span && (!self.written(*span, "{") || matches!(kind, StmtKind::Give(_))) {
+                            let text = match kind {
+                                StmtKind::Return(None) => Some("return".to_string()),
+                                StmtKind::Return(Some(e)) if self.written(*span, "return") => Some(format!("return {}", self.expr(e, 0))),
+                                StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => Some(self.expr(e, 0)),
+                                StmtKind::Break => Some("break".to_string()),
+                                StmtKind::Continue => Some("continue".to_string()),
+                                _ => None,
+                            };
+                            if let Some(text) = text {
+                                self.line(&format!("{} => {},", pat, text));
+                                continue;
+                            }
                         }
                     }
                     self.line(&format!("{} => {{", pat));
@@ -499,6 +514,59 @@ impl Formatter {
                 self.line("}");
             }
         }
+    }
+
+    /// An expression before a `{`, where a struct literal or a block has to be
+    /// in parentheses.
+    fn header(&mut self, e: &Expr) -> String {
+        fn braces(f: &Formatter, e: &Expr) -> bool {
+            matches!(e.kind, ExprKind::StructLit(..))
+                || (matches!(e.kind, ExprKind::Value(_)) && f.written(e.span, "{"))
+                || e.children().into_iter().any(|x| braces(f, x))
+        }
+        let text = self.expr(e, 0);
+        if braces(self, e) { format!("({})", text) } else { text }
+    }
+
+    /// `if c { a } else { b }`, when the source has it on one line.
+    fn one_line(&mut self, s: &Stmt) -> Option<String> {
+        let line = s.span.line;
+        let (head, a, rest) = match &s.kind {
+            StmtKind::If { cond, then_block, else_block: Some(eb) } => {
+                (format!("if {}", self.header(cond)), then_block, eb)
+            }
+            StmtKind::Match { scrutinee, arms } if arms.len() == 2 && self.written(s.span, "if") => {
+                (format!("if let {} = {}", self.pattern(&arms[0].pattern), self.header(scrutinee)), &arms[0].body, &arms[1].body)
+            }
+            _ => return None,
+        };
+        let a = self.one_line_block(a, line)?;
+        let b = match rest.stmts.as_slice() {
+            [inner] if rest.span == s.span => self.one_line(inner)?,
+            _ => self.one_line_block(rest, line)?,
+        };
+        Some(format!("{} {} else {}", head, a, b)).filter(|t| !t.contains('\n'))
+    }
+
+    fn one_line_block(&mut self, b: &Block, line: usize) -> Option<String> {
+        let [Stmt { kind, span }] = b.stmts.as_slice() else { return None };
+        let text = match kind {
+            _ if span.line != line => return None,
+            StmtKind::Give(e) => self.expr(e, 0),
+            StmtKind::Return(Some(e)) => format!("return {}", self.expr(e, 0)),
+            StmtKind::Return(None) => "return".to_string(),
+            StmtKind::Break => "break".to_string(),
+            StmtKind::Continue => "continue".to_string(),
+            _ => return None,
+        };
+        Some(format!("{{ {} }}", text))
+    }
+
+    /// Renders with `f` into a string, at the current indentation.
+    fn nested(&mut self, f: impl FnOnce(&mut Self)) -> String {
+        let outer = std::mem::take(&mut self.out);
+        f(self);
+        std::mem::replace(&mut self.out, outer).trim().to_string()
     }
 
     fn expr(&mut self, e: &Expr, parent: u8) -> String {
@@ -568,6 +636,18 @@ impl Formatter {
                 let lt = self.expr(l, prec);
                 let rt = self.expr(r, prec + 1);
                 (prec, format!("{} {} {}", lt, sym, rt))
+            }
+            // As an operand it goes in parentheses.
+            ExprKind::Value(b) => {
+                let text = match b.stmts.as_slice() {
+                    [s] if !self.written(e.span, "{") => match self.one_line(s) {
+                        Some(t) => t,
+                        None => self.nested(|f| f.stmt(s)),
+                    },
+                    [Stmt { kind: StmtKind::Give(x), span }] if span.line == e.span.line => format!("{{ {} }}", self.expr(x, 0)),
+                    _ => self.nested(|f| f.block(b)),
+                };
+                (0, text)
             }
             // Only exists after type checking; never formatted.
             ExprKind::Check(inner, _) => return self.expr_prec(inner),

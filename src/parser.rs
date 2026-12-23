@@ -681,17 +681,14 @@ impl Parser {
     /// the returned value - also through the branches of a final `if`/`match`.
     fn parse_body(&mut self, ret: &Type) -> PResult<Block> {
         let outer = std::mem::take(&mut self.tails);
+        let in_header = std::mem::replace(&mut self.no_struct_lit, false);
         let body = self.parse_block();
+        self.no_struct_lit = in_header;
         let mut tails = std::mem::replace(&mut self.tails, outer);
         let mut body = body?;
         return_tail(&mut body, *ret != Type::Unit, &mut tails);
-        match tails.iter().find(|(_, strict)| *strict) {
-            Some((span, _)) => Err(ParseError {
-                span: *span,
-                msg: "expected `;` after this expression: only the last expression of a function body is its value".to_string(),
-            }),
-            None => Ok(body),
-        }
+        only_last(&tails)?;
+        Ok(body)
     }
 
     fn parse_block(&mut self) -> PResult<Block> {
@@ -724,6 +721,14 @@ impl Parser {
         Ok(Block { stmts, span })
     }
 
+    /// The `;` after `return`, `break` or `continue`, optional before a `}`.
+    fn end_jump(&mut self) -> PResult<()> {
+        if !self.at(&Tok::RBrace) {
+            self.expect(Tok::Semi)?;
+        }
+        Ok(())
+    }
+
     fn parse_stmt(&mut self) -> PResult<Stmt> {
         let span = self.peek_span();
         match self.peek().clone() {
@@ -739,8 +744,9 @@ impl Parser {
             }
             Tok::Return => {
                 self.bump();
-                let value = if self.at(&Tok::Semi) { None } else { Some(self.parse_expr()?) };
-                self.expect(Tok::Semi)?;
+                let bare = self.at(&Tok::Semi) || self.at(&Tok::RBrace);
+                let value = if bare { None } else { Some(self.parse_expr()?) };
+                self.end_jump()?;
                 Ok(Stmt { kind: StmtKind::Return(value), span })
             }
             Tok::If => {
@@ -819,12 +825,12 @@ impl Parser {
             }
             Tok::Break => {
                 self.bump();
-                self.expect(Tok::Semi)?;
+                self.end_jump()?;
                 Ok(Stmt { kind: StmtKind::Break, span })
             }
             Tok::Continue => {
                 self.bump();
-                self.expect(Tok::Semi)?;
+                self.end_jump()?;
                 Ok(Stmt { kind: StmtKind::Continue, span })
             }
             Tok::LBrace => {
@@ -859,14 +865,23 @@ impl Parser {
                     let body = if self.at(&Tok::LBrace) {
                         self.parse_block()?
                     } else {
-                        // `P => expr,`
+                        // `P => expr,`, or `P => return expr,` and the like.
                         let span = self.peek_span();
-                        let e = self.parse_expr()?;
+                        let kind = if self.eat(&Tok::Return) {
+                            let bare = self.at(&Tok::Comma) || self.at(&Tok::RBrace);
+                            StmtKind::Return(if bare { None } else { Some(self.parse_expr()?) })
+                        } else if self.eat(&Tok::Break) {
+                            StmtKind::Break
+                        } else if self.eat(&Tok::Continue) {
+                            StmtKind::Continue
+                        } else {
+                            self.tails.push((span, false));
+                            StmtKind::Expr(self.parse_expr()?)
+                        };
                         if !self.at(&Tok::RBrace) && !self.at(&Tok::Comma) {
                             self.expect(Tok::Comma)?;
                         }
-                        self.tails.push((span, false));
-                        Block { stmts: vec![Stmt { kind: StmtKind::Expr(e), span }], span }
+                        Block { stmts: vec![Stmt { kind, span }], span }
                     };
                     arms.push(MatchArm { pattern, body, span: arm_span });
                     self.eat(&Tok::Comma);
@@ -1127,6 +1142,23 @@ impl Parser {
         Some(out)
     }
 
+    /// `if`, `match` or a block where an expression is expected.
+    fn parse_value(&mut self) -> PResult<Expr> {
+        let span = self.peek_span();
+        let outer = std::mem::take(&mut self.tails);
+        let in_header = std::mem::replace(&mut self.no_struct_lit, false);
+        let stmt = self.parse_stmt();
+        self.no_struct_lit = in_header;
+        let mut tails = std::mem::replace(&mut self.tails, outer);
+        let mut block = match stmt? {
+            Stmt { kind: StmtKind::Block(b), .. } => b,
+            s => Block { stmts: vec![s], span },
+        };
+        give_tail(&mut block, &mut tails)?;
+        only_last(&tails)?;
+        Ok(Expr { kind: ExprKind::Value(Box::new(block)), span })
+    }
+
     fn parse_primary(&mut self) -> PResult<Expr> {
         let span = self.peek_span();
         match self.peek().clone() {
@@ -1134,13 +1166,9 @@ impl Parser {
                 span,
                 msg: "integer literal 9223372036854775808 is too large (the largest is 9223372036854775807)".to_string(),
             }),
-            Tok::If | Tok::Match => Err(ParseError {
-                span,
-                msg: format!(
-                    "expected expression, found `{0}`: `{0}` is a statement; declare `let mut x = ...;` first and assign it in each branch, or move the `{0}` to a function that returns the value",
-                    self.peek().text()
-                ),
-            }),
+            Tok::If | Tok::Match => self.parse_value(),
+            // In a header, `{` opens the body.
+            Tok::LBrace if !self.no_struct_lit => self.parse_value(),
             Tok::Int(n) => {
                 self.bump();
                 Ok(Expr { kind: ExprKind::Int(n), span })
@@ -1291,6 +1319,58 @@ impl Parser {
             }
             other => Err(ParseError { span, msg: format!("expected expression, found {}", other.describe()) }),
         }
+    }
+}
+
+/// An error for any expression left without its `;` that is not a value.
+fn only_last(tails: &[(Span, bool)]) -> PResult<()> {
+    match tails.iter().find(|(_, strict)| *strict) {
+        Some((span, _)) => Err(ParseError {
+            span: *span,
+            msg: "expected `;` after this expression: only the last expression of a block is its value".to_string(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Marks what a block used as a value ends with. Every branch has to give a
+/// value or leave.
+fn give_tail(b: &mut Block, tails: &mut Vec<(Span, bool)>) -> PResult<()> {
+    let none = |span: Span, msg: &str| Err(ParseError { span, msg: msg.to_string() });
+    let Some(last) = b.stmts.last_mut() else {
+        return none(b.span, "this branch has no value; end it with an expression without `;`");
+    };
+    let span = last.span;
+    match &mut last.kind {
+        StmtKind::Expr(e) => match tails.iter().position(|(s, _)| *s == span) {
+            Some(i) => {
+                tails.remove(i);
+                let e = std::mem::replace(e, Expr { kind: ExprKind::Bool(false), span });
+                last.kind = StmtKind::Give(e);
+                Ok(())
+            }
+            None => none(span, "this branch has no value; leave out the `;` after its last expression"),
+        },
+        StmtKind::If { then_block, else_block, .. } => {
+            give_tail(then_block, tails)?;
+            match else_block {
+                Some(eb) => give_tail(eb, tails),
+                None => none(span, "an `if` used as a value needs an `else`"),
+            }
+        }
+        StmtKind::Match { arms, .. } => {
+            for a in arms {
+                // The arm an `if let` without `else` gets.
+                if a.body.stmts.is_empty() && a.body.span == span {
+                    return none(span, "an `if let` used as a value needs an `else`");
+                }
+                give_tail(&mut a.body, tails)?;
+            }
+            Ok(())
+        }
+        StmtKind::Block(inner) => give_tail(inner, tails),
+        StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => Ok(()),
+        _ => none(span, "this branch has no value; end it with an expression without `;`"),
     }
 }
 

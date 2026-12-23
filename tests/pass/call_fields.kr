@@ -1,0 +1,31 @@
+struct In {
+    s: String,
+    k: [i64; 2],
+}
+
+struct O {
+    i: In,
+    n: i64,
+}
+
+fn mk(n: i64) -> O {
+    println("mk", n);
+    O { i: In { s: int_to_str(n), k: [n, n + 1] }, n: n }
+}
+
+fn main() {
+    let a = mk(1).i.s;
+    println(a, mk(2).i.s, mk(3).i.k[1], mk(4).n);
+    println(str_len(mk(5).i.s) + mk(6).i.k[0]);
+    let b = mk(7).i;
+    println(b.s);
+    println(str_concat(mk(8).i.s, mk(9).i.s));
+    println((if a == "1" { mk(10) } else { mk(11) }).i.s);
+    let q = mk(12);
+    let r = {
+        let z = q;
+        z.i
+    };
+    println(r.s);
+    println((1, int_to_str(4)).1, [mk(13).n, 5][1], (if a == "1" { (1, 2) } else { (3, 4) }).1);
+}

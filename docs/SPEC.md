@@ -195,11 +195,12 @@ fn area(s: Shape) -> f64 {
 
 - Variants may carry payloads; `Shape::Circle(2.0)` constructs a value and a
   zero-payload variant can be written bare (`Shape::Empty`).
-- `match` is a statement. Patterns are `Enum::Variant`, `Enum::Variant(a, b)`
+- `match` is a statement or a value (see §12). Patterns are `Enum::Variant`, `Enum::Variant(a, b)`
   (binding the payload by value), a literal (`0`, `-1`, `true`, `"text"`), `_`,
   or alternatives joined with `|` (`Shape::Circle(r) | Shape::Square(r)`, `0 |
   2 | 4`, `"yes" | "true"`). Arms are tried in order and each has a braced
-  body. Alternatives of an or-pattern must bind the same names with the same
+  body, or a single expression, `return`, `break` or `continue` followed by `,`.
+  Alternatives of an or-pattern must bind the same names with the same
   types.
 - Matching works on enums and on integer, bool, `str` and `String` values.
   Scalar matches must be exhaustive via a `_` arm (a bool is exhausted by
@@ -412,6 +413,31 @@ while expr block         // break / continue allowed inside
 while let pattern = expr block
 { ... }                  // nested block
 ```
+
+`if`, `if let`, `match` and `{ ... }` are also expressions:
+
+```
+let size = if n > 100 { "big" } else { "small" };
+total += match kind { 0 => continue, 1 => 10, _ => { let k = f(kind); k * 2 } };
+```
+
+- Every branch ends in an expression without `;`, which is its value, or leaves
+  with `return`, `break` or `continue`. An `if` needs its `else`.
+- All branches have one type. The type the context asks for decides it if there
+  is one, otherwise the first branch that is not an integer literal; literals
+  take the type of the others. `str` and `String` are not mixed.
+- A branch cannot give a value that holds a borrow of a local.
+- At the start of a statement, `if`, `match` and `{` begin a statement. In the
+  head of an `if`, `while`, `match` or `for`, a `{ ... }` value goes in
+  parentheses.
+- Contracts and loop invariants cannot contain them.
+- `break` and `continue` in a `while` condition belong to the loop around it.
+
+Operands, arguments and elements are evaluated left to right, and the fields of
+a struct literal in the order the struct declares them. An assignment evaluates
+its value first, then the indexes in its target. A call borrows a variable from
+the moment it reaches that argument (a method call, its receiver first), so no
+later argument may change that variable.
 
 `if let` and `while let` are desugared by the parser into `match`:
 
@@ -764,9 +790,8 @@ only reads a value (arguments of `print`, comparisons, read-only builtins, a
 `match` scrutinee), a fresh owning temporary is bound to a hidden variable and
 dropped when the statement ends (or before an early `return`). Loop conditions
 create and drop their temporaries on every iteration. When the right-hand side
-of `&&` or `||` needs temporaries, it is compiled into a small helper function
-so they are created and dropped only when that operand is actually evaluated,
-preserving short-circuit evaluation.
+of `&&` or `||` needs temporaries, they are created and dropped only when that
+operand is actually evaluated, preserving short-circuit evaluation.
 
 ## 22. Error model
 

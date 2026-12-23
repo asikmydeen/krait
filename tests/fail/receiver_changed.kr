@@ -1,0 +1,3 @@
+struct C { v: i64 }
+impl C { fn add(&mut self, k: i64) -> i64 { self.v = self.v + k; self.v } }
+fn main() { let mut c = C { v: 1 }; println(c.add(c.add(1))); }

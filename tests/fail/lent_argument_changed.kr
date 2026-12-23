@@ -1,0 +1,2 @@
+fn g(a: &i64, b: i64) -> i64 { a + b }
+fn main() { let mut x = 1; println(g(&x, { x = 3; 1 })); }

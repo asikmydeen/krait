@@ -252,11 +252,15 @@ pub enum ExprKind {
     /// Inserted after type checking around `i8`..`u64` arithmetic: the value,
     /// or an overflow trap when it does not fit the type.
     Check(Box<Expr>, Type),
+    /// `if`, `match` or `{ ... }` used as a value: the block runs, and the
+    /// `Give` it ends at is the result. An `if` or `match` is the block's only
+    /// statement.
+    Value(Box<Block>),
 }
 
 impl Expr {
-    /// Direct subexpressions, in evaluation order. A closure has none: its
-    /// body runs later.
+    /// Direct subexpressions, in evaluation order. A closure has none, since
+    /// its body runs later, and neither has a `Value`: it holds statements.
     pub fn children(&self) -> Vec<&Expr> {
         match &self.kind {
             ExprKind::Int(_)
@@ -264,7 +268,8 @@ impl Expr {
             | ExprKind::Str(_)
             | ExprKind::Bool(_)
             | ExprKind::Var(_)
-            | ExprKind::Closure(_) => Vec::new(),
+            | ExprKind::Closure(_)
+            | ExprKind::Value(_) => Vec::new(),
             ExprKind::Unary(_, x)
             | ExprKind::Cast(x, _)
             | ExprKind::Check(x, _)
@@ -291,7 +296,8 @@ impl Expr {
             | ExprKind::Str(_)
             | ExprKind::Bool(_)
             | ExprKind::Var(_)
-            | ExprKind::Closure(_) => Vec::new(),
+            | ExprKind::Closure(_)
+            | ExprKind::Value(_) => Vec::new(),
             ExprKind::Unary(_, x)
             | ExprKind::Cast(x, _)
             | ExprKind::Check(x, _)
@@ -307,6 +313,24 @@ impl Expr {
             ExprKind::MethodCall(base, _, args) | ExprKind::CallValue(base, args) => {
                 std::iter::once(&mut **base).chain(args).collect()
             }
+        }
+    }
+}
+
+impl Expr {
+    /// The blocks of every `Value` in this expression, outermost only.
+    pub fn values(&self) -> Vec<&Block> {
+        let mut out = Vec::new();
+        self.collect_values(&mut out);
+        out
+    }
+
+    fn collect_values<'e>(&'e self, out: &mut Vec<&'e Block>) {
+        if let ExprKind::Value(b) = &self.kind {
+            out.push(b);
+        }
+        for x in self.children() {
+            x.collect_values(out);
         }
     }
 }
@@ -337,6 +361,8 @@ pub enum StmtKind {
     },
     Expr(Expr),
     Return(Option<Expr>),
+    /// The value of the `ExprKind::Value` this statement ends.
+    Give(Expr),
     If {
         cond: Expr,
         then_block: Block,
@@ -540,7 +566,7 @@ fn walk_block(
                 walk_expr(target, bound, out);
                 walk_expr(value, bound, out);
             }
-            StmtKind::Expr(e) => walk_expr(e, bound, out),
+            StmtKind::Expr(e) | StmtKind::Give(e) => walk_expr(e, bound, out),
             StmtKind::Return(v) => {
                 if let Some(e) = v {
                     walk_expr(e, bound, out);
@@ -634,6 +660,7 @@ fn walk_expr(
             walk_block(&cl.body, bound, out);
             bound.pop();
         }
+        ExprKind::Value(b) => walk_block(b, bound, out),
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
     }
 }

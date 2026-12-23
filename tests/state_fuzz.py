@@ -23,6 +23,12 @@ BIN = os.path.join(ROOT, "target", "release", "krait")
 TYPES = ["i64", "i64", "i64", "i32", "u8", "i8", "u16", "u64"]
 
 
+HELPERS = """fn poke(x: &mut i64, by: i64) { x = by; }
+fn bump(x: &mut i64, by: i64) -> i64 { x = x + by; x }
+fn say(x: i64) -> i64 { println("say", x); x }
+"""
+
+
 class Gen:
     def __init__(self, rng):
         self.rng = rng
@@ -31,6 +37,7 @@ class Gen:
         self.lines = []
         self.depth = 1
         self.loops = 0
+        self.nested = 0
 
     def names(self):
         out = {}
@@ -45,6 +52,10 @@ class Gen:
         """An i64 expression."""
         r = self.rng
         names = list(self.names().items())
+        if r.random() < 0.07 and self.nested < 2:
+            return self.value()
+        if r.random() < 0.05:
+            return self.effect()
         roll = r.random()
         if depth <= 0 or roll < 0.3:
             if names and r.random() < 0.7:
@@ -63,6 +74,39 @@ class Gen:
         if roll < 0.96:
             return "%s(%s, %s)" % (r.choice(["min", "max"]), self.expr(depth - 1), self.expr(depth - 1))
         return "xs[%s]" % self.index()
+
+    def effect(self):
+        """An expression that prints or writes, so its place in the order shows."""
+        ints = [n for n, t in self.names().items() if t == "i64" and not n.startswith(("fuel", "i"))]
+        if ints and self.rng.random() < 0.6:
+            return "bump(&mut %s, %d)" % (self.rng.choice(ints), self.rng.randint(-2, 5))
+        return "say(%s)" % self.expr(0)
+
+    def branch(self, leave=True):
+        """`{ statements; value }`, or a branch that leaves."""
+        outer, self.lines = self.lines, []
+        self.scopes.append({})
+        for _ in range(self.rng.choice([0, 0, 1, 2])):
+            self.stmt()
+        end = self.expr(1)
+        if leave and self.rng.random() < 0.12:
+            end = self.rng.choice(["return;", "break;", "continue;"]) if self.loops else "return;"
+        self.scopes.pop()
+        lines, self.lines = self.lines + [end], outer
+        return "{ %s }" % " ".join(x.strip() for x in lines)
+
+    def value(self):
+        self.nested += 1
+        roll = self.rng.random()
+        if roll < 0.55:
+            text = "(if %s %s else %s)" % (self.cond(), self.branch(), self.branch(False))
+        elif roll < 0.85:
+            text = "(match %s & 3 { 0 => %s, 1 | 2 => %s, _ => %s })" % (
+                self.expr(0), self.branch(), self.expr(1), self.branch(False))
+        else:
+            text = "(%s)" % self.branch(False)
+        self.nested -= 1
+        return text
 
     def index(self):
         names = [n for n, t in self.names().items() if t == "i64"]
@@ -151,7 +195,11 @@ class Gen:
                 self.count += 1
                 self.emit("let mut %s = 0;" % fuel)
                 self.scopes[-1][fuel] = "i64"
-                self.emit("while %s < %d && (%s) {" % (fuel, r.randint(2, 8), self.cond()))
+                # `break` in the condition would leave the loop around this one.
+                self.loops -= 1
+                cond = self.cond()
+                self.loops += 1
+                self.emit("while %s < %d && (%s) {" % (fuel, r.randint(2, 8), cond))
                 self.depth += 1
                 self.emit("%s = %s + 1;" % (fuel, fuel))
                 self.depth -= 1
@@ -173,7 +221,7 @@ class Gen:
         for n, _ in list(self.scopes[0].items()):
             self.emit("println(%s);" % n)
         self.emit("println(xs[0] ^ xs[5]);")
-        return "fn poke(x: &mut i64, by: i64) { x = by; }\n\nfn main() {\n%s\n}\n" % "\n".join(self.lines)
+        return HELPERS + "\nfn main() {\n%s\n}\n" % "\n".join(self.lines)
 
 
 def one(seed, tmp):

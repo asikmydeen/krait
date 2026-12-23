@@ -67,9 +67,10 @@ struct HoistFrame {
     decls: Vec<(String, String, String)>,
     /// Drop calls, run after the statement body.
     drops: Vec<String>,
-    /// Actions to run after the statement body, before the drops (e.g. the
-    /// copy-back of a `&mut dyn` argument).
-    afters: Vec<String>,
+    /// Drop calls for values already computed but not yet handed to the
+    /// expression that takes them: needed only when a later part of the
+    /// statement leaves it.
+    pending: Vec<String>,
 }
 
 /// Concrete type from its checked name (`String` is the one builtin).
@@ -273,6 +274,14 @@ pub struct CGen<'a> {
     /// (ctype, name, init, drop-call).
     hoist_stack: Vec<HoistFrame>,
     hoist_enabled: bool,
+    /// Expressions (by address) to compute into a temporary right where they
+    /// come up, because C would not keep them in order. See `order`.
+    spill: HashSet<usize>,
+    /// What the call being lowered does once it returns: copy `&mut dyn`
+    /// arguments back to where they came from.
+    copy_back: Vec<String>,
+    /// The variables `Give` statements assign, innermost last.
+    value_slots: Vec<(String, Type)>,
     dyn_impls: HashMap<String, Vec<String>>,
     tmp_counter: usize,
     callback_counter: usize,
@@ -344,6 +353,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         emitted_vcalls: HashSet::new(),
         hoist_stack: Vec::new(),
         hoist_enabled: true,
+        spill: HashSet::new(),
+        copy_back: Vec::new(),
+        value_slots: Vec::new(),
         dyn_impls: HashMap::new(),
         tmp_counter: 0,
         callback_counter: 0,
@@ -1273,19 +1285,24 @@ fn collect_calls_expr(e: &Expr, out: &mut Vec<String>) {
                 collect_calls_expr(t, out);
             }
         }
-        ExprKind::MethodCall(base, _, args) => {
+        ExprKind::MethodCall(base, method, args) => {
+            // Which type's method it is does not matter here.
+            out.push(format!("::{}", method));
             collect_calls_expr(base, out);
             for a in args {
                 collect_calls_expr(a, out);
             }
         }
         ExprKind::CallValue(callee, args) => {
+            // Unknown code.
+            out.push(String::new());
             collect_calls_expr(callee, out);
             for a in args {
                 collect_calls_expr(a, out);
             }
         }
         ExprKind::Closure(cl) => collect_calls_block(&cl.body, out),
+        ExprKind::Value(b) => collect_calls_block(b, out),
         ExprKind::Binary(_, l, r) => {
             collect_calls_expr(l, out);
             collect_calls_expr(r, out);
@@ -1317,7 +1334,7 @@ fn collect_calls_block(b: &Block, out: &mut Vec<String>) {
                 collect_calls_expr(target, out);
                 collect_calls_expr(value, out);
             }
-            StmtKind::Expr(e) => collect_calls_expr(e, out),
+            StmtKind::Expr(e) | StmtKind::Give(e) => collect_calls_expr(e, out),
             StmtKind::Return(v) => {
                 if let Some(e) = v {
                     collect_calls_expr(e, out);
@@ -1378,9 +1395,13 @@ fn compute_impure(program: &Program) -> HashSet<String> {
                 for c in f.requires.iter().chain(f.ensures.iter()) {
                     collect_calls_expr(c, &mut calls);
                 }
-                if calls
-                    .iter()
-                    .any(|c| is_effectful_builtin(c) || impure.contains(c) || (!all_fns.contains(c) && !is_pure_builtin(c)))
+                let acts = |c: &String| {
+                    if c.starts_with("::") {
+                        return impure.iter().any(|f| f.ends_with(c.as_str()));
+                    }
+                    is_effectful_builtin(c) || impure.contains(c) || (!all_fns.contains(c) && !is_pure_builtin(c))
+                };
+                if calls.iter().any(acts)
                 {
                     impure.insert(f.name.clone());
                     changed = true;
@@ -1752,6 +1773,7 @@ impl<'a> CGen<'a> {
                 Type::Array(Box::new(if t == Type::IntLit { Type::I64 } else { t }), *n)
             }
             ExprKind::Cast(_, ty) | ExprKind::Check(_, ty) => ty.clone(),
+            ExprKind::Value(_) => self.checked.values.get(&(e as *const Expr as usize)).cloned().unwrap_or(Type::Never),
         }
     }
 
@@ -1969,9 +1991,6 @@ impl<'a> CGen<'a> {
             let _ = writeln!(out, "            {} {} = {};", ct, name, init);
         }
         out.push_str(&body);
-        for after in frame.afters.iter().rev() {
-            let _ = writeln!(out, "            {}", after);
-        }
         for drop in frame.drops.iter().rev() {
             let _ = writeln!(out, "            {}", drop);
         }
@@ -2062,15 +2081,16 @@ impl<'a> CGen<'a> {
                 }
             }
             StmtKind::Assign { target, value } => {
+                self.order(&[value, target]);
                 // Indexing a Vec writes through the buffer.
                 if let ExprKind::Index(base, idx) = &target.kind {
                     let bt = self.type_of(base);
                     if !matches!(bt, Type::Array(..)) {
                         if let Some(elem) = self.indexable_elem_of(&bt) {
                             let m = self.buffer_helpers(&elem);
+                            let val = self.owned_expr(value, &elem)?;
                             let base_code = self.lvalue(base)?;
                             let idx_code = self.expr(idx, Some(&Type::I64))?;
-                            let val = self.owned_expr(value, &elem)?;
                             let f = self.cur_fn.clone();
                             let _ = writeln!(
                                 out,
@@ -2111,6 +2131,11 @@ impl<'a> CGen<'a> {
                 // returns a String without binding it) must still be dropped.
                 let code = self.borrowed_expr(e, Some(&t))?;
                 let _ = writeln!(out, "        (void)({});", code);
+            }
+            StmtKind::Give(e) => {
+                let (slot, ty) = self.value_slots.last().cloned().ok_or("internal: a value outside an expression")?;
+                let code = self.owned_expr(e, &ty)?;
+                let _ = writeln!(out, "        {} = {};", slot, code);
             }
             StmtKind::Return(v) => {
                 let ret = self.cur_ret.clone();
@@ -2226,7 +2251,7 @@ impl<'a> CGen<'a> {
                     }
                     Type::Str | Type::String => {
                         let _ = writeln!(out, "        {{");
-                        let _ = writeln!(out, "            krait_str {t} = {{ ({e}).ptr, ({e}).len }};", t = tmp, e = scrut);
+                        let _ = writeln!(out, "            krait_str {t} = {e};", t = tmp, e = self.coerce(scrut, &st, &Type::Str));
                         let mut first = true;
                         let mut has_wildcard = false;
                         // Non-wildcard arms first; a wildcard arm matches everything after them.
@@ -2391,6 +2416,7 @@ impl<'a> CGen<'a> {
                 },
             },
             ExprKind::Index(base, idx) => {
+                self.order(&place_indexes(e));
                 let base_code = self.lvalue(base)?;
                 let bt = self.type_of(base);
                 let n = match &bt {
@@ -2440,6 +2466,12 @@ impl<'a> CGen<'a> {
                     Ok(place)
                 }
             }
+            // `f().x`: the value needs somewhere to be.
+            _ if self.hoist_enabled && !self.hoist_stack.is_empty() => {
+                let t = self.type_of(e);
+                let code = self.expr_now(e, Some(&t))?;
+                self.hoist_named(&t, code)
+            }
             _ => Err(format!("invalid assignment target at line {}", e.span.line)),
         }
     }
@@ -2457,9 +2489,231 @@ impl<'a> CGen<'a> {
         format!("krait_fit({}, {}, {}, \"{}\", {})", code, c_int(lo), c_int(hi), self.cur_fn, span.code())
     }
 
+    /// Whether evaluating `e` can do something other code notices: print, write
+    /// a variable or shared storage, or leave the statement.
+    fn acts(&self, e: &Expr) -> bool {
+        let shares = |a: &Expr| {
+            let t = self.type_of(a);
+            matches!(t, Type::Ref(_, true)) || matches!(&a.kind, ExprKind::Var(n) if matches!(self.local_ty(n), Some(Type::Ref(_, true)))) || self.has_handle(&t)
+        };
+        match &e.kind {
+            ExprKind::Value(_) | ExprKind::CallValue(..) => return true,
+            ExprKind::MethodCall(base, m, args) => {
+                let suffix = format!("::{}", m);
+                if self.checked.may_change_self(m) || self.impure.iter().any(|f| f.ends_with(&suffix)) || shares(base) || args.iter().any(shares) {
+                    return true;
+                }
+            }
+            ExprKind::Call(name, args) if !self.variants.contains_key(name) => {
+                let known = self.checked.fns.contains_key(name);
+                if name == "buffer_set" || is_effectful_builtin(name) || self.impure.contains(name) || self.local_ty(name).is_some() {
+                    return true;
+                }
+                if if known { args.iter().any(shares) } else { !is_pure_builtin(name) } {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        e.children().into_iter().any(|x| self.acts(x))
+    }
+
+    /// Whether the type holds storage that copies of the value share.
+    fn has_handle(&self, t: &Type) -> bool {
+        match t {
+            Type::App(..) | Type::Fn(..) | Type::Dyn(_) => true,
+            Type::Array(el, _) | Type::Ref(el, _) => self.has_handle(el),
+            Type::Tuple(items) => items.iter().any(|t| self.has_handle(t)),
+            Type::Named(n) => match self.enums.get(n) {
+                Some(vs) => vs.iter().any(|(_, p)| p.iter().any(|t| self.has_handle(t))),
+                None => self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(_, t)| self.has_handle(t))),
+            },
+            _ => false,
+        }
+    }
+
+    /// Whether evaluating `e` earlier or later makes no difference, given that
+    /// what runs in between may change the variables `written`.
+    fn still(&self, e: &Expr, written: &[String]) -> bool {
+        let kids = |s: &Self| e.children().into_iter().all(|x| s.still(x, written));
+        let proved = self.checked.proved_arith.contains(&(e as *const Expr as usize));
+        match &e.kind {
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => true,
+            ExprKind::Var(n) => !written.contains(n) && !matches!(self.local_ty(n), Some(Type::Ref(..))),
+            ExprKind::Borrow(x, _) => root_var(x).is_some() && place_indexes(x).iter().all(|i| matches!(i.kind, ExprKind::Int(_))),
+            ExprKind::Binary(op, l, r) => {
+                let traps = !proved
+                    && !(self.type_of(l).is_float() || self.type_of(r).is_float())
+                    && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Shl | BinOp::Shr);
+                !traps && kids(self)
+            }
+            ExprKind::Unary(UnOp::Neg, x) => (matches!(x.kind, ExprKind::Int(_)) || self.type_of(x).is_float()) && kids(self),
+            ExprKind::Check(..) => proved && kids(self),
+            ExprKind::Cast(_, t) => *t != Type::U64 && kids(self),
+            ExprKind::Unary(..)
+            | ExprKind::Field(..)
+            | ExprKind::TupleLit(_)
+            | ExprKind::ArrayLit(_)
+            | ExprKind::ArrayRepeat(..)
+            | ExprKind::StructLit(..) => kids(self),
+            ExprKind::Call(n, _) if self.variants.contains_key(n) => kids(self),
+            _ => false,
+        }
+    }
+
+    /// The parts of an expression or statement are evaluated left to right, but
+    /// C picks its own order for operands and arguments, and temporaries of a
+    /// later part come before all of an earlier one. Where that could show,
+    /// the earlier part goes into a temporary of its own.
+    fn order(&mut self, parts: &[&Expr]) {
+        if parts.len() < 2 || !self.hoist_enabled || self.hoist_stack.is_empty() {
+            return;
+        }
+        let acts: Vec<bool> = parts.iter().map(|e| self.acts(e)).collect();
+        if !acts.contains(&true) {
+            return;
+        }
+        let writes: Vec<Vec<String>> = parts
+            .iter()
+            .map(|e| {
+                let mut w = Vec::new();
+                self.checked.writes(e, &mut w);
+                w
+            })
+            .collect();
+        for i in 0..parts.len() {
+            let clash = (i + 1..parts.len()).any(|j| {
+                (acts[j] && !self.still(parts[i], &writes[j])) || (acts[i] && !self.still(parts[j], &writes[i]))
+            });
+            if clash {
+                self.keep(parts[i]);
+            }
+        }
+    }
+
+    /// Marks an expression to be computed when it comes up. For a place that is
+    /// lent, that means the indexes in it.
+    fn keep(&mut self, e: &Expr) {
+        self.spill.insert(e as *const Expr as usize);
+        match &e.kind {
+            ExprKind::Borrow(x, _) => self.keep(x),
+            ExprKind::Index(..) | ExprKind::Field(..) => {
+                for i in place_indexes(e) {
+                    if !matches!(i.kind, ExprKind::Int(_)) {
+                        self.spill.insert(i as *const Expr as usize);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Marks all parts of a call that does something of its own between or
+    /// after its arguments, as `println` does.
+    fn keep_all(&mut self, parts: &[&Expr]) {
+        if !self.hoist_enabled || self.hoist_stack.is_empty() {
+            return;
+        }
+        if parts.iter().skip(1).any(|e| !self.still(e, &[])) {
+            for e in parts {
+                if !self.still(e, &[]) {
+                    self.keep(e);
+                }
+            }
+        }
+    }
+
+    fn order_parts(&mut self, e: &'a Expr) {
+        match &e.kind {
+            ExprKind::Binary(BinOp::And | BinOp::Or, ..) => {}
+            // Fields are evaluated in the order the struct declares them.
+            ExprKind::StructLit(name, _, fields) => {
+                let decl = self.checked.structs.get(name).cloned().unwrap_or_default();
+                let parts: Vec<&Expr> =
+                    decl.iter().filter_map(|(f, _)| fields.iter().find(|(k, _)| k == f).map(|(_, x)| x)).collect();
+                self.order(&parts);
+            }
+            // The place is read last.
+            ExprKind::Index(base, _) if root_var(base).is_some() => self.order(&place_indexes(e)),
+            ExprKind::Call(name, args) => {
+                let parts: Vec<&Expr> = args.iter().collect();
+                self.order(&parts);
+                if matches!(name.as_str(), "print" | "println" | "assert") {
+                    self.keep_all(&parts);
+                }
+            }
+            _ => self.order(&e.children()),
+        }
+    }
+
+    /// Lowers `e` to a C expression.
     fn expr(&mut self, e: &'a Expr, expected: Option<&Type>) -> Result<String, String> {
+        let code = self.expr_now(e, expected)?;
+        // The statements of a value cannot sit in the middle of a C expression
+        // that is only partly evaluated.
+        let spill = matches!(e.kind, ExprKind::Value(_)) || self.spill.contains(&(e as *const Expr as usize));
+        if !spill || !self.hoist_enabled || self.hoist_stack.is_empty() {
+            return Ok(code);
+        }
+        let t = match self.type_of(e) {
+            Type::IntLit => Type::I64,
+            t => t,
+        };
+        if !self.owns(&t) {
+            self.hoist_named(&t, code)
+        } else if self.is_place_read(e) {
+            // Whoever asked knows whether it needs a copy.
+            Ok(code)
+        } else {
+            self.hoist_moved(&t, code)
+        }
+    }
+
+    fn spilled(&self, e: &Expr) -> bool {
+        self.hoist_enabled && !self.hoist_stack.is_empty() && self.spill.contains(&(e as *const Expr as usize))
+    }
+
+    fn expr_now(&mut self, e: &'a Expr, expected: Option<&Type>) -> Result<String, String> {
+        self.order_parts(e);
+        let held = self.hoist_stack.last().map_or(0, |f| f.pending.len());
+        let returned = self.copy_back.len();
+        let mut code = self.expr_code(e, expected)?;
+        if self.copy_back.len() > returned {
+            let back = self.copy_back.split_off(returned).join(" ");
+            let ct = self.type_of(e);
+            let ct = self.reg.ctype(&ct);
+            code = format!("({{ {} __r = {}; {} __r; }})", ct, code, back);
+        }
+        // This expression has taken what its parts left.
+        if let Some(f) = self.hoist_stack.last_mut() {
+            f.pending.truncate(held);
+        }
+        Ok(code)
+    }
+
+    /// `if`, `match` or a block as a value: a statement expression whose
+    /// branches assign a variable.
+    fn value_code(&mut self, e: &'a Expr, b: &'a Block) -> Result<String, String> {
+        let ty = match self.type_of(e) {
+            Type::IntLit => Type::I64,
+            t => t,
+        };
+        self.tmp_counter += 1;
+        let slot = format!("__v_{}", self.tmp_counter);
+        let ct = self.reg.ctype(&ty);
+        let zero = self.zero_value(&ty);
+        self.value_slots.push((slot.clone(), ty));
+        let mut code = String::new();
+        let done = self.block_into(b, &mut code);
+        self.value_slots.pop();
+        done?;
+        Ok(format!("({{ {} {} = {};\n{}        {}; }})", ct, slot, zero, code, slot))
+    }
+
+    fn expr_code(&mut self, e: &'a Expr, expected: Option<&Type>) -> Result<String, String> {
         let t = self.type_of(e);
         let code = match &e.kind {
+            ExprKind::Value(b) => self.value_code(e, b)?,
             ExprKind::Int(n) => {
                 if expected.map(|x| x.is_float()).unwrap_or(false) {
                     format!("{}.0", n)
@@ -2735,7 +2989,7 @@ impl<'a> CGen<'a> {
                 // The right operand is only evaluated when the left one does not
                 // decide the result. If lowering it needs temporaries, they
                 // must live and die inside that conditional evaluation, so the
-                // operand becomes a helper function.
+                // operand becomes a statement expression.
                 self.hoist_stack.push(HoistFrame::default());
                 let saved = self.hoist_enabled;
                 self.hoist_enabled = true;
@@ -2743,47 +2997,20 @@ impl<'a> CGen<'a> {
                 self.hoist_enabled = saved;
                 let frame = self.hoist_stack.pop().unwrap();
                 let rc = rc?;
-                if frame.decls.is_empty() && frame.afters.is_empty() {
+                if frame.decls.is_empty() {
                     return Ok(format!("(({}) {} ({}))", lc, sym, rc));
                 }
 
-                let mut free: Vec<String> = Vec::new();
-                collect_var_names(r, &mut free);
-                let mut params = Vec::new();
-                let mut args = Vec::new();
-                let mut copies = String::new();
-                for name in &free {
-                    if let Some(ty) = self.local_ty(name) {
-                        let ct = self.reg.ctype(&ty);
-                        if self.owns(&ty) {
-                            // Passed by pointer and viewed through a shallow local
-                            // copy: the helper only reads it.
-                            params.push(format!("const {}* p_{}", ct, name));
-                            args.push(format!("(&v_{})", name));
-                            let _ = writeln!(copies, "    {} v_{} = (*p_{});", ct, name, name);
-                        } else {
-                            params.push(format!("{} v_{}", ct, name));
-                            args.push(format!("v_{}", name));
-                        }
-                    }
-                }
-                self.tmp_counter += 1;
-                let helper = format!("krait_cond_{}", self.tmp_counter);
-                let mut code = format!("static bool {}({}) {{\n", helper, params.join(", "));
-                code.push_str(&copies);
+                let mut code = String::from("({ ");
                 for (ct, name, init) in &frame.decls {
-                    let _ = writeln!(code, "    {} {} = {};", ct, name, init);
+                    let _ = write!(code, "{} {} = {}; ", ct, name, init);
                 }
-                let _ = writeln!(code, "    bool __r = {};", rc);
-                for after in frame.afters.iter().rev() {
-                    let _ = writeln!(code, "    {}", after);
+                let _ = write!(code, "bool __r = {}; ", rc);
+                for end in frame.drops.iter().rev() {
+                    let _ = write!(code, "{} ", end);
                 }
-                for drop in frame.drops.iter().rev() {
-                    let _ = writeln!(code, "    {}", drop);
-                }
-                code.push_str("    return __r;\n}\n");
-                self.closures.push_str(&code);
-                Ok(format!("(({}) {} {}({}))", lc, sym, helper, args.join(", ")))
+                code.push_str("__r; })");
+                Ok(format!("(({}) {} {})", lc, sym, code))
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let sym = match op {
@@ -2956,6 +3183,10 @@ impl<'a> CGen<'a> {
             "len" => {
                 let at = self.type_of(&args[0]);
                 match &at {
+                    Type::Array(_, n) if self.acts(&args[0]) => {
+                        let c = self.borrowed_expr(&args[0], Some(&at))?;
+                        Ok(format!("((void)({}), INT64_C({}))", c, n))
+                    }
                     Type::Array(_, n) => Ok(format!("INT64_C({})", n)),
                     Type::Str | Type::String => {
                         let c = self.borrowed_expr(&args[0], Some(&at))?;
@@ -3423,9 +3654,7 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
     }
 
     fn expr_str(&mut self, e: &'a Expr) -> Result<String, String> {
-        let t = self.type_of(e);
-        let c = self.expr(e, Some(&Type::Str))?;
-        Ok(self.coerce(c, &t, &Type::Str))
+        self.borrowed_expr(e, Some(&Type::Str))
     }
 
     /// Calls a trait method on a `dyn Trait` value: a switch over the tag
@@ -3566,9 +3795,7 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                                 "{} = {}.u.f{}; {}.u.f{} = {};",
                                 place_code, name, idx, name, idx, zero
                             ));
-                            if let Some(frame) = self.hoist_stack.last_mut() {
-                                frame.afters.push(after);
-                            }
+                            self.copy_back.push(after);
                         }
                         return Ok(Some(format!("(&{})", name)));
                     }
@@ -4071,6 +4298,8 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
         ExprKind::Closure(cl) => crate::ast::free_vars(&cl.body, &cl.params).iter().any(|n| n == name),
         ExprKind::Call(_, args) | ExprKind::ArrayLit(args) => args.iter().any(|a| expr_mentions(a, name)),
         ExprKind::StructLit(_, _, fs) => fs.iter().any(|(_, v)| expr_mentions(v, name)),
+        ExprKind::Value(b) => crate::ast::free_vars(b, &[]).iter().any(|n| n == name),
+        ExprKind::CallValue(callee, args) => expr_mentions(callee, name) || args.iter().any(|a| expr_mentions(a, name)),
         _ => false,
     }
 }
@@ -4096,97 +4325,9 @@ fn uses_root_outside_len(e: &Expr, root: &str) -> bool {
             uses_root_outside_len(callee, root) || args.iter().any(|a| uses_root_outside_len(a, root))
         }
         ExprKind::StructLit(_, _, fs) => fs.iter().any(|(_, v)| uses_root_outside_len(v, root)),
+        ExprKind::TupleLit(items) => items.iter().any(|v| uses_root_outside_len(v, root)),
+        ExprKind::Closure(_) | ExprKind::Value(_) => expr_mentions(e, root),
         _ => false,
-    }
-}
-
-/// Every variable name mentioned by an expression, including inside closures.
-fn collect_var_names(e: &Expr, out: &mut Vec<String>) {
-    match &e.kind {
-        ExprKind::Var(n) | ExprKind::Call(n, _) => {
-            if !out.contains(n) && !is_pure_builtin(n) && !is_effectful_builtin(n) {
-                out.push(n.clone());
-            }
-            if let ExprKind::Call(_, args) = &e.kind {
-                for a in args {
-                    collect_var_names(a, out);
-                }
-            }
-        }
-        ExprKind::GenericCall(_, _, args) | ExprKind::ArrayLit(args) => {
-            for a in args {
-                collect_var_names(a, out);
-            }
-        }
-        ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) => {
-            collect_var_names(x, out)
-        }
-        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
-            collect_var_names(a, out);
-            collect_var_names(b, out);
-        }
-        ExprKind::Field(a, _) => collect_var_names(a, out),
-        ExprKind::StructLit(_, _, fs) => {
-            for (_, v) in fs {
-                collect_var_names(v, out);
-            }
-        }
-        ExprKind::MethodCall(base, _, args) => {
-            collect_var_names(base, out);
-            for a in args {
-                collect_var_names(a, out);
-            }
-        }
-        ExprKind::CallValue(callee, args) => {
-            collect_var_names(callee, out);
-            for a in args {
-                collect_var_names(a, out);
-            }
-        }
-        ExprKind::TupleLit(items) => {
-            for it in items {
-                collect_var_names(it, out);
-            }
-        }
-        ExprKind::Closure(cl) => collect_block_var_names(&cl.body, out),
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
-    }
-}
-
-fn collect_block_var_names(b: &Block, out: &mut Vec<String>) {
-    for s in &b.stmts {
-        match &s.kind {
-            StmtKind::Let { init, .. } => collect_var_names(init, out),
-            StmtKind::Assign { target, value } => {
-                collect_var_names(target, out);
-                collect_var_names(value, out);
-            }
-            StmtKind::Expr(e) => collect_var_names(e, out),
-            StmtKind::Return(v) => {
-                if let Some(e) = v {
-                    collect_var_names(e, out);
-                }
-            }
-            StmtKind::If { cond, then_block, else_block } => {
-                collect_var_names(cond, out);
-                collect_block_var_names(then_block, out);
-                if let Some(eb) = else_block {
-                    collect_block_var_names(eb, out);
-                }
-            }
-            StmtKind::While { cond, invariants: _, body } => {
-                collect_var_names(cond, out);
-                collect_block_var_names(body, out);
-            }
-            StmtKind::Match { scrutinee, arms } => {
-                collect_var_names(scrutinee, out);
-                for arm in arms {
-                    collect_block_var_names(&arm.body, out);
-                }
-            }
-            StmtKind::Block(inner) => collect_block_var_names(inner, out),
-            StmtKind::Break | StmtKind::Continue => {}
-        }
     }
 }
 
@@ -4205,6 +4346,19 @@ fn pattern_alts(pat: &Pattern) -> Vec<&Pattern> {
     }
     go(pat, &mut out);
     out
+}
+
+/// The indexes inside a place, outermost container first.
+fn place_indexes(e: &Expr) -> Vec<&Expr> {
+    match &e.kind {
+        ExprKind::Field(base, _) => place_indexes(base),
+        ExprKind::Index(base, idx) => {
+            let mut out = place_indexes(base);
+            out.push(idx);
+            out
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn root_var(e: &Expr) -> Option<&str> {
@@ -4262,14 +4416,11 @@ impl<'a> CGen<'a> {
             for (ct, name, init) in &frame.decls {
                 let _ = writeln!(out, "            {} {} = {};", ct, name, init);
             }
-            let _ = writeln!(out, "            if (!({})) {{", c);
-            for drop in frame.drops.iter().rev() {
-                let _ = writeln!(out, "                {}", drop);
+            let _ = writeln!(out, "            bool __c = {};", c);
+            for end in frame.drops.iter().rev() {
+                let _ = writeln!(out, "            {}", end);
             }
-            out.push_str("                break;\n            }\n");
-            for drop in frame.drops.iter().rev() {
-                let _ = writeln!(out, "            {}", drop);
-            }
+            out.push_str("            if (!__c) break;\n");
             self.block_into_inline(body, out)?;
             let _ = writeln!(out, "            __krait_continue_{}: ;", loop_id);
             out.push_str("        }\n");
@@ -4288,8 +4439,13 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             Some(x) => x,
             None => return Ok(()),
         };
-        for frame in self.hoist_stack.iter().skip(hoist_depth).collect::<Vec<_>>().iter().rev() {
-            for drop in frame.drops.iter().rev() {
+        for scope in self.finalizers.iter().skip(locals_depth).rev() {
+            for f in scope.iter().rev() {
+                let _ = writeln!(out, "            {}", f);
+            }
+        }
+        for frame in self.hoist_stack.iter().skip(hoist_depth).rev() {
+            for drop in frame.drops.iter().rev().chain(frame.pending.iter().rev()) {
                 let _ = writeln!(out, "            {}", drop);
             }
         }
@@ -4389,6 +4545,8 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
                     self.count_reads(x, facts);
                 }
             }
+            // Statements inside an expression: not worth splitting up.
+            ExprKind::Value(_) => facts.control = true,
             _ => {}
         }
     }
@@ -4451,7 +4609,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
                 }
                 self.count_reads(value, facts);
             }
-            StmtKind::Expr(e) => self.count_reads(e, facts),
+            StmtKind::Expr(e) | StmtKind::Give(e) => self.count_reads(e, facts),
             StmtKind::Return(v) => {
                 facts.control = true;
                 if let Some(e) = v {
@@ -4501,6 +4659,11 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             return None;
         }
 
+        let mut facts = Facts::default();
+        self.count_reads(cond, &mut facts);
+        if facts.control {
+            return None;
+        }
         let mut facts = Facts::default();
         self.walk_block_facts(body, &mut facts);
         if facts.control || facts.effect || facts.bad_write {
@@ -5044,34 +5207,42 @@ impl<'a> CGen<'a> {
     fn is_place_read(&self, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Var(_) => true,
-            ExprKind::Field(base, _) => self.is_place_read(base),
-            ExprKind::Index(base, _) => {
-                matches!(self.type_of(base), Type::Array(..)) && self.is_place_read(base)
-            }
+            // Also of a temporary: `lvalue` gives it storage for the statement.
+            ExprKind::Field(..) => true,
+            ExprKind::Index(base, _) => matches!(self.type_of(base), Type::Array(..)),
             _ => false,
         }
     }
 
     fn owned_expr(&mut self, e: &'a Expr, expected: &Type) -> Result<String, String> {
         let t = self.type_of(e);
+        if self.owns(&t) && !self.owns(expected) {
+            // An owned value for something that only borrows (e.g. `str`).
+            return self.borrowed_expr(e, Some(expected));
+        }
         let mut code = self.expr(e, Some(expected))?;
-        if self.owns(&t) && self.owns(expected) {
-            if self.is_place_read(e) {
-                // Clone the source value (if it owns memory) before coercing,
-                // so wrapping a concrete value into `dyn Trait` keeps its own ref.
-                if let Some(clone) = self.clone_fn(&t)? {
-                    code = format!("{}({})", clone, code);
-                }
+        if self.owns(&t) && self.is_place_read(e) {
+            // Clone the source value (if it owns memory) before coercing,
+            // so wrapping a concrete value into `dyn Trait` keeps its own ref.
+            if let Some(clone) = self.clone_fn(&t)? {
+                code = format!("{}({})", clone, code);
             }
-        } else if self.owns(&t) && !self.owns(expected) && !self.is_place_read(e) {
-            // A fresh owning value handed to a borrowing parameter (e.g. `str`):
-            // hoist it so it is dropped at the end of the statement.
-            if let Some(name) = self.hoist(&t, code.clone()) {
-                code = self.coerce(name, &t, expected);
-                return Ok(code);
+            if self.spilled(e) {
+                code = self.hoist_moved(&t, code)?;
             }
         }
         Ok(self.coerce(code, &t, expected))
+    }
+
+    /// Like `hoist`, for a value the surrounding expression is going to take.
+    fn hoist_moved(&mut self, t: &Type, init: String) -> Result<String, String> {
+        let name = self.hoist_named(t, init)?;
+        if self.drop_fn(t)?.is_some() {
+            if let Some(f) = self.hoist_stack.last_mut() {
+                f.pending.extend(f.drops.pop());
+            }
+        }
+        Ok(name)
     }
 
     /// Binds an owning expression to a hidden temporary of the current
@@ -5107,34 +5278,35 @@ impl<'a> CGen<'a> {
     fn borrowed_expr(&mut self, e: &'a Expr, expected: Option<&Type>) -> Result<String, String> {
         let t = self.type_of(e);
         let want = expected.cloned().unwrap_or_else(|| t.clone());
-        let code = self.expr(e, Some(&want))?;
-        if self.hoist_enabled
-            && !self.hoist_stack.is_empty()
-            && self.owns(&t)
-            && !self.is_place_read(e)
-        {
-            // Hoist the owned value, then view/coerce it as needed.
-            if let Some(name) = self.hoist(&t, code.clone()) {
+        let hoists = self.hoist_enabled && !self.hoist_stack.is_empty();
+        if hoists && self.owns(&t) {
+            if !self.is_place_read(e) {
+                // Hoist the owned value, then view/coerce it as needed.
+                let code = self.expr_now(e, Some(&want))?;
+                let name = self.hoist_named(&t, code)?;
                 return Ok(self.coerce(name, &t, &want));
             }
+            if self.spilled(e) {
+                // Something later in the statement may change the place.
+                let mut code = self.expr(e, Some(&want))?;
+                if let Some(clone) = self.clone_fn(&t)? {
+                    code = format!("{}({})", clone, code);
+                }
+                let name = self.hoist_named(&t, code)?;
+                return Ok(self.coerce(name, &t, &want));
+            }
+        }
+        let code = self.expr(e, Some(&want))?;
+        if hoists && t == Type::Str && !matches!(e.kind, ExprKind::Value(_)) && crate::range::contains_call(e) {
+            // Its pointer and length are taken separately.
+            return self.hoist_named(&t, code);
         }
         Ok(self.coerce(code, &t, &want))
     }
 
-    /// Like `expr_str`, but hoists a temporary String so it is dropped.
+    /// `borrowed_expr` for text.
     fn borrowed_str_expr(&mut self, e: &'a Expr) -> Result<String, String> {
-        let t = self.type_of(e);
-        if self.hoist_enabled
-            && !self.hoist_stack.is_empty()
-            && self.owns(&t)
-            && !self.is_place_read(e)
-        {
-            let owned = self.expr(e, Some(&t))?;
-            if let Some(name) = self.hoist(&t, owned) {
-                return Ok(format!("(krait_str){{ ({0}).ptr, ({0}).len }}", name));
-            }
-        }
-        self.expr_str(e)
+        self.borrowed_expr(e, Some(&Type::Str))
     }
 
     fn push_scope(&mut self) {
@@ -5175,10 +5347,7 @@ impl<'a> CGen<'a> {
             }
         }
         for frame in self.hoist_stack.clone().iter().rev() {
-            for after in frame.afters.iter().rev() {
-                let _ = writeln!(out, "            {}", after);
-            }
-            for drop in frame.drops.iter().rev() {
+            for drop in frame.drops.iter().rev().chain(frame.pending.iter().rev()) {
                 let _ = writeln!(out, "            {}", drop);
             }
         }

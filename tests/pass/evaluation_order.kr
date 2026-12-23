@@ -1,0 +1,163 @@
+fn n(s: str, v: i64) -> i64 {
+    println(s);
+    return v;
+}
+
+fn name(s: str) -> str {
+    println("name");
+    s
+}
+
+fn t(s: str) -> String {
+    println(s);
+    return str_from(s);
+}
+
+fn bump(x: &mut i64) -> i64 {
+    x = x + 1;
+    x
+}
+
+fn set(x: &mut i64, v: i64) {
+    x = v;
+}
+
+fn cat(a: String, b: String) -> String {
+    str_concat(a, b)
+}
+
+fn arr() -> [i64; 3] {
+    println("arr");
+    [7, 8, 9]
+}
+
+fn sh(a: [i64; 4], b: i64) -> i64 {
+    a[0] + b
+}
+
+trait Sp {
+    fn hit(&mut self) -> i64;
+    fn id(&self) -> i64;
+}
+
+struct C {
+    v: i64,
+}
+
+impl Sp for C {
+    fn hit(&mut self) -> i64 {
+        self.v = self.v + 1;
+        self.v
+    }
+
+    fn id(&self) -> i64 {
+        self.v
+    }
+}
+
+impl C {
+    fn add(&mut self, k: i64) -> i64 {
+        self.v = self.v + k;
+        self.v
+    }
+}
+
+fn poke(d: &mut dyn Sp) -> i64 {
+    d.hit()
+}
+
+fn main() {
+    let mut i = 0;
+    println(i + bump(&mut i) + i * bump(&mut i));
+    let mut a = [10, 20, 30, 40];
+    a[bump(&mut i)] = i;
+    println(a, i);
+    i = 0;
+    a[i] = bump(&mut i);
+    println(a, i);
+    i = 0;
+    set(&mut a[bump(&mut i)], n("val", 99));
+    println(a, i);
+    let mut g = [[1, 2, 3], [4, 5, 6]];
+    println(g[n("r", 1)][n("c", 2)]);
+    g[n("r", 0)][n("c", 1)] = n("v", 50);
+    println(g);
+    println(str_from(name("abc")));
+    match name("q") {
+        "q" => println("hit"),
+        _ => println("miss"),
+    }
+    println(str_eq(name("a"), name("b")), str_len(name("zz")));
+    println(name("x"), t("y"), name("z"));
+    println(cat(t("1"), t("2")), n("3", 3));
+    let mut s = str_from("s0");
+    println(s, {
+        s = str_from("s1");
+        str_len(s)
+    }, s);
+    println(s == ({
+        s = str_from("s2");
+        str_from("s1")
+    }), s);
+    println(str_concat(s, {
+        s = str_from("s3");
+        str_from("!")
+    }), s);
+    let mut c = C { v: 1 };
+    println(c.add(n("k", 2)) + c.add(3), c.v);
+    let mut cs = [C { v: 1 }, C { v: 100 }];
+    i = 0;
+    println(cs[bump(&mut i)].add(5), cs[0].v, cs[1].v, i);
+    println(poke(&mut c) + poke(&mut c), c.v);
+    for k in 0..3 {
+        let r: &mut dyn Sp = &mut c;
+        println(r.hit());
+        if k == 1 {
+            break;
+        }
+    }
+    println(c.v);
+    while poke(&mut c) < 12 {
+    }
+    println(c.v);
+    let mut j = 0;
+    {
+        let r = &mut a[j];
+        j = 3;
+        r = 77;
+    }
+    println(a, j);
+    i = 0;
+    println(sh(a, {
+        a[0] = 1;
+        a[0]
+    }), a[0]);
+    println(len(arr()));
+    println(str_find(t("hay"), {
+        println("in");
+        "a"
+    }));
+    assert(n("cond", 1) == 1, name("never"));
+    println(i < 5 && bump(&mut i) > 0 && ({
+        i += 10;
+        i > 5
+    }), i);
+    let v = [n("x", 1), if i > 3 { n("y", 2) } else { 0 }, n("z", 3)];
+    println(v);
+    println(shadowed(4), shadowed(60));
+}
+
+// A value that writes a variable and also declares another of the same name.
+fn shadowed(v: i64) -> i64 {
+    let mut x = v;
+    x | ({
+        x = x + x;
+        if x > 100 {
+            let mut x = 1;
+            x = 2;
+            x
+        } else {
+            8
+        }
+    })
+}

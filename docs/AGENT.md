@@ -90,8 +90,12 @@ fn main() {
 
 ## Rules that surprise people
 
-- `if` and `match` are statements. They give a value only as the end of a
-  function body; elsewhere declare `let mut x = ...;` and assign in each branch.
+- `if`, `match` and `{ ... }` give a value anywhere an expression fits:
+  `let x = if a > b { a } else { b };`. Every branch ends in an expression
+  without `;`, or leaves with `return`, `break` or `continue`. No branch may be
+  missing, and all have the same type (`str` and `String` differ).
+- In one call, an argument cannot change what an earlier `&x`, `&mut x` or the
+  receiver borrows: `v.push(v.pop())` needs a `let` for `v.pop()`.
 - `print`/`println` take values, not a template. Templates: `format("{}", [a, b])`,
   where every element is a `String`.
 - `str` is a borrowed view (literals, parameters), `String` owns text. Passing a

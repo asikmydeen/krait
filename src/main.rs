@@ -845,7 +845,7 @@ fn runtime_code(kind: &ErrorKind) -> &'static str {
         ErrorKind::Overflow => "E_RUNTIME_OVERFLOW",
         ErrorKind::Contract => "E_RUNTIME_CONTRACT",
         ErrorKind::StackOverflow => "E_RUNTIME_STACK",
-        ErrorKind::Unsupported => "E_RUNTIME_UNSUPPORTED",
+        ErrorKind::Unsupported | ErrorKind::Jump => "E_RUNTIME_UNSUPPORTED",
     }
 }
 
@@ -858,7 +858,7 @@ fn print_runtime_error(file: &str, e: &RuntimeError) {
         ErrorKind::Overflow => "overflow",
         ErrorKind::Contract => "contract",
         ErrorKind::StackOverflow => "stack",
-        ErrorKind::Unsupported => "unsupported",
+        ErrorKind::Unsupported | ErrorKind::Jump => "unsupported",
     };
     let code = runtime_code(&e.kind);
     eprintln!(

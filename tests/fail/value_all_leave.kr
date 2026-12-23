@@ -1,0 +1,1 @@
+fn main() { let c = true; let y = if c { return; } else { return; }; println(y); }

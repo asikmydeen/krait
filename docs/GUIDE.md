@@ -125,6 +125,21 @@ fn main() {
 `match` arm. `for` is sugar for a
 `while` loop, so it parallelizes and proves like one.
 
+`if`, `match` and blocks can also be values. Each branch ends in an expression
+without `;`, or leaves:
+
+```krait
+fn main() {
+    let n = 7;
+    let size = if n > 5 { "big" } else { "small" };
+    let mut total = 0;
+    for i in 0..6 {
+        total += match i { 0 => continue, 1 | 2 => 10, _ => { let k = i * i; k + 1 } };
+    }
+    println(size, total);
+}
+```
+
 `if let` and `while let` match a pattern directly:
 
 ```krait

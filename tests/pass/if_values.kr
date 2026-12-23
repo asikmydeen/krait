@@ -1,0 +1,139 @@
+enum Shape {
+    Dot,
+    Circle(i64),
+    Named(String),
+}
+
+enum Opt<T> {
+    Some(T),
+    None,
+}
+
+struct P {
+    x: i64,
+    y: f64,
+    s: String,
+}
+
+fn n(s: str, v: i64) -> i64 {
+    println(s);
+    return v;
+}
+
+fn t(s: str) -> String {
+    println(s);
+    return str_from(s);
+}
+
+fn two(a: i64, b: i64) -> i64 {
+    a * 10 + b
+}
+
+fn join3(a: String, b: String, c: i64) -> String {
+    str_concat(str_concat(a, b), int_to_str(c))
+}
+
+fn size(s: Shape) -> i64 {
+    let k = match s {
+        Shape::Dot => 0,
+        Shape::Circle(r) => if r > 10 { 10 } else { r },
+        Shape::Named(name) => {
+            let l = str_len(name);
+            l * 2
+        }
+    };
+    k + 1
+}
+
+fn early(x: i64) -> String {
+    let a = str_from("a");
+    let r = join3(a, t("mid"), if x > 2 { return str_from("early") } else { x });
+    r
+}
+
+fn loops(k: i64) -> i64 {
+    let mut total = 0;
+    for i in 0..10 {
+        let s = int_to_str(i);
+        total += match i % 4 {
+            0 => continue,
+            3 => if i > k { break } else { 100 },
+            _ => str_len(s) + i,
+        };
+    }
+    total
+}
+
+fn pick(b: bool) -> str {
+    if b {
+        "yes"
+    } else {
+        "no"
+    }
+}
+
+fn main() {
+    let c = 5 > 3;
+    let a = if c { 1 } else { 2 };
+    println(a, if a == 1 { "one" } else if a == 2 { "two" } else { "many" });
+    let f: f64 = if c { 1 } else { 2.5 };
+    println(f, f + (if c { 2 } else { 3 }));
+    let g = match a {
+        1 => 1.5,
+        _ => 2.0,
+    };
+    println(g);
+    let b: u8 = if c { 200 } else { 7 };
+    println(b);
+    let mut s = str_from("x");
+    s = if c { str_concat(s, str_from("y")) } else { s };
+    println(s);
+    println(if c { str_from("own") } else { str_new() });
+    println(size(Shape::Dot), size(Shape::Circle(50)), size(Shape::Named(str_from("abc"))));
+    println(early(1), early(5));
+    println(loops(4), loops(20));
+    let z = {
+        let q = 4;
+        q * q
+    };
+    println(z);
+    let o: Opt<i64> = if c { Opt::Some(4) } else { Opt::None };
+    println(if let Opt::Some(v) = o { v } else { 0 });
+    let p = P { x: match z {
+        16 => 3,
+        _ => 4,
+    }, y: if c { 1.0 } else { 2.0 }, s: if c { t("ps") } else { str_from("no") } };
+    println(p.x, p.y, p.s);
+    let arr = [if c { 1 } else { 2 }, 3, {
+        let w = 9;
+        w
+    }];
+    println(arr, arr[if c { 2 } else { 0 }]);
+    if c && (if a == 1 { str_len(t("rhs")) == 3 } else { false }) {
+        println("in");
+    }
+    let mut i = 0;
+    while if i < 3 { true } else { false } {
+        i += 1;
+    }
+    println(i);
+    println(two(n("1", 1), if c { n("2", 2) } else { 3 }) + n("3", 3));
+    println(pick(c), pick(!c), str_len(pick(c)));
+    println(str_from(pick(c)));
+    let fnv = if c {
+        |x: i64| -> i64 {
+            x + a
+        }
+    } else {
+        |x: i64| -> i64 {
+            x
+        }
+    };
+    println(fnv(10));
+    let mut x = 1;
+    let y = x + ({
+        x = 5;
+        x
+    });
+    println(y, x);
+}

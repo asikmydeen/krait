@@ -547,7 +547,7 @@ impl<'a> Rewriter<'a> {
                 self.rewrite_expr(target);
                 self.rewrite_expr(value);
             }
-            StmtKind::Expr(e) => self.rewrite_expr(e),
+            StmtKind::Expr(e) | StmtKind::Give(e) => self.rewrite_expr(e),
             StmtKind::Return(v) => {
                 if let Some(e) = v {
                     self.rewrite_expr(e);
@@ -669,6 +669,7 @@ impl<'a> Rewriter<'a> {
                 self.rewrite_block(&mut cl.body);
                 self.pop();
             }
+            ExprKind::Value(b) => self.rewrite_block(b),
             ExprKind::ArrayLit(es) => {
                 for x in es {
                     self.rewrite_expr(x);

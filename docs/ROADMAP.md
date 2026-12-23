@@ -411,6 +411,9 @@ because its RSS threshold is invalid under sanitizers).
   `trim_end`, `Vec<T>::slice`, `Map::keys` / `values`
   (tests/pass/std_helpers.kr), and two extra differential fuzzer templates
   (or-patterns, Vec indexing/compound assignment).
+- `if`, `if let`, `match` and blocks as values (`tests/pass/if_values.kr`), with
+  `return`/`break`/`continue` in branches; native code evaluates operands and
+  arguments in the interpreter's order (`tests/pass/evaluation_order.kr`).
 - `if let` and `while let` pattern-matching statements (parser-desugared to
   `match`), plus a fix so `break`/`continue` inside a `match` inside a loop
   target the loop and drop loop-body locals - tests/pass/if_let.kr,

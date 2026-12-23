@@ -193,6 +193,9 @@ pub enum ErrorKind {
     Contract,
     StackOverflow,
     Unsupported,
+    /// Not an error: `return`, `break` or `continue` inside a value, on its way
+    /// from the middle of an expression to the enclosing block. See `jump`.
+    Jump,
 }
 
 #[derive(Clone, Debug)]
@@ -225,6 +228,8 @@ enum Flow {
     Return(Value),
     Break,
     Continue,
+    /// The end of a branch of an `ExprKind::Value`.
+    Give(Value),
 }
 
 /// Equality for variable names.
@@ -517,7 +522,7 @@ impl std::hash::BuildHasher for FnvBuild {
 type FnvMap<K, V> = HashMap<K, V, FnvBuild>;
 
 fn is_place(e: &Expr) -> bool {
-    matches!(e.kind, ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..))
+    root_name(e).is_some()
 }
 
 pub struct Interp<'a> {
@@ -529,6 +534,11 @@ pub struct Interp<'a> {
     fn_stack: Vec<&'a str>,
     stats: RunStats,
     next_closure: usize,
+    /// Set while an `ErrorKind::Jump` is on its way.
+    jump: Option<Flow>,
+    /// Indexes evaluated ahead of the place they belong to, by the address of
+    /// the expression. See `freeze`.
+    frozen: Vec<(usize, Value)>,
     next_thread: i64,
     /// Reusable call environments: one allocation per depth instead of per call.
     env_pool: Vec<Env<'a>>,
@@ -581,6 +591,8 @@ impl<'a> Interp<'a> {
             fn_stack: Vec::new(),
             stats: RunStats { contract_checks: 0, function_calls: 0 },
             next_closure: 0,
+            jump: None,
+            frozen: Vec::new(),
             next_thread: 0,
             env_pool: Vec::new(),
             ref_params,
@@ -697,7 +709,10 @@ impl<'a> Interp<'a> {
             }
         }
 
+        // The same expression in this call is another evaluation.
+        let frozen = std::mem::take(&mut self.frozen);
         let flow = self.exec_block(&decl.body, &mut env)?;
+        self.frozen = frozen;
         let mut result = match flow {
             Flow::Return(v) => v,
             _ => Value::Unit,
@@ -758,14 +773,20 @@ impl<'a> Interp<'a> {
         let mark = env.mark();
         env.depth += 1;
         let depth = env.depth;
+        let frozen = self.frozen.len();
         let mut result = Flow::Normal;
         for s in &b.stmts {
-            match self.exec_stmt(s, env)? {
-                Flow::Normal => {}
-                flow => {
+            match self.exec_stmt(s, env) {
+                Ok(Flow::Normal) => {}
+                Ok(flow) => {
                     result = flow;
                     break;
                 }
+                Err(e) if e.kind == ErrorKind::Jump => {
+                    result = self.jump.take().unwrap_or(Flow::Normal);
+                    break;
+                }
+                Err(e) => return Err(e),
             }
         }
         // `&mut` locals write back when their scope ends, which is also when
@@ -780,6 +801,7 @@ impl<'a> Interp<'a> {
                 self.assign(place, v, env)?;
             }
         }
+        self.frozen.truncate(frozen);
         env.depth -= 1;
         env.rewind(mark);
         Ok(result)
@@ -789,6 +811,8 @@ impl<'a> Interp<'a> {
         match &s.kind {
             StmtKind::Let { name, ty, init, .. } => {
                 if let ExprKind::Borrow(place, m) = &init.kind {
+                    // The indexes keep their values until the write-back.
+                    self.freeze(place, *m, env)?;
                     let v = self.eval(place, env)?;
                     let cell = Rc::new(RefCell::new(v));
                     if *m {
@@ -867,11 +891,12 @@ impl<'a> Interp<'a> {
                     match self.exec_block(body, env)? {
                         Flow::Normal | Flow::Continue => {}
                         Flow::Break => break,
-                        Flow::Return(v) => return Ok(Flow::Return(v)),
+                        flow => return Ok(flow),
                     }
                 }
                 Ok(Flow::Normal)
             }
+            StmtKind::Give(e) => Ok(Flow::Give(self.eval(e, env)?)),
             StmtKind::Break => Ok(Flow::Break),
             StmtKind::Continue => Ok(Flow::Continue),
             StmtKind::Block(b) => self.exec_block(b, env),
@@ -897,6 +922,36 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// The value of an index: the one `freeze` kept, if it did.
+    #[inline]
+    fn index_value<'x>(&mut self, idx: &'x Expr, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
+        let key = idx as *const Expr as usize;
+        match self.frozen.iter().rev().find(|(k, _)| *k == key) {
+            Some((_, v)) => Ok(v.clone()),
+            None => self.eval_quick(idx, env),
+        }
+    }
+
+    /// Evaluates the indexes inside a place now, left to right, and once: the
+    /// place is read, and maybe written, later. Without `all`, only indexes
+    /// that run code. The caller truncates `frozen` when done.
+    fn freeze<'x>(&mut self, place: &'x Expr, all: bool, env: &mut Env<'x>) -> Result<(), RuntimeError> {
+        match &place.kind {
+            ExprKind::Field(base, _) => self.freeze(base, all, env),
+            ExprKind::Index(base, idx) => {
+                self.freeze(base, all, env)?;
+                let key = &**idx as *const Expr as usize;
+                let known = self.frozen.iter().any(|(k, _)| *k == key);
+                if !known && !matches!(idx.kind, ExprKind::Int(_)) && (all || crate::range::contains_call(idx)) {
+                    let v = self.eval(idx, env)?;
+                    self.frozen.push((key, v));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn lvalue<'b, 'x>(&mut self, e: &'x Expr, env: &'b mut Env<'x>) -> Result<&'b mut Value, RuntimeError> {
         match &e.kind {
             ExprKind::Var(name) => {
@@ -905,7 +960,7 @@ impl<'a> Interp<'a> {
                     .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("unknown variable `{}`", name)))
             }
             ExprKind::Index(base, idx) => {
-                let idx_val = self.eval(idx, env)?;
+                let idx_val = self.index_value(idx, env)?;
                 let i = idx_val
                     .as_int()
                     .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
@@ -999,6 +1054,13 @@ impl<'a> Interp<'a> {
             ExprKind::Str(s) => Ok(Value::Str(s.clone())),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Var(name) => self.eval_var(name, e.span, env),
+            ExprKind::Value(b) => match self.exec_block(b, env)? {
+                Flow::Give(v) => Ok(v),
+                flow => {
+                    self.jump = Some(flow);
+                    Err(self.err(e.span, ErrorKind::Jump, String::new()))
+                }
+            },
             ExprKind::Unary(op, inner) => {
                 let v = self.eval_quick(inner, env)?;
                 match (op, v) {
@@ -1100,6 +1162,7 @@ impl<'a> Interp<'a> {
                     self.next_thread += 1;
                     return Ok(Value::Thread(self.next_thread));
                 }
+                let frozen = self.frozen.len();
                 let (mut vals, writeback) = self.eval_args(args, env, Some(name.as_str()))?;
                 // User functions are dispatched directly: no builtin-name
                 // matching and no str-argument coercion (call_decl coerces
@@ -1114,11 +1177,14 @@ impl<'a> Interp<'a> {
                 if !writeback.is_empty() {
                     self.write_back(writeback, env)?;
                 }
+                self.frozen.truncate(frozen);
                 Ok(result)
             }
             ExprKind::MethodCall(base, method, args) => {
                 // Dispatch on the receiver's runtime type: methods live as
                 // plain functions named `Type::method`.
+                let frozen = self.frozen.len();
+                self.freeze(base, true, env)?;
                 let base_val = self.eval(base, env)?;
                 let type_name = match &base_val {
                     Value::Struct(sd) => sd.name.clone(),
@@ -1153,6 +1219,7 @@ impl<'a> Interp<'a> {
                             self.assign(base, v, env)?;
                         }
                         self.write_back(writeback, env)?;
+                        self.frozen.truncate(frozen);
                         Ok(r)
                     }
                     _ => {
@@ -1160,6 +1227,7 @@ impl<'a> Interp<'a> {
                         vals.extend(rest);
                         let r = self.call(&fn_name, vals, e.span)?;
                         self.write_back(writeback, env)?;
+                        self.frozen.truncate(frozen);
                         Ok(r)
                     }
                 }
@@ -1197,7 +1265,17 @@ impl<'a> Interp<'a> {
                 "a borrow can only be passed directly as a function argument".to_string(),
             )),
             ExprKind::Index(base, idx) => {
-                let i = self.eval(idx, env)?;
+                if matches!(base.kind, ExprKind::Index(..) | ExprKind::Field(..)) {
+                    let frozen = self.frozen.len();
+                    self.freeze(e, false, env)?;
+                    if self.frozen.len() > frozen {
+                        let v = self.eval(e, env)?;
+                        self.frozen.truncate(frozen);
+                        return Ok(v);
+                    }
+                }
+                let computed = if is_place(base) { None } else { Some(self.eval(base, env)?) };
+                let i = self.index_value(idx, env)?;
                 let i = i
                     .as_int()
                     .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
@@ -1248,7 +1326,10 @@ impl<'a> Interp<'a> {
                         other => Err(self.err(e.span, ErrorKind::Type, format!("cannot index {}", other.type_name()))),
                     };
                 }
-                let b = self.eval(base, env)?;
+                let b = match computed {
+                    Some(b) => b,
+                    None => self.eval(base, env)?,
+                };
                 if let Some(buf) = vec_storage(&b) {
                     let items = buf.borrow();
                     if i < 0 || (i as usize) >= items.len() {
@@ -1301,6 +1382,11 @@ impl<'a> Interp<'a> {
                 }
                 let b = self.eval(base, env)?;
                 match b {
+                    Value::Tuple(items) => field
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|i| items.into_iter().nth(i))
+                        .ok_or_else(|| self.err(e.span, ErrorKind::Bounds, format!("tuple has no field `{}`", field))),
                     Value::Struct(sd) => sd
                         .fields
                         .into_iter()
@@ -1861,6 +1947,7 @@ impl<'a> Interp<'a> {
             }
             match &a.kind {
                 ExprKind::Borrow(place, m) => {
+                    self.freeze(place, *m, env)?;
                     let v = self.eval(place, env)?;
                     let cell = Rc::new(RefCell::new(v));
                     if *m {
@@ -1970,7 +2057,9 @@ impl<'a> Interp<'a> {
                 for (i, (pname, _)) in data.params.iter().enumerate() {
                     cenv.insert(pname.clone(), vals.get(i).cloned().unwrap_or(Value::Unit));
                 }
+                let frozen = std::mem::take(&mut self.frozen);
                 let flow = self.exec_block(&data.body, &mut cenv);
+                self.frozen = frozen;
                 self.depth -= 1;
                 match flow? {
                     Flow::Return(v) => Ok(v),
@@ -1999,7 +2088,7 @@ impl<'a> Interp<'a> {
                 Ok(steps)
             }
             ExprKind::Index(base, idx) => {
-                let i = self.eval(idx, env)?;
+                let i = self.index_value(idx, env)?;
                 let i = i
                     .as_int()
                     .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;
@@ -2016,6 +2105,14 @@ impl<'a> Interp<'a> {
 
     /// Assignment that writes through a reference when the root is one.
     fn assign<'x>(&mut self, target: &'x Expr, value: Value, env: &mut Env<'x>) -> Result<(), RuntimeError> {
+        let frozen = self.frozen.len();
+        self.freeze(target, false, env)?;
+        self.assign_frozen(target, value, env)?;
+        self.frozen.truncate(frozen);
+        Ok(())
+    }
+
+    fn assign_frozen<'x>(&mut self, target: &'x Expr, value: Value, env: &mut Env<'x>) -> Result<(), RuntimeError> {
         // `v[i] = x` where v is a Vec-like struct: the elements live in a
         // shared Buffer, so the write goes through the buffer's cell.
         if let ExprKind::Index(base, idx) = &target.kind {
@@ -2026,7 +2123,7 @@ impl<'a> Interp<'a> {
                 }
                 let is_array = matches!(env.get(name), Some(Value::Array(_)));
                 if is_array {
-                    let i_val = self.eval(idx, env)?;
+                    let i_val = self.index_value(idx, env)?;
                     let i = i_val.as_int().ok_or_else(|| {
                         self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string())
                     })?;
@@ -2058,7 +2155,7 @@ impl<'a> Interp<'a> {
                 }
             };
             if let Some(buf) = storage {
-                let i = self.eval(idx, env)?;
+                let i = self.index_value(idx, env)?;
                 let i = i
                     .as_int()
                     .ok_or_else(|| self.err(idx.span, ErrorKind::Type, "array index must be an integer".to_string()))?;

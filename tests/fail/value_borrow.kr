@@ -1,0 +1,2 @@
+struct R { r: &i64 }
+fn main() { let c = true; let x = 1; let y = if c { let z = 2; R { r: &z } } else { R { r: &x } }; println(y.r); }

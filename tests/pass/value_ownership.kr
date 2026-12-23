@@ -1,0 +1,108 @@
+mod std;
+
+use std::vec::Vec;
+
+use std::vec::new;
+
+struct W {
+    a: String,
+    b: String,
+}
+
+enum E {
+    A(String),
+    B,
+}
+
+fn mk(s: str, k: i64) -> String {
+    let mut r = str_from(s);
+    for _q in 0..k {
+        r = str_concat(r, str_from("-"));
+    }
+    r
+}
+
+fn three(a: String, b: str, c: String) -> i64 {
+    str_len(a) * 100 + str_len(b) * 10 + str_len(c)
+}
+
+fn f(k: i64) -> i64 {
+    let local = mk("loc", 2);
+    let x = three(mk("a", k), mk("bb", 1), if k == 1 { return 11 } else if k == 2 { mk("c", 1) } else { local });
+    x + three(local2(k), "z", {
+        let t = mk("q", 3);
+        if k == 3 {
+            return str_len(t);
+        } else {
+            t
+        }
+    })
+}
+
+fn local2(k: i64) -> String {
+    mk("l", k)
+}
+
+fn w(k: i64) -> W {
+    W { a: mk("a", 1), b: match k {
+        0 => return W { a: mk("early", 0), b: mk("", 1) },
+        1 => mk("one", 1),
+        _ => {
+            let z = mk("z", 1);
+            z
+        }
+    } }
+}
+
+fn g(k: i64) -> i64 {
+    let mut sum = 0;
+    for i in 0..6 {
+        let s = mk("s", i);
+        let e = E::A(s);
+        sum += three(mk("x", 1), "", match e {
+            E::A(p) => {
+                if i == k {
+                    break;
+                } else if i % 2 == 0 {
+                    continue;
+                } else {
+                    p
+                }
+            }
+            E::B => mk("n", 1),
+        });
+        let c = |y: i64| -> i64 {
+            y + sum
+        };
+        let d = if i > 3 {
+            c
+        } else {
+            |y: i64| -> i64 {
+                y
+            }
+        };
+        sum += d(1);
+    }
+    sum
+}
+
+fn cond(k: i64) -> bool {
+    k > 0 && str_len(if k == 2 { return false } else { mk("abc", k) }) > 4
+}
+
+fn main() {
+    let mut z = 0;
+    while z < 5 {
+        println(f(z), w(z).a, w(z).b, g(z), cond(z));
+        z += 1;
+    }
+    let mut v: Vec<String> = new<String>(2, str_new());
+    v.push(if z > 3 { mk("p", 1) } else { mk("q", 1) });
+    let s = match v.len() {
+        0 => str_new(),
+        _ => v[0],
+    };
+    println(s, v.len());
+    let t = (mk("t", 1), if z > 1 { mk("u", 1) } else { mk("v", 1) });
+    println(t);
+}

@@ -552,7 +552,7 @@ impl<'a> Mono<'a> {
                     self.mono_types_expr(target);
                     self.mono_types_expr(value);
                 }
-                StmtKind::Expr(e) => self.mono_types_expr(e),
+                StmtKind::Expr(e) | StmtKind::Give(e) => self.mono_types_expr(e),
                 StmtKind::Return(v) => {
                     if let Some(e) = v {
                         self.mono_types_expr(e);
@@ -645,6 +645,7 @@ impl<'a> Mono<'a> {
                 cl.ret = ret;
                 self.mono_types_block(&mut cl.body);
             }
+            ExprKind::Value(b) => self.mono_types_block(b),
             _ => {}
         }
     }
@@ -733,7 +734,7 @@ impl<'a> Mono<'a> {
                     self.expand_expr(target);
                     self.expand_expr(value);
                 }
-                StmtKind::Expr(e) => self.expand_expr(e),
+                StmtKind::Expr(e) | StmtKind::Give(e) => self.expand_expr(e),
                 StmtKind::Return(v) => {
                     if let Some(e) = v {
                         self.expand_expr(e);
@@ -878,6 +879,7 @@ impl<'a> Mono<'a> {
                 }
             }
             ExprKind::Closure(cl) => self.expand_block(&mut cl.body),
+            ExprKind::Value(b) => self.expand_block(b),
             ExprKind::GenericCall(..) => unreachable!(),
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
         }
@@ -949,7 +951,7 @@ fn subst_block(b: &mut Block, subst: &HashMap<String, Type>) {
                 subst_expr(target, subst);
                 subst_expr(value, subst);
             }
-            StmtKind::Expr(e) => subst_expr(e, subst),
+            StmtKind::Expr(e) | StmtKind::Give(e) => subst_expr(e, subst),
             StmtKind::Return(v) => {
                 if let Some(e) = v {
                     subst_expr(e, subst);
@@ -1039,6 +1041,7 @@ fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
             subst_type(&mut cl.ret, subst);
             subst_block(&mut cl.body, subst);
         }
+        ExprKind::Value(b) => subst_block(b, subst),
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
     }
 }

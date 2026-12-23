@@ -301,7 +301,13 @@ version, entry, deps, links }`.
 at borrowing positions are hoisted into per-statement frames and dropped at the
 statement end, before an early return, or per iteration in loop heads.
 Never hoist out of the right-hand side of `&&`/`||` (it is conditionally
-evaluated) - that operand is compiled into a helper instead.
+evaluated) - that operand becomes a statement expression with its own frame.
+A value waiting for the expression that takes it is `pending`: dropped only when
+a later part of the statement leaves (`return` inside an `if` value).
+   **Order.** C does not order operands or arguments, and hoisted temporaries
+   run first. `order()` finds parts whose order could show (`acts`, `still`) and
+   `expr()` puts the earlier ones into temporaries. A new expression with several
+   parts must go through `order_parts`.
 4. **Purity is conservative by default.** A call to a name that is neither a
    known Krait function nor listed in `is_pure_builtin` is an effect: it blocks
 parallelization and memoization. New effectful builtins go in
@@ -360,9 +366,8 @@ assignment target), `method_call`/`stmt`, `always_returns`, `expr_source`.
 `collect_declared_block`, `replace_result`.
 7. `src/interp.rs`: `eval` / `exec_stmt`, `assign`/`lvalue` if applicable.
 8. `src/codegen_c.rs`: `type_of`, `expr`/`stmt_into_inner`, the walkers
-(`collect_calls_expr`, `expr_mentions`, `collect_var_names`,
-`record_bounds_with`, `count_reads`, `compute_impure`), `collect_block_var_names`
-and `free_vars` in `ast.rs`.
+(`collect_calls_expr`, `expr_mentions`, `uses_root_outside_len`, `count_reads`,
+`acts`, `still`) and `free_vars` in `ast.rs`.
 9. `src/fmt.rs`: print it.
 10. Tests, guide/SPEC docs.
 

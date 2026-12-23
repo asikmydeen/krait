@@ -57,6 +57,84 @@ pub struct Checked {
     /// Expressions (by address) that need a node wrapped around them now that
     /// their types are known. See `apply_rewrites`.
     pub rewrites: HashMap<usize, Rewrite>,
+    /// Types of `ExprKind::Value` expressions, by address.
+    pub values: HashMap<usize, Type>,
+}
+
+impl Checked {
+    /// Whether some method of this name takes `&mut self`.
+    pub fn may_change_self(&self, method: &str) -> bool {
+        let suffix = format!("::{}", method);
+        self.fns.iter().any(|(n, s)| n.ends_with(&suffix) && matches!(s.params.first(), Some(Type::Ref(_, true))))
+            || self.traits.values().flatten().any(|m| m.name == method && m.self_mut == Some(true))
+    }
+
+    /// Variables evaluating `e` can write.
+    pub fn writes(&self, e: &Expr, out: &mut Vec<String>) {
+        self.writes_in(e, &mut Vec::new(), out);
+    }
+
+    /// `hidden` holds the names declared inside `e` so far, which stand for
+    /// other variables than the same names outside.
+    fn writes_in(&self, e: &Expr, hidden: &mut Vec<String>, out: &mut Vec<String>) {
+        let mut note = |x: &Expr| {
+            if let Some(n) = root_name(x).filter(|n| !hidden.iter().any(|h| h == n)) {
+                out.push(n.to_string());
+            }
+        };
+        match &e.kind {
+            ExprKind::Borrow(x, true) => note(x),
+            ExprKind::MethodCall(base, m, _) if self.may_change_self(m) => note(base),
+            ExprKind::Value(b) => self.block_writes(b, hidden, out),
+            _ => {}
+        }
+        for x in e.children() {
+            self.writes_in(x, hidden, out);
+        }
+    }
+
+    fn block_writes(&self, b: &Block, hidden: &mut Vec<String>, out: &mut Vec<String>) {
+        let outside = hidden.len();
+        for s in &b.stmts {
+            for x in crate::range::stmt_exprs(s) {
+                self.writes_in(x, hidden, out);
+            }
+            match &s.kind {
+                StmtKind::Let { name, .. } => hidden.push(name.clone()),
+                StmtKind::Assign { target, .. } => {
+                    out.extend(root_name(target).filter(|n| !hidden.iter().any(|h| h == n)).map(str::to_string));
+                }
+                StmtKind::If { then_block, else_block, .. } => {
+                    self.block_writes(then_block, hidden, out);
+                    if let Some(eb) = else_block {
+                        self.block_writes(eb, hidden, out);
+                    }
+                }
+                StmtKind::While { body, .. } => self.block_writes(body, hidden, out),
+                StmtKind::Block(inner) => self.block_writes(inner, hidden, out),
+                StmtKind::Match { arms, .. } => {
+                    for a in arms {
+                        let arm = hidden.len();
+                        hidden.extend(a.pattern.binding_names());
+                        self.block_writes(&a.body, hidden, out);
+                        hidden.truncate(arm);
+                    }
+                }
+                _ => {}
+            }
+        }
+        hidden.truncate(outside);
+    }
+}
+
+/// What the branches of a value checked so far agreed on.
+struct Gives {
+    /// The type the context asks for.
+    want: Option<Type>,
+    ty: Option<Type>,
+    /// Integer literals that take the type the other branches have.
+    /// The span is there while the literal's range is unchecked.
+    literals: Vec<(usize, Option<Span>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +193,8 @@ struct FnCtx<'a> {
     registry: &'a crate::mono::TraitRegistry,
     /// The type the context wants of an expression, for inference.
     wanted: HashMap<usize, Type>,
+    /// Values being checked, innermost last.
+    gives: Vec<Gives>,
 }
 
 /// Matches a generic declaration's type against a concrete one.
@@ -363,7 +443,7 @@ impl<'a> FnCtx<'a> {
     }
 
     fn expect(&mut self, e: &Expr, want: &Type, top: bool) {
-        if matches!(e.kind, ExprKind::Var(_) | ExprKind::Call(..) | ExprKind::StructLit(..)) {
+        if matches!(e.kind, ExprKind::Var(_) | ExprKind::Call(..) | ExprKind::StructLit(..) | ExprKind::Value(_)) {
             self.wanted.insert(e as *const Expr as usize, want.clone());
         }
         match (&e.kind, want) {
@@ -385,6 +465,105 @@ impl<'a> FnCtx<'a> {
                 if adapts {
                     self.literal_as.insert(e as *const Expr as usize, want.clone());
                 }
+            }
+        }
+    }
+
+    /// Checks `if`, `match` or a block used as a value.
+    fn value(&mut self, e: &Expr, b: &Block) -> Type {
+        let key = e as *const Expr as usize;
+        let want = self.wanted.get(&key).cloned();
+        self.gives.push(Gives { want, ty: None, literals: Vec::new() });
+        let before = self.errors.len();
+        self.block(b);
+        let g = self.gives.pop().expect("pushed above");
+        let Some(ty) = g.ty else {
+            if self.errors.len() == before {
+                self.err(e.span, "every branch leaves, so there is no value to use; write it as a statement".to_string());
+            }
+            return Type::Never;
+        };
+        for (literal, span) in g.literals {
+            if ty.is_float() {
+                self.rewrites.insert(literal, Rewrite::Cast(ty.clone()));
+            } else if let Some((v, span)) = span.and_then(|s| Some((*self.literal_at.get(&s)?, s))) {
+                self.check_literal_range(v, &ty, span);
+            }
+        }
+        self.locals.values.insert(key, ty.clone());
+        ty
+    }
+
+    /// The end of one branch of a value.
+    fn give(&mut self, e: &Expr) {
+        let Some(g) = self.gives.last() else { return };
+        let so_far = g.ty.clone().filter(|t| *t != Type::IntLit);
+        let want = g.want.clone();
+        let t = match want.as_ref().or(so_far.as_ref()) {
+            Some(w) => self.expr_as(e, w),
+            None => self.expr(e),
+        };
+        if t == Type::Never {
+            return;
+        }
+        if self.keeps_borrow(e, &t) {
+            self.err(e.span, "a branch cannot give a value that holds a borrow of a local".to_string());
+        }
+        // The context decides the type, but a `String` where it wants a `str`
+        // stays one: the context borrows it.
+        let vague = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never | Type::IntLit | Type::Param(_)));
+        let fixed = want.filter(|w| !matches!(w, Type::Str | Type::Ref(..)) && !vague(w));
+        let known = fixed.or(so_far);
+        let unchecked = known.is_none().then_some(e.span);
+        let ty = match known {
+            Some(want) => {
+                self.unify(&t, &want, e.span, "the value of this branch");
+                want
+            }
+            // Only literals before this one.
+            None => {
+                let literals = self.gives.last().is_some_and(|g| g.ty.is_some());
+                if literals && !t.is_numeric() {
+                    self.err(e.span, format!("the value of this branch: expected an integer like the branch before, found `{}`", t));
+                }
+                t.clone()
+            }
+        };
+        if let Some(g) = self.gives.last_mut() {
+            if t == Type::IntLit {
+                g.literals.push((e as *const Expr as usize, unchecked));
+            }
+            g.ty = Some(ty);
+        }
+    }
+
+    /// A call borrows a variable from the moment that argument is reached, so
+    /// no later argument may change it.
+    fn check_argument_writes(&mut self, e: &Expr) {
+        let mut lent: Vec<&str> = Vec::new();
+        let args = match &e.kind {
+            ExprKind::Call(f, args) => {
+                if self.lookup(f).is_some() {
+                    lent.push(f);
+                }
+                args
+            }
+            ExprKind::MethodCall(base, _, args) | ExprKind::CallValue(base, args) => {
+                lent.extend(root_name(base));
+                args
+            }
+            _ => return,
+        };
+        for a in args {
+            if !lent.is_empty() {
+                let mut written = Vec::new();
+                self.checked.writes(a, &mut written);
+                if let Some(n) = written.iter().find(|n| lent.contains(&n.as_str())) {
+                    self.err(a.span, format!("this argument changes `{0}`, which the call already borrows; compute it with `let` before the call", n));
+                }
+            }
+            if let ExprKind::Borrow(place, _) = &a.kind {
+                lent.extend(root_name(place));
             }
         }
     }
@@ -575,7 +754,9 @@ impl<'a> FnCtx<'a> {
         if let Some(t) = self.infer(e) {
             return t;
         }
+        self.check_argument_writes(e);
         match &e.kind {
+            ExprKind::Value(b) => self.value(e, b),
             ExprKind::Int(n) => {
                 self.literal_at.insert(e.span, *n);
                 Type::IntLit
@@ -1927,6 +2108,10 @@ impl<'a> FnCtx<'a> {
                 self.expr(e);
                 false
             }
+            StmtKind::Give(e) => {
+                self.give(e);
+                false
+            }
             StmtKind::Return(v) => {
                 let ret = self.ret.clone();
                 let (t, span) = match v {
@@ -2113,6 +2298,7 @@ impl<'a> FnCtx<'a> {
             self.err(cond.span, format!("`while` condition must be bool, found `{}`", ct));
         }
         for inv in invariants {
+            self.plain(inv, "a loop invariant");
             let it = self.expr(inv);
             if it != Type::Bool && it != Type::Never {
                 self.err(inv.span, format!("loop invariant must be bool, found `{}`", it));
@@ -2124,6 +2310,13 @@ impl<'a> FnCtx<'a> {
         self.block(body);
         self.in_loop -= 1;
         after_cond
+    }
+
+    /// Contracts are conditions, not code.
+    fn plain(&mut self, e: &Expr, what: &str) {
+        if let Some(b) = e.values().first() {
+            self.err(b.span, format!("{} cannot contain statements; use a function that returns the value", what));
+        }
     }
 
     /// Checks that `place` can be borrowed with the requested mutability.
@@ -2212,14 +2405,15 @@ fn joined_later(s: &Stmt, rest: &[Stmt]) -> bool {
 /// Whether a statement can jump out of the block it is in.
 fn may_leave(s: &Stmt) -> bool {
     let block = |b: &Block| b.stmts.iter().any(may_leave);
-    match &s.kind {
+    let within = match &s.kind {
         StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => true,
         StmtKind::If { then_block, else_block, .. } => block(then_block) || else_block.as_ref().is_some_and(block),
         StmtKind::While { body, .. } => block(body),
         StmtKind::Block(b) => block(b),
         StmtKind::Match { arms, .. } => arms.iter().any(|a| block(&a.body)),
         _ => false,
-    }
+    };
+    within || crate::range::stmt_exprs(s).into_iter().flat_map(Expr::values).any(block)
 }
 
 /// The value of an integer literal, negated or not.
@@ -2347,6 +2541,7 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
     match &e.kind {
         ExprKind::Var(n) => n == name,
         ExprKind::Closure(cl) => crate::ast::free_vars(&cl.body, &cl.params).iter().any(|n| n == name),
+        ExprKind::Value(b) => crate::ast::free_vars(b, &[]).iter().any(|n| n == name),
         _ => e.children().into_iter().any(|x| expr_mentions(x, name)),
     }
 }
@@ -2457,7 +2652,7 @@ pub fn apply_rewrites(program: &mut Program, rewrites: &HashMap<usize, Rewrite>)
 fn rewrite_block(b: &mut Block, rw: &HashMap<usize, Rewrite>) {
     for s in &mut b.stmts {
         match &mut s.kind {
-            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Return(Some(e)) => rewrite_expr(e, rw),
+            StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => rewrite_expr(e, rw),
             StmtKind::Assign { target, value } => {
                 rewrite_expr(target, rw);
                 rewrite_expr(value, rw);
@@ -2491,6 +2686,9 @@ fn rewrite_block(b: &mut Block, rw: &HashMap<usize, Rewrite>) {
 fn rewrite_expr(e: &mut Expr, rw: &HashMap<usize, Rewrite>) {
     if let ExprKind::Closure(cl) = &mut e.kind {
         rewrite_block(&mut cl.body, rw);
+    }
+    if let ExprKind::Value(b) = &mut e.kind {
+        rewrite_block(b, rw);
     }
     for x in e.children_mut() {
         rewrite_expr(x, rw);
@@ -2758,6 +2956,7 @@ pub fn check(
     }
 
     let mut checked = Checked {
+        values: HashMap::new(),
         consts: consts.clone(),
         proved_bounds: std::collections::HashSet::new(),
         proved_arith: std::collections::HashSet::new(),
@@ -2806,6 +3005,7 @@ pub fn check(
                 fn_name: f.name.clone(),
                 registry,
                 wanted: HashMap::new(),
+                gives: Vec::new(),
             };
             for (pname, pty) in &f.params {
                 let mutable = matches!(pty, Type::Ref(_, true));
@@ -2825,6 +3025,7 @@ pub fn check(
 
             // Contracts: requires sees parameters; ensures also sees `result`.
             for c in &f.requires {
+                ctx.plain(c, "`requires`");
                 let t = ctx.expr(c);
                 if t != Type::Bool && t != Type::Never {
                     ctx.err(c.span, format!("`requires` must be bool, found `{}`", t));
@@ -2849,6 +3050,7 @@ pub fn check(
             for c in &f.ensures {
                 ctx.push_scope();
                 ctx.declare("result", f.ret.clone(), false, f.span);
+                ctx.plain(c, "`ensures`");
                 let t = ctx.expr(c);
                 if t != Type::Bool && t != Type::Never {
                     ctx.err(c.span, format!("`ensures` must be bool, found `{}`", t));
@@ -2873,6 +3075,7 @@ pub fn check(
             errors.extend(ctx.errors);
             let rewrites = ctx.rewrites;
             let locals = ctx.locals;
+            checked.values.extend(locals.values.iter().map(|(k, t)| (*k, t.clone())));
             let requires_reports = std::mem::take(&mut pending_reports);
             let range_facts = crate::range::analyze(f, &fn_decls, &consts, &locals);
             for (span, msg) in &range_facts.invariant_errors {
@@ -3055,6 +3258,11 @@ pub fn expr_source(e: &Expr) -> String {
         }
         ExprKind::Cast(inner, ty) => format!("{} as {}", grouped(inner), ty),
         ExprKind::Check(inner, _) => expr_source(inner),
+        ExprKind::Value(b) => match b.stmts.as_slice() {
+            [Stmt { kind: StmtKind::If { cond, .. }, .. }] => format!("if {} {{ ... }}", expr_source(cond)),
+            [Stmt { kind: StmtKind::Match { scrutinee, .. }, .. }] => format!("match {} {{ ... }}", expr_source(scrutinee)),
+            _ => "{ ... }".to_string(),
+        },
         ExprKind::ArrayLit(es) => {
             let es: Vec<String> = es.iter().map(expr_source).collect();
             format!("[{}]", es.join(", "))
@@ -3077,7 +3285,7 @@ fn collect_stmt_names(s: &Stmt, out: &mut Vec<String>) {
             collect_expr_names(target, out);
             collect_expr_names(value, out);
         }
-        StmtKind::Expr(e) => collect_expr_names(e, out),
+        StmtKind::Expr(e) | StmtKind::Give(e) => collect_expr_names(e, out),
         StmtKind::Return(v) => {
             if let Some(e) = v {
                 collect_expr_names(e, out);
@@ -3125,6 +3333,11 @@ fn collect_expr_names(e: &Expr, out: &mut Vec<String>) {
         ExprKind::Var(n) | ExprKind::Call(n, _) | ExprKind::GenericCall(n, _, _) => out.push(n.clone()),
         ExprKind::Closure(cl) => {
             for st in &cl.body.stmts {
+                collect_stmt_names(st, out);
+            }
+        }
+        ExprKind::Value(b) => {
+            for st in &b.stmts {
                 collect_stmt_names(st, out);
             }
         }

@@ -1,0 +1,2 @@
+fn f(x: i64) -> i64 requires { if x > 0 { true } else { false } } { x }
+fn main() { println(f(1)); }

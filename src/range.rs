@@ -448,6 +448,7 @@ fn not(t: Truth) -> Truth {
 pub struct LocalTypes {
     pub lets: HashMap<usize, Type>,
     pub arms: HashMap<(usize, String), Type>,
+    pub values: HashMap<usize, Type>,
 }
 
 #[derive(Clone, Default)]
@@ -464,6 +465,8 @@ struct State {
     types: HashMap<String, Type>,
     /// Variables that something else may write through a live reference.
     untracked: Rc<HashSet<String>>,
+    /// What each `ExprKind::Value` evaluated to, by where it is written.
+    values: HashMap<Span, Interval>,
     /// Control never gets here (after `return`, `break` or `continue`).
     dead: bool,
 }
@@ -578,6 +581,11 @@ impl State {
                 out.vars.insert(n.clone(), joined);
             }
         }
+        for (s, i) in &a.values {
+            if let Some(j) = b.values.get(s) {
+                out.values.insert(*s, Interval::join(*i, *j));
+            }
+        }
         for n in a.notzero.intersection(&b.notzero) {
             out.notzero.insert(n.clone());
         }
@@ -667,6 +675,8 @@ struct Ctx<'a> {
     call_obligations: Vec<CallObligation>,
     /// One entry per enclosing loop.
     loops: Vec<LoopExits>,
+    /// One entry per enclosing `ExprKind::Value`: what its branches gave.
+    gives: Vec<Vec<Interval>>,
     locals: &'a LocalTypes,
     /// Every name this function declares, in any scope.
     declared: HashSet<String>,
@@ -758,6 +768,7 @@ pub fn analyze(
         invariant_errors: Vec::new(),
         call_obligations: Vec::new(),
         loops: Vec::new(),
+        gives: Vec::new(),
         locals,
         declared,
         mut_params,
@@ -831,6 +842,7 @@ impl Analyzer {
             ExprKind::Int(n) => Some(Interval::singleton(*n)),
             ExprKind::Var(n) if st.tracked(n) => Some(st.get(n)),
             ExprKind::Borrow(x, _) => self.eval(x, st),
+            ExprKind::Value(_) => st.values.get(&e.span).copied(),
             // It traps unless the value fits, so past it the value does.
             ExprKind::Check(x, ty) => Some(Interval::meet(self.eval(x, st)?, Interval::of_type(ty))),
             ExprKind::Unary(UnOp::Neg, inner) => Some(Interval::neg(self.eval(inner, st)?)),
@@ -1075,6 +1087,11 @@ impl Analyzer {
     }
 
     fn refine_comparison(&self, st: &mut State, op: BinOp, l: &Expr, r: &Expr, want: bool) {
+        // Code that runs between reading a variable and comparing it may have
+        // changed the variable.
+        if runs_code(l) || runs_code(r) {
+            return;
+        }
         let (li, ri) = match (self.eval(l, st), self.eval(r, st)) {
             (Some(a), Some(b)) => (a, b),
             _ => return,
@@ -1215,20 +1232,63 @@ impl Analyzer {
     /// variable the expression may write is forgotten up front, because the
     /// write can come before any other part of the same expression.
     fn visit_expr(&self, e: &Expr, st: &mut State, ctx: &mut Ctx) {
+        if let ExprKind::Value(b) = &e.kind {
+            // Nothing else happens in the expression, so what is known where
+            // the branches end is known after it.
+            let (after, given) = self.visit_value(b, st.clone(), ctx);
+            *st = after;
+            st.values.insert(e.span, given);
+            return;
+        }
         let mut writes = Vec::new();
         collect_writes_expr(e, &ctx.mut_params, &mut writes);
         if writes.is_empty() {
+            self.visit_nested(e, st, ctx);
             self.check_calls(e, st, ctx);
         } else {
             let before = st.clone();
             for w in &writes {
                 st.havoc(w);
             }
+            self.visit_nested(e, st, ctx);
             // The arguments of a lone call are read before the callee runs.
             let lone = matches!(&e.kind, ExprKind::Call(_, args) if !args.iter().any(contains_call));
             self.check_calls(e, if lone { &before } else { st }, ctx);
         }
         self.record_bounds_with(e, st, &mut ctx.in_bounds, &mut ctx.safe_arith);
+    }
+
+    /// Runs the block of a value; returns the state after it and the result.
+    fn visit_value(&self, b: &Block, st: State, ctx: &mut Ctx) -> (State, Interval) {
+        ctx.gives.push(Vec::new());
+        let after = self.exec_block(b, st, ctx);
+        let given = ctx.gives.pop().unwrap_or_default();
+        (after, given.into_iter().reduce(Interval::join).unwrap_or(TOP))
+    }
+
+    /// Analyses the values inside a larger expression, whose writes `st`
+    /// already forgot.
+    fn visit_nested(&self, e: &Expr, st: &mut State, ctx: &mut Ctx) {
+        match &e.kind {
+            ExprKind::Value(b) => {
+                let (_, given) = self.visit_value(b, st.clone(), ctx);
+                st.values.insert(e.span, given);
+            }
+            ExprKind::Binary(op @ (BinOp::And | BinOp::Or), a, b) => {
+                self.visit_nested(a, st, ctx);
+                if !b.values().is_empty() {
+                    let mut rhs = st.clone();
+                    self.refine(&mut rhs, a, *op == BinOp::And);
+                    self.visit_nested(b, &mut rhs, ctx);
+                    st.values.extend(rhs.values);
+                }
+            }
+            _ => {
+                for x in e.children() {
+                    self.visit_nested(x, st, ctx);
+                }
+            }
+        }
     }
 
     /// After `name = f(args)`, the callee's `ensures` clauses hold for `name`:
@@ -1423,6 +1483,14 @@ impl Analyzer {
                 self.visit_expr(e, &mut st, ctx);
                 st
             }
+            StmtKind::Give(e) => {
+                self.visit_expr(e, &mut st, ctx);
+                let given = self.eval(e, &st).unwrap_or(TOP);
+                if let (false, Some(g)) = (st.dead, ctx.gives.last_mut()) {
+                    g.push(given);
+                }
+                st
+            }
             StmtKind::Break | StmtKind::Continue => {
                 if let (false, Some(l)) = (st.dead, ctx.loops.last_mut()) {
                     if matches!(s.kind, StmtKind::Break) {
@@ -1490,9 +1558,19 @@ pub fn clause_names(e: &Expr) -> HashSet<String> {
     out
 }
 
-fn contains_call(e: &Expr) -> bool {
-    matches!(e.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..))
+pub fn contains_call(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..) | ExprKind::Value(_))
         || e.children().into_iter().any(contains_call)
+}
+
+/// Like `contains_call`, without the builtins that only compute.
+fn runs_code(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Call(f, _) if matches!(f.as_str(), "len" | "abs" | "min" | "max" | "str_len") => {}
+        ExprKind::Call(..) | ExprKind::MethodCall(..) | ExprKind::CallValue(..) | ExprKind::Value(_) => return true,
+        _ => {}
+    }
+    e.children().into_iter().any(runs_code)
 }
 
 
@@ -1546,6 +1624,7 @@ fn collect_writes_expr(e: &Expr, mut_params: &HashSet<String>, out: &mut Vec<Str
             }
         }
         ExprKind::Closure(cl) => collect_writes_block(&cl.body, mut_params, out),
+        ExprKind::Value(b) => collect_writes_block(b, mut_params, out),
         _ => {}
     }
     for x in e.children() {
@@ -1564,10 +1643,16 @@ fn collect_writes_block(b: &Block, mut_params: &HashSet<String>, out: &mut Vec<S
     });
 }
 
-/// Runs `f` on every statement of a block, nested ones included.
-fn for_each_stmt<'b>(b: &'b Block, f: &mut dyn FnMut(&'b Stmt)) {
+/// Runs `f` on every statement of a block, nested ones included, also those
+/// inside values.
+pub fn for_each_stmt<'b>(b: &'b Block, f: &mut dyn FnMut(&'b Stmt)) {
     for s in &b.stmts {
         f(s);
+        for e in stmt_exprs(s) {
+            for v in e.values() {
+                for_each_stmt(v, f);
+            }
+        }
         match &s.kind {
             StmtKind::If { then_block, else_block, .. } => {
                 for_each_stmt(then_block, f);
@@ -1588,10 +1673,11 @@ fn for_each_stmt<'b>(b: &'b Block, f: &mut dyn FnMut(&'b Stmt)) {
 }
 
 /// The expressions a statement evaluates itself (not those of nested blocks).
-fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
+pub fn stmt_exprs(s: &Stmt) -> Vec<&Expr> {
     match &s.kind {
         StmtKind::Let { init: e, .. }
         | StmtKind::Expr(e)
+        | StmtKind::Give(e)
         | StmtKind::Return(Some(e))
         | StmtKind::If { cond: e, .. }
         | StmtKind::While { cond: e, .. }
