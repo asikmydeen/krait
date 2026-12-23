@@ -611,7 +611,7 @@ impl<'a> Mono<'a> {
                     self.mono_types_expr(v);
                 }
             }
-            ExprKind::Unary(_, x) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) => {
+            ExprKind::Unary(_, x) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Borrow(x, _) | ExprKind::Try(x) => {
                 self.mono_types_expr(x)
             }
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
@@ -789,7 +789,37 @@ impl<'a> Mono<'a> {
         }
     }
 
+    /// Writes out `e?` once the checker knows which enum it is about.
+    fn apply_try(&mut self, e: &mut Expr) {
+        let ExprKind::Try(x) = &mut e.kind else { return };
+        // The type the enclosing function returns.
+        let returns = self.traits.inferred.get(&(self.cur_fn.clone(), e.span));
+        let Some([Type::App(base, targs)]) = returns.map(Vec::as_slice) else { return };
+        let span = e.span;
+        let maybe = base.ends_with("Maybe");
+        let (good, bad) = if maybe { ("Yes", "No") } else { ("Ok", "Err") };
+        let payload = || Expr { kind: ExprKind::Var(TRY_BINDING.to_string()), span };
+        let mut targs = targs.clone();
+        targs.iter_mut().for_each(|t| self.mono_type(t));
+        let args = if maybe { Vec::new() } else { vec![payload()] };
+        let failed = Expr { kind: ExprKind::GenericCall(format!("{}::{}", base, bad), targs, args), span };
+        let arm = |variant: &str, binds: bool, kind: StmtKind| MatchArm {
+            pattern: Pattern::Variant {
+                enum_name: base.clone(),
+                variant: variant.to_string(),
+                bindings: if binds { vec![TRY_BINDING.to_string()] } else { Vec::new() },
+            },
+            body: Block { stmts: vec![Stmt { kind, span }], span },
+            span,
+        };
+        let arms = vec![arm(good, true, StmtKind::Give(payload())), arm(bad, !maybe, StmtKind::Return(Some(failed)))];
+        let scrutinee = std::mem::replace(&mut **x, payload());
+        let stmts = vec![Stmt { kind: StmtKind::Match { scrutinee, arms }, span }];
+        e.kind = ExprKind::Value(Box::new(Block { stmts, span }));
+    }
+
     fn expand_expr(&mut self, e: &mut Expr) {
+        self.apply_try(e);
         self.apply_inferred(e);
         if let ExprKind::GenericCall(name, targs, _) = &e.kind {
             let base = name.clone();
@@ -854,7 +884,7 @@ impl<'a> Mono<'a> {
                     self.expand_expr(v);
                 }
             }
-            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) => self.expand_expr(x),
+            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Try(x) => self.expand_expr(x),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.expand_expr(a);
                 self.expand_expr(b);
@@ -1010,7 +1040,7 @@ fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
                 subst_expr(v, subst);
             }
         }
-        ExprKind::Unary(_, x) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) => subst_expr(x, subst),
+        ExprKind::Unary(_, x) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Try(x) => subst_expr(x, subst),
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
             subst_expr(a, subst);
             subst_expr(b, subst);

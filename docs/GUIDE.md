@@ -261,6 +261,37 @@ Matching must be exhaustive: every variant, or a `_` arm. Structs, enums and
 arrays print as `[1, 2, 3]`, `Point { x: 1.000000, y: 2.000000 }` and
 `Shape::Line(5)`.
 
+### Passing errors on
+
+`std::result` has `Result<T, E>` (`Ok` or `Err`) and `Maybe<T>` (`Yes` or `No`).
+`e?` gives the value inside, or returns the failure from the function at once:
+
+```krait
+mod std;
+use std::result::Result;
+
+fn check_port(n: i64) -> Result<i64, String> {
+    if n < 1 || n > 65535 {
+        return Result::Err(format("bad port {}", [int_to_str(n)]));
+    }
+    Result::Ok(n)
+}
+
+fn span(from: i64, to: i64) -> Result<i64, String> {
+    Result::Ok(check_port(to)? - check_port(from)?)
+}
+
+fn main() {
+    match span(80, 70000) {
+        Result::Ok(n) => println(n),
+        Result::Err(e) => println(e),
+    }
+}
+```
+
+The function must return the same kind: a `Result` with the same error type, or a
+`Maybe`.
+
 ## Ownership
 
 Krait has move semantics. A value of a non-`Copy` type (structs, enums,

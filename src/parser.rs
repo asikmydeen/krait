@@ -460,15 +460,9 @@ impl Parser {
         let mut ensures = Vec::new();
         loop {
             if self.eat(&Tok::Requires) {
-                self.expect(Tok::LBrace)?;
-                let e = self.parse_expr()?;
-                self.expect(Tok::RBrace)?;
-                requires.push(e);
+                requires.push(self.parse_condition()?);
             } else if self.eat(&Tok::Ensures) {
-                self.expect(Tok::LBrace)?;
-                let e = self.parse_expr()?;
-                self.expect(Tok::RBrace)?;
-                ensures.push(e);
+                ensures.push(self.parse_condition()?);
             } else {
                 break;
             }
@@ -816,9 +810,7 @@ impl Parser {
                 let mut invariants = Vec::new();
                 while matches!(self.peek(), Tok::Ident(n) if n == "invariant") {
                     self.bump();
-                    self.expect(Tok::LBrace)?;
-                    invariants.push(self.parse_expr()?);
-                    self.expect(Tok::RBrace)?;
+                    invariants.push(self.parse_condition()?);
                 }
                 let body = self.parse_block()?;
                 Ok(Stmt { kind: StmtKind::While { cond, invariants, body }, span })
@@ -1109,9 +1101,24 @@ impl Parser {
                         e = Expr { kind: ExprKind::Field(Box::new(e), name), span };
                     }
                 }
+                Tok::Question => {
+                    self.bump();
+                    e = Expr { kind: ExprKind::Try(Box::new(e)), span };
+                }
                 _ => break,
             }
         }
+        Ok(e)
+    }
+
+    /// The condition of a contract or loop invariant.
+    fn parse_condition(&mut self) -> PResult<Expr> {
+        self.expect(Tok::LBrace)?;
+        let e = self.parse_expr()?;
+        if let Some(t) = e.find_try() {
+            return Err(ParseError { span: t.span, msg: "`?` returns from the function, so a contract or invariant cannot use it".to_string() });
+        }
+        self.expect(Tok::RBrace)?;
         Ok(e)
     }
 

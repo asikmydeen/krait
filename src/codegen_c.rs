@@ -1617,7 +1617,7 @@ impl<'a> CGen<'a> {
 
     fn type_of(&self, e: &Expr) -> Type {
         match &e.kind {
-            ExprKind::GenericCall(_, _, _) => Type::Never,
+            ExprKind::GenericCall(..) | ExprKind::Try(_) => Type::Never,
             ExprKind::Int(_) => Type::IntLit,
             ExprKind::Float(_) => Type::F64,
             ExprKind::Str(_) => Type::Str,
@@ -2220,6 +2220,11 @@ impl<'a> CGen<'a> {
                                             let pct = self.reg.ctype(&pt);
                                             let field = format!("({}).u.{}.f{}", tmp, mangle(variant), j);
                                             match self.clone_fn(&pt)? {
+                                                // `f()?` takes the payload out of the hidden temporary.
+                                                Some(_) if b == TRY_BINDING && scrut.strip_prefix("__t_").is_some_and(|n| n.bytes().all(|c| c.is_ascii_digit())) => {
+                                                    let from = format!("({}).u.{}.f{}", scrut, mangle(variant), j);
+                                                    let _ = writeln!(out, "            {} v_{} = {}; {} = ({}){{0}};", pct, b, from, from, pct);
+                                                }
                                                 Some(cl) => {
                                                     let _ = writeln!(out, "            {} v_{} = {}({});", pct, b, cl, field);
                                                 }
@@ -2865,6 +2870,7 @@ impl<'a> CGen<'a> {
             },
             ExprKind::Binary(op, l, r) => self.binary(*op, l, r, e.span, e as *const Expr as usize)?,
             ExprKind::Call(name, args) => self.call(name, args, e.span)?,
+            ExprKind::Try(_) => return Err("internal: `?` was not expanded".to_string()),
             ExprKind::GenericCall(name, _, _) => {
                 return Err(format!("generic call `{}` reached codegen unexpanded (line {})", name, e.span.line))
             }
@@ -5221,7 +5227,11 @@ impl<'a> CGen<'a> {
             return self.borrowed_expr(e, Some(expected));
         }
         let mut code = self.expr(e, Some(expected))?;
-        if self.owns(&t) && self.is_place_read(e) {
+        if matches!(&e.kind, ExprKind::Var(n) if n == TRY_BINDING) && self.owns(&t) {
+            // Its only read, so it moves.
+            let ct = self.reg.ctype(&t);
+            code = format!("({{ {ct} __m = {code}; {code} = ({ct}){{0}}; __m; }})");
+        } else if self.owns(&t) && self.is_place_read(e) {
             // Clone the source value (if it owns memory) before coercing,
             // so wrapping a concrete value into `dyn Trait` keeps its own ref.
             if let Some(clone) = self.clone_fn(&t)? {

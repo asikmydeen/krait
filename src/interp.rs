@@ -1046,6 +1046,7 @@ impl<'a> Interp<'a> {
     fn eval<'x>(&mut self, e: &'x Expr, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
         match &e.kind {
             // Monomorphization expands generic calls before execution.
+            ExprKind::Try(_) => Err(self.err(e.span, ErrorKind::Type, "internal: `?` was not expanded".to_string())),
             ExprKind::GenericCall(name, _, _) => {
                 Err(self.err(e.span, ErrorKind::Unsupported, format!("generic call `{}` was not monomorphized", name)))
             }

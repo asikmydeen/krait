@@ -150,6 +150,8 @@ and `//!` become doc tokens.
   signatures (name, arity, return type, parameter types, self kind), validates
   `impl Trait for Type`, fills in default trait method bodies, and keeps
   generic inherent impls as `ImplTemplate`s.
+- `e?` (`ExprKind::Try`) needs types too: `check.rs` `try_expr` records the enclosing
+  return type in `TraitRegistry::found`, and `apply_try` then writes the `match`.
 - `monomorphize(&Program, &mut TraitRegistry) -> Result<Program, Vec<MonoError>>`:
   a fixpoint over worklists:
   1. specialize structs and enums (`vec<T>` -> `vec<i64>` named `std::vec::Vec<i64>`),

@@ -256,7 +256,13 @@ pub enum ExprKind {
     /// `Give` it ends at is the result. An `if` or `match` is the block's only
     /// statement.
     Value(Box<Block>),
+    /// `e?`. The checker finds which enum it is about, then monomorphization
+    /// turns it into a `Value` that matches on `e`, so later stages never see it.
+    Try(Box<Expr>),
 }
+
+/// What a `Try` binds the payload to; read exactly once.
+pub const TRY_BINDING: &str = "__try";
 
 impl Expr {
     /// Direct subexpressions, in evaluation order. A closure has none, since
@@ -275,6 +281,7 @@ impl Expr {
             | ExprKind::Check(x, _)
             | ExprKind::ArrayRepeat(x, _)
             | ExprKind::Borrow(x, _)
+            | ExprKind::Try(x)
             | ExprKind::Field(x, _) => vec![x],
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => vec![a, b],
             ExprKind::Call(_, args)
@@ -303,6 +310,7 @@ impl Expr {
             | ExprKind::Check(x, _)
             | ExprKind::ArrayRepeat(x, _)
             | ExprKind::Borrow(x, _)
+            | ExprKind::Try(x)
             | ExprKind::Field(x, _) => vec![x],
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => vec![a, b],
             ExprKind::Call(_, args)
@@ -323,6 +331,14 @@ impl Expr {
         let mut out = Vec::new();
         self.collect_values(&mut out);
         out
+    }
+
+    /// The first `?` in this expression.
+    pub fn find_try(&self) -> Option<&Expr> {
+        match self.kind {
+            ExprKind::Try(_) => Some(self),
+            _ => self.children().into_iter().find_map(Expr::find_try),
+        }
     }
 
     fn collect_values<'e>(&'e self, out: &mut Vec<&'e Block>) {
@@ -625,6 +641,7 @@ fn walk_expr(
         | ExprKind::Cast(x, _)
         | ExprKind::Check(x, _)
         | ExprKind::ArrayRepeat(x, _)
+        | ExprKind::Try(x)
         | ExprKind::Borrow(x, _) => {
             walk_expr(x, bound, out)
         }

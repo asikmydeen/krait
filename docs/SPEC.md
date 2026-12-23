@@ -433,6 +433,25 @@ total += match kind { 0 => continue, 1 => 10, _ => { let k = f(kind); k * 2 } };
 - Contracts and loop invariants cannot contain them.
 - `break` and `continue` in a `while` condition belong to the loop around it.
 
+`e?` works on `std::result::Result` and `std::result::Maybe`:
+
+```
+fn sum(a: str, b: str) -> Result<i64, String> {
+    Result::Ok(parse(a)? + parse(b)?)
+}
+```
+
+It is `match e { Result::Ok(v) => v, Result::Err(x) => return Result::Err(x) }`,
+or the same with `Maybe::Yes(v)` and `Maybe::No`.
+
+- The enclosing function, or closure if there is one, returns the same enum. A
+  `Result` has the same error type; there is no conversion. The other payload
+  type may differ.
+- It binds like a call or a field access: `-f()?` is `-(f()?)`, and `f()?.x` and
+  `f()??` work.
+- Like `match`, it moves the variable it is applied to.
+- Contracts and loop invariants cannot contain it.
+
 Operands, arguments and elements are evaluated left to right, and the fields of
 a struct literal in the order the struct declares them. An assignment evaluates
 its value first, then the indexes in its target. A call borrows a variable from

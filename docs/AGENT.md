@@ -94,6 +94,9 @@ fn main() {
   `let x = if a > b { a } else { b };`. Every branch ends in an expression
   without `;`, or leaves with `return`, `break` or `continue`. No branch may be
   missing, and all have the same type (`str` and `String` differ).
+- `f()?` gives the `Ok` or `Yes` payload, or returns the `Err` or `No` from this
+  function (or closure), which must return the same enum with the same error
+  type. So not in `main` returning nothing; use `match` there.
 - In one call, an argument cannot change what an earlier `&x`, `&mut x` or the
   receiver borrows: `v.push(v.pop())` needs a `let` for `v.pop()`.
 - `print`/`println` take values, not a template. Templates: `format("{}", [a, b])`,

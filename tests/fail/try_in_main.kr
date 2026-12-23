@@ -1,0 +1,5 @@
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+fn g() -> Result<i64, String> { Result::Ok(1) }
+fn main() { println(g()?); }

@@ -635,7 +635,7 @@ impl<'a> Rewriter<'a> {
                     self.rewrite_expr(v);
                 }
             }
-            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) => self.rewrite_expr(x),
+            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Try(x) => self.rewrite_expr(x),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.rewrite_expr(a);
                 self.rewrite_expr(b);

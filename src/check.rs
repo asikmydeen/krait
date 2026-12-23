@@ -469,6 +469,43 @@ impl<'a> FnCtx<'a> {
         }
     }
 
+    /// Checks `x?` and records what monomorphization needs to write it out.
+    fn try_expr(&mut self, e: &Expr, x: &Expr) -> Type {
+        let before = self.errors.len();
+        let t = self.expr(x);
+        let kind = |t: &Type| match t {
+            Type::App(base, ts) => ["Maybe", "Result"]
+                .into_iter()
+                .find(|k| base.strip_suffix(k).is_some_and(|m| m.ends_with("std::result::")))
+                .map(|k| (k, ts.clone())),
+            _ => None,
+        };
+        let Some((name, targs)) = kind(&unnamed(&t, self.registry)) else {
+            if t != Type::Never || self.errors.len() == before {
+                self.err(e.span, format!("`?` expected a `Result` or `Maybe` from `std::result`, found `{}`", t));
+            }
+            return Type::Never;
+        };
+        let ret = unnamed(&self.ret, self.registry);
+        match kind(&ret) {
+            Some((k, rs)) if k == name => {
+                if targs.get(1) == rs.get(1) {
+                    self.registry.found.borrow_mut().insert((self.fn_name.clone(), e.span), vec![ret]);
+                } else {
+                    self.err(
+                        e.span,
+                        format!("`?` returns the error: expected `{}` like this function returns, found `{}`; convert it with `match`", rs[1], targs[1]),
+                    );
+                }
+            }
+            _ => self.err(
+                e.span,
+                format!("`?` on a `{}` leaves the function with it: expected a function that returns a `{}`, found `{}`", name, name, self.ret),
+            ),
+        }
+        fill(&targs[0], &HashMap::new())
+    }
+
     /// Checks `if`, `match` or a block used as a value.
     fn value(&mut self, e: &Expr, b: &Block) -> Type {
         let key = e as *const Expr as usize;
@@ -507,7 +544,9 @@ impl<'a> FnCtx<'a> {
             return;
         }
         if self.keeps_borrow(e, &t) {
-            self.err(e.span, "a branch cannot give a value that holds a borrow of a local".to_string());
+            let tried = matches!(&e.kind, ExprKind::Var(n) if n == crate::ast::TRY_BINDING);
+            let what = if tried { "`?`" } else { "a branch" };
+            self.err(e.span, format!("{} cannot give a value that holds a borrow of a local", what));
         }
         // The context decides the type, but a `String` where it wants a `str`
         // stays one: the context borrows it.
@@ -517,7 +556,8 @@ impl<'a> FnCtx<'a> {
         let unchecked = known.is_none().then_some(e.span);
         let ty = match known {
             Some(want) => {
-                self.unify(&t, &want, e.span, "the value of this branch");
+                let tried = matches!(&e.kind, ExprKind::Var(n) if n == crate::ast::TRY_BINDING);
+                self.unify(&t, &want, e.span, if tried { "the value `?` gives" } else { "the value of this branch" });
                 want
             }
             // Only literals before this one.
@@ -757,6 +797,7 @@ impl<'a> FnCtx<'a> {
         self.check_argument_writes(e);
         match &e.kind {
             ExprKind::Value(b) => self.value(e, b),
+            ExprKind::Try(x) => self.try_expr(e, x),
             ExprKind::Int(n) => {
                 self.literal_at.insert(e.span, *n);
                 Type::IntLit
@@ -3258,6 +3299,7 @@ pub fn expr_source(e: &Expr) -> String {
         }
         ExprKind::Cast(inner, ty) => format!("{} as {}", grouped(inner), ty),
         ExprKind::Check(inner, _) => expr_source(inner),
+        ExprKind::Try(inner) => format!("{}?", expr_source(inner)),
         ExprKind::Value(b) => match b.stmts.as_slice() {
             [Stmt { kind: StmtKind::If { cond, .. }, .. }] => format!("if {} {{ ... }}", expr_source(cond)),
             [Stmt { kind: StmtKind::Match { scrutinee, .. }, .. }] => format!("match {} {{ ... }}", expr_source(scrutinee)),

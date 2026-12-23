@@ -1,0 +1,56 @@
+digit 1
+digit 2
+ok 3
+digit x
+err bad number x
+digit 1
+digit y
+err bad number y
+digit 80
+digit 80
+digit 7
+7!:87 80
+digit 80
+digit 80
+digit web
+bad number web
+digit 80
+digit 80
+digit 7
+7!:87
+digit b
+bad number b
+digit 4
+ok 5
+err outer
+3
+no
+ok 21
+err empty
+no items
+digit 3
+digit 0
+digit 1
+digit 3
+digit 3
+digit 3
+digit 0
+digit 0
+ok 104
+digit 3
+digit 0
+digit 1
+digit 3
+digit 3
+digit 3
+digit 0
+digit 0
+digit z
+err bad number z
+3 3
+true
+code 3
+digit 8
+ok 9
+digit q
+err bad number q

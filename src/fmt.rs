@@ -662,6 +662,7 @@ impl Formatter {
                 (13, format!("{}<{}>({})", name, ts.join(", "), args.join(", ")))
             }
             ExprKind::Index(base, idx) => (13, format!("{}[{}]", self.expr(base, 13), self.expr(idx, 0))),
+            ExprKind::Try(x) => (13, format!("{}?", self.expr(x, 13))),
             ExprKind::Field(base, f) => (13, format!("{}.{}", self.expr(base, 13), f)),
             ExprKind::MethodCall(base, m, args) => {
                 let args: Vec<String> = args.iter().map(|a| self.expr(a, 0)).collect();

@@ -1,0 +1,6 @@
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+fn g() -> Result<i64, String> { Result::Ok(1) }
+fn f() -> Result<i64, String> { let r = g(); Result::Ok(r? + r?) }
+fn main() { f(); }

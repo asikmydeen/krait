@@ -168,6 +168,32 @@ fn main() {
 }
 ```
 
+`?` passes a failure on to the caller:
+
+```krait
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+
+fn parse(s: str) -> Result<i64, String> {
+    match s.try_to_int() {
+        Maybe::Yes(n) => Result::Ok(n),
+        Maybe::No => Result::Err(str_from("not a number")),
+    }
+}
+
+fn sum(a: str, b: str) -> Result<i64, String> {
+    Result::Ok(parse(a)? + parse(b)?)
+}
+
+fn main() {
+    match sum("1", "x") {
+        Result::Ok(n) => println(n),
+        Result::Err(e) => println(e),
+    }
+}
+```
+
 ## `std::path`
 
 All take `&String`:

@@ -1,0 +1,191 @@
+// `e?` gives what `Ok` or `Yes` holds, or returns the `Err` or `No`.
+mod std;
+
+use std::result::Maybe;
+
+use std::result::Result;
+
+use std::vec::Vec;
+
+struct Config {
+    name: String,
+    port: i64,
+}
+
+struct Reader {
+    left: i64,
+}
+
+impl Reader {
+    fn next(&mut self) -> Result<i64, String> {
+        if self.left == 0 {
+            return Result::Err(str_from("empty"));
+        }
+        self.left -= 1;
+        Result::Ok(self.left)
+    }
+
+    fn two(&mut self) -> Result<i64, String> {
+        Result::Ok(self.next()? * 10 + self.next()?)
+    }
+}
+
+fn digit(s: str) -> Result<i64, String> {
+    println("digit", s);
+    match s.try_to_int() {
+        Maybe::Yes(n) => Result::Ok(n),
+        Maybe::No => Result::Err(format("bad number {}", [str_from(s)])),
+    }
+}
+
+fn sum(a: str, b: str) -> Result<i64, String> {
+    Result::Ok(digit(a)? + digit(b)?)
+}
+
+// Another payload type, owned values, and temporaries alive when it leaves.
+fn config(name: str, port: str) -> Result<Config, String> {
+    let c = Config { name: str_concat(str_from(name), str_from("!")), port: digit(port)? };
+    let shown = str_concat(str_concat(c.name, str_from(":")), int_to_str(sum(port, name)?));
+    Result::Ok(Config { name: shown, port: c.port })
+}
+
+fn nested(ok: bool) -> Result<Result<i64, String>, String> {
+    if ok {
+        return Result::Ok(digit("4"));
+    }
+    Result::Err(str_from("outer"))
+}
+
+fn flat(ok: bool) -> Result<i64, String> {
+    Result::Ok(nested(ok)?? + 1)
+}
+
+fn half(n: i64) -> Maybe<i64> {
+    if n % 2 == 0 {
+        return Maybe::Yes(n / 2);
+    }
+    Maybe::No
+}
+
+fn quarter(n: i64) -> Maybe<String> {
+    Maybe::Yes(int_to_str(half(half(n)?)?))
+}
+
+// Generic, on a variable, as a statement, in conditions and loops.
+fn first<T>(v: &Vec<T>) -> Result<T, String> {
+    if len(v) == 0 {
+        return Result::Err(str_from("no items"));
+    }
+    Result::Ok(v[0])
+}
+
+fn both<T, U>(a: &Vec<T>, b: &Vec<U>) -> Result<(T, U), String> {
+    Result::Ok((first(a)?, first(b)?))
+}
+
+fn kept(r: Result<Config, String>) -> Result<String, String> {
+    let c = r?;
+    Result::Ok(c.name)
+}
+
+fn count(parts: &Vec<String>) -> Result<i64, String> {
+    let mut n = 0;
+    let mut i = 0;
+    while i < len(parts) && digit(parts[i])? > 0 {
+        i += 1;
+    }
+    if digit("1")? == 1 {
+        n += 100;
+    }
+    for p in parts {
+        digit(p)?;
+        n += match digit(p)? {
+            0 => continue,
+            _ => digit(p)?,
+        };
+    }
+    Result::Ok(n + i)
+}
+
+fn code(n: i64) -> Result<f32, i64> {
+    if n > 2 {
+        return Result::Err(n);
+    }
+    Result::Ok(1.5)
+}
+
+fn codes(n: i64) -> Result<bool, i64> {
+    let x: f32 = code(n)?;
+    Result::Ok(x > 1.0 && code(n + 1)? > 1.0)
+}
+
+fn show(r: Result<i64, String>) {
+    match r {
+        Result::Ok(v) => println("ok", v),
+        Result::Err(e) => println("err", e),
+    }
+}
+
+fn main() {
+    show(sum("1", "2"));
+    show(sum("x", "2"));
+    show(sum("1", "y"));
+    match config("7", "80") {
+        Result::Ok(c) => println(c.name, c.port),
+        Result::Err(e) => println(e),
+    }
+    match config("web", "80") {
+        Result::Ok(c) => println(c.name, c.port),
+        Result::Err(e) => println(e),
+    }
+    match kept(config("7", "80")) {
+        Result::Ok(n) => println(n),
+        Result::Err(e) => println(e),
+    }
+    match kept(config("a", "b")) {
+        Result::Ok(n) => println(n),
+        Result::Err(e) => println(e),
+    }
+    show(flat(true));
+    show(flat(false));
+    match quarter(12) {
+        Maybe::Yes(s) => println(s),
+        Maybe::No => println("no"),
+    }
+    match quarter(6) {
+        Maybe::Yes(s) => println(s),
+        Maybe::No => println("no"),
+    }
+    let mut r = Reader { left: 3 };
+    show(r.two());
+    show(r.two());
+    let mut words = std::vec::new<String>(4, str_new());
+    let nums = std::vec::new<i64>(4, 0);
+    match both(&words, &nums) {
+        Result::Ok(p) => println(p.0, p.1),
+        Result::Err(e) => println(e),
+    }
+    words.push(str_from("3"));
+    words.push(str_from("0"));
+    show(count(&words));
+    words.push(str_from("z"));
+    show(count(&words));
+    match both(&words, &words) {
+        Result::Ok(p) => println(p.0, p.1),
+        Result::Err(e) => println(e),
+    }
+    match codes(1) {
+        Result::Ok(b) => println(b),
+        Result::Err(n) => println("code", n),
+    }
+    match codes(2) {
+        Result::Ok(b) => println(b),
+        Result::Err(n) => println("code", n),
+    }
+    // In a closure it returns from the closure.
+    let add = |s: str| -> Result<i64, String> {
+        Result::Ok(digit(s)? + 1)
+    };
+    show(add("8"));
+    show(add("q"));
+}
