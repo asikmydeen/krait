@@ -992,13 +992,28 @@ if command -v python3 >/dev/null 2>&1; then
         check "programs that must stop do ($how)" "0 same" "$(grep -cE 'wrong proof|\.\.\. ok' "$TMP/note") $(sed -n 's/^\([0-9]*\) test(s), \([0-9]*\) failed$/\1 \2/p' "$TMP/note" | awk '{ print ($1 == $2 && $1 > 20) ? "same" : "different" }')"
     done
     check "threads and shared storage" 0 "$(python3 tests/race_fuzz.py --plain --runs 40 >"$TMP/note" 2>&1; echo $?)"
-    for name in values serial; do
+    for name in values serial family; do
         "$BIN" run --interp "tests/recursion/$name.kr" >"$TMP/want" 2>&1
         "$BIN" build "tests/recursion/$name.kr" --parallel -o "$TMP/recursion" >"$TMP/note" 2>&1
         for threads in 1 2 8; do
             check "parallel recursion ($name, $threads threads)" same "$(KRAIT_THREADS=$threads "$TMP/recursion" 2>&1 | cmp -s - "$TMP/want" && echo same || echo different)"
         done
     done
+    # `metal` falls back to the normal version where there is no GPU.
+    for job in programs:trees,span,even,walk,ack,ways,chain,swing,lent,low,high,deep threads:fib stops:grow; do
+        name=${job%%:*}
+        "$BIN" build "tests/gpu/$name.kr" -o "$TMP/ongpu" >"$TMP/note" 2>&1
+        "$TMP/ongpu" >"$TMP/want" 2>&1; echo "exit $?" >>"$TMP/want"
+        "$BIN" build "tests/gpu/$name.kr" --gpu "${job#*:}" -o "$TMP/ongpu" >"$TMP/note" 2>&1
+        for how in off host metal auto; do
+            check "recursion on the GPU ($name, $how)" same "$({ KRAIT_GPU=$how "$TMP/ongpu" 2>&1; echo "exit $?"; } | cmp -s - "$TMP/want" && echo same || echo different)"
+        done
+    done
+    check "random recursion as on the GPU" 0 "$(python3 tests/gpu/fuzz.py "$BIN" 25 3 >"$TMP/note" 2>&1; echo $?)"
+    printf 'fn f(x: f64, n: i64) -> i64 { if n == 0 { return 0; } return f(x * 0.5, n - 1); }\nfn g(n: i64) -> i64 { println(n); if n == 0 { return 0; } return g(n - 1); }\nfn main() { println(f(1.0, 3) + g(2)); }\n' >"$TMP/no.kr"
+    check "GPU: refuses numbers with a point" 1 "$("$BIN" build "$TMP/no.kr" --gpu f -o "$TMP/no" 2>&1 | grep -c 'takes or returns a `f64`')"
+    check "GPU: refuses effects" 1 "$("$BIN" build "$TMP/no.kr" --gpu g -o "$TMP/no" 2>&1 | grep -c 'cannot run on the GPU: it has effects')"
+    check "GPU: refuses unknown functions" 1 "$("$BIN" build "$TMP/no.kr" --gpu h -o "$TMP/no" 2>&1 | grep -c 'there is no function `h`')"
     check "random asserts and decreases" 0 "$(python3 tests/assert_fuzz.py "$BIN" 300 3 >"$TMP/note" 2>&1; echo $?)"
     check "random parallel recursion" 0 "$(python3 tests/recursion/fuzz.py "$BIN" 25 3 >"$TMP/note" 2>&1; echo $?)"
     check "facts across assignments" 0 "$(python3 tests/assign_fuzz.py --runs 300 >"$TMP/note" 2>&1; echo $?)"

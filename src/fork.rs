@@ -1,9 +1,9 @@
 //! Parallel recursion for `build --parallel`.
 //!
-//! A pure function that calls itself several times, where no call needs the
-//! result of another, gets a second version whose calls are tasks. Tasks share
-//! nothing that anyone writes, so only the order of errors could tell the two
-//! apart, and `kr_settle` keeps that order. See runtime/cpu/recurse.c for when
+//! A pure function that calls itself several times, also by way of others, where
+//! no call needs the result of another, gets a second version whose calls are
+//! tasks. What one task writes no other touches, so only the order of errors
+//! could tell the two apart, and `kr_settle` keeps that order. See runtime/cpu/recurse.c for when
 //! a task goes to another thread.
 
 use super::*;
@@ -33,48 +33,123 @@ pub(super) fn runtime(own_stack: bool) -> String {
 }
 
 impl<'a> CGen<'a> {
-    /// Whether `f` gets a parallel version. Decided from its text alone, since
-    /// callers may be generated first; the version may still fork nowhere.
-    pub(super) fn forks(&self, f: &FnDecl) -> bool {
-        self.opts.parallel
-            && self.opts.library.is_none()
-            && !self.opts.memoize
-            && !f.is_extern
-            && !f.params.is_empty()
-            && !self.impure.contains(&f.name)
-            && !f.params.iter().any(|(_, t)| matches!(t, Type::Ref(_, true)))
-            && crate::split::Split::detect(f).is_none()
-            && self.block_forks(&f.body, &f.name)
+    /// The functions that get a parallel version, each with all that it calls
+    /// itself by way of. Decided from the text alone, since callers may be
+    /// generated first; a version may still fork nowhere.
+    pub(super) fn families(&self, program: &Program) -> HashMap<String, Rc<Vec<String>>> {
+        if !self.opts.parallel || self.opts.library.is_some() || self.opts.memoize {
+            return HashMap::new();
+        }
+        let fns: Vec<&FnDecl> = program
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Fn(f) if !f.is_extern && !f.params.is_empty() && !self.impure.contains(&f.name) && crate::split::Split::detect(f).is_none() => Some(f),
+                _ => None,
+            })
+            .collect();
+        let at: HashMap<&str, usize> = fns.iter().enumerate().map(|(i, f)| (f.name.as_str(), i)).collect();
+        let next: Vec<Vec<usize>> = fns
+            .iter()
+            .map(|f| {
+                let mut all = Vec::new();
+                collect_calls_block(&f.body, &mut all);
+                // A method is written without its type.
+                let mut to: Vec<usize> = all
+                    .iter()
+                    .flat_map(|c| match at.get(c.as_str()) {
+                        Some(i) => vec![*i],
+                        None if c.starts_with("::") => (0..fns.len()).filter(|i| fns[*i].name.ends_with(c.as_str())).collect(),
+                        None => Vec::new(),
+                    })
+                    .collect();
+                to.sort_unstable();
+                to.dedup();
+                to
+            })
+            .collect();
+        let mut out = HashMap::new();
+        for group in rings(&next) {
+            let names: Rc<Vec<String>> = Rc::new(group.iter().map(|i| fns[*i].name.clone()).collect());
+            if group.iter().any(|i| self.block_forks(&fns[*i].body, &names)) {
+                out.extend(names.iter().map(|n| (n.clone(), names.clone())));
+            }
+        }
+        out
     }
 
-    fn block_forks(&self, b: &Block, name: &str) -> bool {
-        self.let_group(&b.stmts, name) > 1
+    /// The functions that call the current one and are called by it.
+    fn family(&self) -> Rc<Vec<String>> {
+        self.forked.get(&self.cur_fn).cloned().unwrap_or_default()
+    }
+
+    fn block_forks(&self, b: &Block, names: &[String]) -> bool {
+        self.group(&b.stmts, names) > 1
             || b.stmts.iter().enumerate().any(|(i, s)| {
-                value_of(s).is_some_and(|e| point(e, name).is_some())
-                    || self.let_group(&b.stmts[i..], name) > 1
+                value_of(s).is_some_and(|e| point(e, names).is_some())
+                    || self.group(&b.stmts[i..], names) > 1
                     || match &s.kind {
                         StmtKind::If { then_block, else_block, .. } => {
-                            self.block_forks(then_block, name) || else_block.as_ref().is_some_and(|b| self.block_forks(b, name))
+                            self.block_forks(then_block, names) || else_block.as_ref().is_some_and(|b| self.block_forks(b, names))
                         }
-                        StmtKind::While { body, .. } => self.block_forks(body, name),
-                        StmtKind::Block(b) => self.block_forks(b, name),
-                        StmtKind::Match { arms, .. } => arms.iter().any(|a| self.block_forks(&a.body, name)),
+                        StmtKind::While { body, .. } => self.block_forks(body, names),
+                        StmtKind::Block(b) => self.block_forks(b, names),
+                        StmtKind::Match { arms, .. } => arms.iter().any(|a| self.block_forks(&a.body, names)),
                         _ => false,
                     }
             })
     }
 
-    /// How many `let`s at the start of `stmts` call `name` without needing each other.
-    fn let_group(&self, stmts: &[Stmt], name: &str) -> usize {
-        let mut names: Vec<&str> = Vec::new();
+    /// How many `let`s and calls at the start of `stmts` call one of `names`
+    /// without needing each other.
+    fn group(&self, stmts: &[Stmt], names: &[String]) -> usize {
+        let (mut made, mut read, mut written) = (Vec::new(), Vec::new(), Vec::new());
+        let mut n = 0;
         for s in stmts {
-            let StmtKind::Let { name: n, init, .. } = &s.kind else { break };
-            if !calls(init, name) || names.contains(&n.as_str()) || free(init).iter().any(|v| names.contains(&v.as_str())) {
+            let (StmtKind::Let { init: e, .. } | StmtKind::Expr(e)) = &s.kind else { break };
+            let (reads, writes) = (free(e), self.changes(e));
+            let meets = |a: &[String], b: &[String]| a.iter().any(|x| b.contains(x));
+            if !calls(e, names) || meets(&reads, &made) || meets(&reads, &written) || meets(&writes, &read) {
                 break;
             }
-            names.push(n);
+            if let StmtKind::Let { name, .. } = &s.kind {
+                // A later one must not hide what an earlier one uses.
+                if made.contains(name) || read.contains(name) {
+                    break;
+                }
+                made.push(name.clone());
+            }
+            read.extend(reads);
+            written.extend(writes);
+            n += 1;
         }
-        names.len()
+        n
+    }
+
+    /// Statements of `b` that make the only call of `names` on every way through
+    /// the function, by address. `others` counts the calls outside `b`.
+    pub(super) fn lone_calls(&self, b: &Block, names: &[String], others: usize, out: &mut HashSet<usize>) {
+        let each: Vec<usize> = b.stmts.iter().map(|s| most_calls(s, names)).collect();
+        let all: usize = each.iter().sum();
+        for (s, own) in b.stmts.iter().zip(each) {
+            let others = others + all - own;
+            if others + own == 1 {
+                out.insert(s as *const Stmt as usize);
+            }
+            for inner in blocks(s) {
+                let twice = matches!(s.kind, StmtKind::While { .. }) as usize;
+                self.lone_calls(inner, names, others + twice, out);
+            }
+        }
+    }
+
+    /// Variables from outside `e` that it may change: what it lends as `&mut`,
+    /// and what the function itself was lent, if it is used at all.
+    fn changes(&self, e: &Expr) -> Vec<String> {
+        let mut out = Vec::new();
+        self.checked.writes(e, &mut out);
+        out.extend(free(e).into_iter().filter(|n| matches!(self.local_ty(n), Some(Type::Ref(_, true)))));
+        out
     }
 
     /// Statements of a block. In a parallel version, neighbours may be tasks.
@@ -82,7 +157,7 @@ impl<'a> CGen<'a> {
         let mut i = 0;
         while i < stmts.len() {
             if self.forking {
-                let n = self.let_group(&stmts[i..], &self.cur_fn);
+                let n = self.group(&stmts[i..], &self.family());
                 let inits: Vec<&'a Expr> = stmts[i..i + n].iter().filter_map(value_of).collect();
                 if n > 1 && inits.iter().all(|e| self.task_ok(e)) {
                     let names = self.fork(&inits, out)?;
@@ -122,16 +197,31 @@ impl<'a> CGen<'a> {
     }
 
     fn fork_point(&self, e: &Expr) -> Option<Vec<Vec<usize>>> {
-        point(e, &self.cur_fn).filter(|paths| paths.iter().all(|p| self.task_ok(at(e, p))))
+        let paths = point(e, &self.family())?;
+        if !paths.iter().all(|p| self.task_ok(at(e, p))) {
+            return None;
+        }
+        // What one changes, neither the others nor the rest of `e` may use.
+        let mut rest = e.clone();
+        for p in &paths {
+            let slot = at_mut(&mut rest, p);
+            *slot = Expr { kind: ExprKind::Bool(true), span: slot.span };
+        }
+        let users: Vec<Vec<String>> = paths.iter().map(|p| free(at(e, p))).chain([free(&rest)]).collect();
+        let apart = paths.iter().enumerate().all(|(i, p)| {
+            let changed = self.changes(at(e, p));
+            users.iter().enumerate().all(|(j, u)| i == j || !u.iter().any(|n| changed.contains(n)))
+        });
+        apart.then_some(paths)
     }
 
     /// Whether `e` may run beside other tasks: it has no effects and only reads
-    /// storage that existed before it.
+    /// storage that existed before it, or changes plain variables through `&mut`.
     fn task_ok(&self, e: &Expr) -> bool {
         fn plain(e: &Expr) -> bool {
             !matches!(
                 e.kind,
-                ExprKind::Closure(_) | ExprKind::CallValue(..) | ExprKind::Try(_) | ExprKind::Borrow(_, true)
+                ExprKind::Closure(_) | ExprKind::CallValue(..) | ExprKind::Try(_)
             ) && e.children().into_iter().all(plain)
                 && !matches!(&e.kind, ExprKind::Value(b) if !contained(b))
         }
@@ -154,10 +244,19 @@ impl<'a> CGen<'a> {
         if !plain(e) || names.iter().any(acts) {
             return false;
         }
+        let changed = self.changes(e);
+        if (!changed.is_empty() || lends(e)) && (has_block(e) || !lent(e).iter().all(|n| n.as_ref().is_some_and(|n| changed.contains(n)))) {
+            return false;
+        }
         let whole = [Stmt { kind: StmtKind::Expr(e.clone()), span: e.span }];
         free(e).iter().all(|name| match self.local_ty(name) {
             None => true,
-            Some(Type::Ref(_, true)) => false,
+            Some(t) if changed.contains(name) => {
+                let t = if let Type::Ref(x, true) = &t { x } else { &t };
+                !self.holds(t, true, &mut HashSet::new(), &|t| {
+                    matches!(t, Type::Ref(..) | Type::String | Type::Str | Type::App(..) | Type::Fn(..) | Type::Dyn(_))
+                })
+            }
             Some(t) => !self.bulky(&t) && self.sharing.only_reads(&whole, name, &t),
         })
     }
@@ -221,28 +320,49 @@ impl<'a> CGen<'a> {
         let mut jobs = Vec::new();
         let mut names = Vec::new();
         let mut after = String::new();
-        for e in parts {
+        for &e in parts {
             let ty = self.type_of(e);
             let outside = std::mem::replace(&mut self.in_task, true);
-            let code = self.task_code(e, &ty)?;
+            // It gets the address of what it changes, and copies of the rest.
+            let changed = self.changes(e);
+            let mut e = e;
+            let mut vars: Vec<(String, String, String)> = Vec::new();
+            self.push_scope();
+            for n in free(e) {
+                let Some(t) = self.local_ty(&n) else { continue };
+                if !changed.contains(&n) || matches!(t, Type::Ref(..)) {
+                    vars.push((n.clone(), self.reg.ctype(&t), format!("v_{n}")));
+                    continue;
+                }
+                let t = Type::Ref(Box::new(t), true);
+                vars.push((n.clone(), self.reg.ctype(&t), format!("&v_{n}")));
+                self.declare_local(&n, t);
+                let mut inside = e.clone();
+                pass_on(&mut inside, &n);
+                e = Box::leak(Box::new(inside));
+            }
+            let one = count(e, &self.family()) == 1;
+            let alone = std::mem::replace(&mut self.alone, one);
+            let code = self.task_code(e, &ty);
+            self.alone = alone;
+            self.pop_scope();
+            let code = code?;
             self.in_task = outside;
             let ct = self.reg.ctype(&ty);
-            let vars: Vec<(String, String)> =
-                free(e).into_iter().filter_map(|n| self.local_ty(&n).map(|t| (n, self.reg.ctype(&t)))).collect();
             let name = self.task_name();
             let job = format!("krait_job{}", name);
             let mut w = String::from("typedef struct {");
-            for (n, t) in &vars {
+            for (n, t, _) in &vars {
                 let _ = write!(w, " {t} v_{n};");
             }
             let _ = writeln!(w, " {ct} result; }} {job}_t;");
             let _ = writeln!(w, "static void {job}(kr_scope* krait_s, int krait_d, void* arg) {{\n    {job}_t* t = ({job}_t*)arg;\n    (void)krait_s; (void)krait_d;");
-            for (n, t) in &vars {
+            for (n, t, _) in &vars {
                 let _ = writeln!(w, "    {t} v_{n} = t->v_{n};");
             }
             let _ = writeln!(w, "    t->result = {code};\n}}\n");
             self.workers.push_str(&w);
-            let mut fields: Vec<String> = vars.iter().map(|(n, _)| format!(".v_{n} = v_{n}")).collect();
+            let mut fields: Vec<String> = vars.iter().map(|(n, _, v)| format!(".v_{n} = {v}")).collect();
             if fields.is_empty() {
                 fields.push("0".to_string());
             }
@@ -254,7 +374,8 @@ impl<'a> CGen<'a> {
         let args: Vec<String> = names.iter().map(|(n, _)| format!("&a{n}")).collect();
         let _ = writeln!(
             out,
-            "        krait_fork(krait_s, krait_d + 1, {}, (const krait_job[]){{ {} }}, (void* const[]){{ {} }});",
+            "        krait_fork(krait_s, krait_d + {}, {}, (const krait_job[]){{ {} }}, (void* const[]){{ {} }});",
+            self.levels,
             jobs.len(),
             jobs.join(", "),
             args.join(", ")
@@ -268,11 +389,20 @@ impl<'a> CGen<'a> {
 
     /// What to call for `name`, up to and including the first arguments.
     pub(super) fn callee(&self, name: &str) -> String {
+        if self.gpu.contains(name) && !self.gpu_family.contains(&self.cur_fn) {
+            return format!("{}_gpu(", self.fn_c(name));
+        }
         // The serial version stays serial.
-        if !self.forked.contains(name) || name == self.cur_fn && !self.forking {
+        let related = self.forked.get(name).is_some_and(|f| f.contains(&self.cur_fn));
+        if !self.forked.contains_key(name) || related && !self.forking {
             return format!("{}(", self.fn_c(name));
         }
-        let scope = if self.forking && name == self.cur_fn { "krait_s, krait_d" } else { "NULL, 0" };
+        // A call beside others counts as a split, or there would be no end of tasks.
+        let scope = match (self.forking && related, self.alone) {
+            (false, _) => "NULL, 0",
+            (_, true) => "krait_s, krait_d",
+            (_, false) => return format!("{}_par(krait_s, krait_d + {}, ", self.fn_c(name), self.levels),
+        };
         format!("{}_par({}, ", self.fn_c(name), scope)
     }
 
@@ -305,13 +435,96 @@ fn free(e: &Expr) -> Vec<String> {
     free_vars(&Block { stmts: vec![Stmt { kind: StmtKind::Expr(e.clone()), span: e.span }], span: e.span }, &[])
 }
 
-fn calls(e: &Expr, name: &str) -> bool {
-    let mut all = Vec::new();
-    collect_calls_expr(e, &mut all);
-    all.iter().any(|c| c == name || c.starts_with("::") && name.ends_with(c.as_str()))
+fn calls(e: &Expr, names: &[String]) -> bool {
+    count(e, names) > 0
 }
 
-fn value_of(s: &Stmt) -> Option<&Expr> {
+fn count(e: &Expr, names: &[String]) -> usize {
+    let mut all = Vec::new();
+    collect_calls_expr(e, &mut all);
+    all.iter().filter(|c| names.iter().any(|name| *c == name || c.starts_with("::") && name.ends_with(c.as_str()))).count()
+}
+
+/// How many levels of two calls each make as many calls as a round of `b` does.
+pub(super) fn levels(b: &Block, names: &[String]) -> u32 {
+    let most: usize = b.stmts.iter().map(|s| most_calls(s, names)).sum();
+    most.max(2).next_power_of_two().ilog2()
+}
+
+/// How many calls of `names` a statement makes at most, a loop counting as two rounds.
+fn most_calls(s: &Stmt, names: &[String]) -> usize {
+    let own: usize = crate::range::stmt_exprs(s).into_iter().map(|e| count(e, names)).sum();
+    let inner = blocks(s).into_iter().map(|b| b.stmts.iter().map(|s| most_calls(s, names)).sum()).max().unwrap_or(0);
+    if matches!(s.kind, StmtKind::While { .. }) { 2 * (own + inner) } else { own + inner }
+}
+
+fn blocks(s: &Stmt) -> Vec<&Block> {
+    match &s.kind {
+        StmtKind::If { then_block, else_block, .. } => std::iter::once(then_block).chain(else_block).collect(),
+        StmtKind::While { body, .. } | StmtKind::Block(body) => vec![body],
+        StmtKind::Match { arms, .. } => arms.iter().map(|a| &a.body).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The variables that `e` lends as `&mut`, `None` for anything else it lends.
+fn lent(e: &Expr) -> Vec<Option<String>> {
+    let own = if let ExprKind::Borrow(x, true) = &e.kind { Some(root_var(x).map(str::to_string)) } else { None };
+    own.into_iter().chain(e.children().into_iter().flat_map(lent)).collect()
+}
+
+fn lends(e: &Expr) -> bool {
+    !lent(e).is_empty()
+}
+
+fn has_block(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Value(_)) || e.children().into_iter().any(has_block)
+}
+
+/// Writes `n` for `&mut n`, where `n` has become a reference itself.
+fn pass_on(e: &mut Expr, n: &str) {
+    if matches!(&e.kind, ExprKind::Borrow(x, true) if matches!(&x.kind, ExprKind::Var(m) if m == n)) {
+        e.kind = ExprKind::Var(n.to_string());
+    }
+    e.children_mut().into_iter().for_each(|x| pass_on(x, n));
+}
+
+/// Groups of functions that call each other, or themselves: `next` says which
+/// ones each calls.
+fn rings(next: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut back = vec![Vec::new(); next.len()];
+    for (i, to) in next.iter().enumerate() {
+        to.iter().for_each(|j| back[*j].push(i));
+    }
+    let reach = |from: usize, next: &[Vec<usize>]| {
+        let mut seen = HashSet::new();
+        let mut todo = next[from].clone();
+        while let Some(i) = todo.pop() {
+            if seen.insert(i) {
+                todo.extend(&next[i]);
+            }
+        }
+        seen
+    };
+    let mut done = vec![false; next.len()];
+    let mut out = Vec::new();
+    for i in 0..next.len() {
+        // Most functions call only what is before them.
+        if done[i] || next[i].is_empty() || back[i].is_empty() {
+            continue;
+        }
+        let (to, from) = (reach(i, next), reach(i, &back));
+        let mut ring: Vec<usize> = to.intersection(&from).copied().collect();
+        ring.sort_unstable();
+        if ring.contains(&i) {
+            ring.iter().for_each(|j| done[*j] = true);
+            out.push(ring);
+        }
+    }
+    out
+}
+
+pub(super) fn value_of(s: &Stmt) -> Option<&Expr> {
     match &s.kind {
         StmtKind::Let { init: e, .. } | StmtKind::Return(Some(e)) | StmtKind::Give(e) | StmtKind::Expr(e) => Some(e),
         StmtKind::Assign { target, value } if matches!(target.kind, ExprKind::Var(_)) => Some(value),
@@ -329,10 +542,10 @@ fn with_value(s: &Stmt, v: Expr) -> Stmt {
     s
 }
 
-/// Where in `e` calls of `name` can become tasks: paths to two or more
+/// Where in `e` calls of `names` can become tasks: paths to two or more
 /// expressions that are evaluated one after the other, with nothing before or
 /// between them that could be noticed.
-fn point(e: &Expr, name: &str) -> Option<Vec<Vec<usize>>> {
+fn point(e: &Expr, names: &[String]) -> Option<Vec<Vec<usize>>> {
     let strict = match &e.kind {
         ExprKind::Binary(op, ..) => !matches!(op, BinOp::And | BinOp::Or),
         ExprKind::Check(..)
@@ -350,13 +563,13 @@ fn point(e: &Expr, name: &str) -> Option<Vec<Vec<usize>>> {
         return None;
     }
     let children = e.children();
-    let heavy: Vec<usize> = (0..children.len()).filter(|i| calls(children[*i], name)).collect();
+    let heavy: Vec<usize> = (0..children.len()).filter(|i| calls(children[*i], names)).collect();
     let last = *heavy.last()?;
     if (0..last).any(|i| !heavy.contains(&i) && !quiet(children[i])) {
         return None;
     }
     if heavy.len() == 1 {
-        let inner = point(children[last], name)?;
+        let inner = point(children[last], names)?;
         return Some(inner.into_iter().map(|p| [vec![last], p].concat()).collect());
     }
     let lent = |i: usize| if matches!(children[i].kind, ExprKind::Borrow(..)) { vec![i, 0] } else { vec![i] };

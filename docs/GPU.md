@@ -1,0 +1,106 @@
+# Recursion on the GPU
+
+`krait build f.kr --gpu fib,trees` runs the named functions on the Apple GPU when the
+rest of the program calls them. They stay ordinary Krait functions: no annotations, no other
+result, and the same errors.
+
+```krait
+enum Tree { Leaf(u64), Branch(Tree, Tree) }
+
+fn build(d: u32, x: u64) -> Tree {
+    if d == 0 { return Tree::Leaf(x); }
+    return Tree::Branch(build(d - 1, 2 * x), build(d - 1, 2 * x + 1));
+}
+fn sum(t: &Tree) -> u64 {
+    match t {
+        Tree::Leaf(x) => x,
+        Tree::Branch(a, b) => sum(&a) + sum(&b),
+    }
+}
+fn trees(d: u32) -> u64 { let t = build(d, 1); return sum(&t); }
+
+fn main() { println(trees(20)); }
+```
+
+This is separate from [`krait compute`](COMPUTE.md), which maps a function over an array.
+
+## What can run there
+
+A function named with `--gpu`, and all that it calls, may use integers of every size, `bool`,
+structs, tuples, arrays, enums, enums that contain themselves, `match`, loops, contracts, and
+functions that take `&mut`. Functions may call themselves and each other in any way.
+
+Not possible, and an error when building:
+
+- floating-point numbers, text, `Vec`, `Buffer`, closures, `dyn`, and effects such as printing;
+- `&mut` parameters of functions that call themselves;
+- arithmetic between a `u64` and a signed number;
+- anything but integers, `bool`, and structs and tuples of them as parameters and result of a
+  *named* function. Trees can be built and used on the GPU, but not passed to it.
+
+## Does it pay?
+
+M5 Max (18 cores), milliseconds, the fastest of four calls after the first, each function in a
+program of its own on the GPU; `benchmarks/gpu/recursion.kr`:
+
+| | one thread | `--parallel` | GPU |
+|---|---:|---:|---:|
+| `fib(44)` | 1671 | 121 | 121 |
+| `queens(15)`, a loop with calls in it | 804 | 822 | 91 |
+| `trees(22)`, 8 million nodes made and added up | 127 | 83 | 10 |
+| `longest(10^7)`, longest Collatz chain | 1462 | 113 | 57 |
+
+The first call takes 10 to 30 ms longer, or 0.1 to 0.2 s where macOS has not seen the
+program before: the shader is compiled then. The machine was in use, so take these as rough.
+
+It pays with many independent calls that each do some work, and a lot of work in all. It does not with a single
+chain of calls, where one GPU lane is far slower than a CPU. Three things keep that from
+costing much: every call starts on the CPU, and what is done after 32,768 steps (about a third of a
+millisecond) never goes to the GPU; a run that keeps too few lanes busy for 10 ms is given up;
+and only one thread at a time gets the GPU, the others compute for themselves.
+
+All functions named with `--gpu` share one shader, whose frames are as large as the largest
+needs. Naming only what pays keeps the others fast: with all four functions of the
+benchmark in one program, `fib(44)` takes 230 ms instead of 121.
+
+## How it works
+
+`src/gpu.rs` turns the functions into one state machine, in text that is both C and Metal
+(`runtime/gpu/`). Each GPU lane runs it with a stack of its own in memory.
+
+1. Data dependences show which calls do not need each other. These are *siblings*.
+2. A lane does the first sibling itself and keeps the others on its stack.
+3. When other lanes have nothing to do, or its stack is full, a lane turns its stack into
+   records: siblings that have not begun become tasks, and functions that wait for results
+   become continuations. The last result to arrive makes the continuation a task again.
+4. `total = total + f(..)` in a loop, with `+`, `|` or `^`, becomes one task for each round. Signed sums carry the sum of
+   sizes along, so an overflow in the serial order cannot be missed.
+
+Work is cut into epochs. Within one, no lane reads what another wrote, and none waits for
+another, because Metal promises neither order between threadgroups nor progress. Between
+epochs the finished work of all lanes becomes visible to all.
+
+The result of a GPU run is used only if all of it succeeded. When the program would trap, or
+space runs out, it is dropped and the normal version runs, which reports the error. The
+functions have no effects, so nobody can tell.
+
+## Settings
+
+| Variable | Meaning |
+|---|---|
+| `KRAIT_GPU` | `off`: the normal version. `host`: the same state machine on the CPU, for tests. `metal`: do not start on the CPU |
+| `KRAIT_GPU_REPORT=1` | print to stderr where each call ran, or why the GPU was left |
+| `KRAIT_GPU_LANES` | lanes, 16384 |
+| `KRAIT_GPU_STACK` | words of stack for each lane, 1024 |
+| `KRAIT_GPU_RECORDS` | tasks and continuations at a time, 524288 |
+| `KRAIT_GPU_HEAP_MB` | most memory for values such as trees, 512. It is freed when the call ends, not before |
+| `KRAIT_GPU_BUDGET`, `KRAIT_GPU_FIRST` | steps of a lane in one epoch, and on the CPU before the GPU is asked |
+
+On Linux the option builds, and calls run the state machine on the CPU for the first steps and
+then the normal version. There is no CUDA or Vulkan version.
+
+## Checks
+
+`tests/gpu/fuzz.py KRAIT [runs] [seed] [--metal]` makes random recursive programs and compares
+the machine, with limits so small that everything runs out, with the normal build and the
+interpreter. CI runs it on the host only. With `--metal` it uses the GPU of the Mac it runs on.

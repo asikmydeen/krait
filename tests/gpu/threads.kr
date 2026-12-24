@@ -1,0 +1,18 @@
+// Only one thread at a time gets the GPU; the others compute for themselves.
+fn fib(n: u32) -> i64 { if n < 2 { return n as i64; } return fib(n - 1) + fib(n - 2); }
+fn fill(b: &mut Buffer<i64>, n: u32) { for i in 0..20 { buffer_set(b, i, fib(n + i as u32 % 5)); } }
+fn main() {
+    let mut a = buffer_filled(20, 0);
+    let mut b = buffer_filled(20, 0);
+    {
+        let ra = &mut a;
+        let rb = &mut b;
+        let t1 = spawn(|| { fill(ra, 15); });
+        let t2 = spawn(|| { fill(rb, 20); });
+        join(t1);
+        join(t2);
+    }
+    let mut total = 0;
+    for i in 0..20 { total = total + buffer_get(a, i) * 3 + buffer_get(b, i); }
+    println(total);
+}

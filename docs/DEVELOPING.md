@@ -22,6 +22,7 @@ krait/
     share.rs            what a thread or parallel loop only reads
     interp.rs           tree-walking interpreter (reference semantics)
     cache.rs            compiled programs kept for `krait run`
+    gpu.rs              recursion as a state machine for the GPU
     codegen_c.rs        C11 backend, runtime, optimizations (memoize, parallel)
     fmt.rs              formatter (`krait fmt`)
     docgen.rs           Markdown docs from doc comments (`krait doc`)
@@ -485,6 +486,8 @@ diagnostics; targets.
 - **`tests/assert_fuzz.py`**: random functions and recursion with asserts, `/`, `%`
   and `decreases`. An assert that is called proved must hold for every input tried.
   It catches off-by-one mistakes planted in the kernel's rules for division.
+- **`tests/gpu/fuzz.py`**: random recursive programs run as the state machine for the GPU,
+  see [GPU.md](GPU.md).
 - **`tests/recursion/fuzz.py`**: random recursive programs. A `--parallel` build must
   print what the serial one prints, and stop at the same error.
 - **`tests/race_fuzz.py`**: random programs with threads or `--parallel` loops over

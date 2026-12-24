@@ -53,7 +53,7 @@ usage:
                     [--interp] [--stats]   (either one uses the interpreter)
   krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
-                    [--memoize] [--parallel] [--link <lib>]
+                    [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>]
                     [--lib]   (shared library with a C header and a Python module)
                     [--strict-exports]   (with --lib: every function must be exported)
                     [--target <triple>] [--static] [--require-proved]
@@ -165,7 +165,7 @@ fn main() -> ExitCode {
     }
 
     // Positional arguments only: skip flags and the values they consume.
-    let takes_value = ["-o", "--verify", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target", "--max-checks", "--out", "--allow-effects"];
+    let takes_value = ["-o", "--verify", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target", "--max-checks", "--out", "--allow-effects", "--gpu"];
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
@@ -569,7 +569,9 @@ fn main() -> ExitCode {
                 library: exports_c,
                 run: None,
                 tests: None,
+                gpu: flag_value(&args, "--gpu").map_or(Vec::new(), |v| v.split(',').map(|n| n.trim().to_string()).collect()),
             };
+            let on_gpu = !opts.gpu.is_empty();
             let c_src = match codegen_c::generate(&program, &checked, opts) {
                 Ok(src) => src,
                 Err(e) => {
@@ -608,6 +610,15 @@ fn main() -> ExitCode {
                 // Fast mode: signed overflow wraps instead of being undefined.
                 cmd.arg("-fwrapv");
             }
+            let apple = flag_value(&args, "--target").map_or(cfg!(target_os = "macos"), |t| t.contains("apple"));
+            let metal_path = format!("{}.metal.m", out_path);
+            if on_gpu && apple {
+                if let Err(e) = std::fs::write(&metal_path, include_str!("../runtime/gpu/metal.m")) {
+                    eprintln!("error: cannot write {}: {}", metal_path, e);
+                    return ExitCode::from(1);
+                }
+                cmd.args(["-fobjc-arc", &metal_path, "-framework", "Metal", "-framework", "Foundation"]);
+            }
             for f in extra.split_whitespace() {
                 cmd.arg(f);
             }
@@ -643,7 +654,11 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            match cmd.status() {
+            let status = cmd.status();
+            if on_gpu && apple && emit_c_path.is_none() {
+                let _ = std::fs::remove_file(&metal_path);
+            }
+            match status {
                 Ok(st) if st.success() => {
                     if emit_c_path.is_none() {
                         let _ = std::fs::remove_file(&c_path);

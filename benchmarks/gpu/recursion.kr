@@ -1,0 +1,65 @@
+// The same recursion on one CPU thread, on all of them, and on the GPU:
+// benchmarks/gpu/run.sh. Each line has the milliseconds of the first and of
+// the fastest of the later calls.
+enum Tree { Leaf(u64), Branch(Tree, Tree) }
+
+fn fib(n: u32) -> u64 { if n < 2 { return n as u64; } return fib(n - 1) + fib(n - 2); }
+
+fn place(n: u32, row: u32, cols: u32, left: u32, right: u32) -> u64 {
+    if row == n { return 1; }
+    let mut open = ((1 << n) - 1) as u32 & ((cols | left | right) ^ 4294967295);
+    let mut total: u64 = 0;
+    while open != 0 {
+        let bit = open & ((open ^ 4294967295) + 1);
+        open = open ^ bit;
+        total = total + place(n, row + 1, cols | bit, ((left | bit) << 1) as u32, (right | bit) >> 1);
+    }
+    return total;
+}
+fn queens(n: u32) -> u64 { return place(n, 0, 0, 0, 0); }
+
+fn build(d: u32, x: u64) -> Tree {
+    if d == 0 { return Tree::Leaf(x); }
+    return Tree::Branch(build(d - 1, (2 * x) % 1000003), build(d - 1, (2 * x + 1) % 1000003));
+}
+fn sum(t: &Tree) -> u64 {
+    match t {
+        Tree::Leaf(x) => { return x; }
+        Tree::Branch(a, b) => { return sum(&a) + sum(&b); }
+    }
+}
+fn trees(d: u32) -> u64 { let t = build(d, 1); return sum(&t); }
+
+fn collatz(n: u64) -> u32 {
+    let mut x = n;
+    let mut k: u32 = 0;
+    while x != 1 { if x % 2 == 0 { x = x / 2; } else { x = 3 * x + 1; } k = k + 1; }
+    return k;
+}
+fn longest(lo: u64, hi: u64) -> u32 {
+    if hi - lo == 1 { return collatz(lo); }
+    let mid = lo + (hi - lo) / 2;
+    return max(longest(lo, mid), longest(mid, hi));
+}
+
+fn run(which: i64) -> u64 {
+    if which == 0 { return fib(44); }
+    if which == 1 { return queens(15); }
+    if which == 2 { return trees(22); }
+    return longest(1, 10000000) as u64;
+}
+fn main() {
+    let names = ["fib(44)", "queens(15)", "trees(22)", "longest(10^7)"];
+    for i in 0..4 {
+        let mut first = 0;
+        let mut best = 1000000000;
+        let mut value: u64 = 0;
+        for k in 0..5 {
+            let t = monotonic_ms();
+            value = run(i);
+            let took = monotonic_ms() - t;
+            if k == 0 { first = took; } else { best = min(best, took); }
+        }
+        println(names[i], value, first, best);
+    }
+}

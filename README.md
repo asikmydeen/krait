@@ -73,7 +73,8 @@ cargo build --release
   ~1000+ random programs are fuzzed against each other.
 - **Optimizations**: bounds-check and overflow-check elimination from proved
   ranges; `--memoize` (purity-driven memoization of recursive functions) and
-  `--parallel` (automatic parallelization of provably independent loops) - the
+  `--parallel` (automatic parallelization of provably independent loops and
+  recursive calls), `--gpu f` (recursion on the Apple GPU, [docs/GPU.md](docs/GPU.md)) - the
   semantic optimizations a C compiler cannot do.
 - **Assurance**: static contract proving (interval analysis, loop invariants,
   modular preconditions, Fourier-Motzkin linear prover), `[proved: constant|

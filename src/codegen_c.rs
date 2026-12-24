@@ -7,11 +7,14 @@
 
 #[path = "fork.rs"]
 mod fork;
+#[path = "gpu.rs"]
+mod gpu;
 
 use crate::ast::*;
 use crate::check::{arith_result, Checked};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub struct COptions {
@@ -31,6 +34,8 @@ pub struct COptions {
     pub run: Option<bool>,
     /// Built for `krait test`: functions to run, each in its own process.
     pub tests: Option<Vec<String>>,
+    /// Functions whose calls may run on the GPU.
+    pub gpu: Vec<String>,
 }
 
 impl Default for COptions {
@@ -44,6 +49,7 @@ impl Default for COptions {
             library: None,
             run: None,
             tests: None,
+            gpu: Vec::new(),
         }
     }
 }
@@ -312,8 +318,13 @@ pub struct CGen<'a> {
     par_counter: usize,
     in_parallel_body: bool,
     /// Functions with a parallel version, and whether one is being generated.
-    forked: HashSet<String>,
+    forked: HashMap<String, Rc<Vec<String>>>,
     forking: bool,
+    /// Statements of the parallel version with the only recursive call on their
+    /// way through it, and whether one of them is being generated.
+    lone: HashSet<usize>,
+    alone: bool,
+    levels: u32,
     /// Strings, by address of the expression, that this statement can hand over
     /// instead of sharing: nothing reads them before they get a new value.
     takes: HashSet<usize>,
@@ -330,6 +341,9 @@ pub struct CGen<'a> {
     hidden: Vec<(usize, usize, String, String)>,
     /// Whether code of a task is being generated. It cannot leave the function.
     in_task: bool,
+    /// Functions that run on the GPU when called from outside `gpu_family`.
+    gpu: HashSet<String>,
+    gpu_family: HashSet<String>,
 }
 
 /// See `CGen::boxed`.
@@ -440,14 +454,19 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         workers: String::new(),
         par_counter: 0,
         in_parallel_body: false,
-        forked: HashSet::new(),
+        forked: HashMap::new(),
         forking: false,
+        lone: HashSet::new(),
+        alone: false,
+        levels: 1,
         takes: HashSet::new(),
         in_closure: false,
         kept: HashSet::new(),
         boxed: boxed_payloads(program, checked),
         hidden: Vec::new(),
         in_task: false,
+        gpu: HashSet::new(),
+        gpu_family: HashSet::new(),
     };
 
     // Enums become a tag enum plus a struct holding a union of payloads.
@@ -512,17 +531,23 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         v.sort();
     }
     gen.dyn_impls = gen.reg.dyn_impls.clone();
-    for item in &program.items {
-        if let Item::Fn(f) = item {
-            if gen.forks(f) {
-                gen.forked.insert(f.name.clone());
-            }
-        }
+    gen.forked = gen.families(program);
+    let mut on_gpu = None;
+    if !gen.opts.gpu.is_empty() {
+        let names = gen.opts.gpu.clone();
+        let made = gen.gpu(program, &names)?;
+        gen.gpu = names.into_iter().collect();
+        gen.gpu_family = made.family.clone();
+        on_gpu = Some(made);
     }
     for item in &program.items {
         if let Item::Fn(f) = item {
             gen.function(f)?;
-            if gen.forked.contains(&f.name) {
+            if let Some(family) = gen.forked.get(&f.name).cloned() {
+                let mut lone = HashSet::new();
+                gen.lone_calls(&f.body, &family, 0, &mut lone);
+                gen.lone = lone;
+                gen.levels = fork::levels(&f.body, &family);
                 gen.forking = true;
                 gen.function(f)?;
                 gen.forking = false;
@@ -539,7 +564,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     let own_stack = gen.opts.run.is_some() && !program.items.iter().any(|i| matches!(i, Item::Fn(f) if f.is_extern));
 
     let mut out = String::new();
-    out.push_str(&prelude(&gen.opts, gen.opts.parallel || program_uses_spawn(program), tasks));
+    out.push_str(&prelude(&gen.opts, gen.opts.parallel || on_gpu.is_some() || program_uses_spawn(program), tasks));
     out.push('\n');
     if tasks {
         out.push_str(&fork::runtime(own_stack));
@@ -567,6 +592,13 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     out.push('\n');
     out.push_str(&gen.workers);
     out.push('\n');
+    if let Some(g) = &on_gpu {
+        out.push_str(&g.source);
+        let kernels = include_str!("../runtime/gpu/kernels.metal");
+        let _ = writeln!(out, "#ifdef __APPLE__\nstatic const char kg_metal_source[] = {};\n#endif", c_string(&format!("{}{}", g.source, kernels)));
+        out.push_str(include_str!("../runtime/gpu/host.c"));
+        out.push_str(&g.wrappers);
+    }
     out.push_str(&gen.bodies);
     if let Some(exports) = &gen.opts.library {
         out.push_str(exports);
@@ -2471,7 +2503,9 @@ impl<'a> CGen<'a> {
         let mut body = String::new();
         let takes = self.takes_of(s);
         let takes = std::mem::replace(&mut self.takes, takes);
+        let alone = std::mem::replace(&mut self.alone, self.lone.contains(&(s as *const Stmt as usize)));
         let result = self.stmt_into_inner(s, &mut body);
+        self.alone = alone;
         self.takes = takes;
         let frame = self.hoist_stack.pop().unwrap();
         result?;

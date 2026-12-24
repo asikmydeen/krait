@@ -774,7 +774,8 @@ There are two, and they must agree:
 `krait build` accepts `--opt-level <0-3|s>`, `--native`, `--lto`,
 `--cc-flags "<flags>"` to tune the C compiler invocation, `--memoize` to cache
 pure, self-recursive functions, and `--parallel` to run independent loops on
-several threads (both described below).
+several threads (both described below). `--gpu` runs named functions on the
+GPU ([GPU.md](GPU.md)).
 
 By default both check contracts and array bounds at run time, and integer
 overflow is an error. Array bounds checks and integer overflow checks are
@@ -821,12 +822,31 @@ fn sum(t: &Tree) -> i64 {
 }
 ```
 
-A function qualifies when it has no effects and no `&mut` parameter, and calls
-itself at least twice where neither call needs the other's result: as operands
-of one operator (not `&&` or `||`), as arguments of one call or literal, or in
-`let`s that follow each other. The calls may only read storage that existed
-before them. A function that changes a shared buffer, or whose second call
-depends on the first, runs serially. So does everything in `--library` and
+A function qualifies when it has no effects and calls itself, directly or by way
+of other functions, at least twice where neither call needs the other's result:
+as operands of one operator (not `&&` or `||`), as arguments of one call or
+literal, or in `let`s and calls that follow each other. The calls may read
+storage that existed before them, and change what they get as `&mut` if it is a
+variable of numbers, `bool`, structs, arrays or enums that nothing beside the
+call uses:
+
+```krait
+fn count(t: &Tree, c: &mut Count) {
+    let mut l = Count { leaves: 0 };
+    let mut r = Count { leaves: 0 };
+    match t {
+        Tree::Leaf(v) => { c.leaves = c.leaves + 1; }
+        Tree::Branch(a, b) => {
+            count(&a, &mut l);      // side by side
+            count(&b, &mut r);
+            c.leaves = c.leaves + l.leaves + r.leaves;
+        }
+    }
+}
+```
+
+Two fields of one variable do not count as separate. A function that changes a
+shared buffer, or whose second call depends on the first, runs serially. So does everything in `--library` and
 `--memoize` builds.
 
 The result is that of the serial program. If several calls fail, the error

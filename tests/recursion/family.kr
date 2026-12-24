@@ -1,0 +1,85 @@
+// Functions that call each other, and calls that change variables of their own.
+enum Expr { Num(i64), Add(Expr, Expr), Mul(Expr, Expr), Group(Term) }
+enum Term { One(Expr), Two(Expr, Expr) }
+struct Count { nodes: i64, deepest: i64 }
+
+fn build(d: i64, s: i64) -> Expr {
+    if d == 0 { return Expr::Num(s % 10); }
+    if s % 3 == 0 { return Expr::Group(term(d - 1, s / 3)); }
+    if s % 3 == 1 { return Expr::Add(build(d - 1, s * 7 % 1009), build(d - 1, s * 5 % 1013)); }
+    return Expr::Mul(build(d - 1, s + 1), build(d - 1, s + 2));
+}
+fn term(d: i64, s: i64) -> Term {
+    if d == 0 { return Term::One(Expr::Num(s)); }
+    return Term::Two(build(d - 1, s + 4), build(d - 1, s * 3 % 1019));
+}
+fn value(e: &Expr) -> i64 {
+    match e {
+        Expr::Num(n) => n,
+        Expr::Add(a, b) => (value(&a) + value(&b)) % 1000003,
+        Expr::Mul(a, b) => value(&a) * value(&b) % 1000003,
+        Expr::Group(t) => total(&t),
+    }
+}
+fn total(t: &Term) -> i64 {
+    match t {
+        Term::One(e) => value(&e),
+        Term::Two(a, b) => max(value(&a), value(&b)) + 1,
+    }
+}
+fn count(e: &Expr, depth: i64, c: &mut Count) {
+    c.nodes = c.nodes + 1;
+    c.deepest = max(c.deepest, depth);
+    match e {
+        Expr::Num(n) => {}
+        Expr::Add(a, b) => { halves(&a, &b, depth, c); }
+        Expr::Mul(a, b) => { halves(&a, &b, depth, c); }
+        Expr::Group(t) => {
+            match t {
+                Term::One(e) => { count(&e, depth + 1, c); }
+                Term::Two(a, b) => { halves(&a, &b, depth, c); }
+            }
+        }
+    }
+}
+fn halves(a: &Expr, b: &Expr, depth: i64, c: &mut Count) {
+    let mut l = Count { nodes: 0, deepest: 0 };
+    let mut r = Count { nodes: 0, deepest: 0 };
+    count(a, depth + 1, &mut l);
+    count(b, depth + 1, &mut r);
+    c.nodes = c.nodes + l.nodes + r.nodes;
+    c.deepest = max(c.deepest, max(l.deepest, r.deepest));
+}
+// The second call needs what the first one changes.
+fn number(n: i64, next: &mut i64) -> i64 {
+    if n <= 0 {
+        next = next + 1;
+        return next;
+    }
+    let a = number(n - 1, next);
+    let b = number(n - 2, next);
+    return (a * 31 + b) % 1000003;
+}
+// Each call has a field for itself; a third reads both.
+fn walk(n: i64, out: &mut i64) -> i64 {
+    if n <= 1 { out = out + n; return 1; }
+    let mut left = 0;
+    let mut right = n;
+    let mut both = (0, 0);
+    let steps = walk(n - 1, &mut left) + walk(n - 2, &mut right);
+    let more = walk(n - 3, &mut both.0);
+    let last = walk(n - 4, &mut both.1);
+    out = (out * 3 + left * 5 + right * 7 + both.0 + both.1) % 1000003;
+    return steps + more + last;
+}
+fn main() {
+    let e = build(20, 1);
+    println(value(&e));
+    let mut c = Count { nodes: 0, deepest: 0 };
+    count(&e, 0, &mut c);
+    println(c.nodes, c.deepest);
+    let mut n = 0;
+    println(number(22, &mut n), n);
+    let mut o = 1;
+    println(walk(24, &mut o), o);
+}

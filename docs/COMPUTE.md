@@ -129,5 +129,5 @@ each map or zip leaf fits the requested grain. Host reductions split on
 whole blocks and join before the offset pass. Auto placement still honors
 its thresholds. This mode cannot be combined with `--adaptive`. See the
 [CPU scheduler measurements](CPU_POOL.md#scheduler-comparison) before
-choosing a grain. Ordinary recursive Krait functions still require their
-own lowering and independence checks.
+choosing a grain. Ordinary recursive Krait functions are built with
+`krait build --parallel` for the CPU and [`--gpu`](GPU.md) for the GPU.

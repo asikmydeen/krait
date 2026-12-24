@@ -17,7 +17,7 @@ krait new <dir>                       create a package (krait.toml + src/main.kr
 krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]
 krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
                   [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"]
-                  [--memoize] [--parallel] [--link <lib>]
+                  [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>]
                   [--target <triple>] [--static] [--require-proved]
 krait check [<file.kr>] [--json] [--require-proved] [--require-contracts] [--no-traps] [--allow-effects <list>]
 krait audit [<file.kr>] [--json]
@@ -112,7 +112,7 @@ The cache is `~/Library/Caches/krait` on macOS and `~/.cache/krait` elsewhere
 directory. It keeps the 200 most recently used programs, and deleting it is
 always safe.
 
-### `krait build [<file.kr>] [-o <output>] [--emit-c <path>] [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"] [--no-check] [--memoize] [--parallel] [--link <lib>] [--target <triple>] [--static] [--json]`
+### `krait build [<file.kr>] [-o <output>] [--emit-c <path>] [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"] [--no-check] [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>] [--target <triple>] [--static] [--json]`
 
 Generates C11, compiles it with the C compiler and links a native executable.
 Prints `built <output>` on success. Default output name is the source file stem.
@@ -127,7 +127,8 @@ Prints `built <output>` on success. Default output name is the source file stem.
 | `--cc-flags "<flags>"` | extra flags, split on whitespace |
 | `--no-check` | remove bounds, overflow and contract checks and add `-fwrapv` (overflow wraps; division by zero is still checked). Out-of-bounds access becomes undefined behaviour. |
 | `--memoize` | cache pure, self-recursive, integer-parameter functions (purity is provable because Krait has no global mutable state) |
-| `--parallel` | run provably independent `while` loops on several threads (count from `KRAIT_THREADS`, default online CPUs, max 64; loops under 64 iterations run serially) |
+| `--parallel` | run provably independent `while` loops and recursive calls on several threads (count from `KRAIT_THREADS`, default online CPUs, max 64; loops under 64 iterations run serially) |
+| `--gpu <fn,fn>` | run these functions, recursion included, on the Apple GPU when they have enough to do; see [GPU.md](GPU.md) |
 | `--lib` | build a shared library with a C header and a Python module instead of a program; see [INTEROP.md](INTEROP.md) |
 | `--strict-exports` | with `--lib`: fail when a function of the file cannot be exported |
 | `--link <lib>` | add `-l<lib>` (repeatable); `[link] libs` in `krait.toml` adds more |

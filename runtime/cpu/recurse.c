@@ -50,6 +50,7 @@ static void krait_group_run(kr_scope *s, void *arg) {
 }
 
 // When the first call that is still on its way down began, on this thread.
+// 0 once one has returned: what comes next has not run for any time yet.
 static _Thread_local uint64_t krait_began;
 
 static void krait_fork(kr_scope *s, int depth, int n, const krait_job *run, void *const *arg) {
@@ -58,10 +59,11 @@ static void krait_fork(kr_scope *s, int depth, int n, const krait_job *run, void
         krait_group_run(s, &g);
         return;
     }
-    if (depth == 1) krait_began = krait_ticks();
+    if (!krait_began) krait_began = krait_ticks();
     uint64_t began = krait_began;
     for (int i = 0; i < n; ++i) {
         run[i](NULL, depth, arg[i]);
+        krait_began = 0;
         if (i + 1 == n) return;
         uint64_t now = krait_ticks();
         uint64_t size = (now - began) / krait_ticks_unit();

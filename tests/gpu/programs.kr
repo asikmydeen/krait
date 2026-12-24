@@ -1,0 +1,103 @@
+enum Tree { Leaf(u64), Branch(Tree, Tree) }
+struct Range { lo: i64, hi: i64 }
+enum Step { Up(i64), Down(i64), Stop }
+
+fn build(d: u32, x: u64) -> Tree {
+    if d == 0 { return Tree::Leaf(x); }
+    return Tree::Branch(build(d - 1, 2 * x), build(d - 1, 2 * x + 1));
+}
+fn sum(t: &Tree) -> u64 {
+    match t {
+        Tree::Leaf(x) => { return x; }
+        Tree::Branch(a, b) => { return sum(&a) + sum(&b); }
+    }
+}
+fn trees(d: u32) -> u64 { let t = build(d, 1); return sum(&t); }
+
+fn span(r: Range) -> Range {
+    if r.hi - r.lo < 4 {
+        let mut a = [r.lo, r.hi, r.lo * r.hi, 7];
+        let mut i = 0;
+        while i < 4 { if a[i] < 0 { a[i] = 0 - a[i]; } i = i + 1; }
+        return Range { lo: min(a[0], a[2]), hi: max(a[1], a[3]) };
+    }
+    let mid = r.lo + (r.hi - r.lo) / 2;
+    let a = span(Range { lo: r.lo, hi: mid });
+    let b = span(Range { lo: mid, hi: r.hi });
+    return Range { lo: min(a.lo, b.lo), hi: max(a.hi, b.hi) };
+}
+
+fn even(n: u32) -> bool { if n == 0 { return true; } return odd(n - 1); }
+fn odd(n: u32) -> bool { if n == 0 { return false; } return even(n - 1); }
+
+fn step(n: i64) -> Step {
+    if n % 3 == 0 { return Step::Up(n / 3); }
+    if n % 3 == 1 { return Step::Down(n - 1); }
+    return Step::Stop;
+}
+fn walk(n: i64) -> i64 {
+    if n <= 0 { return 1; }
+    let r = match step(n) {
+        Step::Up(k) => walk(k) + 1,
+        Step::Down(k) => { let a = walk(k / 2); let b = walk(k / 3); a * 2 - b }
+        Step::Stop => 0 - n,
+    };
+    return r;
+}
+fn ack(m: u32, n: u32) -> u32 {
+    if m == 0 { return n + 1; }
+    if n == 0 { return ack(m - 1, 1); }
+    return ack(m - 1, ack(m, n - 1));
+}
+// A loop that adds up calls, and one that has to wait for each.
+fn ways(n: u32, row: u32, cols: u32, left: u32, right: u32) -> u64 {
+    if row == n { return 1; }
+    let mut open = ((1 << n) - 1) as u32 & ((cols | left | right) ^ 4294967295);
+    let mut total: u64 = 0;
+    while open != 0 {
+        let bit = open & ((open ^ 4294967295) + 1);
+        open = open ^ bit;
+        total = total + ways(n, row + 1, cols | bit, ((left | bit) << 1) as u32, (right | bit) >> 1);
+    }
+    return total;
+}
+fn chain(n: i64, s: i64) -> i64 {
+    let mut x = s;
+    let mut i = 1;
+    while i <= n && x != 77 {
+        x = (chain(n - i - 1, x * 3 % 1009) - x) % 1009;
+        i = i + 1;
+        if x % 13 == 5 { break; }
+    }
+    return x;
+}
+// The sum must fit in `i8` after each round.
+fn swing(n: i8) -> i8 {
+    if n == 0 { return 0; }
+    let mut total: i8 = 0;
+    let mut i: i8 = 1;
+    while i <= 2 { total = total + (swing(n - 1) + i) % 40; i = i + 1; }
+    return total;
+}
+fn bump(x: &mut i64, by: i64) { x = x + by; }
+fn lent(n: i64) -> i64
+    requires { n >= 0 }
+    ensures { result >= n }
+    decreases { n }
+{
+    let mut x = n;
+    if n > 1 { bump(&mut x, lent(n - 1)); bump(&mut x, lent(n - 2)); }
+    return x;
+}
+fn low(n: u32) -> bool { return n == 0 || low(n - 1) && !high(n - 1); }
+fn high(n: u32) -> bool { return n != 0 && (high(n - 1) || low(n / 2)); }
+fn deep(n: i64) -> i64 { if n == 0 { return 0; } return deep(n - 1) + 1; }
+
+fn main() {
+    println(trees(3), trees(16));
+    let r = span(Range { lo: -100000, hi: 1000003 });
+    println(r.lo, r.hi);
+    println(even(2001), walk(729000000001), ack(2, 40));
+    println(ways(8, 0, 0, 0, 0), chain(14, 5), swing(9), lent(22));
+    println(low(12), high(17), deep(60000));
+}

@@ -1,0 +1,3 @@
+// The error, and what was printed before it, are those of the normal version.
+fn grow(n: u32) -> u32 { if n == 0 { return 0; } return grow(n - 1) + 100000000; }
+fn main() { println(grow(40)); println(grow(50)); }
