@@ -2,6 +2,7 @@ bitwise_float E_CHECK
 borrow_conflict E_BORROW
 borrow_conflict2 E_BORROW E_IMMUTABLE
 buffer_seed_range E_LITERAL_RANGE
+closure_copy E_IMMUTABLE
 closure_escapes_borrow E_BORROW
 closure_returns_reference E_CHECK
 code_from_names E_ARITY E_TYPE_MISMATCH E_UNKNOWN_NAME

@@ -92,8 +92,39 @@ impl FnCtx<'_> {
         known.into_iter().find(|(path, _)| base.ends_with(path)).map_or("", |(_, kind)| kind)
     }
 
+    /// `name` is written to at `span`. A closure has a copy of a number from outside,
+    /// which nobody looks at after the call.
+    pub(super) fn write_from_closure(&mut self, name: &str, span: Span) {
+        let Some(home) = self.scopes.iter().rposition(|s| s.contains_key(name)) else { return };
+        let t = &self.scopes[home][name].ty;
+        let closures: Vec<Span> = self.around.iter().filter(|(outside, _)| home < *outside).map(|(_, at)| *at).collect();
+        if !closures.is_empty() && is_copy(t) && !matches!(t, Type::Ref(..)) {
+            let msg = format!(
+                "cannot mutate `{0}` in this closure: it has a copy, and the change would be lost; lend `{0}` in a block around the closure, `{{ let r = &mut {0}; ... }}`, and change `r` in it",
+                name
+            );
+            // Some writes are looked at twice.
+            if !self.errors.iter().any(|e| e.span == span && e.msg == msg) {
+                self.err(span, msg);
+            }
+        }
+        for at in closures {
+            self.writes.entry(at).or_default().push(name.to_string());
+        }
+    }
+
     /// `name` is used at `span`, after its value went elsewhere at `at`.
     pub(super) fn moved_value(&mut self, name: &str, t: &Type, at: Span, span: Span) {
+        if let Some(writes) = self.writes.get(&at) {
+            let place = format!("at line {}, column {}", at.line, at.col);
+            let msg = if let Type::Ref(..) = t {
+                format!("use of moved value `{}`; the thread {} writes to it: give each thread a variable of its own, and put the results together after `join`", name, place)
+            } else {
+                let borrow = if writes.iter().any(|n| n == name) { "&mut " } else { "&" };
+                format!("use of moved value `{0}`; the closure {1} took it: lend it in a block around the closure, `{{ let r = {2}{0}; ... }}`, and use `r` in it", name, place, borrow)
+            };
+            return self.err(span, msg);
+        }
         // The clone of a `Vec` has the same elements, so it is no way out.
         let copy = if self.holds_storage(t) { String::new() } else { format!(", or give away `{}.clone()`", name) };
         self.err(

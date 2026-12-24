@@ -215,6 +215,11 @@ struct FnCtx<'a> {
     spawn_joined: bool,
     /// Every closure that is a value, with the types it captures.
     closures: Vec<(Type, Vec<Type>)>,
+    /// The closures around what is being checked, outermost first: how many scopes are
+    /// outside of each, and where it is.
+    around: Vec<(usize, Span)>,
+    /// Where each closure is, with what it writes to that is declared outside of it.
+    writes: HashMap<Span, Vec<String>>,
     thread_values: Vec<ThreadValue>,
     thread_reads: Vec<(usize, String)>,
     /// Per enclosing loop: scopes at each `break`, then at each `continue`.
@@ -532,13 +537,22 @@ impl<'a> FnCtx<'a> {
 
     fn check_read(&mut self, name: &str, span: Span) {
         if self.active_borrow(name) == Some(true) {
-            self.err(span, format!("cannot use `{}` while it is mutably borrowed", name));
+            self.err(span, format!("cannot use `{}` while it is mutably borrowed{}", name, self.borrow_end(name)));
         }
     }
 
     fn check_write(&mut self, name: &str, span: Span) {
         if self.active_borrow(name).is_some() {
-            self.err(span, format!("cannot modify `{}` while it is borrowed", name));
+            self.err(span, format!("cannot modify `{}` while it is borrowed{}", name, self.borrow_end(name)));
+        }
+        self.write_from_closure(name, span);
+    }
+
+    /// Says how a borrow ends that does not end with its last use.
+    fn borrow_end(&self, name: &str) -> &'static str {
+        match self.borrows.iter().find(|b| b.root == name) {
+            Some(b) if b.ref_var.is_none() => "; a closure or a struct has the borrow until their block ends, so put `{ }` around them and the borrow",
+            _ => "",
         }
     }
 
@@ -1342,8 +1356,9 @@ impl<'a> FnCtx<'a> {
                 let t = if t == Type::IntLit { Type::I64 } else { t };
                 Type::Array(Box::new(t), *n)
             }
-            ExprKind::Borrow(_, _) => {
-                self.err(e.span, "a borrow can only be passed directly as a function argument".to_string());
+            ExprKind::Borrow(place, mutable) => {
+                let borrow = format!("{}{}", if *mutable { "&mut " } else { "&" }, expr_source(place));
+                self.err(e.span, format!("a borrow can only be an argument, a field, or the value of a `let`; write `let r = {};`, and use `r`", borrow));
                 Type::Never
             }
             ExprKind::MethodCall(base, method, args) => self.method_call(base, method, args, e.span),
@@ -1351,6 +1366,8 @@ impl<'a> FnCtx<'a> {
                 if self.has_ref(&cl.ret) {
                     self.err(cl.span, "a closure cannot return a reference (or a struct that holds one)".to_string());
                 }
+                self.around.push((self.scopes.len(), e.span));
+                self.writes.entry(e.span).or_default();
                 self.push_scope();
                 for (pname, pty) in &cl.params {
                     self.declare(pname, pty.clone(), false, e.span);
@@ -1364,6 +1381,7 @@ impl<'a> FnCtx<'a> {
                 self.ret = saved_ret;
                 self.in_loop = saved_loop;
                 self.pop_scope();
+                self.around.pop();
                 let sig = Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()));
                 let frees = crate::ast::free_vars(&cl.body, &cl.params);
                 let captured = frees.iter().filter_map(|n| self.lookup(n)).map(|v| v.ty.clone()).collect();
@@ -3744,6 +3762,8 @@ pub fn check(
                 in_loop: 0,
                 spawn_joined: false,
                 closures: Vec::new(),
+                around: Vec::new(),
+                writes: HashMap::new(),
                 thread_values: Vec::new(),
                 thread_reads: Vec::new(),
                 loop_exits: Vec::new(),

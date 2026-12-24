@@ -559,8 +559,24 @@ fn main() {
 }
 ```
 
-Closures capture by value at creation and are `Copy`; a captured variable is a
-snapshot, so assignments inside the closure do not escape it.
+Closures capture by value at creation and are `Copy`. What a closure would write to a
+number from outside is lost, so the compiler refuses it. Lend the variable instead, in a
+block that ends the borrow:
+
+```krait
+fn each(xs: &[i64; 3], f: fn(i64)) {
+    for x in xs { f(x); }
+}
+
+fn main() {
+    let mut total = 0;
+    {
+        let sum = &mut total;
+        each(&[1, 2, 3], |x: i64| { sum += x; });
+    }
+    println(total);
+}
+```
 
 The name of a function works as a value too:
 

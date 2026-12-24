@@ -49,6 +49,18 @@ fn main() {
 }
 ```
 
+A closure has a copy of a number from outside, so it cannot change it. Lend it: put
+`let r = &mut n;` and the closure in a block of their own, and write to `r`.
+
+```krait error E_IMMUTABLE
+fn main() {
+    let mut n = 0;
+    let add = |x: i64| { n += x; };
+    add(2);
+    println(n);
+}
+```
+
 ## E_TYPE_MISMATCH
 
 The message has both types. For text, `str` is a view and `String` owns:

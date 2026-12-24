@@ -1,0 +1,21 @@
+// A closure has its own copy of a number, so each of these would be lost: before, the
+// first printed 0.
+fn each(f: fn(i64)) {
+    f(1);
+    f(2);
+}
+
+fn bump(n: &mut i64) {
+    n += 1;
+}
+
+fn main() {
+    let mut total = 0;
+    each(|x: i64| { total += x; });
+    let mut seen = [false; 3];
+    each(|x: i64| { seen[x] = true; });
+    let mut calls = 0;
+    let t = spawn(|| { bump(&mut calls); });
+    join(t);
+    println(total, seen[1], calls);
+}

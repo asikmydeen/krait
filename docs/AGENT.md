@@ -122,6 +122,8 @@ fn main() -> Result<(), String> {
   a hash needs a mask: `(h * 31) & 0xFFFFFFFF`.
 - `v[i]` is a copy; change it in place: `v[i].x = 1`, `f(&mut v[i])`. `v.clone()` shares its
   elements, `v.slice(0, v.len())` copies them. References cannot be returned, or kept in a `Vec`.
+- A closure takes what it uses, and copies numbers. To use a value again later, or to change
+  one, lend it in a block: `{ let r = &mut sum; each(&v, |x: i64| { r += x; }); }`.
 - An array has a fixed length: `let mut a = [0; 8];`, `len(a)`, `&[i64; 8]` as a parameter.
 - None of these: `pub`, macros, attributes, lifetimes, `Self`, `usize`, `char`, slices,
   iterators, shadowing in a block, `mut` parameters, functions in functions, global variables.

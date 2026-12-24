@@ -429,8 +429,11 @@ fn main() {
 - `fn(A, B) -> C` is a function type; `|x: i64, y: i64| -> i64 { ... }` is a
   closure. A missing `-> T` means the closure returns `()`.
 - Closures capture the variables they use **by value** at creation (non-Copy
-  captures move). A captured variable is a copy: assignments inside the closure
-  do not update the original.
+  captures move). A number, or anything else that is Copy, is a copy in there, and each
+  call starts from it again. A write to one would be lost, so it is an error
+  (`E_IMMUTABLE`). To change a variable from outside, capture a reference:
+  `let r = &mut total;` before the closure, and `r += x;` in it. That borrow lasts to the
+  end of its block.
 - Closure parameters must be annotated.
 - The name of a function, builtin or generic function is a value too:
   `apply(double, 5)`, `map_err(r, describe)`. It is a closure that calls the

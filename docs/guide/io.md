@@ -47,6 +47,8 @@ fn main() -> i64 {
 
 - `fn main() -> Result<(), String>` prints an `Err` to stderr and exits with 1.
 - Nothing else writes to stderr, except run-time errors.
-- A thread: `let t = spawn(|| { ... }); join(t);`. It gives results through a `&mut`.
+- A thread, `let t = spawn(|| { ... }); join(t);`, takes what it uses. Lend it that in a
+  block: `{ let r = &mut sum; let t = spawn(|| { r = 42; }); join(t); }`, then read `sum`.
+  What it only reads: `let r = &text;`.
 - Flat JSON objects: `std::json::parse(text: str)`, then `.get("name") -> String`.
 - Python and Node as processes: `std::py::run(code: str) -> String`, `std::node::run`.
