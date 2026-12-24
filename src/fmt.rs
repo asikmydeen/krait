@@ -102,27 +102,24 @@ impl Formatter {
         }
     }
 
+    /// The line of the `}` after the fields or variants that start on line `from`.
+    fn members_end(&self, from: usize) -> usize {
+        let ends = |l: &String| l.split("//").next().is_some_and(|code| code.contains('}'));
+        self.source.iter().skip(from - 1).position(ends).map_or(from, |i| from + i)
+    }
+
     /// Emits the comments above the field or variant `name`, which is on line
-    /// `from` or later. Returns its line.
-    fn member(&mut self, from: usize, name: &str) -> usize {
+    /// `from` or later, and not after `end`. Returns its line.
+    fn member(&mut self, from: usize, end: usize, name: &str) -> usize {
         let is_it = |l: &String| {
             let rest = l.trim_start().strip_prefix(name);
             rest.is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
         };
-        let found = self.source.iter().skip(from).position(is_it).map(|i| from + i + 1);
+        let found = self.source.iter().take(end).skip(from).position(is_it).map(|i| from + i + 1);
         if let Some(line) = found {
             self.flush_comments(line);
         }
         found.unwrap_or(from)
-    }
-
-    /// Emits the comments between the last member, on line `from`, and the `}`.
-    fn last_comments(&mut self, from: usize) {
-        let end = self.source.iter().skip(from).position(|l| l.trim_start().starts_with('}'));
-        let blank_or_comment = |l: &String| l.trim().is_empty() || l.trim_start().starts_with("//");
-        if let Some(n) = end.filter(|n| self.source[from..from + n].iter().all(blank_or_comment)) {
-            self.flush_comments(from + n + 1);
-        }
     }
 
     fn item(&mut self, item: &Item) {
@@ -143,12 +140,12 @@ impl Formatter {
                 let kind = if s.is_extern { "extern struct" } else { "struct" };
                 self.line(&format!("{} {}{} {{", kind, s.name, params));
                 self.indent += 1;
-                let mut at = s.span.line;
+                let (mut at, end) = (s.span.line, self.members_end(s.span.line));
                 for (name, ty) in &s.fields {
-                    at = self.member(at, name);
+                    at = self.member(at, end, name);
                     self.line(&format!("{}: {},", name, ty));
                 }
-                self.last_comments(at);
+                self.flush_comments(end);
                 self.indent -= 1;
                 self.line("}");
             }
@@ -157,9 +154,9 @@ impl Formatter {
                 let params = if e.type_params.is_empty() { String::new() } else { format!("<{}>", e.type_params.join(", ")) };
                 self.line(&format!("enum {}{} {{", e.name, params));
                 self.indent += 1;
-                let mut at = e.span.line;
+                let (mut at, end) = (e.span.line, self.members_end(e.span.line));
                 for (name, payload) in &e.variants {
-                    at = self.member(at, name);
+                    at = self.member(at, end, name);
                     if payload.is_empty() {
                         self.line(&format!("{},", name));
                     } else {
@@ -167,7 +164,7 @@ impl Formatter {
                         self.line(&format!("{}({}),", name, ps.join(", ")));
                     }
                 }
-                self.last_comments(at);
+                self.flush_comments(end);
                 self.indent -= 1;
                 self.line("}");
             }

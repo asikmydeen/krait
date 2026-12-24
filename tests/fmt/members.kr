@@ -17,3 +17,7 @@ enum E {
     B(i64),
 }
 
+/// Not about the `b` of One.
+fn f() {
+    b = 1;
+}
