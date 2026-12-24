@@ -70,7 +70,7 @@ pub fn did_you_mean(name: &str, known: &[(String, String)]) -> String {
 }
 
 const BYTES: &str = "write `for i in 0..s.len() { ... s.byte(i) ... }`, which goes over the bytes";
-const LOOP: &str = "write `for x in v { ... }`, or `for i in 0..len(v) { ... v[i] ... }`";
+const LOOP: &str = "write `for x in &v { ... }`, or `for i in 0..len(v) { ... v[i] ... }`";
 const MATCH_MAYBE: &str = "write `match m { std::result::Maybe::Yes(x) => ..., std::result::Maybe::No => ... }`";
 const MATCH_RESULT: &str = "write `match r { std::result::Result::Ok(x) => ..., std::result::Result::Err(e) => ... }`";
 const MAP: &str = "write `std::map::new()`, a map from `String` to `i64`";

@@ -35,7 +35,7 @@ struct Vec<T> {
 ```
 
 `Vec` supports indexing (`v[i]` reads, `v[i] = x` writes), `len(v)` (the logical
-length), and `for x in v` (iterates and moves the vector). An index must be below
+length), and `for x in v` (iterates and moves the vector; `for x in &v` keeps it). An index must be below
 the length, whatever the capacity; otherwise the program stops with a run-time
 error.
 

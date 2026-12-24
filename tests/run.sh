@@ -1008,6 +1008,7 @@ policy() { # file, flags...: codes with line and function, then the exit code
 }
 check "no traps: division" "E_UNPROVED_TRAP 1 E_UNPROVED_TRAP 1 1" "$(policy divides.kr --no-traps)"
 check "no traps: proved" "0" "$(policy total.kr --no-traps --require-proved --require-contracts --allow-effects print)"
+check "no traps: negative numbers" "0" "$(policy negative.kr --no-traps)"
 check "missing contracts" "E_MISSING_CONTRACT 3 E_MISSING_CONTRACT 7 1" "$(policy effects.kr --require-contracts)"
 check "effects" "E_EFFECT 11 E_EFFECT 3 1" "$(policy effects.kr --allow-effects print)"
 check "effects allowed" "0" "$(policy effects.kr --allow-effects print,files,env)"

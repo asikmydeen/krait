@@ -1,0 +1,6 @@
+// A negative number is written, not computed.
+fn low() -> i8 { -128 }
+
+fn main() {
+    println(low(), -9223372036854775808, 3 * -2);
+}

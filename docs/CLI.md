@@ -186,7 +186,7 @@ that a contract says what you meant. See `krait audit`.
 With `--json`, each diagnostic is one JSON object on stdout:
 
 ```json
-{"file":"tests/fail/move_error.kr","line":6,"col":13,"phase":"check","code":"E_MOVED_VALUE","message":"use of moved value `a`"}
+{"file":"tests/fail/move_error.kr","line":6,"col":13,"phase":"check","code":"E_MOVED_VALUE","message":"use of moved value `a`; it was given away at line 5, column 13: lend it there with `&a`, or give away `a.clone()`","hint":"it was given away at line 5, column 13: lend it there with `&a`, or give away `a.clone()`"}
 ```
 
 After success, or when only a flag above was broken, the last line is a summary:

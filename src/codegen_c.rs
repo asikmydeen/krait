@@ -3442,6 +3442,9 @@ impl<'a> CGen<'a> {
             }
             ExprKind::Unary(op, inner) => match op {
                 UnOp::Neg => {
+                    if let (ExprKind::Int(n), false) = (&inner.kind, t.is_float()) {
+                        return Ok(format!("INT64_C(-{})", n));
+                    }
                     let c = self.expr(inner, Some(&t))?;
                     if t.is_float() {
                         format!("(-({}))", c)

@@ -514,6 +514,13 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text('fn f(x: u32) -> u32 {\nreturn if x < 3 { 1 };\n}\n')
     p = subprocess.run([compiler, 'compute', path, '--map', 'f', '--eval', '1'], capture_output=True, timeout=60)
     assert p.returncode == 1 and b':2:8: an `if` used as a value needs an `else`; add `else { ... }`' in p.stderr, p.stderr
+    # A number for --eval can be hexadecimal.
+    path.write_text('fn f(x: u32) -> u32 { return x >> 4; }')
+    assert run(compiler, 'compute', path, '--map', 'f', '--eval', '0xFFFFFFFF').split() == [b'268435455']
+    for text in ('0x1FFFFFFFF', '4294967296', '0x', 'ten'):
+        p = subprocess.run([compiler, 'compute', path, '--map', 'f', '--eval', text], capture_output=True, timeout=60)
+        want = f'compute: `--eval` needs a number in 0..={MAX}, such as `255` or `0xFF`, not `{text}`\n'
+        assert (p.returncode, p.stderr.decode()) == (1, want), p.stderr
     path.write_text(chain(32, 'next(x)'))
     refused(path, 'f', 'line 32: the call of `c32` is inside 32 other calls; merge some of these functions')
     path.write_text(chain(14, 'next(x) ^ next(x)'))

@@ -641,7 +641,8 @@ fn sum_to(n: i64) -> i64
 ```krait
 for i in 0..n { ... }      // i = 0, 1, ..., n-1
 for i in 0..=n { ... }     // i = 0, 1, ..., n (inclusive)
-for x in array { ... }     // each element, in order (arrays and Vec)
+for x in array { ... }     // each element, in order (arrays and Vec); moves it
+for x in &array { ... }    // the same, and it stays usable
 ```
 
 Both are desugared into a block and a `while` loop, so `break` and `continue`

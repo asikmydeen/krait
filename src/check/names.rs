@@ -92,6 +92,16 @@ impl FnCtx<'_> {
         known.into_iter().find(|(path, _)| base.ends_with(path)).map_or("", |(_, kind)| kind)
     }
 
+    /// `name` is used at `span`, after its value went elsewhere at `at`.
+    pub(super) fn moved_value(&mut self, name: &str, t: &Type, at: Span, span: Span) {
+        // The clone of a `Vec` has the same elements, so it is no way out.
+        let copy = if self.holds_storage(t) { String::new() } else { format!(", or give away `{}.clone()`", name) };
+        self.err(
+            span,
+            format!("use of moved value `{}`; it was given away at line {}, column {}: lend it there with `&{}`{}", name, at.line, at.col, name, copy),
+        );
+    }
+
     pub(super) fn unknown_variable(&mut self, name: &str, span: Span) {
         let hint = elsewhere("fn", name).map(|h| format!("; {}", h)).unwrap_or_default();
         self.err(span, format!("unknown variable `{}`{}", name, hint));
@@ -179,7 +189,7 @@ impl FnCtx<'_> {
                 Type::Fn(..) => "call it".to_string(),
                 _ if text == "std::vec::Vec<String>" => format!("write `{}.join(\", \")`", value),
                 Type::App(..) => format!("write `for i in 0..buffer_len({}) {{ println(buffer_get({}, i)); }}`", value, value),
-                _ if text.starts_with("std::vec::Vec<") => format!("write `for x in {} {{ println(x); }}`", value),
+                _ if text.starts_with("std::vec::Vec<") => format!("write `for x in &{} {{ println(x); }}`", value),
                 _ => "print the parts that have no `Vec` in them".to_string(),
             };
             self.err(a.span, format!("`{}` cannot show a `{}`; {}", name, text, hint));

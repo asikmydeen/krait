@@ -542,16 +542,26 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                     '>' => Tok::Gt,
                     '.' => Tok::Dot,
                     other => {
-                        let hint = match other {
-                            '#' => "; leave out attributes such as `#[derive(Clone)]`",
-                            '\'' => "; write `97` or `\"a\"` for a character, and leave out lifetimes",
-                            _ => "",
+                        // `'a'` and `'\n'` are one mistake each, not one for each quote.
+                        let quoted = match (other, chars.get(i + 1), chars.get(i + 2), chars.get(i + 3)) {
+                            ('\'', Some('\\'), Some(c), Some('\'')) => Some((format!("\\{}", c), "nrt0".find(*c).map_or(*c, |at| b"\n\r\t\0"[at] as char), 4)),
+                            ('\'', Some(c), Some('\''), _) => Some((c.to_string(), *c, 3)),
+                            _ => None,
+                        };
+                        let hint = match (&quoted, other) {
+                            (Some((text, c, _)), _) if c.is_ascii() => format!("; write `\"{}\"` for a text, or `{}` for a byte", text, *c as u32),
+                            (Some((text, ..)), _) => format!("; write `\"{}\"`", text),
+                            (None, '\'') => "; leave out lifetimes".to_string(),
+                            (None, '#') => "; leave out attributes such as `#[derive(Clone)]`".to_string(),
+                            _ => String::new(),
                         };
                         errors.push(LexError {
                             span: start,
                             msg: format!("unexpected character `{}`{}", other, hint),
                         });
-                        bump!();
+                        for _ in 0..quoted.map_or(1, |(.., length)| length) {
+                            bump!();
+                        }
                         continue;
                     }
                 };

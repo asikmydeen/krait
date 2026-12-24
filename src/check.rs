@@ -174,7 +174,8 @@ pub enum Rewrite {
 #[derive(Clone)]
 struct VarInfo {
     ty: Type,
-    moved: bool,
+    /// Where the value was given away.
+    moved: Option<Span>,
     mutable: bool,
     /// The value holds a reference to a local (in a field or a closure's
     /// captures), so it must not outlive this scope.
@@ -484,7 +485,7 @@ impl<'a> FnCtx<'a> {
             self.err(span, format!("`{}` is already declared in this scope; give this one another name", name));
         }
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), VarInfo { ty, moved: false, mutable, borrows: false, decided: None });
+            scope.insert(name.to_string(), VarInfo { ty, moved: None, mutable, borrows: false, decided: None });
         }
     }
 
@@ -931,8 +932,8 @@ impl<'a> FnCtx<'a> {
                 }
                 match self.lookup(name).cloned() {
                 Some(v) => {
-                    if v.moved {
-                        self.err(e.span, format!("use of moved value `{}`", name));
+                    if let Some(at) = v.moved {
+                        self.moved_value(name, &v.ty, at, e.span);
                     }
                     match v.ty {
                         Type::Ref(inner, _) => *inner,
@@ -1055,8 +1056,8 @@ impl<'a> FnCtx<'a> {
                 }
                 match self.lookup(name).cloned() {
                 Some(v) => {
-                    if v.moved {
-                        self.err(e.span, format!("use of moved value `{}`", name));
+                    if let Some(at) = v.moved {
+                        self.moved_value(name, &v.ty, at, e.span);
                     } else if let Type::Ref(inner, _) = v.ty {
                         // Reading a reference yields its referent; the
                         // reference itself is Copy and stays usable.
@@ -1067,7 +1068,7 @@ impl<'a> FnCtx<'a> {
                         }
                         self.moves.insert(e as *const Expr as usize);
                         if let Some(info) = self.lookup_mut(name) {
-                            info.moved = true;
+                            info.moved = Some(e.span);
                         }
                     }
                     v.ty
@@ -1375,7 +1376,7 @@ impl<'a> FnCtx<'a> {
                                 self.err(e.span, format!("cannot move `{}` into a closure while it is borrowed", name));
                             }
                             if let Some(i) = self.lookup_mut(&name) {
-                                i.moved = true;
+                                i.moved = Some(e.span);
                             }
                         }
                     }
@@ -1785,7 +1786,9 @@ impl<'a> FnCtx<'a> {
                         let ty = if let Type::Ref(x, _) = ty { *x } else { ty };
                         self.thread_values.push(ThreadValue { span: args[0].span, what: format!("`{}`", n), ty });
                         if let Some(v) = self.lookup_mut(&n) {
-                            v.moved |= matches!(v.ty, Type::Ref(_, true));
+                            if matches!(v.ty, Type::Ref(_, true)) {
+                                v.moved = v.moved.or(Some(args[0].span));
+                            }
                         }
                     }
                 }
@@ -2499,7 +2502,7 @@ impl<'a> FnCtx<'a> {
                                     }
                                     self.unify(&vt, ty, value.span, "assignment");
                                     if let Some(i) = self.lookup_mut(name) {
-                                        i.moved = false;
+                                        i.moved = None;
                                     }
                                 }
                             },
@@ -2647,7 +2650,8 @@ impl<'a> FnCtx<'a> {
                     for err in self.errors.split_off(first) {
                         let new = !self.errors.iter().any(|o| o.span == err.span && o.msg == err.msg);
                         if new && err.msg.starts_with("use of moved value") {
-                            self.errors.push(CheckError { msg: format!("{}: an earlier iteration of the loop moved it", err.msg), ..err });
+                            let msg = err.msg.replacen("; ", ": an earlier iteration of the loop moved it; ", 1);
+                            self.errors.push(CheckError { msg, ..err });
                         }
                     }
                 }
@@ -2675,7 +2679,7 @@ impl<'a> FnCtx<'a> {
             }
             StmtKind::Match { scrutinee, arms } => {
                 let kept = match &scrutinee.kind {
-                    ExprKind::Var(n) if self.lookup(n).is_some_and(|v| !v.moved) => Some(n),
+                    ExprKind::Var(n) if self.lookup(n).is_some_and(|v| v.moved.is_none()) => Some(n),
                     _ => None,
                 };
                 let st = self.expr(scrutinee);
@@ -2724,7 +2728,7 @@ impl<'a> FnCtx<'a> {
                     );
                     // An arm that takes nothing out leaves the value where it is.
                     if let (true, Some(v)) = (bindings.is_empty(), kept.and_then(|n| self.lookup_mut(n))) {
-                        v.moved = false;
+                        v.moved = None;
                     }
                     for (b, t) in bindings {
                         self.locals.arms.insert((arm as *const MatchArm as usize, b.clone()), t.clone());
@@ -2895,14 +2899,14 @@ impl<'a> FnCtx<'a> {
 fn absorb_moves(into: &mut Scopes, from: &Scopes) {
     for (a, b) in into.iter_mut().zip(from) {
         for (name, info) in a.iter_mut() {
-            info.moved |= b.get(name).is_some_and(|v| v.moved);
+            info.moved = info.moved.or_else(|| b.get(name)?.moved);
         }
     }
 }
 
 fn any_newly_moved(before: &Scopes, after: &Scopes) -> bool {
     before.iter().zip(after).any(|(a, b)| {
-        a.iter().any(|(name, info)| !info.moved && b.get(name).is_some_and(|v| v.moved))
+        a.iter().any(|(name, info)| info.moved.is_none() && b.get(name).is_some_and(|v| v.moved.is_some()))
     })
 }
 
@@ -3795,7 +3799,7 @@ pub fn check(
                 // Re-declare params: checking a contract may have "moved" them.
                 for (pname, pty) in &f.params {
                     if let Some(v) = ctx.lookup_mut(pname) {
-                        v.moved = false;
+                        v.moved = None;
                         let _ = pty;
                     }
                 }
@@ -3811,7 +3815,7 @@ pub fn check(
                 ctx.pop_scope();
                 for (pname, pty) in &f.params {
                     if let Some(v) = ctx.lookup_mut(pname) {
-                        v.moved = false;
+                        v.moved = None;
                         let _ = pty;
                     }
                 }
@@ -3957,7 +3961,7 @@ pub fn check(
     }
 
     if !has_main {
-        errors.push(CheckError { span: Span::default(), msg: "no `main` function".to_string() });
+        errors.push(CheckError { span: Span::default(), msg: "no `main` function; add `fn main() { }`, or `--lib` to check a file without one".to_string() });
     }
 
     if errors.is_empty() {

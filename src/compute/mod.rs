@@ -73,9 +73,10 @@ impl Opt {
                     .ok_or_else(|| format!("`{flag}` needs a value; see krait compute --help"))
             };
             let mut number = || {
-                value()?
-                    .parse::<u32>()
-                    .map_err(|_| format!("expected u32 after {flag}"))
+                let text = value()?;
+                let hex = text.strip_prefix("0x").map(|digits| u32::from_str_radix(digits, 16));
+                hex.unwrap_or_else(|| text.parse())
+                    .map_err(|_| format!("`{flag}` needs a number in 0..=4294967295, such as `255` or `0xFF`, not `{text}`"))
             };
             match flag.as_str() {
                 "--map" => o.names = value()?.clone(),
