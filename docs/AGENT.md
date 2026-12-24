@@ -118,7 +118,7 @@ fn main() -> Result<(), String> {
 - `println` takes values, and shows a float with 6 decimals. To fill in a template:
   `format("{} is {}", [a, b])`, with `String`s.
 - Overflow, an index out of range and division by 0 stop the program, always. Whole numbers are
-  `i64`, or `i8` to `u64`; mixed ones work. `x as u8` keeps the low bits. Nothing wraps around, so
+  `i64`, or `i8` to `u64`; mixed ones work. `x as u8` keeps the low bits, `b'a'` is a `u8`. Nothing wraps around, so
   a hash needs a mask: `(h * 31) & 0xFFFFFFFF`.
 - `v[i]` is a copy; change it in place: `v[i].x = 1`, `f(&mut v[i])`. `v.clone()` shares its
   elements, `v.slice(0, v.len())` copies them. References cannot be returned, or kept in a `Vec`.

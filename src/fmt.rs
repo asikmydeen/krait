@@ -76,6 +76,8 @@ fn collect_comments(src: &str) -> Vec<(usize, String)> {
             match bytes[j] {
                 '"' => in_str = !in_str,
                 '\\' if in_str => j += 1,
+                // `b'"'` starts no text.
+                'b' if !in_str => j += crate::lexer::byte_literal(&bytes[j..]).map_or(0, |(_, length)| length - 1),
                 '/' if !in_str && j + 1 < bytes.len() && bytes[j + 1] == '/' => {
                     out.push((i + 1, raw.chars().skip(j).collect::<String>().trim_end().to_string()));
                     break;
@@ -902,6 +904,10 @@ impl Formatter {
     fn spelling(&self, span: Span, tok: &Tok) -> Option<String> {
         let line = self.source.get(span.line.checked_sub(1)?)?;
         let rest: Vec<char> = line.chars().skip(span.col.checked_sub(1)?).collect();
+        // In a pattern a byte is a number.
+        if let Some((_, length)) = crate::lexer::byte_literal(&rest) {
+            return Some(rest[..length].iter().collect());
+        }
         // The longest prefix that lexes to exactly this number.
         let end = rest.iter().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '+' | '-')).count();
         (1..=end).rev().map(|n| rest[..n].iter().collect::<String>()).find(|text| {
@@ -1001,6 +1007,7 @@ impl Formatter {
             }
             // Only exists after type checking; never formatted.
             ExprKind::Check(inner, _) => return self.expr_prec(inner),
+            ExprKind::Cast(inner, _) if e.byte().is_some() => return self.expr_prec(inner),
             ExprKind::Cast(inner, ty) => (11, format!("{} as {}", self.expr(inner, 11), ty)),
             ExprKind::Call(name, args) => (13, self.list(&format!("{}(", name), ")", "", e.span, &plain(args))),
             ExprKind::GenericCall(name, targs, args) => {

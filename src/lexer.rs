@@ -7,6 +7,8 @@ pub enum Tok {
     Ident(String),
     /// Up to `u64::MAX`.
     Int(i128),
+    /// `b'a'`
+    Byte(u8),
     Float(f64),
     Str(String),
     /// `/// ...` - documentation for the next item.
@@ -90,6 +92,7 @@ impl Tok {
         match self {
             Tok::Ident(s) => format!("identifier `{}`", s),
             Tok::Int(n) => format!("integer `{}`", n),
+            Tok::Byte(n) => format!("byte `{}`", crate::ast::byte_text(*n)),
             Tok::Float(x) => format!("float `{}`", x),
             Tok::Str(_) => "string literal".to_string(),
             Tok::Doc(_) => "doc comment".to_string(),
@@ -168,7 +171,7 @@ impl Tok {
             Tok::PipeEq => "|=",
             Tok::AmpEq => "&=",
             Tok::Dot => ".",
-            Tok::Ident(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Doc(_) | Tok::InnerDoc(_)
+            Tok::Ident(_) | Tok::Int(_) | Tok::Byte(_) | Tok::Float(_) | Tok::Str(_) | Tok::Doc(_) | Tok::InnerDoc(_)
             | Tok::Eof => "",
         }
     }
@@ -183,6 +186,21 @@ pub struct Token {
 pub struct LexError {
     pub span: Span,
     pub msg: String,
+}
+
+/// The character that `rest` starts with, in quotes as in `'a'` or `'\n'`, and how many
+/// characters that takes.
+fn quoted(rest: &[char]) -> Option<(char, usize)> {
+    match rest {
+        ['\'', '\\', c, '\'', ..] => Some((b"\n\r\t\0\\'\""["nrt0\\'\"".find(*c)?] as char, 4)),
+        ['\'', c, '\'', ..] if !matches!(c, '\\' | '\'') => Some((*c, 3)),
+        _ => None,
+    }
+}
+
+/// The same for a byte, as in `b'a'`.
+pub fn byte_literal(rest: &[char]) -> Option<(char, usize)> {
+    quoted(rest.strip_prefix(&['b'])?).map(|(c, length)| (c, length + 1))
 }
 
 pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
@@ -236,6 +254,18 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                 continue;
             }
             while i < chars.len() && chars[i] != '\n' {
+                bump!();
+            }
+            continue;
+        }
+
+        if let Some((byte, length)) = byte_literal(&chars[i..]) {
+            if !byte.is_ascii() {
+                let msg = format!("`b'{0}'` is no byte literal, as `{0}` has {1} bytes; write `\"{0}\"` for a text", byte, byte.len_utf8());
+                errors.push(LexError { span: start, msg });
+            }
+            out.push(Token { tok: Tok::Byte(byte as u8), span: start });
+            for _ in 0..length {
                 bump!();
             }
             continue;
@@ -543,14 +573,14 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                     '.' => Tok::Dot,
                     other => {
                         // `'a'` and `'\n'` are one mistake each, not one for each quote.
-                        let quoted = match (other, chars.get(i + 1), chars.get(i + 2), chars.get(i + 3)) {
-                            ('\'', Some('\\'), Some(c), Some('\'')) => Some((format!("\\{}", c), "nrt0".find(*c).map_or(*c, |at| b"\n\r\t\0"[at] as char), 4)),
-                            ('\'', Some(c), Some('\''), _) => Some((c.to_string(), *c, 3)),
-                            _ => None,
-                        };
-                        let hint = match (&quoted, other) {
-                            (Some((text, c, _)), _) if c.is_ascii() => format!("; write `\"{}\"` for a text, or `{}` for a byte", text, *c as u32),
-                            (Some((text, ..)), _) => format!("; write `\"{}\"`", text),
+                        let quoted = quoted(&chars[i..]);
+                        let hint = match (quoted, other) {
+                            (Some((c, length)), _) => {
+                                let source: String = chars[i + 1..i + length - 1].iter().collect();
+                                let text = if c == '"' { "\\\"" } else { source.as_str() };
+                                let byte = if c.is_ascii() { format!(" for a text, or `b'{}'` for a byte", source) } else { String::new() };
+                                format!("; write `\"{}\"`{}", text, byte)
+                            }
                             (None, '\'') => "; leave out lifetimes".to_string(),
                             (None, '#') => "; leave out attributes such as `#[derive(Clone)]`".to_string(),
                             _ => String::new(),
@@ -559,7 +589,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                             span: start,
                             msg: format!("unexpected character `{}`{}", other, hint),
                         });
-                        for _ in 0..quoted.map_or(1, |(.., length)| length) {
+                        for _ in 0..quoted.map_or(1, |(_, length)| length) {
                             bump!();
                         }
                         continue;

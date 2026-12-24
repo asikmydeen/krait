@@ -295,6 +295,15 @@ pub const TRY_BINDING: &str = "__try";
 impl Expr {
     /// Direct subexpressions, in evaluation order. A closure has none, since
     /// its body runs later, and neither has a `Value`: it holds statements.
+    /// The value of a literal such as `b'a'`: a number that is cast to `u8` where it
+    /// stands. The cast in `97 as u8` has a place of its own.
+    pub fn byte(&self) -> Option<u8> {
+        match &self.kind {
+            ExprKind::Cast(x, Type::U8) if x.span == self.span => if let ExprKind::Int(n) = x.kind { u8::try_from(n).ok() } else { None },
+            _ => None,
+        }
+    }
+
     pub fn children(&self) -> Vec<&Expr> {
         match &self.kind {
             ExprKind::Int(_)
@@ -726,5 +735,14 @@ fn walk_expr(
         }
         ExprKind::Value(b) => walk_block(b, bound, out),
         ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
+    }
+}
+
+/// How a program writes the byte `n`: `b'a'`, `b'\n'`.
+pub fn byte_text(n: u8) -> String {
+    match n {
+        0 => "b'\\0'".to_string(),
+        _ if n.is_ascii() => format!("b'{}'", (n as char).escape_default()),
+        _ => n.to_string(),
     }
 }

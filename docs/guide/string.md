@@ -20,8 +20,8 @@ fn initials(name: str) -> String {
 fn digits(text: str) -> i64 {
     let mut n = 0;
     for i in 0..text.len() {
-        let b = text.byte(i);                            // a u8: '0' is 48
-        if b >= 48 && b <= 57 { n += 1; }
+        let b = text.byte(i);                            // a u8
+        if b >= b'0' && b <= b'9' { n += 1; }
     }
     n
 }

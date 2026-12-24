@@ -95,7 +95,9 @@ yet; other sections are accepted and ignored.
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`.
 - Line comments: `// ...`.
 - Literals: integers (`42`), floats (`1.5`, requires a digit on both sides of
-  the dot), strings (`"..."` with `\n \t \r \0 \\ \"` escapes), `true`, `false`.
+  the dot), strings (`"..."` with `\n \t \r \0 \\ \"` escapes), `true`, `false`,
+  and bytes: `b'a'` is a `u8`, with the same escapes and `\'`. In a pattern it is the
+  number, and matches any integer type.
 - Keywords: `fn let mut return if else while struct as requires ensures true
   false break continue`.
 

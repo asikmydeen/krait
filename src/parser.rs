@@ -702,6 +702,10 @@ impl Parser {
             }
         }
         match self.peek().clone() {
+            Tok::Byte(n) => {
+                self.bump();
+                return Ok(Pattern::Lit(Expr { kind: ExprKind::Int(n.into()), span }));
+            }
             Tok::Int(_) | Tok::Str(_) | Tok::True | Tok::False | Tok::Minus => {
                 let e = self.parse_unary()?;
                 if !matches!(e.kind, ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Unary(UnOp::Neg, _)) {
@@ -1338,6 +1342,12 @@ impl Parser {
                 // The lexer has no number past `u64::MAX`.
                 let kind = i64::try_from(n).map_or(ExprKind::Big(n as u64), ExprKind::Int);
                 Ok(Expr { kind, span })
+            }
+            // See `Expr::byte`.
+            Tok::Byte(n) => {
+                self.bump();
+                let number = Expr { kind: ExprKind::Int(n.into()), span };
+                Ok(Expr { kind: ExprKind::Cast(Box::new(number), Type::U8), span })
             }
             Tok::Float(x) => {
                 self.bump();

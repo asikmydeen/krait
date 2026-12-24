@@ -434,6 +434,7 @@ impl<'a> Core<'a> {
             ExprKind::Check(x, Type::U32) => return self.lower(x, env),
             // Everything here is a `u32` already, and a literal fits or is refused.
             ExprKind::Cast(x, Type::U32) => return self.lower(x, env),
+            ExprKind::Cast(x, _) if e.byte().is_some() => return self.lower(x, env),
             ExprKind::Value(b) => return self.block(b, &mut env.clone(), End::Give),
             ExprKind::Index(base,at) => return env.read(base,at,true),
             ExprKind::Call(name,args) if name=="buffer_get" && args.len()==2 => return env.read(&args[0],&args[1],false),

@@ -4220,6 +4220,7 @@ pub fn expr_source(e: &Expr) -> String {
         ExprKind::Borrow(inner, m) => {
             format!("&{}{}", if *m { "mut " } else { "" }, expr_source(inner))
         }
+        ExprKind::Cast(..) if e.byte().is_some() => e.byte().map(byte_text).unwrap_or_default(),
         ExprKind::Cast(inner, ty) => format!("{} as {}", grouped(inner), ty),
         ExprKind::Check(inner, _) => expr_source(inner),
         ExprKind::Try(inner) => format!("{}?", expr_source(inner)),

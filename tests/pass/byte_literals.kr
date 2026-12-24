@@ -1,0 +1,52 @@
+// `b'a'` is a `u8`, here and in a pattern.
+mod std;
+const COMMA: u8 = b',';
+const LAST: i64 = b'z';
+
+fn is_word(b: u8) -> bool {
+    b >= b'a' && b <= b'z' || b >= b'0' && b <= b'9' || b == b'_'
+}
+
+fn name(b: u8) -> str {
+    match b {
+        b' ' | b'\t' => "space",
+        b'\n' => "line",
+        b'"' => "quote", // not the start of a text
+        b'\'' => "apostrophe",
+        b'\\' => "backslash",
+        b'/' => "slash", // b'/' here
+        _ => "other",
+    }
+}
+
+fn number(text: str) -> i64 {
+    let mut n = 0;
+    for i in 0..str_len(text) {
+        n = n * 10 + (str_byte(text, i) - b'0') as i64;
+    }
+    n
+}
+
+fn upper(b: u8) -> u8
+    requires { b >= b'a' && b <= b'z' }
+    ensures { result >= b'A' && result <= b'Z' }
+{
+    b - (b'a' - b'A')
+}
+
+fn main() {
+    println(b'a', b'\0', b'\r', b'~', COMMA, LAST);
+    println(is_word(str_byte("k", 0)), is_word(str_byte("K", 0)), is_word(b'_'));
+    let text = " \n\t\"'\\/x";
+    for i in 0..str_len(text) {
+        print(name(str_byte(text, i)), "");
+    }
+    println();
+    println(number("2026"), upper(b'k') == b'K', b'a' + 1, b'a' as i64 - 98);
+    let line = buffer_filled(3, b'-');
+    println(buffer_get(line, 2));
+    let mut bytes = std::vec::Vec::new();
+    bytes.push(b'a');
+    bytes.push(255);
+    println(bytes[0], bytes[1]);
+}
