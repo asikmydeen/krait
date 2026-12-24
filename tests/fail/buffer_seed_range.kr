@@ -1,0 +1,4 @@
+// The literal has to fit the elements.
+fn main() {
+    let b: Buffer<u8> = buffer_filled(4, 256);
+}

@@ -730,6 +730,8 @@ printf '\nfn main() {\n    println(1);\n}\n' >> "$TMP/bound.kr"
 if "$BIN" check "$TMP/bound.kr" >/dev/null 2>&1 &&
     printf '%s' "$out" | grep -q 'extern fn sample_hash(text: CStr, len: u64) -> u64;' &&
     printf '%s' "$out" | grep -q 'extern fn sample_add(a: i32, b: i32) -> i32;' &&
+    printf '%s' "$out" | grep -q 'extern fn sample_name(id: i32) -> Ptr;' &&
+    printf '%s' "$out" | grep -q 'extern fn sample_fill(out: Ptr, size: u64) -> i32;' &&
     ! printf '%s' "$out" | grep -q 'sample_open' &&
     ! printf '%s' "$out" | grep -q 'sample_walk' &&
     ! printf '%s' "$out" | grep -q 'sample_log'; then

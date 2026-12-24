@@ -23,7 +23,8 @@ fn map_type(c: &str) -> Option<&'static str> {
     // Normalise pointer spacing.
     let ptr = t.replace(" *", "*").replace("* ", "*");
     if ptr == "char*" {
-        return Some("CStr");
+        // Without `const` it may be written to, which a `CStr` is not for.
+        return Some(if c.contains("const") { "CStr" } else { "Ptr" });
     }
     if ptr == "void*" {
         return Some("Ptr");
@@ -285,6 +286,8 @@ pub fn bind(header_path: &str, src: &str, only: Option<&[String]>) -> BindResult
             continue;
         }
         let ret_kr = match map_type(&ret) {
+            // Whose memory it is, only the documentation of the function says.
+            Some("CStr") => "Ptr",
             Some(t) => t,
             None => {
                 skipped += 1;

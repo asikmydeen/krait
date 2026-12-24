@@ -166,7 +166,7 @@ fn closures(x: u32) -> u32 {
 fn floor3(k: u32) -> u32 { if k == 3 { return 30; } else { return k; } }
 fn inside(x: u32) -> u32 {
     let eleven: u32 = 11;
-    let mut out: Buffer<u32> = buffer_filled(2, eleven);
+    let mut out: Buffer<u32> = buffer_filled(2, 11);
     let a: u32 = if x < 9 {
         let mut b: Buffer<u32> = buffer_filled(2, x & 7);
         buffer_set(b, 1, buffer_get(out, 0));
@@ -187,8 +187,8 @@ fn inside(x: u32) -> u32 {
     return buffer_get(out, 0) * 3 + buffer_get(out, 1);
 }
 fn arms(x: u32) -> u32 {
-    let mut b: Buffer<u32> = buffer_filled(2, x);
-    buffer_set(b, 1, 5);
+    let mut b: Buffer<u32> = buffer_filled(2, x as u32);
+    buffer_set(b, 1, 5 as u32);
     if x > 9 {
         buffer_set(b, 0, 1);
         if buffer_get(b, 1) <= (x & 7) {
@@ -408,7 +408,7 @@ bodies = [
     ('return if small(x) { 1 } else { 2 };', 2, 'the condition is not a comparison; compare two `u32` values, such as `f(x) == 1`'),
     ('return if (x < 3) == (x < 5) { 1 } else { 2 };', 2, 'a condition is not a `u32`; give numbers: `if a < b { 1 } else { 0 }`'),
     # Expressions.
-    ('return (x as u64) as u32;', 2, f'a map cannot cast to `u32`; {CAST}'),
+    ('return (x as u64) as u32;', 2, f'a map cannot cast to `u64`; {CAST}'),
     ('return if (x as u8) < 3 { 1 } else { 2 };', 2, f'a map cannot cast to `u8`; {CAST}'),
     ('return if (x as u8) + 1 < 3 { 1 } else { 2 };', 2, 'a map cannot compute in `u8`; use `u32`'),
     ('return if -1 < 3 { 1 } else { 2 };', 2, 'a map has no negative numbers; use `u32` values, and subtract with `a - b`'),

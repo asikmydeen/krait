@@ -71,8 +71,8 @@ compute: f: line 2: `+` may leave `u32`, with operands in 0..=4294967295 and 1..
 ```
 
 Refused in a map, although `krait run` accepts them: a `let` without a type, assignments to
-variables, loops, `match`, `if` without `else`, an early `return` without `else`, casts, and every
-type other than u32.
+variables, loops, `match`, `if` without `else`, an early `return` without `else`, and every type
+other than u32.
 
 When Metal runs the entire map, it also runs sum and inclusive scan. The
 [reduction kernels](../runtime/metal/reduce.metal) combine 256 values per

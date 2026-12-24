@@ -122,7 +122,28 @@ A C
   library that keeps the pointer past the call (rare) would be using freed
   memory: libraries that copy the string, as sqlite3 does, are safe.
 - Returning `CStr` from an extern function is rejected: the returned pointer is
-  borrowed, not owned.
+  borrowed, not owned. Declare it as `-> Ptr`, and copy the text with
+  `str_from(ptr_read_str(p))`. Test `ptr_is_null(p)` first if it can be NULL.
+
+## Out-parameters and arrays: `buffer_ptr`
+
+C writes a result through `int64_t *out` or fills an array: declare the parameter as
+`Ptr`, and pass the memory of a `Buffer` with elements of that width.
+
+```krait
+extern fn parse(text: CStr, value: Ptr, name: Ptr, size: i64) -> i32;
+
+fn main() {
+    let value: Buffer<i64> = buffer_filled(1, 0);    // int64_t *value
+    let name: Buffer<u8> = buffer_filled(64, 0);     // char *name, int64_t size
+    if parse(cstr_from("a=5"), buffer_ptr(value), buffer_ptr(name), buffer_len(name)) == 0 {
+        println(buffer_get(value, 0), ptr_read_str(buffer_ptr(name)));
+    }
+}
+```
+
+`&mut Ptr` is for a handle that C gives back, and `&mut` of an `extern struct` for a struct
+that it fills.
 
 ## C structs: `extern struct`
 

@@ -373,7 +373,7 @@ Integers print as signed or unsigned according to their type.
 
 | Function | Meaning |
 |---|---|
-| `buffer_filled(n, seed) -> Buffer<T>` | heap array of `n` copies of `seed`; element type is the seed's type |
+| `buffer_filled(n, seed) -> Buffer<T>` | heap array of `n` copies of `seed`, which gives the element type; a literal takes the one that is wanted: `let b: Buffer<u8> = buffer_filled(4, 0);` |
 | `buffer_len(b) -> i64` | element count |
 | `buffer_owns(b) -> bool` | whether elements of this type own memory, such as `String`s; known at compile time |
 | `buffer_get(b, i) -> T` | read; bounds-checked |

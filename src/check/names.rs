@@ -192,6 +192,25 @@ pub(super) fn format_call(template: Option<&Expr>, values: &[Expr], types: &[Typ
     format!("format({}, [{}])", text, shown.join(", "))
 }
 
+/// How to get at a text that C returns.
+pub(super) const C_TEXT: &str = "return a `Ptr`, and read it with `ptr_read_str(p)`";
+
+/// How to pass to C what a parameter of type `t` was meant for.
+pub(super) fn for_c(t: &Type) -> String {
+    match t {
+        Type::Ref(of, _) if of.is_numeric() || **of == Type::Bool => {
+            let seed = if **of == Type::Bool { "false" } else { "0" };
+            format!("; take a `Ptr`, and pass `buffer_ptr(b)` with `let b: Buffer<{}> = buffer_filled(1, {});`", of, seed)
+        }
+        Type::Ref(of, _) if matches!(**of, Type::Str | Type::String | Type::Array(..) | Type::App(..) | Type::Named(_)) => for_c(of),
+        Type::Str | Type::String => "; take a `CStr`, and pass `cstr_from(text)`".to_string(),
+        Type::App(..) | Type::Array(..) => "; take a `Ptr`, and pass `buffer_ptr(b)` of a `Buffer`".to_string(),
+        Type::Named(n) if n.starts_with("std::vec::Vec<") => "; take a `Ptr`, and pass `buffer_ptr(b)` of a `Buffer`".to_string(),
+        Type::Named(n) => format!("; declare it as `extern struct {}`, and take `&{}` or `&mut {}`", n, n, n),
+        _ => String::new(),
+    }
+}
+
 /// How many values `format` puts into a text.
 fn places(text: &str) -> usize {
     let mut rest = text;

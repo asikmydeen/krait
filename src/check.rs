@@ -588,6 +588,11 @@ impl<'a> FnCtx<'a> {
                 }
             }
             (ExprKind::ArrayRepeat(x, _), Type::Array(el, _)) => self.expect(x, el, false),
+            (ExprKind::Call(f, args), Type::App(b, ts)) if f == "buffer_filled" && b == "Buffer" => {
+                if let (Some(seed), Some(el)) = (args.get(1), ts.first()) {
+                    self.expect(seed, el, false);
+                }
+            }
             (ExprKind::TupleLit(items), Type::Tuple(tys)) => {
                 for (x, ty) in items.iter().zip(tys) {
                     self.expect(x, ty, false);
@@ -3610,20 +3615,28 @@ pub fn check(
                     if !is_ffi_scalar(pty) && !points_at_extern_struct(pty) {
                         errors.push(CheckError {
                             span: f.span,
-                            msg: format!("extern `{}` parameter `{}`: only integers, floats and bool can cross the C boundary, found `{}`", f.name, pname, pty),
+                            msg: format!(
+                                "extern `{}` parameter `{}`: only numbers, `bool`, `CStr`, `Ptr`, functions and references to an `extern struct` can cross the C boundary, found `{}`{}",
+                                f.name, pname, pty, names::for_c(pty)
+                            ),
                         });
                     }
                 }
                 if f.ret == Type::CStr {
                     errors.push(CheckError {
                         span: f.span,
-                        msg: format!("extern `{}`: returning CStr is not supported yet (the returned pointer is borrowed, not owned)", f.name),
+                        msg: format!("extern `{}`: returning CStr is not supported yet (the returned pointer is borrowed, not owned); {}", f.name, names::C_TEXT),
                     });
                 }
                 if f.ret != Type::Unit && !is_ffi_scalar(&f.ret) && !returns_extern_struct(&f.ret) {
                     errors.push(CheckError {
                         span: f.span,
-                        msg: format!("extern `{}`: only integers, floats, bool or () can be returned, found `{}`", f.name, f.ret),
+                        msg: format!(
+                            "extern `{}`: only numbers, `bool`, `Ptr`, an `extern struct` or () can be returned, found `{}`{}",
+                            f.name,
+                            f.ret,
+                            if matches!(f.ret, Type::Str | Type::String) { format!("; {}", names::C_TEXT) } else { String::new() }
+                        ),
                     });
                 }
                 if !f.requires.is_empty() || !f.ensures.is_empty() {

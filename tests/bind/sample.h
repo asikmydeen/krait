@@ -14,6 +14,8 @@ unsigned long sample_hash(const char *text, size_t len);
 void sample_reset(void);
 int64_t sample_now(uint32_t flags);
 bool sample_ready(const int *values, int n);
+const char *sample_name(int id);
+int sample_fill(char *out, size_t size);
 
 // Not bindable by Krait's current FFI (structs, function pointers, varargs).
 struct sample_ctx;
