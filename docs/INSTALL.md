@@ -1,9 +1,18 @@
 # Installing Krait
 
-Krait is a single native binary, `krait`, with no runtime dependencies.
+Krait is a single native binary, `krait`, with the standard library in it.
 This page
 covers the one-line installers for Linux, macOS and Windows, the options they
 take, and how to build from source.
+
+What you get depends on the machine:
+
+- **Linux and macOS**: `krait run` and `krait build` make native programs. They need a C
+  compiler: `gcc` or `clang`, on a Mac after `xcode-select --install`. Without one,
+  `krait run` uses the interpreter, which is much slower, and says so.
+- **Windows**: `krait run` and `krait test` use the interpreter, and `krait build` does not
+  work, because the C code it makes needs Unix. For native programs use WSL, and install
+  Krait there as on Linux.
 
 ## Quick install
 
@@ -56,7 +65,7 @@ Examples:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh
 curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --dir /usr/local/bin
-curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --version 0.1.2
+curl -fsSL https://raw.githubusercontent.com/asikmydeen/krait/main/install.sh | sh -s -- --version 0.1.3
 sh install.sh --from-source --source-dir .
 ```
 
@@ -143,8 +152,8 @@ Releases are built by
 matching `v*` is pushed:
 
 ```sh
-git tag v0.1.2
-git push origin v0.1.2
+git tag v0.1.3
+git push origin v0.1.3
 ```
 
 The workflow builds every target with `cargo build --release --locked`, tries each
@@ -169,7 +178,7 @@ is all that is needed.
 ## Verify the installation
 
 ```sh
-krait version     # prints: krait 0.1.2
+krait version     # prints: krait 0.1.3
 krait help        # lists every command
 ```
 

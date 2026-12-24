@@ -42,7 +42,20 @@ from source with Cargo when no prebuilt binary is available.
 See [docs/INSTALL.md](docs/INSTALL.md) for every option (`--dir`, `--version`,
 `--from-source`, `--no-modify-path`, ...) and the supported targets.
 
+Native programs need a C compiler on your machine, such as `clang` or `gcc`. Without one,
+and always on Windows, `krait run` uses the interpreter, which is much slower.
+
 ## Quick start
+
+```sh
+krait new hello && cd hello    # a package, with src/main.kr
+krait run                      # compiles it once, then runs that program
+krait test                     # runs every `fn test_*()`
+krait build && ./hello         # an optimized program of its own
+krait guide                    # the language on one page
+```
+
+In a checkout of this repository:
 
 ```sh
 cargo build --release
@@ -86,8 +99,8 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
   `[link] libs` / `--link`, `--target`/`--static`; sqlite3 bound and run.
   Rust libraries work through the C ABI (staticlib), and Python/Node.js are
   runnable as child processes via `std::py` / `std::node`.
-- **Targets**: macOS arm64 native; Linux/aarch64 verified in a container;
-  x86_64 builds.
+- **Targets**: macOS and Linux, on ARM and x86-64. The tests run on macOS on ARM and on
+  Linux on x86-64. On Windows there is only the interpreter.
 - **Real programs**: a JSON API over HTTP with SQLite, a gzip decompressor and statistics
   over 50 million lines, each in Krait alone, measured against C, Rust, Node.js and Bun
   ([docs/REAL_TASKS.md](docs/REAL_TASKS.md)).
