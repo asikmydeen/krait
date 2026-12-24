@@ -1,6 +1,7 @@
 # Calling C
 
-Declare the function, and link the library or its source file:
+Declare the functions, and link the library or its source file. For a whole header
+`krait bind shop.h --out shop.kr` does it, then `mod shop;`. It finds `sqlite3.h`, too.
 
 ```krait
 extern fn shop_open(name: CStr, out: &mut Ptr) -> i32;        // struct shop **out
@@ -50,4 +51,4 @@ fn main() {
 - To read memory: `ptr_offset(p, bytes)`, `ptr_read_i64`, `ptr_read_ptr`.
 - Functions of the C library (`open`, `read`, `snprintf`) are known: a wrong declaration is
   refused, with the right one. Others are trusted; wrap one that has `...` in a C function.
-- Only native code can do this, not `--interp`. `krait bind lib.h` writes simple declarations.
+- Only native code can do this, not `--interp`.

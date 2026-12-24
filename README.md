@@ -80,7 +80,7 @@ cargo build --release
   modular preconditions, Fourier-Motzkin linear prover), `[proved: constant|
 interval|linear]` reports, `--json` diagnostics with stable codes.
 - **Tooling**: `krait fmt`, `krait lsp`, `krait test`, `krait doc`,
-  `krait bind` (generate `extern fn` declarations from a C header),
+  `krait bind` (declare the functions of a C header, such as `sqlite3.h`),
   `krait check --watch`, `krait new`.
 - **C interop**: `extern fn`, `extern struct`, `CStr`, `Ptr`, callbacks,
   `[link] libs` / `--link`, `--target`/`--static`; sqlite3 bound and run.

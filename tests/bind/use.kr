@@ -1,0 +1,20 @@
+// Calls `sample.c` through what `krait bind sample.h --out sample.kr` writes.
+mod sample;
+
+fn main() {
+    let mut a = sample::SamplePoint { lat: 1.0, lon: 2.0 };
+    let b = sample::SamplePoint { lat: 4.0, lon: 6.0 };
+    println(sample::sample_length(&a, &b), sample::sample_middle(&a, &b).lon);
+    sample::sample_move(&mut a, 0.5);
+    println(a.lat, a.lon);
+
+    let numbers: Buffer<f64> = buffer_filled(3, 1.5);
+    println(sample::sample_sum(buffer_ptr(numbers), 3));
+
+    let mut ctx = null_ptr();
+    println(sample::sample_open_into(cstr_from("ab"), &mut ctx));
+    println(sample::sample_walk(ctx, |data: Ptr, n: i32| -> i32 { n + 1 }, null_ptr()));
+    sample::sample_close(ctx);
+    println(sample::sample_each(9, |i: i32, x: f64| -> bool { x < 1.0 }));
+    println(sample::sample_size(null_ptr(), 65535), ptr_read_str(sample::sample_mode_name(7)));
+}

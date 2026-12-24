@@ -28,7 +28,7 @@ krait proofs [<file.kr>] [--json] [--lib] [-o <evidence.json>]
 krait proofs [<file.kr>] --verify <evidence.json>
 krait fmt <file.kr> [--write]
 krait doc <file.kr> [--out <dir>]
-krait bind <header.h> [--only a,b] [--out file.kr]
+krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags "<flags>"]
 krait test [<file.kr>] [--json] [--interp] [--link <lib>] [--cc-flags "<flags>"]
 krait lsp [--stdio]                   start the language server on stdio
 ```
@@ -315,19 +315,20 @@ comments: module docs, then structs, enums, traits, functions and impl blocks
 with signatures. `--out <dir>` writes `<dir>/<stem>.md` and prints
 `wrote <path>`.
 
-### `krait bind <header.h> [--only a,b] [--out file.kr]`
+### `krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags "<flags>"]`
 
-Scans a C header and emits `extern fn` declarations for the functions whose C
-types map exactly to Krait FFI types (integers, floats, `bool`, `char*` ->
-`CStr`, `void*` -> `Ptr`). Functions using structs, arrays, function pointers,
-varargs or other types are skipped and counted; the summary is printed on
-stderr:
+Writes `extern fn` declarations for the functions that a C header declares, and an
+`extern struct` for each struct they need. The header is a file, or a name such as
+`zlib.h` that the C compiler finds. Functions with no counterpart in Krait are listed at
+the end with the reason. The summary goes to stderr:
 
 ```
-5 declaration(s) emitted, 5 skipped (unsupported C types)
+20 function(s) bound, 4 left out
 ```
 
-`--only a,b` restricts to named functions; `--out file.kr` writes the result.
+`--only a,b` restricts to named functions; `--out file.kr` writes the result; `--cc-flags`
+is for the C compiler, which reads the header first. [FFI.md](FFI.md) says how the types
+map.
 
 ### `krait test [<file.kr>] [--json] [--interp]`
 

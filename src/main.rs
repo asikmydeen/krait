@@ -67,7 +67,8 @@ usage:
                     [--require-proved] [--require-contracts] [--no-traps]
                     [--allow-effects <none|print,files,...>]
   krait lsp [--stdio]                   start the language server on stdio
-  krait bind <header.h> [--only a,b] [--out file.kr]   emit extern fn declarations
+  krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags \"<flags>\"]
+                    declare the functions of a C header, also of one such as zlib.h
   krait doc <file.kr> [--out <dir>]     render documentation from /// and //! comments
   krait fmt <file.kr> [--write]
   krait test [<file.kr>] [--json] [--interp]   run every zero-argument `test_*` function
@@ -139,14 +140,14 @@ fn main() -> ExitCode {
             eprintln!("error: `krait bind` needs a C header\n\n{}", USAGE);
             return ExitCode::from(2);
         };
-        let src = match std::fs::read_to_string(header) {
-            Ok(s) => s,
+        let flags: Vec<String> = line.value("--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect();
+        let result = match bind::bind(header, only.as_deref(), &flags) {
+            Ok(r) => r,
             Err(e) => {
-                eprintln!("error: cannot read {}: {}", header, e);
+                eprintln!("error: {}", e);
                 return ExitCode::from(1);
             }
         };
-        let result = bind::bind(header, &src, only.as_deref());
         match out_path {
             Some(p) => {
                 if let Err(e) = std::fs::write(p, &result.text) {
@@ -156,7 +157,8 @@ fn main() -> ExitCode {
             }
             None => print!("{}", result.text),
         }
-        eprintln!("{} declaration(s) emitted, {} skipped (unsupported C types)", result.emitted, result.skipped);
+        result.notes.iter().for_each(|n| eprintln!("note: {}", n));
+        eprintln!("{} function(s) bound, {} left out", result.emitted, result.skipped);
         return ExitCode::SUCCESS;
     }
     if cmd == "new" {

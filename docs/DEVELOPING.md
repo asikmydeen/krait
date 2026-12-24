@@ -45,7 +45,7 @@ krait/
     guide.rs            the pages of `krait guide`, from docs/
     docgen.rs           Markdown docs from doc comments (`krait doc`)
     lsp.rs              language server (`krait lsp`)
-    bind.rs             C header scanner (`krait bind`)
+    bind.rs             parser for C declarations (`krait bind`)
     manifest.rs         krait.toml reader
   std/                  the standard library, in Krait itself (mod.kr imports the rest)
     vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr json.kr py.kr node.kr
@@ -68,7 +68,7 @@ krait/
     library/            shared libraries, called from C and from Python
     recursion/ gpu/     recursion with `--parallel` and with `--gpu`, each with a fuzzer
     doc/                documented sample for `krait doc`
-    bind/               sample C header for `krait bind`
+    bind/               a C header for `krait bind`, its library, and a program that calls it
     fmt/                layout.kr, which `krait fmt` has to leave as it is, and members.kr
     runner/             pass/fail test files for `krait test`
     docker/             Dockerfile with a Linux gcc toolchain

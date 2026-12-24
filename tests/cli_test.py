@@ -141,7 +141,7 @@ def main():
         "check": ["--allow-effects", "--max-checks"],
         "proofs": ["-o", "--verify"],
         "doc": ["--out"],
-        "bind": ["--only", "--out"],
+        "bind": ["--only", "--out", "--cc-flags"],
         "compute": ["--map", "--backend", "-o"],
         "laws": ["--require", "--instantiate", "--verify"],
         "lock": ["--out", "--link", "--target"],

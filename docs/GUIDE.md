@@ -747,8 +747,8 @@ fn main() {
 }
 ```
 
-`krait bind header.h` can generate the `extern fn` declarations for the
-functions in a C header that use Krait-compatible types.
+`krait bind sqlite3.h --out sqlite3.kr` writes the declarations for a C header, with the
+structs and callbacks they need ([FFI.md](FFI.md)).
 
 Link libraries with `--link m` or `[link] libs` in the manifest. `CStr` and
 `Ptr` cross the boundary; C can call back into Krait closures. See

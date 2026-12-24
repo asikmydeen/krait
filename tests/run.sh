@@ -764,23 +764,27 @@ if command -v python3 >/dev/null 2>&1; then
     fi
 fi
 
-# krait bind: emits extern declarations only for bindable C signatures, and the
-# result must be valid Krait.
+# krait bind: C code gets and gives what the declarations say, and what is left out has a
+# reason. Without a C compiler the header is read as it is.
 total=$((total + 1))
-out=$("$BIN" bind tests/bind/sample.h 2>/dev/null)
-printf '%s\n' "$out" > "$TMP/bound.kr"
-printf '\nfn main() {\n    println(1);\n}\n' >> "$TMP/bound.kr"
-if "$BIN" check "$TMP/bound.kr" >/dev/null 2>&1 &&
-    printf '%s' "$out" | grep -q 'extern fn sample_hash(text: CStr, len: u64) -> u64;' &&
-    printf '%s' "$out" | grep -q 'extern fn sample_add(a: i32, b: i32) -> i32;' &&
-    printf '%s' "$out" | grep -q 'extern fn sample_name(id: i32) -> Ptr;' &&
-    printf '%s' "$out" | grep -q 'extern fn sample_fill(out: Ptr, size: u64) -> i32;' &&
-    ! printf '%s' "$out" | grep -q 'sample_open' &&
-    ! printf '%s' "$out" | grep -q 'sample_walk' &&
-    ! printf '%s' "$out" | grep -q 'sample_log'; then
-    :
-else
-    echo "FAIL (krait bind)"
+bad=""
+mkdir -p "$TMP/bind"
+cp tests/bind/use.kr "$TMP/bind/"
+"$BIN" bind tests/bind/sample.h --out "$TMP/bind/sample.kr" 2>"$TMP/note" || bad="$bad status"
+grep -q '^20 function(s) bound, 4 left out$' "$TMP/note" || bad="$bad count"
+out=$("$BIN" run "$TMP/bind/use.kr" --cc-flags tests/bind/sample.c 2>&1)
+[ "$out" = "$(cat tests/bind/use.out)" ] || bad="$bad calls"
+for line in 'extern fn sample_hash(text: CStr, len: u64) -> u64;' 'extern fn sample_name(id: i32) -> Ptr;' \
+    'extern fn sample_open(path: CStr, mode: i32) -> Ptr;' 'extern fn sample_move(in_: &mut SamplePoint, match_: f64);' \
+    '// sample_log: it takes `...`; put a C function of your own around it' '// sample_long: it gives back a `long double`'; do
+    grep -qxF "$line" "$TMP/bind/sample.kr" || bad="$bad [$line]"
+done
+CC=no-such-compiler "$BIN" bind tests/bind/sample.h 2>/dev/null | grep -qxF 'extern fn sample_add(a: i32, b: i32) -> i32;' || bad="$bad plain"
+"$BIN" bind no-such.h >/dev/null 2>&1 && bad="$bad missing"
+# A header of the system, by its name.
+"$BIN" bind math.h --only hypot 2>/dev/null | grep -q '^extern fn hypot(.*: f64, .*: f64) -> f64;$' || bad="$bad math.h"
+if [ -n "$bad" ]; then
+    echo "FAIL (krait bind:$bad)"
     printf '%s\n' "$out" | sed 's/^/    /'
     fail=$((fail + 1))
 fi

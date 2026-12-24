@@ -50,7 +50,7 @@ const COMMANDS: &[Command] = &[
     },
     Command { name: "fmt", flags: &["--write"], values: &[], files: 1 },
     Command { name: "doc", flags: &[], values: &[("--out", "<dir>")], files: 1 },
-    Command { name: "bind", flags: &[], values: &[("--only", "<a,b>"), ("--out", "<file.kr>")], files: 1 },
+    Command { name: "bind", flags: &[], values: &[("--only", "<a,b>"), ("--out", "<file.kr>"), CC_FLAGS], files: 1 },
     Command { name: "new", flags: &[], values: &[], files: 1 },
     Command { name: "guide", flags: &[], values: &[], files: crate::guide::COUNT },
     // Editors name the way they talk to a server; there is only this one.
