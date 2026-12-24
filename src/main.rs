@@ -861,9 +861,10 @@ fn run_native(
         tests,
         ..Default::default()
     };
-    let native = codegen_c::generate(program, checked, opts).and_then(|c| {
+    let c = codegen_c::generate(program, checked, opts);
+    let native = c.as_ref().map_err(String::clone).and_then(|c| {
         let build = cache::Build {
-            c: &c,
+            c,
             cc_flags: line.value("--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect(),
             links: link_libs(file, line),
         };
@@ -873,10 +874,10 @@ fn run_native(
         Ok(exe) => format!("cannot start {}: {}", exe.display(), cache::exec(&exe, program_args)),
         Err(msg) => msg,
     };
-    let only_native = program.items.iter().any(|i| {
-        matches!(i, ast::Item::Fn(f) if f.is_extern && !interp::knows_extern(f.c_symbol.as_deref().unwrap_or(&f.name)))
-    });
-    if only_native {
+    // The interpreter has few functions of C. Those that a module declares and the
+    // program does not call, as with `std::py`, do not matter.
+    let calls = |c: &String| audit::audit(program, &checked.reports, c).effects;
+    if c.as_ref().map(calls).unwrap_or_default().iter().any(|e| e.effect == "extern" && !interp::knows_extern(&e.through)) {
         if json {
             emit(true, file, 0, 0, "codegen", &problem);
         } else {
