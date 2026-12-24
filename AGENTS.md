@@ -87,7 +87,7 @@ Program + Checked
 | Function or method of `std` | STDLIB, and its topic in `docs/guide/` if agents will look for it |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |
-| Version | `Cargo.toml` and `Cargo.lock`. A release is a tag `v` + that version |
+| Version | `Cargo.toml`, `Cargo.lock`, `docs/CLI.md` and `docs/INSTALL.md`. A release is a tag `v` + that version. Before it, `gh workflow run release.yml` tries the binaries for all systems |
 
 ## Key Directories
 

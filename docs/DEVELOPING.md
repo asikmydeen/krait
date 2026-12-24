@@ -61,6 +61,7 @@ krait/
     native/             *.kr + *.out: native-only programs (C libraries, pointers)
     real_test.py        the programs of benchmarks/real, against references in Python
     libc_check.py       src/libc.rs against the headers of the system
+    try.sh              a binary as a user has it, without the repository; for releases
     main/               a `main` that returns a `Result`
     modules/            multi-file module test
     packages/           two-package path-dependency workspace

@@ -147,9 +147,10 @@ git tag v0.1.2
 git push origin v0.1.2
 ```
 
-The workflow builds every target with `cargo build --release --locked`, runs
-`krait version` on each built binary, packages them, writes `SHA256SUMS`, and
-creates (or updates) the GitHub release.
+The workflow builds every target with `cargo build --release --locked`, tries each
+binary outside of the repository ([`tests/try.sh`](../tests/try.sh)), packages them,
+writes `SHA256SUMS`, and creates (or updates) the GitHub release. Started by hand, with
+`gh workflow run release.yml`, it does all of that and publishes nothing.
 
 ## Build from source manually
 

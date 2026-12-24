@@ -453,6 +453,14 @@ if [ -n "$bad" ]; then
     fail=$((fail + 1))
 fi
 
+# The binary alone, in an empty folder.
+total=$((total + 1))
+if ! sh tests/try.sh "$BIN" >"$TMP/note" 2>&1; then
+    echo "FAIL (outside of the repository)"
+    sed 's/^/    /' "$TMP/note"
+    fail=$((fail + 1))
+fi
+
 # Loop invariants: the ensures of tests/pass/loop_invariants.kr is proved only
 # with the invariants, and a false contract after a loop must NOT be proved.
 total=$((total + 1))
