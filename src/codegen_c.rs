@@ -4619,7 +4619,9 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                 }
                 let named = match &place.kind {
                     // Not an enum variant or a function.
-                    ExprKind::Var(n) => self.local_ty(n).is_some() || self.consts.contains_key(n),
+                    ExprKind::Var(n) => {
+                        self.local_ty(n).is_some() || self.consts.contains_key(n) || n == "result" && self.result_binding.is_some()
+                    }
                     _ => self.is_place_read(place) || self.in_vec(place),
                 };
                 if !named {
