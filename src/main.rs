@@ -1231,6 +1231,8 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
             type_params: Vec::new(),
             params: Vec::new(),
             ret: ast::Type::Unit,
+            refined_params: Vec::new(),
+            refined_result: false,
             requires: Vec::new(),
             ensures: Vec::new(),
             decreases: Vec::new(),

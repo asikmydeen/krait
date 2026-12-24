@@ -1,0 +1,24 @@
+mod std;
+
+fn total(b: &Buffer<u32>, v: &std::vec::Vec<u32>, start: i64, end: i64) -> u64 {
+    if start >= end { return 0; }
+    if end - start == 1 {
+        return (buffer_get(b, start) as u64) + (v[start] as u64);
+    }
+    let mid = (start + end) / 2;
+    return total(b, v, start, mid) + total(b, v, mid, end);
+}
+
+fn main() {
+    let mut b = buffer_filled(4097, 7 as u32);
+    let mut v = std::vec::new<u32>(1, 0);
+    println(total(&b, &v, 0, 0));
+    let mut i = 0;
+    while i < 4097 {
+        v.push(i as u32);
+        i = i + 1;
+    }
+    println(total(&b, &v, 0, 4097));
+    buffer_set(b, 3, 4294967295);
+    println(total(&b, &v, 2, 6));
+}

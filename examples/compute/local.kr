@@ -1,0 +1,12 @@
+mod std;
+
+fn local(x: u32) -> u32 {
+    let byte: u32 = x & 255;
+    let adjust = |v: u32| -> u32 { return (v & 255) + byte; };
+    let mut buf: Buffer<u32> = buffer_filled(2, x);
+    buffer_set(buf, 1, adjust(x));
+    let mut items = std::vec::new<u32>(2, x);
+    items.push(buffer_get(buf, 0));
+    items.push(buffer_get(buf, 1));
+    return items[0] ^ items[1];
+}

@@ -1,0 +1,37 @@
+struct Pair { x: f32, y: f32 }
+
+fn tree(n: u32, x: f32) -> f32 {
+    if n == 0 { return x; }
+    return tree(n - 1, x * 0.5) + tree(n - 1, x / 2.0);
+}
+
+fn pair(p: Pair) -> Pair {
+    if p.x < 0.0 { return Pair { x: -p.x, y: -p.y }; }
+    return Pair { x: (p.x + p.y) - p.x, y: p.y };
+}
+
+fn series(n: u32) -> f32 {
+    let mut total: f32 = 16777216.0;
+    let mut i: u32 = 0;
+    while i < n {
+        total = total + tree(2, 1.0);
+        i = i + 1;
+    }
+    return total;
+}
+
+fn divide(x: f32, y: f32) -> f32 { x / y }
+
+fn scale(n: u32, x: f32) -> f32 { n as f32 * x }
+fn residue(x: f32) -> f32 { x % 2.0 }
+
+fn main() {
+    println(scale(16777217, 0.5), residue(-5.25));
+    println(tree(9, -3.125));
+    let a = pair(Pair { x: 16777216.0, y: 1.0 });
+    let b = pair(Pair { x: -1.25, y: 0.0 });
+    println(a.x, a.y, b.x, b.y, series(8));
+    println(divide(1.0, 3.0), divide(1.0, 0.0));
+    println(scale(2, 1e-39) > 0.0);
+    println(divide(1.2e-38, 2.0) > 0.0);
+}

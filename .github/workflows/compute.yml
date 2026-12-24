@@ -6,6 +6,16 @@ on:
 permissions:
   contents: read
 jobs:
+  certificates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install z3-solver==5.5.0.0
+      - run: python -B formal/check.py
+      - run: python -B formal/test_guards.py
   host:
     strategy:
       matrix:

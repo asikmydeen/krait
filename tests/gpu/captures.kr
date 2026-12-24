@@ -1,0 +1,12 @@
+fn calc(n: u32, x: u32) -> u32 {
+    let mask: u32 = n & 255;
+    let adapt = |v: u32| -> u32 { return (v ^ mask) & 65535; };
+    if n == 0 { return adapt(x); }
+    let a = calc(n - 1, x >> 1);
+    let b = calc(n - 1, x ^ 17);
+    return adapt(a + b);
+}
+
+fn main() {
+    println(calc(0, 255), calc(12, 123456));
+}

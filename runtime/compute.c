@@ -6,6 +6,19 @@
 #include <inttypes.h>
 
 _Static_assert(sizeof(unsigned int) == 4 && sizeof(size_t) >= 8, "requires a 64-bit host");
+#if KR_RESIDENT
+#include "compute_resident.h"
+// Submit repeated applications of this library's checked map as one batch.
+int kr_compute_resident(kr_metal_handle handle, uint32_t repeats, char *err, size_t cap) {
+    const char *stages[256];
+    if (!repeats || repeats > 256) {
+        if (err && cap) snprintf(err, cap, "expected 1 to 256 resident stages");
+        return 1;
+    }
+    for (uint32_t i = 0; i < repeats; ++i) stages[i] = kr_source;
+    return kr_metal_maps(handle, stages, repeats, err, cap);
+}
+#endif
 #if KR_CUDA
 extern int kr_cuda(const void *, void *, uint32_t, char *, size_t);
 #endif
@@ -205,22 +218,37 @@ finish:
 }
 
 #ifndef KR_LIBRARY
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 int main(void) {
     size_t used = 0, limit = (size_t)KR_LIMIT * 4 * KR_STRIDE, capacity = limit < 65536 ? limit : 65536;
+#if defined(__unix__) || defined(__APPLE__)
+    // Treat the regular file size as a bounded allocation hint only. The
+    // stream may be positioned partway through it or change while we read.
+    struct stat info;
+    if (fstat(STDIN_FILENO, &info) == 0 && S_ISREG(info.st_mode) &&
+        info.st_size > 0 && (uintmax_t)info.st_size <= limit &&
+        info.st_size <= 64 * 1024 * 1024)
+        capacity = (size_t)info.st_size;
+#endif
     unsigned char *input = malloc(capacity);
     void *out = NULL;
     int status = 2;
     if (!input) return 2;
     for (;;) {
         if (used == capacity) {
-            if (capacity == limit) {
-                if (fgetc(stdin) != EOF) { fprintf(stderr, "element limit exceeded\n"); goto finish; }
-                break;
-            }
+            // Avoid doubling the allocation when the last read exactly filled it.
+            int next = fgetc(stdin);
+            if (next == EOF) break;
+            if (capacity == limit) { fprintf(stderr, "element limit exceeded\n"); goto finish; }
             capacity = capacity > limit / 2 ? limit : capacity * 2;
             void *p = realloc(input, capacity);
             if (!p) goto finish;
             input = p;
+            input[used++] = (unsigned char)next;
+            continue;
         }
         size_t got = fread(input + used, 1, capacity - used, stdin);
         if (!got) break;
@@ -229,6 +257,17 @@ int main(void) {
     if (ferror(stdin) || used % (4 * KR_STRIDE)) { fprintf(stderr, "expected whole native u32 values\n"); goto finish; }
     uint32_t n = (uint32_t)(used / (4 * KR_STRIDE));
     size_t bytes = kr_output_bytes(n);
+#if KR_SERIAL && KR_STRIDE == 1 && !KR_SUM && !KR_SCAN
+    // Only the CLI owns both sides. Each scalar reads its own lane before
+    // writing it. Keep the public library's disjoint-buffer contract intact.
+    kr_job job = {(uint32_t *)input, (uint32_t *)input};
+    kr_chunk(&job, 0, n);
+    out = input;
+    input = NULL;
+    if (n && getenv("KRAIT_COMPUTE_REPORT"))
+        fprintf(stderr, "{\"map\":\"serial\",\"elements\":%u,\"worker_limit\":%u,\"output_bytes\":%zu,\"cpu_reduction\":false}\n",
+                n, KR_WORKERS, bytes);
+#else
     out = malloc(bytes ? bytes : 1);
     if (!out) goto finish;
     char error[1024] = {0};
@@ -236,6 +275,7 @@ int main(void) {
         fprintf(stderr, "%s\n", *error ? error : "compute failed");
         goto finish;
     }
+#endif
     if (fwrite(out, 1, bytes, stdout) == bytes && !fflush(stdout)) status = 0;
 finish:
     kr_shutdown();

@@ -1,4 +1,5 @@
 #include <assert.h>
+#include "../../runtime/compute_resident.h"
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -39,6 +40,66 @@ static void *worker(void *arg) {
     return NULL;
 }
 
+static void checkResident(void) {
+    enum { N = 257 };
+    uint32_t input[N], result[N];
+    for (unsigned i = 0; i < N; ++i) input[i] = i * 2654435761u;
+    const char *chain[] = {MAP "1u; }", MAP "3u; }"};
+    const char *broken[] = {chain[0], chain[1], "bad source"};
+    char error[256];
+    kr_metal_handle h = 0;
+    assert(kr_metal_create(0, &h, error, sizeof error) && !h);
+#ifdef KR_METAL_TEST
+#ifdef KR_RESIDENT_LIMIT
+    assert(KR_RESIDENT_LIMIT == N);
+    assert(kr_metal_create(N+1, &h, error, sizeof error) && !h);
+    assert(strstr(error, "KR_RESIDENT_LIMIT"));
+#endif
+    for (failBuffer = 1; failBuffer <= 2; ++failBuffer)
+        assert(kr_metal_create(N, &h, error, sizeof error) && !h && !resident.count);
+    failBuffer = 0;
+#endif
+    assert(!kr_metal_create(N, &h, error, sizeof error) && h && !*error);
+    kr_metal_handle stale = h;
+    assert(kr_metal_create(N, &h, NULL, 0) && h == stale);
+    assert(kr_metal_download(h, result, N, NULL, 0));
+    assert(kr_metal_maps(h, chain, 2, NULL, 0));
+    assert(kr_metal_upload(h, input, N-1, NULL, 0));
+    assert(!kr_metal_upload(h, input, N, NULL, 0));
+#ifdef KR_METAL_TEST
+    id<MTLBuffer> original = resident[@(h)][@"current"];
+    id<MTLBuffer> other = resident[@(h)][@"scratch"];
+    failBuffer = 1;
+#endif
+    assert(kr_metal_maps(h, NULL, 1, NULL, 0));
+    assert(kr_metal_maps(h, chain, 0, NULL, 0));
+    assert(kr_metal_maps(h, broken, 3, error, sizeof error) && *error);
+    assert(!kr_metal_maps(h, chain, 2, error, sizeof error) && !*error);
+    assert(!kr_metal_maps(h, chain, 1, NULL, 0));
+    assert(kr_metal_download(h, result, N-1, NULL, 0));
+    assert(!kr_metal_download(h, result, N, NULL, 0));
+    for (unsigned i = 0; i < N; ++i)
+        assert(result[i] == ((input[i]*2u + N + 1)*2u + N + 3)*2u + N + 1);
+#ifdef KR_METAL_TEST
+    assert(resident[@(h)][@"current"] == other && resident[@(h)][@"scratch"] == original);
+    failBuffer = 0;
+#endif
+    assert(!kr_metal_upload(h, input, N, NULL, 0));
+    assert(!kr_metal_download(h, result, N, NULL, 0));
+    assert(!memcmp(input, result, sizeof input));
+    assert(!kr_metal_release(h, NULL, 0));
+    h = 0;
+    assert(!kr_metal_create(N, &h, NULL, 0) && h != stale);
+    assert(kr_metal_release(stale, NULL, 0));
+    assert(kr_metal_upload(stale, input, N, NULL, 0));
+    assert(kr_metal_maps(stale, chain, 1, NULL, 0));
+    assert(kr_metal_download(stale, result, N, NULL, 0));
+    assert(!kr_metal_release(h, NULL, 0));
+#ifdef KR_METAL_TEST
+    assert(!resident.count);
+#endif
+}
+
 int main(void) {
     char error[512] = "old";
     uint32_t x = 7, y = 42;
@@ -59,6 +120,7 @@ int main(void) {
     }
     failBuffer = 0;
 #endif
+    checkResident();
     // Safe math must preserve the two rounding points in this expression.
     const char *fp = PRELUDE
         "kernel void kr_map(device const float *x [[buffer(0)]],"

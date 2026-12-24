@@ -4,6 +4,10 @@ set -eu
 cd "$(dirname "$0")/../.."
 bin=${1:-target/release/krait}
 if [ "$#" -gt 0 ]; then shift; fi
+sh tests/gpu/float.sh "$bin" "$@"
+python3 -B tests/gpu/collection_inputs.py "$bin" "$@"
+python3 -B tests/refinements/check.py "$bin"
+python3 -B tests/compute/locals.py "$bin" "$@"
 python3 -B tests/laws/check.py "$bin"
 python3 -B tests/agent_edits/check.py "$bin"
 python3 -B tests/agent_edits/repair.py "$bin"
@@ -21,5 +25,8 @@ trap 'rm -rf "$tmp"' EXIT
 "${CC:-cc}" -std=c11 -pthread -shared -fPIC runtime/cpu/pool.c -o "$tmp/pool.so"
 python3 -B tests/cpu_pool/foreign.py "$tmp/pool.so"
 for arg do
-    if [ "$arg" = --metal ]; then sh tests/metal_runtime/run.sh; fi
+    if [ "$arg" = --metal ]; then
+        sh tests/metal_runtime/run.sh
+        python3 -B tests/compute/resident.py "$bin"
+    fi
 done

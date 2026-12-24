@@ -256,6 +256,9 @@ impl Formatter {
                 params.push(format!("{}: {}", name, ty));
             }
         }
+        for (clause, &slot) in f.requires.iter().zip(&f.refined_params) {
+            params[slot].push_str(&format!(" where {{ {} }}", self.expr(clause, 0)));
+        }
         let generics = if f.type_params.is_empty() {
             String::new()
         } else {
@@ -272,7 +275,10 @@ impl Formatter {
                 .collect();
             format!("<{}>", ps.join(", "))
         };
-        let ret = if f.ret == Type::Unit { String::new() } else { format!(" -> {}", f.ret) };
+        let mut ret = if f.ret == Type::Unit { String::new() } else { format!(" -> {}", f.ret) };
+        if f.refined_result {
+            ret.push_str(&format!(" where {{ {} }}", self.expr(&f.ensures[0], 0)));
+        }
         let head = if f.is_extern {
             format!("extern fn {}{}({}){};", f.name, generics, params.join(", "), ret)
         } else {
@@ -293,11 +299,11 @@ impl Formatter {
         } else {
             self.line(&head);
             self.indent += 1;
-            for c in &f.requires {
+            for c in f.requires.iter().skip(f.refined_params.len()) {
                 let text = self.expr(c, 0);
                 self.line(&format!("requires {{ {} }}", text));
             }
-            for c in &f.ensures {
+            for c in f.ensures.iter().skip(usize::from(f.refined_result)) {
                 let text = self.expr(c, 0);
                 self.line(&format!("ensures {{ {} }}", text));
             }

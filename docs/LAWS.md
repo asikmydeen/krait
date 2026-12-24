@@ -31,6 +31,46 @@ contract. Optional `PROOFS.kr` helpers can be included with `mod PROOFS;` and
 used as ordinary checked functions. There is no implicit proof script or trusted
 helper. Only imported modules participate.
 
+## Universal laws and checked instances
+
+A law's parameters are implicitly universally quantified. For every i64
+`x > 0`, the checked `keep_positive` wrapper above returns `x`. To reuse that
+fact twice, add this root function to the same file.
+
+```krait
+fn twice(y: i64) -> i64
+    requires { y > 0 }
+    ensures { result == y }
+{
+    return keep_positive(keep_positive(y));
+}
+```
+
+```sh
+target/debug/krait laws LAWS.kr --require keep_positive --instantiate twice=keep_positive --json
+```
+
+The inner call uses the premise on `y`. Its postcondition establishes that
+the outer argument equals `y`, so the outer call also satisfies its premise.
+Changing the derived premise to `y >= 0` fails at the call boundary. The
+ordinary prover substitutes actual arguments at each call. The same replay,
+termination, policy and non-vacuity checks apply to both functions.
+
+Repeat `--instantiate DERIVED=BASE` for distinct derived names. Each base
+must appear in `--require` and still forward all parameters to the imported
+implementation. A derived name cannot also be required or serve as a base.
+JSON lists instances after required laws, with the base name as their
+`target`. Protect the entire invocation and both declarations in CI.
+
+This form supports bases with one or more i64 parameters and derived
+functions with zero or more i64 parameters. Both return i64. The derived
+body must be a single return of the named base applied to integer literals,
+parameters, negation, addition, subtraction, multiplication or nested calls
+to that same base. Arguments may repeat or change order. Arithmetic must
+pass the existing safety checks. A zero-parameter instance proves a specific
+case. This adds no quantifier syntax inside expressions, automatic instance
+search or trusted axioms.
+
 ## Acceptance
 
 The file defaults to `LAWS.kr`. Supply at least one exact name with `--require`.

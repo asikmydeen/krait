@@ -31,7 +31,19 @@ def fixture(n):
     return raw, expected
 
 
-def checked(work, name, expected):
+def checked(work, name, expected, resources=None):
+    def launch(**streams):
+        if resources is None:
+            subprocess.run(cmd, cwd=work, check=True, **streams)
+            return
+        with subprocess.Popen(cmd, cwd=work, **streams) as child:
+            _, status, usage = os.wait4(child.pid, 0)
+            child.returncode = os.waitstatus_to_exitcode(status)
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, cmd)
+        resources[name] = dict(cpu_ms=1000 * (usage.ru_utime + usage.ru_stime),
+                               peak_bytes=usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024))
+
     target = work / "output.bin"
     target.unlink(missing_ok=True)
     cmd = [work / name]
@@ -39,10 +51,10 @@ def checked(work, name, expected):
         cmd.extend(["+RTS", "--threads", "1", "--gpu", "off"])
     start = time.perf_counter_ns()
     if name == "bend":
-        subprocess.run(cmd, cwd=work, check=True)
+        launch()
     else:
         with (work / "input.bin").open("rb") as src, target.open("wb") as dst:
-            subprocess.run(cmd, cwd=work, stdin=src, stdout=dst, check=True)
+            launch(stdin=src, stdout=dst)
     elapsed = (time.perf_counter_ns() - start) / 1e6
     actual = target.read_bytes()
     if actual != expected:

@@ -506,6 +506,10 @@ pub struct FnDecl {
     pub type_params: Vec<(String, Vec<String>)>,
     pub params: Vec<(String, Type)>,
     pub ret: Type,
+    /// Parameter indices for the leading, statically required preconditions.
+    pub refined_params: Vec<usize>,
+    /// The first postcondition is a statically required result refinement.
+    pub refined_result: bool,
     pub requires: Vec<Expr>,
     pub ensures: Vec<Expr>,
     /// `decreases { a, b }`: why the recursion ends. See `decreases.rs`.

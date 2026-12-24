@@ -1,4 +1,6 @@
 //! Strict project laws are checked Krait functions in the root module.
+mod instance;
+
 use crate::ast::{
     BinOp, Block, Expr, ExprKind as E, FnDecl, Item, Program, Span, Stmt, StmtKind as S, Type, UnOp,
 };
@@ -8,11 +10,12 @@ use std::collections::HashMap;
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "krait laws [LAWS.kr] --require NAME[,NAME...] [--verify evidence.json] [--json]";
+    "krait laws [LAWS.kr] --require NAME[,NAME...] [--instantiate DERIVED=BASE] [--verify evidence.json] [--json]";
 
 struct Options<'a> {
     file: &'a str,
     names: Vec<&'a str>,
+    instances: HashMap<&'a str, &'a str>,
     verify: Option<&'a str>,
 }
 
@@ -20,6 +23,8 @@ fn options(args: &[String]) -> Option<Options<'_>> {
     let mut file = None;
     let mut verify = None;
     let mut names = Vec::new();
+    let mut instances = HashMap::new();
+    let mut derived = Vec::new();
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         match arg {
@@ -32,6 +37,15 @@ fn options(args: &[String]) -> Option<Options<'_>> {
                     names.push(name);
                 }
             }
+            "--instantiate" => {
+                let (name, base) = args.next()?.split_once('=')?;
+                if name.is_empty() || name.starts_with('-') || base.contains('=')
+                    || instances.insert(name, base).is_some()
+                {
+                    return None;
+                }
+                derived.push(name);
+            }
             "--verify" if verify.is_none() => {
                 verify = Some(args.next().filter(|p| !p.starts_with('-'))?)
             }
@@ -39,7 +53,12 @@ fn options(args: &[String]) -> Option<Options<'_>> {
             _ => return None,
         }
     }
-    (!names.is_empty()).then_some(Options {
+    if names.is_empty() || instances.iter().any(|(n, b)| names.contains(n) || !names.contains(b)) {
+        return None;
+    }
+    names.extend(derived);
+    Some(Options {
+        instances,
         file: file.unwrap_or("LAWS.kr"),
         names,
         verify,
@@ -416,7 +435,11 @@ impl Report {
                 continue;
             };
             let before = self.errors.len();
-            let called = target(f, &functions);
+            let base = opts.instances.get(name);
+            let called = match base {
+                Some(base) => instance::target(f, functions.get(base).copied()),
+                None => target(f, &functions),
+            };
             if let (Some((path, _, symbol)), Some(name)) = (edit, called) {
                 if let Some(function) = functions.get(name) {
                     let target = std::path::PathBuf::from(function.span.file_name(file));
@@ -425,8 +448,10 @@ impl Report {
                 }
             }
             if called.is_none() {
-                let reason =
-                    "must return a direct imported call forwarding all parameters in order";
+                let reason = match base {
+                    Some(base) => format!("must be an i64 instance returning a call to `{base}` with supported terms"),
+                    None => "must return a direct imported call forwarding all parameters in order".into(),
+                };
                 self.error(file, f.span, format!("`{name}` {reason}"));
             }
             if f.ret != Type::I64

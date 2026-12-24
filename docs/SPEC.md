@@ -1063,3 +1063,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   the proofs of the first two; it has no mechanized soundness proof itself.
 - **Targets**: cross-compiling to Linux from macOS needs a Linux toolchain;
   running the non-native macOS architecture needs Rosetta.
+
+## Value-dependent contracts
+
+See [refinements and finite universal checks](REFINEMENTS.md) for parameter and result constraints on concrete free functions.

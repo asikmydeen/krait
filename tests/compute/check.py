@@ -68,6 +68,14 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert report['cpu_reduction'] == (op != 'map' and actual != 'metal'), report
                     chosen = ('metal' if extra else 'cpu') if backend == 'auto' else backend
                     assert actual == chosen, (actual, chosen)
+            if backend == 'serial' and op == 'map':
+                # A regular file's size is a hint, even at a nonzero offset.
+                regular = directory / 'words.bin'
+                regular.write_bytes(values.tobytes())
+                with regular.open('rb') as stream:
+                    for offset in [0, 4, len(values)*4]:
+                        stream.seek(offset)
+                        assert subprocess.check_output([exe], stdin=stream) == expected.tobytes()[offset:]
             check([exe], b'123', success=False)
             check([exe], values.tobytes() + bytes(4), success=False)
         build('--backend', backend, '--workers', '4', '--op', 'zip', *extra,

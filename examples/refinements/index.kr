@@ -1,0 +1,7 @@
+fn at(length: i64 where { length > 0 }, index: i64 where { 0 <= index && index < length }) -> i64 where { result > 0 && result <= length } {
+    return length - index;
+}
+
+fn main() {
+    println(at(10, 3));
+}

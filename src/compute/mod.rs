@@ -1,5 +1,6 @@
 //! Explicit compilation of independent, statically total u32 maps.
 mod core;
+mod locals;
 use crate::ast::Item;
 use core::Core;
 use std::{
@@ -189,11 +190,13 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
     fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let _cleanup = Temp(dir.clone());
     let zip = o.op == "zip";
+    let resident = o.lib && o.backend == "metal" && o.op == "map" && core.single_split().is_none();
     let params = params(zip);
     let stride = if zip { 2 } else { 1 };
     let mut src = String::from(include_str!("../../runtime/compute.h"));
     for (name, v) in [
         ("LIBRARY", o.lib),
+        ("RESIDENT", resident),
         ("SERIAL", o.backend == "serial"),
         ("AUTO", o.backend == "auto"),
         ("METAL", metal_enabled),
@@ -235,6 +238,12 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
     }
     src.push_str(include_str!("../../runtime/compute.c"));
     let write = |name: &str, text: &str| fs::write(dir.join(name), text).map_err(|e| e.to_string());
+    if resident {
+        write(
+            "compute_resident.h",
+            include_str!("../../runtime/compute_resident.h"),
+        )?;
+    }
     write("host.c", &src)?;
     let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
     let mut host = Command::new(&cc);
@@ -257,6 +266,9 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
         if metal_enabled {
             fs::create_dir(dir.join("metal")).map_err(|e| e.to_string())?;
             write("compute.h", include_str!("../../runtime/compute.h"))?;
+            if resident {
+                c.arg(format!("-DKR_RESIDENT_LIMIT={}u", o.limit));
+            }
             write(
                 "metal/map.m",
                 include_str!("../../runtime/metal/krait_metal.m"),

@@ -264,7 +264,10 @@ impl View<'_> {
             }
             Use::High(s) => {
                 let hi = self.symbols.get(s)?.hi;
-                (hi != NO_HIGH).then(|| Lin { terms: vec![(s, 1)], constant: -hi })
+                if hi == NO_HIGH {
+                    return None;
+                }
+                Some(Lin { terms: vec![(s, 1)], constant: hi.checked_neg()? })
             }
         }
     }
@@ -2379,6 +2382,26 @@ impl<'a> Kernel<'a, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn high_requires_a_representable_constant() {
+        for (hi, expected) in [
+            (i128::MIN, None),
+            (i128::MIN + 1, Some(i128::MAX)),
+            (i128::MAX - 1, Some(i128::MIN + 2)),
+            (NO_HIGH, None),
+        ] {
+            let symbols = [Symbol { name: "x".into(), lo: NO_LOW, hi }];
+            let view = View { symbols: &symbols, facts: &[] };
+            assert_eq!(view.used(Use::High(0)), expected.map(|constant| Lin {
+                terms: vec![(0, 1)],
+                constant,
+            }));
+            let claim = Claim::AtMost(Lin { terms: vec![(0, 1)], constant: expected.unwrap_or(i128::MIN) });
+            let proof = Proof::Sum { scale: 1, uses: vec![(Use::High(0), 1)] };
+            assert_eq!(view.holds(&claim, &proof), expected.is_some());
+        }
+    }
 
     struct Rng(u64);
 

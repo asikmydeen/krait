@@ -16,6 +16,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Names = BTreeSet<String>;
 
+fn word_buffer(t: &Type) -> bool {
+    matches!(t, Type::App(n, args) if n == "Buffer" && args == &[Type::U32])
+}
+
+
 #[derive(Clone, Default)]
 struct Ins {
     text: String,
@@ -62,7 +67,16 @@ struct Fun {
     busy: usize,
 }
 
+#[derive(Clone)]
+struct LocalClosure<'a> {
+    decl: &'a ClosureExpr,
+    captures: Vec<(String, Type, String)>,
+    body: &'a Expr,
+    owner: usize,
+}
+
 pub(super) struct Low<'a> {
+    closures: BTreeMap<String, LocalClosure<'a>>,
     fns: Vec<&'a FnDecl>,
     /// Functions that lead to a recursive one, by name, and their number in the machine.
     machine: BTreeMap<String, usize>,
@@ -144,6 +158,10 @@ fn literal(e: &Expr) -> Option<i128> {
     }
 }
 
+fn float_literal(x: f64) -> String {
+    format!("kg_float(c, {}u)", (x as f32).to_bits())
+}
+
 fn number(n: i128, r: Rep) -> String {
     match r {
         Rep::U => format!("{n}u"),
@@ -172,9 +190,22 @@ impl<'a> CGen<'a> {
 
     // ---- types ----
 
+    // Only accept the checked layout. A user module may define another Vec.
+    fn word_vec(&self, t: &Type) -> bool {
+        matches!(t, Type::Named(n) if n == "std::vec::Vec<u32>" &&
+            matches!(self.checked.structs.get(n).map(Vec::as_slice),
+                Some([(buf, b), (len, Type::I64), (cap, Type::I64)])
+                    if buf == "buf" && word_buffer(b) && len == "len" && cap == "cap"))
+    }
+
+    fn borrowed_words(&self, t: &Type) -> bool {
+        matches!(t, Type::Ref(x, false) if word_buffer(x) || self.word_vec(x))
+    }
+
     /// The parts of a struct or tuple.
     fn gparts(&self, t: &Type) -> Option<Vec<(String, Type)>> {
         match t {
+            _ if word_buffer(t) => Some(vec![("offset".into(),Type::U32), ("length".into(),Type::U32)]),
             Type::Tuple(ts) => Some(ts.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect()),
             Type::Named(n) => self.checked.structs.get(n).cloned(),
             _ => None,
@@ -204,11 +235,12 @@ impl<'a> CGen<'a> {
     fn gtype(&self, l: &mut Low<'a>, t: &Type, span: Span) -> Res<String> {
         Ok(match t {
             Type::Bool => "bool".into(),
+            Type::F32 => "float".into(),
             Type::Unit | Type::Never => "kg_u".into(),
             Type::Ref(x, false) => self.gtype(l, x, span)?,
             Type::Ref(x, true) => format!("KG_THR {}*", self.gtype(l, x, span)?),
             _ if rep(t) != Rep::Other => ["kg_u", "kg_i", "kg_l", "kg_ul"][rep(t) as usize].into(),
-            Type::Array(..) | Type::Tuple(_) | Type::Named(_) => {
+            _ if matches!(t, Type::Array(..) | Type::Tuple(_) | Type::Named(_)) || word_buffer(t) => {
                 if let Some(i) = l.types.iter().position(|x| x == t) {
                     return Ok(format!("kg_t{i}"));
                 }
@@ -252,6 +284,7 @@ impl<'a> CGen<'a> {
     /// The words of the value of `x`, which must be cheap to repeat.
     fn gpack(&self, t: &Type, x: &str) -> Vec<String> {
         match t {
+            Type::F32 => vec![format!("kg_bits({x})")],
             Type::Unit | Type::Never => Vec::new(),
             Type::I64 | Type::U64 | Type::IntLit => vec![format!("(kg_u)({x})"), format!("(kg_u)((kg_ul)({x}) >> 32)")],
             Type::Array(e, n) => (0..*n).flat_map(|i| self.gpack(e, &format!("{x}.d[{i}]"))).collect(),
@@ -269,6 +302,7 @@ impl<'a> CGen<'a> {
         let name = self.gtype(l, t, span)?;
         Ok(match t {
             Type::Unit | Type::Never => "0u".into(),
+            Type::F32 => format!("kg_float(c, {})", w[0]),
             Type::Bool => format!("(({}) != 0u)", w[0]),
             Type::I64 | Type::U64 | Type::IntLit => format!("(({name})((kg_ul)({}) | ((kg_ul)({}) << 32)))", w[0], w[1]),
             Type::Array(e, n) => {
@@ -438,6 +472,7 @@ impl<'a> CGen<'a> {
                 match (var, self.local_ty(n), self.consts.get(n)) {
                     (Some(v), Some(Type::Ref(_, true)), _) => format!("(*{v})"),
                     (Some(v), ..) => v,
+                    (None, _, Some((Type::F32, ConstValue::Float(x)))) => float_literal(*x),
                     (None, _, Some((t, ConstValue::Int(n)))) => number(*n, rep(t)),
                     (None, _, Some((_, ConstValue::Bool(b)))) => b.to_string(),
                     _ => return self.gno(format!("it uses `{n}`"), e.span),
@@ -478,6 +513,13 @@ impl<'a> CGen<'a> {
             ExprKind::Big(n) => number((*n).into(), Rep::UL),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Var(n) if self.variants.contains_key(n) => self.gvariant(l, n, &[], e.span)?,
+            ExprKind::Index(base, index) if self.word_vec(&self.type_of(base)) => {
+                let ty = self.type_of(base);
+                let value = self.gexpr(l, base)?;
+                let v = self.gkeep(l, &ty, &value, base.span)?;
+                let at = self.gval(l, index, &self.type_of(index))?;
+                format!("kg_read(c, {v}.f0.f0, {v}.f0.f1, {v}.f1, (kg_ul)({at}))")
+            }
             ExprKind::Var(_) | ExprKind::Field(..) | ExprKind::Index(..) => self.gplace(l, e)?,
             ExprKind::Borrow(x, false) => self.gexpr(l, x)?,
             ExprKind::TupleLit(items) if items.is_empty() => "0u".into(),
@@ -514,6 +556,9 @@ impl<'a> CGen<'a> {
             }
             ExprKind::Unary(UnOp::Not, x) => format!("(!{})", self.gval(l, x, &Type::Bool)?),
             ExprKind::Unary(UnOp::Neg, x) => {
+                if t == Type::F32 {
+                    return Ok(format!("(-{})", self.gexpr(l, x)?));
+                }
                 if t.is_float() {
                     return self.gno("it computes with floating-point numbers", e.span);
                 }
@@ -552,7 +597,12 @@ impl<'a> CGen<'a> {
             ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), a, b) => {
                 let (ta, tb) = (self.type_of(a), self.type_of(b));
                 if ta.is_float() || tb.is_float() {
-                    return self.gno("it computes with floating-point numbers", e.span);
+                    let v = self.gfloat_args(l, a, b)?;
+                    return Ok(format!("({} {} {})", v[0], crate::check::op_text(*op), v[1]));
+                }
+                // Packed equality would distinguish signed zeros and equate identical NaNs.
+                if self.holds(&ta, true, &mut HashSet::new(), &|t| *t == Type::F32) {
+                    return self.gno("it compares aggregates containing f32", e.span);
                 }
                 let text = crate::check::op_text(*op);
                 if rep(&ta) != Rep::Other {
@@ -598,8 +648,28 @@ impl<'a> CGen<'a> {
             }
             ExprKind::Cast(x, ty) => {
                 let from = self.type_of(x);
+                if *ty == Type::F32 {
+                    match &x.kind {
+                        ExprKind::Float(n) => return Ok(float_literal(*n)),
+                        ExprKind::Unary(UnOp::Neg, inner) => {
+                            if let ExprKind::Float(n) = inner.kind {
+                                return Ok(float_literal(-n));
+                            }
+                        }
+                        _ => {}
+                    }
+                    if from == Type::F32 {
+                        return self.gexpr(l, x);
+                    }
+                    if matches!(rep(&from), Rep::I | Rep::U) {
+                        return Ok(format!("((float)({}))", self.gexpr(l, x)?));
+                    }
+                    if let Some(n) = literal(x).filter(|n| i32::try_from(*n).is_ok()) {
+                        return Ok(float_literal(n as f64));
+                    }
+                }
                 if from.is_float() || ty.is_float() {
-                    return self.gno("it computes with floating-point numbers", e.span);
+                    return self.gno(format!("it casts {from} to {ty}"), e.span);
                 }
                 let v = if from == Type::IntLit { self.gval(l, x, &Type::I64)? } else { self.gexpr(l, x)? };
                 match ty {
@@ -640,6 +710,9 @@ impl<'a> CGen<'a> {
                 self.gcall(l, &format!("{n}::{m}"), &all, e.span)?
             }
             ExprKind::Call(name, args) => {
+                if matches!(self.local_ty(name), Some(Type::Fn(..))) {
+                    return self.gclosure_call(l, name, args, e.span);
+                }
                 let all: Vec<&'a Expr> = args.iter().collect();
                 if self.variants.contains_key(name) {
                     return self.gvariant(l, name, &all, e.span);
@@ -648,6 +721,16 @@ impl<'a> CGen<'a> {
                     return self.gcall(l, name, &all, e.span);
                 }
                 match (name.as_str(), self.type_of(args.first().unwrap_or(e))) {
+                    ("buffer_get" | "buffer_len", ty) if word_buffer(&ty) => {
+                        let value = self.gexpr(l, &args[0])?;
+                        let v = self.gkeep(l, &ty, &value, args[0].span)?;
+                        if name == "buffer_len" {
+                            format!("((kg_l){v}.f1)")
+                        } else {
+                            let at = self.gval(l, &args[1], &self.type_of(&args[1]))?;
+                            format!("kg_read(c, {v}.f0, {v}.f1, (kg_l){v}.f1, (kg_ul)({at}))")
+                        }
+                    }
                     ("len", Type::Array(_, n)) => number(n as i128, Rep::L),
                     ("assert", _) => {
                         let v = self.gval(l, &args[0], &Type::Bool)?;
@@ -702,10 +785,21 @@ impl<'a> CGen<'a> {
         }
     }
 
+    // The normal backend widens operands to double. Only convert integer
+    // literals here when that conversion is exact even in single precision.
+    fn gfloat_args(&mut self, l: &mut Low<'a>, a: &'a Expr, b: &'a Expr) -> Res<Vec<String>> {
+        for x in [a, b] {
+            if self.type_of(x) != Type::F32 && !literal(x).is_some_and(|n| (-16777216..=16777216).contains(&n)) {
+                return self.gno("it mixes f32 with a wider operand; cast explicitly to f32", x.span);
+            }
+        }
+        self.gvals(l, &[(a, Type::F32), (b, Type::F32)])
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn garith(&mut self, l: &mut Low<'a>, op: BinOp, a: &'a Expr, b: &'a Expr, ty: &Type, known: bool, span: Span) -> Res<String> {
-        if ty.is_float() {
-            return self.gno("it computes with floating-point numbers", span);
+        if *ty == Type::F64 {
+            return self.gno("it computes with f64", span);
         }
         let text = crate::check::op_text(op);
         let name = match op {
@@ -716,6 +810,10 @@ impl<'a> CGen<'a> {
             BinOp::Rem => "rem",
             _ => "",
         };
+        if *ty == Type::F32 {
+            let v = self.gfloat_args(l, a, b)?;
+            return Ok(format!("kg_{name}_f(c, {}, {})", v[0], v[1]));
+        }
         if matches!(op, BinOp::Shl | BinOp::Shr) {
             // Shifts are done in 64 bits: the left operand may lose bits only there.
             let wide = if *ty == Type::U64 || rep(&self.type_of(a)) == Rep::UL { Type::U64 } else { Type::I64 };
@@ -1146,9 +1244,61 @@ impl<'a> CGen<'a> {
         Ok(())
     }
 
+    // Immutable, non-escaping closures close over copies of scalar values.
+    // No call, block, reference or effect is accepted in the inlined expression.
+    fn gclosure(&mut self, l: &mut Low<'a>, name: &str, cl: &'a ClosureExpr) -> Res<()> {
+        fn scalar(t: &Type) -> bool { t.is_integer() || matches!(t, Type::Bool | Type::F32) }
+        fn pure(e: &Expr) -> bool {
+            matches!(e.kind, ExprKind::Var(_) | ExprKind::Int(_) | ExprKind::Big(_) |
+                ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Check(..) |
+                ExprKind::Unary(..) | ExprKind::Cast(..) | ExprKind::Binary(..)) &&
+                e.children().into_iter().all(pure)
+        }
+        let [Stmt {kind: StmtKind::Return(Some(body)), ..}] = cl.body.stmts.as_slice()
+            else { return self.gno("a GPU closure needs one scalar return", cl.span) };
+        if !pure(body) || !scalar(&cl.ret) || !cl.params.iter().all(|(_,t)| scalar(t)) {
+            return self.gno("a GPU closure must use pure scalar expressions", cl.span);
+        }
+        let mut captures = Vec::new();
+        for n in free_vars(&cl.body, &cl.params) {
+            let Some(t) = self.local_ty(&n).filter(scalar) else { return self.gno("a non-scalar capture", cl.span) };
+            let Some(v) = l.f.scopes.iter().rev().flat_map(|s|s.iter().rev()).find(|(k,_)| k == &n).map(|p|p.1.clone())
+                else { return self.gno("an unknown closure capture", cl.span) };
+            captures.push((n, t.clone(), self.gkeep(l, &t, &v, cl.span)?));
+        }
+        let id = format!("closure{}", l.closures.len());
+        l.closures.insert(id.clone(), LocalClosure { decl: cl, captures, body, owner: l.f.id });
+        self.declare_local(name, Type::Fn(cl.params.iter().map(|p|p.1.clone()).collect(),Box::new(cl.ret.clone())));
+        l.f.scopes.last_mut().unwrap().push((name.to_string(), id));
+        Ok(())
+    }
+
+    fn gclosure_call(&mut self, l: &mut Low<'a>, name:&str, args:&'a [Expr], span:Span) -> Res<String> {
+        let closure = l.f.scopes.iter().rev().flat_map(|s|s.iter().rev()).find(|(k,_)| k == name)
+            .and_then(|(_,v)|l.closures.get(v)).cloned();
+        let Some(cl) = closure.filter(|cl| cl.owner == l.f.id && cl.decl.params.len() == args.len()) else {
+            return self.gno("a closure escaping its GPU frame", span);
+        };
+        let mut bindings = cl.captures;
+        for ((n,t),arg) in cl.decl.params.iter().zip(args) {
+            let text = self.gval(l,arg,t)?;
+            bindings.push((n.clone(), t.clone(), self.gkeep(l,t,&text,arg.span)?));
+        }
+        self.gopen(l);
+        for (n,t,v) in bindings {
+            self.declare_local(&n,t);
+            l.f.scopes.last_mut().unwrap().push((n,v));
+        }
+        let value = self.gval(l,cl.body,&cl.decl.ret);
+        self.gclose(l);
+        value
+    }
+
     fn gstmt(&mut self, l: &mut Low<'a>, s: &'a Stmt) -> Res<()> {
         let cut = !self.gwhole(l) && self.gcuts_stmt(l, s, false);
         match &s.kind {
+            StmtKind::Let { name, mutable: false, init: Expr {kind: ExprKind::Closure(cl), ..}, .. } =>
+                return self.gclosure(l, name, cl),
             StmtKind::Let { name, ty, init, .. } => {
                 let t = ty.clone().unwrap_or_else(|| self.type_of(init));
                 let t = if t == Type::IntLit { Type::I64 } else { t };
@@ -1314,7 +1464,20 @@ impl<'a> CGen<'a> {
         let m = l.machine.get(&f.name).copied();
         l.f = Fun { id: l.ids, m: m.unwrap_or(0), ret: Some(f.ret.clone()), machine: m.is_some(), scopes: vec![Vec::new()], sinks: vec![Vec::new()], ..Default::default() };
         if self.impure.contains(&f.name) {
-            return self.gno("it has effects, such as printing, or calls code that is not Krait", f.span);
+            // The general analysis conservatively classifies local callable
+            // names as unknown. Only allow this exception when every call
+            // is direct recursion or a local closure checked by gclosure.
+            let closures: HashSet<_> = f.body.stmts.iter().filter_map(|s| match &s.kind {
+                StmtKind::Let {name, mutable:false, init:Expr{kind:ExprKind::Closure(_),..},..}
+                    if !self.checked.fns.contains_key(name) && !is_effectful_builtin(name) => Some(name),
+                _ => None,
+            }).collect();
+            let mut calls = Vec::new();
+            collect_calls_block(&f.body, &mut calls);
+            for clause in f.requires.iter().chain(&f.ensures) { collect_calls_expr(clause, &mut calls); }
+            if closures.is_empty() || calls.iter().any(|n| n != &f.name && !closures.contains(n)) {
+                return self.gno("it has effects, such as printing, or calls code that is not Krait", f.span);
+            }
         }
         for (name, t) in &f.params {
             if l.f.machine && matches!(t, Type::Ref(_, true)) {
@@ -1389,10 +1552,10 @@ impl<'a> CGen<'a> {
                 Type::Named(n) => self.enums.contains_key(n),
                 Type::Array(..) => true,
                 Type::Tuple(_) | Type::Unit => false,
-                t => rep(t) == Rep::Other && *t != Type::Bool,
+                t => rep(t) == Rep::Other && !matches!(t, Type::Bool | Type::F32),
             });
-            if let Some(t) = f.params.iter().map(|(_, t)| t).chain([&f.ret]).find(|t| !plain(t)) {
-                return Err(format!("--gpu: `{e}` takes or returns a `{t}`; between the program and the GPU go integers, `bool`, and structs and tuples of them"));
+            if let Some(t) = f.params.iter().map(|(_, t)| t).filter(|t| !self.borrowed_words(t)).chain([&f.ret]).find(|t| !plain(t)) {
+                return Err(format!("--gpu: `{e}` takes or returns a `{t}`; between the program and the GPU go integers, `f32`, `bool`, and structs and tuples of them"));
             }
         }
         // What each function calls. A method call may mean any method of that name.
@@ -1428,6 +1591,7 @@ impl<'a> CGen<'a> {
             .filter(|n| entries.iter().any(|e| e == n) || reach(n).contains(n) || reach(n).iter().any(|m| reach(m).contains(m)))
             .collect();
         let mut l = Low {
+            closures: BTreeMap::new(),
             fns: names.iter().map(|n| all[n]).collect(),
             machine: machine.iter().enumerate().map(|(i, n)| (n.to_string(), i)).collect(),
             types: Vec::new(),
@@ -1436,7 +1600,7 @@ impl<'a> CGen<'a> {
             protos: String::new(),
             f: Fun::default(),
             done: Vec::new(),
-            heap: false,
+            heap: entries.iter().any(|e| all[e.as_str()].params.iter().any(|(_, t)| self.borrowed_words(t))),
             ids: 0,
             count: machine.len(),
         };
@@ -1482,6 +1646,7 @@ impl<'a> CGen<'a> {
             Rep::I => format!("(int64_t)(int32_t)out[{i}]"),
             Rep::L => format!("(int64_t)((uint64_t)out[{i}] | (uint64_t)out[{}] << 32)", i + 1),
             Rep::UL => format!("((uint64_t)out[{i}] | (uint64_t)out[{}] << 32)", i + 1),
+            Rep::Other if *t == Type::F32 => format!("kg_from_bits(out[{i}])"),
             Rep::Other if *t == Type::Unit => "(krait_unit)0".into(),
             Rep::Other => format!("out[{i}] != 0"),
         }
@@ -1492,7 +1657,27 @@ impl<'a> CGen<'a> {
         let name = self.fn_c(&f.name);
         let params: Vec<String> = f.params.iter().map(|(n, t)| format!("{} v_{n}", self.reg.ctype(t))).collect();
         let args: Vec<String> = f.params.iter().map(|(n, _)| format!("v_{n}")).collect();
-        let mut words: Vec<String> = f.params.iter().flat_map(|(n, t)| self.gwords_c(t, &format!("v_{n}"))).collect();
+        let mut words = Vec::new();
+        let mut imports = Vec::new();
+        for (n,t) in &f.params {
+            if let Type::Ref(inner,false) = t {
+                if self.borrowed_words(t) {
+                    let vector = self.word_vec(inner);
+                    let buf = if vector { format!("v_{n}->v_buf") } else { format!("(*v_{n})") };
+                    imports.push(format!("{{{buf}.data, {buf}.len, {}}}", words.len()));
+                    words.extend(["0".to_string(),"0".to_string()]);
+                    if vector {
+                        words.extend(self.gpack(&Type::I64,&format!("v_{n}->v_len")));
+                        words.extend(self.gpack(&Type::I64,&format!("v_{n}->v_cap")));
+                    }
+                    continue;
+                }
+            }
+            words.extend(self.gwords_c(t,&format!("v_{n}")));
+        }
+        let count = imports.len();
+        let data = if count == 0 { "NULL".to_string() }
+                   else { format!("(kg_import[]){{ {} }}", imports.join(", ")) };
         words.push("0".into());
         let n = self.gwords(&f.ret);
         let value = self.gvalue_c(&f.ret, &mut 0);
@@ -1501,7 +1686,7 @@ impl<'a> CGen<'a> {
         let _ = writeln!(self.protos, "static {ret} {name}_gpu({});", if params.is_empty() { "void".into() } else { params.join(", ") });
         let _ = writeln!(
             out,
-            "static {ret} {name}_gpu({}) {{\n    uint32_t in[] = {{ {} }}, out[{}];\n    if (kg_call({id}, \"{}\", in, out, {n})) return {value};\n    return {normal}{});\n}}",
+            "static {ret} {name}_gpu({}) {{\n    uint32_t in[] = {{ {} }}, out[{}];\n    if (kg_call({id}, \"{}\", in, out, {n}, {data}, {count})) return {value};\n    return {normal}{});\n}}",
             if params.is_empty() { "void".into() } else { params.join(", ") },
             words.join(", "),
             n.max(1),

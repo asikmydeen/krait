@@ -167,3 +167,78 @@ with tempfile.TemporaryDirectory() as tmp:
         lib.write_text(good.replace(old, new, 1))
         check(1, 'LAWS.kr', *required, message=ends)
 print('laws about types that hold each other passed')
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    law = work / "LAWS.kr"
+    impl = work / "numbers.kr"
+    impl.write_text(IMPL)
+    derived = """
+fn twice(y: i64) -> i64
+    requires { y > 0 }
+    ensures { result == y }
+{
+    return keep_positive(keep_positive(y));
+}
+
+fn one() -> i64
+    ensures { result == 1 }
+{
+    return keep_positive(1);
+}
+"""
+    law.write_text(LAWS + derived)
+    required = ["--require", "keep_positive"]
+    use = ["--instantiate", "twice=keep_positive"]
+    args = [*required, *use, "--instantiate", "one=keep_positive"]
+    report = check(0, *args)
+    assert [(l["name"], l["target"]) for l in report["laws"]] == [
+        ("keep_positive", "numbers::clamp"), ("twice", "keep_positive"),
+        ("one", "keep_positive")]
+    calls = [o for o in report["obligations"]
+             if o["function"] == "twice -> keep_positive" and o["kind"] == "call"]
+    assert len(calls) == 2 and all(o["status"] == "proved" for o in calls)
+    subprocess.run([BIN, "proofs", "LAWS.kr", "--lib", "-o", "proof.json"],
+                   cwd=work, check=True)
+    check(0, *args, "--verify", "proof.json")
+    check(2, *required, *use, *use)
+    check(2, "--require", "floor_zero", *use)
+    check(2, *required, "--require", "twice", *use)
+    check(1, *required, "--require", "twice", message="direct imported")
+    check(1, "--require", "floor_zero", "--instantiate", "twice=floor_zero",
+          message="returning a call")
+    for old, new, reason in [
+        ("y > 0", "y >= 0", "call"),
+        ("result == y", "result > y", "ensures"),
+        ("result == y", "result == result", "non-vacuity"),
+        ("y > 0", "y > 0 && y < 0", "non-vacuity"),
+        ("keep_positive(y)", "numbers::clamp(y)", "returning a call"),
+    ]:
+        law.write_text(LAWS + derived.replace(old, new))
+        check(1, *args, message=reason)
+    law.write_text(LAWS + derived)
+    impl.write_text(IMPL.replace("return 0;", "return x;"))
+    assert all(l["status"] == "rejected" for l in check(1, *args)["laws"])
+print("universal law instances passed")
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    (work / "numbers.kr").write_text("""
+fn first(a: i64, b: i64) -> i64 ensures { result == a } { return a; }
+""")
+    law = work / "LAWS.kr"
+    source = """
+mod numbers;
+fn project(x: i64, y: i64) -> i64 ensures { result == x } {
+    return numbers::first(x, y);
+}
+fn swap(x: i64, y: i64) -> i64 ensures { result == y } {
+    return project(y, x);
+}
+"""
+    law.write_text(source)
+    args = ["--instantiate", "swap=project", "--require", "project"]
+    check(0, *args)
+    law.write_text(source.replace("project(y, x)", "project(x, y)"))
+    check(1, *args, message="ensures")
+print("simultaneous argument substitution passed")

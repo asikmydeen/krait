@@ -67,7 +67,21 @@ static int kg_stuck(const kg_atomic *ctl) {
            (asleep == kg_size.lanes || kg_load(&ctl[KG_QHEAD]) == kg_load(&ctl[KG_QLIMIT])) && !kg_load(&ctl[KG_DONE]);
 }
 
-static int kg_try(kg_u fn, const char *name, const uint32_t *in, uint32_t *out, int n) {
+typedef struct { const uint32_t *data; int64_t len; size_t arg; } kg_import;
+
+static int kg_try(kg_u fn, const char *name, uint32_t *in, uint32_t *out, int n,
+                  const kg_import *inputs, size_t count) {
+    // Reserve the prefix before any task starts. Rebuild it on heap growth.
+    kg_u used = 0;
+    for (size_t i = 0; i < count; ++i) {
+        kg_import b = inputs[i];
+        if (b.len < 0 || (b.len && !b.data)) return 0;
+        if ((uint64_t)b.len > kg_size.heap_words - used) return -1;
+        in[b.arg] = used;
+        in[b.arg + 1] = (kg_u)b.len;
+        if (b.len) memcpy((kg_u *)kg_memory[6] + used, b.data, (size_t)b.len * 4);
+        used += (kg_u)b.len;
+    }
     double began = kg_report ? kg_now() : 0;
     kg_atomic *ctl = kg_memory[0];
     kg_cx context = kg_context(), *c = &context;
@@ -77,7 +91,7 @@ static int kg_try(kg_u fn, const char *name, const uint32_t *in, uint32_t *out, 
     kg_store(&ctl[KG_QHEAD], kg_load(&ctl[KG_QTAIL]));
     kg_store(&ctl[KG_STOP], 0);
     kg_store(&ctl[KG_DONE], 0);
-    kg_store(&ctl[KG_HEAP], 0);
+    kg_store(&ctl[KG_HEAP], used);
     kg_store(&ctl[KG_BEFORE], 0);
     kg_store(&ctl[KG_EPOCHS], 0);
     kg_u place = 0, root = kg_reserve(c, 1, &place) ? kg_record(c, place) : 0;
@@ -127,7 +141,7 @@ static int kg_try(kg_u fn, const char *name, const uint32_t *in, uint32_t *out, 
     if (done) memcpy(out, kg_memory[8], (size_t)n * 4);
     if (kg_report)
         fprintf(stderr, "gpu: %s: %s%s, %.2f ms, %u epochs, %u MB of values\n", name, done ? "done by the " : "left to the normal version: ",
-                done ? where : error[0] ? error : stop == KG_TRAP ? "it stops with an error" : stop == KG_RECORDS ? "too many tasks at once" : stop == KG_MEMORY ? "out of memory for values" : "not finished",
+                done ? where : error[0] ? error : stop == KG_FLOAT ? "needs CPU floating point" : stop == KG_TRAP ? "it stops with an error" : stop == KG_RECORDS ? "too many tasks at once" : stop == KG_MEMORY ? "out of memory for values" : "not finished",
                 kg_now() - began, kg_load(&ctl[KG_EPOCHS]), kg_load(&ctl[KG_HEAP]) >> 18);
     if (!done) {
         // Records are lost: start over with all of them.
@@ -146,10 +160,11 @@ static int kg_try(kg_u fn, const char *name, const uint32_t *in, uint32_t *out, 
 }
 
 // 1 when `out` has the result. Otherwise the caller computes it itself.
-static int kg_call(kg_u fn, const char *name, const uint32_t *in, uint32_t *out, int n) {
-    if (kg_mode == 1 || pthread_mutex_trylock(&kg_lock)) return 0;
+static int kg_call(kg_u fn, const char *name, uint32_t *in, uint32_t *out, int n,
+                   const kg_import *inputs, size_t count) {
+    if (pthread_mutex_trylock(&kg_lock)) return 0;
     int done = 0;
-    if (kg_mode >= 0 || kg_setup()) {
+    if (kg_mode != 1 && (kg_mode >= 0 || kg_setup())) {
         // The device wires all memory it may use, which takes time. So the
         // space for values starts small.
         static size_t most;
@@ -159,7 +174,7 @@ static int kg_call(kg_u fn, const char *name, const uint32_t *in, uint32_t *out,
         }
         for (;;) {
             kg_size.heap_words = (kg_u)(kg_bytes[6] / 4);
-            done = kg_try(fn, name, in, out, n);
+            done = kg_try(fn, name, in, out, n, inputs, count);
             if (done >= 0 || kg_bytes[6] == most) break;
             kg_bytes[6] = kg_bytes[6] * 4 < most ? kg_bytes[6] * 4 : most;
         }

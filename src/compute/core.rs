@@ -1,5 +1,6 @@
 //! Straight-line, single-assignment map core. Reject any expression whose
 //! evaluation could observe another lane, perform IO, or fail on any input.
+use super::locals::Env;
 use crate::ast::{BinOp, Expr, ExprKind, FnDecl, StmtKind, Type};
 use crate::split::Split;
 use std::collections::HashMap;
@@ -90,7 +91,38 @@ impl<'a> Core<'a> {
         }
     }
 
-    fn lower(&mut self, e: &Expr, env: &HashMap<String, usize>) -> Result<usize, String> {
+    pub(super) fn check_vector(&self) -> Result<(), String> {
+        // Never optimize a user-supplied replacement of std::vec.
+        for name in [
+            "std::vec::new<u32>",
+            "std::vec::Vec<u32>::push",
+            "std::vec::Vec<u32>::grow",
+        ] {
+            let f = self
+                .functions
+                .get(name)
+                .ok_or("missing standard vector implementation")?;
+            let path = f.span.file_name("");
+            if crate::loader::read_module(std::path::Path::new(&path))
+                .as_deref()
+                .ok()
+                != Some(include_str!("../../std/vec.kr"))
+            {
+                return Err("only the bundled std::vec implementation can be scalarized".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn charge(&mut self, cost: usize) -> Result<(), String> {
+        self.budget = self
+            .budget
+            .checked_sub(cost)
+            .ok_or("map expansion limit exceeded")?;
+        Ok(())
+    }
+
+    pub(super) fn lower(&mut self, e: &'a Expr, env: &Env<'a>) -> Result<usize, String> {
         self.budget = self
             .budget
             .checked_sub(1)
@@ -98,7 +130,7 @@ impl<'a> Core<'a> {
         let line = e.span.line;
         let (op, bounds) = match &e.kind {
             ExprKind::Var(name) => {
-                return env.get(name).copied().ok_or_else(|| {
+                return env.scalars.get(name).copied().ok_or_else(|| {
                     format!("line {line}: {name} is outside the map")
                 });
             }
@@ -110,7 +142,10 @@ impl<'a> Core<'a> {
             // Reprove each wrapped expression over the input interval instead
             // of relying on a check removed by a previous compiler pass.
             ExprKind::Check(x, Type::U32) => return self.lower(x, env),
+            ExprKind::Index(base,at) => return env.read(base,at,true),
+            ExprKind::Call(name,args) if name=="buffer_get" && args.len()==2 => return env.read(&args[0],&args[1],false),
             ExprKind::Call(name, args) => {
+                if let Some(result)=env.call(self,name,args) {return result;}
                 let f = *self.functions.get(name.as_str())
                     .ok_or_else(|| format!("unsupported call {name}"))?;
                 let inputs = args.iter().map(|arg| self.lower(arg, env))
@@ -177,23 +212,26 @@ impl<'a> Core<'a> {
             return Err(format!("unsupported recursion or call depth in {}", f.name));
         }
         self.active.push(&f.name);
-        let mut env = f
+        let env = f
             .params
             .iter()
             .zip(inputs)
             .map(|((n, _), v)| (n.clone(), *v))
             .collect();
-        let result = self.block(&f.body, &mut env);
+        let result = self.block(&f.body, &mut Env::new(env));
         self.active.pop();
         result
     }
 
-    fn block(
+    pub(super) fn block(
         &mut self,
-        body: &crate::ast::Block,
-        env: &mut HashMap<String, usize>,
+        body: &'a crate::ast::Block,
+        env: &mut Env<'a>,
     ) -> Result<usize, String> {
         for (i, s) in body.stmts.iter().enumerate() {
+            if env.statement(self, &s.kind)? {
+                continue;
+            }
             match &s.kind {
                 StmtKind::Let {
                     name,
@@ -202,7 +240,7 @@ impl<'a> Core<'a> {
                     init,
                 } if ty.as_ref() == Some(&Type::U32) => {
                     let v = self.lower(init, env)?;
-                    env.insert(name.clone(), v);
+                    env.scalars.insert(name.clone(), v);
                 }
                 StmtKind::Return(Some(e)) if i + 1 == body.stmts.len() => {
                     return self.lower(e, env);

@@ -30,7 +30,17 @@ int kg_metal(const char *source, void *const *memory, const size_t *bytes, const
             device = MTLCreateSystemDefaultDevice();
             if (!device) return fail(error, room, "no device", nil);
             queue = [device newCommandQueue];
-            id<MTLLibrary> library = [device newLibraryWithSource:@(source) options:nil error:&cause];
+            MTLCompileOptions *options = [MTLCompileOptions new];
+            if (@available(macOS 15.0, *)) {
+                options.mathMode = MTLMathModeSafe;
+                options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
+            }
+#if __MAC_OS_X_VERSION_MIN_REQUIRED < 150000
+            else {
+                options.fastMathEnabled = NO;
+            }
+#endif
+            id<MTLLibrary> library = [device newLibraryWithSource:@(source) options:options error:&cause];
             if (!library) return fail(error, room, "the program does not compile", cause);
             next = pipeline(library, @"kg_next_epoch", &cause);
             run = next ? pipeline(library, @"kg_run_lanes", &cause) : nil;

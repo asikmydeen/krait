@@ -425,6 +425,8 @@ fn default_method_for(
         type_params: Vec::new(),
         params,
         ret,
+        refined_params: Vec::new(),
+        refined_result: false,
         requires: Vec::new(),
         ensures: Vec::new(),
             decreases: Vec::new(),

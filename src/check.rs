@@ -189,6 +189,8 @@ struct Borrow {
 }
 
 struct FnCtx<'a> {
+    refinements: &'a HashMap<String, usize>,
+    refined_calls: Vec<(String, usize, Span)>,
     checked: &'a Checked,
     scopes: Scopes,
     /// Active borrows.
@@ -529,6 +531,10 @@ impl<'a> FnCtx<'a> {
     /// A function's name used as a value. Monomorphization writes it out as a
     /// closure that calls the function, from what is recorded here.
     fn fn_value(&mut self, e: &Expr, name: &str) -> Option<Type> {
+        if self.refinements.contains_key(name) {
+            self.err(e.span, format!("cannot erase the parameter refinements of `{name}` into a function value"));
+            return Some(Type::Never);
+        }
         let reg = self.registry;
         let mut targs = Vec::new();
         let (params, ret) = if let Some((tparams, crate::mono::Generic::Fn(ps, ret))) = reg.generics.get(name) {
@@ -1090,6 +1096,9 @@ impl<'a> FnCtx<'a> {
                 }
             }
             ExprKind::Call(name, args) => {
+                if self.refinements.contains_key(name) && self.lookup(name).is_none() {
+                    self.refined_calls.push((name.clone(), e as *const Expr as usize, e.span));
+                }
                 let t = self.call(name, args, e.span);
                 if name == "buffer_owns" && t == Type::Bool {
                     // Both backends see the answer instead of the question.
@@ -3485,6 +3494,9 @@ pub fn check(
         })
         .collect();
 
+    let refinements: HashMap<String, usize> = fn_decls.values()
+        .filter(|f| !f.refined_params.is_empty())
+        .map(|f| (f.name.clone(), f.refined_params.len())).collect();
     let logic = crate::logic::functions(&fn_decls, &checked.structs, &checked.enums);
 
     for item in &program.items {
@@ -3512,6 +3524,8 @@ pub fn check(
             }
             let mut pending_reports: Vec<ContractReport> = Vec::new();
             let mut ctx = FnCtx {
+                refinements: &refinements,
+                refined_calls: Vec::new(),
                 checked: &checked,
                 scopes: vec![HashMap::new()],
                 borrows: Vec::new(),
@@ -3549,6 +3563,16 @@ pub fn check(
                         ctx.err(c.span, format!("`{}` is used in `ensures`, so the body cannot declare another `{}`; rename the local", n, n));
                     }
                 }
+            }
+
+            for (clause, &slot) in f.requires.iter().zip(&f.refined_params) {
+                let names = crate::range::clause_names(clause);
+                if !names.contains(&f.params[slot].0) || f.params[slot+1..].iter().any(|(n,_)| names.contains(n)) {
+                    ctx.err(clause.span, "a parameter refinement must mention its own parameter and cannot use later parameters");
+                }
+            }
+            if f.refined_result && (f.ret == Type::Unit || !crate::range::clause_names(&f.ensures[0]).contains("result")) {
+                ctx.err(f.ensures[0].span, "a return refinement needs a non-unit result and must mention `result`");
             }
 
             // Contracts: requires sees parameters; ensures also sees `result`.
@@ -3609,6 +3633,7 @@ pub fn check(
             thread_values.extend(ctx.thread_values);
             let thread_reads = ctx.thread_reads;
             let locals = ctx.locals;
+            let refined_calls = ctx.refined_calls;
             checked.values.extend(locals.values.iter().map(|(k, t)| (*k, t.clone())));
             let requires_reports = std::mem::take(&mut pending_reports);
             let mut range_facts = crate::range::analyze(f, &fn_decls, &consts, &locals);
@@ -3644,6 +3669,22 @@ pub fn check(
                     _ => {}
                 }
                 confirmed.insert((o.kind, o.place), (o.proved, id));
+            }
+            // Require kernel evidence even when an optional solver is installed.
+            // Missing obligations (e.g. an opaque closure body) fail closed.
+            for (name, address, span) in refined_calls {
+                for i in 0..refinements[&name] {
+                    if !matches!(confirmed.get(&(Kind::Call, (address, i))), Some((true, _))) {
+                        let clause = expr_source(&fn_decls[&name].requires[i]);
+                        errors.push(CheckError { span, msg: format!("cannot prove argument refinement of `{name}`: `{clause}`") });
+                    }
+                }
+            }
+            if f.refined_result {
+                let clause = &f.ensures[0];
+                if !matches!(confirmed.get(&(Kind::Ensures, (clause as *const Expr as usize, 0))), Some((true, _))) {
+                    errors.push(CheckError { span: clause.span, msg: format!("cannot prove result refinement of `{}`: `{}`", f.name, expr_source(clause)) });
+                }
             }
             let verdict = |kind, place, rule: &'static str| {
                 let (proved, id) = confirmed.get(&(kind, place)).cloned().unwrap_or_default();

@@ -428,6 +428,8 @@ impl Parser {
             type_params: Vec::new(),
             params,
             ret,
+            refined_params: Vec::new(),
+            refined_result: false,
             requires: Vec::new(),
             ensures: Vec::new(),
             decreases: Vec::new(),
@@ -471,16 +473,30 @@ impl Parser {
         let outer = std::mem::replace(&mut self.type_params, names);
         self.expect(Tok::LParen)?;
         let mut params = Vec::new();
+        let mut requires = Vec::new();
+        let mut refined_params = Vec::new();
         while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
             params.push(self.parse_param(&self_ty)?);
+            if matches!(self.peek(), Tok::Ident(n) if n == "where") {
+                self.bump();
+                refined_params.push(params.len() - 1);
+                requires.push(self.parse_condition()?);
+            }
             if !self.eat(&Tok::Comma) {
                 break;
             }
         }
         self.expect(Tok::RParen)?;
         let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
-        let mut requires = Vec::new();
         let mut ensures = Vec::new();
+        let refined_result = matches!(self.peek(), Tok::Ident(n) if n == "where");
+        if refined_result {
+            self.bump();
+            ensures.push(self.parse_condition()?);
+        }
+        if (!refined_params.is_empty() || refined_result) && (self_ty.is_some() || !type_params.is_empty()) {
+            return Err(ParseError { span, msg: "refinements require a concrete free function".into() });
+        }
         let mut decreases = Vec::new();
         loop {
             if self.eat(&Tok::Requires) {
@@ -503,6 +519,8 @@ impl Parser {
             type_params,
             params,
             ret,
+            refined_params,
+            refined_result,
             requires,
             ensures,
             decreases,
@@ -1176,10 +1194,66 @@ impl Parser {
         Ok(all)
     }
 
+    /// Finite universal claims elaborate to a balanced conjunction. Only
+    /// expressions without nested binders can be substituted this way.
+    fn finite_forall(&mut self) -> PResult<Expr> {
+        let span = self.bump().span;
+        let (name, _) = self.expect_ident()?;
+        self.expect(Tok::In)?;
+        let bound = |p: &mut Self| {
+            let token = p.bump();
+            match token.tok {
+                Tok::Int(n) if n >= 0 && n <= i64::MAX as _ => Ok(n as i64),
+                _ => Err(ParseError { span: token.span, msg: "forall bounds must be nonnegative i64 literals".into() }),
+            }
+        };
+        let start = bound(self)?;
+        self.expect(Tok::DotDot)?;
+        let end = bound(self)?;
+        if end <= start || end - start > 256 {
+            return Err(ParseError { span, msg: "forall needs 1 to 256 instances in its half-open range".into() });
+        }
+        self.expect(Tok::LBrace)?;
+        let body = self.parse_expr()?;
+        self.expect(Tok::RBrace)?;
+        fn subst(e: &mut Expr, name: &str, n: i64, budget: &mut usize) -> PResult<bool> {
+            *budget = budget.checked_sub(1).ok_or_else(|| ParseError { span: e.span, msg: "forall expansion too large".into() })?;
+            match &e.kind {
+                ExprKind::Var(v) if v == name => { e.kind = ExprKind::Int(n); return Ok(true); }
+                ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Var(_) | ExprKind::Field(..)
+                | ExprKind::Binary(..) | ExprKind::Unary(..) | ExprKind::Index(..) => {}
+                _ => return Err(ParseError { span: e.span, msg: "forall expects a scalar predicate without calls or bindings".into() }),
+            }
+            let mut used = false;
+            for child in e.children_mut() { used |= subst(child, name, n, budget)?; }
+            Ok(used)
+        }
+        fn conjunction(mut terms: Vec<Expr>, span: Span) -> Expr {
+            if terms.len() == 1 { return terms.pop().unwrap(); }
+            let right = terms.split_off(terms.len() / 2);
+            let a = Box::new(conjunction(terms, span));
+            let b = Box::new(conjunction(right, span));
+            Expr { kind: ExprKind::Binary(BinOp::And, a, b), span }
+        }
+        let mut terms = Vec::new();
+        let mut budget = 8192;
+        for n in start..end {
+            let mut term = body.clone();
+            if !subst(&mut term, &name, n, &mut budget)? {
+                return Err(ParseError { span, msg: format!("forall predicate must mention `{name}`") });
+            }
+            terms.push(term);
+        }
+        Ok(conjunction(terms, span))
+    }
+
     /// The condition of a contract or loop invariant.
     fn parse_condition(&mut self) -> PResult<Expr> {
         self.expect(Tok::LBrace)?;
-        let e = self.parse_expr()?;
+        let e = if matches!(self.peek(), Tok::Ident(n) if n == "forall")
+            && matches!(self.toks.get(self.pos + 1).map(|t| &t.tok), Some(Tok::Ident(_))) {
+            self.finite_forall()?
+        } else { self.parse_expr()? };
         if let Some(t) = e.find_try() {
             return Err(ParseError { span: t.span, msg: "`?` returns from the function, so a contract or invariant cannot use it".to_string() });
         }

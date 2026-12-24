@@ -26,17 +26,40 @@ This is separate from [`krait compute`](COMPUTE.md), which maps a function over 
 
 ## What can run there
 
-A function named with `--gpu`, and all that it calls, may use integers of every size, `bool`,
+A function named with `--gpu`, and all that it calls, may use integers of every size, `f32`, `bool`,
 structs, tuples, arrays, enums, enums that contain themselves, `match`, loops, contracts, and
 functions that take `&mut`. Functions may call themselves and each other in any way.
 
 Not possible, and an error when building:
 
-- floating-point numbers, text, `Vec`, `Buffer`, closures, `dyn`, and effects such as printing;
+- `f64`, text, mutable collections, escaping closures, `dyn`, and effects such as printing;
 - `&mut` parameters of functions that call themselves;
 - arithmetic between a `u64` and a signed number;
-- anything but integers, `bool`, and structs and tuples of them as parameters and result of a
-  *named* function. Trees can be built and used on the GPU, but not passed to it.
+- anything but integers, `f32`, `bool`, and structs and tuples of them as parameters and result of a
+  *named* function. Read-only collection parameters are an exception described below. Trees can be built and used on the GPU, but not passed to it.
+
+### Single precision
+
+```krait
+fn split(n: u32, x: f32) -> f32 {
+    if n == 0 { return x; }
+    return split(n - 1, x * 0.5) + split(n - 1, x / 2.0);
+}
+```
+
+Each `f32` travels as one word, preserving its bits across calls. Metal runs scalar
+comparisons, negation, addition, subtraction and multiplication with fast math disabled.
+Each operation rounds separately. A loop that sums floats keeps its original order.
+
+Metal handles division by powers of two when the result is normal or exactly zero.
+Other divisions, remainder, subnormal values, non-finite values and possible underflow
+cause the whole call to restart on the CPU. With `KRAIT_GPU_REPORT=1` these retries
+say `needs CPU floating point`. The host state machine uses the normal compiler's
+double intermediates and rounds each result to `f32`.
+
+Use `as f32` for integer variables of up to 32 bits. Wider integer variables, casts
+from floats to integers and comparing whole aggregates containing floats are unsupported.
+Compare individual fields instead.
 
 ## Does it pay?
 
@@ -104,3 +127,20 @@ then the normal version. There is no CUDA or Vulkan version.
 `tests/gpu/fuzz.py KRAIT [runs] [seed] [--metal]` makes random recursive programs and compares
 the machine, with limits so small that everything runs out, with the normal build and the
 interpreter. CI runs it on the host only. With `--metal` it uses the GPU of the Mac it runs on.
+
+`sh tests/gpu/float.sh KRAIT` compares the normal build with all four execution modes.
+Add `--metal` on a Mac to require actual GPU execution, a host-to-GPU handoff and
+the expected floating-point retries.
+
+## Borrowed inputs and local closures
+
+[The range sum](../tests/gpu/inputs.kr) takes `&Buffer<u32>` and
+`&std::vec::Vec<u32>`. The runtime copies the logical input into its
+bounded heap for each top-level call. Recursive calls share that snapshot.
+Vector indices use the current length, even if more space was reserved.
+An invalid read retries the original function so the normal diagnostic is
+preserved. Heap limits can also cause CPU fallback.
+
+[The closure example](../tests/gpu/captures.kr) uses an immutable local
+closure that captures scalar values and is called directly. This support
+does not extend to passing closures across the host boundary.
