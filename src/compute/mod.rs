@@ -316,7 +316,8 @@ fn execute(args: &[String]) -> Result<(), String> {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Fn(f) if f.name == name => Some(f),
+                // The program's own `min` goes by `self::min`.
+                Item::Fn(f) if f.name.strip_prefix("self::").unwrap_or(&f.name) == name => Some(f),
                 _ => None,
             })
             .ok_or_else(|| format!("unknown map {name}"))?;

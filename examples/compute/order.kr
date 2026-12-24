@@ -1,0 +1,14 @@
+// The four bytes of a number in ascending order, the largest in the high byte.
+fn order(x: u32) -> u32 {
+    let a: u32 = x & 255;
+    let b: u32 = (x >> 8) & 255;
+    let c: u32 = (x >> 16) & 255;
+    let d: u32 = x >> 24;
+    let p: u32 = min(a, b);
+    let q: u32 = max(a, b);
+    let r: u32 = if c < d { c } else { d };
+    let s: u32 = if c >= d { c } else { d };
+    let m: u32 = max(p, r);
+    let n: u32 = min(q, s);
+    return min(p, r) | (min(m, n) << 8) | (max(m, n) << 16) | (max(q, s) << 24);
+}

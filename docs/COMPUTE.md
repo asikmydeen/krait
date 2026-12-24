@@ -30,9 +30,49 @@ Use `--backend cpu` to run the same example without Metal. Each computation abov
 
 Use --eval with --right for zip. Only the first function in a zip chain accepts two parameters. Subsequent functions consume the prior scalar result. --eval, --emit-metal and --explain describe the scalar map, including its fusion, before any reduction. The host library interface is documented in [compute hosts](COMPUTE_HOSTS.md).
 
-The compiler checks the entire source first, then lowers the selected functions into single-assignment operations in src/compute/core.rs. Every argument and return type must be u32. Use explicitly typed immutable u32 bindings and a final return. Nonnegative literals, addition, subtraction, multiplication, division, remainder, shifts and bitwise AND, OR and XOR are supported. Each operation must have a valid interval for every input to the fused computation. For example, x + 1 fails for unrestricted u32 but (x & 255) + 1 passes. Shift counts must be below 32. Supported calls and branches are lowered into the scalar core. [An example](../examples/compute/local.kr) combines a captured scalar closure with a local u32 buffer and vector. Literal slots and bounded storage (up to 256 elements) let the compiler replace local writes with scalar assignments. General mutation, foreign effects and function contracts are rejected at this boundary. Contracts are never silently omitted. The regular compiler still supports them.
+The compiler checks the entire source first, then lowers the selected functions into single-assignment operations in src/compute/core.rs. Every argument and return type must be u32. Use explicitly typed immutable u32 bindings and a final return. Nonnegative literals, addition, subtraction, multiplication, division, remainder, shifts, bitwise AND, OR and XOR, `min` and `max` are supported. Each operation must have a valid interval for every input to the fused computation. For example, x + 1 fails for unrestricted u32 but (x & 255) + 1 passes. Shift counts must be below 32. Supported calls and [branches](#branches-min-and-max) are lowered into the scalar core. [An example](../examples/compute/local.kr) combines a captured scalar closure with a local u32 buffer and vector. Literal slots and bounded storage (up to 256 elements) let the compiler replace local writes with scalar assignments. General mutation, foreign effects and function contracts are rejected at this boundary. Contracts are never silently omitted. The regular compiler still supports them.
 
 The map core can read only its input lane. Each invocation owns one output lane. The public library rejects overlapping input and output. The serial single-input map executable owns its storage and reuses each lane after reading it. This establishes independence for this subset without a whole-program alias analysis. [Independent replay](COMPUTE_EVIDENCE.md) checks the reported scalar bounds. It does not certify translation to machine code. No sum can exceed (2^32 − 1)^2, which fits u64.
+
+### Branches, min and max
+
+A map can choose between values. [Another example](../examples/compute/order.kr) sorts the four
+bytes of a number.
+
+```krait
+fn soften(x: u32) -> u32 {
+    let low: u32 = min(x & 255, 200);
+    let high: u32 = max((x >> 8) & 255, 16);
+    let step: u32 = if low > high { 3 } else if low == high { 2 } else { 1 };
+    return if step >= 2 { (low + high) * step } else { high - 16 };
+}
+```
+
+- `if` works as a value: in a `let`, as an operand or argument, nested, with `else if`, and in
+  `return if ... { ... } else { ... };`. A block `{ let t: u32 = ...; t + 1 }` is a value too. An
+  `if` whose arms both return may end a function.
+- A condition is one comparison of two u32 values with `<`, `<=`, `>`, `>=`, `==` or `!=`. Write
+  `&&` as two nested `if`s and `||` as `else if`.
+- **Both arms are always evaluated**, so each has to be valid for every input.
+  `if x > 0 { x - 1 } else { 0 }` is refused. Write `max(x, 1) - 1`.
+- `min` and `max` have the bounds of their operands: `min(x, 255) + 1` passes for any x. So does
+  `(if x < 255 { x } else { 255 }) + 1`, because an `if` that picks one of the two values it
+  compares is a `min` or `max`. The arms have to be the same variables or literals as in the
+  condition. Otherwise the bounds of an `if` cover both arms.
+- A function or closure of the program that is named `min` or `max` is called instead of the builtin.
+- An `if` or block used as a value cannot `return` from the function, and cannot write to a
+  collection declared outside it. It can read one, and it can create and write its own. The arms of
+  an `if` that returns from the function may write: nothing runs after them.
+
+A refusal gives the line, the reason, and after `; ` the fix:
+
+```text
+compute: f: line 2: `+` may leave `u32`, with operands in 0..=4294967295 and 1..=1; bound the operands, such as `x & 255` or `min(x, N)`
+```
+
+Refused in a map, although `krait run` accepts them: a `let` without a type, assignments to
+variables, loops, `match`, `if` without `else`, an early `return` without `else`, casts, and every
+type other than u32.
 
 When Metal runs the entire map, it also runs sum and inclusive scan. The
 [reduction kernels](../runtime/metal/reduce.metal) combine 256 values per
@@ -85,6 +125,9 @@ The heavy map ran about 1.47 times as fast on Metal as on the worker pool in thi
 sh tests/compute/suite.sh target/release/krait
 sh tests/compute/suite.sh target/release/krait --metal
 ```
+
+The suite includes 80 random maps with a fixed seed. For other ones, run
+`python3 -B tests/compute/fuzz.py target/release/krait --runs 1000 --seed 7`.
 
 Use --cuda only on a host with nvcc and an accessible CUDA device. The CPU suite includes project laws, revision-bound edits, repair, offline locks, interval replay, CPU scheduling, interpreter comparison and host bindings. Device requests fail if unavailable. Hosted CPU CI uses the first command. Device checks must run on a physical host with the corresponding hardware.
 

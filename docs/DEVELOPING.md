@@ -579,6 +579,10 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/compute/suite.sh`**: what `tests/run.sh` leaves out: laws, agent edits, locks,
   refinements, `krait compute` with its evidence and host languages, and the CPU pool.
   `--metal` adds the tests that need an Apple GPU.
+- **`tests/compute/branches.py`, `tests/compute/fuzz.py`**: maps with branches, `min` and
+  `max`, and random maps, against references in Python: `--eval`, the replayed
+  certificate, the interpreter and built programs. The first also has the text of every
+  refusal.
 - **`tests/fuzz.py`**: generates terminating programs from 18 templates and requires
   identical output and exit status from both backends.
 - **`tests/state_fuzz.py`**: random loops, borrows, casts and narrow integers. The

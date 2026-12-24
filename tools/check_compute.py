@@ -19,6 +19,8 @@ OPS = {
     "^": operator.xor,
     "<<": operator.lshift,
     ">>": operator.rshift,
+    "min": min,
+    "max": max,
 }
 
 
@@ -64,7 +66,8 @@ def interval(op, left, right):
         return 0, (1 << max(b, d).bit_length()) - 1
 
     # All remaining operations are monotone in each operand over these
-    # nonnegative domains. Extremes occur at corners, even for floor division.
+    # nonnegative domains. Extremes occur at corners, even for floor division
+    # and for min and max.
     corners = [OPS[op](x, y) for x in left for y in right]
     if min(corners) < 0 or max(corners) > MAX:
         raise InvalidCertificate(f"{left} {op} {right} may leave u32")

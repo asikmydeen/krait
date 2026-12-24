@@ -47,6 +47,19 @@ def ratio(x):
     return (1 + x % 256) // (1 + x // 16777216)
 
 
+def cap(x):
+    return min(x % 4096, 255)
+
+
+def pick(x):
+    a, b = x % 256, x // 256 % 256
+    return a * 256 | cap(b) if a < b else 65535 - cap(x)
+
+
+def clamp(x):
+    return sorted((16, x, 235))[1] - 16
+
+
 def binary(op, k, lo=0, hi=MAX):
     return {
         "schema": 1,
@@ -77,6 +90,9 @@ class Replay(unittest.TestCase):
             ("earlier", lambda x: x),
             ("mix,ratio", lambda x: ratio(mix(x))),
             ("ratio,mix", lambda x: mix(ratio(x))),
+            ("pick", pick),
+            ("clamp", clamp),
+            ("clamp,pick", lambda x: pick(clamp(x))),
         ]:
             with self.subTest(name=name):
                 data = json.loads(compute(name, "--explain"))
@@ -85,6 +101,66 @@ class Replay(unittest.TestCase):
                     self.assertEqual(evaluate(data, x), reference(x), (name, x))
                 for x in edges:
                     self.assertEqual(int(compute(name, "--eval", str(x))), reference(x))
+
+    def test_certificate_from_before_min_and_max(self):
+        # Written by the compiler of commit 1a6e5b1 for `pick`. Its branches are
+        # all `select_lt`, with the joined bounds of both arms.
+        text = (HERE / "select_lt.json").read_text()
+        data = json.loads(text)
+        ops = [node["op"] for node in data["values"]]
+        self.assertEqual(ops.count("select_lt"), 3)
+        self.assertFalse({"min", "max"} & set(ops))
+        self.assertEqual(check(data), (0, 65535))
+        for x in [0, 1, 254, 255, 256, 513, 65280, 0x12345678, MAX]:
+            self.assertEqual(evaluate(data, x), pick(x))
+        p = replay(text, "--expect", "513=258", "--expect", "1=65534")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        now = json.loads(compute("pick", "--explain"))
+        self.assertEqual([n["op"] for n in now["values"]].count("min"), 2)
+
+    def test_min_and_max(self):
+        def ranges(op, lo, hi):
+            """`op` of a value in [4, 19] and one in [10, 17]."""
+            data = binary("&", 15)
+            data["values"].pop()
+            data["result"] = 9
+            for name, args, low, high in [
+                (4, None, 4, 4),
+                ("&", [0, 1], 0, 15),
+                ("+", [3, 2], 4, 19),
+                (8, None, 8, 8),
+                ("%", [3, 5], 0, 7),
+                (10, None, 10, 10),
+                ("+", [6, 7], 10, 17),
+                (op, [4, 8], lo, hi),
+            ]:
+                kind = {"op": name, "args": args} if args else {"op": "const", "value": name}
+                node = {"id": len(data["values"]), "line": 1, "min": low, "max": high}
+                data["values"].append({**node, **kind})
+            return data
+
+        for op, of, lo, hi in [("min", min, 4, 17), ("max", max, 10, 19)]:
+            data = ranges(op, lo, hi)
+            self.assertEqual(check(data), (lo, hi))
+            for x in range(40):
+                self.assertEqual(evaluate(data, x), of(x % 16 + 4, x % 16 % 8 + 10))
+            for low, high in [(lo - 1, hi), (lo + 1, hi), (lo, hi - 1), (lo, hi + 1), (4, 19)]:
+                with self.subTest(op=op, bounds=(low, high)), self.assertRaises(ValueError):
+                    check(ranges(op, low, high))
+            for args in [[], [4], [4, 8, 4], [4, 8, 4, 8], [4, 9], [4, True], "48"]:
+                data = ranges(op, lo, hi)
+                data["values"][-1]["args"] = args
+                with self.subTest(op=op, args=args), self.assertRaises(ValueError):
+                    check(data)
+        self.assertEqual(check(binary("min", 255, 0, 255)), (0, 255))
+        self.assertEqual(check(binary("max", 255, 255, MAX)), (255, MAX))
+        # The bounds of `select_lt` stay the join of both arms.
+        data = binary("select_lt", 255)
+        data["values"][2]["args"] = [0, 1, 0, 1]
+        self.assertEqual(check(data), (0, MAX))
+        data["values"][2]["max"] = 255
+        with self.assertRaises(ValueError):
+            check(data)
 
     def test_all_headers(self):
         for backend in ("cpu", "serial", "auto", "metal", "mixed", "cuda"):

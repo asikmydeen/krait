@@ -18,3 +18,28 @@ fn earlier(x: u32) -> u32 {
     let unused: u32 = x & 15;
     return x;
 }
+
+fn cap(x: u32) -> u32 {
+    let low: u32 = x & 4095;
+    if low < 255 {
+        return low;
+    } else {
+        return 255;
+    }
+}
+
+fn pick(x: u32) -> u32 {
+    let a: u32 = x & 255;
+    let b: u32 = (x >> 8) & 255;
+    if a < b {
+        return (a << 8) | cap(b);
+    } else {
+        return 65535 - cap(x);
+    }
+}
+
+fn clamp(x: u32) -> u32 {
+    let low: u32 = max(x, 16);
+    let high: u32 = if low > 235 { 235 } else { low };
+    return high - 16;
+}

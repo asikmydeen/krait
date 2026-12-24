@@ -1506,14 +1506,14 @@ fn give_tail(b: &mut Block, tails: &mut Vec<(Span, bool)>) -> PResult<()> {
             give_tail(then_block, tails)?;
             match else_block {
                 Some(eb) => give_tail(eb, tails),
-                None => none(span, "an `if` used as a value needs an `else`"),
+                None => none(span, "an `if` used as a value needs an `else`; add `else { ... }` with the value for the other case"),
             }
         }
         StmtKind::Match { arms, .. } => {
             for a in arms {
                 // The arm an `if let` without `else` gets.
                 if a.body.stmts.is_empty() && a.body.span == span {
-                    return none(span, "an `if let` used as a value needs an `else`");
+                    return none(span, "an `if let` used as a value needs an `else`; add `else { ... }` with the value for the other case");
                 }
                 give_tail(&mut a.body, tails)?;
             }

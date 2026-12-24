@@ -15,6 +15,8 @@ python3 -B tests/locks/check.py "$bin"
 python3 -B tests/compute_evidence/test_replay.py "$bin"
 python3 -B tests/compute/check.py "$bin" "$@"
 python3 -B tests/compute/recursive.py "$bin" "$@"
+python3 -B tests/compute/branches.py "$bin" "$@"
+python3 -B tests/compute/fuzz.py "$bin" "$@"
 sh tests/compute_hosts/run.sh "$bin"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

@@ -217,7 +217,7 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 ```sh
 tests/run.sh                     # about 10 min: language, both backends, tools, short random runs
 sh tests/compute/suite.sh $K     # 25 s: laws, agent edits, locks, refinements, compute
-cargo test --release --locked    # 10 unit tests: intervals, linear prover, kernel
+cargo test --release --locked    # 11 unit tests: intervals, linear prover, kernel
 ```
 
 - CI runs all three on Linux and macOS, and also `tests/sanitize_check.sh` (Linux),
