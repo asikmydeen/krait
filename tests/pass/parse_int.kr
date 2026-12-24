@@ -1,0 +1,22 @@
+// Which texts are numbers. `try_to_int` never stops the program.
+mod std;
+
+fn main() {
+    println(str_parse_int("+5"), str_parse_int(" 42\t\r\n"), "-007".to_int(), "-0".to_int());
+    println("9223372036854775807".to_int(), "-9223372036854775808".to_int());
+
+    let texts = [
+        "0", "-0", "17", "-17", "007", "00000000000000000000000000000000012",
+        "9223372036854775807", "-9223372036854775808",
+        // Too large by one, and by far.
+        "9223372036854775808", "-9223372036854775809", "9223372036854775810", "99999999999999999999",
+        // Not numbers, or not only one.
+        "", "-", "+5", "--5", " 5", "5 ", "1 2", "1.5", "0x10", "1_000", "5a", "é", "٣",
+    ];
+    for t in texts {
+        match t.try_to_int() {
+            std::result::Maybe::Yes(n) => println(t, "is", n),
+            std::result::Maybe::No => println(t, "is no number"),
+        }
+    }
+}

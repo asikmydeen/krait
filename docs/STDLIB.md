@@ -101,9 +101,9 @@ Methods on `Vec<String>`:
 | `contains(needle: str) -> bool` | substring test |
 | `trim_start() -> String` / `trim_end() -> String` | drop leading / trailing spaces, tabs, newlines, carriage returns |
 | `to_upper() -> String` / `to_lower() -> String` | ASCII case conversion |
-| `to_int() -> i64` | parse as integer; run-time error when invalid |
+| `to_int() -> i64` | the number, with spaces around it or not; run-time error when it is not one or does not fit an `i64` |
 | `looks_like_int() -> bool` | optional `-` followed by digits |
-| `try_to_int() -> std::result::Maybe<i64>` | `Maybe::Yes(n)` or `Maybe::No` |
+| `try_to_int() -> std::result::Maybe<i64>` | `Maybe::Yes(n)`, or `Maybe::No` for anything else than an optional `-` and digits, and for a number that does not fit |
 | `split(sep: str) -> Vec<String>` | split on every occurrence of `sep`; an empty separator yields one part (the whole string) |
 | `replace(from: str, to: str) -> String` | replace every occurrence |
 | `starts_with(prefix: str) -> bool` / `ends_with(suffix: str) -> bool` | prefix/suffix test |
@@ -362,7 +362,7 @@ Integers print as signed or unsigned according to their type.
 | `str_find(s, needle) -> i64` | first offset or -1 |
 | `str_contains(s, needle) -> bool` | substring test |
 | `str_eq(a, b) -> bool` | text equality |
-| `str_parse_int(s) -> i64` | parse, run-time error when invalid |
+| `str_parse_int(s) -> i64` | the same as `s.to_int()` |
 | `int_to_str(n) -> String` | decimal string of an `i64` or `u64` |
 | `float_to_str(x) -> String` | six-decimal string |
 | `format(template: str, args: [String; N]) -> String` | replace `{}` in order with `args`; `{{` and `}}` are literal braces |

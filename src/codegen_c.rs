@@ -986,7 +986,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   }\n\
          \x20   return out;\n\
          }\n\
-         static int krait_ws(char c) { return c == ' ' || c == '\\t' || c == '\\n' || c == '\\r' || c == '\\f' || c == '\\v'; }\n\
+         static int krait_ws(char c) { return c == ' ' || c == '\\t' || c == '\\n' || c == '\\r' || c == '\\f'; }\n\
          static krait_string krait_string_trim(krait_str s) {\n\
          \x20   int64_t a = 0, b = s.len;\n\
          \x20   while (a < b && krait_ws(s.ptr[a])) a++;\n\
@@ -994,20 +994,25 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   return krait_string_from(s.ptr + a, b - a);\n\
          }\n\
          static int64_t krait_string_parse_int(krait_str s, const char* fn, int line) {\n\
-         \x20   char* buf = (char*)krait_malloc((size_t)s.len + 1);\n\
-         \x20   if (!buf) krait_no_memory();\n\
-         \x20   krait_copy(buf, s.ptr, (size_t)s.len); buf[s.len] = 0;\n\
-         \x20   char* end = NULL;\n\
-         \x20   long long v = strtoll(buf, &end, 10);\n\
-         \x20   int ok = end != buf;\n\
-         \x20   for (char* q = end; q && *q; q++) if (!krait_ws(*q)) ok = 0;\n\
-         \x20   krait_free(buf);\n\
+         \x20   int64_t a = 0, b = s.len;\n\
+         \x20   while (a < b && krait_ws(s.ptr[a])) a++;\n\
+         \x20   while (b > a && krait_ws(s.ptr[b - 1])) b--;\n\
+         \x20   int minus = a < b && s.ptr[a] == '-';\n\
+         \x20   if (minus || (a < b && s.ptr[a] == '+')) a++;\n\
+         \x20   int ok = a < b;\n\
+         \x20   int64_t v = 0; /* counts down: the smallest number has no positive counterpart */\n\
+         \x20   for (; ok && a < b; a++) {\n\
+         \x20       int d = s.ptr[a] - '0';\n\
+         \x20       ok = d >= 0 && d <= 9 && v >= (INT64_MIN + d) / 10;\n\
+         \x20       if (ok) v = v * 10 - d;\n\
+         \x20   }\n\
+         \x20   if (!minus && v == INT64_MIN) ok = 0;\n\
          \x20   if (!ok) {\n\
          \x20       char msg[256];\n\
          \x20       snprintf(msg, sizeof msg, \"cannot parse `%.*s` as an integer\", (int)(s.len > 200 ? 200 : s.len), s.ptr);\n\
          \x20       krait_fail(\"type\", fn, msg, line);\n\
          \x20   }\n\
-         \x20   return (int64_t)v;\n\
+         \x20   return minus ? v : -v;\n\
          }\n\
          static krait_string krait_string_from_u64(uint64_t n) { char buf[32]; int k = snprintf(buf, sizeof buf, \"%llu\", (unsigned long long)n); return krait_string_from(buf, k); }\n\
          static krait_string krait_string_from_i64(int64_t n) { char buf[32]; int k = snprintf(buf, sizeof buf, \"%lld\", (long long)n); return krait_string_from(buf, k); }\n\

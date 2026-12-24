@@ -1,0 +1,27 @@
+5 42 -7 0
+9223372036854775807 -9223372036854775808
+0 is 0
+-0 is 0
+17 is 17
+-17 is -17
+007 is 7
+00000000000000000000000000000000012 is 12
+9223372036854775807 is 9223372036854775807
+-9223372036854775808 is -9223372036854775808
+9223372036854775808 is no number
+-9223372036854775809 is no number
+9223372036854775810 is no number
+99999999999999999999 is no number
+ is no number
+- is no number
++5 is no number
+--5 is no number
+ 5 is no number
+5  is no number
+1 2 is no number
+1.5 is no number
+0x10 is no number
+1_000 is no number
+5a is no number
+é is no number
+٣ is no number

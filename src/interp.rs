@@ -1858,7 +1858,7 @@ impl<'a> Interp<'a> {
                 None => Err(self.err(span, ErrorKind::Type, "str_trim expects a string".to_string())),
             },
             ("str_parse_int", [a]) => match str_of(a) {
-                Some(s) => match s.trim().parse::<i64>() {
+                Some(s) => match s.trim_matches(|c: char| c.is_ascii_whitespace()).parse::<i64>() {
                     Ok(n) => Ok(Value::Int(n)),
                     Err(_) => Err(self.err(span, ErrorKind::Type, format!("cannot parse `{}` as an integer", s))),
                 },

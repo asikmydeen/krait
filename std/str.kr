@@ -63,32 +63,39 @@ impl String {
     /// True when the whole string is an optional minus sign followed by digits.
     fn looks_like_int(&self) -> bool {
         let n = str_len(self);
-        if n == 0 {
-            return false;
-        }
-        let mut i = 0;
-        if str_eq(str_slice(self, 0, 1), str_from("-")) {
-            i = 1;
-        }
-        if i >= n {
+        let mut i = if n > 0 && str_byte(self, 0) == 45 { 1 } else { 0 };
+        if i == n {
             return false;
         }
         while i < n {
-            let c = str_slice(self, i, i + 1);
-            if !str_contains(str_from("0123456789"), c) {
+            let c = str_byte(self, i);
+            if c < 48 || c > 57 {
                 return false;
             }
-            i = i + 1;
+            i += 1;
         }
         return true;
     }
 
-    /// Parses without trapping: `Maybe::No` when the text is not an integer.
+    /// The number, or `Maybe::No` when the text is not one or does not fit an `i64`.
     fn try_to_int(&self) -> std::result::Maybe<i64> {
         if !self.looks_like_int() {
-            return std::result::Maybe::No<i64>();
+            return std::result::Maybe::No;
         }
-        return std::result::Maybe::Yes<i64>(str_parse_int(self));
+        let minus = str_byte(self, 0) == 45;
+        let mut i = if minus { 1 } else { 0 };
+        // Counts down, because the smallest number has no positive counterpart.
+        let lowest = if minus { -9223372036854775808 } else { -9223372036854775807 };
+        let mut n = 0;
+        while i < str_len(self) {
+            let digit = str_byte(self, i) as i64 - 48;
+            if n < (lowest + digit) / 10 {
+                return std::result::Maybe::No;
+            }
+            n = n * 10 - digit;
+            i += 1;
+        }
+        return std::result::Maybe::Yes(if minus { n } else { -n });
     }
 
     fn split(&self, sep: str) -> std::vec::Vec<String> {
