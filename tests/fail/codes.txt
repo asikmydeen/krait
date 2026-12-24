@@ -6,6 +6,7 @@ closure_escapes_borrow E_BORROW
 closure_returns_reference E_CHECK
 code_from_names E_ARITY E_TYPE_MISMATCH E_UNKNOWN_NAME
 compare_closure E_CHECK
+compare_vec E_CHECK
 compound_type E_CHECK
 const_assign E_IMMUTABLE
 const_cycle E_CHECK E_UNKNOWN_NAME
@@ -50,6 +51,7 @@ narrow_mix E_TYPE_MISMATCH
 non_exhaustive E_NOT_EXHAUSTIVE
 or_pattern_bindings E_CHECK
 precondition_violated E_CONTRACT
+print_vec E_CHECK
 println_template E_CHECK
 receiver_changed E_BORROW
 receiver_text E_BORROW

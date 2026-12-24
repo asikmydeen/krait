@@ -1,0 +1,17 @@
+// Native code cannot show what has a `Vec`, a `Buffer` or a function in it.
+mod std;
+
+struct Row {
+    cells: std::vec::Vec<i64>,
+}
+
+fn main() {
+    let v = std::vec::new(1, 0);
+    println("v:", v);
+    println(std::map::new());
+    println(Row { cells: v });
+    let b = buffer_filled(2, 1);
+    print(b);
+    println((1, str_from("a b").split(" ")));
+    println(|x: i64| -> i64 { x });
+}

@@ -1,0 +1,12 @@
+// Native code cannot compare what has a `Vec`, a `Buffer` or a function in it.
+mod std;
+
+struct Row {
+    cells: std::vec::Vec<i64>,
+}
+
+fn main() {
+    let v = std::vec::new(1, 0);
+    let w = std::vec::new(1, 0);
+    println(v == w, Row { cells: v } != Row { cells: w });
+}

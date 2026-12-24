@@ -1140,10 +1140,12 @@ impl<'a> FnCtx<'a> {
                             self.err(e.span, format!("cannot order `{}` and `{}`", lt, rt));
                         }
                     }
-                    if !is_comparable(&lt) {
-                        self.err(l.span, format!("cannot compare values of type `{}`", lt));
-                    } else if !is_comparable(&rt) {
-                        self.err(r.span, format!("cannot compare values of type `{}`", rt));
+                    for (x, t) in [(l, &lt), (r, &rt)] {
+                        let hint = self.holds_storage(t).then_some("; compare the lengths, and the elements in a loop");
+                        if hint.is_some() || !is_comparable(t) {
+                            self.err(x.span, format!("cannot compare values of type `{}`{}", t, hint.unwrap_or("")));
+                            break;
+                        }
                     }
                     self.explain(before, e, l);
                     self.explain(before, e, r);
@@ -1613,6 +1615,7 @@ impl<'a> FnCtx<'a> {
             "print" | "println" => {
                 let types: Vec<Type> = args.iter().map(|a| self.place_expr(a)).collect();
                 self.check_template(name, args, &types);
+                self.check_shown(name, args, &types);
                 if name == "print" && args.is_empty() {
                     self.err(span, "print needs at least one argument".to_string());
                 }

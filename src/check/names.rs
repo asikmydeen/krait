@@ -164,6 +164,28 @@ impl FnCtx<'_> {
         listed(method, known)
     }
 
+    /// Whether a value of type `t` has a `Vec`, a `Buffer` or a function in it, which
+    /// neither prints nor compares.
+    pub(super) fn holds_storage(&self, t: &Type) -> bool {
+        let storage = |t: &Type| matches!(t, Type::Fn(..)) || matches!(t, Type::App(b, _) if b == "Buffer");
+        type_contains(t, &self.checked.structs, &self.checked.enums, &storage)
+    }
+
+    /// Rejects values that `print` and `println` cannot show.
+    pub(super) fn check_shown(&mut self, name: &str, args: &[Expr], types: &[Type]) {
+        for (a, t) in args.iter().zip(types).filter(|(_, t)| self.holds_storage(t)).collect::<Vec<_>>() {
+            let (text, value) = (t.to_string(), expr_source(a));
+            let hint = match t {
+                Type::Fn(..) => "call it".to_string(),
+                _ if text == "std::vec::Vec<String>" => format!("write `{}.join(\", \")`", value),
+                Type::App(..) => format!("write `for i in 0..buffer_len({}) {{ println(buffer_get({}, i)); }}`", value, value),
+                _ if text.starts_with("std::vec::Vec<") => format!("write `for x in {} {{ println(x); }}`", value),
+                _ => "print the parts that have no `Vec` in them".to_string(),
+            };
+            self.err(a.span, format!("`{}` cannot show a `{}`; {}", name, text, hint));
+        }
+    }
+
     /// `println("{} is {}", 1, 2)` prints the braces: only `format` fills them in.
     pub(super) fn check_template(&mut self, name: &str, args: &[Expr], types: &[Type]) {
         let Some((Expr { kind: ExprKind::Str(text), span }, values)) = args.split_first() else { return };

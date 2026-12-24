@@ -248,7 +248,8 @@ fn area(s: Shape) -> f64 {
 - `==` and `!=` compare numbers, bools, `str` and `String` (String and str
   literals compare by text) without consuming the operands, and compare
   structs, enums, arrays and tuples structurally (field by field / element by
-  element). Function values and references cannot be compared. `<`, `<=`, `>`,
+  element). References, and values with a `Vec`, a `Buffer` or a function in them,
+  cannot be compared. `<`, `<=`, `>`,
   `>=` order numbers or strings (lexicographically by bytes) and also borrow
   their operands.
 - Matching must be exhaustive: every variant covered or a `_` arm present,
@@ -772,7 +773,8 @@ Both backends print identically by construction.
 
 `print` and `println` take values, not a template. A literal with `{}` in it that
 comes first, with more values after it, is an error, since the braces would be
-printed: write `println(format("{} is {}", [a, b]))`.
+printed: write `println(format("{} is {}", [a, b]))`. A value with a `Vec`, a `Buffer`
+or a function in it cannot be printed; print the elements in a loop.
 
 ## 16. Targets
 
