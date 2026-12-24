@@ -1,7 +1,7 @@
 # Repository Guidelines
 
 For AI assistants and people who change the Krait compiler. To write Krait programs, read
-`docs/AGENT.md` (`krait guide` prints it) and `skills/krait/SKILL.md`.
+`docs/AGENT.md`, which `krait guide` prints.
 
 ## Project Overview
 
@@ -82,6 +82,7 @@ Program + Checked
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
 | Advice on names and syntax of other languages | `ELSEWHERE` and `syntax` in `suggest.rs`, with an example in `tests/names_test.py` |
 | Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`; STDLIB |
+| Function or method of `std` | STDLIB, and its topic in `docs/guide/` if agents will look for it |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |
 | Version | `Cargo.toml` and `Cargo.lock`. A release is a tag `v` + that version |
@@ -119,8 +120,8 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 - **Never run `cargo fmt`.** `src/` is formatted by hand. rustfmt would change about 1,500 places,
   and a reformatted `proof.rs` fails `formal/check.py` in CI. Match the lines around yours.
 - **Rebuild before you test.** Test scripts use `target/release/krait` as they find it. An edit in
-  `std/`, `runtime/` or `docs/AGENT.md` needs a rebuild too. In the repository root `mod std;`
-  finds `./std` first, which hides that the binary is old.
+  `std/`, `runtime/`, `docs/AGENT.md` or `docs/guide/` needs a rebuild too. In the repository root
+  `mod std;` finds `./std` first, which hides that the binary is old.
 - **Flags for a program go after `--`**, as in `krait run f.kr -- --verbose`. Any other flag that a
   command does not know is an error, and so is a second file.
 - **`CC` names one program.** With flags in it `build` fails and `run` interprets. Use `--cc-flags`.
@@ -186,7 +187,7 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 | `docs/SPEC.md`, `docs/SEMANTICS.md` | The language. SPEC section 23 lists what is missing |
 | `docs/TRUST.md`, `docs/FORMAL.md` | What "proved" rests on. Read both before you touch the kernel |
 | `docs/CLI.md`, `docs/STDLIB.md` | Flags, builtins, `std`. `USAGE` and `std/*.kr` win over them |
-| `docs/AGENT.md` | The language on one page, compiled into the binary |
+| `docs/AGENT.md`, `docs/guide/*.md` | The language on one page, and more for each topic, compiled into the binary. Agents pay for every byte of the first: it may have 9,000 with `SKILL.md`, a topic 2,500. A new topic goes into `src/guide.rs` |
 
 Records, not references, so do not rewrite them to match the code: `docs/AGENT_FIRST_*.md`,
 `docs/AGENT_TRIAL.md`, `docs/BEND_BASELINE.md`, `docs/BEND_ADOPTION_PLAN.md`, `docs/COMPARISON.md`.
@@ -273,7 +274,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `flags.rs`, `cache.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `suggest.rs`, `check/names.rs`, `check/open.rs`, `BUILTINS` | `tests/names_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |
-| README, `skills/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks. SPEC and the docs not in its list `DOCS` are not checked |
+| README, `skills/`, `docs/guide/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks, follows the topics `ffi` and `lib`, and checks how long the guide is. SPEC and the docs not in its list `DOCS` are not checked |
 
 Random tests take `--runs N --seed S`. Exceptions: `$K N S` for `assert_fuzz.py`, `recursion/fuzz.py`
 and `gpu/fuzz.py`, `N S` for `tree_model.py`, `N` for `map_model.py`.

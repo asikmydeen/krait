@@ -41,6 +41,7 @@ krait/
     lock.rs             record of the inputs of a build (`krait lock`)
     compute/            maps over u32 for CPU and GPU (`krait compute`)
     fmt.rs              formatter (`krait fmt`)
+    guide.rs            the pages of `krait guide`, from docs/
     docgen.rs           Markdown docs from doc comments (`krait doc`)
     lsp.rs              language server (`krait lsp`)
     bind.rs             C header scanner (`krait bind`)
@@ -71,7 +72,8 @@ krait/
     proofs_open.kr      claims that must never be called proved
     proofs_must_trap.kr programs that must stop with an error
     fuzz.py *_fuzz.py *_model.py   random programs, see "What each harness checks"
-    guide_check.py      compiles the code blocks in the runnable docs
+    guide_check.py      compiles the code blocks in the runnable docs, and measures the guide
+    guide/              the C library that the topic `ffi` calls
     lsp_test.py         scripted LSP session
     watch_test.py       `check --watch` against `check`
     cli_test.py         flags, arguments of the program, and notes about the interpreter
@@ -85,7 +87,7 @@ krait/
   benchmarks/           equal-algorithm .kr/.py/.c programs + bench.py + results.json,
                         and recorded measurements of audits, kernels and agents
   examples/             runnable sample programs, which the tests use too
-  skills/krait/         a skill for agents that write Krait
+  skills/krait/         a skill for agents that write Krait; it leads to `krait guide`
   docs/                 references and guides (the README lists most), this file, and
                         records of audits, trials and plans
   install.sh            installer for Linux and macOS (release download, SHA-256
@@ -111,7 +113,8 @@ python3 tests/prove_fuzz.py --runs 200    # prover soundness fuzz
 
 The compiler has no dependencies, so `cargo build` is the only setup step.
 The suites expect `./target/release/krait` to exist already and do not build it.
-`std/`, `runtime/` and `docs/AGENT.md` are compiled in: build again after a change there.
+`std/`, `runtime/`, `docs/AGENT.md` and `docs/guide/` are compiled in: build again after a
+change there.
 
 ## The pipeline
 
@@ -514,7 +517,8 @@ Anything unclassified is treated as an effect.
    reports them as the effect `extern`.
 5. `src/range.rs` `eval()`: optionally teach it the return range (e.g. `len`). A proof can
    use it once `call` in `src/proof.rs`, which is trusted, knows it as well.
-6. Document it in `docs/SPEC.md` (Builtins table), `docs/STDLIB.md` and `docs/AGENT.md`,
+6. Document it in `docs/SPEC.md` (Builtins table), `docs/STDLIB.md`, and `docs/AGENT.md` or
+   its topic in `docs/guide/`,
 and add a test in `tests/pass/` with its `.out`.
 
 ### Adding a function to the standard library
@@ -525,7 +529,7 @@ and add a test in `tests/pass/` with its `.out`.
 2. Add an example or a `tests/pass/*.kr` program using it, and record its output:
    `./target/release/krait run --interp tests/pass/my_test.kr > tests/pass/my_test.out 2>&1`.
    A generic function that nothing calls is not even checked.
-3. Add it to `docs/STDLIB.md` and `docs/GUIDE.md`.
+3. Add it to `docs/STDLIB.md`, `docs/GUIDE.md` and its topic in `docs/guide/`.
 4. The suite automatically builds every pass test with both backends.
 
 ### Adding a test
@@ -646,8 +650,11 @@ output to match the recorded `.out` with no sanitizer report.
   (an RSS threshold) is skipped because sanitizer overhead makes it meaningless.
 - **`tests/guide_check.py`**: compiles every complete program embedded in the files of
   its list `DOCS`: the README, the guides and references for users, this file and the
-  agent skill. Blocks containing `fragment` are skipped; those marked `krait proved` or
-  `krait error CODE` have to be proved, or rejected with that code.
+  agent skill, and of `docs/guide/`. Blocks containing `fragment` are skipped; those marked
+  `krait proved`, `krait error CODE` or `krait map NAME` have to be proved, rejected with
+  that code, or accepted by `krait compute`. It does what the topics `ffi` and `lib` say,
+  with `tests/guide/shop.c`, and fails when `docs/AGENT.md` and `SKILL.md` together are
+  longer than 9,000 bytes or a topic is longer than 2,500.
 - **`tests/lsp_test.py`**: drives `krait lsp` with framed JSON-RPC messages.
 - **`tests/audit_check.py`**: every run-time error that the test programs stop with must
   be among the places `krait audit` lists.

@@ -47,7 +47,10 @@ Relative paths in `mod` declarations are resolved against the file's
 directory, then the working directory, then any declared path dependencies,
 then `KRAIT_PATH`, then the standard library built into `krait`.
 
-`krait guide` prints the language on one page ([AGENT.md](AGENT.md)).
+`krait guide` prints the language on one page ([AGENT.md](AGENT.md)), and
+`krait guide TOPIC...` the pages in [guide](guide): `vec`, `string`, `map`, `set`, `io`, `ffi`
+(calling C), `lib` (a library for C and Python), `contracts`, `gpu` and `compute`. It lists
+them when there is no such topic.
 
 ## Flags
 

@@ -114,7 +114,8 @@ See [host adapters](docs/COMPUTE_HOSTS.md) for C, C++, Rust, Python and Node.js.
 | [docs/SPEC.md](docs/SPEC.md) | The language reference (grammar, types, semantics, error model) |
 | [docs/SEMANTICS.md](docs/SEMANTICS.md) | Evaluation, traps, analyses and soundness notes |
 | [docs/DEVELOPING.md](docs/DEVELOPING.md) | Compiler architecture, how to add features, tests, invariants |
-| [skills/krait](skills/krait/SKILL.md) | A skill for coding agents: the loop, contracts, errors by code. Copy the folder to `.claude/skills/` of a project, or to `~/.claude/skills/` |
+| [docs/AGENT.md](docs/AGENT.md) | The language on one page, for agents and people who know Rust. `krait guide` prints it, and `krait guide TOPIC` the pages in [docs/guide](docs/guide) |
+| [skills/krait](skills/krait/SKILL.md) | A skill for coding agents: where the guide is, errors by code, and what the prover can do. Copy the folder to `.claude/skills/` of a project, or to `~/.claude/skills/` |
 | [docs/TRUST.md](docs/TRUST.md) | What is trusted and the known holes |
 | [docs/THESIS.md](docs/THESIS.md) | Positioning against Rattle, with measured numbers |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones M1-M9, what is done and what is blocked |

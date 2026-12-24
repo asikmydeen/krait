@@ -19,6 +19,7 @@ mod evidence;
 mod export;
 mod flags;
 mod fmt;
+mod guide;
 mod lexer;
 mod loader;
 mod lsp;
@@ -45,7 +46,8 @@ Krait 0.1 - a fast-compiling systems language with checkable contracts
 
 usage:
   krait help                              show this message
-  krait guide                             print the language on one page
+  krait guide [<topic>...]                print the language on one page, or more on a topic:
+                                          vec string map set io ffi lib contracts gpu compute
   krait compute FILE --map FN -o OUTPUT   compile a typed map (see compute --help)
   krait laws FILE --require NAME          check named project laws
   krait agent symbols|symbol|edit FILE    query and edit typed functions
@@ -117,11 +119,13 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if cmd == "guide" {
-        if let Some(topic) = line.files.first() {
-            return refuse(json, &format!("unknown topic `{}`; `krait guide` is one page, leave the topic out", topic));
-        }
-        print!("{}", include_str!("../docs/AGENT.md"));
-        return ExitCode::SUCCESS;
+        return match guide::pages(&line.files) {
+            Ok(text) => {
+                print!("{}", text);
+                ExitCode::SUCCESS
+            }
+            Err(msg) => refuse(json, &msg),
+        };
     }
     if cmd == "lsp" {
         return lsp::run();

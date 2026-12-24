@@ -8,8 +8,11 @@ import re
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 KRAIT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/krait")
+ROOT = Path(__file__).resolve().parent.parent
+TOPICS = ["vec", "string", "map", "set", "io", "ffi", "lib", "contracts", "gpu", "compute"]
 DIVIDES = "fn div(a: i64, b: i64) -> i64 { a / b }\nfn main() { println(div(7, arg_count())); }\n"
 ARGS = "fn main() -> i64 { for i in 1..arg_count() { println(arg(i)); } 3 }\n"
 failures = []
@@ -71,8 +74,20 @@ def main():
     refused(["build", f, "--strict-exports"], "`--strict-exports` does nothing without `--lib`; add `--lib`")
     refused(["check", f, "--max-checks", "1"], "`--max-checks` does nothing without `--watch`; add `--watch`")
     refused(["check", f, other], f"`krait check` takes one file, and `{other}` is another; run it once for each")
-    refused(["guide", "std::vec"], "unknown topic `std::vec`; `krait guide` is one page, leave the topic out")
+    topics = ", ".join(f"`{t}`" for t in TOPICS)
+    refused(["guide", "std::vec"], f"unknown topic `std::vec`; the topics are {topics}")
+    refused(["guide", "vec", "maps"], f"unknown topic `maps`; the topics are {topics}")
     expect("nothing was built", [], [n for n in os.listdir(".") if n in ("f", "x", "g")])
+
+    # The guide and its topics are the files in docs/.
+    page = (ROOT / "docs/AGENT.md").read_text()
+    pages = [(ROOT / f"docs/guide/{t}.md").read_text() for t in TOPICS]
+    expect("krait guide", (0, page, ""), krait("guide"))
+    for topic, text in zip(TOPICS, pages):
+        expect(f"krait guide {topic}", (0, text, ""), krait("guide", topic))
+        expect(f"the guide names {topic}", True, f"`{topic}`" in page)
+    expect("krait guide with all topics", (0, "\n".join(pages), ""), krait("guide", *TOPICS))
+    expect("files in docs/guide", sorted(TOPICS), sorted(p.stem for p in (ROOT / "docs/guide").iterdir()))
 
     # Commands with arguments of their own.
     for args, want in (

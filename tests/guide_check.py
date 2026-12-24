@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Checks that the complete programs in the runnable docs still compile.
+"""Checks that the complete programs in the runnable docs still compile, and that
+what an agent has to read stays short.
 
-Scans README.md, docs/GUIDE.md, docs/STDLIB.md, docs/FFI.md,
-docs/PERFORMANCE.md, docs/CLI.md, docs/DEVELOPING.md and the agent skill. A block
-opened with "krait proved" must have all its contracts proved, and one with
-"krait error CODE" must be rejected with that code first. Blocks marked
-`fragment` (e.g. `guide: fragment`) are skipped: they are pieces that only make
-sense in context (a module file without its main, or vice versa). docs/SPEC.md
-is excluded on purpose: it is a syntax reference full of grammar fragments.
+Scans the files in DOCS and docs/guide/. A block opened with "krait proved" must
+have all its contracts proved, one with "krait error CODE" must be rejected with
+that code first, and one with "krait map NAME" must be a map for `krait compute` too.
+Blocks marked `fragment` (e.g. `guide: fragment`) are skipped: they are pieces that
+only make sense in context (a module file without its main, or vice versa).
+docs/SPEC.md is excluded on purpose: it is a syntax reference full of grammar
+fragments.
+
+The pages on calling C and on libraries are also followed: the C and Python in them
+runs with the Krait.
 """
 
+import ast
+import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,39 +40,102 @@ DOCS = [
     "skills/krait/references/contracts.md",
     "skills/krait/references/errors.md",
 ]
+TOPICS = sorted(os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, "docs/guide/*.md")))
+# Bytes. An agent reads the first two in every run, and pays for them.
+LIMITS = [(["docs/AGENT.md", "skills/krait/SKILL.md"], 9000), *(([topic], 2500) for topic in TOPICS)]
 
 
-def main():
-    tmp = tempfile.mkdtemp(prefix="krait-guide-")
+def read(doc):
+    with open(os.path.join(ROOT, doc)) as f:
+        return f.read()
+
+
+def krait(*args, **more):
+    return subprocess.run([BIN, *args], capture_output=True, text=True, timeout=120, **more)
+
+
+def snippets(tmp, failures):
+    """Every complete program compiles, or fails the way it should."""
     checked = 0
-    failures = []
-    i = 0
-    for doc in DOCS:
-        full = os.path.join(ROOT, doc)
-        if not os.path.exists(full):
+    for doc in DOCS + TOPICS:
+        if not os.path.exists(os.path.join(ROOT, doc)):
             continue
-        src = open(full).read()
-        blocks = re.findall(r"```krait(?: (proved)| error (\w+))?\n(.*?)```", src, re.S)
-        for proved, code, block in blocks:
+        blocks = re.findall(r"```krait(?: (proved)| error (\w+)| map (\w+))?\n(.*?)```", read(doc), re.S)
+        for proved, code, name, block in blocks:
             if "fragment" in block:
                 continue
-            path = os.path.join(tmp, "b%d.kr" % i)
-            i += 1
+            path = os.path.join(tmp, "b%d.kr" % checked)
             with open(path, "w") as f:
                 f.write(block)
-            how = ["--json"] if code else ["--require-proved"] if proved else []
-            r = subprocess.run([BIN, "check", path, *how], capture_output=True, text=True)
+            r = krait("check", path, *(["--json"] if code else ["--require-proved"] if proved else []))
             checked += 1
+            if name and r.returncode == 0:
+                r = krait("compute", path, "--map", name, "--eval", "0")
             if code:
                 got = (r.stdout.splitlines() or [""])[0]
                 if r.returncode != 1 or '"code":"%s"' % code not in got:
                     failures.append((doc, code, "got " + got))
             elif r.returncode != 0:
-                first = block.splitlines()[0] if block.splitlines() else ""
-                failures.append((doc, first, r.stderr.strip()))
-    for name in os.listdir(tmp):
-        os.remove(os.path.join(tmp, name))
-    os.rmdir(tmp)
+                failures.append((doc, (block.splitlines() or [""])[0], r.stderr.strip()))
+    return checked
+
+
+def sizes(failures):
+    for docs, limit in LIMITS:
+        size = sum(len(read(doc).encode()) for doc in docs)
+        if size > limit:
+            failures.append((" and ".join(docs), "too long", "%d bytes, at most %d" % (size, limit)))
+
+
+def follow(tmp, failures):
+    """Does what the pages `ffi` and `lib` say."""
+    def expect(doc, what, want, got):
+        if want != got:
+            failures.append((doc, what, "want %r\ngot  %r" % (want, got)))
+
+    block = lambda doc, language: re.search(r"```%s\n(.*?)```" % language, read(doc), re.S).group(1)
+    ffi, lib = "docs/guide/ffi.md", "docs/guide/lib.md"
+    for shop, want in (("corner", "0 2.500000 3\n12345678901\ncorner: tea, milk\n"), ("", "error: no name\n")):
+        with open(os.path.join(tmp, "f.kr"), "w") as f:
+            f.write(block(ffi, "krait").replace('"corner"', '"%s"' % shop))
+        r = krait("run", "f.kr", "--cc-flags", os.path.join(ROOT, "tests/guide/shop.c"), cwd=tmp)
+        expect(ffi, "calling C", (0, want, ""), (r.returncode, r.stdout, r.stderr[:400]))
+
+    with open(os.path.join(tmp, "stats.kr"), "w") as f:
+        f.write(block(lib, "krait"))
+    r = krait("build", "stats.kr", "--lib", "--strict-exports", cwd=tmp)
+    expect(lib, "building the library", (0, ""), (r.returncode, r.stderr[:400]))
+    python = ["import array", "xs = array.array('d', [1, 2.5])"]
+    want = []
+    for line in block(lib, "python").splitlines():
+        code, _, note = line.partition("  # ")
+        try:
+            want.append(repr(ast.literal_eval(note.strip())))
+            python.append("print(repr(%s))" % code)
+        except (SyntaxError, ValueError):
+            python.append(code)
+    r = subprocess.run([sys.executable, "-c", "\n".join([*python, "print(list(xs))"])], cwd=tmp, capture_output=True, text=True)
+    expect(lib, "Python", ("\n".join([*want, "[2.0, 5.0]", ""]), ""), (r.stdout, r.stderr[-400:]))
+    expect(lib, "results in the Python", 2, len(want))
+    with open(os.path.join(tmp, "use.c"), "w") as f:
+        f.write('%s\nint main(void) {\n    const uint8_t text[] = "a,b,c";\n    double xs[] = {1, 2.5};\n%s' % (
+            block(lib, "c").split("\n", 1)[0], block(lib, "c").split("\n", 1)[1]))
+        f.write("    return n == 3 && xs[1] == 5 && !stats_error() ? 0 : 1;\n}\n")
+    library = next(n for n in os.listdir(tmp) if n in ("stats.dylib", "libstats.so"))
+    compiler = os.environ.get("CC", "cc")
+    r = subprocess.run([compiler, "use.c", os.path.join(tmp, library), "-o", "use"], cwd=tmp, capture_output=True, text=True)
+    expect(lib, "compiling the C", (0, ""), (r.returncode, r.stderr[:400]))
+    if r.returncode == 0:
+        expect(lib, "running the C", 0, subprocess.run([os.path.join(tmp, "use")], cwd=tmp).returncode)
+
+
+def main():
+    failures = []
+    with tempfile.TemporaryDirectory(prefix="krait-guide-") as tmp:
+        checked = snippets(tmp, failures)
+        sizes(failures)
+        if shutil.which(os.environ.get("CC", "cc")):
+            follow(tmp, failures)
     if failures:
         print("FAIL (guide snippets):")
         for doc, first, err in failures:

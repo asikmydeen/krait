@@ -52,7 +52,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "doc", flags: &[], values: &[("--out", "<dir>")], files: 1 },
     Command { name: "bind", flags: &[], values: &[("--only", "<a,b>"), ("--out", "<file.kr>")], files: 1 },
     Command { name: "new", flags: &[], values: &[], files: 1 },
-    Command { name: "guide", flags: &[], values: &[], files: 1 },
+    Command { name: "guide", flags: &[], values: &[], files: crate::guide::COUNT },
     // Editors name the way they talk to a server; there is only this one.
     Command { name: "lsp", flags: &["--stdio"], values: &[], files: 0 },
     Command { name: "help", flags: &[], values: &[], files: 1 },

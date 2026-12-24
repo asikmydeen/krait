@@ -10,8 +10,8 @@ compile error where that can be seen, and else a run-time error.
 ## What the prover does
 
 It follows ranges of integers and linear facts such as `lo <= hi`. It does not
-know what is in a `Vec`, and learns about most calls only what the callee's `ensures`
-says. Pure functions over enums and structs are followed into their definition, see
+know what is in a `Vec`, or that an index into a `Vec` or `Buffer` is below its length, and
+learns about most calls only what the callee's `ensures` says. Pure functions over enums and structs are followed into their definition, see
 "What a tree contains". If `z3` is installed it is asked about the rest.
 
 `krait proofs f.kr` shows what each proof rests on, down to index and overflow checks
@@ -120,12 +120,13 @@ fn main() {
 `krait check f.kr --no-traps` names each place left. Usually one of these removes it:
 
 - Arithmetic that may overflow: bound the inputs with `requires`.
-- An index: loop with `for i in 0..len(v)` and don't change `v` in the loop, or use
-  `v.try_get(i)`, which returns a `Maybe`.
+- An index into an array: loop with `for i in 0..len(a)`. One into a `Vec` or `Buffer`
+  always stays checked, so a program that uses them does not pass.
 - A division: `requires { b > 0 }`, or test for zero first.
 - A call: the caller has to establish the callee's `requires`.
 
-Running out of memory or stack is not covered.
+`test_*` functions count too: put them in a file of their own. Running out of memory or
+stack is not covered.
 
 ## Is the contract worth anything?
 
