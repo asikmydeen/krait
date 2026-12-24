@@ -206,7 +206,8 @@ pub fn load_overlay(
                 let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                 let cwd_flat = cwd.join(format!("{}.kr", name));
                 let cwd_nested = cwd.join(name).join("mod.kr");
-                let dep_entry = deps.iter().find(|(n, _)| n == name).and_then(|(_, dir)| {
+                let dep = deps.iter().find(|(n, _)| n == name);
+                let dep_entry = dep.and_then(|(_, dir)| {
                     [
                         dir.join("src").join("lib.kr"),
                         dir.join("src").join("main.kr"),
@@ -242,18 +243,19 @@ pub fn load_overlay(
                     // The standard library ships inside the compiler.
                     bundled
                 } else {
-                    errors.push(LoadError {
-                        file: file_str.clone(),
-                        line: span.line,
-                        col: span.col,
-                        msg: format!(
+                    let msg = match dep {
+                        Some((_, dir)) => {
+                            format!("cannot find module `{}`: krait.toml says it is in `{}`, where there is no `src/lib.kr`", name, dir.display())
+                        }
+                        None => format!(
                             "cannot find module `{}`: expected `{}` or `{}` (or a dependency named `{}`)",
                             name,
                             flat.display(),
                             nested.display(),
                             name
                         ),
-                    });
+                    };
+                    errors.push(LoadError { file: file_str.clone(), line: span.line, col: span.col, msg });
                     continue;
                 };
                 queue.push((child, child_prefix));

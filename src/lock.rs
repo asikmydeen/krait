@@ -110,7 +110,7 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
         base = canonical(&m.dir)?;
         identity = format!(
             r#"{{"name":{},"version":{},"path":"krait.toml","sha256":"{}"}}"#,
-            q(&m.name),
+            q(m.name.as_deref().unwrap_or("unnamed")),
             q(&m.version),
             sha256(text.as_bytes())
         );

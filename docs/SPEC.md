@@ -84,8 +84,8 @@ searching upward from the current directory (or the given file) for the
 manifest. `krait new <dir>` creates a package. `[dependencies]` maps a module
 name to a package directory: `mod libx;` then loads `libx/src/lib.kr` (or
 `src/main.kr`) when it is not found next to the file or in the working
-directory. A dependency root may contain `src/lib.kr`, `src/main.kr`,
-`mod.kr` or `<name>.kr`. `KRAIT_PATH` is a colon-separated list of module roots
+directory. `libx = { path = "../libx" }` is the same. A dependency root may contain
+`src/lib.kr`, `src/main.kr`, `mod.kr` or `<name>.kr`. `KRAIT_PATH` is a colon-separated list of module roots
 searched after that. If `mod std;` is found nowhere, the copy of the standard
 library built into the compiler is used. Dependencies of dependencies are not resolved
 yet; other sections are accepted and ignored.

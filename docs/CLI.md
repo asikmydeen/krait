@@ -41,7 +41,8 @@ LAWS.kr. Lock also accepts a package directory.
 
 - If a file is given, it is compiled together with every module it reaches.
 - If no file is given, `krait` searches upward from the current directory for
-  `krait.toml` and uses its `entry` (`src/main.kr` by default).
+  `krait.toml` and uses its `entry` (`src/main.kr` by default). In such a folder
+  `krait run -- one two` has no file either: all that follows `--` is for the program.
 
 Relative paths in `mod` declarations are resolved against the file's
 directory, then the working directory, then any declared path dependencies,
@@ -140,11 +141,12 @@ always safe.
 ### `krait build [<file.kr>] [-o <output>] [--emit-c <path>] [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"] [--no-check] [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>] [--target <triple>] [--static] [--json]`
 
 Generates C11, compiles it with the C compiler and links a native executable.
-Prints `built <output>` on success. Default output name is the source file stem.
+Prints `built <output>` on success. Without `-o` the program has the name of the package
+in `krait.toml`, or that of the file if one is given.
 
 | Flag | Effect |
 |---|---|
-| `-o <output>` | output executable path (default: file stem) |
+| `-o <output>` | output executable path |
 | `--emit-c <path>` | keep the generated C at this path; with `--gpu` on macOS, `x.c` comes with `x.metal.m`. Without the flag nothing but the output is left, and no other file next to it is touched |
 | `--opt-level <0..3|s>` | passed as `-O<level>` to the C compiler (default `2`) |
 | `--native` | add `-march=native` |

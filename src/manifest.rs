@@ -8,9 +8,8 @@ use std::path::{Path, PathBuf};
 
 pub struct Manifest {
     pub dir: PathBuf,
-    /// Package identity, reported by tooling.
-    #[allow(dead_code)]
-    pub name: String,
+    /// What `krait build` calls the program.
+    pub name: Option<String>,
     #[allow(dead_code)]
     pub version: String,
     pub entry: PathBuf,
@@ -90,8 +89,16 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, String> {
                 }
             }
         } else if section == "dependencies" {
-            // `name = "../path"` - the dependency's entry is src/lib.kr.
-            deps.push((key, PathBuf::from(value)));
+            // `name = "../path"`, or as Cargo has it `name = { path = "../path" }`. The
+            // dependency's entry is src/lib.kr.
+            let path = match value.strip_prefix('{').and_then(|v| v.strip_suffix('}')) {
+                Some(table) => table.split(',').filter_map(|p| p.split_once('=')).find(|(k, _)| k.trim() == "path").map(|(_, v)| unquote(v)),
+                None => Some(value),
+            };
+            let Some(path) = path else {
+                return Err(format!("krait.toml:{}: `{}` has no path, and there is no registry; write `{} = \"../{}\"`", n + 1, key, key, key));
+            };
+            deps.push((key, PathBuf::from(path)));
         }
     }
 
@@ -101,7 +108,7 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, String> {
         .collect();
     Ok(Manifest {
         dir,
-        name: name.unwrap_or_else(|| "unnamed".to_string()),
+        name,
         version: version.unwrap_or_else(|| "0.0.0".to_string()),
         entry: PathBuf::from(entry.unwrap_or_else(|| "src/main.kr".to_string())),
         deps,

@@ -167,20 +167,26 @@ fn main() -> ExitCode {
         return new_package(dir);
     }
 
-    // Without a file, fall back to the package manifest in this directory tree.
-    let file = match line.files.first() {
-        Some(f) => f.clone(),
-        None => match manifest::find(std::path::Path::new(".")).map(|p| manifest::load(&p)) {
-            Some(Ok(m)) => m.entry_path().display().to_string(),
-            Some(Err(e)) => {
-                eprintln!("error: {}", e);
-                return ExitCode::from(1);
-            }
-            None => {
-                eprintln!("error: no input file and no krait.toml found\n\n{}", USAGE);
-                return ExitCode::from(2);
-            }
-        },
+    // Without a file, fall back to the package manifest in this directory tree. In a
+    // package `krait run -- x` has no file either: `x` is for the program.
+    let starts_program = matches!(cmd, "run" | "test");
+    let here = || manifest::find(std::path::Path::new("."));
+    let has_no_file = line.files.is_empty() || starts_program && line.before_dashes == Some(0);
+    let package = match has_no_file.then(here).flatten().map(|p| manifest::load(&p)) {
+        Some(Err(e)) => {
+            eprintln!("error: {}", e);
+            return ExitCode::from(1);
+        }
+        Some(Ok(m)) => Some(m),
+        None => None,
+    };
+    let file = match (&package, line.files.first()) {
+        (Some(m), _) => m.entry_path().display().to_string(),
+        (None, Some(f)) => f.clone(),
+        (None, None) => {
+            eprintln!("error: no input file and no krait.toml found\n\n{}", USAGE);
+            return ExitCode::from(2);
+        }
     };
 
     let src = match std::fs::read_to_string(&file) {
@@ -188,7 +194,9 @@ fn main() -> ExitCode {
         // The loader reports this one as JSON.
         Err(_) if json && cmd == "check" => String::new(),
         Err(e) => {
-            eprintln!("error: cannot read {}: {}", file, e);
+            let is_argument = starts_program && !file.ends_with(".kr") && here().is_some();
+            let hint = if is_argument { format!("; what the program of this package gets goes after `--`: `krait {} -- {}`", cmd, file) } else { String::new() };
+            eprintln!("error: cannot read {}: {}{}", file, e, hint);
             return ExitCode::from(1);
         }
     };
@@ -319,7 +327,10 @@ fn main() -> ExitCode {
     }
 
     // Program arguments: the script name first, like a native argv.
-    let program_args = if line.files.is_empty() { vec![file.clone()] } else { line.files.clone() };
+    let mut program_args = line.files.clone();
+    if package.is_some() {
+        program_args.insert(0, file.clone());
+    }
     match cmd {
         "test" => {
             let names: Vec<String> = program
@@ -499,13 +510,10 @@ fn main() -> ExitCode {
             if apple && line.has("--static") {
                 return refuse(json, "`--static` is for Linux targets; leave it out for macOS");
             }
-            let mut out_path = line.value("-o").map(str::to_string).unwrap_or_else(|| {
-                let stem = std::path::Path::new(&file)
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "a.out".to_string());
-                stem
-            });
+            let own_name = || package.as_ref().and_then(|m| m.name.clone());
+            let stem = || std::path::Path::new(&file).file_stem().map(|s| s.to_string_lossy().to_string());
+            let mut out_path =
+                line.value("-o").map(str::to_string).or_else(own_name).or_else(stem).unwrap_or_else(|| "a.out".to_string());
             let mut side_files: Vec<(std::path::PathBuf, String)> = Vec::new();
             let mut exports_c = None;
             if library {

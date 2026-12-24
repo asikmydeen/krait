@@ -75,6 +75,8 @@ pub struct Line {
     given: Vec<(String, String)>,
     /// What is no flag, and everything after `--`.
     pub files: Vec<String>,
+    /// How many of those come before the `--`, if there is one.
+    pub before_dashes: Option<usize>,
 }
 
 impl Line {
@@ -119,6 +121,7 @@ pub fn read(name: &str, args: &[String]) -> Result<Line, String> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a == "--" {
+            line.before_dashes = Some(line.files.len());
             line.files.extend(it.by_ref().cloned());
         } else if !is_flag(a) {
             line.files.push(a.clone());

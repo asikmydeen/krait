@@ -48,6 +48,39 @@ def flags_in(text):
     return set(re.findall(r"(?<![\w-])--?[a-z][a-z-]*", text))
 
 
+def package():
+    """`krait new`, and commands in the folder it makes."""
+    expect("krait new", 0, krait("new", "tool")[0])
+    expect("krait new, a library", 0, krait("new", "lib")[0])
+    os.rename("lib/src/main.kr", "lib/src/lib.kr")
+    for path, text in (("tool/src/main.kr", "mod lib;\n" + ARGS), ("lib/src/lib.kr", "fn seven() -> i64 { 7 }\n")):
+        with open(path, "w") as out:
+            out.write(text)
+    manifest = '[package]\nname = "tool"\n\n[dependencies]\n'
+
+    def depend(line):
+        with open("krait.toml", "w") as out:
+            out.write(manifest + line + "\n")
+
+    os.chdir("tool")
+    for line in ('lib = "../lib"', 'lib = { path = "../lib" }', 'lib = { version = "1", path = "../lib" }   # as in Cargo'):
+        depend(line)
+        for mode in ([], ["--interp"]):
+            expect(f"{line} {mode}", (3, "one\n-5\n--json\n", ""), krait("run", *mode, "--", "one", "-5", "--json"))
+    expect("krait run in a package", (3, "", ""), krait("run"))
+    status, _, err = krait("run", "report")
+    expect("an argument that looks like a file", (1, True), (status, err.endswith("goes after `--`: `krait run -- report`\n")))
+    expect("krait build in a package", (0, "built tool\n"), krait("build")[:2])
+    expect("what it built", b"one\n", subprocess.run(["./tool", "one"], capture_output=True).stdout)
+    expect("krait build with a file", (0, "built main\n"), krait("build", "src/main.kr")[:2])
+    depend('lib = "../nowhere"')
+    status, _, err = krait("run")
+    expect("a dependency that is not there", (1, True), (status, "krait.toml says it is in" in err and "nowhere`, where there is no `src/lib.kr`" in err))
+    depend('lib = { version = "1" }')
+    expect("a dependency without a path", (1, "", 'error: krait.toml:5: `lib` has no path, and there is no registry; write `lib = "../lib"`\n'), krait("run"))
+    os.chdir("..")
+
+
 def main():
     f, other = "f.kr", "g.kr"
     for name, text in ((f, DIVIDES), (other, DIVIDES), ("args.kr", ARGS), ("h.h", "int one(void);\n")):
@@ -184,6 +217,7 @@ def main():
     expect("the standard library without a C compiler", (0, "2\n", True), (status, out, err.startswith("note: using the interpreter: ")))
     expect("a call of C without a C compiler", (1, "", "error: there is no C compiler `no-such-compiler`, which `CC` names\n"),
            krait("run", "calls_c.kr", env={"CC": "no-such-compiler"}))
+    package()
     status, _, err = krait("build", f, "-o", "x", env={"CC": "cc -O1"})
     expect("krait build with flags in CC", (1, True), (status, "`CC` names one program, flags go in --cc-flags" in err))
 
