@@ -1,0 +1,92 @@
+// Arguments are evaluated from left to right. A later one may put another buffer in the
+// variable, and then the first one still means the buffer that was there.
+struct Bytes {
+    data: Buffer<i64>,
+    len: i64,
+}
+
+impl Bytes {
+    fn grow(&mut self) -> i64 {
+        let larger: Buffer<i64> = buffer_filled(buffer_len(self.data) * 2, 0);
+        for i in 0..buffer_len(self.data) {
+            buffer_set(larger, i, buffer_get(self.data, i));
+        }
+        self.data = larger;
+        self.len += 1;
+        self.len
+    }
+
+    fn put(&mut self, i: i64) {
+        buffer_set(self.data, i, self.grow());
+    }
+}
+
+fn shrink(b: &mut Buffer<i64>) -> i64 {
+    b = buffer_filled(1, 6);
+    9
+}
+
+fn through(b: &mut Buffer<i64>) -> i64 {
+    buffer_set(b, 3, shrink(b));
+    buffer_set(b, 0, buffer_get(b, 0) + 1);
+    buffer_get(b, {
+        b = buffer_filled(4, 5);
+        0
+    }) + buffer_get(b, 3)
+}
+
+fn show(b: &Buffer<i64>) {
+    for i in 0..buffer_len(b) {
+        print(buffer_get(b, i), "");
+    }
+    println("of", buffer_len(b));
+}
+
+fn main() {
+    let mut b: Buffer<i64> = buffer_filled(5, 7);
+    let same = Bytes { data: b, len: 0 };
+    let first = same.data;
+    b = same.data;
+    buffer_set(b, 4, {
+        b = buffer_filled(1, 0);
+        9
+    });
+    show(&b);
+    // The old buffer has it.
+    show(&first);
+    b = same.data;
+    buffer_set(b, 3, shrink(&mut b));
+    show(&b);
+    show(&first);
+    b = same.data;
+    println(buffer_get(b, {
+        shrink(&mut b);
+        4
+    }), buffer_get(b, 0));
+    b = same.data;
+    println(buffer_get(b, {
+        b = buffer_filled(2, 1);
+        3
+    }), buffer_get(b, 1));
+    b = same.data;
+    println(through(&mut b));
+    show(&b);
+
+    let mut bytes = Bytes { data: buffer_filled(2, 3), len: 0 };
+    bytes.put(1);
+    show(&bytes.data);
+    println(buffer_get(bytes.data, bytes.grow()), buffer_len(bytes.data));
+
+    let mut names = buffer_filled(3, str_from("a name"));
+    let kept = names;
+    names = kept;
+    buffer_set(names, 2, {
+        names = buffer_filled(1, str_from("another"));
+        str_from("the last")
+    });
+    println(buffer_len(names), buffer_get(names, 0));
+    println(buffer_get(names, {
+        names = buffer_filled(2, str_from("a third"));
+        0
+    }), buffer_get(names, 1));
+}

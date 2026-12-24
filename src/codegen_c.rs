@@ -3878,6 +3878,7 @@ impl<'a> CGen<'a> {
                     ExprKind::Borrow(place, _) => self.lvalue(place)?,
                     _ => self.expr(&args[0], Some(&bt))?,
                 };
+                let code = self.kept_buffer(&args[0], &elem, code)?;
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_buf_get_{}({}, {}, \"{}\", {})", m, code, i, f, span.code()))
@@ -3890,6 +3891,7 @@ impl<'a> CGen<'a> {
                     ExprKind::Borrow(place, _) => self.lvalue(place)?,
                     _ => self.lvalue(&args[0])?,
                 };
+                let place = self.kept_buffer(&args[0], &elem, place)?;
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 let v = self.owned_expr(&args[2], &elem)?;
                 let f = self.cur_fn.clone();
@@ -6467,6 +6469,18 @@ impl<'a> CGen<'a> {
             return self.hoist_named(&t, code);
         }
         Ok(self.coerce(code, &t, &want))
+    }
+
+    /// `code` for the buffer `e`, or a handle of its own when a later argument may put
+    /// another buffer in its place.
+    fn kept_buffer(&mut self, e: &Expr, elem: &Type, code: String) -> Result<String, String> {
+        let place = if let ExprKind::Borrow(x, _) = &e.kind { x } else { e };
+        if !self.spilled(e) || root_var(place).is_none() {
+            return Ok(code);
+        }
+        let t = Type::App("Buffer".to_string(), vec![elem.clone()]);
+        let handle = self.clone_fn(&t)?.map_or(code.clone(), |f| format!("{}({})", f, code));
+        self.hoist_named(&t, handle)
     }
 
     /// Text that a builtin only reads. An element of a `Vec` is read where it is
