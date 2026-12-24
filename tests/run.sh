@@ -600,6 +600,38 @@ else
     fi
 fi
 
+# Some questions about products have no end, so the solver gets a few seconds.
+if [ "$solver_ok" -eq 1 ]; then
+    total=$((total + 1))
+    cat > "$TMP/cubes.kr" <<'EOF'
+fn cubes(a: i64, b: i64, c: i64) -> bool
+    requires { a > 0 && b > 0 && c > 0 && a < 1000 && b < 1000 && c < 1000 }
+    ensures { a * a * a + b * b * b != c * c * c }
+{
+    true
+}
+fn main() { println(cubes(1, 2, 3)); }
+EOF
+    if ! perl -e 'alarm 60; exec @ARGV' "$BIN" check "$TMP/cubes.kr" >/dev/null 2>&1; then
+        echo "FAIL (a check waits for a solver that never answers)"
+        fail=$((fail + 1))
+    fi
+fi
+
+# Starting it takes longer than a check, so it is asked about nothing but claims that are
+# open: none in a program without any, nor in one in which all are proved.
+total=$((total + 1))
+printf '#!/bin/sh\ncat >/dev/null\necho asked >> "%s"\necho unknown\n' "$TMP/asked" > "$TMP/solver.sh"
+chmod +x "$TMP/solver.sh"
+KRAIT_SMT="$TMP/solver.sh" "$BIN" check benchmarks/real/gunzip.kr >/dev/null 2>&1
+KRAIT_SMT="$TMP/solver.sh" "$BIN" check benchmarks/real/http.kr --lib >/dev/null 2>&1
+few=$(cat "$TMP/asked" 2>/dev/null | wc -l | tr -d ' ')
+KRAIT_SMT="$TMP/solver.sh" "$BIN" check tests/pass/smt_contracts.kr >/dev/null 2>&1
+if [ "$few" -ne 0 ] || [ ! -s "$TMP/asked" ]; then
+    echo "FAIL (the solver is asked $few questions that need no answer)"
+    fail=$((fail + 1))
+fi
+
 # Running sums are proved not to overflow.
 total=$((total + 1))
 if "$BIN" proofs tests/pass/running_sums.kr | grep '\[unproved\]'; then

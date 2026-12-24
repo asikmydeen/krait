@@ -3852,15 +3852,24 @@ pub fn check(
             let refined_calls = ctx.refined_calls;
             checked.values.extend(locals.values.iter().map(|(k, t)| (*k, t.clone())));
             let requires_reports = std::mem::take(&mut pending_reports);
-            let mut range_facts = crate::range::analyze(f, &fn_decls, &consts, &locals);
-            // The analysis finds proofs, the checker decides. An external solver
-            // gives no evidence: what only it proved is trusted.
-            let guesses = std::mem::take(&mut range_facts.guesses);
-            let known = crate::proof::Program { fns: &fn_decls, consts: &consts, structs: &checked.structs, enums: &checked.enums, logic: &logic };
-            let mut finder = crate::evidence::Finder { guesses: guesses.clone() };
-            let (obligations, _) = crate::proof::check(f, known, &locals, &mut finder, false);
             use crate::proof::Kind;
+            let known = crate::proof::Program { fns: &fn_decls, consts: &consts, structs: &checked.structs, enums: &checked.enums, logic: &logic };
+            // The analysis finds proofs, the checker decides.
+            let prove = |ask| {
+                let mut facts = crate::range::analyze(f, &fn_decls, &consts, &locals, ask);
+                let guesses = std::mem::take(&mut facts.guesses);
+                let mut finder = crate::evidence::Finder { guesses: guesses.clone() };
+                let (obligations, _) = crate::proof::check(f, known, &locals, &mut finder, false);
+                (facts, guesses, obligations)
+            };
+            let mut found = prove(false);
+            // An external solver gives no evidence: what only it proved is trusted. It is
+            // slow to start, so it is asked where a claim stays open without it.
             let trusts = crate::range::has_solver();
+            if trusts && is_open(f, &found.0, &found.2) {
+                found = prove(true);
+            }
+            let (mut range_facts, guesses, obligations) = found;
             let mut confirmed: HashMap<(Kind, (usize, usize)), (bool, String)> = HashMap::new();
             let (contracts, checks): (Vec<_>, Vec<_>) =
                 obligations.into_iter().partition(|o| matches!(o.kind, Kind::Call | Kind::Assert | Kind::Ensures | Kind::Invariant));
@@ -4081,6 +4090,19 @@ fn grouped(e: &Expr) -> String {
     } else {
         expr_source(e)
     }
+}
+
+/// Whether the proof checker has not confirmed all that is claimed in `f`.
+fn is_open(f: &FnDecl, facts: &crate::range::FnFacts, obligations: &[crate::proof::Obligation]) -> bool {
+    use crate::proof::Kind;
+    let proved: std::collections::HashSet<_> = obligations.iter().filter(|o| o.proved).map(|o| (o.kind, o.place)).collect();
+    let ensures = f.ensures.iter().enumerate().map(|(i, c)| (Kind::Ensures, (c as *const Expr as usize, i)));
+    let asserts = facts.asserts.iter().map(|a| (Kind::Assert, (a.0, 0)));
+    let calls = facts.call_obligations.iter().map(|c| (Kind::Call, c.place));
+    let is_known = |span: Span| obligations.iter().any(|o| o.kind == Kind::Invariant && o.span == span);
+    ensures.chain(asserts).chain(calls).any(|claim| !proved.contains(&claim))
+        || obligations.iter().any(|o| o.kind == Kind::Invariant && !o.proved)
+        || facts.invariant_errors.iter().any(|(span, _)| !is_known(*span))
 }
 
 /// `expr_source` for a claim, some of which the compiler wrote.

@@ -828,12 +828,13 @@ pub struct CallObligation {
 
 /// Proves contracts and index bounds of one function.
 /// `consts` are the program's top-level constants (name -> (type, value)), used
-/// to seed the initial state.
+/// to seed the initial state. `ask` says whether an external solver may be asked.
 pub fn analyze(
     f: &FnDecl,
     fns: &HashMap<String, &FnDecl>,
     consts: &HashMap<String, (Type, crate::ast::ConstValue)>,
     locals: &LocalTypes,
+    ask: bool,
 ) -> FnFacts {
     let mut facts = FnFacts {
         ensures: vec![false; f.ensures.len()],
@@ -846,7 +847,7 @@ pub fn analyze(
     if f.is_extern {
         return facts;
     }
-    let an = Analyzer { use_linear: true, use_smt: true };
+    let an = Analyzer { use_linear: true, use_smt: ask };
     let an_no_linear = Analyzer { use_linear: false, use_smt: false };
     let an_no_smt = Analyzer { use_linear: true, use_smt: false };
     let mut_params: HashSet<String> = f
@@ -1149,6 +1150,8 @@ impl Analyzer {
     }
 
     fn refine(&self, st: &mut State, cond: &Expr, want: bool) {
+        // Conditions are many, and starting a solver takes longer than all the rest.
+        let quick = Analyzer { use_smt: false, ..*self };
         match &cond.kind {
             ExprKind::Unary(UnOp::Not, inner) => self.refine(st, inner, !want),
             ExprKind::Binary(op, l, r) => match op {
@@ -1156,17 +1159,17 @@ impl Analyzer {
                     if want {
                         self.refine(st, l, true);
                         self.refine(st, r, true);
-                    } else if self.truth(st, l) == Truth::True {
+                    } else if quick.truth(st, l) == Truth::True {
                         self.refine(st, r, false);
-                    } else if self.truth(st, r) == Truth::True {
+                    } else if quick.truth(st, r) == Truth::True {
                         self.refine(st, l, false);
                     }
                 }
                 BinOp::Or => {
                     if want {
-                        if self.truth(st, l) == Truth::False {
+                        if quick.truth(st, l) == Truth::False {
                             self.refine(st, r, true);
-                        } else if self.truth(st, r) == Truth::False {
+                        } else if quick.truth(st, r) == Truth::False {
                             self.refine(st, l, true);
                         }
                     } else {
@@ -1319,7 +1322,7 @@ impl Analyzer {
     fn check_calls(&self, e: &Expr, st: &State, ctx: &mut Ctx) {
         if let ExprKind::Call(name, args) = &e.kind {
             if name == "assert" && args.len() == 2 && st.builtin(name) {
-                let smt = has_solver() && self.truth(st, &args[0]) == Truth::True;
+                let smt = self.use_smt && has_solver() && self.truth(st, &args[0]) == Truth::True;
                 ctx.asserts.push((e as *const Expr as usize, e.span, crate::check::claim_source(&args[0]), if smt { "smt" } else { "linear" }));
             }
             if let Some(callee) = ctx.fns.get(name.as_str()).copied() {
@@ -2837,8 +2840,9 @@ let mut coeffs3 = std::collections::BTreeMap::new();
 // The goal is negated and the assumptions are asserted; `unsat`
 // means the goal holds.
 // The solver is only consulted when the interval analysis and
-// the linear prover are inconclusive, and only for contracts, invariants and
-// call preconditions.
+// the linear prover are inconclusive, and only for contracts, invariants,
+// asserts and call preconditions. Each question has a few seconds: about products
+// some have no end.
 // ---------------------------------------------------------------------------
 
 fn find_in_path(name: &str) -> Option<String> {
@@ -2878,11 +2882,8 @@ fn solver_command() -> Option<(String, Vec<String>)> {
 }
 
 fn solver_args(path: String) -> (String, Vec<String>) {
-    if path.to_ascii_lowercase().contains("cvc5") {
-        (path, vec!["--lang=smt2".to_string()])
-    } else {
-        (path, vec!["-in".to_string(), "-smt2".to_string()])
-    }
+    let args: &[&str] = if path.to_ascii_lowercase().contains("cvc5") { &["--lang=smt2", "--tlimit=3000"] } else { &["-in", "-smt2", "-T:3"] };
+    (path, args.iter().map(|a| a.to_string()).collect())
 }
 
 fn smt_term(e: &Expr, st: &State, vars: &mut BTreeSet<String>) -> Option<String> {
@@ -3046,26 +3047,13 @@ fn run_solver(script: &str) -> Option<bool> {
     }
     let output = child.wait_with_output().ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut answer: Option<bool> = None;
-    for line in stdout.lines() {
-        match line.trim() {
-            "unsat" => {
-                answer = Some(true);
-                break;
-            }
-            "sat" | "unknown" => {
-                answer = Some(false);
-                break;
-            }
-            _ => {}
-        }
+    // Anything but these two, such as `timeout`, is no proof either.
+    let answer = stdout.lines().map(str::trim).find(|l| matches!(*l, "sat" | "unsat"));
+    let proved = answer == Some("unsat");
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(script.to_string(), proved);
     }
-    if let Some(v) = answer {
-        if let Ok(mut guard) = cache.lock() {
-            guard.insert(script.to_string(), v);
-        }
-    }
-    answer
+    Some(proved)
 }
 
 fn smt_proves(st: &State, e: &Expr) -> bool {
