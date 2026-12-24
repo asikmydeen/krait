@@ -25,6 +25,8 @@ fn_value_mut E_TYPE_MISMATCH
 fn_value_type E_TYPE_MISMATCH
 generic_arity E_ARITY
 generic_type_mismatch E_TYPE_MISMATCH
+infer_conflict E_TYPE_MISMATCH
+infer_never_used E_CANNOT_INFER
 infer_unknown E_CANNOT_INFER
 invariant_continue E_CONTRACT
 invariant_entry E_CONTRACT
@@ -47,6 +49,7 @@ narrow_mix E_TYPE_MISMATCH
 non_exhaustive E_NOT_EXHAUSTIVE
 or_pattern_bindings E_CHECK
 precondition_violated E_CONTRACT
+println_template E_CHECK
 receiver_changed E_BORROW
 receiver_text E_BORROW
 str_consume_method E_BORROW
@@ -54,6 +57,7 @@ str_mut_method E_BORROW
 str_outlives_string E_TYPE_MISMATCH
 stray_tail E_SYNTAX
 struct_contains_itself E_CHECK
+text_key_type E_TYPE_MISMATCH
 thread_hidden_storage E_THREAD
 thread_joined_twice E_MOVED_VALUE
 trait_bound E_MONO

@@ -21,7 +21,7 @@ fn new() -> Map {
 }
 
 /// FNV-1a over the bytes, in 32 bits.
-fn hash(key: &String) -> i64 {
+fn hash(key: str) -> i64 {
     let mut h = 2166136261;
     let mut i = 0;
     while i < str_len(key) {
@@ -32,12 +32,17 @@ fn hash(key: &String) -> i64 {
 }
 
 impl Map {
+    /// The same as `std::map::new`.
+    fn new() -> Map {
+        return new();
+    }
+
     fn len(&self) -> i64 {
         return self.keys.len();
     }
 
     /// The position of `key`, or -1.
-    fn find(&self, key: &String) -> i64 {
+    fn find(&self, key: str) -> i64 {
         let slots = self.table.len();
         if slots == 0 {
             let mut i = 0;
@@ -62,7 +67,7 @@ impl Map {
     /// Enters position `at` in the table, which has room.
     fn enter(&mut self, at: i64) {
         let slots = self.table.len();
-        let mut slot = std::map::hash(&self.keys[at]) & (slots - 1);
+        let mut slot = std::map::hash(self.keys[at]) & (slots - 1);
         while self.table[slot] >= 0 {
             slot = (slot + 1) & (slots - 1);
         }
@@ -84,12 +89,12 @@ impl Map {
         }
     }
 
-    fn contains(&self, key: &String) -> bool {
+    fn contains(&self, key: str) -> bool {
         return self.find(key) >= 0;
     }
 
     /// The value of `key`, or 0 when it is not there.
-    fn get(&self, key: &String) -> i64 {
+    fn get(&self, key: str) -> i64 {
         let at = self.find(key);
         if at < 0 {
             return 0;
@@ -97,13 +102,14 @@ impl Map {
         return self.values[at];
     }
 
-    fn insert(&mut self, key: String, value: i64) {
-        let at = self.find(&key);
+    /// Sets the value of `key`. A new key is copied.
+    fn insert(&mut self, key: str, value: i64) {
+        let at = self.find(key);
         if at >= 0 {
             self.values[at] = value;
             return;
         }
-        self.keys.push(key);
+        self.keys.push(str_from(key));
         self.values.push(value);
         let count = self.keys.len();
         if count <= SMALL && self.table.len() == 0 {
@@ -118,7 +124,7 @@ impl Map {
 
     /// Removes `key`, keeping the order of the others; takes time in proportion
     /// to the size of the map.
-    fn remove(&mut self, key: &String) -> bool {
+    fn remove(&mut self, key: str) -> bool {
         let at = self.find(key);
         if at < 0 {
             return false;
@@ -134,14 +140,14 @@ impl Map {
     /// Takes position `at` out of the table; those behind it move up by one.
     fn leave(&mut self, at: i64) {
         let mask = self.table.len() - 1;
-        let mut hole = std::map::hash(&self.keys[at]) & mask;
+        let mut hole = std::map::hash(self.keys[at]) & mask;
         while self.table[hole] != at {
             hole = (hole + 1) & mask;
         }
         // An entry that is past its own place because of this one moves back.
         let mut slot = (hole + 1) & mask;
         while self.table[slot] >= 0 {
-            let home = std::map::hash(&self.keys[self.table[slot]]) & mask;
+            let home = std::map::hash(self.keys[self.table[slot]]) & mask;
             if ((slot - home) & mask) >= ((slot - hole) & mask) {
                 self.table[hole] = self.table[slot];
                 hole = slot;

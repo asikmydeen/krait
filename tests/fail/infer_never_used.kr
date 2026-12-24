@@ -1,0 +1,15 @@
+// Nothing says what these hold: a length, a loop and another one like it do not.
+mod std;
+
+fn main() {
+    let a = std::vec::empty();
+    let b = std::vec::Vec::new();
+    println(b.len());
+    let mut c = std::vec::empty();
+    for x in c {
+        println(x);
+    }
+    let mut d = std::vec::empty();
+    let mut e = std::vec::empty();
+    d = e;
+}

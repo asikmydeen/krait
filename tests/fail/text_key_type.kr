@@ -1,0 +1,8 @@
+// A key is text.
+mod std;
+
+fn main() {
+    let mut m = std::map::new();
+    m.insert(1, 2);
+    println(m.get(3), m.contains(true));
+}

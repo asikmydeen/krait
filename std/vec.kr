@@ -28,6 +28,11 @@ fn empty<T>() -> Vec<T> {
 }
 
 impl<T> Vec<T> {
+    /// The same as `empty`.
+    fn new() -> Vec<T> {
+        return empty();
+    }
+
     fn len(&self) -> i64 {
         return self.len;
     }
@@ -89,6 +94,18 @@ impl<T> Vec<T> {
             return std::result::Maybe::No;
         }
         return std::result::Maybe::Yes(self[i]);
+    }
+
+    /// Removes the element at `i` and returns it. Those behind it move up by one.
+    fn remove(&mut self, i: i64) -> T {
+        let x = self[i];
+        let mut j = i + 1;
+        while j < self.len {
+            self[j - 1] = self[j];
+            j += 1;
+        }
+        self.len -= 1;
+        return x;
     }
 
     /// Removes and returns the last element, or gives `Maybe::No` when empty.
@@ -408,7 +425,7 @@ impl Vec<String> {
         }
     }
 
-    fn contains(&self, x: &String) -> bool {
+    fn contains(&self, x: str) -> bool {
         let mut i = 0;
         while i < self.len() {
             if str_eq(self.get(i), x) {

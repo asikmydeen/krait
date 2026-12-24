@@ -289,7 +289,7 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
                     let mut q = qualify(&unit.prefix, &f.name);
                     // The program's own `min` is another function than the builtin,
                     // which `std` and other modules go on using.
-                    if unit.prefix.is_empty() && !f.is_extern && crate::check::BUILTINS.contains(&f.name.as_str()) {
+                    if unit.prefix.is_empty() && !f.is_extern && crate::check::is_builtin(&f.name) {
                         q = qualify("self", &f.name);
                     }
                     items.insert(f.name.clone(), q.clone());
@@ -345,12 +345,15 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
                     infos[*i].imports.insert(path.last().cloned().unwrap_or_default(), vec![target]);
                 }
             }
-            None => errors.push(LoadError {
-                file,
-                line: span.line,
-                col: span.col,
-                msg: format!("unresolved import `{}`", path.join("::")),
-            }),
+            None => {
+                let path = path.join("::");
+                let hint = if units.iter().any(|u| u.prefix == path) {
+                    format!("; leave it out: `{}::name` works without it", path)
+                } else {
+                    crate::suggest::elsewhere("use", &path).map_or_else(|| no_path(&units, &path), |h| format!("; {}", h))
+                };
+                errors.push(LoadError { file, line: span.line, col: span.col, msg: format!("unresolved import `{}`{}", path, hint) })
+            }
         }
     }
 
@@ -368,7 +371,7 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
     }
     let mut out = Program::default();
     for (unit, info) in units.iter().zip(infos.iter()) {
-        let mut r = Rewriter { info, all_items: &all_items, locals: Vec::new(), errors: Vec::new() };
+        let mut r = Rewriter { info, units: &units, all_items: &all_items, locals: Vec::new(), errors: Vec::new() };
         let mut program = unit.program.clone();
         r.rewrite_program(&mut program);
         for e in r.errors {
@@ -441,8 +444,53 @@ fn resolve_path(all_items: &HashSet<String>, from: &str, segs: &[String]) -> Opt
     None
 }
 
+/// The end of the message for a path that leads nowhere.
+fn no_path(units: &[Unit], path: &str) -> String {
+    use crate::suggest::{did_you_mean, elsewhere, signature};
+    if let Some(hint) = elsewhere("fn", path) {
+        return format!("; {}", hint);
+    }
+    let mut known: Vec<(String, String)> = Vec::new();
+    for (unit, item) in units.iter().flat_map(|u| u.program.items.iter().map(move |i| (u, i))) {
+        let shown = match item {
+            Item::Fn(f) => {
+                let generic: Vec<String> = f.type_params.iter().map(|(n, _)| n.clone()).collect();
+                (qualify(&unit.prefix, &f.name), signature(&qualify(&unit.prefix, &f.name), &generic, &f.params, &f.ret))
+            }
+            Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. }) | Item::Const(ConstDecl { name, .. }) => {
+                (qualify(&unit.prefix, name), qualify(&unit.prefix, name))
+            }
+            _ => continue,
+        };
+        known.push(shown);
+    }
+    let has_std = units.iter().any(|u| u.prefix == "std");
+    let (of, own) = path.rsplit_once("::").unwrap_or(("", path));
+    // `Vec::new` without an import of `Vec`.
+    let std_type = ["vec::Vec", "map::Map", "set::Set", "result::Maybe", "result::Result"].into_iter().find(|t| t.ends_with(&format!("::{}", of)));
+    let import = known.iter().map(|(n, _)| n.as_str()).find(|n| n.ends_with(&format!("::{}", of)));
+    match (import, std_type) {
+        (Some(full), _) => return format!("; add `use {};`", full),
+        (None, Some(t)) => return format!("; add `use std::{};`, and `mod std;` to the file with `main`", t),
+        _ => {}
+    }
+    if path.starts_with("std::") && !has_std {
+        return "; add `mod std;` to the file with `main`".to_string();
+    }
+    let siblings: Vec<(String, String)> = known
+        .iter()
+        .filter_map(|(n, s)| n.rsplit_once("::").filter(|(m, _)| *m == of).map(|(_, n)| (n.to_string(), s.clone())))
+        .collect();
+    let near = if siblings.is_empty() { did_you_mean(path, &known) } else { did_you_mean(own, &siblings) };
+    if near.is_empty() && siblings.is_empty() && path.starts_with("std::") {
+        return "; input, files, time and threads need no path: `read_line()`, `file_read(path)`, `monotonic_ms()`, `spawn(f)`".to_string();
+    }
+    near
+}
+
 struct Rewriter<'a> {
     info: &'a ModuleInfo,
+    units: &'a [Unit],
     all_items: &'a HashSet<String>,
     locals: Vec<HashSet<String>>,
     errors: Vec<(Span, String)>,
@@ -494,8 +542,9 @@ impl<'a> Rewriter<'a> {
                 return q;
             }
         }
-        self.errors.push((span, format!("unresolved path `{}`", segs.join("::"))));
-        segs.join("::")
+        let path = segs.join("::");
+        self.errors.push((span, format!("unresolved path `{}`{}", path, no_path(self.units, &path))));
+        path
     }
 
     fn rewrite_program(&mut self, program: &mut Program) {

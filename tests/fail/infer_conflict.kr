@@ -1,0 +1,21 @@
+// Uses that disagree about the elements: the first one decides, the other is wrong.
+mod std;
+
+fn total(v: &std::vec::Vec<i64>) -> i64 {
+    return v.sum();
+}
+
+fn names() -> std::vec::Vec<String> {
+    let mut v = std::vec::empty();
+    v.push(1.5);
+    return v;
+}
+
+fn main() {
+    let mut a = std::vec::empty();
+    a.push(1);
+    a.push("text");
+    let mut b = std::vec::empty();
+    b.push(str_from("x"));
+    println(total(&b));
+}

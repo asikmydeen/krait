@@ -1,0 +1,5 @@
+// `println` prints the braces; only `format` fills them in.
+fn main() {
+    println("{} is {}", 1, 2);
+    print("{}", 1);
+}

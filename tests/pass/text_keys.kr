@@ -1,0 +1,70 @@
+// Keys of maps and sets are text of any kind: a literal, a `str`, a `String` that
+// stays with its owner, or a reference to one.
+mod std;
+use std::vec::Vec;
+use std::map::Map;
+
+fn count(m: &mut Map, word: str) {
+    m.insert(word, m.get(word) + 1);
+}
+
+fn count_ref(m: &mut Map, word: &String) {
+    m.insert(word, m.get(word) + 1);
+}
+
+fn has(s: &std::set::Set, name: str) -> bool {
+    return s.contains(name);
+}
+
+fn main() {
+    let mut m = std::map::new();
+    m.insert("a", 1);
+    let owned = str_from("b");
+    m.insert(owned, 2);
+    m.insert(owned.clone(), 3);
+    // `owned` was lent, not given away.
+    println(owned, m.get("a"), m.get(owned), m.get(&owned), m.contains("c"), m.contains(&str_from("a")));
+    count(&mut m, "a");
+    count(&mut m, owned);
+    count_ref(&mut m, &owned);
+    println(m.get("a"), m.get("b"), m.len());
+
+    // A key is a copy: what it was made from can change and go.
+    let mut text = str_from("long enough to be on the heap ");
+    for i in 0..3 {
+        str_push(text, int_to_str(i));
+        m.insert(text, i);
+    }
+    str_push(text, "!");
+    println(m.get("long enough to be on the heap 01"), m.contains(text), m.key_at(4));
+
+    // Its own keys, and parts of a text.
+    m.insert(m.key_at(0), 10);
+    let line = str_from("x=1,y=2");
+    for part in line.split(",") {
+        let eq = part.index_of("=");
+        m.insert(part.slice(0, eq), part.slice(eq + 1, part.len()).to_int());
+    }
+    println(m.get("a"), m.get("x"), m.get("y"));
+    println(m.remove("a"), m.remove(owned), m.remove(&owned), m.len());
+
+    // Enough of them for the table.
+    let mut big = Map::new();
+    for i in 0..100 {
+        big.insert(int_to_str(i % 60), i);
+    }
+    println(big.len(), big.get("59"), big.get("39"), big.contains("60"));
+
+    let mut s = std::set::new();
+    s.insert("red");
+    s.insert(str_from("green"));
+    s.insert(owned);
+    println(s.len(), has(&s, "red"), has(&s, owned), s.contains(&owned), s.remove("red"), s.contains("red"));
+
+    // The other lookups by text.
+    let mut v: Vec<String> = Vec::new();
+    v.push(str_from("red"));
+    println(v.contains("red"), v.contains(owned), v.contains(&v[0]));
+    let o = std::json::parse("{\"name\": \"krait\", \"n\": 3}");
+    println(o.get("name"), o.contains("n"), o.get(&str_from("n")), o.get("none").len());
+}

@@ -43,7 +43,7 @@ Free functions:
 
 | Function | Meaning |
 |---|---|
-| `std::vec::empty<T>() -> Vec<T>` | new, empty vector that allocates on the first `push`; `T` is inferred where the context gives it |
+| `std::vec::empty<T>() -> Vec<T>`, `Vec::new()` | new, empty vector that allocates on the first `push`; `T` comes from the context, or from the first use that needs one type |
 | `std::vec::new<T>(cap: i64, seed: T) -> Vec<T>` | new vector with capacity `cap` (at least 1), empty; `seed` gives the element type and fills unused storage |
 
 Methods on `Vec<T>` (generic):
@@ -57,6 +57,7 @@ Methods on `Vec<T>` (generic):
 | `set(i, x)` | replace element at `i`; run-time error when out of bounds |
 | `push(x)` | append, growing by doubling |
 | `pop() -> T` | remove and return the last element; error when empty |
+| `remove(i) -> T` | remove and return the element at `i`, moving those behind it up by one; run-time error when out of bounds |
 | `v.try_get(i) -> std::result::Maybe<T>` | the element, or `Maybe::No` when there is none |
 | `v.try_pop() -> std::result::Maybe<T>` | `pop`, or `Maybe::No` when empty |
 | `first() -> T` / `last() -> T` | element 0 / element `len-1`; error when empty |
@@ -72,7 +73,7 @@ Methods on `Vec<i64>`:
 | `sort()` | in-place stable merge sort, ascending |
 | `contains(x) -> bool` | whether `x` is present |
 | `index_of(x) -> i64` | first index of `x`, or -1 |
-| `remove_at(at: i64)` | remove the element at `at`, shifting the rest left |
+| `remove_at(at: i64)` | like `remove`, but gives nothing, and leaves the vector alone when `at` is out of bounds |
 | `reverse()` | reverse in place |
 | `min() -> i64` / `max() -> i64` | smallest / largest element |
 | `sum() -> i64` | sum of elements |
@@ -86,8 +87,8 @@ Methods on `Vec<String>`:
 | Method | Meaning |
 |---|---|
 | `sort()` | in-place stable merge sort, in byte order |
-| `contains(x: &String) -> bool` | whether `x` is present |
-| `remove_at(at: i64)` | remove the element at `at` |
+| `contains(x: str) -> bool` | whether `x` is present |
+| `remove_at(at: i64)` | like `remove`, but gives nothing, and leaves the vector alone when `at` is out of bounds |
 | `join(sep: str) -> String` | concatenate elements with `sep` between them |
 
 ## `std::str` (`String` methods)
@@ -116,14 +117,17 @@ A string-keyed map to `i64`. Keys keep insertion order. Finding a key takes abou
 the same time however many there are, except in `remove`, which goes through
 the whole map. The hash is not meant for keys an attacker chooses.
 
+A key can be a literal, a `str` or a `String`, which stays yours: to count words,
+write `m.insert(word, m.get(word) + 1);`.
+
 | Function / method | Meaning |
 |---|---|
-| `std::map::new() -> Map` | empty map |
+| `std::map::new() -> Map`, `Map::new()` | empty map |
 | `len() -> i64` | number of entries |
-| `contains(key: &String) -> bool` | key present |
-| `get(key: &String) -> i64` | value for `key`, or 0 when absent |
-| `insert(key: String, value: i64)` | insert or update |
-| `remove(key: &String) -> bool` | remove; returns whether it was present |
+| `contains(key: str) -> bool` | key present |
+| `get(key: str) -> i64` | value for `key`, or 0 when absent |
+| `insert(key: str, value: i64)` | insert or update; a new key is copied |
+| `remove(key: str) -> bool` | remove; returns whether it was present |
 | `key_at(i: i64) -> String` | key at position `i` (insertion order) |
 | `value_at(i: i64) -> i64` | value at position `i` |
 | `keys() -> Vec<String>` | copy of all keys, in insertion order |
@@ -135,10 +139,10 @@ A string set backed by the map.
 
 | Function / method | Meaning |
 |---|---|
-| `std::set::new() -> Set` | empty set |
-| `insert(key: String)` | add |
-| `contains(key: &String) -> bool` | membership |
-| `remove(key: &String) -> bool` | remove; returns whether it was present |
+| `std::set::new() -> Set`, `Set::new()` | empty set |
+| `insert(key: str)` | add; a new key is copied |
+| `contains(key: str) -> bool` | membership |
+| `remove(key: str) -> bool` | remove; returns whether it was present |
 | `len() -> i64` | size |
 | `key_at(i: i64) -> String` | key at insertion position `i` |
 
@@ -266,19 +270,15 @@ No nested objects/arrays.
 | `object(keys: &Vec<String>, values: &Vec<String>) -> String` | render `{"k":"v",...}` with both sides quoted |
 | `parse(text: str) -> JsonObject` | parse a flat object; stops at the first error, returning what was parsed |
 
-`JsonObject` methods: `len()`, `contains(key: &String)`, `get(key: &String)`
+`JsonObject` methods: `len()`, `contains(key: str)`, `get(key: str)`
 (empty string when absent), `key_at(i)`, `value_at(i)`.
 
 ```krait
 mod std;
 
 fn main() {
-    let o = std::json::parse(str_from("{\"name\": \"krait\", \"n\": 3}"));
-    println(o.len());
-    let k = str_from("name");
-    println(o.get(&k));
-    let n = str_from("n");
-    println(o.get(&n));
+    let o = std::json::parse("{\"name\": \"krait\", \"n\": 3}");
+    println(o.len(), o.get("name"), o.get("n"));
 }
 ```
 

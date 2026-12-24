@@ -311,6 +311,14 @@ if ! python3 -B tests/cli_test.py "$BIN" >"$TMP/w.log" 2>&1; then
     fail=$((fail + 1))
 fi
 
+# What a wrong name, a template in `println` and uses that disagree are answered with.
+total=$((total + 1))
+if ! python3 -B tests/names_test.py "$BIN" >"$TMP/w.log" 2>&1; then
+    echo "FAIL (names)"
+    sed 's/^/    /' "$TMP/w.log"
+    fail=$((fail + 1))
+fi
+
 # The guide's complete programs must still compile.
 if command -v python3 >/dev/null 2>&1 && [ -f tests/guide_check.py ]; then
     total=$((total + 1))

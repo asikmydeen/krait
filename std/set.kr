@@ -9,15 +9,20 @@ fn new() -> Set {
 }
 
 impl Set {
-    fn insert(&mut self, key: String) {
+    /// The same as `std::set::new`.
+    fn new() -> Set {
+        return new();
+    }
+
+    fn insert(&mut self, key: str) {
         self.m.insert(key, 1);
     }
 
-    fn contains(&self, key: &String) -> bool {
+    fn contains(&self, key: str) -> bool {
         return self.m.contains(key);
     }
 
-    fn remove(&mut self, key: &String) -> bool {
+    fn remove(&mut self, key: str) -> bool {
         return self.m.remove(key);
     }
 

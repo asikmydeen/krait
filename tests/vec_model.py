@@ -55,7 +55,7 @@ class Case:
     def step(self):
         r, m = self.rng, self.model
         src, val = self.value()
-        op = r.choice(["push"] * 6 + ["pop", "set", "assign", "get", "read", "len", "clear", "slice", "extend", "copy", "each", "bad", "try"])
+        op = r.choice(["push"] * 6 + ["pop", "remove", "set", "assign", "get", "read", "len", "clear", "slice", "extend", "copy", "each", "bad", "try"])
         if op == "push":
             self.emit(f"v.push({src});")
             m.append(val)
@@ -84,15 +84,15 @@ class Case:
             self.emit(f"match {get} {{ std::result::Maybe::Yes(x) => {{ {self.show('x')} }} std::result::Maybe::No => {{ println(\"none\"); }} }}", got)
         elif op == "bad" and r.random() < 0.3:
             i = r.choice([-1, len(m), len(m) + 1, len(m) + 1000, 2**62])
-            code = r.choice([f"v[{i}] = {src};", f"v.set({i}, {src});", f"let bad = v.get({i});", f"let bad = v[{i}];"])
+            code = r.choice([f"v[{i}] = {src};", f"v.set({i}, {src});", f"let bad = v.get({i});", f"let bad = v[{i}];", f"let bad = v.remove({i});"])
             if not m and r.random() < 0.5:
                 i, code = -1, "let bad = v.pop();"
             self.fail(code, i)
         elif m:
             i = r.randrange(len(m))
-            if op == "pop":
-                self.emit(f"let x{len(self.lines)} = v.pop();")
-                self.emit(self.show(f"x{len(self.lines) - 1}"), m.pop())
+            if op in ("pop", "remove"):
+                self.emit(f"let x{len(self.lines)} = v.{'pop()' if op == 'pop' else f'remove({i})'};")
+                self.emit(self.show(f"x{len(self.lines) - 1}"), m.pop() if op == "pop" else m.pop(i))
             elif op in ("set", "assign"):
                 self.emit(f"v.set({i}, {src});" if op == "set" else f"v[{i}] = {src};")
                 m[i] = val

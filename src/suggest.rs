@@ -1,5 +1,7 @@
 //! Names close to one that does not exist, for messages that say what was meant.
 
+use crate::ast::Type;
+
 /// How many letters have to be added, removed, changed or swapped with their
 /// neighbour to get from `a` to `b`. Case does not count.
 fn distance(a: &str, b: &str) -> usize {
@@ -31,9 +33,151 @@ pub fn closest<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> Vec<
         .into_iter()
         .filter(|k| *k != name)
         .map(|k| (distance(name, k), k))
-        .filter(|(d, k)| *d <= far || letters > 2 && (k.starts_with(name) || k.len() > 3 && name.starts_with(k)))
+        .filter(|(d, k)| *d <= far || letters > 2 && (k.starts_with(name) || k.len() > 2 && name.starts_with(k)))
         .collect();
     found.sort();
     found.dedup();
     found.into_iter().map(|(_, k)| k).collect()
+}
+
+/// `name<T>(a: A, b: B) -> R`, without `self`.
+pub fn signature(name: &str, generic: &[String], params: &[(String, Type)], ret: &Type) -> String {
+    let own: Vec<String> = params.iter().filter(|(n, _)| n != "self").map(|(n, t)| format!("{}: {}", n, t)).collect();
+    let generic = if generic.is_empty() { String::new() } else { format!("<{}>", generic.join(", ")) };
+    let ret = if *ret == Type::Unit { String::new() } else { format!(" -> {}", ret) };
+    format!("{}{}({}){}", name, generic, own.join(", "), ret)
+}
+
+/// The end of a message about `name`: the closest of the `known` names, which come
+/// with their signatures. Empty when none is close.
+pub fn did_you_mean(name: &str, known: &[(String, String)]) -> String {
+    let near = closest(name, known.iter().map(|(n, _)| n.as_str()));
+    let mut shown: Vec<String> = Vec::new();
+    for n in near {
+        for (_, signature) in known.iter().filter(|(k, _)| k == n) {
+            let text = format!("`{}`", signature);
+            if shown.len() < 3 && !shown.contains(&text) {
+                shown.push(text);
+            }
+        }
+    }
+    match shown.as_slice() {
+        [] => String::new(),
+        [one] => format!("; did you mean {}?", one),
+        [first @ .., last] => format!("; did you mean {} or {}?", first.join(", "), last),
+    }
+}
+
+const BYTES: &str = "write `for i in 0..s.len() { ... s.byte(i) ... }`, which goes over the bytes";
+const LOOP: &str = "write `for x in v { ... }`, or `for i in 0..len(v) { ... v[i] ... }`";
+const MATCH_MAYBE: &str = "write `match m { std::result::Maybe::Yes(x) => ..., std::result::Maybe::No => ... }`";
+const MATCH_RESULT: &str = "write `match r { std::result::Result::Ok(x) => ..., std::result::Result::Err(e) => ... }`";
+const MAP: &str = "write `std::map::new()`, a map from `String` to `i64`";
+const SET: &str = "write `std::set::new()`, a set of `String`";
+const INPUT: &str = "write `read_line()` for one line, or `stdin_read_all()` for all of them";
+const TO_INT: &str = "write `str_parse_int(s)` for a text, or `x as i64` for a number";
+
+/// What to write for names that Rust and other languages have: what they are used
+/// on, `fn` for functions and paths, the names, and the hint. `tests/names_test.py`
+/// has an example of each.
+const ELSEWHERE: &[(&str, &[&str], &str)] = &[
+    ("fn", &["Some"], "write `std::result::Maybe::Yes(x)`"),
+    ("fn", &["None"], "write `std::result::Maybe::No`"),
+    ("fn", &["Ok"], "write `std::result::Result::Ok(x)`"),
+    ("fn", &["Err"], "write `std::result::Result::Err(e)`"),
+    ("fn", &["String::new", "String::with_capacity"], "write `str_new()`"),
+    ("fn", &["String::from"], "write `str_from(text)`"),
+    ("fn", &["Vec::with_capacity", "Vec::from"], "write `std::vec::empty()` and `push` each element"),
+    ("fn", &["HashMap::new", "BTreeMap::new", "HashMap::with_capacity"], MAP),
+    ("fn", &["HashSet::new", "BTreeSet::new", "HashSet::with_capacity"], SET),
+    ("fn", &["Box::new"], "write the value itself; an `enum` can hold itself without a box"),
+    ("fn", &["env::args", "args"], "write `arg(i)`, with `i` from 1 up to `arg_count() - 1`"),
+    ("fn", &["env::var", "getenv"], "write `env(name)`, which is empty for a name that is not set"),
+    ("fn", &["process::exit", "exit"], "write `fn main() -> i64` and return the status from it"),
+    ("fn", &["fs::read_to_string", "fs::read", "read_file"], "write `file_read(path)`"),
+    ("fn", &["fs::write", "write_file"], "write `file_write(path, text)`"),
+    ("fn", &["fs::read_dir"], "write `list_dir(path)`, with one name on each line"),
+    ("fn", &["io::stdin", "stdin", "input", "readline", "read_int", "gets"], INPUT),
+    ("fn", &["io::read_to_string"], "write `stdin_read_all()`"),
+    ("fn", &["thread::spawn"], "write `let t = spawn(|| { ... }); join(t);`"),
+    ("fn", &["thread::sleep", "sleep"], "write `sleep_ms(ms)`"),
+    ("fn", &["Instant::now", "SystemTime::now", "time"], "write `monotonic_ms()`"),
+    ("fn", &["cmp::max"], "write `max(a, b)`"),
+    ("fn", &["cmp::min"], "write `min(a, b)`"),
+    ("fn", &["panic", "unreachable", "todo", "unimplemented"], "write `assert(false, \"message\")`"),
+    ("fn", &["assert_eq"], "write `assert(a == b, \"message\")`"),
+    ("fn", &["to_string", "itoa"], "write `int_to_str(n)` or `float_to_str(x)`"),
+    ("fn", &["int", "atoi", "parse_int", "parseInt"], TO_INT),
+    ("fn", &["float"], "write `x as f64`"),
+    ("fn", &["length", "size"], "write `len(x)`"),
+    ("fn", &["substr", "substring"], "write `str_slice(s, start, end)`"),
+    ("fn", &["range"], "write `for i in 0..n { ... }`"),
+    ("String", &["to_uppercase", "to_ascii_uppercase", "toUpperCase"], "write `upper()`"),
+    ("String", &["to_lowercase", "to_ascii_lowercase", "toLowerCase"], "write `lower()`"),
+    ("String", &["chars", "bytes", "as_bytes", "char_indices"], BYTES),
+    ("String", &["split_whitespace"], "write `split(\" \")` and skip the empty parts"),
+    ("String", &["parse"], "write `to_int()`, or `try_to_int()` for a `Maybe`"),
+    ("String", &["is_empty"], "write `s.len() == 0`"),
+    ("String", &["substring", "substr"], "write `slice(start, end)`"),
+    ("String", &["length", "size", "count"], "write `len()`"),
+    ("String", &["to_owned", "into", "to_str"], "write `clone()`"),
+    ("String", &["push", "push_str", "append"], "write `str_push(s, \"text\");`"),
+    ("String", &["as_str", "borrow", "as_ref"], "a `String` can be passed as it is where a `str` is wanted"),
+    ("Vec", &["iter", "iter_mut", "into_iter"], LOOP),
+    ("array", &["iter", "iter_mut", "into_iter"], LOOP),
+    ("array", &["push", "append", "pop", "insert", "remove"], "an array keeps its length; use a `Vec`, from `std::vec::empty()`"),
+    ("Vec", &["append", "add", "push_back"], "write `push(x)`, or `extend(&other)` for the elements of another `Vec`"),
+    ("Vec", &["length", "size", "count"], "write `len()`"),
+    ("Vec", &["swap"], "write `let x = v[i]; v[i] = v[j]; v[j] = x;`"),
+    ("Vec", &["delete", "erase", "swap_remove"], "write `remove(i)`"),
+    ("Vec", &["with_capacity"], "write `std::vec::empty()`"),
+    ("Map", &["contains_key", "containsKey", "has_key", "has"], "write `contains(key)`"),
+    ("Map", &["get_or", "get_or_default", "getOrDefault"], "write `get(key)`, which is 0 for a key that is not there"),
+    ("Map", &["entry"], "write `m.insert(key, m.get(key) + 1);`"),
+    ("Map", &["put", "set", "add"], "write `insert(key, value)`"),
+    ("Map", &["iter", "items", "entries"], "write `for i in 0..m.len() { ... m.key_at(i) ... m.value_at(i) ... }`"),
+    ("Map", &["delete", "erase"], "write `remove(key)`"),
+    ("Map", &["length", "size", "count"], "write `len()`"),
+    ("Set", &["add", "put"], "write `insert(key)`"),
+    ("Set", &["has"], "write `contains(key)`"),
+    ("Set", &["iter"], "write `for i in 0..s.len() { ... s.key_at(i) ... }`"),
+    ("Set", &["delete", "erase", "discard"], "write `remove(key)`"),
+    ("Set", &["length", "size", "count"], "write `len()`"),
+    ("Maybe", &["is_some", "is_yes"], "write `std::result::is_yes(&m)`"),
+    ("Maybe", &["is_none"], "write `!std::result::is_yes(&m)`"),
+    ("Maybe", &["ok_or"], "write `std::result::ok_or(m, error)`"),
+    ("Maybe", &["unwrap", "expect", "unwrap_or", "unwrap_or_default", "map", "and_then"], MATCH_MAYBE),
+    ("Result", &["is_ok"], "write `std::result::is_ok(&r)`"),
+    ("Result", &["is_err"], "write `!std::result::is_ok(&r)`"),
+    ("Result", &["map_err"], "write `std::result::map_err(r, f)`"),
+    ("Result", &["unwrap", "expect", "unwrap_or", "unwrap_or_default", "map", "and_then"], MATCH_RESULT),
+    ("number", &["to_string"], "write `int_to_str(n)`, or `float_to_str(x)` for a float"),
+    ("number", &["powi", "powf"], "write `pow(x, y)`"),
+    ("use", &["collections::HashMap", "collections::BTreeMap"], "write `use std::map::Map;`"),
+    ("use", &["collections::HashSet", "collections::BTreeSet"], "write `use std::set::Set;`"),
+    ("macro", &["println", "print", "eprintln"], "write `println(a, b)` without the `!`, or `println(format(\"{} is {}\", [a, b]))` for `String`s in a text"),
+    ("macro", &["format"], "write `format(\"{} is {}\", [a, b])` without the `!`, where `a` and `b` are `String`s"),
+    ("macro", &["vec"], "write `std::vec::empty()` and `push` each element, or an array `[1, 2, 3]`"),
+    ("macro", &["assert", "debug_assert"], "write `assert(ok, \"message\")` without the `!`"),
+    ("macro", &["assert_eq"], "write `assert(a == b, \"message\")`"),
+    ("macro", &["panic", "unreachable", "todo", "unimplemented"], "write `assert(false, \"message\")`"),
+];
+
+/// The hint for a `name` that other languages have, used `on` a type or as a function.
+pub fn elsewhere(on: &str, name: &str) -> Option<String> {
+    let mut segments = name.rsplitn(3, "::");
+    let (last, of) = (segments.next().unwrap_or(name), segments.next());
+    if let (Some(of), "MAX" | "MIN") = (of, last) {
+        let (low, high) = crate::check::int_type_range(&integer(of)?)?;
+        return Some(format!("write `{}`", if last == "MAX" { high } else { low }));
+    }
+    // `std::collections::HashMap::new` is as good as `HashMap::new`.
+    let end = of.map_or(last.to_string(), |of| format!("{}::{}", of, last));
+    let known = |(o, names, _): &&(&str, &[&str], &str)| *o == on && names.contains(&end.as_str());
+    ELSEWHERE.iter().find(known).map(|(_, _, hint)| hint.to_string())
+}
+
+fn integer(name: &str) -> Option<Type> {
+    use Type::*;
+    [I8, I16, I32, I64, U8, U16, U32, U64].into_iter().find(|t| t.to_string() == name)
 }

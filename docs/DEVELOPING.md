@@ -11,7 +11,8 @@ krait/
   src/                  the compiler, written in Rust (no dependencies)
     main.rs             CLI, pipeline driver, diagnostics
     flags.rs            the flags of every command, and what to say about others
-    suggest.rs          names close to one that does not exist
+    suggest.rs          names close to one that does not exist, and what to write for
+                        names from other languages
     lexer.rs            tokens
     ast.rs              AST types + free_vars (closure capture analysis)
     parser.rs           recursive-descent parser (+ desugars for loops and let tuples)
@@ -20,6 +21,8 @@ krait/
     decreases.rs        `decreases` clauses, turned into asserts
     mono.rs             impl desugaring, traits, generics (monomorphization)
     check.rs            type checker, ownership/move checker, borrow checker, contracts
+    check/              open.rs: type arguments that a later use decides;
+                        names.rs: what to say about names that do not exist
     range.rs            interval analysis + linear prover: finds facts and contract proofs
     evidence.rs         finds proofs for the checker; reads, writes and prints evidence
     proof.rs            the proof checker: derives obligations, accepts or refuses proofs
@@ -72,6 +75,7 @@ krait/
     lsp_test.py         scripted LSP session
     watch_test.py       `check --watch` against `check`
     cli_test.py         flags, arguments of the program, and notes about the interpreter
+    names_test.py       what wrong names and uses that disagree are answered with
     audit_check.py      every run-time error the tests hit must be listed by `krait audit`
     linux_check.sh      compiles and runs the generated C on Linux (docker)
     leak_check.sh       runs every pass program under macOS leaks --atExit
@@ -204,7 +208,14 @@ spellings, such as `&x` for an argument that a builtin only reads (`reads`).
   turns `impl Type { fn m }` into functions named `Type::m`, collects trait
   signatures (name, arity, return type, parameter types, self kind), validates
   `impl Trait for Type`, fills in default trait method bodies, and keeps
-  generic inherent impls as `ImplTemplate`s.
+  generic inherent impls as `ImplTemplate`s. Functions without `self` in those
+  become generic functions, such as `std::vec::Vec::new`.
+- Type arguments: `infer` in `check.rs` records what it finds in
+  `TraitRegistry::found`, by function and position, and the next round expands the
+  program with it. What an expression leaves open is a `Type::Open` until a use decides
+  it (`src/check/open.rs`); a round that found something is not looked at further.
+  `literals` holds what only integer literals decided. It is used when a round finds
+  nothing else, since any other use may ask for another number type.
 - A function's name as a value: `fn_value` in `check.rs` records its type the same
   way and `apply_fn_value` writes a closure that calls it.
 - `e?` (`ExprKind::Try`) needs types too: `check.rs` `try_expr` records the enclosing
@@ -477,7 +488,8 @@ several parts, the walkers (`collect_calls_expr`, `expr_mentions`,
 
 ### Adding a builtin function
 
-1. `src/check.rs`: add the name to `BUILTINS`, and to `BUILTINS_OF_ANY_TYPE` if it takes
+1. `src/check.rs`: add the name to `BUILTINS`, with the signature that messages show,
+   and to `BUILTINS_OF_ANY_TYPE` if it takes
    several types. In `call()` add a signature. Use `self.string_builtin(name, args,
    span, &[Type::Str, Type::I64], RetType)` for simple typed builtins (note it
 `borrows` arguments that are not in its consume list), or write a custom arm
@@ -603,6 +615,9 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/cli_test.py`**: every command refuses flags it does not know and values that are
   missing, the usage text lists the flags there are, arguments reach the program, and
   `krait run` says why it interprets.
+- **`tests/names_test.py`**: the signatures of the builtins hold, a wrong name gets the
+  closest ones, a name from another language gets advice that compiles (`ELSEWHERE` in
+  `suggest.rs`), and a collection whose uses disagree gets both places.
 - **`tests/u64_model.py`**: random arithmetic of `u64` with every kind of integer, against
   Python's exact numbers: the same values and the same traps from both backends, and no
   proof about a check that fails.

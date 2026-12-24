@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compares `std::map` with a Python dict on random programs: values, order,
-removal, and enough keys to grow the table several times."""
+removal, keys written in each way, and enough of them to grow the table several
+times."""
 import random
 import subprocess
 import sys
@@ -16,6 +17,10 @@ def case(seed):
     keys = ["", "é", "a b"] + [f"k{i}" for i in range(size)]
     model, code, want = {}, [], []
     grow = 0.55
+
+    def text(k):
+        return r.choice([f'"{k}"', f'str_from("{k}")', f'&str_from("{k}")'])
+
     for _ in range(r.randrange(5, 40 + 2 * size)):
         # A map that shrinks again after it got its table is a case of its own.
         if r.random() < 0.05:
@@ -27,14 +32,14 @@ def case(seed):
             op = 0
         if op < 0.55:
             v = r.randrange(-99, 99)
-            code.append(f'm.insert(str_from("{k}"), {v});')
+            code.append(f"m.insert({text(k)}, {v});")
             model[k] = v
         elif op < 0.7:
-            code.append(f'println(m.remove(&str_from("{k}")));')
+            code.append(f"println(m.remove({text(k)}));")
             want.append(str(k in model).lower())
             model.pop(k, None)
         else:
-            code.append(f'println(m.get(&str_from("{k}")), m.contains(&str_from("{k}")), m.len());')
+            code.append(f"println(m.get({text(k)}), m.contains({text(k)}), m.len());")
             want.append(f"{model.get(k, 0)} {str(k in model).lower()} {len(model)}")
     code.append('for i in 0..m.len() { println(format("[{}] {}", [m.key_at(i), int_to_str(m.value_at(i))])); }')
     want += [f"[{k}] {v}" for k, v in model.items()]

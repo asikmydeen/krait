@@ -203,9 +203,21 @@ impl Parser {
     fn parse_path(&mut self) -> PResult<Vec<String>> {
         let mut path = vec![self.expect_ident()?.0];
         while self.eat(&Tok::ColonColon) {
+            if self.at(&Tok::Lt) {
+                return Err(self.turbofish());
+            }
+            if self.at(&Tok::LBrace) || self.at(&Tok::Star) {
+                let msg = format!("a path ends in one name; write `use {}::NAME;` for each", path.join("::"));
+                return Err(ParseError { span: self.peek_span(), msg });
+            }
             path.push(self.expect_ident()?.0);
         }
         Ok(path)
+    }
+
+    fn turbofish(&self) -> ParseError {
+        let msg = "type arguments follow the name of a function without `::`; write `f<i64>(x)`, or give the result a type with `let`";
+        ParseError { span: self.peek_span(), msg: msg.to_string() }
     }
 
     fn parse_struct(&mut self) -> PResult<StructDecl> {
@@ -695,9 +707,10 @@ impl Parser {
         }
         let path = self.parse_path()?;
         if path.len() < 2 {
+            let hint = crate::suggest::elsewhere("fn", &path[0]).filter(|_| matches!(path[0].as_str(), "Some" | "None" | "Ok" | "Err"));
             return Err(ParseError {
                 span,
-                msg: "a pattern must be `_`, a literal or `Enum::Variant`".to_string(),
+                msg: format!("a pattern must be `_`, a literal or `Enum::Variant`{}", hint.map(|h| format!("; {}", h)).unwrap_or_default()),
             });
         }
         let variant = path.last().cloned().unwrap_or_default();
@@ -1148,6 +1161,9 @@ impl Parser {
                         }
                         _ => self.expect_ident()?.0,
                     };
+                    if self.at(&Tok::ColonColon) {
+                        return Err(self.turbofish());
+                    }
                     if self.at(&Tok::LParen) {
                         self.bump();
                         let mut args = Vec::new();
@@ -1337,6 +1353,11 @@ impl Parser {
                 let path = self.parse_path()?;
                 let name = path.join("::");
                 let last = path.last().cloned().unwrap_or_default();
+                let next = self.toks.get(self.pos + 1).map(|t| &t.tok);
+                if self.at(&Tok::Bang) && matches!(next, Some(Tok::LParen | Tok::LBracket | Tok::LBrace)) {
+                    let hint = crate::suggest::elsewhere("macro", &last).unwrap_or("call a function, without the `!`".to_string());
+                    return Err(ParseError { span, msg: format!("`{}!` is a macro, and there are none; {}", name, hint) });
+                }
                 // `name<types>(`: a generic call, or `name<types> {`: a literal.
                 let mut type_args: Vec<Type> = Vec::new();
                 if self.at(&Tok::Lt) {
@@ -1422,6 +1443,11 @@ impl Parser {
                 let mut params = Vec::new();
                 if self.eat(&Tok::Pipe) {
                     while !self.at(&Tok::Pipe) && !self.at(&Tok::Eof) {
+                        let next = self.toks.get(self.pos + 1).map(|t| &t.tok);
+                        if matches!(self.peek(), Tok::Ident(_)) && matches!(next, Some(Tok::Comma | Tok::Pipe)) {
+                            let msg = "a closure needs its types; write `|x: i64| -> i64 { return x + 1; }`".to_string();
+                            return Err(ParseError { span: self.peek_span(), msg });
+                        }
                         params.push(self.parse_param(&None)?);
                         if !self.eat(&Tok::Comma) {
                             break;

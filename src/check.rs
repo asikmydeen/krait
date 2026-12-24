@@ -4,6 +4,10 @@ use crate::ast::*;
 use crate::range::LocalTypes;
 use std::collections::HashMap;
 
+mod names;
+mod open;
+use open::{applied, pinned, unexpanded};
+
 #[derive(Clone, Debug)]
 pub struct CheckError {
     pub span: Span,
@@ -163,6 +167,8 @@ pub enum Rewrite {
     Cast(Type),
     /// A question about a type, which has its answer now.
     Answer(bool),
+    /// `&text` where a `str` is wanted, which is `text`.
+    Lend,
 }
 
 #[derive(Clone)]
@@ -173,6 +179,8 @@ struct VarInfo {
     /// The value holds a reference to a local (in a field or a closure's
     /// captures), so it must not outlive this scope.
     borrows: bool,
+    /// The use that decided its type, if the declaration left that open.
+    decided: Option<Span>,
 }
 
 type Scopes = Vec<HashMap<String, VarInfo>>;
@@ -189,6 +197,7 @@ struct Borrow {
 }
 
 struct FnCtx<'a> {
+    decls: &'a HashMap<String, &'a FnDecl>,
     refinements: &'a HashMap<String, usize>,
     refined_calls: Vec<(String, usize, Span)>,
     checked: &'a Checked,
@@ -223,6 +232,8 @@ struct FnCtx<'a> {
     builtin: Option<(Vec<Type>, Type)>,
     /// Values being checked, innermost last.
     gives: Vec<Gives>,
+    /// Type arguments that later uses decide.
+    holes: open::Holes,
 }
 
 /// Whether `base` is `Maybe` or `Result` from `std::result`.
@@ -230,19 +241,82 @@ fn is_std_enum(base: &str, name: &str) -> bool {
     base.strip_suffix(name).is_some_and(|module| module.ends_with("std::result::"))
 }
 
-/// Builtins that check their own arguments.
-/// Every function that needs no declaration.
-pub const BUILTINS: &[&str] = &[
-    "abs", "arg", "arg_count", "assert", "buffer_empty", "buffer_filled", "buffer_get", "buffer_len",
-    "buffer_owns", "buffer_ptr", "buffer_set", "clock_ms", "cos", "create_dir", "cstr_from", "cstr_from_string", "env",
-    "exec", "exec_status", "file_append", "file_exists", "file_read", "file_size", "file_write",
-    "float_to_str", "floor", "format", "int_to_str", "is_dir", "is_file", "join", "len", "list_dir", "max",
-    "min", "monotonic_ms", "null_ptr", "pow", "print", "println", "process_id", "ptr_is_null", "ptr_offset",
-    "ptr_read_i64", "ptr_read_ptr", "ptr_read_str", "rand_i64", "read_line", "remove_file", "sin",
-    "sleep_ms", "spawn", "sqrt", "stdin_read_all", "str_byte", "str_concat", "str_contains", "str_eq",
-    "str_find", "str_from", "str_len", "str_lower", "str_new", "str_parse_int", "str_push", "str_slice",
-    "str_trim", "str_upper",
+/// Every function that needs no declaration, with what it takes and gives, for
+/// messages. `tests/names_test.py` compares that with what `call` accepts.
+pub const BUILTINS: &[(&str, &str)] = &[
+    ("abs", "(x: number) -> number"),
+    ("arg", "(i: i64) -> str"),
+    ("arg_count", "() -> i64"),
+    ("assert", "(ok: bool, message: str)"),
+    ("buffer_empty", "() -> Buffer<T>"),
+    ("buffer_filled", "(n: i64, seed: T) -> Buffer<T>"),
+    ("buffer_get", "(b: Buffer<T>, i: i64) -> T"),
+    ("buffer_len", "(b: Buffer<T>) -> i64"),
+    ("buffer_owns", "(b: Buffer<T>) -> bool"),
+    ("buffer_ptr", "(b: Buffer<T>) -> Ptr"),
+    ("buffer_set", "(b: Buffer<T>, i: i64, x: T)"),
+    ("clock_ms", "() -> i64"),
+    ("cos", "(x: f64) -> f64"),
+    ("create_dir", "(path: str) -> bool"),
+    ("cstr_from", "(s: str) -> CStr"),
+    ("cstr_from_string", "(s: String) -> CStr"),
+    ("env", "(name: str) -> String"),
+    ("exec", "(command: str) -> String"),
+    ("exec_status", "(command: str) -> i64"),
+    ("file_append", "(path: str, text: str) -> bool"),
+    ("file_exists", "(path: str) -> bool"),
+    ("file_read", "(path: str) -> String"),
+    ("file_size", "(path: str) -> i64"),
+    ("file_write", "(path: str, text: str) -> bool"),
+    ("float_to_str", "(x: f64) -> String"),
+    ("floor", "(x: f64) -> f64"),
+    ("format", "(template: str, values: [String; N]) -> String"),
+    ("int_to_str", "(n: i64) -> String"),
+    ("is_dir", "(path: str) -> bool"),
+    ("is_file", "(path: str) -> bool"),
+    ("join", "(t: Thread)"),
+    ("len", "(x: Vec, array or text) -> i64"),
+    ("list_dir", "(path: str) -> String"),
+    ("max", "(a: number, b: number) -> number"),
+    ("min", "(a: number, b: number) -> number"),
+    ("monotonic_ms", "() -> i64"),
+    ("null_ptr", "() -> Ptr"),
+    ("pow", "(x: f64, y: f64) -> f64"),
+    ("print", "(values, ...)"),
+    ("println", "(values, ...)"),
+    ("process_id", "() -> i64"),
+    ("ptr_is_null", "(p: Ptr) -> bool"),
+    ("ptr_offset", "(p: Ptr, bytes: i64) -> Ptr"),
+    ("ptr_read_i64", "(p: Ptr) -> i64"),
+    ("ptr_read_ptr", "(p: Ptr) -> Ptr"),
+    ("ptr_read_str", "(p: Ptr) -> str"),
+    ("rand_i64", "(low: i64, high: i64) -> i64"),
+    ("read_line", "() -> String"),
+    ("remove_file", "(path: str) -> bool"),
+    ("sin", "(x: f64) -> f64"),
+    ("sleep_ms", "(ms: i64)"),
+    ("spawn", "(f: fn()) -> Thread"),
+    ("sqrt", "(x: f64) -> f64"),
+    ("stdin_read_all", "() -> String"),
+    ("str_byte", "(s: str, i: i64) -> u8"),
+    ("str_concat", "(a: String, b: String) -> String"),
+    ("str_contains", "(s: str, part: str) -> bool"),
+    ("str_eq", "(a: str, b: str) -> bool"),
+    ("str_find", "(s: str, part: str) -> i64"),
+    ("str_from", "(s: str) -> String"),
+    ("str_len", "(s: str) -> i64"),
+    ("str_lower", "(s: str) -> String"),
+    ("str_new", "() -> String"),
+    ("str_parse_int", "(s: str) -> i64"),
+    ("str_push", "(s: String, part: str) -> String"),
+    ("str_slice", "(s: str, start: i64, end: i64) -> String"),
+    ("str_trim", "(s: str) -> String"),
+    ("str_upper", "(s: str) -> String"),
 ];
+
+pub fn is_builtin(name: &str) -> bool {
+    BUILTINS.iter().any(|(n, _)| *n == name)
+}
 
 const BUILTINS_OF_ANY_TYPE: &[&str] =
     &["print", "println", "len", "pow", "abs", "min", "max", "format", "buffer_filled", "buffer_empty", "buffer_len", "buffer_owns", "buffer_get", "buffer_set", "buffer_ptr"];
@@ -250,6 +324,7 @@ const BUILTINS_OF_ANY_TYPE: &[&str] =
 /// Matches a generic declaration's type against a concrete one.
 fn bind(p: &Type, t: &Type, reg: &crate::mono::TraitRegistry, out: &mut HashMap<String, Type>) {
     match (p, t) {
+        (Type::Param(_), Type::Never) => {}
         (Type::Param(n), t) => {
             let t = match t {
                 Type::Ref(inner, _) => inner,
@@ -281,18 +356,16 @@ fn bind(p: &Type, t: &Type, reg: &crate::mono::TraitRegistry, out: &mut HashMap<
     }
 }
 
-/// Puts the bound types into a declaration's type, naming specializations the
-/// way monomorphization does.
-fn fill(t: &Type, with: &HashMap<String, Type>) -> Type {
-    let all = |ts: &[Type]| ts.iter().map(|t| fill(t, with)).collect::<Vec<_>>();
+/// Puts the bound types into a declaration's type.
+fn fill(t: &Type, with: &HashMap<String, Type>, reg: &crate::mono::TraitRegistry) -> Type {
+    let all = |ts: &[Type]| ts.iter().map(|t| fill(t, with, reg)).collect::<Vec<_>>();
     match t {
         Type::Param(n) => with.get(n).cloned().unwrap_or(Type::Never),
-        Type::Ref(t, m) => Type::Ref(Box::new(fill(t, with)), *m),
-        Type::Array(t, n) => Type::Array(Box::new(fill(t, with)), *n),
+        Type::Ref(t, m) => Type::Ref(Box::new(fill(t, with, reg)), *m),
+        Type::Array(t, n) => Type::Array(Box::new(fill(t, with, reg)), *n),
         Type::Tuple(ts) => Type::Tuple(all(ts)),
-        Type::Fn(ps, r) => Type::Fn(all(ps), Box::new(fill(r, with))),
-        Type::App(b, ts) if crate::mono::is_builtin_generic(b) => Type::App(b.clone(), all(ts)),
-        Type::App(b, ts) => Type::Named(crate::mono::spec_name(b, &all(ts))),
+        Type::Fn(ps, r) => Type::Fn(all(ps), Box::new(fill(r, with, reg))),
+        Type::App(b, ts) => applied(b, all(ts), reg),
         t => t.clone(),
     }
 }
@@ -333,6 +406,7 @@ impl<'a> FnCtx<'a> {
         let reg = self.registry;
         let (base, (tparams, shape)) = match reg.generics.get(name) {
             Some(g) => (name, g),
+            None if self.checked.fns.contains_key(name) => return None,
             None => {
                 let base = name.rsplit_once("::")?.0;
                 (base, reg.generics.get(base).filter(|(_, s)| matches!(s, Generic::Enum(_)))?)
@@ -341,7 +415,7 @@ impl<'a> FnCtx<'a> {
         let own = Type::App(base.to_string(), tparams.iter().map(|p| Type::Param(p.clone())).collect());
         let (params, ret): (Vec<Option<Type>>, Type) = match shape {
             Generic::Fn(ps, ret) if matches!(e.kind, ExprKind::Call(..)) => {
-                ((0..args.len()).map(|i| ps.get(i).cloned()).collect(), ret.clone())
+                ((0..args.len()).map(|i| ps.get(i).map(|(_, t)| t.clone())).collect(), ret.clone())
             }
             Generic::Struct(fs) => {
                 let field = |n: Option<&str>| fs.iter().find(|(f, _)| Some(f.as_str()) == n).map(|(_, t)| t.clone());
@@ -367,46 +441,37 @@ impl<'a> FnCtx<'a> {
         let mut order: Vec<_> = args.iter().map(|(_, a)| a).zip(&params).collect();
         order.sort_by_key(|(a, _)| matches!(&a.kind, ExprKind::Var(n) if self.lookup(n).is_none() && matches!(reg.generics.get(n), Some((_, Generic::Fn(..))))));
         for (a, p) in order {
-            let t = match &a.kind {
-                ExprKind::Borrow(place, m) => {
-                    if let Some(Type::Ref(p, _)) = p {
-                        self.expect(place, &fill(p, &found), true);
-                    }
-                    Type::Ref(Box::new(self.place_expr(place)), *m)
-                }
-                _ => match p {
-                    Some(p) => {
-                        let want = fill(p, &found);
-                        self.arg_expr(a, &want)
-                    }
-                    None => self.expr(a),
-                },
-            };
+            let want = p.as_ref().map(|p| fill(p, &found, reg));
+            let t = self.argument(a, want.as_ref());
             unknown |= t == Type::Never;
             if let Some(p) = p {
                 bind(p, &t, reg, &mut found);
-            }
-        }
-        found.values_mut().filter(|t| **t == Type::IntLit).for_each(|t| *t = Type::I64);
-        let open = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never));
-        match tparams.iter().find(|p| found.get(*p).is_none_or(open)) {
-            None => {
-                let targs = tparams.iter().map(|p| unnamed(&found[p], reg)).collect();
-                reg.found.borrow_mut().insert((self.fn_name.clone(), e.span), targs);
-                Some(fill(&ret, &found))
-            }
-            Some(p) => {
-                // An argument that failed to check already has its own error.
-                if !unknown {
-                    let call = if matches!(shape, Generic::Struct(_)) { "{ ... }" } else { "(...)" };
-                    self.err(
-                        e.span,
-                        format!("cannot infer type parameter `{}` of `{}`; write it: `{}<{}>{}`", p, base, name, tparams.join(", "), call),
-                    );
+                if self.has_open() {
+                    self.settle(&fill(p, &found, reg), &t, a.span);
                 }
-                Some(Type::Never)
             }
         }
+        found.values_mut().for_each(|t| *t = pinned(t));
+        let missing = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never));
+        let open: Vec<&String> = tparams.iter().filter(|p| found.get(*p).is_none_or(missing)).collect();
+        for p in &open {
+            found.insert(p.to_string(), self.leave_open());
+        }
+        // An argument that failed to check already has its own error. This one goes
+        // with the whole round when a later use decides the type.
+        if let (Some(p), false) = (open.first(), unknown) {
+            let call = match shape {
+                Generic::Struct(_) => " { ... }",
+                _ if args.is_empty() => "()",
+                _ => "(...)",
+            };
+            self.err(
+                e.span,
+                format!("cannot infer type parameter `{}` of `{}`; write it: `{}<{}>{}`", p, base, name, tparams.join(", "), call),
+            );
+        }
+        self.record(e.span, tparams.iter().map(|p| unnamed(&found[p], reg)).collect());
+        Some(fill(&ret, &found, reg))
     }
 
     fn err(&mut self, span: Span, msg: impl Into<String>) {
@@ -419,7 +484,7 @@ impl<'a> FnCtx<'a> {
             self.err(span, format!("`{}` is already declared in this scope", name));
         }
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), VarInfo { ty, moved: false, mutable, borrows: false });
+            scope.insert(name.to_string(), VarInfo { ty, moved: false, mutable, borrows: false, decided: None });
         }
     }
 
@@ -483,6 +548,12 @@ impl<'a> FnCtx<'a> {
 
     /// Checks an expression and returns its type.
     fn expr(&mut self, e: &Expr) -> Type {
+        let t = self.open_expr(e);
+        self.seen(e, t)
+    }
+
+    /// `expr`, where the type may be one that later uses decide.
+    fn open_expr(&mut self, e: &Expr) -> Type {
         let t = self.expr_inner(e);
         let Some(want) = self.literal_as.get(&(e as *const Expr as usize)).cloned() else {
             return t;
@@ -502,7 +573,12 @@ impl<'a> FnCtx<'a> {
     }
 
     fn expect(&mut self, e: &Expr, want: &Type, top: bool) {
-        if matches!(e.kind, ExprKind::Var(_) | ExprKind::Call(..) | ExprKind::StructLit(..) | ExprKind::Value(_)) {
+        let decides = match e.kind {
+            ExprKind::Var(_) | ExprKind::Call(..) | ExprKind::StructLit(..) | ExprKind::Value(_) => true,
+            ExprKind::MethodCall(..) | ExprKind::Index(..) | ExprKind::Field(..) | ExprKind::Try(_) => self.has_open(),
+            _ => false,
+        };
+        if decides {
             self.wanted.insert(e as *const Expr as usize, want.clone());
         }
         match (&e.kind, want) {
@@ -538,18 +614,19 @@ impl<'a> FnCtx<'a> {
         let reg = self.registry;
         let mut targs = Vec::new();
         let (params, ret) = if let Some((tparams, crate::mono::Generic::Fn(ps, ret))) = reg.generics.get(name) {
+            let ps: Vec<Type> = ps.iter().map(|(_, t)| t.clone()).collect();
             let mut found = HashMap::new();
             if let Some(want) = self.wanted.get(&(e as *const Expr as usize)) {
                 bind(&Type::Fn(ps.clone(), Box::new(ret.clone())), want, reg, &mut found);
             }
-            found.values_mut().filter(|t| **t == Type::IntLit).for_each(|t| *t = Type::I64);
+            found.values_mut().for_each(|t| *t = pinned(t));
             let open = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never));
             if let Some(p) = tparams.iter().find(|p| found.get(*p).is_none_or(open)) {
                 self.err(e.span, format!("cannot infer type parameter `{}` of `{}` here; use a closure that calls it", p, name));
                 return Some(Type::Never);
             }
             targs = tparams.iter().map(|p| unnamed(&found[p], reg)).collect();
-            (ps.iter().map(|p| fill(p, &found)).collect(), fill(ret, &found))
+            (ps.iter().map(|p| fill(p, &found, reg)).collect(), fill(ret, &found, reg))
         } else {
             // Builtins come first, as in a call. Calling one without arguments
             // tells what it takes; the errors that gives are dropped.
@@ -575,7 +652,7 @@ impl<'a> FnCtx<'a> {
         let t = Type::Fn(params, Box::new(ret));
         let mut record = vec![Type::Never, unnamed(&t, reg)];
         record.append(&mut targs);
-        reg.found.borrow_mut().insert((self.fn_name.clone(), e.span), record);
+        self.record(e.span, record);
         Some(t)
     }
 
@@ -590,7 +667,7 @@ impl<'a> FnCtx<'a> {
                 .map(|k| (k, ts.clone())),
             _ => None,
         };
-        let Some((name, targs)) = kind(&unnamed(&t, self.registry)) else {
+        let Some((name, mut targs)) = kind(&unnamed(&t, self.registry)) else {
             if t != Type::Never || self.errors.len() == before {
                 self.err(e.span, format!("`?` expected a `Result` or `Maybe` from `std::result`, found `{}`", t));
             }
@@ -599,6 +676,9 @@ impl<'a> FnCtx<'a> {
         let ret = unnamed(&self.ret, self.registry);
         match kind(&ret) {
             Some((k, rs)) if k == name => {
+                if let (Some(a), Some(b)) = (targs.get(1), rs.get(1)) {
+                    targs[1] = unnamed(&self.settled(a.clone(), b, e.span), self.registry);
+                }
                 if targs.get(1) == rs.get(1) {
                     self.registry.found.borrow_mut().insert((self.fn_name.clone(), e.span), vec![ret]);
                 } else {
@@ -617,7 +697,7 @@ impl<'a> FnCtx<'a> {
                 format!("`?` on a `{}` leaves the function with it: expected a function that returns a `{}`, found `{}`", name, name, self.ret),
             ),
         }
-        fill(&targs[0], &HashMap::new())
+        fill(&targs[0], &HashMap::new(), self.registry)
     }
 
     /// Checks `if`, `match` or a block used as a value.
@@ -664,14 +744,16 @@ impl<'a> FnCtx<'a> {
         }
         // The context decides the type, but a `String` where it wants a `str`
         // stays one: the context borrows it.
-        let vague = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never | Type::IntLit | Type::Param(_)));
+        let vague = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never | Type::IntLit | Type::Param(_) | Type::Open(_)));
         let fixed = want.filter(|w| !matches!(w, Type::Str | Type::Ref(..)) && !vague(w));
         let known = fixed.or(so_far);
         let unchecked = known.is_none().then_some(e.span);
         let ty = match known {
             Some(want) => {
                 let tried = matches!(&e.kind, ExprKind::Var(n) if n == crate::ast::TRY_BINDING);
+                let before = self.errors.len();
                 self.unify(&t, &want, e.span, if tried { "the value `?` gives" } else { "the value of this branch" });
+                self.explain(before, e, e);
                 want
             }
             // Only literals before this one.
@@ -807,6 +889,20 @@ impl<'a> FnCtx<'a> {
     /// Checks an expression used as the base of a field access or index.
     /// Reading through a place borrows it: the base is not moved.
     fn place_expr(&mut self, e: &Expr) -> Type {
+        let t = self.open_place(e);
+        self.seen(e, t)
+    }
+
+    /// The element type of what can be indexed.
+    fn element(&self, t: &Type) -> Option<Type> {
+        match t {
+            Type::App(b, ts) if unexpanded(t) => Self::buffer_elem(&self.open_field(b, ts, "buf")),
+            _ => indexable_elem(t, &self.checked.structs),
+        }
+    }
+
+    /// `place_expr`, where the type may be one that later uses decide.
+    fn open_place(&mut self, e: &Expr) -> Type {
         match &e.kind {
             ExprKind::Var(name) => {
                 if name.contains("::") {
@@ -845,7 +941,7 @@ impl<'a> FnCtx<'a> {
                     if let Some(t) = self.fn_value(e, name) {
                         return t;
                     }
-                    self.err(e.span, format!("unknown variable `{}`", name));
+                    self.unknown_variable(name, e.span);
                     Type::Never
                 }
                 }
@@ -871,6 +967,7 @@ impl<'a> FnCtx<'a> {
                         }
                     },
                     Type::Never => Type::Never,
+                    Type::App(b, ts) if !crate::mono::is_builtin_generic(&b) => self.open_field(&b, &ts, field),
                     other => {
                         self.err(e.span, format!("cannot access field `{}` on `{}`", field, other));
                         Type::Never
@@ -883,7 +980,7 @@ impl<'a> FnCtx<'a> {
                 if !it.is_integer() && it != Type::Never {
                     self.err(idx.span, format!("array index must be an integer, found `{}`", it));
                 }
-                match indexable_elem(&bt, &self.checked.structs) {
+                match self.element(&bt) {
                     Some(elem) => {
                         if !matches!(bt, Type::Array(..)) {
                             self.vec_reads.insert(e as *const Expr as usize);
@@ -897,22 +994,22 @@ impl<'a> FnCtx<'a> {
                     }
                 }
             }
-            _ => self.expr(e),
+            _ => self.open_expr(e),
         }
     }
 
     /// Checks a call argument against its parameter type.
     /// A `str` parameter is a borrowed view (`compatible` lets `String` coerce
-    /// to it), so passing a `String` variable does not move it.
+    /// to it), so passing a `String` variable does not move it, and says nothing
+    /// about which of the two it is.
     /// Every other
     /// parameter type is checked as a value, which moves non-`Copy` arguments.
     fn arg_expr(&mut self, a: &Expr, param: &Type) -> Type {
-        self.expect(a, param, true);
         if *param == Type::Str {
-            self.place_expr(a)
-        } else {
-            self.expr(a)
+            return self.place_expr(a);
         }
+        self.expect(a, param, true);
+        self.expr(a)
     }
 
     fn expr_inner(&mut self, e: &Expr) -> Type {
@@ -975,7 +1072,7 @@ impl<'a> FnCtx<'a> {
                     if let Some(t) = self.fn_value(e, name) {
                         return t;
                     }
-                    self.err(e.span, format!("unknown variable `{}`", name));
+                    self.unknown_variable(name, e.span);
                     Type::Never
                 }
                 }
@@ -1019,6 +1116,9 @@ impl<'a> FnCtx<'a> {
                 if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
                     let lt = self.place_expr(l);
                     let rt = self.place_expr(r);
+                    let known = self.settle(&lt, &rt, e.span);
+                    let (lt, rt) = known.unwrap_or((lt, rt));
+                    let before = self.errors.len();
                     // Equality needs matching types (either direction: a String
                     // and a str literal compare as text). Ordering only needs
                     // two numbers, or two strings.
@@ -1038,6 +1138,8 @@ impl<'a> FnCtx<'a> {
                     } else if !is_comparable(&rt) {
                         self.err(r.span, format!("cannot compare values of type `{}`", rt));
                     }
+                    self.explain(before, e, l);
+                    self.explain(before, e, r);
                     return Type::Bool;
                 }
                 let lt = self.expr(l);
@@ -1086,7 +1188,12 @@ impl<'a> FnCtx<'a> {
                     }
                     _ => {
                         if !(lt.is_numeric() && rt.is_numeric()) && lt != Type::Never && rt != Type::Never {
-                            self.err(e.span, format!("cannot apply `{}` to `{}` and `{}`", op_text(*op), lt, rt));
+                            let text = *op == BinOp::Add && [&lt, &rt].into_iter().any(|t| matches!(t, Type::Str | Type::String));
+                            let hint = if text { "; write `str_push(s, \"text\");` to append, or `format(\"{}{}\", [a, b])` for `String`s" } else { "" };
+                            let before = self.errors.len();
+                            self.err(e.span, format!("cannot apply `{}` to `{}` and `{}`{}", op_text(*op), lt, rt, hint));
+                            self.explain(before, e, l);
+                            self.explain(before, e, r);
                             return Type::Never;
                         }
                         let t = arith_result(&lt, &rt);
@@ -1124,26 +1231,7 @@ impl<'a> FnCtx<'a> {
                 self.err(e.span, format!("generic call `{}` was not monomorphized", name));
                 Type::Never
             }
-            ExprKind::Index(base, idx) => {
-                let bt = self.place_expr(base);
-                let it = self.expr(idx);
-                if !it.is_integer() && it != Type::Never {
-                    self.err(idx.span, format!("array index must be an integer, found `{}`", it));
-                }
-                match indexable_elem(&bt, &self.checked.structs) {
-                    Some(elem) => {
-                        if !matches!(bt, Type::Array(..)) {
-                            self.vec_reads.insert(e as *const Expr as usize);
-                        }
-                        elem
-                    }
-                    None if bt == Type::Never => Type::Never,
-                    None => {
-                        self.err(e.span, format!("cannot index value of type `{}`", bt));
-                        Type::Never
-                    }
-                }
-            }
+            ExprKind::Index(..) => self.open_place(e),
             ExprKind::Field(base, field) => {
                 let bt = self.place_expr(base);
                 match bt {
@@ -1175,6 +1263,7 @@ impl<'a> FnCtx<'a> {
                         }
                     },
                     Type::Never => Type::Never,
+                    Type::App(b, ts) if !crate::mono::is_builtin_generic(&b) => self.open_field(&b, &ts, field),
                     other => {
                         self.err(e.span, format!("cannot access field `{}` on `{}`", field, other));
                         Type::Never
@@ -1213,6 +1302,7 @@ impl<'a> FnCtx<'a> {
                                     self.expr(fexpr);
                                 }
                                 _ => {
+                                    let before = self.errors.len();
                                     let ft = match &field_ty {
                                         Some(ty) => self.expr_as(fexpr, ty),
                                         None => self.expr(fexpr),
@@ -1221,6 +1311,7 @@ impl<'a> FnCtx<'a> {
                                         Some(ty) => self.unify(&ft, ty, fexpr.span, "struct field"),
                                         None => self.err(fexpr.span, format!("struct `{}` has no field `{}`", name, fname)),
                                     }
+                                    self.explain(before, fexpr, fexpr);
                                 }
                             }
                         }
@@ -1379,6 +1470,7 @@ impl<'a> FnCtx<'a> {
             }
         }
         let mut types = vec![Type::Never; args.len()];
+        let before = self.errors.len();
         for (i, a) in args.iter().enumerate() {
             let pt = match params.get(i) {
                 Some(t) => t.clone(),
@@ -1403,7 +1495,7 @@ impl<'a> FnCtx<'a> {
                             continue;
                         }
                         self.borrow_place(place, *is_mut, a.span);
-                        let place_ty = self.place_expr(place);
+                        let place_ty = self.lent_place(place, inner);
                         if !lends(&place_ty, inner) && !self.coerces_to(&place_ty, inner) {
                             self.err(
                                 place.span,
@@ -1415,7 +1507,7 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                     _ => {
-                        let declared = self.declared_type(a);
+                        let declared = self.declared_type(a).map(|t| self.settled(t, &pt, a.span));
                         let ok = match &declared {
                             Some(Type::Ref(ai, am)) => lends(ai, inner) && !(*want_mut && !*am),
                             _ => false,
@@ -1430,6 +1522,7 @@ impl<'a> FnCtx<'a> {
                     }
                 },
                 _ => {
+                    let a = self.lent_text(a, &pt);
                     if matches!(a.kind, ExprKind::Borrow(..)) {
                         self.err(
                             a.span,
@@ -1443,7 +1536,29 @@ impl<'a> FnCtx<'a> {
                 }
             }
         }
+        args.iter().for_each(|a| self.explain(before, a, a));
         self.check_escapes(name, params, ret, &args.iter().collect::<Vec<_>>(), &types);
+    }
+
+    /// The argument itself, or the place when `&place` is written where a `str` is
+    /// wanted: text is lent without the `&`, so both mean the same.
+    fn lent_text<'e>(&mut self, a: &'e Expr, param: &Type) -> &'e Expr {
+        match &a.kind {
+            ExprKind::Borrow(place, false) if *param == Type::Str => {
+                self.rewrites.insert(a as *const Expr as usize, Rewrite::Lend);
+                place
+            }
+            _ => a,
+        }
+    }
+
+    /// The type of `place` in `&place`, for a parameter that refers to a `want`.
+    fn lent_place(&mut self, place: &Expr, want: &Type) -> Type {
+        if self.has_open() {
+            self.expect(place, want, true);
+        }
+        let t = self.place_expr(place);
+        self.settled(t, want, place.span)
     }
 
     fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Type {
@@ -1457,6 +1572,7 @@ impl<'a> FnCtx<'a> {
                             format!("`{}` expects {} payload value(s), found {}", name, payload.len(), args.len()),
                         );
                     }
+                    let before = self.errors.len();
                     for (i, a) in args.iter().enumerate() {
                         let at = match payload.get(i) {
                             Some(pt) => self.arg_expr(a, pt),
@@ -1465,6 +1581,7 @@ impl<'a> FnCtx<'a> {
                         if let Some(pt) = payload.get(i) {
                             self.unify(&at, pt, a.span, &format!("payload {} of `{}`", i + 1, name));
                         }
+                        self.explain(before, a, a);
                     }
                     return Type::Named(enum_name.to_string());
                 }
@@ -1481,9 +1598,8 @@ impl<'a> FnCtx<'a> {
         // Builtins first.
         match name {
             "print" | "println" => {
-                for a in args {
-                    self.place_expr(a);
-                }
+                let types: Vec<Type> = args.iter().map(|a| self.place_expr(a)).collect();
+                self.check_template(name, args, &types);
                 if name == "print" && args.is_empty() {
                     self.err(span, "print needs at least one argument".to_string());
                 }
@@ -1495,7 +1611,7 @@ impl<'a> FnCtx<'a> {
                     return Type::Never;
                 }
                 let t = self.place_expr(&args[0]);
-                if indexable_elem(&t, &self.checked.structs).is_some() || matches!(t, Type::Str | Type::String) {
+                if self.element(&t).is_some() || matches!(t, Type::Str | Type::String) {
                     return Type::I64;
                 }
                 if t != Type::Never {
@@ -1679,7 +1795,7 @@ impl<'a> FnCtx<'a> {
         let sig = self.checked.fns.get(name).cloned();
         match sig {
             None => {
-                self.err(span, format!("unknown function `{}`", name));
+                self.unknown_function(name, args, span);
                 Type::Never
             }
             Some(sig) => {
@@ -1779,6 +1895,7 @@ impl<'a> FnCtx<'a> {
             _ => &[],
         };
         for (i, a) in args.iter().enumerate() {
+            let a = params.get(i).map_or(a, |p| self.lent_text(a, p));
             let at = if consumes.contains(&i) { self.expr(a) } else { self.place_expr(a) };
             if name == "int_to_str" && at == Type::U64 {
                 continue;
@@ -1825,6 +1942,11 @@ impl<'a> FnCtx<'a> {
                 Vec::new()
             }
             Pattern::Variant { enum_name: penum, variant, bindings } => {
+                // What failed to check, or is not known yet, says nothing about patterns.
+                if *scrutinee_ty == Type::Never {
+                    *has_wildcard = true;
+                    return bindings.iter().filter(|b| *b != "_").map(|b| (b.clone(), Type::Never)).collect();
+                }
                 if enum_name.is_none() {
                     self.err(arm_span, format!("variant pattern `{}::{}` needs an enum value", penum, variant));
                 }
@@ -1896,12 +2018,16 @@ impl<'a> FnCtx<'a> {
 
     fn method_call(&mut self, base: &Expr, method: &str, args: &[Expr], span: Span) -> Type {
         let bt = self.place_expr(base);
+        if let (Type::App(b, ts), true) = (&bt, unexpanded(&bt)) {
+            return self.open_method(b, ts, method, args);
+        }
         if let Type::Dyn(trait_name) = &bt {
             let sigs = self.checked.traits.get(trait_name).cloned().unwrap_or_default();
             let sig = match sigs.iter().find(|m| m.name == method) {
                 Some(s) => s.clone(),
                 None => {
-                    self.err(span, format!("trait `{}` has no method `{}`", trait_name, method));
+                    let hint = names::of_trait(method, &sigs);
+                    self.err(span, format!("trait `{}` has no method `{}`{}", trait_name, method, hint));
                     return Type::Never;
                 }
             };
@@ -1951,7 +2077,8 @@ impl<'a> FnCtx<'a> {
             Type::String | Type::Str => "String".to_string(),
             Type::Never => String::new(),
             other => {
-                self.err(span, format!("type `{}` has no methods", other));
+                let hint = self.no_method(base, other, method, args);
+                self.err(span, format!("type `{}` has no methods{}", other, hint));
                 String::new()
             }
         };
@@ -1970,6 +2097,7 @@ impl<'a> FnCtx<'a> {
                         self.err(span, format!("`{}` expects {} argument(s), found {}", method, params.len(), args.len()));
                     }
                     for (i, a) in args.iter().enumerate() {
+                        let a = params.get(i).map_or(a, |p| self.lent_text(a, p));
                         let t = self.place_expr(a);
                         if let Some(p) = params.get(i) {
                             self.unify_arg(&t, p, a.span, &format!("argument {} of `{}`", i + 1, method));
@@ -1978,12 +2106,7 @@ impl<'a> FnCtx<'a> {
                     self.registry.string_methods.borrow_mut().insert(base as *const Expr as usize, name);
                     return ret;
                 }
-                let hint = match (type_name.as_str(), method) {
-                    ("String", "as_str" | "borrow" | "as_ref") => "; a `String` can be passed as it is where a `str` is wanted",
-                    ("String", "push" | "push_str" | "append") => "; write `str_push(s, \"text\");`",
-                    ("String", "len" | "char_at" | "index_of" | "contains" | "trim_start" | "trim_end" | "to_upper" | "to_lower" | "to_int" | "looks_like_int" | "try_to_int" | "split" | "replace" | "starts_with" | "ends_with" | "repeat" | "pad_left" | "lines") => "; it is in the standard library: add `mod std;` to the file with `main`",
-                    _ => "",
-                };
+                let hint = self.no_method(base, &bt, method, args);
                 self.err(span, format!("type `{}` has no method `{}`{}", type_name, method, hint));
                 for a in args {
                     self.expr(a);
@@ -2061,6 +2184,7 @@ impl<'a> FnCtx<'a> {
             }
         }
         let mut types = vec![Type::Never; args.len()];
+        let before = self.errors.len();
         for (i, a) in args.iter().enumerate() {
             let pt = match params.get(i) {
                 Some(t) => t.clone(),
@@ -2079,7 +2203,7 @@ impl<'a> FnCtx<'a> {
                             continue;
                         }
                         self.borrow_place(place, *is_mut, a.span);
-                        let place_ty = self.place_expr(place);
+                        let place_ty = self.lent_place(place, inner);
                         if !lends(&place_ty, inner) && !self.coerces_to(&place_ty, inner) {
                             self.err(
                                 place.span,
@@ -2091,7 +2215,7 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                     _ => {
-                        let declared = self.declared_type(a);
+                        let declared = self.declared_type(a).map(|t| self.settled(t, &pt, a.span));
                         let ok = match &declared {
                             Some(Type::Ref(ai, am)) => lends(ai, inner) && !(*want_mut && !*am),
                             _ => false,
@@ -2102,6 +2226,7 @@ impl<'a> FnCtx<'a> {
                     }
                 },
                 _ => {
+                    let a = self.lent_text(a, &pt);
                     if matches!(a.kind, ExprKind::Borrow(..)) {
                         self.err(a.span, format!("argument {} of `{}` is a borrow, but the parameter is not a reference", i + 1, fn_name));
                         continue;
@@ -2120,6 +2245,10 @@ impl<'a> FnCtx<'a> {
                     types[i] = at;
                 }
             }
+        }
+        for a in args {
+            self.explain(before, a, base);
+            self.explain(before, a, a);
         }
         types
     }
@@ -2142,12 +2271,16 @@ impl<'a> FnCtx<'a> {
     /// `unify` for a call argument, where a `String` may be lent as `str`:
     /// the callee only reads it (see `check_escapes`).
     fn unify_arg(&mut self, actual: &Type, expected: &Type, span: Span, what: &str) {
+        let known = self.settle(actual, expected, span);
+        let (actual, expected) = known.as_ref().map_or((actual, expected), |(a, b)| (a, b));
         if !lends(actual, expected) || actual == expected || *actual == Type::IntLit {
             self.unify(actual, expected, span, what);
         }
     }
 
     fn unify(&mut self, actual: &Type, expected: &Type, span: Span, what: &str) {
+        let known = self.settle(actual, expected, span);
+        let (actual, expected) = known.as_ref().map_or((actual, expected), |(a, b)| (a, b));
         if let Type::Dyn(t) = expected {
             if !self.checked.traits.contains_key(t) && *actual != Type::Never {
                 self.err(span, format!("unknown trait `{}`", t));
@@ -2163,6 +2296,9 @@ impl<'a> FnCtx<'a> {
             let hint = match (actual, expected) {
                 (Type::String, Type::Str) => "; a `str` cannot own text, declare it as `String`",
                 (Type::Str, Type::String) => "; use `str_from(...)`",
+                (a, Type::Str | Type::String) if a.is_float() => "; use `float_to_str(...)`",
+                (a, Type::Str | Type::String) if a.is_numeric() => "; use `int_to_str(...)`",
+                (Type::Str | Type::String, b) if b.is_integer() => "; use `str_parse_int(...)`",
                 (a, b) if a.is_numeric() && b.is_numeric() => &format!("; convert with `as {}`", b),
                 _ => "",
             };
@@ -2229,11 +2365,13 @@ impl<'a> FnCtx<'a> {
     /// The type an assignment target holds, without checking the target.
     fn assigned_type(&self, target: &Expr) -> Option<Type> {
         let t = match &target.kind {
+            ExprKind::Var(n) if self.has_open() => self.known(&self.lookup(n)?.ty),
             ExprKind::Var(n) => self.lookup(n)?.ty.clone(),
-            ExprKind::Index(base, _) => indexable_elem(&self.assigned_type(base)?, &self.checked.structs)?,
+            ExprKind::Index(base, _) => self.element(&self.assigned_type(base)?)?,
             ExprKind::Field(base, field) => match self.assigned_type(base)? {
                 Type::Named(n) => self.checked.structs.get(&n)?.iter().find(|(f, _)| f == field)?.1.clone(),
                 Type::Tuple(items) => items.get(field.parse::<usize>().ok()?)?.clone(),
+                Type::App(b, ts) => self.open_field(&b, &ts, field),
                 _ => return None,
             },
             _ => return None,
@@ -2276,9 +2414,10 @@ impl<'a> FnCtx<'a> {
                     }
                     _ => match ty {
                         Some(declared) => self.expr_as(init, declared),
-                        None => self.expr(init),
+                        None => self.open_expr(init),
                     },
                 };
+                let before = self.errors.len();
                 let final_ty = match ty {
                     Some(declared) => {
                         self.unify(&it, declared, init.span, &format!("`let {}`", name));
@@ -2292,11 +2431,14 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                 };
+                self.explain(before, init, init);
                 self.locals.lets.insert(s as *const Stmt as usize, final_ty.clone());
                 let borrows = self.has_ref(&final_ty) || self.keeps_borrow(init, &final_ty);
+                let decided = if ty.is_none() { self.decided(init) } else { None };
                 self.declare(name, final_ty, *mutable, s.span);
                 if let Some(v) = self.lookup_mut(name) {
                     v.borrows = borrows;
+                    v.decided = decided;
                 }
                 if let Some((root, m)) = borrow_of {
                     self.add_borrow(&root, m, Some(name.clone()));
@@ -2307,6 +2449,7 @@ impl<'a> FnCtx<'a> {
                 if let Some(want) = self.assigned_type(target) {
                     self.expect(value, &want, true);
                 }
+                let before = self.errors.len();
                 let vt = self.expr(value);
                 if self.keeps_borrow(value, &vt) {
                     self.err(
@@ -2352,7 +2495,7 @@ impl<'a> FnCtx<'a> {
                         if !it.is_integer() && it != Type::Never {
                             self.err(idx.span, "array index must be an integer".to_string());
                         }
-                        match indexable_elem(&bt, &self.checked.structs) {
+                        match self.element(&bt) {
                             Some(elem) => self.unify(&vt, &elem, value.span, "assignment"),
                             None if bt == Type::Never => {}
                             None => self.err(target.span, format!("cannot index `{}`", bt)),
@@ -2376,6 +2519,7 @@ impl<'a> FnCtx<'a> {
                                 }
                             },
                             Type::Never => Type::Never,
+                            Type::App(b, ts) if unexpanded(&bt) => self.open_field(b, ts, field),
                             other => {
                                 self.err(target.span, format!("cannot access field on `{}`", other));
                                 Type::Never
@@ -2400,6 +2544,8 @@ impl<'a> FnCtx<'a> {
                     }
                     _ => self.err(target.span, "invalid assignment target".to_string()),
                 }
+                self.explain(before, value, target);
+                self.explain(before, value, value);
                 false
             }
             StmtKind::Expr(e) => {
@@ -2422,7 +2568,11 @@ impl<'a> FnCtx<'a> {
                     }
                     None => (Type::Unit, s.span),
                 };
+                let before = self.errors.len();
                 self.unify(&t, &ret, span, "return");
+                if let Some(e) = v {
+                    self.explain(before, e, e);
+                }
                 true
             }
             StmtKind::If { cond, then_block, else_block } => {
@@ -2508,7 +2658,12 @@ impl<'a> FnCtx<'a> {
                 let st = self.expr(scrutinee);
                 // Enum matches are checked per variant; scalar matches need a
                 // `_` arm to be exhaustive.
+                let open = match &st {
+                    Type::App(b, ts) => self.open_variants(b, ts),
+                    _ => None,
+                };
                 let enum_name = match &st {
+                    _ if open.is_some() => Some(st.to_string()),
                     Type::Named(n) if self.checked.enums.contains_key(n) => Some(n.clone()),
                     Type::Named(n) => {
                         self.err(scrutinee.span, format!("cannot match on `{}`: only enums and scalars", n));
@@ -2521,11 +2676,8 @@ impl<'a> FnCtx<'a> {
                         None
                     }
                 };
-                let variants = enum_name
-                    .as_ref()
-                    .and_then(|n| self.checked.enums.get(n))
-                    .cloned()
-                    .unwrap_or_default();
+                let known = || enum_name.as_ref().and_then(|n| self.checked.enums.get(n)).cloned();
+                let variants = open.or_else(known).unwrap_or_default();
                 let mut seen_literals: Vec<String> = Vec::new();
                 let mut covered: Vec<String> = Vec::new();
                 let mut has_wildcard = false;
@@ -2815,6 +2967,15 @@ fn breaks(b: &Block) -> bool {
     })
 }
 
+/// Methods of `String` that come with `mod std;`.
+const IN_STD: &[&str] = &[
+    "char_at", "index_of", "trim_start", "trim_end", "to_upper", "to_lower", "to_int", "looks_like_int", "try_to_int", "split",
+    "replace", "starts_with", "ends_with", "repeat", "pad_left", "lines",
+];
+
+/// Those that need no library: what `string_method` knows.
+const STRING_METHODS: &[&str] = &["len", "clone", "to_string", "trim", "upper", "lower", "slice", "byte", "find", "contains"];
+
 /// The builtin a method of `String` and `str` stands for, the arguments after
 /// the string, and the result.
 fn string_method(name: &str) -> Option<(&'static str, Vec<Type>, Type)> {
@@ -2957,7 +3118,7 @@ pub fn is_comparable(t: &Type) -> bool {
         Type::Array(el, _) => is_comparable(el),
         Type::Tuple(items) => items.iter().all(is_comparable),
         Type::Named(_) => true,
-        _ => false,
+        t => unexpanded(t),
     }
 }
 
@@ -3055,7 +3216,7 @@ fn compatible(a: &Type, b: &Type) -> bool {
         return compatible(ai, bi);
     }
     match (a, b) {
-        (Type::Never, _) | (_, Type::Never) => true,
+        (Type::Never | Type::Open(_), _) | (_, Type::Never | Type::Open(_)) => true,
         (Type::IntLit, t) => t.is_numeric(),
         (t, Type::IntLit) => t.is_numeric(),
         (Type::Tuple(xs), Type::Tuple(ys)) => {
@@ -3150,6 +3311,10 @@ fn rewrite_expr(e: &mut Expr, rw: &HashMap<usize, Rewrite>) {
     if let Some(r) = rw.get(&(e as *const Expr as usize)) {
         let inner = Box::new(Expr { kind: std::mem::replace(&mut e.kind, ExprKind::Bool(false)), span: e.span });
         e.kind = match r {
+            Rewrite::Lend => match inner.kind {
+                ExprKind::Borrow(text, _) => text.kind,
+                kind => kind,
+            },
             Rewrite::Check(t) => ExprKind::Check(inner, t.clone()),
             Rewrite::Cast(t) => ExprKind::Cast(inner, t.clone()),
             Rewrite::Answer(yes) => ExprKind::Bool(*yes),
@@ -3524,6 +3689,7 @@ pub fn check(
             }
             let mut pending_reports: Vec<ContractReport> = Vec::new();
             let mut ctx = FnCtx {
+                decls: &fn_decls,
                 refinements: &refinements,
                 refined_calls: Vec::new(),
                 checked: &checked,
@@ -3548,6 +3714,7 @@ pub fn check(
                 wanted: HashMap::new(),
                 builtin: None,
                 gives: Vec::new(),
+                holes: Default::default(),
             };
             for (pname, pty) in &f.params {
                 let mutable = matches!(pty, Type::Ref(_, true));
@@ -3625,7 +3792,13 @@ pub fn check(
             if f.ret != Type::Unit && !always_returns(&f.body) {
                 ctx.err(f.body.span, format!("function `{}` must return a value of type `{}`", f.name, f.ret));
             }
+            // The round is repeated with the types found, or has failed: there is
+            // nothing to prove about it.
+            let unfinished = ctx.close();
             errors.extend(ctx.errors);
+            if unfinished {
+                continue;
+            }
             let rewrites = ctx.rewrites;
             let vec_reads = ctx.vec_reads;
             let moves = ctx.moves;

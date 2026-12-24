@@ -1,0 +1,191 @@
+// The type arguments of an empty collection come from what is done with it later.
+mod std;
+use std::vec::Vec;
+use std::result::Maybe;
+
+struct Point {
+    x: i64,
+    y: i64,
+}
+
+struct Stack<T> {
+    items: Vec<T>,
+    top: Maybe<T>,
+}
+
+impl<T> Stack<T> {
+    fn push(&mut self, x: T) {
+        self.items.push(x);
+        self.top = Maybe::Yes(self.items.last());
+    }
+}
+
+struct Report {
+    lines: Vec<String>,
+}
+
+fn fill(v: &mut Vec<i64>) {
+    v.push(7);
+}
+
+fn total(v: &Vec<u8>) -> i64 {
+    let mut sum = 0;
+    for x in v {
+        sum += x as i64;
+    }
+    return sum;
+}
+
+fn take(v: Vec<String>) -> i64 {
+    return v.len();
+}
+
+fn words(text: str) -> Vec<String> {
+    let mut out = std::vec::empty();
+    if len(text) == 0 {
+        return out;
+    }
+    out.push(str_from(text));
+    return out;
+}
+
+fn nothing() -> Vec<bool> {
+    let v = std::vec::empty();
+    v
+}
+
+fn twice<T>(x: T) -> Vec<T> {
+    let mut v = std::vec::empty();
+    v.push(x);
+    v.push(x);
+    return v;
+}
+
+fn add<T>(v: &mut Vec<T>, x: T) {
+    v.push(x);
+}
+
+fn main() {
+    // A method.
+    let mut a = std::vec::empty();
+    a.push(1);
+    println(a.len(), a[0]);
+
+    // In a loop, before a method that only `Vec<i64>` has.
+    let mut b = std::vec::empty();
+    for i in 0..3 {
+        b.push(3 - i);
+    }
+    b.sort();
+    println(b[0], b[2]);
+
+    // An argument, lent and given away.
+    let mut c = std::vec::empty();
+    fill(&mut c);
+    println(c[0]);
+    let d = std::vec::empty();
+    println(take(d));
+
+    // A literal says "a number", the argument says which.
+    let mut e = std::vec::empty();
+    e.push(200);
+    e.push(55);
+    println(total(&e));
+
+    // An assignment, in both directions.
+    let mut f = std::vec::empty();
+    f = words("one");
+    println(f[0]);
+    let mut g = std::vec::new<f64>(1, 0.0);
+    let empty = std::vec::empty();
+    g = empty;
+    println(g.len());
+
+    // A return.
+    println(words("").len(), nothing().len());
+
+    // Within a generic function, for each type it is used with.
+    println(twice("a").len(), twice(2.5)[1]);
+
+    // A field of a struct, and a struct that is generic itself.
+    let lines = std::vec::empty();
+    let r = Report { lines: lines };
+    println(r.lines.len());
+    let mut s = Stack { items: std::vec::empty(), top: Maybe::No };
+    s.push(Point { x: 1, y: 2 });
+    println(s.items[0].y);
+    match s.top {
+        Maybe::Yes(p) => println(p.x),
+        Maybe::No => println("none"),
+    }
+
+    // Vectors in a vector: each row decides the outer one.
+    let mut rows = std::vec::empty();
+    for i in 0..3 {
+        let mut row = std::vec::empty();
+        for j in 0..i {
+            row.push(i * j);
+        }
+        rows.push(row);
+    }
+    println(rows.len(), rows[2][1]);
+    let mut grid = std::vec::empty();
+    grid.push(std::vec::empty());
+    grid[0].push("deep");
+    println(grid[0][0]);
+
+    // A variant without a value.
+    let mut best = Maybe::No;
+    for x in b {
+        if x == 2 {
+            best = Maybe::Yes(x * 10);
+        }
+    }
+    match best {
+        Maybe::Yes(x) => println(x),
+        Maybe::No => println("none"),
+    }
+    let mut seen = Maybe::No;
+    if seen == Maybe::No {
+        seen = Maybe::Yes(str_from("first"));
+    }
+    println(seen);
+
+    // Reading decides as well.
+    let mut h = std::vec::empty();
+    if h.len() > 0 {
+        let first: String = h[0];
+        println(first);
+    }
+    h.push(str_from("read"));
+    println(h[0]);
+
+    // Another generic function, a closure, a reference, a tuple.
+    let mut k = std::vec::empty();
+    add(&mut k, 5);
+    println(k[0]);
+    let mut m = std::vec::empty();
+    let mut keep = |x: i64| -> i64 {
+        m.push(x);
+        return m.len();
+    };
+    println(keep(4));
+    let mut n = std::vec::empty();
+    let lent = &mut n;
+    lent.push((1, "pair"));
+    println(n[0].1);
+    let mut (p, count) = (std::vec::empty(), 2);
+    p.push(count);
+    println(p[0]);
+
+    // An empty one in one branch, the other says what of.
+    let q = if a.len() > 5 { std::vec::empty() } else { words("branch") };
+    println(q[0]);
+
+    // One waits for another.
+    let mut first = std::vec::empty();
+    first.push(2.5);
+    let mut second = std::vec::empty();
+    second.push(first[0]);
+    println(second[0] + 1);
+}

@@ -34,8 +34,9 @@ Program + Checked
   `- audit.rs      reads the generated C for `audit`, `--no-traps` and `--allow-effects`
 ```
 
-- `mono.rs` and `check.rs` take turns until no type argument is left to infer. The checker may
-  then ask for rewrites (`apply_rewrites`) and checks the new tree again.
+- `mono.rs` and `check.rs` take turns until no type argument is left to infer; `check/open.rs`
+  finds those that a later use decides. The checker may then ask for rewrites
+  (`apply_rewrites`) and checks the new tree again.
 - The tree has no node IDs. `Checked` holds side tables, most of them keyed by the address of an
   expression (`e as *const Expr as usize`), such as `proved_bounds` and `proved_arith`.
 - `krait run` is **native** code, cached. Without a C compiler it interprets, and says so on stderr.
@@ -74,11 +75,12 @@ Program + Checked
 
 | Change | Places |
 |---|---|
-| Builtin function | `check.rs` (`BUILTINS`, for several types also `BUILTINS_OF_ANY_TYPE`, and `call`), `sugar.rs` (`reads`), `interp.rs` (`call_or_builtin`, `coerce_str_args`), `codegen_c.rs` (`type_of`, `call`, `prelude`, `is_pure_builtin` or `is_effectful_builtin`), `audit.rs` (`effect_of`); SPEC, STDLIB, AGENT |
+| Builtin function | `check.rs` (`BUILTINS` with its signature, for several types also `BUILTINS_OF_ANY_TYPE`, and `call`), `sugar.rs` (`reads`), `interp.rs` (`call_or_builtin`, `coerce_str_args`), `codegen_c.rs` (`type_of`, `call`, `prelude`, `is_pure_builtin` or `is_effectful_builtin`), `audit.rs` (`effect_of`); SPEC, STDLIB, AGENT |
 | Kind of expression or statement | Rust finds only the exhaustive matches. These end in `_ =>` and need a look: `always_returns`, `may_leave`, `breaks` (`check.rs`), `collect_writes_expr` (`range.rs`), `written`, `aliased_in` (`proof.rs`), `stmt` (`share.rs`), `acts`, `expr_mentions`, `uses_root_outside_len` (`codegen_c.rs`). `Expr::children` gives nothing for `Closure` and `Value` |
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
+| Advice on a name from another language | `ELSEWHERE` in `suggest.rs`, with an example in `tests/names_test.py` |
 | Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`; STDLIB |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |
@@ -269,6 +271,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `src/compute/`, `runtime/`, laws, locks, agent edits | `sh tests/compute/suite.sh $K`, with `--metal` on a Mac |
 | `audit.rs`, helpers in generated C | `tests/audit_check.py` |
 | `flags.rs`, `cache.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
+| `suggest.rs`, `check/names.rs`, `check/open.rs`, `BUILTINS` | `tests/names_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |
 | README, `skills/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks. SPEC and the docs not in its list `DOCS` are not checked |
 

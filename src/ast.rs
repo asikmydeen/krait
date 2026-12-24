@@ -101,6 +101,8 @@ pub enum Type {
     Dyn(String),
     /// `Thread` - a handle returned by `spawn`.
     Thread,
+    /// Internal: a type argument that is left to later uses, by number.
+    Open(usize),
     /// Internal: type of an integer literal before it is pinned down.
     IntLit,
     /// Internal: type of a `return`/`break` expression position.
@@ -161,6 +163,7 @@ impl std::fmt::Display for Type {
                 let args: Vec<String> = args.iter().map(|t| t.to_string()).collect();
                 write!(f, "{}<{}>", n, args.join(", "))
             }
+            Type::Open(_) => write!(f, "_"),
             Type::IntLit => write!(f, "{{integer}}"),
             Type::Never => write!(f, "!"),
         }

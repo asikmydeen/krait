@@ -1292,7 +1292,10 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
         };
         let mut program = program;
         let mut outcome = check::check(&program, &reg);
-        let found = reg.found.take();
+        let mut found = reg.found.take();
+        if found.is_empty() {
+            found = reg.literals.take();
+        }
         if found.is_empty() {
             // `s.len()` on a string is `str_len(s)`.
             let methods = reg.string_methods.take();
@@ -1310,6 +1313,7 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
             return Err(diags);
         }
         registry.inferred.extend(found);
+        registry.decided = reg.decided;
     };
     if let Ok((checked, _)) = &outcome {
         if !checked.rewrites.is_empty() {

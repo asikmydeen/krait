@@ -55,7 +55,6 @@ what the prover can and cannot do.
 | `"text"` as a `String` | `str_from("text")`; `a.len()` of text is `str_len(a)` |
 | `s[i]` on text | `str_byte(s, i)`, `str_slice(s, from, to)` |
 | wrapping or panicking only in debug | overflow, bounds and division are always checked |
-| `Vec::new()` | `std::vec::empty()`, or `std::vec::new(capacity, sample)` |
 | `HashMap<K, V>` | `std::map::new()`: `String` to `i64` only |
 
 ## Fast code

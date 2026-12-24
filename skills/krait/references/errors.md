@@ -52,7 +52,8 @@ fn main() {
 ## E_TYPE_MISMATCH
 
 The message has both types. For text, `str` is a view and `String` owns:
-`str_from(view)` makes a `String`. Integers convert with `as`.
+`str_from(view)` makes a `String`. Integers convert with `as`. For a collection that
+was declared without a type it also has the place of the use that decided it.
 
 ```krait error E_TYPE_MISMATCH
 fn main() {
@@ -82,6 +83,9 @@ fn main() {
 ```
 
 ## E_CANNOT_INFER
+
+Neither the context nor a later use says what a type argument is. Write it, or give the
+variable a type: `let x: Opt<i64> = Opt::None;`.
 
 ```krait error E_CANNOT_INFER
 enum Opt<T> { Some(T), None }

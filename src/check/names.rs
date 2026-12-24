@@ -1,0 +1,202 @@
+//! What to say about functions, methods and variables that do not exist, and about
+//! text that looks like a template.
+
+use super::*;
+use crate::mono::{Generic, TraitMethodSig};
+use crate::suggest::{did_you_mean, elsewhere, signature};
+
+/// How many methods of a type are worth listing when none is close.
+const FEW: usize = 6;
+
+/// The last part of a path.
+fn last(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+/// The end of the message for a method that a trait does not have.
+pub(super) fn of_trait(method: &str, sigs: &[TraitMethodSig]) -> String {
+    let shown = sigs.iter().map(|m| {
+        let params: Vec<String> = m.params.iter().map(|t| t.to_string()).collect();
+        let ret = if m.ret == Type::Unit { String::new() } else { format!(" -> {}", m.ret) };
+        (m.name.clone(), format!("{}({}){}", m.name, params.join(", "), ret))
+    });
+    listed(method, shown.collect())
+}
+
+/// The close ones of the `known` methods, or all if they are few.
+fn listed(method: &str, mut known: Vec<(String, String)>) -> String {
+    let near = did_you_mean(method, &known);
+    if !near.is_empty() || known.is_empty() || known.len() > FEW {
+        return near;
+    }
+    known.sort();
+    let all: Vec<String> = known.iter().map(|(_, s)| format!("`{}`", s)).collect();
+    format!("; it has {}", all.join(", "))
+}
+
+impl FnCtx<'_> {
+    /// The functions that can be called here, with their signatures.
+    fn functions(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = BUILTINS.iter().map(|(n, s)| (n.to_string(), format!("{}{}", n, s))).collect();
+        let is_method = |f: &FnDecl| f.params.first().is_some_and(|(n, _)| n == "self");
+        for (name, f) in self.decls.iter().filter(|(n, f)| !n.contains('<') && *n != "main" && !is_method(f)) {
+            // The program's own `min` goes by `self::min`.
+            let name = name.strip_prefix("self::").unwrap_or(name);
+            out.push((name.to_string(), signature(name, &[], &f.params, &f.ret)));
+        }
+        for (name, (tparams, shape)) in &self.registry.generics {
+            if let Generic::Fn(params, ret) = shape {
+                out.push((name.clone(), signature(name, tparams, params, ret)));
+            }
+        }
+        for (name, v) in self.scopes.iter().flatten() {
+            if let Type::Fn(params, ret) = &v.ty {
+                let params: Vec<String> = params.iter().map(|t| t.to_string()).collect();
+                let ret = if **ret == Type::Unit { String::new() } else { format!(" -> {}", ret) };
+                out.push((name.clone(), format!("{}({}){}", name, params.join(", "), ret)));
+            }
+        }
+        out
+    }
+
+    /// The methods of `t`, with their signatures.
+    fn methods(&self, t: &Type) -> Vec<(String, String)> {
+        let text = matches!(t, Type::Str | Type::String);
+        let of = format!("{}::", if text { "String".to_string() } else { t.to_string() });
+        let own = self.decls.iter().filter_map(|(n, f)| {
+            let name = n.strip_prefix(&of).filter(|n| !n.contains("::"))?;
+            (f.params.first()?.0 == "self").then(|| (name.to_string(), signature(name, &[], &f.params, &f.ret)))
+        });
+        let mut out: Vec<(String, String)> = own.collect();
+        for name in STRING_METHODS.iter().filter(|n| text && !out.iter().any(|(o, _)| o == *n)).collect::<Vec<_>>() {
+            // `slice` takes what `str_slice` takes after the text.
+            let builtin = string_method(name).and_then(|(b, ..)| BUILTINS.iter().find(|(n, _)| *n == b));
+            let Some((_, takes)) = builtin else { continue };
+            let rest = takes.split_once(", ").filter(|(first, _)| !first.contains(')')).map(|(_, rest)| rest);
+            let shown = rest.unwrap_or_else(|| &takes[takes.find(')').unwrap_or(0)..]);
+            out.push((name.to_string(), format!("{}({}", name, shown)));
+        }
+        out
+    }
+
+    /// What `elsewhere` calls a type.
+    fn kind(&self, t: &Type) -> &'static str {
+        let base = match unnamed(t, self.registry) {
+            Type::App(b, _) | Type::Named(b) => b,
+            Type::Str | Type::String => return "String",
+            Type::Array(..) => return "array",
+            t if t.is_numeric() => return "number",
+            _ => return "",
+        };
+        let known = [("std::vec::Vec", "Vec"), ("std::map::Map", "Map"), ("std::set::Set", "Set"), ("std::result::Maybe", "Maybe"), ("std::result::Result", "Result")];
+        known.into_iter().find(|(path, _)| base.ends_with(path)).map_or("", |(_, kind)| kind)
+    }
+
+    pub(super) fn unknown_variable(&mut self, name: &str, span: Span) {
+        let hint = elsewhere("fn", name).map(|h| format!("; {}", h)).unwrap_or_default();
+        self.err(span, format!("unknown variable `{}`{}", name, hint));
+    }
+
+    pub(super) fn unknown_function(&mut self, name: &str, args: &[Expr], span: Span) {
+        let hint = self.no_function(name, args);
+        self.err(span, format!("unknown function `{}`{}", name, hint));
+    }
+
+    /// The end of the message for a function that does not exist.
+    fn no_function(&mut self, name: &str, args: &[Expr]) -> String {
+        if let Some(hint) = elsewhere("fn", name) {
+            return format!("; {}", hint);
+        }
+        // `push(v, x)` for `v.push(x)`, or `Vec::push(v, x)`.
+        let first = match args.first().map(|a| &a.kind) {
+            Some(ExprKind::Borrow(place, _)) => Some(&**place),
+            Some(_) => args.first(),
+            None => None,
+        };
+        if let Some(value) = first.filter(|e| is_place_expr(e)) {
+            let errors = self.errors.len();
+            let t = self.place_expr(value);
+            self.errors.truncate(errors);
+            if let Some((_, takes)) = self.methods(&t).into_iter().find(|(n, _)| n == last(name)) {
+                return format!("; it is a method: `{}.{}`", expr_source(value), takes);
+            }
+        }
+        let known = self.functions();
+        let (of, own) = name.rsplit_once("::").unwrap_or(("", name));
+        // The same name in another module, then the names close to it in this one.
+        let same: Vec<String> = known.iter().filter(|(n, _)| last(n) == own && n != name).map(|(_, s)| format!("`{}`", s)).collect();
+        if let [only] = same.as_slice() {
+            return format!("; did you mean {}?", only);
+        }
+        let near = known.into_iter().filter_map(|(n, s)| {
+            let (other, n) = n.rsplit_once("::").unwrap_or(("", &n));
+            (other == of).then(|| (n.to_string(), s))
+        });
+        did_you_mean(own, &near.collect::<Vec<_>>())
+    }
+
+    /// The end of the message for a method that a type does not have.
+    pub(super) fn no_method(&self, base: &Expr, t: &Type, method: &str, args: &[Expr]) -> String {
+        if let Some(hint) = elsewhere(self.kind(t), method) {
+            return format!("; {}", hint);
+        }
+        let known = self.methods(t);
+        if matches!(t, Type::Str | Type::String) && IN_STD.contains(&method) {
+            return "; it is in the standard library: add `mod std;` to the file with `main`".to_string();
+        }
+        if matches!(method, "unwrap" | "expect") {
+            return format!("; leave out the `{}`: the value is `{}` already", method, t);
+        }
+        // `x.abs()` for `abs(x)`.
+        if is_builtin(method) && !method.starts_with("print") {
+            let all: Vec<String> = std::iter::once(base).chain(args).map(expr_source).collect();
+            return format!("; write `{}({})`", method, all.join(", "));
+        }
+        listed(method, known)
+    }
+
+    /// `println("{} is {}", 1, 2)` prints the braces: only `format` fills them in.
+    pub(super) fn check_template(&mut self, name: &str, args: &[Expr], types: &[Type]) {
+        let Some((Expr { kind: ExprKind::Str(text), span }, values)) = args.split_first() else { return };
+        let places = places(text);
+        if places == 0 || values.is_empty() {
+            return;
+        }
+        let mut shown: Vec<String> = values.iter().zip(&types[1..]).map(|(a, t)| as_text(a, t)).collect();
+        let more = shown.split_off(places.min(shown.len()));
+        if shown.len() < places {
+            shown.push("...".to_string());
+        }
+        let filled = format!("format({:?}, [{}])", text, shown.join(", "));
+        let all: Vec<String> = std::iter::once(filled).chain(values[values.len() - more.len()..].iter().map(expr_source)).collect();
+        self.err(*span, format!("`{}` prints this as it is, with the `{{}}`, and the values after it; write `{}({})`", name, name, all.join(", ")));
+    }
+}
+
+/// How many values `format` puts into a text.
+fn places(text: &str) -> usize {
+    let mut rest = text;
+    let mut count = 0;
+    while let Some(at) = rest.find(['{', '}']) {
+        let pair = rest.get(at..at + 2);
+        count += usize::from(pair == Some("{}"));
+        rest = &rest[at + if matches!(pair, Some("{}" | "{{" | "}}")) { 2 } else { 1 }..];
+    }
+    count
+}
+
+/// `e` written as the `String` that `format` wants.
+fn as_text(e: &Expr, t: &Type) -> String {
+    let source = expr_source(e);
+    match t {
+        Type::String if is_place_expr(e) => format!("{}.clone()", source),
+        Type::String => source,
+        Type::Str => format!("str_from({})", source),
+        Type::I64 | Type::U64 | Type::IntLit => format!("int_to_str({})", source),
+        Type::F64 => format!("float_to_str({})", source),
+        t if t.is_integer() => format!("int_to_str({} as i64)", grouped(e)),
+        Type::F32 => format!("float_to_str({} as f64)", grouped(e)),
+        Type::Bool => format!("str_from(if {} {{ \"true\" }} else {{ \"false\" }})", source),
+        _ => "...".to_string(),
+    }
+}

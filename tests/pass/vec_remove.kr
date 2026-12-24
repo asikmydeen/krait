@@ -1,0 +1,87 @@
+// `remove` gives the element and closes the gap, for elements of any kind.
+mod std;
+use std::vec::Vec;
+use std::result::Maybe;
+
+struct Item {
+    name: String,
+    tags: Vec<String>,
+}
+
+fn item(name: str, tags: i64) -> Item {
+    let mut t = std::vec::empty();
+    for i in 0..tags {
+        t.push(format("{}-{}", [str_from(name), int_to_str(i)]));
+    }
+    return Item { name: str_from(name), tags: t };
+}
+
+fn main() {
+    let mut v = std::vec::empty();
+    for i in 0..6 {
+        v.push(i * 10);
+    }
+    println(v.remove(0), v.remove(2), v.remove(v.len() - 1), v.len());
+    for x in v {
+        println(x);
+    }
+
+    // Down to nothing, and in use again.
+    let mut b: Vec<u8> = Vec::new();
+    b.push(1);
+    b.push(2);
+    println(b.remove(1), b.remove(0), b.len());
+    b.push(3);
+    println(b[0], b.len());
+
+    // Elements with memory of their own.
+    let mut names = std::vec::empty();
+    for i in 0..5 {
+        names.push(format("name number {}, on the heap", [int_to_str(i)]));
+    }
+    let gone = names.remove(1);
+    names.remove(0);
+    println(gone, names.len(), names.join("|"));
+    names.push(gone.clone());
+    println(names[3], names.remove(3) == gone);
+
+    let mut rows = std::vec::empty();
+    for i in 0..4 {
+        let mut row = std::vec::empty();
+        row.push(str_from("cell"));
+        row.push(int_to_str(i));
+        rows.push(row);
+    }
+    let row = rows.remove(1);
+    println(row.join(" "), rows.len(), rows[1].join(" "));
+
+    let mut items = std::vec::empty();
+    items.push(item("a", 2));
+    items.push(item("b", 0));
+    items.push(item("c", 3));
+    let first = items.remove(0);
+    println(first.name, first.tags[1], items[1].tags.remove(1), items[1].tags.len(), items.len());
+
+    let mut opts = std::vec::empty();
+    opts.push(Maybe::Yes(str_from("yes")));
+    opts.push(Maybe::No);
+    match opts.remove(0) {
+        Maybe::Yes(s) => println(s, opts.len()),
+        Maybe::No => println("no"),
+    }
+
+    // In a loop, keeping some.
+    let mut left = std::vec::empty();
+    for i in 0..10 {
+        left.push(int_to_str(i));
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if left[i].to_int() % 3 == 0 {
+            left.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    println(left.join(","));
+}

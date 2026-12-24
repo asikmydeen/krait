@@ -132,9 +132,34 @@ fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
 Type arguments nest (`Wrap<Pair<i64, bool>>`) and may be array types
 (`Wrap<[i64; 3]>`). Enums may be generic too (`enum Maybe<T> { Yes(T), No }`),
 constructed as `Maybe::Yes(5)` or `Maybe::Yes<i64>(5)` and matched by their base name
-(`Maybe::Yes(v)` on a `Maybe<i64>`). Inference works one
-expression at a time: `let e = Maybe::No;` is an error even if a later line
-would settle the type. A generic item that is never used is not checked.
+(`Maybe::Yes(v)` on a `Maybe<i64>`). A generic item that is never used is not
+checked.
+
+What an expression leaves open is decided by a later use in the same function,
+the first that needs one particular type: a method, an argument, an assignment, a
+comparison, a `return`.
+
+```krait
+mod std;
+use std::vec::Vec;
+use std::result::Maybe;
+
+fn main() {
+    let mut names = Vec::new();
+    let mut last = Maybe::No;
+    for i in 0..3 {
+        names.push(int_to_str(i));       // so `names` is a `Vec<String>`
+        last = Maybe::Yes(i);            // and `last` a `Maybe<i64>`
+    }
+    println(names.join(","), last);
+}
+```
+
+An integer literal only says that something is a number: `v.push(1)` makes a
+`Vec<i64>` unless another use asks for another number type. When uses disagree, the
+error names the use that decided and the one that does not fit. When none decides, as
+`v.len()` does not, the type has to be written: `let v: Vec<i64> = Vec::new();` or
+`Vec::new<i64>()`.
 
 ## 5. References
 
@@ -266,6 +291,8 @@ fn main() {
   instantiated for every specialization of the type, so `v.push(x)` needs no
   explicit type arguments. Generic trait impls (`impl<T> Show for Pair<T, T>`)
   work the same way: the trait is registered for each specialization.
+- A function without `self` in a generic impl is a generic function, called by its
+  path: `Vec::new()`, or `Vec::new<i64>()`.
 - `impl` also works on the builtin `String` type; `str` values can call the
   same methods.
 ### Traits
@@ -743,6 +770,10 @@ Printing: integers in decimal, booleans as `true`/`false`, strings as their
 raw bytes, and floats with exactly six fractional digits (as C's `%.6f`).
 Both backends print identically by construction.
 
+`print` and `println` take values, not a template. A literal with `{}` in it that
+comes first, with more values after it, is an error, since the braces would be
+printed: write `println(format("{} is {}", [a, b]))`.
+
 ## 16. Targets
 
 `krait build --target <triple>` selects the target architecture. Because the
@@ -967,8 +998,9 @@ runs to completion (its runtime bookkeeping is freed by the thread itself).
 | `buffer_ptr(b)` | `Ptr` to a `Buffer`'s first element |
 | `format(template, args)` | `String` - `{}` is replaced in order from an array of `String`; `{{` and `}}` are literal braces |
 
-A `String` may be passed where a `str` is expected (the callee only reads it
-and cannot store it), so `str_find(s, "x")` works with `s: String`, and the
+A `String`, or a reference to one, may be passed where a `str` is expected (the
+callee only reads it and cannot store it), so `str_find(s, "x")` and
+`str_find(&s, "x")` work with `s: String`, and the
 read-only string builtins (`str_len`, `str_find`, `str_contains`, `str_eq`,
 `str_slice`, `str_upper`, `str_lower`, `str_trim`, `str_parse_int`,
 `file_write`, `file_append`) accept both `str` and `String`.

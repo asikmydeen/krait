@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""What the compiler says instead of what was written: a wrong name gets the closest
+ones with their signatures, a name from another language what to write here, and a
+collection whose uses disagree both places. The signatures of the builtins and every
+piece of advice are compiled as well. names_test.py [KRAIT]"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+KRAIT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/krait")
+SRC = Path(__file__).resolve().parent.parent / "src"
+failures = []
+checks = 0
+
+
+def expect(what, want, got):
+    global checks
+    checks += 1
+    if want != got:
+        failures.append(f"{what}\n    want {want!r}\n    got  {got!r}")
+
+
+def errors(text):
+    """The messages of a program, by line."""
+    with open("case.kr", "w") as f:
+        f.write(text)
+    out = subprocess.run([KRAIT, "check", "--json", "case.kr"], capture_output=True, text=True, timeout=60).stdout
+    found = {}
+    for line in out.splitlines():
+        e = json.loads(line)
+        if "message" in e:
+            found.setdefault(e["line"], []).append(e["message"])
+    return found
+
+
+def program(*bodies, items=""):
+    """One function for each body, on a line of its own from line 4 on."""
+    lines = ["mod std;", items.replace("\n", " "), ""]
+    lines += [f"fn f{i}() {{ {b} }}" for i, b in enumerate(bodies)]
+    return "\n".join([*lines, "fn main() { " + " ".join(f"f{i}();" for i in range(len(bodies))) + " }", ""])
+
+
+def together(what, bodies, wanted, items=""):
+    """Every body has just the error that is wanted, given as a test of its message."""
+    found = errors(program(*bodies, items=items))
+    for i, (body, want) in enumerate(zip(bodies, wanted)):
+        expect(f"{what}: {body}", [want], found.pop(4 + i, []))
+    expect(f"{what}: other errors", {}, found)
+
+
+# A value for each type in the signatures of the builtins.
+VALUES = {
+    "number": "2", "i64": "1", "f64": "1.5", "bool": "true", "str": '"text"', "String": 'str_from("text")',
+    "Ptr": "null_ptr()", "Buffer<T>": "b", "T": "7", "[String; N]": '[str_from("a")]', "fn()": "|| { }",
+    "Thread": "spawn(|| { })", "Vec, array or text": "[1, 2]", "values, ...": "1",
+}
+
+
+def signatures():
+    """The builtins take and give what their signatures say."""
+    table = re.search(r"pub const BUILTINS: .*?\n\];", (SRC / "check.rs").read_text(), re.S).group()
+    rows = re.findall(r'\("(\w+)", "\((.*?)\)(?: -> (.*?))?"\),', table)
+    expect("rows of BUILTINS", table.count("\n    ("), len(rows))
+    right, wrong = [], []
+    for name, params, ret in rows:
+        takes = [p.split(": ")[-1] for p in re.split(r", (?=\w+: )", params)] if params else []
+        args = [VALUES[t] for t in takes]
+        if name == "format":
+            args[0] = '"{}"'
+        result = {"number": "i64", "T": "i64", "Buffer<T>": "Buffer<i64>"}.get(ret, ret)
+        start = "let mut b: Buffer<i64> = buffer_filled(2, 0); " if "b" in args else ""
+        call = f"{name}({', '.join(args)})"
+        if result == "Thread":
+            call = f"let t: Thread = {call}; join(t)"
+        elif result:
+            call = f"let r: {result} = {call}"
+        right.append(f"{start}{call};")
+        if "values" not in params:
+            wrong.append(f"{start}{name}({', '.join(args[1:] if args else ['1'])});")
+    expect("calls of the builtins", {}, errors(program(*right)))
+    found = errors(program(*wrong))
+    expect("calls with another number of arguments", [], [w for i, w in enumerate(wrong) if 4 + i not in found])
+
+
+# What each `on` of the table ELSEWHERE is used on.
+ON = {
+    "fn": ("", ""),
+    "String": ('let mut s = str_from("ab"); ', "s."),
+    "Vec": ("let mut v = std::vec::new(1, 0); v.push(1); ", "v."),
+    "array": ("let mut a = [1, 2]; ", "a."),
+    "Map": ("let mut m = std::map::new(); ", "m."),
+    "Set": ("let mut s = std::set::new(); ", "s."),
+    "Maybe": ("let m = std::result::Maybe::Yes(1); ", "m."),
+    "Result": ('let r: std::result::Result<i64, str> = std::result::Result::Ok(1); ', "r."),
+    "number": ("let n = 3; ", "n."),
+}
+# The advice for the first name of each row of ELSEWHERE, followed.
+FOLLOWED = {
+    "fn Some": "let x = std::result::Maybe::Yes(1);",
+    "fn None": "let x: std::result::Maybe<i64> = std::result::Maybe::No;",
+    "fn Ok": "let x: std::result::Result<i64, str> = std::result::Result::Ok(1);",
+    "fn Err": 'let x: std::result::Result<i64, str> = std::result::Result::Err("e");',
+    "fn String::new": "println(str_new());",
+    "fn String::from": 'println(str_from("text"));',
+    "fn Vec::with_capacity": "let mut v = std::vec::empty(); v.push(1);",
+    "fn HashMap::new": "let m = std::map::new(); println(m.len());",
+    "fn HashSet::new": "let s = std::set::new(); println(s.len());",
+    "fn Box::new": "let t = Tree::Node(Tree::Leaf(1), Tree::Leaf(2));",
+    "fn env::args": "for i in 1..arg_count() { println(arg(i)); }",
+    "fn env::var": 'println(env("HOME"));',
+    "fn process::exit": "fn main() -> i64 { return 3; }",
+    "fn fs::read_to_string": 'println(file_read("x"));',
+    "fn fs::write": 'file_write("x", "text");',
+    "fn fs::read_dir": 'for name in list_dir(".").lines() { println(name); }',
+    "fn io::stdin": "println(read_line(), stdin_read_all());",
+    "fn io::read_to_string": "println(stdin_read_all());",
+    "fn thread::spawn": 'let t = spawn(|| { println("a"); }); join(t);',
+    "fn thread::sleep": "sleep_ms(1);",
+    "fn Instant::now": "println(monotonic_ms());",
+    "fn cmp::max": "println(max(1, 2));",
+    "fn cmp::min": "println(min(1, 2));",
+    "fn panic": 'assert(false, "message");',
+    "fn assert_eq": 'assert(1 == 1, "message");',
+    "fn to_string": "println(int_to_str(1), float_to_str(1.5));",
+    "fn int": 'println(str_parse_int("1"), 1.5 as i64);',
+    "fn float": "println(1 as f64);",
+    "fn length": "println(len([1]));",
+    "fn substr": 'println(str_slice("abc", 0, 1));',
+    "fn range": "for i in 0..3 { println(i); }",
+    "String to_uppercase": "println(s.upper());",
+    "String to_lowercase": "println(s.lower());",
+    "String chars": "for i in 0..s.len() { println(s.byte(i)); }",
+    "String split_whitespace": 'for p in s.split(" ") { if p.len() > 0 { println(p); } }',
+    "String parse": "println(s.to_int(), s.try_to_int());",
+    "String is_empty": "println(s.len() == 0);",
+    "String substring": "println(s.slice(0, 1));",
+    "String length": "println(s.len());",
+    "String to_owned": "println(s.clone());",
+    "String push": 'str_push(s, "text");',
+    "String as_str": "println(str_len(s));",
+    "Vec iter": "for i in 0..len(v) { println(v[i]); } for x in v { println(x); }",
+    "array iter": "for i in 0..len(a) { println(a[i]); } for x in a { println(x); }",
+    "array push": "let mut v = std::vec::empty(); v.push(1);",
+    "Vec append": "v.push(2); let w = std::vec::new(1, 0); v.extend(&w);",
+    "Vec length": "println(v.len());",
+    "Vec swap": "let i = 0; let j = 0; let x = v[i]; v[i] = v[j]; v[j] = x;",
+    "Vec delete": "v.remove(0);",
+    "Vec with_capacity": "let mut w = std::vec::empty(); w.push(1);",
+    "Map contains_key": 'println(m.contains("k"));',
+    "Map get_or": 'println(m.get("k"));',
+    "Map entry": 'let key = "k"; m.insert(key, m.get(key) + 1);',
+    "Map put": 'm.insert("k", 1);',
+    "Map iter": "for i in 0..m.len() { println(m.key_at(i), m.value_at(i)); }",
+    "Map delete": 'm.remove("k");',
+    "Map length": "println(m.len());",
+    "Set add": 's.insert("k");',
+    "Set has": 'println(s.contains("k"));',
+    "Set iter": "for i in 0..s.len() { println(s.key_at(i)); }",
+    "Set delete": 's.remove("k");',
+    "Set length": "println(s.len());",
+    "Maybe is_some": "println(std::result::is_yes(&m));",
+    "Maybe is_none": "println(!std::result::is_yes(&m));",
+    "Maybe ok_or": 'let r = std::result::ok_or(m, "error");',
+    "Maybe unwrap": "match m { std::result::Maybe::Yes(x) => println(x), std::result::Maybe::No => println(0) }",
+    "Result is_ok": "println(std::result::is_ok(&r));",
+    "Result is_err": "println(!std::result::is_ok(&r));",
+    "Result map_err": "let q = std::result::map_err(r, |e: str| -> i64 { return str_len(e); });",
+    "Result unwrap": "match r { std::result::Result::Ok(x) => println(x), std::result::Result::Err(e) => println(e) }",
+    "number to_string": "println(int_to_str(n), float_to_str(1.5));",
+    "number powi": "println(pow(2.0, 3.0));",
+    "use collections::HashMap": "use std::map::Map; fn main() { let m = Map::new(); println(m.len()); }",
+    "use collections::HashSet": "use std::set::Set; fn main() { let s = Set::new(); println(s.len()); }",
+    "macro println": 'println(1, 2); println(format("{} is {}", [str_from("a"), str_from("b")]));',
+    "macro format": 'println(format("{} is {}", [str_from("a"), str_from("b")]));',
+    "macro vec": "let mut v = std::vec::empty(); v.push(1); let a = [1, 2, 3];",
+    "macro assert": 'assert(true, "message");',
+    "macro assert_eq": 'assert(1 == 1, "message");',
+    "macro panic": 'assert(false, "message");',
+}
+
+
+def other_languages():
+    """A name from elsewhere gets its advice, and what the advice says compiles."""
+    text = (SRC / "suggest.rs").read_text()
+    unquote = lambda s: json.loads(s)
+    shared = {n: unquote(v) for n, v in re.findall(r'^const ([A-Z_]+): &str = (".*");$', text, re.M)}
+    table = re.search(r"const ELSEWHERE: .*?\n\];", text, re.S).group()
+    rows = re.findall(r'^    \("(\w+)", &\[(.*?)\], (.*)\),$', table, re.M)
+    expect("rows of ELSEWHERE", table.count("\n    ("), len(rows))
+    paths, plain, followed, whole = [], [], [], []
+    for on, names, hint in rows:
+        names = re.findall(r'"(.*?)"', names)
+        hint = shared[hint] if hint in shared else unquote(hint)
+        row = f"{on} {names[0]}"
+        right = FOLLOWED.get(row)
+        if right is None:
+            failures.append(f"no example in FOLLOWED for the advice on {row}: {hint}")
+            continue
+        if "fn main" in right:
+            whole.append((row, right))
+        else:
+            followed.append(ON.get(on, ("", ""))[0] + right)
+        for name in names:
+            if on == "macro":
+                got = errors(program(f"{name}!(1);")).get(4)
+                expect(f"{name}!", [f"`{name}!` is a macro, and there are none; {hint}"], got)
+            elif on == "use":
+                got = errors(f"mod std;\nuse std::{name};\nfn main() {{ }}\n").get(2)
+                expect(f"use std::{name}", [f"unresolved import `std::{name}`; {hint}"], got)
+            elif "::" in name:
+                paths.append((f"let x = {name}(1);", f"unresolved path `{name}`; {hint}"))
+                paths.append((f"let x = std::{name}(1);", f"unresolved path `std::{name}`; {hint}"))
+            else:
+                start, of = ON[on]
+                kinds = {"String": "String", "Vec": "std::vec::Vec<i64>", "array": "[i64; 2]", "Map": "std::map::Map", "Set": "std::set::Set",
+                         "Maybe": "std::result::Maybe<i64>", "Result": "std::result::Result<i64, str>", "number": "i64"}
+                message = f"unknown function `{name}`" if on == "fn" else None
+                plain.append((f"{start}let x = {of}{name}(1);", message, name, kinds.get(on), hint))
+    for bodies in (paths[::2], paths[1::2]):
+        together("path", [b for b, _ in bodies], [m for _, m in bodies])
+    found = errors(program(*[p[0] for p in plain]))
+    for i, (body, message, name, kind, hint) in enumerate(plain):
+        wants = [message] if message else [f"type `{kind}` has no method `{name}`", f"type `{kind}` has no methods"]
+        expect(body, [True], [any(m == f"{w}; {hint}" for w in wants) for m in found.get(4 + i, [])])
+    expect("the advice", {}, errors(program(*followed, items="enum Tree { Leaf(i64), Node(Tree, Tree) }")))
+    for row, text in whole:
+        expect(f"the advice on {row}", {}, errors("mod std;\n" + text))
+    expect("examples without a row", [], sorted(set(FOLLOWED) - {f"{on} {re.findall(chr(34) + '(.*?)' + chr(34), ns)[0]}" for on, ns, _ in rows}))
+
+
+ITEMS = """
+struct Point { x: i64 } impl Point { fn norm(&self) -> i64 { return self.x; } fn moved(&self, by: i64) -> Point { return Point { x: self.x + by }; } }
+trait Shape { fn area(&self) -> i64; } impl Shape for Point { fn area(&self) -> i64 { return 0; } }
+fn compute_total(n: i64, scale: f64) -> i64 { return n; } fn largest<T>(v: &std::vec::Vec<T>, or: T) -> T { return or; }
+fn point() -> Point { return Point { x: 1 }; } fn fill(v: &mut std::vec::Vec<i64>) { v.push(1); }
+"""
+VEC = "let mut v = std::vec::new(1, 0); "
+
+
+def closest():
+    """The closest names, and nothing when none is close."""
+    cases = [
+        ("compute_totl(1, 2.0);", "unknown function `compute_totl`; did you mean `compute_total(n: i64, scale: f64) -> i64`?"),
+        ("largets(1);", "unknown function `largets`; did you mean `largest<T>(v: &std::vec::Vec<T>, or: T) -> T`?"),
+        ('str_lenght("a");', "unknown function `str_lenght`; did you mean `str_len(s: str) -> i64`?"),
+        ('eprintln("a");', "unknown function `eprintln`; did you mean `println(values, ...)`?"),
+        ("let twice = |x: i64| -> i64 { return 2 * x; }; twize(1);", "unknown function `twize`; did you mean `twice(i64) -> i64`?"),
+        ("qqq(1);", "unknown function `qqq`"),
+        (VEC + "v.psuh(1);", "type `std::vec::Vec<i64>` has no method `psuh`; did you mean `push(x: i64)`?"),
+        (VEC + "v.qqq();", "type `std::vec::Vec<i64>` has no method `qqq`"),
+        (VEC + "push(v, 1);", "unknown function `push`; it is a method: `v.push(x: i64)`"),
+        ('str_from("a").trimm();', "type `String` has no method `trimm`; did you mean `trim() -> String`?"),
+        ('str_from("a").start_with("a");', "type `String` has no method `start_with`; did you mean `starts_with(prefix: str) -> bool`?"),
+        ("point().nrom();", "type `Point` has no method `nrom`; did you mean `norm() -> i64`?"),
+        ("point().qqq();", "type `Point` has no method `qqq`; it has `area() -> i64`, `moved(by: i64) -> Point`, `norm() -> i64`"),
+        ("let n = 0 - 5; n.abs();", "type `i64` has no methods; write `abs(n)`"),
+        ('let n = str_from("5").to_int().unwrap();', "type `i64` has no methods; leave out the `unwrap`: the value is `i64` already"),
+    ]
+    together("closest", *zip(*cases), items=ITEMS)
+    cases = [
+        ("std::vec::emty();", "unresolved path `std::vec::emty`; did you mean `std::vec::empty<T>() -> Vec<T>`?"),
+        ('std::path::basenam("a");', "unresolved path `std::path::basenam`; did you mean `std::path::basename(p: &String) -> String`?"),
+        ("let v = Vec::new();", "unresolved path `Vec::new`; add `use std::vec::Vec;`"),
+        ("println(i64::MAX);", "unresolved path `i64::MAX`; write `9223372036854775807`"),
+        ("println(u8::MIN);", "unresolved path `u8::MIN`; write `0`"),
+    ]
+    together("path", *zip(*cases))
+    expect("without std", ["unresolved path `Vec::new`; add `use std::vec::Vec;`, and `mod std;` to the file with `main`"],
+           errors("fn main() {\n let v = Vec::new();\n}\n").get(2))
+    expect("several names", ["a path ends in one name; write `use std::result::NAME;` for each"],
+           errors("mod std;\nuse std::result::{Maybe, Result};\nfn main() { }\n").get(2))
+
+
+def places():
+    """Uses of one collection that disagree: the message has both places."""
+    v = "let mut v = std::vec::empty();"
+    def became(name, kind, line, col):
+        return f"; `{name}` became a `{kind}` at line {line}, column {col}"
+    cases = [
+        (v + "\nv.push(1);\nv.push(\"a\");", 3,
+         "argument 1 of `std::vec::Vec<i64>::push`: expected `i64`, found `str`; use `str_parse_int(...)`" + became("v", "std::vec::Vec<i64>", 4, 8)),
+        (v + "\nv.push(true);\nfill(&mut v);", 3,
+         "argument 1 of `fill`: expected `std::vec::Vec<i64>`, found `std::vec::Vec<bool>`" + became("v", "std::vec::Vec<bool>", 4, 8)),
+        (v + "\nfill(&mut v);\nlet s: String = v[0];", 3,
+         "`let s`: expected `String`, found `i64`; use `int_to_str(...)`" + became("v", "std::vec::Vec<i64>", 4, 11)),
+        (v + "\nv.push(1);\nif v[0] == \"a\" { }", 3,
+         "cannot compare `i64` with `str`" + became("v", "std::vec::Vec<i64>", 4, 8)),
+        ("let mut m = std::result::Maybe::No;\nm = std::result::Maybe::Yes(1);\nm = std::result::Maybe::Yes(\"a\");", 3,
+         "payload 1 of `std::result::Maybe<i64>::Yes`: expected `i64`, found `str`; use `str_parse_int(...)`" + became("m", "std::result::Maybe<i64>", 4, 29)),
+    ]
+    for text, line, want in cases:
+        got = errors("mod std; fn fill(v: &mut std::vec::Vec<i64>) { }\nfn main() {\n" + text + "\n}\n")
+        expect(text, {line + 2: [want]}, got)
+
+
+def templates():
+    """`println("{} is {}", 1, 2)` shows the `format` it stands for, which compiles."""
+    start = 'let n: u8 = 5; let s = str_from("s"); let t: f32 = 1.5; '
+    cases = [
+        ('println("{} is {}", 1, "x")', 'println(format("{} is {}", [int_to_str(1), str_from("x")]))'),
+        ('print("{}\\n", s)', 'print(format("{}\\n", [s.clone()]))'),
+        ('println("{} {}", n, t)', 'println(format("{} {}", [int_to_str(n as i64), float_to_str(t as f64)]))'),
+        ('println("{}", 2.5, 3)', 'println(format("{}", [float_to_str(2.5)]), 3)'),
+        ('println("{}", 1 < 2)', 'println(format("{}", [str_from(if 1 < 2 { "true" } else { "false" })]))'),
+    ]
+    say = "`{}` prints this as it is, with the `{{}}`, and the values after it; write `{}`"
+    together("template", [start + a + ";" for a, _ in cases], [say.format(a.split("(")[0], b) for a, b in cases])
+    fine = ['println("{}")', 'println("{{}}", 1)', 'println("{", 1, "}")', 'println(1, "{}", 2)', 'println("{ }", 1)']
+    expect("not a template", {}, errors(program(*[start + b + ";" for _, b in cases], *[a + ";" for a in fine])))
+
+
+def main():
+    for check in (signatures, other_languages, closest, places, templates):
+        check()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        main()
+    for f in failures:
+        print("FAIL (names) " + f)
+    print(f"names: {checks - len(failures)} of {checks} checks passed")
+    sys.exit(bool(failures))

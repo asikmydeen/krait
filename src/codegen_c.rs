@@ -163,6 +163,7 @@ impl TypeRegistry {
             }
             // Monomorphization runs before code generation; reaching here is a bug.
             Type::Param(n) => format!("krait_param_{}", mangle(n)),
+            Type::Open(n) => format!("krait_open_{}", n),
             Type::App(base, args) if base == "Buffer" && args.len() == 1 => {
                 let ec = self.stored_ctype(&args[0]);
                 let name = format!("krait_buf_{}", mangle(&args[0].to_string()));

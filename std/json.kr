@@ -4,7 +4,7 @@
 //   json.escape("a\"b")         -> a\"b
 //   json.quote("hi")            -> "hi"
 //   json.object(keys, values)   -> {"k":"v","n":"1"}
-//   let o = json.parse(text);   -> o.get(&key), o.len(), ...
+//   let o = json.parse(text);   -> o.get("k"), o.len(), ...
 //
 // Not supported: nested objects/arrays, booleans/null (they parse as text),
 // unicode escapes beyond copying them through unchanged.
@@ -19,7 +19,7 @@ impl JsonObject {
         return self.keys.len();
     }
 
-    fn contains(&self, key: &String) -> bool {
+    fn contains(&self, key: str) -> bool {
         let mut i = 0;
         while i < self.len() {
             if str_eq(self.keys[i], key) {
@@ -30,7 +30,7 @@ impl JsonObject {
         return false;
     }
 
-    fn get(&self, key: &String) -> String {
+    fn get(&self, key: str) -> String {
         let mut i = 0;
         while i < self.len() {
             if str_eq(self.keys[i], key) {

@@ -57,7 +57,8 @@ fn div(a: i64, b: i64) -> i64
     a / b
 }
 
-// Type arguments are inferred: `choose(true, 3, 4)`, or `choose<i64>(...)`.
+// Type arguments come from the arguments, the context or a later use:
+// `choose(true, 3, 4)`, or `choose<i64>(...)`.
 fn choose<T>(first: bool, a: T, b: T) -> T {
     if first { a } else { b }
 }
@@ -175,7 +176,8 @@ character is a run-time error.
 
 ## Standard library
 
-    std::vec     new; push pop get set len first last extend reverse sort contains
+    std::vec     Vec::new() new; push pop remove get set len first last extend reverse
+                 sort contains
                  (i64 only: index_of map filter fold sum min max each)
     std::map     new; insert get contains remove len keys values      String -> i64, hashed
     std::set     new; insert contains remove len key_at               String

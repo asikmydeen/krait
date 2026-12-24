@@ -23,7 +23,7 @@ pub type Inferred = HashMap<(String, Span), Vec<Type>>;
 /// The shape of a generic function, struct or enum, for inference.
 #[derive(Clone)]
 pub enum Generic {
-    Fn(Vec<Type>, Type),
+    Fn(Vec<(String, Type)>, Type),
     Struct(Vec<(String, Type)>),
     Enum(Vec<(String, Vec<Type>)>),
 }
@@ -43,6 +43,11 @@ pub struct TraitRegistry {
     pub inferred: Inferred,
     /// Newly inferred by the last check.
     pub found: std::cell::RefCell<Inferred>,
+    /// The same, from integer literals alone. Anything else that is found may still
+    /// ask for another number type, so these wait for a round without it.
+    pub literals: std::cell::RefCell<Inferred>,
+    /// For type arguments a later use decided, that use.
+    pub decided: std::cell::RefCell<HashMap<(String, Span), Span>>,
     /// Method calls (by address) that are calls of a string builtin.
     pub string_methods: std::cell::RefCell<HashMap<usize, &'static str>>,
 }
@@ -112,7 +117,7 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
 
     for (name, f) in &generic {
         let params = f.type_params.iter().map(|(n, _)| n.clone()).collect();
-        let shape = Generic::Fn(f.params.iter().map(|(_, t)| t.clone()).collect(), f.ret.clone());
+        let shape = Generic::Fn(f.params.clone(), f.ret.clone());
         traits.generics.insert(name.clone(), (params, shape));
     }
     for (name, s) in &generic_structs {
@@ -311,6 +316,18 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
                         })
                         .collect();
                     if !params.is_empty() {
+                        if trait_name.is_none() {
+                            // Without `self` it is called by its path, like `Vec::new()`,
+                            // so it is a generic function.
+                            let is_method = |m: &FnDecl| m.params.first().is_some_and(|(n, _)| n == "self");
+                            let (own, free) = ms.into_iter().partition(is_method);
+                            ms = own;
+                            methods.extend(free.into_iter().map(|mut f: FnDecl| {
+                                f.name = format!("{}::{}", base, f.name);
+                                f.type_params = params.iter().map(|p| (p.clone(), Vec::new())).collect();
+                                Item::Fn(f)
+                            }));
+                        }
                         registry.templates.push(ImplTemplate {
                             base: base.clone(),
                             params,
@@ -867,7 +884,7 @@ impl<'a> Mono<'a> {
                 let mut ok = true;
                 // A variant of a generic enum: Maybe::Yes<i64>(x)
                 if let Some((enum_base, variant)) = base.rsplit_once("::") {
-                    if self.generic_enums.contains_key(enum_base) {
+                    if self.generic_enums.contains_key(enum_base) && !self.generic.contains_key(&base) {
                         let spec = format!("{}<{}>::{}", enum_base, ts.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", "), variant);
                         if self.struct_generated.insert(format!("{}<{}>", enum_base, ts.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", "))) {
                             self.enum_worklist.push((enum_base.to_string(), ts.clone()));

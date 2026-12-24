@@ -1,0 +1,74 @@
+// `Vec::new()` and its like, next to the functions they stand for.
+mod std;
+use std::vec::Vec;
+use std::map::Map;
+use std::set::Set;
+
+struct Stack<T> {
+    items: Vec<T>,
+    pushed: i64,
+}
+
+impl<T> Stack<T> {
+    fn new() -> Stack<T> {
+        return Stack { items: Vec::new(), pushed: 0 };
+    }
+
+    fn of(first: T) -> Stack<T> {
+        let mut s = Stack::new();
+        s.push(first);
+        return s;
+    }
+
+    fn push(&mut self, x: T) {
+        self.items.push(x);
+        self.pushed += 1;
+    }
+}
+
+struct Pair<A, B> {
+    a: A,
+    b: B,
+}
+
+impl<A, B> Pair<A, B> {
+    fn make(a: A, b: B) -> Pair<A, B> {
+        return Pair { a: a, b: b };
+    }
+
+    fn turned(&self) -> Pair<B, A> {
+        return Pair::make(self.b, self.a);
+    }
+}
+
+fn numbers() -> Vec<i64> {
+    return Vec::new();
+}
+
+fn main() {
+    let mut v = Vec::new();
+    v.push(str_from("one"));
+    println(v[0], v.capacity());
+
+    let w: Vec<u8> = Vec::new();
+    println(w.len(), numbers().len(), std::vec::Vec::new<bool>().len());
+
+    // The one with a capacity stays.
+    let x = std::vec::new(3, 0.5);
+    println(x.len(), x.capacity());
+
+    let mut m = Map::new();
+    m.insert("k", 7);
+    println(m.get("k"), std::map::new().len());
+    let mut s = Set::new();
+    s.insert("k");
+    println(s.contains("k"), std::set::new().len());
+
+    // The same for the generic types of a program.
+    let mut open = Stack::new();
+    open.push(2.5);
+    println(open.items[0], open.pushed);
+    println(Stack::of("text").items[0], Stack::new<i64>().pushed);
+    let p = Pair::make(1, "b").turned();
+    println(p.a, p.b);
+}
