@@ -1,0 +1,68 @@
+// None of the asserts here holds on every run, or it says something that cannot be
+// known. `krait contracts` must show every one of them as checked at run time.
+enum Tree { Leaf, Node(Tree, i64, Tree) }
+struct Pair { t: Tree, n: i64 }
+
+fn size(t: &Tree) -> i64 { match t { Tree::Leaf => 0, Tree::Node(l, v, r) => size(&l) + 1 + size(&r) } }
+// Wrong for a leaf, which only a run finds out.
+fn some(t: &Tree) -> i64 ensures { result > 0 } { match t { Tree::Leaf => 0, Tree::Node(l, v, r) => 1 } }
+fn both(t: &Tree) -> bool { size(&t) > 5 && some(&t) > 3 }
+fn other(t: &Tree, k: i64) -> i64 { if k > 0 { some(&t) } else { 0 - 1 } }
+fn pick(k: i64) -> i64 { if k > 0 { 1 } else { 2 } }
+fn sign(k: i64) -> i64 { match k { 0 => 0, 1 => 1, _ => 5 } }
+fn root(t: &Tree) -> i64 { match t { Tree::Leaf => 0, Tree::Node(l, v, r) => v } }
+fn either(t: &Tree) -> bool { size(&t) > 5 || root(&t) == 1 }
+fn endless(t: &Tree) -> i64 { endless(&t) + 1 }
+fn round(t: &Tree) -> i64 { match t { Tree::Leaf => 0, Tree::Node(l, v, r) => round(&t) + 1 } }
+fn cut(p: &mut Pair) { p.t = Tree::Leaf; }
+fn off(t: &mut Tree) { t = Tree::Leaf; }
+
+// The right side of `&&` does not run.
+fn a1(k: i64) { let t = Tree::Leaf; assert(both(&t), "no"); }
+// Nor does one side of an `if`.
+fn a2(k: i64) { let t = Tree::Leaf; assert(other(&t, k) == 7, "no"); }
+fn a3(k: i64) { assert(pick(k) == 1, "no"); }
+fn a4(k: i64) { assert(pick(k) == 2, "no"); }
+fn a5(k: i64) { assert(sign(k) == 5, "no"); }
+fn a6(t: Tree) { assert(either(&t), "no"); }
+fn a7(t: Tree, u: Tree) { assert(size(&t) == size(&u), "no"); }
+fn a8(t: Tree) { assert(size(&t) == size(&Tree::Leaf), "no"); }
+// The size could be a number no `i64` holds, for all the checker knows.
+fn a9(t: Tree) { assert(size(&t) >= 0, "true, but not known"); }
+fn b1(t: Tree) { let mut p = Pair { t: t.clone(), n: 1 }; cut(&mut p); assert(size(&p.t) == size(&t), "no"); }
+fn b2(t: Tree) { let mut p = Pair { t: t.clone(), n: 1 }; off(&mut p.t); assert(size(&p.t) == size(&t), "no"); }
+fn b3(t: Tree) { let mut p = Pair { t: t.clone(), n: 1 }; p.t = Tree::Leaf; assert(size(&p.t) == size(&t), "no"); }
+fn b4(t: Tree) { let mut u = t.clone(); off(&mut u); assert(size(&u) == size(&t), "no"); }
+fn b5(t: Tree) { let mut u = t.clone(); let r = &mut u; r = Tree::Leaf; assert(size(&t) == size(&u), "no"); }
+fn b6(t: Tree, k: i64) {
+    let mut u = t.clone();
+    let mut i = 0;
+    while i < k { u = Tree::Node(u, 1, Tree::Leaf); i = i + 1; }
+    assert(size(&u) == size(&t), "no");
+}
+fn b7(t: Tree, k: i64) {
+    let u = if k > 0 { t.clone() } else { Tree::Leaf };
+    assert(size(&u) == size(&t), "no");
+}
+fn b8(t: Tree) {
+    let u = match t.clone() { Tree::Leaf => Tree::Node(Tree::Leaf, 1, Tree::Leaf), _ => Tree::Leaf };
+    assert(size(&u) == 0, "no");
+}
+fn b9(t: Tree) {
+    let v = match t.clone() { Tree::Node(l, v, r) => v, _ => 0 };
+    match t.clone() { Tree::Leaf => { assert(root(&t) == 1, "no"); } _ => { assert(root(&t) == 1, "no"); } }
+}
+// These have no value to speak of: their recursion need not end.
+fn c1(t: Tree) { let u = t.clone(); if size(&u) > 3 { assert(endless(&t) == 0, "no"); } }
+fn c2(t: Tree) { assert(size(&t) > 3 || round(&t) == round(&t) + 1, "no"); }
+fn c3(a: Tree, b: Tree) { assert(max(size(&a), size(&b)) == size(&a), "no"); }
+fn c4(a: Tree, b: Tree) { assert(min(size(&a), size(&b)) == size(&a), "no"); }
+// What `far` ensures is known only where it runs, not on a side that may not.
+fn far(t: &Tree) -> i64 ensures { result > 0 } { size(&t) - 3 }
+fn maybe(t: &Tree, k: i64) -> bool { k > 0 && far(&t) > 0 }
+fn way(t: &Tree, k: i64) -> i64 { if k > 0 { far(&t) } else { 0 - 1 } }
+fn d1(t: Tree, k: i64) { assert(maybe(&t, k) || size(&t) > 3, "no"); }
+fn d2(t: Tree, k: i64) { assert(way(&t, k) < 0 - 5 || size(&t) > 3, "no"); }
+fn d3(t: Tree) { if either(&t) { assert(size(&t) > 5, "no"); } }
+fn d4(t: Tree) { if either(&t) { assert(root(&t) == 1, "no"); } }
+fn main() {}

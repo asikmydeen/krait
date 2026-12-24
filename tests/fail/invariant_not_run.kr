@@ -1,0 +1,13 @@
+// Nothing evaluates an invariant, so what `far` ensures is not known in it.
+enum Tree { Leaf, Node(Tree, i64, Tree) }
+fn size(t: &Tree) -> i64 { match t { Tree::Leaf => 0, Tree::Node(l, v, r) => size(&l) + 1 + size(&r) } }
+fn far(t: &Tree) -> i64 ensures { result > 0 } { size(&t) - 3 }
+fn main() {
+    let t = Tree::Leaf;
+    let u = t.clone();
+    let mut i = 0;
+    while i < 3 invariant { far(&u) > 0 } {
+        i = i + 1;
+    }
+    println(i);
+}

@@ -10,8 +10,9 @@ compile error where that can be seen, and else a run-time error.
 ## What the prover does
 
 It follows ranges of integers and linear facts such as `lo <= hi`. It does not
-know what is in a `Vec`, does no induction, and learns about a call only what the
-callee's `ensures` says. If `z3` is installed it is asked about the rest.
+know what is in a `Vec`, and learns about most calls only what the callee's `ensures`
+says. Pure functions over enums and structs are followed into their definition, see
+"What a tree contains". If `z3` is installed it is asked about the rest.
 
 `krait proofs f.kr` shows what each proof rests on, down to index and overflow checks
 that are left out. If something you expect to be proved is `[unproved]`, look at which
@@ -61,6 +62,41 @@ fn main() {
     println(count_up(3));
 }
 ```
+
+What a tree contains: write it as a function that takes the enum apart with `match`,
+without loops or assignments, and use it in clauses. The `ensures` of the recursive
+call is what the induction rests on:
+
+```krait proved
+enum List { End, Item(i64, List) }
+
+fn length(l: &List) -> i64
+    ensures { result >= 0 }
+{
+    match l {
+        List::End => 0,
+        List::Item(x, rest) => 1 + length(&rest),
+    }
+}
+
+fn join(a: List, b: List) -> List
+    ensures { length(&result) == length(&a) + length(&b) }
+{
+    match a {
+        List::End => b,
+        List::Item(x, rest) => List::Item(x, join(rest, b)),
+    }
+}
+
+fn main() {
+    println(length(&join(List::Item(1, List::End), List::Item(2, List::End))));
+}
+```
+
+If a proof needs a fact that takes an induction of its own, make that fact the
+`ensures` of a small recursive function, and call it where the fact is needed. A
+clause is still evaluated in every run, so one that goes through a whole tree costs
+time in each call: `--no-check` leaves clauses out, but bounds and overflow checks too.
 
 Not proved, but still checked in every run: products of variables, the contents
 of a `Vec`, and sums over a loop.

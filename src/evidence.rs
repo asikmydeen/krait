@@ -111,7 +111,7 @@ impl Finder {
         }
         // Facts without a symbol are contradictions.
         rows.extend(view.facts.iter().enumerate().filter_map(|(i, f)| match &f.claim {
-            Claim::AtMost(sum) if sum.is_int() => Some(Row::new(sum.clone(), Some(Use::Fact(i)))),
+            Claim::AtMost(sum) if sum.is_int() && sum.constant > 0 => Some(Row::new(sum.clone(), Some(Use::Fact(i)))),
             _ => None,
         }));
         rows
@@ -129,11 +129,12 @@ impl Finder {
                 return Err(rows.swap_remove(i));
             }
             // Next the symbol that makes the fewest new rows.
-            let cost = |s: Sym| {
-                let up = rows.iter().filter(|r| r.factor(s) > 0).count();
-                let down = rows.iter().filter(|r| r.factor(s) < 0).count();
-                (up * down) as i64 - (up + down) as i64
-            };
+            let mut signs: HashMap<Sym, (i64, i64)> = HashMap::new();
+            for (s, k) in rows.iter().flat_map(|r| &r.sum.terms) {
+                let n = signs.entry(*s).or_default();
+                if *k > 0 { n.0 += 1 } else { n.1 += 1 }
+            }
+            let cost = |s: Sym| signs.get(&s).map_or(0, |(up, down)| up * down - (up + down));
             let Some((at, _)) = syms.iter().enumerate().min_by_key(|(_, s)| cost(**s)) else { return Ok(rows) };
             let s = syms.swap_remove(at);
             let (with, mut rest): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(|r| r.factor(s) != 0);
@@ -455,12 +456,10 @@ fn write_claim(c: &Claim) -> Json {
 /// A part of an obligation, with all that is needed to check it alone.
 fn write_part(p: &Part, root: &str) -> Json {
     let symbols = p.symbols.iter().map(|(i, s)| {
-        Json::obj(vec![
-            ("id", number(*i as i128)),
-            ("name", Json::str(s.name.clone())),
-            ("low", number(s.lo)),
-            ("high", number(s.hi)),
-        ])
+        let mut o = vec![("id", number(*i as i128)), ("name", Json::str(s.name.clone()))];
+        o.extend((s.lo != crate::proof::NO_LOW).then(|| ("low", number(s.lo))));
+        o.extend((s.hi != crate::proof::NO_HIGH).then(|| ("high", number(s.hi))));
+        Json::obj(o)
     });
     let facts = p.facts.iter().map(|(i, f)| {
         let mut o = vec![("id", number(*i as i128)), ("claim", write_claim(&f.claim)), ("because", Json::str(f.why))];
@@ -519,9 +518,10 @@ fn again<'a>(
     f: &'a FnDecl,
     fns: &'a HashMap<String, &'a FnDecl>,
     checked: &'a Checked,
+    logic: &'a std::collections::HashSet<String>,
     evidence: &mut dyn Evidence,
 ) -> Option<(Vec<Obligation<'a>>, usize)> {
-    let known = crate::proof::Program { fns, consts: &checked.consts, structs: &checked.structs };
+    let known = crate::proof::Program { fns, consts: &checked.consts, structs: &checked.structs, enums: &checked.enums, logic };
     Some(crate::proof::check(f, known, &checked.analysis.get(&f.name)?.0, evidence, true))
 }
 
@@ -537,11 +537,12 @@ fn declarations(program: &Program) -> HashMap<String, &FnDecl> {
 /// needs to go through it again.
 pub fn collect(program: &Program, checked: &Checked, root: &str) -> Json {
     let fns = declarations(program);
+    let logic = crate::logic::functions(&fns, &checked.structs, &checked.enums);
     let mut out = Vec::new();
     for f in functions(program) {
         let Some(analysis) = checked.analysis.get(&f.name) else { continue };
         let mut recorder = Recorder { from: Finder { guesses: analysis.1.clone() }, answers: Vec::new() };
-        let Some((list, _)) = again(f, &fns, checked, &mut recorder) else { continue };
+        let Some((list, _)) = again(f, &fns, checked, &logic, &mut recorder) else { continue };
         if list.is_empty() {
             continue;
         }
@@ -574,12 +575,13 @@ pub fn verify(program: &Program, checked: &Checked, file: &Json) -> Result<usize
     }
     let entries = file.get("functions").and_then(list).unwrap_or(&[]);
     let fns = declarations(program);
+    let logic = crate::logic::functions(&fns, &checked.structs, &checked.enums);
     let (mut held, mut wrong, mut used) = (0, Vec::new(), 0);
     for f in functions(program) {
         let entry = entries.iter().find(|e| e.get("function").and_then(Json::as_str) == Some(&f.name));
         let answers = entry.and_then(|e| e.get("answers")).and_then(list).unwrap_or(&[]);
         let mut replay = Replay { answers: answers.iter() };
-        let Some((found, refused)) = again(f, &fns, checked, &mut replay) else { continue };
+        let Some((found, refused)) = again(f, &fns, checked, &logic, &mut replay) else { continue };
         used += entry.is_some() as usize;
         if refused > 0 {
             wrong.push(format!("`{}`: {} proofs do not hold", f.name, refused));

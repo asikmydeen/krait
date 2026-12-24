@@ -1,0 +1,58 @@
+// Claims about what a tree contains are proved by following the functions they use.
+enum Tree { Leaf, Node(Tree, i64, Tree) }
+struct Pair { a: Tree, n: i64 }
+fn size(t: &Tree) -> i64 { match t { Tree::Leaf => 0, Tree::Node(l, v, r) => size(&l) + 1 + size(&r) } }
+fn height(t: &Tree) -> i64 { match t { Tree::Leaf => 0, Tree::Node(l, v, r) => 1 + max(height(&l), height(&r)) } }
+fn mirror(t: &Tree) -> Tree
+    ensures { size(&result) == size(&t) }
+    ensures { height(&result) == height(&t) }
+{ match t { Tree::Leaf => Tree::Leaf, Tree::Node(l, v, r) => Tree::Node(mirror(&r), v, mirror(&l)) } }
+fn grow(t: Tree, x: i64) -> Tree
+    ensures { size(&result) == size(&t) + 1 }
+{ match t { Tree::Leaf => Tree::Node(Tree::Leaf, x, Tree::Leaf), Tree::Node(l, v, r) => { if x < v { return Tree::Node(grow(l, x), v, r); } Tree::Node(l, v, grow(r, x)) } } }
+fn count(t: &Tree) -> i64 ensures { result == size(&t) } ensures { result >= 0 } {
+    match t { Tree::Leaf => { return 0; } Tree::Node(l, v, r) => { let a = count(&l); let b = count(&r); return a + b + 1; } }
+}
+fn pack(t: Tree) -> Pair ensures { result.n == size(&result.a) } { let n = count(&t); Pair { a: t, n: n } }
+fn many(n: i64) -> Tree requires { n >= 0 } ensures { size(&result) == n } {
+    let mut t = Tree::Leaf; let mut i = 0;
+    while i < n invariant { size(&t) == i } invariant { i <= n } { t = grow(t, i * 7 % 11); i = i + 1; }
+    t
+}
+fn sorted(t: &Tree, lo: i64, hi: i64) -> bool {
+    match t {
+        Tree::Leaf => true,
+        Tree::Node(l, v, r) => lo <= v && v <= hi && sorted(&l, lo, v) && sorted(&r, v, hi),
+    }
+}
+fn has(t: &Tree, x: i64) -> bool {
+    match t {
+        Tree::Leaf => false,
+        Tree::Node(l, v, r) => v == x || has(&l, x) || has(&r, x),
+    }
+}
+fn insert(t: Tree, x: i64, lo: i64, hi: i64) -> Tree
+    requires { sorted(&t, lo, hi) && lo <= x && x <= hi }
+    ensures { sorted(&result, lo, hi) }
+    ensures { has(&result, x) }
+{
+    match t {
+        Tree::Leaf => Tree::Node(Tree::Leaf, x, Tree::Leaf),
+        Tree::Node(l, v, r) => if x < v {
+            Tree::Node(insert(l, x, lo, v), v, r)
+        } else {
+            if x > v { Tree::Node(l, v, insert(r, x, v, hi)) } else { Tree::Node(l, v, r) }
+        },
+    }
+}
+fn main() {
+    let full = many(10);
+    println(size(&mirror(&full)), pack(full).n);
+    let mut t = Tree::Leaf;
+    let mut i = 0;
+    while i < 10 invariant { sorted(&t, 0, 9) } {
+        t = insert(t, i * 7 % 10, 0, 9);
+        i = i + 1;
+    }
+    println(size(&t), sorted(&t, 0, 9), has(&t, 3), has(&t, 11));
+}

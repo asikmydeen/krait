@@ -678,6 +678,38 @@ fn f(x: i64) -> i64
   which array bounds and overflow checks are left out. `krait proofs file.kr` shows
   each obligation, its stable ID and what its proof rests on, and can write and
   re-check evidence (TRUST.md, "How a proof is checked").
+- Clauses about what data contains are proved by following the functions they use:
+
+  ```krait
+  enum Tree { Leaf, Node(Tree, i64, Tree) }
+
+  fn sorted(t: &Tree, lo: i64, hi: i64) -> bool {
+      match t {
+          Tree::Leaf => true,
+          Tree::Node(l, v, r) => lo <= v && v <= hi && sorted(&l, lo, v) && sorted(&r, v, hi),
+      }
+  }
+
+  fn insert(t: Tree, x: i64, lo: i64, hi: i64) -> Tree
+      requires { sorted(&t, lo, hi) && lo <= x && x <= hi }
+      ensures { sorted(&result, lo, hi) }       // proved
+  { ... }
+  ```
+
+  This works for functions like `sorted`: no loops, assignments or effects;
+  parameters and result of integers, `bool`, tuples, structs and enums (also by
+  `&`); `+ - *`, comparisons, `min`, `max`, `abs`, `if`, `match` and other such
+  functions. If one gets back to itself, it has to take one value apart in every
+  call, as in [LAWS.md](LAWS.md). A claim about all of a tree is written as such a
+  function; there are no quantifiers. The compiler replaces a call by what the
+  definition says as soon as the `match` or `if` in it is decided. Induction comes
+  from the `ensures` of the recursive call. What it does not find by itself is a
+  second induction, such as "sorted between 1 and 5 is also sorted between 0 and
+  9": state it as the `ensures` of a function that is called where it is needed.
+  Give the function `ensures { result >= 0 }` when a proof needs that, too.
+- "Proved" means that a clause is true whenever its evaluation comes to an end. It is
+  still evaluated in checked builds, and may itself stop with an overflow, or use up
+  the stack for very deep data.
 - `krait check --require-proved` (also `krait build --require-proved`) turns
   any `ensures` clause or call obligation that is only `runtime-checked` into
   a compile error with code `E_UNPROVED_CONTRACT`.

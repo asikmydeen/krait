@@ -5,6 +5,7 @@ mod agent;
 mod compute;
 mod split;
 mod laws;
+mod logic;
 mod lock;
 mod audit;
 mod bind;

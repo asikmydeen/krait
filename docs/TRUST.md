@@ -17,7 +17,7 @@ than a machine-checked proof, and it is the honest description.
 | The Krait compiler (front end, checker, C backend) | It is not verified | It is small, has no dependencies, and every backend output is diffed against the interpreter by `tests/run.sh` |
 | The C compiler and libc | All native binaries are C | Standard toolchains; `-fwrapv` in fast mode so signed overflow stays defined |
 | The interpreter (`krait run --interp`) | It defines the language's meaning | It is the reference for the C backend; the two must agree byte for byte |
-| The proof checker (`src/proof.rs`) | It decides which checks are removed and what is called proved | About 1,500 lines that search for nothing: see "How a proof is checked" |
+| The proof checker (`src/proof.rs`, `src/logic.rs`) | It decides which checks are removed and what is called proved | About 2,300 lines: see "How a proof is checked" |
 | z3 or cvc5, if installed | A contract or invariant that only the solver proves is marked `smt`, and has no evidence | Never used to leave out a bounds or overflow check directly; not needed |
 | `krait audit` (`src/audit.rs`) | `--no-traps` and `--allow-effects` rest on it | It reads the generated C and reports what it does not know; `tests/audit_check.py` checks that every run-time error the tests hit was listed |
 | Contract checks at run time | They are the default assurance for `ensures` not proved statically | `krait contracts` reports which clauses are proved and which run |
@@ -83,6 +83,19 @@ round of a loop, is offered from outside too and has to be proved on each way in
 Without an accepted proof the check stays in the program, and an invariant is an
 error.
 
+Claims about data use the definitions of functions. A call `size(&t)` in a program
+or clause stands for one number, the same for the same tree. When it is known that
+`t` is `Node(l, v, r)`, the definition gives `size(t) = size(l) + 1 + size(r)`, which
+is then a fact like others. For this the function must have a value for every
+argument and depend on nothing else: `src/logic.rs` accepts functions without
+effects, loops or assignments whose recursion takes a value apart. Numbers have no
+limits in these values. A run of the function gives the same number or stops, so
+what is proved is that a clause is true *if its evaluation ends*. For a clause that
+is evaluated, the checker may also use that the calls in it came back, and with
+that what those functions ensure; not for an invariant, which nothing evaluates.
+The steps from a definition to a fact are part of the checker and trusted; the
+evidence file shows their results as facts "from the definition".
+
 `krait proofs f.kr` lists every obligation this checker knows, with a stable ID and
 the facts its proof uses. `-o evidence.json` writes them to a file, which can be
 checked in two ways:
@@ -105,7 +118,8 @@ What this does not cover:
 How it is tested: unit tests try random proofs and compare each accepted one with all
 values of its variables. `tests/proof_fuzz.py` runs random programs with every check
 in place, half of them with wrong facts on offer, and changes numbers in evidence
-files. The programs in `tests/proofs_must_trap.kr` have to stop. To see that these
+files. `tests/data_fuzz.py` does the same for claims about trees: random functions, and
+random code that builds, changes and copies trees. The programs in `tests/proofs_must_trap.kr` have to stop. To see that these
 notice mistakes, the checker was broken on purpose in many places.
 
 ## Compared with Rattle

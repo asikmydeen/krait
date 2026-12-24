@@ -18,6 +18,7 @@ krait/
     check.rs            type checker, ownership/move checker, borrow checker, contracts
     range.rs            interval analysis + linear prover: finds facts and contract proofs
     proof.rs            the proof checker: derives obligations, accepts or refuses proofs
+    logic.rs            which functions its proofs may unfold
     evidence.rs         finds proofs for the checker; reads, writes and prints evidence
     share.rs            what a thread or parallel loop only reads
     interp.rs           tree-walking interpreter (reference semantics)
@@ -470,6 +471,8 @@ check elimination; LSP session; `krait bind`; `krait doc`; `--json`
 diagnostics; targets.
 - **`tests/fuzz.py`**: generates terminating, non-trapping programs from 15
   templates and requires identical output and exit status from both backends.
+- **`tests/data_fuzz.py`**: random functions over trees, and random code with claims about
+  them. What is not proved is taken out, the rest has to hold in the interpreter.
 - **`tests/proof_fuzz.py`**: random functions whose proved checks still run in the
   interpreter, which reports "wrong proof" when one fails. `KRAIT_WILD_GUESSES=<seed>`
   makes the compiler offer its own checker wrong facts. When you change `proof.rs`,

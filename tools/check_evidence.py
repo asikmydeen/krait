@@ -22,6 +22,11 @@ def number(j):
     return int(j)
 
 
+def limit(symbol, which):
+    """None where a symbol has no limit: then no proof may use one."""
+    return number(symbol[which]) if which in symbol else None
+
+
 def total(claim):
     """A sum as {symbol: factor}, with its constant under None."""
     out = {None: number(claim[2])}
@@ -54,9 +59,9 @@ def at_most_zero(claim, proof, part):
                 raise Wrong("adds up something that is no inequality")
             add(rest, -factor, total(fact))
         elif what == "low":
-            add(rest, -factor, {which: -1, None: part["symbols"][which][0]})
+            add(rest, -factor, {which: -1, None: number(part["symbols"][which][0])})
         elif what == "high":
-            add(rest, -factor, {which: 1, None: -part["symbols"][which][1]})
+            add(rest, -factor, {which: 1, None: -number(part["symbols"][which][1])})
         else:
             raise Wrong(f"unknown kind of fact {what!r}")
     left = {s: k for s, k in rest.items() if k and s is not None}
@@ -110,7 +115,7 @@ def check_file(path):
             for p in o["parts"]:
                 part = {
                     "facts": {number(f["id"]): f["claim"] for f in p["facts"]},
-                    "symbols": {number(s["id"]): (number(s["low"]), number(s["high"])) for s in p["symbols"]},
+                    "symbols": {number(s["id"]): (limit(s, "low"), limit(s, "high")) for s in p["symbols"]},
                 }
                 try:
                     check(p["claim"], p["proof"], part)

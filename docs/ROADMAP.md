@@ -571,6 +571,11 @@ It now requires a finite result
 - [x] Proof evidence: `src/proof.rs` derives the obligations itself and accepts a
       proof only when it adds up; nothing else leaves out a check. SMT answers
       no longer do. `krait proofs`, `tools/check_evidence.py`.
+- [x] Claims about what a data structure contains, by following pure recursive
+      functions over enums and structs (`src/logic.rs`), with induction from the
+      `ensures` of recursive calls.
+- [ ] Quantifiers, dependent types, claims about the elements of a `Vec`, `Buffer`
+      or string, and searching for lemmas.
 - [ ] Mechanized soundness proof of the checker and range analysis (long
       term; requires a proof assistant, as Rattle does with AnTT).
 

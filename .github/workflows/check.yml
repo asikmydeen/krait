@@ -35,6 +35,7 @@ jobs:
       - run: python3 tests/vec_model.py --runs 300 --seed ${{ github.run_number }}000
       - run: python3 tests/f32_model.py --runs 200 --seed ${{ github.run_number }}000
       - run: python3 tests/u64_model.py --runs 200 --seed ${{ github.run_number }}000
+      - run: python3 tests/data_fuzz.py --runs 600 --seed ${{ github.run_number }}0000
       - run: python3 tests/proof_fuzz.py --runs 3000 --seed ${{ github.run_number }}0000
       - run: python3 tests/race_fuzz.py --runs 300 --seed ${{ github.run_number }}000
       - run: python3 tests/assert_fuzz.py target/release/krait 3000 ${{ github.run_number }}

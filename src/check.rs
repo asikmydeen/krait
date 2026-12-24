@@ -3485,6 +3485,8 @@ pub fn check(
         })
         .collect();
 
+    let logic = crate::logic::functions(&fn_decls, &checked.structs, &checked.enums);
+
     for item in &program.items {
         if let Item::Fn(f) = item {
             if f.name == "main" {
@@ -3613,7 +3615,7 @@ pub fn check(
             // The analysis finds proofs, the checker decides. An external solver
             // gives no evidence: what only it proved is trusted.
             let guesses = std::mem::take(&mut range_facts.guesses);
-            let known = crate::proof::Program { fns: &fn_decls, consts: &consts, structs: &checked.structs };
+            let known = crate::proof::Program { fns: &fn_decls, consts: &consts, structs: &checked.structs, enums: &checked.enums, logic: &logic };
             let mut finder = crate::evidence::Finder { guesses: guesses.clone() };
             let (obligations, _) = crate::proof::check(f, known, &locals, &mut finder, false);
             use crate::proof::Kind;

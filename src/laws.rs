@@ -3,7 +3,7 @@ use crate::ast::{
     BinOp, Block, Expr, ExprKind as E, FnDecl, Item, Program, Span, Stmt, StmtKind as S, Type, UnOp,
 };
 use crate::lsp::{self, Json};
-use crate::{audit_program, evidence, ContractStatus};
+use crate::{audit_program, evidence, logic, ContractStatus};
 use std::collections::HashMap;
 use std::process::ExitCode;
 
@@ -149,7 +149,7 @@ const SHAPE: &str = "unsupported expression or control flow";
 
 impl Ends<'_> {
     fn function(&self, f: &FnDecl) -> Result<(), Unending> {
-        if !self.cycle.is_empty() && f.decreases.is_empty() && !self.takes_apart(f) {
+        if !self.cycle.is_empty() && f.decreases.is_empty() && !logic::takes_apart(f, &self.cycle, &|n| self.functions.get(n).copied(), &|t| is_data(t, self.checked)) {
             return Err((f.span, "recursion without `decreases`, and not on a part of the same argument in every call"));
         }
         for c in f.requires.iter().chain(&f.ensures) {
@@ -160,41 +160,6 @@ impl Ends<'_> {
             }
         }
         self.block(&f.body)
-    }
-
-    /// Whether the functions of this recursion hand down one value that gets
-    /// smaller. Each has a parameter for it, and every call from one to another
-    /// passes something from inside an enum in the argument the caller got, or
-    /// that argument itself, but the calls of the second kind never lead back to
-    /// where they began. Values are finite, nothing can put one inside itself,
-    /// and what a `match` binds is a copy, so that comes to an end.
-    fn takes_apart(&self, f: &FnDecl) -> bool {
-        if !self.cycle.contains(&f.name) {
-            return false;
-        }
-        let mut group: Vec<&FnDecl> = self.cycle.iter().filter_map(|n| self.functions.get(n.as_str()).copied()).collect();
-        group.sort_by(|a, b| a.name.cmp(&b.name));
-        let choices: Vec<Vec<usize>> =
-            group.iter().map(|f| (0..f.params.len()).filter(|i| is_data(&f.params[*i].1, self.checked)).collect()).collect();
-        let all = choices.iter().try_fold(1usize, |n, c| n.checked_mul(c.len())).unwrap_or(usize::MAX);
-        if group.len() != self.cycle.len() || all > 4096 {
-            return false;
-        }
-        (0..all).any(|mut k| {
-            let mut at = HashMap::new();
-            for (f, c) in group.iter().zip(&choices) {
-                at.insert(f.name.as_str(), c[k % c.len()]);
-                k /= c.len();
-            }
-            let mut same: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
-            group.iter().all(|f| {
-                let whole = std::cell::RefCell::new(Default::default());
-                let name = f.params[at[f.name.as_str()]].0.clone();
-                let ok = Parts { of: f, at: &at, whole: &whole }.block(&f.body, &HashMap::from([(name, false)]));
-                same.insert(f.name.clone(), whole.into_inner());
-                ok
-            }) && group.iter().all(|f| crate::decreases::cycle(&f.name, &same).is_empty())
-        })
     }
 
     fn expr(&self, e: &Expr) -> Result<(), Unending> {
@@ -272,88 +237,6 @@ fn is_data(t: &Type, checked: &crate::check::Checked) -> bool {
     walk(if let Type::Ref(x, false) = t { x } else { t }, checked, &mut Vec::new())
 }
 
-/// Finds out where the calls that `of` makes to the functions in `at` take the
-/// argument from that has the number given there. Known variables hold (part of)
-/// that argument of `of`: true for a part from inside an enum, false for one that
-/// may be all of it. `whole` collects who gets one of those.
-struct Parts<'a> {
-    of: &'a FnDecl,
-    at: &'a HashMap<&'a str, usize>,
-    whole: &'a std::cell::RefCell<std::collections::HashSet<String>>,
-}
-
-type Known = HashMap<String, bool>;
-
-impl Parts<'_> {
-    /// What `e` is of the argument, when it is a known variable or a field of one.
-    fn part(&self, e: &Expr, known: &Known) -> Option<bool> {
-        match &e.kind {
-            // A variable that changes could be anything.
-            E::Var(n) => known.get(n).copied().filter(|_| !assigns(&self.of.body, n)),
-            E::Field(x, _) | E::Borrow(x, false) => self.part(x, known),
-            _ => None,
-        }
-    }
-
-    fn block(&self, b: &Block, known: &Known) -> bool {
-        let mut known = known.clone();
-        b.stmts.iter().all(|s| match &s.kind {
-            S::Let { name, init, .. } => {
-                let ok = self.expr(init, &known);
-                match self.part(init, &known) {
-                    Some(part) => known.insert(name.clone(), part),
-                    None => known.remove(name),
-                };
-                ok
-            }
-            S::Return(Some(e)) | S::Expr(e) | S::Give(e) => self.expr(e, &known),
-            S::Assign { target, value } => self.expr(target, &known) && self.expr(value, &known),
-            S::Return(None) | S::Break | S::Continue => true,
-            S::Block(b) => self.block(b, &known),
-            S::If { cond, then_block, else_block } => {
-                self.expr(cond, &known) && self.block(then_block, &known) && else_block.as_ref().map_or(true, |b| self.block(b, &known))
-            }
-            S::While { cond, invariants, decreases, body } => {
-                self.expr(cond, &known) && invariants.iter().chain(decreases).all(|e| self.expr(e, &known)) && self.block(body, &known)
-            }
-            S::Match { scrutinee, arms } => {
-                let part = self.part(scrutinee, &known);
-                self.expr(scrutinee, &known)
-                    && arms.iter().all(|a| {
-                        let mut known = known.clone();
-                        for name in a.pattern.binding_names() {
-                            match part {
-                                Some(_) => known.insert(name.to_string(), true),
-                                None => known.remove(name.as_str()),
-                            };
-                        }
-                        self.block(&a.body, &known)
-                    })
-            }
-        })
-    }
-
-    fn expr(&self, e: &Expr, known: &Known) -> bool {
-        match &e.kind {
-            E::Closure(_) => return false,
-            E::Value(b) => return self.block(b, known),
-            E::Call(n, args) => {
-                if let Some(at) = self.at.get(n.as_str()) {
-                    match args.get(*at).and_then(|a| self.part(a, known)) {
-                        Some(true) => (),
-                        Some(false) => {
-                            self.whole.borrow_mut().insert(n.clone());
-                        }
-                        None => return false,
-                    }
-                }
-            }
-            _ => (),
-        }
-        e.children().into_iter().all(|x| self.expr(x, known))
-    }
-}
-
 /// Whether a loop steps an i64 by one towards a bound that stays, in every pass.
 /// The guarded distance is then a natural number that gets smaller.
 fn counts(cond: &Expr, body: &Block, before: &[Stmt]) -> bool {
@@ -414,7 +297,7 @@ fn any_stmt(b: &Block, test: &mut dyn FnMut(&Stmt) -> bool) -> bool {
     })
 }
 
-fn assigns(b: &Block, name: &str) -> bool {
+pub fn assigns(b: &Block, name: &str) -> bool {
     any_stmt(b, &mut |s| matches!(&s.kind, S::Assign { target, .. } if crate::check::root_name(&target) == Some(name)))
 }
 

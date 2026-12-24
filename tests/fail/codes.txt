@@ -28,6 +28,7 @@ generic_type_mismatch E_TYPE_MISMATCH
 infer_unknown E_CANNOT_INFER
 invariant_continue E_CONTRACT
 invariant_entry E_CONTRACT
+invariant_not_run E_CONTRACT
 invariant_preserve E_CONTRACT
 invariant_unsound
 keep_temporary_borrow E_BORROW
