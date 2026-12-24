@@ -1,0 +1,143 @@
+//! Reads HTTP/1.1 requests out of a buffer. Nothing here allocates or has effects, and
+//! the compiler proves that no input whatever makes it stop with an error:
+//!
+//!     krait check http.kr --lib --no-traps --require-proved --allow-effects none
+const MAX_HEAD: i64 = 8192;
+
+const MAX_BODY: i64 = 65536;
+
+const GET: i64 = 1;
+
+const POST: i64 = 2;
+
+/// Where the parts of a request are. `status` is 0 for a good one, 1 when there is
+/// more to come, or what to answer instead.
+struct Request { status: i64, method: i64, path: i64, path_end: i64, target_end: i64, body: i64, end: i64, keep: bool }
+
+fn refuse(status: i64) -> Request
+    requires { status != 0 }
+    ensures { result.status == status }
+{
+    Request { status: status, method: 0, path: 0, path_end: 0, target_end: 0, body: 0, end: 0, keep: false }
+}
+
+fn is_text(b: &Buffer<u8>, from: i64, to: i64, text: str) -> bool
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+{
+    if to - from != str_len(text) { return false; }
+    for i in 0..str_len(text) {
+        if buffer_get(b, from + i) != str_byte(text, i) { return false; }
+    }
+    true
+}
+
+/// The same for a name in which capitals do not matter; `text` has none.
+fn is_name(b: &Buffer<u8>, from: i64, to: i64, text: str) -> bool
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+{
+    if to - from != str_len(text) { return false; }
+    for i in 0..str_len(text) {
+        let c = buffer_get(b, from + i) as i64;
+        let low = if c >= 65 && c <= 90 { c + 32 } else { c };
+        if low != str_byte(text, i) as i64 { return false; }
+    }
+    true
+}
+
+/// The number that `from..to` is, or -1 when it is none below a million billions.
+fn number(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { result >= -1 && result < 1_000_000_000_000_000 }
+{
+    if from == to { return -1; }
+    let mut n = 0;
+    for i in from..to {
+        let c = buffer_get(b, i) as i64;
+        if c < 48 || c > 57 || n > 99_999_999_999_999 { return -1; }
+        n = n * 10 + (c - 48);
+    }
+    n
+}
+
+/// Whether `c` can be in the name of a header or a method.
+fn is_token(c: u8) -> bool {
+    c > 32 && c < 127 && c != 34 && c != 40 && c != 41 && c != 44 && c != 47 && !(c >= 58 && c <= 64) && !(c >= 91 && c <= 93) && c != 123 && c != 125
+}
+
+fn is_space(c: u8) -> bool {
+    c == 32 || c == 9
+}
+
+/// The first place from `from` on that is not in a name.
+fn token_end(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result && result <= to }
+{
+    let mut i = from;
+    while i < to && is_token(buffer_get(b, i)) { i += 1; }
+    i
+}
+
+/// Reads the request that starts at `from`; the input goes on to `to`.
+fn read_request(b: &Buffer<u8>, from: i64, to: i64) -> Request
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { result.status != 0 || from < result.path && result.path <= result.path_end }
+    ensures { result.status != 0 || result.path_end <= result.target_end && result.target_end < result.body }
+    ensures { result.status != 0 || result.body <= result.end && result.end <= to }
+{
+    let short = if to - from > MAX_HEAD { 431 } else { 1 };
+    let word = token_end(b, from, to);
+    if word >= to { return refuse(short); }
+    if word == from || buffer_get(b, word) != 32 { return refuse(400); }
+    let method = if is_text(b, from, word, "GET") { GET } else if is_text(b, from, word, "POST") { POST } else { 0 };
+    let path = word + 1;
+    let mut path_end = path;
+    while path_end < to && buffer_get(b, path_end) > 32 && buffer_get(b, path_end) != 63 && buffer_get(b, path_end) != 127 { path_end += 1; }
+    let mut i = path_end;
+    while i < to && buffer_get(b, i) > 32 && buffer_get(b, i) != 127 { i += 1; }
+    let target_end = i;
+    if i < to && buffer_get(b, i) != 32 { return refuse(400); }
+    if i + 11 > to { return refuse(short); }
+    if path == target_end || !is_text(b, i, i + 8, " HTTP/1.") || buffer_get(b, i + 9) != 13 || buffer_get(b, i + 10) != 10 { return refuse(400); }
+    let minor = buffer_get(b, i + 8);
+    if minor != 48 && minor != 49 { return refuse(505); }
+    let mut keep = minor == 49;
+    let mut length = -1;
+    i += 11;
+    // The headers, up to an empty line.
+    while i + 1 < to && buffer_get(b, i) != 13
+        invariant { target_end < i }
+    {
+        let name = i;
+        let name_end = token_end(b, i, to);
+        if name_end >= to { return refuse(short); }
+        if name_end == name || buffer_get(b, name_end) != 58 { return refuse(400); }
+        let mut value = name_end + 1;
+        while value < to && is_space(buffer_get(b, value)) { value += 1; }
+        let mut line_end = value;
+        while line_end < to && buffer_get(b, line_end) != 13 && buffer_get(b, line_end) != 10 { line_end += 1; }
+        if line_end + 1 >= to { return refuse(short); }
+        if buffer_get(b, line_end) != 13 || buffer_get(b, line_end + 1) != 10 { return refuse(400); }
+        let mut value_end = line_end;
+        while value_end > value && is_space(buffer_get(b, value_end - 1)) { value_end -= 1; }
+        if is_name(b, name, name_end, "content-length") {
+            let n = number(b, value, value_end);
+            if n < 0 || length >= 0 && length != n { return refuse(400); }
+            length = n;
+        } else if is_name(b, name, name_end, "connection") {
+            if is_name(b, value, value_end, "close") { keep = false; }
+            if is_name(b, value, value_end, "keep-alive") { keep = true; }
+        } else if is_name(b, name, name_end, "transfer-encoding") {
+            return refuse(501);
+        }
+        i = line_end + 2;
+    }
+    if i + 1 >= to { return refuse(short); }
+    if buffer_get(b, i + 1) != 10 { return refuse(400); }
+    if i - from > MAX_HEAD { return refuse(431); }
+    if length > MAX_BODY { return refuse(413); }
+    let body = i + 2;
+    let end = body + max(length, 0);
+    if end > to { return refuse(1); }
+    Request { status: 0, method: method, path: path, path_end: path_end, target_end: target_end, body: body, end: end, keep: keep }
+}

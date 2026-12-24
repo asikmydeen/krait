@@ -88,6 +88,9 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
   runnable as child processes via `std::py` / `std::node`.
 - **Targets**: macOS arm64 native; Linux/aarch64 verified in a container;
   x86_64 builds.
+- **Real programs**: a JSON API over HTTP with SQLite, a gzip decompressor and statistics
+  over 50 million lines, each in Krait alone, measured against C, Rust, Node.js and Bun
+  ([docs/REAL_TASKS.md](docs/REAL_TASKS.md)).
 
 ## Documentation
 
@@ -110,6 +113,7 @@ See [host adapters](docs/COMPUTE_HOSTS.md) for C, C++, Rust, Python and Node.js.
 | [docs/CLI.md](docs/CLI.md) | Every command, flag, environment variable and exit code |
 | [docs/FFI.md](docs/FFI.md) | How to use existing C libraries, callbacks, `krait bind` |
 | [docs/INTEROP.md](docs/INTEROP.md) | Full interop guide: C/Rust/C++ via C ABI, in-process and child-process Python and Node.js |
+| [docs/REAL_TASKS.md](docs/REAL_TASKS.md) | Three real programs, measured against C, Rust, Node.js and Bun |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | How Krait is fast, benchmark methodology and numbers |
 | [docs/SPEC.md](docs/SPEC.md) | The language reference (grammar, types, semantics, error model) |
 | [docs/SEMANTICS.md](docs/SEMANTICS.md) | Evaluation, traps, analyses and soundness notes |
@@ -130,7 +134,7 @@ See [host adapters](docs/COMPUTE_HOSTS.md) for C, C++, Rust, Python and Node.js.
 | `docs/` | The documentation listed above |
 | `tests/` | `run.sh` plus pass/fail/runtime-fail/native programs, fuzzers, LSP test, Linux check |
 | `examples/` | Runnable sample programs |
-| `benchmarks/` | Equal-algorithm Krait/Python/C programs plus `bench.py` and `results.json` |
+| `benchmarks/` | Equal-algorithm Krait/Python/C programs plus `bench.py` and `results.json`; whole programs in `real/` |
 
 ## Testing and benchmarks
 

@@ -1,0 +1,412 @@
+//! Unpacks a gzip file (RFC 1952 and 1951) to standard output, and checks its
+//! length and checksum. The file is in memory, the output goes out in pieces.
+mod std;
+use std::result::Result;
+
+extern fn open(path: CStr, flags: i32) -> i32;
+extern fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+extern fn read(fd: i32, to: Ptr, n: i64) -> i64;
+extern fn write(fd: i32, from: Ptr, n: i64) -> i64;
+
+// How far back a copy may reach, and how much is written at a time.
+const WINDOW: i64 = 32768;
+
+const PIECE: i64 = 1048576;
+
+// Codes of up to this many bits are looked up at once.
+const FAST: i64 = 10;
+
+/// The packed bytes, and the bits read but not used, the next one lowest.
+struct Input { data: Buffer<u8>, size: i64, at: i64, bits: i64, count: i64 }
+
+/// `at` is where the next byte goes, `from` the first one not written yet.
+struct Output { data: Buffer<u8>, at: i64, from: i64, total: i64, sum: i64, table: Buffer<u32> }
+
+/// A Huffman code. An entry of `fast` is `symbol * 16 + length`, or 0 for a longer code.
+struct Code { fast: Buffer<u16>, counts: [i64; 16], symbols: Buffer<u16> }
+
+impl Input {
+    /// Reads until there are at least 49 bits. Past the end they are 0.
+    fn fill(&mut self) {
+        while self.count <= 48 {
+            if self.at < self.size {
+                self.bits |= (buffer_get(self.data, self.at) as i64) << self.count;
+            }
+            self.at += 1;
+            self.count += 8;
+        }
+    }
+
+    fn take(&mut self, n: i64) -> i64 {
+        self.fill();
+        let value = self.bits & ((1 << n) - 1);
+        self.bits = self.bits >> n;
+        self.count -= n;
+        value
+    }
+
+    /// Goes to the next whole byte, and forgets the bits after it.
+    fn align(&mut self) {
+        self.at -= self.count / 8;
+        self.bits = 0;
+        self.count = 0;
+    }
+
+    fn is_past_end(&self) -> bool {
+        self.at - self.count / 8 > self.size
+    }
+}
+
+/// Tables to add eight bytes to a CRC-32 at once.
+fn crc_table() -> Buffer<u32> {
+    let table: Buffer<u32> = buffer_filled(8 * 256, 0);
+    for i in 0..256 {
+        let mut c = i;
+        for bit in 0..8 {
+            c = if c & 1 == 1 { (c >> 1) ^ 0xEDB88320 } else { c >> 1 };
+        }
+        buffer_set(table, i, c as u32);
+    }
+    for i in 256..8 * 256 {
+        let c = buffer_get(table, i - 256) as i64;
+        buffer_set(table, i, buffer_get(table, c & 255) ^ ((c >> 8) as u32));
+    }
+    table
+}
+
+fn crc(table: &Buffer<u32>, b: &Buffer<u8>, from: i64, to: i64, start: i64) -> i64 {
+    let mut c = start;
+    let mut i = from;
+    while i + 8 <= to {
+        let low = c ^ (buffer_get(b, i) as i64 | (buffer_get(b, i + 1) as i64) << 8 | (buffer_get(b, i + 2) as i64) << 16 | (buffer_get(b, i + 3) as i64) << 24);
+        c = (buffer_get(table, 1792 + (low & 255)) ^ buffer_get(table, 1536 + ((low >> 8) & 255))
+            ^ buffer_get(table, 1280 + ((low >> 16) & 255)) ^ buffer_get(table, 1024 + ((low >> 24) & 255))
+            ^ buffer_get(table, 768 + buffer_get(b, i + 4) as i64) ^ buffer_get(table, 512 + buffer_get(b, i + 5) as i64)
+            ^ buffer_get(table, 256 + buffer_get(b, i + 6) as i64) ^ buffer_get(table, buffer_get(b, i + 7) as i64)) as i64;
+        i += 8;
+    }
+    while i < to {
+        c = buffer_get(table, (c ^ buffer_get(b, i) as i64) & 255) as i64 ^ (c >> 8);
+        i += 1;
+    }
+    c
+}
+
+impl Output {
+    /// Writes what is new, and keeps the window at the front.
+    fn flush(&mut self) -> Result<(), String> {
+        self.sum = crc(&self.table, &self.data, self.from, self.at, self.sum);
+        self.total += self.at - self.from;
+        while self.from < self.at {
+            let n = write(1, ptr_offset(buffer_ptr(self.data), self.from), self.at - self.from);
+            if n <= 0 {
+                return Result::Err(str_from("cannot write"));
+            }
+            self.from += n;
+        }
+        if self.at > WINDOW {
+            let back = self.at - WINDOW;
+            for i in 0..WINDOW {
+                buffer_set(self.data, i, buffer_get(self.data, back + i));
+            }
+            self.at = WINDOW;
+            self.from = WINDOW;
+        }
+        Result::Ok(())
+    }
+}
+
+/// The code in which symbol `i` takes `lengths[from + i]` bits, for `n` symbols.
+fn code(lengths: &Buffer<u8>, from: i64, n: i64) -> Result<Code, String> {
+    let mut counts = [0; 16];
+    for i in from..from + n {
+        counts[buffer_get(lengths, i)] += 1;
+    }
+    counts[0] = 0;
+    let mut free = 1;
+    let mut next = [0; 16];
+    let mut place = [0; 16];
+    for size in 1..16 {
+        next[size] = (next[size - 1] + counts[size - 1]) * 2;
+        place[size] = place[size - 1] + counts[size - 1];
+        free = free * 2 - counts[size];
+        if free < 0 {
+            return Result::Err(str_from("bad code lengths"));
+        }
+    }
+    let fast: Buffer<u16> = buffer_filled(1 << FAST, 0);
+    let symbols: Buffer<u16> = buffer_filled(max(n, 1), 0);
+    for i in 0..n {
+        let size = buffer_get(lengths, from + i) as i64;
+        if size > 0 {
+            buffer_set(symbols, place[size], i as u16);
+            place[size] += 1;
+            if size <= FAST {
+                // The first bit of a code is its highest, and the lowest in the input.
+                let mut turned = 0;
+                for bit in 0..size {
+                    turned |= ((next[size] >> bit) & 1) << (size - 1 - bit);
+                }
+                while turned < 1 << FAST {
+                    buffer_set(fast, turned, (i * 16 + size) as u16);
+                    turned += 1 << size;
+                }
+            }
+            next[size] += 1;
+        }
+    }
+    Result::Ok(Code { fast: fast, counts: counts, symbols: symbols })
+}
+
+/// The entry for the code at the start of `bits`, or 0 when there is none.
+fn long_entry(c: &Code, bits: i64) -> i64 {
+    let mut value = 0;
+    let mut first = 0;
+    let mut index = 0;
+    for size in 1..16 {
+        value = value * 2 + ((bits >> (size - 1)) & 1);
+        let n = c.counts[size];
+        if value - first < n {
+            return buffer_get(c.symbols, index + value - first) as i64 * 16 + size;
+        }
+        index += n;
+        first = (first + n) * 2;
+    }
+    0
+}
+
+const LENGTH_BASE: str = "3 4 5 6 7 8 9 10 11 13 15 17 19 23 27 31 35 43 51 59 67 83 99 115 131 163 195 227 258";
+
+const LENGTH_BITS: str = "0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 2 3 3 3 3 4 4 4 4 5 5 5 5 0";
+
+const DISTANCE_BASE: str = "1 2 3 4 5 7 9 13 17 25 33 49 65 97 129 193 257 385 513 769 1025 1537 2049 3073 4097 6145 8193 12289 16385 24577";
+
+const DISTANCE_BITS: str = "0 0 0 0 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11 11 12 12 13 13";
+
+/// The numbers in `text`, and 0 up to `n`.
+fn numbers(text: str, n: i64) -> Buffer<i64> {
+    let all: Buffer<i64> = buffer_filled(n, 0);
+    let mut i = 0;
+    for word in text.split(" ") {
+        buffer_set(all, i, word.to_int());
+        i += 1;
+    }
+    all
+}
+
+struct Tables { length: Buffer<i64>, length_bits: Buffer<i64>, distance: Buffer<i64>, distance_bits: Buffer<i64> }
+
+/// One block of literals and copies.
+fn packed_block(input: &mut Input, output: &mut Output, literals: &Code, distances: &Code, t: &Tables) -> Result<(), String> {
+    let out = output.data;
+    let mut at = output.at;
+    while true {
+        if at >= WINDOW + PIECE {
+            output.at = at;
+            output.flush()?;
+            at = output.at;
+        }
+        input.fill();
+        let mut entry = buffer_get(literals.fast, input.bits & ((1 << FAST) - 1)) as i64;
+        if entry == 0 {
+            entry = long_entry(literals, input.bits);
+        }
+        let symbol = entry >> 4;
+        input.bits = input.bits >> (entry & 15);
+        input.count -= entry & 15;
+        if symbol < 256 {
+            if entry == 0 || input.is_past_end() {
+                return Result::Err(str_from("bad or missing data"));
+            }
+            buffer_set(out, at, symbol as u8);
+            at += 1;
+        } else if symbol == 256 {
+            output.at = at;
+            return Result::Ok(());
+        } else {
+            // At most 5 + 15 + 13 bits more, and 34 or more are left.
+            let kind = symbol - 257;
+            let more = buffer_get(t.length_bits, kind);
+            let length = buffer_get(t.length, kind) + (input.bits & ((1 << more) - 1));
+            input.bits = input.bits >> more;
+            input.count -= more;
+            entry = buffer_get(distances.fast, input.bits & ((1 << FAST) - 1)) as i64;
+            if entry == 0 {
+                entry = long_entry(distances, input.bits);
+            }
+            let far = buffer_get(t.distance_bits, entry >> 4);
+            input.bits = input.bits >> (entry & 15);
+            let distance = buffer_get(t.distance, entry >> 4) + (input.bits & ((1 << far) - 1));
+            input.bits = input.bits >> far;
+            input.count -= (entry & 15) + far;
+            if entry == 0 || length == 0 || distance == 0 || distance > at || input.is_past_end() {
+                return Result::Err(str_from("bad or missing data"));
+            }
+            for i in at..at + length {
+                buffer_set(out, i, buffer_get(out, i - distance));
+            }
+            at += length;
+        }
+    }
+    Result::Ok(())
+}
+
+/// The two codes at the start of a block that brings its own.
+fn read_codes(input: &mut Input) -> Result<(Code, Code), String> {
+    let literals = input.take(5) + 257;
+    let distances = input.take(5) + 1;
+    let n = input.take(4) + 4;
+    let order = numbers("16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15", 19);
+    let small: Buffer<u8> = buffer_filled(19, 0);
+    for i in 0..n {
+        buffer_set(small, buffer_get(order, i), input.take(3) as u8);
+    }
+    let sizes = code(&small, 0, 19)?;
+    let lengths: Buffer<u8> = buffer_filled(literals + distances, 0);
+    let mut i = 0;
+    while i < literals + distances {
+        input.fill();
+        let entry = long_entry(&sizes, input.bits);
+        if entry == 0 || input.is_past_end() {
+            return Result::Err(str_from("bad code lengths"));
+        }
+        input.take(entry & 15);
+        let symbol = entry >> 4;
+        if symbol < 16 {
+            buffer_set(lengths, i, symbol as u8);
+            i += 1;
+        } else {
+            let same: u8 = if symbol == 16 && i > 0 { buffer_get(lengths, i - 1) } else { 0 };
+            let times = if symbol == 16 { 3 + input.take(2) } else if symbol == 17 { 3 + input.take(3) } else { 11 + input.take(7) };
+            if symbol == 16 && i == 0 || i + times > literals + distances {
+                return Result::Err(str_from("bad code lengths"));
+            }
+            for k in i..i + times {
+                buffer_set(lengths, k, same);
+            }
+            i += times;
+        }
+    }
+    Result::Ok((code(&lengths, 0, literals)?, code(&lengths, literals, distances)?))
+}
+
+/// The codes of a block that does not bring its own.
+fn fixed_codes() -> Result<(Code, Code), String> {
+    let lengths: Buffer<u8> = buffer_filled(288 + 30, 8);
+    for i in 144..256 { buffer_set(lengths, i, 9); }
+    for i in 256..280 { buffer_set(lengths, i, 7); }
+    for i in 288..318 { buffer_set(lengths, i, 5); }
+    Result::Ok((code(&lengths, 0, 288)?, code(&lengths, 288, 30)?))
+}
+
+/// A block that is not packed.
+fn plain_block(input: &mut Input, output: &mut Output) -> Result<(), String> {
+    input.align();
+    let mut left = input.take(16);
+    if input.take(16) != 65535 - left {
+        return Result::Err(str_from("bad block length"));
+    }
+    input.align();
+    if input.at + left > input.size {
+        return Result::Err(str_from("missing data"));
+    }
+    while left > 0 {
+        if output.at >= WINDOW + PIECE {
+            output.flush()?;
+        }
+        buffer_set(output.data, output.at, buffer_get(input.data, input.at));
+        output.at += 1;
+        input.at += 1;
+        left -= 1;
+    }
+    Result::Ok(())
+}
+
+fn inflate(input: &mut Input, output: &mut Output) -> Result<(), String> {
+    let t = Tables {
+        length: numbers(LENGTH_BASE, 32),
+        length_bits: numbers(LENGTH_BITS, 32),
+        distance: numbers(DISTANCE_BASE, 32),
+        distance_bits: numbers(DISTANCE_BITS, 32),
+    };
+    let mut last = false;
+    while !last {
+        last = input.take(1) == 1;
+        let kind = input.take(2);
+        if input.is_past_end() || kind == 3 {
+            return Result::Err(str_from("bad or missing block"));
+        }
+        if kind == 0 {
+            plain_block(input, output)?;
+        } else {
+            let (literals, distances) = if kind == 1 { fixed_codes()? } else { read_codes(input)? };
+            packed_block(input, output, &literals, &distances, &t)?;
+        }
+    }
+    output.flush()?;
+    input.align();
+    Result::Ok(())
+}
+
+/// Skips the text that ends with a 0.
+fn skip_text(input: &mut Input) {
+    while input.take(8) != 0 && !input.is_past_end() {}
+}
+
+/// Unpacks one member of the file, which may have several.
+fn member(input: &mut Input, output: &mut Output) -> Result<(), String> {
+    if input.take(16) != 0x8B1F || input.take(8) != 8 {
+        return Result::Err(str_from("not a gzip file"));
+    }
+    let flags = input.take(8);
+    input.take(32);
+    input.take(16);
+    if flags & 4 != 0 {
+        let n = input.take(16);
+        input.align();
+        input.at += n;
+    }
+    if flags & 8 != 0 { skip_text(input); }
+    if flags & 16 != 0 { skip_text(input); }
+    if flags & 2 != 0 { input.take(16); }
+    input.align();
+    output.sum = 0xFFFFFFFF;
+    output.total = 0;
+    output.at = 0;
+    output.from = 0;
+    inflate(input, output)?;
+    if input.take(32) != output.sum ^ 0xFFFFFFFF || input.take(32) != output.total & 0xFFFFFFFF || input.is_past_end() {
+        return Result::Err(str_from("wrong checksum or length"));
+    }
+    input.align();
+    Result::Ok(())
+}
+
+fn main() -> Result<(), String> {
+    if arg_count() != 2 {
+        return Result::Err(str_from("usage: gunzip FILE.gz > FILE"));
+    }
+    let fd = open(cstr_from(arg(1)), 0);
+    let size = lseek(fd, 0, 2);
+    if fd < 0 || size < 0 {
+        return Result::Err(format("cannot read {}", [str_from(arg(1))]));
+    }
+    let data: Buffer<u8> = buffer_filled(max(size, 1), 0);
+    lseek(fd, 0, 0);
+    let mut got = 0;
+    while got < size {
+        let n = read(fd, ptr_offset(buffer_ptr(data), got), size - got);
+        if n <= 0 {
+            return Result::Err(format("cannot read {}", [str_from(arg(1))]));
+        }
+        got += n;
+    }
+    let mut input = Input { data: data, size: size, at: 0, bits: 0, count: 0 };
+    let mut output = Output { data: buffer_filled(WINDOW + PIECE + 258, 0), at: 0, from: 0, total: 0, sum: 0, table: crc_table() };
+    let mut more = true;
+    while more {
+        member(&mut input, &mut output)?;
+        more = input.at < size;
+    }
+    Result::Ok(())
+}

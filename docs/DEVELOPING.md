@@ -59,6 +59,7 @@ krait/
     fail/               *.kr: must be rejected by the compiler, with the codes in codes.txt
     runtime_fail/       *.kr: must compile but fail at run time (exit 2)
     native/             *.kr + *.out: native-only programs (C libraries, pointers)
+    real_test.py        the programs of benchmarks/real, against references in Python
     libc_check.py       src/libc.rs against the headers of the system
     main/               a `main` that returns a `Result`
     modules/            multi-file module test
@@ -608,6 +609,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   called proved is evaluated in Python for every run.
 - **`tests/vec_model.py`, `tests/map_model.py`, `tests/tree_model.py`**: `Vec` against a
   Python list, `Map` against a dict, recursive enums against tuples.
+- **`tests/real_test.py`**: the programs of `benchmarks/real`. Their files, packed data and
+  requests are random or broken, and the versions in C and Rust get the same ones.
 - **`tests/libc_check.py`**: asks the C compiler whether each type in `src/libc.rs` is the
   one in the header, and compiles a program that has all of the functions.
 - **`tests/text_model.py`**: the methods of `String`, `std::path` and `std::json` against

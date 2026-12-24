@@ -1,0 +1,248 @@
+{
+ "machine": "Apple M5 Pro, 18 cores, Darwin 27.3.0",
+ "versions": {
+  "c": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "node": "v24.22.2",
+  "bun": "1.4.2",
+  "python": "3.12.14"
+ },
+ "runs": 7,
+ "gunzip": {
+  "plain_bytes": 200000000,
+  "packed_bytes": 52092374,
+  "built": {
+   "krait": {
+    "build_ms": 346,
+    "bytes": 59600
+   },
+   "krait, unchecked": {
+    "build_ms": 354,
+    "bytes": 55624
+   },
+   "c": {
+    "build_ms": 165,
+    "bytes": 34248
+   },
+   "rust": {
+    "build_ms": 485,
+    "bytes": 507528
+   },
+   "rust, overflow checks": {
+    "build_ms": 470,
+    "bytes": 508152
+   }
+  },
+  "runs": {
+   "krait": {
+    "ms": 458.1,
+    "best_ms": 448.0,
+    "mb": 55.1
+   },
+   "krait, unchecked": {
+    "ms": 426.5,
+    "best_ms": 423.1,
+    "mb": 55.1
+   },
+   "c": {
+    "ms": 425.6,
+    "best_ms": 420.5,
+    "mb": 54.9
+   },
+   "rust": {
+    "ms": 439.5,
+    "best_ms": 436.1,
+    "mb": 55.1
+   },
+   "rust, overflow checks": {
+    "ms": 451.7,
+    "best_ms": 446.6,
+    "mb": 55.1
+   },
+   "gzip of the system": {
+    "ms": 159.6,
+    "best_ms": 158.9,
+    "mb": 1.4
+   }
+  }
+ },
+ "stations": {
+  "rows": 50000000,
+  "bytes": 712176864,
+  "built": {
+   "krait": {
+    "build_ms": 361,
+    "bytes": 73776
+   },
+   "krait, unchecked": {
+    "build_ms": 333,
+    "bytes": 71928
+   },
+   "c": {
+    "build_ms": 101,
+    "bytes": 34648
+   },
+   "rust": {
+    "build_ms": 257,
+    "bytes": 545984
+   },
+   "rust, overflow checks": {
+    "build_ms": 254,
+    "bytes": 546752
+   }
+  },
+  "threads_1": {
+   "krait": {
+    "ms": 921.4,
+    "best_ms": 912.6,
+    "mb": 3.5
+   },
+   "krait, unchecked": {
+    "ms": 861.6,
+    "best_ms": 858.9,
+    "mb": 3.5
+   },
+   "c": {
+    "ms": 792.4,
+    "best_ms": 784.9,
+    "mb": 3.1
+   },
+   "rust": {
+    "ms": 819.5,
+    "best_ms": 807.6,
+    "mb": 3.5
+   },
+   "rust, overflow checks": {
+    "ms": 899.0,
+    "best_ms": 877.3,
+    "mb": 3.5
+   }
+  },
+  "threads_18": {
+   "krait": {
+    "ms": 86.0,
+    "best_ms": 81.6,
+    "mb": 28.6
+   },
+   "krait, unchecked": {
+    "ms": 79.2,
+    "best_ms": 76.2,
+    "mb": 29.0
+   },
+   "c": {
+    "ms": 75.1,
+    "best_ms": 67.8,
+    "mb": 26.9
+   },
+   "rust": {
+    "ms": 78.0,
+    "best_ms": 67.3,
+    "mb": 27.2
+   },
+   "rust, overflow checks": {
+    "ms": 84.1,
+    "best_ms": 80.0,
+    "mb": 27.3
+   }
+  },
+  "tenth": {
+   "krait": {
+    "ms": 107.1,
+    "best_ms": 106.8,
+    "mb": 3.5
+   },
+   "python": {
+    "ms": 1160.4,
+    "best_ms": 1144.9,
+    "mb": 15.5
+   }
+  }
+ },
+ "server": {
+  "built": {
+   "build_ms": 417,
+   "bytes": 78024
+  },
+  "connections": 64,
+  "servers": {
+   "krait": {
+    "mb": 8.3,
+    "ready_ms": 17.7,
+    "requests": {
+     "GET /health": {
+      "per_second": 106321,
+      "p50_us": 553,
+      "p99_us": 1178
+     },
+     "GET /items/ID": {
+      "per_second": 84169,
+      "p50_us": 704,
+      "p99_us": 1491
+     },
+     "GET /items (20 of them)": {
+      "per_second": 56166,
+      "p50_us": 1080,
+      "p99_us": 2227
+     },
+     "POST /items": {
+      "per_second": 47510,
+      "p50_us": 1227,
+      "p99_us": 2746
+     }
+    }
+   },
+   "node": {
+    "mb": 124.9,
+    "ready_ms": 49.9,
+    "requests": {
+     "GET /health": {
+      "per_second": 82347,
+      "p50_us": 711,
+      "p99_us": 1513
+     },
+     "GET /items/ID": {
+      "per_second": 65052,
+      "p50_us": 932,
+      "p99_us": 1916
+     },
+     "GET /items (20 of them)": {
+      "per_second": 41528,
+      "p50_us": 1479,
+      "p99_us": 2915
+     },
+     "POST /items": {
+      "per_second": 40545,
+      "p50_us": 1470,
+      "p99_us": 2947
+     }
+    }
+   },
+   "bun": {
+    "mb": 98.0,
+    "ready_ms": 28.9,
+    "requests": {
+     "GET /health": {
+      "per_second": 84350,
+      "p50_us": 688,
+      "p99_us": 1522
+     },
+     "GET /items/ID": {
+      "per_second": 63743,
+      "p50_us": 941,
+      "p99_us": 1975
+     },
+     "GET /items (20 of them)": {
+      "per_second": 49530,
+      "p50_us": 1232,
+      "p99_us": 2495
+     },
+     "POST /items": {
+      "per_second": 37602,
+      "p50_us": 1534,
+      "p99_us": 3298
+     }
+    }
+   }
+  }
+ }
+}

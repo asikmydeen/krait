@@ -1,0 +1,197 @@
+//! Reads lines such as `Hamburg;-12.3`, and prints the lowest, the mean and the
+//! highest value of each name. `stations FILE [THREADS]`; any size of file.
+mod std;
+use std::vec::Vec;
+use std::result::Result;
+
+extern fn open(path: CStr, flags: i32) -> i32;
+extern fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+extern fn pread(fd: i32, to: Ptr, n: i64, offset: i64) -> i64;
+
+const SLOTS: i64 = 65536;
+
+const CHUNK: i64 = 1048576;
+
+/// Values are in tenths.
+struct Station { name: String, hash: i64, low: i64, high: i64, total: i64, count: i64 }
+
+/// `slots` leads from a hash to the number of a station, counted from 1.
+struct Table { stations: Vec<Station>, slots: Buffer<i32> }
+
+impl Station {
+    fn add(&mut self, low: i64, high: i64, total: i64, count: i64) {
+        self.low = min(self.low, low);
+        self.high = max(self.high, high);
+        self.total += total;
+        self.count += count;
+    }
+}
+
+fn is_name(name: str, b: &Buffer<u8>, from: i64, n: i64) -> bool
+    requires { 0 <= from && 0 <= n && from + n <= buffer_len(b) }
+{
+    if str_len(name) != n {
+        return false;
+    }
+    for i in 0..n {
+        if str_byte(name, i) != buffer_get(b, from + i) {
+            return false;
+        }
+    }
+    true
+}
+
+fn text(b: &Buffer<u8>, from: i64, n: i64) -> String
+    requires { 0 <= from && 0 <= n && from + n <= buffer_len(b) }
+{
+    let copy: Buffer<u8> = buffer_filled(n + 1, 0);
+    for i in 0..n {
+        buffer_set(copy, i, buffer_get(b, from + i));
+    }
+    str_from(ptr_read_str(buffer_ptr(copy)))
+}
+
+impl Table {
+    fn new() -> Table {
+        Table { stations: Vec::new(), slots: buffer_filled(SLOTS, 0) }
+    }
+
+    /// The number of the station with this name, which is new if there is none.
+    fn find(&mut self, hash: i64, b: &Buffer<u8>, from: i64, n: i64) -> i64 {
+        let mut slot = hash & (SLOTS - 1);
+        while true {
+            let i = buffer_get(self.slots, slot) as i64 - 1;
+            if i < 0 {
+                assert(self.stations.len() < SLOTS / 2, "too many names");
+                self.stations.push(Station { name: text(b, from, n), hash: hash, low: 999, high: -999, total: 0, count: 0 });
+                buffer_set(self.slots, slot, self.stations.len() as i32);
+                return self.stations.len() - 1;
+            }
+            if self.stations[i].hash == hash && is_name(self.stations[i].name, b, from, n) {
+                return i;
+            }
+            slot = (slot + 1) & (SLOTS - 1);
+        }
+        0
+    }
+
+    /// Adds the lines that start in `from..to`. The last byte before `end` ends a line.
+    fn read_lines(&mut self, b: &Buffer<u8>, from: i64, to: i64, end: i64) {
+        let mut at = from;
+        while at < to && at < end {
+            let start = at;
+            let mut hash = 2166136261;
+            let mut c = buffer_get(b, at);
+            while c != 59 {
+                hash = ((hash ^ c as i64) * 16777619) & 0xFFFFFFFF;
+                at += 1;
+                c = buffer_get(b, at);
+            }
+            let n = at - start;
+            at += 1;
+            let minus = buffer_get(b, at) == 45;
+            if minus { at += 1; }
+            let mut value = 0;
+            c = buffer_get(b, at);
+            while c != 10 {
+                if c != 46 { value = value * 10 + (c as i64 - 48); }
+                at += 1;
+                c = buffer_get(b, at);
+            }
+            at += 1;
+            if minus { value = -value; }
+            let i = self.find(hash, b, start, n);
+            self.stations[i].add(value, value, value, 1);
+        }
+    }
+}
+
+/// Reads the lines that start in `from..to` of the file.
+fn scan(fd: i32, from: i64, to: i64) -> Table {
+    let mut table = Table::new();
+    let chunk: Buffer<u8> = buffer_filled(CHUNK, 0);
+    // A line that starts here may be the rest of one that started before.
+    let mut at = max(from - 1, 0);
+    let mut skip = from > 0;
+    while at < to {
+        let n = pread(fd, buffer_ptr(chunk), CHUNK, at);
+        let mut end = n;
+        while end > 0 && buffer_get(chunk, end - 1) != 10 { end -= 1; }
+        assert(end > 0, "a line has no end, or is too long");
+        let mut start = 0;
+        if skip {
+            while buffer_get(chunk, start) != 10 { start += 1; }
+            start += 1;
+            skip = false;
+        }
+        table.read_lines(&chunk, start, to - at, end);
+        at += end;
+    }
+    table
+}
+
+/// The same with `threads` threads, each with half of what is left.
+fn scan_all(fd: i32, from: i64, to: i64, threads: i64) -> Table {
+    if threads < 2 {
+        return scan(fd, from, to);
+    }
+    let middle = from + (to - from) / threads * (threads / 2);
+    let mut table = Table::new();
+    let rest = {
+        let first = &mut table;
+        let t = spawn(|| { first = scan_all(fd, from, middle, threads / 2); });
+        let rest = scan_all(fd, middle, to, threads - threads / 2);
+        join(t);
+        rest
+    };
+    for s in &rest.stations {
+        let n = s.name.len();
+        let name: Buffer<u8> = buffer_filled(n, 0);
+        for i in 0..n { buffer_set(name, i, s.name.byte(i)); }
+        let i = table.find(s.hash, &name, 0, n);
+        table.stations[i].add(s.low, s.high, s.total, s.count);
+    }
+    table
+}
+
+/// Appends tenths as a number.
+fn show(out: &mut String, tenths: i64) {
+    if tenths < 0 { str_push(out, "-"); }
+    str_push(out, int_to_str(abs(tenths) / 10));
+    str_push(out, ".");
+    str_push(out, int_to_str(abs(tenths) % 10));
+}
+
+fn main() -> Result<(), String> {
+    if arg_count() < 2 {
+        return Result::Err(str_from("usage: stations FILE [THREADS]"));
+    }
+    let fd = open(cstr_from(arg(1)), 0);
+    let size = lseek(fd, 0, 2);
+    if fd < 0 || size < 0 {
+        return Result::Err(format("cannot read {}", [str_from(arg(1))]));
+    }
+    let table = scan_all(fd, 0, size, if arg_count() > 2 { str_parse_int(arg(2)) } else { 1 });
+    let mut order = Vec::new();
+    let mut numbers = std::map::new();
+    for i in 0..table.stations.len() {
+        order.push(table.stations[i].name.clone());
+        numbers.insert(table.stations[i].name, i);
+    }
+    order.sort();
+    let mut out = str_new();
+    for name in &order {
+        let s = table.stations[numbers.get(name)];
+        str_push(out, name);
+        str_push(out, "=");
+        show(&mut out, s.low);
+        str_push(out, "/");
+        // Rounded, a half upwards. Division rounds towards 0, so it gets no negative number.
+        show(&mut out, (s.total * 2 + s.count + 2000 * s.count) / (s.count * 2) - 1000);
+        str_push(out, "/");
+        show(&mut out, s.high);
+        str_push(out, "\n");
+    }
+    print(out);
+    Result::Ok(())
+}

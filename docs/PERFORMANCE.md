@@ -173,6 +173,9 @@ programs.
 
 ## 3. Benchmarks
 
+The ones below are small and test one thing each. [REAL_TASKS.md](REAL_TASKS.md) has whole
+programs: a JSON API with SQLite, a gzip decompressor, and statistics over 50 million lines.
+
 ### Methodology
 
 `benchmarks/bench.py` runs each benchmark in equal-algorithm implementations in
