@@ -15,20 +15,22 @@ krait lock [FILE] [--verify]            generate or verify an offline input mani
 
 krait new <dir>                       create a package (krait.toml + src/main.kr)
 krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]
+                  [<argument>...] [-- <argument>...]
 krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
                   [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"]
                   [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>]
                   [--target <triple>] [--static] [--require-proved]
 krait check [<file.kr>] [--json] [--require-proved] [--require-contracts] [--no-traps] [--allow-effects <list>]
-krait audit [<file.kr>] [--json]
-krait contracts [<file.kr>] [--json]
-krait proofs [<file.kr>] [--json] [-o <evidence.json>]
+                  [--watch] [--max-checks <n>] [--lib]
+krait audit [<file.kr>] [--json] [--lib]
+krait contracts [<file.kr>] [--json] [--lib]
+krait proofs [<file.kr>] [--json] [--lib] [-o <evidence.json>]
 krait proofs [<file.kr>] --verify <evidence.json>
 krait fmt <file.kr> [--write]
 krait doc <file.kr> [--out <dir>]
 krait bind <header.h> [--only a,b] [--out file.kr]
-krait test [<file.kr>] [--json] [--interp]  run every zero-argument `test_*` function
-krait lsp                             start the language server on stdio
+krait test [<file.kr>] [--json] [--interp] [--link <lib>] [--cc-flags "<flags>"]
+krait lsp [--stdio]                   start the language server on stdio
 ```
 
 ## Choosing the file
@@ -47,13 +49,31 @@ then `KRAIT_PATH`, then the standard library built into `krait`.
 
 `krait guide` prints the language on one page ([AGENT.md](AGENT.md)).
 
+## Flags
+
+A command refuses what it does not know, with exit status 1, before it does anything:
+a flag it does not have, a flag whose value is missing, a second file, and a flag that
+does nothing without another one.
+
+```
+$ krait check f.kr --no-trap
+error: unknown flag `--no-trap`; did you mean `--no-traps`?
+```
+
+With `--json` that is an object like any other diagnostic, with `phase` `usage`, code
+`E_USAGE`, an empty `file` and `line` 0.
+
+Everything after `--` is no flag. `krait run` and `krait test` hand it to the program,
+together with the other arguments after the file: `krait run f.kr one -5 -- --json two`
+gives it `one`, `-5`, `--json` and `two`. `--help` after a command prints the usage message.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | success |
-| 1 | compile error (lexing, parsing, checking, monomorphization, codegen), or failed tests, or a rejected build |
-| 2 | usage error (bad command/flags), or a run-time error in `krait run` (bounds, overflow, division by zero, contract violation, assertion, stack depth, unsupported operation) |
+| 1 | compile error (lexing, parsing, checking, monomorphization, codegen), failed tests, a rejected build, or flags that are refused |
+| 2 | usage error (unknown command, no file, unknown effect), or a run-time error in `krait run` (bounds, overflow, division by zero, contract violation, assertion, stack depth, unsupported operation) |
 | 3 | internal error (interpreter thread panicked) |
 
 For `krait run`, a successful program exits with `main`'s integer return value
@@ -93,14 +113,16 @@ Flags:
 - `--json` - report run-time errors as a JSON object instead of text.
 
 Reads input for `read_line()` and `stdin_read_all()` from stdin, and passes
-extra positional arguments to the program (`arg(0)` is the script path under
+the arguments after the file to the program (`arg(0)` is the script path under
 `krait run` and the executable path in a native build; `arg(1)` is the first
-user argument in both).
+user argument in both). Arguments that look like flags go after `--`.
 
-The interpreter is used without a word when there is no C compiler, and always
-on Windows. When the compiler fails or the cache cannot be written, a `note:` on
-stderr says so and the interpreter runs the program; a program that calls C
-functions the interpreter does not have stops with exit status 1 instead.
+When there is no C compiler, when it fails, when the cache cannot be written, and
+always on Windows, the interpreter runs the program. It is slower, so one line on
+stderr says so and why, for example ``note: using the interpreter: `CC` names one
+program, and there is none called `cc -O1`; flags go in --cc-flags``. With `--json` the
+line is `{"event":"note","message":"..."}`. A program that calls C functions the
+interpreter does not have stops with exit status 1 instead.
 
 Differences from `--interp`: `spawn` starts real threads; recursion is limited
 by a 256 MB stack rather than 20000 calls, and a stack overflow is reported
@@ -176,7 +198,7 @@ library. `traps` and `effects` are there when they were looked for. `schema`
 changes when the meaning of these fields does.
 
 Fields of a diagnostic: `file`, `line`, `col` (1-based), `phase` (`load`, `mono`, `check`,
-`codegen`, `runtime`), `code` (stable diagnostic code), `message`, and `hint`
+`codegen`, `runtime`, `usage`), `code` (stable diagnostic code), `message`, and `hint`
 when the message suggests a fix. `file` is the module the problem is in.
 
 Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
@@ -184,7 +206,7 @@ Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
 `E_ARITY`, `E_CANNOT_INFER`, `E_THREAD`, `E_CONTRACT`,
 `E_SYNTAX`, `E_UNRESOLVED`, `E_UNSUPPORTED`, `E_UNPROVED_CONTRACT`,
 `E_UNPROVED_TRAP`, `E_MISSING_CONTRACT`, `E_EFFECT`, `E_LOAD`, `E_MONO`,
-`E_CHECK`, `E_CODEGEN`, and run-time codes `E_RUNTIME_TYPE`,
+`E_CHECK`, `E_CODEGEN`, `E_USAGE` (see [Flags](#flags)), and run-time codes `E_RUNTIME_TYPE`,
 `E_RUNTIME_BOUNDS`, `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_OVERFLOW`,
 `E_RUNTIME_CONTRACT`, `E_RUNTIME_STACK`, `E_RUNTIME_UNSUPPORTED`.
 
@@ -333,7 +355,7 @@ positions with characters counted as chars.
 
 | Variable | Used by | Meaning |
 |---|---|---|
-| `CC` | `build`, `run`, `test`, `compute`, `lock` | the C compiler (default `cc`): the name or path of one program, without flags. Flags go in `--cc-flags` |
+| `CC` | `build`, `run`, `test`, `compute`, `lock` | the C compiler (default `cc`): the name or path of one program, without flags. Flags go in `--cc-flags`; with some in `CC`, `build` fails and `run` interprets, and both say so |
 | `KRAIT_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
 | `KRAIT_THREADS` | `build --parallel` | number of worker threads (clamped to 1..=64) |
 | `KRAIT_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked` |

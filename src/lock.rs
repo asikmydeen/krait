@@ -69,7 +69,7 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
         let mut value = || {
             args.next()
                 .filter(|v| !v.is_empty() && !v.starts_with("--"))
-                .ok_or_else(|| format!("missing value for {arg}"))
+                .ok_or_else(|| format!("`{arg}` needs a value; usage: {USAGE}"))
         };
         match arg.as_str() {
             "--verify" | "--check" => verify = true,
@@ -87,6 +87,7 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
                 files.push((&arg[2..], name, PathBuf::from(file)));
             }
             _ if !arg.starts_with('-') && input.is_none() => input = Some(PathBuf::from(arg)),
+            _ if arg.starts_with('-') => return Err(crate::flags::unknown_in(USAGE, arg)),
             _ => return Err(format!("unexpected argument {arg}\n{USAGE}")),
         }
     }

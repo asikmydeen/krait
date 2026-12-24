@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check(0, *required, "--require", "keep_positive")
     check(2)
     check(2, "--require", "")
-    check(2, *required, "--no-check")
+    check(1, *required, "--no-check", message="unknown flag `--no-check`")
     check(1, *required, "--require", "numbers::clamp", message="missing required")
     check(1, *required, "--verify", "missing.json", message="cannot read")
     subprocess.run([BIN, "proofs", "LAWS.kr", "--lib", "-o", "proof.json"],

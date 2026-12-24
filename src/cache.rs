@@ -16,27 +16,31 @@ use std::time::{Duration, SystemTime};
 const KEEP: usize = 200;
 const HOUR: Duration = Duration::from_secs(3600);
 
-pub enum Missing {
-    /// No C compiler: the normal state of many machines, not worth a word.
-    Compiler,
-    /// Something the user should hear about.
-    Failed(String),
-}
-
 pub struct Build<'a> {
     pub c: &'a str,
     pub cc_flags: Vec<String>,
     pub links: Vec<String>,
 }
 
-/// The C compiler, or None when there is none. macOS ships a `cc` that only
-/// opens an installer window until the developer tools are there.
-fn compiler() -> Option<PathBuf> {
-    let name = std::env::var_os("CC").filter(|v| !v.is_empty()).unwrap_or_else(|| OsString::from("cc"));
+/// The C compiler, or why there is none. macOS ships a `cc` that only opens an
+/// installer window until the developer tools are there.
+fn compiler() -> Result<PathBuf, String> {
+    let set = std::env::var_os("CC").filter(|v| !v.is_empty());
+    let name = set.clone().unwrap_or_else(|| OsString::from("cc"));
     let path = if Path::new(&name).components().count() > 1 {
-        PathBuf::from(&name)
+        Some(PathBuf::from(&name)).filter(|p| p.is_file())
     } else {
-        std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(&name)).find(|p| p.is_file())?
+        std::env::var_os("PATH").and_then(|v| std::env::split_paths(&v).map(|d| d.join(&name)).find(|p| p.is_file()))
+    };
+    let Some(path) = path else {
+        let shown = name.to_string_lossy();
+        return Err(if shown.contains(char::is_whitespace) {
+            format!("`CC` names one program, and there is none called `{}`; flags go in --cc-flags", shown)
+        } else if set.is_some() {
+            format!("there is no C compiler `{}`, which `CC` names", shown)
+        } else {
+            "there is no C compiler, `cc` is not on the PATH".to_string()
+        });
     };
     if cfg!(target_os = "macos") && path.starts_with("/usr/bin") {
         let tools = [
@@ -45,10 +49,10 @@ fn compiler() -> Option<PathBuf> {
             "/Applications/Xcode.app",
         ];
         if std::env::var_os("DEVELOPER_DIR").is_none() && !tools.iter().any(|t| Path::new(t).exists()) {
-            return None;
+            return Err("there is no C compiler until `xcode-select --install` was run".to_string());
         }
     }
-    path.is_file().then_some(path)
+    Ok(path)
 }
 
 fn root() -> Option<PathBuf> {
@@ -79,10 +83,11 @@ fn age(path: &Path) -> Duration {
     SystemTime::now().duration_since(modified(path)).unwrap_or_default()
 }
 
-/// Path of an executable for `b.c`, building it if the cache has none.
-pub fn executable(b: &Build) -> Result<PathBuf, Missing> {
-    let cc = compiler().ok_or(Missing::Compiler)?;
-    let root = root().ok_or_else(|| Missing::Failed("no cache directory: set HOME or KRAIT_CACHE".to_string()))?;
+/// Path of an executable for `b.c`, building it if the cache has none. The error is
+/// what the user should hear about.
+pub fn executable(b: &Build) -> Result<PathBuf, String> {
+    let cc = compiler()?;
+    let root = root().ok_or("no cache directory: set HOME or KRAIT_CACHE")?;
 
     let mut stamp = format!("{} {} {:?}", env!("CARGO_PKG_VERSION"), cc.display(), modified(&cc));
     for name in ["CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET"] {
@@ -114,7 +119,7 @@ pub fn executable(b: &Build) -> Result<PathBuf, Missing> {
     // another run never sees half an entry.
     let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let work = root.join(format!("tmp-{}-{}", std::process::id(), nanos));
-    let denied = |e: std::io::Error| Missing::Failed(format!("cannot write the cache in {}: {} (KRAIT_CACHE sets another place)", root.display(), e));
+    let denied = |e: std::io::Error| format!("cannot write the cache in {}: {} (KRAIT_CACHE sets another place)", root.display(), e);
     private_dir(&work).map_err(denied)?;
     let c_path = work.join("program.c");
     if let Err(e) = std::fs::write(&c_path, &source) {
@@ -138,7 +143,7 @@ pub fn executable(b: &Build) -> Result<PathBuf, Missing> {
     };
     if let Some(msg) = failure {
         let _ = std::fs::remove_dir_all(&work);
-        return Err(Missing::Failed(msg));
+        return Err(msg);
     }
     prune(&root);
     if !reusable {

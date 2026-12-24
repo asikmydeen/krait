@@ -302,6 +302,15 @@ if ! python3 tests/watch_test.py "$BIN" >"$TMP/w.log" 2>&1; then
     fail=$((fail + 1))
 fi
 
+# Unknown flags, missing values, arguments of the program, and what `run` says when
+# it interprets.
+total=$((total + 1))
+if ! python3 -B tests/cli_test.py "$BIN" >"$TMP/w.log" 2>&1; then
+    echo "FAIL (command line)"
+    sed 's/^/    /' "$TMP/w.log"
+    fail=$((fail + 1))
+fi
+
 # The guide's complete programs must still compile.
 if command -v python3 >/dev/null 2>&1 && [ -f tests/guide_check.py ]; then
     total=$((total + 1))
@@ -958,10 +967,10 @@ done
 check "tests after a crash" "test test_after ... ok
 8 test(s), 5 failed" "$("$BIN" test tests/runner/crash_test.kr 2>&1 | tail -2)"
 
-# Without a compiler the interpreter takes over silently; with a broken one, or
-# no place for the cache, it says so.
+# Without a compiler, with a broken one, or with no place for the cache, the
+# interpreter takes over and says so.
 printf 'fn main() { println(5); }\n' > "$TMP/five.kr"
-check "no compiler" 5 "$(CC=/nonexistent/cc "$BIN" run "$TMP/five.kr" 2>&1)"
+check "no compiler" "5 1" "$(CC=/nonexistent/cc "$BIN" run "$TMP/five.kr" 2>"$TMP/note") $(grep -c 'note: using the interpreter' "$TMP/note")"
 check "broken compiler" "5 1" "$(CC=/usr/bin/false "$BIN" run "$TMP/five.kr" 2>"$TMP/note") $(grep -c 'note: using the interpreter' "$TMP/note")"
 if command -v cc >/dev/null 2>&1; then
     check "no cache directory" "5 1" "$(KRAIT_CACHE=/dev/null/x "$BIN" run "$TMP/five.kr" 2>"$TMP/note") $(grep -c 'note: using the interpreter' "$TMP/note")"

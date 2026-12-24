@@ -18,11 +18,15 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "agent symbols FILE | symbol FILE NAME | edit FILE NAME --revision REV (--body '{ ... }' | --body-file PATH) [--dry-run | --apply] [--laws FILE --require NAMES] [check policies]";
+const USAGE: &str = "krait agent symbols FILE | symbol FILE NAME | edit FILE NAME --revision REV (--body '{ ... }' | --body-file PATH) [--dry-run | --apply] [--laws FILE --require NAMES] [check policies] [--json]";
 type Failure = (&'static str, String);
 type Result<T> = std::result::Result<T, Failure>;
 
 pub fn run(args: &[String]) -> ExitCode {
+    if args.iter().any(|s| matches!(s.as_str(), "-h" | "--help")) {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     match execute(args) {
         Ok(receipt) => {
             println!("{{\"version\":1,\"ok\":true,{receipt}}}");
@@ -234,14 +238,13 @@ fn options(args: &[String]) -> Result<Edit<'_>> {
     let mut it = args.iter();
     let usage = || ("usage", USAGE.into());
     while let Some(flag) = it.next() {
+        let mut value = || it.next().ok_or_else(|| ("usage", format!("`{flag}` needs a value; usage: {USAGE}")));
         match flag.as_str() {
-            "--laws" if laws.is_none() => laws = Some(it.next().ok_or_else(usage)?.as_str()),
-            "--require" if required.is_none() => {
-                required = Some(it.next().ok_or_else(usage)?.as_str())
-            }
-            "--revision" if rev.is_none() => rev = Some(it.next().ok_or_else(usage)?.as_str()),
+            "--laws" if laws.is_none() => laws = Some(value()?.as_str()),
+            "--require" if required.is_none() => required = Some(value()?.as_str()),
+            "--revision" if rev.is_none() => rev = Some(value()?.as_str()),
             "--body" | "--body-file" if body.is_none() => {
-                let v = it.next().ok_or_else(usage)?;
+                let v = value()?;
                 body = Some(if flag == "--body" {
                     v.clone()
                 } else {
@@ -254,14 +257,19 @@ fn options(args: &[String]) -> Result<Edit<'_>> {
             {
                 flags.push(flag.clone());
                 if flag == "--allow-effects" {
-                    flags.push(it.next().ok_or_else(usage)?.clone());
+                    flags.push(value()?.clone());
                 }
             }
             "--json" => {}
-            _ => return Err(usage()),
+            "--laws" | "--require" | "--revision" | "--body" | "--body-file" | "--apply" | "--dry-run" | "--require-contracts"
+            | "--require-proved" | "--no-traps" | "--allow-effects" => {
+                return Err(("usage", format!("`{flag}` was given before, or against another flag; usage: {USAGE}")))
+            }
+            _ => return Err(("usage", crate::flags::unknown_in(USAGE, flag))),
         }
     }
-    let policies = Policies::read(&flags).map_err(|m| ("usage", m))?;
+    // The policies are those of `krait check`.
+    let policies = crate::flags::read("check", &flags).and_then(|line| Policies::read(&line)).map_err(|m| ("usage", m))?;
     if laws.is_some() != required.is_some() {
         return Err(usage());
     }
@@ -285,6 +293,10 @@ fn execute(args: &[String]) -> Result<String> {
         ("symbol", [n]) => (Some(n), None),
         ("symbol", [n, j]) if j == "--json" => (Some(n), None),
         ("edit", [n, opts @ ..]) => (Some(n), Some(options(opts)?)),
+        ("symbols" | "symbol", rest) => {
+            let other = rest.iter().find(|a| a.starts_with('-') && *a != "--json");
+            return Err(other.map_or_else(usage, |f| ("usage", crate::flags::unknown_in(USAGE, f))));
+        }
         _ => return Err(usage()),
     };
     let path = Path::new(file);

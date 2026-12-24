@@ -38,7 +38,7 @@ Program + Checked
   then ask for rewrites (`apply_rewrites`) and checks the new tree again.
 - The tree has no node IDs. `Checked` holds side tables, most of them keyed by the address of an
   expression (`e as *const Expr as usize`), such as `proved_bounds` and `proved_arith`.
-- `krait run` is **native** code, cached. Without a C compiler it interprets and does not say so.
+- `krait run` is **native** code, cached. Without a C compiler it interprets, and says so on stderr.
 - `krait compute` (`src/compute/`) is a small compiler of its own for `u32` maps. It does not use
   `codegen_c.rs`. `laws.rs`, `agent.rs` and `lock.rs` are commands of their own as well.
 - `fmt` and `doc` parse a single file. `lsp` runs the whole front end.
@@ -77,7 +77,7 @@ Program + Checked
 | Builtin function | `check.rs` (`BUILTINS`, for several types also `BUILTINS_OF_ANY_TYPE`, and `call`), `sugar.rs` (`reads`), `interp.rs` (`call_or_builtin`, `coerce_str_args`), `codegen_c.rs` (`type_of`, `call`, `prelude`, `is_pure_builtin` or `is_effectful_builtin`), `audit.rs` (`effect_of`); SPEC, STDLIB, AGENT |
 | Kind of expression or statement | Rust finds only the exhaustive matches. These end in `_ =>` and need a look: `always_returns`, `may_leave`, `breaks` (`check.rs`), `collect_writes_expr` (`range.rs`), `written`, `aliased_in` (`proof.rs`), `stmt` (`share.rs`), `acts`, `expr_mentions`, `uses_root_outside_len` (`codegen_c.rs`). `Expr::children` gives nothing for `Closure` and `Value` |
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
-| Command or flag | `USAGE` in `main.rs`, and `takes_value` for a flag with a value; `docs/CLI.md` |
+| Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
 | Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`; STDLIB |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
@@ -119,9 +119,9 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 - **Rebuild before you test.** Test scripts use `target/release/krait` as they find it. An edit in
   `std/`, `runtime/` or `docs/AGENT.md` needs a rebuild too. In the repository root `mod std;`
   finds `./std` first, which hides that the binary is old.
-- **`check`, `run` and `build` ignore unknown flags.** A typo looks like a pass.
-- **`CC` names one program.** With flags in it `build` fails and `run` interprets without a word.
-  Use `--cc-flags`.
+- **Flags for a program go after `--`**, as in `krait run f.kr -- --verbose`. Any other flag that a
+  command does not know is an error, and so is a second file.
+- **`CC` names one program.** With flags in it `build` fails and `run` interprets. Use `--cc-flags`.
 - **A generic function that nobody calls is not checked.** Its test has to call it.
 - `check` wants a `main`. For a file without one, use `check f.kr --lib`.
 
@@ -194,8 +194,7 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 - **Rust**: stable, edition 2021, built with Cargo. No version is pinned.
 - **C**: `cc`, clang or gcc. Generated code is C11.
 - **Python 3** for test scripts, standard library only; `formal/` needs `z3-solver==5.5.0.0`. Run
-  them from the repository root with `-B`. `.gitignore` does not cover `__pycache__`, and
-  `tests/run.sh` leaves `tools/__pycache__/` behind: do not commit it.
+  them from the repository root.
 - **z3 or cvc5** is optional. With one on the `PATH` more contracts are `proved: smt`, so reports
   differ between machines.
 - **Platforms**: CI tests macOS and Linux. Windows is only built, and `run` and `test` always
@@ -269,6 +268,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `gpu.rs`, `runtime/gpu/` | `tests/gpu/fuzz.py $K`; `sh tests/gpu/float.sh $K` |
 | `src/compute/`, `runtime/`, laws, locks, agent edits | `sh tests/compute/suite.sh $K`, with `--metal` on a Mac |
 | `audit.rs`, helpers in generated C | `tests/audit_check.py` |
+| `flags.rs`, `cache.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |
 | README, `skills/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks. SPEC and the docs not in its list `DOCS` are not checked |
 

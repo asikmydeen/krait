@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""The command line says what it does not do: unknown flags, missing values and
+second files are refused, arguments of a program reach it, and `krait run` says when
+and why it interprets. cli_test.py [KRAIT]"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+KRAIT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/krait")
+DIVIDES = "fn div(a: i64, b: i64) -> i64 { a / b }\nfn main() { println(div(7, arg_count())); }\n"
+ARGS = "fn main() -> i64 { for i in 1..arg_count() { println(arg(i)); } 3 }\n"
+failures = []
+checks = 0
+
+
+def krait(*args, env=None, stdin=""):
+    r = subprocess.run([KRAIT, *args], capture_output=True, text=True, input=stdin, env={**os.environ, **(env or {})}, timeout=60)
+    return r.returncode, r.stdout, r.stderr
+
+
+def expect(what, want, got):
+    global checks
+    checks += 1
+    if want != got:
+        failures.append(f"{what}\n    want {want!r}\n    got  {got!r}")
+
+
+def refused(args, message, code="E_USAGE"):
+    """Exit status 1 and nothing done, as text and as JSON."""
+    name = "krait " + " ".join(args)
+    expect(name, (1, "", f"error: {message}\n"), krait(*args))
+    if args[0] in ("run", "test", "build", "check", "audit", "contracts", "proofs"):
+        status, out, err = krait(args[0], "--json", *args[1:])
+        got = json.loads(out)
+        want = {"file": "", "line": 0, "col": 0, "phase": "usage", "code": code, "message": message}
+        if "; " in message:
+            want["hint"] = message.split("; ", 1)[1]
+        expect(name + " (as JSON)", (1, want, ""), (status, got, err))
+
+
+def flags_in(text):
+    return set(re.findall(r"(?<![\w-])--?[a-z][a-z-]*", text))
+
+
+def main():
+    f, other = "f.kr", "g.kr"
+    for name, text in ((f, DIVIDES), (other, DIVIDES), ("args.kr", ARGS), ("h.h", "int one(void);\n")):
+        with open(name, "w") as out:
+            out.write(text)
+
+    # A typo is not a check that passed.
+    expect("the right flag", 1, krait("check", f, "--no-traps")[0])
+    refused(["check", f, "--no-trap"], "unknown flag `--no-trap`; did you mean `--no-traps`?")
+    refused(["check", f, "--requre-proved"], "unknown flag `--requre-proved`; did you mean `--require-proved`?")
+    refused(["build", f, "--no-chek"], "unknown flag `--no-chek`; did you mean `--no-check`?")
+    refused(["audit", f, "--jsno"], "unknown flag `--jsno`; did you mean `--json`?")
+    refused(["fmt", f, "--wriet"], "unknown flag `--wriet`; did you mean `--write`?")
+    # A flag of another command, other ways to write one, and one that nothing resembles.
+    refused(["check", f, "--no-check"], "unknown flag `--no-check`; `krait check` does not have it, `krait run` and `krait build` do")
+    refused(["check", f, "--allow-effects=none"], "unknown flag `--allow-effects=none`; write `--allow-effects none`")
+    refused(["build", f, "-O3"], "unknown flag `-O3`; write `--opt-level 3`")
+    refused(["build", f, "--output", "x"], "unknown flag `--output`; did you mean `-o`?")
+    refused(["build", f, "--release"], "unknown flag `--release`; leave it out, native code is always optimized")
+    refused(["doc", f, "-o", "x"], "unknown flag `-o`; did you mean `--out`?")
+    refused(["fmt", f, "--check"], "unknown flag `--check`; `krait fmt` takes --write")
+    refused(["new", "--bare"], "unknown flag `--bare`; `krait new` takes none")
+    # Flags that did nothing, files that nobody looked at.
+    refused(["build", f, "--strict-exports"], "`--strict-exports` does nothing without `--lib`; add `--lib`")
+    refused(["check", f, "--max-checks", "1"], "`--max-checks` does nothing without `--watch`; add `--watch`")
+    refused(["check", f, other], f"`krait check` takes one file, and `{other}` is another; run it once for each")
+    refused(["guide", "std::vec"], "unknown topic `std::vec`; `krait guide` is one page, leave the topic out")
+    expect("nothing was built", [], [n for n in os.listdir(".") if n in ("f", "x", "g")])
+
+    # Commands with arguments of their own.
+    for args, want in (
+        (["laws", "--requre", "x"], "unknown flag `--requre`; did you mean `--require`?"),
+        (["lock", "--verfy"], "unknown flag `--verfy`; did you mean `--verify`?"),
+        (["compute", f, "--mpa", "div"], "unknown flag `--mpa`; did you mean `--map`?"),
+        (["agent", "symbols", f, "--jsn"], "unknown flag `--jsn`; did you mean `--json`?"),
+        (["agent", "edit", f, "div", "--revison", "x"], "unknown flag `--revison`; did you mean `--revision`?"),
+    ):
+        status, out, err = krait(*args)
+        expect("krait " + " ".join(args), (1, True), (status, want in out.replace('\\"', '"') + err))
+
+    # A flag that needs a value: at the end, and before another flag.
+    for command, flags in {
+        "run": ["--link", "--cc-flags"],
+        "test": ["--link", "--cc-flags"],
+        "build": ["-o", "--emit-c", "--opt-level", "--cc-flags", "--gpu", "--link", "--target", "--allow-effects"],
+        "check": ["--allow-effects", "--max-checks"],
+        "proofs": ["-o", "--verify"],
+        "doc": ["--out"],
+        "bind": ["--only", "--out"],
+        "compute": ["--map", "--backend", "-o"],
+        "laws": ["--require", "--instantiate", "--verify"],
+        "lock": ["--out", "--link", "--target"],
+    }.items():
+        for flag in flags:
+            for more in ([], ["--lib"]):
+                if more and flag == "--cc-flags":
+                    continue  # its value begins like a flag
+                status, out, err = krait(command, f, flag, *more)
+                expect(f"krait {command} {flag} without a value", (1, True), (status, f"`{flag}` needs a value" in out + err))
+    status, out, _ = krait("agent", "edit", f, "div", "--revision")
+    expect("krait agent edit --revision without a value", (1, True), (status, "`--revision` needs a value" in out))
+
+    # The usage text and the table of flags are the same, so neither can forget one.
+    _, usage, _ = krait("help")
+    for command in ("run", "test", "build", "check", "audit", "contracts", "proofs", "fmt", "doc", "bind", "lsp"):
+        lines = re.findall(rf"^  krait {command}\b.*(?:\n {{10,}}.*)*", usage, re.M)
+        _, _, err = krait(command, f, "--zzzzzz")
+        if command in ("run", "test"):
+            continue
+        expect(f"flags of krait {command}", flags_in("".join(lines)), flags_in(err.split("takes ", 1)[-1]))
+    for command in ("run", "test"):
+        for flag in flags_in("".join(re.findall(rf"^  krait {command}\b.*(?:\n {{10,}}.*)*", usage, re.M))):
+            if flag == "--":
+                continue
+            _, out, err = krait(command, f, flag, *(["m"] if flag == "--link" else ["-O1"] if flag == "--cc-flags" else []))
+            expect(f"krait {command} takes {flag}", False, "unknown flag" in out + err)
+    for args in (["help"], ["--help"], ["check", "--help"], ["build", f, "-h"], ["laws", "--help"], ["agent", "--help"], ["compute", "--help"]):
+        status, out, _ = krait(*args)
+        expect("krait " + " ".join(args), (0, True), (status, "krait" in out))
+    expect("krait lsp --stdio", 0, krait("lsp", "--stdio")[0])
+    status, _, err = krait("chekc", f)
+    expect("unknown command", (2, True), (status, err.startswith("error: unknown command `chekc`; did you mean `check`?\n")))
+
+    # What is meant for the program reaches it, on both backends.
+    for mode in ([], ["--interp"]):
+        got = krait("run", *mode, "args.kr", "one", "-5", "-", "--", "--json", "-x", "--", "two")
+        expect(f"program arguments {mode}", (3, "one\n-5\n-\n--json\n-x\n--\ntwo\n", ""), got)
+        got = krait("run", *mode, "--", "args.kr", "one")
+        expect(f"a file after -- {mode}", (3, "one\n", ""), got)
+        status, _, err = krait("run", *mode, "args.kr", "--name", "x")
+        want = "error: unknown flag `--name`; arguments for the program go after `--`, as in `krait run f.kr -- --name`\n"
+        expect(f"a flag for the program without -- {mode}", (1, want), (status, err))
+
+    # `run` and `test` say when they interpret, and why. The program does the same.
+    with open("t.kr", "w") as out:
+        out.write("fn test_one() { assert(1 == 1, \"one\"); }\n")
+    for cc, why in (
+        ("/nonexistent/cc", "there is no C compiler `/nonexistent/cc`, which `CC` names"),
+        ("no-such-compiler", "there is no C compiler `no-such-compiler`, which `CC` names"),
+        ("cc -O1", "`CC` names one program, and there is none called `cc -O1`; flags go in --cc-flags"),
+        ("false", "failed with exit status: 1"),
+    ):
+        env = {"CC": cc}
+        for args in (["run", "args.kr", "one"], ["test", "t.kr"]):
+            name = f"CC={cc!r} krait {args[0]}"
+            status, out, err = krait(*args, env=env)
+            plain = krait(args[0], "--interp", *args[1:])
+            expect(name, plain[:2], (status, out))
+            expect(name + " says so in one line", (1, True, True), (err.count("\n"), err.startswith("note: using the interpreter: "), why in err))
+            status, out, err = krait(args[0], "--json", *args[1:], env=env)
+            expect(name + " --json", krait(args[0], "--interp", "--json", *args[1:])[:2], (status, out))
+            notes = [json.loads(line) for line in err.splitlines()]
+            expect(name + " --json, stderr", (["note"], True), ([n["event"] for n in notes], why in notes[0]["message"]))
+    expect("--interp says nothing", "", krait("run", "--interp", "args.kr", env={"CC": "cc -O1"})[2])
+    status, _, err = krait("build", f, "-o", "x", env={"CC": "cc -O1"})
+    expect("krait build with flags in CC", (1, True), (status, "`CC` names one program, flags go in --cc-flags" in err))
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    os.chdir(tmp)
+    os.environ["KRAIT_CACHE"] = os.path.join(tmp, "cache")
+    main()
+    os.chdir("/")
+if failures:
+    print("FAIL (command line):")
+    for text in failures:
+        print("  " + text)
+    sys.exit(1)
+print(f"command line: {checks} checks ok")

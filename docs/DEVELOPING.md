@@ -10,6 +10,8 @@ and step-by-step recipes for common additions.
 krait/
   src/                  the compiler, written in Rust (no dependencies)
     main.rs             CLI, pipeline driver, diagnostics
+    flags.rs            the flags of every command, and what to say about others
+    suggest.rs          names close to one that does not exist
     lexer.rs            tokens
     ast.rs              AST types + free_vars (closure capture analysis)
     parser.rs           recursive-descent parser (+ desugars for loops and let tuples)
@@ -69,6 +71,7 @@ krait/
     guide_check.py      compiles the code blocks in the runnable docs
     lsp_test.py         scripted LSP session
     watch_test.py       `check --watch` against `check`
+    cli_test.py         flags, arguments of the program, and notes about the interpreter
     audit_check.py      every run-time error the tests hit must be listed by `krait audit`
     linux_check.sh      compiles and runs the generated C on Linux (docker)
     leak_check.sh       runs every pass program under macOS leaks --atExit
@@ -360,7 +363,9 @@ is used).
 - `src/bind.rs`: `bind(header_path, src, only) -> BindResult`.
 - `src/manifest.rs`: `find`, `load`, `parse`, `Manifest { dir, name,
 version, entry, deps, links }`.
-- `src/main.rs`: argument parsing, `new_package`, `watch_check`,
+- `src/flags.rs`: `COMMANDS`, the flags of each command, and `read`, which takes the
+  arguments apart and refuses the rest. `USAGE` in `main.rs` has to list the same.
+- `src/main.rs`: `new_package`, `watch_check`,
   `emit`/`diagnostic_code`/`json_str`, `source_snippet`.
 
 ## Invariants any change must keep
@@ -591,6 +596,9 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   `tests/proofs_must_trap.kr` notices.
 - **`tests/watch_test.py`**: `check --watch` prints what `check` prints, for every policy
   and kind of change.
+- **`tests/cli_test.py`**: every command refuses flags it does not know and values that are
+  missing, the usage text lists the flags there are, arguments reach the program, and
+  `krait run` says why it interprets.
 - **`tests/u64_model.py`**: random arithmetic of `u64` with every kind of integer, against
   Python's exact numbers: the same values and the same traps from both backends, and no
   proof about a check that fails.

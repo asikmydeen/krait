@@ -17,7 +17,7 @@ const HELP: &str = "krait compute FILE --map NAME[,NAME...] [-o FILE] [--lib]
   --max-elements N                       default 16777216
   --metal-min N                          auto threshold on macOS
   --cpu-min N                            auto worker pool threshold
-  --explain | --eval U32 | --emit-metal   inspect the fused scalar map";
+  --explain | --eval U32 [--right U32] | --emit-metal   inspect the fused scalar map";
 
 struct Opt {
     file: String,
@@ -70,7 +70,7 @@ impl Opt {
             let mut value = || {
                 args.next()
                     .filter(|v| !v.starts_with('-'))
-                    .ok_or_else(|| format!("missing value for {flag}"))
+                    .ok_or_else(|| format!("`{flag}` needs a value; see krait compute --help"))
             };
             let mut number = || {
                 value()?
@@ -95,7 +95,8 @@ impl Opt {
                 "--adaptive" => o.adaptive = true,
                 "--explain" => o.explain = true,
                 "--emit-metal" => o.emit = true,
-                _ => return Err(format!("unknown option {flag}")),
+                _ if flag.starts_with('-') => return Err(crate::flags::unknown_in(HELP, flag)),
+                _ => return Err(format!("`krait compute` takes one file, and `{flag}` is another; run it once for each")),
             }
         }
         if o.names.is_empty()
@@ -344,7 +345,7 @@ fn execute(args: &[String]) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
-    if args.first().is_some_and(|s| s == "--help") {
+    if args.iter().any(|s| matches!(s.as_str(), "-h" | "--help")) {
         println!("{HELP}");
         return ExitCode::SUCCESS;
     }

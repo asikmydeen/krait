@@ -19,7 +19,9 @@ struct Options<'a> {
     verify: Option<&'a str>,
 }
 
-fn options(args: &[String]) -> Option<Options<'_>> {
+/// The options, or an exit status and what is wrong with them.
+fn options(args: &[String]) -> Result<Options<'_>, (u8, String)> {
+    let usage = || (2, USAGE.to_string());
     let mut file = None;
     let mut verify = None;
     let mut names = Vec::new();
@@ -27,37 +29,40 @@ fn options(args: &[String]) -> Option<Options<'_>> {
     let mut derived = Vec::new();
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .filter(|v| !v.starts_with('-'))
+                .ok_or_else(|| (1, format!("`{arg}` needs a value; usage: {USAGE}")))
+        };
         match arg {
             "--json" => (),
             "--require" => {
-                for name in args.next()?.split(',') {
+                for name in value()?.split(',') {
                     if name.is_empty() || name.starts_with('-') || names.contains(&name) {
-                        return None;
+                        return Err(usage());
                     }
                     names.push(name);
                 }
             }
             "--instantiate" => {
-                let (name, base) = args.next()?.split_once('=')?;
-                if name.is_empty() || name.starts_with('-') || base.contains('=')
-                    || instances.insert(name, base).is_some()
-                {
-                    return None;
+                let (name, base) = value()?.split_once('=').ok_or_else(usage)?;
+                if name.is_empty() || base.contains('=') || instances.insert(name, base).is_some() {
+                    return Err(usage());
                 }
                 derived.push(name);
             }
-            "--verify" if verify.is_none() => {
-                verify = Some(args.next().filter(|p| !p.starts_with('-'))?)
-            }
+            "--verify" if verify.is_none() => verify = Some(value()?),
             p if !p.starts_with('-') && file.is_none() => file = Some(p),
-            _ => return None,
+            "--verify" => return Err(usage()),
+            f if f.starts_with('-') => return Err((1, crate::flags::unknown_in(USAGE, f))),
+            _ => return Err(usage()),
         }
     }
     if names.is_empty() || instances.iter().any(|(n, b)| names.contains(n) || !names.contains(b)) {
-        return None;
+        return Err(usage());
     }
     names.extend(derived);
-    Some(Options {
+    Ok(Options {
         instances,
         file: file.unwrap_or("LAWS.kr"),
         names,
@@ -673,7 +678,7 @@ pub fn check_candidate(
     candidate: &str,
 ) -> Result<(), String> {
     let args = vec![file.to_owned(), "--require".to_owned(), required.to_owned()];
-    let opts = options(&args).ok_or("expected a law file and required names")?;
+    let opts = options(&args).map_err(|_| "expected a law file and required names")?;
     let mut report = Report::default();
     report.check(opts, Some((path, candidate, symbol)));
     if report.errors.is_empty() {
@@ -684,13 +689,18 @@ pub fn check_candidate(
 }
 
 pub fn run(args: &[String]) -> ExitCode {
+    if args.iter().any(|s| matches!(s.as_str(), "-h" | "--help")) {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     let mut report = Report::default();
-    let opts = options(args);
-    let usage = opts.is_none();
-    if let Some(opts) = opts {
-        report.check(opts, None);
-    } else {
-        report.error("", Span::default(), USAGE);
+    let mut status = 1;
+    match options(args) {
+        Ok(opts) => report.check(opts, None),
+        Err((code, msg)) => {
+            status = code;
+            report.error("", Span::default(), msg);
+        }
     }
     let ok = report.errors.is_empty();
     if args.iter().any(|a| a == "--json") {
@@ -709,23 +719,21 @@ pub fn run(args: &[String]) -> ExitCode {
         );
     } else {
         for e in report.errors {
-            eprintln!(
-                "{}:{}:{}: {}",
-                e.get("file").and_then(Json::as_str).unwrap_or(""),
-                e.get("line").and_then(Json::as_usize).unwrap_or(0),
-                e.get("col").and_then(Json::as_usize).unwrap_or(0),
-                e.get("message").and_then(Json::as_str).unwrap_or("")
-            );
+            let message = e.get("message").and_then(Json::as_str).unwrap_or("");
+            match e.get("file").and_then(Json::as_str) {
+                Some(file) if !file.is_empty() => eprintln!(
+                    "{}:{}:{}: {}",
+                    file,
+                    e.get("line").and_then(Json::as_usize).unwrap_or(0),
+                    e.get("col").and_then(Json::as_usize).unwrap_or(0),
+                    message
+                ),
+                _ => eprintln!("error: {message}"),
+            }
         }
         if ok {
             println!("{} required laws proved", report.laws.len());
         }
     }
-    if usage {
-        ExitCode::from(2)
-    } else if ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    ExitCode::from(if ok { 0 } else { status })
 }

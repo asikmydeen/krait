@@ -17,6 +17,7 @@ mod codegen_c;
 mod docgen;
 mod evidence;
 mod export;
+mod flags;
 mod fmt;
 mod lexer;
 mod loader;
@@ -28,6 +29,7 @@ mod proof;
 mod range;
 mod share;
 mod sugar;
+mod suggest;
 mod interp;
 
 
@@ -52,22 +54,28 @@ usage:
   krait new <dir>                       create a package (krait.toml + src/main.kr)
   krait run [<file.kr>] [--no-check] [--json] [--link <lib>] [--cc-flags \"<flags>\"]
                     [--interp] [--stats]   (either one uses the interpreter)
+                    [<argument>...] [-- <argument>...]   (for the program; after -- also flags)
   krait build <file.kr> [-o <output>] [--no-check] [--emit-c <path>]
                     [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags \"<flags>\"]
                     [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>]
                     [--lib]   (shared library with a C header and a Python module)
                     [--strict-exports]   (with --lib: every function must be exported)
-                    [--target <triple>] [--static] [--require-proved]
-  krait lsp                             start the language server on stdio
+                    [--target <triple>] [--static] [--json]
+                    [--require-proved] [--require-contracts] [--no-traps]
+                    [--allow-effects <none|print,files,...>]
+  krait lsp [--stdio]                   start the language server on stdio
   krait bind <header.h> [--only a,b] [--out file.kr]   emit extern fn declarations
   krait doc <file.kr> [--out <dir>]     render documentation from /// and //! comments
   krait fmt <file.kr> [--write]
   krait test [<file.kr>] [--json] [--interp]   run every zero-argument `test_*` function
+                    [--link <lib>] [--cc-flags \"<flags>\"]
   krait check <file.kr> [--json] [--require-proved] [--require-contracts]
                     [--no-traps] [--allow-effects <none|print,files,...>]
-  krait audit <file.kr> [--json]        where it may stop with an error, and its effects
-  krait contracts <file.kr> [--json]    each contract, and whether it is proved
-  krait proofs <file.kr> [--json] [-o <evidence.json>]   what each proof rests on
+                    [--watch] [--max-checks <n>]   (check again after every change)
+                    [--lib]   (here and below: the file has no `main`)
+  krait audit <file.kr> [--json] [--lib]        where it may stop with an error, and its effects
+  krait contracts <file.kr> [--json] [--lib]    each contract, and whether it is proved
+  krait proofs <file.kr> [--json] [--lib] [-o <evidence.json>]   what each proof rests on
   krait proofs <file.kr> --verify <evidence.json>        check it again, from the file alone
 ";
 
@@ -77,23 +85,41 @@ fn main() -> ExitCode {
         print!("{}", USAGE);
         return ExitCode::from(2);
     }
-    let cmd = args[0].clone();
-    match cmd.as_str() {
+    let cmd = match args[0].as_str() {
+        "--help" | "-h" => "help",
+        "--version" | "-V" => "version",
+        c => c,
+    };
+    match cmd {
         "compute" => return compute::run(&args[1..]),
         "agent" => return agent::run(&args[1..]),
         "laws" => return laws::run(&args[1..]),
         "lock" => return lock::run(&args[1..]),
         _ => {}
     }
-    if cmd == "help" || cmd == "--help" || cmd == "-h" {
+    if let Err(close) = flags::command(cmd) {
+        let fix = close.map(|c| format!("; did you mean `{}`?", c)).unwrap_or_default();
+        eprintln!("error: unknown command `{}`{}\n\n{}", cmd, fix, USAGE);
+        return ExitCode::from(2);
+    }
+    let own = flags::own(&args[1..]);
+    if cmd == "help" || own.iter().any(|a| a == "--help" || a == "-h") {
         print!("{}", USAGE);
         return ExitCode::SUCCESS;
     }
-    if cmd == "version" || cmd == "--version" || cmd == "-V" {
+    let line = match flags::read(cmd, &args[1..]) {
+        Ok(l) => l,
+        Err(e) => return refuse(own.iter().any(|a| a == "--json"), &e),
+    };
+    let json = line.has("--json");
+    if cmd == "version" {
         println!("{}", VERSION);
         return ExitCode::SUCCESS;
     }
     if cmd == "guide" {
+        if let Some(topic) = line.files.first() {
+            return refuse(json, &format!("unknown topic `{}`; `krait guide` is one page, leave the topic out", topic));
+        }
         print!("{}", include_str!("../docs/AGENT.md"));
         return ExitCode::SUCCESS;
     }
@@ -101,48 +127,22 @@ fn main() -> ExitCode {
         return lsp::run();
     }
     if cmd == "bind" {
-        let takes = ["--only", "--out"];
-        let mut header: Option<String> = None;
-        let mut only: Option<Vec<String>> = None;
-        let mut out_path: Option<String> = None;
-        let mut i = 1;
-        while i < args.len() {
-            match args[i].as_str() {
-                "--only" => {
-                    let v = args.get(i + 1).cloned().unwrap_or_default();
-                    only = Some(v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect());
-                    i += 2;
-                }
-                "--out" => {
-                    out_path = args.get(i + 1).cloned();
-                    i += 2;
-                }
-                a if a.starts_with('-') => i += 1,
-                a => {
-                    if header.is_none() {
-                        header = Some(a.to_string());
-                    }
-                    i += 1;
-                }
-            }
-        }
-        let _ = takes;
-        let header = match header {
-            Some(h) => h,
-            None => {
-                eprintln!("error: `krait bind` needs a C header\n\n{}", USAGE);
-                return ExitCode::from(2);
-            }
+        let only: Option<Vec<String>> =
+            line.value("--only").map(|v| v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect());
+        let out_path = line.value("--out");
+        let Some(header) = line.files.first() else {
+            eprintln!("error: `krait bind` needs a C header\n\n{}", USAGE);
+            return ExitCode::from(2);
         };
-        let src = match std::fs::read_to_string(&header) {
+        let src = match std::fs::read_to_string(header) {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("error: cannot read {}: {}", header, e);
                 return ExitCode::from(1);
             }
         };
-        let result = bind::bind(&header, &src, only.as_deref());
-        match &out_path {
+        let result = bind::bind(header, &src, only.as_deref());
+        match out_path {
             Some(p) => {
                 if let Err(e) = std::fs::write(p, &result.text) {
                     eprintln!("error: cannot write {}: {}", p, e);
@@ -155,37 +155,16 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if cmd == "new" {
-        let dir = match args.iter().skip(1).find(|a| !a.starts_with("--")) {
-            Some(d) => d.clone(),
-            None => {
-                eprintln!("error: `krait new` needs a directory\n\n{}", USAGE);
-                return ExitCode::from(2);
-            }
+        let Some(dir) = line.files.first() else {
+            eprintln!("error: `krait new` needs a directory\n\n{}", USAGE);
+            return ExitCode::from(2);
         };
-        return new_package(&dir);
+        return new_package(dir);
     }
-
-    // Positional arguments only: skip flags and the values they consume.
-    let takes_value = ["-o", "--verify", "--emit-c", "--opt-level", "--cc-flags", "--link", "--target", "--max-checks", "--out", "--allow-effects", "--gpu"];
-    let mut positional: Vec<String> = Vec::new();
-    let mut it = args.iter().skip(1);
-    while let Some(a) = it.next() {
-        if takes_value.contains(&a.as_str()) {
-            it.next();
-            continue;
-        }
-        if a.starts_with('-') {
-            continue;
-        }
-        positional.push(a.clone());
-    }
-    let file_arg = positional.first().cloned();
-    let json = args.iter().any(|a| a == "--json");
-    let flags: Vec<String> = args.iter().filter(|a| a.starts_with("--")).cloned().collect();
 
     // Without a file, fall back to the package manifest in this directory tree.
-    let file = match file_arg {
-        Some(f) => f,
+    let file = match line.files.first() {
+        Some(f) => f.clone(),
         None => match manifest::find(std::path::Path::new(".")).map(|p| manifest::load(&p)) {
             Some(Ok(m)) => m.entry_path().display().to_string(),
             Some(Err(e)) => {
@@ -231,9 +210,9 @@ fn main() -> ExitCode {
             }
         };
         let markdown = docgen::render(&file, &program);
-        match flag_value(&args, "--out") {
+        match line.value("--out") {
             Some(dir) => {
-                if let Err(e) = std::fs::create_dir_all(&dir) {
+                if let Err(e) = std::fs::create_dir_all(dir) {
                     eprintln!("error: cannot create {}: {}", dir, e);
                     return ExitCode::from(1);
                 }
@@ -241,7 +220,7 @@ fn main() -> ExitCode {
                     .file_stem()
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_else(|| "module".to_string());
-                let out_path = std::path::Path::new(&dir).join(format!("{}.md", stem));
+                let out_path = std::path::Path::new(dir).join(format!("{}.md", stem));
                 if let Err(e) = std::fs::write(&out_path, markdown) {
                     eprintln!("error: cannot write {}: {}", out_path.display(), e);
                     return ExitCode::from(1);
@@ -279,7 +258,7 @@ fn main() -> ExitCode {
             eprintln!("error: formatting {} would change the program, so it was left as it is; please report this", file);
             return ExitCode::from(1);
         }
-        if args.iter().any(|a| a == "--write") {
+        if line.has("--write") {
             if let Err(e) = std::fs::write(&file, formatted) {
                 eprintln!("error: cannot write {}: {}", file, e);
                 return ExitCode::from(1);
@@ -290,17 +269,16 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let policies = match Policies::read(&args) {
+    let policies = match Policies::read(&line) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {}", e);
             return ExitCode::from(2);
         }
     };
-    let need_main = cmd != "test" && !flags.iter().any(|f| f == "--lib");
+    let need_main = cmd != "test" && !line.has("--lib");
     if cmd == "check" {
-        let max_checks = match flag_value(&args, "--max-checks").map(|v| v.parse::<usize>()) {
-            None if args.iter().any(|a| a == "--max-checks") => Err(()),
+        let max_checks = match line.value("--max-checks").map(|v| v.parse::<usize>()) {
             None => Ok(None),
             Some(Ok(n)) if n > 0 => Ok(Some(n)),
             Some(_) => Err(()),
@@ -309,7 +287,7 @@ fn main() -> ExitCode {
             eprintln!("error: --max-checks needs a number above 0");
             return ExitCode::from(2);
         };
-        if args.iter().any(|a| a == "--watch") {
+        if line.has("--watch") {
             return watch_check(&file, json, need_main, &policies, max_checks);
         }
         return if check_once(&file, json, need_main, &policies) { ExitCode::SUCCESS } else { ExitCode::from(1) };
@@ -335,7 +313,9 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
 
-    match cmd.as_str() {
+    // Program arguments: the script name first, like a native argv.
+    let program_args = if line.files.is_empty() { vec![file.clone()] } else { line.files.clone() };
+    match cmd {
         "test" => {
             let names: Vec<String> = program
                 .items
@@ -351,10 +331,8 @@ fn main() -> ExitCode {
                     _ => None,
                 })
                 .collect();
-            let program_args = if positional.is_empty() { vec![file.clone()] } else { positional.clone() };
-            #[cfg(unix)]
-            if !flags.iter().any(|f| f == "--interp") {
-                if let Some(code) = run_native(&file, &args, &program_args, &program, &mut checked, Some(names.clone())) {
+            if !line.has("--interp") {
+                if let Some(code) = run_native(&file, &line, &program_args, &program, &mut checked, Some(names.clone())) {
                     return code;
                 }
             }
@@ -478,8 +456,8 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "proofs" => {
-            if let Some(path) = flag_value(&args, "--verify") {
-                let read = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {}", path, e));
+            if let Some(path) = line.value("--verify") {
+                let read = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {}", path, e));
                 let found = match read.and_then(|t| lsp::parse(&t).ok_or(format!("{} is not JSON", path))) {
                     Ok(j) => evidence::verify(&program, &checked, &j),
                     Err(e) => Err(vec![e]),
@@ -496,8 +474,8 @@ fn main() -> ExitCode {
                 };
             }
             let all = evidence::collect(&program, &checked, &file);
-            if let Some(path) = flag_value(&args, "-o") {
-                if let Err(e) = std::fs::write(&path, lsp::to_string(&all) + "\n") {
+            if let Some(path) = line.value("-o") {
+                if let Err(e) = std::fs::write(path, lsp::to_string(&all) + "\n") {
                     eprintln!("error: cannot write {}: {}", path, e);
                     return ExitCode::from(1);
                 }
@@ -510,9 +488,13 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "build" => {
-            let no_check = flags.iter().any(|f| f == "--no-check");
-            let library = flags.iter().any(|f| f == "--lib");
-            let mut out_path = flag_value(&args, "-o").unwrap_or_else(|| {
+            let no_check = line.has("--no-check");
+            let library = line.has("--lib");
+            let apple = line.value("--target").map_or(cfg!(target_os = "macos"), |t| t.contains("apple"));
+            if apple && line.has("--static") {
+                return refuse(json, "`--static` is for Linux targets; leave it out for macOS");
+            }
+            let mut out_path = line.value("-o").map(str::to_string).unwrap_or_else(|| {
                 let stem = std::path::Path::new(&file)
                     .file_stem()
                     .map(|s| s.to_string_lossy().to_string())
@@ -527,7 +509,6 @@ fn main() -> ExitCode {
                 let base = std::path::Path::new(&out_path).with_extension("");
                 let stem = base.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                 let lib = export::identifier(&stem);
-                let apple = flag_value(&args, "--target").map_or(cfg!(target_os = "macos"), |t| t.contains("apple"));
                 let shared = if apple { base.with_extension("dylib") } else { base.with_file_name(format!("lib{}.so", stem)) };
                 let shared_name = shared.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                 let mut graph = None;
@@ -545,7 +526,7 @@ fn main() -> ExitCode {
                 for (name, why) in &ex.skipped {
                     eprintln!("note: `{}` is not exported: {}", name, why);
                 }
-                if !ex.skipped.is_empty() && flags.iter().any(|f| f == "--strict-exports") {
+                if !ex.skipped.is_empty() && line.has("--strict-exports") {
                     eprintln!("error: --strict-exports: {} function(s) cannot be exported", ex.skipped.len());
                     return ExitCode::from(1);
                 }
@@ -558,9 +539,9 @@ fn main() -> ExitCode {
                 exports_c = Some(ex.c);
                 out_path = shared.display().to_string();
             }
-            let emit_c_path = flag_value(&args, "--emit-c");
-            let memoize = flags.iter().any(|f| f == "--memoize");
-            let parallel = flags.iter().any(|f| f == "--parallel");
+            let emit_c_path = line.value("--emit-c");
+            let memoize = line.has("--memoize");
+            let parallel = line.has("--parallel");
             let opts = codegen_c::COptions {
                 check_contracts: !no_check,
                 bounds_checks: !no_check,
@@ -570,7 +551,7 @@ fn main() -> ExitCode {
                 library: exports_c,
                 run: None,
                 tests: None,
-                gpu: flag_value(&args, "--gpu").map_or(Vec::new(), |v| v.split(',').map(|n| n.trim().to_string()).collect()),
+                gpu: line.value("--gpu").map_or(Vec::new(), |v| v.split(',').map(|n| n.trim().to_string()).collect()),
             };
             let on_gpu = !opts.gpu.is_empty();
             let c_src = match codegen_c::generate(&program, &checked, opts) {
@@ -596,11 +577,11 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
             let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
-            let opt_level = flag_value(&args, "--opt-level").unwrap_or_else(|| "2".to_string());
-            let native = flags.iter().any(|f| f == "--native");
-            let lto = flags.iter().any(|f| f == "--lto");
-            let extra = flag_value(&args, "--cc-flags").unwrap_or_default();
-            let links = link_libs(&file, &args);
+            let opt_level = line.value("--opt-level").unwrap_or("2");
+            let native = line.has("--native");
+            let lto = line.has("--lto");
+            let extra = line.value("--cc-flags").unwrap_or_default();
+            let links = link_libs(&file, &line);
             let mut cmd = std::process::Command::new(&cc);
             cmd.args(["-std=c11", "-Wno-parentheses-equality", &format!("-O{}", opt_level), "-o", &out_path]).arg(&c_path).arg("-lm");
             if native {
@@ -618,7 +599,6 @@ fn main() -> ExitCode {
                 // Fast mode: signed overflow wraps instead of being undefined.
                 cmd.arg("-fwrapv");
             }
-            let apple = flag_value(&args, "--target").map_or(cfg!(target_os = "macos"), |t| t.contains("apple"));
             if on_gpu && apple {
                 let metal_path = c_path.with_extension("metal.m");
                 if let Err(e) = std::fs::write(&metal_path, include_str!("../runtime/gpu/metal.m")) {
@@ -633,9 +613,9 @@ fn main() -> ExitCode {
             for l in &links {
                 cmd.arg(format!("-l{}", l));
             }
-            if let Some(target) = flag_value(&args, "--target") {
+            if let Some(target) = line.value("--target") {
                 let host_macos = cfg!(target_os = "macos");
-                match target.as_str() {
+                match target {
                     "aarch64-apple-darwin" | "arm64-apple-darwin" => {
                         if !host_macos {
                             eprintln!("error: `-arch arm64` needs a macOS host; use a cross toolchain via CC/--cc-flags");
@@ -652,7 +632,7 @@ fn main() -> ExitCode {
                     }
                     "x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu" | "x86_64-unknown-linux-musl" | "aarch64-unknown-linux-musl" => {
                         cmd.arg(format!("--target={}", target));
-                        if flags.iter().any(|f| f == "--static") {
+                        if line.has("--static") {
                             cmd.arg("-static");
                         }
                     }
@@ -680,21 +660,18 @@ fn main() -> ExitCode {
                     ExitCode::from(1)
                 }
                 Err(e) => {
-                    eprintln!("error: cannot run `{}`: {}", cc, e);
+                    let hint = if cc.contains(char::is_whitespace) { "; `CC` names one program, flags go in --cc-flags" } else { "" };
+                    eprintln!("error: cannot run `{}`: {}{}", cc, e, hint);
                     ExitCode::from(1)
                 }
             }
         }
         "run" => {
-            let no_check = flags.iter().any(|f| f == "--no-check");
-            let stats = flags.iter().any(|f| f == "--stats");
-            let opts = RunOptions { check_contracts: !no_check, ..RunOptions::default() };
+            let stats = line.has("--stats");
+            let opts = RunOptions { check_contracts: !line.has("--no-check"), ..RunOptions::default() };
             let start = Instant::now();
-            // Program arguments: the script name first, like a native argv.
-            let program_args: Vec<String> = if positional.is_empty() { vec![file.clone()] } else { positional.clone() };
-            #[cfg(unix)]
-            if !stats && !flags.iter().any(|f| f == "--interp") {
-                if let Some(code) = run_native(&file, &args, &program_args, &program, &mut checked, None) {
+            if !stats && !line.has("--interp") {
+                if let Some(code) = run_native(&file, &line, &program_args, &program, &mut checked, None) {
                     return code;
                 }
             }
@@ -756,11 +733,18 @@ fn main() -> ExitCode {
                 }
             }
         }
-        other => {
-            eprintln!("error: unknown command `{}`\n\n{}", other, USAGE);
-            ExitCode::from(2)
-        }
+        _ => unreachable!("`flags::command` knows the others"),
     }
+}
+
+/// Refuses a command line, of which nothing was done.
+fn refuse(json: bool, msg: &str) -> ExitCode {
+    if json {
+        emit_as("E_USAGE", true, "", 0, 0, "usage", msg);
+    } else {
+        eprintln!("error: {}", msg);
+    }
+    ExitCode::from(1)
 }
 
 fn new_package(dir: &str) -> ExitCode {
@@ -809,18 +793,38 @@ impl Drop for Scratch {
 }
 
 /// Libraries from the package manifest and from `--link`.
-fn link_libs(file: &str, args: &[String]) -> Vec<String> {
+fn link_libs(file: &str, line: &flags::Line) -> Vec<String> {
     let mut links: Vec<String> = manifest::find(std::path::Path::new(file))
         .and_then(|p| manifest::load(&p).ok())
         .map(|m| m.links)
         .unwrap_or_default();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--link" {
-            links.extend(it.next().cloned());
-        }
-    }
+    links.extend(line.values("--link").map(str::to_string));
     links
+}
+
+/// Says on stderr that the interpreter runs the program, and why: it is slower, and
+/// nothing else shows it. One line, and with `--json` an object like the others.
+fn note_interpreter(json: bool, why: &str) {
+    let lines: Vec<&str> = why.lines().map(str::trim).filter(|l| !l.is_empty()).take(2).collect();
+    let msg = format!("using the interpreter: {}", lines.join(" "));
+    if json {
+        eprintln!("{{\"event\":\"note\",\"message\":{}}}", json_str(&msg));
+    } else {
+        eprintln!("note: {}", msg);
+    }
+}
+
+#[cfg(not(unix))]
+fn run_native(
+    _: &str,
+    line: &flags::Line,
+    _: &[String],
+    _: &ast::Program,
+    _: &mut check::Checked,
+    _: Option<Vec<String>>,
+) -> Option<ExitCode> {
+    note_interpreter(line.has("--json"), "native code runs on macOS and Linux only");
+    None
 }
 
 /// Runs the program, or its `tests`, as native code, replacing this process.
@@ -830,13 +834,14 @@ fn link_libs(file: &str, args: &[String]) -> Vec<String> {
 #[cfg(unix)]
 fn run_native(
     file: &str,
-    args: &[String],
+    line: &flags::Line,
     program_args: &[String],
     program: &ast::Program,
     checked: &mut check::Checked,
     tests: Option<Vec<String>>,
 ) -> Option<ExitCode> {
-    let no_check = tests.is_none() && args.iter().any(|a| a == "--no-check");
+    let json = line.has("--json");
+    let no_check = tests.is_none() && line.has("--no-check");
     if no_check {
         // Proofs may rest on contracts that nothing checks now.
         checked.proved_bounds.clear();
@@ -845,30 +850,34 @@ fn run_native(
     let opts = codegen_c::COptions {
         check_contracts: !no_check,
         source_name: file.to_string(),
-        run: Some(args.iter().any(|a| a == "--json")),
+        run: Some(json),
         tests,
         ..Default::default()
     };
-    let c = codegen_c::generate(program, checked, opts).ok()?;
-    let build = cache::Build {
-        c: &c,
-        cc_flags: flag_value(args, "--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect(),
-        links: link_libs(file, args),
-    };
-    let problem = match cache::executable(&build) {
+    let native = codegen_c::generate(program, checked, opts).and_then(|c| {
+        let build = cache::Build {
+            c: &c,
+            cc_flags: line.value("--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect(),
+            links: link_libs(file, line),
+        };
+        cache::executable(&build)
+    });
+    let problem = match native {
         Ok(exe) => format!("cannot start {}: {}", exe.display(), cache::exec(&exe, program_args)),
-        Err(cache::Missing::Compiler) => return None,
-        Err(cache::Missing::Failed(msg)) => msg,
+        Err(msg) => msg,
     };
     let only_native = program.items.iter().any(|i| {
         matches!(i, ast::Item::Fn(f) if f.is_extern && !interp::knows_extern(f.c_symbol.as_deref().unwrap_or(&f.name)))
     });
     if only_native {
-        eprintln!("error: {}", problem);
+        if json {
+            emit(true, file, 0, 0, "codegen", &problem);
+        } else {
+            eprintln!("error: {}", problem);
+        }
         return Some(ExitCode::from(1));
     }
-    let short: Vec<&str> = problem.lines().take(3).collect();
-    eprintln!("note: using the interpreter: {}", short.join("\n"));
+    note_interpreter(json, &problem);
     None
 }
 
@@ -881,12 +890,8 @@ struct Policies {
 }
 
 impl Policies {
-    fn read(args: &[String]) -> Result<Policies, String> {
-        let has = |flag: &str| args.iter().any(|a| a == flag);
-        let effects = if has("--allow-effects") {
-            let list = flag_value(args, "--allow-effects").filter(|v| !v.starts_with('-')).ok_or_else(|| {
-                format!("--allow-effects needs `none` or a list of: {}", audit::EFFECTS.join(", "))
-            })?;
+    fn read(line: &flags::Line) -> Result<Policies, String> {
+        let effects = if let Some(list) = line.value("--allow-effects") {
             let list: Vec<String> = list.split(',').map(|e| e.trim().to_string()).filter(|e| !e.is_empty() && e != "none").collect();
             if let Some(e) = list.iter().find(|e| !audit::EFFECTS.contains(&e.as_str())) {
                 return Err(format!("unknown effect `{}`; the effects are: {}", e, audit::EFFECTS.join(", ")));
@@ -896,9 +901,9 @@ impl Policies {
             None
         };
         Ok(Policies {
-            require_proved: has("--require-proved"),
-            require_contracts: has("--require-contracts"),
-            no_traps: has("--no-traps"),
+            require_proved: line.has("--require-proved"),
+            require_contracts: line.has("--require-contracts"),
+            no_traps: line.has("--no-traps"),
             effects,
         })
     }
@@ -1005,11 +1010,6 @@ fn print_summary(file: &str, json: bool, status: &str, program: &ast::Program, c
             println!("  effects: {}", if effects.is_empty() { "none".to_string() } else { effects.join(", ") });
         }
     }
-}
-
-fn flag_value(args: &[String], flag: &str) -> Option<String> {
-    let i = args.iter().position(|a| a == flag)?;
-    args.get(i + 1).cloned()
 }
 
 /// A stable code per diagnostic, derived from the phase and the message.
