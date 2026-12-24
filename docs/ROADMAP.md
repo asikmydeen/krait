@@ -141,7 +141,7 @@ in the test suite.
 Progress:
 - [x] `krait build --target <triple>` (aarch64/x86_64 apple-darwin,
       x86_64/aarch64 linux gnu/musl), `--static` for Linux targets
-- [x] `CC` may carry flags (e.g. `CC="cc -arch x86_64"`)
+- [x] `CC` names another C compiler; flags for it go in `--cc-flags`
 - [x] per-target tests: the native target must build and run, the other Apple
       architecture must produce a binary of the right architecture, unknown
       triples must be rejected (tests/run.sh)

@@ -67,8 +67,8 @@ Three equivalent ways to add `-l<lib>`:
 2. `[link] libs = "sqlite3 m"` in the nearest `krait.toml`,
 3. `[dependencies]` path packages whose own code uses externs.
 
-Extra compiler flags go through `--cc-flags "-L/opt/lib -I/opt/include"` and
-the `CC` environment variable (`CC="cc -arch x86_64"`).
+Extra compiler flags go through `--cc-flags "-L/opt/lib -I/opt/include"`. The
+`CC` environment variable names another C compiler; it takes no flags.
 
 ## Opaque handles: `Ptr`
 

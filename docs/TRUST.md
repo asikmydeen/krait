@@ -34,9 +34,10 @@ than a machine-checked proof, and it is the honest description.
 
 ## Known holes and limits
 
-- **Fast mode (`--no-check`)** removes bounds, overflow and contract checks
-  and makes overflow wrap. Programs built that way can corrupt memory; they
-  are for benchmarks and trusted input only.
+- **Fast mode (`krait build --no-check`)** removes contract and overflow checks
+  and the bounds checks of arrays (`Vec` and `Buffer` keep theirs), and makes
+  overflow wrap. Programs built that way can corrupt memory; they are for
+  benchmarks and trusted input only.
 - **The borrow checker is shallow and NLL-style**: references can be stored in
   struct fields, but they cannot be returned or given explicit lifetimes. A
   borrow held by a local reference ends at that variable's last use (or scope

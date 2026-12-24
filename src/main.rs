@@ -580,12 +580,19 @@ fn main() -> ExitCode {
                     return ExitCode::from(1);
                 }
             };
-            let c_path = match &emit_c_path {
-                Some(p) => p.clone(),
-                None => format!("{}.c", out_path),
+            let out = std::path::Path::new(&out_path);
+            let (c_path, _scratch) = match &emit_c_path {
+                Some(p) => (std::path::PathBuf::from(p), None),
+                None => match Scratch::beside(out, "build") {
+                    Ok(dir) => (dir.0.join(format!("{}.c", out.file_name().unwrap_or_default().to_string_lossy())), Some(dir)),
+                    Err(e) => {
+                        eprintln!("error: {}", e);
+                        return ExitCode::from(1);
+                    }
+                },
             };
             if let Err(e) = std::fs::write(&c_path, &c_src) {
-                eprintln!("error: cannot write {}: {}", c_path, e);
+                eprintln!("error: cannot write {}: {}", c_path.display(), e);
                 return ExitCode::from(1);
             }
             let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
@@ -595,7 +602,7 @@ fn main() -> ExitCode {
             let extra = flag_value(&args, "--cc-flags").unwrap_or_default();
             let links = link_libs(&file, &args);
             let mut cmd = std::process::Command::new(&cc);
-            cmd.args(["-std=c11", "-Wno-parentheses-equality", &format!("-O{}", opt_level), "-o", &out_path, &c_path, "-lm"]);
+            cmd.args(["-std=c11", "-Wno-parentheses-equality", &format!("-O{}", opt_level), "-o", &out_path]).arg(&c_path).arg("-lm");
             if native {
                 cmd.arg("-march=native");
             }
@@ -612,13 +619,13 @@ fn main() -> ExitCode {
                 cmd.arg("-fwrapv");
             }
             let apple = flag_value(&args, "--target").map_or(cfg!(target_os = "macos"), |t| t.contains("apple"));
-            let metal_path = format!("{}.metal.m", out_path);
             if on_gpu && apple {
+                let metal_path = c_path.with_extension("metal.m");
                 if let Err(e) = std::fs::write(&metal_path, include_str!("../runtime/gpu/metal.m")) {
-                    eprintln!("error: cannot write {}: {}", metal_path, e);
+                    eprintln!("error: cannot write {}: {}", metal_path.display(), e);
                     return ExitCode::from(1);
                 }
-                cmd.args(["-fobjc-arc", &metal_path, "-framework", "Metal", "-framework", "Foundation"]);
+                cmd.arg("-fobjc-arc").arg(&metal_path).args(["-framework", "Metal", "-framework", "Foundation"]);
             }
             for f in extra.split_whitespace() {
                 cmd.arg(f);
@@ -655,15 +662,8 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            let status = cmd.status();
-            if on_gpu && apple && emit_c_path.is_none() {
-                let _ = std::fs::remove_file(&metal_path);
-            }
-            match status {
+            match cmd.status() {
                 Ok(st) if st.success() => {
-                    if emit_c_path.is_none() {
-                        let _ = std::fs::remove_file(&c_path);
-                    }
                     println!("built {}", out_path);
                     for (path, text) in &side_files {
                         if let Err(e) = std::fs::write(path, text) {
@@ -675,7 +675,8 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Ok(st) => {
-                    eprintln!("error: `{}` failed with {}", cc, st);
+                    let hint = if emit_c_path.is_none() { "; --emit-c <path> keeps the C it was given" } else { "" };
+                    eprintln!("error: `{}` failed with {}{}", cc, st, hint);
                     ExitCode::from(1)
                 }
                 Err(e) => {
@@ -786,6 +787,25 @@ fn new_package(dir: &str) -> ExitCode {
     }
     println!("created package `{}` in {}", name, dir);
     ExitCode::SUCCESS
+}
+
+/// A directory next to `out` for what a C compiler reads and writes on the way; it
+/// goes when this value does. Other files there belong to the user, whatever their
+/// names, so nothing is written among them but the output.
+pub struct Scratch(pub std::path::PathBuf);
+
+impl Scratch {
+    pub fn beside(out: &std::path::Path, what: &str) -> Result<Scratch, String> {
+        let dir = out.with_file_name(format!(".krait-{}-{}", what, std::process::id()));
+        std::fs::create_dir(&dir).map_err(|e| format!("cannot write {}: {}", dir.display(), e))?;
+        Ok(Scratch(dir))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Libraries from the package manifest and from `--link`.

@@ -14,55 +14,79 @@ krait/
     ast.rs              AST types + free_vars (closure capture analysis)
     parser.rs           recursive-descent parser (+ desugars for loops and let tuples)
     loader.rs           module loading, imports, name qualification
+    sugar.rs            rewrites shorter spellings, before anything looks at types
+    decreases.rs        `decreases` clauses, turned into asserts
     mono.rs             impl desugaring, traits, generics (monomorphization)
     check.rs            type checker, ownership/move checker, borrow checker, contracts
     range.rs            interval analysis + linear prover: finds facts and contract proofs
+    evidence.rs         finds proofs for the checker; reads, writes and prints evidence
     proof.rs            the proof checker: derives obligations, accepts or refuses proofs
     logic.rs            which functions its proofs may unfold
-    evidence.rs         finds proofs for the checker; reads, writes and prints evidence
     share.rs            what a thread or parallel loop only reads
     interp.rs           tree-walking interpreter (reference semantics)
-    cache.rs            compiled programs kept for `krait run`
-    gpu.rs              recursion as a state machine for the GPU
     codegen_c.rs        C11 backend, runtime, optimizations (memoize, parallel)
+    fork.rs             recursion on several threads (`--parallel`)
+    gpu.rs              recursion as a state machine for the GPU (`--gpu`)
+    split.rs            one closed form of recursion, for native and compute code
+    export.rs           shared library, C header and Python module (`--lib`)
+    cache.rs            compiled programs kept for `krait run`
+    audit.rs            reads the generated C: where it may stop, what effects it has
+    laws.rs laws/       named project laws (`krait laws`)
+    agent.rs            queries and edits of typed functions (`krait agent`)
+    lock.rs             record of the inputs of a build (`krait lock`)
+    compute/            maps over u32 for CPU and GPU (`krait compute`)
     fmt.rs              formatter (`krait fmt`)
     docgen.rs           Markdown docs from doc comments (`krait doc`)
     lsp.rs              language server (`krait lsp`)
     bind.rs             C header scanner (`krait bind`)
     manifest.rs         krait.toml reader
   std/                  the standard library, in Krait itself (mod.kr imports the rest)
-    vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr json.kr
+    vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr json.kr py.kr node.kr
+  runtime/              C, Metal and CUDA sources that go into the programs built
   tests/
+    run.sh              the main suite: the language, both backends and the tools
+    compute/            suite.sh, the second suite: `krait compute`, laws, agent edits,
+                        locks and refinements, with the cases in agent_edits/ laws/ locks/
+                        compute_evidence/ compute_hosts/ cpu_pool/ metal_runtime/ refinements/
     pass/               *.kr + *.out: must run and print the recorded output
-    fail/               *.kr: must be rejected by the compiler
-    runtime_fail/      *.kr: must compile but fail at run time (exit 2)
+    fail/               *.kr: must be rejected by the compiler, with the codes in codes.txt
+    runtime_fail/       *.kr: must compile but fail at run time (exit 2)
     native/             *.kr + *.out: native-only programs (C libraries, pointers)
+    main/               a `main` that returns a `Result`
     modules/            multi-file module test
     packages/           two-package path-dependency workspace
+    policies/           programs for what `check`, `contracts` and `audit` report
+    library/            shared libraries, called from C and from Python
+    recursion/ gpu/     recursion with `--parallel` and with `--gpu`, each with a fuzzer
     doc/                documented sample for `krait doc`
     bind/               sample C header for `krait bind`
+    fmt/                comments and members that `krait fmt` has to keep
     runner/             pass/fail test files for `krait test`
     docker/             Dockerfile with a Linux gcc toolchain
-    run.sh              the whole test suite
-    fuzz.py             random-program differential testing of the two backends
-    prove_fuzz.py      soundness fuzzing of the contract prover
-    guide_check.py     compiles the code blocks in the runnable docs
-    lsp_test.py        scripted LSP session
-    linux_check.sh     compiles and runs the generated C on Linux/aarch64 (docker)
-    leak_check.sh      runs every pass program under macOS leaks --atExit
-    audit_check.py     every run-time error the tests hit must be listed by `krait audit`
-    tree_model.py      random programs with recursive enums against Python tuples, sanitized
-    vec_model.py       random `Vec` programs against a Python list, an oracle outside Krait
-    sanitize_check.sh builds and runs every pass program under ASan + UBSan
-  benchmarks/           equal-algorithm .kr/.py/.c programs + bench.py + results.json
-  examples/             runnable sample programs
-  docs/                 INSTALL, GUIDE, SPEC, STDLIB, CLI, FFI, PERFORMANCE,
-                        SEMANTICS, TRUST, THESIS, ROADMAP, this file
+    proofs_open.kr      claims that must never be called proved
+    proofs_must_trap.kr programs that must stop with an error
+    fuzz.py *_fuzz.py *_model.py   random programs, see "What each harness checks"
+    guide_check.py      compiles the code blocks in the runnable docs
+    lsp_test.py         scripted LSP session
+    watch_test.py       `check --watch` against `check`
+    audit_check.py      every run-time error the tests hit must be listed by `krait audit`
+    linux_check.sh      compiles and runs the generated C on Linux (docker)
+    leak_check.sh       runs every pass program under macOS leaks --atExit
+    sanitize_check.sh   builds and runs every pass program under ASan + UBSan
+  formal/               Z3 checks of the proof checker's rules for linear facts
+  tools/                checkers of evidence that do not use the compiler, and helpers
+  benchmarks/           equal-algorithm .kr/.py/.c programs + bench.py + results.json,
+                        and recorded measurements of audits, kernels and agents
+  examples/             runnable sample programs, which the tests use too
+  skills/krait/         a skill for agents that write Krait
+  docs/                 references and guides (the README lists most), this file, and
+                        records of audits, trials and plans
   install.sh            installer for Linux and macOS (release download, SHA-256
                          check, cargo fallback, PATH setup in the shell profile)
   install.ps1           installer for Windows (PowerShell 5.1+/7+)
-  .github/workflows/release.yml  builds every target and publishes the
-                        release archives + SHA256SUMS when a v* tag is pushed
+  .github/workflows/    check.yml and compute.yml test every pull request; release.yml
+                        builds every target and publishes the release archives +
+                        SHA256SUMS when a v* tag is pushed
 ```
 
 ## Build and run
@@ -70,7 +94,8 @@ krait/
 ```sh
 cargo build --release                      # builds ./target/release/krait
 ./target/release/krait run file.kr
-tests/run.sh                               # full test suite (needs cc)
+tests/run.sh                               # main test suite (needs cc)
+sh tests/compute/suite.sh target/release/krait   # second suite (needs cc, c++, rustc, node)
 python3 benchmarks/bench.py               # benchmark table
 tests/linux_check.sh                      # Linux container check (needs docker)
 python3 tests/fuzz.py --runs 200          # long differential fuzz
@@ -78,7 +103,8 @@ python3 tests/prove_fuzz.py --runs 200    # prover soundness fuzz
 ```
 
 The compiler has no dependencies, so `cargo build` is the only setup step.
-`tests/run.sh` expects `./target/release/krait` to exist already.
+The suites expect `./target/release/krait` to exist already and do not build it.
+`std/`, `runtime/` and `docs/AGENT.md` are compiled in: build again after a change there.
 
 ## The pipeline
 
@@ -87,45 +113,57 @@ source .kr files
       │  loader.rs: lex + parse each file, follow `mod`, resolve `use` and paths
       ▼
 Program (one flat AST, item names qualified as "mod::name")
+      │  sugar.rs: desugar       - shorter spellings, `decreases` as asserts
       │  mono.rs: desugar_impls  - impl blocks become `Type::method` functions,
       │            traits are collected, trait impls are validated
       │  mono.rs: monomorphize  - specialize generic functions, structs, enums,
       │            and impl templates for every concrete type argument
       ▼
 monomorphic Program
-      │  check.rs: check()      - type check, move check, borrow check,
-      │            contracts; calls range::analyze() per function
+      │  check.rs: check()      - type check, move check, borrow check, contracts;
+      │            per function range.rs and evidence.rs look for proofs, and
+      │            proof.rs accepts or refuses them
       ▼
 Checked + Program
       ├── interp.rs  (krait run --interp)   reference semantics
       └── codegen_c.rs (krait build, krait run)   C11 source -> cc -> native binary
 ```
 
-`main.rs` coordinates this in `analyze_inner(file, source, need_main)`; `fmt`,
-`doc`, `bind`, `lsp` and `new` work directly on one file and skip the pipeline.
+`main.rs` coordinates this in `analyze_overlay`. `monomorphize` and `check` repeat while
+the checker finds type arguments that were left out. When it asks for rewrites
+(`apply_string_methods`, `apply_rewrites`), the new tree is checked once more: what is
+known about an expression is kept by its address, so nothing may rebuild the tree after
+the last check. `fmt`, `doc`, `bind` and `new` work directly on one file and skip the
+pipeline; `lsp` runs it up to `Checked`.
 
 ## Module reference
 
 ### `src/lexer.rs`
 `Tok` enum (keywords, punctuation, `Ident`, `Int`, `Float`, `Str`, `Doc(String)`,
-`InnerDoc(String)`), `Token { tok, span }`, `Span { line, col }` (1-based), and
+`InnerDoc(String)`), `Token { tok, span }`, and
 `lex(src) -> Result<Vec<Token>, Vec<LexError>>`. Comments are skipped; `///`
 and `//!` become doc tokens.
 
 ### `src/ast.rs`
+- `Span { line, col, file }`: 1-based, and the file as an index into `module_files()`,
+  0 for the one the compiler was started on.
 - `Type`: `I8..I64`, `U8..U64`, `F32`, `F64`, `Bool`, `Str`, `CStr`, `Ptr`,
   `String`, `Unit`, `Thread`, `Array(Box<Type>, usize)`, `Named(String)`,
   `Param(String)`, `App(String, Vec<Type>)`, `Ref(Box<Type>, bool)` (`&T`/`&mut T`),
   `Fn(Vec<Type>, Box<Type>)`, `Tuple(Vec<Type>)`, `Dyn(String)`, plus the
   internal `IntLit` and `Never`.
-- `Expr { kind: ExprKind, span }` with `Int`, `Float`, `Str`, `Bool`, `Var`,
-  `Unary`, `Binary`, `Call`, `GenericCall`, `Index`, `Field`, `StructLit`,
+- `Expr { kind: ExprKind, span }` with `Int`, `Big` (above `i64::MAX`), `Float`, `Str`,
+  `Bool`, `Var`, `Unary`, `Binary`, `Call`, `GenericCall`, `Index`, `Field`, `StructLit`,
   `ArrayLit`, `ArrayRepeat`, `TupleLit`, `Closure`, `CallValue`, `Borrow`,
-  `MethodCall`.
-- `Stmt`/`StmtKind`: `Let`, `Assign`, `Expr`, `Return`, `If`, `While { cond,
-  invariants, body }`, `Break`, `Continue`, `Block`, `Match { scrutinee, arms }`.
-- Items: `Fn(FnDecl)`, `Struct(StructDecl)`, `Enum(EnumDecl)`, `Trait(TraitDecl)`,
-  `Impl { trait_name, ty, methods, type_params, span }`, `Mod`, `Use`.
+  `MethodCall`, `Cast`, `Try` (`e?`), `Value` (an `if`, `match` or block used as a
+  value) and `Check` (an overflow check the checker puts around narrow arithmetic).
+  `children()` gives the direct parts, and none for `Closure` and `Value`, which hold
+  statements.
+- `Stmt`/`StmtKind`: `Let`, `Assign`, `Expr`, `Return`, `Give` (what a `Value` ends
+  with), `If`, `While { cond, invariants, decreases, body }`, `Break`, `Continue`,
+  `Block`, `Match { scrutinee, arms }`.
+- Items: `Fn(FnDecl)`, `Const(ConstDecl)`, `Struct(StructDecl)`, `Enum(EnumDecl)`,
+  `Trait(TraitDecl)`, `Impl { trait_name, ty, methods, type_params, span }`, `Mod`, `Use`.
 - `free_vars(block, params) -> Vec<String>`: names a block uses but does not
   declare; used by closures (capture) in the checker, interpreter and backend.
 
@@ -145,12 +183,18 @@ and `//!` become doc tokens.
 - `load_with_deps(root_path, deps)` / `load_source_with_deps(root_path, text, deps)`.
 - Module search for `mod name;`: next to the file (`name.kr` or `name/mod.kr`),
   then the working directory, then dependencies declared in the nearest
-  `krait.toml`, then `KRAIT_PATH` entries.
+  `krait.toml`, then `KRAIT_PATH` entries, then the standard library in the binary
+  (`STD`).
 - Flattens modules to qualified names. `use a::b::c;` imports the last segment.
   `Enum::Variant` resolves through the parent item. A `Rewriter` qualifies
   every name in expressions, types and patterns (tracking local scopes so
   variables are left alone).
 - Hooks: `KRAIT_DEBUG=1` prints the unit/module table to stderr.
+
+### `src/sugar.rs` and `src/decreases.rs`
+`desugar(&mut Program) -> Vec<(Span, String)>` reports names of types that do not exist,
+turns `decreases` clauses into plain asserts (`decreases::apply`), and rewrites shorter
+spellings, such as `&x` for an argument that a builtin only reads (`reads`).
 
 ### `src/mono.rs`
 - `desugar_impls(&mut Program) -> Result<TraitRegistry, Vec<MonoError>>`:
@@ -194,38 +238,50 @@ and `//!` become doc tokens.
      lexical; conflicts are errors;
    - contracts: `requires` sees parameters, `ensures` also sees `result`;
      both must be `bool`.
-3. Per function calls `range::analyze(f, &fn_decls)`, then records
+3. Per function calls `range::analyze`, gives what it found to `proof::check`, and
+   records what that accepted: `proved_bounds`, `proved_arith` and the
    `ContractReport`s (status `Proved`/`Runtime`, rule `constant`/`interval`/
-   `linear`/`runtime`), invariant errors, and call obligations (including a
-   compile error for a provably false precondition).
+   `linear`/`smt`/`runtime`). An invariant that is not proved is an error, since
+   nothing checks it at run time, and so is a precondition that is provably false.
 
 `Checked` carries everything the backends need: `structs`, `enums`, `fns`,
-`type_traits`, `traits`, `main_ret`, `reports`, and the pointer-identity sets
-`proved_bounds` and `proved_arith`.
+`type_traits`, `traits`, `main_ret`, `reports`, and tables that are keyed by the
+address of an expression, such as `proved_bounds` and `proved_arith`.
 
 ### `src/range.rs`
-- `analyze(f: &FnDecl, fns: &HashMap<String, &FnDecl>) -> FnFacts` with
-  `ensures`, `ensures_rules`, `in_bounds`, `safe_arith`, `invariant_errors`,
-  `call_obligations`.
+- `analyze(f, fns, consts, locals) -> FnFacts` with `ensures`, `ensures_rules`,
+  `invariant_errors`, `call_obligations`, `asserts`, and `guesses`: what may hold where
+  paths meet, for the proof checker to confirm.
 - `Interval { lo, hi }` over `i64` with `Bound::{NegInf, Int(i64), PosInf}`,
   `Truth::{True, False, Unknown}`, `State { vars, notzero, le_facts, lt_facts,
-  types }`.
+  linear_facts, types, ... }`.
 - `Analyzer` evaluates expressions to intervals, refines states from branch
   conditions (`refine_comparison`), and walks statements (`exec_stmt`).
 Loops
   widen written variables, re-apply the ascending-induction lower bound,
   assume invariants and the loop condition; after a loop written variables are
 widened again, then invariants and the negated condition are assumed.
-- `FnFacts::in_bounds` records `Index` expressions proved in bounds;
-  `safe_arith` records arithmetic expressions proved not to overflow.
 - `linear_proves` / `linear_proves_cmp` / `linear_infeasible`: the small
 Fourier-Motzkin linear prover over the rationals described in
 `docs/SEMANTICS.md`.
+- `smt_proves`: an external solver, asked last, for contracts, invariants and
+  preconditions only.
+
+### `src/evidence.rs`, `src/proof.rs` and `src/logic.rs`
+- `proof::check` walks a function and derives, from the program alone, what has to hold
+  (obligations: contracts, invariants, asserts, array indexes, integer arithmetic) and
+  what is known there (facts). It adds up the proofs it is offered and never searches.
+- It asks for them through the trait `Evidence`: `Finder` searches, `Recorder` also
+  writes the answers down, `Replay` reads them from a file (`krait proofs --verify`).
+- `logic::functions` says which functions a proof may replace by their definition.
+- `proof.rs` and `logic.rs` are trusted, see [TRUST.md](TRUST.md). `formal/check.py`
+  holds hashes of `Lin` and `View`: after a change there, review its equations before
+  you update them ([FORMAL.md](FORMAL.md)).
 
 ### `src/interp.rs`
-- `Value`: `Int`, `Float`, `Bool`, `Str` (`str`), `OwnedStr` (`String`),
-`CStr`, `Ptr`, `Array`, `Buffer`, `Struct`, `Enum`, `Ref(Rc<RefCell<Value>>)`,
-`Closure(Rc<ClosureData>)`, `Tuple`, `Thread`.
+- `Value`: `Int`, `Big` (a `u64` above `i64::MAX`), `Float`, `Bool`, `Str` (`str`),
+`OwnedStr` (`String`), `CStr`, `Ptr`, `Array`, `Buffer`, `Struct`, `Enum`,
+`Ref(Rc<RefCell<Value>>)`, `Closure(Rc<ClosureData>)`, `Tuple`, `Thread`, `Unit`.
 - `Env` is a flat slot vector with `Cow` keys (names borrowed from the AST when
 possible) plus `pending` write-backs for `&mut` locals.
 - `Interp::run_main()` runs `main` and returns its value (the CLI turns an
@@ -245,7 +301,8 @@ arguments as `str` at the `str` parameter positions.
 - `generate(program, checked, COptions) -> Result<String, String>`: emits the
   prelude, typedefs, prototypes, `main` wrapper, closure/worker bodies, then
   function bodies.
-- `COptions { check_contracts, bounds_checks, source_name, memoize, parallel }`.
+- `COptions { check_contracts, bounds_checks, source_name, memoize, parallel,
+  library, run, tests, gpu }`.
 - `TypeRegistry` topologically sorts C typedefs (`add`, `ctype`, `deps_of`):
   structs, enums (tag + tagged union), arrays, buffers, tuples, function
   closures, `dyn Trait` unions.
@@ -282,7 +339,21 @@ clash with user `extern fn` declarations (e.g. `<time.h>` clashes with
 is used).
 - `abi_ctype` / `abi_param`: C types for the FFI boundary.
 
+### More of native code
+- `src/fork.rs` and `src/gpu.rs` add to `CGen`: versions of recursive functions whose
+  calls are tasks (`--parallel`), and a state machine for the GPU ([GPU.md](GPU.md)).
+- `src/share.rs`: `only_reads` decides what threads may share. Trusted as well.
+- `src/export.rs`: wrappers, header and Python module for `--lib`.
+- `src/cache.rs`: `executable` builds or finds the program that `krait run` starts.
+- `src/audit.rs` reads the generated C. It relies on the names `krait_f_*` and
+  `krait_clo_*`, on `krait_fail("kind", "function", message, place)` and on calls of
+  helpers that end in `"function", place`.
+- `src/compute/` is a compiler of its own for `krait compute`, with `src/split.rs` for
+  recursion ([COMPUTE.md](COMPUTE.md)).
+
 ### Other commands
+- `src/laws.rs`, `src/agent.rs`, `src/lock.rs`: `krait laws`, `agent` and `lock`, see
+  [LAWS.md](LAWS.md), [AGENT_EDITS.md](AGENT_EDITS.md) and [LOCK.md](LOCK.md).
 - `src/fmt.rs`: `format_program(&Program, &str) -> String`.
 - `src/docgen.rs`: `render(file, &Program) -> String`.
 - `src/lsp.rs`: JSON parser/serializer, JSON-RPC framing, the LSP subset.
@@ -298,14 +369,19 @@ version, entry, deps, links }`.
    C backend and its output must be byte-identical to the interpreter's. After
    changing semantics, run `tests/run.sh` and fix any disagreement before
    trusting either backend.
-2. **The range analysis is sound.** When unsure, widen to "any value" and prove
-   nothing. Never use a value's pre-branch or pre-loop interval as a bound
-   unless the branch/loop logic justifies it. Verified by:
+2. **Nothing false is called proved.** `proof.rs` and `logic.rs` decide: a mistake there
+   removes a check that native code needs. When unsure, forget what was known. What
+   `range.rs` finds is confirmed there, except a precondition that "cannot hold" and
+   what only a solver proves (`smt`), so it has to be sound too: when unsure, widen to
+   "any value" and prove nothing. Never use a value's pre-branch or pre-loop interval as
+   a bound unless the branch/loop logic justifies it. Verified by:
    - `tests/fail/invariant_unsound.kr` (a false contract after a loop must not be
      reported proved),
    - `tests/pass/integer_contracts.kr` + a non-strict negative check,
    - `tests/prove_fuzz.py` (random programs: proved clauses must hold on random
-     inputs at run time).
+     inputs at run time),
+   - `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `tests/proofs_open.kr` and
+     `tests/proofs_must_trap.kr` for the proof checker.
 3. **Ownership and drops.** In the C backend every variable of an owning type
    owns exactly one heap reference. Cloning happens when a *place* is transferred
    into another owner (`owned_expr`); scope exit, assignment and `return` drop
@@ -335,15 +411,17 @@ and `let`.
 8. **Every C typedef is registered with its dependencies** (`TypeRegistry::add`
    + `deps_of`) so declaration order is always valid (including pointer and
    reference dependencies).
-9. **Diagnostics carry stable codes** (`diagnostic_code` in `main.rs`); JSON
-   output (`--json`) is a documented interface (fields `file`, `line`, `col`,
-`phase`, `code`, `message`).
+9. **Diagnostics carry stable codes.** `diagnostic_code` in `main.rs` derives them from
+   the text of the message, so new wording can change a code; `tests/fail/codes.txt`
+   holds the expected ones. JSON output (`--json`) is a documented interface (fields
+   `file`, `line`, `col`, `phase`, `code`, `message`, `hint`).
 
 ## Recipes
 
 ### Adding a new type to `Type`
 
-The Rust match exhaustiveness errors will list every place. Complete list:
+The Rust match exhaustiveness errors list many of the places, but not those that end in
+`_ =>`. Complete list:
 
 1. `src/ast.rs`: add the variant, extend `Display`, and `is_integer`/`is_float`
    if relevant.
@@ -352,43 +430,54 @@ The Rust match exhaustiveness errors will list every place. Complete list:
 4. `src/mono.rs`: `find_param`, `subst_type`, `mono_type` if it can contain
    type parameters.
 5. `src/check.rs`: `is_copy`, `is_comparable`, `validate_type`,
-`contains_ref`, and any type-directed logic (`unify`, `coerces_to`, `place_expr`,
+`type_contains`, and any type-directed logic (`unify`, `coerces_to`, `place_expr`,
 `call`).
-6. `src/range.rs`: `type_of_expr`, `infer_type`, `eval`, `truth` as needed.
-7. `src/interp.rs`: `Value`, `type_name`, `render`, `coerce`, `val_eq` as needed.
-8. `src/codegen_c.rs`: `ctype`, `abi_ctype`, `abi_param`, `zero_ctype`/`zero_value`,
+6. `src/range.rs`: `type_of_expr`, `eval`, `truth` as needed.
+7. `src/share.rs` `has_handle`, if a value can lead to storage that others hold too, and
+   `src/logic.rs` `is_plain`, if proofs may speak of it. Both are trusted.
+8. `src/interp.rs`: `Value`, `type_name`, `render`, `coerce`, `val_eq` as needed.
+9. `src/codegen_c.rs`: `ctype`, `deps_of`, `abi_ctype`, `abi_param`, `zero_value`,
 `type_of`, `owns`, `clone_fn`, `drop_fn`, `eq_fn`, `render_fn`, `print_stmt`,
-`coerce`, `lvalue`/`expr`, walkers (`collect_calls_expr`, `expr_mentions`,
-`collect_var_names`, `record_bounds`, `count_reads`).
-9. `src/fmt.rs`: prints via `Type`'s `Display`.
-10. `docs/SPEC.md`, `docs/STDLIB.md` if it is user-visible, plus a test in
+`coerce`, `lvalue`/`expr`.
+10. `src/export.rs` `types` and `src/gpu.rs` `gtype`, if it can cross to C or the GPU.
+11. `src/fmt.rs`: prints via `Type`'s `Display`.
+12. `docs/SPEC.md`, `docs/STDLIB.md` if it is user-visible, plus a test in
 `tests/pass/` (and an error test in `tests/fail/`).
 
 ### Adding a new expression or statement kind
 
-1. `src/ast.rs`: add the variant, update `expr_source`/walkers as needed.
+Here too the places that end in `_ =>` are not reported. Look at those that ask whether
+something writes, leaves or has an effect: `may_leave`, `breaks`, `collect_writes_expr`,
+`written`, `aliased_in`, `acts`, `expr_mentions`.
+
+1. `src/ast.rs`: add the variant, `children`/`children_mut` and the walkers.
 2. `src/parser.rs`: parse it.
-3. `src/loader.rs`: `rewrite_expr` / `rewrite_stmt`.
+3. `src/loader.rs`: `rewrite_expr` / `rewrite_stmt`; `src/sugar.rs`: `expr` / `stmt`.
 4. `src/mono.rs`: `expand_expr`/`expand_block`, `subst_expr`/`subst_block`,
 `mono_types_expr`/`mono_types_block`.
 5. `src/check.rs`: `expr_inner` (add `place_expr` handling if it can be an
-assignment target), `method_call`/`stmt`, `always_returns`, `expr_source`.
+assignment target), `method_call`/`stmt`, `always_returns`, `may_leave`, `breaks`,
+`rewrite_expr`/`rewrite_block`, `expr_source`.
 6. `src/range.rs`: `eval`, `truth`, `refine_comparison`, `check_calls`,
-`record_bounds_with`, `collect_written_block`, `collect_assigns_block`,
-`collect_declared_block`, `replace_result`.
-7. `src/interp.rs`: `eval` / `exec_stmt`, `assign`/`lvalue` if applicable.
-8. `src/codegen_c.rs`: `type_of`, `expr`/`stmt_into_inner`, the walkers
-(`collect_calls_expr`, `expr_mentions`, `uses_root_outside_len`, `count_reads`,
-`acts`, `still`) and `free_vars` in `ast.rs`.
-9. `src/fmt.rs`: print it.
-10. Tests, guide/SPEC docs.
+`visit_expr`, `exec_stmt_inner`, `stmt_exprs`, `for_each_stmt`,
+`collect_writes_expr`/`collect_writes_stmt`, `collect_declared_block`, `replace_result`.
+7. `src/proof.rs`: `eval_in` / `stmt`, and `written` and `aliased_in` if it can write to a
+   variable; `src/share.rs`: `expr` / `stmt`. Both files are trusted.
+8. `src/interp.rs`: `eval` / `exec_stmt`, `assign`/`lvalue` if applicable.
+9. `src/codegen_c.rs`: `type_of`, `expr`/`stmt_into_inner`, `order_parts` if it has
+several parts, the walkers (`collect_calls_expr`, `expr_mentions`,
+`uses_root_outside_len`, `count_reads`, `acts`, `still`) and `free_vars` in `ast.rs`.
+10. `src/fmt.rs`: `expr_prec` / `stmt`.
+11. Tests, guide/SPEC docs.
 
 ### Adding a builtin function
 
-1. `src/check.rs` `call()`: add a signature. Use `self.string_builtin(name, args,
+1. `src/check.rs`: add the name to `BUILTINS`, and to `BUILTINS_OF_ANY_TYPE` if it takes
+   several types. In `call()` add a signature. Use `self.string_builtin(name, args,
    span, &[Type::Str, Type::I64], RetType)` for simple typed builtins (note it
 `borrows` arguments that are not in its consume list), or write a custom arm
 when types are polymorphic (like `buffer_*`, `spawn`, `format`).
+   Arguments it only looks at go into `reads` in `src/sugar.rs`: there `&x` means `x`.
 2. `src/interp.rs` `call_or_builtin()`: implement it for the exact value shapes;
 add a pattern for both `Value::Str` and `Value::OwnedStr` (or use `str_of`) for
 string arguments. If it has `str` parameters, add its positions to
@@ -404,28 +493,38 @@ Remember that headers included in the prelude can clash with user
    - Classify it: add to `is_pure_builtin` if it has no effects, or
 `is_effectful_builtin` if it does (print, files, env, exec, spawn, ...).
 Anything unclassified is treated as an effect.
-4. `src/range.rs` `eval()`: optionally teach it the return range (e.g. `len`).
-5. Document it in `docs/SPEC.md` (Builtins table) and `docs/STDLIB.md`, and add a
-test in `tests/pass/` with its `.out`.
+4. `src/audit.rs` `effect_of`: add the C functions that a new helper calls, or `krait audit`
+   reports them as the effect `extern`.
+5. `src/range.rs` `eval()`: optionally teach it the return range (e.g. `len`). A proof can
+   use it once `call` in `src/proof.rs`, which is trusted, knows it as well.
+6. Document it in `docs/SPEC.md` (Builtins table), `docs/STDLIB.md` and `docs/AGENT.md`,
+and add a test in `tests/pass/` with its `.out`.
 
 ### Adding a function to the standard library
 
-1. Edit the relevant file in `std/` (e.g. `std/vec.kr`) - it is ordinary Krait code.
+1. Edit the relevant file in `std/` (e.g. `std/vec.kr`) - it is ordinary Krait code -
+   and build the compiler again. A new module also needs `mod name;` in `std/mod.kr` and
+   a line in `STD` in `src/loader.rs`.
 2. Add an example or a `tests/pass/*.kr` program using it, and record its output:
-   `./target/release/krait run --interp tests/pass/my_test.kr > tests/pass/my_test.out`.
+   `./target/release/krait run --interp tests/pass/my_test.kr > tests/pass/my_test.out 2>&1`.
+   A generic function that nothing calls is not even checked.
 3. Add it to `docs/STDLIB.md` and `docs/GUIDE.md`.
 4. The suite automatically builds every pass test with both backends.
 
 ### Adding a test
 
-- **Positive**: `tests/pass/name.kr` plus `tests/pass/name.out` with the exact
-  expected stdout (create with `krait run --interp tests/pass/name.kr > tests/pass/name.out`).
-- **Compile error**: `tests/fail/name.kr` (any input that must fail to compile).
+- **Positive**: `tests/pass/name.kr` plus `tests/pass/name.out` with the exact expected
+  output, stderr included (create with
+  `krait run --interp tests/pass/name.kr > tests/pass/name.out 2>&1`, and read it).
+- **Compile error**: `tests/fail/name.kr` (any input that must fail to compile), and a
+  line with its codes in `tests/fail/codes.txt`, which is sorted by name.
 - **Run-time error**: `tests/runtime_fail/name.kr` (must exit 2).
 - **Native-only** (C library, pointers, threads with nondeterminism): `tests/native/name.kr`
   plus `tests/native/name.out`; add `// link: <lib>` in a comment for link flags
   (the harness picks it up). The interpreter must reject such a program with exit 2.
 - **Test-runner tests**: `tests/runner/*.kr` run by `krait test` (checked by `tests/run.sh`).
+- **Laws, agent edits, locks, refinements, `krait compute`**: the script in that
+  directory of `tests/`, which `tests/compute/suite.sh` runs.
 - **Prover**: put functions with contracts in `tests/pass/` and add assertions in
   `tests/run.sh` on `krait contracts` output (see the invariant/linear/integer sections).
 - **More random testing**: add a template to `tests/fuzz.py` and keep the weights
@@ -446,13 +545,15 @@ headline numbers changed.
 Run these after any change:
 
 ```sh
-tests/run.sh                          # everything: both backends, LSP, fmt, fuzzer, prover fuzz
+tests/run.sh                          # both backends, LSP, fmt, short runs of the fuzzers
+sh tests/compute/suite.sh target/release/krait  # laws, agent edits, locks, refinements, compute
 python3 tests/fuzz.py --runs 100     # more random differential testing
 python3 tests/prove_fuzz.py --runs 100  # more prover soundness fuzzing
-tests/linux_check.sh                 # generated C must compile and run on Linux/aarch64
+tests/linux_check.sh                 # generated C must compile and run on Linux
 python3 benchmarks/bench.py          # verify benchmarks still agree and match speed
 tests/leak_check.sh                  # macOS leaks --atExit over every tests/pass program (0 bytes)
 tests/sanitize_check.sh              # every pass program under ASan + UBSan
+python3 formal/check.py              # rules of the proof checker (needs z3-solver)
 ```
 
 What each harness checks:
@@ -468,9 +569,19 @@ exit-status parity; prover soundness fuzzing (short run); formatter idempotence
 and behaviour preservation; loop invariants; proof explanations and JSON schema;
 linear/integer proving with negative checks; modular preconditions; bounds/overflow
 check elimination; LSP session; `krait bind`; `krait doc`; `--json`
-diagnostics; targets.
-- **`tests/fuzz.py`**: generates terminating, non-trapping programs from 15
-  templates and requires identical output and exit status from both backends.
+diagnostics; targets. What it cannot test on a machine it lists at the end, and with
+`KRAIT_REQUIRE_ALL=1`, as in CI, that is a failure.
+- **`tests/compute/suite.sh`**: what `tests/run.sh` leaves out: laws, agent edits, locks,
+  refinements, `krait compute` with its evidence and host languages, and the CPU pool.
+  `--metal` adds the tests that need an Apple GPU.
+- **`tests/fuzz.py`**: generates terminating programs from 18 templates and requires
+  identical output and exit status from both backends.
+- **`tests/state_fuzz.py`**: random loops, borrows, casts and narrow integers. The
+  interpreter, which keeps every check, against native code under ASan + UBSan.
+- **`tests/assign_fuzz.py`**: facts that the prover carries across assignments. What is
+  called proved is evaluated in Python for every run.
+- **`tests/vec_model.py`, `tests/map_model.py`, `tests/tree_model.py`**: `Vec` against a
+  Python list, `Map` against a dict, recursive enums against tuples.
 - **`tests/data_fuzz.py`**: random functions over trees, and random code with claims about
   them. What is not proved is taken out, the rest has to hold in the interpreter.
 - **`tests/proof_fuzz.py`**: random functions whose proved checks still run in the
@@ -499,29 +610,36 @@ diagnostics; targets.
 which clauses the compiler reports as `proved`, then runs the compiled program
 on random inputs and fails if any proved clause is violated.
 - **`tests/linux_check.sh`**: emits C for all pass tests and native tests, then
-compiles and runs them inside a Debian (aarch64) container with `gcc -std=c11
--O2`, comparing outputs with the host.
+compiles and runs them inside a Debian container, for the machine Docker runs on, with
+`gcc -std=c11 -O2`, comparing outputs with the host.
 - **`tests/sanitize_check.sh`**: builds every `tests/pass` program with the C
   backend under `-fsanitize=address,undefined`, runs it, and requires the
 output to match the recorded `.out` with no sanitizer report.
 `heap_free.kr`
   (an RSS threshold) is skipped because sanitizer overhead makes it meaningless.
-- **`tests/guide_check.py`**: compiles every complete program embedded in
-`README.md`, `docs/GUIDE.md`, `docs/STDLIB.md`, `docs/FFI.md`,
-`docs/PERFORMANCE.md`, `docs/CLI.md` and `docs/DEVELOPING.md` (blocks containing
-`fragment` are skipped).
+- **`tests/guide_check.py`**: compiles every complete program embedded in the files of
+  its list `DOCS`: the README, the guides and references for users, this file and the
+  agent skill. Blocks containing `fragment` are skipped; those marked `krait proved` or
+  `krait error CODE` have to be proved, or rejected with that code.
 - **`tests/lsp_test.py`**: drives `krait lsp` with framed JSON-RPC messages.
+- **`tests/audit_check.py`**: every run-time error that the test programs stop with must
+  be among the places `krait audit` lists.
+- **`formal/check.py`, `formal/test_guards.py`**: Z3 checks of the proof checker's rules
+  for linear facts, see [FORMAL.md](FORMAL.md).
 
 ## Common failure modes and debugging
 
-- `error[E_CODEGEN]: ...
-` - the C backend generated invalid C or found an unsupported construct.
+- `error[E_CODEGEN]` - the C backend found an unsupported construct.
+- ``error: `cc` failed`` - it generated invalid C, or a library is missing.
 Emit the C with `--emit-c /tmp/out.c`, inspect it, and compile with
 `cc -std=c11 -O0 -g /tmp/out.c -lm -o /tmp/out` to get precise line numbers.
 - Backends disagree - run the failing program with both
-  `./target/release/krait run x.kr` and `./target/release/krait build x.kr -o /tmp/x && /tmp/x`.
+  `./target/release/krait run --interp x.kr` and `./target/release/krait build x.kr -o /tmp/x && /tmp/x`
+  (`krait run` without `--interp` is native code as well).
 Check that a Value variant conversion or ownership rule differs.
-The differential fuzzer can help minimize (seed + program is printed on failure).
+The differential fuzzer prints the program that failed; the same `--seed` makes it again.
+- `wrong proof: ...` from the interpreter - the proof checker accepted a proof that is
+  false. Native code runs without that check.
 - A contract that should be proved is only `runtime-checked` - check the rule with
   `krait contracts x.kr`; try `--json`; add loop invariants for loops; remember
   non-strict assumptions do not imply strict conclusions.

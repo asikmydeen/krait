@@ -120,12 +120,12 @@ Prints `built <output>` on success. Default output name is the source file stem.
 | Flag | Effect |
 |---|---|
 | `-o <output>` | output executable path (default: file stem) |
-| `--emit-c <path>` | keep the generated C at this path (otherwise `<output>.c` is compiled and deleted) |
+| `--emit-c <path>` | keep the generated C at this path; with `--gpu` on macOS, `x.c` comes with `x.metal.m`. Without the flag nothing but the output is left, and no other file next to it is touched |
 | `--opt-level <0..3|s>` | passed as `-O<level>` to the C compiler (default `2`) |
 | `--native` | add `-march=native` |
 | `--lto` | add `-flto` |
 | `--cc-flags "<flags>"` | extra flags, split on whitespace |
-| `--no-check` | remove bounds, overflow and contract checks and add `-fwrapv` (overflow wraps; division by zero is still checked). Out-of-bounds access becomes undefined behaviour. |
+| `--no-check` | remove contract and overflow checks and the bounds checks of arrays, and add `-fwrapv` (overflow wraps). An index outside an array becomes undefined behaviour. Division by zero and the bounds of `Vec` and `Buffer` are still checked |
 | `--memoize` | cache pure, self-recursive, integer-parameter functions (purity is provable because Krait has no global mutable state) |
 | `--parallel` | run provably independent `while` loops and recursive calls on several threads (count from `KRAIT_THREADS`, default online CPUs, max 64; loops under 64 iterations run serially) |
 | `--gpu <fn,fn>` | run these functions, recursion included, on the Apple GPU when they have enough to do; see [GPU.md](GPU.md) |
@@ -136,8 +136,8 @@ Prints `built <output>` on success. Default output name is the source file stem.
 | `--static` | add `-static` (Linux targets) |
 | `--json` | report codegen errors as JSON |
 
-The generated C defines `KRAIT_FILE` (for run-time error messages) and
-`_POSIX_C_SOURCE` on non-Apple platforms.
+The generated C defines `_DEFAULT_SOURCE` and `_POSIX_C_SOURCE` on non-Apple
+platforms.
 
 ### `krait check [<file.kr>] [--json]`
 
@@ -180,7 +180,8 @@ Fields of a diagnostic: `file`, `line`, `col` (1-based), `phase` (`load`, `mono`
 when the message suggests a fix. `file` is the module the problem is in.
 
 Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
-`E_BORROW`, `E_LITERAL_RANGE`, `E_UNKNOWN_NAME`, `E_DUPLICATE`, `E_ARITY`,
+`E_BORROW`, `E_IMMUTABLE`, `E_LITERAL_RANGE`, `E_UNKNOWN_NAME`, `E_DUPLICATE`,
+`E_ARITY`, `E_CANNOT_INFER`, `E_THREAD`, `E_CONTRACT`,
 `E_SYNTAX`, `E_UNRESOLVED`, `E_UNSUPPORTED`, `E_UNPROVED_CONTRACT`,
 `E_UNPROVED_TRAP`, `E_MISSING_CONTRACT`, `E_EFFECT`, `E_LOAD`, `E_MONO`,
 `E_CHECK`, `E_CODEGEN`, and run-time codes `E_RUNTIME_TYPE`,
@@ -332,7 +333,7 @@ positions with characters counted as chars.
 
 | Variable | Used by | Meaning |
 |---|---|---|
-| `CC` | `build` | C compiler command, may include flags (`CC="cc -arch x86_64"`) |
+| `CC` | `build`, `run`, `test`, `compute`, `lock` | the C compiler (default `cc`): the name or path of one program, without flags. Flags go in `--cc-flags` |
 | `KRAIT_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
 | `KRAIT_THREADS` | `build --parallel` | number of worker threads (clamped to 1..=64) |
 | `KRAIT_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked` |

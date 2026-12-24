@@ -924,6 +924,27 @@ if command -v cc >/dev/null 2>&1; then
     # --no-check drops contracts only: bounds that a contract proved are back.
     printf 'fn at(a: &[i64; 4], x: i64) -> i64 requires { x >= 0 && x < 4 } { return a[x]; }\nfn main() { let a = [1, 2, 3, 4]; println(at(&a, arg_count() + 8)); }\n' > "$TMP/nc.kr"
     check "--no-check" "$("$BIN" run --interp --no-check "$TMP/nc.kr" 2>&1)" "$("$BIN" run --no-check "$TMP/nc.kr" 2>&1)"
+    # Overflow stays an error at every width: without contracts the flag changes nothing.
+    for e in '9223372036854775807 + n' '(250 as u8) + (n as u8) + 10' '-((-127 - n) as i8)' '(2147483647 as i32) + (n as i32)' \
+        '(n as u64) - (2 as u64)' '(4294967296 as u64) * (4294967296 as u64) * (n as u64)' 'abs(-9223372036854775807 - n)'; do
+        printf 'fn main() { let n = arg_count(); println(%s); }\n' "$e" > "$TMP/nc.kr"
+        want=$("$BIN" run --interp "$TMP/nc.kr" 2>&1; echo $?)
+        check "overflow with --no-check stops: $e" 2 "$(printf '%s\n' "$want" | tail -1)"
+        check "overflow with --no-check, interpreter: $e" "$want" "$("$BIN" run --interp --no-check "$TMP/nc.kr" 2>&1; echo $?)"
+        check "overflow with --no-check, native: $e" "$want" "$("$BIN" run --no-check "$TMP/nc.kr" 2>&1; echo $?)"
+    done
+    # `krait build` leaves what lies next to the output alone, and nothing of its own
+    # behind, also when the C compiler fails.
+    mkdir -p "$TMP/beside"
+    cp tests/gpu/threads.kr "$TMP/beside/prog.kr"
+    for job in "0:" "0:--gpu fib" "1:--link no_such_library"; do
+        for f in prog.c prog.metal.m; do echo mine > "$TMP/beside/$f"; done
+        # shellcheck disable=SC2086
+        (cd "$TMP/beside" && "$ABS_BIN" build prog.kr ${job#*:}) >/dev/null 2>&1
+        code=$?
+        check "build leaves its neighbours alone (${job#*:})" "${job%%:*} mine mine prog.c prog.kr prog.metal.m" \
+            "$code $(cd "$TMP/beside" && cat prog.c prog.metal.m 2>/dev/null | tr '\n' ' ')$(ls -A "$TMP/beside" | grep -vx prog | tr '\n' ' ' | sed 's/ $//')"
+    done
 fi
 # `krait test`: both backends report the same, except where the stack ran out,
 # and one broken test does not touch the next.

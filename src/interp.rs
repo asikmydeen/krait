@@ -1618,10 +1618,6 @@ impl<'a> Interp<'a> {
         if crate::check::int_type_range(&ty).is_some_and(|(lo, hi)| (lo..=hi).contains(&n)) {
             return Ok(Value::int(n));
         }
-        if !self.opts.check_contracts {
-            let n = if op == BinOp::Mul { a.wrapping_mul(b) } else { n };
-            return Ok(Value::int(truncate_int(n, &ty)));
-        }
         let text = crate::check::op_text(op);
         Err(self.err(span, ErrorKind::Overflow, format!("integer overflow: {} {} {} does not fit in `{}`", a, text, b, ty)))
     }
@@ -1651,8 +1647,7 @@ impl<'a> Interp<'a> {
         self.err(e.span, kind, if proved { format!("wrong proof: {}", msg) } else { msg })
     }
 
-    /// Traps when an integer is outside `ty`'s range; with checks off it wraps
-    /// at the type's width, like a `--no-check` build.
+    /// Traps when an integer is outside `ty`'s range.
     #[inline(never)]
     fn fit(&self, v: Value, ty: &Type, span: Span) -> Result<Value, RuntimeError> {
         let (Some(n), Some((lo, hi))) = (v.wide(), crate::check::int_type_range(ty)) else {
@@ -1660,10 +1655,8 @@ impl<'a> Interp<'a> {
         };
         if n >= lo && n <= hi {
             Ok(v)
-        } else if self.opts.check_contracts {
-            Err(self.err(span, ErrorKind::Overflow, format!("integer overflow: {} does not fit in `{}`", n, ty)))
         } else {
-            Ok(Value::int(truncate_int(n, ty)))
+            Err(self.err(span, ErrorKind::Overflow, format!("integer overflow: {} does not fit in `{}`", n, ty)))
         }
     }
 
@@ -1729,7 +1722,6 @@ impl<'a> Interp<'a> {
             ("cos", [v]) => Ok(Value::Float(v.as_num().unwrap_or(f64::NAN).cos())),
             ("abs", [Value::Int(n)]) => match n.checked_abs() {
                 Some(v) => Ok(Value::Int(v)),
-                None if !self.opts.check_contracts => Ok(Value::Int(*n)),
                 None => Err(self.err(span, ErrorKind::Overflow, format!("integer overflow: abs({})", n))),
             },
             ("abs", [Value::Big(n)]) => Ok(Value::Big(*n)),

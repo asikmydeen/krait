@@ -53,9 +53,10 @@ These are the only ways a checked program can fail at run time (exit status 2):
   natively);
 - an unsupported operation (e.g. a pointer builtin in the interpreter).
 
-In fast mode (`krait build --no-check`) bounds, overflow and contract checks
-are removed and signed overflow wraps (`-fwrapv`); division by zero stays
-checked. Out-of-bounds accesses in fast mode are undefined behaviour.
+In fast mode (`krait build --no-check`) contract and overflow checks and the
+bounds checks of arrays are removed, and signed overflow wraps (`-fwrapv`).
+Division by zero and the bounds of `Vec` and `Buffer` stay checked. An index
+outside an array is undefined behaviour in fast mode.
 
 ## 4. Thin air: what the static checks reject
 

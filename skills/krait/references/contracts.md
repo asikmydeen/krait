@@ -96,7 +96,8 @@ fn main() {
 If a proof needs a fact that takes an induction of its own, make that fact the
 `ensures` of a small recursive function, and call it where the fact is needed. A
 clause is still evaluated in every run, so one that goes through a whole tree costs
-time in each call: `--no-check` leaves clauses out, but bounds and overflow checks too.
+time in each call: `krait build --no-check` leaves clauses out, but overflow checks and
+the bounds checks of arrays too.
 
 Not proved, but still checked in every run: products of variables, the contents
 of a `Vec`, and sums over a loop.

@@ -719,7 +719,8 @@ fn f(x: i64) -> i64
   when the precondition is implied at the call site, `runtime-checked`
   otherwise. A precondition that is provably false at a call site is a compile
   error (`precondition of `f` cannot hold here`).
-- `krait run --no-check` skips runtime contract checks.
+- `krait run --no-check` skips runtime contract checks. Bounds and overflow stay
+  checked.
 - A violated contract is a runtime error and exits with status 2.
 
 ## 15. Builtins
@@ -754,7 +755,8 @@ backend emits C, targets are exactly those the C compiler supports:
 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | `--target=<triple>` + a cross toolchain |
 | `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` | as above, `--static` allowed |
 
-Unknown triples are rejected. `CC` may include flags (`CC="cc -arch x86_64"`).
+Unknown triples are rejected. `CC` names another C compiler, without flags;
+those go in `--cc-flags`.
 Cross-compiling to Linux from macOS additionally needs the target's C
 toolchain and sysroot installed. `tests/linux_check.sh` verifies the emitted C
 by compiling and running it on Linux (aarch64) inside a container: 49/49
@@ -809,13 +811,15 @@ pure, self-recursive functions, and `--parallel` to run independent loops on
 several threads (both described below). `--gpu` runs named functions on the
 GPU ([GPU.md](GPU.md)).
 
-By default both check contracts and array bounds at run time, and integer
-overflow is an error. Array bounds checks and integer overflow checks are
-omitted when they are proved unnecessary. `--no-check` turns contracts and bounds checks off and
-makes integer overflow wrap instead (the C backend also compiles with
-`-fwrapv` so signed overflow stays defined); division by zero is still
-checked. `tests/run.sh` runs every test program through both backends and
-diffs the output.
+By default both check contracts and bounds at run time, and integer overflow is
+an error. Native code omits the array bounds checks and integer overflow checks
+that are proved unnecessary; the interpreter keeps them. `krait run --no-check`
+leaves out the contracts, in both backends, and nothing else. `krait build
+--no-check` also leaves out overflow checks and the bounds checks of arrays:
+overflow wraps (the C compiler gets `-fwrapv`, so signed overflow stays defined)
+and an index outside an array is undefined behaviour. Division by zero and the
+bounds of `Vec` and `Buffer` are still checked. `tests/run.sh` runs every test
+program through both backends and diffs the output.
 
 Memoization (`--memoize`): a function is memoized when it is pure (it never
 prints, directly or transitively - Krait has no other effects or global

@@ -49,7 +49,8 @@ what the prover can and cannot do.
 | From Rust | In Krait |
 |---|---|
 | `*x` to read through a reference | just `x` |
-| `pub`, lifetimes, `where`, `macro!()` | none of these exist |
+| `pub`, lifetimes, `macro!()` | none of these exist |
+| `where T: Show` | `<T: Show>`. `where { n > 0 }` after a type is something else: a condition on that parameter or result, which has to be proved |
 | `Option`, `Some`, `None` | `std::result::Maybe`, `Yes`, `No` |
 | `"text"` as a `String` | `str_from("text")`; `a.len()` of text is `str_len(a)` |
 | `s[i]` on text | `str_byte(s, i)`, `str_slice(s, from, to)` |

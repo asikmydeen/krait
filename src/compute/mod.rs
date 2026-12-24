@@ -126,12 +126,6 @@ impl Opt {
     }
 }
 
-struct Temp(PathBuf);
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 fn invoke(cmd: &mut Command) -> Result<(), String> {
     let status = cmd
         .status()
@@ -183,12 +177,8 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
     {
         return Err("refusing to overwrite Krait source".into());
     }
-    let dir = out
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(format!(".krait-compute-{}", std::process::id()));
-    fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let _cleanup = Temp(dir.clone());
+    let scratch = crate::Scratch::beside(out, "compute")?;
+    let dir = &scratch.0;
     let zip = o.op == "zip";
     let resident = o.lib && o.backend == "metal" && o.op == "map" && core.single_split().is_none();
     let params = params(zip);
@@ -247,7 +237,7 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
     write("host.c", &src)?;
     let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
     let mut host = Command::new(&cc);
-    host.current_dir(&dir).args([
+    host.current_dir(dir).args([
         "-std=c11", "-O3", "-pthread", "-fPIC", "-c", "host.c", "-o", "host.o",
     ]);
     invoke(&mut host)?;
@@ -305,7 +295,7 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
             link.arg("-shared");
         }
     }
-    link.current_dir(&dir).args(["host.o", "-o", "product"]);
+    link.current_dir(dir).args(["host.o", "-o", "product"]);
     invoke(&mut link)?;
     fs::rename(dir.join("product"), out).map_err(|e| e.to_string())
 }
