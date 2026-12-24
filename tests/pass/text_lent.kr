@@ -1,0 +1,107 @@
+// A text inside a `Vec` is lent to a `str` parameter as it is. It has to stay what it was
+// for the whole call, also when something else in the call replaces it: copies of a `Vec`
+// share their elements.
+mod std;
+use std::vec::Vec;
+
+struct Shop {
+    items: Vec<String>,
+    n: i64,
+}
+
+struct Pair {
+    a: Vec<String>,
+    b: Vec<String>,
+}
+
+fn fresh(k: i64) -> String {
+    format("number {} of many, made while running", [int_to_str(k)])
+}
+
+fn show(name: str, k: i64) -> i64 {
+    println(name, k);
+    str_len(name)
+}
+
+fn by_reference(name: str, s: &mut Shop) {
+    s.items[0] = fresh(1);
+    println(name);
+}
+
+fn by_value(name: str, w: Vec<String>) {
+    let mut x = w;
+    x[0] = fresh(2);
+    println(name);
+}
+
+fn inside(name: str, w: Shop) {
+    let mut x = w;
+    x.items[0] = fresh(3);
+    println(name, x.n);
+}
+
+fn handed_on(name: str, w: Vec<String>, k: i64) {
+    if k > 0 {
+        handed_on(name, w, k - 1);
+    } else {
+        by_value(name, w);
+    }
+    println(name);
+}
+
+fn other_field(name: str, p: &mut Pair) {
+    p.b[0] = fresh(4);
+    println(name, p.a[0]);
+}
+
+fn call(name: str, f: fn(str)) {
+    f(name);
+    println(name);
+}
+
+fn main() {
+    // Nothing else in these calls reaches it.
+    let mut v = Vec::new();
+    v.push(fresh(10));
+    v.push(fresh(11));
+    println(show(v[0], 0) + show(v[1], 1));
+
+    // Another argument writes to it.
+    println(show(v[0], {
+        v[0] = fresh(12);
+        2
+    }));
+    println(show(v[1], {
+        v = Vec::new();
+        v.push(fresh(13));
+        3
+    }));
+
+    let mut s = Shop { items: v, n: 5 };
+    let same = s.items;
+    by_reference(same[0], &mut s);
+    println(same[0]);
+    by_value(same[0], s.items);
+    println(same[0]);
+    inside(same[0], Shop { items: s.items, n: 6 });
+    println(same[0]);
+    handed_on(same[0], s.items, 3);
+    println(same[0]);
+    let mut p = Pair { a: s.items, b: s.items };
+    other_field(same[0], &mut p);
+    println(same[0], p.a[0]);
+
+    let mut w = s.items;
+    let f = |name: str| {
+        w[0] = fresh(7);
+        println(name);
+    };
+    f(same[0]);
+    println(same[0]);
+    let mut z = s.items;
+    call(same[0], |name: str| {
+        z[0] = fresh(8);
+        println(name);
+    });
+    println(same[0]);
+}

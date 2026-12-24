@@ -4172,6 +4172,10 @@ impl<'a> CGen<'a> {
                         parts.push(code);
                         continue;
                     }
+                    if pt == Type::Str && self.is_lent_text(a) {
+                        parts.push(format!("krait_text(&{})", self.lvalue(a)?));
+                        continue;
+                    }
                     parts.push(self.owned_expr(a, &pt)?);
                 }
                 let callee = match self.externs.get(name) {
@@ -4534,6 +4538,16 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                 self.lent_copies.remove(&key);
             }
         }
+    }
+
+    /// Whether the argument `a` is text inside a `Vec` that stays there during the
+    /// call, so that the callee can look at it without a copy.
+    fn is_lent_text(&self, a: &Expr) -> bool {
+        self.in_vec(a)
+            && root_var(a).is_some()
+            && self.type_of(a) == Type::String
+            && !self.spilled(a)
+            && !self.lent_copies.contains(&(a as *const Expr as usize))
     }
 
     /// The address of a place, for the duration of a call.
