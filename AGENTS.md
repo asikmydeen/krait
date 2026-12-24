@@ -266,7 +266,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `range.rs`, `evidence.rs` | `cargo test --release`; `tests/prove_fuzz.py`, `tests/assign_fuzz.py`, `tests/assert_fuzz.py $K` |
 | `proof.rs`, `logic.rs` | the same, and `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `formal/check.py`, `formal/test_guards.py` |
 | `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/state_fuzz.py`, `tests/tree_model.py`, `tests/u64_model.py`, `tests/f32_model.py`; `tests/sanitize_check.sh` (1 min) |
-| ownership, `std/` | `tests/vec_model.py`, `tests/map_model.py`; `tests/leak_check.sh` (macOS, 2.5 min) |
+| ownership, `std/` | `tests/vec_model.py`, `tests/map_model.py`, `tests/text_model.py`; `tests/leak_check.sh` (macOS, 2.5 min) |
 | `share.rs`, `fork.rs`, `--parallel` | `tests/race_fuzz.py`, `tests/recursion/fuzz.py $K` |
 | `gpu.rs`, `runtime/gpu/` | `tests/gpu/fuzz.py $K`; `sh tests/gpu/float.sh $K` |
 | `src/compute/`, `runtime/`, laws, locks, agent edits | `sh tests/compute/suite.sh $K`, with `--metal` on a Mac |
@@ -277,4 +277,4 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | README, `skills/`, `docs/guide/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks, follows the topics `ffi` and `lib`, and checks how long the guide is. SPEC and the docs not in its list `DOCS` are not checked |
 
 Random tests take `--runs N --seed S`. Exceptions: `$K N S` for `assert_fuzz.py`, `recursion/fuzz.py`
-and `gpu/fuzz.py`, `N S` for `tree_model.py`, `N` for `map_model.py`.
+and `gpu/fuzz.py`, `N S` for `tree_model.py` and `text_model.py`, `N` for `map_model.py`.

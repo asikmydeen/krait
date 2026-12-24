@@ -57,5 +57,6 @@ fn main() {
 - Lengths and positions count bytes. A `slice` through the middle of a character such as
   `é`, or out of range, stops the program.
 - `s + t` does not exist: `str_push`, `format` or `join`. Appending in a loop is fast.
-- A letter from its number: `str_slice("abcdefghijklmnopqrstuvwxyz", i, i + 1)`.
-- `format` has no widths or precision, and nothing parses a float.
+- A letter from its number: `str_slice("abcdefghijklmnopqrstuvwxyz", i, i + 1)`. To change some
+  bytes of a text, copy the parts between them, not every byte: `é` has two.
+- `format` has no widths, and nothing parses a float.

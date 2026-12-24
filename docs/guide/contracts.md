@@ -45,15 +45,14 @@ What is not proved is checked in every run. Loop invariants and `where` have to 
     krait audit f.kr                         lists such places and effects
     krait proofs f.kr                        the facts each proof rests on
 
-- The prover knows ranges and linear facts (`low <= high`, `i < n`), and what an `ensures` says
-  about a call. It does not know products of variables, what is in a `Vec`, or that an index
-  into a `Vec` or `Buffer` is below its length.
-- So `--no-traps` fits functions over numbers and arrays: bound inputs with `requires`, loop
-  with `for i in 0..len(a)`, test a divisor for zero. It includes `test_*` functions: put them
-  in another file.
-- Take a length as `let n = len(v);`, which is known to be 0 or more, unlike `v.len()`.
-- An invariant can get lost where `if` and `else` meet: end the first with `continue;`.
+- The prover knows ranges, linear facts (`low <= high`, `i < n`), and what the `ensures` of a
+  call says without `||`. It does not know products of variables, elements of an array or
+  `Vec`, or that an index into a `Vec` or `Buffer` is below its length. So a contract can bound
+  a position or a count, not say "the largest element".
+- `--no-traps` looks at all that a file uses, std too, and no `Vec` or `Map` passes: put
+  functions over numbers and arrays in their own file.
+- Only `while` takes an `invariant`. One can get lost after an `if`: end its block with `continue;`.
+- Take a length as `let n = len(v);`, known to be 0 or more, unlike `v.len()`.
 - `assert(c, "text")` is proved the same way, and helps later proofs.
-- `forall i in 0..4 { n > i }` works in a contract, for up to 256 values.
-- Do not weaken a contract to pass: say which one is open. One that means something fails when
-  you break the body.
+- `forall i in 0..4 { n > i }` works in a contract, up to 256 values; there is no `exists`.
+- Never weaken a contract to pass: say which one is open.

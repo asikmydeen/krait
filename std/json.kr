@@ -50,27 +50,31 @@ impl JsonObject {
     }
 }
 
+/// The text after the backslash for byte `c`, or nothing when it stands for itself.
+fn escaped(c: u8) -> str {
+    return match c {
+        34 => "\"",
+        92 => "\\",
+        10 => "n",
+        9 => "t",
+        13 => "r",
+        _ => "",
+    };
+}
+
 fn escape(s: str) -> String {
     let mut out = str_new();
-    let mut i = 0;
-    let n = str_len(s);
-    while i < n {
-        let c = str_slice(s, i, i + 1);
-        if str_eq(c, "\"") {
-            out = str_concat(out, str_from("\\\""));
-        } else if str_eq(c, "\\") {
-            out = str_concat(out, str_from("\\\\"));
-        } else if str_eq(c, "\n") {
-            out = str_concat(out, str_from("\\n"));
-        } else if str_eq(c, "\t") {
-            out = str_concat(out, str_from("\\t"));
-        } else if str_eq(c, "\r") {
-            out = str_concat(out, str_from("\\r"));
-        } else {
-            out = str_concat(out, c);
+    let mut start = 0;
+    for i in 0..str_len(s) {
+        let short = escaped(str_byte(s, i));
+        if len(short) > 0 {
+            str_push(out, str_slice(s, start, i));
+            str_push(out, "\\");
+            str_push(out, short);
+            start = i + 1;
         }
-        i = i + 1;
     }
+    str_push(out, str_slice(s, start, str_len(s)));
     return out;
 }
 
@@ -95,16 +99,20 @@ fn object(keys: &std::vec::Vec<String>, values: &std::vec::Vec<String>) -> Strin
     return out;
 }
 
+/// Whether byte `b` is white space.
+fn is_ws(b: u8) -> bool {
+    return b == 32 || b == 10 || b == 9 || b == 13;
+}
+
+/// Whether byte `i` of `s` is there, and `b`.
+fn is_byte(s: str, i: i64, b: u8) -> bool {
+    return i < str_len(s) && str_byte(s, i) == b;
+}
+
 fn skip_ws(s: str, i: i64) -> i64 {
     let mut j = i;
-    let n = str_len(s);
-    while j < n {
-        let c = str_slice(s, j, j + 1);
-        if str_eq(c, " ") || str_eq(c, "\n") || str_eq(c, "\t") || str_eq(c, "\r") {
-            j = j + 1;
-        } else {
-            return j;
-        }
+    while j < str_len(s) && is_ws(str_byte(s, j)) {
+        j += 1;
     }
     return j;
 }
@@ -112,36 +120,32 @@ fn skip_ws(s: str, i: i64) -> i64 {
 /// Reads a JSON string starting at `i` (which must be a quote).
 /// Returns the decoded text and sets `next` to the index just past it.
 fn read_string(s: str, i: i64) -> (String, i64) {
-    let n = str_len(s);
-    if i >= n || !str_eq(str_slice(s, i, i + 1), "\"") {
+    if !is_byte(s, i, 34) {
         return (str_new(), -1);
     }
+    let n = str_len(s);
     let mut out = str_new();
-    let mut j = i + 1;
+    let mut start = i + 1;
+    let mut j = start;
     while j < n {
-        let c = str_slice(s, j, j + 1);
-        if str_eq(c, "\"") {
+        let c = str_byte(s, j);
+        if c == 34 {
+            str_push(out, str_slice(s, start, j));
             return (out, j + 1);
         }
-        if str_eq(c, "\\") {
-            j = j + 1;
+        j += 1;
+        if c == 92 {
+            str_push(out, str_slice(s, start, j - 1));
+            start = j;
             if j >= n {
-                return (str_new(), -1);
+                break;
             }
-            let esc = str_slice(s, j, j + 1);
-            if str_eq(esc, "n") {
-                out = str_concat(out, str_from("\n"));
-            } else if str_eq(esc, "t") {
-                out = str_concat(out, str_from("\t"));
-            } else if str_eq(esc, "r") {
-                out = str_concat(out, str_from("\r"));
-            } else {
-                out = str_concat(out, esc);
+            let short = str_byte(s, j);
+            if short == 110 || short == 116 || short == 114 {
+                str_push(out, if short == 110 { "\n" } else if short == 116 { "\t" } else { "\r" });
+                start = j + 1;
             }
-            j = j + 1;
-        } else {
-            out = str_concat(out, c);
-            j = j + 1;
+            j += 1;
         }
     }
     return (str_new(), -1);
@@ -149,14 +153,13 @@ fn read_string(s: str, i: i64) -> (String, i64) {
 
 /// Reads a bare scalar (number, true, false, null) up to the next delimiter.
 fn read_bare(s: str, i: i64) -> (String, i64) {
-    let n = str_len(s);
     let mut j = i;
-    while j < n {
-        let c = str_slice(s, j, j + 1);
-        if str_eq(c, ",") || str_eq(c, "}") || str_eq(c, " ") || str_eq(c, "\n") || str_eq(c, "\t") || str_eq(c, "\r") {
-            return (str_slice(s, i, j), j);
+    while j < str_len(s) {
+        let c = str_byte(s, j);
+        if c == 44 || c == 125 || is_ws(c) {
+            break;
         }
-        j = j + 1;
+        j += 1;
     }
     return (str_slice(s, i, j), j);
 }
@@ -170,13 +173,13 @@ fn parse(text: str) -> JsonObject {
     };
     let n = str_len(text);
     let mut i = skip_ws(text, 0);
-    if i >= n || !str_eq(str_slice(text, i, i + 1), "{") {
+    if !is_byte(text, i, 123) {
         return out;
     }
     i = i + 1;
     while i < n {
         i = skip_ws(text, i);
-        if i >= n || str_eq(str_slice(text, i, i + 1), "}") {
+        if i >= n || is_byte(text, i, 125) {
             return out;
         }
         let (key, after_key) = read_string(text, i);
@@ -184,7 +187,7 @@ fn parse(text: str) -> JsonObject {
             return out;
         }
         i = skip_ws(text, after_key);
-        if i >= n || !str_eq(str_slice(text, i, i + 1), ":") {
+        if !is_byte(text, i, 58) {
             return out;
         }
         i = skip_ws(text, i + 1);
@@ -192,7 +195,7 @@ fn parse(text: str) -> JsonObject {
             return out;
         }
         let mut value = str_new();
-        if str_eq(str_slice(text, i, i + 1), "\"") {
+        if is_byte(text, i, 34) {
             let (v, after_val) = read_string(text, i);
             if after_val < 0 {
                 return out;
@@ -207,7 +210,7 @@ fn parse(text: str) -> JsonObject {
         out.keys.push(key);
         out.values.push(value);
         i = skip_ws(text, i);
-        if i < n && str_eq(str_slice(text, i, i + 1), ",") {
+        if is_byte(text, i, 44) {
             i = i + 1;
         }
     }

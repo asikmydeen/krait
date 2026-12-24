@@ -133,13 +133,14 @@ fn main() -> Result<(), String> {
     print(values, ...)   println(values, ...)   assert(ok: bool, message: str)
     stdin_read_all() -> String          read_line() -> String, "" for a blank line and the end
     arg_count() -> i64                  arg(i: i64) -> str     arg(0), the program, counts too
-    file_read(path: str) -> String      file_write(path: str, text: str) -> bool
+    file_exists(path: str) -> bool      file_read(path: str) -> String, or stops
+    file_write(path: str, text: str) -> bool
     int_to_str(n: i64) -> String        float_to_str(x: f64) -> String, 6 decimals
     str_from(s: str) -> String          str_push(s, part: str);  appends to `s`
     str_parse_int(s: str) -> i64        format(template: str, values: [String; N]) -> String
     abs(x) min(a, b) max(a, b)          sqrt(x: f64) pow(x: f64, y: f64) floor(x: f64) -> f64
 
-`String` and `str`, in bytes:
+`String` and `str`. Positions count bytes, and a slice through a character such as `é` stops:
 
     len() -> i64        byte(i: i64) -> u8          slice(from: i64, to: i64) -> String
     lines() -> Vec<String>                          split(by: str) -> Vec<String>, "a,,b" in 3

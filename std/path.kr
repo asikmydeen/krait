@@ -1,35 +1,37 @@
-// Path helpers over heap strings.
+// Path helpers over text.
 
-fn last_slash(p: &String) -> i64 {
-    let n = str_len(p);
-    let mut i = n - 1;
-    while i >= 0 {
-        let one = str_slice(p, i, i + 1);
-        if str_eq(one, str_from("/")) {
+/// The position of the last byte `b` of `p` from `from` on, or -1.
+fn last_byte(p: str, b: u8, from: i64) -> i64 {
+    let mut i = str_len(p) - 1;
+    while i >= from {
+        if str_byte(p, i) == b {
             return i;
         }
-        i = i - 1;
+        i -= 1;
     }
     return -1;
 }
 
-fn join(a: &String, b: &String) -> String {
+/// The position of the last `/`, or -1.
+fn last_slash(p: str) -> i64 {
+    return last_byte(p, 47, 0);
+}
+
+fn join(a: str, b: str) -> String {
+    let mut out = str_from(a);
     let n = str_len(a);
-    if n > 0 {
-        let last = str_slice(a, n - 1, n);
-        if str_eq(last, str_from("/")) {
-            return str_concat(a, b);
-        }
+    if n == 0 || str_byte(a, n - 1) != 47 {
+        str_push(out, "/");
     }
-    return str_concat(str_concat(a, str_from("/")), b);
+    str_push(out, b);
+    return out;
 }
 
-fn basename(p: &String) -> String {
-    let i = last_slash(p);
-    return str_slice(p, i + 1, str_len(p));
+fn basename(p: str) -> String {
+    return str_slice(p, last_slash(p) + 1, str_len(p));
 }
 
-fn dirname(p: &String) -> String {
+fn dirname(p: str) -> String {
     let i = last_slash(p);
     if i <= 0 {
         return str_from(".");
@@ -37,20 +39,10 @@ fn dirname(p: &String) -> String {
     return str_slice(p, 0, i);
 }
 
-fn extension(p: &String) -> String {
-    let slash = last_slash(p);
-    let n = str_len(p);
-    let mut dot = -1;
-    let mut i = slash + 1;
-    while i < n {
-        let one = str_slice(p, i, i + 1);
-        if str_eq(one, str_from(".")) {
-            dot = i;
-        }
-        i = i + 1;
-    }
+fn extension(p: str) -> String {
+    let dot = last_byte(p, 46, last_slash(p) + 1);
     if dot < 0 {
         return str_new();
     }
-    return str_slice(p, dot + 1, n);
+    return str_slice(p, dot + 1, str_len(p));
 }

@@ -607,6 +607,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   called proved is evaluated in Python for every run.
 - **`tests/vec_model.py`, `tests/map_model.py`, `tests/tree_model.py`**: `Vec` against a
   Python list, `Map` against a dict, recursive enums against tuples.
+- **`tests/text_model.py`**: the methods of `String`, `std::path` and `std::json` against
+  Python, on texts with characters of one to four bytes, and the time for a long text.
 - **`tests/data_fuzz.py`**: random functions over trees, and random code with claims about
   them. What is not proved is taken out, the rest has to hold in the interpreter.
 - **`tests/proof_fuzz.py`**: random functions whose proved checks still run in the

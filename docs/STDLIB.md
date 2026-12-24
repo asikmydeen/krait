@@ -241,7 +241,7 @@ The error given to `ok_or` is built even when there is a value.
 
 ## `std::path`
 
-All take `&String`:
+Paths are a `str`:
 
 | Function | Meaning |
 |---|---|

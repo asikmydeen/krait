@@ -37,9 +37,10 @@ pub enum Value {
     Big(u64),
     Float(f64),
     Bool(bool),
-    Str(String),
+    /// Text is shared, so that to pass a long one costs no more than to pass a number.
+    Str(Rc<String>),
     /// Heap-allocated, growable string (the `String` type).
-    OwnedStr(String),
+    OwnedStr(Rc<String>),
     Array(Vec<Value>),
     Struct(Box<StructData>),
     /// A reference to a caller's storage, shared for the duration of a call.
@@ -182,7 +183,7 @@ impl Value {
             // so the interpreter and the C backend print identical output.
             Value::Float(x) => format!("{:.6}", x),
             Value::Bool(b) => b.to_string(),
-            Value::Str(s) | Value::OwnedStr(s) => s.clone(),
+            Value::Str(s) | Value::OwnedStr(s) => String::clone(s),
             Value::Array(items) => {
                 let items: Vec<String> = items.iter().map(|v| v.render()).collect();
                 format!("[{}]", items.join(", "))
@@ -437,6 +438,11 @@ fn deref_value(v: Value) -> Value {
     }
 }
 
+/// A new `String`.
+fn text(s: String) -> Value {
+    Value::OwnedStr(Rc::new(s))
+}
+
 fn str_of(v: &Value) -> Option<&str> {
     match v {
         Value::Str(s) | Value::OwnedStr(s) => Some(s.as_str()),
@@ -596,7 +602,7 @@ fn append(root: &mut Value, place: &Expr, more: &str) -> bool {
     }
     at(root, place, &mut |v| match v {
         Value::OwnedStr(s) => {
-            s.push_str(more);
+            Rc::make_mut(s).push_str(more);
             true
         }
         _ => false,
@@ -668,7 +674,7 @@ impl<'a> Interp<'a> {
                 crate::ast::ConstValue::Int(n) => Value::int(*n),
                 crate::ast::ConstValue::Float(x) => Value::Float(*x),
                 crate::ast::ConstValue::Bool(b) => Value::Bool(*b),
-                crate::ast::ConstValue::Str(s) => Value::Str(s.clone()),
+                crate::ast::ConstValue::Str(s) => Value::Str(Rc::new(s.clone())),
             };
             consts.insert(name.clone(), v);
         }
@@ -1149,7 +1155,7 @@ impl<'a> Interp<'a> {
             ExprKind::Big(n) => Ok(Value::Big(*n)),
             ExprKind::Float(x) => Ok(Value::Float(*x)),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
-            ExprKind::Str(s) => Ok(Value::Str(s.clone())),
+            ExprKind::Str(s) => Ok(Value::Str(Rc::new(s.clone()))),
             ExprKind::Var(name) => self.eval_var(name, e.span, env),
             _ => self.eval(e, env),
         }
@@ -1165,7 +1171,7 @@ impl<'a> Interp<'a> {
             ExprKind::Int(n) => Ok(Value::Int(*n)),
             ExprKind::Big(n) => Ok(Value::Big(*n)),
             ExprKind::Float(x) => Ok(Value::Float(*x)),
-            ExprKind::Str(s) => Ok(Value::Str(s.clone())),
+            ExprKind::Str(s) => Ok(Value::Str(Rc::new(s.clone()))),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Var(name) => self.eval_var(name, e.span, env),
             ExprKind::Value(b) => match self.exec_block(b, env)? {
@@ -1778,8 +1784,8 @@ impl<'a> Interp<'a> {
                 }
                 None => Err(self.err(span, ErrorKind::Type, "buffer_set expects a Buffer".to_string())),
             },
-            ("cstr_from", [Value::Str(s)]) => Ok(Value::CStr(s.clone())),
-            ("cstr_from_string", [Value::OwnedStr(s)]) => Ok(Value::CStr(s.clone())),
+            ("cstr_from", [Value::Str(s)]) => Ok(Value::CStr(String::clone(s))),
+            ("cstr_from_string", [Value::OwnedStr(s)]) => Ok(Value::CStr(String::clone(s))),
             ("join", [Value::Thread(_)]) => Ok(Value::Unit),
             ("null_ptr", []) => Ok(Value::Ptr(0)),
             ("ptr_offset", _) | ("ptr_read_i64", _) | ("ptr_read_ptr", _) | ("ptr_read_str", _) | ("buffer_ptr", _) => {
@@ -1790,14 +1796,14 @@ impl<'a> Interp<'a> {
                 ))
             }
             ("ptr_is_null", [Value::Ptr(p)]) => Ok(Value::Bool(*p == 0)),
-            ("str_new", []) => Ok(Value::OwnedStr(String::new())),
+            ("str_new", []) => Ok(text(String::new())),
             ("str_from", [Value::Str(s)]) => Ok(Value::OwnedStr(s.clone())),
             ("str_push", [Value::OwnedStr(a), Value::Str(b)]) => {
-                let mut out = a.clone();
+                let mut out = String::clone(a);
                 out.push_str(b);
-                Ok(Value::OwnedStr(out))
+                Ok(text(out))
             }
-            ("str_concat", [Value::OwnedStr(a), Value::OwnedStr(b)]) => Ok(Value::OwnedStr(format!("{}{}", a, b))),
+            ("str_concat", [Value::OwnedStr(a), Value::OwnedStr(b)]) => Ok(text(format!("{}{}", a, b))),
             ("str_len", [a]) => match str_of(a) {
                 Some(s) => Ok(Value::Int(s.len() as i64)),
                 None => Err(self.err(span, ErrorKind::Type, "str_len expects a string".to_string())),
@@ -1825,7 +1831,7 @@ impl<'a> Interp<'a> {
                     ));
                 }
                 match a.get(start as usize..end as usize) {
-                    Some(s) => Ok(Value::OwnedStr(s.to_string())),
+                    Some(s) => Ok(text(s.to_string())),
                     None => Err(self.err(
                         span,
                         ErrorKind::Bounds,
@@ -1846,15 +1852,15 @@ impl<'a> Interp<'a> {
                 _ => Err(self.err(span, ErrorKind::Type, "str_eq expects strings".to_string())),
             },
             ("str_upper", [a]) => match str_of(a) {
-                Some(s) => Ok(Value::OwnedStr(s.to_ascii_uppercase())),
+                Some(s) => Ok(text(s.to_ascii_uppercase())),
                 None => Err(self.err(span, ErrorKind::Type, "str_upper expects a string".to_string())),
             },
             ("str_lower", [a]) => match str_of(a) {
-                Some(s) => Ok(Value::OwnedStr(s.to_ascii_lowercase())),
+                Some(s) => Ok(text(s.to_ascii_lowercase())),
                 None => Err(self.err(span, ErrorKind::Type, "str_lower expects a string".to_string())),
             },
             ("str_trim", [a]) => match str_of(a) {
-                Some(s) => Ok(Value::OwnedStr(s.trim_matches(|c: char| c.is_ascii_whitespace()).to_string())),
+                Some(s) => Ok(text(s.trim_matches(|c: char| c.is_ascii_whitespace()).to_string())),
                 None => Err(self.err(span, ErrorKind::Type, "str_trim expects a string".to_string())),
             },
             ("str_parse_int", [a]) => match str_of(a) {
@@ -1864,15 +1870,15 @@ impl<'a> Interp<'a> {
                 },
                 None => Err(self.err(span, ErrorKind::Type, "str_parse_int expects a string".to_string())),
             },
-            ("int_to_str", [Value::Big(n)]) => Ok(Value::OwnedStr(n.to_string())),
-            ("int_to_str", [Value::Int(n)]) => Ok(Value::OwnedStr(n.to_string())),
-            ("float_to_str", [Value::Float(x)]) => Ok(Value::OwnedStr(format!("{:.6}", x))),
-            ("float_to_str", [Value::Int(n)]) => Ok(Value::OwnedStr(format!("{:.6}", *n as f64))),
+            ("int_to_str", [Value::Big(n)]) => Ok(text(n.to_string())),
+            ("int_to_str", [Value::Int(n)]) => Ok(text(n.to_string())),
+            ("float_to_str", [Value::Float(x)]) => Ok(text(format!("{:.6}", x))),
+            ("float_to_str", [Value::Int(n)]) => Ok(text(format!("{:.6}", *n as f64))),
             ("format", [Value::Str(tmpl), Value::Array(args)]) => {
                 let mut rendered = Vec::new();
                 for a in args {
                     match a {
-                        Value::OwnedStr(x) | Value::Str(x) => rendered.push(x.clone()),
+                        Value::OwnedStr(x) | Value::Str(x) => rendered.push(String::clone(x)),
                         other => {
                             return Err(self.err(
                                 span,
@@ -1883,11 +1889,11 @@ impl<'a> Interp<'a> {
                     }
                 }
                 match render_format(tmpl, &rendered) {
-                    Ok(out) => Ok(Value::OwnedStr(out)),
+                    Ok(out) => Ok(text(out)),
                     Err(msg) => Err(self.err(span, ErrorKind::Type, msg)),
                 }
             }
-            ("env", [Value::Str(n)]) => Ok(Value::OwnedStr(std::env::var(n).unwrap_or_default())),
+            ("env", [Value::Str(n)]) => Ok(text(std::env::var(n.as_str()).unwrap_or_default())),
             ("process_id", []) => Ok(Value::Int(std::process::id() as i64)),
             ("clock_ms", []) => {
                 let d = std::time::SystemTime::now()
@@ -1917,18 +1923,18 @@ impl<'a> Interp<'a> {
                 let span = (hi - lo) as u64;
                 Ok(Value::Int(lo + (r % span) as i64))
             }
-            ("exec", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(cmd).output() {
-                Ok(out) => Ok(Value::OwnedStr(String::from_utf8_lossy(&out.stdout).to_string())),
+            ("exec", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(cmd.as_str()).output() {
+                Ok(out) => Ok(text(String::from_utf8_lossy(&out.stdout).to_string())),
                 Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot run `{}`: {}", cmd, e))),
             },
-            ("exec_status", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(cmd).status() {
+            ("exec_status", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(cmd.as_str()).status() {
                 Ok(st) => Ok(Value::Int(st.code().unwrap_or(-1) as i64)),
                 Err(_) => Ok(Value::Int(-1)),
             },
             ("stdin_read_all", []) => {
                 let mut buf = String::new();
                 match std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf) {
-                    Ok(_) => Ok(Value::OwnedStr(buf)),
+                    Ok(_) => Ok(text(buf)),
                     Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read stdin: {}", e))),
                 }
             }
@@ -1951,43 +1957,43 @@ impl<'a> Interp<'a> {
                             msg: format!("argument {} out of range ({} arguments)", i, a.len()),
                         })
                     } else {
-                        Ok(Value::Str(a[i as usize].clone()))
+                        Ok(Value::Str(Rc::new(a[i as usize].clone())))
                     }
                 })
             }
-            ("file_read", [Value::Str(path)]) => match std::fs::read(path) {
-                Ok(bytes) => Ok(Value::OwnedStr(String::from_utf8_lossy(&bytes).to_string())),
+            ("file_read", [Value::Str(path)]) => match std::fs::read(path.as_str()) {
+                Ok(bytes) => Ok(text(String::from_utf8_lossy(&bytes).to_string())),
                 Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read {}: {}", path, e))),
             },
             ("file_write", [Value::Str(path), Value::OwnedStr(contents)]) => {
-                Ok(Value::Bool(std::fs::write(path, contents.as_bytes()).is_ok()))
+                Ok(Value::Bool(std::fs::write(path.as_str(), contents.as_bytes()).is_ok()))
             }
-            ("file_exists", [Value::Str(path)]) => Ok(Value::Bool(std::path::Path::new(path).exists())),
+            ("file_exists", [Value::Str(path)]) => Ok(Value::Bool(std::path::Path::new(path.as_str()).exists())),
             ("list_dir", [Value::Str(path)]) => {
-                let mut names: Vec<String> = match std::fs::read_dir(path) {
+                let mut names: Vec<String> = match std::fs::read_dir(path.as_str()) {
                     Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect(),
                     Err(_) => Vec::new(),
                 };
                 names.sort();
-                Ok(Value::OwnedStr(names.join("\n")))
+                Ok(text(names.join("\n")))
             }
-            ("remove_file", [Value::Str(path)]) => Ok(Value::Bool(std::fs::remove_file(path).is_ok())),
+            ("remove_file", [Value::Str(path)]) => Ok(Value::Bool(std::fs::remove_file(path.as_str()).is_ok())),
             ("file_size", [Value::Str(path)]) => Ok(Value::Int(
-                std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(-1),
+                std::fs::metadata(path.as_str()).map(|m| m.len() as i64).unwrap_or(-1),
             )),
             ("is_file", [Value::Str(path)]) => Ok(Value::Bool(
-                std::fs::metadata(path).map(|m| m.is_file()).unwrap_or(false),
+                std::fs::metadata(path.as_str()).map(|m| m.is_file()).unwrap_or(false),
             )),
             ("is_dir", [Value::Str(path)]) => Ok(Value::Bool(
-                std::fs::metadata(path).map(|m| m.is_dir()).unwrap_or(false),
+                std::fs::metadata(path.as_str()).map(|m| m.is_dir()).unwrap_or(false),
             )),
-            ("create_dir", [Value::Str(path)]) => Ok(Value::Bool(std::fs::create_dir(path).is_ok())),
+            ("create_dir", [Value::Str(path)]) => Ok(Value::Bool(std::fs::create_dir(path.as_str()).is_ok())),
             ("file_append", [Value::Str(path), Value::OwnedStr(contents)]) => {
                 use std::io::Write as _;
                 let ok = std::fs::OpenOptions::new()
                     .append(true)
                     .create(true)
-                    .open(path)
+                    .open(path.as_str())
                     .and_then(|mut f| f.write_all(contents.as_bytes()))
                     .is_ok();
                 Ok(Value::Bool(ok))
@@ -1999,7 +2005,7 @@ impl<'a> Interp<'a> {
                         while line.ends_with('\n') || line.ends_with('\r') {
                             line.pop();
                         }
-                        Ok(Value::OwnedStr(line))
+                        Ok(text(line))
                     }
                     Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read stdin: {}", e))),
                 }
@@ -2074,7 +2080,7 @@ impl<'a> Interp<'a> {
                     .checked_add(*y)
                     .map(Int)
                     .ok_or_else(|| self.err(span, ErrorKind::Overflow, format!("integer overflow: {} + {}", x, y))),
-                (Str(x), Str(y)) => Ok(Str(format!("{}{}", x, y))),
+                (Str(x), Str(y)) => Ok(Str(Rc::new(format!("{}{}", x, y)))),
                 _ => self.float_op(op, &a, &b, span),
             },
             BinOp::Sub => match (&a, &b) {
