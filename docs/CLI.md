@@ -300,10 +300,11 @@ With `--json`, each line is an object with `event` `trap` (`file`, `line`,
 
 ### `krait fmt <file.kr> [--write]`
 
-Prints the canonically formatted program to stdout; with `--write`, rewrites
-the file in place. Formatting is idempotent and never changes behaviour
-(property-tested in `tests/run.sh`). Comments, including `///` doc comments,
-are re-attached to the following node.
+Prints the formatted program to stdout; with `--write`, rewrites the file in place. It
+sets indentation, spaces and the commas at the ends of lines. Line breaks, comments and
+parentheses stay as they are, and so do blank lines, of several in a row one. Formatting
+twice gives the same as once, and the program stays the same: if it would not, nothing is
+written.
 
 ### `krait doc <file.kr> [--out <dir>]`
 

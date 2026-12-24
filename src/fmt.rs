@@ -1,12 +1,12 @@
 //! `krait fmt`: canonical formatting.
 //!
-//! The AST has no trivia, so comments are recovered from the source text and
-//! re-attached to the next node by line number. Formatting must never change
+//! The AST has no trivia, so comments, blank lines and the line breaks in long
+//! expressions are looked up in the source by position. Formatting must never change
 //! program behaviour: `tests/run.sh` formats every program, rebuilds it and
 //! compares its output with the original's.
 
 use crate::ast::*;
-use crate::lexer::Tok;
+use crate::lexer::{Tok, Token};
 use std::fmt::Write;
 
 pub struct Formatter {
@@ -15,6 +15,9 @@ pub struct Formatter {
     comments: Vec<(usize, String)>,
     next_comment: usize,
     source: Vec<String>,
+    tokens: Vec<Token>,
+    /// The line of the source that `gap` looked at last.
+    seen: usize,
 }
 
 pub fn format_program(program: &Program, source: &str) -> String {
@@ -24,19 +27,20 @@ pub fn format_program(program: &Program, source: &str) -> String {
         comments: collect_comments(source),
         next_comment: 0,
         source: source.lines().map(str::to_string).collect(),
+        tokens: crate::lexer::lex(source).unwrap_or_default(),
+        seen: 0,
     };
-    for (i, item) in program.items.iter().enumerate() {
-        if i > 0 {
+    let mut last_is_line = true;
+    for item in &program.items {
+        // Items of one line stay together, unless the source has a blank line there.
+        let is_line = f.is_line(item);
+        if !(is_line && last_is_line) && !f.out.is_empty() {
             f.out.push('\n');
         }
+        last_is_line = is_line;
         f.item(item);
     }
-    // Any comment after the last node.
-    while f.next_comment < f.comments.len() {
-        let (_, text) = f.comments[f.next_comment].clone();
-        f.line(&text);
-        f.next_comment += 1;
-    }
+    f.flush_comments(usize::MAX);
     let mut out = f.out;
     while out.ends_with('\n') {
         out.pop();
@@ -95,17 +99,229 @@ impl Formatter {
 
     /// Emits comments that appear before `line` in the original source.
     fn flush_comments(&mut self, line: usize) {
-        while self.next_comment < self.comments.len() && self.comments[self.next_comment].0 < line {
-            let (_, text) = self.comments[self.next_comment].clone();
-            self.line(&text);
-            self.next_comment += 1;
+        while let Some((at, text, space)) = self.take_comment(line) {
+            let end = self.out.trim_end_matches('\n').len();
+            // One behind code stays behind it, if there is no other already.
+            let after_comment = self.next_comment > 1 && self.out[..end].ends_with(&self.comments[self.next_comment - 2].1);
+            match space {
+                Some(space) if end > 0 && !after_comment => self.out.insert_str(end, &format!("{}{}", space, text)),
+                _ => {
+                    self.gap(at);
+                    self.line(&text);
+                }
+            }
         }
     }
 
-    /// The line of the `}` after the fields or variants that start on line `from`.
-    fn members_end(&self, from: usize) -> usize {
-        let ends = |l: &String| l.split("//").next().is_some_and(|code| code.contains('}'));
-        self.source.iter().skip(from - 1).position(ends).map_or(from, |i| from + i)
+    /// Takes the next comment if it is above `line`: its line, its text and, when it
+    /// is behind code, the space between.
+    fn take_comment(&mut self, line: usize) -> Option<(usize, String, Option<String>)> {
+        let (at, text) = self.comments.get(self.next_comment).filter(|c| c.0 < line)?.clone();
+        self.next_comment += 1;
+        let code = self.source[at - 1].trim_end().strip_suffix(text.as_str()).unwrap_or("");
+        let space = " ".repeat((code.len() - code.trim_end().len()).max(1));
+        Some((at, text, (!code.trim().is_empty()).then_some(space)))
+    }
+
+    /// Comments above `line`, then the blank line above it if the source has one.
+    fn before(&mut self, line: usize) {
+        self.flush_comments(line);
+        self.gap(line);
+    }
+
+    /// Keeps the blank line above `line` of the source, except at the start of a block.
+    fn gap(&mut self, line: usize) {
+        if line <= self.seen {
+            return;
+        }
+        self.seen = line;
+        if self.is_blank_above(line) && !self.out.is_empty() && !self.out.ends_with("{\n") && !self.out.ends_with("\n\n") {
+            self.out.push('\n');
+        }
+    }
+
+    fn is_blank_above(&self, line: usize) -> bool {
+        line > 1 && self.source.get(line - 2).is_some_and(|l| l.trim().is_empty())
+    }
+
+    /// The token at `span`, or the first one after it.
+    fn token_at(&self, span: Span) -> usize {
+        self.tokens.partition_point(|t| (t.span.line, t.span.col) < (span.line, span.col))
+    }
+
+    /// The first token of `e`, without `(` around it. The span of a call, an operator
+    /// or an index is further inside.
+    fn first_token(&self, e: &Expr) -> usize {
+        match &e.kind {
+            ExprKind::Call(..) | ExprKind::GenericCall(..) => {
+                // The `(` comes after the name: `a::b(`, `a::b<T>(`.
+                let mut i = self.token_at(e.span);
+                if i > 0 && self.tokens[i].tok == Tok::LParen {
+                    i -= 1;
+                }
+                while i > 1 && self.tokens[i - 1].tok == Tok::ColonColon {
+                    i -= 2;
+                }
+                i
+            }
+            ExprKind::Binary(_, x, _) | ExprKind::Index(x, _) | ExprKind::Field(x, _) | ExprKind::MethodCall(x, ..)
+            | ExprKind::CallValue(x, _) | ExprKind::Cast(x, _) | ExprKind::Try(x) | ExprKind::Check(x, _) => self.first_token(x),
+            _ => self.token_at(e.span),
+        }
+    }
+
+    /// Whether token `i` is the first one on its line.
+    fn starts_line(&self, i: usize) -> bool {
+        i > 0 && self.tokens.get(i).is_some_and(|t| t.span.line > self.tokens[i - 1].span.line)
+    }
+
+    fn margin(&self) -> String {
+        format!("\n{}", "    ".repeat(self.indent))
+    }
+
+    /// Comments above `line`, inside an expression.
+    fn inner_comments(&mut self, text: &mut String, line: usize) {
+        while let Some((at, comment, space)) = self.take_comment(line) {
+            if space.is_none() && self.is_blank_above(at) && !text.ends_with(['(', '[', '{']) {
+                text.push('\n');
+            }
+            text.push_str(&space.unwrap_or_else(|| self.margin()));
+            text.push_str(&comment);
+        }
+    }
+
+    /// `items` between `open` and `close`, the first of which is at `at`. An item that
+    /// starts a line in the source starts one here. `pad` goes inside of the brackets.
+    fn list(&mut self, open: &str, close: &str, pad: &str, at: Span, items: &[(&str, &Expr)]) -> String {
+        let first_token = |f: &Self, name: &str, e: &Expr| {
+            let mut i = f.first_token(e);
+            while i > 0 && f.tokens[i - 1].tok == Tok::LParen && f.tokens[i - 1].span != at {
+                i -= 1;
+            }
+            // Before a field are its name and the `:`.
+            if name.is_empty() { i } else { i.saturating_sub(2) }
+        };
+        let firsts: Vec<usize> = items.iter().map(|(name, e)| first_token(self, name, e)).collect();
+        let is_split = firsts.iter().any(|i| self.starts_line(*i));
+        let as_block = firsts.first().is_some_and(|i| self.starts_line(*i));
+        self.indent += usize::from(is_split);
+        let mut text = open.to_string();
+        for (n, ((name, e), i)) in items.iter().zip(&firsts).enumerate() {
+            if n > 0 {
+                text.push(',');
+            }
+            if self.starts_line(*i) {
+                let line = self.tokens[*i].span.line;
+                self.inner_comments(&mut text, line);
+                if n > 0 && self.is_blank_above(line) {
+                    text.push('\n');
+                }
+                text.push_str(&self.margin());
+            } else {
+                text.push_str(if n > 0 { " " } else { pad });
+            }
+            if !name.is_empty() {
+                text.push_str(&format!("{}: ", name));
+            }
+            text.push_str(&self.expr(e, 0));
+        }
+        if as_block {
+            text.push(',');
+            let end = self.matching(self.token_at(at));
+            self.inner_comments(&mut text, self.tokens[end].span.line);
+        }
+        self.indent -= usize::from(is_split);
+        text.push_str(&if as_block { self.margin() } else { pad.to_string() });
+        text + close
+    }
+
+    /// The token that closes the bracket at token `open`.
+    fn matching(&self, open: usize) -> usize {
+        let mut depth = 0;
+        for (i, t) in self.tokens.iter().enumerate().skip(open) {
+            match t.tok {
+                Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+                Tok::RParen | Tok::RBracket | Tok::RBrace if depth <= 1 => return i,
+                Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+                _ => {}
+            }
+        }
+        self.tokens.len() - 1
+    }
+
+    /// The token that opens the bracket which token `close` closes.
+    fn opening_of(&self, close: usize) -> usize {
+        let mut depth = 0;
+        for i in (0..=close).rev() {
+            match self.tokens[i].tok {
+                Tok::RParen | Tok::RBracket | Tok::RBrace => depth += 1,
+                Tok::LParen | Tok::LBracket | Tok::LBrace if depth <= 1 => return i,
+                Tok::LParen | Tok::LBracket | Tok::LBrace => depth -= 1,
+                _ => {}
+            }
+        }
+        0
+    }
+
+    /// The first `{` from token `from` on that is not in parentheses.
+    fn opening(&self, from: usize) -> usize {
+        let mut i = from;
+        while i + 1 < self.tokens.len() && self.tokens[i].tok != Tok::LBrace {
+            i = if matches!(self.tokens[i].tok, Tok::LParen | Tok::LBracket) { self.matching(i) + 1 } else { i + 1 };
+        }
+        i.min(self.tokens.len() - 1)
+    }
+
+    /// The source from token `from` to the end of its block, on one line.
+    fn source_text(&self, from: usize) -> String {
+        let (a, z) = (self.tokens[from].span, self.tokens[self.matching(self.opening(from))].span);
+        let part = |n: usize| {
+            let end = if n == z.line { z.col } else { usize::MAX };
+            let skip = if n == a.line { a.col - 1 } else { 0 };
+            self.source[n - 1].chars().take(end).skip(skip).collect::<String>().trim().to_string()
+        };
+        (a.line..=z.line).map(part).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The line of the `}` of the first block from `span` on.
+    fn closing(&self, span: Span) -> usize {
+        self.tokens[self.matching(self.opening(self.token_at(span)))].span.line
+    }
+
+    /// Whether what starts at `span` and has blocks is on one line, with every `else`.
+    fn is_on_one_line(&self, span: Span) -> bool {
+        let mut end = self.matching(self.opening(self.token_at(span)));
+        while self.tokens.get(end + 1).is_some_and(|t| t.tok == Tok::Else) {
+            end = self.matching(self.opening(end));
+        }
+        self.tokens[end].span.line == span.line
+    }
+
+    /// Puts what was written since `from` on one line.
+    fn join_lines(&mut self, from: usize) {
+        let text = self.out.split_off(from);
+        let mut lines = text.lines();
+        self.out.push_str(lines.next().unwrap_or(""));
+        for line in lines.map(str::trim) {
+            let is_end = line.starts_with('}');
+            if is_end && self.out.ends_with(',') {
+                self.out.pop();
+            }
+            if !(is_end && self.out.ends_with('{')) {
+                self.out.push(' ');
+            }
+            self.out.push_str(line);
+        }
+        self.out.push('\n');
+    }
+
+    /// Whether the source has parentheses around an operand: `inner` is one, and the
+    /// parentheses are from token `open` to `close`.
+    fn is_grouped(&self, inner: &Expr, open: usize, close: usize) -> bool {
+        matches!(inner.kind, ExprKind::Binary(..) | ExprKind::Cast(..))
+            && self.tokens[open].tok == Tok::LParen
+            && open < self.first_token(inner)
+            && self.token_at(inner.span) < close
     }
 
     /// Emits the comments above the field or variant `name`, which is on line
@@ -117,21 +333,49 @@ impl Formatter {
         };
         let found = self.source.iter().take(end).skip(from).position(is_it).map(|i| from + i + 1);
         if let Some(line) = found {
-            self.flush_comments(line);
+            self.before(line);
         }
         found.unwrap_or(from)
     }
 
+    /// Whether the source has `item` on one line.
+    fn is_line(&self, item: &Item) -> bool {
+        match item {
+            Item::Const(_) | Item::Mod { .. } | Item::Use { .. } => true,
+            Item::Fn(f) => f.is_extern || self.is_line_fn(f),
+            Item::Struct(StructDecl { span, .. }) | Item::Enum(EnumDecl { span, .. }) | Item::Impl { span, .. } | Item::Trait(TraitDecl { span, .. }) => {
+                self.is_on_one_line(*span)
+            }
+        }
+    }
+
+    /// Clauses have lines of their own.
+    fn is_line_fn(&self, f: &FnDecl) -> bool {
+        !has_clauses(f) && self.closing(f.body.span) == f.span.line
+    }
+
     fn item(&mut self, item: &Item) {
+        let (Item::Struct(StructDecl { span, .. }) | Item::Enum(EnumDecl { span, .. }) | Item::Impl { span, .. } | Item::Trait(TraitDecl { span, .. })) = item else {
+            return self.item_lines(item);
+        };
+        self.before(span.line);
+        let from = self.out.len();
+        self.item_lines(item);
+        if self.is_on_one_line(*span) {
+            self.join_lines(from);
+        }
+    }
+
+    fn item_lines(&mut self, item: &Item) {
         match item {
             Item::Const(c) => {
-                self.flush_comments(c.span.line);
+                self.before(c.span.line);
                 let value = self.expr(&c.value, 0);
-                self.line(&format!("const {}: {} = {};", c.name, c.ty, value));
+                self.line(&format!("const {}: {} = {};", c.name, written_type(&c.ty), value));
             }
             Item::Fn(f) => self.fn_decl(f),
             Item::Struct(s) => {
-                self.flush_comments(s.span.line);
+                self.before(s.span.line);
                 let params = if s.type_params.is_empty() {
                     String::new()
                 } else {
@@ -140,27 +384,27 @@ impl Formatter {
                 let kind = if s.is_extern { "extern struct" } else { "struct" };
                 self.line(&format!("{} {}{} {{", kind, s.name, params));
                 self.indent += 1;
-                let (mut at, end) = (s.span.line, self.members_end(s.span.line));
+                let (mut at, end) = (s.span.line, self.closing(s.span));
                 for (name, ty) in &s.fields {
                     at = self.member(at, end, name);
-                    self.line(&format!("{}: {},", name, ty));
+                    self.line(&format!("{}: {},", name, written_type(ty)));
                 }
                 self.flush_comments(end);
                 self.indent -= 1;
                 self.line("}");
             }
             Item::Enum(e) => {
-                self.flush_comments(e.span.line);
+                self.before(e.span.line);
                 let params = if e.type_params.is_empty() { String::new() } else { format!("<{}>", e.type_params.join(", ")) };
                 self.line(&format!("enum {}{} {{", e.name, params));
                 self.indent += 1;
-                let (mut at, end) = (e.span.line, self.members_end(e.span.line));
+                let (mut at, end) = (e.span.line, self.closing(e.span));
                 for (name, payload) in &e.variants {
                     at = self.member(at, end, name);
                     if payload.is_empty() {
                         self.line(&format!("{},", name));
                     } else {
-                        let ps: Vec<String> = payload.iter().map(|t| t.to_string()).collect();
+                        let ps: Vec<String> = payload.iter().map(written_type).collect();
                         self.line(&format!("{}({}),", name, ps.join(", ")));
                     }
                 }
@@ -169,7 +413,7 @@ impl Formatter {
                 self.line("}");
             }
             Item::Impl { trait_name, ty, methods, type_params, span } => {
-                self.flush_comments(span.line);
+                self.before(span.line);
                 let generics = if type_params.is_empty() {
                     String::new()
                 } else {
@@ -181,19 +425,21 @@ impl Formatter {
                 }
                 self.indent += 1;
                 for (i, m) in methods.iter().enumerate() {
-                    if i > 0 {
+                    if i > 0 && !(self.is_line_fn(m) && self.is_line_fn(&methods[i - 1])) {
                         self.out.push('\n');
                     }
                     self.fn_decl(m);
                 }
+                self.flush_comments(self.closing(*span));
                 self.indent -= 1;
                 self.line("}");
             }
             Item::Trait(t) => {
-                self.flush_comments(t.span.line);
+                self.before(t.span.line);
                 self.line(&format!("trait {} {{", t.name));
                 self.indent += 1;
                 for m in &t.methods {
+                    self.before(m.span.line);
                     let ps: Vec<String> = m
                         .params
                         .iter()
@@ -206,7 +452,7 @@ impl Formatter {
                                     _ => "self".to_string(),
                                 }
                             } else {
-                                format!("{}: {}", n, t)
+                                format!("{}: {}", n, written_type(t))
                             }
                         })
                         .collect();
@@ -215,31 +461,28 @@ impl Formatter {
                         None => self.line(&format!("fn {}({}){};", m.name, ps.join(", "), ret)),
                         Some(body) => {
                             self.line(&format!("fn {}({}){} {{", m.name, ps.join(", "), ret));
-                            self.indent += 1;
-                            for stmt in &body.stmts {
-                                self.stmt(stmt);
-                            }
-                            self.indent -= 1;
+                            self.stmts(&body.stmts, body.span);
                             self.line("}");
                         }
                     }
                 }
+                self.flush_comments(self.closing(t.span));
                 self.indent -= 1;
                 self.line("}");
             }
             Item::Mod { name, span } => {
-                self.flush_comments(span.line);
+                self.before(span.line);
                 self.line(&format!("mod {};", name));
             }
             Item::Use { path, span } => {
-                self.flush_comments(span.line);
+                self.before(span.line);
                 self.line(&format!("use {};", path.join("::")));
             }
         }
     }
 
     fn fn_decl(&mut self, f: &FnDecl) {
-        self.flush_comments(f.span.line);
+        self.before(f.span.line);
         let mut params: Vec<String> = Vec::new();
         for (i, (name, ty)) in f.params.iter().enumerate() {
             // `self`, `&self`, `&mut self` keep their short form.
@@ -250,7 +493,7 @@ impl Formatter {
                     _ => params.push("self".to_string()),
                 }
             } else {
-                params.push(format!("{}: {}", name, ty));
+                params.push(format!("{}: {}", name, written_type(ty)));
             }
         }
         for (clause, &slot) in f.requires.iter().zip(&f.refined_params) {
@@ -276,23 +519,31 @@ impl Formatter {
         if f.refined_result {
             ret.push_str(&format!(" where {{ {} }}", self.expr(&f.ensures[0], 0)));
         }
-        let head = if f.is_extern {
-            format!("extern fn {}{}({}){};", f.name, generics, params.join(", "), ret)
+        let from = self.token_at(f.span);
+        let open = self.tokens[from..].iter().position(|t| t.tok == Tok::LParen).map_or(0, |i| from + i);
+        let params = if !params.is_empty() && self.starts_line(open + 1) {
+            let margin = self.margin();
+            format!("{0}    {1},{0}", margin, params.join(&format!(",{}    ", margin)))
         } else {
-            format!("fn {}{}({}){}", f.name, generics, params.join(", "), ret)
+            params.join(", ")
+        };
+        let head = if f.is_extern {
+            format!("extern fn {}{}({}){};", f.name, generics, params, ret)
+        } else {
+            format!("fn {}{}({}){}", f.name, generics, params, ret)
         };
         if f.is_extern {
             self.line(&head);
             return;
         }
-        if f.requires.is_empty() && f.ensures.is_empty() && f.decreases.is_empty() {
+        if !has_clauses(f) {
+            let from = self.out.len();
             self.line(&format!("{} {{", head));
-            self.indent += 1;
-            for stmt in &f.body.stmts {
-                self.stmt(stmt);
-            }
-            self.indent -= 1;
+            self.stmts(&f.body.stmts, f.body.span);
             self.line("}");
+            if self.is_line_fn(f) {
+                self.join_lines(from);
+            }
         } else {
             self.line(&head);
             self.indent += 1;
@@ -314,20 +565,22 @@ impl Formatter {
     }
 
     fn block(&mut self, b: &Block) {
+        let from = self.out.len();
         self.line("{");
-        self.indent += 1;
-        for s in &b.stmts {
-            self.stmt(s);
-        }
-        self.indent -= 1;
+        self.stmts(&b.stmts, b.span);
         self.line("}");
+        if self.is_on_one_line(b.span) {
+            self.join_lines(from);
+        }
     }
 
-    fn stmts(&mut self, stmts: &[Stmt]) {
+    /// What is in the block that starts at `block`.
+    fn stmts(&mut self, stmts: &[Stmt], block: Span) {
         self.indent += 1;
         for s in stmts {
             self.stmt(s);
         }
+        self.flush_comments(self.closing(block));
         self.indent -= 1;
     }
 
@@ -379,7 +632,7 @@ impl Formatter {
                 let Some(Stmt { kind: StmtKind::Match { scrutinee, arms }, .. }) = body.stmts.first() else { return false };
                 let line = format!("while let {} = {} {{", self.pattern(&arms[0].pattern), self.header(scrutinee));
                 self.line(&line);
-                self.stmts(&arms[0].body.stmts);
+                self.stmts(&arms[0].body.stmts, arms[0].body.span);
                 self.line("}");
                 true
             }
@@ -398,7 +651,7 @@ impl Formatter {
             format!("{}{}{}", self.header(a), dots, self.header(z))
         };
         self.line(&format!("for {} in {} {{", var, over));
-        self.stmts(&body.stmts[2..]);
+        self.stmts(&body.stmts[2..], body.span);
         self.line("}");
         Some(())
     }
@@ -406,7 +659,7 @@ impl Formatter {
     fn if_let(&mut self, scrutinee: &Expr, arms: &[MatchArm], lead: &str) {
         let line = format!("{}if let {} = {} {{", lead, self.pattern(&arms[0].pattern), self.header(scrutinee));
         self.line(&line);
-        self.stmts(&arms[0].body.stmts);
+        self.stmts(&arms[0].body.stmts, arms[0].body.span);
         match arms.get(1) {
             Some(rest) => self.else_part(&rest.body, arms[1].span),
             None => self.line("}"),
@@ -430,14 +683,14 @@ impl Formatter {
             }
         }
         self.line("} else {");
-        self.stmts(&b.stmts);
+        self.stmts(&b.stmts, b.span);
         self.line("}");
     }
 
     fn if_chain(&mut self, cond: &Expr, then_block: &Block, else_block: Option<&Block>, span: Span, lead: &str) {
         let line = format!("{}if {} {{", lead, self.header(cond));
         self.line(&line);
-        self.stmts(&then_block.stmts);
+        self.stmts(&then_block.stmts, then_block.span);
         match else_block {
             Some(eb) => self.else_part(eb, span),
             None => self.line("}"),
@@ -456,18 +709,23 @@ impl Formatter {
         }
     }
 
-    fn block_inline(&mut self, b: &Block) {
-        self.line("{");
-        self.indent += 1;
-        for s in &b.stmts {
-            self.stmt(s);
+    fn stmt(&mut self, s: &Stmt) {
+        self.before(s.span.line);
+        let from = self.out.len();
+        self.stmt_lines(s);
+        let is_on_one_line = match &s.kind {
+            // Before its body come the invariants.
+            StmtKind::While { body, .. } => self.closing(body.span) == s.span.line,
+            StmtKind::If { .. } | StmtKind::Match { .. } => self.is_on_one_line(s.span),
+            StmtKind::Block(b) => b.span == s.span && self.written(s.span, "for") && self.is_on_one_line(s.span),
+            _ => false,
+        };
+        if is_on_one_line {
+            self.join_lines(from);
         }
-        self.indent -= 1;
-        self.line("}");
     }
 
-    fn stmt(&mut self, s: &Stmt) {
-        self.flush_comments(s.span.line);
+    fn stmt_lines(&mut self, s: &Stmt) {
         if self.sugar(s) {
             return;
         }
@@ -488,7 +746,7 @@ impl Formatter {
                 let m = if *mutable { "mut " } else { "" };
                 let value = self.expr(init, 0);
                 match ty {
-                    Some(t) => self.line(&format!("let {}{}: {} = {};", m, name, t, value)),
+                    Some(t) => self.line(&format!("let {}{}: {} = {};", m, name, written_type(t), value)),
                     None => self.line(&format!("let {}{} = {};", m, name, value)),
                 }
             }
@@ -515,21 +773,25 @@ impl Formatter {
             },
             StmtKind::If { cond, then_block, else_block } => self.if_chain(cond, then_block, else_block.as_ref(), s.span, ""),
             StmtKind::While { cond, invariants, decreases, body } => {
-                let mut header = format!("while {}", self.header(cond));
+                let mut header = if self.written(s.span, "loop") { "loop".to_string() } else { format!("while {}", self.header(cond)) };
+                let is_clause = |t: &Token| matches!(&t.tok, Tok::Ident(n) if n == "invariant" || n == "decreases");
+                let from = self.token_at(s.span);
+                let first = self.tokens[from..].iter().position(is_clause).filter(|_| !(invariants.is_empty() && decreases.is_empty()));
+                // On lines of their own, or behind the condition.
+                let own_lines = first.is_some_and(|i| self.starts_line(from + i));
+                self.indent += 1;
+                let space = if own_lines { self.margin() } else { " ".to_string() };
                 for inv in invariants {
-                    header.push_str(&format!(" invariant {{ {} }}", self.expr(inv, 0)));
+                    header.push_str(&format!("{}invariant {{ {} }}", space, self.expr(inv, 0)));
                 }
                 if !decreases.is_empty() {
                     let all: Vec<String> = decreases.iter().map(|e| self.expr(e, 0)).collect();
-                    header.push_str(&format!(" decreases {{ {} }}", all.join(", ")));
-                }
-                let line = format!("{} {{", header);
-                self.line(&line);
-                self.indent += 1;
-                for s in &body.stmts {
-                    self.stmt(s);
+                    header.push_str(&format!("{}decreases {{ {} }}", space, all.join(", ")));
                 }
                 self.indent -= 1;
+                let space = if own_lines { self.margin() } else { " ".to_string() };
+                self.line(&format!("{}{}{{", header, space));
+                self.stmts(&body.stmts, body.span);
                 self.line("}");
             }
             StmtKind::Break => self.line("break;"),
@@ -540,7 +802,7 @@ impl Formatter {
                 self.line(&line);
                 self.indent += 1;
                 for arm in arms {
-                    self.flush_comments(arm.span.line);
+                    self.before(arm.span.line);
                     let pat = self.pattern(&arm.pattern);
                     // `P => expr,`
                     if let [Stmt { kind, span }] = arm.body.stmts.as_slice() {
@@ -559,14 +821,15 @@ impl Formatter {
                             }
                         }
                     }
+                    let from = self.out.len();
                     self.line(&format!("{} => {{", pat));
-                    self.indent += 1;
-                    for s in &arm.body.stmts {
-                        self.stmt(s);
-                    }
-                    self.indent -= 1;
+                    self.stmts(&arm.body.stmts, arm.body.span);
                     self.line("}");
+                    if self.closing(arm.body.span) == arm.span.line {
+                        self.join_lines(from);
+                    }
                 }
+                self.flush_comments(self.closing(s.span));
                 self.indent -= 1;
                 self.line("}");
             }
@@ -670,6 +933,8 @@ impl Formatter {
                 };
                 (12, t)
             }
+            // The parser writes `forall i in 0..3 { c }` out as `c && c && c`.
+            ExprKind::Binary(BinOp::And, ..) if self.written(e.span, "forall") => (13, self.source_text(self.token_at(e.span))),
             ExprKind::Binary(op, l, r) => {
                 let (prec, sym) = match op {
                     BinOp::Or => (1, "||"),
@@ -691,13 +956,36 @@ impl Formatter {
                     BinOp::Shl => (8, "<<"),
                     BinOp::Shr => (8, ">>"),
                 };
-                let mut lt = self.expr(l, prec);
+                let at = self.token_at(e.span);
+                let after = at + if matches!(op, BinOp::Shl | BinOp::Shr) { 2 } else { 1 };
+                // Parentheses that are not needed stay: they are there for the reader.
+                let group = |is_grouped: bool, prec: u8| if is_grouped { 14 } else { prec };
+                let open = if self.tokens[at.max(1) - 1].tok == Tok::RParen { self.opening_of(at - 1) } else { at };
+                let left = group(self.is_grouped(l, open, at), prec);
+                let right = group(self.is_grouped(r, after, self.matching(after)), prec + 1);
+                let mut lt = self.expr(l, left);
                 // `x as u64 < y` would start type arguments.
                 if matches!(op, BinOp::Lt | BinOp::Shl) && ends_in_type(l) && !lt.ends_with(')') {
                     lt = format!("({})", lt);
                 }
-                let rt = self.expr(r, prec + 1);
-                (prec, format!("{} {} {}", lt, sym, rt))
+                // A line break on either side of the operator stays, too.
+                let split = [at, after].into_iter().find(|i| self.starts_line(*i));
+                self.indent += usize::from(split.is_some());
+                if let Some(i) = split {
+                    if i == after {
+                        lt.push_str(&format!(" {}", sym));
+                    }
+                    self.inner_comments(&mut lt, self.tokens[i].span.line);
+                    lt.push_str(&self.margin());
+                }
+                let rt = self.expr(r, right);
+                self.indent -= usize::from(split.is_some());
+                let text = match split {
+                    None => format!("{} {} {}", lt, sym, rt),
+                    Some(i) if i == at => format!("{}{} {}", lt, sym, rt),
+                    Some(_) => lt + &rt,
+                };
+                (prec, text)
             }
             // As an operand it goes in parentheses.
             ExprKind::Value(b) => {
@@ -714,12 +1002,9 @@ impl Formatter {
             // Only exists after type checking; never formatted.
             ExprKind::Check(inner, _) => return self.expr_prec(inner),
             ExprKind::Cast(inner, ty) => (11, format!("{} as {}", self.expr(inner, 11), ty)),
-            ExprKind::Call(name, args) => {
-                let args: Vec<String> = args.iter().map(|a| self.expr(a, 0)).collect();
-                (13, format!("{}({})", name, args.join(", ")))
-            }
+            ExprKind::Call(name, args) => (13, self.list(&format!("{}(", name), ")", "", e.span, &plain(args))),
             ExprKind::GenericCall(name, targs, args) => {
-                let ts: Vec<String> = targs.iter().map(|t| t.to_string()).collect();
+                let ts: Vec<String> = targs.iter().map(written_type).collect();
                 let args: Vec<String> = args.iter().map(|a| self.expr(a, 0)).collect();
                 (13, format!("{}<{}>({})", name, ts.join(", "), args.join(", ")))
             }
@@ -727,44 +1012,51 @@ impl Formatter {
             ExprKind::Try(x) => (13, format!("{}?", self.expr(x, 13))),
             ExprKind::Field(base, f) => (13, format!("{}.{}", self.expr(base, 13), f)),
             ExprKind::MethodCall(base, m, args) => {
-                let args: Vec<String> = args.iter().map(|a| self.expr(a, 0)).collect();
-                (13, format!("{}.{}({})", self.expr(base, 13), m, args.join(", ")))
+                let mut text = self.expr(base, 13);
+                let dot = self.token_at(e.span);
+                let split = self.starts_line(dot);
+                self.indent += usize::from(split);
+                if split {
+                    self.inner_comments(&mut text, e.span.line);
+                    text.push_str(&self.margin());
+                }
+                // After the `.` and the name.
+                let open = self.tokens.get(dot + 2).map_or(e.span, |t| t.span);
+                text = self.list(&format!("{}.{}(", text, m), ")", "", open, &plain(args));
+                self.indent -= usize::from(split);
+                (13, text)
             }
             ExprKind::CallValue(callee, args) => {
-                let args: Vec<String> = args.iter().map(|a| self.expr(a, 0)).collect();
-                (13, format!("{}({})", self.expr(callee, 13), args.join(", ")))
+                let callee = self.expr(callee, 13);
+                (13, self.list(&format!("{}(", callee), ")", "", e.span, &plain(args)))
             }
             ExprKind::StructLit(name, targs, fields) => {
                 let ts = if targs.is_empty() {
                     String::new()
                 } else {
-                    let t: Vec<String> = targs.iter().map(|t| t.to_string()).collect();
+                    let t: Vec<String> = targs.iter().map(written_type).collect();
                     format!("<{}>", t.join(", "))
                 };
                 if fields.is_empty() {
                     (13, format!("{}{} {{}}", name, ts))
                 } else {
-                    let fs: Vec<String> = fields.iter().map(|(k, v)| format!("{}: {}", k, self.expr(v, 0))).collect();
-                    (13, format!("{}{} {{ {} }}", name, ts, fs.join(", ")))
+                    let from = self.token_at(e.span);
+                    let open = self.tokens[from..].iter().find(|t| t.tok == Tok::LBrace).map_or(e.span, |t| t.span);
+                    let fields: Vec<(&str, &Expr)> = fields.iter().map(|(k, v)| (k.as_str(), v)).collect();
+                    (13, self.list(&format!("{}{} {{", name, ts), "}", " ", open, &fields))
                 }
             }
-            ExprKind::ArrayLit(els) => {
-                let es: Vec<String> = els.iter().map(|x| self.expr(x, 0)).collect();
-                (13, format!("[{}]", es.join(", ")))
-            }
+            ExprKind::ArrayLit(els) => (13, self.list("[", "]", "", e.span, &plain(els))),
             ExprKind::ArrayRepeat(el, n) => (13, format!("[{}; {}]", self.expr(el, 0), n)),
-            ExprKind::TupleLit(items) => {
-                let items: Vec<String> = items.iter().map(|x| self.expr(x, 0)).collect();
-                (13, format!("({})", items.join(", ")))
-            }
+            ExprKind::TupleLit(items) => (13, self.list("(", ")", "", e.span, &plain(items))),
             ExprKind::Closure(cl) => {
-                let ps: Vec<String> = cl.params.iter().map(|(n, t)| format!("{}: {}", n, t)).collect();
+                let ps: Vec<String> = cl.params.iter().map(|(n, t)| format!("{}: {}", n, written_type(t))).collect();
                 let ret = if cl.ret == Type::Unit { String::new() } else { format!(" -> {}", cl.ret) };
                 let mut text = format!("|{}|{} ", ps.join(", "), ret);
                 let mut body = String::new();
                 std::mem::swap(&mut self.out, &mut body);
                 let saved_indent = self.indent;
-                self.block_inline(&cl.body);
+                self.block(&cl.body);
                 let rendered = std::mem::replace(&mut self.out, body);
                 self.indent = saved_indent;
                 text.push_str(rendered.trim());
@@ -772,6 +1064,21 @@ impl Formatter {
             }
         }
     }
+}
+
+/// Whether `f` has clauses other than `where`, which is part of its first line.
+fn has_clauses(f: &FnDecl) -> bool {
+    f.requires.len() > f.refined_params.len() || f.ensures.len() > usize::from(f.refined_result) || !f.decreases.is_empty()
+}
+
+/// `fn(i64)`, not `fn(i64) -> ()`.
+fn written_type(t: &Type) -> String {
+    t.to_string().replace(" -> ()", "")
+}
+
+/// Items of a list that have no names.
+fn plain(items: &[Expr]) -> Vec<(&str, &Expr)> {
+    items.iter().map(|e| ("", e)).collect()
 }
 
 /// Replaces the hidden variable `name` with the index it stands for.

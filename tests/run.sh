@@ -442,6 +442,17 @@ if [ -n "$bad" ]; then
     fail=$((fail + 1))
 fi
 
+# Lines, blank lines and comments are the author's: code that is in order stays as it is.
+total=$((total + 1))
+bad=""
+for f in tests/fmt/layout.kr std/*.kr examples/*.kr examples/*/*.kr benchmarks/real/*.kr; do
+    "$BIN" fmt "$f" | cmp -s - "$f" || bad="$bad $f"
+done
+if [ -n "$bad" ]; then
+    echo "FAIL (fmt moves something in:$bad)"
+    fail=$((fail + 1))
+fi
+
 # Loop invariants: the ensures of tests/pass/loop_invariants.kr is proved only
 # with the invariants, and a false contract after a loop must NOT be proved.
 total=$((total + 1))

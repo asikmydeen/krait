@@ -1,7 +1,7 @@
 // Filesystem conveniences over the IO builtins.
 
 fn read_lines(path: str) -> std::vec::Vec<String> {
-    return (file_read(path)).lines();
+    return file_read(path).lines();
 }
 
 fn write_lines(path: str, lines: &std::vec::Vec<String>) -> bool {

@@ -69,7 +69,7 @@ krait/
     recursion/ gpu/     recursion with `--parallel` and with `--gpu`, each with a fuzzer
     doc/                documented sample for `krait doc`
     bind/               sample C header for `krait bind`
-    fmt/                comments and members that `krait fmt` has to keep
+    fmt/                layout.kr, which `krait fmt` has to leave as it is, and members.kr
     runner/             pass/fail test files for `krait test`
     docker/             Dockerfile with a Linux gcc toolchain
     proofs_open.kr      claims that must never be called proved
