@@ -1,0 +1,276 @@
+# Repository Guidelines
+
+For AI assistants and people who change the Krait compiler. To write Krait programs, read
+`docs/AGENT.md` (`krait guide` prints it) and `skills/krait/SKILL.md`.
+
+## Project Overview
+
+Krait is a systems language in the style of Rust. Its functions state contracts (`requires`,
+`ensures`, `invariant`, `decreases`): the compiler proves what it can, leaves a run-time check
+for the rest, and reports which is which. This repository holds the compiler (`src/`, one Rust
+binary), the standard library in Krait (`std/`), the C, Metal and CUDA runtimes (`runtime/`)
+and the tests.
+
+Two promises come before any feature: nothing false is ever reported as proved, and native code
+behaves exactly like the interpreter.
+
+## Architecture & Data Flow
+
+`analyze_overlay` in `src/main.rs` is the front end of every command that needs a checked program:
+
+```
+.kr files
+  | loader.rs      lex and parse each file, follow `mod`, qualify names -> one flat Program
+  | sugar.rs       rewrite spellings; decreases.rs turns `decreases` into asserts
+  | mono.rs        impl methods -> functions `Type::method`; one copy per type argument
+  | check.rs       types, moves, borrows; then for each function
+  |                  range.rs, evidence.rs   search for proofs (not trusted)
+  |                  proof.rs, logic.rs      accept or refuse them (trusted)
+  v
+Program + Checked
+  |- interp.rs     `run --interp`: the reference semantics
+  |- codegen_c.rs  C11 for `build`, `run` and `test`, then the C compiler
+  |                  fork.rs: --parallel recursion, gpu.rs: --gpu, export.rs: --lib, cache.rs: `run`
+  `- audit.rs      reads the generated C for `audit`, `--no-traps` and `--allow-effects`
+```
+
+- `mono.rs` and `check.rs` take turns until no type argument is left to infer. The checker may
+  then ask for rewrites (`apply_rewrites`) and checks the new tree again.
+- The tree has no node IDs. `Checked` holds side tables, most of them keyed by the address of an
+  expression (`e as *const Expr as usize`), such as `proved_bounds` and `proved_arith`.
+- `krait run` is **native** code, cached. Without a C compiler it interprets and does not say so.
+- `krait compute` (`src/compute/`) is a small compiler of its own for `u32` maps. It does not use
+  `codegen_c.rs`. `laws.rs`, `agent.rs` and `lock.rs` are commands of their own as well.
+- `fmt` and `doc` parse a single file. `lsp` runs the whole front end.
+
+### Invariants
+
+1. **Both backends change together.** Output, exit status, evaluation order and the text of
+   run-time errors are the same in `interp.rs` and in native code. `tests/run.sh` compares them,
+   with and without `--json`.
+2. **Nothing rebuilds the tree after the last `check::check`.** A cloned or moved `Expr` has
+   another address: its facts are lost or land on the wrong node.
+3. **`proof.rs` and `logic.rs` are the trusted kernel.** A proof they accept removes a bounds or
+   overflow check from native code, so a mistake there corrupts memory. A mistake in the search
+   only costs a check. Search stays outside; the kernel asks for it through the trait `Evidence`.
+   It must forget what it does not understand: whatever can write to a variable has to show in
+   `written` and `aliased_in`. The interpreter keeps every check, and an error that starts with
+   `wrong proof:` is a soundness bug.
+4. **Nothing checks a loop invariant at run time.** One that is not proved is a compile error.
+   Other contracts fall back to a check.
+5. **`audit.rs` parses the generated C.** It relies on the names `krait_f_*` and `krait_clo_*`, on
+   `krait_fail("kind", "function", message, place)` and on helper calls that end in
+   `"function", place`. A new libc function goes into `effect_of`, or programs that use it get
+   the effect `extern`.
+6. **C does not order operands.** An expression with several parts goes through `order_parts`.
+   Never hoist a temporary out of the right side of `&&` or `||`.
+7. **Every owning variable in C holds one reference.** `owned_expr` gives a value away,
+   `borrowed_expr` reads it, and every way out of a scope emits its drops (`emit_scope_end`,
+   `emit_all_drops`, `emit_loop_exit_drops`).
+8. **In doubt, take the safe answer.** A builtin that is not listed has effects, a doubtful loop
+   runs serially, an unproved check stays.
+
+### What changes together
+
+| Change | Places |
+|---|---|
+| Builtin function | `check.rs` (`BUILTINS`, for several types also `BUILTINS_OF_ANY_TYPE`, and `call`), `sugar.rs` (`reads`), `interp.rs` (`call_or_builtin`, `coerce_str_args`), `codegen_c.rs` (`type_of`, `call`, `prelude`, `is_pure_builtin` or `is_effectful_builtin`), `audit.rs` (`effect_of`); SPEC, STDLIB, AGENT |
+| Kind of expression or statement | Rust finds only the exhaustive matches. These end in `_ =>` and need a look: `always_returns`, `may_leave`, `breaks` (`check.rs`), `collect_writes_expr` (`range.rs`), `written`, `aliased_in` (`proof.rs`), `stmt` (`share.rs`), `acts`, `expr_mentions`, `uses_root_outside_len` (`codegen_c.rs`). `Expr::children` gives nothing for `Closure` and `Value` |
+| Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
+| Command or flag | `USAGE` in `main.rs`, and `takes_value` for a flag with a value; `docs/CLI.md` |
+| Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
+| Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`; STDLIB |
+| Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
+| `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |
+| Version | `Cargo.toml` and `Cargo.lock`. A release is a tag `v` + that version |
+
+## Key Directories
+
+| Path | What to know |
+|---|---|
+| `src/` | One flat crate. The `//!` comment at the top of a file says what it decides and what is trusted. Read it first |
+| `std/`, `runtime/` | Compiled into the binary with `include_str!`. `runtime/gpu/{prelude,machine,lane}.h` compile both as Metal and as C |
+| `tests/` | See [Testing & QA](#testing--qa) |
+| `formal/` | Z3 checks of the kernel's linear rules, with hashes of the parts of `proof.rs` they describe |
+| `tools/` | `check_evidence.py` and `check_compute.py` check evidence without the compiler |
+| `examples/` | Also test input: `csv/`, `laws/`, `refinements/`, `compute/`, `rustlib/`, `sample.txt` |
+| `benchmarks/` | Run by hand. The `*.json` and `*.jsonl` files are measurements, not for editing. `bench.py` overwrites `results.json` |
+
+## Development Commands
+
+```sh
+cargo build --release --locked               # about 15 s
+K=target/release/krait
+$K run --interp f.kr                         # the reference
+$K run f.kr                                  # native, cached
+$K check f.kr --json                         # one JSON object per error, with its code
+$K contracts f.kr                            # what is proved, and by which rule
+$K proofs f.kr                               # the facts behind each proof
+$K build f.kr -o /tmp/f --emit-c /tmp/f.c    # keep the generated C
+KRAIT_DEBUG=1 $K check f.kr                  # files and names the loader found
+```
+
+Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
+
+### Traps
+
+- **Never run `cargo fmt`.** `src/` is formatted by hand. rustfmt would change about 1,500 places,
+  and a reformatted `proof.rs` fails `formal/check.py` in CI. Match the lines around yours.
+- **Rebuild before you test.** Test scripts use `target/release/krait` as they find it. An edit in
+  `std/`, `runtime/` or `docs/AGENT.md` needs a rebuild too. In the repository root `mod std;`
+  finds `./std` first, which hides that the binary is old.
+- **`check`, `run` and `build` ignore unknown flags.** A typo looks like a pass.
+- **`CC` names one program.** With flags in it `build` fails and `run` interprets without a word.
+  Use `--cc-flags`.
+- **A generic function that nobody calls is not checked.** Its test has to call it.
+- `check` wants a `main`. For a file without one, use `check f.kr --lib`.
+
+## Code Conventions & Common Patterns
+
+**Rust**
+
+- No dependencies and no `unsafe`. JSON, TOML, SHA-256 and LSP are written by hand.
+- State: one struct per phase with `&mut self` methods (`Parser`, `Rewriter`, `Mono`, `FnCtx`,
+  `Analyzer`, `Kernel`, `Interp`, `CGen`). Globals are rare: the tables of files and places in
+  `ast.rs`. There is no async code.
+- Injection happens in one place: `Evidence` has the implementations `Finder` (search), `Recorder`
+  and `Replay` (evidence files).
+- Errors: a phase collects `{ span, msg }` values and returns them all. Code generation returns
+  `Result<_, String>`, the interpreter `RuntimeError`. User input must never cause a panic.
+- Messages: lower case, no full stop, names in backticks, the fix after `; ` (it becomes `hint` in
+  JSON): ``format!("`{}` cannot be used as a value; call it", name)``.
+- Comments: `//!` for a file, `///` for what holds and why. Nothing that repeats the code.
+
+**Generated C**
+
+- Write into the buffers of `CGen` (`protos`, `closures`, `workers`, `bodies`). A helper for a type
+  is emitted once:
+
+  ```rust
+  let name = format!("krait_drop_{}", mangle(&t.to_string()));
+  if !self.emitted_drop.insert(name.clone()) {
+      return Ok(Some(name));
+  }
+  ```
+
+- Names: `krait_f_` functions, `krait_s_` types, `krait_clo_` closures, `v_` variables, `kr_` CPU
+  pool, `kg_` GPU. `mangle` writes any other character as `_<hex>_`: `krait_f_add_5f_bounded`.
+- A new `#include` in the prelude can clash with an `extern fn` of a program, as `<time.h>` does
+  with `clock_gettime`.
+
+**Krait (`std/`, tests)**
+
+- It is not Rust. `Maybe { Yes, No }` instead of `Option`, no `pub`, never `*x`, `str_from("text")`
+  for a `String`. `println` takes values, not a template.
+- In `std`, constructors are free functions (`std::vec::new(capacity, sample)`), paths are written
+  in full (`std::vec::Vec<String>`), and misuse traps; `try_get` and `try_pop` return a `Maybe`.
+
+**Docs and commits**
+
+- Short plain sentences, headings in sentence case, and what is *not* covered. Numbers come with
+  machine, command and number of runs.
+- Code, tests and docs go into one commit. The subject says what changes for the user, imperative,
+  no prefix, no full stop: `Return copies that outlive what they were made from`. The body says
+  why, and names the test.
+
+## Important Files
+
+| File | Role |
+|---|---|
+| `src/main.rs` | Entry point: commands, front end, error codes, policies |
+| `tests/run.sh`, `tests/compute/suite.sh` | The two test suites. Neither runs the other |
+| `.github/workflows/` | `check.yml` and `compute.yml` run on every pull request, `release.yml` on a tag |
+| `docs/DEVELOPING.md` | More on each module, recipes, and what each test script checks |
+| `docs/SPEC.md`, `docs/SEMANTICS.md` | The language. SPEC section 23 lists what is missing |
+| `docs/TRUST.md`, `docs/FORMAL.md` | What "proved" rests on. Read both before you touch the kernel |
+| `docs/CLI.md`, `docs/STDLIB.md` | Flags, builtins, `std`. `USAGE` and `std/*.kr` win over them |
+| `docs/AGENT.md` | The language on one page, compiled into the binary |
+
+Records, not references, so do not rewrite them to match the code: `docs/AGENT_FIRST_*.md`,
+`docs/AGENT_TRIAL.md`, `docs/BEND_BASELINE.md`, `docs/BEND_ADOPTION_PLAN.md`, `docs/COMPARISON.md`.
+
+## Runtime/Tooling Preferences
+
+- **Rust**: stable, edition 2021, built with Cargo. No version is pinned.
+- **C**: `cc`, clang or gcc. Generated code is C11.
+- **Python 3** for test scripts, standard library only; `formal/` needs `z3-solver==5.5.0.0`. Run
+  them from the repository root with `-B`. `.gitignore` does not cover `__pycache__`, and
+  `tests/run.sh` leaves `tools/__pycache__/` behind: do not commit it.
+- **z3 or cvc5** is optional. With one on the `PATH` more contracts are `proved: smt`, so reports
+  differ between machines.
+- **Platforms**: CI tests macOS and Linux. Windows is only built, and `run` and `test` always
+  interpret there, so keep Unix-only code behind `#[cfg(unix)]`. `tests/run.sh` has to work in
+  bash 3.2, `install.sh` in POSIX `sh`.
+
+| Variable | Effect |
+|---|---|
+| `KRAIT_CACHE` | where `run` and `test` keep binaries |
+| `KRAIT_PATH` | more directories with modules, separated by `:` |
+| `KRAIT_SMT` | the solver to use |
+| `KRAIT_THREADS`, `KRAIT_GPU` | in built programs: number of threads; `off`, `host` or `metal` |
+| `KRAIT_WILD_GUESSES` | a seed: offers the kernel wrong facts, to test it |
+| `KRAIT_REQUIRE_ALL=1` | `tests/run.sh` fails for what it cannot test, as in CI |
+
+## Testing & QA
+
+`$K` is `target/release/krait`. No test script builds it.
+
+```sh
+tests/run.sh                     # about 10 min: language, both backends, tools, short random runs
+sh tests/compute/suite.sh $K     # 25 s: laws, agent edits, locks, refinements, compute
+cargo test --release --locked    # 10 unit tests: intervals, linear prover, kernel
+```
+
+- CI runs all three on Linux and macOS, and also `tests/sanitize_check.sh` (Linux),
+  `tests/leak_check.sh` (macOS), `formal/` and 12 random tests with new seeds.
+- `tests/run.sh` has no filter. It prints `FAIL (...)` lines, then what this machine cannot test,
+  then `N/M tests passed`. Work with single cases, and run it once at the end. Start it as
+  `tests/run.sh`: `bash tests/run.sh` in the built-in shell of an agent tool can report a false
+  `library: CSV filter from C`.
+- On macOS `tests/native/pyembed.kr` needs Homebrew's `python@3.15` and fails without it.
+- There is no coverage tool. A fix comes with a case that failed before. A change to the provers
+  comes with a longer run of the random tests. After a change to `proof.rs`, also break it on
+  purpose and see that a test notices.
+
+### Cases
+
+| Directory | A case | What has to hold |
+|---|---|---|
+| `tests/pass` | `x.kr`, `x.out` | stdout and stderr are `x.out`: interpreted, native, `--parallel`, `--memoize --parallel`, and after `fmt` |
+| `tests/fail` | `x.kr` and **a line in `codes.txt`** | rejected with these codes |
+| `tests/runtime_fail` | `x.kr` | status 2 and the same error in both backends |
+| `tests/native` | `x.kr`, `x.out`, `// link: LIB` | native output is `x.out`; the interpreter refuses with status 2 |
+| `tests/proofs_open.kr` | an `assert` | is never proved |
+| `tests/proofs_must_trap.kr` | a function `test_*` | stops with an error |
+
+New files in the first four are found by glob. Checks of reports, policies, `library/`, `gpu/` and
+`recursion/` are written out in `tests/run.sh`.
+
+```sh
+n=my_case
+$K run --interp tests/pass/$n.kr > tests/pass/$n.out 2>&1    # record, then read it
+$K build tests/pass/$n.kr -o /tmp/$n && /tmp/$n 2>&1 | diff - tests/pass/$n.out
+$K check --json tests/fail/$n.kr                             # its codes; codes.txt is sorted by name
+$K run --interp tests/runtime_fail/$n.kr; echo $?            # 2
+cargo test --release linear_prover_is_sound                  # one unit test
+```
+
+### Which checks for which change
+
+| Changed | Run first (`python3 -B` for `.py`) |
+|---|---|
+| `parser.rs`, `fmt.rs` | the case; `$K fmt` on it, and again on the result |
+| `check.rs` | cases in `fail` and `pass`; `tests/state_fuzz.py` |
+| `range.rs`, `evidence.rs` | `cargo test --release`; `tests/prove_fuzz.py`, `tests/assign_fuzz.py`, `tests/assert_fuzz.py $K` |
+| `proof.rs`, `logic.rs` | the same, and `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `formal/check.py`, `formal/test_guards.py` |
+| `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/state_fuzz.py`, `tests/tree_model.py`, `tests/u64_model.py`, `tests/f32_model.py`; `tests/sanitize_check.sh` (1 min) |
+| ownership, `std/` | `tests/vec_model.py`, `tests/map_model.py`; `tests/leak_check.sh` (macOS, 2.5 min) |
+| `share.rs`, `fork.rs`, `--parallel` | `tests/race_fuzz.py`, `tests/recursion/fuzz.py $K` |
+| `gpu.rs`, `runtime/gpu/` | `tests/gpu/fuzz.py $K`; `sh tests/gpu/float.sh $K` |
+| `src/compute/`, `runtime/`, laws, locks, agent edits | `sh tests/compute/suite.sh $K`, with `--metal` on a Mac |
+| `audit.rs`, helpers in generated C | `tests/audit_check.py` |
+| `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |
+| README, `skills/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks. SPEC and the docs not in its list `DOCS` are not checked |
+
+Random tests take `--runs N --seed S`. Exceptions: `$K N S` for `assert_fuzz.py`, `recursion/fuzz.py`
+and `gpu/fuzz.py`, `N S` for `tree_model.py`, `N` for `map_model.py`.
