@@ -144,3 +144,26 @@ with tempfile.TemporaryDirectory() as tmp:
         lib.write_text(good.replace(old, new, 1))
         check(0, 'LAWS.kr', *required)
 print('laws about trees passed')
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    lib = work / 'lib.kr'
+    good = (EXAMPLE / 'mutual/lib.kr').read_text()
+    (work / 'LAWS.kr').write_text((EXAMPLE / 'mutual/LAWS.kr').read_text())
+    required = ['--require', 'depth_bounded,largest_within']
+    lib.write_text(good)
+    check(0, 'LAWS.kr', *required)
+    for old, new in [
+        # Two functions that hand each other the whole value, for ever.
+        ('Expr::Neg(x) => largest(lo, hi, &x)', 'Expr::Neg(x) => largest(lo, hi, e)'),
+        # A value that one of them made larger.
+        ('Expr::Group(a) => among(lo, hi, &a)', 'Expr::Group(a) => among(lo, hi, &Args::More(Expr::Num(1), a))'),
+        ('return inside(e, lo, hi)', 'return inside(&Expr::Neg(e.clone()), lo, hi)'),
+        # The rest is a part of `a`, but `a` is what this function gets again.
+        ('among(lo, hi, &rest)', 'among(lo, hi, a)'),
+        ('deepest(&rest)', 'deepest(&Args::More(Expr::Num(1), rest))'),
+    ]:
+        assert old in good, old
+        lib.write_text(good.replace(old, new, 1))
+        check(1, 'LAWS.kr', *required, message=ends)
+print('laws about types that hold each other passed')

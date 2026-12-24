@@ -1,0 +1,14 @@
+mod lib;
+
+fn depth_bounded(e: &lib::Expr) -> i64
+    ensures { result >= 1 && result <= 1000 }
+{
+    return lib::depth(e);
+}
+
+fn largest_within(lo: i64, hi: i64, e: &lib::Expr) -> i64
+    requires { lo <= hi }
+    ensures { result >= lo && result <= hi }
+{
+    return lib::largest(lo, hi, e);
+}

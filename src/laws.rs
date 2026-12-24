@@ -162,18 +162,39 @@ impl Ends<'_> {
         self.block(&f.body)
     }
 
-    /// Whether every call `f` makes to itself passes, for one and the same
-    /// parameter, something from inside an enum in the argument it got. Values
-    /// are finite, nothing can put one inside itself, and what a `match` binds
-    /// is a copy, so that comes to an end.
+    /// Whether the functions of this recursion hand down one value that gets
+    /// smaller. Each has a parameter for it, and every call from one to another
+    /// passes something from inside an enum in the argument the caller got, or
+    /// that argument itself, but the calls of the second kind never lead back to
+    /// where they began. Values are finite, nothing can put one inside itself,
+    /// and what a `match` binds is a copy, so that comes to an end.
     fn takes_apart(&self, f: &FnDecl) -> bool {
-        self.cycle.len() == 1
-            && self.cycle.contains(&f.name)
-            && (0..f.params.len()).any(|i| {
-                let (name, t) = &f.params[i];
-                is_data(t, self.checked)
-                    && Parts { of: f, at: i }.block(&f.body, &HashMap::from([(name.clone(), false)]))
-            })
+        if !self.cycle.contains(&f.name) {
+            return false;
+        }
+        let mut group: Vec<&FnDecl> = self.cycle.iter().filter_map(|n| self.functions.get(n.as_str()).copied()).collect();
+        group.sort_by(|a, b| a.name.cmp(&b.name));
+        let choices: Vec<Vec<usize>> =
+            group.iter().map(|f| (0..f.params.len()).filter(|i| is_data(&f.params[*i].1, self.checked)).collect()).collect();
+        let all = choices.iter().try_fold(1usize, |n, c| n.checked_mul(c.len())).unwrap_or(usize::MAX);
+        if group.len() != self.cycle.len() || all > 4096 {
+            return false;
+        }
+        (0..all).any(|mut k| {
+            let mut at = HashMap::new();
+            for (f, c) in group.iter().zip(&choices) {
+                at.insert(f.name.as_str(), c[k % c.len()]);
+                k /= c.len();
+            }
+            let mut same: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
+            group.iter().all(|f| {
+                let whole = std::cell::RefCell::new(Default::default());
+                let name = f.params[at[f.name.as_str()]].0.clone();
+                let ok = Parts { of: f, at: &at, whole: &whole }.block(&f.body, &HashMap::from([(name, false)]));
+                same.insert(f.name.clone(), whole.into_inner());
+                ok
+            }) && group.iter().all(|f| crate::decreases::cycle(&f.name, &same).is_empty())
+        })
     }
 
     fn expr(&self, e: &Expr) -> Result<(), Unending> {
@@ -251,12 +272,14 @@ fn is_data(t: &Type, checked: &crate::check::Checked) -> bool {
     walk(if let Type::Ref(x, false) = t { x } else { t }, checked, &mut Vec::new())
 }
 
-/// Finds out where the calls of `of` to itself take their argument `at` from.
-/// Known variables hold (part of) the argument: true for a part from inside an
-/// enum, false for one that may be all of it.
+/// Finds out where the calls that `of` makes to the functions in `at` take the
+/// argument from that has the number given there. Known variables hold (part of)
+/// that argument of `of`: true for a part from inside an enum, false for one that
+/// may be all of it. `whole` collects who gets one of those.
 struct Parts<'a> {
     of: &'a FnDecl,
-    at: usize,
+    at: &'a HashMap<&'a str, usize>,
+    whole: &'a std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
 type Known = HashMap<String, bool>;
@@ -314,7 +337,17 @@ impl Parts<'_> {
         match &e.kind {
             E::Closure(_) => return false,
             E::Value(b) => return self.block(b, known),
-            E::Call(n, args) if *n == self.of.name && args.get(self.at).and_then(|a| self.part(a, known)) != Some(true) => return false,
+            E::Call(n, args) => {
+                if let Some(at) = self.at.get(n.as_str()) {
+                    match args.get(*at).and_then(|a| self.part(a, known)) {
+                        Some(true) => (),
+                        Some(false) => {
+                            self.whole.borrow_mut().insert(n.clone());
+                        }
+                        None => return false,
+                    }
+                }
+            }
             _ => (),
         }
         e.children().into_iter().all(|x| self.expr(x, known))

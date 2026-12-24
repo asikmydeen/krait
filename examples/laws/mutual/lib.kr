@@ -1,0 +1,66 @@
+//! Two types that hold each other, and functions that follow them. No function
+//! calls itself; what they hand each other gets smaller all the same.
+enum Expr {
+    Num(i64),
+    Neg(Expr),
+    Group(Args),
+}
+
+enum Args {
+    None,
+    More(Expr, Args),
+}
+
+/// How deep `e` is, counted up to 1000.
+fn depth(e: &Expr) -> i64
+    ensures { result >= 1 && result <= 1000 }
+{
+    match e {
+        Expr::Num(_) => 1,
+        Expr::Neg(x) => min(depth(&x) + 1, 1000),
+        Expr::Group(a) => min(deepest(&a) + 1, 1000),
+    }
+}
+
+fn deepest(a: &Args) -> i64
+    ensures { result >= 0 && result <= 1000 }
+{
+    match a {
+        Args::None => 0,
+        Args::More(first, rest) => max(depth(&first), deepest(&rest)),
+    }
+}
+
+/// The largest number in `e` within `lo..=hi`, or `lo`. It passes `e` on as it
+/// is, which is fine: `inside` hands down only parts.
+fn largest(lo: i64, hi: i64, e: &Expr) -> i64
+    requires { lo <= hi }
+    ensures { result >= lo && result <= hi }
+{
+    return inside(e, lo, hi);
+}
+
+fn inside(e: &Expr, lo: i64, hi: i64) -> i64
+    requires { lo <= hi }
+    ensures { result >= lo && result <= hi }
+{
+    match e {
+        Expr::Num(n) => if n < lo || n > hi { lo } else { n },
+        Expr::Neg(x) => largest(lo, hi, &x),
+        Expr::Group(a) => among(lo, hi, &a),
+    }
+}
+
+fn among(lo: i64, hi: i64, a: &Args) -> i64
+    requires { lo <= hi }
+    ensures { result >= lo && result <= hi }
+{
+    match a {
+        Args::None => lo,
+        Args::More(first, rest) => {
+            let x = largest(lo, hi, &first);
+            let y = among(lo, hi, &rest);
+            if x > y { x } else { y }
+        }
+    }
+}

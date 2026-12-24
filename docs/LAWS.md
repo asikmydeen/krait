@@ -60,11 +60,13 @@ and 2 for invalid arguments. All checks are read-only.
   immutable variable and steps it by one, in every pass, towards that bound. The
   assertions made of the clauses must be proved like all others. A contract may
   not take part in the recursion.
-- Recursion on data needs no `decreases` when every call a function makes to
-  itself passes, for one and the same parameter, something that a `match` took
-  out of the argument. Such values are finite: an enum cannot contain itself, and
-  what a `match` binds is a copy that nobody else changes. Mutual recursion on
-  data is not recognized, and neither is data with a `Vec` in it.
+- Recursion on data needs no `decreases` when one value gets smaller in every
+  call. For a function that calls itself, each call passes, for one and the same
+  parameter, something that a `match` took out of the argument. Functions that
+  call each other each have such a parameter, and may also pass it on whole, as
+  long as calls that do so never lead back to where they began. Values are
+  finite: an enum cannot contain itself, and what a `match` binds is a copy that
+  nobody else changes. Data with a `Vec` in it is not recognized.
 - Recursion that ends can still need more stack than there is. That is not among
   the claims, and `krait audit` goes on listing it.
 - Use scalar i64 or bool helpers, direct calls, `abs`, `min`, `max`, `assert`,
