@@ -8,6 +8,7 @@ For anyone (or any model) about to write Krait. `krait guide` prints this page.
     krait run f.kr --json       run it: native code, built once and cached; errors as JSON
     krait build f.kr -o f       native binary, same behaviour
     krait build f.kr --lib      shared library + C header + Python module
+    krait build f.kr --gpu fib  run the recursive function `fib` on the Apple GPU
     krait test f.kr --json      run every `fn test_*()`
     krait audit f.kr --json     where it may stop with an error; which effects it has
     krait check f.kr --no-traps --require-contracts --allow-effects print   demand more
@@ -145,6 +146,11 @@ fn main() {
 - `decreases { n }` after `ensures` (or after a `while` condition) says why
   recursion ends: `n` gets smaller and is not negative. Proved, or checked at run
   time. `assert(c, msg)` is proved the same way, and helps the prover after it.
+- `fn at(n: i64 where { n > 0 }, i: i64 where { 0 <= i && i < n }) -> i64 where { result > 0 }`:
+  like `requires` and `ensures`, but each call and the result must be proved, or it
+  does not compile, `--no-check` or not. An `if` around the call is enough proof. A
+  clause names its own parameter and earlier ones. `forall i in 0..4 { n > i }` works in
+  any contract, for up to 256 values.
 - Closure parameters need types: `|x: i64| -> i64 { x + 1 }`.
 - There are no exceptions and no global mutable state.
 - A generic function nobody calls is not checked.

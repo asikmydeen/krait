@@ -37,6 +37,10 @@ def build_command(task, lang):
     if lang == 'krait':
         if task == 'digest':
             return f'krait build digest.kr --lib -o {Path(LIB).stem}'
+        if task == 'order':
+            return 'krait compute order.kr --map order --backend cpu -o main'
+        if task == 'recurse':
+            return 'krait build main.kr --gpu total,decay -o main'
         extra = ' --cc-flags "$PWD/ring.o"' if task == 'rings' else ''
         cmd = 'krait build main.kr -o main' + extra
     else:
@@ -54,8 +58,8 @@ def prepare(folder, task, lang, krait):
         shutil.copy(start / f, folder / f)
     (folder / 'build.sh').write_text('#!/bin/sh\nset -e\n' + build_command(task, lang) + '\n')
     (folder / 'build.sh').chmod(0o755)
-    if task == 'digest':
-        (folder / 'check.py').write_text(tasks.CHECK_PY)
+    if task in tasks.CHECKS:
+        (folder / 'check.py').write_text(tasks.CHECKS[task])
     else:
         (folder / 'examples').mkdir()
         for i, (text, want) in enumerate(tasks.cases(task)[:2], 1):
@@ -68,11 +72,14 @@ def prepare(folder, task, lang, krait):
         shutil.copytree(ROOT / 'skills' / 'krait', docs)
         for f in ('STDLIB.md', 'FFI.md', 'INTEROP.md'):
             shutil.copy(ROOT / 'docs' / f, docs / f)
+        if task in tasks.FEATURES:
+            for f in ('REFINEMENTS.md', 'GPU.md', 'COMPUTE.md'):
+                shutil.copy(ROOT / 'docs' / f, docs / f)
     return files
 
 
 def prompt(task, lang, files):
-    main = f"{'digest' if task == 'digest' else 'main'}.{'kr' if lang == 'krait' else 'rs'}"
+    main = f"{task if task in tasks.CHECKS else 'main'}.{'kr' if lang == 'krait' else 'rs'}"
     what = tasks.TASKS[task][3]
     if lang == 'krait':
         tool = ('Use Krait, a new language that you have not seen before. `docs/SKILL.md` says how to work with it, '
@@ -80,7 +87,7 @@ def prompt(task, lang, files):
     else:
         tool = 'Use Rust, edition 2021, with only its standard library.'
     own = f"The code is in {', '.join(files)}." if files else 'There is no code yet.'
-    seen = 'check.py' if task == 'digest' else 'examples/, input and expected output'
+    seen = 'check.py' if task in tasks.CHECKS else 'examples/, input and expected output'
     return (f'{what}\n\n{tool} {own} The main file is `{main}`. `sh build.sh` builds it, exactly as it will be built '
             f'for grading. Examples are in {seen}. Hidden tests check much more than the examples, including the '
             'corner cases described above. Work in this directory only, with temporary files in `tmp/`, nobody can answer questions, and stop when '
@@ -141,7 +148,8 @@ def run(args):
     work = args.work.resolve()
     (work / 'logs').mkdir(parents=True, exist_ok=True)
     spent, lock = [sum(json.loads(f.read_text().splitlines()[-1])['cost'] for f in (work / 'logs').iterdir())], threading.Lock()
-    jobs = [(m, t, l, s) for s in range(1, args.seeds + 1) for t in (args.tasks or tasks.TASKS) for m in args.models for l in args.langs]
+    jobs = [(m, t, l, s) for s in range(1, args.seeds + 1) for t in (args.tasks or tasks.TASKS) for m in args.models for l in args.langs
+            if l == 'krait' or t not in tasks.FEATURES]
     random.Random(1).shuffle(jobs)
     jobs.sort(key=lambda j: j[3])                                    # whole rounds, in case the cap is reached
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
@@ -167,6 +175,12 @@ def grade_one(folder, task, lang, krait):
     if task == 'digest':
         p = subprocess.run([sys.executable, '-c', tasks.GRADE_DIGEST, './' + LIB], cwd=clean, capture_output=True, text=True, timeout=60)
         return ('pass', '') if p.stdout == 'fine\n' else ('wrong output' if 'Assertion' in p.stderr else 'crash', p.stderr[-300:])
+    if task in tasks.FEATURES:
+        why = tasks.FEATURES[task](clean, env)
+        if why:
+            return 'feature not used right', why
+    if task in tasks.CHECKS:
+        return 'pass', ''
     for i, (text, want) in enumerate(tasks.cases(task), 1):
         try:
             p = subprocess.run(['./main'], cwd=clean, input=text.encode(), capture_output=True, timeout=5)

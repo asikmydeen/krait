@@ -2,7 +2,10 @@
 
 Nothing here is shown to the models except `ask`, the examples and the starting code.
 """
+import os
 import random
+import struct
+import subprocess
 from collections import Counter, OrderedDict
 
 LOW, HIGH = -2**63, 2**63 - 1
@@ -467,6 +470,88 @@ def rangemax_cases(r):
     yield make(300000, 300000, False)
 
 
+def rules(text):
+    out = []
+    for line in text.splitlines():
+        w = line.split(' ')
+        a, b, c = (list(map(int, w[1:])) + [0])[:3]
+        if w[0] == 'next':
+            out.append((b + 1) % a if a > 0 and 0 <= b < a else 'invalid')
+        elif w[0] == 'span':
+            out.append(c - b if 0 <= b <= c <= a else 'invalid')
+        else:
+            out.append(max(b, min(a, c)) if b <= c else 'invalid')
+    return ''.join(f'{v}\n' for v in out)
+
+
+def rules_cases(r):
+    yield 'next 5 1\nnext 5 4\nnext 5 5\nspan 9 2 7\nspan 9 7 2\nclamp 50 1 9\nclamp 5 9 1\n'
+    yield 'next 0 0\nnext 1 0\nspan 0 0 0\nspan -1 0 0\nclamp -5 -3 -3\n'
+    yield f'next {HIGH} {HIGH - 1}\nnext {HIGH} {HIGH}\nspan {HIGH} 0 {HIGH}\nclamp {LOW} {LOW} {HIGH}\nclamp {HIGH} {LOW} 0\nnext {LOW} {LOW}\nspan {HIGH} {LOW} {HIGH}\n'
+    for _ in range(8):
+        n = lambda: r.randrange(-3, 12)
+        yield ''.join(r.choice([f'next {n()} {n()}\n', f'span {n()} {n()} {n()}\n', f'clamp {n()} {n()} {n()}\n']) for _ in range(300))
+
+
+def rules_hold(folder, env):
+    """Callers of `rules.kr` that must compile, and callers that must not."""
+    good = ['rules::next(5, rules::next(5, 4))', 'rules::next(11, rules::span(10, 2, 7))',
+            'rules::next(8, rules::clamp(arg_count(), 0, 7))', 'rules::clamp(arg_count(), rules::span(3, 1, 2), 3)']
+    bad = ['rules::next(5, 5)', 'rules::next(9, arg_count())', 'rules::next(arg_count(), 0)', 'rules::span(arg_count(), 0, 0)',
+           'rules::span(9, arg_count(), 9)', 'rules::span(9, 5, arg_count())', 'rules::clamp(5, arg_count(), 7)',
+           'rules::next(10, rules::span(10, 0, 10))']
+    main = folder / 'main.kr'
+    own = main.read_text()
+    std = 'mod std;\n' if 'std::' in (folder / 'rules.kr').read_text() else ''
+    try:
+        for call in good + bad:
+            main.write_text(f'{std}mod rules;\nfn main() {{ println({call}); }}\n')
+            p = subprocess.run(['krait', 'build', 'main.kr', '--no-check', '-o', 'caller'], cwd=folder, env=env, capture_output=True, text=True)
+            if (p.returncode == 0) != (call in good):
+                return f'{call}: ' + (p.stderr[-250:] or 'compiles')
+    finally:
+        main.write_text(own)
+
+
+def recurse(text):
+    v = list(map(int, text.split()))
+    count = 0
+    for x in v[2:]:
+        while x > 1:
+            x = x // 2 if x % 2 == 0 else 3 * x + 1
+            count += 1
+    return f'{count}\n{v[1] * 3 ** v[0]}\n'
+
+
+def recurse_cases(r):
+    yield '2 5\n6\n1\n27\n'
+    yield '0 1\n'
+    yield f'12 30\n{2**32 - 1}\n{2**31}\n'
+    for n in (1, 7, 100, 3000):
+        yield f'{r.randrange(13)} {r.randrange(1, 31)}\n' + ''.join(f'{r.randrange(1, 2**32)}\n' for _ in range(n))
+
+
+def recurse_runs(folder, env):
+    """Both functions must do their work in the GPU's machine, here run by the host."""
+    text, want = cases('recurse')[3]
+    p = subprocess.run(['./main'], cwd=folder, input=text, env=dict(env, KRAIT_GPU='host', KRAIT_GPU_REPORT='1'), capture_output=True, text=True, timeout=60)
+    if p.stdout.split() != want.split():
+        return 'other output on the GPU machine: ' + p.stderr[-200:]
+    for f in ('total', 'decay'):
+        if f'gpu: {f}: done by the host' not in p.stderr:
+            return f'{f} did not run there: ' + p.stderr[-200:]
+
+
+def order_right(folder, env):
+    r = random.Random('krait-order')
+    xs = [0, 1, 2**32 - 1, 0x01020304, 0x04030201, 0xFF00FF00, 0x80808080, 0x7F80007F] + [r.randrange(2**32) for _ in range(100000)]
+    for part in ([], xs[:1], xs):
+        want = [int.from_bytes(bytes(sorted(x.to_bytes(4, 'little'))), 'little') for x in part]
+        p = subprocess.run(['./main'], cwd=folder, env=env, input=struct.pack(f'={len(part)}I', *part), capture_output=True, timeout=60)
+        if p.returncode or p.stdout != struct.pack(f'={len(part)}I', *want):
+            return f'wrong output for {len(part)} numbers, exit {p.returncode}'
+
+
 PROGRAM = 'The program reads standard input and writes standard output.'
 TASKS = {
     'intervals': ('synthesis', intervals, intervals_cases, f'''Write a program that merges ranges of whole numbers. {PROGRAM}
@@ -508,7 +593,23 @@ When the input ends, free all rings and print `live N`, where N comes from `ring
 It counts the pairs in which an earlier number is larger than a later one. The first line is n, from 0 to 1000000, then come n numbers that fit a signed 64-bit integer. It must finish within 5 seconds for the largest n on this machine.'''),
     'rangemax': ('optimize', rangemax, rangemax_cases, f'''This program is right but far too slow. Make it fast; the output must stay the same. {PROGRAM}
 The first line is `n q`, both at least 1 and at most 300000. Then come n numbers that fit a signed 64-bit integer, one per line, and q lines `from to`, positions that count from 0, with from < to. It prints the largest of the numbers at from, from+1, ..., to-1 for each. It must finish within 5 seconds for the largest n and q on this machine.'''),
+    # These need features that only Krait has, so there is no Rust to compare with.
+    'rules': ('proved', rules, rules_cases, f'''Write a file `rules.kr` with three functions over `i64`, and a program `main.kr` that uses them.
+`next(size, at)` is the position after `at` in a ring of `size` places: at + 1, or 0 after the last. Rule: size > 0 and 0 <= at < size. The result is again a position in the ring.
+`span(size, from, to)` is to - from. Rule: size >= 0 and 0 <= from <= to <= size. The result is from 0 to size.
+`clamp(x, low, high)` is the number nearest to x from low to high. Rule: low <= high. The result is from low to high.
+Other programs will import `rules.kr`. A call for which the compiler cannot prove the rule must not compile, not even with `--no-check`; a check while the program runs is not enough. What is said about a result must be proved too, so that callers can build on it: `rules::next(5, rules::next(5, 4))` compiles.
+{PROGRAM} Each line is `next SIZE AT`, `span SIZE FROM TO` or `clamp X LOW HIGH` with numbers that fit a signed 64-bit integer. Print the result, or `invalid` if the numbers break the rule.'''),
+    'recurse': ('gpu', recurse, recurse_cases, f'''Write a program with two recursive functions that can run on the Apple GPU. {PROGRAM}
+The first line is `n x`, with n from 0 to 12 and x from 1 to 30. Each further line is a number from 1 to 4294967295; there may be none, and there are at most 3000.
+`total` gets a reference to a list of these numbers as `u32` and the part of it to look at, splits the part in two halves and adds up what `total` gives for them. For a single number it is the number of steps to 1, where a step halves an even number and turns an odd k into 3k + 1.
+`decay` gets n and x, as `f32`. decay(0, x) is x, otherwise it is decay(n - 1, x / 2) + decay(n - 1, x / 4).
+Print the total of all numbers, then decay(n, x) times 4 to the power n as a whole number, each on a line of its own. The build runs both functions on the GPU, called by the rest of the program.'''),
+    'order': ('compute', None, None, '''Write a function `order(x: u32) -> u32` that sorts the four bytes of x: the smallest becomes the lowest byte of the result, the largest the highest. 0x01FF0280 gives 0xFF800201.
+`krait compute` builds it into a program that applies it to every number of its input, which is binary: unsigned 32-bit numbers in the byte order of the machine, and so is the output.'''),
 }
+# How to check that the feature did what was asked: None, or what is wrong.
+FEATURES = {'rules': rules_hold, 'recurse': recurse_runs, 'order': order_right}
 
 CHECK_PY = '''import ctypes, sys
 lib = ctypes.CDLL("./digest.dylib" if sys.platform == "darwin" else "./digest.so")
@@ -518,6 +619,13 @@ b = b"hello"
 print(hex(lib.digest_fnv1a((ctypes.c_uint8 * 5)(*b), ctypes.c_int64(5))), "should be 0xa430d84680aabd0b")
 print(lib.digest_spread((ctypes.c_int64 * 3)(4, -2, 9), ctypes.c_int64(3)), "should be 11")
 '''
+
+CHECK_ORDER = '''import struct, subprocess
+xs, want = (0x01FF0280, 7, 0), (0xFF800201, 0x07000000, 0)
+out = subprocess.run(["./main"], input=struct.pack("=3I", *xs), stdout=subprocess.PIPE, check=True).stdout
+print([hex(n) for n in struct.unpack("=3I", out)], "should be", [hex(n) for n in want])
+'''
+CHECKS = {'digest': CHECK_PY, 'order': CHECK_ORDER}
 
 # Run in a process of its own: a bad library may end it.
 GRADE_DIGEST = '''import ctypes, random, sys
