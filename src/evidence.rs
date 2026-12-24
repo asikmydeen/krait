@@ -544,7 +544,12 @@ pub fn collect(program: &Program, checked: &Checked, root: &str) -> Json {
         let mut recorder = Recorder { from: Finder { guesses: analysis.1.clone() }, answers: Vec::new() };
         let Some((list, _)) = again(f, &fns, checked, &logic, &mut recorder) else { continue };
         if list.is_empty() {
-            continue;
+            // Claims in code that never runs are none. If that takes evidence to see, it
+            // has to be in the file.
+            let mut nothing = Replay { answers: [].iter() };
+            if again(f, &fns, checked, &logic, &mut nothing).is_none_or(|(list, _)| list.is_empty()) {
+                continue;
+            }
         }
         let ids = ids(&f.name, &list);
         let obligations = list.iter().zip(ids).map(|(o, id)| {
@@ -623,8 +628,12 @@ pub fn print(all: &Json) -> String {
     let text = |j: &Json, k: &str| j.get(k).and_then(Json::as_str).unwrap_or("").to_string();
     let at = |j: &Json| format!("{}:{}", text(j, "file"), j.get("line").and_then(Json::as_usize).unwrap_or(0));
     for f in all.get("functions").and_then(list).unwrap_or(&[]) {
+        let obligations = f.get("obligations").and_then(list).unwrap_or(&[]);
+        if obligations.is_empty() {
+            continue;
+        }
         out += &format!("{}\n", text(f, "function"));
-        for o in f.get("obligations").and_then(list).unwrap_or(&[]) {
+        for o in obligations {
             let callee = o.get("callee").and_then(Json::as_str).map(|c| format!(" of `{}`", c)).unwrap_or_default();
             out += &format!("  {}  {}{}  {}  [{}] {}\n", at(o), text(o, "kind"), callee, text(o, "text"), text(o, "status"), text(o, "id"));
             for p in o.get("parts").and_then(list).unwrap_or(&[]) {

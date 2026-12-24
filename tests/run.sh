@@ -1086,6 +1086,9 @@ if command -v python3 >/dev/null 2>&1; then
     "$BIN" proofs examples/closures.kr -o "$TMP/evidence.json" >/dev/null 2>&1
     check "evidence: verified from the file" 0 "$("$BIN" proofs examples/closures.kr --verify "$TMP/evidence.json" >"$TMP/note" 2>&1; echo $?)"
     check "evidence: adds up without the compiler" 0 "$(python3 tools/check_evidence.py "$TMP/evidence.json" >"$TMP/note" 2>&1; echo $?)"
+    # That the `else` never runs is proved, so what is in it is nothing to prove.
+    printf 'fn f(x: i64, y: i64) {\n    if x == x { } else { println(y + 2); }\n}\nfn main() { f(1, 2); }\n' > "$TMP/never.kr"
+    check "evidence: of code that never runs" 0 "$("$BIN" proofs "$TMP/never.kr" -o "$TMP/never.json" >"$TMP/note" 2>&1 && "$BIN" proofs "$TMP/never.kr" --verify "$TMP/never.json" >"$TMP/note" 2>&1; echo $?)"
     check "evidence: of another program is refused" 1 "$("$BIN" proofs examples/threads.kr --verify "$TMP/evidence.json" >"$TMP/note" 2>&1; echo $?)"
     for how in "" --interp; do
         # shellcheck disable=SC2086
