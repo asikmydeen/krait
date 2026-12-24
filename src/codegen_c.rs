@@ -2618,6 +2618,10 @@ impl<'a> CGen<'a> {
                     Some(e) => self.owned_expr(e, &ret)?,
                     None => "0".to_string(),
                 };
+                // `__kresult` has taken the value: it is no longer a temporary of this statement.
+                if let Some(f) = self.hoist_stack.last_mut() {
+                    f.pending.clear();
+                }
                 out.push_str("        {\n");
                 let _ = writeln!(out, "            {} __kresult = {};", ct, code);
                 if let Some(f) = self.current_decl {
@@ -2892,7 +2896,10 @@ impl<'a> CGen<'a> {
                             _ => Ok(format!("(({}){{{}}})", self.reg.ctype(&ty), lit)),
                         }
                     }
-                    None => Ok(format!("v_{}", n)),
+                    None => match &self.result_binding {
+                        Some(r) if n == "result" => Ok(r.clone()),
+                        _ => Ok(format!("v_{}", n)),
+                    },
                 },
             },
             ExprKind::Index(base, idx) => {

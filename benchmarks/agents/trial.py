@@ -219,13 +219,16 @@ def report(args):
             rs = [r for r in rows if r['model'] == m and r['lang'] == l]
             if rs:
                 print(f'| {m} | {l} | {line(rs)} |')
-    print('\nDifference in passed runs, Krait minus Rust, resampling tasks:')
+    both = {l for l in LANGS if any(r['lang'] == l for r in rows)} == set(LANGS)
+    print('\nDifference in passed runs, Krait minus Rust, resampling tasks:' if both else '\nOne language only: nothing to compare.')
     for m in models:
         by = defaultdict(lambda: {l: [] for l in LANGS})
         for r in rows:
             if r['model'] == m:
                 by[r['task']][r['lang']].append(r['outcome'] == 'pass')
         gap = [statistics.mean(v['krait']) - statistics.mean(v['rust']) for v in by.values() if v['krait'] and v['rust']]
+        if not gap:
+            continue
         rng = random.Random(1)
         draws = sorted(statistics.mean(rng.choices(gap, k=len(gap))) for _ in range(4000))
         print(f'- {m}: {100 * statistics.mean(gap):+.0f} points (95% interval {100 * draws[100]:+.0f} to {100 * draws[3899]:+.0f}, {len(gap)} tasks)')

@@ -1,0 +1,25 @@
+// A copy that is returned at once outlives the variable it was made from.
+enum Tree { Leaf(i64), Node(Tree, Tree) }
+struct Named { name: String, tree: Tree }
+
+fn sum(t: &Tree) -> i64 {
+    match t {
+        Tree::Leaf(x) => { return x; }
+        Tree::Node(a, b) => { return sum(&a) + sum(&b); }
+    }
+}
+fn copy(t: Tree) -> Tree { return t.clone(); }
+fn copy_or(t: Tree, really: bool) -> Tree {
+    if really { return t.clone(); }
+    return Tree::Leaf(0);
+}
+fn both(n: Named) -> Named { return n.clone(); }
+fn checked(n: Named) -> Named ensures { sum(&result.tree) == 3 } { return n.clone(); }
+
+fn main() {
+    println(sum(&copy(Tree::Node(Tree::Leaf(1), Tree::Leaf(2)))));
+    println(sum(&copy_or(Tree::Node(Tree::Leaf(3), Tree::Leaf(4)), true)));
+    let n = checked(both(Named { name: str_push(str_from("tree "), "7"), tree: Tree::Node(Tree::Leaf(1), Tree::Leaf(2)) }));
+    println(n.name);
+    println(sum(&n.tree));
+}

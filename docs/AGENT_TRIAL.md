@@ -3,9 +3,10 @@
 Twelve tasks (synthesis, repair, change, ownership, foreign calls, optimizing), three
 seeds each, with the same text, tools and limits in both languages. Hidden tests grade the
 result. `benchmarks/agents/trial.py` runs and grades it; every run is in
-`benchmarks/agents/results/`. December 2026, $21.03 at list price.
+`benchmarks/agents/results/`. December 2026, $23.99 at list price.
 
-**Krait costs agents more than Rust: about 4 times with Haiku, 3 with Sonnet and Opus.**
+**Krait costs agents more than Rust: in round 1 about 4 times with Haiku, 3 with Sonnet and
+Opus. Round 3 of Krait costs 3.5 and 2.5 times what Rust did in round 1.**
 Nearly every program came out right in both, so these tasks say nothing about which
 language gives more correct programs. They are too easy for that.
 
@@ -19,11 +20,18 @@ language gives more correct programs. They are too easy for that.
 | 1 | Opus 5.5 | Rust | 36/36 | $0.0893 | 4 | not counted |
 | 2 | Haiku 5.5 | Krait | 35/36 | $0.0180 | 14.5 | 26 |
 | 2 | Sonnet 5.5 | Krait | 36/36 | $0.0731 | 6 | 11 |
+| 3 | Haiku 5.5 | Krait | 36/36 | $0.0149 | 13 | 20 |
+| 3 | Sonnet 5.5 | Krait | 36/36 | $0.0673 | 5 | 7 |
 
-Between the rounds the compiler learned to accept the spellings that agents had tried in
+Between rounds 1 and 2 the compiler learned to accept the spellings that agents had tried in
 round 1 (commit `e770631`). Sonnet got 11% cheaper and met errors in 11 runs instead of 26.
 Haiku did not get cheaper. Round 2 used the same tasks the changes were made for, and had no
 Rust runs of its own, so it is the friendliest possible test of them.
+
+Round 3 measures the fixes listed below and the trees and proofs added since (commit
+`5c53f20`). Against round 2, Haiku got 17% cheaper (95% interval, resampling tasks: 9% to 27%)
+and Sonnet 8% (from 20% cheaper to 2% dearer, so perhaps not at all). Against round 1 that is
+13% and 18%. Again the same tasks and no new Rust runs.
 
 By task, Krait's cost over Rust's in round 1 ranged from 1.5 (`inversions`) and 2.1 (`bank`)
 to 5.2 (`topwords`) and 5.3 (`lru`).
@@ -40,10 +48,10 @@ to 5.2 (`topwords`) and 5.3 (`lru`).
 - A method could be given a `str` view of the text it was changing, `d.add(d.text)`, and read
   freed memory. The checker now rejects it, as it did for functions.
 
-These fixes came after round 2. No trial has measured them.
+These fixes came after round 2; round 3 includes them.
 
 ## Limits
 
 An agent has seen a lot of Rust and no Krait; it reads Krait's guide in every run, and that is
 part of the cost. Three seeds and twelve small tasks show large differences only. Wall times
-of round 2 are not comparable, since the machine was busy.
+of rounds 2 and 3 are not comparable, since the machine was busy.
