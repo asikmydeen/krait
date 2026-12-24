@@ -542,9 +542,14 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                     '>' => Tok::Gt,
                     '.' => Tok::Dot,
                     other => {
+                        let hint = match other {
+                            '#' => "; leave out attributes such as `#[derive(Clone)]`",
+                            '\'' => "; write `97` or `\"a\"` for a character, and leave out lifetimes",
+                            _ => "",
+                        };
                         errors.push(LexError {
                             span: start,
-                            msg: format!("unexpected character `{}`", other),
+                            msg: format!("unexpected character `{}`{}", other, hint),
                         });
                         bump!();
                         continue;

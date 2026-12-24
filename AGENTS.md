@@ -80,7 +80,7 @@ Program + Checked
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
-| Advice on a name from another language | `ELSEWHERE` in `suggest.rs`, with an example in `tests/names_test.py` |
+| Advice on names and syntax of other languages | `ELSEWHERE` and `syntax` in `suggest.rs`, with an example in `tests/names_test.py` |
 | Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`; STDLIB |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |

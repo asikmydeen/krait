@@ -199,7 +199,7 @@ fn unknown_types(program: &Program) -> Vec<(Span, String)> {
         let mut names = Vec::new();
         type_names(t, &mut names);
         for n in names {
-            if known.contains(n) || crate::mono::is_builtin_generic(n) || n == "Self" || params.iter().any(|p| p == n) {
+            if known.contains(n) || crate::mono::is_builtin_generic(n) || params.iter().any(|p| p == n) {
                 continue;
             }
             let hint = match ends.get(n) {
@@ -214,15 +214,7 @@ fn unknown_types(program: &Program) -> Vec<(Span, String)> {
                         };
                         format!("; add `use std::{}::{};`, and `mod std;` in the file with `main`", module, n)
                     }
-                    "Option" => "; use `Maybe` from `std::result`".to_string(),
-                    "HashMap" | "BTreeMap" => "; use `Map` from `std::map`, a map from `String` to `i64`".to_string(),
-                    "HashSet" | "BTreeSet" => "; use `Set` from `std::set`, a set of `String`".to_string(),
-                    "Box" => "; leave out the box: an `enum` can hold itself".to_string(),
-                    "char" => "; use `u8` for a byte, or a `String`".to_string(),
-                    "int" | "isize" | "usize" => "; use `i64`".to_string(),
-                    "float" | "double" => "; use `f64`".to_string(),
-                    "string" => "; use `String`, or `str` for a borrowed one".to_string(),
-                    _ => String::new(),
+                    _ => crate::suggest::other_type(n).to_string(),
                 },
             };
             let e = (span, format!("unknown type `{}`{}", n, hint));

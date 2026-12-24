@@ -24,16 +24,16 @@ def expect(what, want, got):
         failures.append(f"{what}\n    want {want!r}\n    got  {got!r}")
 
 
-def errors(text):
-    """The messages of a program, by line."""
+def errors(text, what="message"):
+    """The messages or hints of a program, by line."""
     with open("case.kr", "w") as f:
         f.write(text)
     out = subprocess.run([KRAIT, "check", "--json", "case.kr"], capture_output=True, text=True, timeout=60).stdout
     found = {}
     for line in out.splitlines():
         e = json.loads(line)
-        if "message" in e:
-            found.setdefault(e["line"], []).append(e["message"])
+        if what in e:
+            found.setdefault(e["line"], []).append(e[what])
     return found
 
 
@@ -172,6 +172,7 @@ FOLLOWED = {
     "Result unwrap": "match r { std::result::Result::Ok(x) => println(x), std::result::Result::Err(e) => println(e) }",
     "number to_string": "println(int_to_str(n), float_to_str(1.5));",
     "number powi": "println(pow(2.0, 3.0));",
+    "number wrapping_mul": "let h = 5; println((h * 31) & 0xFFFFFFFF);",
     "use collections::HashMap": "use std::map::Map; fn main() { let m = Map::new(); println(m.len()); }",
     "use collections::HashSet": "use std::set::Set; fn main() { let s = Set::new(); println(s.len()); }",
     "macro println": 'println(1, 2); println(format("{} is {}", [str_from("a"), str_from("b")]));',
@@ -258,6 +259,7 @@ def closest():
         ("point().nrom();", "type `Point` has no method `nrom`; did you mean `norm() -> i64`?"),
         ("point().qqq();", "type `Point` has no method `qqq`; it has `area() -> i64`, `moved(by: i64) -> Point`, `norm() -> i64`"),
         ("let n = 0 - 5; n.abs();", "type `i64` has no methods; write `abs(n)`"),
+        ("let mut v = std::vec::new(1, 0.5); v.sort();", "type `std::vec::Vec<f64>` has no method `sort`; only `std::vec::Vec<String>` and `std::vec::Vec<i64>` have it"),
         ('let n = str_from("5").to_int().unwrap();', "type `i64` has no methods; leave out the `unwrap`: the value is `i64` already"),
     ]
     together("closest", *zip(*cases), items=ITEMS)
@@ -313,8 +315,76 @@ def templates():
     expect("not a template", {}, errors(program(*[start + b + ";" for _, b in cases], *[a + ";" for a in fine])))
 
 
+# Rust that there is none of: a program with it on its third line, what is said there
+# after the first `; `, and the program that follows the advice.
+SYNTAX = [
+    ("fn main() { }\npub fn f() { }", "leave out `pub`: other files can use everything", "fn main() { }\nfn f() { }"),
+    ("struct P {\npub x: i64 }\nfn main() { }", "leave out `pub`: other files can use everything", "struct P { x: i64 } fn main() { }"),
+    ("fn main() { println(N); }\nstatic N: i64 = 5;", "write `const`", "const N: i64 = 5; fn main() { println(N); }"),
+    ("fn main() { }\ntype Id = i64;", "there are no type aliases: write the type itself", "fn main() { let id: i64 = 1; }"),
+    ("fn main() {\nlet x: usize = 1; }", "use `i64`", "fn main() { let x: i64 = 1; }"),
+    ("fn main() {\nprintln(1 as usize); }", "use `i64`", "fn main() { println(1 as i64); }"),
+    ("fn main() { }\nconst N: usize = 5;", "use `i64`", "const N: i64 = 5; fn main() { }"),
+    ("struct P { x: i64 } fn main() { }\nimpl P { fn new() -> Self { return P { x: 1 }; } }", "write the name of the type",
+     "struct P { x: i64 } impl P { fn new() -> P { return P { x: 1 }; } } fn main() { println(P::new().x); }"),
+    ("fn main() { }\n#[derive(Clone)]\nstruct P { x: i64 }", "leave out attributes such as `#[derive(Clone)]`",
+     "struct P { x: i64 } fn main() { let p = P { x: 1 }; println(p.clone().x, p == p); }"),
+    ("fn main() {\nlet a = 'a; }", 'write `97` or `"a"` for a character, and leave out lifetimes', 'fn main() { println(str_byte("a", 0) == 97, "a"); }'),
+    ("fn f(\nmut n: i64) -> i64 { n += 1; return n; } fn main() { }", "a parameter cannot be `mut`: write `let mut m = n;` in the body",
+     "fn f(n: i64) -> i64 { let mut m = n; m += 1; return m; } fn main() { println(f(1)); }"),
+    ("fn main() {\nlet (mut a, b) = (1, 2); }", "write `let mut (a, b) = ...`", "fn main() { let mut (a, b) = (1, 2); a += b; println(a); }"),
+    ("fn main() { let v = [1];\nfor (i, x) in v { } }", "a loop has one variable: write `for i in 0..len(v) { let x = v[i]; ... }`",
+     "fn main() { let v = [1]; for i in 0..len(v) { let x = v[i]; println(i, x); } }"),
+    ("fn main() {\nfor i in (0..3).rev() { } }", "a range only follows `in`: to count down, write `while i > 0 { i -= 1; ... }`",
+     "fn main() { let mut i = 3; while i > 0 { i -= 1; println(i); } }"),
+    ('fn main() { let s = str_from("abc");\nprintln(s[0..2]); }', "an index is one number: write `s.slice(from, to)` for a part of `s`",
+     'fn main() { let s = str_from("abc"); let mut v = std::vec::empty(); v.push(1); println(s.slice(0, 2), v.slice(0, 1).len()); }'),
+    ('fn main() { let s = str_from("abc"); let i = 1;\nprintln(s[i]); }', "write `s.byte(i)`",
+     'fn main() { let s = str_from("abc"); let i = 1; println(s.byte(i)); }'),
+    ("fn main() { match 3 {\n1..=5 => println(1), _ => println(2) } }", "a pattern is one value: write `if x >= 1 && x <= 5 { ... }`",
+     "fn main() { let x = 3; if x >= 1 && x <= 5 { println(1); } }"),
+    ("fn main() { match 3 {\nn if n > 1 => println(1), _ => println(2) } }", "write a condition as `if ... { } else if ... { }`, and the rest as `_`",
+     "fn main() { let n = 3; if n > 1 { println(1); } else if n < 0 { println(2); } match n { 1 => println(1), _ => println(2) } }"),
+    ("struct P { x: i64 } fn main() { let x = 1;\nlet p = P { x }; }", "a literal gives each field a value: `P { x: x }`",
+     "struct P { x: i64 } fn main() { let x = 1; let p = P { x: x }; println(p.x); }"),
+    ("struct P { x: i64 } fn f(p: P) {\nlet P { x } = p; } fn main() { }", "take the fields one by one: `let x = p.x;`",
+     "struct P { x: i64 } fn f(p: P) { let x = p.x; println(x); } fn main() { f(P { x: 1 }); }"),
+    ("fn main() {\nlet x = loop { break; }; }", "a loop gives no value: declare a variable before it, and assign to that",
+     "fn main() { let mut x = 0; loop { x = 5; break; } println(x); }"),
+    ("fn main() { loop {\nbreak 5; } }", "a loop gives no value: assign it to a variable from before the loop",
+     "fn main() { let mut x = 0; loop { x = 5; break; } println(x); }"),
+    ("fn main() { }\nmod shapes { fn f() { } }", "a module is a file of its own: `mod shapes;` loads `shapes.kr`", None),
+    ("fn main() {\nfn f() { } }", "a function cannot be inside another: move it out, or write a closure", "fn main() { let f = || { println(1); }; f(); }"),
+    ("fn main() {\nlet f = |x| x + 1; }", "write `|x: i64| -> i64 { x + 1 }`", "fn main() { let f = |x: i64| -> i64 { x + 1 }; println(f(1)); }"),
+    ("fn main() {\nlet f = |x: i64| x + 1; }", "a closure has a block, and the type of its value: `|x: i64| -> i64 { x + 1 }`",
+     "fn main() { let f = |x: i64| -> i64 { x + 1 }; println(f(1)); }"),
+    ("fn main() { }\nfn f(v: &[i64]) { }", "there are no slices: take `&Vec<i64>`, or `&[i64; 3]` for an array",
+     "use std::vec::Vec; fn f(v: &Vec<i64>) { } fn g(v: &[i64; 3]) { } fn main() { g(&[1, 2, 3]); f(&Vec::new()); }"),
+    ("fn main() { }\nfn f<T>(x: T) where T: Copy { }", "write the bound with the name: `fn f<T: Show>(x: T)`",
+     "trait Show { fn show(&self) -> i64; } fn f<T: Show>(x: T) { } fn main() { }"),
+    ("struct W<T> { v: T } fn main() { }\nimpl<T: Show> W<T> { }", "leave out the bound: an `impl` has none", "struct W<T> { v: T } impl<T> W<T> { } fn main() { }"),
+    ("fn main() { let x = 1;\nlet x = 2; }", "give this one another name", "fn main() { let x = 1; let y = 2; }"),
+    ("fn f(s: &str) { } fn main() {\nf(\"a\"); }", "declare the parameter of `f` as `str`, which is a view already", 'fn f(s: str) { } fn main() { f("a"); }'),
+    ("fn f(v: &mut std::vec::Vec<i64>) { } fn main() { let mut v = std::vec::empty();\nf(v); }", "write `&mut v`",
+     "fn f(v: &mut std::vec::Vec<i64>) { } fn main() { let mut v = std::vec::empty(); f(&mut v); }"),
+    ('fn main() { let s = str_from("s");\nprintln(format("{} {}", 1, s)); }', 'write `format("{} {}", [int_to_str(1), s.clone()])`',
+     'fn main() { let s = str_from("s"); println(format("{} {}", [int_to_str(1), s.clone()])); }'),
+    ('fn main() { let s = "s";\nprintln(format("{} {}", [2.5, 1.5])); }', 'write `format("{} {}", [float_to_str(2.5), float_to_str(1.5)])`',
+     'fn main() { println(format("{} {}", [float_to_str(2.5), float_to_str(1.5)])); }'),
+]
+
+
+def syntax():
+    """What is said about Rust that there is none of, and that following it helps."""
+    for wrong, hint, right in SYNTAX:
+        got = errors("mod std;\n" + wrong + "\n", "hint").get(3)
+        expect(wrong, hint, got and got[0])
+        if right:
+            expect(right, {}, errors("mod std;\n" + right + "\n"))
+
+
 def main():
-    for check in (signatures, other_languages, closest, places, templates):
+    for check in (signatures, other_languages, closest, places, templates, syntax):
         check()
 
 

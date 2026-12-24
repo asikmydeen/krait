@@ -1,6 +1,7 @@
 //! Names close to one that does not exist, for messages that say what was meant.
 
 use crate::ast::Type;
+use crate::lexer::{Tok, Token};
 
 /// How many letters have to be added, removed, changed or swapped with their
 /// neighbour to get from `a` to `b`. Case does not count.
@@ -153,6 +154,7 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("Result", &["unwrap", "expect", "unwrap_or", "unwrap_or_default", "map", "and_then"], MATCH_RESULT),
     ("number", &["to_string"], "write `int_to_str(n)`, or `float_to_str(x)` for a float"),
     ("number", &["powi", "powf"], "write `pow(x, y)`"),
+    ("number", &["wrapping_mul", "wrapping_add"], "a result that does not fit is an error; keep it small with a mask, as in `(h * 31) & 0xFFFFFFFF`"),
     ("use", &["collections::HashMap", "collections::BTreeMap"], "write `use std::map::Map;`"),
     ("use", &["collections::HashSet", "collections::BTreeSet"], "write `use std::set::Set;`"),
     ("macro", &["println", "print", "eprintln"], "write `println(a, b)` without the `!`, or `println(format(\"{} is {}\", [a, b]))` for `String`s in a text"),
@@ -175,6 +177,71 @@ pub fn elsewhere(on: &str, name: &str) -> Option<String> {
     let end = of.map_or(last.to_string(), |of| format!("{}::{}", of, last));
     let known = |(o, names, _): &&(&str, &[&str], &str)| *o == on && names.contains(&end.as_str());
     ELSEWHERE.iter().find(known).map(|(_, _, hint)| hint.to_string())
+}
+
+/// What to write for syntax of Rust that there is none of. The parser stopped at the
+/// token `at` with `msg`. `tests/names_test.py` has an example of each.
+pub fn syntax(toks: &[Token], at: usize, msg: &str) -> Option<&'static str> {
+    let tok = |back: usize| at.checked_sub(back).and_then(|i| toks.get(i)).map_or(&Tok::Eof, |t| &t.tok);
+    let word = |back: usize| if let Tok::Ident(s) = tok(back) { s.as_str() } else { "" };
+    // The bracket that is open at `at`, and what is before it.
+    let open = || {
+        let mut depth = 0;
+        for i in (0..at).rev() {
+            match toks[i].tok {
+                Tok::RParen | Tok::RBracket | Tok::RBrace => depth += 1,
+                Tok::LParen | Tok::LBracket | Tok::LBrace if depth > 0 => depth -= 1,
+                Tok::LParen | Tok::LBracket | Tok::LBrace => return (&toks[i].tok, i.checked_sub(1).map(|i| &toks[i].tok)),
+                _ => {}
+            }
+        }
+        (&Tok::Eof, None)
+    };
+    let wants = |what: &str| msg.starts_with("expected") && msg[8..].trim_start().starts_with(what);
+    Some(match tok(0) {
+        Tok::Ident(w) if w == "pub" || word(1) == "pub" => "leave out `pub`: other files can use everything",
+        Tok::Ident(w) if w == "static" && wants("`fn`") => "write `const`",
+        Tok::Ident(w) if w == "type" && wants("`fn`") => "there are no type aliases: write the type itself",
+        Tok::Mut => match open() {
+            (_, Some(Tok::Let | Tok::Mut)) => "write `let mut (a, b) = ...`",
+            _ => "a parameter cannot be `mut`: write `let mut m = n;` in the body",
+        },
+        Tok::LParen if *tok(1) == Tok::For => "a loop has one variable: write `for i in 0..len(v) { let x = v[i]; ... }`",
+        Tok::DotDot | Tok::DotDotEq if wants("`=>`") => "a pattern is one value: write `if x >= 1 && x <= 5 { ... }`",
+        Tok::DotDot | Tok::DotDotEq => match open() {
+            (Tok::LBracket, _) => "an index is one number: write `s.slice(from, to)` for a part of `s`",
+            (Tok::LParen, _) => "a range only follows `in`: to count down, write `while i > 0 { i -= 1; ... }`",
+            _ => return None,
+        },
+        Tok::LBrace if wants("`=`") => "take the fields one by one: `let x = p.x;`",
+        Tok::LBrace if word(1) == "loop" => "a loop gives no value: declare a variable before it, and assign to that",
+        Tok::LBrace if *tok(2) == Tok::Mod => "a module is a file of its own: `mod shapes;` loads `shapes.kr`",
+        Tok::LBrace if word(1).starts_with(char::is_uppercase) => "a literal gives each field a value: `P { x: x }`",
+        Tok::Fn if wants("expression") => "a function cannot be inside another: move it out, or write a closure",
+        Tok::RBracket if wants("`;`") => "there are no slices: take `&Vec<i64>`, or `&[i64; 3]` for an array",
+        Tok::Colon if wants("`>`") => "leave out the bound: an `impl` has none",
+        _ if msg.starts_with("a pattern must be") => "write a condition as `if ... { } else if ... { }`, and the rest as `_`",
+        _ if wants("`{`") && word(1) == "where" => "write the bound with the name: `fn f<T: Show>(x: T)`",
+        _ if wants("`{`") && *tok(1) == Tok::Pipe => "a closure has a block, and the type of its value: `|x: i64| -> i64 { x + 1 }`",
+        _ if wants("`;`") && *tok(1) == Tok::Break => "a loop gives no value: assign it to a variable from before the loop",
+        _ => return None,
+    })
+}
+
+/// What to write for a type of another language.
+pub fn other_type(name: &str) -> &'static str {
+    match name {
+        "Option" => "; use `Maybe` from `std::result`",
+        "HashMap" | "BTreeMap" => "; use `Map` from `std::map`, a map from `String` to `i64`",
+        "HashSet" | "BTreeSet" => "; use `Set` from `std::set`, a set of `String`",
+        "Box" => "; leave out the box: an `enum` can hold itself",
+        "char" => "; use `u8` for a byte, or a `String`",
+        "int" | "isize" | "usize" => "; use `i64`",
+        "float" | "double" => "; use `f64`",
+        "string" => "; use `String`, or `str` for a borrowed one",
+        "Self" => "; write the name of the type",
+        _ => "",
+    }
 }
 
 fn integer(name: &str) -> Option<Type> {

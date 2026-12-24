@@ -481,7 +481,7 @@ impl<'a> FnCtx<'a> {
     fn declare(&mut self, name: &str, ty: Type, mutable: bool, span: Span) {
         let duplicate = self.scopes.last().map(|s| s.contains_key(name)).unwrap_or(false);
         if duplicate {
-            self.err(span, format!("`{}` is already declared in this scope", name));
+            self.err(span, format!("`{}` is already declared in this scope; give this one another name", name));
         }
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string(), VarInfo { ty, moved: false, mutable, borrows: false, decided: None });
@@ -989,7 +989,9 @@ impl<'a> FnCtx<'a> {
                     }
                     None if bt == Type::Never => Type::Never,
                     None => {
-                        self.err(e.span, format!("cannot index value of type `{}`", bt));
+                        let text = matches!(bt, Type::Str | Type::String);
+                        let hint = if text { format!("; write `{}.byte({})`", expr_source(base), expr_source(idx)) } else { String::new() };
+                        self.err(e.span, format!("cannot index value of type `{}`{}", bt, hint));
                         Type::Never
                     }
                 }
@@ -1413,7 +1415,8 @@ impl<'a> FnCtx<'a> {
             ExprKind::Cast(inner, ty) => {
                 let t = self.expr(inner);
                 if !(t.is_numeric() && ty.is_numeric()) && t != Type::Never {
-                    self.err(e.span, format!("cannot cast `{}` to `{}`", t, ty));
+                    let hint = if let Type::Named(n) = ty { crate::suggest::other_type(n) } else { "" };
+                    self.err(e.span, format!("cannot cast `{}` to `{}`{}", t, ty, hint));
                 }
                 ty.clone()
             }
@@ -1513,10 +1516,15 @@ impl<'a> FnCtx<'a> {
                             _ => false,
                         };
                         if !ok {
-                            let shown = declared.map(|t| t.to_string()).unwrap_or_else(|| "non-reference".to_string());
+                            let shown = declared.as_ref().map(|t| t.to_string()).unwrap_or_else(|| "non-reference".to_string());
+                            let hint = match &declared {
+                                Some(Type::Ref(..)) => String::new(),
+                                _ if **inner == Type::Str => format!("; declare the parameter of `{}` as `str`, which is a view already", name),
+                                _ => format!("; write `&{}{}`", if *want_mut { "mut " } else { "" }, expr_source(a)),
+                            };
                             self.err(
                                 a.span,
-                                format!("argument {} of `{}`: expected `{}`, found `{}`", i + 1, name, pt, shown),
+                                format!("argument {} of `{}`: expected `{}`, found `{}`{}", i + 1, name, pt, shown, hint),
                             );
                         }
                     }
@@ -1681,7 +1689,9 @@ impl<'a> FnCtx<'a> {
             "int_to_str" => return self.string_builtin(name, args, span, &[Type::I64], Type::String),
             "format" => {
                 if args.len() != 2 {
-                    self.err(span, "format expects 2 arguments".to_string());
+                    let types: Vec<Type> = args.iter().map(|a| self.place_expr(a)).collect();
+                    let hint = names::format_call(args.first(), &args[args.len().min(1)..], &types[args.len().min(1)..]);
+                    self.err(span, format!("format expects 2 arguments; write `{}`", hint));
                     return Type::String;
                 }
                 let t0 = self.place_expr(&args[0]);
@@ -1690,7 +1700,12 @@ impl<'a> FnCtx<'a> {
                 match t1 {
                     Type::Array(el, _) if matches!(*el, Type::String) => {}
                     Type::Never => {}
-                    other => self.err(args[1].span, format!("format expects an array of String, found `{}`", other)),
+                    other => {
+                        let items: &[Expr] = if let ExprKind::ArrayLit(items) = &args[1].kind { items } else { &args[1..] };
+                        let types: Vec<Type> = items.iter().map(|x| self.place_expr(x)).collect();
+                        let hint = names::format_call(args.first(), items, &types);
+                        self.err(args[1].span, format!("format expects an array of String, found `{}`; write `{}`", other, hint));
+                    }
                 }
                 return Type::String;
             }
@@ -3522,8 +3537,10 @@ pub fn check(
                     errors.push(CheckError {
                         span: c.span,
                         msg: format!(
-                            "constant `{}`: only integer, float, bool and str constants are supported, found `{}`",
-                            c.name, c.ty
+                            "constant `{}`: only integer, float, bool and str constants are supported, found `{}`{}",
+                            c.name,
+                            c.ty,
+                            if let Type::Named(n) = &c.ty { crate::suggest::other_type(n) } else { "" }
                         ),
                     });
                     continue;

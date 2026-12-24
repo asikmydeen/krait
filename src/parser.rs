@@ -125,10 +125,16 @@ impl Parser {
             }
         }
         if self.errors.is_empty() {
-            Ok(Program { doc: self.module_docs.clone(), items })
-        } else {
-            Err(std::mem::take(&mut self.errors))
+            return Ok(Program { doc: self.module_docs.clone(), items });
         }
+        let mut errors = std::mem::take(&mut self.errors);
+        for e in errors.iter_mut().filter(|e| !e.msg.contains("; ")) {
+            let at = self.toks.iter().position(|t| t.span == e.span);
+            if let Some(hint) = at.and_then(|at| crate::suggest::syntax(&self.toks, at, &e.msg)) {
+                e.msg = format!("{}; {}", e.msg, hint);
+            }
+        }
+        Err(errors)
     }
 
     /// Skip tokens until a plausible item boundary so one error does not cascade.
@@ -1445,7 +1451,7 @@ impl Parser {
                     while !self.at(&Tok::Pipe) && !self.at(&Tok::Eof) {
                         let next = self.toks.get(self.pos + 1).map(|t| &t.tok);
                         if matches!(self.peek(), Tok::Ident(_)) && matches!(next, Some(Tok::Comma | Tok::Pipe)) {
-                            let msg = "a closure needs its types; write `|x: i64| -> i64 { return x + 1; }`".to_string();
+                            let msg = "a closure needs its types; write `|x: i64| -> i64 { x + 1 }`".to_string();
                             return Err(ParseError { span: self.peek_span(), msg });
                         }
                         params.push(self.parse_param(&None)?);

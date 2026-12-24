@@ -348,7 +348,9 @@ impl FnCtx<'_> {
         }
         let mismatch = |msg: &str| ["expected `", "cannot compare `", "cannot order `", "cannot apply `"].iter().any(|m| msg.contains(m));
         for err in &mut self.errors[from..] {
-            if places.contains(&err.span) && mismatch(&err.msg) && !err.msg.contains(&note) {
+            // A missing `&` has nothing to do with the type.
+            let missing = err.msg.contains("; write `&");
+            if places.contains(&err.span) && mismatch(&err.msg) && !missing && !err.msg.contains(&note) {
                 err.msg.push_str(&note);
             }
         }

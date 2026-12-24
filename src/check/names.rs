@@ -147,6 +147,15 @@ impl FnCtx<'_> {
         if matches!(method, "unwrap" | "expect") {
             return format!("; leave out the `{}`: the value is `{}` already", method, t);
         }
+        // `sort` of a `Vec<f64>`, when only two other kinds have it.
+        if let Some((base, _)) = t.to_string().split_once('<') {
+            let others = self.decls.keys().filter_map(|n| n.strip_suffix(method)?.strip_suffix("::")).filter(|n| n.starts_with(&format!("{}<", base)));
+            let mut others: Vec<String> = others.map(|n| format!("`{}`", n)).collect();
+            others.sort();
+            if !others.is_empty() {
+                return format!("; only {} {} it", others.join(" and "), if others.len() == 1 { "has" } else { "have" });
+            }
+        }
         // `x.abs()` for `abs(x)`.
         if is_builtin(method) && !method.starts_with("print") {
             let all: Vec<String> = std::iter::once(base).chain(args).map(expr_source).collect();
@@ -162,15 +171,25 @@ impl FnCtx<'_> {
         if places == 0 || values.is_empty() {
             return;
         }
-        let mut shown: Vec<String> = values.iter().zip(&types[1..]).map(|(a, t)| as_text(a, t)).collect();
-        let more = shown.split_off(places.min(shown.len()));
-        if shown.len() < places {
-            shown.push("...".to_string());
-        }
-        let filled = format!("format({:?}, [{}])", text, shown.join(", "));
-        let all: Vec<String> = std::iter::once(filled).chain(values[values.len() - more.len()..].iter().map(expr_source)).collect();
+        let (into, after) = values.split_at(places.min(values.len()));
+        let filled = format_call(args.first(), into, &types[1..]);
+        let all: Vec<String> = std::iter::once(filled).chain(after.iter().map(expr_source)).collect();
         self.err(*span, format!("`{}` prints this as it is, with the `{{}}`, and the values after it; write `{}({})`", name, name, all.join(", ")));
     }
+}
+
+/// The call of `format` that puts `values` into the `template`.
+pub(super) fn format_call(template: Option<&Expr>, values: &[Expr], types: &[Type]) -> String {
+    let mut shown: Vec<String> = values.iter().zip(types).map(|(a, t)| as_text(a, t)).collect();
+    let text = match template.map(|t| &t.kind) {
+        Some(ExprKind::Str(text)) if shown.len() < places(text) => {
+            shown.push("...".to_string());
+            format!("{:?}", text)
+        }
+        Some(_) => template.map(expr_source).unwrap_or_default(),
+        None => "\"{}\"".to_string(),
+    };
+    format!("format({}, [{}])", text, shown.join(", "))
 }
 
 /// How many values `format` puts into a text.

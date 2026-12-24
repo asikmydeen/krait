@@ -12,7 +12,7 @@ krait/
     main.rs             CLI, pipeline driver, diagnostics
     flags.rs            the flags of every command, and what to say about others
     suggest.rs          names close to one that does not exist, and what to write for
-                        names from other languages
+                        names and syntax of other languages
     lexer.rs            tokens
     ast.rs              AST types + free_vars (closure capture analysis)
     parser.rs           recursive-descent parser (+ desugars for loops and let tuples)
@@ -616,8 +616,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   missing, the usage text lists the flags there are, arguments reach the program, and
   `krait run` says why it interprets.
 - **`tests/names_test.py`**: the signatures of the builtins hold, a wrong name gets the
-  closest ones, a name from another language gets advice that compiles (`ELSEWHERE` in
-  `suggest.rs`), and a collection whose uses disagree gets both places.
+  closest ones, names and syntax of other languages get advice that compiles (`ELSEWHERE`
+  and `syntax` in `suggest.rs`), and a collection whose uses disagree gets both places.
 - **`tests/u64_model.py`**: random arithmetic of `u64` with every kind of integer, against
   Python's exact numbers: the same values and the same traps from both backends, and no
   proof about a check that fails.

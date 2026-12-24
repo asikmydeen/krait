@@ -1110,8 +1110,7 @@ fn emit_as(code: &str, json: bool, file: &str, line: usize, col: usize, phase: &
             json_str(phase),
             json_str(code),
             json_str(msg),
-            // Messages put the suggested fix after a semicolon.
-            msg.split_once("; ").map(|(_, fix)| format!(",\"hint\":{}", json_str(fix))).unwrap_or_default()
+            fix_in(msg).map(|fix| format!(",\"hint\":{}", json_str(fix))).unwrap_or_default()
         );
     } else {
         eprintln!("error[{}]: {}\n  --> {}:{}:{}", code, msg, file, line, col);
@@ -1119,6 +1118,14 @@ fn emit_as(code: &str, json: bool, file: &str, line: usize, col: usize, phase: &
             eprintln!("{}", snippet);
         }
     }
+}
+
+/// The suggested fix, which messages put after a semicolon. One in backticks is code,
+/// as in `[i64; 2]`.
+fn fix_in(msg: &str) -> Option<&str> {
+    let mut ends = msg.match_indices("; ").map(|(at, _)| at);
+    let at = ends.find(|at| msg[..*at].matches('`').count() % 2 == 0)?;
+    Some(&msg[at + 2..])
 }
 
 /// The offending source line with a caret, when the file is readable.
