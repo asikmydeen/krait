@@ -230,7 +230,7 @@ impl Finder {
 /// Adds bounds for every variable there is a guess about, too tight ones as well.
 fn wild(list: &mut Vec<Guess>, seed: i128) {
     let mut names: Vec<String> = list.iter().flat_map(|g| g.terms.iter().map(|t| t.0.clone())).collect();
-    names.extend(["x", "y", "z", "m", "fuel", "__for_i"].map(str::to_string));
+    names.extend(["x", "y", "z", "m", "fuel", "__for_i", "g.len", "k.len", "t.len"].map(str::to_string));
     names.sort();
     names.dedup();
     if list.iter().any(|g| g.constant == seed % 5 && g.terms.len() == 1 && !g.nonzero) {
@@ -518,7 +518,7 @@ fn again<'a>(
     f: &'a FnDecl,
     fns: &'a HashMap<String, &'a FnDecl>,
     checked: &'a Checked,
-    logic: &'a std::collections::HashSet<String>,
+    logic: &'a crate::logic::Logic,
     evidence: &mut dyn Evidence,
 ) -> Option<(Vec<Obligation<'a>>, usize)> {
     let known = crate::proof::Program { fns, consts: &checked.consts, structs: &checked.structs, enums: &checked.enums, logic };
@@ -537,7 +537,7 @@ fn declarations(program: &Program) -> HashMap<String, &FnDecl> {
 /// needs to go through it again.
 pub fn collect(program: &Program, checked: &Checked, root: &str) -> Json {
     let fns = declarations(program);
-    let logic = crate::logic::functions(&fns, &checked.structs, &checked.enums);
+    let logic = crate::logic::logic(&fns, &checked.structs, &checked.enums);
     let mut out = Vec::new();
     for f in functions(program) {
         let Some(analysis) = checked.analysis.get(&f.name) else { continue };
@@ -575,7 +575,7 @@ pub fn verify(program: &Program, checked: &Checked, file: &Json) -> Result<usize
     }
     let entries = file.get("functions").and_then(list).unwrap_or(&[]);
     let fns = declarations(program);
-    let logic = crate::logic::functions(&fns, &checked.structs, &checked.enums);
+    let logic = crate::logic::logic(&fns, &checked.structs, &checked.enums);
     let (mut held, mut wrong, mut used) = (0, Vec::new(), 0);
     for f in functions(program) {
         let entry = entries.iter().find(|e| e.get("function").and_then(Json::as_str) == Some(&f.name));

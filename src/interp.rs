@@ -1311,7 +1311,10 @@ impl<'a> Interp<'a> {
                     Some(decl) => self.call_decl(decl, vals, e.span)?,
                     None => {
                         coerce_str_args(name, &mut vals);
-                        self.call_or_builtin(name, vals, e.span)?
+                        self.call_or_builtin(name, vals, e.span).map_err(|err| match err.kind {
+                            ErrorKind::Bounds => self.missed(e, ErrorKind::Bounds, err.msg),
+                            _ => err,
+                        })?
                     }
                 };
                 if !writeback.is_empty() {
@@ -1744,7 +1747,7 @@ impl<'a> Interp<'a> {
                 if n < 0 {
                     return Err(self.err(span, ErrorKind::Bounds, format!("negative buffer length {}", n)));
                 }
-                if n > 100_000_000 {
+                if n > 4_294_967_296 {
                     return Err(self.err(span, ErrorKind::Bounds, format!("buffer of {} elements is too large", n)));
                 }
                 Ok(Value::Buffer(Rc::new(RefCell::new(vec![seed.clone(); n as usize]))))

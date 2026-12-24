@@ -3705,7 +3705,7 @@ pub fn check(
     let refinements: HashMap<String, usize> = fn_decls.values()
         .filter(|f| !f.refined_params.is_empty())
         .map(|f| (f.name.clone(), f.refined_params.len())).collect();
-    let logic = crate::logic::functions(&fn_decls, &checked.structs, &checked.enums);
+    let logic = crate::logic::logic(&fn_decls, &checked.structs, &checked.enums);
 
     for item in &program.items {
         if let Item::Fn(f) = item {

@@ -45,18 +45,39 @@ pub fn payload<'t>(name: &str, enums: &'t Enums) -> Option<&'t [Type]> {
     enums.get(en)?.iter().find(|(n, _)| n == v).map(|(_, p)| p.as_slice())
 }
 
-/// The functions that can be unfolded, of those that contracts, invariants and
-/// asserts speak of, and what those call. Empty for most programs.
-pub fn functions(fns: &Fns, structs: &Structs, enums: &Enums) -> HashSet<String> {
-    let mut todo: Vec<String> = Vec::new();
+/// What contracts, invariants and asserts speak of besides numbers.
+#[derive(Default)]
+pub struct Logic {
+    /// The functions that can be unfolded, of those in claims, and what those call.
+    /// Empty for most programs.
+    pub functions: HashSet<String>,
+    /// Whether to follow structs, enums and tuples: a claim names one of the functions,
+    /// or a field.
+    pub data: bool,
+}
+
+fn names_field(e: &Expr) -> bool {
+    matches!(e.kind, E::Field(..)) || e.children().into_iter().any(names_field)
+}
+
+/// Goes through all that a program claims.
+pub fn logic(fns: &Fns, structs: &Structs, enums: &Enums) -> Logic {
+    let mut claims: Vec<&Expr> = Vec::new();
     for f in fns.values() {
-        f.requires.iter().chain(&f.ensures).for_each(|e| calls(e, &mut todo));
+        claims.extend(f.requires.iter().chain(&f.ensures));
         crate::proof::each_stmt(&f.body, &mut |s| match &s.kind {
-            S::While { invariants, .. } => invariants.iter().for_each(|e| calls(e, &mut todo)),
-            S::Expr(Expr { kind: E::Call(n, args), .. }) if n == "assert" => args.iter().for_each(|e| calls(e, &mut todo)),
+            S::While { invariants, .. } => claims.extend(invariants),
+            S::Expr(Expr { kind: E::Call(n, args), .. }) if n == "assert" => claims.extend(args),
             _ => {}
         });
     }
+    let mut todo = Vec::new();
+    claims.iter().for_each(|e| calls(e, &mut todo));
+    let functions = functions(todo, fns, structs, enums);
+    Logic { data: !functions.is_empty() || claims.into_iter().any(names_field), functions }
+}
+
+fn functions(mut todo: Vec<String>, fns: &Fns, structs: &Structs, enums: &Enums) -> HashSet<String> {
     let plain = |t: &Type| is_plain(if let Type::Ref(x, false) = t { x } else { t }, structs, enums);
     let mut graph: HashMap<String, HashSet<String>> = HashMap::new();
     while let Some(n) = todo.pop() {

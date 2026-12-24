@@ -45,12 +45,12 @@ What is not proved is checked in every run. Loop invariants and `where` have to 
     krait audit f.kr                         lists such places and effects
     krait proofs f.kr                        the facts each proof rests on
 
-- The prover knows ranges, linear facts (`low <= high`, `i < n`), and what the `ensures` of a
-  call says without `||`. It does not know products of variables, elements of an array or
-  `Vec`, or that an index into a `Vec` or `Buffer` is below its length. So a contract can bound
-  a position or a count, not say "the largest element".
+- The prover knows ranges, linear facts (`low <= high`, `i < n`), the length of a `Buffer` or
+  text in a variable (`i < buffer_len(b)`), and what the `ensures` of a call says without `||`.
+  It does not know products of variables, or elements: a contract can bound a position or a
+  count, not say "the largest element".
 - `--no-traps` looks at all that a file uses, std too, and no `Vec` or `Map` passes: put
-  functions over numbers and arrays in their own file.
+  functions over numbers, arrays, buffers and text in their own file.
 - Only `while` takes an `invariant`. One can get lost after an `if`: end its block with `continue;`.
 - Take a length as `let n = len(v);`, known to be 0 or more, unlike `v.len()`.
 - `assert(c, "text")` is proved the same way, and helps later proofs.

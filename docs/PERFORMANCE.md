@@ -51,7 +51,9 @@ range analysis (`src/range.rs`) removes the checks it can prove unnecessary:
 
 - **Bounds-check elimination**: if an index's interval lies inside the array's
   static length, no bounds check is emitted. `tests/pass/bounds.kr` compiles to
-  zero bounds checks; an unprovable index keeps its check.
+  zero bounds checks; an unprovable index keeps its check. An index into a `Buffer` or
+  a text goes without when it is proved to be below the length. A `requires` helps
+  there: it is checked once per call, and no longer in the loop.
 - **Overflow-check elimination**: if an arithmetic operation's result interval is
   exact and bounded, plain C arithmetic is emitted instead of the checked
   helper. `tests/pass/checked_arith.kr` compiles to zero overflow or bounds

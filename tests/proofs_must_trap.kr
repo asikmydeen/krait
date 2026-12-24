@@ -35,6 +35,10 @@ fn abs(a: i64) -> i64 {
     a - 100
 }
 
+fn len(b: &Buffer<i64>) -> i64 {
+    9
+}
+
 fn test_write_before_read_in_one_expression() {
     let a = arr();
     let mut i = 1;
@@ -277,9 +281,218 @@ fn test_product() {
 
 fn test_last_round() {
     let a = arr();
-    for i in 0..=len(a) {
+    for i in 0..=4 {
         println(a[i]);
     }
+}
+
+fn shrink(b: &mut Buffer<i64>) {
+    b = buffer_filled(1, 0);
+}
+
+fn five() -> Buffer<i64> {
+    buffer_filled(5, 7)
+}
+
+fn test_buffer_replaced() {
+    let mut b = five();
+    let i = 4;
+    println(buffer_get(b, i));
+    b = buffer_filled(v(2), 1);
+    println(buffer_get(b, i));
+}
+
+fn test_buffer_replaced_by_call() {
+    let mut b = five();
+    let i = buffer_len(b) - 1;
+    shrink(&mut b);
+    println(buffer_get(b, i));
+}
+
+fn use_buffer(b: &mut Buffer<i64>) -> i64 {
+    if buffer_len(b) < 4 {
+        return 0;
+    }
+    shrink(b);
+    buffer_get(b, 3)
+}
+
+fn test_buffer_handed_on() {
+    let mut b = five();
+    println(use_buffer(&mut b));
+}
+
+fn test_buffer_kept_reference() {
+    let mut b = five();
+    let r = &mut b;
+    r = buffer_filled(1, 0);
+    println(buffer_get(b, 3));
+}
+
+fn test_buffer_given_to_closure() {
+    let mut b = five();
+    let f = |r: &mut Buffer<i64>| {
+        r = buffer_filled(1, 0);
+    };
+    f(&mut b);
+    println(buffer_get(b, 3));
+}
+
+fn test_buffer_replaced_in_loop() {
+    let mut b = five();
+    for i in 0..3 {
+        println(buffer_get(b, 4 - i));
+        b = buffer_filled(v(2), 0);
+    }
+}
+
+fn test_buffer_replaced_in_one_branch() {
+    let mut b = five();
+    if v(1) == 1 {
+        b = buffer_filled(1, 0);
+    }
+    println(buffer_get(b, 3));
+}
+
+fn test_buffer_replaced_before_read() {
+    let mut b = five();
+    println({
+        shrink(&mut b);
+        1
+    } + buffer_get(b, 3));
+}
+
+fn test_other_buffer() {
+    let b = five();
+    let i = buffer_len(b) - 1;
+    {
+        let b: Buffer<i64> = buffer_filled(9, 0);
+        println(buffer_get(b, 8));
+    }
+    let short: Buffer<i64> = buffer_filled(2, 0);
+    println(buffer_get(short, i));
+}
+
+struct Holder {
+    data: Buffer<i64>,
+}
+
+fn test_buffer_in_field() {
+    let mut h = Holder { data: five() };
+    let i = buffer_len(h.data) - 1;
+    println(buffer_get(h.data, i));
+    h.data = buffer_filled(1, 0);
+    println(buffer_get(h.data, i));
+}
+
+fn test_buffer_last_round() {
+    let b = five();
+    for i in 0..=buffer_len(b) {
+        println(buffer_get(b, i));
+    }
+}
+
+fn test_program_len() {
+    let b: Buffer<i64> = buffer_filled(5, 7);
+    println(buffer_get(b, len(&b) - 1));
+}
+
+fn test_buffer_below() {
+    let b = five();
+    let i = v(-1);
+    if i < buffer_len(b) {
+        buffer_set(b, i, 3);
+    }
+}
+
+fn test_buffer_of_negative_length() {
+    let b: Buffer<i64> = buffer_filled(v(-1), 0);
+    println(buffer_len(b));
+}
+
+fn test_buffer_too_long() {
+    let b: Buffer<u8> = buffer_filled(v(4294967297), 0);
+    println(buffer_len(b));
+}
+
+fn test_text_end() {
+    let t = "abc";
+    let i = v(3);
+    if i <= str_len(t) {
+        println(str_byte(t, i));
+    }
+}
+
+fn test_text_last_round() {
+    for i in 0..4 {
+        println(str_byte("abc", i));
+    }
+}
+
+fn test_text_counts_bytes() {
+    println(str_byte("é", 1), str_byte("é", v(2)));
+}
+
+fn test_text_has_more_bytes_than_letters() {
+    assert(str_len("é") == 1, "it has two");
+}
+
+fn test_text_replaced() {
+    let mut t = str_from("hello");
+    let i = str_len(t) - 1;
+    println(str_byte(t, i));
+    t = str_slice(t, 0, 2);
+    println(str_byte(t, i));
+}
+
+fn cut(t: &mut String) {
+    t = str_from("x");
+}
+
+fn test_text_replaced_by_call() {
+    let mut t = str_from("hello");
+    cut(&mut t);
+    println(str_byte(t, 1));
+}
+
+fn test_text_longer() {
+    let mut t = str_from("hello");
+    let n = str_len(t);
+    str_push(t, "!");
+    assert(str_len(t) == n, "it grew");
+}
+
+fn check_end(b: &mut Buffer<i64>) -> i64
+    ensures { result < buffer_len(b) }
+{
+    let n = buffer_len(b) - 1;
+    shrink(b);
+    n
+}
+
+fn test_ensures_sees_the_new_buffer() {
+    let mut b = five();
+    println(check_end(&mut b));
+}
+
+fn index_in_ensures(b: &Buffer<i64>, i: i64) -> i64
+    ensures { buffer_get(b, i) >= 0 }
+{
+    i
+}
+
+fn test_index_in_ensures() {
+    println(index_in_ensures(&five(), v(5)));
+}
+
+fn sum_in_ensures(n: i64) -> i64
+    ensures { result + 1 > n }
+{
+    n
+}
+
+fn test_sum_in_ensures() {
+    println(sum_in_ensures(v(9223372036854775807)));
 }
 
 fn main() {}

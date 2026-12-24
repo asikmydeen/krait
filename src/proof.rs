@@ -17,6 +17,8 @@
 //!   new symbols. A fact about them is kept only if it is proved on every way in.
 //! - A variable that something else may write (a `&mut` kept in another variable,
 //!   a closure) is a new symbol each time it is read.
+//! - Text and buffers are known by their length. No value of these ever gets longer or
+//!   shorter: what appends to a `String` gives a variable another value.
 //! - A value of an enum, struct or tuple is a term: a variant with its fields, or some
 //!   value. `match` finds out more about one of the second kind.
 //! - A call of a function that `logic.rs` accepts stands for the value that its
@@ -35,6 +37,12 @@ pub type Sym = usize;
 /// No text or buffer has more elements: processes do not have more memory to
 /// address. `krait_span` refuses a longer one from outside.
 pub const LONGEST: i128 = 1 << 47;
+
+/// The most elements `buffer_filled` makes.
+pub const LARGEST_BUFFER: i128 = 1 << 32;
+
+/// What a guess calls the length of the text or buffer `name`: `name.len`.
+pub const LENGTH: &str = ".len";
 
 /// `constant + sum of factor * symbol`, by ascending symbol, without zero factors.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -354,7 +362,9 @@ pub struct Obligation<'a> {
 enum Val {
     Int(Lin),
     Bool(Claim),
-    /// Only while `Program::logic` names functions.
+    /// Text or a buffer with this many bytes or elements.
+    Sized(Lin),
+    /// Only while `Program::logic` says so.
     Data(Rc<Data>),
     Other,
 }
@@ -406,8 +416,8 @@ pub struct Program<'a> {
     pub consts: &'a HashMap<String, (Type, ConstValue)>,
     pub structs: &'a HashMap<String, Vec<(String, Type)>>,
     pub enums: &'a HashMap<String, Vec<(String, Vec<Type>)>>,
-    /// The functions whose definitions can be used, see `logic.rs`.
-    pub logic: &'a std::collections::HashSet<String>,
+    /// The functions whose definitions can be used, and whether fields matter.
+    pub logic: &'a crate::logic::Logic,
 }
 
 struct Kernel<'a, 'e> {
@@ -434,6 +444,8 @@ struct Kernel<'a, 'e> {
     consts: usize,
     /// Inside a contract clause, which makes no obligations.
     clause: bool,
+    /// But the function evaluates this one, so its arithmetic and indexes do.
+    evaluated: bool,
     /// How many callees' contracts the current one is inside of.
     inside: usize,
     /// What is read also runs, so what follows can rely on it not having trapped.
@@ -491,6 +503,7 @@ pub fn check<'a>(
             gives: Vec::new(),
             consts: 0,
             clause: false,
+            evaluated: false,
             inside: 0,
             runs: true,
             ends: true,
@@ -526,6 +539,12 @@ fn number(t: &Type) -> Option<&Type> {
         t if t.is_integer() => Some(t),
         _ => None,
     }
+}
+
+/// Text or a buffer, or a reference to one.
+pub fn is_sized(t: &Type) -> bool {
+    let t = if let Type::Ref(x, _) = t { x } else { t };
+    matches!(t, Type::Str | Type::String) || matches!(t, Type::App(n, _) if n == "Buffer")
 }
 
 fn type_range(t: &Type) -> (i128, i128) {
@@ -625,6 +644,7 @@ impl<'a> Kernel<'a, '_> {
                 let (lo, hi) = type_range(t);
                 Val::Int(self.fresh(name, lo, hi))
             }
+            None if ty.is_some_and(is_sized) => Val::Sized(self.fresh(&format!("{}{}", name, LENGTH), 0, LONGEST)),
             None => ty.and_then(|t| self.unknown(name, t)).unwrap_or(Val::Other),
         }
     }
@@ -640,6 +660,7 @@ impl<'a> Kernel<'a, '_> {
         match (val, ty) {
             (Some(Val::Int(l)), Some(t)) if number(t).is_some() => Val::Int(l),
             (Some(Val::Bool(c)), Some(Type::Bool)) => Val::Bool(c),
+            (Some(Val::Sized(l)), Some(t)) if is_sized(t) => Val::Sized(l),
             (Some(Val::Data(d)), Some(t)) if self.plain(t) => Val::Data(d),
             _ => self.any(name, ty),
         }
@@ -772,7 +793,8 @@ impl<'a> Kernel<'a, '_> {
 
     /// Records an obligation, or one more way to reach it.
     fn oblige(&mut self, kind: Kind, place: (usize, usize), at: &'a Expr, claim: Claim) {
-        if self.clause {
+        let evaluated = self.evaluated && self.inside == 0 && matches!(kind, Kind::Arithmetic | Kind::Bounds);
+        if self.clause && !evaluated {
             return;
         }
         let mut proof = self.proved(&claim);
@@ -795,7 +817,9 @@ impl<'a> Kernel<'a, '_> {
     fn oblige_clause(&mut self, kind: Kind, place: (usize, usize), c: &'a Expr) {
         let (facts, dead) = (self.facts.len(), self.dead);
         let ends = std::mem::replace(&mut self.ends, kind != Kind::Invariant);
+        self.evaluated = kind == Kind::Ensures;
         let claim = self.clause(c, false);
+        self.evaluated = false;
         self.ends = ends;
         self.oblige(kind, place, c, claim);
         self.facts.truncate(facts);
@@ -891,6 +915,7 @@ impl<'a> Kernel<'a, '_> {
             ExprKind::Int(n) => Val::Int(Lin::int((*n).into())),
             ExprKind::Big(n) => Val::Int(Lin::int((*n).into())),
             ExprKind::Bool(b) => Val::Bool(if *b { Claim::All(Vec::new()) } else { Claim::Any(Vec::new()) }),
+            ExprKind::Str(s) => Val::Sized(Lin::int(s.len() as i128)),
             ExprKind::Var(n) => match self.made(n, Vec::new()) {
                 Some(v) => v,
                 None => self.read(n),
@@ -1176,7 +1201,30 @@ impl<'a> Kernel<'a, '_> {
     fn call(&mut self, name: &str, args: &'a [Expr], vals: Vec<Val>, e: &'a Expr) -> Val {
         // The program may have a function of the same name as a builtin.
         let builtin = if self.program.fns.contains_key(name) { "" } else { name };
+        if let ("buffer_get" | "buffer_set" | "str_byte", [of, i, ..]) = (builtin, vals.as_slice()) {
+            let inside = match (of, i) {
+                (Val::Sized(n), Val::Int(i)) => {
+                    let ends = [Claim::at_most(&Lin::int(0), i), Claim::below(i, n)];
+                    ends.into_iter().collect::<Option<_>>().map_or(Claim::Unknown, Claim::All)
+                }
+                _ => Claim::Unknown,
+            };
+            self.oblige(Kind::Bounds, (e as *const Expr as usize, 0), e, inside.clone());
+            if self.runs {
+                self.assume(&inside, "index", e.span);
+            }
+        }
         match (builtin, args, vals.as_slice()) {
+            ("len" | "buffer_len" | "str_len", [_], [Val::Sized(n)]) => return Val::Int(n.clone()),
+            ("buffer_filled", [_, _], [Val::Int(n), _]) => {
+                let fits = Claim::within(n, 0, LARGEST_BUFFER).unwrap_or(Claim::Unknown);
+                self.oblige(Kind::Bounds, (e as *const Expr as usize, 0), e, fits.clone());
+                if !self.runs {
+                    return Val::Other;
+                }
+                self.assume(&fits, "buffer_filled", e.span);
+                return Val::Sized(n.clone());
+            }
             ("len", [a], _) => {
                 return match self.type_of(a) {
                     Some(Type::Array(_, n)) => Val::Int(Lin::int(n as i128)),
@@ -1343,8 +1391,10 @@ impl<'a> Kernel<'a, '_> {
     fn guessed(&self, g: &Guess) -> Option<Claim> {
         let mut l = Lin::int(g.constant);
         for (n, k) in &g.terms {
-            match &self.env[self.find(n)?] {
-                Binding { val: Val::Int(v), owned: true, .. } => l = l.plus(*k, v)?,
+            let of = n.strip_suffix(LENGTH);
+            match (&self.env[self.find(of.unwrap_or(n))?], of) {
+                (Binding { val: Val::Int(v), owned: true, .. }, None) => l = l.plus(*k, v)?,
+                (Binding { val: Val::Sized(v), owned: true, .. }, Some(_)) => l = l.plus(*k, v)?,
                 _ => return None,
             }
         }
@@ -1761,7 +1811,7 @@ impl<'a> Kernel<'a, '_> {
     /// Whether values of the type are followed: none are when no contract could use it.
     fn plain(&self, t: &Type) -> bool {
         let t = if let Type::Ref(x, _) = t { x } else { t };
-        !self.program.logic.is_empty()
+        self.program.logic.data
             && matches!(t, Type::Named(_) | Type::Tuple(_))
             && crate::logic::is_plain(t, self.program.structs, self.program.enums)
     }
@@ -1769,7 +1819,7 @@ impl<'a> Kernel<'a, '_> {
     /// Any value of a type that is no number.
     fn unknown(&mut self, name: &str, t: &Type) -> Option<Val> {
         let t = if let Type::Ref(x, _) = t { x } else { t };
-        if *t == Type::Bool && !self.program.logic.is_empty() {
+        if *t == Type::Bool && self.program.logic.data {
             let l = Lin::int(1).plus(-1, &self.fresh(name, 0, 1))?;
             return Some(Val::Bool(Claim::AtMost(l)));
         }
@@ -1915,7 +1965,7 @@ impl<'a> Kernel<'a, '_> {
 
     /// The value of a call, when the function is one whose definition can be used.
     fn logical(&mut self, f: &'a FnDecl, vals: &[Val]) -> Option<(usize, Val)> {
-        if !self.program.logic.contains(&f.name) || f.params.len() != vals.len() {
+        if !self.program.logic.functions.contains(&f.name) || f.params.len() != vals.len() {
             return None;
         }
         let list = f.params.iter().zip(vals);
@@ -1984,7 +2034,7 @@ impl<'a> Kernel<'a, '_> {
 
     /// `r`, computed by the program, is what `name` gives.
     fn same_as(&mut self, name: &str, args: &[&Lin], r: &Lin, span: Span) {
-        if self.program.logic.is_empty() {
+        if self.program.logic.functions.is_empty() {
             return;
         }
         let args = args.iter().map(|l| Val::Int((*l).clone())).collect();

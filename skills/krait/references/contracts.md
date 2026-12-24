@@ -9,10 +9,11 @@ compile error where that can be seen, and else a run-time error.
 
 ## What the prover does
 
-It follows ranges of integers and linear facts such as `lo <= hi`. It does not
-know what is in a `Vec`, or that an index into a `Vec` or `Buffer` is below its length, and
-learns about most calls only what the callee's `ensures` says. Pure functions over enums and structs are followed into their definition, see
-"What a tree contains". If `z3` is installed it is asked about the rest.
+It follows ranges of integers, linear facts such as `lo <= hi`, and the length of an array,
+or of a `Buffer` or text in a variable. It does not know what is in a `Vec`, or that an
+index into one is below its length, and learns about most calls only what the callee's
+`ensures` says. Pure functions over enums and structs are followed into their definition,
+see "What a tree contains". If `z3` is installed it is asked about the rest.
 
 `krait proofs f.kr` shows what each proof rests on, down to index and overflow checks
 that are left out. If something you expect to be proved is `[unproved]`, look at which
@@ -120,10 +121,44 @@ fn main() {
 `krait check f.kr --no-traps` names each place left. Usually one of these removes it:
 
 - Arithmetic that may overflow: bound the inputs with `requires`.
-- An index into an array: loop with `for i in 0..len(a)`. One into a `Vec` or `Buffer`
-  always stays checked, so a program that uses them does not pass.
+- An index into an array, a `Buffer` or a text: compare it with the length, or loop with
+  `for i in 0..len(a)`. One into a `Vec` always stays checked, so a program that uses one
+  does not pass.
 - A division: `requires { b > 0 }`, or test for zero first.
 - A call: the caller has to establish the callee's `requires`.
+
+```krait proved
+struct Bytes { data: Buffer<u8>, len: i64 }
+
+fn sum(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+{
+    let mut total = 0;
+    for i in from..to { total += buffer_get(b, i) as i64; }
+    total
+}
+
+fn sum_all(s: &Bytes) -> i64 {
+    let b = s.data;    // nothing is known about the length of a field, so name it first
+    sum(&b, 0, buffer_len(b))
+}
+
+/// Where the first `:` is, or -1.
+fn colon(line: str) -> i64
+    ensures { result >= -1 && result < str_len(line) }
+{
+    let mut i = 0;
+    while i < str_len(line) {
+        if str_byte(line, i) == 58 { return i; }
+        i += 1;
+    }
+    -1
+}
+
+fn main() {
+    println(sum_all(&Bytes { data: buffer_filled(4, 9), len: 4 }), colon("Host: x"));
+}
+```
 
 `test_*` functions count too: put them in a file of their own. Running out of memory or
 stack is not covered.

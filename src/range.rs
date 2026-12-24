@@ -521,7 +521,7 @@ impl State {
     fn forget_relations(&mut self, name: &str) {
         self.le_facts.retain(|(a, b)| a != name && b != name);
         self.lt_facts.retain(|(a, b)| a != name && b != name);
-        self.linear_facts.retain(|c| !c.coeffs.contains_key(name));
+        self.linear_facts.retain(|c| !c.coeffs.keys().any(|n| n == name || length_owner(n) == Some(name)));
     }
 
     /// Assignment (`let` or `x = e`): the old value and every fact about it
@@ -687,6 +687,27 @@ impl State {
     }
 }
 
+/// The variable whose length is called `n`.
+fn length_owner(n: &str) -> Option<&str> {
+    n.strip_suffix(crate::proof::LENGTH)
+}
+
+/// The name for the length that `e` reads, when it is of text or a buffer in a variable
+/// that nothing else writes.
+fn length_name(e: &Expr, st: &State) -> Option<String> {
+    let ExprKind::Call(f, args) = &e.kind else { return None };
+    if !matches!(f.as_str(), "len" | "buffer_len" | "str_len") || args.len() != 1 || !st.builtin(f) {
+        return None;
+    }
+    name_of_sized(&args[0], st)
+}
+
+fn name_of_sized(e: &Expr, st: &State) -> Option<String> {
+    let e = if let ExprKind::Borrow(x, false) = &e.kind { x } else { e };
+    let n = name_of(e)?;
+    (st.types.get(n).is_some_and(crate::proof::is_sized) && !st.untracked.contains(n)).then(|| format!("{}{}", n, crate::proof::LENGTH))
+}
+
 /// An interval as facts about `name`.
 fn bounds(name: &str, i: Interval, out: &mut Vec<Guess>) {
     if let Bound::Int(lo) = i.lo {
@@ -762,6 +783,8 @@ struct Ctx<'a> {
     guesses: HashMap<(usize, bool), Vec<Guess>>,
     /// For each `x += e`, by address: what `e` can be.
     added: HashMap<usize, Interval>,
+    /// For each `x = e`, by address: what `e` can be.
+    assigned: HashMap<usize, Interval>,
     /// One entry per enclosing loop.
     loops: Vec<LoopExits>,
     /// One entry per enclosing `ExprKind::Value`: what its branches gave.
@@ -859,6 +882,7 @@ pub fn analyze(
         call_obligations: Vec::new(),
         guesses: HashMap::new(),
         added: HashMap::new(),
+        assigned: HashMap::new(),
         loops: Vec::new(),
         gives: Vec::new(),
         locals,
@@ -969,6 +993,7 @@ impl Analyzer {
             // An element holds what its type can.
             ExprKind::Index(..) => type_of_expr(e, st).filter(|t| t.is_integer()).map(|t| Interval::of_type(&t)),
             ExprKind::Call(name, args) if st.builtin(name) => match (name.as_str(), args.len()) {
+                ("len", 1) if length_name(e, st).is_some() => Some(Interval { lo: Bound::Int(0), hi: Bound::Int(crate::proof::LONGEST as i64) }),
                 ("len", 1) => {
                     if let Some(Type::Array(_, n)) = type_of_expr(&args[0], st) {
                         Some(Interval::singleton(n as i128))
@@ -1352,6 +1377,7 @@ impl Analyzer {
         if writes.is_empty() {
             self.visit_nested(e, st, ctx);
             self.check_calls(e, st, ctx);
+            self.used_indexes(e, st);
             if let ExprKind::Call(name, args) = &e.kind {
                 if name == "assert" && args.len() == 2 && st.builtin(name) {
                     self.refine(st, &args[0], true);
@@ -1403,6 +1429,52 @@ impl Analyzer {
             _ => {
                 for x in e.children() {
                     self.visit_nested(x, st, ctx);
+                }
+            }
+        }
+    }
+
+    /// An index that `e` has used is inside, or the program has ended.
+    fn used_indexes(&self, e: &Expr, st: &mut State) {
+        match &e.kind {
+            ExprKind::Closure(_) | ExprKind::Value(_) => return,
+            // The right side may not have run.
+            ExprKind::Binary(BinOp::And | BinOp::Or, a, _) => return self.used_indexes(a, st),
+            _ => {}
+        }
+        for x in e.children() {
+            self.used_indexes(x, st);
+        }
+        let ExprKind::Call(f, args) = &e.kind else { return };
+        let ("buffer_get" | "str_byte", [of, i]) = (f.as_str(), args.as_slice()) else { return };
+        let (true, Some(of), Some(l)) = (st.builtin(f), name_of_sized(of, st), lin_from_expr(i, st)) else { return };
+        let mut below = l.add(&Lin::var(&of).neg());
+        below.constant += 1;
+        if st.linear_facts.len() < 32 && !st.linear_facts.contains(&below) {
+            st.linear_facts.push(below);
+        }
+        refine_var(st, i, |iv| Interval::meet(iv, Interval { lo: Bound::Int(0), hi: Bound::Int(crate::proof::LONGEST as i64) }));
+    }
+
+    /// What every round of a loop leaves in a variable that it only writes by
+    /// assignments: a value from before the loop, or one that was assigned.
+    fn assigned_ranges(&self, body: &Block, writes: &[String], st: &State, ctx: &Ctx, out: &mut Vec<Guess>) {
+        let mut other = Vec::new();
+        let mut ranges: HashMap<&str, Interval> = HashMap::new();
+        for_each_stmt(body, &mut |s| {
+            for e in stmt_exprs(s) {
+                collect_writes_expr(e, &ctx.mut_params, &mut other);
+            }
+            if let StmtKind::Assign { target: Expr { kind: ExprKind::Var(n), .. }, .. } = &s.kind {
+                let iv = ctx.assigned.get(&(s as *const Stmt as usize)).copied().unwrap_or(TOP);
+                let range = ranges.entry(n).or_insert_with(|| st.get(n));
+                *range = Interval::join(*range, iv);
+            }
+        });
+        for n in writes {
+            if let (Some(iv), Some(t), false) = (ranges.remove(n.as_str()), st.int_type(n), other.contains(n)) {
+                if !Interval::subset(Interval::of_type(t), iv) {
+                    bounds(n, iv, out);
                 }
             }
         }
@@ -1522,6 +1594,7 @@ impl Analyzer {
                             let by = self.eval(e, &st).unwrap_or(TOP);
                             ctx.added.insert(s as *const Stmt as usize, if minus { Interval::neg(by) } else { by });
                         }
+                        ctx.assigned.insert(s as *const Stmt as usize, iv);
                         let known = st.after_assignment(n, value);
                         st.assign(n, iv);
                         st.add_linear(n, known);
@@ -1595,8 +1668,23 @@ impl Analyzer {
                         },
                     );
                 }
+                // The same for what is known of it and other variables, as in `i >= from`.
+                for l in &st.linear_facts {
+                    let mut written = l.coeffs.iter().filter(|(n, _)| writes.contains(n)).peekable();
+                    let safe = |(n, k): (&String, &i128)| counters.iter().any(|(c, up)| c == n && *up == (*k < 0));
+                    if written.peek().is_some() && written.all(safe) && !head.linear_facts.contains(l) {
+                        head.linear_facts.push(l.clone());
+                    }
+                }
                 let mut list = self.bound_counters(cond, body, &counters, &st, &mut head);
                 list.extend(head.guesses(&writes));
+                // An index that was inside before may be so again after each round.
+                for l in st.linear_facts.iter().filter(|l| l.coeffs.keys().any(|n| length_owner(n).is_some())) {
+                    if l.coeffs.keys().any(|n| writes.contains(n) && st.tracked(n)) {
+                        let terms = l.coeffs.iter().map(|(n, k)| (n.clone(), *k)).collect();
+                        list.push(Guess { terms, constant: l.constant, nonzero: false });
+                    }
+                }
                 for inv in invariants {
                     self.refine(&mut head, inv, true);
                 }
@@ -1617,6 +1705,13 @@ impl Analyzer {
                     }
                 }
                 list.extend(sums.into_iter().map(|(g, _)| g));
+                self.assigned_ranges(body, &writes, &st, ctx, &mut list);
+                // What starts on one side of 0 mostly stays there.
+                for n in writes.iter().filter(|n| st.tracked(n) && head.get(n).lo != Bound::Int(0)) {
+                    if matches!((st.get(n).lo, head.get(n).lo), (Bound::Int(0..), Bound::NegInf | Bound::Int(i64::MIN..=-1))) {
+                        list.push(Guess { terms: vec![(n.clone(), -1)], constant: 0, nonzero: false });
+                    }
+                }
                 ctx.guesses.insert((s as *const Stmt as usize, true), list);
 
                 for inv in invariants {
@@ -2257,7 +2352,7 @@ fn lin_from_expr(e: &Expr, st: &State) -> Option<Lin> {
         }
         ExprKind::Borrow(inner, _) | ExprKind::Check(inner, _) => lin_from_expr(inner, st),
         ExprKind::Cast(inner, ty) if cast_keeps_value(inner, ty, st) => lin_from_expr(inner, st),
-        _ => None,
+        _ => length_name(e, st).map(|n| Lin::var(&n)),
     }
 }
 

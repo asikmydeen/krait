@@ -123,9 +123,9 @@ What the analysis is used for:
   callee's precondition is evaluated in the caller's abstract state with the
   parameters bound to the arguments' intervals. Reported as a `caller -> callee`
   obligation; a precondition that is provably false is a compile error.
-- **Check elimination**: an index into an array, or integer arithmetic, is emitted
-  without its check when `src/proof.rs` accepts a proof that it cannot fail. SMT
-  answers do not count here.
+- **Check elimination**: an index into an array, a `Buffer` or a text, or integer
+  arithmetic, is emitted without its check when `src/proof.rs` accepts a proof that it
+  cannot fail. SMT answers do not count here.
 
 When intervals cannot decide a comparison, a small linear-arithmetic prover is
 consulted. It encodes the state's interval bounds and `a <= b` facts as linear

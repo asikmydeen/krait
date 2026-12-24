@@ -744,12 +744,14 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
     );
     s.push_str(CALLS);
     s.push_str(
-        "static void* krait_hdr_alloc(int64_t bytes) {\n\
-         \x20   krait_hdr* h = (krait_hdr*)krait_malloc(sizeof(krait_hdr) + (size_t)bytes);\n\
+        "static void* krait_hdr_new(krait_hdr* h) {\n\
          \x20   if (!h) krait_no_memory();\n\
          \x20   h->rc = 1;\n\
          \x20   return (void*)(h + 1);\n\
          }\n\
+         static void* krait_hdr_alloc(int64_t bytes) { return krait_hdr_new((krait_hdr*)krait_malloc(sizeof(krait_hdr) + (size_t)bytes)); }\n\
+         /* Pages that nobody writes to are never touched. */\n\
+         static void* krait_hdr_zeros(int64_t bytes) { return krait_hdr_new((krait_hdr*)krait_calloc(sizeof(krait_hdr) + (size_t)bytes)); }\n\
          static void* krait_hdr_clone(void* data) {\n\
          \x20   if (data) KRAIT_RC_INC((krait_hdr*)data - 1);\n\
          \x20   return data;\n\
@@ -811,24 +813,35 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
          \x20   snprintf(text, sizeof text, \"assertion failed: %.*s\", (int)(msg.len > 1000 ? 1000 : msg.len), msg.ptr);\n\
          \x20   krait_fail(\"contract\", fn, text, line);\n\
          }\n\
-         static int64_t krait_shift(int64_t n, const char* fn, int line) {\n\
-         \x20   if (__builtin_expect(n < 0 || n > 63, 0)) {\n\
-         \x20       char msg[80];\n\
-         \x20       snprintf(msg, sizeof msg, \"shift amount %lld is outside 0..=63\", (long long)n);\n\
-         \x20       krait_fail(\"overflow\", fn, msg, line);\n\
-         \x20   }\n\
+         /* What a check does when it fails stays out of the function that has the check, which\n\
+         \x20  is then small enough to be inlined. `form` prints the index and the length. */\n\
+         __attribute__((noreturn, noinline, cold)) static void krait_outside(const char* form, int64_t i, int64_t n, const char* fn, int line) {\n\
+         \x20   char msg[128];\n\
+         \x20   snprintf(msg, sizeof msg, form, (long long)i, (long long)n);\n\
+         \x20   krait_fail(\"bounds\", fn, msg, line);\n\
+         }\n\
+         /* In one comparison, as `n` is never negative. */\n\
+         static inline int krait_in(int64_t i, int64_t n) { return __builtin_expect((uint64_t)i < (uint64_t)n, 1); }\n\
+         static int64_t krait_room(int64_t n, const char* fn, int line) {\n\
+         \x20   if (n < 0) krait_outside(\"negative buffer length %lld\", n, 0, fn, line);\n\
+         \x20   if (n > INT64_C(4294967296)) krait_outside(\"buffer of %lld elements is too large\", n, 0, fn, line);\n\
+         \x20   return n;\n\
+         }\n\
+         __attribute__((noreturn, noinline, cold)) static void krait_bad_shift(int64_t n, const char* fn, int line) {\n\
+         \x20   char msg[80];\n\
+         \x20   snprintf(msg, sizeof msg, \"shift amount %lld is outside 0..=63\", (long long)n);\n\
+         \x20   krait_fail(\"overflow\", fn, msg, line);\n\
+         }\n\
+         static inline int64_t krait_shift(int64_t n, const char* fn, int line) {\n\
+         \x20   if (!krait_in(n, 64)) krait_bad_shift(n, fn, line);\n\
          \x20   return n;\n\
          }\n\n",
     );
     s.push_str(STACK_GUARD);
     if opts.bounds_checks {
         s.push_str(
-            "static int64_t krait_idx(int64_t i, int64_t n, const char* fn, int line) {\n\
-             \x20   if (__builtin_expect(i < 0 || i >= n, 0)) {\n\
-             \x20       char msg[128];\n\
-             \x20       snprintf(msg, sizeof msg, \"index %lld out of bounds for array of length %lld\", (long long)i, (long long)n);\n\
-             \x20       krait_fail(\"bounds\", fn, msg, line);\n\
-             \x20   }\n\
+            "static inline int64_t krait_idx(int64_t i, int64_t n, const char* fn, int line) {\n\
+             \x20   if (!krait_in(i, n)) krait_outside(\"index %lld out of bounds for array of length %lld\", i, n, fn, line);\n\
              \x20   return i;\n\
              }\n",
         );
@@ -949,13 +962,10 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static inline krait_str krait_text(const krait_string* s) {\n\
          \x20   return (krait_str){ s->ptr, s->len };\n\
          }\n\
+         static inline int64_t krait_str_read(krait_str s, int64_t i) { return (unsigned char)s.ptr[i]; }\n\
          static inline int64_t krait_str_byte(krait_str s, int64_t i, const char* fn, int line) {\n\
-         \x20   if (i < 0 || i >= s.len) {\n\
-         \x20       char msg[128];\n\
-         \x20       snprintf(msg, sizeof msg, \"byte %lld out of range for string of length %lld\", (long long)i, (long long)s.len);\n\
-         \x20       krait_fail(\"bounds\", fn, msg, line);\n\
-         \x20   }\n\
-         \x20   return (unsigned char)s.ptr[i];\n\
+         \x20   if (!krait_in(i, s.len)) krait_outside(\"byte %lld out of range for string of length %lld\", i, s.len, fn, line);\n\
+         \x20   return krait_str_read(s, i);\n\
          }\n\
          static krait_string krait_string_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
          \x20   if (a < 0 || b > s.len || a > b) {\n\
@@ -1399,8 +1409,7 @@ static void krait_call_gone(krait_call* c) {
     (void)c;
 #endif
 }
-static void* krait_malloc(size_t n) {
-    krait_block* b = (krait_block*)malloc(sizeof *b + n);
+static void* krait_own(krait_block* b) {
     if (!b) return NULL;
     krait_call* c = b->call = krait_now;
     if (c) {
@@ -1413,6 +1422,8 @@ static void* krait_malloc(size_t n) {
     }
     return b + 1;
 }
+static void* krait_malloc(size_t n) { return krait_own((krait_block*)malloc(sizeof(krait_block) + n)); }
+static void* krait_calloc(size_t n) { return krait_own((krait_block*)calloc(1, sizeof(krait_block) + n)); }
 static void krait_free(void* p) {
     if (!p) return;
     krait_block* b = (krait_block*)p - 1;
@@ -1478,6 +1489,7 @@ static krait_call* krait_call_enter(void) {
 #endif
 #else
 #define krait_malloc(n) malloc(n)
+#define krait_calloc(n) calloc(1, n)
 #define krait_free(p) free(p)
 #endif
 "#;
@@ -3461,7 +3473,7 @@ impl<'a> CGen<'a> {
                 }
             },
             ExprKind::Binary(op, l, r) => self.binary(*op, l, r, e.span, e as *const Expr as usize)?,
-            ExprKind::Call(name, args) => self.call(name, args, e.span)?,
+            ExprKind::Call(name, args) => self.call(e, name, args, e.span)?,
             ExprKind::Try(_) => return Err("internal: `?` was not expanded".to_string()),
             ExprKind::GenericCall(name, _, _) => {
                 return Err(format!("generic call `{}` reached codegen unexpanded (line {})", name, e.span.line))
@@ -3773,7 +3785,9 @@ impl<'a> CGen<'a> {
         }
     }
 
-    fn call(&mut self, name: &str, args: &'a [Expr], span: Span) -> Result<String, String> {
+    fn call(&mut self, e: &'a Expr, name: &str, args: &'a [Expr], span: Span) -> Result<String, String> {
+        // For an index: that it is inside is proved.
+        let inside = self.checked.proved_bounds.contains(&(e as *const Expr as usize));
         if let Some((enum_name, variant, payload)) = self.variants.get(name).cloned() {
             let ename = mangle(&enum_name);
             let vname = mangle(&variant);
@@ -3858,6 +3872,7 @@ impl<'a> CGen<'a> {
                 }
                 let seed = self.owned_expr(&args[1], &elem)?;
                 let m = self.buffer_helpers(&elem);
+                let n = if inside { n } else { format!("krait_room({}, \"{}\", {})", n, self.cur_fn, span.code()) };
                 Ok(format!("krait_buf_filled_{}({}, {})", m, n, seed))
             }
             "buffer_len" => {
@@ -3880,6 +3895,9 @@ impl<'a> CGen<'a> {
                 };
                 let code = self.kept_buffer(&args[0], &elem, code)?;
                 let i = self.expr(&args[1], Some(&Type::I64))?;
+                if inside {
+                    return Ok(format!("krait_buf_read_{}({}, {})", m, code, i));
+                }
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_buf_get_{}({}, {}, \"{}\", {})", m, code, i, f, span.code()))
             }
@@ -3894,6 +3912,9 @@ impl<'a> CGen<'a> {
                 let place = self.kept_buffer(&args[0], &elem, place)?;
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 let v = self.owned_expr(&args[2], &elem)?;
+                if inside {
+                    return Ok(format!("krait_buf_write_{}(&{}, {}, {})", m, place, i, v));
+                }
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_buf_set_{}(&{}, {}, {}, \"{}\", {})", m, place, i, v, f, span.code()))
             }
@@ -4013,6 +4034,9 @@ impl<'a> CGen<'a> {
             "str_byte" => {
                 let a = self.read_text(args, 0)?;
                 let i = self.expr(&args[1], Some(&Type::I64))?;
+                if inside {
+                    return Ok(format!("krait_str_read({}, {})", a, i));
+                }
                 Ok(format!("krait_str_byte({}, {}, \"{}\", {})", a, i, self.cur_fn, span.code()))
             }
             "str_find" => {
@@ -4210,7 +4234,7 @@ impl<'a> CGen<'a> {
             let len = if has_len { "v->v_len < v->v_buf.len ? v->v_len : v->v_buf.len" } else { "v->v_buf.len" };
             let _ = writeln!(self.closures, "static inline {ec}* {helper}(const {vc}* v, int64_t i, const char* fn, int line) {{");
             let _ = writeln!(self.closures, "    int64_t n = {len};");
-            self.closures.push_str("    if (i < 0 || i >= n) { char msg[128]; snprintf(msg, sizeof msg, \"index %lld out of bounds for Vec of length %lld\", (long long)i, (long long)n); krait_fail(\"bounds\", fn, msg, line); }\n");
+            self.closures.push_str("    if (!krait_in(i, n)) krait_outside(\"index %lld out of bounds for Vec of length %lld\", i, n, fn, line);\n");
             self.closures.push_str("    return &v->v_buf.data[i];\n}\n");
         }
         let base_code = self.lvalue(base)?;
@@ -4237,8 +4261,10 @@ impl<'a> CGen<'a> {
         // the call site) and every element gets its own reference.
         let _ = writeln!(code, "static {} krait_buf_filled_{}(int64_t n, {} seed) {{", bt, m, ec);
         let _ = writeln!(code, "    {} b;", bt);
-        code.push_str("    if (n < 0 || n > 100000000) krait_fail(\"bounds\", \"<builtin>\", \"buffer length out of range\", 0);\n");
         code.push_str("    b.len = n;\n");
+        if elem.is_integer() || *elem == Type::Bool {
+            let _ = writeln!(code, "    if (n > 0 && seed == 0) {{ b.data = ({}*)krait_hdr_zeros((int64_t)sizeof({}) * n); return b; }}", sc, sc);
+        }
         let _ = writeln!(
             code,
             "    b.data = n > 0 ? ({}*)krait_hdr_alloc((int64_t)sizeof({}) * n) : NULL;",
@@ -4255,23 +4281,21 @@ impl<'a> CGen<'a> {
         let _ = writeln!(code, "static int64_t krait_buf_len_{}({} b) {{ return b.len; }}", m, bt);
 
         // Reading an element returns an owned value.
-        let _ = writeln!(code, "static {} krait_buf_get_{}({} b, int64_t i, const char* fn, int line) {{", ec, m, bt);
-        code.push_str("    if (i < 0 || i >= b.len) { char msg[128]; snprintf(msg, sizeof msg, \"index %lld out of bounds for buffer of length %lld\", (long long)i, (long long)b.len); krait_fail(\"bounds\", fn, msg, line); }\n");
-        match &clone {
-            Some(cl) => {
-                let _ = writeln!(code, "    return {}(b.data[i]);", cl);
-            }
-            None => code.push_str("    return b.data[i];\n"),
-        }
-        code.push_str("}\n");
+        let clone = clone.unwrap_or_default();
+        let _ = writeln!(code, "static inline {} krait_buf_read_{}({} b, int64_t i) {{ return {}(b.data[i]); }}", ec, m, bt, clone);
+        let _ = writeln!(code, "static inline {} krait_buf_get_{}({} b, int64_t i, const char* fn, int line) {{", ec, m, bt);
+        code.push_str("    if (!krait_in(i, b.len)) krait_outside(\"index %lld out of bounds for buffer of length %lld\", i, b.len, fn, line);\n");
+        let _ = writeln!(code, "    return krait_buf_read_{}(b, i);\n}}", m);
 
         // Writing an element takes ownership of `v` and releases the old one.
-        let _ = writeln!(code, "static void krait_buf_set_{}({}* b, int64_t i, {} v, const char* fn, int line) {{", m, bt, ec);
-        code.push_str("    if (i < 0 || i >= b->len) { char msg[128]; snprintf(msg, sizeof msg, \"index %lld out of bounds for buffer of length %lld\", (long long)i, (long long)b->len); krait_fail(\"bounds\", fn, msg, line); }\n");
+        let _ = writeln!(code, "static inline void krait_buf_write_{}({}* b, int64_t i, {} v) {{", m, bt, ec);
         if let Some(d) = &drop {
             let _ = writeln!(code, "    {}(&b->data[i]);", d);
         }
         code.push_str("    b->data[i] = v;\n}\n");
+        let _ = writeln!(code, "static inline void krait_buf_set_{}({}* b, int64_t i, {} v, const char* fn, int line) {{", m, bt, ec);
+        code.push_str("    if (!krait_in(i, b->len)) krait_outside(\"index %lld out of bounds for buffer of length %lld\", i, b->len, fn, line);\n");
+        let _ = writeln!(code, "    krait_buf_write_{}(b, i, v);\n}}", m);
         self.closures.push_str(&code);
         m
     }

@@ -37,7 +37,18 @@ fn half(n: i64, d: i64) -> i64 requires { d != 0 } requires { n >= 0 } ensures {
 fn even(n: i64) -> bool { n % 2 == 0 }
 fn v(n: i64) -> i64 { n }
 fn change(p: &mut Pair, n: i64) { p.p = n; }
+fn renew(p: &mut Pair, n: i64) -> i64 { p = Pair { p: n, q: 3 }; 1 }
+fn both(n: i64) -> Pair ensures { result.p >= n } ensures { result.q == 4 } { Pair { p: max(n, 0), q: 4 } }
+fn swap(b: &mut Buffer<i64>, n: i64) { b = buffer_filled(near(n) + 1, 7); }
+fn handed_on(b: &mut Buffer<i64>, n: i64) -> i64 { swap(b, n); buffer_len(b) }
+fn size(b: &Buffer<i64>) -> i64 ensures { result == buffer_len(b) } { buffer_len(b) }
+fn at(b: &Buffer<i64>, i: i64) -> i64 requires { 0 <= i && i < buffer_len(b) } { buffer_get(b, i) }
+fn last(t: str) -> i64 requires { str_len(t) > 0 } { str_byte(t, str_len(t) - 1) as i64 }
+fn longer(t: &mut String) { str_push(t, "yz"); }
+fn cut(t: &mut String) -> i64 { t = str_from("q"); 1 }
 """
+# A function of the program with the name of a builtin, which then means this one.
+OWN_LENGTH = ["fn buffer_len(b: &Buffer<i64>) -> i64 { 6 }\n", "fn str_len(t: str) -> i64 { 6 }\n"]
 
 
 class Gen:
@@ -45,12 +56,21 @@ class Gen:
         self.r = r
         self.loops = 0
         self.names = 0
+        # Structs are followed only if something is claimed about a field.
+        self.has_claims = r.random() < 0.5
 
     def num(self):
         return self.r.choice(["0", "1", "2", "3", "4", "7", "10", "STEP", "0 - 1", "100", str(MAX), str(MAX // 2), f"0 - {MAX}", str(2**31 - 1)])
 
     def atom(self):
-        return self.r.choice(["a", "b", "x", "y", "x", "y", "z", "c", "p.p", "(s as i64)", "(p.q as i64)", "(u % 10) as i64", self.num(), self.num()])
+        return self.r.choice(["a", "b", "x", "y", "x", "y", "z", "c", "p.p", "(s as i64)", "(p.q as i64)", "(u % 10) as i64", self.num(), self.num(),
+                              self.r.choice(["buffer_len(g)", "buffer_len(k)", "str_len(t)", "size(&g)", "str_len(word)", "e.p", "e.p", "(e.q as i64)"])])
+
+    def element(self):
+        """Reads one element of a buffer or one byte of a text."""
+        r = self.r
+        b, i = r.choice("gk"), self.index()
+        return r.choice([f"buffer_get({b}, {i})", f"buffer_get({b}, {i})", f"at(&{b}, {i})", f"(str_byte(t, {i}) as i64)", f"(str_byte(word, {i}) as i64)", "last(t)"])
 
     def expr(self, d=2):
         r = self.r
@@ -68,8 +88,10 @@ class Gen:
             return f"({e()} {r.choice(['<<', '>>'])} {r.choice(['1', '2', '40', self.atom()])})"
         if k < 0.75:
             return r.choice([f"abs({e()})", f"min({e()}, {e()})", f"max({e()}, {e()})"])
-        if k < 0.82:
+        if k < 0.79:
             return f"arr[{self.index()}]"
+        if k < 0.82:
+            return self.element()
         if k < 0.88:
             return f"(if {self.cond()} {{ {e()} }} else {{ {e()} }})"
         if k < 0.92:
@@ -82,7 +104,8 @@ class Gen:
 
     def index(self):
         r = self.r
-        return r.choice(["x", "y", "a", "c", "near(x)", "x % 4", "x & 3", "abs(y) % 4", "max(0, min(x, 3))", "len(arr) - 1", "z", "u", "u % 4", "u >> 62", self.expr(1)])
+        return r.choice(["x", "y", "a", "c", "near(x)", "x % 4", "x & 3", "abs(y) % 4", "max(0, min(x, 3))", "len(arr) - 1", "z", "u", "u % 4", "u >> 62", self.expr(1),
+                         "buffer_len(g) - 1", "min(abs(x), str_len(t) - 1)"])
 
     def wide(self, d=2):
         """An expression of type `u64`."""
@@ -105,8 +128,44 @@ class Gen:
             return r.choice(["ok", "!ok", "even(x)", f"!({self.cond(0)})"])
         if r.random() < 0.15:
             v = r.choice(["x", "y", "a", "b"])
-            return f"({v} >= 0 && {v} < {r.choice(['4', 'len(arr)', '3'])})"
+            return f"({v} >= 0 && {v} < {r.choice(['4', 'len(arr)', '3', 'buffer_len(g)', 'buffer_len(k)', 'str_len(t)'])})"
         return f"{self.expr(r.choice([0, 0, 1]))} {r.choice(['<', '<=', '>', '>=', '==', '!='])} {self.expr(r.choice([0, 0, 1]))}"
+
+    def sized(self, pad):
+        """Changes what buffers and texts are, between a test of an index and its use."""
+        r = self.r
+        w, b = r.choice("xy"), r.choice("gk")
+        n = r.choice(["near(y)", "3", "min(abs(x), 9)", "max(0, a % 7)", "y % 5", "buffer_len(k)", "str_len(t)"])
+        to = "&mut g" if b == "g" else "k"
+        change = r.choice([f"{b} = buffer_filled({n}, {self.atom()});", f"swap({to}, {self.atom()});", f"y = handed_on({to}, x);", f"{w} += 1;", f"{w} = near({w});", "bump(&mut x);",
+                           "{ let h = &mut g; h = buffer_filled(2, 0); }", "str_push(t, \"w\");", "longer(&mut t);", "y = cut(&mut t);", "t = str_from(\"abc\");", "", ""])
+        use = r.choice([f"y = buffer_get({b}, {w});", f"buffer_set({b}, {w}, 1);", f"y = at(&{b}, {w});", f"y = str_byte(t, {w}) as i64;", f"{{ {w} = 1; }} y = buffer_get({b}, {w});",
+                        f"y = {{ {change} 1 }} + buffer_get({b}, {w});", f"y = buffer_get({b}, {w}) + {{ {change} 1 }}; y = buffer_get({b}, {w});"])
+        known = r.choice([f"{w} >= 0 && {w} < buffer_len({b})", f"{w} >= 0 && {w} < str_len(t)", f"{w} > 0 && {w} <= buffer_len({b})", f"buffer_len({b}) > 3", f"{w} < buffer_len({b})"])
+        k = r.random()
+        if k < 0.5:
+            return [f"{pad}if {known} {{ {change} {use} }}"]
+        if k < 0.7:
+            self.names += 1
+            i = f"i{self.names}"
+            of, read = r.choice([(f"buffer_len({b})", f"buffer_get({b}, {i})"), ("str_len(t)", f"str_byte(t, {i}) as i64")])
+            low, high = r.choice([("0", of), ("1", of), ("0", f"{of} - 1"), ("near(x)", of), ("0", f"{of} + 1")])
+            return [f"{pad}for {i} in {low}..{high} {{ fuel -= 1; if fuel < 0 {{ return 0; }} y = {read}; {change if r.random() < 0.3 else ''} }}"]
+        if k < 0.85:
+            return [f"{pad}{{", f"{pad}    let mut {r.choice('gx')}: Buffer<i64> = buffer_filled({n}, 4);" if r.random() < 0.5 else f"{pad}    let mut t = str_from(\"{'e' * r.randrange(5)}é\");",
+                    f"{pad}    if {known.replace('x', 'y')} {{ y = buffer_get(g, y); }}", f"{pad}}}"]
+        return [pad + change]
+
+    def fields(self, pad):
+        """Changes a struct, or claims something about its fields."""
+        r = self.r
+        v = r.choice("pe")
+        to = "&mut p" if v == "p" else "e"
+        change = r.choice([f"{v}.p = {self.atom()};", f"{v}.q = {r.randrange(9)};", f"change({to}, {self.atom()});", f"y = renew({to}, x);", f"{v} = both({self.atom()});", f"{v} = Pair {{ p: x, q: 2 }};",
+                           f"{{ let h = &mut {v}; h.p = 5; }}" if v == "p" else "", "", "", f"if {self.cond(0)} {{ {v}.p = y; }}", f"for j in 0..{self.atom()} {{ fuel -= 1; if fuel < 0 {{ return 0; }} {v}.p = j; }}"])
+        known = r.choice([f"{v}.p >= 0 && {v}.p < 4", f"{v}.p == x", f"{v}.q == 4", f"{v}.p <= y && {v}.p > 0"])
+        use = r.choice([f"y = arr[{v}.p];", f"y = arr[{v}.q as i64 - 1];", "y = arr[x];", f'assert({known}, "known before");', f'assert({v}.p >= 0, "sign");'])
+        return [f"{pad}if {known} {{ {change} {use} }}" if r.random() < 0.8 else pad + change]
 
     def block(self, d, pad):
         out = []
@@ -128,6 +187,10 @@ class Gen:
         if r.random() < 0.12:
             w = r.choice("uw")
             return [pad + r.choice([f"{w} = {self.wide()};", f"{w} += {r.choice(['1', '3', 'u', 'w'])};", f"{w} -= 1;", f"x = {self.wide(1)} - {self.atom()};", f"y = {self.atom()} {r.choice('+*/%')} {w};"])]
+        if r.random() < 0.2:
+            return self.sized(pad)
+        if self.has_claims and r.random() < 0.2:
+            return self.fields(pad)
         if k < 0.3 or d <= 0 and k > 0.6:
             return [f"{pad}{v} = {self.expr()};"]
         if k < 0.36:
@@ -153,10 +216,10 @@ class Gen:
         self.loops += 1
         if r.random() < 0.5:
             w = r.choice(["i", "i", "c"])
-            low, high = r.choice([("0", "4"), ("0", "len(arr)"), ("1", "3"), ("0", "a"), ("x", "y"), ("0", "z"), ("STEP", "9")])
+            low, high = r.choice([("0", "4"), ("0", "len(arr)"), ("1", "3"), ("0", "a"), ("x", "y"), ("0", "z"), ("STEP", "9"), ("0", "buffer_len(g)"), ("0", "str_len(t)")])
             out = [f"{pad}for {w} in {low}..{high} {{", f"{pad}    fuel -= 1; if fuel < 0 {{ return 0; }}"]
             if w == "i":
-                out.append(f"{pad}    {r.choice(['x = i;', 'arr[i] = y;', 'y = arr[i];', 'z = i + 1;', 'm = i;'])}")
+                out.append(f"{pad}    {r.choice(['x = i;', 'arr[i] = y;', 'y = arr[i];', 'z = i + 1;', 'm = i;', 'y = buffer_get(g, i);', 'buffer_set(g, i, x);', 'y = str_byte(t, i) as i64;'])}")
         else:
             w = r.choice(["x", "y", "z"])
             step = r.choice([f"{w} += 1;", f"{w} -= 1;", f"{w} += 2;", f"{w} = {w} + STEP;"])
@@ -169,24 +232,30 @@ class Gen:
 
     def program(self):
         r = self.r
-        clause = lambda: r.choice(["result >= 0", "result <= 3", "result >= a", "result <= b", "result == a", "result != 0", "result + b >= a", "a > b || result >= b", "result >= 0 - 9"])
-        needs = [f"    requires {{ {r.choice(['a <= b', 'a >= 0', 'b > 0', 'b != 0', 'a + 1 <= b', 'a >= 0 && a < 4'])} }}" for _ in range(r.randrange(3))]
-        lines = [HEAD + "fn f(a: i64, b: i64, c: i64, m: &mut i64) -> i64", *needs, *(f"    ensures {{ {clause()} }}" for _ in range(r.randrange(1, 4))), "{"]
+        clause = lambda: r.choice(["result >= 0", "result <= 3", "result >= a", "result <= b", "result == a", "result != 0", "result + b >= a", "a > b || result >= b", "result >= 0 - 9",
+                                   "result < buffer_len(k)", "buffer_len(k) > 0", "a < 0 || a >= buffer_len(k) || buffer_get(k, a) >= a", "buffer_len(k) == 3",
+                                   *(["e.p >= result", "result == e.p", "e.q == 4", "e.p >= 0 && e.q > 0"] if self.has_claims else [])])
+        needs = [f"    requires {{ {r.choice(['a <= b', 'a >= 0', 'b > 0', 'b != 0', 'a + 1 <= b', 'a >= 0 && a < 4', 'a >= 0 && a < buffer_len(k)', 'buffer_len(k) > 2', *(['e.p >= 0', 'e.p == a'] if self.has_claims else [])])} }}" for _ in range(r.randrange(3))]
+        own = r.choice(OWN_LENGTH) if r.random() < 0.08 else ""
+        lines = [HEAD + own + "fn f(a: i64, b: i64, c: i64, m: &mut i64, k: &mut Buffer<i64>, e: &mut Pair) -> i64", *needs, *(f"    ensures {{ {clause()} }}" for _ in range(r.randrange(1, 4))), "{"]
         lines += ["    let mut fuel = 60;", f"    let mut arr = [{self.r.choice('abc')}, 1, 2, 3];", f"    let mut x = {r.choice(['a', '0', 'b', 'c'])};"]
         lines += [f"    let mut y = {r.choice(['b', '1', 'a + 0', 'm'])};", "    let mut z = near(a);", "    let mut s = 5 as i32;", "    let mut ok = a < b;"]
         lines += [f"    let mut u: u64 = {r.choice(['0', '5', 'TOP', 'c as u64', '9223372036854775807'])};", f"    let mut w = {r.choice(['near(b) as u64', 'TOP / 2', 'b as u64'])};"]
-        lines += ["    let mut p = Pair { p: b, q: 7 };"]
+        lines += ["    let mut p = Pair { p: b, q: 7 };", f"    let mut g: Buffer<i64> = buffer_filled({r.choice(['4', '0', 'near(a)', 'max(1, b % 9)'])}, {r.choice('abc')});"]
+        lines += ['    let mut t = str_from("%s");' % r.choice(["", "abcd", "é"]), '    let word = "%s";' % r.choice(["", "abc", "ïé", "日本x"])]
         if r.random() < 0.1:
             lines += [f"    let kept = &mut {r.choice('xyz')};", "    kept = 77;"]
+        if r.random() < 0.15:
+            lines += ["    let held = &mut g;", f"    held = buffer_filled({r.randrange(4)}, 1);"]
         lines += self.block(3, "    ")
         if r.random() < 0.5:
             lines.append(f"    if {self.cond()} {{ return {self.expr(1)}; }}")
-        lines += [f"    {r.choice(['x', 'y', 'z', 'a', 'near(x)', 'abs(y)', 'm', 'x % 4'])}", "}"]
+        lines += [f"    {r.choice(['x', 'y', 'z', 'a', 'near(x)', 'abs(y)', 'm', 'x % 4', 'buffer_len(k) - 1', 'e.p'])}", "}"]
         small = lambda: r.choice([r.randrange(-6, 12), r.randrange(-6, 12), r.randrange(0, 5), r.choice([MAX, -MAX, MAX - 1, 2**31, -(2**31), 2**62])])
         for i in range(30):
             args = ", ".join(f"v(0 - {-n})" if n < 0 else f"v({n})" for n in (small() for _ in range(3)))
             m = r.choice(["0", "3", "9", str(MAX)])
-            lines.append(f"fn test_{i}() {{ let mut m = {m}; f({args}, &mut m); }}")
+            lines.append(f"fn test_{i}() {{ let mut m = {m}; let mut k: Buffer<i64> = buffer_filled({r.choice([0, 1, 3, 3, 5])}, {r.randrange(4)}); let mut e = Pair {{ p: v({r.randrange(5)}), q: {r.choice([4, 4, 1])} }}; f({args}, &mut m, &mut k, &mut e); }}")
         return "\n".join(lines) + "\nfn main() {}\n"
 
 
