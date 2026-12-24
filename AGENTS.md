@@ -62,7 +62,8 @@ Program + Checked
 5. **`audit.rs` parses the generated C.** It relies on the names `krait_f_*` and `krait_clo_*`, on
    `krait_fail("kind", "function", message, place)` and on helper calls that end in
    `"function", place`. A new libc function goes into `effect_of`, or programs that use it get
-   the effect `extern`.
+   the effect `extern`. What a program declares with `extern fn` is `krait_c_*` in C
+   (`extern_name`), and any mention of that name is the effect `extern`.
 6. **C does not order operands.** An expression with several parts goes through `order_parts`.
    Never hoist a temporary out of the right side of `&&` or `||`.
 7. **Every owning variable in C holds one reference.** `owned_expr` gives a value away,
@@ -77,6 +78,7 @@ Program + Checked
 |---|---|
 | Builtin function | `check.rs` (`BUILTINS` with its signature, for several types also `BUILTINS_OF_ANY_TYPE`, and `call`), `sugar.rs` (`reads`), `interp.rs` (`call_or_builtin`, `coerce_str_args`), `codegen_c.rs` (`type_of`, `call`, `prelude`, `is_pure_builtin` or `is_effectful_builtin`), `audit.rs` (`effect_of`); SPEC, STDLIB, AGENT |
 | Kind of expression or statement | Rust finds only the exhaustive matches. These end in `_ =>` and need a look: `always_returns`, `may_leave`, `breaks` (`check.rs`), `collect_writes_expr` (`range.rs`), `written`, `aliased_in` (`proof.rs`), `stmt` (`share.rs`), `acts`, `expr_mentions`, `uses_root_outside_len` (`codegen_c.rs`). `Expr::children` gives nothing for `Closure` and `Value` |
+| Function of the C library | Its header and types in `libc.rs`; `tests/libc_check.py` compares them with the headers, on macOS and on Linux |
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
@@ -271,6 +273,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `gpu.rs`, `runtime/gpu/` | `tests/gpu/fuzz.py $K`; `sh tests/gpu/float.sh $K` |
 | `src/compute/`, `runtime/`, laws, locks, agent edits | `sh tests/compute/suite.sh $K`, with `--metal` on a Mac |
 | `audit.rs`, helpers in generated C | `tests/audit_check.py` |
+| `libc.rs`, `extern fn` | `tests/libc_check.py`, with `CC=gcc` and `CC=clang` on Linux |
 | `flags.rs`, `cache.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `suggest.rs`, `check/names.rs`, `check/open.rs`, `BUILTINS` | `tests/names_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |

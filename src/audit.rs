@@ -174,11 +174,11 @@ fn effect_of(name: &str) -> Option<&'static str> {
         "getenv" => "env",
         "popen" | "system" => "process",
         "pthread_create" => "threads",
-        "clock_gettime" | "gettimeofday" | "mach_absolute_time" | "usleep" | "syscall" | "getpid" => "time",
+        "clock_gettime" | "gettimeofday" | "usleep" | "getpid" => "time",
         // `exit` is how a helper reports that memory ran out.
         // On what one of the above opened, or on nothing but memory.
         "fclose" | "fread" | "closedir" | "readdir" | "pclose" | "pthread_join" | "pthread_detach" | "pthread_self" | "pthread_equal"
-        | "pthread_mutex_init" | "pthread_mutex_destroy" | "pthread_mutex_lock" | "pthread_mutex_unlock" | "mach_timebase_info" | "malloc"
+        | "pthread_mutex_init" | "pthread_mutex_destroy" | "pthread_mutex_lock" | "pthread_mutex_unlock" | "malloc"
         | "calloc" | "realloc" | "free" | "memcmp" | "memcpy" | "memmove" | "memset" | "snprintf" | "strcmp" | "strdup" | "strerror"
         | "strlen" | "strtoll" | "strtod" | "fmod" | "sqrt" | "floor" | "sin" | "cos" | "pow" | "fabs" | "isnan" | "isfinite"
         | "S_ISDIR" | "S_ISREG" | "WIFEXITED" | "WEXITSTATUS" | "INT64_C" | "sizeof" | "if" | "while" | "for" | "switch" | "return" | "case"
@@ -188,7 +188,7 @@ fn effect_of(name: &str) -> Option<&'static str> {
     })
 }
 
-fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>, externs: &BTreeSet<String>, node: &mut Node) {
+fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>, externs: &HashMap<String, String>, node: &mut Node) {
     let mut i = from;
     while i < to {
         let Tok::Id(name) = &t[i] else {
@@ -217,7 +217,10 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
         };
         let called = t[i + 1] == Tok::P('(');
         let member = i > 0 && (t[i - 1] == Tok::P('.') || (t[i - 1] == Tok::P('>') && t[i - 2] == Tok::P('-')));
-        if member {
+        if externs.contains_key(name) {
+            // Called, or handed to something that may.
+            node.outside.insert(name.clone());
+        } else if member {
             node.indirect |= called;
         } else if called {
             let end = closing(t, i + 1);
@@ -243,7 +246,7 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
                 node.fails.push((kind, place));
             } else if t[end - 1] == Tok::Id("stderr".to_string()) || t[i + 2] == Tok::Id("stderr".to_string()) {
                 // The message of an error, which is not the program's output.
-            } else if externs.contains(name) || !defined.contains_key(name) {
+            } else if !defined.contains_key(name) {
                 node.outside.insert(name.clone());
             } else {
                 node.calls.push((name.clone(), place));
@@ -264,7 +267,7 @@ pub struct Graph {
 
 impl Graph {
     pub fn new(c: &str) -> Graph {
-        let (ids, names, nodes) = read_nodes(&tokens(c), &BTreeSet::new());
+        let (ids, names, nodes) = read_nodes(&tokens(c), &HashMap::new());
         let all: BTreeSet<usize> = (0..names.len()).collect();
         let next = edges(&ids, &names, &nodes, &all);
         Graph { ids, names, next }
@@ -276,7 +279,7 @@ impl Graph {
     }
 }
 
-fn read_nodes(t: &[Tok], externs: &BTreeSet<String>) -> (HashMap<String, usize>, Vec<String>, Vec<Node>) {
+fn read_nodes(t: &[Tok], externs: &HashMap<String, String>) -> (HashMap<String, usize>, Vec<String>, Vec<Node>) {
     let defs = definitions(t);
     let mut ids: HashMap<String, usize> = HashMap::new();
     let mut names = Vec::new();
@@ -329,7 +332,8 @@ fn is_written(name: &str) -> bool {
 /// `c` is the C generated for `program`, with every check that was not proved
 /// unnecessary; `reports` says which contracts were proved.
 pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
-    let mut externs = BTreeSet::new();
+    // The functions declared with `extern fn`: the name in `c`, and that of the symbol.
+    let mut externs: HashMap<String, String> = HashMap::new();
     // C name -> (Krait name, declaration).
     let mut known: HashMap<String, (String, Span)> = HashMap::new();
     let mut roots = Vec::new();
@@ -340,7 +344,7 @@ pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
     for item in &program.items {
         match item {
             Item::Fn(f) if f.is_extern => {
-                externs.insert(f.c_symbol.clone().unwrap_or_else(|| f.name.clone()));
+                externs.insert(crate::codegen_c::extern_name(&f.name), f.c_symbol.clone().unwrap_or_else(|| f.name.clone()));
             }
             Item::Fn(f) => {
                 known.insert(c_name(&f.name), (f.name.clone(), f.span));
@@ -467,12 +471,13 @@ pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
         }
         traps.extend(found);
         for name in outside {
-            let effect = if externs.contains(name) { Some("extern") } else { effect_of(name) };
+            let symbol = externs.get(name);
+            let effect = if symbol.is_some() { Some("extern") } else { effect_of(name) };
             if let Some(effect) = effect {
                 effects.entry((effect, fn_name.clone())).or_insert(Effect {
                     effect,
                     fn_name: fn_name.clone(),
-                    through: name.clone(),
+                    through: symbol.unwrap_or(name).clone(),
                     span: decl,
                 });
             }

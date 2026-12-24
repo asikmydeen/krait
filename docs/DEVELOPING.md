@@ -30,6 +30,7 @@ krait/
     share.rs            what a thread or parallel loop only reads
     interp.rs           tree-walking interpreter (reference semantics)
     codegen_c.rs        C11 backend, runtime, optimizations (memoize, parallel)
+    libc.rs             the functions of the C library: their headers and types
     fork.rs             recursion on several threads (`--parallel`)
     gpu.rs              recursion as a state machine for the GPU (`--gpu`)
     split.rs            one closed form of recursion, for native and compute code
@@ -58,6 +59,7 @@ krait/
     fail/               *.kr: must be rejected by the compiler, with the codes in codes.txt
     runtime_fail/       *.kr: must compile but fail at run time (exit 2)
     native/             *.kr + *.out: native-only programs (C libraries, pointers)
+    libc_check.py       src/libc.rs against the headers of the system
     main/               a `main` that returns a `Result`
     modules/            multi-file module test
     packages/           two-package path-dependency workspace
@@ -350,11 +352,10 @@ iteration.
 `gen_parallel` (worker function, thread management in the driver, serial fallback).
 - Runtime prelude (`prelude()`): C11 runtime helpers (refcounted strings and
 buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
-Includes are kept minimal on purpose: adding a header can declare functions that
-clash with user `extern fn` declarations (e.g. `<time.h>` clashes with
-`clock_gettime`; `<pthread.h>` is only included when `spawn` or `--parallel`
-is used).
-- `abi_ctype` / `abi_param`: C types for the FFI boundary.
+- `abi_ctype` / `abi_param`: C types for the FFI boundary. No header clashes with an
+  `extern fn`, since each has a name of its own in C (`extern_name`): a function that
+  calls the one in the header, for what `src/libc.rs` lists, and another name for the
+  same symbol otherwise.
 
 ### More of native code
 - `src/fork.rs` and `src/gpu.rs` add to `CGen`: versions of recursive functions whose
@@ -362,8 +363,8 @@ is used).
 - `src/share.rs`: `only_reads` decides what threads may share. Trusted as well.
 - `src/export.rs`: wrappers, header and Python module for `--lib`.
 - `src/cache.rs`: `executable` builds or finds the program that `krait run` starts.
-- `src/audit.rs` reads the generated C. It relies on the names `krait_f_*` and
-  `krait_clo_*`, on `krait_fail("kind", "function", message, place)` and on calls of
+- `src/audit.rs` reads the generated C. It relies on the names `krait_f_*`,
+  `krait_clo_*` and `krait_c_*`, on `krait_fail("kind", "function", message, place)` and on calls of
   helpers that end in `"function", place`.
 - `src/compute/` is a compiler of its own for `krait compute`, with `src/split.rs` for
   recursion ([COMPUTE.md](COMPUTE.md)).
@@ -607,6 +608,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   called proved is evaluated in Python for every run.
 - **`tests/vec_model.py`, `tests/map_model.py`, `tests/tree_model.py`**: `Vec` against a
   Python list, `Map` against a dict, recursive enums against tuples.
+- **`tests/libc_check.py`**: asks the C compiler whether each type in `src/libc.rs` is the
+  one in the header, and compiles a program that has all of the functions.
 - **`tests/text_model.py`**: the methods of `String`, `std::path` and `std::json` against
   Python, on texts with characters of one to four bytes, and the time for a long text.
 - **`tests/data_fuzz.py`**: random functions over trees, and random code with claims about

@@ -59,6 +59,32 @@ It is called by its declared name as
 Passing a normal Krait struct, an array, a `String`, or a `Vec` to C is a
   compile error.
 
+## Functions of the C library
+
+`open`, `read`, `snprintf`, `qsort`, `poll`, `getenv` and some 300 others need no wrapper.
+The compiler knows them (`src/libc.rs`) and calls them through the headers of the system:
+
+```krait
+extern fn open(path: CStr, flags: i32, mode: i32) -> i32;
+extern fn write(fd: i32, from: Ptr, n: i64) -> i64;
+extern fn snprintf(to: Ptr, size: i64, format: CStr, n: i32) -> i32;
+
+fn main() {
+    let text: Buffer<u8> = buffer_filled(16, 0);
+    println(snprintf(buffer_ptr(text), 16, cstr_from("%04d"), 42), ptr_read_str(buffer_ptr(text)));
+}
+```
+
+- C converts numbers to its own types: `size_t` and `off_t` are an `i64`, `mode_t` is an
+  `i32`. A declaration that would lose something is refused, and the message has the right
+  one.
+- `open`, `fcntl`, `ioctl` and the family of `printf` take more than they name. Declare the
+  arguments that you pass.
+
+Any other function is trusted to have the types you give it. If it takes a variable number
+of arguments, as in `void note(int level, ...)`, put a C function of your own around it:
+some systems pass those in another way, Apple Silicon among them, and nothing would notice.
+
 ## Linking libraries
 
 Three equivalent ways to add `-l<lib>`:

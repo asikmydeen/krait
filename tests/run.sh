@@ -1012,6 +1012,7 @@ check "no traps: negative numbers" "0" "$(policy negative.kr --no-traps)"
 check "missing contracts" "E_MISSING_CONTRACT 3 E_MISSING_CONTRACT 7 1" "$(policy effects.kr --require-contracts)"
 check "effects" "E_EFFECT 11 E_EFFECT 3 1" "$(policy effects.kr --allow-effects print)"
 check "effects allowed" "0" "$(policy effects.kr --allow-effects print,files,env)"
+check "effects of C functions" "E_EFFECT 17 E_EFFECT 5 E_EFFECT 9 1" "$(policy c_calls.kr --allow-effects print)"
 check "unknown effect" "2" "$("$BIN" check $P/effects.kr --allow-effects disk 2>/dev/null; echo $?)"
 check "preconditions at calls" "bad contract
 closure in clos contract
@@ -1020,6 +1021,7 @@ meth contract
 rec stack" "$("$BIN" audit --json $P/requires.kr | sed -nE 's/.*"event":"trap".*"fn":"([^"]*)","kind":"([a-z]*)".*/\1 \2/p' | grep -v overflow | sort)"
 if command -v python3 >/dev/null 2>&1; then
     check "audit lists every runtime error" 0 "$(python3 tests/audit_check.py >"$TMP/note" 2>&1; echo $?)"
+    check "C library as in the headers" 0 "$(python3 tests/libc_check.py >"$TMP/note" 2>&1; echo $?)"
     check "f32 has the bits Python gets" 0 "$(python3 tests/f32_model.py --runs 12 >"$TMP/note" 2>&1; echo $?)"
     check "u64 has the values Python predicts" 0 "$(python3 tests/u64_model.py --runs 12 >"$TMP/note" 2>&1; echo $?)"
     check "claims that must stay open" "$(grep -o 'assert(' tests/proofs_open.kr | wc -l | tr -d ' ') 0" "$("$BIN" contracts tests/proofs_open.kr >"$TMP/note" 2>&1; echo "$(grep -c ' assert .*runtime-checked' "$TMP/note") $(grep -c ' assert .*proved:' "$TMP/note")")"

@@ -48,6 +48,6 @@ fn main() {
 
 - What C must not touch after the call: closures and `CStr`s. Nothing frees what C allocated.
 - To read memory: `ptr_offset(p, bytes)`, `ptr_read_i64`, `ptr_read_ptr`.
-- A function of `<stdio.h>`, `<stdlib.h>`, `<string.h>` or `<math.h>` needs exactly the types it
-  has there. If they cannot be written, wrap it in a C function of your own.
+- Functions of the C library (`open`, `read`, `snprintf`) are known: a wrong declaration is
+  refused, with the right one. Others are trusted; wrap one that has `...` in a C function.
 - Only native code can do this, not `--interp`. `krait bind lib.h` writes simple declarations.

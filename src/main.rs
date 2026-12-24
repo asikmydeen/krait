@@ -21,6 +21,7 @@ mod flags;
 mod fmt;
 mod guide;
 mod lexer;
+mod libc;
 mod loader;
 mod lsp;
 mod manifest;
@@ -587,7 +588,9 @@ fn main() -> ExitCode {
             let extra = line.value("--cc-flags").unwrap_or_default();
             let links = link_libs(&file, &line);
             let mut cmd = std::process::Command::new(&cc);
-            cmd.args(["-std=c11", "-Wno-parentheses-equality", &format!("-O{}", opt_level), "-o", &out_path]).arg(&c_path).arg("-lm");
+            // The last two are about functions of C that the program chose to call.
+            let quiet = ["-Wno-parentheses-equality", "-Wno-format-security", "-Wno-deprecated-declarations"];
+            cmd.arg("-std=c11").args(quiet).args([&format!("-O{}", opt_level), "-o", &out_path]).arg(&c_path).arg("-lm");
             if native {
                 cmd.arg("-march=native");
             }

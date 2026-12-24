@@ -48,7 +48,8 @@ than a machine-checked proof, and it is the honest description.
   concrete value into a temporary union; for `&mut dyn` the union is copied
   back after the call.
 - **C FFI is unchecked**: an `extern fn` declaration is trusted to match the
-  real C signature, and C code can do anything.
+  real C signature, except for functions of the C library, which are called through
+  their header. C code can do anything.
 - **The C ABI edge** trusts the declared widths. Krait computes with 64-bit
   integers; a `Buffer` or `Vec` stores `i8`..`u32` at their own width, and
   variables, struct fields and arrays use 64 bits.

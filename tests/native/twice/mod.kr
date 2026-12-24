@@ -1,0 +1,17 @@
+// The same functions as in ../libc.kr, one of them with other types.
+extern fn getpid() -> i32;
+extern fn strtol(text: Ptr, end: &mut Ptr, base: i32) -> i64;
+extern fn timegm(date: Ptr) -> i64;
+
+fn process() -> i32 {
+    getpid()
+}
+
+fn leading_number(text: str) -> i64 {
+    let mut rest = null_ptr();
+    let bytes: Buffer<u8> = buffer_filled(str_len(text) + 1, 0);
+    for i in 0..str_len(text) {
+        buffer_set(bytes, i, str_byte(text, i));
+    }
+    strtol(buffer_ptr(bytes), &mut rest, 10)
+}

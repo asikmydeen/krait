@@ -1,0 +1,71 @@
+// Functions of the C library. In its headers the types have other names, some of these
+// take a variable number of arguments, and one is only a macro.
+mod std;
+mod twice;
+
+extern fn open(path: CStr, flags: i32, mode: i32) -> i32;
+extern fn read(fd: i32, to: Ptr, n: i64) -> i64;
+extern fn write(fd: i32, from: Ptr, n: i64) -> i64;
+extern fn close(fd: i32) -> i32;
+extern fn unlink(path: CStr) -> i32;
+extern fn umask(mask: i32) -> i32;
+extern fn snprintf(to: Ptr, size: i64, format: CStr, n: i32, x: f64) -> i32;
+extern fn qsort(base: Ptr, n: i64, size: i64, order: fn(Ptr, Ptr) -> i32);
+extern fn fork() -> i32;
+extern fn waitpid(pid: i32, status: Ptr, options: i32) -> i32;
+extern fn _exit(code: i32);
+extern fn getpid() -> i32;
+extern fn strtol(text: CStr, end: Ptr, base: i32) -> i64;
+extern fn strlen(text: CStr) -> i64;
+extern fn htons(n: u16) -> u16;
+extern fn hypot(a: f64, b: f64) -> f64;
+// In no table of the compiler, so this one is declared as it is written here.
+extern fn timegm(date: Ptr) -> i64;
+
+fn order(a: Ptr, b: Ptr) -> i32 {
+    let (x, y) = (ptr_read_i64(a), ptr_read_i64(b));
+    if x < y { -1 } else if x > y { 1 } else { 0 }
+}
+
+fn main() {
+    println(getpid() == twice::process(), twice::leading_number("12 apples"), strtol(cstr_from("ff"), null_ptr(), 16));
+
+    // The third argument is one of those that `open` may have.
+    let path = format("/tmp/krait_libc_{}", [int_to_str(getpid() as i64)]);
+    let create = if file_exists("/proc/version") { 0xC1 } else { 0xA01 };
+    umask(0);
+    let out = open(cstr_from(path), create as i32, 416);
+    let text: Buffer<u8> = buffer_filled(5, 107);
+    println(out > 2, write(out, buffer_ptr(text), 5), close(out));
+    println(str_slice(exec(format("ls -l {}", [str_from(path)])), 0, 10));
+    let back: Buffer<u8> = buffer_filled(9, 0);
+    let file = open(cstr_from(path), 0, 0);
+    println(read(file, buffer_ptr(back), 9), ptr_read_str(buffer_ptr(back)), close(file), unlink(cstr_from(path)));
+
+    let line: Buffer<u8> = buffer_filled(32, 0);
+    println(snprintf(buffer_ptr(line), 32, cstr_from("%05d %.2f"), -42, 2.5), ptr_read_str(buffer_ptr(line)));
+
+    let numbers: Buffer<i64> = buffer_filled(5, 0);
+    for i in 0..5 {
+        buffer_set(numbers, i, (i * 7 + 3) % 5 - 2);
+    }
+    qsort(buffer_ptr(numbers), 5, 8, |a: Ptr, b: Ptr| -> i32 { order(a, b) });
+    for i in 0..5 {
+        print(buffer_get(numbers, i), "");
+    }
+    println();
+
+    let child = fork();
+    if child == 0 {
+        _exit(7);
+    }
+    let status: Buffer<i32> = buffer_filled(1, 0);
+    println(waitpid(child, buffer_ptr(status), 0) == child, buffer_get(status, 0) >> 8);
+
+    // 1 March 2000: seconds, minutes, hours, the day, the month from 0, years after 1900.
+    let date: Buffer<i32> = buffer_filled(16, 0);
+    buffer_set(date, 3, 1);
+    buffer_set(date, 4, 2);
+    buffer_set(date, 5, 100);
+    println(timegm(buffer_ptr(date)), strlen(cstr_from("é")), htons(1), hypot(3.0, 4.0));
+}

@@ -1,0 +1,21 @@
+extern fn getenv(name: CStr) -> Ptr;
+extern fn timegm(date: Ptr) -> i64;
+extern fn strlen(text: CStr) -> i64;
+
+fn known() -> bool {
+    ptr_is_null(getenv(cstr_from("HOME")))
+}
+
+fn unknown() -> i64 {
+    timegm(null_ptr())
+}
+
+fn through_value(f: fn(CStr) -> i64) -> i64 {
+    f(cstr_from("a"))
+}
+
+fn handed_on() -> i64 {
+    through_value(strlen)
+}
+
+fn main() {}

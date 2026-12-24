@@ -424,7 +424,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
             .items
             .iter()
             .filter_map(|i| match i {
-                Item::Fn(f) if f.is_extern => Some((f.name.clone(), f.c_symbol.clone().unwrap_or_else(|| f.name.clone()))),
+                Item::Fn(f) if f.is_extern => Some((f.name.clone(), extern_name(&f.name))),
                 _ => None,
             })
             .collect(),
@@ -641,14 +641,9 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
     s.push_str("#if !defined(__APPLE__)\n#define _DEFAULT_SOURCE 1\n#define _POSIX_C_SOURCE 200809L\n#endif\n");
     s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <errno.h>\n");
     s.push_str("#include <signal.h>\n#include <sys/resource.h>\n#include <sys/wait.h>\n#include <sys/stat.h>\n#include <dirent.h>\n");
-    // Time: macOS gets <mach/mach_time.h> and a private gettimeofday declaration
-    // (including <sys/time.h> there pulls in <time.h>, which would clash with
-    // user `extern fn clock_gettime` declarations). Linux gets <sys/time.h> and
-    // <sys/syscall.h>.
-    s.push_str(
-        "#ifdef __APPLE__\n#include <mach/mach_time.h>\ntypedef struct { long tv_sec; long tv_usec; } krait_timeval;\nextern int gettimeofday(krait_timeval* tv, void* tz);\n#else\n#include <sys/time.h>\n#include <sys/syscall.h>\ntypedef struct timeval krait_timeval;\n#endif\n",
-    );
-    s.push_str("#include <unistd.h>\n");
+    s.push_str("#include <sys/time.h>\n#include <time.h>\n#include <unistd.h>\n");
+    // Declares a C function under another name.
+    s.push_str("#define KRAIT_TEXT_OF(x) #x\n#define KRAIT_TEXT(x) KRAIT_TEXT_OF(x)\n#define KRAIT_SYMBOL(name) __asm__(KRAIT_TEXT(__USER_LABEL_PREFIX__) name)\n");
     if threads {
         // Values shared between threads are counted atomically; a program
         // without threads does not pay for it.
@@ -711,21 +706,19 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
          #define KRAIT_RC_SHARED(h) ((h)->rc > 1)\n\
          #endif\n\
          static int64_t krait_clock_ms(void) {\n\
-         \x20   krait_timeval tv = { 0, 0 };\n\
+         \x20   struct timeval tv = { 0, 0 };\n\
          \x20   gettimeofday(&tv, NULL);\n\
          \x20   return (int64_t)tv.tv_sec * 1000 + (int64_t)(tv.tv_usec / 1000);\n\
          }\n\
          static int64_t krait_monotonic_ms(void) {\n\
-         #ifdef __APPLE__\n\
-         \x20   static mach_timebase_info_data_t tb;\n\
-         \x20   if (tb.denom == 0) mach_timebase_info(&tb);\n\
-         \x20   uint64_t t = mach_absolute_time();\n\
-         \x20   return (int64_t)((t * (uint64_t)tb.numer / (uint64_t)tb.denom) / 1000000ULL);\n\
+         #ifdef CLOCK_UPTIME_RAW /* Stands still while a Mac sleeps, as the other does on Linux. */\n\
+         \x20   clockid_t clock = CLOCK_UPTIME_RAW;\n\
          #else\n\
-         \x20   struct krait_ts { long tv_sec; long tv_nsec; } ts;\n\
-         \x20   syscall(SYS_clock_gettime, 1 /* CLOCK_MONOTONIC */, &ts);\n\
-         \x20   return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);\n\
+         \x20   clockid_t clock = CLOCK_MONOTONIC;\n\
          #endif\n\
+         \x20   struct timespec ts = { 0, 0 };\n\
+         \x20   clock_gettime(clock, &ts);\n\
+         \x20   return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);\n\
          }\n\
          static void krait_sleep_ms(int64_t ms) {\n\
          \x20   while (ms > 0) {\n\
@@ -737,7 +730,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
          static int64_t krait_rand_i64(int64_t lo, int64_t hi) {\n\
          \x20   static KRAIT_PER_THREAD uint64_t state = 0;\n\
          \x20   if (state == 0) {\n\
-         \x20       krait_timeval tv = { 0, 0 };\n\
+         \x20       struct timeval tv = { 0, 0 };\n\
          \x20       gettimeofday(&tv, NULL);\n\
          \x20       state = (uint64_t)tv.tv_usec * 6364136223846793005ULL ^ (uint64_t)getpid() ^ ((uint64_t)(uintptr_t)&state * 0x9E3779B97F4A7C15ULL) ^ 0x9E3779B97F4A7C15ULL;\n\
          \x20   }\n\
@@ -1948,6 +1941,12 @@ pub fn c_name(name: &str) -> String {
     format!("krait_f_{}", mangle(name))
 }
 
+/// What the generated C calls the C function that a program declares as `name`. It is
+/// no other's: a header may have the function with other types, and so may a module.
+pub fn extern_name(name: &str) -> String {
+    format!("krait_c_{}", mangle(name))
+}
+
 pub fn mangle(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
@@ -2293,12 +2292,14 @@ impl<'a> CGen<'a> {
 
     fn function(&mut self, f: &'a FnDecl) -> Result<(), String> {
         if f.is_extern {
-            // Declaration only: ABI-correct prototype, no definition.
-            let symbol = f.c_symbol.clone().unwrap_or_else(|| f.name.clone());
+            let (symbol, name) = (f.c_symbol.as_ref().unwrap_or(&f.name), &self.externs[&f.name]);
             let ret = abi_ctype(&f.ret);
             let params: Vec<String> =
                 f.params.iter().map(|(n, t)| abi_param(t, &format!("v_{}", n))).collect();
-            let _ = writeln!(self.protos, "extern {} {}({});", ret, symbol, params.join(", "));
+            let params = params.join(", ");
+            let decl = crate::libc::wrapper(f, symbol, name, &ret, &params)
+                .unwrap_or_else(|| format!("extern {} {}({}) KRAIT_SYMBOL(\"{}\");", ret, name, params, symbol));
+            let _ = writeln!(self.protos, "{}", decl);
             return Ok(());
         }
         self.kept = f.ensures.iter().flat_map(crate::range::clause_names).collect();

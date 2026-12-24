@@ -40,6 +40,7 @@ lend_temporary_moves E_MOVED_VALUE
 lend_temporary_mut E_CHECK
 lend_temporary_type E_TYPE_MISMATCH
 lent_argument_changed E_BORROW
+libc_types E_CHECK
 literal_range E_LITERAL_RANGE
 main_error_unprintable E_CHECK
 main_maybe E_CHECK

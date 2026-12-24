@@ -1,0 +1,10 @@
+// The first has these types, the others do not: `size_t` has 64 bits, a mode comes last,
+// and `strchr` gives a pointer.
+extern fn close(fd: i32) -> i32;
+extern fn read(fd: i32, to: Ptr, n: i32) -> i32;
+extern fn open(path: CStr) -> i32;
+extern fn strchr(text: CStr, c: i32) -> i64;
+
+fn main() {
+    println(close(9));
+}

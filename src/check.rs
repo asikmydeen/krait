@@ -3618,6 +3618,12 @@ pub fn check(
                     Type::Named(n) => extern_structs.contains(n),
                     _ => false,
                 };
+                if let Some(fix) = crate::libc::correction(f) {
+                    errors.push(CheckError {
+                        span: f.span,
+                        msg: format!("`{}` of the C library has other types; write `{}`", f.name, fix),
+                    });
+                }
                 for (pname, pty) in &f.params {
                     if !is_ffi_scalar(pty) && !points_at_extern_struct(pty) {
                         errors.push(CheckError {
