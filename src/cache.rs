@@ -131,9 +131,11 @@ pub fn executable(b: &Build) -> Result<PathBuf, String> {
         .args(["-std=c11", "-w", "-O2", "-o"])
         .arg(&built)
         .arg(&c_path)
-        .args(["-lm", "-pthread"])
+        .arg("-pthread")
         .args(&b.cc_flags)
         .args(b.links.iter().map(|l| format!("-l{}", l)))
+        // After everything that may need it: on Linux the order counts.
+        .arg("-lm")
         .stdin(std::process::Stdio::null())
         .output();
     let failure = match out {

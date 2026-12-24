@@ -499,11 +499,49 @@ fn preprocess(header: &str, flags: &[String]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Takes C apart. In what comes from a preprocessor, lines such as `# 3 "a.h" 1` say
-/// which file the next ones are from.
+/// The files being read, each included by the one before it, with whether what it
+/// declares counts as the header's.
+struct Files<'h> {
+    header: &'h str,
+    open: Vec<(String, bool)>,
+}
+
+impl Files<'_> {
+    /// Follows a line such as `# 3 "a.h" 1`, where 1 starts a file and 2 returns to one.
+    /// Whether the lines after it are the header's.
+    fn follow(&mut self, file: &str, flags: &str) -> bool {
+        let has = |flag: &str| flags.split_whitespace().any(|f| f == flag);
+        if has("2") {
+            while self.open.len() > 1 && self.open.last().is_some_and(|f| f.0 != file) {
+                self.open.pop();
+            }
+        } else if self.open.last().is_none_or(|f| f.0 != file) {
+            let is_own = self.is_own(file);
+            if !has("1") {
+                self.open.pop();
+            }
+            self.open.push((file.to_string(), is_own));
+        }
+        self.open.last().is_some_and(|f| f.1)
+    }
+
+    /// A header often only includes others that nobody else is meant to include:
+    /// `_string.h`, `bits/mathcalls.h`, or for `curl/curl.h` the ones in the same folder.
+    fn is_own(&self, file: &str) -> bool {
+        let is = |name: &str| file.strip_suffix(name).is_some_and(|dir| dir.is_empty() || dir.ends_with('/'));
+        let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
+        let is_part = name.starts_with('_')
+            || file.contains("/bits/")
+            || self.header.rsplit_once('/').is_some_and(|(own, _)| !own.starts_with('/') && dir.ends_with(&format!("/{}", own)));
+        is(self.header) || is_part && self.open.last().is_some_and(|f| f.1)
+    }
+}
+
+/// Takes C apart. Without lines that say which file is meant, all of it is the header's.
 fn tokens(src: &str, header: &str) -> Vec<(Tok, bool)> {
     let mut out = Vec::new();
     let mut is_own = true;
+    let mut files = Files { header, open: Vec::new() };
     let mut chars = src.chars().peekable();
     let mut starts_line = true;
     while let Some(c) = chars.next() {
@@ -522,7 +560,7 @@ fn tokens(src: &str, header: &str) -> Vec<(Tok, bool)> {
                 let mut parts = line.trim_start_matches("line").splitn(3, '"');
                 let is_marker = parts.next().is_some_and(|n| !n.trim().is_empty() && n.trim().chars().all(|c| c.is_ascii_digit()));
                 if let Some(file) = parts.next().filter(|_| is_marker) {
-                    is_own = file.strip_suffix(header).is_some_and(|dir| dir.is_empty() || dir.ends_with('/'));
+                    is_own = files.follow(file, parts.next().unwrap_or(""));
                 }
             }
             '/' if chars.peek() == Some(&'/') => while chars.next_if(|c| *c != '\n').is_some() {},

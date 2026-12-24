@@ -278,8 +278,9 @@ Use the file as a module: `mod sqlite3;`, then `sqlite3::sqlite3_open(...)`.
 - The C compiler reads the header first, so macros and `#if` have done their work, and
   types of other headers are known. `--cc-flags "-I/opt/include"` goes to it. Without a C
   compiler the header is read as it is, and what macros hide is missing.
-- Bound is what the header itself declares, not what it includes. `--only name1,name2`
-  binds just those.
+- Bound is what the header declares, itself or in parts of it such as `_string.h`,
+  `bits/mathcalls.h` or, for `curl/curl.h`, the others in that folder. What else it
+  includes is not. `--only name1,name2` binds just those.
 - A pointer to a struct is a reference if all fields are numbers or pointers, and a `Ptr`
   otherwise. A callback is a function type, `T **` is a `&mut Ptr`, `const char *` a `CStr`.
 - No header says whether a pointer may be NULL, points to one value or to many, and who

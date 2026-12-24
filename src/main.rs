@@ -600,7 +600,7 @@ fn main() -> ExitCode {
             let mut cmd = std::process::Command::new(&cc);
             // The last two are about functions of C that the program chose to call.
             let quiet = ["-Wno-parentheses-equality", "-Wno-format-security", "-Wno-deprecated-declarations"];
-            cmd.arg("-std=c11").args(quiet).args([&format!("-O{}", opt_level), "-o", &out_path]).arg(&c_path).arg("-lm");
+            cmd.arg("-std=c11").args(quiet).args([&format!("-O{}", opt_level), "-o", &out_path]).arg(&c_path);
             if native {
                 cmd.arg("-march=native");
             }
@@ -630,6 +630,8 @@ fn main() -> ExitCode {
             for l in &links {
                 cmd.arg(format!("-l{}", l));
             }
+            // After everything that may need it: on Linux the order counts.
+            cmd.arg("-lm");
             if let Some(target) = line.value("--target") {
                 let host_macos = cfg!(target_os = "macos");
                 match target {
