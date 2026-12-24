@@ -30,18 +30,33 @@ jobs:
       - run: cargo test --release --locked
       - run: bash tests/run.sh
       - run: bash tests/sanitize_check.sh
-      - run: python3 tests/state_fuzz.py --runs 400 --seed ${{ github.run_number }}000
-      - run: python3 tests/tree_model.py 150 ${{ github.run_number }}000
-      - run: python3 tests/vec_model.py --runs 300 --seed ${{ github.run_number }}000
-      - run: python3 tests/f32_model.py --runs 200 --seed ${{ github.run_number }}000
-      - run: python3 tests/u64_model.py --runs 200 --seed ${{ github.run_number }}000
-      - run: python3 tests/data_fuzz.py --runs 600 --seed ${{ github.run_number }}0000
-      - run: python3 tests/proof_fuzz.py --runs 3000 --seed ${{ github.run_number }}0000
-      - run: python3 tests/race_fuzz.py --runs 300 --seed ${{ github.run_number }}000
-      - run: python3 tests/assert_fuzz.py target/release/krait 3000 ${{ github.run_number }}
-      - run: python3 tests/recursion/fuzz.py target/release/krait 150 ${{ github.run_number }}
-      - run: python3 tests/gpu/fuzz.py target/release/krait 300 ${{ github.run_number }}
-      - run: python3 tests/assign_fuzz.py --runs 3000 --seed ${{ github.run_number }}0000
+
+  # Random programs, new ones in every run. Side by side: one after the other they
+  # take longer than all the rest.
+  random:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+          - python3 tests/state_fuzz.py --runs 400 --seed ${{ github.run_number }}000
+          - python3 tests/tree_model.py 150 ${{ github.run_number }}000
+          - python3 tests/vec_model.py --runs 300 --seed ${{ github.run_number }}000
+          - python3 tests/f32_model.py --runs 200 --seed ${{ github.run_number }}000
+          - python3 tests/u64_model.py --runs 200 --seed ${{ github.run_number }}000
+          - python3 tests/data_fuzz.py --runs 600 --seed ${{ github.run_number }}0000
+          - python3 tests/proof_fuzz.py --runs 3000 --seed ${{ github.run_number }}0000
+          - python3 tests/race_fuzz.py --runs 300 --seed ${{ github.run_number }}000
+          - python3 tests/assert_fuzz.py target/release/krait 3000 ${{ github.run_number }}
+          - python3 tests/recursion/fuzz.py target/release/krait 150 ${{ github.run_number }}
+          - python3 tests/gpu/fuzz.py target/release/krait 300 ${{ github.run_number }}
+          - python3 tests/assign_fuzz.py --runs 3000 --seed ${{ github.run_number }}0000
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev python3-dev z3
+      - run: cargo build --release --locked
+      - run: ${{ matrix.test }}
 
   macos:
     runs-on: macos-latest

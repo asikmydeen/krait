@@ -73,7 +73,8 @@ def main():
                 change()
                 end = time.time() + 10
                 while True:
-                    lines = open("log").read().splitlines()
+                    # Without the last piece: a line may be half written.
+                    lines = open("log").read().split("\n")[:-1]
                     done = [l for l in lines if l.startswith("[krait watch] checked")]
                     if len(done) > i:
                         break
