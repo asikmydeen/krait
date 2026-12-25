@@ -401,8 +401,8 @@ fit that type. `as` between integers keeps the low bits; a float saturates.
 No type holds both a `u64` and a signed integer. Comparing them is exact
 (`-1 < 18446744073709551615` is true), and `+ - * / %` compute the exact result as an
 `i64`, which traps when it does not fit. `&`, `|`, `^`, `min` and `max` of the two are
-errors: convert one with `as`. A literal takes the type of the other side, and one
-above `i64::MAX` is a `u64`.
+errors: convert one with `as`. A literal takes the type of the other side, so `x + 300`
+and `max(x, 300)` trap when `x` is a `u8`. One above `i64::MAX` is a `u64`.
 
 Binary operators, tightest first: `as`; `* / %`; `+ -`; `<< >>`; `&`; `^`; `|`;
 `< <= > >=`; `== !=`; `&&`; `||`. The bitwise ones need integers. `<<` drops
@@ -483,6 +483,12 @@ Precedence, loosest first:
 
 Array literals are `[a, b, c]` and repeat literals are `[value; N]` with a
 literal count `N`; `value` is evaluated once.
+
+All elements have one type. The type the context asks for decides it if there is one,
+otherwise the first element that is not an integer literal; literals take the type of
+the others. This holds in each place of a tuple: when `x` is a `u8`, `[(0, 1), (x, 300)]`
+has the type `[(u8, i64); 2]`, and `[(x, 1), (300, 2)]` is an error, because 300 is no
+`u8`. What nothing decides is an `i64`, in `let t = (0, 1);` as in `let n = 0;`.
 
 `&&` and `||` short-circuit. Integer arithmetic is checked: overflow, division
 by zero and `i64::MIN / -1` are runtime errors.

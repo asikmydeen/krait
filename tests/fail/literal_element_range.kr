@@ -1,0 +1,7 @@
+// The first element that is no literal decides the type, and a `u8` needs no bounds check here.
+fn main() {
+    let small: u8 = 7;
+    let bytes = [small, 3000];
+    let table = [1; 256];
+    println(table[bytes[1]]);
+}

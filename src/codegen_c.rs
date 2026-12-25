@@ -2300,7 +2300,14 @@ impl<'a> CGen<'a> {
             }
             ExprKind::Borrow(x, m) => Type::Ref(Box::new(self.type_of(x)), *m),
             ExprKind::TupleLit(items) if items.is_empty() => Type::Unit,
-            ExprKind::TupleLit(items) => Type::Tuple(items.iter().map(|e| self.type_of(e)).collect()),
+            ExprKind::TupleLit(items) => {
+                // The checker has marked the literals that are another number.
+                let part = |e| match self.type_of(e) {
+                    Type::IntLit => Type::I64,
+                    t => t,
+                };
+                Type::Tuple(items.iter().map(part).collect())
+            }
             ExprKind::Closure(cl) => {
                 Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()))
             }

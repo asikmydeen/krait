@@ -1,0 +1,6 @@
+fn main() {
+    let small: u8 = 7;
+    let mut best = (0, 0);
+    best = (small, small);
+    println(best.0);
+}

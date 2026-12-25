@@ -1,0 +1,6 @@
+// `let` makes an `i64` of each literal, as in `let n = 3000;`.
+fn main() {
+    let pair = (3000, 1);
+    let small: u8 = pair.0;
+    println(small);
+}

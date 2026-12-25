@@ -1844,7 +1844,11 @@ impl<'a> Interp<'a> {
             ("max", [Value::Int(a), Value::Int(b)]) => Ok(Value::Int(*a.max(b))),
             ("min", [a, b]) if a.wide().zip(b.wide()).is_some() => Ok(if a.wide() < b.wide() { a.clone() } else { b.clone() }),
             ("max", [a, b]) if a.wide().zip(b.wide()).is_some() => Ok(if a.wide() > b.wide() { a.clone() } else { b.clone() }),
-            ("min", [a, b]) => Ok(if a.as_num() <= b.as_num() { a.clone() } else { b.clone() }),
+            // One of the two is a float, so the result is.
+            ("min", [a, b]) => Ok(Value::Float(match (a.as_num().unwrap_or(f64::NAN), b.as_num().unwrap_or(f64::NAN)) {
+                (a, b) if a <= b => a,
+                (_, b) => b,
+            })),
             ("hash", [v]) => Ok(Value::Int(hash_value(0, v) as i64)),
             ("no_entry", [key]) => {
                 let msg = match key {
@@ -2136,7 +2140,10 @@ impl<'a> Interp<'a> {
                     Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read stdin: {}", e))),
                 }
             }
-            ("max", [a, b]) => Ok(if a.as_num() >= b.as_num() { a.clone() } else { b.clone() }),
+            ("max", [a, b]) => Ok(Value::Float(match (a.as_num().unwrap_or(f64::NAN), b.as_num().unwrap_or(f64::NAN)) {
+                (a, b) if a >= b => a,
+                (_, b) => b,
+            })),
             _ => {
                 if self.fns.contains_key(name) {
                     self.call(name, args, span)

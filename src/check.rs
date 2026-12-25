@@ -151,10 +151,8 @@ impl Checked {
 struct Gives {
     /// The type the context asks for.
     want: Option<Type>,
+    /// What the branches so far have, where an integer literal decides nothing yet.
     ty: Option<Type>,
-    /// Integer literals that take the type the other branches have.
-    /// The span is there while the literal's range is unchecked.
-    literals: Vec<(usize, Option<Span>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -621,11 +619,35 @@ impl<'a> FnCtx<'a> {
                 }
             }
             _ => {
-                // A lone integer literal already adapts to any numeric type.
-                let int = literal_int(e).is_some();
-                let adapts = (int && !top && want.is_numeric()) || (is_float_literal(e) && *want == Type::F32);
+                // A lone integer literal already adapts to any integer type.
+                let int = literal_int(e).is_some() && *want != Type::IntLit;
+                let adapts = (int && (want.is_float() || want.is_integer() && !top)) || (is_float_literal(e) && *want == Type::F32);
                 if adapts {
                     self.literal_as.insert(e as *const Expr as usize, want.clone());
+                }
+            }
+        }
+    }
+
+    /// Gives the integer literals in `e` the types that `want` has in their places, where
+    /// what decides these comes after `e`: another element, branch or operand. Without
+    /// it, a literal in the place of a `u8` could be 300, and the proofs trust types.
+    fn adapt(&mut self, e: &Expr, want: &Type) {
+        match (&e.kind, want) {
+            (ExprKind::TupleLit(items), Type::Tuple(tys)) => {
+                for (x, ty) in items.iter().zip(tys) {
+                    self.adapt(x, ty);
+                }
+            }
+            (ExprKind::Value(b), _) => given(b, &mut |x| self.adapt(x, want)),
+            // An `i64` is what a literal is anyway.
+            (_, Type::I64 | Type::IntLit) => {}
+            _ => {
+                let key = e as *const Expr as usize;
+                let Some(n) = literal_int(e).filter(|_| want.is_numeric()) else { return };
+                if !self.rewrites.contains_key(&key) && !self.errors.iter().any(|x| x.span == e.span) {
+                    self.check_literal_range(n, want, e.span);
+                    self.rewrites.insert(key, Rewrite::Cast(want.clone()));
                 }
             }
         }
@@ -731,7 +753,7 @@ impl<'a> FnCtx<'a> {
     fn value(&mut self, e: &Expr, b: &Block) -> Type {
         let key = e as *const Expr as usize;
         let want = self.wanted.get(&key).cloned();
-        self.gives.push(Gives { want, ty: None, literals: Vec::new() });
+        self.gives.push(Gives { want, ty: None });
         let before = self.errors.len();
         self.block(b);
         let g = self.gives.pop().expect("pushed above");
@@ -741,14 +763,9 @@ impl<'a> FnCtx<'a> {
             }
             return Type::Never;
         };
-        for (literal, span) in g.literals {
-            if ty.is_float() {
-                self.rewrites.insert(literal, Rewrite::Cast(ty.clone()));
-            } else if let Some((v, span)) = span.and_then(|s| Some((*self.literal_at.get(&s)?, s))) {
-                self.check_literal_range(v, &ty, span);
-            }
-        }
-        self.locals.values.insert(key, ty.clone());
+        self.adapt(e, &ty);
+        // What is around the value may still decide the type of a literal.
+        self.locals.values.insert(key, if ty == Type::IntLit { ty.clone() } else { pinned(&ty) });
         ty
     }
 
@@ -773,15 +790,13 @@ impl<'a> FnCtx<'a> {
         // stays one: the context borrows it.
         let vague = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never | Type::IntLit | Type::Param(_) | Type::Open(_)));
         let fixed = want.filter(|w| !matches!(w, Type::Str | Type::Ref(..)) && !vague(w));
-        let known = fixed.or(so_far);
-        let unchecked = known.is_none().then_some(e.span);
-        let ty = match known {
+        let ty = match fixed.or(so_far) {
             Some(want) => {
                 let tried = matches!(&e.kind, ExprKind::Var(n) if n == crate::ast::TRY_BINDING);
                 let before = self.errors.len();
                 self.unify(&t, &want, e.span, if tried { "the value `?` gives" } else { "the value of this branch" });
                 self.explain(before, e, e);
-                want
+                if compatible(&t, &want) { join(&want, &t) } else { want }
             }
             // Only literals before this one.
             None => {
@@ -793,9 +808,6 @@ impl<'a> FnCtx<'a> {
             }
         };
         if let Some(g) = self.gives.last_mut() {
-            if t == Type::IntLit {
-                g.literals.push((e as *const Expr as usize, unchecked));
-            }
             g.ty = Some(ty);
         }
     }
@@ -987,7 +999,7 @@ impl<'a> FnCtx<'a> {
                         }
                     },
                     Type::Tuple(items) => match field.parse::<usize>() {
-                        Ok(i) if i < items.len() => items[i].clone(),
+                        Ok(i) if i < items.len() => pinned(&items[i]),
                         _ => {
                             self.err(e.span, format!("tuple has no field `{}`", field));
                             Type::Never
@@ -1123,12 +1135,12 @@ impl<'a> FnCtx<'a> {
                         if !t.is_numeric() && t != Type::Never {
                             self.err(e.span, format!("cannot negate value of type `{}`", t));
                         }
-                        if literal_int(e).is_none() {
-                            self.note_narrow(e, &t);
+                        // `-1` is a literal as well, which can be an `i32`.
+                        if literal_int(e).is_some() {
+                            return t;
                         }
-                        // Keep a negated literal polymorphic: `-1` must be able
-                        // to fill an i32 ABI slot.
-                        t
+                        self.note_narrow(e, &t);
+                        pinned(&t)
                     }
                     UnOp::Not => {
                         if t != Type::Bool && t != Type::Never {
@@ -1155,8 +1167,15 @@ impl<'a> FnCtx<'a> {
                     // Equality needs matching types (either direction: a String
                     // and a str literal compare as text). Ordering only needs
                     // two numbers, or two strings.
-                    if matches!(op, BinOp::Eq | BinOp::Ne) && !lends(&lt, &rt) && !lends(&rt, &lt) {
-                        self.err(e.span, format!("cannot compare `{}` with `{}`", lt, rt));
+                    if matches!(op, BinOp::Eq | BinOp::Ne) {
+                        if !lends(&lt, &rt) && !lends(&rt, &lt) {
+                            self.err(e.span, format!("cannot compare `{}` with `{}`", lt, rt));
+                        } else if let (Type::Tuple(_), Type::Tuple(_)) = (&lt, &rt) {
+                            // Two numbers compare as they are, tuples of one type.
+                            let both = pinned(&join(&lt, &rt));
+                            self.adapt(l, &both);
+                            self.adapt(r, &both);
+                        }
                     }
                     if !matches!(op, BinOp::Eq | BinOp::Ne) {
                         let numeric = lt.is_numeric() && rt.is_numeric();
@@ -1257,9 +1276,15 @@ impl<'a> FnCtx<'a> {
                 if name == "no_entry" && self.wanted.get(&(e as *const Expr as usize)).is_some_and(Type::is_numeric) {
                     self.rewrites.insert(e as *const Expr as usize, Rewrite::Zero);
                 }
-                let negative = || args.iter().any(|a| literal_int(a).is_some_and(|n| n < 0));
-                if (name == "abs" || matches!(name.as_str(), "min" | "max") && negative()) && !self.checked.fns.contains_key(name) && self.lookup(name).is_none() {
-                    // -128i8 has no positive counterpart; `min(x, -1)` is no `u8`.
+                // An argument that may be no `t`: -1 or 300 with a `u8`, `if` with such
+                // branches, an integer that an `f32` rounds. In C -1 is always an `i64`.
+                let odd = |a: &Expr| match (&a.kind, int_type_range(&t)) {
+                    (ExprKind::Unary(..) | ExprKind::Value(_), _) => true,
+                    (ExprKind::Int(n), Some((_, hi))) => i128::from(*n) > hi,
+                    _ => t == Type::F32 && !self.is_f32(a),
+                };
+                if (name == "abs" || matches!(name.as_str(), "min" | "max") && args.iter().any(odd)) && !self.checked.fns.contains_key(name) && self.lookup(name).is_none() {
+                    // -128i8 has no positive counterpart.
                     self.note_narrow(e, &t);
                 }
                 t
@@ -1294,7 +1319,7 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                     Type::Tuple(items) => match field.parse::<usize>() {
-                        Ok(i) if i < items.len() => items[i].clone(),
+                        Ok(i) if i < items.len() => pinned(&items[i]),
                         _ => {
                             self.err(e.span, format!("tuple has no field `{}`", field));
                             Type::Never
@@ -1367,8 +1392,7 @@ impl<'a> FnCtx<'a> {
                     self.err(e.span, "array repeat count must be at least 1".to_string());
                 }
                 let t = self.expr(elem);
-                let t = if t == Type::IntLit { Type::I64 } else { t };
-                Type::Array(Box::new(t), *n)
+                Type::Array(Box::new(pinned(&t)), *n)
             }
             ExprKind::Borrow(place, mutable) => {
                 let borrow = format!("{}{}", if *mutable { "&mut " } else { "&" }, expr_source(place));
@@ -1467,15 +1491,17 @@ impl<'a> FnCtx<'a> {
                     self.err(e.span, "empty array literal needs a type annotation".to_string());
                     return Type::Never;
                 }
-                let first = self.expr(&elems[0]);
-                let mut elem_ty = if first == Type::IntLit { Type::I64 } else { first };
-                for el in &elems[1..] {
+                let mut elem_ty = Type::Never;
+                for el in elems {
                     let t = self.expr(el);
-                    if !compatible(&t, &elem_ty) {
+                    if compatible(&t, &elem_ty) {
+                        elem_ty = join(&elem_ty, &t);
+                    } else {
                         self.err(el.span, format!("array elements differ: `{}` vs `{}`", t, elem_ty));
                     }
-                    elem_ty = join(&elem_ty, &t);
                 }
+                let elem_ty = pinned(&elem_ty);
+                elems.iter().for_each(|el| self.adapt(el, &elem_ty));
                 Type::Array(Box::new(elem_ty), elems.len())
             }
         }
@@ -1909,11 +1935,8 @@ impl<'a> FnCtx<'a> {
                 }
                 let n = self.expr(&args[0]);
                 self.unify(&n, &Type::I64, args[0].span, "buffer_filled count");
-                let mut elem = self.expr(&args[1]);
-                if elem == Type::IntLit {
-                    elem = Type::I64;
-                }
-                Type::App("Buffer".to_string(), vec![elem])
+                let elem = self.expr(&args[1]);
+                Type::App("Buffer".to_string(), vec![pinned(&elem)])
             }
             "buffer_len" | "buffer_owns" | "buffer_get" | "buffer_set" => {
                 let want = if name == "buffer_set" { 3 } else if name == "buffer_get" { 2 } else { 1 };
@@ -2503,13 +2526,7 @@ impl<'a> FnCtx<'a> {
                         self.unify(&it, declared, init.span, &format!("`let {}`", name));
                         declared.clone()
                     }
-                    None => {
-                        if it == Type::IntLit {
-                            Type::I64
-                        } else {
-                            it
-                        }
-                    }
+                    None => pinned(&it),
                 };
                 self.explain(before, init, init);
                 self.locals.lets.insert(s as *const Stmt as usize, final_ty.clone());
@@ -2882,10 +2899,6 @@ impl<'a> FnCtx<'a> {
             ExprKind::Field(..) | ExprKind::Index(..) => self.place_expr(value),
             _ => self.expr(value),
         };
-        if t == Type::IntLit && want.is_float() {
-            // The callee reads it through a pointer, so it is converted here.
-            self.rewrites.insert(value as *const Expr as usize, Rewrite::Cast(want.clone()));
-        }
         self.unify_arg(&t, want, value.span, what);
         true
     }
@@ -3013,12 +3026,26 @@ fn literal_int(e: &Expr) -> Option<i128> {
     match &e.kind {
         ExprKind::Int(n) => Some((*n).into()),
         ExprKind::Big(n) => Some((*n).into()),
-        ExprKind::Unary(UnOp::Neg, x) => match x.kind {
-            ExprKind::Int(n) => Some(-i128::from(n)),
-            ExprKind::Big(n) => Some(-i128::from(n)),
-            _ => None,
-        },
+        ExprKind::Unary(UnOp::Neg, x) => literal_int(x).map(|n| -n),
         _ => None,
+    }
+}
+
+/// Runs `f` on what the branches of a value give.
+fn given<'b>(b: &'b Block, f: &mut dyn FnMut(&'b Expr)) {
+    for s in &b.stmts {
+        match &s.kind {
+            StmtKind::Give(e) => f(e),
+            StmtKind::If { then_block, else_block, .. } => {
+                given(then_block, f);
+                if let Some(eb) = else_block {
+                    given(eb, f);
+                }
+            }
+            StmtKind::Match { arms, .. } => arms.iter().for_each(|a| given(&a.body, f)),
+            StmtKind::While { body: inner, .. } | StmtKind::Block(inner) => given(inner, f),
+            _ => {}
+        }
     }
 }
 
@@ -3320,10 +3347,16 @@ fn compatible(a: &Type, b: &Type) -> bool {
     }
 }
 
+/// The type of a value that is an `a` or a `b`, which are compatible: what one of them
+/// leaves undecided comes from the other. For numbers also the type to compute in.
 pub fn join(a: &Type, b: &Type) -> Type {
+    let all = |xs: &[Type], ys: &[Type]| xs.iter().zip(ys).map(|(x, y)| join(x, y)).collect();
     match (a, b) {
         (Type::Never, x) | (x, Type::Never) => x.clone(),
         (Type::IntLit, x) | (x, Type::IntLit) => x.clone(),
+        (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => Type::Tuple(all(xs, ys)),
+        (Type::Array(x, n), Type::Array(y, _)) => Type::Array(Box::new(join(x, y)), *n),
+        (Type::App(n, xs), Type::App(_, ys)) if xs.len() == ys.len() => Type::App(n.clone(), all(xs, ys)),
         (Type::F64, _) | (_, Type::F64) => Type::F64,
         (Type::F32, _) | (_, Type::F32) => Type::F32,
         _ => match (int_type_range(a), int_type_range(b)) {
@@ -3406,6 +3439,11 @@ fn rewrite_expr(e: &mut Expr, rw: &HashMap<usize, Rewrite>) {
                 kind => kind,
             },
             Rewrite::Check(t) => ExprKind::Check(inner, t.clone()),
+            Rewrite::Cast(Type::U8) if matches!(inner.kind, ExprKind::Int(_)) => {
+                // With one cast it would read as a literal such as `b'a'`: see `Expr::byte`.
+                let number = Expr { kind: ExprKind::Cast(inner, Type::I64), span: e.span };
+                ExprKind::Cast(Box::new(number), Type::U8)
+            }
             Rewrite::Cast(t) => ExprKind::Cast(inner, t.clone()),
             Rewrite::Answer(yes) => ExprKind::Bool(*yes),
             Rewrite::Zero => ExprKind::Int(0),
@@ -4104,9 +4142,8 @@ fn validate_type(t: &Type, owner: &str, span: Span, errors: &mut Vec<CheckError>
 
 /// The binary operator at the top of an expression, if there is one.
 fn operator(e: &Expr) -> Option<BinOp> {
-    match &e.kind {
+    match &e.written().kind {
         ExprKind::Binary(op, _, _) => Some(*op),
-        ExprKind::Check(x, _) => operator(x),
         _ => None,
     }
 }
@@ -4212,6 +4249,7 @@ fn overlaps(a: &Expr, b: &Expr) -> bool {
 }
 
 pub fn expr_source(e: &Expr) -> String {
+    let e = e.written();
     match &e.kind {
         ExprKind::Int(n) => n.to_string(),
         ExprKind::Big(n) => n.to_string(),

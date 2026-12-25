@@ -293,8 +293,6 @@ pub enum ExprKind {
 pub const TRY_BINDING: &str = "__try";
 
 impl Expr {
-    /// Direct subexpressions, in evaluation order. A closure has none, since
-    /// its body runs later, and neither has a `Value`: it holds statements.
     /// The value of a literal such as `b'a'`: a number that is cast to `u8` where it
     /// stands. The cast in `97 as u8` has a place of its own.
     pub fn byte(&self) -> Option<u8> {
@@ -304,6 +302,17 @@ impl Expr {
         }
     }
 
+    /// What the program says there, without the conversions that the checker has put
+    /// around it. Those have the place of what they convert.
+    pub fn written(&self) -> &Expr {
+        match &self.kind {
+            ExprKind::Cast(x, _) | ExprKind::Check(x, _) if x.span == self.span && self.byte().is_none() => x.written(),
+            _ => self,
+        }
+    }
+
+    /// Direct subexpressions, in evaluation order. A closure has none, since
+    /// its body runs later, and neither has a `Value`: it holds statements.
     pub fn children(&self) -> Vec<&Expr> {
         match &self.kind {
             ExprKind::Int(_)

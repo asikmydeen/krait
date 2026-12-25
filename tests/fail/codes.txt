@@ -42,7 +42,14 @@ lend_temporary_mut E_CHECK
 lend_temporary_type E_TYPE_MISMATCH
 lent_argument_changed E_BORROW
 libc_types E_CHECK
+literal_branch_range E_LITERAL_RANGE
+literal_compared_range E_LITERAL_RANGE
+literal_element_range E_LITERAL_RANGE
+literal_negated_value E_TYPE_MISMATCH
 literal_range E_LITERAL_RANGE
+literal_tuple_assign E_TYPE_MISMATCH
+literal_tuple_let E_TYPE_MISMATCH
+literal_tuple_range E_LITERAL_RANGE
 main_error_unprintable E_CHECK
 main_maybe E_CHECK
 map_float_key E_CHECK

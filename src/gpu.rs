@@ -525,9 +525,8 @@ impl<'a> CGen<'a> {
             ExprKind::TupleLit(items) if items.is_empty() => "0u".into(),
             ExprKind::TupleLit(items) => {
                 let Type::Tuple(ts) = &t else { return self.gno("this tuple", e.span) };
-                let ts: Vec<Type> = ts.iter().map(|t| if *t == Type::IntLit { Type::I64 } else { t.clone() }).collect();
                 let name = self.gtype(l, &t, e.span)?;
-                let parts = self.gvals(l, &items.iter().zip(ts).collect::<Vec<_>>())?;
+                let parts = self.gvals(l, &items.iter().zip(ts.iter().cloned()).collect::<Vec<_>>())?;
                 format!("KG_MK({name}, {})", parts.join(", "))
             }
             ExprKind::StructLit(_, _, fields) => {

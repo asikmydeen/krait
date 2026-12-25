@@ -1,0 +1,8 @@
+// The result has the type of the variable, and 3000 is no `u8`: it stops here, not at the
+// table, which is read without a bounds check.
+fn main() {
+    let small: u8 = 7;
+    let top = max(small, 3000);
+    let table = [1; 256];
+    println(table[top]);
+}

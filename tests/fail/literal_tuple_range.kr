@@ -1,0 +1,7 @@
+// The same inside of a tuple, where the literal comes first.
+fn main() {
+    let small: u8 = 7;
+    let pairs = [(3000, 1), (small, 2)];
+    let table = [1; 256];
+    println(table[pairs[0].0]);
+}

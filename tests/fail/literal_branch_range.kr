@@ -1,0 +1,6 @@
+// A later branch decides the type of the literals before it.
+fn main() {
+    let small: u8 = 7;
+    let pair = if small > 9 { (-1, 1) } else { (small, 2) };
+    println(pair.0);
+}

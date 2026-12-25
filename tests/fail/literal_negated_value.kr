@@ -1,0 +1,6 @@
+// The minus makes an `i64` of what the branches leave open.
+fn main() {
+    let small: u8 = -(if arg_count() > 9 { 1 } else { -3000 });
+    let table = [1; 256];
+    println(table[small]);
+}

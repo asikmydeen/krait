@@ -1,0 +1,4 @@
+fn main() {
+    let pair: (u8, i64) = (7, 1);
+    println(pair == (300, 1));
+}
