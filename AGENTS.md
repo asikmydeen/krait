@@ -142,6 +142,8 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
   and `Replay` (evidence files).
 - Errors: a phase collects `{ span, msg }` values and returns them all. Code generation returns
   `Result<_, String>`, the interpreter `RuntimeError`. User input must never cause a panic.
+- `print!`, `println!` and `eprintln!` are those of `output.rs`, which do not panic after
+  `krait guide | head -1`. What writes to stdout in another way takes `output::Stdout`.
 - Messages: lower case, no full stop, names in backticks, the fix after `; ` (it becomes `hint` in
   JSON): ``format!("`{}` cannot be used as a value; call it", name)``.
 - Comments: `//!` for a file, `///` for what holds and why. Nothing that repeats the code.

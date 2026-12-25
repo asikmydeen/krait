@@ -79,6 +79,7 @@ gives it `one`, `-5`, `--json` and `two`. `--help` after a command prints the us
 | 1 | compile error (lexing, parsing, checking, monomorphization, codegen), failed tests, a rejected build, or flags that are refused |
 | 2 | usage error (unknown command, no file, unknown effect), or a run-time error in `krait run` (bounds, overflow, division by zero, contract violation, assertion, stack depth, unsupported operation) |
 | 3 | internal error (interpreter thread panicked) |
+| 141 | nobody reads the output any more, as after `krait guide \| head -1`. A shell shows the same for a native program, which SIGPIPE ends |
 
 For `krait run`, a successful program exits with `main`'s integer return value
 (low byte) when `main` returns an integer, or 0 otherwise. When `main` returns an

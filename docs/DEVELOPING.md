@@ -10,6 +10,7 @@ and step-by-step recipes for common additions.
 krait/
   src/                  the compiler, written in Rust (no dependencies)
     main.rs             CLI, pipeline driver, diagnostics
+    output.rs           `println!` and the like, for when nobody reads the output
     flags.rs            the flags of every command, and what to say about others
     suggest.rs          names close to one that does not exist, and what to write for
                         names and syntax of other languages

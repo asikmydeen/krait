@@ -44,6 +44,28 @@ def refused(args, message, code="E_USAGE"):
         expect(name + " (as JSON)", (1, want, ""), (status, got, err))
 
 
+def nobody_reads():
+    """When the reader of its output goes away, `krait` ends as a program it built does:
+    without a word, and with the status of SIGPIPE in a shell."""
+    def gone(stream, *args):
+        reader, writer = os.pipe()
+        os.close(reader)
+        r = subprocess.run([KRAIT, *args], stdin=subprocess.DEVNULL, timeout=60,
+                           **{"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, stream: writer})
+        os.close(writer)
+        other = r.stderr if stream == "stdout" else r.stdout
+        return (r.returncode if r.returncode >= 0 else 128 - r.returncode), other
+
+    with open("wrong.kr", "w") as out:
+        out.write("fn main() { let x: i64 = true; }\n")
+    for args in (["help"], ["version"], ["guide", "vec"], ["check", "args.kr"], ["check", "--json", "wrong.kr"], ["fmt", "args.kr"],
+                 ["audit", "args.kr"], ["agent", "symbols", "args.kr"], ["laws", "--help"], ["lock", "--help"], ["compute", "--help"],
+                 ["build", "args.kr", "-o", "x"], ["test", "t.kr"], ["test", "--interp", "t.kr"], ["run", "args.kr", "x"], ["run", "--interp", "args.kr", "x"]):
+        expect(f"krait {' '.join(args)}, and nobody reads", (141, b""), gone("stdout", *args))
+    for args in (["check", "wrong.kr"], ["run", "wrong.kr"], ["nonsense"]):
+        expect(f"krait {' '.join(args)}, and nobody reads the errors", (141, b""), gone("stderr", *args))
+
+
 def flags_in(text):
     return set(re.findall(r"(?<![\w-])--?[a-z][a-z-]*", text))
 
@@ -217,6 +239,7 @@ def main():
     expect("the standard library without a C compiler", (0, "2\n", True), (status, out, err.startswith("note: using the interpreter: ")))
     expect("a call of C without a C compiler", (1, "", "error: there is no C compiler `no-such-compiler`, which `CC` names\n"),
            krait("run", "calls_c.kr", env={"CC": "no-such-compiler"}))
+    nobody_reads()
     package()
     status, _, err = krait("build", f, "-o", "x", env={"CC": "cc -O1"})
     expect("krait build with flags in CC", (1, "error: `CC` names one program, and there is none called `cc -O1`; flags go in --cc-flags\n"), (status, err))

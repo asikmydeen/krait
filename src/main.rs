@@ -1,5 +1,8 @@
 //! Krait command line.
 
+// First, for its `println!` and the like.
+#[macro_use]
+mod output;
 mod ast;
 mod agent;
 mod compute;
@@ -361,7 +364,7 @@ fn main() -> ExitCode {
                 .stack_size(512 * 1024 * 1024)
                 .spawn(move || {
                     interp::ARGS.with(|a| *a.borrow_mut() = program_args);
-                    let out = Box::new(std::io::BufWriter::new(std::io::stdout()));
+                    let out = Box::new(std::io::BufWriter::new(output::Stdout));
                     let mut it = Interp::new(&program, &checked, opts, out);
                     let mut failed = 0usize;
                     for name in &names {
@@ -714,7 +717,7 @@ fn main() -> ExitCode {
                 .stack_size(512 * 1024 * 1024)
                 .spawn(move || {
                     interp::ARGS.with(|a| *a.borrow_mut() = program_args);
-                    let out = Box::new(std::io::BufWriter::new(std::io::stdout()));
+                    let out = Box::new(std::io::BufWriter::new(output::Stdout));
                     let mut it = Interp::new(&program, &checked, opts, out);
                     let res = it.run_main();
                     it.flush();
