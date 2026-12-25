@@ -872,10 +872,18 @@ impl<'a> Interp<'a> {
         }
     }
 
+    fn unknown(&self, name: &str, span: Span) -> RuntimeError {
+        let msg = match crate::ast::Lang::of(name) {
+            Some((lang, _)) => format!("the interpreter has no {}; `krait run` without `--interp` has", lang.name()),
+            None => format!("unknown function `{}`", name),
+        };
+        self.err(span, ErrorKind::Unsupported, msg)
+    }
+
     fn call(&mut self, name: &str, args: Vec<Value>, call_span: Span) -> Result<Value, RuntimeError> {
         match self.fns.get(name).copied() {
             Some(decl) => self.call_decl(decl, args, call_span),
-            None => Err(self.err(call_span, ErrorKind::Unsupported, format!("unknown function `{}`", name))),
+            None => Err(self.unknown(name, call_span)),
         }
     }
 
@@ -896,7 +904,7 @@ impl<'a> Interp<'a> {
                 None => Err(self.err(
                     call_span,
                     ErrorKind::Unsupported,
-                    format!("extern function `{}` is not available in the interpreter", decl.rust_path.as_ref().unwrap_or(&symbol)),
+                    format!("extern function `{}` is not available in the interpreter", symbol),
                 )),
             };
         }
@@ -1289,7 +1297,7 @@ impl<'a> Interp<'a> {
         match &e.kind {
             // Monomorphization expands generic calls before execution.
             ExprKind::Try(_) => Err(self.err(e.span, ErrorKind::Type, "internal: `?` was not expanded".to_string())),
-            ExprKind::GenericCall(name, _, _) => {
+            ExprKind::GenericCall(name, _, _) | ExprKind::GenericMethod(_, name, _, _) => {
                 Err(self.err(e.span, ErrorKind::Unsupported, format!("generic call `{}` was not monomorphized", name)))
             }
             ExprKind::Int(n) => Ok(Value::Int(*n)),
@@ -2185,7 +2193,7 @@ impl<'a> Interp<'a> {
                 if self.fns.contains_key(name) {
                     self.call(name, args, span)
                 } else {
-                    Err(self.err(span, ErrorKind::Unsupported, format!("unknown function `{}`", name)))
+                    Err(self.unknown(name, span))
                 }
             }
         }

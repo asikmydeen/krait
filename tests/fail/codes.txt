@@ -19,7 +19,7 @@ dyn_contains_itself E_CHECK
 dyn_method_alias E_BORROW
 dyn_not_impl E_TYPE_MISMATCH
 ensures_shadow E_CHECK
-extern_rust_type E_UNSUPPORTED
+extern_rust_type E_CHECK
 fn_value_alias E_BORROW
 fn_value_any_type E_CHECK
 fn_value_by_value E_TYPE_MISMATCH

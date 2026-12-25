@@ -54,7 +54,13 @@ pub fn render(file: &str, program: &Program) -> String {
         out.push_str("## Structs\n\n");
         for s in structs {
             let generics = shown_params(&s.type_params, &s.defaults, Type::to_string);
-            let kind = if s.opaque.is_some() { "extern type" } else if s.is_extern { "extern struct" } else { "struct" };
+            let kind = match &s.opaque {
+                Some(Opaque { rust: Some(_), .. }) => "extern rust type",
+                Some(_) => "extern type",
+                None if s.rust.is_some() => "extern rust struct",
+                None if s.is_extern => "extern struct",
+                None => "struct",
+            };
             out.push_str(&format!("### `{} {}{}`\n\n", kind, s.name, generics));
             docs(&s.doc, &mut out);
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("`{}: {}`", n, t)).collect();
@@ -68,7 +74,8 @@ pub fn render(file: &str, program: &Program) -> String {
         out.push_str("## Enums\n\n");
         for e in enums {
             let generics = shown_params(&e.type_params, &e.defaults, Type::to_string);
-            out.push_str(&format!("### `enum {}{}`\n\n", e.name, generics));
+            let kind = if e.rust.is_some() { "extern rust enum" } else { "enum" };
+            out.push_str(&format!("### `{} {}{}`\n\n", kind, e.name, generics));
             docs(&e.doc, &mut out);
             let variants: Vec<String> = e
                 .variants
@@ -195,8 +202,11 @@ pub fn fn_sig(f: &FnDecl) -> String {
     if f.is_async {
         s = format!("async {}", s);
     }
-    if let Some(path) = &f.rust_path {
-        s = format!("extern rust {s} = {path}");
+    if let Some(Foreign { lang, source, .. }) = &f.foreign {
+        s = format!("extern {} {}", lang.word(), s);
+        if let Source::Path(path) = source {
+            s.push_str(&format!(" = {}", crate::parser::foreign_path(*lang, path)));
+        }
     } else if f.is_extern {
         s = format!("extern {}", s);
     }

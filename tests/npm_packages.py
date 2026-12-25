@@ -38,9 +38,9 @@ fn main() -> Result<(), String> {
     assert(str_eq(std::node::call("@krait-tests/interop", "timer", "[]")?, "43"), "timer");
     assert(str_eq(std::node::call("@krait-tests/interop", "tick", "[]")?, "44"), "nextTick");
     assert(fails("rejection", "[]", "rejected"), "rejected promise");
-    assert(fails("pending", "[]", "no active"), "pending promise");
-    assert(fails("pid\0bad", "[]", "NUL"), "embedded zero in name");
-    assert(fails("pid", "[]\0", "NUL"), "embedded zero in arguments");
+    assert(fails("pending", "[]", "never settles"), "pending promise");
+    assert(fails("pid\0bad", "[]", "not callable"), "embedded zero in name");
+    assert(fails("pid", "[]\0", "SyntaxError"), "embedded zero in arguments");
     assert(fails("nonFinite", "[]", "JSON value"), "non-finite result");
     assert(fails("noValue", "[]", "JSON value"), "undefined");
     assert(str_eq(std::node::call("@krait-tests/interop/esm", "", "[20,22]")?, "42"), "import-only ES module");
@@ -104,7 +104,7 @@ def main():
             out = run(cmd, work, env).stdout
             assert out == want, (cmd, len(out), out[:45], out[-45:])
         interp = run([KRAIT, "run", "--interp", source / "main.kr"], work, env, check=False)
-        assert interp.returncode == 2 and "krait_node_call" in interp.stderr, interp
+        assert interp.returncode == 2 and "the interpreter has no JavaScript" in interp.stderr, interp
     print("npm install, lock restore and in-process Node exports and promises passed")
 
 

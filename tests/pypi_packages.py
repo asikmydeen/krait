@@ -40,7 +40,8 @@ fn main() -> Result<(), String> {
     match std::py::call("krait_py_sample", "echo", "[NaN]") {
         Result::Err(e) => println(e), Result::Ok(_) => println("missing JSON error")
     }
-    println(std::py::embed_run("print('shared runtime')").trim());
+    let shared: i64 = python::krait_py_sample.state();
+    println("shared runtime", shared);
     Result::Ok(())
 }
 '''
@@ -53,7 +54,7 @@ null
 SystemExit: stop
 TypeError: Python arguments must be a JSON array
 ValueError: invalid JSON number: NaN
-shared runtime
+shared runtime 3
 '''
 
 

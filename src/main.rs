@@ -31,6 +31,8 @@ mod lsp;
 mod manifest;
 mod mono;
 mod parser;
+mod raw;
+mod glue;
 mod packages;
 mod proof;
 mod range;
@@ -601,13 +603,18 @@ fn main() -> ExitCode {
                 gpu: line.value("--gpu").map_or(Vec::new(), |v| v.split(',').map(|n| n.trim().to_string()).collect()),
             };
             let on_gpu = !opts.gpu.is_empty();
-            let c_src = match codegen_c::generate(&program, &checked, opts) {
+            let mut c_src = match codegen_c::generate(&program, &checked, opts) {
                 Ok(src) => src,
                 Err(e) => {
                     emit(json, &file, 0, 0, "codegen", &e);
                     return ExitCode::from(1);
                 }
             };
+            let packages = match packages::native(&file, &program, &checked, &c_src, &roots, line.value("--target"), line.has("--static")) {
+                Ok(p) => p,
+                Err(e) => { emit(json, &file, 0, 0, "codegen", &e); return ExitCode::FAILURE; }
+            };
+            c_src.insert_str(0, &packages.defines);
             let out = std::path::Path::new(&out_path);
             let (c_path, _scratch) = match &emit_c_path {
                 Some(p) => (std::path::PathBuf::from(p), None),
@@ -639,7 +646,12 @@ fn main() -> ExitCode {
             let mut cmd = std::process::Command::new(&cc);
             // The last two are about functions of C that the program chose to call.
             let quiet = ["-Wno-parentheses-equality", "-Wno-format-security", "-Wno-deprecated-declarations"];
-            cmd.arg("-std=c11").args(quiet).args([&format!("-O{}", opt_level), "-o", &out_path]).arg(&c_path);
+            let addon = c_path.with_extension("node");
+            cmd.arg("-std=c11").args(quiet).args([&format!("-O{}", opt_level), "-o"]);
+            cmd.arg(if packages.addon { addon.as_path() } else { out }).arg(&c_path);
+            if packages.addon {
+                cmd.args(cc::addon_flags(!linux));
+            }
             if native {
                 cmd.arg("-march=native");
             }
@@ -704,17 +716,17 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            let packages = match packages::native(&file, &program, &c_src, &roots, line.value("--target"), line.has("--static")) {
-                Ok(p) => p,
-                Err(e) => { emit(json, &file, 0, 0, "codegen", &e); return ExitCode::FAILURE; }
-            };
             cmd.args(&packages.flags);
             for l in &links {
                 cmd.arg(format!("-l{}", l));
             }
-            // After everything that may need it: on Linux the order counts.
-            cmd.arg("-lm");
-            match cmd.status() {
+            cmd.args(cc::system_libraries(linux, &c_src));
+            let mut built = cmd.status();
+            if packages.addon && built.as_ref().is_ok_and(|s| s.success()) {
+                built = cc::launcher(&cc, &c_path, &addon, out).status();
+                let _ = std::fs::remove_file(&addon);
+            }
+            match built {
                 Ok(st) if st.success() => {
                     println!("built {}", out_path);
                     for (path, text) in &side_files {
@@ -945,21 +957,24 @@ fn run_native(
         tests,
         ..Default::default()
     };
-    let c = codegen_c::generate(program, checked, opts);
+    let mut c = codegen_c::generate(program, checked, opts);
     let roots = ["krait_main".to_string()];
-    let packages = match &c {
-        Ok(c) => match packages::native(file, program, c, &roots, None, false) {
-            Ok(p) => p,
+    let packages = match &mut c {
+        Ok(c) => match packages::native(file, program, checked, c, &roots, None, false) {
+            Ok(p) => {
+                c.insert_str(0, &p.defines);
+                p
+            }
             Err(e) => { emit(json, file, 0, 0, "codegen", &e); return Some(ExitCode::FAILURE); }
         },
         Err(_) => packages::Native::default(),
     };
     let native = c.as_ref().map_err(String::clone).and_then(|c| {
-        let mut cc_flags: Vec<_> = line.value("--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect();
-        cc_flags.extend_from_slice(&packages.flags);
+        let cc_flags: Vec<_> = line.value("--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect();
         let build = cache::Build {
             c,
             cc_flags,
+            packages: &packages,
             links: link_libs(file, line),
         };
         cache::executable(&build)
@@ -969,9 +984,9 @@ fn run_native(
         Ok(exe) => format!("cannot start {}: {}", exe.display(), cache::exec(&exe, program_args)),
         Err(msg) => msg,
     };
-    // The interpreter has few functions of C. Those that a module declares and the
-    // program does not call, as with `std::py`, do not matter.
-    if c.as_ref().is_ok_and(|c| audit::native_imports(program, c, &roots).iter().any(|s| !interp::knows_extern(s))) {
+    // The interpreter has no other languages, and few functions of C. Those that a module
+    // declares and the program does not call do not matter.
+    if program.foreign || c.as_ref().is_ok_and(|c| audit::native_imports(program, c, &roots).iter().any(|s| !interp::knows_extern(s))) {
         if json {
             emit(true, file, 0, 0, "codegen", &problem);
         } else {
@@ -1123,6 +1138,10 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
     // Everything the lexer and parser report, whatever words it uses.
     if phase == "load" && (msg.starts_with("expected") || msg.starts_with("unexpected") || msg.contains("literal")) {
         return "E_SYNTAX";
+    }
+    // With the words of another compiler in it.
+    if phase == "codegen" && msg.contains('\n') {
+        return "E_CODEGEN";
     }
     // The manifest is right, and a package is missing.
     if phase == "load" && msg.ends_with("; run `krait install`") {
@@ -1349,7 +1368,7 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
             name: "main".to_string(),
             doc: Vec::new(),
             c_symbol: None,
-            rust_path: None,
+            foreign: None,
             is_extern: false,
             is_async: false,
             type_params: Vec::new(),
@@ -1432,11 +1451,11 @@ fn finish(file: &str, mut program: ast::Program) -> Result<Compiled, Vec<Diag>> 
         registry.decided = reg.decided;
     };
     if let Ok((checked, _)) = &outcome {
-        if !checked.rewrites.is_empty() {
+        if !checked.rewrites.is_empty() || !checked.ops.is_empty() {
             // Narrow arithmetic gets its overflow checks, then the proofs
             // (keyed by AST address) are made for the final tree.
-            let rewrites = checked.rewrites.clone();
-            check::apply_rewrites(&mut program, &rewrites);
+            let changes = check::Changes { ops: checked.ops.clone(), rewrites: checked.rewrites.clone() };
+            check::apply_rewrites(&mut program, &changes);
             outcome = check::check(&program, &registry);
         }
     }

@@ -244,7 +244,7 @@ impl FnCtx<'_> {
     /// Rejects values that `hash` cannot take: `==` has to be true just for the same value.
     pub(super) fn check_hashed(&mut self, value: &Expr, t: &Type) {
         let other = |t: &Type| {
-            t.is_float() || matches!(t, Type::App(..) | Type::Fn(..) | Type::Dyn(_) | Type::Ref(..) | Type::Thread | Type::Ptr | Type::CStr)
+            t.is_float() || matches!(t, Type::App(..) | Type::Fn(..) | Type::Dyn(_) | Type::Ref(..) | Type::Thread | Type::Ptr | Type::CStr | Type::Foreign(_))
         };
         if self.holds_opaque(t) || type_contains(t, &self.checked.structs, &self.checked.enums, &other) {
             let made = "whole numbers, `bool` and text, also in tuples, arrays, structs and enums";

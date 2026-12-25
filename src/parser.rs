@@ -78,6 +78,7 @@ impl Parser {
     fn expect_ident(&mut self) -> PResult<(String, Span)> {
         let span = self.peek_span();
         match self.peek().clone() {
+            Tok::Ident(s) if s == crate::lexer::STATIC => Err(ParseError { span, msg: "unexpected `'static`; leave out lifetimes".to_string() }),
             Tok::Ident(s) => {
                 self.bump();
                 Ok((s, span))
@@ -125,7 +126,7 @@ impl Parser {
             }
         }
         if self.errors.is_empty() {
-            return Ok(Program { doc: self.module_docs.clone(), items });
+            return Ok(Program { doc: self.module_docs.clone(), items, foreign: false, guests: Vec::new() });
         }
         let mut errors = std::mem::take(&mut self.errors);
         for e in errors.iter_mut().filter(|e| !e.msg.contains("; ")) {
@@ -174,14 +175,29 @@ impl Parser {
                 }))
             }
             Tok::Extern => {
-                self.bump();
-                if matches!(self.peek(), Tok::Ident(s) if s == "rust") {
+                let span = self.bump().span;
+                if let Some(lang) = match self.peek() {
+                    Tok::Ident(word) => Lang::of_word(word),
+                    _ => None,
+                } {
                     self.bump();
-                    return Ok(Item::Fn(self.parse_extern_fn(true)?));
+                    match self.peek().clone() {
+                        Tok::Raw(code) => {
+                            self.bump();
+                            return Ok(Item::Foreign { lang, code, span });
+                        }
+                        Tok::Ident(n) if n == "type" && lang == Lang::Rust => return Ok(Item::Struct(self.parse_rust_type()?)),
+                        Tok::Struct if lang == Lang::Rust => {
+                            let span = self.bump().span;
+                            return Ok(Item::Struct(self.parse_struct_after_keyword_at(false, true, span)?));
+                        }
+                        Tok::Enum if lang == Lang::Rust => return Ok(Item::Enum(self.parse_enum(true)?)),
+                        _ => return Ok(Item::Fn(self.parse_any_fn(None, Some(lang))?)),
+                    }
                 }
                 match self.peek() {
                     Tok::Struct => Ok(Item::Struct(self.parse_struct_after_keyword(true)?)),
-                    Tok::Fn => Ok(Item::Fn(self.parse_extern_fn(false)?)),
+                    Tok::Fn => Ok(Item::Fn(self.parse_extern_fn()?)),
                     Tok::Ident(n) if n == "type" => Ok(Item::Struct(self.parse_extern_type()?)),
                     other => Err(ParseError {
                         span: self.peek_span(),
@@ -190,7 +206,7 @@ impl Parser {
                 }
             }
             Tok::Struct => Ok(Item::Struct(self.parse_struct()?)),
-            Tok::Enum => Ok(Item::Enum(self.parse_enum()?)),
+            Tok::Enum => Ok(Item::Enum(self.parse_enum(false)?)),
             Tok::Impl => self.parse_impl(),
             Tok::Trait => self.parse_trait(),
             Tok::Mod => {
@@ -201,9 +217,22 @@ impl Parser {
             }
             Tok::Use => {
                 let span = self.bump().span;
-                let path = self.parse_path()?;
+                let mut path = vec![self.expect_ident()?.0];
+                while self.eat(&Tok::ColonColon) {
+                    match self.peek() {
+                        // `use npm::"@scope/name" as name;`
+                        Tok::Str(_) => path.push(self.path_part()?),
+                        _ => path.extend(self.parse_path()?),
+                    }
+                }
+                let alias = if self.eat(&Tok::As) { Some(self.expect_ident()?.0) } else { None };
                 self.expect(Tok::Semi)?;
-                Ok(Item::Use { path, span })
+                let own = path.last().is_some_and(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+                if alias.is_none() && !own {
+                    let msg = format!("this needs a name to use it by; write `use {} as NAME;`", written_path(&path));
+                    return Err(ParseError { span, msg });
+                }
+                Ok(Item::Use { path, alias, span })
             }
             other => Err(ParseError {
                 span: self.peek_span(),
@@ -257,16 +286,17 @@ impl Parser {
 
     fn parse_struct(&mut self) -> PResult<StructDecl> {
         let span = self.expect(Tok::Struct)?.span;
-        self.parse_struct_after_keyword_at(false, span)
+        self.parse_struct_after_keyword_at(false, false, span)
     }
 
     fn parse_struct_after_keyword(&mut self, is_extern: bool) -> PResult<StructDecl> {
         let span = self.expect(Tok::Struct)?.span;
-        self.parse_struct_after_keyword_at(is_extern, span)
+        self.parse_struct_after_keyword_at(is_extern, false, span)
     }
 
-    fn parse_struct_after_keyword_at(&mut self, is_extern: bool, span: Span) -> PResult<StructDecl> {
+    fn parse_struct_after_keyword_at(&mut self, is_extern: bool, is_rust: bool, span: Span) -> PResult<StructDecl> {
         let (name, _) = self.expect_ident()?;
+        let rust = if is_rust { Some(self.parse_rust_name(&name)?) } else { None };
         let (type_params, defaults) = self.parse_type_params()?;
         let outer = std::mem::replace(&mut self.type_params, type_params.clone());
         self.expect(Tok::LBrace)?;
@@ -286,7 +316,7 @@ impl Parser {
         }
         self.expect(Tok::RBrace)?;
         self.type_params = outer;
-        Ok(StructDecl { name, doc: std::mem::take(&mut self.pending_docs), is_extern, opaque: None, type_params, defaults, fields, span })
+        Ok(StructDecl { name, doc: std::mem::take(&mut self.pending_docs), is_extern, opaque: None, rust, type_params, defaults, fields, span })
     }
 
     /// `extern type Name { clone: f, drop: g }`, where `f` and `g` are functions of C.
@@ -317,12 +347,74 @@ impl Parser {
             name,
             doc: std::mem::take(&mut self.pending_docs),
             is_extern: false,
-            opaque: Some(Opaque { clone, drop }),
+            opaque: Some(Opaque { clone, drop, rust: None }),
+            rust: None,
             type_params: Vec::new(),
             defaults: Vec::new(),
             fields: Vec::new(),
             span,
         })
+    }
+
+    /// `type Name = regex::Regex;` after `extern rust`: a type that only Rust knows.
+    fn parse_rust_type(&mut self) -> PResult<StructDecl> {
+        let span = self.bump().span;
+        let (name, _) = self.expect_ident()?;
+        self.expect(Tok::Eq)?;
+        let rust = self.parse_rust_text(&Tok::Semi)?;
+        self.expect(Tok::Semi)?;
+        Ok(StructDecl {
+            name,
+            doc: std::mem::take(&mut self.pending_docs),
+            is_extern: false,
+            opaque: Some(Opaque { clone: None, drop: format!("krait_rust_drop_{}", crate::codegen_c::mangle(&rust)), rust: Some(rust) }),
+            rust: None,
+            type_params: Vec::new(),
+            defaults: Vec::new(),
+            fields: Vec::new(),
+            span,
+        })
+    }
+
+    /// `= semver::Op` behind the name of a struct or enum: the one that Rust has.
+    fn parse_rust_name(&mut self, name: &str) -> PResult<String> {
+        if !self.at(&Tok::Eq) {
+            let msg = format!("expected what `{name}` is in Rust, such as `= semver::Op`, found {}", self.peek().describe());
+            return Err(ParseError { span: self.peek_span(), msg });
+        }
+        self.bump();
+        self.parse_rust_text(&Tok::LBrace)
+    }
+
+    /// A path or type of Rust up to `end`, as rustfmt writes it.
+    fn parse_rust_text(&mut self, end: &Tok) -> PResult<String> {
+        let (mut text, mut open) = (String::new(), 0);
+        while !(self.at(&Tok::Eof) || open == 0 && self.at(end)) {
+            let t = self.bump();
+            match t.tok {
+                Tok::LParen | Tok::LBracket => open += 1,
+                Tok::RParen | Tok::RBracket => open -= 1,
+                _ => {}
+            }
+            let word = match &t.tok {
+                Tok::Ident(n) => n.clone(),
+                Tok::Int(n) => n.to_string(),
+                tok => tok.text().to_string(),
+            };
+            let spaced = matches!(word.as_str(), "+" | "->" | "=" | "as");
+            if spaced || text.ends_with(|c: char| c.is_alphanumeric() || c == '_') && word.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+                text.truncate(text.trim_end().len());
+                text.push(' ');
+            }
+            text.push_str(&word);
+            if spaced || matches!(t.tok, Tok::Comma | Tok::Semi) {
+                text.push(' ');
+            }
+        }
+        if text.is_empty() {
+            return Err(ParseError { span: self.peek_span(), msg: "expected what this is in Rust, such as `regex::Regex`".to_string() });
+        }
+        Ok(text.trim_end().to_string())
     }
 
     fn parse_trait(&mut self) -> PResult<Item> {
@@ -396,6 +488,15 @@ impl Parser {
             if self.at(&Tok::RBrace) {
                 break;
             }
+            // `extern python fn` and the like.
+            let lang = match (self.peek(), self.toks.get(self.pos + 1).map(|t| &t.tok)) {
+                (Tok::Extern, Some(Tok::Ident(word))) => Lang::of_word(word),
+                _ => None,
+            };
+            if lang.is_some() {
+                self.bump();
+                self.bump();
+            }
             if !self.at(&Tok::Fn) && !self.at_async_fn() {
                 return Err(ParseError {
                     span: self.peek_span(),
@@ -403,7 +504,7 @@ impl Parser {
                 });
             }
             let col = self.peek_span().col;
-            match self.parse_fn_with_self(Some(ty.clone())) {
+            match self.parse_any_fn(Some(ty.clone()), lang) {
                 Ok(f) => methods.push(f),
                 Err(e) => {
                     // Go on with the next method, so one error stays one.
@@ -431,9 +532,10 @@ impl Parser {
         Ok(Item::Impl { trait_name, ty, methods, type_params: impl_params, span })
     }
 
-    fn parse_enum(&mut self) -> PResult<EnumDecl> {
+    fn parse_enum(&mut self, is_rust: bool) -> PResult<EnumDecl> {
         let span = self.expect(Tok::Enum)?.span;
         let (name, _) = self.expect_ident()?;
+        let rust = if is_rust { Some(self.parse_rust_name(&name)?) } else { None };
         let (type_params, defaults) = self.parse_type_params()?;
         let outer = std::mem::replace(&mut self.type_params, type_params.clone());
         self.expect(Tok::LBrace)?;
@@ -461,15 +563,15 @@ impl Parser {
         }
         self.expect(Tok::RBrace)?;
         self.type_params = outer;
-        Ok(EnumDecl { name, doc: std::mem::take(&mut self.pending_docs), type_params, defaults, variants, span })
+        Ok(EnumDecl { name, doc: std::mem::take(&mut self.pending_docs), rust, type_params, defaults, variants, span })
     }
 
     fn parse_fn(&mut self) -> PResult<FnDecl> {
-        self.parse_fn_with_self(None)
+        self.parse_any_fn(None, None)
     }
 
-    /// `extern fn name(params) -> ret;` - a declaration with no body.
-    fn parse_extern_fn(&mut self, rust: bool) -> PResult<FnDecl> {
+    /// `extern fn name(params) -> ret;`, a function of C.
+    fn parse_extern_fn(&mut self) -> PResult<FnDecl> {
         let span = self.expect(Tok::Fn)?.span;
         let (name, _) = self.expect_ident()?;
         self.expect(Tok::LParen)?;
@@ -482,23 +584,12 @@ impl Parser {
         }
         self.expect(Tok::RParen)?;
         let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
-        let rust_path = if rust {
-            self.expect(Tok::Eq)?;
-            let path = self.parse_path()?;
-            if path.len() < 2 {
-                return Err(ParseError { span, msg: "expected a Rust path beginning with the crate name".into() });
-            }
-            Some(path.join("::"))
-        } else {
-            None
-        };
-        let symbol = rust_path.as_ref().map_or_else(|| name.clone(), |p| crate::packages::bindings::symbol(p, &params, &ret));
         self.expect(Tok::Semi)?;
         Ok(FnDecl {
             name: name.clone(),
             doc: std::mem::take(&mut self.pending_docs),
-            c_symbol: Some(symbol),
-            rust_path,
+            c_symbol: Some(name),
+            foreign: None,
             is_extern: true,
             is_async: false,
             type_params: Vec::new(),
@@ -514,9 +605,55 @@ impl Parser {
         })
     }
 
+    /// `= numpy.mean;`, or its code in braces, after `extern python fn name(params) -> ret`.
+    fn parse_foreign_source(&mut self, lang: Lang) -> PResult<Source> {
+        match self.peek().clone() {
+            Tok::Raw(text) => Ok(Source::Code { text, at: self.bump().span }),
+            Tok::Eq if lang == Lang::Rust => {
+                let span = self.bump().span;
+                let path = self.parse_rust_text(&Tok::Semi)?;
+                self.expect(Tok::Semi)?;
+                if !path.contains("::") {
+                    return Err(ParseError { span, msg: format!("expected a path that begins with a crate, such as `libm::hypot`, found `{}`", path) });
+                }
+                Ok(Source::Path(vec![path]))
+            }
+            Tok::Eq => {
+                self.bump();
+                let mut path = vec![self.path_part()?];
+                while self.eat(&Tok::ColonColon) || self.eat(&Tok::Dot) {
+                    path.push(self.path_part()?);
+                }
+                self.expect(Tok::Semi)?;
+                Ok(Source::Path(path))
+            }
+            other => {
+                let example = match lang {
+                    Lang::Python => "= numpy.mean;",
+                    Lang::Js => "= npm::lodash.camelCase;",
+                    Lang::Rust => "= libm::hypot;",
+                };
+                let msg = format!("expected where {} has the function, such as `{}`, or its code in `{{ }}`, found {}", lang.name(), example, other.describe());
+                Err(ParseError { span: self.peek_span(), msg })
+            }
+        }
+    }
+
+    /// A name in a path, or one in quotes: `npm::"@scope/name"`.
+    fn path_part(&mut self) -> PResult<String> {
+        match self.peek().clone() {
+            Tok::Str(s) => {
+                self.bump();
+                Ok(s)
+            }
+            _ => Ok(self.expect_ident()?.0),
+        }
+    }
+
     /// Parses a function, allowing `self`, `&self` and `&mut self` as the
-    /// first parameter when `self_ty` is given (inside an impl block).
-    fn parse_fn_with_self(&mut self, self_ty: Option<Type>) -> PResult<FnDecl> {
+    /// first parameter when `self_ty` is given (inside an impl block). One that another
+    /// language has comes after `extern python`; the loader gives it its body.
+    fn parse_any_fn(&mut self, self_ty: Option<Type>, lang: Option<Lang>) -> PResult<FnDecl> {
         let is_async = self.at_async_fn();
         if is_async {
             self.bump();
@@ -578,8 +715,12 @@ impl Parser {
             return Err(ParseError { span, msg: "refinements require a concrete free function".into() });
         }
         let mut decreases = Vec::new();
+        let mut borrows = None;
         loop {
-            if self.eat(&Tok::Requires) {
+            if lang == Some(Lang::Rust) && borrows.is_none() && matches!(self.peek(), Tok::Ident(n) if n == "borrows") {
+                self.bump();
+                borrows = Some(self.parse_borrows(&params)?);
+            } else if self.eat(&Tok::Requires) {
                 requires.push(self.parse_condition()?);
             } else if self.eat(&Tok::Ensures) {
                 ensures.push(self.parse_condition()?);
@@ -589,7 +730,11 @@ impl Parser {
                 break;
             }
         }
-        let mut body = self.parse_body(&ret)?;
+        let foreign = match lang {
+            Some(lang) => Some(Foreign { lang, source: self.parse_foreign_source(lang)?, borrows, types: Vec::new() }),
+            None => None,
+        };
+        let mut body = if foreign.is_some() { Block { stmts: Vec::new(), span } } else { self.parse_body(&ret)? };
         self.type_params = outer;
         // `main` waits for nobody, so there it says nothing.
         let is_async = is_async && name != "main";
@@ -602,14 +747,16 @@ impl Parser {
             if !requires.is_empty() || !ensures.is_empty() || !decreases.is_empty() {
                 return Err(ParseError { span, msg: "an `async fn` cannot have contracts; put them on a function that it calls".to_string() });
             }
-            body = async_body(&params, &ret, body);
-            ret = Type::App(TASK.to_string(), vec![ret]);
+            if foreign.is_none() {
+                body = async_body(&params, &ret, body);
+                ret = Type::App(TASK.to_string(), vec![ret]);
+            }
         }
         Ok(FnDecl {
             name,
             doc: std::mem::take(&mut self.pending_docs),
             c_symbol: None,
-            rust_path: None,
+            foreign,
             is_extern: false,
             is_async,
             type_params,
@@ -623,6 +770,24 @@ impl Parser {
             body,
             span,
         })
+    }
+
+    /// `{ self, text }`: some of the parameters.
+    fn parse_borrows(&mut self, params: &[(String, Type)]) -> PResult<Vec<String>> {
+        self.expect(Tok::LBrace)?;
+        let mut names = Vec::new();
+        while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+            let (name, span) = self.expect_ident()?;
+            if !params.iter().any(|(n, _)| *n == name) {
+                return Err(ParseError { span, msg: format!("`borrows` names parameters, and `{name}` is none") });
+            }
+            names.push(name);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RBrace)?;
+        Ok(names)
     }
 
     fn at_async_fn(&self) -> bool {
@@ -1235,12 +1400,26 @@ impl Parser {
         r
     }
 
-    /// `(a, b)` after what is called.
+    /// `(a, b, name = c)` after what is called.
     fn parse_args(&mut self) -> PResult<Vec<Expr>> {
         self.expect(Tok::LParen)?;
-        let mut args = Vec::new();
+        let mut args: Vec<Expr> = Vec::new();
         while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
-            args.push(self.in_brackets(Self::parse_expr)?);
+            let span = self.peek_span();
+            let named = match (self.peek().clone(), self.toks.get(self.pos + 1).map(|t| &t.tok)) {
+                (Tok::Ident(n), Some(Tok::Eq)) => Some(n),
+                _ => None,
+            };
+            if let Some(name) = named {
+                self.bump();
+                self.bump();
+                let value = self.in_brackets(Self::parse_expr)?;
+                args.push(Expr { kind: ExprKind::StructLit(NAMED.to_string(), Vec::new(), vec![(name, value)]), span });
+            } else if args.last().is_some_and(|a| matches!(&a.kind, ExprKind::StructLit(n, ..) if n == NAMED)) {
+                return Err(ParseError { span, msg: "arguments with a name come after those without".to_string() });
+            } else {
+                args.push(self.in_brackets(Self::parse_expr)?);
+            }
             if !self.eat(&Tok::Comma) {
                 break;
             }
@@ -1286,9 +1465,19 @@ impl Parser {
                     if self.at(&Tok::ColonColon) {
                         return Err(self.turbofish());
                     }
+                    // `x.name<types>(`, as for a function.
+                    let mut types = Vec::new();
+                    if self.at(&Tok::Lt) {
+                        let save = self.pos;
+                        match self.try_parse_type_args() {
+                            Some(ts) if self.at(&Tok::LParen) => types = ts,
+                            _ => self.pos = save,
+                        }
+                    }
                     if self.at(&Tok::LParen) {
                         let args = self.parse_args()?;
-                        e = Expr { kind: ExprKind::MethodCall(Box::new(e), name, args), span };
+                        let kind = if types.is_empty() { ExprKind::MethodCall(Box::new(e), name, args) } else { ExprKind::GenericMethod(Box::new(e), name, types, args) };
+                        e = Expr { kind, span };
                     } else if name == "await" {
                         e = Expr { kind: ExprKind::MethodCall(Box::new(e), name, Vec::new()), span };
                     } else {
@@ -1700,7 +1889,7 @@ fn start_task(ret: Type, body: Block, span: Span) -> Expr {
 
 /// The body of an `async fn`: it starts the task and returns it. A `str` is a view of what
 /// the caller has, so the task gets a `String` of its own.
-fn async_body(params: &[(String, Type)], ret: &Type, body: Block) -> Block {
+pub fn async_body(params: &[(String, Type)], ret: &Type, body: Block) -> Block {
     let span = body.span;
     let mut outer = Vec::new();
     let mut inner = Vec::new();
@@ -1718,6 +1907,32 @@ fn async_body(params: &[(String, Type)], ret: &Type, body: Block) -> Block {
     };
     outer.push(Stmt { kind: StmtKind::Return(Some(start_task(ret.clone(), body, span))), span });
     Block { stmts: outer, span }
+}
+
+/// A path as `use` has it, with quotes around what is no name.
+pub fn written_path(path: &[String]) -> String {
+    quoted_parts(path).join("::")
+}
+
+/// The path behind the `=` of an `extern python fn`.
+pub fn foreign_path(lang: Lang, path: &[String]) -> String {
+    let parts = if lang == Lang::Rust { path.to_vec() } else { quoted_parts(path) };
+    match (lang, parts.split_first()) {
+        (Lang::Rust, _) => parts.concat(),
+        (Lang::Js, Some((root, rest))) if is_js_root(root) && !rest.is_empty() => format!("{}::{}", root, rest.join(".")),
+        _ => parts.join("."),
+    }
+}
+
+/// What a path in JavaScript starts with: a package, a module of Node, or what is there
+/// anyway.
+pub fn is_js_root(name: &str) -> bool {
+    matches!(name, "npm" | "node" | "js")
+}
+
+fn quoted_parts(path: &[String]) -> Vec<String> {
+    let plain = |s: &String| s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    path.iter().map(|s| if plain(s) { s.clone() } else { format!("{:?}", s) }).collect()
 }
 
 fn var(name: &str, span: Span) -> Expr {

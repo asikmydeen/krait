@@ -4,8 +4,10 @@ use crate::ast::*;
 use crate::range::LocalTypes;
 use std::collections::HashMap;
 
+mod foreign;
 mod names;
 mod open;
+pub use foreign::Known;
 use open::{applied, owner, pinned, unexpanded};
 
 #[derive(Clone, Debug)]
@@ -74,6 +76,11 @@ pub struct Checked {
     /// Expressions (by address) that need a node wrapped around them now that
     /// their types are known. See `apply_rewrites`.
     pub rewrites: HashMap<usize, Rewrite>,
+    /// Expressions (by address) that are an operation on an object of another language, and
+    /// the name of that: see `check/foreign.rs`. `apply_rewrites` writes the calls.
+    pub ops: HashMap<usize, String>,
+    /// `Vec<i64>` -> (`Vec`, [`i64`]) for the generic types that the program uses.
+    pub specialized: HashMap<String, (String, Vec<Type>)>,
     /// Types of `ExprKind::Value` expressions, by address.
     pub values: HashMap<usize, Type>,
     /// For each function, what is needed to derive its obligations again.
@@ -171,6 +178,10 @@ pub enum Rewrite {
     Zero,
     /// `&text` where a `str` is wanted, which is `text`.
     Lend,
+    /// The value goes to this function, which gives what is wanted.
+    Around(String),
+    /// The same for a function that only looks at the value.
+    Lent(String),
 }
 
 #[derive(Clone)]
@@ -233,6 +244,11 @@ struct FnCtx<'a> {
     /// Literals that take their type from the context they appear in.
     literal_as: HashMap<usize, Type>,
     rewrites: HashMap<usize, Rewrite>,
+    /// Whether the program has objects of other languages, what expressions with such an
+    /// object are, and the types that expressions should have where they stand.
+    foreign: bool,
+    ops: HashMap<usize, String>,
+    asked: HashMap<usize, Type>,
     moves: std::collections::HashSet<usize>,
     vec_reads: std::collections::HashSet<usize>,
     fn_name: String,
@@ -449,14 +465,62 @@ impl<'a> FnCtx<'a> {
             }
             _ => return None,
         };
-        let mut found = HashMap::new();
+        let args: Vec<&Expr> = args.into_iter().map(|(_, a)| a).collect();
+        let call = match shape {
+            Generic::Struct(_) => " { ... }",
+            _ if args.is_empty() => "()",
+            _ => "(...)",
+        };
+        let written = format!("`{}`; write it: `{}<{}>{}`", base, name, tparams.join(", "), call);
+        let (types, t) = self.solve(e, tparams, &params, &args, &ret, HashMap::new(), &written);
+        self.record(e.span, types);
+        Some(t)
+    }
+
+    /// `x.method(args)` when `method` has type parameters: works out what they are, so that
+    /// the next round has that copy of it. None if a `bt` has no such method.
+    fn generic_method(&mut self, e: &Expr, bt: &Type, method: &str, targs: &[Type], args: &[Expr]) -> Option<Type> {
+        let of = match bt {
+            Type::Named(n) => n.clone(),
+            Type::String | Type::Str => "String".to_string(),
+            _ => return None,
+        };
+        let reg = self.registry;
+        let (base, own) = reg.specialized.get(&of).map_or((&of, &[][..]), |(b, ts)| (b, ts));
+        let (tparams, crate::mono::Generic::Fn(params, ret)) = reg.generics.get(&format!("{}::{}", base, method))? else { return None };
+        if params.first()?.0 != "self" {
+            return None;
+        }
+        let (ours, rest) = tparams.split_at(own.len().min(tparams.len()));
+        if !targs.is_empty() && targs.len() != rest.len() || args.len() + 1 != params.len() {
+            let (n, found, what) = if args.len() + 1 != params.len() { (params.len() - 1, args.len(), "argument(s)") } else { (rest.len(), targs.len(), "type argument(s)") };
+            self.err(e.span, format!("`{}::{}` expects {} {}, found {}", of, method, n, what, found));
+            args.iter().for_each(|a| drop(self.expr(a)));
+            return Some(Type::Never);
+        }
+        let found = ours.iter().zip(own).chain(rest.iter().zip(targs)).map(|(p, t)| (p.clone(), t.clone())).collect();
+        let params: Vec<Option<Type>> = params.iter().skip(1).map(|(_, t)| Some(t.clone())).collect();
+        let args: Vec<&Expr> = args.iter().collect();
+        let written = format!("`{}::{}`; write it: `.{}<{}>(...)`", of, method, method, rest.join(", "));
+        let (types, t) = self.solve(e, tparams, &params, &args, ret, found, &written);
+        let (own, rest) = types.split_at(own.len());
+        let of = [Type::Named(of.clone()), Type::Tuple(own.to_vec())];
+        self.record(e.span, of.iter().chain(rest).cloned().collect());
+        Some(t)
+    }
+
+    /// What the type parameters `tparams` of something that `e` uses are, in their order, and
+    /// the type that `ret` is then. Some are `found` already.
+    fn solve(&mut self, e: &Expr, tparams: &[String], params: &[Option<Type>], args: &[&Expr], ret: &Type, mut found: HashMap<String, Type>, written: &str) -> (Vec<Type>, Type) {
+        use crate::mono::Generic;
+        let reg = self.registry;
         if let Some(want) = self.wanted.get(&(e as *const Expr as usize)).cloned() {
-            bind(&ret, &want, reg, &mut found);
+            bind(ret, &want, reg, &mut found);
         }
         let mut unknown = false;
         // The name of a generic function says nothing about types: it takes them
         // from the other arguments.
-        let mut order: Vec<_> = args.iter().map(|(_, a)| a).zip(&params).collect();
+        let mut order: Vec<_> = args.iter().copied().zip(params).collect();
         order.sort_by_key(|(a, _)| matches!(&a.kind, ExprKind::Var(n) if self.lookup(n).is_none() && matches!(reg.generics.get(n), Some((_, Generic::Fn(..))))));
         for (a, p) in order {
             let want = p.as_ref().map(|p| fill(p, &found, reg));
@@ -473,23 +537,14 @@ impl<'a> FnCtx<'a> {
         let missing = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never));
         let open: Vec<&String> = tparams.iter().filter(|p| found.get(*p).is_none_or(missing)).collect();
         for p in &open {
-            found.insert(p.to_string(), self.leave_open(p, &ret));
+            found.insert(p.to_string(), self.leave_open(p, ret));
         }
         // An argument that failed to check already has its own error. This one goes
         // with the whole round when a later use decides the type.
         if let (Some(p), false) = (open.first(), unknown) {
-            let call = match shape {
-                Generic::Struct(_) => " { ... }",
-                _ if args.is_empty() => "()",
-                _ => "(...)",
-            };
-            self.err(
-                e.span,
-                format!("cannot infer type parameter `{}` of `{}`; write it: `{}<{}>{}`", p, base, name, tparams.join(", "), call),
-            );
+            self.err(e.span, format!("cannot infer type parameter `{}` of {}", p, written));
         }
-        self.record(e.span, tparams.iter().map(|p| unnamed(&found[p], reg)).collect());
-        Some(fill(&ret, &found, reg))
+        (tparams.iter().map(|p| unnamed(&found[p], reg)).collect(), fill(ret, &found, reg))
     }
 
     fn err(&mut self, span: Span, msg: impl Into<String>) {
@@ -600,7 +655,10 @@ impl<'a> FnCtx<'a> {
 
     /// `expr`, where the type may be one that later uses decide.
     fn open_expr(&mut self, e: &Expr) -> Type {
-        let t = self.expr_inner(e);
+        let mut t = self.expr_inner(e);
+        if let Some(want) = self.asked.get(&(e as *const Expr as usize)).cloned() {
+            t = self.crossed(e, t, &want);
+        }
         let Some(want) = self.literal_as.get(&(e as *const Expr as usize)).cloned() else {
             return t;
         };
@@ -621,11 +679,15 @@ impl<'a> FnCtx<'a> {
     fn expect(&mut self, e: &Expr, want: &Type, top: bool) {
         let decides = match e.kind {
             ExprKind::Var(_) | ExprKind::Call(..) | ExprKind::StructLit(..) | ExprKind::Value(_) => true,
-            ExprKind::MethodCall(..) | ExprKind::Index(..) | ExprKind::Field(..) | ExprKind::Try(_) => self.has_open(),
+            ExprKind::MethodCall(..) | ExprKind::GenericMethod(..) => true,
+            ExprKind::Index(..) | ExprKind::Field(..) | ExprKind::Try(_) => self.has_open(),
             _ => false,
         };
         if decides {
             self.wanted.insert(e as *const Expr as usize, want.clone());
+        }
+        if self.foreign {
+            self.asked.insert(e as *const Expr as usize, want.clone());
         }
         match (&e.kind, want) {
             (ExprKind::ArrayLit(items), Type::Array(el, _)) => {
@@ -742,6 +804,11 @@ impl<'a> FnCtx<'a> {
                 .map(|k| (k, ts.clone())),
             _ => None,
         };
+        if let Type::Foreign(lang) = t {
+            if let Some(good) = self.object_try(e, lang) {
+                return good;
+            }
+        }
         let Some((name, mut targs)) = kind(&unnamed(&t, self.registry)) else {
             if t != Type::Never || self.errors.len() == before {
                 self.err(e.span, format!("`?` expected a `Result` or `Maybe` from `std::result`, found `{}`", t));
@@ -763,6 +830,9 @@ impl<'a> FnCtx<'a> {
                 }
                 if targs.get(1) == rs.get(1) {
                     self.record(e.span, vec![ret]);
+                } else if (&targs[1], &rs[1]) == (&Type::Str, &Type::String) {
+                    // A text of its own is made of it: `find(x).ok_or("missing")?`.
+                    self.record(e.span, vec![ret, Type::Str]);
                 } else {
                     self.err(
                         e.span,
@@ -856,7 +926,7 @@ impl<'a> FnCtx<'a> {
                 }
                 args
             }
-            ExprKind::MethodCall(base, _, args) | ExprKind::CallValue(base, args) => {
+            ExprKind::MethodCall(base, _, args) | ExprKind::GenericMethod(base, _, _, args) | ExprKind::CallValue(base, args) => {
                 lent.extend(root_name(base));
                 args
             }
@@ -913,6 +983,7 @@ impl<'a> FnCtx<'a> {
             ExprKind::Call(..) if started(e).is_some() => started(e).is_some_and(|cl| self.task_lends(cl)),
             ExprKind::Call(..)
             | ExprKind::MethodCall(..)
+            | ExprKind::GenericMethod(..)
             | ExprKind::CallValue(..)
             | ExprKind::StructLit(..)
             | ExprKind::TupleLit(_)
@@ -1040,6 +1111,7 @@ impl<'a> FnCtx<'a> {
                         }
                     },
                     Type::Never => Type::Never,
+                    Type::Foreign(lang) => self.object_op(e, lang, "get"),
                     Type::App(b, ts) if !crate::mono::is_builtin_generic(&b) => self.open_field(&b, &ts, field),
                     other => {
                         self.err(e.span, format!("cannot access field `{}` on `{}`", field, other));
@@ -1049,7 +1121,11 @@ impl<'a> FnCtx<'a> {
             }
             ExprKind::Index(base, idx) => {
                 let bt = self.place_expr(base);
+                if let Type::Foreign(lang) = bt {
+                    return self.object_item(e, lang, base, idx);
+                }
                 let it = self.expr(idx);
+                let it = self.crossed(idx, it, &Type::I64);
                 match self.element(&bt) {
                     Some(elem) => {
                         if !it.is_integer() && it != Type::Never {
@@ -1085,7 +1161,8 @@ impl<'a> FnCtx<'a> {
     /// parameter type is checked as a value, which moves non-`Copy` arguments.
     fn arg_expr(&mut self, a: &Expr, param: &Type) -> Type {
         if *param == Type::Str || matches!(param, Type::App(b, _) if b == crate::mono::LENT) {
-            return self.place_expr(a);
+            let t = self.place_expr(a);
+            return self.crossed(a, t, param);
         }
         self.expect(a, param, true);
         self.expr(a)
@@ -1157,7 +1234,10 @@ impl<'a> FnCtx<'a> {
                 }
             }
             ExprKind::Unary(op, inner) => {
-                let t = self.expr(inner);
+                let t = if *op == UnOp::Not { self.condition(inner) } else { self.expr(inner) };
+                if let Type::Foreign(lang) = t {
+                    return self.object_op(e, lang, "negative");
+                }
                 if let (UnOp::Neg, Some(n)) = (op, literal_int(inner)) {
                     self.literal_at.insert(e.span, -n);
                     if t == Type::U64 {
@@ -1195,6 +1275,9 @@ impl<'a> FnCtx<'a> {
                 if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
                     let lt = self.place_expr(l);
                     let rt = self.place_expr(r);
+                    if let Some(t) = self.object_operator(e, (l, &lt), (r, &rt)) {
+                        return t;
+                    }
                     let known = self.settle(&lt, &rt, e.span);
                     let (lt, rt) = known.unwrap_or((lt, rt));
                     let before = self.errors.len();
@@ -1230,8 +1313,15 @@ impl<'a> FnCtx<'a> {
                     self.explain(before, e, r);
                     return Type::Bool;
                 }
-                let lt = self.expr(l);
-                let rt = self.expr(r);
+                let (lt, rt) = match op {
+                    BinOp::And | BinOp::Or => (self.condition(l), self.condition(r)),
+                    // What goes to another language is only looked at.
+                    _ if self.foreign => (self.place_expr(l), self.place_expr(r)),
+                    _ => (self.expr(l), self.expr(r)),
+                };
+                if let Some(t) = self.object_operator(e, (l, &lt), (r, &rt)) {
+                    return t;
+                }
                 match op {
                     BinOp::And | BinOp::Or => {
                         if lt != Type::Bool && lt != Type::Never {
@@ -1293,6 +1383,20 @@ impl<'a> FnCtx<'a> {
             ExprKind::Call(name, args) => {
                 if self.refinements.contains_key(name) && self.lookup(name).is_none() {
                     self.refined_calls.push((name.clone(), e as *const Expr as usize, e.span));
+                }
+                if self.foreign {
+                    match self.lookup(name).map(|v| &v.ty) {
+                        Some(Type::Foreign(lang)) => {
+                            let lang = *lang;
+                            return self.object_call(e, lang, None, args);
+                        }
+                        None if name == "len" => {
+                            if let Some(t) = self.object_len(e, args) {
+                                return t;
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 let t = self.call(name, args, e.span);
                 if let Some(cl) = started(e) {
@@ -1372,12 +1476,18 @@ impl<'a> FnCtx<'a> {
                         }
                     },
                     Type::Never => Type::Never,
+                    Type::Foreign(lang) => self.object_op(e, lang, "get"),
                     Type::App(b, ts) if !crate::mono::is_builtin_generic(&b) => self.open_field(&b, &ts, field),
                     other => {
                         self.err(e.span, format!("cannot access field `{}` on `{}`", field, other));
                         Type::Never
                     }
                 }
+            }
+            ExprKind::StructLit(name, _, fields) if name == NAMED => {
+                let (name, value) = &fields[0];
+                self.err(e.span, format!("only functions of Python and JavaScript have arguments with a name; write `{}` without `{} = `", expr_source(value), name));
+                Type::Never
             }
             ExprKind::StructLit(name, _, fields) => {
                 let decl = self.checked.structs.get(name).cloned();
@@ -1449,7 +1559,17 @@ impl<'a> FnCtx<'a> {
                 self.err(e.span, format!("a borrow can only be an argument, a field, or the value of a `let`; write `let r = {};`, and use `r`", borrow));
                 Type::Never
             }
-            ExprKind::MethodCall(base, method, args) => self.method_call(base, method, args, e.span),
+            ExprKind::MethodCall(base, method, args) => self.method_call(e, base, method, args),
+            ExprKind::GenericMethod(base, method, targs, args) => {
+                let bt = self.place_expr(base);
+                self.generic_method(e, &bt, method, targs, args).unwrap_or_else(|| {
+                    if !matches!(bt, Type::Never | Type::Open(_) | Type::App(..)) {
+                        let hint = self.no_method(base, &bt, method, args);
+                        self.err(e.span, format!("type `{}` has no method `{}` with type parameters{}", bt, method, hint));
+                    }
+                    Type::Never
+                })
+            }
             ExprKind::Closure(cl) => {
                 let ret = if cl.ret == FOUND_LATER { self.leave_open("", &Type::Never) } else { cl.ret.clone() };
                 if self.has_ref(&ret) {
@@ -1515,6 +1635,7 @@ impl<'a> FnCtx<'a> {
                         self.call_args("this function value", &params, &ret, args);
                         *ret
                     }
+                    Type::Foreign(lang) => self.object_call(e, lang, None, args),
                     Type::Never => {
                         for a in args {
                             self.expr(a);
@@ -1532,8 +1653,15 @@ impl<'a> FnCtx<'a> {
                 ty.clone()
             }
             ExprKind::Cast(inner, ty) => {
+                if matches!(ty, Type::Foreign(_)) {
+                    let t = self.handed(inner);
+                    return self.object_cast(e, &t, ty);
+                }
                 // Reading the pointer of an `extern type` leaves the value where it is.
                 let t = if *ty == Type::Ptr { self.place_expr(inner) } else { self.expr(inner) };
+                if matches!(t, Type::Foreign(_)) {
+                    return self.object_cast(e, &t, ty);
+                }
                 let opaque = |t: &Type| matches!(t, Type::Named(n) if self.checked.opaque.contains_key(n));
                 if t == Type::Ptr && opaque(ty) || *ty == Type::Ptr && opaque(&t) {
                     return ty.clone();
@@ -1701,6 +1829,9 @@ impl<'a> FnCtx<'a> {
     }
 
     fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Type {
+        if let Some((lang, what)) = Lang::of(name) {
+            return self.object_builtin(lang, what, args);
+        }
         // Enum variant construction: `Enum::Variant(payload...)`.
         if let Some((enum_name, variant)) = name.rsplit_once("::") {
             if let Some(variants) = self.checked.enums.get(enum_name).cloned() {
@@ -1737,7 +1868,8 @@ impl<'a> FnCtx<'a> {
         // Builtins first.
         match name {
             "print" | "println" => {
-                let types: Vec<Type> = args.iter().map(|a| self.place_expr(a)).collect();
+                let mut types: Vec<Type> = args.iter().map(|a| self.place_expr(a)).collect();
+                self.show_objects(args, &mut types);
                 self.check_template(name, args, &types);
                 self.check_shown(name, args, &types);
                 if name == "print" && args.is_empty() {
@@ -1767,6 +1899,7 @@ impl<'a> FnCtx<'a> {
                     return Type::Never;
                 }
                 let t = self.expr(&args[0]);
+                let t = self.crossed(&args[0], t, &Type::F64);
                 if !(t.is_numeric() || t == Type::Never) {
                     self.err(args[0].span, format!("{} expects a number, found `{}`", name, t));
                 }
@@ -1779,6 +1912,7 @@ impl<'a> FnCtx<'a> {
                 }
                 for a in args {
                     let t = self.expr(a);
+                    let t = self.crossed(a, t, &Type::F64);
                     if !(t.is_numeric() || t == Type::Never) {
                         self.err(a.span, format!("pow expects numbers, found `{}`", t));
                     }
@@ -1843,6 +1977,13 @@ impl<'a> FnCtx<'a> {
                 }
                 let t0 = self.place_expr(&args[0]);
                 self.unify_arg(&t0, &Type::Str, args[0].span, "format template");
+                if let (true, ExprKind::ArrayLit(items)) = (self.foreign, &args[1].kind) {
+                    let mut types: Vec<Type> = items.iter().map(|x| self.place_expr(x)).collect();
+                    self.show_objects(items, &mut types);
+                    if types.iter().all(|t| *t == Type::String) {
+                        return Type::String;
+                    }
+                }
                 let t1 = self.place_expr(&args[1]);
                 match t1 {
                     Type::Array(el, _) if matches!(*el, Type::String) => {}
@@ -2062,6 +2203,7 @@ impl<'a> FnCtx<'a> {
         for (i, a) in args.iter().enumerate() {
             let a = params.get(i).map_or(a, |p| self.lent_text(a, p));
             let at = if consumes.contains(&i) { self.expr(a) } else { self.place_expr(a) };
+            let at = params.get(i).map_or(at.clone(), |p| self.crossed(a, at, p));
             if name == "int_to_str" && at == Type::U64 {
                 continue;
             }
@@ -2181,8 +2323,12 @@ impl<'a> FnCtx<'a> {
         }
     }
 
-    fn method_call(&mut self, base: &Expr, method: &str, args: &[Expr], span: Span) -> Type {
+    fn method_call(&mut self, e: &Expr, base: &Expr, method: &str, args: &[Expr]) -> Type {
+        let span = e.span;
         let bt = self.place_expr(base);
+        if let Type::Foreign(lang) = bt {
+            return self.object_call(e, lang, Some(method), args);
+        }
         if let (Type::App(b, ts), true) = (&bt, unexpanded(&bt)) {
             return self.open_method(b, ts, method, args);
         }
@@ -2273,6 +2419,9 @@ impl<'a> FnCtx<'a> {
                     self.registry.string_methods.borrow_mut().insert(base as *const Expr as usize, name);
                     return ret;
                 }
+                if let Some(t) = self.generic_method(e, &bt, method, &[], args) {
+                    return t;
+                }
                 let hint = self.no_method(base, &bt, method, args);
                 self.err(span, format!("type `{}` has no method `{}`{}", type_name, method, hint));
                 for a in args {
@@ -2303,11 +2452,15 @@ impl<'a> FnCtx<'a> {
         }
         // Receiver: by value moves, `&self` reads, `&mut self` needs a mutable place.
         match sig.params.first() {
-            Some(Type::Ref(_, true)) => {
-                if root_name(base).is_none() {
+            Some(Type::Ref(of, true)) => {
+                // What a function of C or Rust gives is a handle: `builder().name("x")` changes
+                // the thing behind it.
+                let handle = matches!(&**of, Type::Named(n) if self.checked.opaque.contains_key(n));
+                if root_name(base).is_some() {
+                    self.require_mutable_root(base);
+                } else if !handle {
                     self.err(span, "a `&mut self` method needs a variable as its receiver".to_string());
                 }
-                self.require_mutable_root(base);
             }
             Some(Type::Ref(_, false)) => {}
             _ => {
@@ -2582,7 +2735,10 @@ impl<'a> FnCtx<'a> {
                     }
                     _ => match ty {
                         Some(declared) => self.expr_as(init, declared),
-                        None => self.open_expr(init),
+                        None => {
+                            let t = self.open_expr(init);
+                            self.loop_over(name, init, t)
+                        }
                     },
                 };
                 let before = self.errors.len();
@@ -2609,6 +2765,7 @@ impl<'a> FnCtx<'a> {
                 }
                 false
             }
+            StmtKind::Assign { target, value } if self.foreign && self.object_assign(target, value) => false,
             StmtKind::Assign { target, value } => {
                 if let Some(want) = self.assigned_type(target) {
                     self.expect(value, &want, true);
@@ -2750,7 +2907,7 @@ impl<'a> FnCtx<'a> {
                 true
             }
             StmtKind::If { cond, then_block, else_block } => {
-                let ct = self.expr(cond);
+                let ct = self.condition(cond);
                 if ct != Type::Bool && ct != Type::Never {
                     self.err(cond.span, format!("`if` condition must be bool, found `{}`", ct));
                 }
@@ -2846,6 +3003,10 @@ impl<'a> FnCtx<'a> {
                     }
                     Type::Never => None,
                     other if other.is_integer() || *other == Type::Bool || *other == Type::Str || *other == Type::String => None,
+                    Type::Foreign(lang) => {
+                        self.err(scrutinee.span, format!("a value of {} needs a type to match on; write `let x: i64 = {};`, or `Maybe<i64>` when it can be nothing", lang.name(), expr_source(scrutinee)));
+                        None
+                    }
                     other => {
                         self.err(scrutinee.span, format!("cannot match on `{}`", other));
                         None
@@ -2926,7 +3087,7 @@ impl<'a> FnCtx<'a> {
     /// Checks one iteration of a loop, leaving `self.scopes` as they are after
     /// the body and pushing the loop's exits. Returns the scopes after `cond`.
     fn loop_pass(&mut self, cond: &Expr, invariants: &[Expr], body: &Block) -> Scopes {
-        let ct = self.expr(cond);
+        let ct = self.condition(cond);
         if ct != Type::Bool && ct != Type::Never {
             self.err(cond.span, format!("`while` condition must be bool, found `{}`", ct));
         }
@@ -3360,7 +3521,7 @@ fn expr_mentions(e: &Expr, name: &str) -> bool {
 
 /// Whether `leaf` holds for `t` or anything stored inside it, looking through
 /// structs and enums.
-fn type_contains(
+pub fn type_contains(
     t: &Type,
     structs: &HashMap<String, Vec<(String, Type)>>,
     enums: &HashMap<String, Vec<(String, Vec<Type>)>>,
@@ -3454,26 +3615,38 @@ pub fn join(a: &Type, b: &Type) -> Type {
     }
 }
 
+/// What `apply_rewrites` changes: `Checked::ops` and `Checked::rewrites`.
+pub struct Changes {
+    pub ops: HashMap<usize, String>,
+    pub rewrites: HashMap<usize, Rewrite>,
+}
+
 /// Wraps the expressions the checker marked, in place: their children keep
 /// their addresses. The program must be checked again afterwards.
-pub fn apply_rewrites(program: &mut Program, rewrites: &HashMap<usize, Rewrite>) {
+pub fn apply_rewrites(program: &mut Program, changes: &Changes) {
     for item in &mut program.items {
         if let Item::Fn(f) = item {
             for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
-                rewrite_expr(c, rewrites);
+                rewrite_expr(c, changes);
             }
-            rewrite_block(&mut f.body, rewrites);
+            rewrite_block(&mut f.body, changes);
         }
     }
 }
 
-fn rewrite_block(b: &mut Block, rw: &HashMap<usize, Rewrite>) {
+fn rewrite_block(b: &mut Block, rw: &Changes) {
     for s in &mut b.stmts {
         match &mut s.kind {
             StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => rewrite_expr(e, rw),
             StmtKind::Assign { target, value } => {
                 rewrite_expr(target, rw);
                 rewrite_expr(value, rw);
+                // `x.name = value;` of an object is a call that sets it.
+                if let ExprKind::Call(_, args) = &mut target.kind {
+                    let span = target.span;
+                    args.push(std::mem::replace(value, Expr { kind: ExprKind::Bool(false), span }));
+                    s.kind = StmtKind::Expr(std::mem::replace(target, Expr { kind: ExprKind::Bool(false), span }));
+                }
             }
             StmtKind::If { cond, then_block, else_block } => {
                 rewrite_expr(cond, rw);
@@ -3501,7 +3674,7 @@ fn rewrite_block(b: &mut Block, rw: &HashMap<usize, Rewrite>) {
     }
 }
 
-fn rewrite_expr(e: &mut Expr, rw: &HashMap<usize, Rewrite>) {
+fn rewrite_expr(e: &mut Expr, rw: &Changes) {
     if let ExprKind::Closure(cl) = &mut e.kind {
         rewrite_block(&mut cl.body, rw);
     }
@@ -3511,7 +3684,11 @@ fn rewrite_expr(e: &mut Expr, rw: &HashMap<usize, Rewrite>) {
     for x in e.children_mut() {
         rewrite_expr(x, rw);
     }
-    if let Some(r) = rw.get(&(e as *const Expr as usize)) {
+    if let Some(op) = rw.ops.get(&(e as *const Expr as usize)) {
+        let kind = std::mem::replace(&mut e.kind, ExprKind::Bool(false));
+        e.kind = ExprKind::Call(op.clone(), foreign::operands(op, kind, e.span));
+    }
+    if let Some(r) = rw.rewrites.get(&(e as *const Expr as usize)) {
         let inner = Box::new(Expr { kind: std::mem::replace(&mut e.kind, ExprKind::Bool(false)), span: e.span });
         e.kind = match r {
             Rewrite::Lend => match inner.kind {
@@ -3527,6 +3704,11 @@ fn rewrite_expr(e: &mut Expr, rw: &HashMap<usize, Rewrite>) {
             Rewrite::Cast(t) => ExprKind::Cast(inner, t.clone()),
             Rewrite::Answer(yes) => ExprKind::Bool(*yes),
             Rewrite::Zero => ExprKind::Int(0),
+            Rewrite::Around(f) => ExprKind::Call(f.clone(), vec![*inner]),
+            Rewrite::Lent(f) => {
+                let span = inner.span;
+                ExprKind::Call(f.clone(), vec![Expr { kind: ExprKind::Borrow(inner, false), span }])
+            }
         };
     }
 }
@@ -3687,7 +3869,7 @@ pub fn check(
             }
             // The loader resolves modules and imports before checking, and
             // `impl` blocks are desugared to functions before monomorphization.
-            Item::Mod { .. } | Item::Use { .. } | Item::Impl { .. } | Item::Trait(_) => {}
+            Item::Mod { .. } | Item::Use { .. } | Item::Impl { .. } | Item::Trait(_) | Item::Foreign { .. } => {}
             Item::Const(_) => {}
             Item::Fn(f) => {
                 let params: Vec<Type> = f.params.iter().map(|(_, t)| t.clone()).collect();
@@ -3793,15 +3975,6 @@ pub fn check(
             }
             validate_type(&f.ret, &f.name, f.span, &mut errors);
             if f.is_extern {
-                if f.rust_path.is_some() {
-                    let scalar = |t: &Type| t.is_numeric() || *t == Type::Bool;
-                    if !f.params.iter().all(|(_, t)| scalar(t)) || !(scalar(&f.ret) || f.ret == Type::Unit) {
-                        errors.push(CheckError { span: f.span, msg: format!(
-                            "extern rust function `{}`: this signature is not supported; use numbers or `bool`, return `()`, or write a C ABI adapter", f.name
-                        ) });
-                    }
-                    continue;
-                }
                 let points_at_extern_struct = |t: &Type| match t {
                     Type::Ref(inner, _) => match &**inner {
                         Type::Named(n) => extern_structs.contains(n) || opaque.contains_key(n),
@@ -3872,6 +4045,8 @@ pub fn check(
     }
 
     let mut checked = Checked {
+        ops: HashMap::new(),
+        specialized: registry.specialized.clone(),
         values: HashMap::new(),
         consts: consts.clone(),
         proved_bounds: std::collections::HashSet::new(),
@@ -3913,6 +4088,11 @@ pub fn check(
 
     for item in &program.items {
         if let Item::Fn(f) = item {
+            if f.is_rust() {
+                if let Err(msg) = checked.fits_rust(f) {
+                    errors.push(CheckError { span: f.span, msg });
+                }
+            }
             if f.name == "main" {
                 has_main = true;
                 checked.main_ret = f.ret.clone();
@@ -3958,6 +4138,9 @@ pub fn check(
                 locals: LocalTypes::default(),
                 literal_as: HashMap::new(),
                 rewrites: HashMap::new(),
+                foreign: program.foreign,
+                ops: HashMap::new(),
+                asked: HashMap::new(),
                 moves: std::collections::HashSet::new(),
                 vec_reads: std::collections::HashSet::new(),
                 fn_name: f.name.clone(),
@@ -4051,6 +4234,7 @@ pub fn check(
                 continue;
             }
             let rewrites = ctx.rewrites;
+            let ops = ctx.ops;
             let vec_reads = ctx.vec_reads;
             let moves = ctx.moves;
             closures.extend(ctx.closures);
@@ -4170,6 +4354,7 @@ pub fn check(
             }
             checked.analysis.insert(f.name.clone(), std::sync::Arc::new((locals, guesses)));
             checked.rewrites.extend(rewrites);
+            checked.ops.extend(ops);
             checked.vec_reads.extend(vec_reads);
             checked.moves.extend(moves);
             checked.thread_reads.extend(thread_reads);
@@ -4190,6 +4375,9 @@ pub fn check(
     if errors.is_empty() {
         Ok((checked, errors))
     } else {
+        // Some parts are looked at more than once, such as what a method is called on.
+        let mut seen = std::collections::BTreeSet::new();
+        errors.retain(|e| seen.insert((e.span, e.msg.clone())));
         Err(errors)
     }
 }
@@ -4211,6 +4399,8 @@ fn hidden_from_threads(t: &Type, checked: &Checked, closures: &[(Type, Vec<Type>
     seen.push(t.clone());
     match t {
         Type::Named(n) if checked.opaque.contains_key(n) => Some(format!("a `{}` stays on the thread that made it", n)),
+        Type::Foreign(Lang::Js) => Some("a `Js` stays on the thread of `main`, the only one that can use JavaScript; give the thread a value of Krait".to_string()),
+        Type::Foreign(_) => Some(format!("a `{}` stays on the thread that made it; give the thread a value of Krait, and let it `use` the module itself", t)),
         Type::Ref(..) => Some("it holds a reference inside; capture the reference itself".to_string()),
         Type::Array(x, _) => hidden_from_threads(x, checked, closures, seen),
         Type::Tuple(ts) | Type::App(_, ts) => ts.iter().find_map(|t| hidden_from_threads(t, checked, closures, seen)),
@@ -4374,6 +4564,9 @@ pub fn expr_source(e: &Expr) -> String {
             };
             format!("{} {} {}", paren(l, false), sym, paren(r, true))
         }
+        ExprKind::Call(name, args) if Lang::of(name).is_some() => {
+            foreign::object_source(name.split_once('.').map_or("", |(_, what)| what), args)
+        }
         ExprKind::Call(name, args) => {
             let args: Vec<String> = args.iter().map(expr_source).collect();
             format!("{}({})", name, args.join(", "))
@@ -4385,6 +4578,7 @@ pub fn expr_source(e: &Expr) -> String {
         }
         ExprKind::Index(b, i) => format!("{}[{}]", expr_source(b), expr_source(i)),
         ExprKind::Field(b, f) => format!("{}.{}", expr_source(b), f),
+        ExprKind::StructLit(n, _, fs) if n == NAMED => fs.iter().map(|(k, v)| format!("{} = {}", k, expr_source(v))).collect(),
         ExprKind::StructLit(n, _, fs) => {
             let fs: Vec<String> = fs.iter().map(|(k, v)| format!("{}: {}", k, expr_source(v))).collect();
             format!("{} {{ {} }}", n, fs.join(", "))
@@ -4405,6 +4599,11 @@ pub fn expr_source(e: &Expr) -> String {
         ExprKind::MethodCall(base, m, args) => {
             let args: Vec<String> = args.iter().map(expr_source).collect();
             format!("{}.{}({})", expr_source(base), m, args.join(", "))
+        }
+        ExprKind::GenericMethod(base, m, targs, args) => {
+            let targs: Vec<String> = targs.iter().map(|t| t.to_string()).collect();
+            let args: Vec<String> = args.iter().map(expr_source).collect();
+            format!("{}.{}<{}>({})", expr_source(base), m, targs.join(", "), args.join(", "))
         }
         ExprKind::Borrow(inner, m) => {
             format!("&{}{}", if *m { "mut " } else { "" }, expr_source(inner))

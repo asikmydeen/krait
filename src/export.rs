@@ -180,7 +180,7 @@ pub fn exports(program: &Program, lib: &str, file: &str, graph: Option<&crate::a
         let Item::Fn(f) = item else { continue };
         // A function that has the name of a builtin.
         let own = f.name.strip_prefix("self::").unwrap_or(&f.name);
-        if f.is_extern || own == "main" || own.contains("::") || own.contains('<') || own.starts_with("test_") {
+        if f.is_extern || f.foreign.is_some() || own == "main" || own.contains("::") || own.contains('<') || own.starts_with("test_") {
             continue;
         }
         if let Some((n, t)) = f.params.iter().find(|(_, t)| param(t).is_none()) {

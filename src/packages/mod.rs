@@ -1,12 +1,12 @@
 //! Foreign packages keep their native package manager's manifest and installation.
 //! The C linker gets the host runtime or Cargo archive at the last build step.
 
-pub mod bindings;
+mod crates;
 mod node;
 mod python;
 mod rust;
 
-use crate::{ast::{Item, Program}, audit, manifest, Scratch};
+use crate::{ast::{Item, Program}, audit, check::Checked, manifest};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -87,52 +87,96 @@ pub fn install(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Keep generated C and C++ inputs until the linker has finished reading them.
+/// What the C of a program needs besides itself.
 #[derive(Default)]
 pub struct Native {
     pub flags: Vec<String>,
-    _scratch: Option<Scratch>,
+    /// Files among the flags, which can change without them.
+    pub inputs: Vec<PathBuf>,
+    /// Lines of C that go before the program: where this computer has the other languages.
+    pub defines: String,
+    /// Whether Node.js loads the program: see `runtime/launch.c`.
+    pub addon: bool,
 }
 
-pub fn native(file: &str, program: &Program, c: &str, roots: &[String], target: Option<&str>, static_link: bool) -> Result<Native, String> {
+fn on_path(name: &Path) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+/// What an interpreter says about itself, which stays the same as long as `exe` does. Asking
+/// it takes a while. `key` says what else the answer depends on.
+fn remember(kind: &str, exe: &Path, key: &[&str], ask: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let Ok(stamp) = fs::metadata(exe).and_then(|m| m.modified()) else { return ask() };
+    let mut h = DefaultHasher::new();
+    // Managers of versions choose one by the folder and by the environment.
+    let chosen: Vec<_> = std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(|k| k.ends_with("_VERSION"))).collect();
+    (exe, stamp, key, std::env::current_dir().ok(), chosen).hash(&mut h);
+    let kept = crate::cache::root().map(|d| d.join(kind).join(format!("{:016x}", h.finish())));
+    if let Some(text) = kept.as_ref().and_then(|p| fs::read_to_string(p).ok()) {
+        // One of its files may have gone with an update.
+        if text.split(['\0', '\n']).filter(|p| p.starts_with('/')).all(|p| Path::new(p).exists()) {
+            return Ok(text);
+        }
+    }
+    let text = ask()?;
+    if let Some(p) = &kept {
+        // Without a cache the next run asks again.
+        let _ = crate::cache::private_dir(p.parent().unwrap_or(p)).and_then(|_| fs::write(p, &text));
+    }
+    Ok(text)
+}
+
+/// The folders with files of the program that starts in `main`, where its modules in other
+/// languages are too.
+fn source_dirs(main: &str) -> Vec<PathBuf> {
+    let std = crate::loader::std_files();
+    // The first entry stands for `main`.
+    let modules = crate::ast::module_files().into_iter().zip(std).skip(1).filter(|(_, std)| !std).map(|(f, _)| f);
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for file in std::iter::once(main.to_string()).chain(modules) {
+        let dir = Path::new(&file).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        if let Some(dir) = dir.canonicalize().ok().filter(|d| !dirs.contains(d)) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+pub fn native(file: &str, program: &Program, checked: &Checked, c: &str, roots: &[String], target: Option<&str>, static_link: bool) -> Result<Native, String> {
     let root = root(Path::new(file))?;
-    let cargo = root.join(CARGO).is_file();
-    if !cargo && !program.items.iter().any(|i| matches!(i, Item::Fn(f)
-        if f.rust_path.is_some() || matches!(f.c_symbol.as_deref(), Some("krait_py_package_call" | "krait_node_call")))) {
-        return Ok(Native::default());
-    }
-    let imports = audit::native_imports(program, c, roots);
-    let wrappers = bindings::source(program, &imports);
-    if !wrappers.is_empty() && !cargo {
-        return Err("Rust bindings need a Cargo project; run `krait install rust CRATE`".into());
-    }
-    let py = imports.contains("krait_py_package_call");
-    let js = imports.contains("krait_node_call");
     let mut native = Native::default();
-    if js || py {
-        if py && !root.join(PYPI).is_file() {
-            return Err("Python package calls need a project environment; run `krait install pypi PACKAGE`".into());
-        }
-        if js && !root.join(NPM).is_file() {
-            return Err("Node package calls need a project installation; run `krait install npm PACKAGE`".into());
-        }
+    let python = c.contains(crate::codegen_c::foreign::PYTHON);
+    native.addon = c.contains(crate::codegen_c::foreign::JS);
+    if python || native.addon {
         let host = match std::env::consts::OS {
             "macos" => format!("{}-apple-darwin", std::env::consts::ARCH),
             os => format!("{}-unknown-{os}-{}", std::env::consts::ARCH, if cfg!(target_env = "musl") { "musl" } else { "gnu" }),
         };
         if static_link || target.is_some_and(|t| t.replace("arm64-", "aarch64-") != host) {
-            return Err("embedded Python and Node packages need a dynamically linked build for the host".into());
+            return Err("a program that uses Python or JavaScript is built for the computer that has it, and not with `--static`".into());
         }
-        let scratch = Scratch::temporary("packages")?;
-        if py { native.flags.extend(python::flags(&root, &scratch.0)?); }
-        if js { native.flags.extend(node::flags(&root, &scratch.0)?); }
-        native._scratch = Some(scratch);
     }
+    if python {
+        native.defines.push_str(&python::defines(&root, &source_dirs(file))?);
+    }
+    if native.addon {
+        native.defines.push_str(&node::defines(&root)?);
+    }
+    let cargo = root.join(CARGO).is_file();
+    let calls = c.contains(crate::codegen_c::foreign::RUST);
+    if !cargo && !calls {
+        return Ok(native);
+    }
+    let imports = audit::native_imports(program, c, roots);
+    let glue = crate::glue::generate(file, program, checked, |s| imports.contains(s) || std::env::var_os("KRAIT_ALL_RUST").is_some());
     // A user may also declare a C ABI function exported by their Rust adapter.
     let manual = cargo && program.items.iter().any(|i| matches!(i, Item::Fn(f)
-        if f.rust_path.is_none() && !f.name.starts_with("std::") && f.c_symbol.as_ref().is_some_and(|s| imports.contains(s))));
-    if !wrappers.is_empty() || manual {
-        native.flags.extend(rust::flags(&root, target, &wrappers, manual)?);
+        if f.foreign.is_none() && !f.name.starts_with("std::") && f.c_symbol.as_ref().is_some_and(|s| imports.contains(s))));
+    if calls || manual {
+        let (flags, archive) = rust::build(cargo.then_some(&root), target, calls.then_some(&glue), manual)?;
+        native.flags.extend(flags);
+        native.inputs.push(archive);
     }
     Ok(native)
 }

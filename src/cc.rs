@@ -13,6 +13,26 @@ pub fn unused_sections<'a>(linux: bool, level: &'a str, flags: impl Iterator<Ite
     }
 }
 
+/// The libraries of the system that the C in `c` needs. They come after everything that
+/// may need them: on Linux the order counts.
+pub fn system_libraries(linux: bool, c: &str) -> &'static [&'static str] {
+    if linux && c.contains("#include <dlfcn.h>") { &["-lm", "-ldl"] } else { &["-lm"] }
+}
+
+/// What makes an addon for Node.js of the C in a program, instead of the program itself.
+pub fn addon_flags(apple: bool) -> &'static [&'static str] {
+    // Node.js has the functions that it calls.
+    if apple { &["-shared", "-fPIC", "-fvisibility=hidden", "-Wl,-undefined,dynamic_lookup"] } else { &["-shared", "-fPIC", "-fvisibility=hidden"] }
+}
+
+/// Compiles what starts such a program: the other half of the C file `c`, which has the
+/// `addon` in it.
+pub fn launcher(cc: &Path, c: &Path, addon: &Path, out: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(cc);
+    cmd.args(["-std=c11", "-O1", "-w", "-o"]).arg(out).arg(format!("-DKRAIT_LAUNCHER={}", crate::codegen_c::c_string(&addon.display().to_string()))).arg(c);
+    cmd
+}
+
 /// Whether `path` can be run. A shell skips the files on the PATH that cannot.
 fn runs(path: &Path) -> bool {
     #[cfg(unix)]

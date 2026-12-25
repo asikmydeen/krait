@@ -1,6 +1,6 @@
 //! Lexer for Krait.
 
-use crate::ast::Span;
+use crate::ast::{Lang, Span};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
@@ -15,6 +15,8 @@ pub enum Tok {
     Doc(String),
     /// `//! ...` - documentation for the module.
     InnerDoc(String),
+    /// The code of another language after `extern python fn f()`, without its braces.
+    Raw(String),
     // keywords
     Fn,
     Let,
@@ -97,6 +99,7 @@ impl Tok {
             Tok::Str(_) => "string literal".to_string(),
             Tok::Doc(_) => "doc comment".to_string(),
             Tok::InnerDoc(_) => "inner doc comment".to_string(),
+            Tok::Raw(_) => "code of another language".to_string(),
             Tok::Eof => "end of file".to_string(),
             other => format!("`{}`", other.text()),
         }
@@ -172,7 +175,7 @@ impl Tok {
             Tok::AmpEq => "&=",
             Tok::Dot => ".",
             Tok::Ident(_) | Tok::Int(_) | Tok::Byte(_) | Tok::Float(_) | Tok::Str(_) | Tok::Doc(_) | Tok::InnerDoc(_)
-            | Tok::Eof => "",
+            | Tok::Raw(_) | Tok::Eof => "",
         }
     }
 }
@@ -203,13 +206,19 @@ pub fn byte_literal(rest: &[char]) -> Option<(char, usize)> {
     quoted(rest.strip_prefix(&['b'])?).map(|(c, length)| (c, length + 1))
 }
 
+/// The lifetime of what never goes away.
+pub const STATIC: &str = "'static";
+
 pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
     let chars: Vec<char> = src.chars().collect();
     let mut i = 0usize;
     let mut line = 1usize;
     let mut col = 1usize;
-    let mut out = Vec::new();
+    let mut out: Vec<Token> = Vec::new();
     let mut errors = Vec::new();
+    // After `extern python`: the language whose code the next `{` starts, and how many
+    // braces of clauses such as `requires { }` are open.
+    let mut raw: Option<(Lang, usize)> = None;
 
     macro_rules! bump {
         () => {{
@@ -230,6 +239,29 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
         if c == '\n' || c == ' ' || c == '\t' || c == '\r' {
             bump!();
             continue;
+        }
+
+        if let Some((lang, open)) = raw {
+            let clause = matches!(out.last().map(|t| &t.tok), Some(Tok::Requires | Tok::Ensures))
+                || matches!(out.last().map(|t| &t.tok), Some(Tok::Ident(n)) if n == "where" || n == "borrows");
+            match c {
+                '{' if open == 0 && !clause => {
+                    raw = None;
+                    let Some(length) = crate::raw::length(lang, &chars[i + 1..]) else {
+                        errors.push(LexError { span: start, msg: format!("this code of {} has no `}}` that closes it", lang.name()) });
+                        break;
+                    };
+                    out.push(Token { tok: Tok::Raw(chars[i + 1..i + 1 + length].iter().collect()), span: start });
+                    for _ in 0..length + 2 {
+                        bump!();
+                    }
+                    continue;
+                }
+                '{' => raw = Some((lang, open + 1)),
+                '}' => raw = Some((lang, open.saturating_sub(1))),
+                ';' if open == 0 => raw = None,
+                _ => {}
+            }
         }
 
         if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
@@ -271,6 +303,16 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
             continue;
         }
 
+        // The path behind `extern rust type` can have it. The parser refuses it elsewhere.
+        let word = |c: Option<&char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '\''));
+        if c == '\'' && chars[i..].iter().copied().take(STATIC.len()).eq(STATIC.chars()) && !word(chars.get(i + STATIC.len())) {
+            for _ in 0..STATIC.len() {
+                bump!();
+            }
+            out.push(Token { tok: Tok::Ident(STATIC.to_string()), span: start });
+            continue;
+        }
+
         if c.is_ascii_alphabetic() || c == '_' {
             let mut s = String::new();
             while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
@@ -305,6 +347,12 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                 "continue" => Tok::Continue,
                 _ => Tok::Ident(s),
             };
+            if let (Some(Token { tok: Tok::Extern, .. }), Tok::Ident(word)) = (out.last(), &tok) {
+                raw = Lang::of_word(word).map(|lang| (lang, 0));
+            } else if matches!(tok, Tok::Struct | Tok::Enum) {
+                // `extern rust struct P = geo::Point { ... }` has fields of Krait.
+                raw = None;
+            }
             out.push(Token { tok, span: start });
             continue;
         }

@@ -21,13 +21,14 @@ pub struct Formatter {
 }
 
 pub fn format_program(program: &Program, source: &str) -> String {
+    let tokens = crate::lexer::lex(source).unwrap_or_default();
     let mut f = Formatter {
         out: String::new(),
         indent: 0,
-        comments: collect_comments(source),
+        comments: collect_comments(&without_raw(source, &tokens)),
         next_comment: 0,
         source: source.lines().map(str::to_string).collect(),
-        tokens: crate::lexer::lex(source).unwrap_or_default(),
+        tokens,
         seen: 0,
     };
     let mut last_is_line = true;
@@ -63,6 +64,27 @@ fn shape(program: &Program) -> String {
         out.push_str(part.split_once('}').map_or(part, |(_, rest)| rest));
     }
     out
+}
+
+/// The source with spaces in place of the code of other languages, whose comments are part
+/// of that.
+fn without_raw<'s>(source: &'s str, tokens: &[Token]) -> std::borrow::Cow<'s, str> {
+    let raws: Vec<(Span, usize)> = tokens.iter().filter_map(|t| if let Tok::Raw(code) = &t.tok { Some((t.span, code.chars().count())) } else { None }).collect();
+    if raws.is_empty() {
+        return source.into();
+    }
+    let mut out = String::new();
+    let (mut line, mut col, mut left) = (1, 1, 0);
+    let mut raws = raws.into_iter().peekable();
+    for c in source.chars() {
+        if let Some((_, length)) = raws.next_if(|(at, _)| (at.line, at.col) == (line, col)) {
+            left = length + 2;
+        }
+        out.push(if left > 0 && c != '\n' { ' ' } else { c });
+        left = left.saturating_sub(1);
+        (line, col) = if c == '\n' { (line + 1, 1) } else { (line, col + 1) };
+    }
+    out.into()
 }
 
 /// Line comments in the source, in order, ignoring `//` inside strings.
@@ -166,7 +188,7 @@ impl Formatter {
                 }
                 i
             }
-            ExprKind::Binary(_, x, _) | ExprKind::Index(x, _) | ExprKind::Field(x, _) | ExprKind::MethodCall(x, ..)
+            ExprKind::Binary(_, x, _) | ExprKind::Index(x, _) | ExprKind::Field(x, _) | ExprKind::MethodCall(x, ..) | ExprKind::GenericMethod(x, ..)
             | ExprKind::CallValue(x, _) | ExprKind::Cast(x, _) | ExprKind::Try(x) | ExprKind::Check(x, _) => self.first_token(x),
             _ => self.token_at(e.span),
         }
@@ -344,7 +366,8 @@ impl Formatter {
     fn is_line(&self, item: &Item) -> bool {
         match item {
             Item::Const(_) | Item::Mod { .. } | Item::Use { .. } | Item::Struct(StructDecl { opaque: Some(_), .. }) => true,
-            Item::Fn(f) => f.is_extern || self.is_line_fn(f),
+            Item::Foreign { code, .. } => !code.contains('\n'),
+            Item::Fn(f) => f.is_extern && !has_clauses(f) || !f.is_extern && self.is_line_fn(f),
             Item::Struct(StructDecl { span, .. }) | Item::Enum(EnumDecl { span, .. }) | Item::Impl { span, .. } | Item::Trait(TraitDecl { span, .. }) => {
                 self.is_on_one_line(*span)
             }
@@ -353,7 +376,14 @@ impl Formatter {
 
     /// Clauses have lines of their own.
     fn is_line_fn(&self, f: &FnDecl) -> bool {
-        !has_clauses(f) && self.closing(written_fn(f).1.span) == f.span.line
+        if has_clauses(f) {
+            return false;
+        }
+        match &f.foreign {
+            Some(Foreign { source: Source::Code { text, .. }, .. }) => !text.contains('\n'),
+            Some(_) => true,
+            None => self.closing(written_fn(f).1.span) == f.span.line,
+        }
     }
 
     fn item(&mut self, item: &Item) {
@@ -376,6 +406,10 @@ impl Formatter {
                 self.line(&format!("const {}: {} = {};", c.name, written_type(&c.ty), value));
             }
             Item::Fn(f) => self.fn_decl(f),
+            Item::Struct(StructDecl { name, opaque: Some(Opaque { rust: Some(rust), .. }), span, .. }) => {
+                self.before(span.line);
+                self.line(&format!("extern rust type {} = {};", name, rust));
+            }
             Item::Struct(StructDecl { name, opaque: Some(c), span, .. }) => {
                 self.before(span.line);
                 let clone = c.clone.as_ref().map_or(String::new(), |f| format!("clone: {}, ", f));
@@ -384,8 +418,11 @@ impl Formatter {
             Item::Struct(s) => {
                 self.before(s.span.line);
                 let params = shown_params(&s.type_params, &s.defaults, written_type);
-                let kind = if s.is_extern { "extern struct" } else { "struct" };
-                self.line(&format!("{} {}{} {{", kind, s.name, params));
+                let head = match &s.rust {
+                    Some(rust) => format!("extern rust struct {} = {}", s.name, rust),
+                    None => format!("{} {}{}", if s.is_extern { "extern struct" } else { "struct" }, s.name, params),
+                };
+                self.line(&format!("{} {{", head));
                 self.indent += 1;
                 let (mut at, end) = (s.span.line, self.closing(s.span));
                 for (name, ty) in &s.fields {
@@ -399,7 +436,10 @@ impl Formatter {
             Item::Enum(e) => {
                 self.before(e.span.line);
                 let params = shown_params(&e.type_params, &e.defaults, written_type);
-                self.line(&format!("enum {}{} {{", e.name, params));
+                self.line(&match &e.rust {
+                    Some(rust) => format!("extern rust enum {} = {} {{", e.name, rust),
+                    None => format!("enum {}{} {{", e.name, params),
+                });
                 self.indent += 1;
                 let (mut at, end) = (e.span.line, self.closing(e.span));
                 for (name, payload) in &e.variants {
@@ -477,9 +517,14 @@ impl Formatter {
                 self.before(span.line);
                 self.line(&format!("mod {};", name));
             }
-            Item::Use { path, span } => {
+            Item::Foreign { lang, code, span } => {
                 self.before(span.line);
-                self.line(&format!("use {};", path.join("::")));
+                self.line(&format!("extern {} {{{}}}", lang.word(), code));
+            }
+            Item::Use { path, alias, span } => {
+                self.before(span.line);
+                let alias = alias.as_ref().map_or(String::new(), |a| format!(" as {}", a));
+                self.line(&format!("use {}{};", crate::parser::written_path(path), alias));
             }
         }
     }
@@ -531,18 +576,23 @@ impl Formatter {
         } else {
             params.join(", ")
         };
-        let head = if let Some(path) = &f.rust_path {
-            format!("extern rust fn {}({}){} = {};", f.name, params, ret, path)
-        } else if f.is_extern {
+        let of = f.foreign.as_ref().map_or(String::new(), |x| format!("extern {} ", x.lang.word()));
+        let head = if f.is_extern && f.foreign.is_none() {
             format!("extern fn {}{}({}){};", f.name, generics, params, ret)
         } else {
-            format!("{}fn {}{}({}){}", if f.is_async { "async " } else { "" }, f.name, generics, params, ret)
+            format!("{}{}fn {}{}({}){}", of, if f.is_async { "async " } else { "" }, f.name, generics, params, ret)
         };
-        if f.is_extern {
+        if f.is_extern && f.foreign.is_none() {
             self.line(&head);
             return;
         }
-        if !has_clauses(f) {
+        let elsewhere = f.foreign.as_ref().map(|x| match &x.source {
+            Source::Path(path) => format!("= {};", crate::parser::foreign_path(x.lang, path)),
+            Source::Code { text, .. } => format!("{{{}}}", text),
+        });
+        if let (Some(source), false) = (&elsewhere, has_clauses(f)) {
+            self.line(&format!("{} {}", head, source));
+        } else if !has_clauses(f) {
             let from = self.out.len();
             self.line(&format!("{} {{", head));
             self.stmts(&body.stmts, body.span);
@@ -565,8 +615,18 @@ impl Formatter {
                 let all: Vec<String> = f.decreases.iter().map(|e| self.expr(e, 0)).collect();
                 self.line(&format!("decreases {{ {} }}", all.join(", ")));
             }
+            if let Some(names) = f.foreign.as_ref().and_then(|x| x.borrows.as_ref()) {
+                self.line(&format!("borrows {{ {} }}", names.join(", ")).replace("{  }", "{}"));
+            }
+            if let Some(path) = elsewhere.as_ref().filter(|s| s.starts_with('=')) {
+                self.line(path);
+            }
             self.indent -= 1;
-            self.block(&f.body);
+            match elsewhere {
+                Some(code) if code.starts_with('{') => self.line(&code),
+                Some(_) => {}
+                None => self.block(&f.body),
+            }
         }
     }
 
@@ -851,7 +911,7 @@ impl Formatter {
                 ExprKind::StructLit(..) => return true,
                 ExprKind::Value(_) if f.written(e.span, "{") => return true,
                 ExprKind::Call(..) | ExprKind::GenericCall(..) | ExprKind::TupleLit(_) | ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat(..) => return false,
-                ExprKind::MethodCall(x, ..) | ExprKind::CallValue(x, _) | ExprKind::Index(x, _) => vec![&**x],
+                ExprKind::MethodCall(x, ..) | ExprKind::GenericMethod(x, ..) | ExprKind::CallValue(x, _) | ExprKind::Index(x, _) => vec![&**x],
                 _ => e.children(),
             };
             outside.into_iter().any(|x| braces(f, x))
@@ -1034,6 +1094,11 @@ impl Formatter {
             ExprKind::Index(base, idx) => (13, format!("{}[{}]", self.expr(base, 13), self.expr(idx, 0))),
             ExprKind::Try(x) => (13, format!("{}?", self.expr(x, 13))),
             ExprKind::Field(base, f) => (13, format!("{}.{}", self.expr(base, 13), f)),
+            ExprKind::GenericMethod(base, m, targs, args) => {
+                let ts: Vec<String> = targs.iter().map(written_type).collect();
+                let args: Vec<String> = args.iter().map(|a| self.expr(a, 0)).collect();
+                (13, format!("{}.{}<{}>({})", self.expr(base, 13), m, ts.join(", "), args.join(", ")))
+            }
             ExprKind::MethodCall(base, m, args) => {
                 let mut text = self.expr(base, 13);
                 let dot = self.token_at(e.span);
@@ -1057,6 +1122,8 @@ impl Formatter {
                 let callee = self.expr(callee, 13);
                 (13, self.list(&format!("{}(", callee), ")", "", e.span, &plain(args)))
             }
+            // An argument with a name.
+            ExprKind::StructLit(n, _, fields) if n == NAMED && fields.len() == 1 => (0, format!("{} = {}", fields[0].0, self.expr(&fields[0].1, 0))),
             ExprKind::StructLit(name, targs, fields) => {
                 let ts = if targs.is_empty() {
                     String::new()
@@ -1111,7 +1178,8 @@ fn written_fn(f: &FnDecl) -> (&Type, &Block) {
 
 /// Whether `f` has clauses other than `where`, which is part of its first line.
 fn has_clauses(f: &FnDecl) -> bool {
-    f.requires.len() > f.refined_params.len() || f.ensures.len() > usize::from(f.refined_result) || !f.decreases.is_empty()
+    let borrows = f.foreign.as_ref().is_some_and(|x| x.borrows.is_some());
+    borrows || f.requires.len() > f.refined_params.len() || f.ensures.len() > usize::from(f.refined_result) || !f.decreases.is_empty()
 }
 
 /// `fn(i64)`, not `fn(i64) -> ()`.

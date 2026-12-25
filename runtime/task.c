@@ -39,12 +39,13 @@ typedef struct krait_task {
     int64_t until;                  /* when it stops waiting, in ns */
     int64_t timer;                  /* its place among the timers, or -1 */
     bool done, late, lends;
+    bool held;                      /* it can go on, but its stack is in use: see `host` */
     bool guarded;                   /* a run-time error ends only this task */
     char* error;                    /* and this says which one it was */
+    size_t size;                    /* of the stack, after its guard */
 #ifdef KRAIT_NO_STACK_GUARD
     void* fake;
     const void* bottom;
-    size_t size;
 #endif
 } krait_task;
 
@@ -58,7 +59,12 @@ typedef struct krait_watch {
 } krait_watch;
 
 typedef struct krait_loop {
-    krait_task main;                /* the stack that the thread came with */
+    /* The stack that the thread came with. Other languages and their event loops know only
+       that one, so tasks have things done there: see `krait_task_on_thread`. What is below
+       that on the stack may be waiting itself, so each such job has a name of its own, and
+       `host` is the topmost one. The others cannot go on before it is gone. */
+    krait_task main;
+    krait_task* host;
     krait_task* now;
     krait_queue ready;              /* those that can go on */
     krait_task* ended;              /* its stack is free as soon as another one is in use */
@@ -152,7 +158,7 @@ static krait_loop* krait_loop_get(void) {
     if (l) return l;
     l = (krait_loop*)calloc(1, sizeof *l);
     if (!l) krait_no_memory();
-    l->now = &l->main;
+    l->host = l->now = &l->main;
     l->main.timer = -1;
     l->poll = l->bell = -1;
     pthread_mutex_init(&l->lock, NULL);
@@ -358,12 +364,12 @@ static void krait_task_tidy(krait_loop* l) {
     krait_task* t = l->ended;
     if (!t) return;
     l->ended = NULL;
-    if (l->spare_count < KRAIT_TASK_SPARE) {
+    if (t->size == KRAIT_TASK_STACK && l->spare_count < KRAIT_TASK_SPARE) {
         *(char**)(t->stack + KRAIT_TASK_GUARD + KRAIT_TASK_STACK - sizeof(char*)) = l->spare;
         l->spare = t->stack;
         l->spare_count++;
     } else {
-        munmap(t->stack, KRAIT_TASK_GUARD + KRAIT_TASK_STACK);
+        munmap(t->stack, KRAIT_TASK_GUARD + t->size);
     }
     t->stack = NULL;
     krait_task_free(t);
@@ -382,30 +388,54 @@ static void krait_task_go(krait_loop* l, krait_task* to) {
         __sanitizer_finish_switch_fiber(from->fake, NULL, NULL);
 #endif
         krait_task_tidy(l);
-        if (from != &l->main || !l->job) return;
+        if (from->stack || !l->job) return;
         void (*job)(void*) = l->job;
+        krait_task here = { .timer = -1, .size = l->main.size };
+#ifdef KRAIT_NO_STACK_GUARD
+        here.bottom = l->main.bottom;
+#endif
         l->job = NULL;
         to = l->for_task;
+        l->host = l->now = &here;
         job(l->job_arg);
+        l->host = from;
+        if (from->held) {
+            from->held = false;
+            krait_queue_put_first(&l->ready, from);
+        }
     }
 }
 
-/* The next task that can go on, or NULL. Now and then the others are asked for as well, so
-   that tasks which never wait do not keep them out. */
+/* The first task that can go on, or NULL. */
+static krait_task* krait_task_first(krait_loop* l) {
+    krait_task* t;
+    while ((t = l->ready.first)) {
+        krait_queue_take(t);
+        if (t->stack || t == l->host) break;
+        t->held = true;
+    }
+    return t;
+}
+
+/* The next one. Now and then the others are asked for as well, so that tasks which never
+   wait do not keep them out. */
 static krait_task* krait_task_next(krait_loop* l) {
     if (++l->turns >= 61) {
         l->turns = 0;
+        if (l->hosted) return NULL;
         if (l->ready.first && (l->poll >= 0 || l->timer_count)) krait_poll(l, false);
     }
-    krait_task* t = l->ready.first;
-    if (t) krait_queue_take(t);
-    return t;
+    return krait_task_first(l);
 }
 
 static krait_task* krait_task_other(krait_loop* l) {
     krait_task* t;
     while (!(t = krait_task_next(l))) {
-        if (l->hosted) return &l->main;
+        if (l->hosted) {
+            /* The other event loop has its turn. It may be in the queue as a starter. */
+            if (l->host->in) krait_queue_take(l->host);
+            return l->host;
+        }
         krait_poll(l, true);
     }
     return t;
@@ -413,6 +443,7 @@ static krait_task* krait_task_other(krait_loop* l) {
 
 /* Until `krait_task_wake`. */
 static void krait_task_park(krait_loop* l) {
+    if (l->hosted && l->now == l->host) krait_fail("unsupported", "await", "a function that Python calls cannot wait in a program that uses JavaScript as well", 0);
     krait_task* t = krait_task_other(l);
     if (t != l->now) krait_task_go(l, t);
 }
@@ -457,11 +488,11 @@ static void krait_task_fail(const char* kind, const char* fn, const char* msg, i
 
 /* Runs `run(env)` until it waits for the first time or ends, and gives a handle. A task that
    `lends` uses variables of its starter, so the last handle does not go before it ends. */
-static krait_task* krait_task_new(krait_unit (*run)(void*), void* env, void (*drop)(void*), bool lends, bool guard) {
+static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void* env, void (*drop)(void*), bool lends, bool guard) {
     krait_loop* l = krait_loop_get();
     krait_task* t = (krait_task*)calloc(1, sizeof *t);
     if (!t) krait_no_memory();
-    char* stack = l->spare;
+    char* stack = size == KRAIT_TASK_STACK ? l->spare : NULL;
     if (stack) {
         l->spare = *(char**)(stack + KRAIT_TASK_GUARD + KRAIT_TASK_STACK - sizeof(char*));
         l->spare_count--;
@@ -470,7 +501,7 @@ static krait_task* krait_task_new(krait_unit (*run)(void*), void* env, void (*dr
 #ifdef MAP_STACK
         flags |= MAP_STACK;
 #endif
-        stack = (char*)mmap(NULL, KRAIT_TASK_GUARD + KRAIT_TASK_STACK, PROT_READ | PROT_WRITE, flags, -1, 0);
+        stack = (char*)mmap(NULL, KRAIT_TASK_GUARD + size, PROT_READ | PROT_WRITE, flags, -1, 0);
         if (stack == MAP_FAILED || mprotect(stack, KRAIT_TASK_GUARD, PROT_NONE) != 0)
             krait_fail("unsupported", "async", "the system gives no more memory for the stacks of tasks", 0);
     }
@@ -482,15 +513,18 @@ static krait_task* krait_task_new(krait_unit (*run)(void*), void* env, void (*dr
     t->lends = lends;
     t->guarded = guard || l->now->guarded;
     t->timer = -1;
-    t->sp = krait_task_fresh(stack + KRAIT_TASK_GUARD + KRAIT_TASK_STACK, krait_task_entry);
+    t->size = size;
+    t->sp = krait_task_fresh(stack + KRAIT_TASK_GUARD + size, krait_task_entry);
 #ifdef KRAIT_NO_STACK_GUARD
     t->bottom = stack + KRAIT_TASK_GUARD;
-    t->size = KRAIT_TASK_STACK;
 #endif
     /* The starter is the first to go on. */
     krait_queue_put_first(&l->ready, l->now);
     krait_task_go(l, t);
     return t;
+}
+static krait_task* krait_task_new(krait_unit (*run)(void*), void* env, void (*drop)(void*), bool lends, bool guard) {
+    return krait_task_new_on(KRAIT_TASK_STACK, run, env, drop, lends, guard);
 }
 static void* krait_task_start(krait_unit (*run)(void*), void* env, void (*drop)(void*), bool lends) {
     return krait_task_new(run, env, drop, lends, false);
@@ -639,11 +673,11 @@ static void krait_watch_close(krait_watch* w) {
 /* Does `job` on the stack that the thread came with. Some runtimes know only that one. */
 static void krait_task_on_thread(void (*job)(void*), void* arg) {
     krait_loop* l = krait_here;
-    if (!l || l->now == &l->main) { job(arg); return; }
+    if (!l || l->now == l->host) { job(arg); return; }
     l->job = job;
     l->job_arg = arg;
     l->for_task = l->now;
-    krait_task_go(l, &l->main);
+    krait_task_go(l, l->host);
 }
 
 /* From any thread: `t`, which waits in `krait_task_answer`, can go on. */
@@ -676,7 +710,7 @@ static void* krait_errand_run(void* p) {
 /* Does something that blocks, while the other tasks go on. */
 static void krait_task_errand(void (*job)(void*), void* arg) {
     krait_loop* l = krait_loop_get();
-    bool alone = l->now == &l->main && !l->ready.first && !l->timer_count && !l->watching && !l->calling;
+    bool alone = l->now == &l->main && !l->hosted && !l->ready.first && !l->timer_count && !l->watching && !l->calling;
     if (!alone) {
         krait_poll_open(l);
         krait_errand e = { job, arg, l, l->now };

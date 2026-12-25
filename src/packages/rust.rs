@@ -1,8 +1,10 @@
 //! Cargo owns the Rust project's dependencies and lock. rustc builds the selected
 //! bindings and reports which native libraries the final C link needs, in order.
 
+use crate::glue::{Glue, GlueFile};
 use crate::lsp::{self, Json};
-use std::collections::{HashMap, HashSet};
+use super::crates;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{ErrorKind, Write};
@@ -67,9 +69,83 @@ fn cargo(cmd: &mut Command, action: &str) -> Result<Output, String> {
     Ok(result)
 }
 
-fn fetch(dir: &Path) -> Result<(), String> {
+/// Gets what the lock names, and writes the modules for it.
+fn restore(root: &Path, dir: &Path) -> Result<(), String> {
     cargo(Command::new("cargo").current_dir(dir).args(["fetch", "--locked"]), "fetch")?;
-    dependencies(dir, None)?;
+    bind(root, dir, &dependencies(dir, None)?)
+}
+
+/// Runs rustdoc for some crates at once. Its JSON is not stable yet, so stable compilers
+/// want to be told that this is known, and only rustdoc is told.
+fn describe(dir: &Path, deps: &[&Dependency]) -> Result<(), String> {
+    let shared = dir.join("target/krait");
+    let wrapper = shared.join("rustdoc.sh");
+    directory(&shared)?;
+    write(&wrapper, b"#!/bin/sh\nRUSTC_BOOTSTRAP=1 exec \"${KRAIT_RUSTDOC:-rustdoc}\" \"$@\"\n")?;
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(&wrapper, runs).map_err(|e| format!("cannot write {}: {e}", wrapper.display()))?;
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(dir).args(["doc", "--no-deps", "--frozen", "--quiet", "--color", "never", "--target-dir"]).arg(shared.join("doc"));
+    if let Some(own) = std::env::var_os("RUSTDOC") { cmd.env("KRAIT_RUSTDOC", own); }
+    cmd.env("RUSTDOC", &wrapper).env("RUSTDOCFLAGS", "-Z unstable-options --output-format json --cap-lints allow");
+    deps.iter().for_each(|d| { cmd.args(["-p", &d.id]); });
+    cargo(&mut cmd, "doc").map(|_| ())
+}
+
+/// Writes the modules of Krait for the crates that the project names.
+fn bind(root: &Path, dir: &Path, graph: &Graph) -> Result<(), String> {
+    let docs = dir.join("target/krait/doc/doc");
+    let mut texts: Vec<(String, Json)> = Vec::new();
+    // The package of each one.
+    let mut ids: Vec<String> = Vec::new();
+    let mut described: HashSet<String> = HashSet::new();
+    let mut add = |deps: &[&Dependency], ids: &mut Vec<String>, texts: &mut Vec<(String, Json)>| {
+        let file = |d: &Dependency| docs.join(format!("{}.json", d.lib));
+        deps.iter().for_each(|d| drop(fs::remove_file(file(d))));
+        if describe(dir, deps).is_err() {
+            // One that rustdoc cannot do keeps the others from it.
+            for d in deps.iter().filter(|d| !file(d).is_file()) {
+                if let Err(e) = describe(dir, &[d]) {
+                    eprintln!("note: no module for the crate `{}`, so declare what you need of it with `extern rust fn`: {e}", d.name);
+                }
+            }
+        }
+        let done = texts.len();
+        for d in deps {
+            described.insert(d.id.clone());
+            if let Some(json) = fs::read_to_string(file(d)).ok().and_then(|s| lsp::parse(&s)) {
+                texts.push((d.name.clone(), json));
+                ids.push(d.id.clone());
+            }
+        }
+        crates::join(texts, done);
+        described.clone()
+    };
+    let all: Vec<&Dependency> = graph.direct.iter().filter(|d| !d.dylib_only).collect();
+    let mut known = add(&all, &mut ids, &mut texts);
+    let direct = texts.len();
+    let mut files = Vec::new();
+    // Crates show types of others, and those of others again.
+    for round in 0..4 {
+        let docs = crates::Docs::read(&texts, direct);
+        let (text, wanted) = crates::modules(&docs);
+        files = text;
+        let more: Vec<Dependency> = wanted.iter().filter_map(|(by, name)| graph.nearest(ids.get(*by)?, name)).filter(|d| !known.contains(&d.id)).collect();
+        if more.is_empty() || round == 3 {
+            break;
+        }
+        let mut more: Vec<&Dependency> = more.iter().collect();
+        more.sort_by(|a, b| a.id.cmp(&b.id));
+        more.dedup_by(|a, b| a.id == b.id);
+        known = add(&more, &mut ids, &mut texts);
+    }
+    let out = root.join(crate::loader::CRATES);
+    let _ = fs::remove_dir_all(&out);
+    for (path, text) in files {
+        let dir = path.iter().fold(out.clone(), |d, n| d.join(n));
+        directory(&dir)?;
+        write(&dir.join("mod.kr"), crates::formatted(text).as_bytes())?;
+    }
     Ok(())
 }
 
@@ -81,7 +157,7 @@ pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
             return Err("no interop/rust/Cargo.toml to restore; install a crate first".into());
         }
         let _lock = cargo_lock(&dir)?;
-        return fetch(&dir);
+        return restore(root, &dir);
     };
     if spec.is_empty() || spec.starts_with('-') {
         return Err("expected a Cargo package name, name@version or local crate path".into());
@@ -120,7 +196,7 @@ pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
             }
         }
         cargo(&mut add, "add")?;
-        fetch(&dir)
+        restore(root, &dir)
     })();
     if result.is_err() {
         for path in created {
@@ -138,30 +214,122 @@ pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
     result
 }
 
-/// Different Krait entries can generate different symbols for this crate. Give
-/// each set its own archive so a concurrent build cannot relink the other entry.
-fn bindings_dir(dir: &Path, bindings: &str) -> Result<PathBuf, String> {
+/// The folder for one set of functions, with what rustc has to compile for them. Different
+/// Krait entries can use different ones of the same crate, so each set has its own archive
+/// and a concurrent build cannot relink the other entry. The path of the crate root in it.
+fn sources(dir: &Path, glue: Option<&Glue>, more: &str) -> Result<PathBuf, String> {
     let mut h = DefaultHasher::new();
-    bindings.hash(&mut h);
-    let hash = h.finish();
-    for n in 0.. {
-        let build = dir.join("target/krait").join(format!("{hash:016x}-{n}"));
-        let path = build.join("bindings.rs");
-        match prior(&path)? {
-            Some(bytes) if bytes == bindings.as_bytes() => return Ok(build),
-            Some(_) => continue,
-            None => {
-                directory(&build)?;
-                write(&path, bindings.as_bytes())?;
-                return Ok(build);
-            }
+    let empty = Glue { root: String::new(), files: Vec::new(), places: Vec::new() };
+    let glue = glue.unwrap_or(&empty);
+    (&glue.root, more).hash(&mut h);
+    glue.files.iter().for_each(|f| (&f.path, &f.text).hash(&mut h));
+    let build = dir.join(format!("{:016x}", h.finish()));
+    let mut root = format!("{}{more}", glue.root);
+    for (i, f) in glue.files.iter().enumerate() {
+        let file = place(&build, i, f);
+        root = root.replace(&Glue::place(i), &file.display().to_string().escape_default().to_string());
+        if prior(&file)?.as_deref() != Some(f.text.as_bytes()) {
+            directory(file.parent().unwrap_or(&build))?;
+            write(&file, f.text.as_bytes())?;
         }
     }
-    unreachable!()
+    let file = build.join("bindings.rs");
+    if prior(&file)?.as_deref() != Some(root.as_bytes()) {
+        directory(&build)?;
+        write(&file, root.as_bytes())?;
+    }
+    Ok(file)
+}
+
+/// Where `sources` puts the file `i`. The messages of rustc name it, so it has the name that
+/// the user knows.
+fn place(build: &Path, i: usize, f: &GlueFile) -> PathBuf {
+    build.join(i.to_string()).join(Path::new(&f.path).file_name().unwrap_or("program.kr".as_ref()))
+}
+
+/// Has rustc call the files in `sources` by the paths that the user knows, also in the
+/// messages of panics.
+fn renamed(root: &Path, glue: Option<&Glue>) -> Vec<String> {
+    let files = glue.map_or(&[][..], |g| &g.files);
+    let build = root.parent().unwrap_or(root);
+    files.iter().enumerate().map(|(i, f)| format!("--remap-path-prefix={}={}", place(build, i, f).display(), f.path)).collect()
+}
+
+/// What may be wrong when rustc has refused the code for `glue`.
+fn hint(text: &str) -> &'static str {
+    if ["E0432", "E0433", "E0463"].iter().any(|code| text.contains(code)) {
+        "\na crate has to be in the project first: `krait install rust CRATE`"
+    } else if text.contains("must outlive `'static`") || text.contains("variable `call`") || text.contains("`call` does not live long enough") {
+        "\nthe result refers to a parameter: give its type a lifetime, as in `extern rust type Found = regex::Match<'static>;`, and name the parameter if there is a `borrows { }`"
+    } else {
+        ""
+    }
+}
+
+/// A message of rustc about the files in `sources`, with the places in the program instead.
+/// One about what the compiler wrote is about the declaration that it was written for.
+fn explained(text: &str, root: &Path, glue: Option<&Glue>) -> String {
+    let Some(glue) = glue else { return text.to_string() };
+    let build = root.parent().unwrap_or(root);
+    let mut out = text.to_string();
+    for (i, f) in glue.files.iter().enumerate() {
+        out = out.replace(&place(build, i, f).display().to_string(), &f.path);
+        let lines: Vec<&str> = f.text.lines().collect();
+        let symbol = |l: &&str| glue.places.iter().find(|(s, _)| l.contains(&format!("fn {s}(")));
+        let start = format!("{}:", f.path);
+        let (mut done, mut rest) = (String::new(), out.as_str());
+        while let Some((before, after)) = rest.split_once(&start) {
+            let end = after.find(|c: char| !c.is_ascii_digit() && c != ':').unwrap_or(after.len());
+            let line: usize = after[..end].split(':').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            done.push_str(before);
+            match lines.get(line.wrapping_sub(1)).filter(|_| line > f.own).and_then(symbol) {
+                Some((_, place)) => done.push_str(place),
+                None => done.push_str(&format!("{start}{}", &after[..end])),
+            }
+            rest = &after[end..];
+        }
+        out = done + rest;
+    }
+    out
+}
+
+/// What the last build of the same sources gave, if nothing that it was made of has changed.
+fn finished(build: &Path) -> Option<(Vec<String>, PathBuf)> {
+    let text = fs::read_to_string(build.join("linked")).ok()?;
+    let (inputs, flags) = text.split_once("\n\n")?;
+    let made = fs::metadata(build.join("linked")).and_then(|m| m.modified()).ok()?;
+    let same = |p: &str| fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t <= made);
+    if !inputs.lines().all(same) {
+        return None;
+    }
+    let flags: Vec<String> = flags.lines().map(str::to_string).collect();
+    let archive = PathBuf::from(flags.first()?);
+    archive.is_file().then_some((flags, archive))
+}
+
+fn finish(build: &Path, inputs: &[PathBuf], flags: Vec<String>) -> Result<(Vec<String>, PathBuf), String> {
+    let archive = PathBuf::from(&flags[0]);
+    let inputs: Vec<String> = inputs.iter().map(|p| p.display().to_string()).collect();
+    // A name with a line break in it is only slow.
+    if inputs.iter().chain(&flags).all(|s| !s.contains('\n')) {
+        write(&build.join("linked"), format!("{}\n\n{}", inputs.join("\n"), flags.join("\n")).as_bytes())?;
+    }
+    Ok((flags, archive))
+}
+
+/// The files that rustc read, from the list that it writes for `make`.
+fn read_by(list: &Path) -> Vec<PathBuf> {
+    let text = fs::read_to_string(list).unwrap_or_default();
+    let line = text.lines().next().unwrap_or_default();
+    let files = line.split_once(": ").map_or("", |(_, files)| files).replace("\\ ", "\0");
+    files.split(' ').filter(|f| !f.is_empty()).map(|f| PathBuf::from(f.replace('\0', " "))).collect()
 }
 
 struct Dependency {
+    /// What the project calls it.
     name: String,
+    /// What it calls itself.
+    lib: String,
     id: String,
     needs_rlib: bool,
     dylib_only: bool,
@@ -178,9 +346,33 @@ fn field<'a>(obj: &'a Json, key: &str) -> Result<&'a str, String> {
     obj.get(key).and_then(Json::as_str).ok_or_else(|| format!("Cargo metadata is missing `{key}`"))
 }
 
+/// The packages that Cargo has chosen.
+struct Graph {
+    direct: Vec<Dependency>,
+    /// What each one uses.
+    uses: HashMap<String, Vec<String>>,
+    /// What the library of each one is called.
+    libs: HashMap<String, String>,
+}
+
+impl Graph {
+    /// The package with the library `lib` that is next to the package `from`.
+    fn nearest(&self, from: &str, lib: &str) -> Option<Dependency> {
+        let mut seen = HashSet::from([from]);
+        let mut open = VecDeque::from([from]);
+        while let Some(id) = open.pop_front() {
+            if id != from && self.libs.get(id).is_some_and(|l| l == lib) {
+                return Some(Dependency { name: lib.into(), lib: lib.into(), id: id.into(), needs_rlib: false, dylib_only: false });
+            }
+            open.extend(self.uses.get(id).into_iter().flatten().map(String::as_str).filter(|id| seen.insert(id)));
+        }
+        None
+    }
+}
+
 /// Use Cargo's resolved direct dependencies. A package can rename its library,
 /// and the project can rename the same package again in its dependency table.
-fn dependencies(dir: &Path, target: Option<&str>) -> Result<Vec<Dependency>, String> {
+fn dependencies(dir: &Path, target: Option<&str>) -> Result<Graph, String> {
     let result = cargo(Command::new("cargo").current_dir(dir).args(["metadata", "--frozen", "--format-version", "1",
         "--filter-platform", target.unwrap_or("host-tuple")]), "metadata")?;
     let meta = lsp::parse(&String::from_utf8_lossy(&result.stdout)).ok_or("invalid Cargo metadata")?;
@@ -188,6 +380,10 @@ fn dependencies(dir: &Path, target: Option<&str>) -> Result<Vec<Dependency>, Str
     let root = field(resolve, "root")?;
     let node = array(resolve, "nodes").iter().find(|n| n.get("id").and_then(Json::as_str) == Some(root)).ok_or("missing Cargo project")?;
     let packages: HashMap<_, _> = array(&meta, "packages").iter().map(|p| Ok((field(p, "id")?, p))).collect::<Result<_, String>>()?;
+    let library = |p: &Json| array(p, "targets").iter().find(|t| array(t, "kind").iter().filter_map(Json::as_str).any(|k| matches!(k, "lib" | "rlib" | "staticlib" | "cdylib" | "dylib"))).and_then(|t| Some(field(t, "name").ok()?.replace('-', "_")));
+    let libs = packages.iter().filter_map(|(id, p)| Some((id.to_string(), library(p)?))).collect();
+    let edges = |n: &Json| array(n, "deps").iter().filter_map(|d| Some(field(d, "pkg").ok()?.to_string())).collect();
+    let uses = array(resolve, "nodes").iter().filter_map(|n| Some((field(n, "id").ok()?.to_string(), edges(n)))).collect();
     let mut names = HashSet::new();
     let mut deps = Vec::new();
     for edge in array(node, "deps") {
@@ -200,7 +396,7 @@ fn dependencies(dir: &Path, target: Option<&str>) -> Result<Vec<Dependency>, Str
             let has_rlib = types.iter().any(|s| matches!(*s, "lib" | "rlib"));
             if has_rlib || types.iter().any(|s| matches!(*s, "staticlib" | "cdylib" | "dylib")) {
                 let dylib_only = !has_rlib && types.contains(&"dylib");
-                deps.push(Dependency { name: field(edge, "name")?.into(), id: id.into(), needs_rlib: !has_rlib && !dylib_only, dylib_only });
+                deps.push(Dependency { name: field(edge, "name")?.into(), lib: field(t, "name")?.replace('-', "_"), id: id.into(), needs_rlib: !has_rlib && !dylib_only, dylib_only });
                 break;
             }
         }
@@ -214,7 +410,7 @@ fn dependencies(dir: &Path, target: Option<&str>) -> Result<Vec<Dependency>, Str
             if !names.contains(name) { return Err(format!("Cargo package `{name}` has no library target to import")); }
         }
     }
-    Ok(deps)
+    Ok(Graph { direct: deps, uses, libs })
 }
 
 fn compiler(dir: &Path, build: &Path, target: Option<&str>) -> Command {
@@ -245,30 +441,52 @@ fn rlib(dir: &Path, build: &Path, target: Option<&str>, dep: &Dependency) -> Res
     Err(format!("Cargo did not produce an rlib for `{}`", dep.name))
 }
 
-pub fn flags(root: &Path, target: Option<&str>, bindings: &str, manual: bool) -> Result<Vec<String>, String> {
+/// The libraries of the system that rustc says an archive needs.
+fn libraries(stderr: &str) -> Vec<String> {
+    let libs = stderr.lines().find_map(|l| l.split_once("native-static-libs: "));
+    libs.map_or(Vec::new(), |(_, libs)| libs.split_whitespace().map(str::to_owned).collect())
+}
+
+/// The flags that link the functions in `glue`, and the archive with them. `root` is that of
+/// a project with a Cargo manifest; without one there is only the standard library of Rust.
+pub fn build(root: Option<&PathBuf>, target: Option<&str>, glue: Option<&Glue>, manual: bool) -> Result<(Vec<String>, PathBuf), String> {
+    let target = target.map(|t| if t == "arm64-apple-darwin" { "aarch64-apple-darwin" } else { t });
+    let Some(root) = root else { return alone(target, glue) };
     let dir = root.join("interop/rust");
     let _lock = cargo_lock(&dir)?;
     let dir = dir.canonicalize().map_err(|e| format!("cannot find {}: {e}", dir.display()))?;
-    let target = target.map(|t| if t == "arm64-apple-darwin" { "aarch64-apple-darwin" } else { t });
-    let deps = dependencies(&dir, target)?;
-    let mut source = bindings.to_string();
+    let manifest = dir.join("Cargo.toml");
+    let own = [manifest.clone(), dir.join("Cargo.lock"), dir.join("krait.rs"), dir.join("src/lib.rs")];
+    let mut more = format!("// {target:?}\n");
+    let mut known = None;
     if manual {
         // A C declaration names a symbol, not the crate that provides it.
-        for dep in deps.iter().filter(|d| !d.dylib_only) { source.push_str(&format!("extern crate r#{} as _;\n", dep.name)); }
+        let deps = dependencies(&dir, target)?.direct;
+        for dep in deps.iter().filter(|d| !d.dylib_only) { more.push_str(&format!("extern crate r#{} as _;\n", dep.name)); }
+        known = Some(deps);
     }
-    let build = bindings_dir(&dir, &source)?;
-    let mut cmd = compiler(&dir, &build, target);
-    cmd.args(["--", "--cfg", "krait_bindings", "--print", "native-static-libs"]).env("KRAIT_RUST_BINDINGS", build.join("bindings.rs"));
+    let source = sources(&dir.join("target/krait"), glue, &more)?;
+    let build = source.parent().unwrap_or(&dir).to_path_buf();
+    if let Some(linked) = finished(&build) { return Ok(linked) }
+    let deps = match known {
+        Some(deps) => deps,
+        None => dependencies(&dir, target)?.direct,
+    };
+    // All sets share what Cargo made of the dependencies. The lock keeps another build from
+    // replacing the archive before it is copied.
+    let shared = dir.join("target/krait/cargo");
+    let mut cmd = compiler(&dir, &shared, target);
+    cmd.args(["--", "--cfg", "krait_bindings", "--print", "native-static-libs"]).args(renamed(&source, glue)).env("KRAIT_RUST_BINDINGS", &source);
     for dep in deps.iter().filter(|d| d.needs_rlib) {
-        let file = rlib(&dir, &build, target, dep)?;
+        let file = rlib(&dir, &shared, target, dep)?;
         cmd.arg("--extern").arg(format!("{}={}", dep.name, file.display()));
     }
     let result = cargo(&mut cmd, "rustc").map_err(|e| {
+        let e = explained(&e, &source, glue);
         if deps.iter().any(|d| d.dylib_only) && e.contains("required to be available in rlib format") {
             format!("{e}\na Rust dylib cannot be embedded in Krait's static archive; add \"rlib\" to the dependency's [lib] crate-type")
-        } else { e }
+        } else { format!("{e}{}", hint(&e)) }
     })?;
-    let manifest = dir.join("Cargo.toml");
     let mut archive = None;
     let mut search = Vec::new();
     for line in String::from_utf8_lossy(&result.stdout).lines() {
@@ -296,12 +514,43 @@ pub fn flags(root: &Path, target: Option<&str>, bindings: &str, manual: bool) ->
             _ => {}
         }
     }
-    let mut flags = vec![archive.ok_or("Cargo did not produce a static library; set crate-type = [\"staticlib\"] in interop/rust/Cargo.toml")?];
+    let archive = archive.ok_or("Cargo did not produce a static library; set crate-type = [\"staticlib\"] in interop/rust/Cargo.toml")?;
+    // Files of packages from a registry do not change, and are not in the list.
+    let mut inputs = read_by(&Path::new(&archive).with_extension("d"));
+    let copy = build.join("libkrait_glue.a");
+    fs::copy(&archive, &copy).map_err(|e| format!("cannot copy {archive}: {e}"))?;
+    let archive = copy.display().to_string();
+    inputs.extend(own.into_iter().filter(|p| p.is_file()));
+    let mut flags = vec![archive];
     flags.extend(search);
+    flags.extend(libraries(&String::from_utf8_lossy(&result.stderr)));
+    finish(&build, &inputs, flags)
+}
+
+/// Functions that need no crate, which rustc compiles without Cargo.
+fn alone(target: Option<&str>, glue: Option<&Glue>) -> Result<(Vec<String>, PathBuf), String> {
+    let dir = crate::cache::root().ok_or("no cache directory: set HOME or KRAIT_CACHE")?.join("rust");
+    let source = sources(&dir, glue, &format!("// {target:?}\n"))?;
+    let build = source.parent().unwrap_or(&dir).to_path_buf();
+    if let Some(linked) = finished(&build) { return Ok(linked) }
+    let archive = build.join("libkrait_glue.a");
+    // Another run may want the same one.
+    let temp = build.join(format!("glue-{}.a", std::process::id()));
+    let mut cmd = Command::new("rustc");
+    cmd.args(["--edition", "2021", "--crate-type", "staticlib", "--crate-name", "krait_glue", "-Copt-level=3", "-Cpanic=unwind", "--color", "never", "--print", "native-static-libs", "-o"]);
+    cmd.arg(&temp).arg(&source).args(renamed(&source, glue));
+    if let Some(t) = target { cmd.args(["--target", t]); }
+    let result = cmd.output().map_err(|e| match e.kind() {
+        ErrorKind::NotFound => "the program has functions of Rust, and there is no `rustc` on PATH; install Rust from https://rustup.rs".to_string(),
+        _ => format!("cannot run `rustc`: {e}"),
+    })?;
     let stderr = String::from_utf8_lossy(&result.stderr);
-    let libs = stderr.lines().find_map(|l| l.strip_prefix("note: native-static-libs:"));
-    if let Some(libs) = libs {
-        flags.extend(libs.split_whitespace().map(str::to_owned));
+    if !result.status.success() {
+        let text = explained(stderr.trim_end(), &source, glue);
+        return Err(format!("`rustc` failed with {}\n{text}{}", result.status, hint(&text)));
     }
-    Ok(flags)
+    fs::rename(&temp, &archive).map_err(|e| format!("cannot write {}: {e}", archive.display()))?;
+    let mut flags = vec![archive.display().to_string()];
+    flags.extend(libraries(&stderr));
+    finish(&build, &[], flags)
 }

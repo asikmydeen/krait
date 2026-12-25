@@ -82,6 +82,8 @@ struct Mono<'a> {
     cur_fn: String,
     generated: HashSet<String>,
     worklist: Vec<(String, Vec<Type>)>,
+    /// Copies of methods: the full name, the generic one and the types.
+    methods: Vec<(String, String, Vec<Type>)>,
     specializations: Vec<FnDecl>,
     errors: Vec<MonoError>,
     // Generic structs.
@@ -100,6 +102,17 @@ struct Mono<'a> {
 
 pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Program, Vec<MonoError>> {
     let mut generic = HashMap::new();
+    // In `impl<T> Type<T>`, a method with parameters of its own has those of the type too.
+    let mut methods = Vec::new();
+    for t in traits.templates.iter().filter(|t| t.trait_name.is_none()) {
+        for m in t.methods.iter().filter(|m| !m.type_params.is_empty()) {
+            let mut m = m.clone();
+            m.name = format!("{}::{}", t.base, m.name);
+            m.type_params.splice(0..0, t.params.iter().map(|p| (p.clone(), Vec::new())));
+            methods.push(m);
+        }
+    }
+    generic.extend(methods.iter().map(|m: &FnDecl| (m.name.clone(), m)));
     let mut generic_structs = HashMap::new();
     let mut generic_enums = HashMap::new();
     for item in &program.items {
@@ -138,6 +151,7 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
         cur_fn: String::new(),
         generated: HashSet::new(),
         worklist: Vec::new(),
+        methods: Vec::new(),
         specializations: Vec::new(),
         errors: Vec::new(),
         generic_structs,
@@ -153,7 +167,7 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
     };
     mono.generic_enums = generic_enums;
 
-    let mut out = Program::default();
+    let mut out = Program { foreign: program.foreign, guests: program.guests.clone(), ..Program::default() };
     for item in &program.items {
         match item {
             Item::Fn(f) if f.type_params.is_empty() => {
@@ -208,7 +222,7 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
                 if let Some(tn) = &tpl.trait_name {
                     mono.type_traits.insert((type_name.clone(), tn.clone()));
                 }
-                for m in &tpl.methods {
+                for m in tpl.methods.iter().filter(|m| m.type_params.is_empty()) {
                     let name = format!("{}::{}", type_name, m.name);
                     if !mono.generated_methods.insert(name.clone()) {
                         continue;
@@ -227,10 +241,14 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
         }
         // Functions last: instantiating them may specialize more types.
         while let Some((base, targs)) = mono.worklist.pop() {
-            mono.instantiate(&base, &targs);
+            mono.instantiate(&base, &targs, spec_name(&base, &targs));
+        }
+        while let Some((name, base, targs)) = mono.methods.pop() {
+            mono.instantiate(&base, &targs, name);
         }
         if !progressed
             && mono.worklist.is_empty()
+            && mono.methods.is_empty()
             && mono.struct_worklist.is_empty()
             && mono.enum_worklist.is_empty()
         {
@@ -328,7 +346,7 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
                             ms = own;
                             methods.extend(free.into_iter().map(|mut f: FnDecl| {
                                 f.name = format!("{}::{}", base, f.name);
-                                f.type_params = params.iter().map(|p| (p.clone(), Vec::new())).collect();
+                                f.type_params.splice(0..0, params.iter().map(|p| (p.clone(), Vec::new())));
                                 Item::Fn(f)
                             }));
                         }
@@ -455,7 +473,7 @@ fn default_method_for(
         name: sig.name.clone(),
         doc: Vec::new(),
         c_symbol: None,
-        rust_path: None,
+        foreign: None,
         is_extern: false,
         is_async: false,
         type_params: Vec::new(),
@@ -477,7 +495,7 @@ pub fn spec_name(base: &str, targs: &[Type]) -> String {
 }
 
 impl<'a> Mono<'a> {
-    fn instantiate(&mut self, base: &str, targs: &[Type]) {
+    fn instantiate(&mut self, base: &str, targs: &[Type], name: String) {
         let decl = match self.generic.get(base) {
             Some(d) => *d,
             None => return,
@@ -515,10 +533,18 @@ impl<'a> Mono<'a> {
             .collect();
 
         let mut inst = decl.clone();
-        inst.name = spec_name(base, targs);
+        inst.name = name;
         inst.type_params.clear();
         subst_fn(&mut inst, &subst);
         check_fn_types(&inst, &mut self.errors);
+        // rustc makes a function of its own for each copy.
+        if let (true, Some(symbol)) = (inst.is_rust(), &inst.c_symbol) {
+            let types: Vec<String> = targs.iter().map(|t| crate::codegen_c::mangle(&t.to_string())).collect();
+            inst.c_symbol = Some(format!("{symbol}_of_{}", types.join("_")));
+        }
+        if let Some(f) = &mut inst.foreign {
+            f.types = decl.type_params.iter().map(|(n, _)| n.clone()).zip(targs.iter().cloned()).collect();
+        }
         self.expand_fn(&mut inst);
         self.specializations.push(inst);
     }
@@ -668,7 +694,7 @@ impl<'a> Mono<'a> {
                 self.mono_types_expr(b);
             }
             ExprKind::Field(a, _) => self.mono_types_expr(a),
-            ExprKind::MethodCall(base, _, args) => {
+            ExprKind::MethodCall(base, _, args) | ExprKind::GenericMethod(base, _, _, args) => {
                 self.mono_types_expr(base);
                 for a in args {
                     self.mono_types_expr(a);
@@ -841,16 +867,20 @@ impl<'a> Mono<'a> {
     /// Writes out `e?` once the checker knows which enum it is about.
     fn apply_try(&mut self, e: &mut Expr) {
         let ExprKind::Try(x) = &mut e.kind else { return };
-        // The type the enclosing function returns.
+        // The type the enclosing function returns, and the `Result` that an object of
+        // another language has to be here, or `str` if that is an error to be copied.
         let returns = self.traits.inferred.get(&(self.cur_fn.clone(), e.span));
-        let Some([Type::App(base, targs)]) = returns.map(Vec::as_slice) else { return };
+        let Some([Type::App(base, targs), result @ ..]) = returns.map(Vec::as_slice) else { return };
+        let result = result.first().cloned();
         let span = e.span;
         let maybe = base.ends_with("Maybe");
         let (good, bad) = if maybe { ("Yes", "No") } else { ("Ok", "Err") };
         let payload = || Expr { kind: ExprKind::Var(TRY_BINDING.to_string()), span };
         let mut targs = targs.clone();
         targs.iter_mut().for_each(|t| self.mono_type(t));
-        let args = if maybe { Vec::new() } else { vec![payload()] };
+        let (copy, result) = if result == Some(Type::Str) { (true, None) } else { (false, result) };
+        let error = if copy { Expr { kind: ExprKind::Call("str_from".to_string(), vec![payload()]), span } } else { payload() };
+        let args = if maybe { Vec::new() } else { vec![error] };
         let failed = Expr { kind: ExprKind::GenericCall(format!("{}::{}", base, bad), targs, args), span };
         let arm = |variant: &str, binds: bool, kind: StmtKind| MatchArm {
             pattern: Pattern::Variant {
@@ -862,7 +892,12 @@ impl<'a> Mono<'a> {
             span,
         };
         let arms = vec![arm(good, true, StmtKind::Give(payload())), arm(bad, !maybe, StmtKind::Return(Some(failed)))];
-        let scrutinee = std::mem::replace(&mut **x, payload());
+        let mut scrutinee = std::mem::replace(&mut **x, payload());
+        if let Some(mut result) = result {
+            self.mono_type(&mut result);
+            let span = scrutinee.span;
+            scrutinee = Expr { kind: ExprKind::Cast(Box::new(scrutinee), result), span };
+        }
         let stmts = vec![Stmt { kind: StmtKind::Match { scrutinee, arms }, span }];
         e.kind = ExprKind::Value(Box::new(Block { stmts, span }));
     }
@@ -893,10 +928,28 @@ impl<'a> Mono<'a> {
         e.kind = ExprKind::Closure(ClosureExpr { params, ret, body, span });
     }
 
+    /// Makes a call of a method with type parameters one of the copy for what the checker
+    /// found: the type that has it, what that is for, and what the method is for.
+    fn apply_method(&mut self, e: &mut Expr) {
+        let (ExprKind::MethodCall(_, name, _) | ExprKind::GenericMethod(_, name, _, _)) = &mut e.kind else { return };
+        let Some([Type::Named(of), Type::Tuple(own), targs @ ..]) = self.traits.inferred.get(&(self.cur_fn.clone(), e.span)).map(Vec::as_slice) else { return };
+        let mut targs: Vec<Type> = own.iter().chain(targs).cloned().collect();
+        targs.iter_mut().for_each(|t| self.mono_type(t));
+        let copy = spec_name(name, &targs[own.len()..]);
+        let base = if own.is_empty() { of } else { of.split('<').next().unwrap_or(of) };
+        let (full, generic) = (format!("{}::{}", of, copy), format!("{}::{}", base, name));
+        if self.generic.contains_key(&generic) && self.generated.insert(full.clone()) {
+            self.methods.push((full, generic, targs));
+        }
+        let (ExprKind::MethodCall(base, _, args) | ExprKind::GenericMethod(base, _, _, args)) = std::mem::replace(&mut e.kind, ExprKind::Bool(false)) else { return };
+        e.kind = ExprKind::MethodCall(base, copy, args);
+    }
+
     fn expand_expr(&mut self, e: &mut Expr) {
         self.apply_try(e);
         self.apply_fn_value(e);
         self.apply_inferred(e);
+        self.apply_method(e);
         if let ExprKind::GenericCall(name, targs, _) = &e.kind {
             let base = name.clone();
             let ts = targs.clone();
@@ -967,7 +1020,7 @@ impl<'a> Mono<'a> {
             }
             ExprKind::Field(a, _) => self.expand_expr(a),
             ExprKind::Borrow(a, _) => self.expand_expr(a),
-            ExprKind::MethodCall(base, _, args) => {
+            ExprKind::MethodCall(base, _, args) | ExprKind::GenericMethod(base, _, _, args) => {
                 self.expand_expr(base);
                 for a in args {
                     self.expand_expr(a);
@@ -1132,6 +1185,15 @@ fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
         }
         ExprKind::Field(a, _) => subst_expr(a, subst),
         ExprKind::Borrow(x, _) => subst_expr(x, subst),
+        ExprKind::GenericMethod(base, _, targs, args) => {
+            subst_expr(base, subst);
+            for t in targs {
+                subst_type(t, subst);
+            }
+            for a in args {
+                subst_expr(a, subst);
+            }
+        }
         ExprKind::MethodCall(base, _, args) => {
             subst_expr(base, subst);
             for a in args {

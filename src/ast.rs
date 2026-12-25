@@ -64,6 +64,63 @@ pub fn module_files() -> Vec<String> {
     FILES.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// A language that a program can use things of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Lang {
+    Python,
+    Js,
+    Rust,
+}
+
+impl Lang {
+    /// Those whose objects a program can hold and use as they are.
+    pub const OF_OBJECTS: [Lang; 2] = [Lang::Python, Lang::Js];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Lang::Python => "Python",
+            Lang::Js => "JavaScript",
+            Lang::Rust => "Rust",
+        }
+    }
+
+    /// What `extern` calls it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Lang::Python => "python",
+            Lang::Js => "js",
+            Lang::Rust => "rust",
+        }
+    }
+
+    pub fn of_word(word: &str) -> Option<Lang> {
+        [Lang::Python, Lang::Js, Lang::Rust].into_iter().find(|l| l.word() == word)
+    }
+
+    fn prefix(self) -> &'static str {
+        match self {
+            Lang::Python => "py",
+            Lang::Js => "js",
+            Lang::Rust => "rs",
+        }
+    }
+
+    /// What the checker calls for the operation `what` on an object, like `py.get` for
+    /// `x.name`. No name in a program has a dot in it.
+    pub fn op(self, what: &str) -> String {
+        format!("{}.{}", self.prefix(), what)
+    }
+
+    /// The operation behind such a name.
+    pub fn of(call: &str) -> Option<(Lang, &str)> {
+        let (prefix, what) = call.split_once('.')?;
+        [Lang::Python, Lang::Js, Lang::Rust].into_iter().find(|l| l.prefix() == prefix).map(|l| (l, what))
+    }
+}
+
+/// `f(a, k = v)` has its last argument in a `StructLit` of this name, with the field `k`.
+pub const NAMED: &str = "=";
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Type {
     I8,
@@ -101,6 +158,8 @@ pub enum Type {
     Dyn(String),
     /// `Thread` - a handle returned by `spawn`.
     Thread,
+    /// `Py` or `Js`: any object of that language.
+    Foreign(Lang),
     /// Internal: a type argument that is left to later uses, by number.
     Open(usize),
     /// Internal: type of an integer literal before it is pinned down.
@@ -155,6 +214,9 @@ impl std::fmt::Display for Type {
             }
             Type::Dyn(name) => write!(f, "dyn {}", name),
             Type::Thread => write!(f, "Thread"),
+            Type::Foreign(Lang::Python) => write!(f, "Py"),
+            Type::Foreign(Lang::Js) => write!(f, "Js"),
+            Type::Foreign(Lang::Rust) => write!(f, "Rs"),
             Type::Fn(params, ret) => {
                 let params: Vec<String> = params.iter().map(|t| t.to_string()).collect();
                 write!(f, "fn({}) -> {}", params.join(", "), ret)
@@ -268,6 +330,9 @@ pub enum ExprKind {
     Borrow(Box<Expr>, bool),
     /// `receiver.method(args)`
     MethodCall(Box<Expr>, String, Vec<Expr>),
+    /// `receiver.method<T>(args)`. The checker finds whose method that is; monomorphization
+    /// makes it a call of the copy for those types.
+    GenericMethod(Box<Expr>, String, Vec<Type>, Vec<Expr>),
     /// `(a, b)`; `()` when empty, the only value of type `()`.
     TupleLit(Vec<Expr>),
     /// `|x: i64| -> i64 { ... }`
@@ -356,7 +421,7 @@ impl Expr {
             | ExprKind::ArrayLit(args)
             | ExprKind::TupleLit(args) => args.iter().collect(),
             ExprKind::StructLit(_, _, fields) => fields.iter().map(|(_, v)| v).collect(),
-            ExprKind::MethodCall(base, _, args) | ExprKind::CallValue(base, args) => {
+            ExprKind::MethodCall(base, _, args) | ExprKind::GenericMethod(base, _, _, args) | ExprKind::CallValue(base, args) => {
                 std::iter::once(&**base).chain(args).collect()
             }
         }
@@ -386,7 +451,7 @@ impl Expr {
             | ExprKind::ArrayLit(args)
             | ExprKind::TupleLit(args) => args.iter_mut().collect(),
             ExprKind::StructLit(_, _, fields) => fields.iter_mut().map(|(_, v)| v).collect(),
-            ExprKind::MethodCall(base, _, args) | ExprKind::CallValue(base, args) => {
+            ExprKind::MethodCall(base, _, args) | ExprKind::GenericMethod(base, _, _, args) | ExprKind::CallValue(base, args) => {
                 std::iter::once(&mut **base).chain(args).collect()
             }
         }
@@ -542,8 +607,10 @@ pub struct FnDecl {
     pub doc: Vec<String>,
     /// For `extern fn`: the C symbol to call (no body is generated).
     pub c_symbol: Option<String>,
-    /// A Rust item for which the native build generates a C ABI wrapper.
-    pub rust_path: Option<String>,
+    /// For `extern python fn` and the like, up to the loader, which gives them a body. That of
+    /// a function of Rust is `rs.call(...)`, which calls `c_symbol`; it keeps this, because
+    /// the native build makes that symbol.
+    pub foreign: Option<Foreign>,
     pub is_extern: bool,
     /// `async fn f() -> T`: `ret` is a `Task<T>`, and the body starts it.
     pub is_async: bool,
@@ -561,6 +628,44 @@ pub struct FnDecl {
     pub decreases: Vec<Expr>,
     pub body: Block,
     pub span: Span,
+}
+
+/// Where a function is that another language has.
+#[derive(Clone, Debug)]
+pub struct Foreign {
+    pub lang: Lang,
+    pub source: Source,
+    /// `borrows { a, b }`: the parameters that a value of Rust in the result refers to.
+    /// Without it, all that are lent.
+    pub borrows: Option<Vec<String>>,
+    /// In a copy of a generic function: what its type parameters are.
+    pub types: Vec<(String, Type)>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Source {
+    /// `= numpy.mean`. In Rust it is one text, since it can have types in it.
+    Path(Vec<String>),
+    /// `{ ... }`: what is between the braces, and where the first one is.
+    Code { text: String, at: Span },
+}
+
+impl FnDecl {
+    pub fn is_rust(&self) -> bool {
+        matches!(self.foreign, Some(Foreign { lang: Lang::Rust, .. }))
+    }
+}
+
+/// The code of another language in one file of the program, at the lines it has there.
+#[derive(Clone, Debug)]
+pub struct Guest {
+    pub lang: Lang,
+    pub file: String,
+    /// What spans in it have as their file.
+    pub id: u32,
+    /// The folder of the file, from the root of the file system.
+    pub dir: String,
+    pub source: String,
 }
 
 #[derive(Clone, Debug)]
@@ -585,6 +690,8 @@ pub struct TraitDecl {
 pub struct EnumDecl {
     pub name: String,
     pub doc: Vec<String>,
+    /// `extern rust enum Op = semver::Op { ... }`: the enum there.
+    pub rust: Option<String>,
     pub type_params: Vec<String>,
     /// For the last of `type_params`: the arguments when they are left out.
     pub defaults: Vec<Type>,
@@ -600,6 +707,8 @@ pub struct StructDecl {
     pub is_extern: bool,
     /// `extern type`: a pointer whose inside only C knows. It has no fields.
     pub opaque: Option<Opaque>,
+    /// `extern rust struct P = geo::Point { ... }`: the struct there.
+    pub rust: Option<String>,
     pub type_params: Vec<String>,
     /// For the last of `type_params`: the arguments when they are left out.
     pub defaults: Vec<Type>,
@@ -615,6 +724,8 @@ pub struct Opaque {
     pub clone: Option<String>,
     /// `drop: f`: frees the value, or takes one owner away.
     pub drop: String,
+    /// `extern rust type Regex = regex::Regex;`: the type there. The native build makes `drop`.
+    pub rust: Option<String>,
 }
 
 /// `<K, V = i64>` as it is written, or nothing.
@@ -648,8 +759,10 @@ pub enum Item {
     Trait(TraitDecl),
     /// `mod name;` - loads `name.kr` next to the current file.
     Mod { name: String, span: Span },
-    /// `use a::b::c;` - imports the last segment.
-    Use { path: Vec<String>, span: Span },
+    /// `use a::b::c;` - imports the last segment, or `use a::b::c as d;`.
+    Use { path: Vec<String>, alias: Option<String>, span: Span },
+    /// `extern python { ... }`: code for the functions of this file that Python has.
+    Foreign { lang: Lang, code: String, span: Span },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -657,6 +770,9 @@ pub struct Program {
     /// `//!` module documentation.
     pub doc: Vec<String>,
     pub items: Vec<Item>,
+    /// Whether it has anything of another language in it: most programs do not.
+    pub foreign: bool,
+    pub guests: Vec<Guest>,
 }
 
 /// Names a block uses that it does not declare (parameters count as declared),
@@ -778,7 +894,7 @@ fn walk_expr(
                 walk_expr(v, bound, out);
             }
         }
-        ExprKind::MethodCall(base, _, args) => {
+        ExprKind::MethodCall(base, _, args) | ExprKind::GenericMethod(base, _, _, args) => {
             walk_expr(base, bound, out);
             for a in args {
                 walk_expr(a, bound, out);

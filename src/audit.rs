@@ -5,13 +5,13 @@
 //! that code generation left in is a place that can stop, whatever the reason it
 //! was left in. When something is not understood, it is reported.
 
-use crate::ast::{sites, Item, Program, Span};
+use crate::ast::{sites, Item, Program, Span, StructDecl};
 use crate::check::{ContractReport, ContractStatus};
 use crate::codegen_c::{c_name, mangle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The effects `--allow-effects` can name.
-pub const EFFECTS: [&str; 8] = ["print", "input", "files", "env", "process", "threads", "time", "extern"];
+pub const EFFECTS: [&str; 10] = ["print", "input", "files", "env", "process", "threads", "time", "extern", "python", "javascript"];
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Trap {
@@ -57,7 +57,7 @@ struct Node {
 }
 
 fn tokens(c: &str) -> Vec<Tok> {
-    let b: Vec<char> = c.chars().collect();
+    let b: Vec<char> = crate::codegen_c::without_runtimes(c).chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
     let mut line_start = true;
@@ -183,13 +183,34 @@ fn effect_of(name: &str) -> Option<&'static str> {
         | "strlen" | "strtoll" | "strtod" | "fmod" | "sqrt" | "floor" | "sin" | "cos" | "pow" | "fabs" | "isnan" | "isfinite" | "isnormal"
         | "S_ISDIR" | "S_ISREG" | "WIFEXITED" | "WEXITSTATUS" | "INT64_C" | "sizeof" | "if" | "while" | "for" | "switch" | "return" | "case"
         | "defined" | "exit" | "_exit" | "_setjmp" | "_longjmp" | "raise" | "signal" => return None,
+        n if n.starts_with("krait_rust_") => "extern",
+        "krait_task_sleep" => "time",
+        "krait_task_errand" => "threads",
+        n if n.starts_with("krait_py_") => "python",
+        n if n.starts_with("krait_js_") => "javascript",
+        n if n.starts_with("krait_task_") => return None,
         n if n.starts_with("__builtin_") || n.starts_with("__atomic_") || n.starts_with("KRAIT_") || n == "__attribute__" => return None,
         _ => "extern",
     })
 }
 
+/// The errors that a function of the runtime can end the program with, which are not in
+/// `c` any more.
+fn fails_as(symbol: &str) -> &'static [&'static str] {
+    match symbol {
+        "krait_task_join" => &["deadlock"],
+        "krait_task_line_wait" => &["deadlock"],
+        "krait_task_check" => &["task"],
+        // `krait_rust_0_name`, not what the runtime has.
+        s if s.strip_prefix("krait_rust_").is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit())) => &["rust"],
+        _ => &[],
+    }
+}
+
 fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>, externs: &HashMap<String, String>, node: &mut Node) {
     let mut i = from;
+    // Where the last operation of another language is, which its description says.
+    let mut operation = None;
     while i < to {
         let Tok::Id(name) = &t[i] else {
             // `(*f)(...)` calls whatever `f` holds.
@@ -217,9 +238,15 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
         };
         let called = t[i + 1] == Tok::P('(');
         let member = i > 0 && (t[i - 1] == Tok::P('.') || (t[i - 1] == Tok::P('>') && t[i - 2] == Tok::P('-')));
-        if externs.contains_key(name) {
+        if let Some(symbol) = externs.get(name) {
             // Called, or handed to something that may.
             node.outside.insert(name.clone());
+            node.fails.extend(fails_as(symbol).iter().map(|kind| (kind.to_string(), None)));
+        } else if name.ends_with("_site") && matches!(&t[i + 1..i + 4], [Tok::Id(_), Tok::P('='), Tok::P('{')]) {
+            operation = t[i + 4..to].windows(3).find_map(|w| match w {
+                [Tok::Str(f), Tok::P(','), Tok::Num(code)] => Some((f.clone(), *code)),
+                _ => None,
+            });
         } else if member {
             node.indirect |= called;
         } else if called {
@@ -247,6 +274,11 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
             } else if t[end - 1] == Tok::Id("stderr".to_string()) || t[i + 2] == Tok::Id("stderr".to_string()) {
                 // The message of an error, which is not the program's output.
             } else if !defined.contains_key(name) {
+                // Without a place for what went wrong, that ends the program.
+                if let (true, Some("python" | "javascript")) = (t[end - 1] == Tok::Id("NULL".to_string()), effect_of(name)) {
+                    node.fails.extend(effect_of(name).map(|kind| (kind.to_string(), operation.take())));
+                }
+                node.fails.extend(fails_as(name).iter().map(|kind| (kind.to_string(), None)));
                 node.outside.insert(name.clone());
             } else {
                 node.calls.push((name.clone(), place));
@@ -354,9 +386,19 @@ fn reachable(ids: &HashMap<String, usize>, names: &[String], nodes: &[Node], roo
 pub fn native_imports(program: &Program, c: &str, roots: &[String]) -> BTreeSet<String> {
     let mut symbols = HashMap::new();
     for item in &program.items {
-        let Item::Fn(f) = item else { continue };
-        if let Some(symbol) = &f.c_symbol {
-            symbols.insert(crate::codegen_c::extern_name(&f.name), symbol.clone());
+        match item {
+            Item::Fn(f) => {
+                if let Some(symbol) = &f.c_symbol {
+                    let name = if f.is_rust() { symbol.clone() } else { crate::codegen_c::extern_name(&f.name) };
+                    symbols.insert(name, symbol.clone());
+                }
+            }
+            Item::Struct(StructDecl { opaque: Some(o), .. }) => {
+                for symbol in std::iter::once(&o.drop).chain(&o.clone) {
+                    symbols.insert(crate::codegen_c::keeper_name(symbol), symbol.clone());
+                }
+            }
+            _ => {}
         }
     }
     let (ids, names, nodes) = read_nodes(&tokens(c), &symbols);
@@ -379,8 +421,8 @@ pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
     for item in &program.items {
         match item {
             Item::Fn(f) if f.is_extern => {
-                let source = f.rust_path.as_ref().or(f.c_symbol.as_ref()).unwrap_or(&f.name);
-                externs.insert(crate::codegen_c::extern_name(&f.name), source.clone());
+                let source = f.c_symbol.clone().unwrap_or(f.name.clone());
+                externs.insert(crate::codegen_c::extern_name(&f.name), source);
             }
             Item::Fn(f) => {
                 known.insert(c_name(&f.name), (f.name.clone(), f.span));
@@ -497,13 +539,19 @@ pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
         }
         traps.extend(found);
         for name in outside {
-            let symbol = externs.get(name);
+            let symbol = externs.get(name).filter(|s| !crate::codegen_c::in_runtime(s));
+            let name = externs.get(name).unwrap_or(name);
             let effect = if symbol.is_some() { Some("extern") } else { effect_of(name) };
             if let Some(effect) = effect {
                 effects.entry((effect, fn_name.clone())).or_insert(Effect {
                     effect,
                     fn_name: fn_name.clone(),
-                    through: symbol.unwrap_or(name).clone(),
+                    through: match effect {
+                        "python" => "CPython".to_string(),
+                        "javascript" => "Node.js".to_string(),
+                        _ if name.starts_with("krait_rust_") => "Rust".to_string(),
+                        _ => name.clone(),
+                    },
                     span: decl,
                 });
             }

@@ -257,12 +257,11 @@ def main():
             notes = [json.loads(line) for line in err.splitlines()]
             expect(name + " --json, stderr", (["note"], True), ([n["event"] for n in notes], why in notes[0]["message"]))
     expect("--interp says nothing", "", krait("run", "--interp", "args.kr", env={"CC": "cc -O1"})[2])
-    # The standard library declares functions of C for `std::py`. Only a program that calls
-    # one of them needs a C compiler.
+    # Only a program that the interpreter cannot run needs a C compiler.
     with open("uses_std.kr", "w") as out:
         out.write("mod std;\nfn main() { println(str_from(\"a,b\").split(\",\").len()); }\n")
     with open("calls_c.kr", "w") as out:
-        out.write("mod std;\nfn main() { println(1); println(std::py::embed_start()); }\n")
+        out.write("mod std;\nextern fn getppid() -> i32;\nfn parent() -> i64 { getppid() as i64 }\nfn main() { println(1); println(parent()); }\n")
     status, out, err = krait("run", "uses_std.kr", env={"CC": "no-such-compiler"})
     expect("the standard library without a C compiler", (0, "2\n", True), (status, out, err.startswith("note: using the interpreter: ")))
     expect("a call of C without a C compiler", (1, "", "error: there is no C compiler `no-such-compiler`, which `CC` names\n"),

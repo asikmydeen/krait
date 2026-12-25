@@ -48,3 +48,97 @@ fn map_err<T, E, F>(r: Result<T, E>, f: fn(E) -> F) -> Result<T, F> {
         Result::Err(e) => Result::Err(f(e)),
     }
 }
+
+impl<T> Maybe<T> {
+    fn is_yes(&self) -> bool {
+        is_yes(self)
+    }
+
+    fn is_no(&self) -> bool {
+        !is_yes(self)
+    }
+
+    /// The value, which has to be there.
+    fn unwrap(self) -> T
+    requires { is_yes(&self) }
+    {
+        match self {
+            Maybe::Yes(v) => v,
+            Maybe::No => {
+                loop {}
+            }
+        }
+    }
+
+    /// The value, or `other` where there is none.
+    fn unwrap_or(self, other: T) -> T {
+        match self {
+            Maybe::Yes(v) => v,
+            Maybe::No => other,
+        }
+    }
+
+    /// The value, or `error` where there is none: `v.try_get(i).ok_or("missing")?`.
+    fn ok_or<E>(self, error: E) -> Result<T, E> {
+        ok_or(self, error)
+    }
+
+    /// What `f` makes of the value, if there is one.
+    fn map<U>(self, f: fn(T) -> U) -> Maybe<U> {
+        match self {
+            Maybe::Yes(v) => Maybe::Yes(f(v)),
+            Maybe::No => Maybe::No,
+        }
+    }
+}
+
+impl<T, E> Result<T, E> {
+    fn is_ok(&self) -> bool {
+        is_ok(self)
+    }
+
+    fn is_err(&self) -> bool {
+        !is_ok(self)
+    }
+
+    /// The value. There has to be one, and no error.
+    fn unwrap(self) -> T
+    requires { is_ok(&self) }
+    {
+        match self {
+            Result::Ok(v) => v,
+            Result::Err(_) => {
+                loop {}
+            }
+        }
+    }
+
+    /// The value, or `other` instead of an error.
+    fn unwrap_or(self, other: T) -> T {
+        match self {
+            Result::Ok(v) => v,
+            Result::Err(_) => other,
+        }
+    }
+
+    /// The value without what went wrong.
+    fn ok(self) -> Maybe<T> {
+        match self {
+            Result::Ok(v) => Maybe::Yes(v),
+            Result::Err(_) => Maybe::No,
+        }
+    }
+
+    /// What `f` makes of the value. An error stays.
+    fn map<U>(self, f: fn(T) -> U) -> Result<U, E> {
+        match self {
+            Result::Ok(v) => Result::Ok(f(v)),
+            Result::Err(e) => Result::Err(e),
+        }
+    }
+
+    /// The same with the error turned into another by `f`.
+    fn map_err<F>(self, f: fn(E) -> F) -> Result<T, F> {
+        map_err(self, f)
+    }
+}

@@ -212,30 +212,34 @@ if command -v cargo >/dev/null 2>&1 && [ -f examples/rustlib/Cargo.toml ]; then
 fi
 [ "$RUSTLIB_OK" -eq 1 ] || skipped+=("Rust static library (cargo)")
 
-# The Node.js embedding shim (C++) is built when the Node headers exist.
-NODELIB_OK=0
-if command -v c++ >/dev/null 2>&1 && [ -f examples/nodelib/node_shim.cc ] && [ -f /opt/homebrew/opt/node/include/node/node.h ]; then
-    if c++ -std=c++20 -I/opt/homebrew/opt/node/include/node -fPIC -c examples/nodelib/node_shim.cc -o examples/nodelib/node_shim.o >/dev/null 2>&1 &&
-        ar rcs examples/nodelib/libkraitnode.a examples/nodelib/node_shim.o >/dev/null 2>&1; then
-        NODELIB_OK=1
-    fi
+# What programs with Python and JavaScript in them need.
+PYTHON_OK=0
+if python3 -c 'import os, sys, sysconfig as s; v = s.get_config_var; sys.exit(sys.version_info < (3, 9) or not any(os.path.isfile(os.path.join(d, n)) for d in (v("LIBDIR") or "", os.path.join(v("LIBDIR") or "", v("MULTIARCH") or ""), v("PYTHONFRAMEWORKPREFIX") or "") for n in (v("INSTSONAME") or "", v("LDLIBRARY") or "") if n and not n.endswith(".a")))' 2>/dev/null; then
+    PYTHON_OK=1
+else
+    skipped+=("Python in a program (a shared libpython of version 3.9 or newer)")
 fi
-[ "$NODELIB_OK" -eq 1 ] || skipped+=("embedded Node.js (Homebrew node headers)")
+NODE_OK=0
+if node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 20 || a === 20 && b >= 12 ? 0 : 1)' >/dev/null 2>&1; then
+    NODE_OK=1
+else
+    skipped+=("JavaScript in a program (Node.js 20.12 or newer)")
+fi
 
 # Each package is a local fixture, so these cover install and restore offline.
 if command -v python3 >/dev/null 2>&1 && command -v cc >/dev/null 2>&1; then
     for manager in pypi npm rust; do
         case "$manager" in
             pypi)
-                if ! python3 -c 'import ensurepip, pathlib, sysconfig; assert (pathlib.Path(sysconfig.get_path("include")) / "Python.h").is_file()' 2>/dev/null; then
-                    skipped+=("PyPI packages (venv and Python headers)")
+                [ "$PYTHON_OK" -eq 1 ] || continue
+                if ! python3 -c 'import ensurepip, venv' 2>/dev/null; then
+                    skipped+=("PyPI packages (venv)")
                     continue
                 fi ;;
             npm)
-                if ! command -v npm >/dev/null 2>&1 || ! command -v c++ >/dev/null 2>&1 || {
-                    [ "$NODELIB_OK" -eq 0 ] && [ ! -f "${KRAIT_NODE_PREFIX:-/usr}/include/node/node.h" ] &&
-                    [ ! -f /usr/local/opt/node/include/node/node.h ]; }; then
-                    skipped+=("npm packages (npm and libnode development files)")
+                [ "$NODE_OK" -eq 1 ] || continue
+                if ! command -v npm >/dev/null 2>&1; then
+                    skipped+=("npm packages (npm)")
                     continue
                 fi ;;
             rust)
@@ -262,19 +266,14 @@ for f in tests/native/*.kr; do
     if [ "$name" = "rustlib" ] && [ "$RUSTLIB_OK" -ne 1 ]; then
         continue
     fi
-    if [ "$name" = "nodeembed" ] && [ "$NODELIB_OK" -ne 1 ]; then
-        continue
-    fi
+    case "$name" in
+        *python*) [ "$PYTHON_OK" -eq 1 ] || continue ;;
+    esac
+    case "$name" in
+        *javascript*) [ "$NODE_OK" -eq 1 ] || continue ;;
+    esac
     links=$(sed -n 's|^// link: *||p' "$f" | tr '\n' ' ')
     ccflags=$(sed -n 's|^// cc-flags: *||p' "$f" | tr '\n' ' ')
-    # The flags in the file are for Homebrew's Python.
-    if [ "$name" = "pyembed" ] && [ "$(uname)" != Darwin ]; then
-        links=
-        if ! ccflags=$(python3-config --embed --ldflags 2>/dev/null); then
-            skipped+=("embedded Python (python3-config --embed)")
-            continue
-        fi
-    fi
     total=$((total + 1))
     link_flags=()
     for l in $links; do link_flags+=(--link "$l"); done

@@ -1,5 +1,10 @@
-// `call` uses packages from `krait install npm` inside native Krait programs.
-// The `run` helpers below start `node` on PATH and return its stdout on both backends.
+// JavaScript from Krait. A program uses npm packages and the modules of Node.js as they are:
+// `use npm::lodash as _;`, `use node::fs;`.
+//
+// `call` is for names that are only known when the program runs. The `run` functions start
+// `node` on PATH and return its stdout, on both backends.
+
+use std::result::Result;
 
 /// Quotes a string for a POSIX shell (single-quote escaping).
 fn shell_quote(s: str) -> String {
@@ -40,70 +45,26 @@ fn run_file(path: str) -> String {
     return exec(str_concat(str_from("node "), shell_quote(path)));
 }
 
-// ---------------------------------------------------------------------------
-// In-process Node.js embedding (native builds only)
-//
-// These call the small C++ shim in examples/nodelib (see docs/INTEROP.md),
-// which uses Node's C++ embedder API.
-// Link against libkraitnode.a and libnode,
-// e.g.
-//
-//   krait build app.kr -o app \
-//       --cc-flags "-Lexamples/nodelib -lkraitnode /opt/homebrew/opt/node/lib/libnode.147.dylib -lc++ -L/opt/homebrew/lib"
-// ---------------------------------------------------------------------------
-
-extern fn krait_node_start() -> i32;
-extern fn krait_node_run(code: CStr) -> Ptr;
-extern fn krait_node_call(package: CStr, member: CStr, json: CStr, out: &mut Ptr) -> i32;
-extern fn krait_node_version() -> Ptr;
-extern fn krait_node_stop() -> i32;
-
-/// Starts the embedded Node.js runtime if needed.
-// Returns true when it is ready.
-fn embed_start() -> bool {
-    return krait_node_start() == 0;
+extern js fn begin_call(name: str, member: str, args: str) -> Js {
+    return (async () => {
+        const values = JSON.parse(args);
+        if (!Array.isArray(values)) throw new TypeError('JavaScript arguments must be a JSON array');
+        let self, target = await krait('npm:' + name);
+        for (const part of member ? member.split('.') : []) [self, target] = [target, target?.[part]];
+        if (typeof target !== 'function') throw new TypeError(`${member || name} is not callable`);
+        const result = JSON.stringify(await target.apply(self, values), (_, v) => {
+            if (typeof v === 'number' && !Number.isFinite(v)) throw new TypeError(`${v} is no JSON value`);
+            return v;
+        });
+        if (result === undefined) throw new TypeError('the result is no JSON value');
+        return result;
+    })();
 }
 
-/// Runs JavaScript in the embedded Node.js environment and returns whatever it
-/// wrote to stdout, plus the value of the last expression if there is one.
-/// Native builds only.
-fn embed_run(code: str) -> String {
-    if !embed_start() {
-        return str_new();
-    }
-    let p = krait_node_run(cstr_from(code));
-    if ptr_is_null(p) {
-        return str_new();
-    }
-    return str_from(ptr_read_str(p));
-}
-
-/// Calls an export of an installed npm package inside the native program, awaiting a Promise.
-/// An empty member calls the module itself or its default export. Arguments are a
-/// JSON array. The result is JSON text, or an error from loading or calling the export.
-fn call(package: str, member: str, args_json: str) -> std::result::Result<String, String> {
-    if str_contains(package, "\0") || str_contains(member, "\0") || str_contains(args_json, "\0") {
-        return std::result::Result::Err(str_from("npm arguments contain a NUL byte"));
-    }
-    let mut p = null_ptr();
-    let ok = krait_node_call(cstr_from(package), cstr_from(member), cstr_from(args_json), &mut p);
-    let text = str_from(ptr_read_str(p));
-    if ok == 0 {
-        return std::result::Result::Err(text);
-    }
-    return std::result::Result::Ok(text);
-}
-
-/// The version of the embedded Node.js runtime.
-fn embed_version() -> String {
-    if !embed_start() {
-        return str_new();
-    }
-    return str_from(ptr_read_str(krait_node_version()));
-}
-
-/// Stops the embedded Node.js runtime.
-// Safe to call when it was never started.
-fn embed_stop() -> i64 {
-    return krait_node_stop() as i64;
+/// Calls the export `member` of an npm package or a module of Node.js, in this process, and
+/// waits for a Promise. Without a `member` it calls the module itself, or its default export.
+/// The arguments are a JSON array and the result is JSON. What JavaScript throws is the error.
+fn call(package: str, member: str, args: str) -> Result<String, String> {
+    let result: Result<String, String> = begin_call(package, member, args).await;
+    result
 }

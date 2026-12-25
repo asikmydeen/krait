@@ -19,6 +19,8 @@ pub struct Build<'a> {
     pub c: &'a str,
     pub cc_flags: Vec<String>,
     pub links: Vec<String>,
+    /// What it needs of other languages.
+    pub packages: &'a crate::packages::Native,
 }
 
 /// Where everything that Krait keeps between runs is.
@@ -65,6 +67,13 @@ pub fn executable(b: &Build) -> Result<PathBuf, String> {
             stamp.push_str(&format!(" {}={:?}", name, v));
         }
     }
+    // An archive can change while its name stays.
+    for file in &b.packages.inputs {
+        stamp.push_str(&format!(" {:?}", modified(file)));
+    }
+    for flag in &b.packages.flags {
+        stamp.push_str(&format!(" {:?}", flag));
+    }
     let source = format!("/* krait {} */\n{}", stamp.replace("*/", "* /"), b.c);
     let mut h = DefaultHasher::new();
     source.hash(&mut h);
@@ -97,18 +106,24 @@ pub fn executable(b: &Build) -> Result<PathBuf, String> {
         return Err(denied(e));
     }
     let built = work.join("program");
-    let out = Command::new(&cc)
+    let addon = work.join("program.node");
+    let mut out = Command::new(&cc)
         .args(["-std=c11", "-w", "-O2", "-o"])
-        .arg(&built)
+        .arg(if b.packages.addon { &addon } else { &built })
         .arg(&c_path)
+        .args(if b.packages.addon { crate::cc::addon_flags(cfg!(target_os = "macos")) } else { &[] })
         .arg("-pthread")
         .args(crate::cc::unused_sections(cfg!(target_os = "linux"), "2", b.cc_flags.iter().map(String::as_str)))
         .args(&b.cc_flags)
+        .args(&b.packages.flags)
         .args(b.links.iter().map(|l| format!("-l{}", l)))
-        // After everything that may need it: on Linux the order counts.
-        .arg("-lm")
+        .args(crate::cc::system_libraries(cfg!(target_os = "linux"), b.c))
         .stdin(std::process::Stdio::null())
         .output();
+    if b.packages.addon && out.as_ref().is_ok_and(|o| o.status.success()) {
+        out = crate::cc::launcher(&cc, &c_path, &addon, &built).stdin(std::process::Stdio::null()).output();
+        let _ = std::fs::remove_file(&addon);
+    }
     let failure = match out {
         Ok(o) if o.status.success() => None,
         Ok(o) => Some(format!("`{}` failed with {}\n{}", cc.display(), o.status, String::from_utf8_lossy(&o.stderr).trim_end())),

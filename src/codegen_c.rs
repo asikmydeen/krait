@@ -5,6 +5,8 @@
 //! and contracts at call boundaries. The interpreter remains the reference
 //! semantics; `tests/run.sh` runs every program through both and diffs.
 
+#[path = "foreign.rs"]
+pub mod foreign;
 #[path = "fork.rs"]
 mod fork;
 #[path = "gpu.rs"]
@@ -67,6 +69,8 @@ struct TypeRegistry {
     index: HashMap<String, usize>,
     /// Trait name -> sorted concrete type names that implement it.
     dyn_impls: HashMap<String, Vec<String>>,
+    /// The languages that the program has objects of.
+    langs: Vec<Lang>,
 }
 
 /// Temporaries hoisted out of one statement.
@@ -80,6 +84,8 @@ struct HoistFrame {
     /// expression that takes them: needed only when a later part of the
     /// statement leaves it.
     pending: Vec<String>,
+    /// `pending` as it was when each of `decls` came.
+    held: Vec<Vec<String>>,
 }
 
 /// Concrete type from its checked name (`String` is the one builtin).
@@ -140,6 +146,12 @@ impl TypeRegistry {
             Type::CStr => "krait_cstring".to_string(),
             Type::Ptr => "void*".to_string(),
             Type::Thread => "krait_thread".to_string(),
+            Type::Foreign(lang) => {
+                if !self.langs.contains(lang) {
+                    self.langs.push(*lang);
+                }
+                foreign::prefix(*lang).to_string()
+            }
             Type::String => "krait_string".to_string(),
             Type::Unit => "krait_unit".to_string(),
             Type::Named(n) => format!("krait_s_{}", mangle(n)),
@@ -348,6 +360,14 @@ pub struct CGen<'a> {
     gpu_family: HashSet<String>,
     /// Whether the program has tasks, so that what waits lets others go on.
     has_tasks: bool,
+    /// Where an operation of another language says that it failed, in an expression that
+    /// has a `Result`.
+    failure: Option<String>,
+    /// The code of other languages that is written in the program, and what it uses of that.
+    guests: &'a [Guest],
+    used_guests: Vec<&'a Guest>,
+    /// The functions of Rust that the program calls, and the places of their declarations.
+    rust_functions: Vec<(String, usize)>,
 }
 
 /// See `CGen::boxed`.
@@ -405,6 +425,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         })
         .collect();
 
+    let called = called(program);
     let mut gen = CGen {
         checked,
         opts,
@@ -472,8 +493,20 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         in_task: false,
         gpu: HashSet::new(),
         gpu_family: HashSet::new(),
-        has_tasks: calls(program, "task_start") || calls(program, "task_attempt") || externs(program).any(in_runtime),
+        has_tasks: called.contains("task_start")
+            || called.contains("task_attempt")
+            || program.items.iter().any(|i| matches!(i, Item::Fn(f) if f.c_symbol.as_deref().is_some_and(in_runtime) && called.contains(f.name.as_str()))),
+        failure: None,
+        guests: &program.guests,
+        used_guests: Vec::new(),
+        rust_functions: Vec::new(),
     };
+    // The type alone is enough: what is done with it is in the same runtime.
+    let js = program.foreign && (called.contains("js.module") || called.contains("js.own") || format!("{:?}", program.items).contains("Foreign(Js)"));
+    gen.has_tasks |= js;
+    if js && gen.opts.library.is_some() {
+        return Err("a library cannot use JavaScript: Node.js has to start before it; leave that to a program".to_string());
+    }
     if gen.has_tasks && gen.opts.library.is_some() {
         return Err("a library cannot have tasks: `async` and connections need the thread for themselves; leave them to a program".to_string());
     }
@@ -576,15 +609,20 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     // deep recursion and large local arrays, and the system's main stack is
     // small. C libraries may insist on the main thread, so programs that call
     // them stay on it.
-    let own_stack = gen.opts.run.is_some() && externs(program).all(in_runtime);
+    let own_stack = gen.opts.run.is_some() && gen.reg.langs.is_empty() && externs(program).all(in_runtime);
 
     let mut out = String::new();
-    out.push_str(&prelude(&gen.opts, gen.opts.parallel || on_gpu.is_some() || calls(program, "spawn"), tasks));
+    if js {
+        out.push_str(&launcher(&gen.opts));
+    }
+    out.push_str(&prelude(&gen.opts, gen.opts.parallel || on_gpu.is_some() || called.contains("spawn"), tasks, &gen.reg.langs));
     out.push('\n');
     if gen.has_tasks {
-        out.push_str(include_str!("../runtime/task.c"));
+        out.push_str("#define KRAIT_TASKS 1\n");
+        out.push_str(TASKS);
         out.push('\n');
     }
+    out.push_str(&gen.foreign_runtime());
     if tasks {
         out.push_str(&fork::runtime(own_stack));
     }
@@ -626,20 +664,68 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         // Not inlined: its locals may need more stack than `main` has, and the
         // stack guard has to be up first.
         let _ = writeln!(out, "__attribute__((noinline)) static int krait_main(void) {{ {} }}", call);
+        if js {
+            // Node.js loads this, and `launcher` is what starts.
+            out.push_str("#endif\n");
+            return Ok(out);
+        }
         out.push_str(if own_stack { OWN_STACK } else { "static int krait_start(void) { krait_stack_guard(0); return krait_main(); }\n" });
         out.push_str(if gen.opts.tests.is_some() {
-            TEST_MAIN
+            TEST_RUN
         } else {
             "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; return krait_start(); }\n"
         });
+        if gen.opts.tests.is_some() {
+            out.push_str(TEST_MAIN);
+        }
     }
     Ok(out)
 }
 
-/// Whether any function calls `name`: a program without threads or tasks does not pay for
-/// them.
-fn calls(program: &Program, name: &str) -> bool {
-    program.items.iter().any(|i| matches!(i, Item::Fn(f) if block_calls_self(&f.body, name)))
+/// The other half of a program that uses JavaScript, up to the `#else`: see
+/// `runtime/launch.c`.
+fn launcher(opts: &COptions) -> String {
+    let mut out = format!("#ifdef KRAIT_LAUNCHER\n{}\n", foreign::LAUNCHER);
+    if let Some(tests) = &opts.tests {
+        out.push_str("#include <signal.h>\n#include <sys/wait.h>\n");
+        out.push_str(&run_mode(opts));
+        out.push_str(&test_names(tests));
+        out.push_str(TEST_RESULT);
+        out.push_str("static void krait_test_run(int argc, char** argv) {\n    char which[16];\n    snprintf(which, sizeof which, \"%d\", krait_test);\n    setenv(\"KRAIT_TEST\", which, 1);\n    krait_launch(argc, argv);\n}\n");
+        out.push_str(TEST_MAIN);
+    } else {
+        out.push_str("int main(int argc, char** argv) { krait_launch(argc, argv); }\n");
+    }
+    out + "#else\n"
+}
+
+/// How the program says what went wrong.
+fn run_mode(opts: &COptions) -> &'static str {
+    match opts.run {
+        Some(true) => "#define KRAIT_RUN 1\n#define KRAIT_RUN_JSON 1\n",
+        Some(false) => "#define KRAIT_RUN 1\n",
+        None => "",
+    }
+}
+
+fn test_names(tests: &[String]) -> String {
+    let names: Vec<String> = tests.iter().map(|t| c_string(t) + ", ").collect();
+    format!(
+        "#define KRAIT_TEST 1\nstatic const char* const krait_tests[] = {{ {}NULL }};\nstatic int krait_test;\nenum {{ KRAIT_TEST_OK = 96, KRAIT_TEST_FAILED = 97 }};\n",
+        names.concat()
+    )
+}
+
+/// The names that anything in the program calls: one without threads or tasks does not pay
+/// for them.
+fn called(program: &Program) -> HashSet<String> {
+    let mut names = Vec::new();
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            collect_calls_block(&f.body, &mut names);
+        }
+    }
+    names.into_iter().collect()
 }
 
 /// The C functions that the program declares.
@@ -650,7 +736,7 @@ fn externs(program: &Program) -> impl Iterator<Item = &str> {
     })
 }
 
-fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
+fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang]) -> String {
     let src = c_string(&opts.source_name);
     let mut s = String::new();
     // POSIX functions (popen, strdup, opendir, clock_gettime, ...) are hidden
@@ -679,6 +765,9 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
     // A host may call a library from several threads.
     s.push_str(if threads || opts.library.is_some() { "#define KRAIT_PER_THREAD _Thread_local\n" } else { "#define KRAIT_PER_THREAD\n" });
     s.push_str("#define KRAIT_SETTLE() ((void)0)\n#define KRAIT_THREAD_END() ((void)0)\n");
+    // Python lets go of its lock while the program waits.
+    s.push_str(if langs.contains(&Lang::Python) { "static void krait_py_rest(void);\n#define KRAIT_WAITS() krait_py_rest()\n" } else { "#define KRAIT_WAITS() ((void)0)\n" });
+    s.push_str(if langs.contains(&Lang::Js) { "static void krait_js_exit(int code);\n#define KRAIT_EXIT(code) krait_js_exit(code)\n" } else { "#define KRAIT_EXIT(code) ((void)0)\n" });
     // Tasks report errors in serial order, and do not start threads of their own.
     s.push_str(if tasks {
         "static void kr_settle(void);\nstatic _Thread_local int kr_pool_inside;\n#define KRAIT_IN_ORDER() kr_settle()\n#define KRAIT_ALONE kr_pool_inside\n"
@@ -690,19 +779,9 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
         let _ = write!(s, ", {{{}, {}, {}}}", site.file, site.line, site.col);
     }
     s.push_str(" };\n");
-    match opts.run {
-        Some(true) => s.push_str("#define KRAIT_RUN 1\n#define KRAIT_RUN_JSON 1\n"),
-        Some(false) => s.push_str("#define KRAIT_RUN 1\n"),
-        None => {}
-    }
+    s.push_str(run_mode(opts));
     if let Some(tests) = &opts.tests {
-        let names: Vec<String> = tests.iter().map(|t| c_string(t)).collect();
-        let _ = writeln!(
-            s,
-            "#define KRAIT_TEST 1\nstatic const char* const krait_tests[] = {{ {}{}NULL }};\nstatic int krait_test;\nenum {{ KRAIT_TEST_OK = 96, KRAIT_TEST_FAILED = 97 }};",
-            names.join(", "),
-            if names.is_empty() { "" } else { ", " }
-        );
+        s.push_str(&test_names(tests));
     }
     s.push_str(
         "__attribute__((noreturn)) static void krait_no_memory(void);\n\
@@ -717,11 +796,11 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
          #ifdef KRAIT_ATOMIC_RC\n\
          #define KRAIT_RC_INC(h) ((void)__atomic_fetch_add(&(h)->rc, 1, __ATOMIC_RELAXED))\n\
          #define KRAIT_RC_DEC(h) (__atomic_sub_fetch(&(h)->rc, 1, __ATOMIC_ACQ_REL) <= 0)\n\
-         #define KRAIT_RC_SHARED(h) (__atomic_load_n(&(h)->rc, __ATOMIC_ACQUIRE) > 1)\n\
+         #define KRAIT_RC_SHARED(h) ((int32_t)__atomic_load_n(&(h)->rc, __ATOMIC_ACQUIRE) > 1)\n\
          #else\n\
          #define KRAIT_RC_INC(h) ((void)(h)->rc++)\n\
          #define KRAIT_RC_DEC(h) (--(h)->rc <= 0)\n\
-         #define KRAIT_RC_SHARED(h) ((h)->rc > 1)\n\
+         #define KRAIT_RC_SHARED(h) ((int32_t)(h)->rc > 1)\n\
          #endif\n\
          static int64_t krait_clock_ms(void) {\n\
          \x20   struct timeval tv = { 0, 0 };\n\
@@ -739,6 +818,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
          \x20   return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);\n\
          }\n\
          static void krait_sleep_ms(int64_t ms) {\n\
+         \x20   KRAIT_WAITS();\n\
          \x20   while (ms > 0) {\n\
          \x20       int64_t chunk = ms > 999 ? 999 : ms;\n\
          \x20       usleep((useconds_t)(chunk * 1000));\n\
@@ -798,6 +878,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
     if threads {
         s.push_str(LENT_THREADS);
     }
+    s.push_str(TEST_RESULT);
     s.push_str(REPORT);
     s.push_str(
         "/* Comes back unless the error ends only a task. */\n\
@@ -814,6 +895,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
          \x20   if (krait_fail_in_task) krait_fail_in_task(kind, fn, msg, line);\n\
          \x20   KRAIT_IN_ORDER();\n\
          \x20   krait_report(kind, fn, msg, line);\n\
+         \x20   KRAIT_EXIT(KRAIT_ERROR_EXIT);\n\
          \x20   exit(KRAIT_ERROR_EXIT);\n\
          }\n\
          __attribute__((noreturn)) static void krait_no_memory(void) {\n\
@@ -827,6 +909,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
          #endif\n\
          \x20   KRAIT_IN_ORDER();\n\
          \x20   fputs(\"runtime error: out of memory\\n\", stderr);\n\
+         \x20   KRAIT_EXIT(2);\n\
          \x20   exit(2);\n\
          }\n\
          __attribute__((noreturn)) static void krait_assert_fail(const char* fn, krait_str msg, int line) {\n\
@@ -1249,6 +1332,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          }\n\
          static krait_string krait_exec(krait_str cmd) {\n\
          \x20   char* p = krait_cmd(cmd);\n\
+         \x20   KRAIT_WAITS();\n\
          \x20   FILE* f = popen(p, \"r\");\n\
          \x20   krait_free(p);\n\
          \x20   if (!f) return krait_string_new();\n\
@@ -1261,12 +1345,14 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          }\n\
          static int64_t krait_exec_status(krait_str cmd) {\n\
          \x20   char* p = krait_cmd(cmd);\n\
+         \x20   KRAIT_WAITS();\n\
          \x20   int rc = system(p);\n\
          \x20   krait_free(p);\n\
          \x20   if (rc == -1) return -1;\n\
          \x20   return (int64_t)WEXITSTATUS(rc);\n\
          }\n\
          static krait_string krait_stdin_read_all(void) {\n\
+         \x20   KRAIT_WAITS();\n\
          \x20   krait_string s = krait_string_new();\n\
          \x20   char buf[65536];\n\
          \x20   size_t n;\n\
@@ -1410,6 +1496,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   return ok;\n\
          }\n\
          static krait_string krait_read_line(void) {\n\
+         \x20   KRAIT_WAITS();\n\
          \x20   krait_string s = krait_string_new();\n\
          \x20   char buf[4096];\n\
          \x20   if (!fgets(buf, sizeof buf, stdin)) return s;\n\
@@ -1436,22 +1523,27 @@ static int krait_start(void) {
 }
 "#;
 
+/// What the process of one test does.
+const TEST_RUN: &str = r#"
+static void krait_test_run(int argc, char** argv) {
+    krait_argc = argc; krait_argv = argv;
+    int ok = krait_start();
+    krait_test_result(ok ? NULL : "returned false");
+    fflush(stdout);
+    _exit(ok ? KRAIT_TEST_OK : KRAIT_TEST_FAILED);
+}
+"#;
+
 /// Each test runs in a process of its own, so that one that crashes, runs out
 /// of stack or exits only fails itself. The child prints its result; the
 /// parent speaks up when it could not.
 const TEST_MAIN: &str = r#"
 int main(int argc, char** argv) {
-    krait_argc = argc; krait_argv = argv;
     int count = (int)(sizeof krait_tests / sizeof krait_tests[0]) - 1, failed = 0;
     for (krait_test = 0; krait_test < count; krait_test++) {
         fflush(stdout);
         pid_t pid = fork();
-        if (pid == 0) {
-            int ok = krait_start();
-            krait_test_result(ok ? NULL : "returned false");
-            fflush(stdout);
-            _exit(ok ? KRAIT_TEST_OK : KRAIT_TEST_FAILED);
-        }
+        if (pid == 0) krait_test_run(argc, argv);
         int st = 0;
         while (pid > 0 && waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
         if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == KRAIT_TEST_OK) continue;
@@ -1472,18 +1564,8 @@ int main(int argc, char** argv) {
 }
 "#;
 
-/// Prints a runtime error the way the interpreter does. `krait run` adds the
-/// source line, or prints JSON with `--json`.
-const REPORT: &str = r#"
-static const char* krait_error_code(const char* kind) {
-    static const char* const codes[][2] = {
-        { "bounds", "E_RUNTIME_BOUNDS" }, { "overflow", "E_RUNTIME_OVERFLOW" },
-        { "division by zero", "E_RUNTIME_DIV_ZERO" }, { "contract", "E_RUNTIME_CONTRACT" },
-        { "type", "E_RUNTIME_TYPE" }, { "stack", "E_RUNTIME_STACK" }, { "deadlock", "E_RUNTIME_DEADLOCK" },
-    };
-    for (size_t i = 0; i < sizeof codes / sizeof codes[0]; i++) if (strcmp(kind, codes[i][0]) == 0) return codes[i][1];
-    return "E_RUNTIME_UNSUPPORTED";
-}
+/// Says how a test went.
+const TEST_RESULT: &str = r#"
 #ifdef KRAIT_RUN_JSON
 static void krait_json(const char* s) {
     for (; *s; s++) {
@@ -1512,6 +1594,21 @@ static void krait_test_result(const char* why) {
 #else
 #define KRAIT_ERROR_EXIT 2
 #endif
+"#;
+
+/// Prints a runtime error the way the interpreter does. `krait run` adds the
+/// source line, or prints JSON with `--json`.
+const REPORT: &str = r#"
+static const char* krait_error_code(const char* kind) {
+    static const char* const codes[][2] = {
+        { "bounds", "E_RUNTIME_BOUNDS" }, { "overflow", "E_RUNTIME_OVERFLOW" },
+        { "division by zero", "E_RUNTIME_DIV_ZERO" }, { "contract", "E_RUNTIME_CONTRACT" },
+        { "type", "E_RUNTIME_TYPE" }, { "stack", "E_RUNTIME_STACK" }, { "deadlock", "E_RUNTIME_DEADLOCK" },
+        { "python", "E_RUNTIME_PYTHON" }, { "javascript", "E_RUNTIME_JAVASCRIPT" }, { "rust", "E_RUNTIME_RUST" },
+    };
+    for (size_t i = 0; i < sizeof codes / sizeof codes[0]; i++) if (strcmp(kind, codes[i][0]) == 0) return codes[i][1];
+    return "E_RUNTIME_UNSUPPORTED";
+}
 // `fn` is NULL when the function is not known, `at` 0 when the place is not.
 static void krait_report(const char* kind, const char* fn, const char* msg, int at) {
     krait_site site = krait_sites[at];
@@ -2166,6 +2263,11 @@ pub fn extern_name(name: &str) -> String {
     format!("krait_c_{}", mangle(name))
 }
 
+/// The same for the C function that an `extern type` is cloned or dropped with.
+pub fn keeper_name(symbol: &str) -> String {
+    extern_name(&format!("keeper::{symbol}"))
+}
+
 pub fn mangle(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
@@ -2187,13 +2289,14 @@ fn c_escape(s: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '%' => out.push_str("%%"),
+            '?' if out.ends_with('?') => out.push_str("\\?"),
             c => out.push(c),
         }
     }
     out
 }
 
-fn c_string(s: &str) -> String {
+pub fn c_string(s: &str) -> String {
     let mut out = String::from("\"");
     for b in s.bytes() {
         match b {
@@ -2202,6 +2305,8 @@ fn c_string(s: &str) -> String {
             b'\n' => out.push_str("\\n"),
             b'\t' => out.push_str("\\t"),
             b'\r' => out.push_str("\\r"),
+            // `??=` and others are another way to write `#` and the like in C.
+            b'?' if out.ends_with('?') => out.push_str("\\?"),
             0x20..=0x7e => out.push(b as char),
             other => {
                 let _ = write!(out, "\\{:03o}", other);
@@ -2261,8 +2366,15 @@ fn abi_ctype(t: &Type) -> String {
     }
 }
 
+const TASKS: &str = include_str!("../runtime/task.c");
+
+/// `c` without the parts of the runtime of which `audit` knows what they do.
+pub fn without_runtimes(c: &str) -> String {
+    [TASKS, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
+}
+
 /// Whether a C function comes with the runtime, in the file that calls it.
-fn in_runtime(symbol: &str) -> bool {
+pub fn in_runtime(symbol: &str) -> bool {
     ["krait_task_", "krait_net_", "krait_tls_"].iter().any(|p| symbol.starts_with(p))
 }
 
@@ -2316,7 +2428,7 @@ impl<'a> CGen<'a> {
 
     fn type_of(&self, e: &Expr) -> Type {
         match &e.kind {
-            ExprKind::GenericCall(..) | ExprKind::Try(_) => Type::Never,
+            ExprKind::GenericCall(..) | ExprKind::GenericMethod(..) | ExprKind::Try(_) => Type::Never,
             ExprKind::Big(_) => Type::U64,
             ExprKind::Int(_) => Type::IntLit,
             ExprKind::Float(_) => Type::F64,
@@ -2388,6 +2500,14 @@ impl<'a> CGen<'a> {
                     Type::Bool
                 }
                 _ => arith_result(&self.type_of(l), &self.type_of(r)),
+            },
+            ExprKind::Call(name, _) if Lang::of(name).is_some() => match Lang::of(name) {
+                Some((Lang::Rust, _)) => self.cur_ret.clone(),
+                Some((_, "truth")) => Type::Bool,
+                Some((_, "text")) => Type::String,
+                Some((_, "len" | "more")) => Type::I64,
+                Some((_, "set" | "set_item")) | None => Type::Unit,
+                Some((lang, _)) => Type::Foreign(lang),
             },
             ExprKind::Call(name, args) => match name.as_str() {
                 "print" | "println" => Type::Unit,
@@ -3536,8 +3656,10 @@ impl<'a> CGen<'a> {
         let ct = self.reg.ctype(&ty);
         let zero = self.zero_value(&ty);
         self.value_slots.push((slot.clone(), ty));
+        let failure = self.failure.take();
         let mut code = String::new();
         let done = self.block_into(b, &mut code);
+        self.failure = failure;
         self.value_slots.pop();
         done?;
         Ok(format!("({{ {} {} = {};\n{}        {}; }})", ct, slot, zero, code, slot))
@@ -3648,7 +3770,7 @@ impl<'a> CGen<'a> {
                             // The view owns nothing; the original value keeps
                             // the buffer alive for the duration of the call.
                             parts.push(self.str_receiver_view(base)?);
-                        } else if is_place || *want_mut {
+                        } else if is_place || *want_mut && !matches!(&**inner, Type::Named(n) if self.checked.opaque.contains_key(n)) {
                             let place = self.lend(base, *want_mut)?;
                             parts.push(place);
                         } else {
@@ -3681,7 +3803,11 @@ impl<'a> CGen<'a> {
                             let mut tail = Vec::new();
                             for (i, a) in args.iter().enumerate() {
                                 let pt = sig.params.get(i + 1).cloned().unwrap_or(Type::Never);
-                                tail.push(self.owned_expr(a, &pt)?);
+                                let lent = self.ref_arg_code(&pt, a)?;
+                                tail.push(match lent {
+                                    Some(code) => code,
+                                    None => self.owned_expr(a, &pt)?,
+                                });
                             }
                             return Ok(format!("{}({})", helper, [parts[0].clone()].into_iter().chain(tail).collect::<Vec<_>>().join(", ")));
                         }
@@ -3723,7 +3849,7 @@ impl<'a> CGen<'a> {
             ExprKind::Binary(op, l, r) => self.binary(*op, l, r, e.span, e as *const Expr as usize)?,
             ExprKind::Call(name, args) => self.call(e, name, args, e.span)?,
             ExprKind::Try(_) => return Err("internal: `?` was not expanded".to_string()),
-            ExprKind::GenericCall(name, _, _) => {
+            ExprKind::GenericCall(name, _, _) | ExprKind::GenericMethod(_, name, _, _) => {
                 return Err(format!("generic call `{}` reached codegen unexpanded (line {})", name, e.span.line))
             }
             ExprKind::Index(base, idx) => {
@@ -3787,6 +3913,9 @@ impl<'a> CGen<'a> {
                 } else {
                     self.fit(c, ty, e.span)
                 }
+            }
+            ExprKind::Cast(inner, ty) if matches!(ty, Type::Foreign(_)) || matches!(self.type_of(inner), Type::Foreign(_)) => {
+                return self.object_cast(e, inner, ty)?.ok_or_else(|| "internal: no object to convert".to_string());
             }
             ExprKind::Cast(inner, Type::Named(n)) if self.checked.opaque.contains_key(n) => {
                 let c = self.expr(inner, Some(&Type::Ptr))?;
@@ -4039,6 +4168,9 @@ impl<'a> CGen<'a> {
     }
 
     fn call(&mut self, e: &'a Expr, name: &str, args: &'a [Expr], span: Span) -> Result<String, String> {
+        if let Some((lang, what)) = Lang::of(name) {
+            return self.object_op(e, lang, what, args);
+        }
         // For an index: that it is inside is proved.
         let inside = self.checked.proved_bounds.contains(&(e as *const Expr as usize));
         if let Some((enum_name, variant, payload)) = self.variants.get(name).cloned() {
@@ -5083,7 +5215,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             code.push_str("static void krait_thread_join(krait_thread t) {\n");
             code.push_str("#ifdef KRAIT_LIBRARY\n    if (t & 1) { krait_spawned_join((krait_spawned*)(t - 1)); return; }\n#endif\n");
             code.push_str("    pthread_t th = (pthread_t)t;\n");
-            code.push_str("    pthread_join(th, NULL);\n}\n");
+            code.push_str("    KRAIT_WAITS();\n    pthread_join(th, NULL);\n}\n");
             self.closures.push_str(&code);
         }
         Ok(name)
@@ -5250,7 +5382,9 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         let forking = std::mem::replace(&mut self.forking, false);
         let outside = std::mem::replace(&mut self.in_closure, true);
         let takes = std::mem::take(&mut self.takes);
+        let failure = self.failure.take();
         let code = self.closure_code(cl, borrow);
+        self.failure = failure;
         self.takes = takes;
         self.in_closure = outside;
         self.forking = forking;
@@ -5486,6 +5620,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             }
             Type::CStr => Ok(format!("fputs(({}).ptr, stdout)", code)),
             Type::Ptr => Ok(format!("printf(\"%p\", {})", code)),
+            Type::Foreign(lang) => Ok(format!("{}_put({})", foreign::prefix(*lang), code)),
             // The code may be a call.
             Type::Unit => Ok(format!("((void)({}), printf(\"()\"))", code)),
             Type::Array(..) | Type::Named(_) | Type::Tuple(_) | Type::Dyn(_) => {
@@ -5571,6 +5706,9 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 }
             }
             Type::Unit | Type::Never | Type::Param(_) => body.push_str("    return true;\n"),
+            Type::Foreign(lang) => {
+                let _ = writeln!(body, "    return {}_same(a, b);", foreign::prefix(*lang));
+            }
             other => return Err(format!("cannot compare values of type `{}`", other)),
         }
         body.push_str("}\n");
@@ -6472,7 +6610,7 @@ impl<'a> CGen<'a> {
     /// Whether values of this type own heap memory.
     fn owns(&self, t: &Type) -> bool {
         self.holds(t, false, &mut HashSet::new(), &|t| match t {
-            Type::String | Type::CStr | Type::Fn(..) => true,
+            Type::String | Type::CStr | Type::Fn(..) | Type::Foreign(_) => true,
             Type::App(base, _) => base == "Buffer",
             Type::Dyn(tr) => self.dyn_impls.get(tr).is_some_and(|impls| impls.iter().any(|n| self.owns(&type_from_name(n)))),
             Type::Named(n) => self.boxed.iter().any(|(e, _, _)| e == n) || self.checked.opaque.contains_key(n),
@@ -6497,7 +6635,7 @@ impl<'a> CGen<'a> {
         if in_runtime(symbol) {
             return symbol.to_string();
         }
-        let name = extern_name(&format!("keeper::{}", symbol));
+        let name = keeper_name(symbol);
         if self.emitted_drop.insert(name.clone()) {
             let _ = writeln!(self.protos, "extern void {}(void* p) KRAIT_SYMBOL(\"{}\");", name, symbol);
         }
@@ -6536,6 +6674,9 @@ impl<'a> CGen<'a> {
             }
             Type::CStr => {
                 let _ = writeln!(body, "static krait_cstring {}(krait_cstring v) {{ krait_hdr_clone(v.ptr); return v; }}", name);
+            }
+            Type::Foreign(_) => {
+                let _ = writeln!(body, "static {ct} {name}({ct} v) {{ return {ct}_clone(v); }}");
             }
             Type::App(_, _) => {
                 let _ = writeln!(body, "static {} {}({} v) {{ krait_hdr_clone(v.data); return v; }}", ct, name, ct);
@@ -6642,6 +6783,9 @@ impl<'a> CGen<'a> {
             }
             Type::CStr => {
                 let _ = writeln!(body, "static void {}(krait_cstring* v) {{ krait_hdr_drop(v->ptr); v->ptr = NULL; }}", name);
+            }
+            Type::Foreign(_) => {
+                let _ = writeln!(body, "static void {name}({ct}* v) {{ {ct}_drop(v); }}");
             }
             Type::App(_, _) => {
                 let elem = match t {
@@ -6878,6 +7022,7 @@ impl<'a> CGen<'a> {
         };
         let frame = self.hoist_stack.last_mut().unwrap();
         frame.decls.push((ct, name.clone(), init));
+        frame.held.push(frame.pending.clone());
         if !drop.is_empty() {
             frame.drops.push(drop);
         }

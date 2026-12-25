@@ -1,4 +1,5 @@
-//! A project virtual environment managed by pip, and the flags for embedding its CPython.
+//! A project virtual environment managed by pip, and what a program has to know to start its
+//! CPython.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -114,57 +115,64 @@ pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
     result
 }
 
-// Ask the interpreter in the project's venv for its own ABI. Pass the library's full
-// path, since several incompatible installations may share a linker search path.
+/// The interpreter whose libpython and packages a program gets: the one that the user names,
+/// that of the project, or the first one on `PATH`.
+fn interpreter(root: &Path) -> Result<PathBuf, String> {
+    if let Some(exe) = std::env::var_os("KRAIT_PYTHON").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(exe));
+    }
+    let own = python(root);
+    if own.is_file() {
+        return Ok(own);
+    }
+    if root.join(super::PYPI).is_file() {
+        return Err("the Python packages of the project are not installed here; run `krait install pypi`".into());
+    }
+    let found = super::on_path(Path::new("python3")).or_else(|| super::on_path(Path::new("python")));
+    found.ok_or_else(|| "the program uses Python, and there is no `python3` on PATH; install Python 3.9 or newer, or set KRAIT_PYTHON to one".into())
+}
+
+// What the runtime has to know to start the interpreter without running it: the library,
+// where its own modules are, the executable for child processes, and the packages. Those of
+// the interpreter itself it finds alone.
 const CONFIG: &str = r#"
-import json, sys, sysconfig
-from pathlib import Path
-if sys.implementation.name != 'cpython' or sys.version_info < (3, 8):
-    sys.exit('embedding requires CPython 3.8 or newer')
-def var(key): return sysconfig.get_config_var(key) or ''
-libdir = Path(var('LIBDIR'))
-framework = var('PYTHONFRAMEWORK')
+import os, sys, sysconfig
+if sys.implementation.name != 'cpython' or sys.version_info < (3, 9):
+    sys.exit('Krait needs CPython 3.9 or newer, and this is ' + sys.version.split()[0])
+var = lambda key: sysconfig.get_config_var(key) or ''
 version = var('LDVERSION') or var('VERSION')
-candidates = [libdir / var('LDLIBRARY'), libdir / ('libpython' + version + '.dylib'),
-              libdir / ('libpython' + version + '.so')]
-if framework:
-    candidates.append(Path(var('PYTHONFRAMEWORKINSTALLDIR')) / 'Versions' / var('VERSION') / framework)
-lib = next((p for p in candidates if p.is_file() and p.suffix != '.a'), None)
-includes = list(dict.fromkeys(d for d in (sysconfig.get_path('include'), sysconfig.get_path('platinclude'), var('INCLUDEPY')) if d))
-if lib is None or not any((Path(d) / 'Python.h').is_file() for d in includes):
-    sys.exit('install matching CPython development headers and shared libpython, then recreate the project venv')
-# With -S, sys.prefix on older Pythons names the base installation, even in a venv.
-base = str(Path(sys.executable).parent.parent)
-scheme = 'venv' if 'venv' in sysconfig.get_scheme_names() else 'posix_prefix'
-paths = [sysconfig.get_path(k, scheme, vars={'base': base, 'platbase': base}) for k in ('purelib', 'platlib')]
-flags = [*paths, *('-I' + d for d in includes), str(lib), '-Xlinker', '-rpath', '-Xlinker', str(lib.parent)]
-sys.stdout.buffer.write(json.dumps(flags, ensure_ascii=False).encode('utf-8'))
+names = [var('INSTSONAME'), var('LDLIBRARY'), 'libpython' + version + '.dylib', 'libpython' + version + '.so', 'libpython' + version + '.so.1.0']
+dirs = [var('LIBDIR'), os.path.join(sys.base_prefix, 'lib'), os.path.join(var('LIBDIR'), var('MULTIARCH')), var('PYTHONFRAMEWORKPREFIX')]
+found = [p for d in dirs for n in names if d and n for p in [os.path.join(d, n)] if os.path.isfile(p) and not p.endswith('.a')]
+if not found:
+    sys.exit('it has no shared library; on Debian and Ubuntu that is the package libpython' + var('VERSION') + ', and the Pythons of uv, Homebrew and python.org have it')
+venv = sys.prefix != sys.base_prefix
+site = [p for p in dict.fromkeys(sysconfig.get_path(k) for k in ('purelib', 'platlib')) if p] if venv else []
+print('\0'.join([found[0], sys.base_prefix, sys.executable, *site]), end='')
 "#;
 
-pub fn flags(root: &Path, scratch: &Path) -> Result<Vec<String>, String> {
-    let exe = python(&root.canonicalize().map_err(|e| e.to_string())?);
-    if !exe.is_file() {
-        return Err("project Python environment is missing; run `krait install pypi` to restore it".into());
-    }
-    let out = Command::new(&exe).args(["-I", "-S", "-c", CONFIG]).output().map_err(|e| format!("cannot run {}: {}", exe.display(), e))?;
-    if !out.status.success() { return Err(format!("cannot embed CPython: {}", String::from_utf8_lossy(&out.stderr).trim())); }
-    let Some(crate::lsp::Json::Arr(entries)) = crate::lsp::parse(&String::from_utf8_lossy(&out.stdout)) else {
-        return Err("invalid CPython build configuration".into());
+/// Lines of C that tell the runtime about the interpreter, and in which folders the modules
+/// are that come with the program.
+pub fn defines(root: &Path, modules: &[PathBuf]) -> Result<String, String> {
+    let exe = interpreter(root)?;
+    let text = super::remember("python", &exe, &[CONFIG], || {
+        let out = Command::new(&exe).args(["-I", "-c", CONFIG]).output().map_err(|e| format!("cannot run {}: {}", exe.display(), e))?;
+        if !out.status.success() {
+            return Err(format!("cannot use {}: {}", exe.display(), String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        String::from_utf8(out.stdout).map_err(|_| "the paths of Python must be UTF-8".to_string())
+    })?;
+    let parts: Vec<&str> = text.split('\0').collect();
+    let [library, home, exe, sites @ ..] = parts.as_slice() else { return Err("Python gave no answer about its installation".into()) };
+    let joined = |paths: Vec<PathBuf>| -> Result<String, String> {
+        let all = std::env::join_paths(paths).map_err(|e| format!("Python cannot look for modules there: {}", e))?;
+        all.into_string().map_err(|_| "the path of the program must be UTF-8".to_string())
     };
-    let flags = entries.iter().map(|j| j.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>()
-        .filter(|args| args.len() >= 4).ok_or("missing CPython build configuration")?;
-    let mut source = String::new();
-    // Octal escapes preserve path bytes, including quotes, backslashes and newlines.
-    for (name, path) in [("PROGRAM", exe.to_str().ok_or("Python path must be UTF-8")?), ("PURELIB", &flags[0]), ("PLATLIB", &flags[1])] {
-        use std::fmt::Write;
-        let _ = write!(source, "#define KRAIT_PY_{} \"", name);
-        for b in path.bytes() { let _ = write!(source, "\\{:03o}", b); }
-        source.push_str("\"\n");
+    let sites = joined(sites.iter().map(PathBuf::from).collect())?;
+    let modules = joined(modules.to_vec())?;
+    let mut code = String::new();
+    for (name, value) in [("LIBRARY", *library), ("HOME", home), ("EXE", exe), ("SITE", &sites), ("MODULES", &modules)] {
+        code.push_str(&format!("#define KRAIT_PY_{} {}\n", name, crate::codegen_c::c_string(value)));
     }
-    source.push_str(include_str!("../../runtime/python_packages.c"));
-    let path = scratch.join("python_packages.c");
-    fs::write(&path, source).map_err(|e| format!("cannot write {}: {}", path.display(), e))?;
-    let mut args = vec![path.to_str().ok_or("build path must be UTF-8")?.to_string()];
-    args.extend_from_slice(&flags[2..]);
-    Ok(args)
+    Ok(code)
 }

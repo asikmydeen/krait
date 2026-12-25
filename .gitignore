@@ -3,6 +3,4 @@ target/
 interop/npm/node_modules/
 research/
 __pycache__/
-examples/nodelib/*.a
-examples/nodelib/*.o
 examples/rustlib/Cargo.lock
