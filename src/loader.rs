@@ -1347,7 +1347,6 @@ impl<'a> Rewriter<'a> {
 /// not known yet: a method counts as used when something calls one of its name, and there can
 /// be a value of its type, because something that is used mentions that.
 pub fn prune(program: &mut Program) {
-    if std::env::var_os("KRAIT_ALL_RUST").is_some() { return; }
     let std = std_files();
     let library = |span: Span| std.get(span.file as usize).copied().unwrap_or(false);
     let is_method = |f: &FnDecl| f.params.first().is_some_and(|(n, _)| n == "self");

@@ -1982,6 +1982,23 @@ impl<'a> Interp<'a> {
                     None => Err(self.err(span, ErrorKind::Bounds, format!("byte {} out of range for string of length {}", i, s.len()))),
                 }
             }
+            ("str_bytes", [a]) => {
+                let Some(s) = str_of(a) else {
+                    return Err(self.err(span, ErrorKind::Type, "str_bytes expects a string".to_string()));
+                };
+                Ok(Value::Buffer(Rc::new(RefCell::new(s.bytes().map(|b| Value::Int(b as i64)).collect()))))
+            }
+            ("str_from_bytes", [b, Value::Int(n)]) => {
+                let Some(buf) = unwrap_buffer(b) else {
+                    return Err(self.err(span, ErrorKind::Type, "str_from_bytes expects a Buffer".to_string()));
+                };
+                let all = buf.borrow();
+                let Some(part) = usize::try_from(*n).ok().and_then(|n| all.get(..n)) else {
+                    return Err(self.err(span, ErrorKind::Bounds, format!("length {} out of range for buffer of length {}", n, all.len())));
+                };
+                let bytes = part.iter().map(|v| if let Value::Int(b) = v { *b as u8 } else { 0 }).collect();
+                Ok(text(String::from_utf8(bytes).unwrap_or_default()))
+            }
             ("str_slice", [a, Value::Int(start), Value::Int(end)]) => {
                 let (start, end) = (*start, *end);
                 let a = match str_of(a) {

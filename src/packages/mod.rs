@@ -169,7 +169,7 @@ pub fn native(file: &str, program: &Program, checked: &Checked, c: &str, roots: 
         return Ok(native);
     }
     let imports = audit::native_imports(program, c, roots);
-    let glue = crate::glue::generate(file, program, checked, |s| imports.contains(s) || std::env::var_os("KRAIT_ALL_RUST").is_some());
+    let glue = crate::glue::generate(file, program, checked, cargo && rust::derives(&root), |s| imports.contains(s));
     // A user may also declare a C ABI function exported by their Rust adapter.
     let manual = cargo && program.items.iter().any(|i| matches!(i, Item::Fn(f)
         if f.foreign.is_none() && !f.name.starts_with("std::") && f.c_symbol.as_ref().is_some_and(|s| imports.contains(s))));

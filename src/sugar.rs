@@ -8,7 +8,7 @@ use crate::ast::*;
 /// Builtins that only look at these arguments, so `&x` there means `x`.
 fn reads(name: &str) -> &'static [usize] {
     match name {
-        "len" | "hash" | "no_entry" | "str_len" | "str_from" | "str_upper" | "str_lower" | "str_trim" | "str_parse_int" | "str_parse_float" | "str_slice" | "str_byte"
+        "len" | "hash" | "no_entry" | "str_len" | "str_from" | "str_upper" | "str_lower" | "str_trim" | "str_parse_int" | "str_parse_float" | "str_slice" | "str_byte" | "str_bytes" | "str_from_bytes"
         | "int_to_str" | "float_to_str" | "float_shortest" | "abs" | "sqrt" | "floor" | "sin" | "cos" | "buffer_len" | "buffer_get" | "buffer_set"
         | "file_read" | "file_exists" | "file_size" | "is_file" | "is_dir" | "list_dir" | "remove_file" | "create_dir" | "env"
         | "exec" | "exec_status" => &[0],

@@ -389,6 +389,8 @@ fn reachable(ids: &HashMap<String, usize>, names: &[String], nodes: &[Node], roo
     -> (BTreeSet<usize>, Vec<BTreeSet<usize>>)
 {
     let mut live: BTreeSet<_> = roots.iter().filter_map(|r| ids.get(r)).copied().collect();
+    // Rust calls these with what a function of Krait has given it.
+    live.extend(ids.iter().filter(|(n, _)| n.starts_with(crate::glue::RESULT_END)).map(|(_, id)| *id));
     loop {
         let next = edges(ids, names, nodes, &live);
         let before = live.len();

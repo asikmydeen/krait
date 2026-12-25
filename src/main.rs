@@ -1342,6 +1342,16 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
     analyze_overlay(file, source, need_main, None)
 }
 
+/// The front end for a program at `file` of which nothing is left out, or what is wrong and
+/// where.
+pub(crate) fn analyze_whole(file: &str, source: &str) -> Result<(ast::Program, check::Checked), Vec<(String, usize, String)>> {
+    let place = |d: Diag| (d.file, d.line, d.msg);
+    let graph = registry::graph::of(std::path::Path::new(file)).map_err(|p| vec![(p.file.display().to_string(), p.line, p.msg)])?;
+    let program = loader::load(std::path::Path::new(file), Some(source), &graph, None);
+    let program = program.map_err(|errs| errs.into_iter().map(|e| (e.file, e.line, e.msg)).collect::<Vec<_>>())?;
+    finish(file, program).map(|c| (c.program, c.checked)).map_err(|errs| errs.into_iter().map(place).collect())
+}
+
 fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: Option<(&std::path::Path, &str)>) -> Result<Compiled, Vec<Diag>> {
     let mut diags: Vec<Diag> = Vec::new();
 

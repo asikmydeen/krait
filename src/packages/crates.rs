@@ -103,6 +103,8 @@ impl Way {
 }
 
 const TEXT: &str = "String";
+/// What an error is in `glue.rs`.
+const ERROR: &str = "krait::Error";
 const VEC: &str = "std::vec::Vec";
 const MAYBE: &str = "std::result::Maybe";
 const RESULT: &str = "std::result::Result";
@@ -449,12 +451,87 @@ impl<'a> Docs<'a> {
             .filter_map(|b| {
                 let mut env = Env::default();
                 let pattern = b.get("blanket_impl").filter(|t| **t != Json::Null).or(b.get("for"))?;
-                self.unify(&self.ty(pattern, &env), t, &mut env).then(|| {
+                let shape = self.ty(pattern, &env);
+                // `Vec<P::Subpixel>` can only be told once `P` is known.
+                let fits = self.unify(&shape, t, &mut env) && (!shape.is_vague() || self.ty(pattern, &env).bare() == t.bare());
+                fits.then(|| {
+                    self.unify_calls(b, &mut env);
                     env.types.insert("Self".to_string(), t.clone());
                     (b, env)
                 })
             })
             .collect()
+    }
+
+    /// `F: FnMut(&Row) -> Result<T>` says what `T` is once `F` is known.
+    fn unify_calls(&self, body: &Json, env: &mut Env) {
+        let Some(generics) = body.get("generics") else { return };
+        let params = list(generics, "params").iter().filter_map(|p| Some((text(p, "name"), list(p.get("kind")?.get("type")?, "bounds"))));
+        let wheres = list(generics, "where_predicates").iter().filter_map(|w| {
+            let w = w.get("bound_predicate")?;
+            Some((w.get("type")?.get("generic")?.as_str()?, list(w, "bounds")))
+        });
+        for (name, bounds) in params.chain(wheres) {
+            let Some(Ty::Bounds(known, _)) = env.types.get(name) else { continue };
+            let Some((_, output)) = known.iter().find_map(|b| b.call.clone()) else { continue };
+            // The names of the implementation, not what they stand for already.
+            for (_, pattern) in self.bounds(bounds, &Env::default()).iter().filter_map(|b| b.call.as_ref()) {
+                self.unify(pattern, &output, env);
+            }
+        }
+    }
+
+    /// `GzDecoder<R>` for bytes in memory, if all that it wants is something to read or write.
+    fn in_memory(&self, id: usize, item: &'a Json) -> Option<Ty> {
+        let own = list(inner(item).1, "impls").iter().filter_map(|i| Some(inner(self.items.get(&i.as_usize()?)?).1)).filter(|b| b.get("trait") == Some(&Json::Null));
+        // The type parameters of each implementation, in the order of those of the type.
+        let own: Vec<(Vec<Ty>, &Json)> = own.filter_map(|b| match self.ty(b.get("for")?, &Env::default()) {
+            Ty::Own(_, args, _) => Some((args, b)),
+            _ => None,
+        }).collect();
+        let bytes = Ty::Std("vec::Vec".to_string(), vec![Ty::Prim("u8".to_string())]);
+        let (mut args, mut lives, mut found) = (Vec::new(), Vec::new(), false);
+        for p in self.generics(item) {
+            let (what, body) = p.get("kind").map(kind)?;
+            match what {
+                "lifetime" => {
+                    lives.push("'_".to_string());
+                    continue;
+                }
+                "type" => {}
+                _ => return None,
+            }
+            let mut wants: Vec<Bound> = self.bounds(list(body, "bounds"), &Env::default());
+            for (of, b) in &own {
+                if let Some(Ty::Param(name)) = of.get(args.len()) {
+                    wants.extend(self.wants(b, name));
+                }
+            }
+            let has = |names: &[&str]| wants.iter().any(|b| names.contains(&b.name.as_str()));
+            let default = body.get("default").filter(|d| **d != Json::Null);
+            args.push(match default {
+                _ if has(&["io::Read", "io::BufRead"]) || has(&["io::Write"]) && has(&["io::Seek"]) => Ty::Std("io::Cursor".to_string(), vec![bytes.clone()]),
+                _ if has(&["io::Write"]) => bytes.clone(),
+                Some(t) => {
+                    args.push(self.ty(t, &Env::default()));
+                    continue;
+                }
+                None => return None,
+            });
+            found = true;
+        }
+        found.then_some(Ty::Own(id, args, lives))
+    }
+
+    /// The traits that something with type parameters wants of its parameter `name`.
+    fn wants(&self, body: &Json, name: &str) -> Vec<Bound> {
+        let Some(generics) = body.get("generics") else { return Vec::new() };
+        let params = list(generics, "params").iter().filter(|p| text(p, "name") == name).filter_map(|p| Some(list(p.get("kind")?.get("type")?, "bounds")));
+        let wheres = list(generics, "where_predicates").iter().filter_map(|w| {
+            let w = w.get("bound_predicate")?;
+            (w.get("type")?.get("generic")?.as_str()? == name).then(|| list(w, "bounds"))
+        });
+        params.chain(wheres).flat_map(|b| self.bounds(b, &Env::default())).collect()
     }
 
     /// What the parameters of the struct or enum `t` are.
@@ -472,6 +549,7 @@ impl<'a> Docs<'a> {
     /// Whether `t` is what `pattern` says; `env` gets what its parameters are.
     fn unify(&self, pattern: &Ty, t: &Ty, env: &mut Env) -> bool {
         match (pattern, t) {
+            (Ty::Other(_), _) => true,
             (Ty::Param(name), _) => env.types.entry(name.clone()).or_insert_with(|| t.clone()) == t,
             (Ty::Own(a, xs, l), Ty::Own(b, ys, m)) => {
                 env.lives.extend(l.iter().cloned().zip(m.iter().cloned()));
@@ -487,7 +565,7 @@ impl<'a> Docs<'a> {
         self.impls(t).into_iter().find(|(b, env)| {
             let Some(tr) = b.get("trait").filter(|t| **t != Json::Null) else { return false };
             let given = || self.arguments(tr, env).0;
-            self.std(id_in(tr, "id")).as_deref() == Some(name) && arg.is_none_or(|a| given().first().is_some_and(|t| without_lives(t) == *a)) && self.suits(b, env)
+            self.std(id_in(tr, "id")).as_deref() == Some(name) && arg.is_none_or(|a| given().first().is_some_and(|t| !is_static(t) && without_lives(t) == *a)) && self.suits(b, env)
         })
     }
 
@@ -515,6 +593,11 @@ impl<'a> Docs<'a> {
             let other = id_in(t, "id");
             other == id || self.paths.contains_key(&id) && self.paths.get(&id) == self.paths.get(&other)
         });
+        // Of a private one, rustdoc does not say who has it.
+        let has_it = self.items.get(&id).map(|t| list(inner(t).1, "implementations"));
+        if has_it.is_some_and(<[Json]>::is_empty) {
+            return true;
+        }
         match t {
             Ty::Own(own, ..) if self.items.contains_key(own) => {
                 // The compiler finds these out by itself.
@@ -522,12 +605,14 @@ impl<'a> Docs<'a> {
                     || self.impls(t).iter().any(|(b, env)| same(b) && self.suits(b, env))
             }
             Ty::Prim(_) | Ty::Std(..) if self.std(id).is_none() => {
-                let Some(all) = self.items.get(&id).map(|t| list(inner(t).1, "implementations")) else { return true };
+                let Some(all) = has_it else { return true };
                 all.iter().filter_map(|i| self.items.get(&i.as_usize()?)).any(|i| {
                     let pattern = inner(i).1.get("for").map(|t| self.ty(t, &Env::default()));
                     pattern.is_some_and(|p| self.unify(&p, t, &mut Env::default()))
                 })
             }
+            // Of the standard library nobody has described anything.
+            Ty::Std(n, _) if n == "vec::Vec" => !matches!(self.std(id).as_deref(), Some("io::Read" | "io::BufRead" | "io::Seek")),
             _ => true,
         }
     }
@@ -576,6 +661,14 @@ fn without_lives(t: &Ty) -> Ty {
         t => t.clone(),
     }
 }
+/// Whether `t` is a reference to what is there for good.
+fn is_static(t: &Ty) -> bool {
+    matches!(t, Ty::Ref(life, ..) if life == crate::lexer::STATIC)
+}
+/// A name as code of Rust has it.
+fn rust_word(name: &str) -> String {
+    if crate::raw::is_reserved(crate::ast::Lang::Rust, name) { format!("r#{name}") } else { name.to_string() }
+}
 fn str_ref() -> Ty {
     Ty::Ref(String::new(), false, Box::new(Ty::Prim("str".to_string())))
 }
@@ -620,6 +713,7 @@ struct Module {
 
 struct Gen<'a> {
     docs: &'a Docs<'a>,
+    refused: &'a HashSet<String>,
     modules: BTreeMap<Vec<String>, Module>,
     known: HashMap<(usize, Vec<Ty>), Option<Known>>,
     /// The types that were found and have no text yet.
@@ -633,14 +727,20 @@ struct Gen<'a> {
     open: Vec<String>,
     /// Those that have to be, because the result has them.
     kept: Vec<String>,
+    /// Whether a parameter of the function can be a text or a number, and which one it is now.
+    either: bool,
+    number: bool,
     wanted: BTreeSet<Wanted>,
 }
 
 /// The files of the modules for all crates, as the path to each and its text, and the crates
 /// that would have to be described for more.
-pub fn modules(docs: &Docs) -> (Vec<(Vec<String>, String)>, BTreeSet<Wanted>) {
+///
+/// What is in `refused` does not build, by its name in Krait.
+pub fn modules(docs: &Docs, refused: &HashSet<String>) -> (Vec<(Vec<String>, String)>, BTreeSet<Wanted>) {
     let mut g = Gen {
         docs,
+        refused,
         modules: docs.names.iter().map(|n| (vec![n.to_string()], Module::default())).collect(),
         known: HashMap::new(),
         queue: VecDeque::new(),
@@ -648,11 +748,14 @@ pub fn modules(docs: &Docs) -> (Vec<(Vec<String>, String)>, BTreeSet<Wanted>) {
         looking: Vec::new(),
         open: Vec::new(),
         kept: Vec::new(),
+        either: false,
+        number: false,
         wanted: docs.wanted.clone(),
     };
     for id in &docs.order {
         let Some(item) = docs.items.get(id) else { continue };
-        if let (true, [module @ .., name]) = (matches!(inner(item).0, "struct" | "enum" | "union"), docs.public[id].as_slice()) {
+        let generic = docs.generics(item).iter().any(|p| p.get("kind").is_some_and(|k| kind(k).0 != "lifetime"));
+        if let (true, [module @ .., name]) = (matches!(inner(item).0, "struct" | "enum" | "union") && !generic, docs.public[id].as_slice()) {
             g.modules.entry(module.to_vec()).or_default().own.insert(name.clone());
         }
     }
@@ -664,9 +767,14 @@ pub fn modules(docs: &Docs) -> (Vec<(Vec<String>, String)>, BTreeSet<Wanted>) {
                 let lives = docs.generics(item).iter().map(|_| "'_".to_string()).collect();
                 let _ = g.own(&Ty::Own(*id, Vec::new(), lives));
             }
+            "struct" | "enum" => {
+                if let Some(t) = docs.in_memory(*id, item) {
+                    let _ = g.own(&t);
+                }
+            }
             "function" => {
-                let path = docs.public[id].join("::");
-                g.function(item, &path, None, &Env::default());
+                let path: Vec<String> = docs.public[id].iter().map(|n| rust_word(n)).collect();
+                g.function(item, &path.join("::"), None, &Env::default());
             }
             "constant" => g.constant(item, &docs.public[id]),
             _ => {}
@@ -759,22 +867,27 @@ impl<'a> Gen<'a> {
             return None;
         }
         // A method can return its own type around itself, and so on without end.
-        if args.iter().any(|t| t.depth() > 1 || !lives_in(t).is_empty()) {
+        if args.iter().any(|t| t.depth() > 1 && !in_memory(t) || !lives_in(t).is_empty()) {
             return None;
         }
         // The crate may have a name for it.
         let alias = docs.aliases.iter().find(|(x, _)| matches!(x, Ty::Own(i, ts, _) if i == id && ts == args)).map(|(_, id)| id);
         let (name, module) = docs.public.get(alias.unwrap_or(id))?.split_last()?;
-        // `Reader<File>` is `ReaderFile`.
-        let mut name = if alias.is_some() { name.clone() } else { args.iter().fold(name.clone(), |n, t| n + &joined(&docs.shown(t))) };
+        // `Reader<File>` is `ReaderFile`, but one of what is in memory is just a `Reader`.
+        let memory = !args.is_empty() && args.iter().all(in_memory) && !self.modules.get(module).is_some_and(|m| m.own.contains(name));
+        let mut name = if alias.is_some() || memory { name.clone() } else { args.iter().fold(name.clone(), |n, t| n + &joined(&docs.shown(t))) };
         if !args.is_empty() {
             let own = &mut self.modules.entry(module.to_vec()).or_default().own;
             while !own.insert(name.clone()) {
                 name.push('_');
             }
         }
+        let krait = format!("rust::{}::{name}", module.join("::"));
+        if self.refused.contains(&krait) {
+            return None;
+        }
         let plain = lives.is_empty() && self.parts(t, item).is_some();
-        Some(Known { krait: format!("rust::{}::{name}", module.join("::")), plain, clones: docs.has(t, "clone::Clone", None).is_some() })
+        Some(Known { krait, plain, clones: docs.has(t, "clone::Clone", None).is_some() })
     }
 
     /// The fields of a struct or the variants of an enum, if Krait has a type for all of them.
@@ -876,7 +989,7 @@ impl<'a> Gen<'a> {
         }
         self.write(&out);
 
-        let mut methods = Methods::default();
+        let mut methods = Methods { of: known.krait.clone(), refused: self.refused, ..Methods::default() };
         // Of a struct that is not copied, the fields that everybody can see.
         if let (None, "struct", Some(("plain", fields))) = (&parts, inner(item).0, inner(item).1.get("kind").map(kind)) {
             let env = docs.parameters(t);
@@ -925,7 +1038,7 @@ impl<'a> Gen<'a> {
             if !is_public(item) || item.get("deprecation").is_some_and(|d| *d != Json::Null) {
                 continue;
             }
-            let path = format!("{}::{name}", callable(rust));
+            let path = format!("{}::{}", callable(rust), rust_word(name));
             match inner(item) {
                 ("function", _) => self.method(item, name, &path, env, t, known, methods),
                 ("assoc_const", body) => {
@@ -944,9 +1057,11 @@ impl<'a> Gen<'a> {
         if methods.names.contains(&named(name)) {
             return;
         }
-        match self.signature(item, name, path, Some((t, known)), env) {
-            Ok((text, more)) => methods.add(&named(name), format!("{}{}    {text}\n", documentation(item, "    "), commented(&more, "    "))),
-            Err(why) => methods.missing.push((name.to_string(), why)),
+        for (name, made) in self.signatures(item, name, path, Some((t, known)), env) {
+            match made {
+                Ok((text, more)) => methods.add(&named(&name), format!("{}{}    {text}\n", documentation(item, "    "), commented(&more, "    "))),
+                Err(why) => methods.missing.push((name, why)),
+            }
         }
     }
 
@@ -995,6 +1110,15 @@ impl<'a> Gen<'a> {
                         methods.add("collect", format!("    extern rust fn collect(self) -> {krait} {{ {} }}\n", way.on("self")));
                     }
                 }
+                // `for x in it` has to have what it goes through.
+                "iter::IntoIterator" if docs.has(t, "iter::Iterator", None).is_none() => {
+                    let Some(item) = docs.item_of(body, "Item", env) else { return };
+                    let all = Ty::Bounds(vec![Bound { name: "iter::Iterator".to_string(), id: usize::MAX, args: Vec::new(), items: vec![("Item".to_string(), item)], call: None }], String::new());
+                    if let Ok(way) = self.result(&all, "into_iter") {
+                        let krait = self.short(&way.krait);
+                        methods.add("into_iter", format!("    extern rust fn into_iter(self) -> {krait} {{ {} }}\n", way.on("IntoIterator::into_iter(self)")));
+                    }
+                }
                 "io::Read" => {
                     let text = self.short(&format!("{RESULT}<String, String>"));
                     let bytes = self.short(&format!("{RESULT}<{VEC}<u8>, String>"));
@@ -1026,20 +1150,25 @@ impl<'a> Gen<'a> {
         for item in own.chain(rest) {
             let name = text(item, "name");
             if inner(item).0 == "function" && item.get("deprecation").is_none_or(|d| *d == Json::Null) {
-                self.method(item, name, &format!("{through}::{name}"), &env, t, known, methods);
+                self.method(item, name, &format!("{through}::{}", rust_word(name)), &env, t, known, methods);
             }
         }
     }
 
     fn function(&mut self, item: &Json, path: &str, owner: Option<(&Ty, &Known)>, env: &Env) {
         let name = text(item, "name");
-        let name = path.rsplit("::").next().unwrap_or(name);
+        let name = path.rsplit("::").next().unwrap_or(name).trim_start_matches("r#");
         if item.get("deprecation").is_some_and(|d| *d != Json::Null) {
             return;
         }
-        match self.signature(item, name, path, owner, env) {
-            Ok((text, more)) => self.write(&format!("{}{}{text}\n\n", documentation(item, ""), commented(&more, ""))),
-            Err(why) => self.modules.entry(self.here.clone()).or_default().missing.push((name.to_string(), why)),
+        for (name, made) in self.signatures(item, name, path, owner, env) {
+            match made {
+                Ok(_) if self.refused.contains(&format!("rust::{}::{name}", self.here.join("::"))) => {
+                    self.modules.entry(self.here.clone()).or_default().missing.push((name, REFUSED.to_string()));
+                }
+                Ok((text, more)) => self.write(&format!("{}{}{text}\n\n", documentation(item, ""), commented(&more, ""))),
+                Err(why) => self.modules.entry(self.here.clone()).or_default().missing.push((name, why)),
+            }
         }
     }
 
@@ -1069,6 +1198,19 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// The function under its name, and as `name_at` if it finds something by a text or by a
+    /// number.
+    fn signatures(&mut self, item: &Json, name: &str, path: &str, owner: Option<(&Ty, &Known)>, env: &Env) -> Vec<(String, Fits<(String, String)>)> {
+        (self.either, self.number) = (false, false);
+        let mut all = vec![(name.to_string(), self.signature(item, name, path, owner, env))];
+        if self.either && all[0].1.is_ok() {
+            self.number = true;
+            let name = format!("{name}_at");
+            all.extend(Some((name.clone(), self.signature(item, &name, path, owner, env))).filter(|(_, made)| made.is_ok()));
+        }
+        all
+    }
+
     /// `extern rust fn name(...) -> T = path;`, or with code that converts what crosses, and
     /// what there is to say about its type parameters.
     fn signature(&mut self, item: &Json, name: &str, path: &str, owner: Option<(&Ty, &Known)>, env: &Env) -> Fits<(String, String)> {
@@ -1096,6 +1238,9 @@ impl<'a> Gen<'a> {
         (self.open, self.kept) = (Vec::new(), Vec::new());
         // Where bytes are written that the function in Krait returns.
         let mut writes = false;
+        let all_bounds = docs.generics(item).iter().filter_map(|p| p.get("kind")?.get("type").map(|t| list(t, "bounds"))).chain(wheres.iter().filter_map(|w| w.get("bound_predicate").map(|p| list(p, "bounds"))));
+        let inputs = f.get("sig").map_or(&[][..], |s| list(s, "inputs")).iter().filter_map(|i| if let Json::Arr(pair) = i { pair.get(1).map(|j| docs.ty(j, env)) } else { None });
+        let whole: Vec<Ty> = all_bounds.map(|b| Ty::Bounds(docs.bounds(b, env), String::new())).chain(inputs).chain([returned.clone()]).collect();
         // Twice, since the bounds of one can name a later one.
         for p in docs.generics(item).iter().chain(docs.generics(item)) {
             let (what, body) = p.get("kind").map_or(("", &Json::Null), kind);
@@ -1129,11 +1274,23 @@ impl<'a> Gen<'a> {
                 "io::Write" => Some(bytes.clone()),
                 _ => None,
             });
+            // What only ever goes wrong is the text that it is in Krait.
+            if whole.iter().any(|t| t.mentions(name)) && !whole.iter().any(|t| t.without_errors().mentions(name)) {
+                if !bounds.iter().all(|b| matches!(b.name.as_str(), "convert::From" | crate::lexer::STATIC)) {
+                    return Err(format!("nothing says what the error `{name}` is"));
+                }
+                any.types.insert(name.to_string(), Ty::Other(ERROR.to_string()));
+                chosen.types.insert(name.to_string(), Ty::Other(ERROR.to_string()));
+                continue;
+            }
             // Nobody else can have a trait that no type has yet.
             let empty = |b: &Bound| b.name.is_empty() && docs.items.get(&b.id).is_some_and(|t| list(inner(t).1, "implementations").is_empty());
             if let Some(t) = stands {
                 chosen.types.insert(name.to_string(), t);
-            } else if returned.mentions(name) && !bounds.iter().any(empty) {
+            } else if bounds.iter().any(|b| b.call.is_some()) {
+                // An iterator can have the function that it calls in its type.
+                chosen.types.insert(name.to_string(), Ty::Bounds(bounds.clone(), name.to_string()));
+            } else if returned.mentions(name) && !bounds.iter().any(empty) && self.can_open(&bounds) {
                 self.kept.push(name.to_string());
             }
             any.types.insert(name.to_string(), Ty::Bounds(bounds, name.to_string()));
@@ -1182,8 +1339,11 @@ impl<'a> Gen<'a> {
                 let life = if let Ty::Ref(life, ..) = &t { life.clone() } else { String::new() };
                 lent.push((own.clone(), life));
             }
-            if let (Ty::Ref(life, ..), true) = (&t, way.code.starts_with('&')) {
-                brief.push((own.clone(), life.clone()));
+            match &t {
+                Ty::Ref(life, ..) if way.code.starts_with('&') => brief.push((own.clone(), life.clone())),
+                Ty::Ref(..) => {}
+                t if way.code != "$" => brief.extend(references(t).into_iter().map(|l| (own.clone(), l))),
+                _ => {}
             }
             direct &= way.code == "$";
             params.push(format!("{own}: {}", self.short(&way.krait)));
@@ -1281,15 +1441,15 @@ impl<'a> Gen<'a> {
                     (Ty::Prim(n), _) if is_number(n) => way(format!("&{}{VEC}<{n}>", if *mutable { "mut " } else { "" }), "$", true),
                     (Ty::Std(n, _), _) if n == "string::String" => way(format!("&{}{VEC}<String>", if *mutable { "mut " } else { "" }), "$", !*mutable),
                     (Ty::Ref(_, false, s), false) if matches!(&**s, Ty::Prim(n) if n == "str") => way(format!("&{VEC}<String>"), "&$.iter().map(|x| x.as_str()).collect::<Vec<_>>()", false),
-                    (Ty::Prim(n), false) if is_wide(n) => way(format!("&{VEC}<i64>"), format!("&$.iter().map(|x| krait::fit::<{n}>(*x)).collect::<Vec<_>>()"), false),
+                    (Ty::Prim(n), false) if is_wide(n) => way(format!("&{VEC}<i64>"), format!("&$.iter().map(|x| krait::fit::<{n}>(*x)).collect::<Vec<_>>()[..]"), false),
                     (t, false) => {
                         let x = self.part(t)?;
                         let list = format!("{VEC}<{}>", x.krait);
                         match self.shared(t) {
                             // `&[&T]` is what `glue.rs` has for those.
-                            Some(true) if matches!(t, Ty::Own(..)) => way(format!("&{list}"), "&$.iter().map(|x| (*x).clone()).collect::<Vec<_>>()", false),
+                            Some(true) if matches!(t, Ty::Own(..)) => way(format!("&{list}"), "&$.iter().map(|x| (*x).clone()).collect::<Vec<_>>()[..]", false),
                             None if x.code == "$" => way(format!("&{list}"), "$", true),
-                            _ => way(list, format!("&$.into_iter().map(|x| {}).collect::<Vec<_>>()", x.on("x")), false),
+                            _ => way(list, format!("&$.into_iter().map(|x| {}).collect::<Vec<_>>()[..]", x.on("x")), false),
                         }
                     }
                     _ => none(),
@@ -1341,7 +1501,7 @@ impl<'a> Gen<'a> {
             Ty::Std(n, _) if matches!(n.as_str(), "string::String") => way("str", "$.to_string()", false),
             Ty::Std(n, ts) if matches!((n.as_str(), ts.first()), ("borrow::Cow" | "boxed::Box" | "rc::Rc" | "sync::Arc", Some(Ty::Prim(n))) if n == "str") => way("str", format!("std::{n}::<str>::from($.to_string())"), false),
             Ty::Std(n, _) if matches!(n.as_str(), "path::PathBuf" | "ffi::OsString") => way("str", format!("std::{n}::from($)"), false),
-            Ty::Std(n, _) if n.starts_with("net::") => way("str", format!("krait::parsed::<std::{n}>($)"), false),
+            Ty::Std(n, _) if is_address(n) => way("str", format!("krait::parsed::<std::{n}>($)"), false),
             Ty::Prim(n) if n == "char" => way("str", "krait::letter($)", false),
             Ty::Array(of, n) => match &**of {
                 Ty::Prim(p) if is_number(p) => way(format!("&{VEC}<{p}>"), sized(n), false),
@@ -1386,7 +1546,7 @@ impl<'a> Gen<'a> {
                 }
                 ("vec::Vec", [t, ..]) => {
                     let x = self.part(t)?;
-                    let code = if x.code == "$" { "$".to_string() } else { format!("$.into_iter().map(|x| {}).collect()", x.on("x")) };
+                    let code = if x.code == "$" { "$".to_string() } else { format!("$.into_iter().map(|x| {}).collect::<Vec<_>>()", x.on("x")) };
                     way(format!("{VEC}<{}>", x.krait), code, x.native)
                 }
                 ("collections::VecDeque" | "collections::BinaryHeap" | "collections::LinkedList", [t, ..]) => {
@@ -1406,7 +1566,7 @@ impl<'a> Gen<'a> {
                     way(format!("({0}, {0})", x.krait), format!("{{ let (a, b) = $; {}..{} }}", x.on("a"), x.on("b")), false)
                 }
                 ("io::Cursor", _) => way("str", "std::io::Cursor::new($.as_bytes().to_vec())", false),
-                (n, _) if n.starts_with("net::") => way(TEXT, format!("krait::parsed::<std::{n}>(&$)"), false),
+                (n, _) if is_address(n) => way(TEXT, format!("krait::parsed::<std::{n}>(&$)"), false),
                 _ => none(),
             },
             Ty::Own(..) => way(self.own(t)?.krait, "$", true),
@@ -1432,11 +1592,14 @@ impl<'a> Gen<'a> {
             }
             let Some((inputs, output)) = &b.call else { return none() };
             let args = inputs.iter().map(|t| self.shown_to(t)).collect::<Fits<Vec<_>>>()?;
-            let krait = args.iter().map(|w| w.krait.as_str()).collect::<Vec<_>>().join(", ");
             let ret = match &**output {
                 Ty::Tuple(ts) if ts.is_empty() => way("()", "$", true)?,
                 Ty::Std(n, ts) if n == "result::Result" && ts.len() == 2 => {
                     let x = if ts[0] == Ty::Tuple(Vec::new()) { way("()", "$", true)? } else { self.part(&ts[0])? };
+                    let ours = (ts[1] == Ty::Other(ERROR.to_string())).then(|| ERROR.to_string());
+                    if ours.is_some() {
+                        return self.closure(args, way(format!("{RESULT}<{}, String>", x.krait), format!("match $ {{ Ok(x) => Ok({}), Err(e) => Err({ERROR}(e)) }}", x.on("x")), false)?);
+                    }
                     let made = docs.has(&ts[1], "convert::From", Some(&std_type("string::String"))).and_then(|_| docs.written(&ts[1]));
                     // An error that cannot be made of a text goes past the crate, as a panic does.
                     let bad = made.map_or("krait::escape(e)".to_string(), |t| format!("Err(<{t}>::from(e))"));
@@ -1444,13 +1607,7 @@ impl<'a> Gen<'a> {
                 }
                 t => self.part(t)?,
             };
-            let krait = format!("fn({krait}) -> {}", ret.krait);
-            if args.iter().all(|w| w.code == "$") && ret.code == "$" {
-                return way(krait, "$", true);
-            }
-            let names: Vec<String> = (0..args.len()).map(|i| format!("p{i}")).collect();
-            let values: Vec<String> = args.iter().zip(&names).map(|(w, n)| w.on(n)).collect();
-            return way(krait, format!("{{ let f = $; move |{}| {} }}", names.join(", "), ret.on(&format!("f({})", values.join(", ")))), false);
+            return self.closure(args, ret);
         }
         if let Some(b) = find(&["iter::IntoIterator", "iter::Iterator"]) {
             let end = if b.name == "iter::Iterator" { ".into_iter()" } else { "" };
@@ -1476,6 +1633,11 @@ impl<'a> Gen<'a> {
         for b in bounds {
             let first = b.args.first();
             match (b.name.as_str(), first) {
+                // Text has bytes too.
+                ("convert::AsRef", Some(Ty::Slice(t))) if bytes == "$" && **t == Ty::Prim("u8".to_string()) => {
+                    let x = self.opened("");
+                    return way(format!("&{}", x.krait), "$", true);
+                }
                 ("convert::AsRef" | "borrow::Borrow", Some(Ty::Slice(t))) if matches!(&**t, Ty::Prim(n) if is_number(n)) => return way(format!("&{VEC}<{}>", docs.shown(t)), bytes, bytes == "$"),
                 ("convert::Into", Some(t @ Ty::Own(..))) => {
                     // A value that is made from text is mostly given as text.
@@ -1496,16 +1658,40 @@ impl<'a> Gen<'a> {
             let Some(tr) = docs.items.get(&b.id) else { continue };
             let all = list(inner(tr).1, "implementations").iter().filter_map(|i| Some(docs.ty(inner(docs.items.get(&i.as_usize()?)?).1.get("for")?, &Env::default())));
             // Text that is there for good is not what a program of Krait has.
-            let of: Vec<Ty> = all.filter(|t| !matches!(t, Ty::Ref(life, ..) if life == crate::lexer::STATIC)).map(|t| without_lives(&t)).collect();
+            let of: Vec<Ty> = all.filter(|t| !is_static(t)).map(|t| without_lives(&t)).collect();
             let borrowed = |t: &Ty| of.contains(t) || of.iter().any(|x| matches!(x, Ty::Ref(_, false, p) if matches!(&**p, Ty::Param(_))));
-            if of.contains(&str_ref()) || of.contains(&Ty::Prim("str".to_string())) && borrowed(&str_ref()) {
-                return way("str", text, text == "$");
+            // What numbers, `bool` and lists have as well is for any type.
+            let wide = of.iter().any(|t| matches!(t, Ty::Prim(n) if matches!(n.as_str(), "bool" | "f64")) || matches!(t, Ty::Std(n, _) if matches!(n.as_str(), "option::Option" | "vec::Vec")));
+            let textual = of.contains(&str_ref()) || of.contains(&std_type("string::String"));
+            if wide && textual && self.can_open(bounds) {
+                return none();
             }
-            if of.contains(&std_type("string::String")) {
-                return way("str", "$.to_string()", false);
+            let words = if of.contains(&str_ref()) || of.contains(&Ty::Prim("str".to_string())) && borrowed(&str_ref()) {
+                Some((text, text == "$"))
+            } else if of.contains(&std_type("string::String")) {
+                Some(("$.to_string()", false))
+            } else {
+                None
+            };
+            let mut numbers = ["f64", "i64", "usize", "u64", "i32", "u32", "f32"].into_iter().map(|n| Ty::Prim(n.to_string())).filter(|t| of.contains(t));
+            let number = numbers.next();
+            if !textual && numbers.next().is_some() && self.can_open(bounds) {
+                return none();
             }
-            if let Some(Ty::Prim(n)) = of.iter().find(|t| matches!(t, Ty::Prim(n) if matches!(n.as_str(), "f64" | "i64" | "usize" | "u64" | "i32" | "u32" | "f32"))) {
-                return self.part(&Ty::Prim(n.clone()));
+            // `random_range(1..7)`
+            if let (true, Some(t)) = (of.iter().any(|t| matches!(t, Ty::Std(n, _) if n == "ops::Range")), b.args.first()) {
+                let x = match t {
+                    Ty::Bounds(_, name) | Ty::Param(name) if !name.is_empty() => self.opened(name),
+                    t => self.part(t)?,
+                };
+                return way(format!("({0}, {0})", x.krait), format!("{{ let (a, b) = $; {}..{} }}", x.on("a"), x.on("b")), false);
+            }
+            self.either |= words.is_some() && number.as_ref() == Some(&Ty::Prim("usize".to_string()));
+            match (words, number) {
+                (Some((code, native)), _) if !self.number => return way("str", code, native),
+                (_, Some(n)) => return self.part(&n),
+                (Some((code, native)), None) => return way("str", code, native),
+                (None, None) => {}
             }
         }
         none()
@@ -1516,8 +1702,16 @@ impl<'a> Gen<'a> {
         match t {
             Ty::Std(n, ts) if n == "result::Result" => {
                 let [good, bad] = ts.as_slice() else { return Err(self.docs.shown(t)) };
+                // An iterator whose items can fail as well.
+                if self.items(good).is_some_and(|t| matches!(&t, Ty::Std(n, _) if n == "result::Result")) {
+                    let x = self.result(good, name)?;
+                    return way(x.krait.clone(), format!("match $ {{ Ok(x) => {}, Err(e) => Err(krait_said!(e)) }}", x.on("x")), false);
+                }
                 let x = if *good == Ty::Tuple(Vec::new()) { way("()", "$", true)? } else { self.given(good)? };
                 let krait = format!("{RESULT}<{}, String>", x.krait);
+                if *bad == Ty::Other(ERROR.to_string()) {
+                    return way(krait, format!("match $ {{ Ok(x) => Ok({}), Err(e) => Err(e) }}", x.on("x")), x.native);
+                }
                 if *bad == Ty::Tuple(Vec::new()) {
                     return way(krait, format!("match $ {{ Ok(x) => Ok({}), Err(_) => Err(krait::Error(\"`{name}` failed\".to_string())) }}", x.on("x")), false);
                 }
@@ -1674,7 +1868,7 @@ impl<'a> Gen<'a> {
                     let x = self.given(t)?;
                     way(format!("({0}, {0})", x.krait), format!("{{ let r = $; ({}, {}) }}", x.on("r.start"), x.on("r.end")), false)
                 }
-                (n, _) if n.starts_with("net::") && n.ends_with("Addr") || n.starts_with("net::SocketAddr") => way(TEXT, "$.to_string()", false),
+                (n, _) if is_address(n) => way(TEXT, "$.to_string()", false),
                 _ => none(),
             },
             Ty::Own(..) => match self.own(t) {
@@ -1683,10 +1877,21 @@ impl<'a> Gen<'a> {
                 Err(_) if self.docs.has(t, "fmt::Display", None).is_some() => way(TEXT, "$.to_string()", false),
                 Err(why) => Err(why),
             },
-            Ty::Param(name) | Ty::Bounds(_, name) if self.kept.contains(name) => Ok(self.opened(name)),
+            Ty::Param(name) | Ty::Bounds(_, name) if self.kept.contains(name) || self.open.contains(name) => Ok(self.opened(name)),
             Ty::Bounds(bounds, _) if bounds.iter().any(|b| is_textual(b) && b.name != "convert::AsRef") => way(TEXT, "$.to_string()", false),
             _ => none(),
         }
+    }
+
+    /// A function of Krait with these parameters and this result.
+    fn closure(&self, args: Vec<Way>, ret: Way) -> Fits<Way> {
+        let krait = format!("fn({}) -> {}", args.iter().map(|w| w.krait.as_str()).collect::<Vec<_>>().join(", "), ret.krait);
+        if args.iter().all(|w| w.code == "$") && ret.code == "$" {
+            return way(krait, "$", true);
+        }
+        let names: Vec<String> = (0..args.len()).map(|i| format!("p{i}")).collect();
+        let values: Vec<String> = args.iter().zip(&names).map(|(w, n)| w.on(n)).collect();
+        way(krait, format!("{{ let f = $; move |{}| {} }}", names.join(", "), ret.on(&format!("f({})", values.join(", ")))), false)
     }
 
     /// How a parameter of a function of Krait gets there. What is lent stays where it is.
@@ -1770,6 +1975,31 @@ fn lives_in(t: &Ty) -> Vec<String> {
     }
 }
 
+/// Whether `t` is what stands for any reader or writer.
+fn in_memory(t: &Ty) -> bool {
+    let bytes = |ts: &[Ty]| ts.first() == Some(&Ty::Prim("u8".to_string()));
+    match t {
+        Ty::Std(n, ts) if n == "vec::Vec" => bytes(ts),
+        Ty::Std(n, ts) if n == "io::Cursor" => matches!(ts.first(), Some(t @ Ty::Std(n, _)) if n == "vec::Vec" && in_memory(t)),
+        _ => false,
+    }
+}
+
+/// An address of the network is a text in Krait.
+fn is_address(name: &str) -> bool {
+    matches!(name, "net::IpAddr" | "net::Ipv4Addr" | "net::Ipv6Addr" | "net::SocketAddr" | "net::SocketAddrV4" | "net::SocketAddrV6")
+}
+
+/// The lifetimes of the references in `t`.
+fn references(t: &Ty) -> Vec<String> {
+    match t {
+        Ty::Ref(l, _, t) => std::iter::once(l.clone()).chain(references(t)).collect(),
+        Ty::Own(_, ts, _) | Ty::Std(_, ts) | Ty::Tuple(ts) => ts.iter().flat_map(references).collect(),
+        Ty::Slice(t) | Ty::Array(t, _) => references(t),
+        _ => Vec::new(),
+    }
+}
+
 /// Whether a `t` refers to nothing that somebody else has.
 fn is_owned(t: &Ty) -> bool {
     match t {
@@ -1781,6 +2011,55 @@ fn is_owned(t: &Ty) -> bool {
 }
 
 impl Ty {
+    /// The same without the errors of a `Result`.
+    fn without_errors(&self) -> Ty {
+        let all = |ts: &[Ty]| ts.iter().map(Ty::without_errors).collect::<Vec<_>>();
+        match self {
+            Ty::Std(n, ts) if n == "result::Result" => Ty::Std(n.clone(), all(&ts[..ts.len().min(1)])),
+            Ty::Std(n, ts) => Ty::Std(n.clone(), all(ts)),
+            Ty::Own(id, ts, lives) => Ty::Own(*id, all(ts), lives.clone()),
+            Ty::Tuple(ts) => Ty::Tuple(all(ts)),
+            Ty::Slice(t) => Ty::Slice(Box::new(t.without_errors())),
+            Ty::Array(t, n) => Ty::Array(Box::new(t.without_errors()), n.clone()),
+            Ty::Ref(l, m, t) => Ty::Ref(l.clone(), *m, Box::new(t.without_errors())),
+            Ty::Bounds(bounds, n) => {
+                let one = |b: &Bound| Bound {
+                    name: b.name.clone(),
+                    id: b.id,
+                    args: all(&b.args),
+                    items: b.items.iter().map(|(n, t)| (n.clone(), t.without_errors())).collect(),
+                    call: b.call.as_ref().map(|(ps, r)| (all(ps), Box::new(r.without_errors()))),
+                };
+                Ty::Bounds(bounds.iter().map(one).collect(), n.clone())
+            }
+            t => t.clone(),
+        }
+    }
+
+    /// Whether there is a part in it that nobody has worked out.
+    fn is_vague(&self) -> bool {
+        match self {
+            Ty::Other(_) => true,
+            Ty::Own(_, ts, _) | Ty::Std(_, ts) | Ty::Tuple(ts) => ts.iter().any(Ty::is_vague),
+            Ty::Slice(t) | Ty::Array(t, _) | Ty::Ref(_, _, t) => t.is_vague(),
+            _ => false,
+        }
+    }
+
+    /// The same without lifetimes.
+    fn bare(&self) -> Ty {
+        let all = |ts: &[Ty]| ts.iter().map(Ty::bare).collect();
+        match self {
+            Ty::Own(id, ts, _) => Ty::Own(*id, all(ts), Vec::new()),
+            Ty::Std(n, ts) => Ty::Std(n.clone(), all(ts)),
+            Ty::Tuple(ts) => Ty::Tuple(all(ts)),
+            Ty::Slice(t) => Ty::Slice(Box::new(t.bare())),
+            Ty::Array(t, n) => Ty::Array(Box::new(t.bare()), n.clone()),
+            Ty::Ref(_, m, t) => Ty::Ref(String::new(), *m, Box::new(t.bare())),
+            t => t.clone(),
+        }
+    }
+
     /// How many types with arguments are around each other at most.
     fn depth(&self) -> usize {
         let all = |ts: &[Ty]| ts.iter().map(Ty::depth).max().unwrap_or(0);
@@ -1850,9 +2129,14 @@ fn documentation(item: &Json, indent: &str) -> String {
     first.lines().map(|l| format!("{indent}/// {}", l.trim()).trim_end().to_string() + "\n").collect()
 }
 
+/// Why there is no function that rustc has looked at.
+const REFUSED: &str = "rustc refuses it as it would be here";
+static NOTHING: std::sync::LazyLock<HashSet<String>> = std::sync::LazyLock::new(HashSet::new);
+
 /// The methods of one type, of which each name exists once.
-#[derive(Default)]
 struct Methods<'a> {
+    of: String,
+    refused: &'a HashSet<String>,
     names: HashSet<String>,
     text: Vec<String>,
     missing: Vec<(String, String)>,
@@ -1860,9 +2144,17 @@ struct Methods<'a> {
     traits: Vec<(&'a Json, Env, &'a Json)>,
 }
 
+impl Default for Methods<'_> {
+    fn default() -> Self {
+        Methods { of: String::new(), refused: &NOTHING, names: HashSet::new(), text: Vec::new(), missing: Vec::new(), traits: Vec::new() }
+    }
+}
+
 impl Methods<'_> {
     fn add(&mut self, name: &str, text: String) {
-        if self.names.insert(name.to_string()) {
+        if self.refused.contains(&format!("{}::{name}", self.of)) {
+            self.missing.push((name.to_string(), REFUSED.to_string()));
+        } else if self.names.insert(name.to_string()) {
             self.text.push(text);
         }
     }

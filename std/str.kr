@@ -31,6 +31,15 @@ fn digits_end(s: str, i: i64) -> i64 {
     return j;
 }
 
+/// The text that `bytes` are, or `Maybe::No` when they are no UTF-8.
+fn from_bytes(bytes: &std::vec::Vec<u8>) -> std::result::Maybe<String> {
+    let text = str_from_bytes(bytes.buf, bytes.len);
+    if bytes.len > 0 && str_len(text) == 0 {
+        return std::result::Maybe::No;
+    }
+    return std::result::Maybe::Yes(text);
+}
+
 // These go byte by byte: a slice of one byte would stop at a character like `é`.
 impl String {
     fn len(&self) -> i64 {
@@ -207,6 +216,12 @@ impl String {
 
     fn ends_with(&self, suffix: str) -> bool {
         return is_at(self, suffix, str_len(self) - str_len(suffix));
+    }
+
+    /// The bytes of the text, as a list of its own.
+    fn bytes(&self) -> std::vec::Vec<u8> {
+        let n = str_len(self);
+        return std::vec::Vec<u8> { buf: str_bytes(self), len: n, cap: n };
     }
 
     fn repeat(&self, n: i64) -> String {

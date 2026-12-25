@@ -338,11 +338,13 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("sqrt", "(x: f64) -> f64"),
     ("stdin_read_all", "() -> String"),
     ("str_byte", "(s: str, i: i64) -> u8"),
+    ("str_bytes", "(s: str) -> Buffer<u8>"),
     ("str_concat", "(a: String, b: String) -> String"),
     ("str_contains", "(s: str, part: str) -> bool"),
     ("str_eq", "(a: str, b: str) -> bool"),
     ("str_find", "(s: str, part: str) -> i64"),
     ("str_from", "(s: str) -> String"),
+    ("str_from_bytes", "(b: Buffer<u8>, n: i64) -> String"),
     ("str_len", "(s: str) -> i64"),
     ("str_lower", "(s: str) -> String"),
     ("str_new", "() -> String"),
@@ -362,6 +364,13 @@ pub fn is_builtin(name: &str) -> bool {
 
 const BUILTINS_OF_ANY_TYPE: &[&str] =
     &["print", "println", "len", "pow", "abs", "min", "max", "format", "hash", "no_entry", "buffer_filled", "buffer_empty", "buffer_len", "buffer_owns", "buffer_get", "buffer_set", "buffer_ptr"];
+
+/// A list of bytes.
+pub const BYTES: &str = "std::vec::Vec<u8>";
+
+pub fn bytes_type() -> Type {
+    Type::App("Buffer".to_string(), vec![Type::U8])
+}
 
 /// Matches a generic declaration's type against a concrete one.
 fn bind(p: &Type, t: &Type, reg: &crate::mono::TraitRegistry, out: &mut HashMap<String, Type>) {
@@ -1788,6 +1797,10 @@ impl<'a> FnCtx<'a> {
                     continue;
                 }
             };
+            if self.text_as_bytes(a, &pt, name) {
+                types[i] = pt;
+                continue;
+            }
             match &pt {
                 Type::Ref(inner, want_mut) => match &a.kind {
                     ExprKind::Borrow(place, is_mut) => {
@@ -1853,9 +1866,43 @@ impl<'a> FnCtx<'a> {
         let hint = match is {
             Some(Type::Ref(..)) => String::new(),
             _ if **inner == Type::Str => format!("; declare the parameter of `{}` as `str`, which is a view already", name),
+            _ if !*want_mut && inner.to_string() == BYTES && self.is_text(a) => format!("; write `&{}.bytes()`", expr_source(a)),
             _ => format!("; write `&{}{}`", if *want_mut { "mut " } else { "" }, expr_source(a)),
         };
         self.err(a.span, format!("{}: expected `{}`, found `{}`{}", what, want, shown, hint));
+    }
+
+    fn is_text(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Str(_) => true,
+            ExprKind::Var(n) => self.lookup(n).is_some_and(|v| {
+                let t = if let Type::Ref(t, _) = &v.ty { t } else { &v.ty };
+                matches!(t, Type::Str | Type::String)
+            }),
+            _ => false,
+        }
+    }
+
+    /// Whether `a` is text for a function of Rust that wants to look at bytes. It has those, so
+    /// nothing is copied.
+    fn text_as_bytes(&mut self, a: &Expr, want: &Type, name: &str) -> bool {
+        if !matches!(want, Type::Ref(t, false) if matches!(&**t, Type::Named(n) if n == BYTES)) {
+            return false;
+        }
+        match &a.kind {
+            ExprKind::Call(n, args) if *n == Lang::Rust.op("bytes") => {
+                self.place_expr(if let ExprKind::Borrow(x, _) = &args[0].kind { x } else { &args[0] });
+                return true;
+            }
+            _ => {}
+        }
+        let text = if let ExprKind::Borrow(x, false) = &a.kind { x } else { a };
+        if !self.is_text(text) || !self.decls.get(name).is_some_and(|f| f.is_rust()) {
+            return false;
+        }
+        self.place_expr(text);
+        self.rewrites.insert(a as *const Expr as usize, Rewrite::Around(Lang::Rust.op("bytes")));
+        true
     }
 
     /// The argument itself, or the place when `&place` is written where a `str` or a
@@ -2014,6 +2061,8 @@ impl<'a> FnCtx<'a> {
             }
             "str_len" => return self.string_builtin(name, args, span, &[Type::Str], Type::I64),
             "str_byte" => return self.string_builtin(name, args, span, &[Type::Str, Type::I64], Type::U8),
+            "str_bytes" => return self.string_builtin(name, args, span, &[Type::Str], bytes_type()),
+            "str_from_bytes" => return self.string_builtin(name, args, span, &[bytes_type(), Type::I64], Type::String),
             "str_find" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::I64),
             "str_contains" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
             "str_eq" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
@@ -2568,6 +2617,10 @@ impl<'a> FnCtx<'a> {
                     continue;
                 }
             };
+            if self.text_as_bytes(a, &pt, fn_name) {
+                types[i] = pt;
+                continue;
+            }
             match &pt {
                 Type::Ref(inner, want_mut) => match &a.kind {
                     ExprKind::Borrow(place, is_mut) => {

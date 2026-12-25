@@ -1081,7 +1081,14 @@ fn subst_type(t: &mut Type, subst: &HashMap<String, Type>) {
                 subst_type(a, subst);
             }
         }
-        Type::Ref(inner, _) => subst_type(inner, subst),
+        Type::Ref(inner, mutable) => {
+            let open = matches!(**inner, Type::Param(_));
+            subst_type(inner, subst);
+            // A `str` is a view already, so what takes any `&T` takes it as it is.
+            if open && !*mutable && **inner == Type::Str {
+                *t = Type::Str;
+            }
+        }
         Type::Fn(args, ret) => {
             for a in args {
                 subst_type(a, subst);

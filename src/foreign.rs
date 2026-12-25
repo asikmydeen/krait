@@ -762,8 +762,9 @@ impl CGen<'_> {
                 Type::Fn(params, r) => {
                     self.result_end(r)?;
                     for x in params {
-                        if let Type::Ref(x, _) = x {
-                            self.result_end(x)?;
+                        match x {
+                            Type::Ref(x, _) if !matches!(&**x, Type::Named(m) if self.checked.opaque.contains_key(m)) => self.result_end(x)?,
+                            _ => {}
                         }
                     }
                 }

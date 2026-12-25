@@ -69,6 +69,20 @@ fn cargo(cmd: &mut Command, action: &str) -> Result<Output, String> {
     Ok(result)
 }
 
+/// Whether the project has serde with its feature `derive`.
+pub fn derives(root: &Path) -> bool {
+    let text = fs::read_to_string(root.join("interop/rust/Cargo.toml")).unwrap_or_default();
+    // `serde = { .. }` among the dependencies, or a table for it alone.
+    let mut table = "";
+    text.lines().map(str::trim).any(|line| {
+        if line.starts_with('[') {
+            table = line;
+        }
+        let entry = table == "[dependencies]" && line.split_once('=').is_some_and(|(name, _)| name.trim() == "serde");
+        (entry || table == "[dependencies.serde]") && line.contains("\"derive\"")
+    })
+}
+
 /// Gets what the lock names, and writes the modules for it.
 fn restore(root: &Path, dir: &Path) -> Result<(), String> {
     cargo(Command::new("cargo").current_dir(dir).args(["fetch", "--locked"]), "fetch")?;
@@ -124,29 +138,117 @@ fn bind(root: &Path, dir: &Path, graph: &Graph) -> Result<(), String> {
     let all: Vec<&Dependency> = graph.direct.iter().filter(|d| !d.dylib_only).collect();
     let mut known = add(&all, &mut ids, &mut texts);
     let direct = texts.len();
-    let mut files = Vec::new();
     // Crates show types of others, and those of others again.
-    for round in 0..4 {
-        let docs = crates::Docs::read(&texts, direct);
-        let (text, wanted) = crates::modules(&docs);
-        files = text;
-        let more: Vec<Dependency> = wanted.iter().filter_map(|(by, name)| graph.nearest(ids.get(*by)?, name)).filter(|d| !known.contains(&d.id)).collect();
-        if more.is_empty() || round == 3 {
-            break;
-        }
-        let mut more: Vec<&Dependency> = more.iter().collect();
+    for _ in 0..3 {
+        let wanted = crates::modules(&crates::Docs::read(&texts, direct), &HashSet::new()).1;
+        let mut more: Vec<Dependency> = wanted.iter().filter_map(|(by, name)| graph.nearest(ids.get(*by)?, name)).filter(|d| !known.contains(&d.id)).collect();
         more.sort_by(|a, b| a.id.cmp(&b.id));
         more.dedup_by(|a, b| a.id == b.id);
-        known = add(&more, &mut ids, &mut texts);
+        if more.is_empty() {
+            break;
+        }
+        known = add(&more.iter().collect::<Vec<_>>(), &mut ids, &mut texts);
     }
+    let docs = crates::Docs::read(&texts, direct);
+    // What rustc has refused before is known for the same packages.
+    let mut key = DefaultHasher::new();
+    (env!("CARGO_PKG_VERSION"), CRATES, crate::glue::PRELUDE, &ids).hash(&mut key);
+    let kept = dir.join(format!("target/krait/refused-{:016x}", key.finish()));
+    let mut refused: HashSet<String> = HashSet::new();
+    let before = fs::read_to_string(&kept).ok();
+    refused.extend(before.iter().flat_map(|t| t.lines()).map(str::to_string));
+    // Each round of rustc finds errors that others have hidden.
+    for round in 0.. {
+        let files = crates::modules(&docs, &refused).0;
+        put(root, &files)?;
+        if before.is_some() || files.iter().all(|(_, text)| !text.contains("extern rust fn")) {
+            break;
+        }
+        let bad = look(root, dir, &files)?;
+        let known = refused.len();
+        refused.extend(bad);
+        if refused.len() == known || round == 12 {
+            let mut all: Vec<&str> = refused.iter().map(String::as_str).collect();
+            all.sort();
+            // Without this the next install takes longer.
+            let _ = fs::write(&kept, all.join("\n"));
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Part of what the modules depend on.
+const CRATES: &str = include_str!("crates.rs");
+
+/// Writes the modules, and nothing else is there.
+fn put(root: &Path, files: &[(Vec<String>, String)]) -> Result<(), String> {
     let out = root.join(crate::loader::CRATES);
     let _ = fs::remove_dir_all(&out);
     for (path, text) in files {
         let dir = path.iter().fold(out.clone(), |d, n| d.join(n));
         directory(&dir)?;
-        write(&dir.join("mod.kr"), crates::formatted(text).as_bytes())?;
+        write(&dir.join("mod.kr"), crates::formatted(text.clone()).as_bytes())?;
     }
     Ok(())
+}
+
+/// Has rustc look at every function of the modules. The names of those that do not build.
+fn look(root: &Path, dir: &Path, files: &[(Vec<String>, String)]) -> Result<Vec<String>, String> {
+    let mut source = "mod std;\n".to_string();
+    for (i, (path, _)) in files.iter().enumerate() {
+        source.push_str(&format!("use rust::{} as x{i};\n", path.join("::")));
+    }
+    source.push_str("fn main() {}\n");
+    let main = root.join("all.kr").display().to_string();
+    let (program, checked) = match crate::analyze_whole(&main, &source) {
+        Ok(all) => all,
+        Err(errors) => return Ok(errors.iter().filter_map(|(file, line, _)| named_at(root, file, *line)).collect()),
+    };
+    let glue = crate::glue::generate(&main, &program, &checked, derives(root), |_| true);
+    let source = sources(&dir.join("target/krait"), Some(&glue), "")?;
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(dir).args(["rustc", "--lib", "--profile", "check", "--frozen", "--quiet", "--color", "never", "--target-dir"]).arg(dir.join("target/krait/check"));
+    cmd.args(["--", "--cfg", "krait_bindings", "--cap-lints", "allow"]).args(renamed(&source, Some(&glue))).env("KRAIT_RUST_BINDINGS", &source);
+    let result = cmd.output().map_err(|e| format!("cannot run `cargo rustc`: {e}"))?;
+    let _ = fs::remove_dir_all(source.parent().unwrap_or(&source));
+    if result.status.success() {
+        return Ok(Vec::new());
+    }
+    let text = explained(&String::from_utf8_lossy(&result.stderr), &source, Some(&glue));
+    let mut bad = Vec::new();
+    for error in text.split("\nerror").map(|e| e.trim_start_matches("error")) {
+        let places = error.lines().filter_map(|l| l.trim_start().strip_prefix("--> ").or(l.trim_start().strip_prefix("::: ")));
+        let name = places.filter_map(|p| {
+            let mut parts = p.rsplitn(3, ':').skip(1);
+            let line = parts.next()?.parse().ok()?;
+            named_at(root, parts.next()?, line)
+        }).next();
+        if std::env::var_os("KRAIT_DEBUG").is_some() {
+            let what = error.lines().next().unwrap_or_default();
+            eprintln!("debug: rustc refuses {}: {what}", name.as_deref().unwrap_or("something else"));
+        }
+        bad.extend(name);
+    }
+    Ok(bad)
+}
+
+/// The function or type of a module that is declared at a line of `file`.
+fn named_at(root: &Path, file: &str, line: usize) -> Option<String> {
+    let (_, path) = file.split_once(crate::loader::CRATES)?;
+    let module: Vec<&str> = path.trim_end_matches("mod.kr").split('/').filter(|p| !p.is_empty()).collect();
+    let text = fs::read_to_string(root.join(crate::loader::CRATES).join(path.trim_start_matches('/'))).ok()?;
+    let lines: Vec<&str> = text.lines().take(line).collect();
+    let words = |l: &str| -> Option<String> {
+        let rest = l.trim_start().strip_prefix("extern rust ")?.split_once(' ')?.1;
+        Some(rest.split(|c: char| !(c.is_alphanumeric() || c == '_')).next()?.to_string())
+    };
+    // A long one goes on in the next lines.
+    let at = lines.iter().rposition(|l| l.trim_start().starts_with("extern rust "))?;
+    let name = words(lines[at])?;
+    let of = lines[..at].iter().rev().take_while(|l| **l != "}").find_map(|l| l.strip_prefix("impl ")?.strip_suffix(" {"));
+    let parts = std::iter::once("rust").chain(module).chain(of.filter(|_| lines[at].starts_with(' '))).map(str::to_string);
+    Some(parts.chain([name]).collect::<Vec<_>>().join("::"))
 }
 
 pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
@@ -272,7 +374,8 @@ fn explained(text: &str, root: &Path, glue: Option<&Glue>) -> String {
     let Some(glue) = glue else { return text.to_string() };
     let build = root.parent().unwrap_or(root);
     let mut out = text.to_string();
-    for (i, f) in glue.files.iter().enumerate() {
+    let whole = GlueFile { path: root.display().to_string(), text: glue.root.clone(), own: 0 };
+    for (i, f) in glue.files.iter().chain([&whole]).enumerate() {
         out = out.replace(&place(build, i, f).display().to_string(), &f.path);
         let lines: Vec<&str> = f.text.lines().collect();
         let symbol = |l: &&str| glue.places.iter().find(|(s, _)| l.contains(&format!("fn {s}(")));

@@ -56,7 +56,7 @@ def together(what, bodies, wanted, items=""):
 VALUES = {
     "number": "2", "i64": "1", "f64": "1.5", "bool": "true", "str": '"text"', "String": 'str_from("text")',
     "Ptr": "null_ptr()", "Buffer<T>": "b", "T": "7", "[String; N]": '[str_from("a")]', "fn()": "|| { }",
-    "Thread": "spawn(|| { })", "Vec, array or text": "[1, 2]", "values, ...": "1", "K": '"key"',
+    "Buffer<u8>": 'str_bytes("a")', "Thread": "spawn(|| { })", "Vec, array or text": "[1, 2]", "values, ...": "1", "K": '"key"',
 }
 
 

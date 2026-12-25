@@ -1129,6 +1129,35 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   }\n\
          \x20   return krait_string_from(s.ptr + a, b - a);\n\
          }\n\
+         static uint8_t* krait_bytes_of(krait_str s) {\n\
+         \x20   if (s.len == 0) return NULL;\n\
+         \x20   uint8_t* p = (uint8_t*)krait_hdr_alloc(s.len);\n\
+         \x20   memcpy(p, s.ptr, (size_t)s.len);\n\
+         \x20   return p;\n\
+         }\n\
+         /* Whether these bytes are UTF-8. */\n\
+         static bool krait_is_utf8(const uint8_t* p, int64_t n) {\n\
+         \x20   int64_t i = 0;\n\
+         \x20   while (i < n) {\n\
+         \x20       uint64_t eight;\n\
+         \x20       while (i + 8 <= n && (memcpy(&eight, p + i, 8), (eight & UINT64_C(0x8080808080808080)) == 0)) i += 8;\n\
+         \x20       if (i == n) break;\n\
+         \x20       uint8_t c = p[i];\n\
+         \x20       if (c < 0x80) { i++; continue; }\n\
+         \x20       int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;\n\
+         \x20       if (c < 0xC2 || c > 0xF4 || i + more >= n) return false;\n\
+         \x20       uint8_t next = p[i + 1];\n\
+         \x20       if ((c == 0xE0 && next < 0xA0) || (c == 0xED && next > 0x9F) || (c == 0xF0 && next < 0x90) || (c == 0xF4 && next > 0x8F)) return false;\n\
+         \x20       for (int k = 1; k <= more; k++) if ((p[i + k] & 0xC0) != 0x80) return false;\n\
+         \x20       i += more + 1;\n\
+         \x20   }\n\
+         \x20   return true;\n\
+         }\n\
+         /* The text that the first `n` bytes are, or an empty one if they are none. */\n\
+         static krait_string krait_text_of(const uint8_t* p, int64_t len, int64_t n, const char* fn, int line) {\n\
+         \x20   if (n < 0 || n > len) krait_outside(\"length %lld out of range for buffer of length %lld\", n, len, fn, line);\n\
+         \x20   return krait_is_utf8(p, n) ? krait_string_from((const char*)p, n) : krait_string_new();\n\
+         }\n\
          static krait_string krait_string_map(krait_str s, int upper) {\n\
          \x20   krait_string out = krait_string_from(s.ptr, s.len);\n\
          \x20   for (int64_t i = 0; i < out.len; i++) {\n\
@@ -2206,6 +2235,8 @@ fn is_pure_builtin(name: &str) -> bool {
             | "str_concat"
             | "str_slice"
             | "str_byte"
+            | "str_bytes"
+            | "str_from_bytes"
             | "str_upper"
             | "str_lower"
             | "str_trim"
@@ -2530,7 +2561,8 @@ impl<'a> CGen<'a> {
                 "print" | "println" => Type::Unit,
                 "len" => Type::I64,
                 "sqrt" | "floor" | "sin" | "cos" | "pow" | "str_parse_float" => Type::F64,
-                "str_new" | "str_from" | "str_push" | "str_concat" | "str_slice" | "str_upper" | "str_lower"
+                "str_bytes" => crate::check::bytes_type(),
+                "str_new" | "str_from" | "str_from_bytes" | "str_push" | "str_concat" | "str_slice" | "str_upper" | "str_lower"
                 | "str_trim" | "int_to_str" | "float_to_str" | "float_shortest" => Type::String,
                 "cstr_from" | "cstr_from_string" => Type::CStr,
                 "null_ptr" | "ptr_offset" | "ptr_read_ptr" | "buffer_ptr" => Type::Ptr,
@@ -4470,6 +4502,18 @@ impl<'a> CGen<'a> {
                 }
                 Ok(format!("krait_str_byte({}, {}, \"{}\", {})", a, i, self.cur_fn, span.code()))
             }
+            "str_bytes" => {
+                let a = self.read_text(args, 0)?;
+                let ct = self.reg.ctype(&crate::check::bytes_type());
+                Ok(format!("({{ krait_str __s = {a}; ({ct}){{ krait_bytes_of(__s), __s.len }}; }})"))
+            }
+            "str_from_bytes" => {
+                let bt = crate::check::bytes_type();
+                let b = self.read_buffer(&args[0], &bt)?;
+                let n = self.expr(&args[1], Some(&Type::I64))?;
+                let ct = self.reg.ctype(&bt);
+                Ok(format!("({{ {ct} __b = {b}; krait_text_of(__b.data, __b.len, {n}, \"{}\", {}); }})", self.cur_fn, span.code()))
+            }
             "str_find" => {
                 let a = self.read_text(args, 0)?;
                 let b = self.read_text(args, 1)?;
@@ -4842,6 +4886,15 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
         Ok(format!("(&(krait_string){{ (char*)({0}).ptr, ({0}).len, ({0}).len }})", code))
     }
 
+    /// The same for what looks at the bytes: they are where a `Vec<u8>` has them.
+    fn bytes_view(&mut self, e: &'a Expr) -> Result<String, String> {
+        let e = if let ExprKind::Borrow(x, _) = &e.kind { x } else { e };
+        let code = self.expr_str(e)?;
+        let name = self.hoist(&Type::Str, code).ok_or("internal: text is lent outside of a statement")?;
+        let ct = self.reg.ctype(&Type::Named(crate::check::BYTES.to_string()));
+        Ok(format!("(&({ct}){{ .v_buf = {{ (uint8_t*){name}.ptr, {name}.len }}, .v_len = {name}.len, .v_cap = {name}.len }})"))
+    }
+
     fn expr_str(&mut self, e: &'a Expr) -> Result<String, String> {
         self.borrowed_expr(e, Some(&Type::Str))
     }
@@ -5149,6 +5202,7 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
                 }
                 Ok(Some(self.lend(place, want_mut)?))
             }
+            ExprKind::Call(n, args) if *n == Lang::Rust.op("bytes") => self.bytes_view(&args[0]).map(Some),
             _ => Err(format!("argument is not a borrow or reference (line {})", a.span.line)),
         }
     }

@@ -47,7 +47,8 @@ macro_rules! println { () => { crate::krait::print(format_args!(\"\\n\")) }; ($(
 const QUIET: &str = "#[allow(unused, dead_code, non_snake_case, non_camel_case_types, improper_ctypes_definitions, private_interfaces, clippy::all)]";
 
 /// The program starts in the file `main`, and `wanted` says which symbols its C uses.
-pub fn generate(main: &str, program: &Program, checked: &Checked, wanted: impl Fn(&str) -> bool) -> Glue {
+/// With `serde`, the structs and enums of the program can be read and written by it.
+pub fn generate(main: &str, program: &Program, checked: &Checked, serde: bool, wanted: impl Fn(&str) -> bool) -> Glue {
     let mut extern_structs = HashSet::new();
     let mut theirs = HashMap::new();
     for item in &program.items {
@@ -63,7 +64,7 @@ pub fn generate(main: &str, program: &Program, checked: &Checked, wanted: impl F
         };
         theirs.insert(name.as_str(), (*span, rust.as_str()));
     }
-    let mut g = Gen { main, program, checked, extern_structs, theirs, made: HashSet::new(), types: String::new(), files: Vec::new(), name: String::new() };
+    let mut g = Gen { main, program, checked, extern_structs, theirs, made: HashSet::new(), types: String::new(), files: Vec::new(), name: String::new(), serde };
     let mut drops = String::new();
     let mut places = Vec::new();
     for item in &program.items {
@@ -78,7 +79,8 @@ pub fn generate(main: &str, program: &Program, checked: &Checked, wanted: impl F
                 let call = g.wrapper(f);
                 g.files[i].calls.push_str(&call);
             }
-            Item::Struct(StructDecl { name, opaque: Some(Opaque { rust: Some(_), drop, .. }), .. }) if wanted(drop) => {
+            Item::Struct(StructDecl { name, span, opaque: Some(Opaque { rust: Some(_), drop, .. }), .. }) if wanted(drop) => {
+                places.push((drop.clone(), format!("{}:{}:{}", span.file_name(main), span.line, span.col)));
                 let ty = g.rust(&Type::Named(name.clone()));
                 let _ = writeln!(drops, "#[no_mangle]\npub unsafe extern \"C\" fn {drop}(x: *mut std::ffi::c_void) {{ krait::drop_value::<{ty}>(x) }}");
             }
@@ -155,6 +157,7 @@ struct Gen<'a> {
     files: Vec<File>,
     /// The function that is being written, as a text of C in Rust.
     name: String,
+    serde: bool,
 }
 
 /// How long Rust has what a parameter lends.
@@ -247,7 +250,7 @@ impl Gen<'_> {
     fn rust(&mut self, t: &Type) -> String {
         match t {
             Type::Unit => "()".to_string(),
-            Type::String => "String".to_string(),
+            Type::String => "std::string::String".to_string(),
             Type::Str => "&str".to_string(),
             Type::Array(x, n) => format!("[{}; {n}]", self.rust(x)),
             Type::Tuple(ts) => format!("({},)", ts.iter().map(|t| self.rust(t)).collect::<Vec<_>>().join(", ")),
@@ -256,11 +259,11 @@ impl Gen<'_> {
                 format!("impl Fn({}) -> {}", ps.join(", "), self.rust(r))
             }
             Type::Named(n) => match self.checked.known(t) {
-                Some(Known::Vec(x)) => format!("Vec<{}>", self.rust(&x)),
+                Some(Known::Vec(x)) => format!("std::vec::Vec<{}>", self.rust(&x)),
                 Some(Known::Map(k, x)) => format!("std::collections::HashMap<{}, {}>", self.rust(&k), self.rust(&x)),
                 Some(Known::Set(x)) => format!("std::collections::HashSet<{}>", self.rust(&x)),
-                Some(Known::Maybe(x)) => format!("Option<{}>", self.rust(&x)),
-                Some(Known::Result(x)) => format!("Result<{}, String>", self.rust(&x)),
+                Some(Known::Maybe(x)) => format!("std::option::Option<{}>", self.rust(&x)),
+                Some(Known::Result(x)) => format!("std::result::Result<{}, std::string::String>", self.rust(&x)),
                 None if self.checked.opaque.contains_key(n) => self.declared(n).unwrap_or_default(),
                 None => {
                     self.make(n);
@@ -306,7 +309,17 @@ impl Gen<'_> {
         let checked = self.checked;
         // Whether a value there can be copied is not known of every type.
         let holds = |t: &Type| crate::check::type_contains(t, &checked.structs, &checked.enums, &|t| matches!(t, Type::Named(n) if checked.opaque.contains_key(n)));
-        let derive = if holds(&Type::Named(n.to_string())) { "" } else { "#[derive(Clone, Debug, PartialEq)] " };
+        let this = Type::Named(n.to_string());
+        // serde has nothing for longer arrays.
+        let long = crate::check::type_contains(&this, &checked.structs, &checked.enums, &|t| matches!(t, Type::Array(_, n) if *n > 32));
+        let derive = match (holds(&this), self.serde && !long) {
+            (true, _) => "",
+            (false, true) => "#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)] ",
+            (false, false) => "#[derive(Clone, Debug, PartialEq)] ",
+        };
+        // Its own name is what Rust shows and writes.
+        let own = word(short(n));
+        let named = |kind: &str, derive: &str, body: &str| format!("pub mod of_{id} {{ {derive}pub {kind} {own} {{ {body}}} }}\npub use of_{id}::{own} as T_{id};");
         // A crate has its own, which may have more than the program knows.
         let theirs = self.declared(n);
         let mut out = String::new();
@@ -324,7 +337,7 @@ impl Gen<'_> {
             }
             match &theirs {
                 Some(path) => { let _ = writeln!(out, "pub type T_{id} = {path};"); }
-                None => { let _ = writeln!(out, "{derive}pub struct T_{id} {{ {there}}}"); }
+                None => { let _ = writeln!(out, "{}", named("struct", derive, &there)); }
             }
             let _ = writeln!(
                 out,
@@ -349,14 +362,18 @@ impl Gen<'_> {
                 let _ = write!(take, "{i} => {{ let ({},) = Take::take(&*k.of.{v}); T_{id}::{v}({}) }} ", names.join(", "), names.join(", "));
                 let _ = write!(give, "T_{id}::{v}({}) => K_{id} {{ tag: {i}, of: U_{id} {{ {v}: ManuallyDrop::new(({},).give()) }} }}, ", names.join(", "), names.join(", "));
             }
-            let plain = if variants.iter().all(|(_, p)| p.is_empty()) { "#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] " } else { derive };
+            let plain = match (variants.iter().all(|(_, p)| p.is_empty()), self.serde) {
+                (true, true) => "#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)] ",
+                (true, false) => "#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] ",
+                _ => derive,
+            };
             match &theirs {
                 Some(path) => {
                     let _ = writeln!(out, "pub type T_{id} = {path};");
                     let text = self.theirs.get(n).map_or("", |(_, text)| text);
                     let _ = write!(give, "_ => panic!(\"`{text}` has a variant that the program does not have\"), ");
                 }
-                None => { let _ = writeln!(out, "{plain}pub enum T_{id} {{ {there}}}"); }
+                None => { let _ = writeln!(out, "{}", named("enum", plain, &there)); }
             }
             let _ = writeln!(
                 out,
@@ -552,7 +569,7 @@ impl Gen<'_> {
         self.name_types(&f.ret, file);
         let ret = match self.checked.known(&f.ret) {
             // `?` makes an error with a text of any other.
-            Some(Known::Result(x)) => format!("Result<{}, krait::Error>", self.rust(&x)),
+            Some(Known::Result(x)) => format!("std::result::Result<{}, krait::Error>", self.rust(&x)),
             _ if self.is_same(f) => format!("impl krait::Back<{}>", self.rust(&f.ret)),
             _ => self.rust(&f.ret),
         };
@@ -574,7 +591,8 @@ impl Gen<'_> {
     /// What the type parameters of `f` are in this copy of it, by their names.
     fn types_of(&mut self, f: &FnDecl) -> String {
         let types = f.foreign.as_ref().map_or(&[][..], |x| &x.types);
-        types.iter().map(|(n, t)| format!("type {n} = {}; ", self.rust(t))).collect()
+        // `&T` is what a view of text is, so there `T` is the text.
+        types.iter().map(|(n, t)| format!("type {n} = {}; ", if *t == Type::Str { "str".to_string() } else { self.rust(t) })).collect()
     }
 
     /// The structs, enums and types of Rust in `t`, under the names they have in Krait.
@@ -672,9 +690,12 @@ fn own_name(f: &FnDecl) -> String {
     if method || !of.starts_with(char::is_uppercase) { word(name) } else { format!("{of}_{name}") }
 }
 
+/// How the names of the functions of C begin that Rust calls with a value of Krait.
+pub const RESULT_END: &str = "krait_rust_end_";
+
 /// The function of C that ends a `t` which a function of Krait has returned to Rust.
 pub fn result_end(t: &Type) -> String {
-    format!("krait_rust_end_{}", mangle(&t.to_string()))
+    format!("{RESULT_END}{}", mangle(&t.to_string()))
 }
 
 /// Whether C hands the arguments of `f` over as they are, and gets its result like that.
