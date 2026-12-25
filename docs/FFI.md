@@ -299,8 +299,11 @@ native builds.
 
 ## Using Rust, Python and Node.js libraries
 
-Krait cannot import Rust crates, Python modules or npm packages as native
-Krait modules. There are two supported routes:
+`krait install` installs Rust crates, Python distributions and npm packages for
+in-process calls. `extern rust fn` generates a typed Rust wrapper. Python and
+Node calls exchange JSON with the embedded runtime. The low-level C ABI and
+process interfaces below also work with independently built libraries and runtimes.
+See [installing and calling packages](INTEROP.md#installing-and-calling-packages).
 
 ### Rust (or C++, Zig, Swift, Go) libraries through the C ABI - native
 

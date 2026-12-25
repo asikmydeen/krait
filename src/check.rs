@@ -3709,6 +3709,15 @@ pub fn check(
             }
             validate_type(&f.ret, &f.name, f.span, &mut errors);
             if f.is_extern {
+                if f.rust_path.is_some() {
+                    let scalar = |t: &Type| t.is_numeric() || *t == Type::Bool;
+                    if !f.params.iter().all(|(_, t)| scalar(t)) || !(scalar(&f.ret) || f.ret == Type::Unit) {
+                        errors.push(CheckError { span: f.span, msg: format!(
+                            "extern rust function `{}`: this signature is not supported; use numbers or `bool`, return `()`, or write a C ABI adapter", f.name
+                        ) });
+                    }
+                    continue;
+                }
                 let points_at_extern_struct = |t: &Type| match t {
                     Type::Ref(inner, _) => match &**inner {
                         Type::Named(n) => extern_structs.contains(n),

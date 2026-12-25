@@ -1,11 +1,5 @@
-// Running Node.js from Krait: the code runs in a `node` child process and its
-// standard output is returned as a String.
-// Any npm package that child can import
-// can be used from that code.
-//
-// This is process-level interop; it needs `node` on PATH.
-// Both backends use
-// `sh -c`, so they behave the same.
+// `call` uses packages from `krait install npm` inside native Krait programs.
+// The `run` helpers below start `node` on PATH and return its stdout on both backends.
 
 /// Quotes a string for a POSIX shell (single-quote escaping).
 fn shell_quote(s: str) -> String {
@@ -60,6 +54,7 @@ fn run_file(path: str) -> String {
 
 extern fn krait_node_start() -> i32;
 extern fn krait_node_run(code: CStr) -> Ptr;
+extern fn krait_node_call(package: CStr, member: CStr, json: CStr, out: &mut Ptr) -> i32;
 extern fn krait_node_version() -> Ptr;
 extern fn krait_node_stop() -> i32;
 
@@ -81,6 +76,22 @@ fn embed_run(code: str) -> String {
         return str_new();
     }
     return str_from(ptr_read_str(p));
+}
+
+/// Calls an export of an installed npm package inside the native program, awaiting a Promise.
+/// An empty member calls the module itself or its default export. Arguments are a
+/// JSON array. The result is JSON text, or an error from loading or calling the export.
+fn call(package: str, member: str, args_json: str) -> std::result::Result<String, String> {
+    if str_contains(package, "\0") || str_contains(member, "\0") || str_contains(args_json, "\0") {
+        return std::result::Result::Err(str_from("npm arguments contain a NUL byte"));
+    }
+    let mut p = null_ptr();
+    let ok = krait_node_call(cstr_from(package), cstr_from(member), cstr_from(args_json), &mut p);
+    let text = str_from(ptr_read_str(p));
+    if ok == 0 {
+        return std::result::Result::Err(text);
+    }
+    return std::result::Result::Ok(text);
 }
 
 /// The version of the embedded Node.js runtime.

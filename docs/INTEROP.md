@@ -1,16 +1,17 @@
 # Interop: using other languages from Krait
 
-Krait has no foreign package manager, so interop is done by calling code
-across a C ABI - either a library you link (C, Rust, C++, Zig, Swift, Go,
-Objective-C, ...) or a runtime embedded in the process (Python, Node.js) - or
-by running another runtime as a child process.
+Krait can install a library from PyPI, npm or crates.io and call it inside a
+native executable. The project uses the package manager, dependency resolver
+and build conventions of each ecosystem. The C ABI also supports independently
+built libraries and embedded runtimes.
 
 | Language | In-process | Child process | How |
 |---|---|---|---|
 | C | yes (native) | - | `extern fn` + `--link` / `[link] libs` |
-| C++, Zig, Swift, Go (`//export`), Rust | yes (native) | - | export a C ABI and link, as for C |
-| Python | yes (native): `std::py::embed_*` | yes (both backends): `std::py::run*` | libpython C API, or `python3` via `sh -c` |
-| Node.js | yes (native): `std::node::embed_*` | yes (both backends): `std::node::run*` | C++ shim over Node's embedder API, or `node` via `sh -c` |
+| Rust | `extern rust fn` or a hand-written adapter | - | Cargo library with a C ABI wrapper |
+| C++, Zig, Swift, Go (`//export`) | yes (native) | - | export a C ABI and link, as for C |
+| Python | `std::py::call`, `std::py::embed_*` | `std::py::run*` on both backends | embedded CPython, or a child Python process |
+| Node.js | `std::node::call`, `std::node::embed_*` | `std::node::run*` on both backends | embedded Node/V8, or a child Node process |
 | other languages | via their C API | any runtime with a CLI | same mechanisms |
 
 "Native" means `krait run` or `krait build` (the C backend); both take
@@ -18,6 +19,153 @@ by running another runtime as a child process.
 backends because it is built on `exec`.
 
 A complete guide to plain C interop is in [FFI.md](FFI.md).
+
+## Installing and calling packages
+
+Create a project and install one dependency from each ecosystem.
+
+```sh
+krait new demo
+cd demo
+krait install pypi 'packaging==24.2'
+krait install npm lodash@4.17.21
+krait install rust 'libm@=0.2.15'
+```
+
+Put this program in `src/main.kr` and run `krait run`. The same source works
+with `krait build` and native `krait test`.
+
+```krait
+mod std;
+use std::result::Result;
+
+extern rust fn hypotenuse(x: f64, y: f64) -> f64 = libm::hypot;
+
+fn main() -> Result<(), String> {
+    println(std::py::call("packaging.utils", "canonicalize_name", "[\"My_Package\"]")?);
+    println(std::node::call("lodash", "camelCase", "[\"hello krait\"]")?);
+    println(hypotenuse(3.0, 4.0));
+    Result::Ok(())
+}
+```
+
+```text
+"my-package"
+"helloKrait"
+5.000000
+```
+
+| Source | Project files to commit | Native build and runtime |
+|---|---|---|
+| PyPI | `interop/python/requirements.txt` and any project-local wheels it names | pip installs into `.krait/python`. The compiler asks that interpreter for its headers, shared libpython and module directories. |
+| npm | `interop/npm/package.json`, `package-lock.json` beside it and any project-local package inputs | npm installs under `interop/npm/node_modules`. The compiler builds the bundled C++ shim against the selected libnode. Node resolves packages from the project's npm manifest. |
+| Cargo | `interop/rust/Cargo.toml`, `Cargo.lock`, `krait.rs`, `src/lib.rs` under the same directory, and local crate sources | Cargo builds a static library containing the generated wrappers and any adapters you wrote. The C linker uses the archive and the native libraries reported by rustc. |
+
+`krait install` restores all saved dependencies. `krait install pypi`,
+`krait install npm` and `krait install rust` restore one ecosystem. npm uses
+`npm ci` when a lock is present. Cargo fetches the locked graph, and the
+subsequent native build uses Cargo's frozen mode. pip resolves the recorded
+requirements. For reproducible Python builds, pin transitive versions and
+provide the same wheel set for the target platform.
+
+The generated Cargo manifest uses `interop/rust/krait.rs` as its library
+entry. Keep that entry when adding features or dependencies to the manifest.
+It includes your project adapters from `src/lib.rs` and the wrappers for the
+Rust functions the Krait program calls.
+
+### What crosses the call boundary
+
+- Python and Node take a JSON array of positional arguments. An empty array
+  calls a function with no arguments. The package name, dotted member path
+  and arguments are passed as data. A successful result is serialized JSON.
+  A missing export, raised exception or conversion failure becomes
+  `Result::Err`. State and imported modules persist across calls. JSON values
+  are copied. To keep a foreign object alive, a module can own it and expose
+  functions that operate on it.
+- Python uses the importable module name, which may differ from the PyPI
+  distribution name. A dotted member such as `Class.method` can name a static
+  method. For Python-specific objects, keyword arguments or a binary interface,
+  expose a small Python function that translates them. Coroutine results are
+  awaited on the calling thread, which must have no active asyncio event loop.
+  A Python host loading a Krait shared library must use a matching CPython ABI.
+  Both share the interpreter's cache of imported modules.
+- Node accepts scoped packages and exported subpaths. An empty member calls a
+  callable module or its default export. A dotted member preserves the receiver
+  for method calls. The bridge loads CommonJS and ES modules, including
+  import-only exports and top-level await. It drives Node's event loop until
+  the returned promise settles. A rejection becomes `Err`, as does a pending
+  promise with no remaining event-loop work. Krait calls into this Node runtime
+  one at a time. Background JavaScript work progresses while a call drives the
+  loop. Arguments and results use JavaScript's JSON number precision.
+- Rust bindings take fixed-width numbers and booleans, and may return any
+  of those or unit. Rust checks the named function and its types during the
+  native build. Rust's native ABI is unstable, and a generic function needs
+  a concrete instantiation. Compiling the wrapper alongside the dependency
+  lets rustc select that instantiation while C sees a fixed signature. Krait
+  accepts ordinary Cargo libraries and can rebuild `staticlib` and `cdylib`
+  crates from source. For a crate that ships only a Rust `dylib`, its Cargo
+  library target must also provide an `rlib` before Krait can link it.
+  A library with Rust-specific types, ownership, callbacks or
+  error types can expose a project-owned `extern "C"` function in
+  `interop/rust/src/lib.rs`. Declare it with `extern fn` in Krait. Catch
+  panics in the Rust adapter when a call must recover from one.
+
+For example, an adapter can use a crate's own types internally and expose a
+single boolean to Krait. After `krait install rust chrono@0.4`, add this to
+`interop/rust/src/lib.rs`.
+
+```rust
+#[unsafe(no_mangle)]
+pub extern "C" fn valid_date(year: i32, month: u32, day: u32) -> bool {
+    chrono::NaiveDate::from_ymd_opt(year, month, day).is_some()
+}
+```
+
+```krait
+extern fn valid_date(year: i32, month: u32, day: u32) -> bool;
+
+fn main() {
+    println(valid_date(2024, 2, 29), valid_date(2025, 2, 29));
+}
+```
+
+### Toolchains and deployment
+
+Native package calls run on macOS or Linux. CPython needs venv, pip, matching
+development headers and a shared libpython. Node needs npm, a C++20 compiler,
+the Node headers and a matching shared libnode. A standalone Node executable
+can run JavaScript while lacking those embedding files. On Debian/Ubuntu the
+development packages include `python3-venv`, `python3-dev` and `libnode-dev`.
+On macOS Homebrew provides shared Node and CPython builds. Use
+`KRAIT_NODE_PREFIX` to select a Node installation. Rust needs Cargo, rustc and
+any native prerequisites of the selected crate. Native npm addons and Python
+extensions must match the embedded runtime's ABI.
+
+Keep `.krait/`, `interop/npm/node_modules/` and `interop/rust/target/`
+out of source control. npm or pip may run package installation code, and
+Cargo may run build scripts, with the permissions of the developer or CI job.
+
+An executable can start from a different working directory. Python and Node
+still load the runtime and packages at their configured locations. Restore
+dependencies and rebuild after moving the project or deploying to another
+host. Embedded Python and Node require a dynamically linked host build.
+Rust code is linked into the executable, and crates may add shared system
+dependencies of their own.
+
+As with other externally linked programs, `krait run` relinks so changes to
+libraries take effect. For repeated launches of the same build, use the
+executable from `krait build`.
+
+`krait check` checks Krait declarations and call sites. Cargo validates Rust
+bindings at link preparation time. Python and Node resolve names and check
+arguments at runtime. Package calls are native extern effects, so the interpreter
+reports its usual foreign-function error if it reaches one. The existing
+`run*` helpers below still invoke child runtimes using their own environment.
+
+Krait proofs cover the Krait side of a call. A foreign runtime or native
+extension shares the process and can terminate it, including by explicitly
+exiting. Ordinary Python exceptions and rejected JavaScript promises travel
+back through the `Result` interface.
 
 ## Calling Krait from other languages
 
@@ -107,7 +255,13 @@ files through its caller's memory.
 
 ## Rust libraries (C ABI, native)
 
-Any Rust crate can be used through functions marked `extern "C"`:
+A crate that already exports C symbols can be installed directly. From a
+Krait project, `krait install rust ../path/to/krait/examples/rustlib` installs
+the repository's static-library example. Its existing `extern fn` declarations
+work with `krait run` and `krait build` without manual link flags. Cargo builds
+the dependency from source and Krait links its exports into the program.
+
+To build or link the library independently, expose functions with the C ABI.
 
 ```rust
 // examples/rustlib/src/lib.rs
@@ -138,8 +292,8 @@ krait build examples/native/interop_rust.kr -o /tmp/interop_rust \
 /tmp/interop_rust
 ```
 
-Working example: `examples/rustlib` and `examples/native/interop_rust.kr`,
-tested by `tests/native/rustlib.kr` (output: `42`, `5`, `hello from rust`).
+`examples/native/interop_rust.kr` calls the library. `tests/native/rustlib.kr`
+also checks full-width unsigned values and an extern struct.
 
 The same works for C++ (`extern "C"`), Zig (`export fn`), Swift
 (`@_cdecl`), Go (`//export` with cgo) and Objective-C.
@@ -198,8 +352,10 @@ Notes:
 - Errors in Python are printed as a traceback on stderr (the embedded
   interpreter's stdout is returned as far as it got).
 - This is native-only: the interpreter cannot call these externs.
-- The CPython GIL still applies; do not call `embed_*` from multiple Krait
-  threads without your own locking.
+- When mixing the low-level `embed_*` API and package calls across threads,
+  call `embed_start()` on the main thread before starting workers. The GIL
+  protects individual Python calls. Finalize only after all callers finish.
+  When a Python host loads a Krait shared library, the host owns finalization.
 
 Official reference: [Embedding Python in Another
 Application](https://docs.python.org/3/extending/embedding.html) and the
@@ -423,6 +579,7 @@ to keep going.
 |---|---|
 | C ABI, CStr, Ptr, extern struct, callbacks, `krait bind` | `tests/pass/ffi.kr`, `tests/pass/cstr.kr`, `tests/native/sqlite3.kr`, `tests/native/sqlite_cb.kr`, `tests/native/cstruct.kr` |
 | Rust staticlib | `tests/native/rustlib.kr` (built from `examples/rustlib`) |
+| Package installation, restore, linking and native calls | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py` with local package fixtures |
 | Python in-process | `tests/native/pyembed.kr` |
 | Python child process | `tests/pass/interop_py.kr` |
 | Node.js in-process | `tests/native/nodeembed.kr` (shim in `examples/nodelib`) |

@@ -222,6 +222,37 @@ if command -v c++ >/dev/null 2>&1 && [ -f examples/nodelib/node_shim.cc ] && [ -
 fi
 [ "$NODELIB_OK" -eq 1 ] || skipped+=("embedded Node.js (Homebrew node headers)")
 
+# Each package is a local fixture, so these cover install and restore offline.
+if command -v python3 >/dev/null 2>&1 && command -v cc >/dev/null 2>&1; then
+    for manager in pypi npm rust; do
+        case "$manager" in
+            pypi)
+                if ! python3 -c 'import ensurepip, pathlib, sysconfig; assert (pathlib.Path(sysconfig.get_path("include")) / "Python.h").is_file()' 2>/dev/null; then
+                    skipped+=("PyPI packages (venv and Python headers)")
+                    continue
+                fi ;;
+            npm)
+                if ! command -v npm >/dev/null 2>&1 || ! command -v c++ >/dev/null 2>&1 || {
+                    [ "$NODELIB_OK" -eq 0 ] && [ ! -f "${KRAIT_NODE_PREFIX:-/usr}/include/node/node.h" ] &&
+                    [ ! -f /usr/local/opt/node/include/node/node.h ]; }; then
+                    skipped+=("npm packages (npm and libnode development files)")
+                    continue
+                fi ;;
+            rust)
+                if ! command -v cargo >/dev/null 2>&1; then
+                    skipped+=("Cargo packages (cargo)")
+                    continue
+                fi ;;
+        esac
+        total=$((total + 1))
+        if ! python3 -B "tests/${manager}_packages.py" "$BIN" >"$TMP/packages.log" 2>&1; then
+            echo "FAIL (install and call $manager packages)"
+            cat "$TMP/packages.log"
+            fail=$((fail + 1))
+        fi
+    done
+fi
+
 # Native-only programs (e.g. real C libraries with opaque handles): built and
 # run with the C backend, compared against a recorded .out file, and the
 # interpreter must reject them cleanly.

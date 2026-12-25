@@ -1,4 +1,6 @@
 target/
+.krait/
+interop/npm/node_modules/
 research/
 __pycache__/
 examples/nodelib/*.a

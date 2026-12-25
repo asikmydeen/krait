@@ -12,7 +12,7 @@ from pathlib import Path
 
 KRAIT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/krait")
 ROOT = Path(__file__).resolve().parent.parent
-TOPICS = ["vec", "string", "map", "set", "io", "ffi", "lib", "contracts", "gpu", "compute"]
+TOPICS = ["vec", "string", "map", "set", "io", "ffi", "lib", "packages", "contracts", "gpu", "compute"]
 DIVIDES = "fn div(a: i64, b: i64) -> i64 { a / b }\nfn main() { println(div(7, arg_count())); }\n"
 ARGS = "fn main() -> i64 { for i in 1..arg_count() { println(arg(i)); } 3 }\n"
 failures = []
@@ -125,6 +125,32 @@ def main():
     refused(["doc", f, "-o", "x"], "unknown flag `-o`; did you mean `--out`?")
     refused(["fmt", f, "--check"], "unknown flag `--check`; `krait fmt` takes --write")
     refused(["new", "--bare"], "unknown flag `--bare`; `krait new` takes none")
+    refused(["install", "other", "lib"], "unknown package source `other`; use npm, pypi or rust")
+    refused(["install", "npm", "--global"], "unknown flag `--global`; `krait install` takes none")
+    refused(["install", "rust", "one", "two"], "expected `krait install [npm|pypi|rust [PACKAGE]]`; install one package per command")
+    expect("package usage", True, "krait guide packages" in krait("install", "--help")[1])
+    expect("help install", krait("install", "--help"), krait("help", "install"))
+    for module, manager in (("py", "pypi"), ("node", "npm")):
+        Path("foreign.kr").write_text(f'mod std;\nfn main() {{ std::{module}::call("missing", "f", "[]"); }}\n')
+        status, out, err = krait("run", "--json", "foreign.kr")
+        expect("missing project " + manager, (1, True), (status, f"krait install {manager} PACKAGE" in out + err))
+    rust = "extern rust fn positive(x: i32) -> bool = demo::positive;\n"
+    Path("foreign.kr").write_text(rust + "fn main() { println(positive(1)); }\n")
+    formatted = krait("fmt", "foreign.kr")[1]
+    Path("formatted.kr").write_text(formatted)
+    expect("format Rust import", (True, formatted), (rust in formatted, krait("fmt", "formatted.kr")[1]))
+    expect("check Rust import without Cargo", 0, krait("check", "foreign.kr")[0])
+    expect("audit names the Rust function", True, "demo::positive" in krait("audit", "foreign.kr")[1])
+    status, _, err = krait("run", "--interp", "foreign.kr")
+    expect("interpreter names the Rust function", (2, True), (status, "demo::positive" in err))
+    expect("build Rust import without Cargo project", True, "krait install rust CRATE" in krait("build", "foreign.kr")[2])
+    Path("foreign.kr").write_text("mod std;\n" + rust + 'fn answer() -> i64 { 42 }\n'
+                                  + 'fn test_foreign() { std::node::call("x", "", "[]"); }\n'
+                                  + 'fn main() { println(positive(1)); }\n')
+    expect("only the library exports need linking", 0, krait("build", "foreign.kr", "--lib", "--opt-level", "0")[0])
+    Path("ordinary.kr").write_text('mod std;\nfn main() { println(42); }\n')
+    expect("unused native imports at O0", 0, krait("build", "ordinary.kr", "--opt-level", "0")[0])
+    expect("unused native imports on cached run at O0", (0, "42\n", ""), krait("run", "ordinary.kr", "--cc-flags", "-O0"))
     # Flags that did nothing, files that nobody looked at.
     refused(["build", f, "--strict-exports"], "`--strict-exports` does nothing without `--lib`; add `--lib`")
     refused(["check", f, "--max-checks", "1"], "`--max-checks` does nothing without `--watch`; add `--watch`")

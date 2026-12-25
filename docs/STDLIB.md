@@ -318,6 +318,14 @@ fn main() {
 
 ## `std::py` and `std::node`
 
+Use `std::py::call(module: str, function: str, args: str)` and
+`std::node::call(package: str, member: str, args_json: str)` for packages
+installed with `krait install`. Both run in the native program, take a JSON array
+of positional arguments and return `Result<String, String>`. `Ok` contains a
+JSON value, including quotes for a string. `Err` carries an import, call or
+conversion error. The process keeps module state between calls. See
+[package examples and runtime requirements](INTEROP.md#installing-and-calling-packages).
+
 Process-level bridges to Python and Node.js: the code runs in a child process
 and its stdout is returned. Both modules need the corresponding runtime on
 `PATH` and work identically in the interpreter and the C backend.

@@ -38,6 +38,7 @@ krait/
     export.rs           shared library, C header and Python module (`--lib`)
     cache.rs            compiled programs kept for `krait run`
     cc.rs               finds the C compiler, or says what to install
+    packages/           npm, pip and Cargo installation, native link inputs and Rust wrappers
     audit.rs            reads the generated C: where it may stop, what effects it has
     laws.rs laws/       named project laws (`krait laws`)
     agent.rs            queries and edits of typed functions (`krait agent`)
@@ -67,6 +68,7 @@ krait/
     main/               a `main` that returns a `Result`
     modules/            multi-file module test
     packages/           two-package path-dependency workspace
+    *_packages.py       offline PyPI wheel, npm module and Cargo crate integration tests
     policies/           programs for what `check`, `contracts` and `audit` report
     library/            shared libraries, called from C and from Python
     recursion/ gpu/     recursion with `--parallel` and with `--gpu`, each with a fuzzer

@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Install, restore, and call a Python wheel from native Krait without a registry."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+
+KRAIT = Path(sys.argv[1] if len(sys.argv) > 1 else 'target/release/krait').resolve()
+PROGRAM = '''mod std;
+use std::result::Result;
+
+fn test_python_package() {
+    let value = std::py::call("krait_py_sample", "Pair.sum", "[15,27]");
+    match value {
+        Result::Ok(s) => assert(s == "42", "wrong sum"),
+        Result::Err(e) => assert(false, e),
+    }
+}
+
+fn main() -> Result<(), String> {
+    let worker = spawn(test_python_package);
+    test_python_package();
+    join(worker);
+    assert(std::py::call("os", "getpid", "[]")? == int_to_str(process_id()), "Python must run in process");
+    println(std::py::call("krait_py_sample", "state", "[]")?);
+    println(std::py::call("krait_py_sample", "state", "[]")?);
+    println(std::py::call("krait_py_sample", "later", "[3]")?);
+    println(std::py::call("builtins", "print", "[1]")?);
+    println(std::py::call("krait_py_sample", "echo", "[{\\"text\\":\\"é';$x\\",\\"items\\":[null,true,1]}]")?);
+    match std::py::call("krait_py_sample", "stop", "[]") {
+        Result::Err(e) => println(e), Result::Ok(_) => println("missing exception")
+    }
+    match std::py::call("krait_py_sample", "echo", "{}") {
+        Result::Err(e) => println(e), Result::Ok(_) => println("missing argument error")
+    }
+    match std::py::call("krait_py_sample", "echo", "[NaN]") {
+        Result::Err(e) => println(e), Result::Ok(_) => println("missing JSON error")
+    }
+    println(std::py::embed_run("print('shared runtime')").trim());
+    Result::Ok(())
+}
+'''
+EXPECTED = '''1
+2
+9
+1
+null
+{"text":"\\u00e9';$x","items":[null,true,1]}
+SystemExit: stop
+TypeError: Python arguments must be a JSON array
+ValueError: invalid JSON number: NaN
+shared runtime
+'''
+
+
+def wheel(directory):
+    name = 'krait_py_sample'
+    dist = name + '-1.0.dist-info/'
+    files = {
+        name + '.py': '''count = 0
+class Pair:
+    @staticmethod
+    def sum(a, b): return a + b
+def state():
+    global count
+    count += 1
+    return count
+def echo(value): return value
+async def later(n):
+    import asyncio
+    await asyncio.sleep(0)
+    return n * n
+def stop(): raise SystemExit("stop")
+''',
+        dist + 'METADATA': 'Metadata-Version: 2.1\nName: krait-py-sample\nVersion: 1.0\n',
+        dist + 'WHEEL': 'Wheel-Version: 1.0\nGenerator: krait\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
+    }
+    filename = directory / (name + '-1.0-py3-none-any.whl')
+    with zipfile.ZipFile(filename, 'w') as archive:
+        for path, data in files.items():
+            archive.writestr(path, data)
+        archive.writestr(dist + 'RECORD', ''.join(p + ',,\n' for p in [*files, dist + 'RECORD']))
+    return filename
+
+
+with tempfile.TemporaryDirectory(prefix='krait python packages ') as tmp:
+    root = Path(tmp).resolve()
+    (root / 'src').mkdir()
+    (root / 'vendor wheels').mkdir()
+    local = wheel(root / 'vendor wheels')
+    (root / 'krait.toml').write_text('[package]\nname = "app"\nentry = "src/main.kr"\n')
+    (root / 'src/main.kr').write_text(PROGRAM)
+    env = dict(os.environ, PIP_NO_INDEX='1', PIP_FIND_LINKS=local.parent.as_uri(), PIP_CONFIG_FILE=os.devnull)
+
+    def krait(*args, ok=True, cwd=root):
+        proc = subprocess.run([KRAIT, *args], cwd=cwd, env=env, text=True, capture_output=True, timeout=90)
+        assert (proc.returncode == 0) == ok, (args, proc.returncode, proc.stdout, proc.stderr)
+        return proc
+
+    krait('install', 'pypi', os.path.relpath(local, root / 'src'), cwd=root / 'src')
+    requirements = root / 'interop/python/requirements.txt'
+    assert requirements.read_text().splitlines() == ['./vendor wheels/' + local.name]
+    requirements.write_text('# project requirements\n' + requirements.read_text())
+    krait('install', 'pypi', 'krait-py-sample==1.0')
+    assert requirements.read_text() == '# project requirements\nkrait-py-sample==1.0\n'
+    krait('install', 'pypi', 'krait-py-sample==1.0')
+    initial = requirements.read_bytes()
+    krait('install', 'pypi', 'krait-py-sample==2.0', ok=False)
+    assert requirements.read_bytes() == initial
+    shutil.rmtree(root / '.krait/python')
+    krait('install', 'pypi')
+    assert krait('run').stdout == EXPECTED
+    krait('test')
+    krait('build', '-o', str(root / 'app'))
+    app = subprocess.run([root / 'app'], cwd=root.parent, capture_output=True, text=True, timeout=30)
+    assert (app.returncode, app.stdout) == (0, EXPECTED), (app.stdout, app.stderr)
+    interp = krait('run', '--interp', ok=False)
+    assert interp.returncode == 2 and 'extern' in interp.stderr, interp
+
+print('PyPI package install, restore, native calls and errors passed')

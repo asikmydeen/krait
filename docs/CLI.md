@@ -14,6 +14,7 @@ krait agent symbols FILE                inspect editable symbols
 krait lock [FILE] [--verify]            generate or verify an offline input manifest
 
 krait new <dir>                       create a package (krait.toml + src/main.kr)
+krait install [npm|pypi|rust [PACKAGE]]   add one dependency or restore existing ones
 krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]
                   [<argument>...] [-- <argument>...]
 krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
@@ -50,8 +51,23 @@ then `KRAIT_PATH`, then the standard library built into `krait`.
 
 `krait guide` prints the language on one page ([AGENT.md](AGENT.md)), and
 `krait guide TOPIC...` the pages in [guide](guide): `vec`, `string`, `map`, `set`, `io`, `ffi`
-(calling C), `lib` (a library for C and Python), `contracts`, `gpu` and `compute`. It lists
+(calling C), `lib` (a library for C and Python), `packages`, `contracts`, `gpu` and `compute`. It lists
 them when there is no such topic.
+
+### Installing foreign packages
+
+`krait install npm lodash@4.17.21`, `krait install pypi 'packaging==24.2'` and
+`krait install rust 'libm@=0.2.15'` invoke npm, pip and Cargo in the project.
+`python` and `python-pypi` also select PyPI, `node` and `nodejs` select npm, and
+`cargo` selects Rust. Each command takes one package spec. Local npm directories
+or tarballs, wheels and Cargo library directories are resolved from the caller's directory.
+Use `./dir` or `../dir` for a local directory.
+
+The nearest `krait.toml` determines the project. For a standalone source, install
+beside its entry file. `krait install` restores every ecosystem recorded under
+`interop/`. Supply just an ecosystem, as in `krait install npm`, to restore one.
+Native `run`, `build` and `test` select the link inputs. Source checking and formatting
+work without the foreign SDKs. See [setup and package calls](INTEROP.md#installing-and-calling-packages).
 
 ## Flags
 
@@ -365,6 +381,8 @@ positions with characters counted as chars.
 |---|---|---|
 | `CC` | `build`, `run`, `test`, `bind`, `compute`, `lock` | the C compiler (default `cc`): the name or path of one program, without flags. Flags go in `--cc-flags`; with some in `CC`, `build` fails and `run` interprets, and both say so. When there is no C compiler, the message says how to install one on this system |
 | `KRAIT_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
+| `KRAIT_NODE_PREFIX` | npm installation and native package builds | Node installation containing the matching executable, headers and shared library |
+| `CXX` | native npm package builds | C++20 compiler for the Node adapter, default `c++` |
 | `KRAIT_THREADS` | `build --parallel` | number of worker threads (clamped to 1..=64) |
 | `KRAIT_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked`. It is asked about claims that are open without it, for up to 3 seconds each |
 

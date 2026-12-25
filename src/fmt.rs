@@ -525,7 +525,9 @@ impl Formatter {
         } else {
             params.join(", ")
         };
-        let head = if f.is_extern {
+        let head = if let Some(path) = &f.rust_path {
+            format!("extern rust fn {}({}){} = {};", f.name, params, ret, path)
+        } else if f.is_extern {
             format!("extern fn {}{}({}){};", f.name, generics, params, ret)
         } else {
             format!("fn {}{}({}){}", f.name, generics, params, ret)

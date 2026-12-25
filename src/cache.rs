@@ -33,14 +33,6 @@ fn root() -> Option<PathBuf> {
     Some(if cfg!(target_os = "macos") { home.join("Library/Caches/krait") } else { home.join(".cache/krait") })
 }
 
-fn private_dir(path: &Path) -> std::io::Result<()> {
-    let mut b = std::fs::DirBuilder::new();
-    b.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-    b.create(path)
-}
-
 fn modified(path: &Path) -> SystemTime {
     std::fs::metadata(path).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH)
 }
@@ -86,7 +78,7 @@ pub fn executable(b: &Build) -> Result<PathBuf, String> {
     let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let work = root.join(format!("tmp-{}-{}", std::process::id(), nanos));
     let denied = |e: std::io::Error| format!("cannot write the cache in {}: {} (KRAIT_CACHE sets another place)", root.display(), e);
-    private_dir(&work).map_err(denied)?;
+    crate::private_dir(&work, true).map_err(denied)?;
     let c_path = work.join("program.c");
     if let Err(e) = std::fs::write(&c_path, &source) {
         let _ = std::fs::remove_dir_all(&work);
@@ -98,6 +90,7 @@ pub fn executable(b: &Build) -> Result<PathBuf, String> {
         .arg(&built)
         .arg(&c_path)
         .arg("-pthread")
+        .args(crate::cc::unused_sections(cfg!(target_os = "linux"), "2", b.cc_flags.iter().map(String::as_str)))
         .args(&b.cc_flags)
         .args(b.links.iter().map(|l| format!("-l{}", l)))
         // After everything that may need it: on Linux the order counts.

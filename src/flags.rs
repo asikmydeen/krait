@@ -52,6 +52,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "doc", flags: &[], values: &[("--out", "<dir>")], files: 1 },
     Command { name: "bind", flags: &[], values: &[("--only", "<a,b>"), ("--out", "<file.kr>"), CC_FLAGS], files: 1 },
     Command { name: "new", flags: &[], values: &[], files: 1 },
+    Command { name: "install", flags: &[], values: &[], files: 2 },
     Command { name: "guide", flags: &[], values: &[], files: crate::guide::COUNT },
     // Editors name the way they talk to a server; there is only this one.
     Command { name: "lsp", flags: &["--stdio"], values: &[], files: 0 },
@@ -145,6 +146,7 @@ pub fn read(name: &str, args: &[String]) -> Result<Line, String> {
     if let Some(more) = line.files.get(takes.files) {
         return Err(match takes.files {
             0 => format!("`krait {}` takes no arguments, but was given `{}`; leave it out", name, more),
+            _ if name == "install" => "expected `krait install [npm|pypi|rust [PACKAGE]]`; install one package per command".into(),
             _ => format!("`krait {}` takes one file, and `{}` is another; run it once for each", name, more),
         });
     }

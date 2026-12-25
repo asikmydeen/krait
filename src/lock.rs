@@ -167,6 +167,12 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
     let compiler = tool("krait", &exe)?;
     let driver = tool(&cc, &crate::cc::compiler()?)?;
     let mut extras = BTreeSet::new();
+    for &(manager, name) in crate::packages::INPUTS {
+        let input = base.join(name);
+        if input.try_exists().map_err(|e| format!("{}: {e}", input.display()))? {
+            files.push(("package", manager, input));
+        }
+    }
     for (kind, name, file) in files {
         let bytes = read(&file)?;
         extras.insert(format!(

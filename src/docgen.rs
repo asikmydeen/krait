@@ -188,7 +188,9 @@ pub fn fn_sig(f: &FnDecl) -> String {
     if f.ret != Type::Unit {
         s.push_str(&format!(" -> {}", f.ret));
     }
-    if f.is_extern {
+    if let Some(path) = &f.rust_path {
+        s = format!("extern rust {s} = {path}");
+    } else if f.is_extern {
         s = format!("extern {}", s);
     }
     s

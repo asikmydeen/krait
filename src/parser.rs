@@ -174,9 +174,13 @@ impl Parser {
             }
             Tok::Extern => {
                 self.bump();
+                if matches!(self.peek(), Tok::Ident(s) if s == "rust") {
+                    self.bump();
+                    return Ok(Item::Fn(self.parse_extern_fn(true)?));
+                }
                 match self.peek() {
                     Tok::Struct => Ok(Item::Struct(self.parse_struct_after_keyword(true)?)),
-                    Tok::Fn => Ok(Item::Fn(self.parse_extern_fn()?)),
+                    Tok::Fn => Ok(Item::Fn(self.parse_extern_fn(false)?)),
                     other => Err(ParseError {
                         span: self.peek_span(),
                         msg: format!("expected `fn` or `struct` after `extern`, found {}", other.describe()),
@@ -427,7 +431,7 @@ impl Parser {
     }
 
     /// `extern fn name(params) -> ret;` - a declaration with no body.
-    fn parse_extern_fn(&mut self) -> PResult<FnDecl> {
+    fn parse_extern_fn(&mut self, rust: bool) -> PResult<FnDecl> {
         let span = self.expect(Tok::Fn)?.span;
         let (name, _) = self.expect_ident()?;
         self.expect(Tok::LParen)?;
@@ -440,11 +444,23 @@ impl Parser {
         }
         self.expect(Tok::RParen)?;
         let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
+        let rust_path = if rust {
+            self.expect(Tok::Eq)?;
+            let path = self.parse_path()?;
+            if path.len() < 2 {
+                return Err(ParseError { span, msg: "expected a Rust path beginning with the crate name".into() });
+            }
+            Some(path.join("::"))
+        } else {
+            None
+        };
+        let symbol = rust_path.as_ref().map_or_else(|| name.clone(), |p| crate::packages::bindings::symbol(p, &params, &ret));
         self.expect(Tok::Semi)?;
         Ok(FnDecl {
             name: name.clone(),
             doc: std::mem::take(&mut self.pending_docs),
-            c_symbol: Some(name),
+            c_symbol: Some(symbol),
+            rust_path,
             is_extern: true,
             type_params: Vec::new(),
             params,
@@ -536,6 +552,7 @@ impl Parser {
             name,
             doc: std::mem::take(&mut self.pending_docs),
             c_symbol: None,
+            rust_path: None,
             is_extern: false,
             type_params,
             params,

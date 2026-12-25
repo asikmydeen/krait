@@ -3,6 +3,16 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+/// At -O0 GCC emits unused static functions, including every bundled std
+/// wrapper. Discard their sections on ELF so only live externs need a library.
+pub fn unused_sections<'a>(linux: bool, level: &'a str, flags: impl Iterator<Item = &'a str>) -> &'static [&'static str] {
+    if linux && flags.filter_map(|s| s.strip_prefix("-O")).last().unwrap_or(level) == "0" {
+        &["-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections"]
+    } else {
+        &[]
+    }
+}
+
 /// Whether `path` can be run. A shell skips the files on the PATH that cannot.
 fn runs(path: &Path) -> bool {
     #[cfg(unix)]

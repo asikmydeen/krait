@@ -522,6 +522,8 @@ pub struct FnDecl {
     pub doc: Vec<String>,
     /// For `extern fn`: the C symbol to call (no body is generated).
     pub c_symbol: Option<String>,
+    /// A Rust item for which the native build generates a C ABI wrapper.
+    pub rust_path: Option<String>,
     pub is_extern: bool,
     /// Type parameters with their trait bounds: `fn f<T: Show, U>`.
     pub type_params: Vec<(String, Vec<String>)>,

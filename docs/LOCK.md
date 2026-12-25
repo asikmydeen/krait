@@ -55,6 +55,12 @@ The lock is UTF-8 JSON with schema `krait.lock.v1`.
   tests. These source signatures precede type checking and ABI filtering.
   Use the generated header for the actual exported ABI. `artifacts` records
   explicit adapter, tool and native file hashes sorted by kind, name and file.
+- Project files managed by `krait install` also appear in `artifacts` under
+  `kind: package`. These cover npm's manifest and lock, Python's requirements,
+  and the Cargo manifest, lock and adapter entry files. Use `--native` for
+  additional Rust sources, wheels, local dependencies or compiled libraries
+  whose bytes you need to pin. Restoring a Python requirements file can resolve
+  different transitive versions unless you pin them as well.
 - `version`, `compiler`, `host`, `target`, `cc` and `cc_flags` identify the
   build inputs. Krait hashes its own executable and the local `CC` driver
   (default `cc` on PATH). A rebuilt compiler can require regeneration even

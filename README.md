@@ -97,8 +97,9 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
   `krait check --watch`, `krait new`.
 - **C interop**: `extern fn`, `extern struct`, `CStr`, `Ptr`, callbacks,
   `[link] libs` / `--link`, `--target`/`--static`; sqlite3 bound and run.
-  Rust libraries work through the C ABI (staticlib), and Python/Node.js are
-  runnable as child processes via `std::py` / `std::node`.
+  `krait install pypi|npm|rust PACKAGE` adds existing libraries to a project.
+  Python and Node.js calls run in embedded runtimes. `extern rust fn` binds
+  Rust functions through a generated C ABI wrapper. See [package examples](docs/guide/packages.md).
 - **Targets**: macOS and Linux, on ARM and x86-64. The tests run on macOS on ARM and on
   Linux on x86-64. On Windows there is only the interpreter.
 - **Real programs**: a JSON API over HTTP with SQLite, a gzip decompressor and statistics

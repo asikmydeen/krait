@@ -3,7 +3,7 @@
 Krait looks like Rust. Here is what differs, and the library with exact signatures. Rust that
 does not exist here gets an error that says what to write. `krait guide TOPIC` has more on
 `vec`, `string`, `map`, `set`, `io`, `ffi` (call C), `lib` (be called from C and Python),
-`contracts`, `gpu` and `compute`.
+`packages` (Python, Node.js and Rust), `contracts`, `gpu` and `compute`.
 
 ```krait
 // Counts the numbers on stdin, several on a line, and prints them in order.

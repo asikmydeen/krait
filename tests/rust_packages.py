@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Install and link an ordinary Cargo library without using the network."""
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+KRAIT = str(Path(sys.argv[1] if len(sys.argv) > 1 else "target/release/krait").resolve())
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run(cwd, *args, success=True):
+    result = subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=120,
+                            env={**os.environ, "CARGO_NET_OFFLINE": "true"})
+    if success != (result.returncode == 0):
+        raise AssertionError(f"{args!r} returned {result.returncode}\n{result.stdout}{result.stderr}")
+    return result
+
+
+def test(tmp):
+    dep = tmp / "math crate"
+    (dep / "src").mkdir(parents=True)
+    (dep / "Cargo.toml").write_text('[package]\nname = "test-math"\nversion = "1.0.0"\nedition = "2021"\n')
+    lib = dep / "src/lib.rs"
+    lib.write_text("pub mod calc { pub fn twice(n: i64) -> i64 { n * 2 } }\n"
+                   "pub fn identical<T>(x: T) -> T { x }\n")
+    app = tmp / "with rust"
+    run(tmp, KRAIT, "new", str(app))
+    src = app / "src"
+    # Install from a subdirectory. Local paths are relative to that caller.
+    spec = os.path.relpath(dep, src)
+    run(src, KRAIT, "install", "rust", spec)
+    bridge = app / "interop/rust"
+    manifest, lock = bridge / "Cargo.toml", bridge / "Cargo.lock"
+    assert "test-math" in manifest.read_text() and "test-math" in lock.read_text()
+    adapter = bridge / "src/lib.rs"
+    adapter.write_text('#[no_mangle]\npub extern "C" fn user_answer() -> i64 { test_math::calc::twice(21) }\n')
+    saved = [p.read_bytes() for p in [manifest, lock, adapter]]
+    run(src, KRAIT, "install", "rust", spec)
+    run(src, KRAIT, "install", "rust")
+    run(src, KRAIT, "install", "rust", "missing-krait-fixture@=0.0.1", success=False)
+    assert [p.read_bytes() for p in [manifest, lock, adapter]] == saved
+
+    bindings = (
+        "extern rust fn twice(n: i64) -> i64 = test_math::calc::twice;\n"
+        "extern rust fn identity(n: bool) -> bool = test_math::identical;\n"
+        "extern fn user_answer() -> i64;\n"
+    )
+    (src / "main.kr").write_text(bindings + 'fn main() { println(twice(10), identity(true), user_answer()); }\n'
+                                + 'fn test_rust() { assert(twice(21) == user_answer(), "twice"); }\n')
+    exe = tmp / "from rust"
+    want = "20 true 42\n"
+    assert run(tmp, KRAIT, "run", str(src / "main.kr")).stdout == want
+    assert "1 test(s), 0 failed" in run(app, KRAIT, "test").stdout
+    run(app, KRAIT, "build", "-o", str(exe))
+    assert run(tmp, str(exe)).stdout == want
+    library = src / "library.kr"
+    # Builtin names like min are qualified internally. Library roots are the
+    # actual exports, so neither the entry nor a test requires its foreign runtime.
+    library.write_text("mod std;\nextern fn user_answer() -> i64;\nfn min() -> i64 { user_answer() }\n"
+                       "extern rust fn unused() -> i64 = missing::unused;\nfn main() { println(unused()); }\n"
+                       'fn test_unused() { let r = std::py::call("unused", "unused", "[]"); }\n')
+    run(app, KRAIT, "build", "--lib", str(library), "-o", str(tmp / "answers"))
+    assert run(tmp, sys.executable, "-B", "-c", "import answers; print(answers.min())").stdout == "42\n"
+    interpreted = run(app, KRAIT, "run", "--interp", success=False)
+    assert interpreted.returncode == 2
+
+    # Cargo sees changed dependencies on a later native run. Entries with
+    # different bindings can also build and link against the same Cargo project.
+    lib.write_text(lib.read_text().replace("n * 2", "n * 3"))
+    second = src / "second.kr"
+    second.write_text("extern rust fn id(n: u64) -> u64 = test_math::identical;\n"
+                      "fn main() { println(id(17)); }\n")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        one = pool.submit(run, app, KRAIT, "run")
+        two = pool.submit(run, app, KRAIT, "run", str(second))
+        assert one.result().stdout == "30 true 63\n"
+        assert two.result().stdout == "17\n"
+
+    wrong = src / "wrong.kr"
+    wrong.write_text("extern rust fn missing(n: i64) -> i64 = test_math::unknown;\n"
+                     "fn main() { println(missing(1)); }\n")
+    error = run(app, KRAIT, "build", str(wrong), success=False)
+    assert "unknown" in error.stderr and "cargo rustc" in error.stderr
+
+
+def existing_exports(tmp):
+    app = tmp / "rust exports"
+    run(tmp, KRAIT, "new", str(app))
+    run(app, KRAIT, "install", "rust", str(ROOT / "examples/rustlib"))
+    # Default Cargo libraries can also publish C symbols without requesting a staticlib.
+    dep = tmp / "c exports"
+    (dep / "src").mkdir(parents=True)
+    (dep / "Cargo.toml").write_text('[package]\nname = "exports"\nversion = "1.0.0"\nedition = "2021"\n')
+    (dep / "src/lib.rs").write_text('#[no_mangle] pub extern "C" fn c_answer() -> i64 { 42 }\n')
+    run(app, KRAIT, "install", "rust", str(dep))
+    main = app / "src/main.kr"
+    fixture = (ROOT / "tests/native/rustlib.kr").read_text()
+    main.write_text("extern fn c_answer() -> i64;\n" + fixture.replace("fn main() {", "fn main() { println(c_answer());"))
+    assert run(app, KRAIT, "run").stdout == "42\n" + (ROOT / "tests/native/rustlib.out").read_text()
+    main.write_text("extern rust fn add(a:i64,b:i64)->i64 = krait_rustlib::krait_rust_add;\n"
+                    "fn main() { println(add(5, 6)); }\n")
+    assert run(app, KRAIT, "run").stdout == "11\n"
+    editable = tmp / "editable staticlib"
+    (editable / "src").mkdir(parents=True)
+    fixture = ROOT / "examples/rustlib"
+    (editable / "Cargo.toml").write_bytes((fixture / "Cargo.toml").read_bytes())
+    lib = editable / "src/lib.rs"
+    lib.write_bytes((fixture / "src/lib.rs").read_bytes())
+    run(app, KRAIT, "install", "rust", str(editable))
+    assert run(app, KRAIT, "run").stdout == "11\n"
+    lib.write_text(lib.read_text().replace("a + b", "a + b + 1"))
+    assert run(app, KRAIT, "run").stdout == "12\n"
+
+    package = dep / "Cargo.toml"
+    ordinary = package.read_text()
+    main.write_text("extern rust fn typed()->i64 = exports::c_answer;\nextern fn c_answer()->i64;\n"
+                    "fn main() { println(typed(), c_answer()); }\n")
+    package.write_text(ordinary + '\n[lib]\ncrate-type = ["cdylib"]\n')
+    assert run(app, KRAIT, "run").stdout == "42 42\n"
+    package.write_text(ordinary + '\n[lib]\ncrate-type = ["dylib"]\n')
+    failure = run(app, KRAIT, "run", success=False)
+    assert 'add "rlib" to the dependency' in failure.stderr
+    # An unused dylib-only installation must not block other C exports.
+    main.write_text("extern fn krait_rust_add(a:i64,b:i64)->i64;\nfn main() { println(krait_rust_add(1, 2)); }\n")
+    assert run(app, KRAIT, "run").stdout == "4\n"
+
+    binary = tmp / "binary only"
+    (binary / "src").mkdir(parents=True)
+    (binary / "Cargo.toml").write_text('[package]\nname = "only-bin"\nversion = "1.0.0"\nedition = "2021"\n')
+    (binary / "src/main.rs").write_text("fn main() {}\n")
+    saved = [(app / "interop/rust" / name).read_bytes() for name in ["Cargo.toml", "Cargo.lock"]]
+    failed = run(app, KRAIT, "install", "rust", str(binary), success=False)
+    assert "only-bin" in failed.stderr and "no library target" in failed.stderr
+    assert [(app / "interop/rust" / name).read_bytes() for name in ["Cargo.toml", "Cargo.lock"]] == saved
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="krait rust packages ") as tmp:
+        os.environ["CARGO_HOME"] = str(Path(tmp) / "cargo-home")
+        os.environ["KRAIT_CACHE"] = str(Path(tmp) / "krait-cache")
+        test(Path(tmp))
+        existing_exports(Path(tmp))
+    print("Cargo package interop passed")

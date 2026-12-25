@@ -329,6 +329,41 @@ fn is_written(name: &str) -> bool {
     name.starts_with("krait_f_") || name.starts_with("krait_clo_")
 }
 
+/// Function pointer targets grow as each newly reachable body is inspected.
+fn reachable(ids: &HashMap<String, usize>, names: &[String], nodes: &[Node], roots: &[String])
+    -> (BTreeSet<usize>, Vec<BTreeSet<usize>>)
+{
+    let mut live: BTreeSet<_> = roots.iter().filter_map(|r| ids.get(r)).copied().collect();
+    loop {
+        let next = edges(ids, names, nodes, &live);
+        let before = live.len();
+        let mut todo: Vec<_> = live.iter().copied().collect();
+        while let Some(n) = todo.pop() {
+            for &callee in &next[n] {
+                if live.insert(callee) { todo.push(callee); }
+            }
+        }
+        if live.len() == before {
+            return (live, next);
+        }
+    }
+}
+
+/// Extern symbols a native executable, test driver or library export can use.
+/// Merely loading the bundled `std` declares both runtimes.
+pub fn native_imports(program: &Program, c: &str, roots: &[String]) -> BTreeSet<String> {
+    let mut symbols = HashMap::new();
+    for item in &program.items {
+        let Item::Fn(f) = item else { continue };
+        if let Some(symbol) = &f.c_symbol {
+            symbols.insert(crate::codegen_c::extern_name(&f.name), symbol.clone());
+        }
+    }
+    let (ids, names, nodes) = read_nodes(&tokens(c), &symbols);
+    let (live, _) = reachable(&ids, &names, &nodes, roots);
+    live.iter().flat_map(|n| &nodes[*n].outside).filter_map(|s| symbols.get(s).cloned()).collect()
+}
+
 /// `c` is the C generated for `program`, with every check that was not proved
 /// unnecessary; `reports` says which contracts were proved.
 pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
@@ -344,7 +379,8 @@ pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
     for item in &program.items {
         match item {
             Item::Fn(f) if f.is_extern => {
-                externs.insert(crate::codegen_c::extern_name(&f.name), f.c_symbol.clone().unwrap_or_else(|| f.name.clone()));
+                let source = f.rust_path.as_ref().or(f.c_symbol.as_ref()).unwrap_or(&f.name);
+                externs.insert(crate::codegen_c::extern_name(&f.name), source.clone());
             }
             Item::Fn(f) => {
                 known.insert(c_name(&f.name), (f.name.clone(), f.span));
@@ -369,17 +405,7 @@ pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
 
     // A call through a value may reach every function whose address the running
     // part of the program takes, which in turn decides what runs.
-    let mut live: BTreeSet<usize> = roots.iter().filter_map(|r| ids.get(r)).copied().collect();
-    let next: Vec<BTreeSet<usize>> = loop {
-        let next = edges(&ids, &names, &nodes, &live);
-        let before = live.len();
-        for n in live.clone() {
-            live.extend(reach(&next, n));
-        }
-        if live.len() == before {
-            break next;
-        }
-    };
+    let (live, next) = reachable(&ids, &names, &nodes, &roots);
     let written = |n: usize| is_written(&names[n]);
     // The helpers a call of `n` runs before it gets to a written function.
     let helpers = |n: usize| {

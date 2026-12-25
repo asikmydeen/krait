@@ -35,6 +35,9 @@ with tempfile.TemporaryDirectory() as temp:
         "tool": "generator",
         'a"b.py': "pass",
         "lib.a": "x" * 56,
+        "interop/npm/package-lock.json": "{}",
+        "interop/python/requirements.txt": "example==1.0",
+        "interop/rust/src/lib.rs": "pub fn example() {}",
     }
     for name, text in contents.items():
         file = root / name

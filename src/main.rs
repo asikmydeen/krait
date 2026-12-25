@@ -31,6 +31,7 @@ mod lsp;
 mod manifest;
 mod mono;
 mod parser;
+mod packages;
 mod proof;
 mod range;
 mod share;
@@ -52,13 +53,14 @@ Krait 0.1 - a fast-compiling systems language with checkable contracts
 usage:
   krait help                              show this message
   krait guide [<topic>...]                print the language on one page, or more on a topic:
-                                          vec string map set io ffi lib contracts gpu compute
+                                          vec string map set io ffi lib packages contracts gpu compute
   krait compute FILE --map FN -o OUTPUT   compile a typed map (see compute --help)
   krait laws FILE --require NAME          check named project laws
   krait agent symbols|symbol|edit FILE    query and edit typed functions
   krait lock [FILE] [--verify]            record or verify offline build inputs
   krait version                           print the version
   krait new <dir>                       create a package (krait.toml + src/main.kr)
+  krait install [npm|pypi|rust [PACKAGE]]   install a foreign package or restore saved dependencies
   krait run [<file.kr>] [--no-check] [--json] [--link <lib>] [--cc-flags \"<flags>\"]
                     [--interp] [--stats]   (either one uses the interpreter)
                     [<argument>...] [-- <argument>...]   (for the program; after -- also flags)
@@ -112,7 +114,11 @@ fn main() -> ExitCode {
     }
     let own = flags::own(&args[1..]);
     if cmd == "help" || own.iter().any(|a| a == "--help" || a == "-h") {
-        print!("{}", USAGE);
+        if cmd == "install" || cmd == "help" && own == ["install"] {
+            println!("{}", packages::HELP);
+        } else {
+            print!("{}", USAGE);
+        }
         return ExitCode::SUCCESS;
     }
     let line = match flags::read(cmd, &args[1..]) {
@@ -171,6 +177,12 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         return new_package(dir);
+    }
+    if cmd == "install" {
+        return match packages::install(&line.files) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => { eprintln!("error: {e}"); ExitCode::FAILURE }
+        };
     }
 
     // Without a file, fall back to the package manifest in this directory tree. In a
@@ -522,6 +534,7 @@ fn main() -> ExitCode {
                 line.value("-o").map(str::to_string).or_else(own_name).or_else(stem).unwrap_or_else(|| "a.out".to_string());
             let mut side_files: Vec<(std::path::PathBuf, String)> = Vec::new();
             let mut exports_c = None;
+            let mut roots = vec!["krait_main".to_string()];
             if library {
                 // `-o dir/name` gives dir/name.dylib, .h and .py. On Linux the library
                 // is dir/libname.so: Python would import a name.so instead of name.py.
@@ -553,6 +566,7 @@ fn main() -> ExitCode {
                     eprintln!("error: {} has no function that C can call (numbers, bool, strings and buffers of numbers, no generics)", file);
                     return ExitCode::from(1);
                 }
+                roots = ex.exported.iter().map(|name| format!("{lib}_{name}")).collect();
                 side_files.push((base.with_extension("h"), ex.header));
                 side_files.push((base.with_file_name(format!("{}.py", lib)), ex.python));
                 exports_c = Some(ex.c);
@@ -606,6 +620,7 @@ fn main() -> ExitCode {
             let native = line.has("--native");
             let lto = line.has("--lto");
             let extra = line.value("--cc-flags").unwrap_or_default();
+            let linux = line.value("--target").map_or(cfg!(target_os = "linux"), |t| t.contains("linux"));
             let links = link_libs(&file, &line);
             let mut cmd = std::process::Command::new(&cc);
             // The last two are about functions of C that the program chose to call.
@@ -642,14 +657,10 @@ fn main() -> ExitCode {
                 }
                 cmd.arg("-fobjc-arc").arg(&metal_path).args(["-framework", "Metal", "-framework", "Foundation"]);
             }
+            cmd.args(cc::unused_sections(linux, opt_level, extra.split_whitespace()));
             for f in extra.split_whitespace() {
                 cmd.arg(f);
             }
-            for l in &links {
-                cmd.arg(format!("-l{}", l));
-            }
-            // After everything that may need it: on Linux the order counts.
-            cmd.arg("-lm");
             if let Some(target) = line.value("--target") {
                 let host_macos = cfg!(target_os = "macos");
                 match target {
@@ -679,6 +690,16 @@ fn main() -> ExitCode {
                     }
                 }
             }
+            let packages = match packages::native(&file, &program, &c_src, &roots, line.value("--target"), line.has("--static")) {
+                Ok(p) => p,
+                Err(e) => { emit(json, &file, 0, 0, "codegen", &e); return ExitCode::FAILURE; }
+            };
+            cmd.args(&packages.flags);
+            for l in &links {
+                cmd.arg(format!("-l{}", l));
+            }
+            // After everything that may need it: on Linux the order counts.
+            cmd.arg("-lm");
             match cmd.status() {
                 Ok(st) if st.success() => {
                     println!("built {}", out_path);
@@ -809,6 +830,14 @@ fn new_package(dir: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn private_dir(path: &std::path::Path, recursive: bool) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
+}
+
 /// A directory next to `out` for what a C compiler reads and writes on the way; it
 /// goes when this value does. Other files there belong to the user, whatever their
 /// names, so nothing is written among them but the output.
@@ -819,6 +848,20 @@ impl Scratch {
         let dir = out.with_file_name(format!(".krait-{}-{}", what, std::process::id()));
         std::fs::create_dir(&dir).map_err(|e| format!("cannot write {}: {}", dir.display(), e))?;
         Ok(Scratch(dir))
+    }
+
+    pub fn temporary(what: &str) -> Result<Scratch, String> {
+        let prefix = format!("krait-{what}-{}", std::process::id());
+        let base = std::env::temp_dir();
+        for n in 0u64.. {
+            let dir = base.join(format!("{prefix}-{n}"));
+            match private_dir(&dir, false) {
+                Ok(()) => return Ok(Scratch(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("cannot create {}: {e}", dir.display())),
+            }
+        }
+        unreachable!()
     }
 }
 
@@ -891,22 +934,32 @@ fn run_native(
         ..Default::default()
     };
     let c = codegen_c::generate(program, checked, opts);
+    let roots = ["krait_main".to_string()];
+    let packages = match &c {
+        Ok(c) => match packages::native(file, program, c, &roots, None, false) {
+            Ok(p) => p,
+            Err(e) => { emit(json, file, 0, 0, "codegen", &e); return Some(ExitCode::FAILURE); }
+        },
+        Err(_) => packages::Native::default(),
+    };
     let native = c.as_ref().map_err(String::clone).and_then(|c| {
+        let mut cc_flags: Vec<_> = line.value("--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect();
+        cc_flags.extend_from_slice(&packages.flags);
         let build = cache::Build {
             c,
-            cc_flags: line.value("--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect(),
+            cc_flags,
             links: link_libs(file, line),
         };
         cache::executable(&build)
     });
+    drop(packages); // exec replaces this process, so remove the compiler's temporary inputs now.
     let problem = match native {
         Ok(exe) => format!("cannot start {}: {}", exe.display(), cache::exec(&exe, program_args)),
         Err(msg) => msg,
     };
     // The interpreter has few functions of C. Those that a module declares and the
     // program does not call, as with `std::py`, do not matter.
-    let calls = |c: &String| audit::audit(program, &checked.reports, c).effects;
-    if c.as_ref().map(calls).unwrap_or_default().iter().any(|e| e.effect == "extern" && !interp::knows_extern(&e.through)) {
+    if c.as_ref().is_ok_and(|c| audit::native_imports(program, c, &roots).iter().any(|s| !interp::knows_extern(s))) {
         if json {
             emit(true, file, 0, 0, "codegen", &problem);
         } else {
@@ -1291,6 +1344,7 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
             name: "main".to_string(),
             doc: Vec::new(),
             c_symbol: None,
+            rust_path: None,
             is_extern: false,
             type_params: Vec::new(),
             params: Vec::new(),

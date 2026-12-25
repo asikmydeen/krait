@@ -876,7 +876,7 @@ impl<'a> Interp<'a> {
                 None => Err(self.err(
                     call_span,
                     ErrorKind::Unsupported,
-                    format!("extern function `{}` is not available in the interpreter", symbol),
+                    format!("extern function `{}` is not available in the interpreter", decl.rust_path.as_ref().unwrap_or(&symbol)),
                 )),
             };
         }

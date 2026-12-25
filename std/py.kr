@@ -1,11 +1,5 @@
-// Running Python from Krait: the code runs in a `python3` child process and
-// its standard output is returned as a String.
-// Any Python module that interpreter
-// can import can be used from that code.
-//
-// This is process-level interop; it needs `python3` on PATH.
-// Both backends use
-// `sh -c`, so they behave the same.
+// `call` uses packages from `krait install pypi` inside native Krait programs.
+// The `run` helpers below start `python3` on PATH and return its stdout on both backends.
 
 /// Quotes a string for a POSIX shell (single-quote escaping).
 fn shell_quote(s: str) -> String {
@@ -54,7 +48,7 @@ fn run_file(path: str) -> String {
 //       --link python3.15 \
 //       --cc-flags "-L/opt/homebrew/opt/python@3.15/Frameworks/Python.framework/Versions/3.15/lib -ldl -framework CoreFoundation"
 // or, in general, the flags printed by `python3-config --embed --ldflags`.
-// The interpreter (`krait run`) cannot call these externs.
+// These externs require native execution (`krait run` or `krait build`).
 // ---------------------------------------------------------------------------
 
 extern fn Py_Initialize();
@@ -66,6 +60,7 @@ extern fn PyImport_AddModule(name: CStr) -> Ptr;
 extern fn PyModule_GetDict(module: Ptr) -> Ptr;
 extern fn PyUnicode_FromString(s: CStr) -> Ptr;
 extern fn PyDict_SetItemString(dict: Ptr, key: CStr, value: Ptr) -> i32;
+extern fn PyDict_GetItemString(dict: Ptr, key: CStr) -> Ptr;
 extern fn PyObject_Str(obj: Ptr) -> Ptr;
 extern fn PyUnicode_AsUTF8(obj: Ptr) -> Ptr;
 extern fn Py_DecRef(obj: Ptr);
@@ -100,15 +95,17 @@ fn embed_setup_source() -> String {
 fn embed_start() -> bool {
     if Py_IsInitialized() == 0 {
         Py_Initialize();
-        let rc = PyRun_SimpleStringFlags(cstr_from(embed_setup_source()), null_ptr());
-        if rc != 0 {
-            return false;
-        }
-        // Release the GIL held by Py_Initialize so every call (from any
-        // Krait thread) can acquire it with PyGILState_Ensure.
         PyEval_SaveThread();
     }
-    return Py_IsInitialized() != 0;
+    // A package call or the host of a Krait library may have initialized Python.
+    let gil = PyGILState_Ensure();
+    let globals = embed_globals();
+    let mut ready = !ptr_is_null(globals);
+    if ready && ptr_is_null(PyDict_GetItemString(globals, cstr_from("__krait_run__"))) {
+        ready = PyRun_SimpleStringFlags(cstr_from(embed_setup_source()), null_ptr()) == 0;
+    }
+    PyGILState_Release(gil);
+    return ready;
 }
 
 fn embed_globals() -> Ptr {
@@ -217,4 +214,22 @@ fn embed_shutdown() -> i64 {
     // embed_* function after shutdown.
     let _gil = PyGILState_Ensure();
     return Py_FinalizeEx() as i64;
+}
+
+extern fn krait_py_package_call(module: CStr, module_len: i64, function: CStr, function_len: i64, args: CStr, args_len: i64) -> Ptr;
+extern fn krait_py_package_free(text: Ptr);
+
+/// Calls a Python function in this process. Arguments are a JSON array and the
+/// result is JSON. Import, call and serialization errors carry the Python message.
+fn call(module: str, function: str, args: str) -> std::result::Result<String, String> {
+    let p = krait_py_package_call(cstr_from(module), len(module), cstr_from(function), len(function), cstr_from(args), len(args));
+    if ptr_is_null(p) {
+        return std::result::Result::Err(str_from("could not allocate Python result"));
+    }
+    let reply = ptr_read_str(p);
+    let ok = reply.byte(0) == b'=';
+    let text = reply.slice(1, reply.len());
+    krait_py_package_free(p);
+    if ok { return std::result::Result::Ok(text); }
+    return std::result::Result::Err(text);
 }

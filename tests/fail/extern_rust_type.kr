@@ -1,0 +1,2 @@
+extern rust fn length(s: Ptr) -> u64 = demo::length;
+fn main() {}

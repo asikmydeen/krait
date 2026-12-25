@@ -5,9 +5,8 @@ Krait is fast in two different places: compiling, and running.
 ## 1. Compile speed
 
 - **Single small binary, no build system.** The compiler is a Rust program with
-  no third-party dependencies. There is no package manager, no build graph, no
-  incremental database: `krait check file.kr` runs the whole pipeline in one
-  process.
+  no third-party dependencies. `krait check file.kr` runs the whole Krait
+  pipeline in one process. Foreign package installation is a separate CLI command.
 - **Pipeline order**: lex -> parse -> module load and name resolution ->
   `impl` desugaring -> monomorphization -> checking -> (interpreter or C codegen).
   Each stage is a straightforward pass over the AST.

@@ -90,6 +90,18 @@ searched after that. If `mod std;` is found nowhere, the copy of the standard
 library built into the compiler is used. Dependencies of dependencies are not resolved
 yet; other sections are accepted and ignored.
 
+`krait install` delegates foreign package resolution to npm, pip or Cargo.
+Installed Python modules and Node exports can be called through `std::py::call`
+and `std::node::call`. Both return `std::result::Result<String, String>` with the
+serialized JSON value or an error.
+
+`extern rust fn local_name(x: i32) -> i32 = crate_name::module::function;`
+declares a native Rust import. Each parameter and the result can be a fixed-width
+integer, float or `bool`. A function with no return type returns unit. The
+native build generates an `extern "C"` wrapper and Rust checks the call to the
+named item. An import has the `extern` effect. As with other native externs,
+invoking it in the interpreter raises a runtime error.
+
 ## 3. Lexical elements
 
 - Identifiers: `[A-Za-z_][A-Za-z0-9_]*`.
@@ -1126,8 +1138,8 @@ operand is actually evaluated, preserving short-circuit evaluation.
   operand is evaluated); there are no user-defined destructors.
 - **Concurrency**: `spawn`/`join` only: no channels, locks or async. The
   interpreter runs spawned closures immediately.
-- **Packages**: path dependencies only (no registry, no transitive
-  dependencies).
+- **Krait packages**: Krait module dependencies are local paths. npm, pip and
+  Cargo resolve transitive dependencies for their own packages.
 - **Verification**: contracts are proved by interval analysis, a small
   linear-arithmetic prover, and an optional external SMT solver (used when
   `KRAIT_SMT` names a solver or `z3` is on `PATH`). A separate checker confirms

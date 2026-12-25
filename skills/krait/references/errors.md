@@ -81,6 +81,16 @@ fn main() {
 }
 ```
 
+## E_UNSUPPORTED
+
+Direct Rust bindings accept numbers and booleans, and can return unit. For
+Rust-specific types use a project adapter. See `krait guide packages`.
+
+```krait error E_UNSUPPORTED
+extern rust fn label(id: u64) -> String = demo::label;
+fn main() {}
+```
+
 ## E_NOT_EXHAUSTIVE
 
 Add the missing arms, or `_ =>`.
