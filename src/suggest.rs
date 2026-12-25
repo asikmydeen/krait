@@ -80,6 +80,9 @@ const TO_INT: &str = "write `str_parse_int(s)` for a text, or `x as i64` for a n
 const TO_FLOAT: &str = "write `str_parse_float(s)` for a text, or `x as f64` for a number";
 const START: &str = "write `let t = async { ... };` to start it, and `t.await` for its value";
 const ALL: &str = "start each one with `async { ... }`, then `await` them one after the other";
+// `std` had functions to start these up to 0.1.4.
+const PYTHON: &str = "write `use python::math;` at the top of the file, or an `extern python fn`; Python starts by itself";
+const NODE: &str = "write `use npm::lodash;` at the top of the file, or an `extern js fn`; Node.js starts by itself";
 const GLOBAL: &str = "write `js::` before what JavaScript has without an import, as in `js::JSON.parse(text)`";
 const SHARED: &str = "write `std::task::Shared::new(x)`: tasks that have a `clone` of it have the same value";
 const CHANNEL: &str = "write `std::task::Channel::new(8)`, a queue with room for 8 values";
@@ -111,6 +114,8 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("fn", &["thread::sleep", "sleep", "asyncio::sleep", "time::sleep", "task::sleep", "setTimeout"], "write `sleep_ms(ms)`"),
     ("fn", &["import", "__import__", "importlib::import_module"], "write `use python::numpy as np;` at the top of the file"),
     ("fn", &["require"], "write `use node::fs;` or `use npm::lodash;` at the top of the file"),
+    ("fn", &["py::embed_start", "py::embed_run", "py::embed_eval", "py::embed_version", "py::embed_shutdown"], PYTHON),
+    ("fn", &["node::embed_start", "node::embed_run", "node::embed_version", "node::embed_stop"], NODE),
     ("fn", &["console", "JSON", "Math", "Promise", "Date", "globalThis", "BigInt", "JSON::parse", "JSON::stringify", "Promise::new"], GLOBAL),
     ("fn", &["asyncio"], "write `use python::asyncio;` for that of Python; here `async { ... }` starts a task, and `t.await` waits for it"),
     ("fn", &["async"], "write `async { ... }` for a task, or `async fn` for a function that starts one; a closure can wait as it is"),

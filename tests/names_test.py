@@ -137,6 +137,8 @@ FOLLOWED = {
     "fn float": 'println(str_parse_float("1.5"), 1 as f64);',
     "fn import": "use python::math as m; fn main() { println(m.pi); }",
     "fn require": 'use node::fs; use npm::lodash; fn main() { println(fs.existsSync("x"), lodash.camelCase("a b")); }',
+    "fn py::embed_start": "use python::math; extern python fn two() -> i64 { return 2 } fn main() { println(math.pi, two()); }",
+    "fn node::embed_start": 'use npm::lodash; extern js fn two() -> i64 { return 2 } fn main() { println(lodash.camelCase("a b"), two()); }',
     "fn console": 'println(js::JSON.parse("1"), js::Date.new(0)); js::console.log("a");',
     "fn asyncio": "use python::asyncio; fn main() { asyncio.sleep(1).await; }",
     "fn async": "let t = async { 1 }; let f = || -> i64 { sleep_ms(1); 1 }; println(t.await, f());",
@@ -219,7 +221,7 @@ def other_languages():
     table = re.search(r"const ELSEWHERE: .*?\n\];", text, re.S).group()
     rows = re.findall(r'^    \("(\w+)", &\[(.*?)\], (.*)\),$', table, re.M)
     expect("rows of ELSEWHERE", table.count("\n    ("), len(rows))
-    paths, plain, followed, whole = [], [], [], []
+    paths, inside, plain, followed, whole = [], [], [], [], []
     for on, names, hint in rows:
         names = re.findall(r'"(.*?)"', names)
         hint = shared[hint] if hint in shared else unquote(hint)
@@ -240,15 +242,17 @@ def other_languages():
                 got = errors(f"mod std;\nuse std::{name};\nfn main() {{ }}\n").get(2)
                 expect(f"use std::{name}", [f"unresolved import `std::{name}`; {hint}"], got)
             elif "::" in name:
-                paths.append((f"let x = {name}(1);", f"unresolved path `{name}`; {hint}"))
-                paths.append((f"let x = std::{name}(1);", f"unresolved path `std::{name}`; {hint}"))
+                # Without `std` this is a module of Node.js, which only a run looks for.
+                if not name.startswith("node::"):
+                    paths.append((f"let x = {name}(1);", f"unresolved path `{name}`; {hint}"))
+                inside.append((f"let x = std::{name}(1);", f"unresolved path `std::{name}`; {hint}"))
             else:
                 start, of = ON[on]
                 kinds = {"String": "String", "Vec": "std::vec::Vec<i64>", "array": "[i64; 2]", "Map": "std::map::Map<String, i64>", "Set": "std::set::Set<String>",
                          "Channel": "std::task::Channel<i64>", "Task": "std::task::Task<i64>", "Maybe": "std::result::Maybe<i64>", "Result": "std::result::Result<i64, str>", "number": "i64"}
                 message = f"unknown function `{name}`" if on == "fn" else None
                 plain.append((f"{start}let x = {of}{name}(1);", message, name, kinds.get(on), hint))
-    for bodies in (paths[::2], paths[1::2]):
+    for bodies in (paths, inside):
         together("path", [b for b, _ in bodies], [m for _, m in bodies])
     found = errors(program(*[p[0] for p in plain]))
     for i, (body, message, name, kind, hint) in enumerate(plain):
