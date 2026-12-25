@@ -849,3 +849,84 @@ impl<'a> Rewriter<'a> {
         }
     }
 }
+
+/// Leaves out the functions of the standard library that the program cannot reach, so that
+/// what the library offers costs nothing where it is not used. Types are not known yet: a
+/// method counts as used when something calls one of its name.
+pub fn prune(program: &mut Program) {
+    let std = std_files();
+    let library = |span: Span| std.get(span.file as usize).copied().unwrap_or(false);
+    let method_key = |ty: &Type, f: &FnDecl| match f.params.first() {
+        Some((n, _)) if n == "self" => format!(".{}", f.name),
+        _ => match ty {
+            Type::Named(n) | Type::App(n, _) => format!("{}::{}", n, f.name),
+            t => format!("{}::{}", t, f.name),
+        },
+    };
+    // Everything the program itself has counts as used, and so do implementations of traits.
+    let mut waiting: HashMap<String, Vec<&FnDecl>> = HashMap::new();
+    let mut open: Vec<&FnDecl> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for item in &program.items {
+        match item {
+            Item::Fn(f) if library(f.span) => waiting.entry(f.name.clone()).or_default().push(f),
+            Item::Fn(f) => open.push(f),
+            Item::Impl { trait_name: None, ty, methods, span, .. } if library(*span) => {
+                methods.iter().for_each(|f| waiting.entry(method_key(ty, f)).or_default().push(f));
+            }
+            Item::Impl { methods, .. } => open.extend(methods),
+            Item::Trait(t) => t.methods.iter().filter_map(|m| m.default.as_ref()).for_each(|b| uses_block(b, &mut names)),
+            Item::Const(c) => uses_expr(&c.value, &mut names),
+            _ => {}
+        }
+    }
+    while !open.is_empty() || !names.is_empty() {
+        if let Some(f) = open.pop() {
+            f.requires.iter().chain(&f.ensures).chain(&f.decreases).for_each(|e| uses_expr(e, &mut names));
+            uses_block(&f.body, &mut names);
+        }
+        for name in names.drain(..) {
+            open.extend(waiting.remove(&name).unwrap_or_default());
+        }
+    }
+    let unused: HashSet<String> = waiting.into_keys().collect();
+    program.items.retain_mut(|item| match item {
+        Item::Fn(f) => !library(f.span) || !unused.contains(&f.name),
+        Item::Impl { trait_name: None, ty, methods, span, .. } if library(*span) => {
+            methods.retain(|f| !unused.contains(&method_key(ty, f)));
+            true
+        }
+        _ => true,
+    });
+}
+
+/// The functions that a block mentions, methods as `.name`.
+fn uses_block(b: &Block, out: &mut Vec<String>) {
+    for s in &b.stmts {
+        crate::range::stmt_exprs(s).into_iter().for_each(|e| uses_expr(e, out));
+        match &s.kind {
+            StmtKind::If { then_block, else_block, .. } => {
+                uses_block(then_block, out);
+                else_block.iter().for_each(|b| uses_block(b, out));
+            }
+            StmtKind::While { invariants, decreases, body, .. } => {
+                invariants.iter().chain(decreases).for_each(|e| uses_expr(e, out));
+                uses_block(body, out);
+            }
+            StmtKind::Match { arms, .. } => arms.iter().for_each(|a| uses_block(&a.body, out)),
+            StmtKind::Block(b) => uses_block(b, out),
+            _ => {}
+        }
+    }
+}
+
+fn uses_expr(e: &Expr, out: &mut Vec<String>) {
+    match &e.kind {
+        ExprKind::Var(n) | ExprKind::Call(n, _) | ExprKind::GenericCall(n, ..) => out.push(n.clone()),
+        ExprKind::MethodCall(_, m, _) => out.push(format!(".{}", m)),
+        ExprKind::Closure(c) => uses_block(&c.body, out),
+        ExprKind::Value(b) => uses_block(b, out),
+        _ => {}
+    }
+    e.children().into_iter().for_each(|x| uses_expr(x, out));
+}

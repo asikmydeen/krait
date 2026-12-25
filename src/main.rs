@@ -1317,9 +1317,6 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
 
 fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: Option<(&std::path::Path, &str)>) -> Result<Compiled, Vec<Diag>> {
     let mut diags: Vec<Diag> = Vec::new();
-    let push = |diags: &mut Vec<Diag>, span: ast::Span, phase: &'static str, msg: String| {
-        diags.push(Diag { file: span.file_name(file), line: span.line, col: span.col, phase, msg });
-    };
 
     // Dependencies come from the nearest krait.toml.
     let deps: Vec<(String, std::path::PathBuf)> = manifest::find(std::path::Path::new(file))
@@ -1358,6 +1355,18 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
             span: ast::Span::default(),
         }));
     }
+    // Messages mention what the library has, so an error is looked for in all of it.
+    let mut used = program.clone();
+    loader::prune(&mut used);
+    finish(file, used).or_else(|_| finish(file, program))
+}
+
+/// The front end after loading: from the names in a program to its types and proofs.
+fn finish(file: &str, mut program: ast::Program) -> Result<Compiled, Vec<Diag>> {
+    let mut diags: Vec<Diag> = Vec::new();
+    let push = |diags: &mut Vec<Diag>, span: ast::Span, phase: &'static str, msg: String| {
+        diags.push(Diag { file: span.file_name(file), line: span.line, col: span.col, phase, msg });
+    };
     for (span, msg) in sugar::desugar(&mut program) {
         push(&mut diags, span, "check", msg);
     }

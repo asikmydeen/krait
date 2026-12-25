@@ -316,24 +316,26 @@ impl<'a> Core<'a> {
     }
 
     pub(super) fn check_vector(&self, at: Span) -> Result<(), String> {
-        // Never optimize a user-supplied replacement of std::vec.
-        for name in [
+        // Never optimize a user-supplied replacement of std::vec. A function that nobody
+        // calls is not in the program.
+        let mut called = [
             "std::vec::new<u32>",
             "std::vec::Vec<u32>::push",
             "std::vec::Vec<u32>::grow",
-        ] {
-            let bundled = self.functions.get(name).is_some_and(|f| {
-                let path = f.span.file_name("");
-                crate::loader::read_module(std::path::Path::new(&path))
-                    .is_ok_and(|text| text == include_str!("../../std/vec.kr"))
-            });
-            if !bundled {
-                return Err(refuse(
-                    at,
-                    "a map needs the `std::vec` that comes with the compiler",
-                    "remove your copy, or use a `Buffer<u32>`",
-                ));
-            }
+        ]
+        .iter()
+        .filter_map(|name| self.functions.get(name));
+        let bundled = called.all(|f| {
+            let path = f.span.file_name("");
+            crate::loader::read_module(std::path::Path::new(&path))
+                .is_ok_and(|text| text == include_str!("../../std/vec.kr"))
+        });
+        if !bundled {
+            return Err(refuse(
+                at,
+                "a map needs the `std::vec` that comes with the compiler",
+                "remove your copy, or use a `Buffer<u32>`",
+            ));
         }
         Ok(())
     }
