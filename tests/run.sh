@@ -46,11 +46,11 @@ for f in tests/fail/*.kr; do
     fi
 done
 
-# The code of each of these, which agents and tools go by.
+# The code of each of these, which agents and tools go by. Locales sort `_` differently.
 total=$((total + 1))
 codes=$(for f in tests/fail/*.kr; do
     echo "$(basename "$f" .kr) $("$BIN" check --json "$f" 2>/dev/null | sed -n 's/.*"code":"\(E_[A-Z_]*\)".*/\1/p' | sort -u | tr '\n' ' ' | sed 's/ $//')"
-done | sed 's/ $//')
+done | sed 's/ $//' | LC_ALL=C sort)
 if ! diff <(printf '%s\n' "$codes") tests/fail/codes.txt >"$TMP/note"; then
     echo "FAIL (diagnostic codes changed; tests/fail/codes.txt has the expected ones)"
     head -20 "$TMP/note" | sed 's/^/    /'

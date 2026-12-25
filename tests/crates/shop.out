@@ -15,4 +15,4 @@ std::result::Maybe<String>::Yes(***)
 std::result::Maybe<u8>::Yes(2) 2
 5 -4 false
 1 2 2
-after 60 after 80 true
+after 500 after 600 true

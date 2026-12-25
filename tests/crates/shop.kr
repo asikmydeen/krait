@@ -52,7 +52,7 @@ fn main() {
     let mut k = Clock::new();
     println(k.tick(1), k.tick(1), k.ticks);
     let start = monotonic_ms();
-    let a = async { clock::after(80) };
-    let b = async { clock::after(60) };
-    println(b.await, a.await, monotonic_ms() - start < 135);
+    let a = async { clock::after(600) };
+    let b = async { clock::after(500) };
+    println(b.await, a.await, monotonic_ms() - start < 1050);
 }

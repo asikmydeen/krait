@@ -13,7 +13,8 @@ int main(void) {
     pthread_t t[4];
     for (int i = 0; i < 4; i++) pthread_create(&t[i], NULL, many, NULL);
     for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
-    printf("%lld %s\n", (long long)guest_add_many(1), guest_error() ? "error" : "fine");
+    long long sum = guest_add_many(1);
+    printf("%lld %s\n", sum, guest_error() ? "error" : "fine");
     char *text = guest_shown(0.25);
     printf("%s\n", text);
     guest_free(text);
