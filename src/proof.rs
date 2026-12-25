@@ -483,17 +483,20 @@ const MIN: i128 = i64::MIN as i128;
 const MAX: i128 = i64::MAX as i128;
 
 /// Derives the obligations of `f` and checks the evidence for each. Also returns how
-/// many proofs were offered that are wrong.
+/// many proofs were offered that are wrong. A program is refused for an invariant that is
+/// not proved, unless a solver believes it.
 pub fn check<'a>(
     f: &'a FnDecl,
     program: Program<'a>,
     locals: &'a LocalTypes,
     evidence: &mut dyn Evidence,
+    believed: &dyn Fn(Span) -> bool,
     keep: bool,
 ) -> (Vec<Obligation<'a>>, usize) {
     let (mut refused, mut restarts) = (0, 0);
     let mut open = HashSet::new();
-    let mut given = HashSet::new();
+    // Not even proved if all invariants are taken for granted.
+    let mut doubtful = HashSet::new();
     loop {
         let mut k = Kernel {
             program,
@@ -542,14 +545,22 @@ pub fn check<'a>(
             open.clear();
             continue;
         }
-        let invariants = || out.iter().filter(|o| o.kind == Kind::Invariant);
+        let missing = || out.iter().filter(|o| o.kind == Kind::Invariant && !o.proved);
         if open.is_empty() {
-            given = invariants().filter(|o| o.proved).map(|o| o.place).collect();
+            doubtful = missing().map(|o| o.place).collect();
         }
+        // Then nobody needs to know what holds without it.
+        let is_refused = missing().any(|o| doubtful.contains(&o.place) && !believed(o.span));
         let before = open.len();
-        open.extend(invariants().filter(|o| !o.proved).map(|o| o.place));
-        if open.len() == before {
-            out.iter_mut().for_each(|o| o.given = o.proved || given.contains(&o.place));
+        open.extend(missing().map(|o| o.place));
+        if is_refused || open.len() == before {
+            for o in &mut out {
+                if o.kind == Kind::Invariant {
+                    o.given = !doubtful.contains(&o.place);
+                } else {
+                    o.proved &= !is_refused;
+                }
+            }
             return (out, refused);
         }
     }

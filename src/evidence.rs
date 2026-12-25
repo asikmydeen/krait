@@ -522,7 +522,7 @@ fn again<'a>(
     evidence: &mut dyn Evidence,
 ) -> Option<(Vec<Obligation<'a>>, usize)> {
     let known = crate::proof::Program { fns, consts: &checked.consts, structs: &checked.structs, enums: &checked.enums, logic };
-    Some(crate::proof::check(f, known, &checked.analysis.get(&f.name)?.0, evidence, true))
+    Some(crate::proof::check(f, known, &checked.analysis.get(&f.name)?.0, evidence, &|_| true, true))
 }
 
 fn declarations(program: &Program) -> HashMap<String, &FnDecl> {

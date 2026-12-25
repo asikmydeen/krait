@@ -4401,7 +4401,8 @@ pub fn check(
                 let mut facts = crate::range::analyze(f, &fn_decls, &consts, &locals, ask);
                 let guesses = std::mem::take(&mut facts.guesses);
                 let mut finder = crate::evidence::Finder { guesses: guesses.clone() };
-                let (obligations, _) = crate::proof::check(f, known, &locals, &mut finder, false);
+                let believed = |span| ask && !facts.invariant_errors.iter().any(|(s, _)| *s == span);
+                let (obligations, _) = crate::proof::check(f, known, &locals, &mut finder, &believed, false);
                 (facts, guesses, obligations)
             };
             let mut found = prove(false);
