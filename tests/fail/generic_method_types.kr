@@ -1,0 +1,6 @@
+struct A { n: i64 }
+impl A { fn same<T>(&self, x: T) -> T { x } fn none<T>(&self) -> i64 { 1 } }
+fn main() {
+    let a = A { n: 1 };
+    println(a.same<i64, i64>(1), a.none(), a.same<String>(5));
+}

@@ -32,3 +32,36 @@ __attribute__((noreturn)) void krait_rust_stop(const char* name, const char* tex
 }
 void krait_rust_begin(void);
 __attribute__((constructor)) static void krait_rust_start(void) { krait_rust_begin(); }
+
+/* ---- Futures: see `wait` in `glue.rs`. A task that waits for one is woken like one that
+   waits for another thread. */
+#ifdef KRAIT_TASKS
+bool krait_rust_here(void** to) {
+    krait_loop* l = krait_loop_get();
+    krait_poll_open(l);
+    to[0] = l;
+    to[1] = l->now;
+    return true;
+}
+void krait_rust_ring(void* const* to) { krait_task_call((krait_loop*)to[0], (krait_task*)to[1]); }
+/* Gives way until the waker of the future calls, which it does not before `state` says that
+   someone waits. False when the task has to stop. */
+bool krait_rust_rest(unsigned char* state) {
+    krait_loop* l = krait_here;
+    krait_task* me = l->now;
+    unsigned char polled = KRAIT_BELL_POLLED;
+    if ((!me->doomed || me->ending) && __atomic_compare_exchange_n(state, &polled, KRAIT_BELL_WAITS, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        unsigned char* outer = me->bell;
+        me->bell = state;
+        krait_task_answer(l);
+        me->bell = outer;
+    }
+    return !me->doomed || me->ending;
+}
+void krait_rust_stopped(void) { krait_task_mind(krait_here); }
+#else
+bool krait_rust_here(void** to) { (void)to; return false; }
+void krait_rust_ring(void* const* to) { (void)to; }
+bool krait_rust_rest(unsigned char* state) { (void)state; return true; }
+void krait_rust_stopped(void) {}
+#endif

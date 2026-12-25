@@ -1,0 +1,6 @@
+mod std;
+use std::result::Maybe;
+use std::vec::Vec;
+struct Tree { all: Vec<Tree> }
+extern rust fn size(t: Tree) -> i64 { 0 }
+fn main() { }

@@ -36,5 +36,18 @@ for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/n
         fail=$((fail + 1))
     fi
 done
+# A library whose calls fail while Python still has what they lent to it.
+if [ "$PYTHON_OK" -eq 1 ]; then
+    total=$((total + 1))
+    dir=$(mktemp -d)
+    res=$("$BIN" build tests/library/guest.kr --lib --emit-c "$dir/guest.c" -o "$dir/guest.lib" >/dev/null 2>&1 &&
+        cc -w -I "$(dirname "$(find "$dir" -name guest.h | head -1)")" "$dir/guest.c" tests/library/guest_host.c -o "$dir/host" -lpthread -lm &&
+        leaks --atExit -- "$dir/host" 2>&1 | grep -oE "[0-9]+ leaks? for [0-9]+ total leaked bytes" | head -1)
+    if [ "$res" != "0 leaks for 0 total leaked bytes" ]; then
+        echo "FAIL (leak): tests/library/guest.kr => ${res:-no summary}"
+        fail=$((fail + 1))
+    fi
+    rm -rf "$dir"
+fi
 echo "$((total - fail))/$total programs leak-free"
 [ "$fail" -eq 0 ]

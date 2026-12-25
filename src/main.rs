@@ -1229,6 +1229,9 @@ fn emit(json: bool, file: &str, line: usize, col: usize, phase: &str, msg: &str)
 }
 
 fn emit_as(code: &str, json: bool, file: &str, line: usize, col: usize, phase: &str, msg: &str) {
+    // The messages of rustc say themselves where it is.
+    let told = if line == 0 { place_in(msg) } else { None };
+    let (file, line, col) = told.unwrap_or((file, line, col));
     if json {
         println!(
             "{{\"file\":{},\"line\":{},\"col\":{},\"phase\":{},\"code\":{},\"message\":{}{}}}",
@@ -1241,11 +1244,23 @@ fn emit_as(code: &str, json: bool, file: &str, line: usize, col: usize, phase: &
             fix_in(msg).map(|fix| format!(",\"hint\":{}", json_str(fix))).unwrap_or_default()
         );
     } else {
+        if told.is_some() {
+            return eprintln!("error[{}]: {}", code, msg);
+        }
         eprintln!("error[{}]: {}\n  --> {}:{}:{}", code, msg, file, line, col);
         if let Some(snippet) = source_snippet(file, line, col) {
             eprintln!("{}", snippet);
         }
     }
+}
+
+/// The first `--> file.kr:line:col` in a message.
+fn place_in(msg: &str) -> Option<(&str, usize, usize)> {
+    msg.lines().filter_map(|l| l.trim_start().strip_prefix("--> ")).find_map(|place| {
+        let mut parts = place.trim_end().rsplitn(3, ':');
+        let (col, line, file) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?);
+        file.ends_with(".kr").then_some((file, line, col))
+    })
 }
 
 /// The suggested fix, which messages put after a semicolon. One in backticks is code,

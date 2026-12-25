@@ -1,0 +1,12 @@
+2 20 7 1001
+std::result::Result<i64, String>::Ok(5) std::result::Result<i64, String>::Err(too much)
+abcd
+started 5 80 160
+second after 3 first after 90
+6
+2225
+2225 2225!
+true
+the long one is dropped
+true true
+thread 3 task after 4

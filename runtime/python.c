@@ -236,9 +236,30 @@ static int krait_py_view_get(void* o, krait_py_buffer* b, int flags) {
     b->internal = NULL;
     return 0;
 }
+/* In a library the block knows of this owner, which may be there after a call that failed. */
+static void* krait_py_owned(void* data) {
+#ifdef KRAIT_LIBRARY
+    if (data) {
+        KRAIT_LENT_LOCK();
+        ((krait_block*)((krait_hdr*)data - 1) - 1)->lent++;
+        KRAIT_LENT_UNLOCK();
+    }
+#endif
+    return krait_hdr_clone(data);
+}
+static void krait_py_disown(void* data) {
+#ifdef KRAIT_LIBRARY
+    KRAIT_LENT_LOCK();
+    if (data) ((krait_block*)((krait_hdr*)data - 1) - 1)->lent--;
+    krait_hdr_drop(data);
+    KRAIT_LENT_UNLOCK();
+#else
+    krait_hdr_drop(data);
+#endif
+}
 static void krait_py_view_free(void* o) {
     void* type = krait_py_type(o);
-    krait_hdr_drop(krait_py_view_of(o)->data);
+    krait_py_disown(krait_py_view_of(o)->data);
     ((void (*)(void*))py.PyType_GetSlot(type, 74 /* tp_free */))(o);
     py.Py_DecRef(type);
 }
@@ -246,7 +267,7 @@ static void* krait_py_lend(const void* data, int64_t n, char kind, bool readonly
     void* o = py.PyType_GenericNew(py.view, NULL, NULL);
     if (!o) return NULL;
     krait_py_view* v = krait_py_view_of(o);
-    v->data = krait_hdr_clone((void*)(uintptr_t)data);
+    v->data = krait_py_owned((void*)(uintptr_t)data);
     v->count = (intptr_t)n;
     v->size = (intptr_t)krait_number_size(kind);
     v->kind[0] = kind;
@@ -487,6 +508,10 @@ static void* krait_py_called(void* capsule, void* const* args, intptr_t n) {
     char text[160];
     if (!pthread_equal(c->home, pthread_self())) {
         py.PyErr_SetString(py.PyExc_RuntimeError, "a function of Krait can only be called on the thread that made it");
+        return NULL;
+    }
+    if (krait_callable_dead(c)) {
+        py.PyErr_SetString(py.PyExc_RuntimeError, "this function of Krait went with the call that made it, which failed");
         return NULL;
     }
     if (n != c->kind->count) {
@@ -895,7 +920,15 @@ static void krait_py_job_do(krait_py_job* j, krait_failure* failure) {
     KRAIT_ON_THREAD(krait_py_job_run, j);
     if (__builtin_expect(krait_stopped.on, 0)) { free(j->error); krait_stop_again(); }
     if (__builtin_expect(j->error != NULL, 0)) {
-        if (failure) failure->text = j->error; else krait_fail("python", j->site->fn, j->error, j->site->at);
+        if (failure) { failure->text = j->error; return; }
+#ifdef KRAIT_LIBRARY
+        /* Nobody comes back to free the text. */
+        char text[sizeof krait_error_text];
+        snprintf(text, sizeof text, "%s", j->error);
+        free(j->error);
+        j->error = text;
+#endif
+        krait_fail("python", j->site->fn, j->error, j->site->at);
     }
 }
 static void krait_py_run(krait_py_site* site, const krait_operand* args, int n, void* out, bool (*to)(void*, void*), krait_failure* failure) {

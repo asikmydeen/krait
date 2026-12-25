@@ -1,0 +1,7 @@
+// An error in a function of Krait that Rust calls ends the program where it happened.
+mod std;
+extern rust fn twice(f: fn(i64) -> i64) -> i64 { f(4) + f(0) }
+fn main() {
+    println(twice(|n: i64| -> i64 { n + 1 }));
+    println(twice(|n: i64| -> i64 { 8 / n }));
+}

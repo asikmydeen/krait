@@ -739,7 +739,7 @@ impl CGen<'_> {
         let f = self.current_decl.ok_or("internal: Rust is called outside of its function")?;
         let symbol = f.c_symbol.clone().unwrap_or_default();
         let (at, ct) = (f.span.code(), self.reg.ctype(&f.ret));
-        self.rust_functions.push((f.name.clone(), at));
+        self.rust_functions.push((crate::glue::shown_name(f).to_string(), at));
         if crate::glue::is_scalar(f) {
             let types: Vec<String> = f.params.iter().map(|(_, t)| self.reg.ctype(t)).collect();
             let args: Vec<String> = f.params.iter().map(|(n, _)| format!("v_{n}")).collect();

@@ -1,0 +1,2 @@
+0 5 true std::result::Result<std::result::Maybe<i64>, String>::Ok(std::result::Maybe<i64>::Yes(4)) std::result::Result<std::result::Maybe<i64>, String>::Ok(std::result::Maybe<i64>::No)
+b.txt txt

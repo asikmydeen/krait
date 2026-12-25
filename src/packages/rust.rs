@@ -93,15 +93,21 @@ fn restore(root: &Path, dir: &Path, offline: bool) -> Result<(), String> {
 /// want to be told that this is known, and only rustdoc is told.
 fn describe(dir: &Path, deps: &[&Dependency]) -> Result<(), String> {
     let shared = dir.join("target/krait");
-    let wrapper = shared.join("rustdoc.sh");
     directory(&shared)?;
-    write(&wrapper, b"#!/bin/sh\nRUSTC_BOOTSTRAP=1 exec \"${KRAIT_RUSTDOC:-rustdoc}\" \"$@\"\n")?;
-    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    fs::set_permissions(&wrapper, runs).map_err(|e| format!("cannot write {}: {e}", wrapper.display()))?;
     let mut cmd = Command::new("cargo");
     cmd.current_dir(dir).args(["doc", "--no-deps", "--frozen", "--quiet", "--color", "never", "--target-dir"]).arg(shared.join("doc"));
-    if let Some(own) = std::env::var_os("RUSTDOC") { cmd.env("KRAIT_RUSTDOC", own); }
-    cmd.env("RUSTDOC", &wrapper).env("RUSTDOCFLAGS", "-Z unstable-options --output-format json --cap-lints allow");
+    cmd.env("RUSTDOCFLAGS", "-Z unstable-options --output-format json --cap-lints allow");
+    #[cfg(unix)]
+    {
+        let wrapper = shared.join("rustdoc.sh");
+        write(&wrapper, b"#!/bin/sh\nRUSTC_BOOTSTRAP=1 exec \"${KRAIT_RUSTDOC:-rustdoc}\" \"$@\"\n")?;
+        let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        fs::set_permissions(&wrapper, runs).map_err(|e| format!("cannot write {}: {e}", wrapper.display()))?;
+        if let Some(own) = std::env::var_os("RUSTDOC") { cmd.env("KRAIT_RUSTDOC", own); }
+        cmd.env("RUSTDOC", &wrapper);
+    }
+    #[cfg(not(unix))]
+    cmd.env("RUSTC_BOOTSTRAP", "1");
     deps.iter().for_each(|d| { cmd.args(["-p", &d.id]); });
     cargo(&mut cmd, "doc").map(|_| ())
 }
@@ -510,6 +516,24 @@ struct Graph {
 }
 
 impl Graph {
+    /// The version 1 of tokio, if one of the packages uses it.
+    fn tokio(&self) -> Option<&str> {
+        self.libs.iter().find(|(id, lib)| *lib == "tokio" && id.rsplit(['@', '#']).next().is_some_and(|v| v.starts_with("1."))).map(|(id, _)| id.as_str())
+    }
+
+    /// Whether the package `from` is `to` or uses it, also through others.
+    fn reaches(&self, from: &str, to: &str) -> bool {
+        let mut seen = HashSet::from([from]);
+        let mut open = vec![from];
+        while let Some(id) = open.pop() {
+            if id == to {
+                return true;
+            }
+            open.extend(self.uses.get(id).into_iter().flatten().map(String::as_str).filter(|id| seen.insert(id)));
+        }
+        false
+    }
+
     /// The package with the library `lib` that is next to the package `from`.
     fn nearest(&self, from: &str, lib: &str) -> Option<Dependency> {
         let mut seen = HashSet::from([from]);
@@ -595,6 +619,36 @@ fn rlib(dir: &Path, build: &Path, target: Option<&str>, dep: &Dependency) -> Res
     Err(format!("Cargo did not produce an rlib for `{}`", dep.name))
 }
 
+/// The flags with which the functions of the program can give what waits a runtime of tokio.
+/// It has to be the very library that the crates of the project use, and only Cargo knows
+/// which file that is. None if it cannot make one.
+fn tokio(dir: &Path, shared: &Path, target: Option<&str>, id: &str, externs: &[String]) -> Vec<String> {
+    let mut key = DefaultHasher::new();
+    (id, target, fs::read(dir.join("Cargo.lock")).ok(), fs::read(dir.join("Cargo.toml")).ok()).hash(&mut key);
+    let kept = shared.join(format!("tokio-{:016x}", key.finish()));
+    let before: Option<Vec<String>> = fs::read_to_string(&kept).ok().map(|t| t.lines().map(str::to_string).collect());
+    if let Some(flags) = before.filter(|f| f.last().and_then(|f| f.split_once('=')).is_none_or(|(_, file)| Path::new(file).is_file())) {
+        return flags;
+    }
+    // The project alone, without anything for a program.
+    let Ok(result) = compiler(dir, shared, target).args(["--crate-type", "rlib", "--", "--cap-lints", "allow"]).args(externs).output() else { return Vec::new() };
+    let mut flags = Vec::new();
+    for line in String::from_utf8_lossy(&result.stdout).lines() {
+        let Some(obj) = lsp::parse(line) else { continue };
+        if obj.get("package_id").and_then(Json::as_str) != Some(id) { continue; }
+        let has = |name: &str| array(&obj, "features").iter().any(|f| f.as_str() == Some(name));
+        let Some(file) = array(&obj, "filenames").iter().filter_map(Json::as_str).find(|f| f.ends_with(".rlib")).filter(|_| has("rt")) else { continue };
+        flags = vec!["--cfg".to_string(), "krait_tokio".to_string()];
+        if has("rt-multi-thread") { flags.extend(["--cfg".to_string(), "krait_tokio_threads".to_string()]); }
+        flags.extend(["--extern".to_string(), format!("tokio={file}")]);
+    }
+    if result.status.success() {
+        // Without this the next build takes longer.
+        let _ = fs::write(&kept, flags.join("\n"));
+    }
+    flags
+}
+
 /// The libraries of the system that rustc says an archive needs.
 fn libraries(stderr: &str) -> Vec<String> {
     let libs = stderr.lines().find_map(|l| l.split_once("native-static-libs: "));
@@ -615,26 +669,36 @@ pub fn build(root: Option<&PathBuf>, target: Option<&str>, glue: Option<&Glue>, 
     let mut known = None;
     if manual {
         // A C declaration names a symbol, not the crate that provides it.
-        let deps = dependencies(&dir, target)?.direct;
-        for dep in deps.iter().filter(|d| !d.dylib_only) { more.push_str(&format!("extern crate r#{} as _;\n", dep.name)); }
-        known = Some(deps);
+        let graph = dependencies(&dir, target)?;
+        for dep in graph.direct.iter().filter(|d| !d.dylib_only) { more.push_str(&format!("extern crate r#{} as _;\n", dep.name)); }
+        known = Some(graph);
     }
     let source = sources(&dir.join("target/krait"), glue, &more)?;
     let build = source.parent().unwrap_or(&dir).to_path_buf();
     if let Some(linked) = finished(&build) { return Ok(linked) }
-    let deps = match known {
-        Some(deps) => deps,
-        None => dependencies(&dir, target)?.direct,
+    let graph = match known {
+        Some(graph) => graph,
+        None => dependencies(&dir, target)?,
     };
+    let deps = &graph.direct;
     // All sets share what Cargo made of the dependencies. The lock keeps another build from
     // replacing the archive before it is copied.
     let shared = dir.join("target/krait/cargo");
-    let mut cmd = compiler(&dir, &shared, target);
-    cmd.args(["--", "--cfg", "krait_bindings", "--print", "native-static-libs"]).args(renamed(&source, glue)).env("KRAIT_RUST_BINDINGS", &source);
+    let mut externs = Vec::new();
     for dep in deps.iter().filter(|d| d.needs_rlib) {
         let file = rlib(&dir, &shared, target, dep)?;
-        cmd.arg("--extern").arg(format!("{}={}", dep.name, file.display()));
+        externs.extend(["--extern".to_string(), format!("{}={}", dep.name, file.display())]);
     }
+    if let Some(id) = graph.tokio() {
+        let flags = tokio(&dir, &shared, target, id, &externs);
+        // Those that need it, also when they do not wait.
+        if !flags.is_empty() {
+            deps.iter().filter(|d| graph.reaches(&d.id, id)).for_each(|d| externs.extend(["--cfg".to_string(), format!("krait_tokio_{}", d.name)]));
+        }
+        externs.extend(flags);
+    }
+    let mut cmd = compiler(&dir, &shared, target);
+    cmd.args(["--", "--cfg", "krait_bindings", "--print", "native-static-libs"]).args(renamed(&source, glue)).args(&externs).env("KRAIT_RUST_BINDINGS", &source);
     let result = cargo(&mut cmd, "rustc").map_err(|e| {
         let e = explained(&e, &source, glue);
         if deps.iter().any(|d| d.dylib_only) && e.contains("required to be available in rlib format") {

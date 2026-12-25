@@ -1450,10 +1450,10 @@ impl<'a> FnCtx<'a> {
                             let lang = *lang;
                             return self.object_call(e, lang, None, args);
                         }
-                        None if name == "len" => {
-                            if let Some(t) = self.object_len(e, args) {
-                                return t;
-                            }
+                        None if name == "len" && args.len() == 1 => {
+                            // Once, since this can give something away.
+                            let t = self.place_expr(&args[0]);
+                            return if let Type::Foreign(lang) = t { self.object_len(e, lang, &args[0]) } else { self.length(&args[0], t) };
                         }
                         _ => {}
                     }
@@ -1933,6 +1933,19 @@ impl<'a> FnCtx<'a> {
         self.settled(t, want, place.span)
     }
 
+    /// `len(x)` of a `t`.
+    fn length(&mut self, x: &Expr, t: Type) -> Type {
+        if self.element(&t).is_some() || matches!(t, Type::Str | Type::String) {
+            return Type::I64;
+        }
+        if t != Type::Never {
+            // Also what `for x in m` comes to.
+            let hint = self.how_to_visit(&t, x).map_or(String::new(), |how| format!("; {}", how));
+            self.err(x.span, format!("len expects an array, Vec or str, found `{}`{}", t, hint));
+        }
+        Type::Never
+    }
+
     fn call(&mut self, name: &str, args: &[Expr], span: Span) -> Type {
         if let Some((lang, what)) = Lang::of(name) {
             return self.object_builtin(lang, what, args);
@@ -1988,15 +2001,7 @@ impl<'a> FnCtx<'a> {
                     return Type::Never;
                 }
                 let t = self.place_expr(&args[0]);
-                if self.element(&t).is_some() || matches!(t, Type::Str | Type::String) {
-                    return Type::I64;
-                }
-                if t != Type::Never {
-                    // Also what `for x in m` comes to.
-                    let hint = self.how_to_visit(&t, &args[0]).map_or(String::new(), |how| format!("; {}", how));
-                    self.err(args[0].span, format!("len expects an array, Vec or str, found `{}`{}", t, hint));
-                }
-                return Type::Never;
+                return self.length(&args[0], t);
             }
             "sqrt" | "floor" | "sin" | "cos" => {
                 if args.len() != 1 {

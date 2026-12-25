@@ -108,6 +108,9 @@ const ERROR: &str = "krait::Error";
 const VEC: &str = "std::vec::Vec";
 const MAYBE: &str = "std::result::Maybe";
 const RESULT: &str = "std::result::Result";
+const FUTURE: &str = "future::Future";
+/// The type `Bytes` of the crate `bytes`, which crosses as if it were one of `std`.
+const BYTES: &str = "bytes::Bytes";
 
 fn list<'a>(j: &'a Json, key: &str) -> &'a [Json] {
     match j.get(key) {
@@ -324,6 +327,7 @@ impl<'a> Docs<'a> {
                     Some(name) if matches!(name.as_str(), "io::Read" | "io::Write") => {
                         Ty::Bounds(vec![Bound { name, id: usize::MAX, args: Vec::new(), items: Vec::new(), call: None }], String::new())
                     }
+                    Some(name) if name == FUTURE => Ty::Bounds(first.map(|t| self.bound(t, env)).into_iter().collect(), String::new()),
                     _ => Ty::Other(format!("dyn {}", first.map_or("_", |t| text(t, "path")))),
                 }
             }
@@ -377,6 +381,8 @@ impl<'a> Docs<'a> {
                 // Arrays whose length is a type, which the crates for cryptography have.
                 Some(["generic_array", .., "GenericArray"] | ["hybrid_array", .., "Array"]) if !args.is_empty() => Ty::Array(Box::new(args.swap_remove(0)), String::new()),
                 Some(["digest" | "crypto_common", .., "Output"]) => Ty::Array(Box::new(Ty::Prim("u8".to_string())), String::new()),
+                // What half of the crates for networks have for a `Vec<u8>`.
+                Some(["bytes", .., "Bytes"]) => std_type(BYTES),
                 _ => Ty::Own(id, args, lives),
             };
         };
@@ -418,27 +424,44 @@ impl<'a> Docs<'a> {
             if b.get("outlives").and_then(Json::as_str) == Some(crate::lexer::STATIC) {
                 return Some(Bound { name: crate::lexer::STATIC.to_string(), id: usize::MAX, args: Vec::new(), items: Vec::new(), call: None });
             }
-            let t = b.get("trait_bound")?.get("trait")?;
-            let id = id_in(t, "id");
-            let args = t.get("args");
-            let call = args.and_then(|a| a.get("parenthesized")).map(|a| {
-                let output = a.get("output").filter(|o| **o != Json::Null).map_or(Ty::Tuple(Vec::new()), |o| self.ty(o, env));
-                (list(a, "inputs").iter().map(|t| self.ty(t, env)).collect(), Box::new(output))
-            });
-            let constraints = args.and_then(|a| a.get("angle_bracketed")).map_or(&[][..], |a| list(a, "constraints"));
-            let items = constraints.iter().filter_map(|c| {
-                let t = match kind(c.get("binding")?) {
-                    ("equality", t) => self.ty(t.get("type")?, env),
-                    (_, Json::Arr(bounds)) => Ty::Bounds(self.bounds(bounds, env), String::new()),
-                    _ => return None,
-                };
-                Some((text(c, "name").to_string(), t))
-            });
-            Some(Bound { name: self.std(id).unwrap_or_default(), id, args: self.arguments(t, env).0, items: items.collect(), call })
+            Some(self.bound(b.get("trait_bound")?.get("trait")?, env))
         };
         // These say nothing about what the value is.
         let says = |b: &Bound| !matches!(b.name.as_str(), "marker::Sized" | "marker::Copy" | "clone::Clone" | "fmt::Debug" | "marker::Sync" | "marker::Unpin" | "panic::UnwindSafe" | "panic::RefUnwindSafe");
         bounds.iter().filter_map(one).filter(says).collect()
+    }
+
+    /// The trait at the path `t`.
+    fn bound(&self, t: &Json, env: &Env) -> Bound {
+        let id = id_in(t, "id");
+        let args = t.get("args");
+        let call = args.and_then(|a| a.get("parenthesized")).map(|a| {
+            let output = a.get("output").filter(|o| **o != Json::Null).map_or(Ty::Tuple(Vec::new()), |o| self.ty(o, env));
+            (list(a, "inputs").iter().map(|t| self.ty(t, env)).collect(), Box::new(output))
+        });
+        let constraints = args.and_then(|a| a.get("angle_bracketed")).map_or(&[][..], |a| list(a, "constraints"));
+        let items = constraints.iter().filter_map(|c| {
+            let t = match kind(c.get("binding")?) {
+                ("equality", t) => self.ty(t.get("type")?, env),
+                (_, Json::Arr(bounds)) => Ty::Bounds(self.bounds(bounds, env), String::new()),
+                _ => return None,
+            };
+            Some((text(c, "name").to_string(), t))
+        });
+        Bound { name: self.std(id).unwrap_or_default(), id, args: self.arguments(t, env).0, items: items.collect(), call }
+    }
+
+    /// What a value of type `t` gives in the end, if that is all that it is good for.
+    fn awaited(&self, t: &Ty) -> Option<Ty> {
+        match t {
+            Ty::Bounds(bounds, _) => bounds.iter().find(|b| b.name == FUTURE)?.items.iter().find(|(n, _)| n == "Output").map(|(_, t)| t.clone()),
+            Ty::Std(n, ts) if matches!(n.as_str(), "pin::Pin" | "boxed::Box") => self.awaited(ts.first()?),
+            Ty::Own(id, args, _) => match self.paths.get(id)?.as_slice() {
+                [_, .., "BoxFuture" | "LocalBoxFuture"] => args.last().cloned(),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// What implements something for the type `t`, with what the names in there stand for.
@@ -641,6 +664,8 @@ impl<'a> Docs<'a> {
         let with = |name: String, args: Vec<String>| if args.is_empty() { name } else { format!("{name}<{}>", args.join(", ")) };
         Some(match t {
             Ty::Prim(n) => n.clone(),
+            // Only its own crate has it.
+            Ty::Std(n, _) if n == BYTES => return None,
             Ty::Std(n, ts) => with(format!("std::{n}"), all(ts)?),
             Ty::Own(id, ts, lives) => {
                 let path = self.public.get(id)?.join("::");
@@ -727,6 +752,9 @@ struct Gen<'a> {
     open: Vec<String>,
     /// Those that have to be, because the result has them.
     kept: Vec<String>,
+    /// The type whose method is being written. It stays what it is there, also one that is an
+    /// iterator.
+    of: Option<Ty>,
     /// Whether a parameter of the function can be a text or a number, and which one it is now.
     either: bool,
     number: bool,
@@ -748,6 +776,7 @@ pub fn modules(docs: &Docs, refused: &HashSet<String>) -> (Vec<(Vec<String>, Str
         looking: Vec::new(),
         open: Vec::new(),
         kept: Vec::new(),
+        of: None,
         either: false,
         number: false,
         wanted: docs.wanted.clone(),
@@ -1119,6 +1148,13 @@ impl<'a> Gen<'a> {
                         methods.add("into_iter", format!("    extern rust fn into_iter(self) -> {krait} {{ {} }}\n", way.on("IntoIterator::into_iter(self)")));
                     }
                 }
+                "future::Future" | "future::IntoFuture" => {
+                    let Some(item) = docs.item_of(body, "Output", env) else { return };
+                    if let Ok(way) = self.result(&item, "wait") {
+                        let ret = if way.krait == "()" { String::new() } else { format!("-> {} ", self.short(&way.krait)) };
+                        methods.add("wait", format!("    extern rust fn wait(self) {ret}{{ {} }}\n", way.on("self.await")));
+                    }
+                }
                 "io::Read" => {
                     let text = self.short(&format!("{RESULT}<String, String>"));
                     let bytes = self.short(&format!("{RESULT}<{VEC}<u8>, String>"));
@@ -1202,6 +1238,7 @@ impl<'a> Gen<'a> {
     /// number.
     fn signatures(&mut self, item: &Json, name: &str, path: &str, owner: Option<(&Ty, &Known)>, env: &Env) -> Vec<(String, Fits<(String, String)>)> {
         (self.either, self.number) = (false, false);
+        self.of = owner.map(|(t, _)| t.bare());
         let mut all = vec![(name.to_string(), self.signature(item, name, path, owner, env))];
         if self.either && all[0].1.is_ok() {
             self.number = true;
@@ -1220,9 +1257,6 @@ impl<'a> Gen<'a> {
         if is(header, "is_unsafe") {
             return Err("it is `unsafe`".to_string());
         }
-        if is(header, "is_async") {
-            return Err("it is `async`".to_string());
-        }
         if !docs.suits(f, env) {
             return Err("this type lacks a trait for it".to_string());
         }
@@ -1234,6 +1268,9 @@ impl<'a> Gen<'a> {
             Some((p.get("type")?.clone(), list(p, "bounds").to_vec()))
         };
         let raw = |env: &Env| f.get("sig").and_then(|s| s.get("output")).filter(|o| **o != Json::Null).map_or(Ty::Tuple(Vec::new()), |o| docs.ty(o, env));
+        // The function in Krait waits.
+        let waits = is(header, "is_async") || docs.awaited(&raw(env)).is_some();
+        let raw = |env: &Env| { let t = raw(env); docs.awaited(&t).unwrap_or(t) };
         let returned = raw(env);
         (self.open, self.kept) = (Vec::new(), Vec::new());
         // Where bytes are written that the function in Krait returns.
@@ -1400,10 +1437,10 @@ impl<'a> Gen<'a> {
         } else {
             path.to_string()
         };
-        if direct && back.native {
+        if direct && back.native && !waits {
             return Ok((format!("{head} = {path};"), more.join(", ")));
         }
-        let code = code.replace('$', &format!("{path}({})", values.join(", ")));
+        let code = code.replace('$', &format!("{path}({}){}", values.join(", "), if waits { ".await" } else { "" }));
         let text = if code.starts_with('{') { format!("{head} {code}") } else { format!("{head} {{ {code} }}") };
         Ok((text, more.join(", ")))
     }
@@ -1499,6 +1536,7 @@ impl<'a> Gen<'a> {
                 _ => self.part(t),
             },
             Ty::Std(n, _) if matches!(n.as_str(), "string::String") => way("str", "$.to_string()", false),
+            Ty::Std(n, _) if n == BYTES => way(format!("&{VEC}<u8>"), "$.to_vec().into()", false),
             Ty::Std(n, ts) if matches!((n.as_str(), ts.first()), ("borrow::Cow" | "boxed::Box" | "rc::Rc" | "sync::Arc", Some(Ty::Prim(n))) if n == "str") => way("str", format!("std::{n}::<str>::from($.to_string())"), false),
             Ty::Std(n, _) if matches!(n.as_str(), "path::PathBuf" | "ffi::OsString") => way("str", format!("std::{n}::from($)"), false),
             Ty::Std(n, _) if is_address(n) => way("str", format!("krait::parsed::<std::{n}>($)"), false),
@@ -1533,6 +1571,7 @@ impl<'a> Gen<'a> {
             Ty::Std(n, ts) => match (n.as_str(), ts.as_slice()) {
                 ("string::String", _) => way(TEXT, "$", true),
                 ("path::PathBuf" | "ffi::OsString", _) => way(TEXT, format!("std::{n}::from($)"), false),
+                (BYTES, _) => way(format!("{VEC}<u8>"), "$.into()", false),
                 ("borrow::Cow" | "boxed::Box" | "rc::Rc" | "sync::Arc", [Ty::Prim(s)]) if s == "str" => way(TEXT, format!("std::{n}::<str>::from($)"), false),
                 ("boxed::Box", [t]) => {
                     let x = self.part(t)?;
@@ -1743,6 +1782,7 @@ impl<'a> Gen<'a> {
     fn items(&self, t: &Ty) -> Option<Ty> {
         match t {
             Ty::Bounds(bounds, _) => bounds.iter().find(|b| matches!(b.name.as_str(), "iter::Iterator" | "iter::ExactSizeIterator" | "iter::DoubleEndedIterator")).and_then(|b| b.items.iter().find(|(n, _)| n == "Item")).map(|(_, t)| t.clone()),
+            Ty::Own(..) if self.of.as_ref().is_some_and(|of| *of == t.bare()) => None,
             Ty::Own(..) => {
                 let (body, env) = self.docs.has(t, "iter::Iterator", None)?;
                 self.docs.item_of(body, "Item", &env)
@@ -1859,6 +1899,7 @@ impl<'a> Gen<'a> {
                     way(format!("{MAYBE}<{}>", x.krait), code, x.native)
                 }
                 ("time::Duration", _) => way("f64", "$.as_secs_f64()", true),
+                (BYTES, _) => way(format!("{VEC}<u8>"), "$.to_vec()", false),
                 ("io::Cursor", [x]) => {
                     let x = self.given(x)?;
                     way(x.krait, x.code.replace('$', "$.into_inner()"), false)

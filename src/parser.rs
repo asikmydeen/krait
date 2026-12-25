@@ -20,6 +20,8 @@ pub struct Parser {
     pending_docs: Vec<String>,
     /// `//!` lines of the module.
     module_docs: Vec<String>,
+    /// What comes with the item that was just read: the other names of one `use`.
+    more: Vec<Item>,
     /// Inside an `if`/`while`/`match`/`for` header: `Name {` is not a struct literal.
     no_struct_lit: bool,
     /// Statements written without a `;` before a closing `}`: allowed only as
@@ -32,7 +34,7 @@ type PResult<T> = Result<T, ParseError>;
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new(), desugar_counter: 0, pending_docs: Vec::new(), module_docs: Vec::new(), no_struct_lit: false, tails: Vec::new() }
+        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new(), desugar_counter: 0, pending_docs: Vec::new(), module_docs: Vec::new(), more: Vec::new(), no_struct_lit: false, tails: Vec::new() }
     }
 
     fn peek(&self) -> &Tok {
@@ -92,6 +94,10 @@ impl Parser {
 
     /// Consumes leading doc comments: `//!` lines join the module docs,
     /// `///` lines are returned for the next item or member.
+    pub fn tokens(&self) -> &[Token] {
+        &self.toks
+    }
+
     fn take_docs(&mut self) -> Vec<String> {
         let mut docs = Vec::new();
         loop {
@@ -118,7 +124,10 @@ impl Parser {
                 break;
             }
             match self.parse_item() {
-                Ok(item) => items.push(item),
+                Ok(item) => {
+                    items.push(item);
+                    items.append(&mut self.more);
+                }
                 Err(e) => {
                     self.errors.push(e);
                     self.recover_item();
@@ -217,15 +226,13 @@ impl Parser {
             }
             Tok::Use => {
                 let span = self.bump().span;
-                let path = self.parse_path_with(Self::path_part)?;
-                let alias = if self.eat(&Tok::As) { Some(self.expect_ident()?.0) } else { None };
+                let mut all = Vec::new();
+                self.parse_use(Vec::new(), span, None, &mut all)?;
                 self.expect(Tok::Semi)?;
-                let own = path.last().is_some_and(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
-                if alias.is_none() && !own {
-                    let msg = format!("this needs a name to use it by; write `use {} as NAME;`", written_path(&path));
-                    return Err(ParseError { span, msg });
-                }
-                Ok(Item::Use { path, alias, span })
+                let mut all = all.into_iter();
+                let first = all.next().ok_or(ParseError { span, msg: "the braces are empty; name what is used".to_string() })?;
+                self.more.extend(all);
+                Ok(first)
             }
             other => Err(ParseError {
                 span: self.peek_span(),
@@ -234,22 +241,59 @@ impl Parser {
         }
     }
 
-    fn parse_path(&mut self) -> PResult<Vec<String>> {
-        self.parse_path_with(|p| Ok(p.expect_ident()?.0))
+    /// What `use` names behind `path`: `a::b`, `a::b as c`, or `a::{b, c::d, self}`.
+    fn parse_use(&mut self, mut path: Vec<String>, mut span: Span, mut group: Option<Span>, all: &mut Vec<Item>) -> PResult<()> {
+        loop {
+            if self.at(&Tok::LBrace) && !path.is_empty() {
+                let open = self.bump().span;
+                group = group.or(Some(open));
+                while !self.at(&Tok::RBrace) {
+                    let at = self.peek_span();
+                    self.parse_use(path.clone(), at, group, all)?;
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                self.expect(Tok::RBrace)?;
+                return Ok(());
+            }
+            if self.at(&Tok::Star) {
+                let msg = format!("a path ends in one name; write `use {}::{{A, B}};`", written_path(&path));
+                return Err(ParseError { span: self.peek_span(), msg });
+            }
+            if group.is_some() && matches!(self.peek(), Tok::Ident(n) if n == "self") && !matches!(self.toks.get(self.pos + 1).map(|t| &t.tok), Some(Tok::ColonColon)) {
+                self.bump();
+                break;
+            }
+            if group.is_some() {
+                span = self.peek_span();
+            }
+            path.push(if path.is_empty() { self.expect_ident()?.0 } else { self.path_part()? });
+            if !self.eat(&Tok::ColonColon) {
+                break;
+            }
+        }
+        let alias = if self.eat(&Tok::As) { Some(self.expect_ident()?.0) } else { None };
+        let own = path.last().is_some_and(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        if alias.is_none() && !own {
+            let msg = format!("this needs a name to use it by; write `use {} as NAME;`", written_path(&path));
+            return Err(ParseError { span, msg });
+        }
+        all.push(Item::Use { path, alias, span, group });
+        Ok(())
     }
 
-    /// A path whose parts after the first are what `part` takes.
-    fn parse_path_with(&mut self, part: fn(&mut Self) -> PResult<String>) -> PResult<Vec<String>> {
+    fn parse_path(&mut self) -> PResult<Vec<String>> {
         let mut path = vec![self.expect_ident()?.0];
         while self.eat(&Tok::ColonColon) {
             if self.at(&Tok::Lt) {
                 return Err(self.turbofish());
             }
             if self.at(&Tok::LBrace) || self.at(&Tok::Star) {
-                let msg = format!("a path ends in one name; write `use {}::NAME;` for each", path.join("::"));
+                let msg = format!("a path ends in one name; write `{}::NAME`", path.join("::"));
                 return Err(ParseError { span: self.peek_span(), msg });
             }
-            path.push(part(self)?);
+            path.push(self.expect_ident()?.0);
         }
         Ok(path)
     }
@@ -615,7 +659,7 @@ impl Parser {
                 let path = self.parse_rust_text(&Tok::Semi)?;
                 self.expect(Tok::Semi)?;
                 if !path.contains("::") {
-                    return Err(ParseError { span, msg: format!("expected a path that begins with a crate, such as `libm::hypot`, found `{}`", path) });
+                    return Err(ParseError { span, msg: format!("expected a path that begins with a crate, such as `libm::hypot`, found `{0}`; call what is in the program in braces: `{{ {0}(x) }}`", path) });
                 }
                 Ok(Source::Path(vec![path]))
             }
@@ -742,7 +786,8 @@ impl Parser {
         let mut ret = ret;
         if is_async {
             if let Some((p, _)) = params.iter().find(|(_, t)| matches!(t, Type::Ref(..))) {
-                let msg = format!("the task of an `async fn` can outlive its caller, so `{}` cannot be a reference; take the value itself", p);
+                let instead = if lang == Some(Lang::Rust) { "leave out `async`, and the call waits while other tasks go on" } else { "take the value itself" };
+                let msg = format!("the task of an `async fn` can outlive its caller, so `{}` cannot be a reference; {}", p, instead);
                 return Err(ParseError { span, msg });
             }
             if !requires.is_empty() || !ensures.is_empty() || !decreases.is_empty() {

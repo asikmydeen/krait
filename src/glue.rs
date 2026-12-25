@@ -37,14 +37,16 @@ impl Glue {
 
 /// For the code of the program: see `print` in `glue.rs`.
 const MACROS: &str = "#[allow(unused_macros)]
+macro_rules! krait_settled { ($e:expr) => {{ use crate::krait::{AsFuture, AsItIs}; (&crate::krait::Given(std::cell::Cell::new(Some($e)))).settled() }} }
+#[allow(unused_macros)]
 macro_rules! print { ($($t:tt)*) => { crate::krait::print(format_args!($($t)*)) } }
 #[allow(unused_macros)]
-macro_rules! krait_said { ($e:expr) => {{ use crate::krait::{ByDebug, ByDisplay}; (&&crate::krait::Said(&$e)).said() }} }
+macro_rules! krait_said { ($e:expr) => {{ use crate::krait::{ByDebug, ByDisplay, BySource}; (&&&crate::krait::Said(&$e)).said() }} }
 #[allow(unused_macros)]
 macro_rules! println { () => { crate::krait::print(format_args!(\"\\n\")) }; ($($t:tt)*) => { crate::krait::print(format_args!(\"{}\\n\", format_args!($($t)*))) } }
 ";
 
-const QUIET: &str = "#[allow(unused, dead_code, non_snake_case, non_camel_case_types, improper_ctypes_definitions, private_interfaces, clippy::all)]";
+const QUIET: &str = "#[allow(unused, dead_code, non_snake_case, non_camel_case_types, improper_ctypes_definitions, private_interfaces, async_fn_in_trait, clippy::all)]";
 
 /// The program starts in the file `main`, and `wanted` says which symbols its C uses.
 /// With `serde`, the structs and enums of the program can be read and written by it.
@@ -570,11 +572,11 @@ impl Gen<'_> {
         let ret = match self.checked.known(&f.ret) {
             // `?` makes an error with a text of any other.
             Some(Known::Result(x)) => format!("std::result::Result<{}, krait::Error>", self.rust(&x)),
-            _ if self.is_same(f) => format!("impl krait::Back<{}>", self.rust(&f.ret)),
+            _ if self.is_same(f) && !waits(f) => format!("impl krait::Back<{}>", self.rust(&f.ret)),
             _ => self.rust(&f.ret),
         };
         let own = own_name(f);
-        let sig = format!("fn {own}({}) -> {ret} ", params.join(", "));
+        let sig = format!("{}fn {own}({}) -> {ret} ", if waits(f) { "async " } else { "" }, params.join(", "));
         match f.params.first() {
             Some((n, t)) if n == "self" => {
                 let of = match t {
@@ -626,14 +628,28 @@ impl Gen<'_> {
             _ if f.params.first().is_some_and(|(n, _)| n == "self") => format!("Of_{0}_{1}::{0}", own_name(f), mangle(&f.name)),
             _ => own_name(f),
         };
+        // A path can lead to a function that gives a future.
+        let (before_call, after_call) = match &f.foreign {
+            Some(Foreign { source: Source::Path(_), .. }) => ("krait_settled!(", ")"),
+            _ if waits(f) => ("krait::wait(", ")"),
+            _ => ("", ""),
+        };
+        // Where there is tokio, what may use it finds a runtime. The code of the program can do
+        // anything; a function of a crate does so if the crate does.
+        let inside = match &f.foreign {
+            Some(Foreign { source: Source::Path(path), .. }) => path.concat(),
+            _ => f.name.strip_prefix("rust::").unwrap_or_default().to_string(),
+        };
+        let of: String = inside.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let inside = format!("#[cfg(krait_tokio{}{of})] krait::inside(); ", if of.is_empty() { "" } else { "_" });
         let ret = self.layout(&f.ret, false);
-        let name = format!("b\"{}\\0\"", f.name.escape_default());
+        let name = format!("b\"{}\\0\"", shown_name(f).escape_default());
         self.name = name.clone();
         if is_scalar(f) {
             let params: Vec<String> = f.params.iter().enumerate().map(|(i, (_, t))| format!("a{i}: {}", self.layout(t, false))).collect();
             let args: Vec<String> = f.params.iter().enumerate().map(|(i, (_, t))| format!("<{t} as Take<{}>>::take(&a{i})", self.layout(t, false))).collect();
             let types = self.types_of(f);
-            return format!("#[no_mangle]\npub unsafe extern \"C\" fn {symbol}({}) -> {ret} {{ {types}krait::value({name}, || {callee}({}).give()) }}\n", params.join(", "), args.join(", "));
+            return format!("#[no_mangle]\npub unsafe extern \"C\" fn {symbol}({}) -> {ret} {{ {types}krait::value({name}, || {{ {inside}{before_call}{callee}({}){after_call}.give() }}) }}\n", params.join(", "), args.join(", "));
         }
         let (mut params, mut args, mut before, mut after) = (String::new(), Vec::new(), String::new(), String::new());
         let refers = self.refers(&f.ret);
@@ -662,24 +678,37 @@ impl Gen<'_> {
         let (keep, give) = if refers { ("let keep = std::rc::Rc::<krait::Keep>::default(); ", format!("keep.during(|| {give})")) } else { ("", give.to_string()) };
         let types = self.types_of(f);
         // What a function of Krait returns as an `Err` can come out here.
-        let run = if matches!(self.checked.known(&f.ret), Some(Known::Result(_))) { "try_run" } else { "run" };
+        let fails = matches!(self.checked.known(&f.ret), Some(Known::Result(_)));
+        let run = if fails { "try_run" } else { "run" };
+        let said = if fails && before_call == "krait_settled!(" { "let r = r.map_err(|e| krait_said!(e)); " } else { "" };
         format!(
-            "#[no_mangle]\npub unsafe extern \"C\" fn {symbol}({params}out: *mut {ret}) {{ {types}krait::{run}({name}, out, || {{ let call = (); {keep}{before}let r = {callee}({}); let r = {give}; {after}r }}) }}\n",
+            "#[no_mangle]\npub unsafe extern \"C\" fn {symbol}({params}out: *mut {ret}) {{ {types}krait::{run}({name}, out, || {{ {inside}let call = (); {keep}{before}let r = {before_call}{callee}({}){after_call}; {said}let r = {give}; {after}r }}) }}\n",
             args.join(", ")
         )
     }
 }
 
+/// Whether the code of `f` waits for a future, so that it has to be one itself.
+fn waits(f: &FnDecl) -> bool {
+    matches!(&f.foreign, Some(Foreign { source: Source::Code { text, .. }, .. }) if text.contains(".await"))
+}
+
+/// The name that `f` has in the program.
+pub fn shown_name(f: &FnDecl) -> &str {
+    f.name.trim_end_matches(crate::loader::WAITS)
+}
+
 /// What the code for `f` is called in its module.
 fn own_name(f: &FnDecl) -> String {
+    let name = shown_name(f);
     let types = f.foreign.as_ref().map_or(&[][..], |x| &x.types);
     if !types.is_empty() {
         // A copy for some types: `get<String>`.
-        let base = f.name.split('<').next().unwrap_or(&f.name);
+        let base = name.split('<').next().unwrap_or(name);
         let types: String = types.iter().map(|(_, t)| format!("_{}", mangle(&t.to_string()))).collect();
         return format!("{}_of{types}", base.rsplit("::").next().unwrap_or(base));
     }
-    let (of, name) = f.name.rsplit_once("::").unwrap_or(("", &f.name));
+    let (of, name) = name.rsplit_once("::").unwrap_or(("", name));
     let method = f.params.first().is_some_and(|(n, _)| n == "self");
     // Beside the traits of the crate itself no name there may be another one's.
     if method && f.name.starts_with("rust::") {

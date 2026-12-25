@@ -1,0 +1,6 @@
+3 3
+runtime error[E_RUNTIME_RUST] (rust) in `look`: the value is gone, because it was given to another function before; lend it with `&` there, or give a copy
+  --> tests/native_fail/rust_gone.kr:7:13
+  |
+7 | extern rust fn look(b: &Bag) -> i64 { b.len() as i64 }
+  |             ^

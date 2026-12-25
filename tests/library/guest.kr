@@ -1,7 +1,11 @@
 // A library that uses Python itself. In a Python host that is the interpreter of the host.
+mod std;
+use std::vec::Vec;
+
 extern python {
     import threading
     total = 0
+    kept = []
     lock = threading.Lock()
 }
 
@@ -14,6 +18,27 @@ extern python fn add(x: i64) -> i64 {
 extern python fn home() -> bool { return threading.current_thread() is threading.main_thread() }
 extern python fn call(f: fn(i64) -> i64, x: i64) -> i64 { return f(x) }
 extern python fn refuse(why: str) -> i64 { raise ValueError(why) }
+
+extern python fn keep_view(xs: &mut Vec<i64>) { kept.append(xs) }
+extern python fn keep_code(f: fn(i64) -> i64) { kept.append(f) }
+extern python fn first_kept() -> i64 { return kept[0][1] + kept[0][999] }
+extern python fn call_kept() -> i64 { return kept[1](1) }
+extern python fn forget() -> i64 {
+    n = len(kept)
+    kept.clear()
+    return n
+}
+
+// Python has what a call lent to it after the call is over, also when it failed.
+fn lends(divisor: i64) -> i64 {
+    let mut v: Vec<i64> = Vec::new();
+    for i in 0..1000 { v.push(i); }
+    keep_view(&mut v);
+    let w = v.clone();
+    let text = str_from("captured by the function");
+    keep_code(|i: i64| -> i64 { w[i] + len(text) });
+    100 / divisor
+}
 
 fn add_many(n: i64) -> i64 {
     let mut last = 0;

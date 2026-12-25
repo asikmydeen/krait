@@ -1,0 +1,24 @@
+// The methods of Maybe and Result, and what `?` does with a text.
+mod std;
+use std::result::{Maybe, Result};
+
+fn find(n: i64) -> Maybe<String> { if n > 0 { Maybe::Yes("yes".to_string()) } else { Maybe::No } }
+fn parse(s: str) -> Result<i64, String> { s.try_to_int().ok_or(format("`{}` is no number", [str_from(s)])) }
+
+// The error is a `str` here and a `String` in the result.
+fn go(n: i64, text: str) -> Result<i64, String> {
+    let s = find(n).ok_or("nothing")?;
+    let k = parse(text)?;
+    Result::Ok(len(s) + k)
+}
+
+fn main() {
+    println(find(1).unwrap_or("no".to_string()), find(0).unwrap_or("no".to_string()));
+    println(find(1).is_yes(), find(0).is_yes(), find(1).is_no(), find(0).is_no());
+    println(find(1).map(|s: String| -> i64 { len(s) }), find(0).map(|s: String| -> i64 { len(s) }));
+    println(go(1, "12"), go(0, "12"), go(1, "x"));
+    println(parse("7").is_ok(), parse("x").is_ok(), parse("7").is_err(), parse("x").is_err());
+    println(parse("7").unwrap_or(0), parse("x").unwrap_or(-1), parse("9").ok(), parse("y").ok());
+    println(parse("8").map(|n: i64| -> f64 { n as f64 / 2.0 }), parse("y").map_err(|e: String| -> i64 { len(e) }));
+    println(find(1).unwrap(), parse("5").unwrap());
+}

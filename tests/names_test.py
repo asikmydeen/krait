@@ -152,6 +152,7 @@ FOLLOWED = {
     "fn range": "for i in 0..3 { println(i); }",
     "String to_uppercase": "println(s.upper());",
     "String to_lowercase": "println(s.lower());",
+    "String as_bytes": "let v = s.bytes(); println(v.len(), v[0]);",
     "String chars": "for i in 0..s.len() { println(s.byte(i)); }",
     "String split_whitespace": 'for p in s.split(" ") { if p.len() > 0 { println(p); } }',
     "String parse": "println(s.to_int(), s.to_float(), s.try_to_int(), s.try_to_float());",
@@ -181,14 +182,14 @@ FOLLOWED = {
     "Set iter": "for i in 0..s.len() { println(s.key_at(i)); }",
     "Set delete": 's.remove("k");',
     "Set length": "println(s.len());",
-    "Maybe is_some": "println(std::result::is_yes(&m));",
-    "Maybe is_none": "println(!std::result::is_yes(&m));",
-    "Maybe ok_or": 'let r = std::result::ok_or(m, "error");',
-    "Maybe unwrap": "match m { std::result::Maybe::Yes(x) => println(x), std::result::Maybe::No => println(0) }",
-    "Result is_ok": "println(std::result::is_ok(&r));",
-    "Result is_err": "println(!std::result::is_ok(&r));",
-    "Result map_err": "let q = std::result::map_err(r, |e: str| -> i64 { return str_len(e); });",
-    "Result unwrap": "match r { std::result::Result::Ok(x) => println(x), std::result::Result::Err(e) => println(e) }",
+    "Maybe is_some": "println(m.is_yes());",
+    "Maybe is_none": "println(m.is_no());",
+    "Maybe expect": "println(m.unwrap());",
+    "Maybe unwrap_or_default": "println(m.unwrap_or(3));",
+    "Maybe and_then": "match m { std::result::Maybe::Yes(x) => println(x), std::result::Maybe::No => println(0) }",
+    "Result expect": "println(r.unwrap());",
+    "Result unwrap_or_default": "println(r.unwrap_or(3));",
+    "Result and_then": "match r { std::result::Result::Ok(x) => println(x), std::result::Result::Err(e) => println(e) }",
     "Channel recv": "match c.receive() { std::result::Maybe::Yes(x) => println(x), std::result::Maybe::No => println(0) }",
     "Channel put": "c.send(1);",
     "Task join": "println(t.await);",
@@ -299,8 +300,8 @@ def closest():
     together("path", *zip(*cases))
     expect("without std", ["unresolved path `Vec::new`; add `use std::vec::Vec;`, and `mod std;` to the file with `main`"],
            errors("fn main() {\n let v = Vec::new();\n}\n").get(2))
-    expect("several names", ["a path ends in one name; write `use std::result::NAME;` for each"],
-           errors("mod std;\nuse std::result::{Maybe, Result};\nfn main() { }\n").get(2))
+    expect("all names", ["a path ends in one name; write `use std::result::{A, B};`"],
+           errors("mod std;\nuse std::result::*;\nfn main() { }\n").get(2))
 
 
 def places():
@@ -485,6 +486,7 @@ MESSAGES = {
     "extern_type_twice": [(1, "duplicate `drop`; an `extern type` has one")],
     "extern_type_unknown_key": [(1, "expected `clone` or `drop`, found `copy`")],
     "extern_unknown_language": [(1, "expected `fn`, `struct` or `type` after `extern`, found identifier `ruby`; code in a program can be `extern python`, `extern js` or `extern rust`")],
+    "generic_method_types": [(5, "`A::same` expects 1 type argument(s), found 2"), (5, "cannot infer type parameter `T` of `A::none`; write it: `.none<T>(...)`"), (5, "argument 1 of `A::same<String>`: expected `String`, found `{integer}`; use `int_to_str(...)`")],
     "javascript_new": [(2, "expected `;`, found identifier `js`; write `X.new(...)`, as in `js::Date.new(0)`")],
     "javascript_no_end": [(1, "this code of JavaScript has no `}` that closes it")],
     "javascript_parameter_name": [(1, "`new` means something else in JavaScript; give the parameter another name"), (1, "`class` means something else in JavaScript; give the parameter another name")],
@@ -504,8 +506,6 @@ MESSAGES = {
     "python_enum": [(3, "a `Shape` has no counterpart in Python, because it has variants with values; give it a struct, or one of the values"), (4, "a `Shape` has no counterpart in Python, because it has variants with values; give it a struct, or one of the values")],
     "python_field_of_number": [(3, "cannot access field `real` on `i64`")],
     "python_from_js": [(3, "a `Py` has no counterpart in JavaScript; give it a type of Krait in between, as in `let text: String = x;`")],
-    "python_generic": [(1, "a function of Python has no type parameters; write one for each type")],
-    "python_generic_method": [(3, "a function of Python has no type parameters; write one for each type")],
     "python_import": [(1, "expected `fn`, `struct`, `mod` or `use`, found identifier `import`; write `use python::numpy as np;` for a module of Python, and `use node::fs;` or `use npm::lodash;` for one of JavaScript")],
     "python_is_none": [(3, "expected `{`, found identifier `is`; write `==`; `None` of Python is `()`")],
     "python_lend_array": [(4, "only the numbers in a `Vec` can be lent as `&mut` to another language, found `[i64; 2]`")],
@@ -528,8 +528,21 @@ MESSAGES = {
     "python_type_name": [(1, "unknown type `PyObject`; use `Py`")],
     "python_type_parameter": [(2, "a `Shape` has no counterpart in Python, because it has variants with values; give it a struct, or one of the values")],
     "python_unpack": [(2, "expected `in`, found `,`; a loop has one variable: write `for i in 0..len(v) { let x = v[i]; ... }`, or `for pair in d.items() { ... pair[0] ... }`")],
+    "rust_async_lent": [(1, "the task of an `async fn` can outlive its caller, so `x` cannot be a reference; leave out `async`, and the call waits while other tasks go on")],
+    "rust_change_tuple": [(1, "Rust cannot change a `(i64, i64)` where it is; take the value and return a new one")],
+    "rust_function_kept": [(1, "a `fn(i64) -> i64` has no counterpart in Rust here; only a parameter can be a function")],
+    "rust_holds_lent": [(3, "a `Pair` with a value of Rust in it cannot be lent; lend that value alone, or give the whole away")],
+    "rust_itself": [(5, "a `Tree` has no counterpart in Rust, because it contains itself")],
+    "rust_no_crate_path": [(2, "expected a path that begins with a crate, such as `libm::hypot`, found `twice`; call what is in the program in braces: `{ twice(x) }`")],
+    "rust_opaque_c": [(2, "a `File` has no counterpart in Rust: only C knows what is in it")],
+    "rust_returns_view": [(2, "`one`: returning a reference (or a struct that holds one) is not supported yet"), (1, "a `str` does not own what Rust returns; return the value, such as a `String`"), (2, "a `&i64` does not own what Rust returns; return the value, such as a `String`")],
+    "rust_type_moved": [(6, "use of moved value `b`; it was given away at line 6, column 17: lend it there with `&b`")],
+    "rust_wide_tuple": [(1, "a `(i64, i64, i64, i64, i64, i64, i64)` has no counterpart in Rust; six values are the most in a tuple")],
+    "use_names_empty": [(2, "the braces are empty; name what is used")],
+    "use_names_star": [(2, "a path ends in one name; write `use std::result::{A, B};`")],
+    "use_names_unknown": [(2, "unresolved import `std::result::Resul`; did you mean `std::result::Result`?")],
     "use_quoted": [(1, 'this needs a name to use it by; write `use npm::"@scope/name" as NAME;`')],
-    "use_unknown": [(1, "unresolved import `numpy`; write `mod numpy;` for a file of the program, `use python::numpy;` for Python, or `use npm::numpy;` for JavaScript")],
+    "use_unknown": [(1, "unresolved import `numpy`; write `mod numpy;` for a file of the program, `use python::numpy;` for Python, `use npm::numpy;` for JavaScript, or `use rust::numpy;` for Rust")],
 }
 
 
@@ -590,7 +603,7 @@ def paths():
         ("use python;", "unresolved import `python`; name what you want from it, as in `use python::NAME;`"),
         ("fn f(x: python::Foo) { }", "unresolved path `python::Foo`; every object of Python has the type `Py`"),
         ("fn f(x: npm::react::Foo) { }", "unresolved path `npm::react::Foo`; every object of JavaScript has the type `Js`"),
-        ("use numpy::linalg;", "unresolved import `numpy::linalg`; write `mod numpy;` for a file of the program, `use python::numpy::linalg;` for Python, or `use npm::numpy::linalg;` for JavaScript"),
+        ("use numpy::linalg;", "unresolved import `numpy::linalg`; write `mod numpy;` for a file of the program, `use python::numpy::linalg;` for Python, `use npm::numpy::linalg;` for JavaScript, or `use rust::numpy::linalg;` for Rust"),
     ]:
         expect(text, [want], errors(f"fn main() {{ }}\n{text}\n").get(2))
 

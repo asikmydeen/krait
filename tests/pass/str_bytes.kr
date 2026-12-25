@@ -1,0 +1,22 @@
+// A text as bytes, and bytes as a text if they are one.
+mod std;
+use std::vec::Vec;
+
+fn main() {
+    let v = "héllo".bytes();
+    println(v.len(), v[0], v[1], v[2]);
+    println(std::str::from_bytes(&v));
+    // Half of a letter is no text.
+    println(std::str::from_bytes(&v.slice(0, 2)), std::str::from_bytes(&v.slice(1, 3)));
+    println("".bytes().len(), std::str::from_bytes(&"".bytes()).unwrap().len());
+    let mut own = "ab".to_string().bytes();
+    own.push(99);
+    own[0] = 65;
+    println(std::str::from_bytes(&own));
+    let bad: Vec<u8> = Vec::new();
+    for x in [[237, 160, 128], [244, 144, 128], [192, 128, 65], [255, 65, 65], [226, 130, 172]] {
+        let mut b = bad.clone();
+        for n in x { b.push(n as u8); }
+        println(std::str::from_bytes(&b));
+    }
+}

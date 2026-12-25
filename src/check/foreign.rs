@@ -274,12 +274,10 @@ impl FnCtx<'_> {
     }
 
     /// `len(x)` of an object. In a loop it asks whether there is one more.
-    pub(super) fn object_len(&mut self, e: &Expr, args: &[Expr]) -> Option<Type> {
-        let [x] = args else { return None };
-        let Type::Foreign(lang) = self.place_expr(x) else { return None };
+    pub(super) fn object_len(&mut self, e: &Expr, lang: Lang, x: &Expr) -> Type {
         let more = matches!(&x.kind, ExprKind::Var(n) if n == LOOP);
         self.object_op(e, lang, if more { "more" } else { "len" });
-        Some(Type::I64)
+        Type::I64
     }
 
     /// `x[key]`, or the next one in a loop.

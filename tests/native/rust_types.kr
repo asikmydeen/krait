@@ -1,0 +1,107 @@
+// Types of Rust in Krait: opaque ones, their methods, what refers to something else, structs
+// and enums that both languages know, and functions with type parameters.
+mod std;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+extern rust {
+    use std::collections::BTreeMap;
+    pub mod geo {
+        #[derive(Clone, Debug, PartialEq)]
+        pub struct Place { pub name: String, pub x: i32, pub tags: Vec<String> }
+        #[derive(Clone, Copy, Debug)]
+        pub enum Way { North, Turn(i32), Mark(i64, i64) }
+        pub fn walk(all: &[Way]) -> i64 {
+            all.iter().map(|w| match w { Way::North => 1, Way::Turn(n) => *n as i64, Way::Mark(x, y) => x * y }).sum()
+        }
+        pub fn places(n: i32) -> Vec<Place> { (0..n).map(|x| Place { name: format!("p{x}"), x, tags: vec!["t".into(); x as usize] }).collect() }
+    }
+    pub struct Words<'a> { rest: &'a str }
+    impl<'a> Iterator for Words<'a> {
+        type Item = &'a str;
+        fn next(&mut self) -> Option<&'a str> {
+            let (word, rest) = self.rest.split_once(' ').unwrap_or((self.rest, ""));
+            self.rest = rest;
+            if word.is_empty() { None } else { Some(word) }
+        }
+    }
+}
+
+// One that Krait only holds.
+extern rust type Index = BTreeMap<String, i64>;
+impl Index {
+    extern rust fn new() -> Index { BTreeMap::new() }
+    extern rust fn put(&mut self, key: str, n: i64) -> Maybe<i64> { self.insert(key.to_string(), n) }
+    extern rust fn get(&self, key: str) -> Maybe<i64> { BTreeMap::get(self, key).copied() }
+    extern rust fn size(&self) -> i64 { self.len() as i64 }
+    extern rust fn joined(&self, by: str) -> String { self.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(by) }
+    extern rust fn clone(&self) -> Index { Clone::clone(self) }
+    // The value goes in and comes out again.
+    extern rust fn without(self, key: str) -> Index { let mut m = self; m.remove(key); m }
+    fn double(&self) -> i64 { self.size() * 2 }
+}
+
+// What both know, with the same names for its parts.
+extern rust struct Place = geo::Place { name: String, x: i32, tags: Vec<String> }
+extern rust enum Way = geo::Way { North, Turn(i32), Mark(i64, i64) }
+extern rust fn places(n: i32) -> Vec<Place> { geo::places(n) }
+extern rust fn walk(all: &Vec<Way>) -> i64 { geo::walk(all) }
+extern rust fn back(p: Place) -> Place { p }
+
+// It refers to the text that it was made from.
+extern rust type Parts = Words<'static>;
+extern rust fn split(text: str) -> Parts { Words { rest: text } }
+impl Parts {
+    extern rust fn next(&mut self) -> Maybe<String> { Iterator::next(self).map(|s| s.to_string()) }
+}
+
+struct User { name: String, age: i64 }
+extern rust fn shown<T>(x: &T) -> String { format!("{x:?}") }
+extern rust fn twice<T>(x: T) -> (T, T) { (x.clone(), x) }
+extern rust fn read<T>(s: str) -> Result<T, String> { Ok(s.parse::<T>()?) }
+extern rust fn biggest<T>(all: &Vec<T>) -> T { all.iter().max().unwrap().clone() }
+extern rust type Bag = Vec<i64>;
+impl Bag {
+    extern rust fn of(n: i64) -> Bag { (0..n).collect() }
+    extern rust fn at<T>(&self, i: i64) -> T { self[i as usize].try_into().unwrap() }
+    extern rust fn map<T>(&self, f: fn(i64) -> T) -> Vec<T> { self.iter().map(|x| f(*x)).collect() }
+}
+
+fn main() {
+    let mut m = Index::new();
+    println(m.put("a", 1), m.put("a", 2), m.put("b", 3));
+    let kept = m.clone();
+    let less = m.without("a");
+    println(kept.get("a"), less.get("a"), kept.size(), less.double(), kept.joined(", "));
+    let mut many: Vec<Index> = Vec::new();
+    many.push(kept);
+    many.push(less);
+    println(many.len(), many[0].size(), many[1].joined(""));
+
+    let all = places(3);
+    println(all[2].name, all[2].x, all[2].tags.join("+"), back(all[1].clone()).tags.len());
+    let mut ways: Vec<Way> = Vec::new();
+    ways.push(Way::North);
+    ways.push(Way::Turn(-3));
+    ways.push(Way::Mark(6, 7));
+    println(walk(&ways), ways[2]);
+
+    let text = "one two three".to_string();
+    let mut parts = split(text);
+    println(parts.next(), parts.next(), parts.next(), parts.next());
+
+    println(shown(&5), shown(&"text".to_string()), shown(&User { name: "Ann".to_string(), age: 30 }));
+    let t = twice(User { name: "Bo".to_string(), age: 3 });
+    println(t.0.name, t.1.age);
+    let n: Result<i64, String> = read("42");
+    println(n, read<f64>("4.5"), read<u8>("300"));
+    let mut ns: Vec<i64> = Vec::new();
+    for x in [3, 9, 4] { ns.push(x); }
+    let mut ss: Vec<String> = Vec::new();
+    ss.push("b".to_string());
+    ss.push("c".to_string());
+    println(biggest(&ns), biggest(&ss));
+    let b = Bag::of(5);
+    let small: u8 = b.at(4);
+    println(small, b.at<i64>(3), b.map(|x: i64| -> String { format("n{}", [int_to_str(x)]) }).join(" "));
+}

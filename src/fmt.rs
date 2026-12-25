@@ -32,7 +32,21 @@ pub fn format_program(program: &Program, source: &str) -> String {
         seen: 0,
     };
     let mut last_is_line = true;
-    for item in &program.items {
+    let mut items = program.items.iter().peekable();
+    while let Some(item) = items.next() {
+        if let Item::Use { group: Some(at), .. } = item {
+            let of = |i: &&Item| matches!(i, Item::Use { group: Some(g), .. } if g == at);
+            let mut names = vec![item];
+            while let Some(next) = items.next_if(of) {
+                names.push(next);
+            }
+            if !last_is_line {
+                f.out.push('\n');
+            }
+            f.names(*at, &names);
+            last_is_line = true;
+            continue;
+        }
         // Items of one line stay together, unless the source has a blank line there.
         let is_line = f.is_line(item);
         if !(is_line && last_is_line) && !f.out.is_empty() {
@@ -386,6 +400,38 @@ impl Formatter {
         }
     }
 
+    /// `use a::{b, c as d};`, with the `{` at `open`.
+    fn names(&mut self, open: Span, items: &[&Item]) {
+        let all: Vec<(&Vec<String>, &Option<String>, Span)> = items.iter().filter_map(|i| if let Item::Use { path, alias, span, .. } = i { Some((path, alias, *span)) } else { None }).collect();
+        // `self` is the path itself.
+        let first = all[0].0;
+        let mut shared = (0..first.len()).take_while(|i| all.iter().all(|(p, ..)| p.get(*i) == first.get(*i))).count();
+        if all.len() == 1 {
+            shared -= 1;
+        }
+        let head = crate::parser::written_path(&first[..shared]);
+        let name = |(path, alias, _): &(&Vec<String>, &Option<String>, Span)| {
+            let name = if path.len() == shared { "self".to_string() } else { crate::parser::written_path(&path[shared..]) };
+            alias.as_ref().map_or(name.clone(), |a| format!("{name} as {a}"))
+        };
+        let from = self.token_at(open);
+        let start = self.tokens[..from].iter().rposition(|t| t.tok == Tok::Use).unwrap_or(from);
+        self.before(self.tokens[start].span.line);
+        let end = self.tokens[self.matching(from)].span.line;
+        if end == open.line {
+            return self.line(&format!("use {head}::{{{}}};", all.iter().map(name).collect::<Vec<_>>().join(", ")));
+        }
+        self.line(&format!("use {head}::{{"));
+        self.indent += 1;
+        for n in &all {
+            self.before(n.2.line);
+            self.line(&format!("{},", name(n)));
+        }
+        self.flush_comments(end);
+        self.indent -= 1;
+        self.line("};");
+    }
+
     fn item(&mut self, item: &Item) {
         let (Item::Struct(StructDecl { span, .. }) | Item::Enum(EnumDecl { span, .. }) | Item::Impl { span, .. } | Item::Trait(TraitDecl { span, .. })) = item else {
             return self.item_lines(item);
@@ -521,7 +567,7 @@ impl Formatter {
                 self.before(span.line);
                 self.line(&format!("extern {} {{{}}}", lang.word(), code));
             }
-            Item::Use { path, alias, span } => {
+            Item::Use { path, alias, span, .. } => {
                 self.before(span.line);
                 let alias = alias.as_ref().map_or(String::new(), |a| format!(" as {}", a));
                 self.line(&format!("use {}{};", crate::parser::written_path(path), alias));

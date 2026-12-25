@@ -1,0 +1,61 @@
+// Functions of Krait that Rust calls, and values of Rust that go through them.
+mod std;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+extern rust {
+    pub struct Noisy(pub i64);
+    impl Drop for Noisy { fn drop(&mut self) { println!("drop {}", self.0); } }
+}
+extern rust type Noise = Noisy;
+struct Pair { n: Noise, k: i64 }
+
+extern rust fn make(n: i64) -> Noise { Noisy(n) }
+extern rust fn eat(n: Noise) -> i64 { n.0 }
+extern rust fn look(n: &Noise) -> i64 { n.0 }
+extern rust fn change(n: &mut Noise, x: i64) { n.0 = x; }
+extern rust fn all(v: &Vec<Noise>) -> i64 { v.iter().map(|n| n.0).sum() }
+extern rust fn turn(v: &mut Vec<Noise>) { v.reverse(); v.push(Noisy(99)); }
+extern rust fn weigh(p: Pair) -> i64 { p.n.0 * p.k }
+extern rust fn apply(n: Noise, f: fn(Noise) -> Noise) -> Noise { f(n) }
+extern rust fn more(f: fn(i64) -> Vec<Noise>) -> i64 { f(3).iter().map(|n| n.0).sum() }
+extern rust fn sort_by(v: &mut Vec<i64>, less: fn(i64, i64) -> bool) { v.sort_by(|a, b| if less(*a, *b) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }); }
+extern rust fn sum(n: i64, f: fn(i64) -> i64) -> i64 { (0..n).map(|i| f(i)).sum() }
+extern rust fn asked(f: fn(str) -> Maybe<String>) -> String { format!("{:?} {:?}", f("a"), f("b")) }
+extern rust fn tried(f: fn(i64) -> Result<i64, String>) -> Result<i64, String> { Ok(f(1)? + f(0)?) }
+extern rust fn shown(f: fn(&Noise) -> String) -> String { f(&Noisy(5)) }
+extern rust fn each(v: &Vec<String>, f: fn(str)) { v.iter().for_each(|s| f(s)); }
+
+fn halve(n: i64) -> Result<i64, String> {
+    if n == 0 { Result::Err("nothing to halve".to_string()) } else { Result::Ok(n * 50) }
+}
+
+fn main() {
+    let c = apply(make(13), |n: Noise| -> Noise { let mut k = n; change(&mut k, 14); k });
+    println(look(&c));
+    println(more(|n: i64| -> Vec<Noise> { let mut v = std::vec::new(1, make(n)); v.push(make(20)); v }));
+    println(shown(|n: &Noise| -> String { format("seen {}", [int_to_str(look(n))]) }));
+
+    let mut v: Vec<Noise> = Vec::new();
+    v.push(make(1));
+    v.push(make(2));
+    println(all(&v));
+    println(eat(v.pop()));
+    turn(&mut v);
+    println(v.len(), look(&v[0]), look(&v[1]));
+    println(weigh(Pair { n: make(10), k: 4 }));
+
+    let mut n: Vec<i64> = Vec::new();
+    for x in [3, 1, 2] { n.push(x); }
+    sort_by(&mut n, |a: i64, b: i64| -> bool { a > b });
+    println(n[0], n[1], n[2]);
+    let by = 10;
+    println(sum(4, |i: i64| -> i64 { i * by }), sum(3, |i: i64| -> i64 { sum(i, |k: i64| -> i64 { k + by }) }));
+    println(asked(|s: str| -> Maybe<String> { if s == "a" { Maybe::Yes(s.upper()) } else { Maybe::No } }));
+    println(tried(halve), tried(|n: i64| -> Result<i64, String> { Result::Ok(n + 1) }));
+    let mut words: Vec<String> = Vec::new();
+    words.push("x".to_string());
+    words.push("y".to_string());
+    each(&words, |s: str| { println("each", s); });
+    println("end");
+}

@@ -1,4 +1,12 @@
 True 42 0.5 20
-python in `refuse`: ValueError: no (FILE:16)
-bounds in `item`: index 3 out of bounds for array of length 3 (FILE:27)
+python in `refuse`: ValueError: no (FILE:20)
+bounds in `item`: index 3 out of bounds for array of length 3 (FILE:52)
 0 2001 8
+25
+1000
+25
+kept 2
+division by zero in `lends`: integer division by zero (FILE:40)
+1000
+python in `call_kept`: RuntimeError: this function of Krait went with the call that made it, which failed (FILE:25)
+kept 2

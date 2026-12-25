@@ -1,0 +1,13 @@
+// A task that fails tells whoever waits for it.
+mod std;
+extern rust async fn late(n: i64) -> i64 {
+    std::future::ready(()).await;
+    if n > 1 { panic!("{n} is too late") }
+    n
+}
+fn main() {
+    println(late(1).await);
+    let t = late(2);
+    println("before");
+    println(t.await);
+}

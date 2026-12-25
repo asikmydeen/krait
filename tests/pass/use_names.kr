@@ -1,0 +1,18 @@
+// `use` with several names, under other names, and of a module.
+mod std;
+use std::path;
+use std::result::{Maybe, Result as Outcome};
+use std::vec as lists;
+use std::{map::Map, set, set::Set, vec::Vec};
+
+fn both(a: str) -> Outcome<Maybe<i64>, String> { Outcome::Ok(a.try_to_int()) }
+
+fn main() {
+    let v: Vec<i64> = lists::new(2, 0);
+    let mut m: Map<String, i64> = Map::new();
+    m.insert("k", 5);
+    let mut s: Set<i64> = set::new();
+    s.insert(3);
+    println(v.len(), m.get("k"), s.contains(3), both("4"), both("x"));
+    println(path::basename("/a/b.txt"), path::extension("b.txt"));
+}

@@ -1,0 +1,20 @@
+18446744073709551616.000000 (-128, 65535, -2147483648, 4294967295, -9223372036854775808, 18446744073709551615)
+GRÜSSE SS 5 5.000000 a b
+1.750000
+6 8 3 4
+apple pear pear
+hey!!! hey
+Ann II 43 ["a", "was 42"] 3.5 2
+0.000000 12.000000 6.000000
+Shape::Dot
+Shape::Circle(1.000000)
+Shape::Named(s2, Point { x: 1.000000, y: 2.000000 })
+Shape::Dot
+2 2 0 302
+2 true false
+2 7 4
+std::result::Maybe<i64>::Yes(4) std::result::Maybe<i64>::No std::result::Result<i64, String>::Ok(12) std::result::Result<i64, String>::Err(invalid digit found in string) std::result::Result<(), String>::Ok(()) std::result::Result<(), String>::Err(negative) [7.000000, 9.000000]
+294 294 425
+krait, rust says hello
+and
+done

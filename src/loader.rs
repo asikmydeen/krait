@@ -124,16 +124,28 @@ pub fn is_crate(file: &Path) -> bool {
     file.ancestors().any(|dir| dir.ends_with(CRATES))
 }
 
-/// The paths in a file that begin with `rust::`, without that, and where they are.
-fn crate_paths(toks: &[lexer::Token]) -> Vec<(Vec<String>, Span)> {
+/// The paths in a file that begin with `rust::`, without that, and where they are. With
+/// `use rust::reqwest;`, those that begin with `reqwest::` do as well.
+fn crate_paths(toks: &[lexer::Token], program: &Program) -> Vec<(Vec<String>, Span)> {
+    let mut paths = Vec::new();
+    let mut names: HashMap<&str, &[String]> = HashMap::from([(RUST_PREFIX, &[][..])]);
+    for item in &program.items {
+        let Item::Use { path, alias, span, .. } = item else { continue };
+        if let Some((_, path)) = path.split_first().filter(|(first, _)| *first == RUST_PREFIX) {
+            paths.push((path.to_vec(), *span));
+            names.extend(alias.as_ref().or(path.last()).map(|n| (n.as_str(), path)));
+        }
+    }
     let name = |i: usize| match toks.get(i).map(|t| &t.tok) {
         Some(Tok::Ident(n)) => Some(n.as_str()),
         _ => None,
     };
     let joins = |i: usize| toks.get(i).is_some_and(|t| t.tok == Tok::ColonColon);
-    let starts = |i: usize| name(i) == Some(RUST_PREFIX) && joins(i + 1) && !(i > 0 && matches!(toks[i - 1].tok, Tok::ColonColon | Tok::Dot));
-    let path = |i: usize| (i + 2..).step_by(2).map_while(|i| name(i).filter(|_| joins(i - 1)).map(str::to_string)).collect();
-    (0..toks.len()).filter(|i| starts(*i)).map(|i| (path(i), toks[i].span)).collect()
+    let starts = |i: usize| joins(i + 1) && !(i > 0 && matches!(toks[i - 1].tok, Tok::ColonColon | Tok::Dot));
+    let rest = |i: usize| (i + 2..).step_by(2).map_while(move |i| name(i).filter(|_| joins(i - 1)).map(str::to_string));
+    let path = |i: usize| name(i).filter(|_| starts(i)).and_then(|n| names.get(n)).map(|of| (of.iter().cloned().chain(rest(i)).collect(), toks[i].span));
+    paths.extend((0..toks.len()).filter_map(path));
+    paths
 }
 
 /// The modules for crates, which nothing declares: a path to one is enough.
@@ -258,7 +270,6 @@ pub fn load(root: &Path, source: Option<&str>, graph: &Graph, overlay: Option<(&
                 continue;
             }
         };
-        let mut paths = crate_paths(&toks);
         let mut parser = Parser::new(toks);
         let mut program = match parser.parse_program() {
             Ok(p) => p,
@@ -275,10 +286,9 @@ pub fn load(root: &Path, source: Option<&str>, graph: &Graph, overlay: Option<(&
         if is_root {
             tops.root_names(&program);
         }
-        if program.items.iter().any(|i| matches!(i, Item::Mod { name, .. } if name == RUST_PREFIX)) {
-            paths.clear();
+        if !program.items.iter().any(|i| matches!(i, Item::Mod { name, .. } if name == RUST_PREFIX)) {
+            crates.wanted.extend(crate_paths(parser.tokens(), &program).into_iter().map(|(path, span)| (path, span, file_str.clone())));
         }
-        crates.wanted.extend(paths.into_iter().map(|(path, span)| (path, span, file_str.clone())));
         let at = units.len();
         let mut children = Vec::new();
         for item in &program.items {
@@ -319,9 +329,55 @@ fn dedented(code: &str) -> String {
     std::iter::once(first).chain(rest).collect::<Vec<_>>().join("\n")
 }
 
+/// How the name ends of the function of Rust that an `extern rust async fn` starts a task with.
+pub const WAITS: &str = "'";
+
+/// Makes an `extern rust async fn` one of Krait, which starts a task that calls the function
+/// of Rust. That one waits like any other function of Rust that gives a future.
+fn split_async(f: &mut FnDecl, of: Option<&Type>) -> Option<FnDecl> {
+    if !f.is_async || !f.is_rust() {
+        return None;
+    }
+    let mut own = f.clone();
+    own.is_async = false;
+    own.name.push_str(WAITS);
+    f.foreign = None;
+    let span = f.span;
+    let expr = |kind| Expr { kind, span };
+    let mut args = f.params.iter().map(|(n, _)| expr(ExprKind::Var(n.clone())));
+    let of = of.map(|t| t.to_string()).map(|t| t.split('<').next().unwrap_or(&t).to_string());
+    let of_value = f.params.first().filter(|(n, _)| n == "self").and_then(|_| args.next());
+    let types: Vec<Type> = f.type_params.iter().map(|(n, _)| Type::Named(n.clone())).collect();
+    let args = args.collect();
+    let name = own.name.clone();
+    let path = of.map_or(name.clone(), |of| format!("{of}::{name}"));
+    let call = expr(match of_value.map(Box::new) {
+        Some(x) if types.is_empty() => ExprKind::MethodCall(x, name, args),
+        Some(x) => ExprKind::GenericMethod(x, name, types, args),
+        None if types.is_empty() => ExprKind::Call(path, args),
+        None => ExprKind::GenericCall(path, types, args),
+    });
+    let kind = if f.ret == Type::Unit { StmtKind::Expr(call) } else { StmtKind::Return(Some(call)) };
+    f.body = crate::parser::async_body(&f.params, &f.ret, Block { stmts: vec![Stmt { kind, span }], span });
+    f.ret = Type::App(TASK.to_string(), vec![std::mem::replace(&mut f.ret, Type::Unit)]);
+    Some(own)
+}
+
 /// Gives the functions of `file` that Python or JavaScript have a body that calls them.
 /// The code that is written in the file itself goes to `guests`.
 fn give_bodies(program: &mut Program, file: &str, id: u32, place: &Path, errors: &mut Vec<LoadError>) {
+    let mut own = Vec::new();
+    for item in &mut program.items {
+        match item {
+            Item::Fn(f) => own.extend(split_async(f, None).map(Item::Fn)),
+            Item::Impl { ty, methods, .. } => {
+                let more: Vec<FnDecl> = methods.iter_mut().filter_map(|f| split_async(f, Some(ty))).collect();
+                methods.extend(more);
+            }
+            _ => {}
+        }
+    }
+    program.items.extend(own);
     let mut pieces: Vec<(Lang, usize, String)> = Vec::new();
     let mut functions: Vec<(String, &mut FnDecl)> = Vec::new();
     let mut has_rust = false;
@@ -353,7 +409,7 @@ fn give_bodies(program: &mut Program, file: &str, id: u32, place: &Path, errors:
                 has_rust = true;
                 f.foreign = Some(Foreign { lang, source, borrows, types });
                 // Its name for the linker. Another file can have one of the same name.
-                f.c_symbol = Some(format!("krait_rust_{id}_{of}{}", f.name));
+                f.c_symbol = Some(format!("krait_rust_{id}_{of}{}", crate::codegen_c::mangle(&f.name)));
                 ExprKind::Call(lang.op("call"), args)
             }
             Source::Path(mut path) => {
@@ -381,10 +437,6 @@ fn give_bodies(program: &mut Program, file: &str, id: u32, place: &Path, errors:
             }
         };
         let mut result = expr(call);
-        if f.is_async && lang == Lang::Rust {
-            let msg = "Rust has no loop of its own for an `async fn`; block on it in a function without `async`, such as with `tokio::runtime::Runtime`".to_string();
-            errors.push(LoadError { file: file.to_string(), line: span.line, col: span.col, msg });
-        }
         if f.is_async {
             result = expr(ExprKind::MethodCall(Box::new(result), "await".to_string(), Vec::new()));
         }
@@ -752,7 +804,7 @@ fn resolve(units: Vec<Unit>, by_file: &HashMap<PathBuf, usize>) -> Result<Progra
     // Resolve `use` paths.
     for (at, unit) in units.iter().enumerate() {
         for item in &unit.program.items {
-            let Item::Use { path, alias, span } = item else { continue };
+            let Item::Use { path, alias, span, .. } = item else { continue };
             let name = alias.as_ref().or(path.last()).cloned().unwrap_or_default();
             if let Some(way) = modules.foreign(at, path) {
                 modules.all[at].foreign.insert(name, way);
@@ -773,7 +825,7 @@ fn resolve(units: Vec<Unit>, by_file: &HashMap<PathBuf, usize>) -> Result<Progra
                     let hint = if matches!(shown.as_str(), "python" | "js" | "node" | "npm") {
                         format!("; name what you want from it, as in `use {}::NAME;`", shown)
                     } else if hint.is_empty() && !matches!(path[0].as_str(), "std" | "self" | "super" | "crate") && modules.module(at, &path[..1]).is_none() {
-                        format!("; write `mod {};` for a file of the program, `use python::{};` for Python, or `use npm::{};` for JavaScript", path[0], shown, shown)
+                        format!("; write `mod {};` for a file of the program, `use python::{};` for Python, `use npm::{};` for JavaScript, or `use rust::{};` for Rust", path[0], shown, shown, shown)
                     } else {
                         hint
                     };

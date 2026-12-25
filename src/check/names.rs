@@ -68,6 +68,18 @@ impl FnCtx<'_> {
             (f.params.first()?.0 == "self").then(|| (name.to_string(), signature(name, &[], &f.params, &f.ret)))
         });
         let mut out: Vec<(String, String)> = own.collect();
+        // Those with type parameters of their own: each use has a copy.
+        let reg = self.registry;
+        let base = if let Type::Named(n) = t { reg.specialized.get(n).map_or(n.as_str(), |(b, _)| b) } else { of.trim_end_matches(':') };
+        let ours = reg.specialized.get(&t.to_string()).map_or(0, |(_, ts)| ts.len());
+        for (n, (tparams, shape)) in &reg.generics {
+            let Some(name) = n.strip_prefix(base).and_then(|n| n.strip_prefix("::")) else { continue };
+            if let crate::mono::Generic::Fn(params, ret) = shape {
+                if tparams.len() > ours && params.first().is_some_and(|(p, _)| p == "self") && !out.iter().any(|(o, _)| o == name) {
+                    out.push((name.to_string(), signature(name, &tparams[ours..], params, ret)));
+                }
+            }
+        }
         for name in STRING_METHODS.iter().filter(|n| text && !out.iter().any(|(o, _)| o == *n)).collect::<Vec<_>>() {
             // `slice` takes what `str_slice` takes after the text.
             let builtin = string_method(name).and_then(|(b, ..)| BUILTINS.iter().find(|(n, _)| *n == b));

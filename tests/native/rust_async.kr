@@ -1,0 +1,125 @@
+// Functions of Rust that wait for futures: the task that calls one waits, and others go on.
+mod std;
+use std::result::Result;
+use std::task::Task;
+use std::vec::Vec;
+
+extern rust {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll, Waker};
+    use std::time::Duration;
+
+    // Done when a thread says so, as with any runtime.
+    struct Nap { state: Arc<Mutex<(bool, Option<Waker>)>>, name: &'static str }
+    impl Future for Nap {
+        type Output = ();
+        fn poll(self: Pin<&mut Self>, cx: &mut Context) -> Poll<()> {
+            let mut s = self.state.lock().unwrap();
+            if s.0 {
+                return Poll::Ready(());
+            }
+            s.1 = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+    impl Drop for Nap {
+        fn drop(&mut self) {
+            if !self.name.is_empty() { println!("{} is dropped", self.name); }
+        }
+    }
+    fn nap(ms: i64, name: &'static str) -> Nap {
+        let state = Arc::new(Mutex::new((false, None::<Waker>)));
+        let theirs = state.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms as u64));
+            let mut s = theirs.lock().unwrap();
+            s.0 = true;
+            // More often than needed, and also when nobody waits any more.
+            if let Some(w) = s.1.take() { w.wake_by_ref(); w.clone().wake(); w.wake(); }
+        });
+        Nap { state, name }
+    }
+    async fn twice(x: i64) -> i64 { std::future::ready(x * 2).await }
+}
+
+extern rust fn rest(ms: i64) -> i64 { nap(ms, "").await; ms }
+extern rust fn long() { nap(60000, "the long one").await }
+extern rust fn four(x: i64) -> i64 { twice(twice(x).await).await }
+extern rust fn ready(x: i64) -> i64 = std::future::ready;
+extern rust fn may(n: i64) -> Result<i64, String> { nap(1, "").await; if n > 5 { Err("too much")? } Ok(n) }
+extern rust fn longest(all: &Vec<String>) -> String { nap(2, "").await; all.iter().max_by_key(|s| s.len()).unwrap().clone() }
+extern rust fn with(f: fn(i64) -> i64) -> i64 { let mut sum = 0; for i in 0..3 { sum += f(i); nap(1, "").await; } sum }
+// Wakes itself before it says that it is not done.
+extern rust fn polls(n: i64) -> i64 {
+    let (mut left, mut count) = (n, 0);
+    std::future::poll_fn(|cx| { count += 1; if left == 0 { Poll::Ready(count) } else { left -= 1; cx.waker().wake_by_ref(); Poll::Pending } }).await
+}
+extern rust async fn later(ms: i64, name: str) -> String { nap(ms, "").await; format!("{name} after {ms}") }
+extern rust async fn fails(ms: i64) -> i64 { nap(ms, "").await; panic!("no luck") }
+
+extern rust type Counter = std::rc::Rc<std::cell::Cell<i64>>;
+impl Counter {
+    extern rust fn new() -> Counter { Default::default() }
+    extern rust fn clone(&self) -> Counter { Clone::clone(self) }
+    extern rust fn add(&self, n: i64) -> i64 { nap(1, "").await; self.set(self.get() + n); self.get() }
+    extern rust async fn finish(self, by: str) -> String { nap(1, "").await; format!("{}{by}", self.get()) }
+}
+
+fn main() {
+    println(rest(2), four(5), ready(7), polls(1000));
+    println(may(5), may(6));
+    let mut words: Vec<String> = Vec::new();
+    words.push("ab".to_string());
+    words.push("abcd".to_string());
+    println(longest(&words));
+
+    // The last one that starts ends first.
+    let done: std::task::Channel<i64> = std::task::Channel::new(8);
+    for ms in [160, 80, 5] {
+        let to = done.clone();
+        let t = async { let r = rest(ms); to.send(r); };
+    }
+    println("started", done.receive().unwrap(), done.receive().unwrap(), done.receive().unwrap());
+
+    let first = later(90, "first");
+    let second = later(3, "second");
+    println(second.await, first.await);
+    // What a function of Krait does in between may wait as well.
+    println(with(|i: i64| -> i64 { let r = rest(1); r + i }));
+
+    let counter = Counter::new();
+    let mut tasks: Vec<Task<i64>> = Vec::new();
+    for i in 0..50 {
+        let mine = counter.clone();
+        tasks.push(async { mine.add(i) });
+    }
+    for t in tasks { t.await; }
+    {
+        // A task can also use what somebody else has.
+        let lent = &counter;
+        let t = async { lent.add(1000) };
+        println(t.await);
+    }
+    println(counter.add(0), counter.finish("!").await);
+
+    let failed = std::task::attempt(|| { println(fails(2).await); });
+    println(failed.is_err());
+    // A task that has to stop does not wait for its future.
+    let start = monotonic_ms();
+    let stopped = std::task::attempt(|| {
+        let text = "text".to_string();
+        let lent = &text;
+        let t = async { long(); println("never", lent); };
+        rest(5);
+        let zero = len(text) - 4;
+        println(1 / zero);
+        t.await;
+    });
+    println(stopped.is_err(), monotonic_ms() - start < 30000);
+
+    // Each thread has tasks of its own.
+    let other = spawn(|| { println("thread", rest(3), later(4, "task").await); });
+    join(other);
+}

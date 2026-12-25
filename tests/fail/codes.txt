@@ -68,6 +68,7 @@ fn_value_generic E_CANNOT_INFER
 fn_value_mut E_TYPE_MISMATCH
 fn_value_type E_TYPE_MISMATCH
 generic_arity E_ARITY
+generic_method_types E_ARITY E_CANNOT_INFER E_TYPE_MISMATCH
 generic_type_mismatch E_TYPE_MISMATCH
 handler_keeps_text E_CHECK
 infer_conflict E_TYPE_MISMATCH
@@ -150,6 +151,16 @@ python_type_parameter E_CHECK
 python_unpack E_SYNTAX
 receiver_changed E_BORROW
 receiver_text E_BORROW
+rust_async_lent E_SYNTAX
+rust_change_tuple E_CHECK
+rust_function_kept E_CHECK
+rust_holds_lent E_CHECK
+rust_itself E_CHECK
+rust_no_crate_path E_SYNTAX
+rust_opaque_c E_CHECK
+rust_returns_view E_CHECK E_UNSUPPORTED
+rust_type_moved E_MOVED_VALUE
+rust_wide_tuple E_CHECK
 str_consume_method E_BORROW
 str_mut_method E_BORROW
 str_outlives_string E_TYPE_MISMATCH
@@ -175,6 +186,9 @@ unit_as_int E_TYPE_MISMATCH
 unit_order E_CHECK
 unit_pattern E_SYNTAX
 unknown_type E_CHECK
+use_names_empty E_SYNTAX
+use_names_star E_SYNTAX
+use_names_unknown E_UNRESOLVED
 use_quoted E_SYNTAX
 use_unknown E_UNRESOLVED
 value_all_leave E_CHECK

@@ -59,12 +59,13 @@ for f in tests/pass/task_threads.kr tests/native/python_threads.kr; do
     fi
 done
 # Libraries: calls that fail give their memory back, also while threads use it.
-for l in retain crew; do
+for l in retain crew guest; do
+    [ "$l" = guest ] && [ "$PYTHON_OK" -eq 0 ] && continue
     "$BIN" build "tests/library/$l.kr" --lib --emit-c "$OUT_DIR/$l.c" -o "$OUT_DIR/$l.lib" >/dev/null 2>&1
     header=$(find "$OUT_DIR" -name "$l.h" | head -1)
     kinds="address,undefined"
     # ThreadSanitizer keeps what longjmp skips, and has no room for all of retain's calls.
-    [ "$l" = crew ] && kinds="$kinds thread"
+    [ "$l" = retain ] || kinds="$kinds thread"
     for kind in $kinds; do
         total=$((total + 1))
         if ! ${CC:-cc} -w -g -O1 -fsanitize="$kind" -I "$(dirname "${header:-.}")" -Itests/library "$OUT_DIR/$l.c" "tests/library/${l}_host.c" \

@@ -1,0 +1,19 @@
+// A method on a variant that nobody has given a name.
+struct P { x: i64 }
+enum E { A, B(i64), C(String, P) }
+impl E {
+    fn f(&self) -> i64 { match self { E::A => 1, E::B(n) => n, E::C(s, p) => len(s) + p.x } }
+    fn g(self) -> i64 { self.f() + 1 }
+}
+enum List { End, More(i64, List) }
+impl List {
+    fn size(&self) -> i64 { match self { List::End => 0, List::More(n, rest) => 1 + rest.size() } }
+}
+fn twice(e: &E) -> i64 { e.f() * 2 }
+fn main() {
+    println(E::A.f(), E::A.g(), E::B(4).f(), E::B(4).g(), E::C("abc".to_string(), P { x: 5 }).f());
+    println(List::End.size(), List::More(1, List::More(2, List::End)).size(), twice(&E::A));
+    for i in 0..2 { println(E::A.f() + i); }
+    let all = [E::A.f(), E::B(2).f()];
+    println(all[0] + all[1], if E::A.f() == 1 { "one" } else { "other" });
+}

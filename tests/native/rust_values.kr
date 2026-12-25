@@ -1,0 +1,97 @@
+// What crosses to Rust and back: numbers, text, structs, enums and containers.
+mod std;
+use std::map::Map;
+use std::result::{Maybe, Result};
+use std::set::Set;
+use std::vec::Vec;
+
+struct Point { x: f64, y: f64 }
+struct User { name: String, age: i64, tags: Vec<String>, at: Maybe<Point> }
+enum Shape { Dot, Circle(f64), Named(String, Point) }
+
+extern rust {
+    use std::collections::{BTreeMap, HashSet};
+    // Only the program itself calls this.
+    fn mean(x: &[f64]) -> f64 { x.iter().sum::<f64>() / x.len() as f64 }
+}
+
+extern rust fn numbers(a: i64, b: u8, c: f32, d: bool, e: u64) -> f64 { a as f64 + b as f64 + c as f64 + (d as i64 as f64) + e as f64 }
+extern rust fn limits() -> (i8, u16, i32, u32, i64, u64) { (i8::MIN, u16::MAX, i32::MIN, u32::MAX, i64::MIN, u64::MAX) }
+extern rust fn shout(s: str) -> String { s.to_uppercase() }
+extern rust fn letters(s: str) -> i64 { s.chars().count() as i64 }
+extern rust fn average(x: &Vec<f64>) -> f64 { mean(x) }
+extern rust fn double(x: &mut Vec<i64>) { x.iter_mut().for_each(|x| *x *= 2); }
+extern rust fn grow(x: &mut Vec<String>, more: str) { x.push(more.to_string()); x.sort(); }
+extern rust fn append(s: &mut String, n: i64) { for _ in 0..n { s.push('!'); } }
+extern rust fn older(u: User) -> User { User { age: u.age + 1, name: u.name + " II", ..u } }
+extern rust fn birthday(u: &mut User) { u.age += 1; u.tags.push(format!("was {}", u.age - 1)); }
+extern rust fn describe(u: &User) -> String { format!("{} {} {:?} {}", u.name, u.age, u.tags, u.at.as_ref().map_or(0.0, |p| p.x + p.y)) }
+extern rust fn area(s: &Shape) -> f64 { match s { Shape::Dot => 0.0, Shape::Circle(r) => r * r * 3.0, Shape::Named(n, p) => n.len() as f64 * p.x } }
+extern rust fn shapes(n: i64) -> Vec<Shape> { (0..n).map(|i| match i % 3 { 0 => Shape::Dot, 1 => Shape::Circle(i as f64), _ => Shape::Named(format!("s{i}"), Point { x: 1.0, y: 2.0 }) }).collect() }
+extern rust fn count(words: &Vec<String>) -> Map<String, i64> { let mut m = BTreeMap::new(); for w in words { *m.entry(w.to_string()).or_insert(0i64) += 1; } m.into_iter().collect() }
+extern rust fn keys(m: Map<String, i64>) -> i64 { m.values().sum::<i64>() * 100 + m.len() as i64 }
+extern rust fn unique(x: Vec<i64>) -> Set<i64> { x.into_iter().collect::<HashSet<_>>() }
+extern rust fn nested(x: Vec<Vec<i64>>) -> Vec<(i64, Vec<i64>)> { x.into_iter().map(|v| (v.iter().sum(), v)).collect() }
+extern rust fn half(n: i64) -> Maybe<i64> { if n % 2 == 0 { Some(n / 2) } else { None } }
+extern rust fn parse(s: str) -> Result<i64, String> { Ok(s.parse::<i64>()?) }
+extern rust fn check(n: i64) -> Result<(), String> { if n < 0 { Err("negative")? } Ok(()) }
+extern rust fn first(x: [i64; 3]) -> [f64; 2] { [x[0] as f64, x[2] as f64] }
+extern rust fn sum_of(s: &Vec<u8>) -> i64 { s.iter().map(|b| *b as i64).sum() }
+extern rust fn say(s: str) { println!("rust says {s}"); print!("and"); println!(); }
+extern rust fn hypot(x: f64, y: f64) -> f64 = f64::hypot;
+extern rust fn trimmed(s: str) -> String = str::trim;
+
+fn user(name: str) -> User {
+    let mut tags: Vec<String> = Vec::new();
+    tags.push("a".to_string());
+    User { name: name.to_string(), age: 41, tags: tags, at: Maybe::Yes(Point { x: 1.5, y: 2.0 }) }
+}
+
+fn main() {
+    println(numbers(1, 255, 0.5, true, 18446744073709551615), limits());
+    println(shout("grüße ß"), letters("héllo"), hypot(3.0, 4.0), trimmed("  a b "));
+    let mut v: Vec<f64> = Vec::new();
+    v.push(1.0);
+    v.push(2.5);
+    println(average(&v));
+
+    // What is changed in place does not change a copy.
+    let mut n: Vec<i64> = Vec::new();
+    n.push(3);
+    n.push(4);
+    let before = n.clone();
+    double(&mut n);
+    println(n[0], n[1], before[0], before[1]);
+    let mut words: Vec<String> = Vec::new();
+    words.push("pear".to_string());
+    grow(&mut words, "apple");
+    grow(&mut words, "pear");
+    println(words.join(" "));
+    let mut s = "hey".to_string();
+    let same = s.clone();
+    append(&mut s, 3);
+    println(s, same);
+
+    let mut u = older(user("Ann"));
+    birthday(&mut u);
+    println(describe(&u), u.tags.len());
+    println(area(&Shape::Dot), area(&Shape::Circle(2.0)), area(&Shape::Named("abc".to_string(), Point { x: 2.0, y: 0.0 })));
+    for s in shapes(4) { println(s); }
+
+    let counts = count(&words);
+    println(counts.len(), counts.get_or("pear", 0), counts.get_or("plum", 0), keys(counts));
+    n.push(6);
+    let set = unique(n);
+    println(set.len(), set.contains(6), set.contains(7));
+    let mut rows: Vec<Vec<i64>> = Vec::new();
+    rows.push(before.clone());
+    rows.push(before);
+    let sums = nested(rows);
+    println(sums.len(), sums[1].0, sums[1].1[1]);
+
+    println(half(8), half(7), parse("12"), parse("x1"), check(1), check(-1), first([7, 8, 9]));
+    println(sum_of(&"abc".bytes()), sum_of("abc"), sum_of(s));
+    print("krait, ");
+    say("hello");
+    println("done");
+}

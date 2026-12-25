@@ -13,3 +13,15 @@ for t in threads:
 for t in threads:
     t.join()
 print(guest.add_many(0), guest.add_many(1), guest.twice(4))
+for divisor in (4, 0):
+    try:
+        print(guest.lends(divisor))
+    except guest.KraitError as e:
+        print(str(e).replace("guest.kr", "FILE"))
+    fill = [bytes(8000 + i) for i in range(100)]
+    print(guest.first_kept())
+    try:
+        print(guest.call_kept())
+    except guest.KraitError as e:
+        print(str(e).replace("guest.kr", "FILE"))
+    print("kept", guest.forget())

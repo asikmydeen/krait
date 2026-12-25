@@ -1,0 +1,14 @@
+// Two variables have one value of Rust, and it goes away with the first call that takes it.
+mod std;
+use std::vec::Vec;
+extern rust type Bag = Vec<i64>;
+extern rust fn bag(n: i64) -> Bag { (0..n).collect() }
+extern rust fn eat(b: Bag) -> i64 { b.len() as i64 }
+extern rust fn look(b: &Bag) -> i64 { b.len() as i64 }
+fn main() {
+    let mut v: Vec<Bag> = Vec::new();
+    v.push(bag(3));
+    let first = v[0];
+    println(look(&first), eat(v[0]));
+    println(look(&first));
+}

@@ -1,0 +1,8 @@
+yes no
+true false false true
+std::result::Maybe<i64>::Yes(3) std::result::Maybe<i64>::No
+std::result::Result<i64, String>::Ok(15) std::result::Result<i64, String>::Err(nothing) std::result::Result<i64, String>::Err(`x` is no number)
+true false false true
+7 -1 std::result::Maybe<i64>::Yes(9) std::result::Maybe<i64>::No
+std::result::Result<f64, String>::Ok(4.000000) std::result::Result<i64, i64>::Err(16)
+yes 5

@@ -759,8 +759,9 @@ pub enum Item {
     Trait(TraitDecl),
     /// `mod name;` - loads `name.kr` next to the current file.
     Mod { name: String, span: Span },
-    /// `use a::b::c;` - imports the last segment, or `use a::b::c as d;`.
-    Use { path: Vec<String>, alias: Option<String>, span: Span },
+    /// `use a::b::c;` - imports the last segment, or `use a::b::c as d;`. Of `use a::{b, c};`
+    /// there is one for each name, and `group` is where the `{` is.
+    Use { path: Vec<String>, alias: Option<String>, span: Span, group: Option<Span> },
     /// `extern python { ... }`: code for the functions of this file that Python has.
     Foreign { lang: Lang, code: String, span: Span },
 }

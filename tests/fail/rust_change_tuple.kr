@@ -1,0 +1,2 @@
+extern rust fn change(x: &mut (i64, i64)) { x.0 = 1; }
+fn main() { }

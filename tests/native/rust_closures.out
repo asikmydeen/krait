@@ -1,0 +1,22 @@
+14
+drop 3
+drop 20
+20
+drop 5
+seen 5
+3
+drop 2
+2
+2 1 99
+drop 10
+40
+3 2 1
+60 31
+Some("A") None
+std::result::Result<i64, String>::Err(nothing to halve) std::result::Result<i64, String>::Ok(3)
+each x
+each y
+end
+drop 1
+drop 99
+drop 14

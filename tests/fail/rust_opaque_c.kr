@@ -1,0 +1,3 @@
+extern type File { drop: fclose }
+extern rust fn size(f: File) -> i64 { 0 }
+fn main() { }

@@ -17,5 +17,15 @@ int main(void) {
     char *text = guest_shown(0.25);
     printf("%s\n", text);
     guest_free(text);
-    return 0;
+    /* Python keeps what a call lent to it, also when the call failed, and gives it up later. */
+    int wrong = 0;
+    for (int i = 0; i < 300; i++) {
+        long long divisor = i % 3;
+        wrong += guest_lends(divisor) != (divisor ? 100 / divisor : 0) || !guest_error() != !!divisor;
+        wrong += guest_first_kept() != 1000;
+        wrong += guest_call_kept() != (divisor ? 25 : 0) || !guest_error() != !!divisor;
+        wrong += guest_forget() != 2;
+    }
+    printf("wrong: %d\n", wrong);
+    return wrong != 0;
 }

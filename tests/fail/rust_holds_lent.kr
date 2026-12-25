@@ -1,0 +1,4 @@
+extern rust type Bag = Vec<i64>;
+struct Pair { b: Bag, n: i64 }
+extern rust fn size(p: &Pair) -> i64 { p.n }
+fn main() { }

@@ -1740,8 +1740,14 @@ static void krait_report(const char* kind, const char* fn, const char* msg, int 
 /// Memory of a library belongs to the call that allocated it, so that a call
 /// that fails, and leaves its frames without dropping anything, gives it all
 /// back. A thread may still be using some of it: the last one out frees it.
+/// What an object of another language owns stays until that is gone.
 const CALLS: &str = r#"#ifdef KRAIT_LIBRARY
-typedef struct krait_block { struct krait_block *prev, *next; struct krait_call* call; } krait_block;
+typedef struct krait_block {
+    struct krait_block *prev, *next;
+    struct krait_call* call;
+    int64_t lent; /* its owners in another language, or what a function of Krait there is */
+} krait_block;
+enum { KRAIT_LENT_CODE = -1, KRAIT_LENT_DEAD = -2 };
 typedef struct krait_call {
     krait_block blocks; /* the ends of a ring */
     int64_t running;    /* the call itself, and its threads */
@@ -1756,9 +1762,15 @@ static _Thread_local krait_call* krait_now;
 typedef struct krait_spawned { struct krait_spawned* next; krait_call* call; pthread_t t, lender; bool lends; } krait_spawned;
 #define KRAIT_LOCK(c) ((void)pthread_mutex_lock(&(c)->lock))
 #define KRAIT_UNLOCK(c) ((void)pthread_mutex_unlock(&(c)->lock))
+/* Taken before that of a call. */
+static pthread_mutex_t krait_lent_lock = PTHREAD_MUTEX_INITIALIZER;
+#define KRAIT_LENT_LOCK() ((void)pthread_mutex_lock(&krait_lent_lock))
+#define KRAIT_LENT_UNLOCK() ((void)pthread_mutex_unlock(&krait_lent_lock))
 #else
 #define KRAIT_LOCK(c) ((void)0)
 #define KRAIT_UNLOCK(c) ((void)0)
+#define KRAIT_LENT_LOCK() ((void)0)
+#define KRAIT_LENT_UNLOCK() ((void)0)
 #endif
 /* Without threads a call ends last, so its record can be in its frame. */
 static krait_call* krait_call_begin(krait_call* c) {
@@ -1783,6 +1795,7 @@ static void krait_call_gone(krait_call* c) {
 }
 static void* krait_own(krait_block* b) {
     if (!b) return NULL;
+    b->lent = 0;
     krait_call* c = b->call = krait_now;
     if (c) {
         KRAIT_LOCK(c);
@@ -1813,6 +1826,7 @@ static void krait_free(void* p) {
 static void krait_call_leave(krait_call* c, bool failed) {
     if (!c) return;
     krait_block* rest = NULL;
+    KRAIT_LENT_LOCK();
     KRAIT_LOCK(c);
     if (failed) c->failed = true;
     bool last = --c->running == 0;
@@ -1843,9 +1857,16 @@ static void krait_call_leave(krait_call* c, bool failed) {
 #endif
     while (rest) {
         krait_block* next = rest->next;
-        free(rest);
+        if (!rest->lent) free(rest);
+        else {
+            rest->call = NULL;
+            /* The owners in the call are gone, and what a function captured is as well. */
+            if (rest->lent > 0) ((krait_hdr*)(rest + 1))->rc = rest->lent;
+            else rest->lent = KRAIT_LENT_DEAD;
+        }
         rest = next;
     }
+    KRAIT_LENT_UNLOCK();
     if (gone) krait_call_gone(c);
 }
 #ifdef KRAIT_ATOMIC_RC
@@ -3388,6 +3409,12 @@ impl<'a> CGen<'a> {
                     }
                     None => match &self.result_binding {
                         Some(r) if n == "result" => Ok(r.clone()),
+                        // `Size::Small.price()`: a value without a place until now.
+                        _ if self.variants.contains_key(n) => {
+                            let t = self.type_of(e);
+                            let code = self.expr(e, Some(&t))?;
+                            self.hoist_named(&t, code)
+                        }
                         _ => Ok(format!("v_{}", n)),
                     },
                 },

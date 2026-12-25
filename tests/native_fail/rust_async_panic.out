@@ -1,0 +1,6 @@
+1
+runtime error[E_RUNTIME_RUST] (rust) in `late`: 2 is too late (tests/native_fail/rust_async_panic.kr:5)
+  --> tests/native_fail/rust_async_panic.kr:3:19
+  |
+3 | extern rust async fn late(n: i64) -> i64 {
+  |                   ^

@@ -163,8 +163,11 @@ typedef struct {
     int64_t of[];
 } krait_callable;
 static krait_callable* krait_callable_new(const krait_callable_kind* kind, const void* of, size_t size) {
-    krait_callable* c = (krait_callable*)malloc(sizeof *c + size);
+    krait_callable* c = (krait_callable*)krait_malloc(sizeof *c + size);
     if (!c) krait_no_memory();
+#ifdef KRAIT_LIBRARY
+    ((krait_block*)c - 1)->lent = KRAIT_LENT_CODE;
+#endif
     c->kind = kind;
     c->owners = 1;
     c->home = pthread_self();
@@ -177,11 +180,20 @@ static krait_callable* krait_callable_new(const krait_callable_kind* kind, const
     memcpy(c->of, of, size);
     return c;
 }
+/* Whether what it captured went with the call of a library that made it, and failed. */
+static bool krait_callable_dead(const krait_callable* c) {
+#ifdef KRAIT_LIBRARY
+    return ((const krait_block*)c - 1)->lent == KRAIT_LENT_DEAD;
+#else
+    (void)c;
+    return false;
+#endif
+}
 static void krait_callable_free(krait_callable* c) {
     if (--c->owners) return;
-    c->kind->drop(c->of);
+    if (!krait_callable_dead(c)) c->kind->drop(c->of);
     free(c->failed);
-    free(c);
+    krait_free(c);
 }
 /* The one whose result is asked for: an `Err` goes here. */
 static _Thread_local krait_callable* krait_calling;

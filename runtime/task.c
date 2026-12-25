@@ -54,6 +54,7 @@ typedef struct krait_task {
     bool ending;                    /* it failed, and waits for these to stop */
     bool doomed;                    /* its lender failed */
     bool away;                      /* something else works for it, and knows its stack */
+    unsigned char* bell;            /* the future of Rust that it waits for: see `krait_rust_rest` */
     size_t size;                    /* of the stack, after its guard */
 #ifdef KRAIT_NO_STACK_GUARD
     void* fake;
@@ -513,6 +514,19 @@ static void krait_task_entry(void) {
     krait_task_end(l, t);
 }
 
+/* What the state of a future is. */
+enum { KRAIT_BELL_POLLED, KRAIT_BELL_CALLED, KRAIT_BELL_WAITS };
+
+/* Whether `k` can be woken from here. Something that works for it does so itself, but the
+   waker of a future can be told that nobody waits any more, if it has not called yet. */
+static bool krait_task_within_reach(krait_loop* l, krait_task* k) {
+    if (!k->away) return true;
+    unsigned char waits = KRAIT_BELL_WAITS;
+    if (!k->bell || !__atomic_compare_exchange_n(k->bell, &waits, KRAIT_BELL_POLLED, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return false;
+    l->calling--;
+    return true;
+}
+
 /* Ends a guarded task with an error. Tasks that use its variables have to stop before: each
    does where it waits next. What it still had in use stays where it is, because nobody goes
    back to give it up. */
@@ -530,7 +544,7 @@ static void krait_task_stop(krait_loop* l, const char* kind, const char* fn, con
         for (krait_task* k = t->kids; k; k = k->older) {
             if (k->doomed) continue;
             k->doomed = true;
-            if (!k->away) krait_task_wake(l, k);
+            if (krait_task_within_reach(l, k)) krait_task_wake(l, k);
         }
         krait_task_park(l);
     }

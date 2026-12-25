@@ -15,6 +15,8 @@ use std::marker::PhantomData;
 use std::mem::{align_of, size_of, ManuallyDrop, MaybeUninit};
 use std::panic::{catch_unwind, set_hook, AssertUnwindSafe};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU8, Ordering::{AcqRel, Acquire}};
+use std::sync::Arc;
 use std::time::Duration;
 
 extern "C" {
@@ -26,6 +28,10 @@ extern "C" {
     fn krait_rust_disown(owners: *mut c_void, value: *mut c_void, drop: unsafe fn(*mut c_void));
     fn krait_rust_fail(name: *const u8, text: *const u8, len: i64) -> !;
     fn krait_rust_stop(name: *const u8, text: *const u8, len: i64) -> !;
+    fn krait_rust_here(task: *mut *mut c_void) -> bool;
+    fn krait_rust_ring(task: *const *mut c_void);
+    fn krait_rust_rest(state: *mut u8) -> bool;
+    fn krait_rust_stopped();
 }
 
 pub trait Take<K>: Sized {
@@ -71,6 +77,9 @@ unsafe fn catching<K>(name: &'static [u8], f: impl FnOnce() -> K, bad: Option<fn
         Ok(k) => return k,
         Err(what) => what,
     };
+    if what.is::<Stopped>() {
+        krait_rust_stopped();
+    }
     let text = match (what.downcast::<Escaped>(), bad) {
         (Ok(e), Some(bad)) => return bad(e.0),
         (Ok(e), None) => e.0,
@@ -100,6 +109,143 @@ pub fn print(text: std::fmt::Arguments) {
         }
     }
     let _ = std::fmt::Write::write_fmt(&mut Out, text);
+}
+
+// ---- Futures. The task that calls a function which gives one polls it on its own stack, and
+// the other tasks go on while it is not done. What it waits for is up to its crate: tokio has
+// a thread of its own for that.
+const POLLED: u8 = 0;
+const CALLED: u8 = 1;
+const WAITS: u8 = 2;
+
+/// What a waker calls. It can do so from any thread, at any time, and long after the end.
+struct Bell {
+    state: AtomicU8,
+    to: Sleeper,
+}
+enum Sleeper {
+    /// The loop and the task in it.
+    Task([*mut c_void; 2]),
+    /// A program without tasks has nothing else to do.
+    Thread(std::thread::Thread),
+}
+unsafe impl Send for Bell {}
+unsafe impl Sync for Bell {}
+impl std::task::Wake for Bell {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref()
+    }
+    fn wake_by_ref(self: &Arc<Self>) {
+        if self.state.swap(CALLED, AcqRel) == WAITS {
+            match &self.to {
+                Sleeper::Task(to) => unsafe { krait_rust_ring(to.as_ptr()) },
+                Sleeper::Thread(thread) => thread.unpark(),
+            }
+        }
+    }
+}
+
+/// The task has to stop: the one whose variables it uses has failed.
+struct Stopped;
+
+/// What `future` gives in the end.
+pub fn wait<F: std::future::Future>(future: F) -> F::Output {
+    inside();
+    let mut future = std::pin::pin!(future);
+    let mut task = [std::ptr::null_mut(); 2];
+    let to = if unsafe { krait_rust_here(task.as_mut_ptr()) } { Sleeper::Task(task) } else { Sleeper::Thread(std::thread::current()) };
+    let bell = Arc::new(Bell { state: AtomicU8::new(POLLED), to });
+    let waker = bell.clone().into();
+    let mut context = std::task::Context::from_waker(&waker);
+    loop {
+        if let std::task::Poll::Ready(x) = future.as_mut().poll(&mut context) {
+            return x;
+        }
+        match &bell.to {
+            Sleeper::Task(_) => {
+                if !unsafe { krait_rust_rest(bell.state.as_ptr()) } {
+                    std::panic::resume_unwind(Box::new(Stopped))
+                }
+            }
+            Sleeper::Thread(_) => {
+                if bell.state.compare_exchange(POLLED, WAITS, AcqRel, Acquire).is_ok() {
+                    while bell.state.load(Acquire) == WAITS {
+                        std::thread::park();
+                    }
+                }
+            }
+        }
+        bell.state.swap(POLLED, AcqRel);
+    }
+}
+
+/// `krait_settled!(e)` is what `e` gives in the end if it is a future, and `e` otherwise.
+pub struct Given<T>(pub Cell<Option<T>>);
+pub trait AsFuture {
+    type Out;
+    fn settled(&self) -> Self::Out;
+}
+impl<F: std::future::Future> AsFuture for Given<F> {
+    type Out = F::Output;
+    fn settled(&self) -> F::Output {
+        wait(self.0.take().unwrap())
+    }
+}
+pub trait AsItIs {
+    type Out;
+    fn settled(&self) -> Self::Out;
+}
+impl<T> AsItIs for &Given<T> {
+    type Out = T;
+    fn settled(&self) -> T {
+        self.0.take().unwrap()
+    }
+}
+
+#[cfg(not(krait_tokio))]
+pub fn inside() {}
+/// From now on, what uses tokio finds a runtime of it on this thread.
+#[cfg(krait_tokio)]
+pub fn inside() {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    // The threads of a runtime are not there after a `fork`, so each process has its own.
+    static PROCESS: AtomicU32 = AtomicU32::new(1);
+    static MADE: std::sync::Mutex<(u32, Option<tokio::runtime::Handle>)> = std::sync::Mutex::new((0, None));
+    thread_local!(static ENTERED: Cell<u32> = const { Cell::new(0) });
+    let process = PROCESS.load(Relaxed);
+    if ENTERED.replace(process) == process {
+        return;
+    }
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if made.0 != process {
+        #[cfg(unix)]
+        if made.0 == 0 {
+            extern "C" {
+                fn pthread_atfork(before: Option<extern "C" fn()>, after: Option<extern "C" fn()>, child: Option<extern "C" fn()>) -> std::ffi::c_int;
+            }
+            extern "C" fn forked() {
+                PROCESS.fetch_add(1, Relaxed);
+            }
+            unsafe { pthread_atfork(None, None, Some(forked)) };
+        }
+        *made = (process, Some(started()));
+    }
+    std::mem::forget(made.1.as_ref().unwrap().enter());
+}
+/// With `rt-multi-thread` there are threads for what is spawned.
+#[cfg(krait_tokio_threads)]
+fn started() -> tokio::runtime::Handle {
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    let handle = runtime.handle().clone();
+    std::mem::forget(runtime);
+    handle
+}
+#[cfg(all(krait_tokio, not(krait_tokio_threads)))]
+fn started() -> tokio::runtime::Handle {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let handle = runtime.handle().clone();
+    std::thread::Builder::new().name("tokio".into()).spawn(move || runtime.block_on(std::future::pending::<()>())).unwrap();
+    handle
 }
 
 // ---- Numbers. A narrow one takes 64 bits unless it is in a `Vec`.
@@ -206,6 +352,29 @@ pub trait ByDisplay {
 impl<E: Display> ByDisplay for &Said<'_, E> {
     fn said(&self) -> Error {
         Error(format!("{:#}", self.0))
+    }
+}
+/// With what led to it, as far as its own text leaves that out.
+pub trait BySource {
+    fn said(&self) -> Error;
+}
+impl<E: std::error::Error> BySource for &&Said<'_, E> {
+    fn said(&self) -> Error {
+        let mut text = self.0.to_string();
+        let mut next = self.0.source();
+        while let Some(e) = next {
+            let more = e.to_string();
+            if !text.contains(&more) {
+                text = format!("{text}: {more}");
+            }
+            next = e.source();
+        }
+        Error(text)
+    }
+}
+impl Said<'_, Error> {
+    pub fn said(&self) -> Error {
+        Error(self.0 .0.clone())
     }
 }
 pub trait ByDebug {

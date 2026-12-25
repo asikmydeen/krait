@@ -1,0 +1,10 @@
+6 104 195 169
+std::result::Maybe<String>::Yes(héllo)
+std::result::Maybe<String>::No std::result::Maybe<String>::Yes(é)
+0 0
+std::result::Maybe<String>::Yes(Abc)
+std::result::Maybe<String>::No
+std::result::Maybe<String>::No
+std::result::Maybe<String>::No
+std::result::Maybe<String>::No
+std::result::Maybe<String>::Yes(€)

@@ -1,0 +1,7 @@
+4 a 5 2.500000
+4 3
+std::result::Maybe<i64>::Yes(1) std::result::Maybe<i64>::No std::result::Maybe<String>::No
+std::result::Maybe<String>::No
+w 4
+0.500000 1.000000 7
+N5

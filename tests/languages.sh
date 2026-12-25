@@ -7,11 +7,16 @@ NODE_OK=0
 if node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 20 || a === 20 && b >= 12 ? 0 : 1)' >/dev/null 2>&1; then
     NODE_OK=1
 fi
+RUST_OK=0
+if rustc --version >/dev/null 2>&1; then
+    RUST_OK=1
+fi
 
 # Whether the languages are there that a program needs, going by its name.
 has_languages() {
     case "$1" in *python*) [ "$PYTHON_OK" -eq 1 ] || return 1 ;; esac
     case "$1" in *javascript*) [ "$NODE_OK" -eq 1 ] || return 1 ;; esac
+    case "$1" in rust_*) [ "$RUST_OK" -eq 1 ] || return 1 ;; esac
 }
 
 # The C compiler flags that a program asks for.

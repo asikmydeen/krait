@@ -1,0 +1,15 @@
+// What Rust lends to a function of Krait is there for the call alone.
+mod std;
+use std::vec::Vec;
+extern rust type Row = Vec<String>;
+extern rust type Cell = &'static str;
+impl Row {
+    extern rust fn cell(&self, i: i64) -> Cell { &self[i as usize] }
+}
+extern rust fn shown(c: &Cell) -> String { c.to_string() }
+extern rust fn first(f: fn(&Row) -> Cell) -> String { f(&vec!["a".to_string()]).to_string() }
+extern rust fn each(f: fn(&Row) -> String) -> String { f(&vec!["a".to_string(), "b".to_string()]) }
+fn main() {
+    println(each(|r: &Row| -> String { let c = r.cell(1); shown(&c) }));
+    println(first(|r: &Row| -> Cell { r.cell(0) }));
+}

@@ -1,0 +1,11 @@
+std::result::Maybe<i64>::No std::result::Maybe<i64>::Yes(1) std::result::Maybe<i64>::No
+std::result::Maybe<i64>::Yes(2) std::result::Maybe<i64>::No 2 2 a=2, b=3
+2 2 b=3
+p2 2 t+t 1
+40 Way::Mark(6, 7)
+std::result::Maybe<String>::Yes(one) std::result::Maybe<String>::Yes(two) std::result::Maybe<String>::Yes(three) std::result::Maybe<String>::No
+5 "text" User { name: "Ann", age: 30 }
+Bo 3
+std::result::Result<i64, String>::Ok(42) std::result::Result<f64, String>::Ok(4.500000) std::result::Result<u8, String>::Err(number too large to fit in target type)
+9 c
+4 3 n0 n1 n2 n3 n4

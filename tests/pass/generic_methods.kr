@@ -1,0 +1,38 @@
+// Methods with type parameters of their own.
+mod std;
+use std::result::Maybe;
+use std::vec::Vec;
+
+struct Counter { n: i64 }
+
+impl Counter {
+    fn same<T>(&self, x: T) -> T { x }
+    fn both<T, U>(&self, x: T, f: fn(T) -> U) -> U { f(x) }
+    fn wrap<T>(&self, x: T) -> Maybe<T> { if self.n > 0 { Maybe::Yes(x) } else { Maybe::No } }
+    fn none<T>(&self) -> Maybe<T> { Maybe::No }
+    fn fill<T>(&mut self, all: &mut Vec<T>, x: T) { self.n = self.n + 1; all.push(x); }
+}
+
+struct Pair<A> { a: A, b: A }
+
+impl<A> Pair<A> {
+    fn map<B>(self, f: fn(A) -> B) -> Pair<B> { Pair { a: f(self.a), b: f(self.b) } }
+    fn with<B>(&self, x: B) -> (i64, B) { (1, x) }
+}
+
+fn shout<T>(c: &Counter, x: T, f: fn(T) -> String) -> String { c.both(x, f).upper() }
+
+fn main() {
+    let mut c = Counter { n: 3 };
+    println(c.same(4), c.same("a".to_string()), c.same<i64>(5), c.same(2.5));
+    println(c.both(4, |x: i64| -> String { int_to_str(x) }), c.both("abc".to_string(), |s: String| -> i64 { len(s) }));
+    println(c.wrap(1), c.none<i64>(), Counter { n: 0 }.wrap("x".to_string()));
+    let missing: Maybe<String> = c.none();
+    println(missing);
+    let mut words: Vec<String> = Vec::new();
+    c.fill(&mut words, "w".to_string());
+    println(words.join(","), c.n);
+    let p = Pair { a: 1, b: 2 }.map(|x: i64| -> f64 { x as f64 / 2.0 }).map(|x: f64| -> String { float_to_str(x) });
+    println(p.a, p.b, p.with(7).1);
+    println(shout(&c, 5, |n: i64| -> String { format("n{}", [int_to_str(n)]) }));
+}

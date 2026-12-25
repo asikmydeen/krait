@@ -1,0 +1,7 @@
+extern rust type Bag = Vec<i64>;
+extern rust fn bag() -> Bag { Vec::new() }
+extern rust fn eat(b: Bag) -> i64 { 0 }
+fn main() {
+    let b = bag();
+    println(eat(b), eat(b));
+}
