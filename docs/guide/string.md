@@ -38,25 +38,26 @@ fn main() {
 ```
 
     len() -> i64                    byte(i: i64) -> u8
-    slice(from: i64, to: i64) -> String           without `to`
+    slice(from: i64, to: i64) -> String    without `to`
     trim() trim_start() trim_end() upper() lower() clone() -> String
     split(by: str) -> Vec<String>   "a,,b" gives 3 parts, "" gives 1
     lines() -> Vec<String>          without the "\n", and nothing after the last
-    find(part: str) -> i64          the first position, or -1
+    find(part: str) -> i64          first position, or -1
     contains(part: str) starts_with(part: str) ends_with(part: str) -> bool
-    replace(from: str, to: str) -> String         all of them
+    replace(from: str, to: str) -> String    all of them
     repeat(n: i64) -> String        pad_left(width: i64, fill: str) -> String
-    to_int() -> i64                 with spaces around it or not; else an error
-    try_to_int() -> Maybe<i64>      only an optional `-` and digits
+    to_int() -> i64                 to_float() -> f64, or an error
+    try_to_int() -> Maybe<i64>      `-` and digits, no spaces
+    try_to_float() -> Maybe<f64>    "-1.5", "2", ".5", "1e-3"
 
     str_new() -> String             str_from(s: str) -> String
     str_push(s, part: str);         appends to the variable or field `s`
-    int_to_str(n: i64) -> String    float_to_str(x: f64) -> String, 6 decimals
-    format(template: str, values: [String; N]) -> String     `{}` for each
+    int_to_str(n: i64) -> String    float_to_str(x: f64, decimals: i64) -> String
+    float_shortest(x: f64) -> String    "0.1", "1.5e-7": reads back as x
+    format(template: str, values: [String; N]) -> String    `{}` for each
 
 - Lengths and positions count bytes. A `slice` through the middle of a character such as
   `é`, or out of range, stops the program.
 - `s + t` does not exist: `str_push`, `format` or `join`. Appending in a loop is fast.
-- A letter from its number: `str_slice("abcdefghijklmnopqrstuvwxyz", i, i + 1)`. To change some
-  bytes of a text, copy the parts between them, not every byte: `é` has two.
-- `format` has no widths, and nothing parses a float.
+- A letter from its number: `str_slice("abcdefghijklmnopqrstuvwxyz", i, i + 1)`.
+- `format` has no widths: use `pad_left` and `float_to_str`.

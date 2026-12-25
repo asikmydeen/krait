@@ -77,6 +77,8 @@ const MAP: &str = "write `std::map::new()`, a map from `String` to `i64`";
 const SET: &str = "write `std::set::new()`, a set of `String`";
 const INPUT: &str = "write `read_line()` for one line, or `stdin_read_all()` for all of them";
 const TO_INT: &str = "write `str_parse_int(s)` for a text, or `x as i64` for a number";
+const TO_FLOAT: &str = "write `str_parse_float(s)` for a text, or `x as f64` for a number";
+const ROUND: &str = "write `float_to_str(x, 2)` for a text with 2 decimals, or `floor(x + 0.5)`";
 
 /// What to write for names that Rust and other languages have: what they are used
 /// on, `fn` for functions and paths, the names, and the hint. `tests/names_test.py`
@@ -110,7 +112,8 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("fn", &["eprintln", "eprint"], "write `println(...)`; only an `Err` that `main` returns goes to stderr"),
     ("fn", &["to_string", "itoa"], "write `int_to_str(n)` or `float_to_str(x)`"),
     ("fn", &["int", "atoi", "parse_int", "parseInt"], TO_INT),
-    ("fn", &["float"], "write `x as f64`"),
+    ("fn", &["float", "atof", "strtod", "parse_float", "parseFloat"], TO_FLOAT),
+    ("fn", &["round", "to_fixed", "toFixed"], ROUND),
     ("fn", &["length", "size"], "write `len(x)`"),
     ("fn", &["substr", "substring"], "write `str_slice(s, start, end)`"),
     ("fn", &["range"], "write `for i in 0..n { ... }`"),
@@ -118,7 +121,7 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("String", &["to_lowercase", "to_ascii_lowercase", "toLowerCase"], "write `lower()`"),
     ("String", &["chars", "bytes", "as_bytes", "char_indices"], BYTES),
     ("String", &["split_whitespace"], "write `split(\" \")` and skip the empty parts"),
-    ("String", &["parse"], "write `to_int()`, or `try_to_int()` for a `Maybe`"),
+    ("String", &["parse"], "write `to_int()` or `to_float()`, and `try_to_int()` or `try_to_float()` for a `Maybe`"),
     ("String", &["is_empty"], "write `s.len() == 0`"),
     ("String", &["substring", "substr"], "write `slice(start, end)`"),
     ("String", &["length", "size", "count"], "write `len()`"),
@@ -154,6 +157,7 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("Result", &["map_err"], "write `std::result::map_err(r, f)`"),
     ("Result", &["unwrap", "expect", "unwrap_or", "unwrap_or_default", "map", "and_then"], MATCH_RESULT),
     ("number", &["to_string"], "write `int_to_str(n)`, or `float_to_str(x)` for a float"),
+    ("number", &["round", "to_fixed", "toFixed"], ROUND),
     ("number", &["powi", "powf"], "write `pow(x, y)`"),
     ("number", &["wrapping_mul", "wrapping_add"], "a result that does not fit is an error; keep it small with a mask, as in `(h * 31) & 0xFFFFFFFF`"),
     ("use", &["collections::HashMap", "collections::BTreeMap"], "write `use std::map::Map;`"),

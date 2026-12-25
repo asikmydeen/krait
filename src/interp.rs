@@ -179,9 +179,7 @@ impl Value {
         match self {
             Value::Int(n) => n.to_string(),
             Value::Big(n) => n.to_string(),
-            // Fixed 6 fractional digits: exactly what printf("%.6f") does,
-            // so the interpreter and the C backend print identical output.
-            Value::Float(x) => format!("{:.6}", x),
+            Value::Float(x) => float_text(*x, 6),
             Value::Bool(b) => b.to_string(),
             Value::Str(s) | Value::OwnedStr(s) => String::clone(s),
             Value::Array(items) => {
@@ -328,6 +326,79 @@ impl<'a> Env<'a> {
     fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
         self.slots.iter_mut().rev().find(|(k, _)| name_eq(k.as_ref(), name)).map(|(_, v)| v)
     }
+}
+
+/// `x` with that many decimals, as `krait_f64_text` of the C backend writes it.
+fn float_text(x: f64, decimals: usize) -> String {
+    if x.is_nan() { "nan".to_string() } else { format!("{:.*}", decimals, x) }
+}
+
+/// The fewest digits that read back as `x`, found as in `krait_string_shortest`: Rust
+/// would now and then pick others.
+fn shortest_text(x: f64) -> String {
+    if !x.is_finite() {
+        return float_text(x, 0);
+    }
+    // One more in the last place, for a power of two: it has more room above than below.
+    let above = |text: &str| {
+        if x.to_bits() << 12 != 0 {
+            return String::new();
+        }
+        let mut b = text.as_bytes().to_vec();
+        let end = text.find('e').unwrap_or(0);
+        for d in b[..end].iter_mut().rev().filter(|d| d.is_ascii_digit()) {
+            *d = if *d == b'9' { b'0' } else { *d + 1 };
+            if *d != b'0' {
+                break;
+            }
+        }
+        String::from_utf8(b).unwrap_or_default()
+    };
+    let tries = (if x.is_normal() { 15 } else { 1 }..18).flat_map(|n: usize| {
+        let text = format!("{:.*e}", n - 1, x.abs());
+        let above = above(&text);
+        [text, above]
+    });
+    let text = tries.into_iter().find(|t| t.parse() == Ok(x.abs())).unwrap_or_default();
+    let (digits, e) = text.split_once('e').unwrap_or((&text, "0"));
+    let (digits, e) = (digits.replace('.', ""), e.parse::<i32>().unwrap_or(0));
+    let digits = match digits.trim_end_matches('0') {
+        "" => "0",
+        some => some,
+    };
+    let count = digits.len() as i32;
+    let shown = if !(-4..=15).contains(&e) {
+        let rest = if count > 1 { "." } else { "" };
+        format!("{}{}{}e{}", &digits[..1], rest, &digits[1..], e)
+    } else if e < 0 {
+        format!("0.{}{}", "0".repeat(-e as usize - 1), digits)
+    } else if count <= e + 1 {
+        format!("{}{}", digits, "0".repeat((e + 1 - count) as usize))
+    } else {
+        format!("{}.{}", &digits[..e as usize + 1], &digits[e as usize + 1..])
+    };
+    if x.is_sign_negative() { format!("-{}", shown) } else { shown }
+}
+
+/// The number in a text such as `-1.5e3`, with white space around it or not.
+fn parse_float(s: &str) -> Option<f64> {
+    let s = s.trim_matches(|c: char| c.is_ascii_whitespace());
+    // Rust also takes `inf` and `nan`.
+    let plain = s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E'));
+    if plain { s.parse().ok() } else { None }
+}
+
+/// A text for an error, as far as native code has room for it.
+fn shown(s: &str) -> &str {
+    let mut n = s.find('\0').unwrap_or(s.len()).min(200);
+    while !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    &s[..n]
+}
+
+fn no_number(s: &str, what: &str) -> String {
+    format!("cannot parse `{}` as {}", shown(s), what)
 }
 
 /// `{}` placeholders, with `{{` and `}}` escaping literal braces.
@@ -1869,14 +1940,24 @@ impl<'a> Interp<'a> {
             ("str_parse_int", [a]) => match str_of(a) {
                 Some(s) => match s.trim_matches(|c: char| c.is_ascii_whitespace()).parse::<i64>() {
                     Ok(n) => Ok(Value::Int(n)),
-                    Err(_) => Err(self.err(span, ErrorKind::Type, format!("cannot parse `{}` as an integer", s))),
+                    Err(_) => Err(self.err(span, ErrorKind::Type, no_number(s, "an integer"))),
                 },
                 None => Err(self.err(span, ErrorKind::Type, "str_parse_int expects a string".to_string())),
             },
+            ("str_parse_float", [a]) => match str_of(a) {
+                Some(s) => parse_float(s).map(Value::Float).ok_or_else(|| self.err(span, ErrorKind::Type, no_number(s, "a number"))),
+                None => Err(self.err(span, ErrorKind::Type, "str_parse_float expects a string".to_string())),
+            },
             ("int_to_str", [Value::Big(n)]) => Ok(text(n.to_string())),
             ("int_to_str", [Value::Int(n)]) => Ok(text(n.to_string())),
-            ("float_to_str", [Value::Float(x)]) => Ok(text(format!("{:.6}", x))),
-            ("float_to_str", [Value::Int(n)]) => Ok(text(format!("{:.6}", *n as f64))),
+            ("float_to_str", [x]) if x.as_num().is_some() => Ok(text(float_text(x.as_num().unwrap_or(0.0), 6))),
+            ("float_to_str", [x, Value::Int(n)]) if x.as_num().is_some() => {
+                if !(0..=100).contains(n) {
+                    return Err(self.err(span, ErrorKind::Bounds, format!("{} decimals, but 0 to 100 are possible", n)));
+                }
+                Ok(text(float_text(x.as_num().unwrap_or(0.0), *n as usize)))
+            }
+            ("float_shortest", [x]) if x.as_num().is_some() => Ok(text(shortest_text(x.as_num().unwrap_or(0.0)))),
             ("format", [Value::Str(tmpl), Value::Array(args)]) => {
                 let mut rendered = Vec::new();
                 for a in args {

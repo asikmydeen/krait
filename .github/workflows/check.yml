@@ -45,6 +45,7 @@ jobs:
           - python3 tests/state_fuzz.py --runs 400 --seed ${{ github.run_number }}000
           - python3 tests/tree_model.py 150 ${{ github.run_number }}000
           - python3 tests/vec_model.py --runs 300 --seed ${{ github.run_number }}000
+          - python3 tests/float_model.py --runs 50000 --seed ${{ github.run_number }}000
           - python3 tests/f32_model.py --runs 200 --seed ${{ github.run_number }}000
           - python3 tests/u64_model.py --runs 200 --seed ${{ github.run_number }}000
           - python3 tests/data_fuzz.py --runs 600 --seed ${{ github.run_number }}0000

@@ -226,7 +226,7 @@ cargo test --release --locked    # 11 unit tests: intervals, linear prover, kern
 ```
 
 - CI runs all three on Linux and macOS, and also `tests/sanitize_check.sh` (Linux),
-  `tests/leak_check.sh` (macOS), `formal/` and 12 random tests with new seeds. Windows gets a
+  `tests/leak_check.sh` (macOS), `formal/` and 13 random tests with new seeds. Windows gets a
   `cargo check --target x86_64-pc-windows-msvc`, which works on every system.
 - `tests/run.sh` has no filter. It prints `FAIL (...)` lines, then what this machine cannot test,
   then `N/M tests passed`. Work with single cases, and run it once at the end. Start it as
@@ -268,7 +268,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `check.rs` | cases in `fail` and `pass`; `tests/state_fuzz.py` |
 | `range.rs`, `evidence.rs` | `cargo test --release`; `tests/prove_fuzz.py`, `tests/assign_fuzz.py`, `tests/assert_fuzz.py $K` |
 | `proof.rs`, `logic.rs` | the same, and `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `formal/check.py`, `formal/test_guards.py` |
-| `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/state_fuzz.py`, `tests/tree_model.py`, `tests/u64_model.py`, `tests/f32_model.py`; `tests/sanitize_check.sh` (1 min) |
+| `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/state_fuzz.py`, `tests/tree_model.py`, `tests/u64_model.py`, `tests/f32_model.py`, `tests/float_model.py`; `tests/sanitize_check.sh` (1 min) |
 | ownership, `std/` | `tests/vec_model.py`, `tests/map_model.py`, `tests/text_model.py`; `tests/leak_check.sh` (macOS, 2.5 min) |
 | `share.rs`, `fork.rs`, `--parallel` | `tests/race_fuzz.py`, `tests/recursion/fuzz.py $K` |
 | `gpu.rs`, `runtime/gpu/` | `tests/gpu/fuzz.py $K`; `sh tests/gpu/float.sh $K` |

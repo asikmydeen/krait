@@ -274,7 +274,8 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("file_read", "(path: str) -> String"),
     ("file_size", "(path: str) -> i64"),
     ("file_write", "(path: str, text: str) -> bool"),
-    ("float_to_str", "(x: f64) -> String"),
+    ("float_shortest", "(x: f64) -> String"),
+    ("float_to_str", "(x: f64, decimals: i64 = 6) -> String"),
     ("floor", "(x: f64) -> f64"),
     ("format", "(template: str, values: [String; N]) -> String"),
     ("int_to_str", "(n: i64) -> String"),
@@ -313,6 +314,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("str_len", "(s: str) -> i64"),
     ("str_lower", "(s: str) -> String"),
     ("str_new", "() -> String"),
+    ("str_parse_float", "(s: str) -> f64"),
     ("str_parse_int", "(s: str) -> i64"),
     ("str_push", "(s: String, part: str) -> String"),
     ("str_slice", "(s: str, start: i64, end: i64) -> String"),
@@ -1713,6 +1715,7 @@ impl<'a> FnCtx<'a> {
             "str_contains" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
             "str_eq" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
             "str_parse_int" => return self.string_builtin(name, args, span, &[Type::Str], Type::I64),
+            "str_parse_float" => return self.string_builtin(name, args, span, &[Type::Str], Type::F64),
             "int_to_str" => return self.string_builtin(name, args, span, &[Type::I64], Type::String),
             "format" => {
                 if args.len() != 2 {
@@ -1832,7 +1835,8 @@ impl<'a> FnCtx<'a> {
             "file_write" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
             "file_exists" => return self.string_builtin(name, args, span, &[Type::Str], Type::Bool),
             "read_line" => return self.string_builtin(name, args, span, &[], Type::String),
-            "float_to_str" => return self.string_builtin(name, args, span, &[Type::F64], Type::String),
+            "float_to_str" if args.len() == 2 => return self.string_builtin(name, args, span, &[Type::F64, Type::I64], Type::String),
+            "float_to_str" | "float_shortest" => return self.string_builtin(name, args, span, &[Type::F64], Type::String),
             _ => {}
         }
 
@@ -2343,6 +2347,7 @@ impl<'a> FnCtx<'a> {
                 (a, Type::Str | Type::String) if a.is_float() => "; use `float_to_str(...)`",
                 (a, Type::Str | Type::String) if a.is_numeric() => "; use `int_to_str(...)`",
                 (Type::Str | Type::String, b) if b.is_integer() => "; use `str_parse_int(...)`",
+                (Type::Str | Type::String, b) if b.is_float() => "; use `str_parse_float(...)`",
                 (a, b) if a.is_numeric() && b.is_numeric() => &format!("; convert with `as {}`", b),
                 _ => "",
             };
@@ -3014,8 +3019,8 @@ fn breaks(b: &Block) -> bool {
 
 /// Methods of `String` that come with `mod std;`.
 const IN_STD: &[&str] = &[
-    "char_at", "index_of", "trim_start", "trim_end", "to_upper", "to_lower", "to_int", "looks_like_int", "try_to_int", "split",
-    "replace", "starts_with", "ends_with", "repeat", "pad_left", "lines",
+    "char_at", "index_of", "trim_start", "trim_end", "to_upper", "to_lower", "to_int", "looks_like_int", "try_to_int", "to_float",
+    "looks_like_float", "try_to_float", "split", "replace", "starts_with", "ends_with", "repeat", "pad_left", "lines",
 ];
 
 /// Those that need no library: what `string_method` knows.

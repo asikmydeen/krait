@@ -68,7 +68,9 @@ def signatures():
     right, wrong = [], []
     for name, params, ret in rows:
         takes = [p.split(": ")[-1] for p in re.split(r", (?=\w+: )", params)] if params else []
-        args = [VALUES[t] for t in takes]
+        # `decimals: i64 = 6` can be left out.
+        optional = sum(" = " in t for t in takes)
+        args = [VALUES[t.split(" = ")[0]] for t in takes]
         if name == "format":
             args[0] = '"{}"'
         result = {"number": "i64", "T": "i64", "Buffer<T>": "Buffer<i64>"}.get(ret, ret)
@@ -79,8 +81,10 @@ def signatures():
         elif result:
             call = f"let r: {result} = {call}"
         right.append(f"{start}{call};")
+        if optional:
+            right.append(f"{start}{name}({', '.join(args[:-optional])});")
         if "values" not in params:
-            wrong.append(f"{start}{name}({', '.join(args[1:] if args else ['1'])});")
+            wrong.append(f"{start}{name}({', '.join(args[1 + optional:] if args else ['1'])});")
     expect("calls of the builtins", {}, errors(program(*right)))
     found = errors(program(*wrong))
     expect("calls with another number of arguments", [], [w for i, w in enumerate(wrong) if 4 + i not in found])
@@ -128,7 +132,8 @@ FOLLOWED = {
     "fn eprintln": 'println("a");',
     "fn to_string": "println(int_to_str(1), float_to_str(1.5));",
     "fn int": 'println(str_parse_int("1"), 1.5 as i64);',
-    "fn float": "println(1 as f64);",
+    "fn float": 'println(str_parse_float("1.5"), 1 as f64);',
+    "fn round": "println(float_to_str(2.345, 2), floor(2.5 + 0.5));",
     "fn length": "println(len([1]));",
     "fn substr": 'println(str_slice("abc", 0, 1));',
     "fn range": "for i in 0..3 { println(i); }",
@@ -136,7 +141,7 @@ FOLLOWED = {
     "String to_lowercase": "println(s.lower());",
     "String chars": "for i in 0..s.len() { println(s.byte(i)); }",
     "String split_whitespace": 'for p in s.split(" ") { if p.len() > 0 { println(p); } }',
-    "String parse": "println(s.to_int(), s.try_to_int());",
+    "String parse": "println(s.to_int(), s.to_float(), s.try_to_int(), s.try_to_float());",
     "String is_empty": "println(s.len() == 0);",
     "String substring": "println(s.slice(0, 1));",
     "String length": "println(s.len());",
@@ -172,6 +177,7 @@ FOLLOWED = {
     "Result map_err": "let q = std::result::map_err(r, |e: str| -> i64 { return str_len(e); });",
     "Result unwrap": "match r { std::result::Result::Ok(x) => println(x), std::result::Result::Err(e) => println(e) }",
     "number to_string": "println(int_to_str(n), float_to_str(1.5));",
+    "number round": "println(float_to_str(2.345, 2), floor(2.5 + 0.5));",
     "number powi": "println(pow(2.0, 3.0));",
     "number wrapping_mul": "let h = 5; println((h * 31) & 0xFFFFFFFF);",
     "use collections::HashMap": "use std::map::Map; fn main() { let m = Map::new(); println(m.len()); }",

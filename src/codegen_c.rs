@@ -901,6 +901,24 @@ static inline int64_t krait_max_i(int64_t a, int64_t b) { return a > b ? a : b; 
 static inline double krait_min_d(double a, double b) { return a <= b ? a : b; }
 static inline double krait_max_d(double a, double b) { return a >= b ? a : b; }
 static inline void krait_put(krait_str s) { krait_write(s.ptr, 1, (size_t)s.len, stdout); }
+/* `x` with that many decimals, and the length of the text. The host of a library may have
+   set a locale with another decimal point. */
+static int krait_f64_text(char* out, size_t room, double x, int decimals) {
+    if (!isfinite(x)) return snprintf(out, room, "%s", x != x ? "nan" : x < 0 ? "-inf" : "inf");
+    int n = snprintf(out, room, "%.*f", decimals, x), at = out[0] == '-';
+    while (out[at] >= '0' && out[at] <= '9') at++;
+    if (at < n && out[at] != '.') {
+        int wide = n - at - decimals;
+        out[at] = '.';
+        memmove(out + at + 1, out + at + wide, (size_t)decimals + 1);
+        n -= wide - 1;
+    }
+    return n;
+}
+static void krait_put_f64(double x) {
+    char text[512];
+    krait_write(text, 1, (size_t)krait_f64_text(text, sizeof text, x, 6), stdout);
+}
 static inline bool krait_str_same(krait_str a, krait_str b) {
     return a.len == b.len && (a.len == 0 || krait_cmp(a.ptr, b.ptr, (size_t)a.len) == 0);
 }
@@ -996,6 +1014,17 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   while (b > a && krait_ws(s.ptr[b - 1])) b--;\n\
          \x20   return krait_string_from(s.ptr + a, b - a);\n\
          }\n\
+         /* How much of a text an error has room for. */\n\
+         static int krait_shown(krait_str s) {\n\
+         \x20   int n = (int)(s.len > 200 ? 200 : s.len);\n\
+         \x20   while (n < s.len && (s.ptr[n] & 0xC0) == 0x80) n--;\n\
+         \x20   return n;\n\
+         }\n\
+         __attribute__((noreturn)) static void krait_no_number(krait_str s, const char* what, const char* fn, int line) {\n\
+         \x20   char msg[256];\n\
+         \x20   snprintf(msg, sizeof msg, \"cannot parse `%.*s` as %s\", krait_shown(s), s.ptr, what);\n\
+         \x20   krait_fail(\"type\", fn, msg, line);\n\
+         }\n\
          static int64_t krait_string_parse_int(krait_str s, const char* fn, int line) {\n\
          \x20   int64_t a = 0, b = s.len;\n\
          \x20   while (a < b && krait_ws(s.ptr[a])) a++;\n\
@@ -1010,16 +1039,141 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20       if (ok) v = v * 10 - d;\n\
          \x20   }\n\
          \x20   if (!minus && v == INT64_MIN) ok = 0;\n\
-         \x20   if (!ok) {\n\
-         \x20       char msg[256];\n\
-         \x20       snprintf(msg, sizeof msg, \"cannot parse `%.*s` as an integer\", (int)(s.len > 200 ? 200 : s.len), s.ptr);\n\
-         \x20       krait_fail(\"type\", fn, msg, line);\n\
-         \x20   }\n\
+         \x20   if (!ok) krait_no_number(s, \"an integer\", fn, line);\n\
          \x20   return minus ? v : -v;\n\
+         }\n\
+         /* w = w * by + add, for a whole number of `len` words, the lowest first. */\n\
+         static int krait_big(uint32_t* w, int len, uint32_t by, uint32_t add) {\n\
+         \x20   uint64_t c = add;\n\
+         \x20   for (int i = 0; i < len; i++) { c += (uint64_t)w[i] * by; w[i] = (uint32_t)c; c >>= 32; }\n\
+         \x20   if (c) w[len++] = (uint32_t)c;\n\
+         \x20   return len;\n\
+         }\n\
+         static int krait_big_power(uint32_t* w, int len, uint32_t base, int k) {\n\
+         \x20   while (k > 0) {\n\
+         \x20       uint32_t by = 1;\n\
+         \x20       for (; k > 0 && by <= UINT32_MAX / base; k--) by *= base;\n\
+         \x20       len = krait_big(w, len, by, 0);\n\
+         \x20   }\n\
+         \x20   return len;\n\
+         }\n\
+         /* Whether the digits times 10^e round to the f64 after x and not to x, which is not negative:\n\
+         \x20  compares them with the middle of the two, m * 2^q. Both sides get the factors that make\n\
+         \x20  them whole; with 801 digits they have up to 2713 bits. */\n\
+         static int krait_rounds_up(const char* digits, int n, int e, double x) {\n\
+         \x20   uint32_t w[2][96];\n\
+         \x20   uint64_t bits;\n\
+         \x20   memcpy(&bits, &x, sizeof bits);\n\
+         \x20   int field = (int)(bits >> 52), q = (field ? field : 1) - 1076;\n\
+         \x20   uint64_t m = ((bits & ((UINT64_C(1) << 52) - 1)) | (uint64_t)(field != 0) << 52) * 2 + 1;\n\
+         \x20   w[1][0] = (uint32_t)m;\n\
+         \x20   w[1][1] = (uint32_t)(m >> 32);\n\
+         \x20   int len[2] = { 0, w[1][1] ? 2 : 1 };\n\
+         \x20   for (int i = 0; i < n;) {\n\
+         \x20       uint32_t by = 1, add = 0;\n\
+         \x20       for (; i < n && by < 1000000000; i++) { by *= 10; add = add * 10 + (uint32_t)(digits[i] - '0'); }\n\
+         \x20       len[0] = krait_big(w[0], len[0], by, add);\n\
+         \x20   }\n\
+         \x20   len[e < 0] = krait_big_power(w[e < 0], len[e < 0], 5, e < 0 ? -e : e);\n\
+         \x20   len[e < q] = krait_big_power(w[e < q], len[e < q], 2, e < q ? q - e : e - q);\n\
+         \x20   if (len[0] != len[1]) return len[0] > len[1];\n\
+         \x20   for (int i = len[0] - 1; i >= 0; i--)\n\
+         \x20       if (w[0][i] != w[1][i]) return w[0][i] > w[1][i];\n\
+         \x20   return (int)(bits & 1);\n\
+         }\n\
+         /* Checks the form, which `strtod` is less strict about, and leaves out the point, which\n\
+         \x20  depends on the locale. `strtod` gets 19 digits at most: with some longer texts the one of\n\
+         \x20  macOS 27 ends the process. No f64 needs more than 800. */\n\
+         static double krait_parse_float(krait_str s, const char* fn, int line) {\n\
+         \x20   int64_t a = 0, b = s.len, e = 0, shift = 0;\n\
+         \x20   while (a < b && krait_ws(s.ptr[a])) a++;\n\
+         \x20   while (b > a && krait_ws(s.ptr[b - 1])) b--;\n\
+         \x20   int minus = a < b && s.ptr[a] == '-', ok = 0, point = 0, more = 0, n = 0;\n\
+         \x20   if (minus || (a < b && s.ptr[a] == '+')) a++;\n\
+         \x20   char digits[801], text[48];\n\
+         \x20   for (; a < b; a++) {\n\
+         \x20       char c = s.ptr[a];\n\
+         \x20       if (c == '.' && !point) { point = 1; continue; }\n\
+         \x20       if (c < '0' || c > '9') break;\n\
+         \x20       ok = 1;\n\
+         \x20       if (n == 800) { more |= c != '0'; shift += !point; continue; }\n\
+         \x20       if (n > 0 || c != '0') digits[n++] = c;\n\
+         \x20       shift -= point;\n\
+         \x20   }\n\
+         \x20   if (n == 0) digits[n++] = '0';\n\
+         \x20   if (more) { digits[n++] = '1'; shift--; } /* a little more than the digits before */\n\
+         \x20   if (ok && a < b && (s.ptr[a] == 'e' || s.ptr[a] == 'E')) {\n\
+         \x20       a++;\n\
+         \x20       int below = a < b && s.ptr[a] == '-';\n\
+         \x20       if (below || (a < b && s.ptr[a] == '+')) a++;\n\
+         \x20       ok = a < b;\n\
+         \x20       for (; a < b && s.ptr[a] >= '0' && s.ptr[a] <= '9'; a++)\n\
+         \x20           if (e < INT64_C(100000000000000000)) e = e * 10 + (s.ptr[a] - '0');\n\
+         \x20       if (below) e = -e;\n\
+         \x20   }\n\
+         \x20   if (!ok || a < b) krait_no_number(s, \"a number\", fn, line);\n\
+         \x20   e += shift;\n\
+         \x20   if (n <= 15 && e >= -22 && e <= 22) { /* both numbers are exact, and the result rounds once */\n\
+         \x20       static const double tens[] = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,\n\
+         \x20           1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 };\n\
+         \x20       int64_t m = 0;\n\
+         \x20       for (int i = 0; i < n; i++) m = m * 10 + (digits[i] - '0');\n\
+         \x20       double x = e < 0 ? (double)m / tens[-e] : (double)m * tens[e];\n\
+         \x20       return minus ? -x : x;\n\
+         \x20   }\n\
+         \x20   int head = n < 19 ? n : 19;\n\
+         \x20   memcpy(text, digits, (size_t)head);\n\
+         \x20   snprintf(text + head, sizeof text - (size_t)head, \"e%lld\", (long long)(e + n - head));\n\
+         \x20   double x = strtod(text, NULL);\n\
+         \x20   /* The other digits make it the next f64 at most. Below 10^-324 all is 0. */\n\
+         \x20   if (n > head && isfinite(x) && e + n > -324 && krait_rounds_up(digits, n, (int)e, x)) {\n\
+         \x20       uint64_t bits;\n\
+         \x20       memcpy(&bits, &x, sizeof bits);\n\
+         \x20       bits++;\n\
+         \x20       memcpy(&x, &bits, sizeof x);\n\
+         \x20   }\n\
+         \x20   return minus ? -x : x;\n\
          }\n\
          static krait_string krait_string_from_u64(uint64_t n) { char buf[32]; int k = snprintf(buf, sizeof buf, \"%llu\", (unsigned long long)n); return krait_string_from(buf, k); }\n\
          static krait_string krait_string_from_i64(int64_t n) { char buf[32]; int k = snprintf(buf, sizeof buf, \"%lld\", (long long)n); return krait_string_from(buf, k); }\n\
-         static krait_string krait_string_from_f64(double x) { char buf[512]; int k = snprintf(buf, sizeof buf, \"%.6f\", x); return krait_string_from(buf, k); }\n\
+         static int krait_decimals(int64_t n, const char* fn, int line) {\n\
+         \x20   if (!krait_in(n, 101)) krait_outside(\"%lld decimals, but 0 to %lld are possible\", n, 100, fn, line);\n\
+         \x20   return (int)n;\n\
+         }\n\
+         static krait_string krait_string_from_f64(double x, int decimals) { char buf[512]; int k = krait_f64_text(buf, sizeof buf, x, decimals); return krait_string_from(buf, k); }\n\
+         /* The fewest digits that read back as `x`. If 15 or less do, they are what `x` has with 15,\n\
+         \x20  and zeros; only numbers too small for 15 correct digits need a search from 1 on. */\n\
+         static krait_string krait_string_shortest(double x) {\n\
+         \x20   char text[48], digits[24], out[48];\n\
+         \x20   uint64_t bits;\n\
+         \x20   memcpy(&bits, &x, sizeof bits);\n\
+         \x20   if (!isfinite(x)) return krait_string_from_f64(x, 0);\n\
+         \x20   for (int n = isnormal(x) ? 15 : 1; n <= 17; n++) {\n\
+         \x20       int i = snprintf(text, sizeof text, \"%.*e\", n - 1, x);\n\
+         \x20       if (strtod(text, NULL) == x) break;\n\
+         \x20       if (bits << 12) continue;\n\
+         \x20       /* A power of two has more room above than below: tries one more in the last place. */\n\
+         \x20       while (text[--i] != 'e') { }\n\
+         \x20       while (--i >= 0 && (text[i] < '0' || text[i] >= '9')) if (text[i] == '9') text[i] = '0';\n\
+         \x20       if (i >= 0) text[i]++;\n\
+         \x20       if (strtod(text, NULL) == x) break;\n\
+         \x20   }\n\
+         \x20   const char* p = text;\n\
+         \x20   int count = 0, at = 0;\n\
+         \x20   if (*p == '-') out[at++] = *p++;\n\
+         \x20   for (; *p != 'e'; p++)\n\
+         \x20       if (*p >= '0' && *p <= '9') digits[count++] = *p;\n\
+         \x20   int e = (int)strtoll(p + 1, NULL, 10);\n\
+         \x20   while (count > 1 && digits[count - 1] == '0') count--;\n\
+         \x20   int far = e < -4 || e > 15, high = far || e < 0 ? 0 : e, low = (far ? 0 : e) - count + 1;\n\
+         \x20   for (int place = high; place >= low || place >= 0; place--) {\n\
+         \x20       int i = (far ? 0 : e) - place;\n\
+         \x20       if (place == -1) out[at++] = '.';\n\
+         \x20       out[at++] = i >= 0 && i < count ? digits[i] : '0';\n\
+         \x20   }\n\
+         \x20   if (far) at += snprintf(out + at, sizeof out - (size_t)at, \"e%d\", e);\n\
+         \x20   return krait_string_from(out, at);\n\
+         }\n\
          static krait_string krait_format(krait_str tmpl, krait_string* args, int64_t n, const char* fn, int line) {\n\
          \x20   krait_string out = krait_string_new();\n\
          \x20   int64_t ai = 0;\n\
@@ -1896,8 +2050,10 @@ fn is_pure_builtin(name: &str) -> bool {
             | "str_lower"
             | "str_trim"
             | "str_parse_int"
+            | "str_parse_float"
             | "int_to_str"
             | "float_to_str"
+            | "float_shortest"
             | "format"
             | "buffer_filled"
             | "buffer_empty"
@@ -2164,9 +2320,9 @@ impl<'a> CGen<'a> {
             ExprKind::Call(name, args) => match name.as_str() {
                 "print" | "println" => Type::Unit,
                 "len" => Type::I64,
-                "sqrt" | "floor" | "sin" | "cos" | "pow" => Type::F64,
+                "sqrt" | "floor" | "sin" | "cos" | "pow" | "str_parse_float" => Type::F64,
                 "str_new" | "str_from" | "str_push" | "str_concat" | "str_slice" | "str_upper" | "str_lower"
-                | "str_trim" | "int_to_str" | "float_to_str" => Type::String,
+                | "str_trim" | "int_to_str" | "float_to_str" | "float_shortest" => Type::String,
                 "cstr_from" | "cstr_from_string" => Type::CStr,
                 "null_ptr" | "ptr_offset" | "ptr_read_ptr" => Type::Ptr,
                 "ptr_read_i64" => Type::I64,
@@ -4071,6 +4227,10 @@ impl<'a> CGen<'a> {
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_string_parse_int({}, \"{}\", {})", a, f, span.code()))
             }
+            "str_parse_float" => {
+                let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
+                Ok(format!("krait_parse_float({}, \"{}\", {})", a, self.cur_fn, span.code()))
+            }
             "int_to_str" => {
                 let a = self.expr(&args[0], Some(&Type::I64))?;
                 if self.type_of(&args[0]) == Type::U64 {
@@ -4080,7 +4240,15 @@ impl<'a> CGen<'a> {
             }
             "float_to_str" => {
                 let a = self.expr(&args[0], Some(&Type::F64))?;
-                Ok(format!("krait_string_from_f64((double)({}))", a))
+                let decimals = match args.get(1) {
+                    Some(n) => format!("krait_decimals((int64_t)({}), \"{}\", {})", self.expr(n, Some(&Type::I64))?, self.cur_fn, span.code()),
+                    None => "6".to_string(),
+                };
+                Ok(format!("krait_string_from_f64((double)({}), {})", a, decimals))
+            }
+            "float_shortest" => {
+                let a = self.expr(&args[0], Some(&Type::F64))?;
+                Ok(format!("krait_string_shortest((double)({}))", a))
             }
             "format" => {
                 let tmpl = self.borrowed_str_expr(&args[0])?;
@@ -5180,7 +5348,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         match t {
             Type::U64 => Ok(format!("printf(\"%llu\", (unsigned long long)({}))", code)),
             t if t.is_integer() => Ok(format!("printf(\"%lld\", (long long)({}))", code)),
-            Type::F32 | Type::F64 => Ok(format!("printf(\"%.6f\", (double)({}))", code)),
+            Type::F32 | Type::F64 => Ok(format!("krait_put_f64((double)({}))", code)),
             Type::Bool => Ok(format!("printf(\"%s\", ({}) ? \"true\" : \"false\")", code)),
             Type::Str | Type::String => {
                 let view = self.coerce(code.to_string(), t, &Type::Str);

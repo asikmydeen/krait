@@ -1,0 +1,8 @@
+// Floats as text and back, for hosts whose locale writes 1,5.
+fn fixed(x: f64, decimals: i64) -> String { float_to_str(x, decimals) }
+
+fn shortest(x: f64) -> String { float_shortest(x) }
+
+fn parsed(s: str) -> f64 { str_parse_float(s) }
+
+fn main() {}

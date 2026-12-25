@@ -774,7 +774,8 @@ on using the builtin.
 | `min(a, b) max(a, b)` | numeric | |
 
 Printing: integers in decimal, booleans as `true`/`false`, strings as their
-raw bytes, and floats with exactly six fractional digits (as C's `%.6f`).
+raw bytes, and floats with exactly six fractional digits (as C's `%.6f`), or as `nan`,
+`inf` and `-inf`.
 Both backends print identically by construction.
 
 `print` and `println` take values, not a template. A literal with `{}` in it that
@@ -954,8 +955,8 @@ growable, heap-allocated string with move semantics.
 | `str_contains(s, needle)` | `bool` |
 | `str_eq(a, b)` | `bool` |
 | `str_upper(s)` `str_lower(s)` `str_trim(s)` | `String` |
-| `str_parse_int(s)` | `i64` (runtime error if invalid) |
-| `int_to_str(n)` `float_to_str(x)` | `String` |
+| `str_parse_int(s)` `str_parse_float(s)` | `i64`, `f64` (runtime error if invalid) |
+| `int_to_str(n)` `float_to_str(x[, decimals])` `float_shortest(x)` | `String` |
 | `arg_count()` `arg(i)` | `i64`, `str` |
 | `env(name)` | `String` (empty when unset) |
 | `stdin_read_all()` | `String` - everything left on stdin |
@@ -1010,7 +1011,7 @@ A `String`, or a reference to one, may be passed where a `str` is expected (the
 callee only reads it and cannot store it), so `str_find(s, "x")` and
 `str_find(&s, "x")` work with `s: String`, and the
 read-only string builtins (`str_len`, `str_find`, `str_contains`, `str_eq`,
-`str_slice`, `str_upper`, `str_lower`, `str_trim`, `str_parse_int`,
+`str_slice`, `str_upper`, `str_lower`, `str_trim`, `str_parse_int`, `str_parse_float`,
 `file_write`, `file_append`) accept both `str` and `String`.
 
 Read-only builtin arguments are borrowed, not moved: `println(s)` and

@@ -621,6 +621,8 @@ fn main() {
     println(str_slice(s, 0, 5));
     println(int_to_str(42));
     println(format("{} + {} = {}", [int_to_str(1), int_to_str(2), int_to_str(3)]));
+    let x = str_parse_float("2.5e-3");
+    println(float_to_str(x, 4), float_shortest(x));    // 0.0025 0.0025
 }
 ```
 
@@ -675,7 +677,7 @@ file argument.
 | Module | Contents |
 |---|---|
 | `std::vec` | `Vec<T>`: `Vec::new()` or `empty<T>()`, `new<T>(cap, seed)` and methods `len`, `capacity`, `is_empty`, `get`, `set`, `push`, `pop`, `remove`, `first`, `last`, `clear`, `extend`; on `Vec<i64>`: `sort`, `contains`, `index_of`, `remove_at`, `reverse`, `min`, `max`, `sum`, `each`, `map`, `filter`, `fold`; on `Vec<String>`: `sort`, `contains`, `remove_at`, `join` |
-| `std::str` | `String` methods: len, char_at, index_of, to_upper, to_lower, to_int, try_to_int, split, replace, starts_with, ends_with, repeat, pad_left, lines |
+| `std::str` | `String` methods: len, char_at, index_of, to_upper, to_lower, to_int, try_to_int, to_float, try_to_float, split, replace, starts_with, ends_with, repeat, pad_left, lines |
 | `std::map` | a string-keyed map to i64: `new()` plus methods len, contains, get, insert, remove, key_at, value_at |
 | `std::set` | a string set: `new()` plus methods insert, remove, contains, len, key_at |
 | `std::result` | `Maybe<T>`, `Result<T, E>`, is_yes, is_ok |

@@ -934,6 +934,8 @@ if command -v cc >/dev/null 2>&1; then
     if [ "$(uname)" = Darwin ]; then
         library "name from the flags" "@rpath/named.dylib" '"$krait_bin" build geo.kr --lib -o named --cc-flags "-install_name @rpath/named.dylib" >/dev/null 2>&1 && otool -D named.dylib | tail -n 1'
     fi
+    (cd "$TMP/library" && "$krait_bin" build decimal.kr --lib --strict-exports) >/dev/null 2>&1
+    library "floats in other locales" done 'cc decimal_host.c "$(built decimal)" -o decimal_host && ./decimal_host'
     (cd "$TMP/library" && "$krait_bin" build crew.kr --lib) >/dev/null 2>&1
     library "threads in a library" "$(cat tests/library/crew_c.out)" 'cc crew_host.c "$(built crew)" -lpthread -o crew_host && ./crew_host'
     (cd "$TMP/library" && "$krait_bin" build retain.kr --lib) >/dev/null 2>&1
@@ -1085,6 +1087,7 @@ if command -v python3 >/dev/null 2>&1; then
     check "real programs" 0 "$(python3 tests/real_test.py >"$TMP/note" 2>&1; echo $?)"
     check "C library as in the headers" 0 "$(python3 tests/libc_check.py >"$TMP/note" 2>&1; echo $?)"
     check "f32 has the bits Python gets" 0 "$(python3 tests/f32_model.py --runs 12 >"$TMP/note" 2>&1; echo $?)"
+    check "floats as text as Python has them" 0 "$(python3 tests/float_model.py --runs 5000 >"$TMP/note" 2>&1; echo $?)"
     check "u64 has the values Python predicts" 0 "$(python3 tests/u64_model.py --runs 12 >"$TMP/note" 2>&1; echo $?)"
     check "claims that must stay open" "$(grep -o 'assert(' tests/proofs_open.kr | wc -l | tr -d ' ') 0" "$("$BIN" contracts tests/proofs_open.kr >"$TMP/note" 2>&1; echo "$(grep -c ' assert .*runtime-checked' "$TMP/note") $(grep -c ' assert .*proved:' "$TMP/note")")"
     check "proofs about random data" 0 "$(python3 tests/data_fuzz.py --runs 60 >"$TMP/note" 2>&1; echo $?)"

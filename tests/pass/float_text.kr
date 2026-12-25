@@ -1,0 +1,31 @@
+// Floats as text, and text as floats.
+mod std;
+use std::result::Maybe;
+
+fn main() {
+    println(float_to_str(3.14159, 2), float_to_str(2.5, 0), float_to_str(0.125, 2), float_to_str(-0.001, 2), float_to_str(1.0 / 3.0, 20), float_to_str(5), float_to_str(1e21, 1));
+    let some = [0.0, -0.0, 1.0, 100.0, 0.1, 1.0 / 3.0, 0.1 + 0.2, 1e15, 1e16, 0.0001, 0.00001, 1.5e-7, 5e-324, 1.7976931348623157e308, -12.75, 9007199254740993.0, 1e23, 5.684341886080802e-14];
+    for x in some {
+        println(float_shortest(x), float_shortest(x).to_float() == x);
+    }
+
+    // What a float can be besides a number.
+    let none = sqrt(-1.0);
+    println(none, 1.0 / 0.0, [none, -1.0 / 0.0], float_shortest(none), float_shortest(-1.0 / 0.0), float_to_str(none, 2));
+
+    println("1".to_float(), " -2.25\n".to_float(), "+3".to_float(), "1E-3".to_float(), str_parse_float(".5"), "1e999".to_float(), "-0".to_float());
+    for s in ["12", "-.5", "5.", "1.e5", "1e+2", "", ".", "-", "e5", "1e", "1.2.3", "inf", "nan", "0x10", "1_000", " 1", "+1", "1,5"] {
+        match s.try_to_float() {
+            Maybe::Yes(x) => println(s, float_shortest(x)),
+            Maybe::No => println(s, "is no number"),
+        }
+    }
+    // Long texts. The first is on the middle of 1 and the next float, the second above it. With
+    // the last two, the `strtod` of macOS 27 ends the process.
+    let middle = "1.00000000000000011102230246251565404236316680908203125";
+    println(middle.to_float(), float_shortest(format("{}{}1", [str_from(middle), "0".repeat(900)]).to_float()));
+    println(float_shortest(format("9.07129019500538991138682831660844385623931884765625{}", ["0".repeat(267)]).to_float()));
+    println(float_shortest(format("{}e-317", ["9".repeat(241)]).to_float()));
+    let half: f32 = 0.5;
+    println(float_shortest(half as f64), "0.1".to_float() as f32 == 0.1 as f32);
+}

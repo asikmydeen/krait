@@ -22,6 +22,15 @@ fn is_space(b: u8) -> bool {
     return b == 32 || b == 9 || b == 10 || b == 13;
 }
 
+/// Where the digits in `s` that start at byte `i` end.
+fn digits_end(s: str, i: i64) -> i64 {
+    let mut j = i;
+    while j < str_len(s) && str_byte(s, j) >= b'0' && str_byte(s, j) <= b'9' {
+        j += 1;
+    }
+    return j;
+}
+
 // These go byte by byte: a slice of one byte would stop at a character like `é`.
 impl String {
     fn len(&self) -> i64 {
@@ -107,6 +116,45 @@ impl String {
             i += 1;
         }
         return std::result::Maybe::Yes(if minus { n } else { -n });
+    }
+
+    /// The number in a text such as `-1.5` or `2e-3`: the closest `f64`.
+    fn to_float(&self) -> f64 {
+        return str_parse_float(self);
+    }
+
+    /// True when the whole string is an optional minus sign and digits, with a point
+    /// before, in or after them or not, and then maybe an exponent such as `e-3`.
+    fn looks_like_float(&self) -> bool {
+        let n = str_len(self);
+        let start = if n > 0 && str_byte(self, 0) == b'-' { 1 } else { 0 };
+        let mut i = digits_end(self, start);
+        let mut digits = i - start;
+        if i < n && str_byte(self, i) == b'.' {
+            let end = digits_end(self, i + 1);
+            digits += end - i - 1;
+            i = end;
+        }
+        if digits > 0 && i < n && (str_byte(self, i) == b'e' || str_byte(self, i) == b'E') {
+            i += 1;
+            if i < n && (str_byte(self, i) == b'-' || str_byte(self, i) == b'+') {
+                i += 1;
+            }
+            let end = digits_end(self, i);
+            if end == i {
+                return false;
+            }
+            i = end;
+        }
+        return digits > 0 && i == n;
+    }
+
+    /// The number, or `Maybe::No` when the text is not one.
+    fn try_to_float(&self) -> std::result::Maybe<f64> {
+        if !self.looks_like_float() {
+            return std::result::Maybe::No;
+        }
+        return std::result::Maybe::Yes(str_parse_float(self));
     }
 
     fn split(&self, sep: str) -> std::vec::Vec<String> {

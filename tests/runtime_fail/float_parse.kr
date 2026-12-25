@@ -1,0 +1,6 @@
+mod std;
+
+fn main() {
+    println("1.5".to_float());
+    println("1,5".to_float());
+}

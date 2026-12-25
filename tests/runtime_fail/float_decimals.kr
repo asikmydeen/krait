@@ -1,0 +1,4 @@
+fn main() {
+    println(float_to_str(1.5, 100).len());
+    println(float_to_str(1.5, 101));
+}

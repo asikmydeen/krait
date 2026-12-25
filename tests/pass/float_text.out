@@ -1,0 +1,43 @@
+3.14 2 0.12 -0.00 0.33333333333333331483 5.000000 1000000000000000000000.0
+0 true
+-0 true
+1 true
+100 true
+0.1 true
+0.3333333333333333 true
+0.30000000000000004 true
+1000000000000000 true
+1e16 true
+0.0001 true
+1e-5 true
+1.5e-7 true
+5e-324 true
+1.7976931348623157e308 true
+-12.75 true
+9007199254740992 true
+1e23 true
+5.684341886080802e-14 true
+nan inf [nan, -inf] nan -inf nan
+1.000000 -2.250000 3.000000 0.001000 0.500000 inf -0.000000
+12 12
+-.5 -0.5
+5. 5
+1.e5 100000
+1e+2 100
+ is no number
+. is no number
+- is no number
+e5 is no number
+1e is no number
+1.2.3 is no number
+inf is no number
+nan is no number
+0x10 is no number
+1_000 is no number
+ 1 is no number
++1 is no number
+1,5 is no number
+1.000000 1.0000000000000002
+9.071290195005389
+1e-76
+0.5 true

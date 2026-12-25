@@ -636,6 +636,10 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   Python's exact numbers: the same values and the same traps from both backends, and no
   proof about a check that fails.
 - **`tests/f32_model.py`**: random `f32` arithmetic against Python, bit for bit.
+- **`tests/float_model.py`**: floats as text and texts as floats against Python: powers of
+  two, halves, numbers near the limits, long texts between two floats, and texts that are
+  none. Some long ones make the `strtod` of macOS 27 end the process, so it gets 19 digits
+  at most.
 - **`tests/library/retain_host.c`**: calls that fail in many ways, thousands of times;
   the bytes in use must not grow.
 - **`tests/assert_fuzz.py`**: random functions and recursion with asserts, `/`, `%`
