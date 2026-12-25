@@ -82,6 +82,7 @@ fn run(npm: &mut Command) -> Result<(), String> {
 /// Writes the first `package.json`, and says whether it did.
 fn begin(dir: &Path) -> Result<bool, String> {
     fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
+    super::ignore(dir, super::Source::Npm.ignored())?;
     let manifest = dir.join("package.json");
     let new = !manifest.exists();
     if new {

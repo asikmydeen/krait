@@ -54,6 +54,7 @@ fn directory(path: &Path) -> Result<(), String> {
 /// Keep another install or build from observing a partly updated Cargo.toml and lock.
 fn cargo_lock(dir: &Path) -> Result<File, String> {
     directory(&dir.join("target"))?;
+    super::ignore(dir, super::Source::Rust.ignored())?;
     let path = dir.join("target/krait-cargo.lock");
     let f = File::options().read(true).write(true).create(true).truncate(false).open(&path)
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;

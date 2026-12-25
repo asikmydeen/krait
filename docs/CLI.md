@@ -73,6 +73,9 @@ Use `./dir` or `../dir` for a local directory.
 `krait install rust` also writes a module of Krait for each crate, `.krait/rust/libm/mod.kr`, which
 `use rust::libm;` finds ([INTEROP.md](INTEROP.md#crates)).
 
+What these commands install is in `.krait/`, `interop/npm/node_modules/` and `interop/rust/target/`. They
+write a `.gitignore` for each, unless there is one in that folder.
+
 For a crate, `--features a,b` turns features on and `--no-default-features` turns the default
 ones off, as in `krait install rust tokio --features rt,net --no-default-features`. For anything else
 they are an error. `krait install rust serde` always adds the feature `derive`, with which

@@ -111,6 +111,7 @@ machine for example.
 | PyPI | `interop/python/requirements.txt`, and wheels of your own that it names | `.krait/python`, a virtual environment that pip fills |
 | npm | `interop/npm/package.json` and `package-lock.json` | `interop/npm/node_modules` |
 
+git ignores the packages themselves: `krait install` writes a `.gitignore` next to them where there is none.
 pip writes no lock. For the same versions everywhere, pin them all: `krait install pypi 'numpy==2.3.5'`.
 pip and npm can run code of the packages while they install them, with your permissions.
 
@@ -727,7 +728,7 @@ the `Result` of the call. An error of Krait in such a function ends the program 
 - The first build of a project compiles its crates, which can take minutes. After that a change of the program
   compiles its own functions in Rust again, in about a second, and `krait run` of a program that did not change starts at once.
 - Commit `interop/rust/Cargo.toml` and `Cargo.lock`, with `krait.rs` and `src/lib.rs` next to them. `krait install` gets
-  the crates again, and writes the modules. Leave `.krait/` and `interop/rust/target/` out.
+  the crates again, and writes the modules. git ignores those, in `.krait/`, and `interop/rust/target/`.
 - A crate can run code of its own while it is built, with your permissions, and needs what it says, such as CMake.
 - `krait audit` reports the effect `extern` for each function that is used, with its path. It does not look into it.
 - Cargo compiles crates for another system with `krait build --target`, if rustup has that target.

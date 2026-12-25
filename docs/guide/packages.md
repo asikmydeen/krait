@@ -49,5 +49,5 @@ fn main() -> Result<(), String> {
 - `x.await` waits for a coroutine or a promise. `extern js async fn` gives a task.
 - Rust: after `krait install rust regex`, `use rust::regex::Regex;`. All signatures are in
   `.krait/rust/regex/mod.kr`. An `async fn` is called without `await`: its task waits.
-- Commit `interop/` without `node_modules`. `krait install` gets all of it again.
+- Commit `interop/`. git ignores the packages; `krait install` gets them again.
 - Only native code can do this, not `--interp`. More: `docs/INTEROP.md`.

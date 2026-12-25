@@ -618,7 +618,7 @@ struct Before {
 impl Before {
     fn of(root: &Path) -> Result<Before, String> {
         let mut files = Vec::new();
-        for file in INPUTS.iter().map(|(_, file)| *file).chain([RECORD]) {
+        for file in INPUTS.iter().map(|(_, file)| *file).chain([RECORD, "interop/npm/.gitignore", "interop/rust/.gitignore"]) {
             let path = root.join(file);
             let bytes = match fs::read(&path) {
                 Ok(bytes) => Some(bytes),
@@ -858,6 +858,10 @@ fn tidy(source: Source, root: &Path) -> Result<(), String> {
             Err(e) if e.kind() != ErrorKind::NotFound => return Err(format!("cannot remove {}: {e}", file.display())),
             _ => {}
         }
+    }
+    let ignore = dir.join(".gitignore");
+    if fs::read_to_string(&ignore).is_ok_and(|text| text == source.ignored()) {
+        let _ = fs::remove_file(&ignore);
     }
     // Only what others put there keeps the rest.
     folders.iter().for_each(|d| drop(fs::remove_dir_all(root.join(d))));

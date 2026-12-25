@@ -916,6 +916,13 @@ def needs():
     does("and by the project itself", ["nothing to do, 3 package(s) in use", *(f"restored {s} packages in {p}" for s in ("npm", "pypi", "rust"))], p, "install")
     expect("run it", (0, "   AB!42\n9 12 21\n", ""), krait(p, "run"))
     expect("a file of an installed package", 0, krait(p, "check", str(p / ".krait/packages/all-1.0.0/src/lib.kr"), "--lib")[0])
+    git(p, "init", "-q")
+    seen = sorted(line.split()[-1] for line in git(p, "status", "--porcelain", "-uall").splitlines())
+    expect("what git does not ignore", [
+        "interop/npm/.gitignore", "interop/npm/package-lock.json", "interop/npm/package.json", "interop/packages.toml", "interop/python/requirements.txt",
+        "interop/rust/.gitignore", "interop/rust/Cargo.lock", "interop/rust/Cargo.toml", "interop/rust/krait.rs", "interop/rust/src/lib.rs",
+        "krait.toml", "packages.lock", "src/main.kr"], seen)
+    shutil.rmtree(p / ".git")
     saved = [(p / f).read_bytes() for f in FOREIGN]
     for gone in ("interop/npm/node_modules", ".krait", "interop/rust/target"):
         shutil.rmtree(p / gone)

@@ -46,6 +46,11 @@ impl Source {
         [NPM, PYPI, CARGO][self as usize]
     }
 
+    /// The `.gitignore` next to that file: what `krait install` can make again.
+    fn ignored(self) -> &'static str {
+        ["node_modules/\n", "", "target/\n"][self as usize]
+    }
+
     /// An error if the program that installs its packages is not there.
     fn tool(self, root: &Path) -> Result<(), String> {
         let (found, name, get) = match self {
@@ -94,10 +99,20 @@ pub fn root(start: &Path) -> Result<PathBuf, String> {
     dir.canonicalize().map_err(|e| format!("cannot find {}: {e}", dir.display()))
 }
 
+/// Writes a `.gitignore`. One that is there already is the user's.
+fn ignore(dir: &Path, text: &str) -> Result<(), String> {
+    let file = dir.join(".gitignore");
+    if file.exists() {
+        return Ok(());
+    }
+    fs::write(&file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))
+}
+
 /// The files under `interop/` and `.krait` for this process alone.
 fn alone(root: &Path) -> Result<fs::File, String> {
     let state = root.join(".krait");
     fs::create_dir_all(&state).map_err(|e| format!("cannot create {}: {e}", state.display()))?;
+    ignore(&state, "*\n")?;
     // The OS releases this lock on exit, including when an install is interrupted.
     let file = state.join("install.lock");
     let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&file)
