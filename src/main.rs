@@ -614,6 +614,14 @@ fn main() -> ExitCode {
             if library {
                 cmd.args(["-shared", "-fPIC", "-fvisibility=hidden"]);
             }
+            if library && apple {
+                // Programs linked with the library look for it under this name, by default
+                // the `-o` above: relative, it is only found from the folder of this build.
+                // Another one in --cc-flags comes later and counts.
+                let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+                let full = dir.canonicalize().map(|d| d.join(out.file_name().unwrap_or_default()));
+                cmd.arg("-install_name").arg(full.unwrap_or_else(|_| out.to_path_buf()));
+            }
             // pthreads back --parallel and spawn(); harmless on macOS.
             cmd.arg("-pthread");
             if lto {

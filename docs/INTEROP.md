@@ -54,6 +54,33 @@ geo.area(-1, 4)     # raises geo.KraitError: contract in `area`: ...
 - An error inside a thread the library `spawn`ed still ends the process, and
   so does running out of stack.
 
+### Linking a program with the library
+
+```sh
+cc host.c geo.dylib -o host                      # macOS
+cc host.c "$PWD/libgeo.so" -o host               # Linux: with the whole path
+rustc host.rs -C link-arg=geo.dylib              # Rust, the same way
+```
+
+The program starts from any folder. It finds the library by the whole path, which on macOS
+is in the library and on Linux is what the linker was given. A `./libgeo.so` would only
+work from the folder it is in.
+
+So neither can move. To put both into one folder, wherever that will be, give the library
+a name without a path, and let the program look next to itself:
+
+```sh
+krait build geo.kr --lib --cc-flags "-install_name @rpath/geo.dylib"    # macOS
+cc host.c geo.dylib -Wl,-rpath,@executable_path -o host
+
+krait build geo.kr --lib --cc-flags "-Wl,-soname,libgeo.so"             # Linux
+cc host.c ./libgeo.so -Wl,-rpath,'$ORIGIN' -o host
+```
+
+A library that is built already gets such a name with
+`install_name_tool -id @rpath/geo.dylib geo.dylib` on macOS, and with `patchelf --set-soname`
+on Linux. `geo.py` loads the library that is next to it, and needs none of this.
+
 ### Buffers
 
 A `Buffer` of `i8`..`i64`, `u8`..`u64`, `f32` or `f64` crosses as a pointer and a count:

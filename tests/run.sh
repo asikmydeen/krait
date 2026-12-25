@@ -928,6 +928,12 @@ if command -v cc >/dev/null 2>&1; then
     (cd "$TMP/library" && "$krait_bin" build spans.kr --lib && "$krait_bin" build csvfilter.kr --lib --strict-exports) >/dev/null 2>&1
     library "buffers from C" "$(cat tests/library/spans_c.out)" 'cc spans_host.c "$(built spans)" -lpthread -o spans_host && ./spans_host'
     library "buffers from Python" "$(cat tests/library/spans_py.out)" 'python3 -u spans_host.py'
+    # A host finds the library from any folder: by the path in the library on macOS, by
+    # the one it was linked with on Linux. Flags can give the library another name.
+    library "host in another folder" "$(cat tests/library/host_c.out)" 'lib=geo.dylib; [ -e $lib ] || lib=$PWD/libgeo.so; cc host.c "$lib" -o away && cd / && "$OLDPWD/away"'
+    if [ "$(uname)" = Darwin ]; then
+        library "name from the flags" "@rpath/named.dylib" '"$krait_bin" build geo.kr --lib -o named --cc-flags "-install_name @rpath/named.dylib" >/dev/null 2>&1 && otool -D named.dylib | tail -n 1'
+    fi
     (cd "$TMP/library" && "$krait_bin" build crew.kr --lib) >/dev/null 2>&1
     library "threads in a library" "$(cat tests/library/crew_c.out)" 'cc crew_host.c "$(built crew)" -lpthread -o crew_host && ./crew_host'
     (cd "$TMP/library" && "$krait_bin" build retain.kr --lib) >/dev/null 2>&1

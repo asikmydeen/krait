@@ -40,7 +40,7 @@ list(stats.squares(3))            # [0, 1, 4]
 ```
 
 ```c
-#include "stats.h"                /* cc use.c stats.dylib -o use */
+#include "stats.h"      /* cc use.c stats.dylib -o use; Linux: cc use.c "$PWD/libstats.so" -o use */
 int64_t n = stats_count(text, 5, ',');     /* a pointer and a count */
 stats_scale(xs, 2, 2.0);
 int64_t *q = stats_squares(3, &n);         /* n = 3 */
@@ -65,3 +65,4 @@ Every function of the file that is not generic is exported, if its types can cro
 - `buffer_filled(n: i64, x: T) -> Buffer<T>`, `buffer_len(b) -> i64`, `buffer_get(b, i: i64) -> T`,
   `buffer_set(b, i: i64, x: T)`.
 - C has to give the right count, and buffers that are written must not overlap others.
+- The C program finds the library where it was built. To move them: `docs/INTEROP.md`.
