@@ -457,6 +457,7 @@ fn default_method_for(
         c_symbol: None,
         rust_path: None,
         is_extern: false,
+        is_async: false,
         type_params: Vec::new(),
         params,
         ret,
@@ -983,7 +984,16 @@ impl<'a> Mono<'a> {
                     self.expand_expr(t);
                 }
             }
-            ExprKind::Closure(cl) => self.expand_block(&mut cl.body),
+            ExprKind::Closure(cl) => {
+                // The task that runs it gives the same, and has the same place.
+                if cl.ret == FOUND_LATER {
+                    if let Some([t]) = self.traits.inferred.get(&(self.cur_fn.clone(), cl.span)).map(Vec::as_slice) {
+                        cl.ret = t.clone();
+                        self.mono_type(&mut cl.ret);
+                    }
+                }
+                self.expand_block(&mut cl.body)
+            }
             ExprKind::Value(b) => self.expand_block(b),
             ExprKind::GenericCall(..) => unreachable!(),
             ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}

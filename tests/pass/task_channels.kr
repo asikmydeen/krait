@@ -1,0 +1,87 @@
+// Channels and shared values, used so that nobody has to wait for a task that comes later:
+// the interpreter runs each task when it starts.
+mod std;
+use std::result::Maybe;
+use std::task::Channel;
+use std::task::Shared;
+use std::vec::Vec;
+
+struct Job { id: i64, words: Vec<String> }
+
+fn drain(c: &Channel<i64>) -> i64 {
+    let mut sum = 0;
+    let mut open = true;
+    while open {
+        match c.receive() { Maybe::Yes(x) => { sum = sum * 10 + x; } Maybe::No => { open = false; } }
+    }
+    sum
+}
+
+fn show(m: Maybe<i64>) {
+    match m { Maybe::Yes(x) => println("yes", x), Maybe::No => println("no") }
+}
+
+fn main() {
+    // First in, first out, also when the places are used again.
+    let c: Channel<i64> = Channel::new(3);
+    println(c.len(), c.is_closed());
+    for round in 0..3 {
+        println(c.send(round * 2 + 1), c.send(round * 2 + 2), c.len());
+        show(c.receive());
+        show(c.receive());
+    }
+
+    // After `close` what is there can be received, and nothing can be sent.
+    c.send(7);
+    c.send(8);
+    c.close();
+    println(c.is_closed(), c.send(9), c.len());
+    show(c.receive());
+    show(c.receive());
+    show(c.receive());
+    show(c.receive());
+    c.close();
+    println(c.is_closed(), c.send(1));
+
+    // At least one place.
+    for room in [0, -5, 1] {
+        let one: Channel<i64> = Channel::new(room);
+        println(one.send(1), one.len());
+        one.close();
+        println(drain(&one));
+    }
+
+    // Many senders, one queue.
+    let all: Channel<i64> = Channel::new(20);
+    for i in 1..6 {
+        let all = all.clone();
+        async { all.send(i); };
+    }
+    println(all.len());
+    all.close();
+    println(drain(&all));
+
+    // Values that own memory, received or left behind.
+    let jobs: Channel<Job> = Channel::new(4);
+    for i in 0..3 {
+        let mut words = Vec::new();
+        for k in 0..i { words.push(format("w{}", [int_to_str(k)])); }
+        jobs.send(Job { id: i, words: words });
+    }
+    match jobs.receive() { Maybe::Yes(j) => println(j.id, j.words.len()), Maybe::No => println("none") }
+    match jobs.receive() { Maybe::Yes(j) => println(j.id, j.words.join(",")), Maybe::No => println("none") }
+    let nested: Channel<Channel<i64>> = Channel::new(1);
+    let inner: Channel<i64> = Channel::new(1);
+    inner.send(42);
+    nested.send(inner);
+    match nested.receive() { Maybe::Yes(x) => show(x.receive()), Maybe::No => println("none") }
+
+    // A copy is the same value.
+    let a = Shared::new(str_from("a"));
+    let b = a.clone();
+    b.set(format("{}b", [a.get()]));
+    println(a.get(), b.get());
+    let held = a.get();
+    a.set(str_from("new"));
+    println(held, b.get());
+}

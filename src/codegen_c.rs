@@ -346,6 +346,8 @@ pub struct CGen<'a> {
     /// Functions that run on the GPU when called from outside `gpu_family`.
     gpu: HashSet<String>,
     gpu_family: HashSet<String>,
+    /// Whether the program has tasks, so that what waits lets others go on.
+    has_tasks: bool,
 }
 
 /// See `CGen::boxed`.
@@ -470,7 +472,11 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         in_task: false,
         gpu: HashSet::new(),
         gpu_family: HashSet::new(),
+        has_tasks: calls(program, "task_start") || calls(program, "task_attempt") || externs(program).any(in_runtime),
     };
+    if gen.has_tasks && gen.opts.library.is_some() {
+        return Err("a library cannot have tasks: `async` and connections need the thread for themselves; leave them to a program".to_string());
+    }
 
     // Enums become a tag enum plus a struct holding a union of payloads.
     for item in &program.items {
@@ -510,6 +516,12 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     // Register struct typedefs first so field types pull in their array types.
     for item in &program.items {
         if let Item::Struct(s) = item {
+            if let Some(c) = &s.opaque {
+                let name = format!("krait_s_{}", mangle(&s.name));
+                let owners = if c.clone.is_none() { " void* owners;" } else { "" };
+                gen.reg.add(name.clone(), format!("typedef struct {{ void* p;{} }} {};", owners, name), Vec::new());
+                continue;
+            }
             let mut fields = String::new();
             let mut deps = Vec::new();
             for (fname, fty) in &s.fields {
@@ -564,11 +576,15 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     // deep recursion and large local arrays, and the system's main stack is
     // small. C libraries may insist on the main thread, so programs that call
     // them stay on it.
-    let own_stack = gen.opts.run.is_some() && !program.items.iter().any(|i| matches!(i, Item::Fn(f) if f.is_extern));
+    let own_stack = gen.opts.run.is_some() && externs(program).all(in_runtime);
 
     let mut out = String::new();
-    out.push_str(&prelude(&gen.opts, gen.opts.parallel || on_gpu.is_some() || program_uses_spawn(program), tasks));
+    out.push_str(&prelude(&gen.opts, gen.opts.parallel || on_gpu.is_some() || calls(program, "spawn"), tasks));
     out.push('\n');
+    if gen.has_tasks {
+        out.push_str(include_str!("../runtime/task.c"));
+        out.push('\n');
+    }
     if tasks {
         out.push_str(&fork::runtime(own_stack));
     }
@@ -620,18 +636,18 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     Ok(out)
 }
 
-/// Whether any function calls `spawn`, which needs pthreads.
-fn program_uses_spawn(program: &Program) -> bool {
-    for item in &program.items {
-        if let Item::Fn(f) = item {
-            let mut calls = Vec::new();
-            collect_calls_block(&f.body, &mut calls);
-            if calls.iter().any(|c| c == "spawn") {
-                return true;
-            }
-        }
-    }
-    false
+/// Whether any function calls `name`: a program without threads or tasks does not pay for
+/// them.
+fn calls(program: &Program, name: &str) -> bool {
+    program.items.iter().any(|i| matches!(i, Item::Fn(f) if block_calls_self(&f.body, name)))
+}
+
+/// The C functions that the program declares.
+fn externs(program: &Program) -> impl Iterator<Item = &str> {
+    program.items.iter().filter_map(|i| match i {
+        Item::Fn(f) if f.is_extern => Some(f.c_symbol.as_deref().unwrap_or(&f.name)),
+        _ => None,
+    })
 }
 
 fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
@@ -662,7 +678,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
     }
     // A host may call a library from several threads.
     s.push_str(if threads || opts.library.is_some() { "#define KRAIT_PER_THREAD _Thread_local\n" } else { "#define KRAIT_PER_THREAD\n" });
-    s.push_str("#define KRAIT_SETTLE() ((void)0)\n");
+    s.push_str("#define KRAIT_SETTLE() ((void)0)\n#define KRAIT_THREAD_END() ((void)0)\n");
     // Tasks report errors in serial order, and do not start threads of their own.
     s.push_str(if tasks {
         "static void kr_settle(void);\nstatic _Thread_local int kr_pool_inside;\n#define KRAIT_IN_ORDER() kr_settle()\n#define KRAIT_ALONE kr_pool_inside\n"
@@ -784,7 +800,9 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
     }
     s.push_str(REPORT);
     s.push_str(
-        "__attribute__((noreturn)) static void krait_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
+        "/* Comes back unless the error ends only a task. */\n\
+         static void (*krait_fail_in_task)(const char* kind, const char* fn, const char* msg, int line);\n\
+         __attribute__((noreturn)) static void krait_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
          #ifdef KRAIT_LIBRARY\n\
          \x20   if (krait_catch) {\n\
          \x20       snprintf(krait_error_text, sizeof krait_error_text, \"%s in `%s`: %s (%s:%d)\", kind, fn, msg, krait_files[krait_sites[line].file], krait_sites[line].line);\n\
@@ -793,6 +811,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool) -> String {
          \x20       _longjmp(*krait_catch, 1);\n\
          \x20   }\n\
          #endif\n\
+         \x20   if (krait_fail_in_task) krait_fail_in_task(kind, fn, msg, line);\n\
          \x20   KRAIT_IN_ORDER();\n\
          \x20   krait_report(kind, fn, msg, line);\n\
          \x20   exit(KRAIT_ERROR_EXIT);\n\
@@ -1460,7 +1479,7 @@ static const char* krait_error_code(const char* kind) {
     static const char* const codes[][2] = {
         { "bounds", "E_RUNTIME_BOUNDS" }, { "overflow", "E_RUNTIME_OVERFLOW" },
         { "division by zero", "E_RUNTIME_DIV_ZERO" }, { "contract", "E_RUNTIME_CONTRACT" },
-        { "type", "E_RUNTIME_TYPE" }, { "stack", "E_RUNTIME_STACK" },
+        { "type", "E_RUNTIME_TYPE" }, { "stack", "E_RUNTIME_STACK" }, { "deadlock", "E_RUNTIME_DEADLOCK" },
     };
     for (size_t i = 0; i < sizeof codes / sizeof codes[0]; i++) if (strcmp(kind, codes[i][0]) == 0) return codes[i][1];
     return "E_RUNTIME_UNSUPPORTED";
@@ -1729,11 +1748,12 @@ const STACK_GUARD: &str = r#"
 #endif
 #ifndef KRAIT_NO_STACK_GUARD
 static KRAIT_PER_THREAD uintptr_t krait_stack_top, krait_stack_size;
+static bool (*krait_fault_in_task)(uintptr_t at);
 static void krait_on_fault(int sig, siginfo_t* info, void* ctx) {
     (void)ctx;
     uintptr_t at = (uintptr_t)info->si_addr;
     // A large local array faults well past the end, hence the wide margin.
-    if (at < krait_stack_top && krait_stack_top - at < krait_stack_size + ((uintptr_t)1 << 30)) {
+    if ((krait_fault_in_task && krait_fault_in_task(at)) || (at < krait_stack_top && krait_stack_top - at < krait_stack_size + ((uintptr_t)1 << 30))) {
         KRAIT_IN_ORDER();
         krait_report("stack", NULL, "stack overflow: recursion is too deep or a local array is too large", 0);
         _exit(KRAIT_ERROR_EXIT);
@@ -1741,17 +1761,9 @@ static void krait_on_fault(int sig, siginfo_t* info, void* ctx) {
     signal(sig, SIG_DFL);
     raise(sig);
 }
-// `size` is the calling thread's stack, 0 for the main one.
-static void krait_stack_guard(size_t size) {
+// Has the calling thread handle its faults on another stack than the one that is full.
+static void krait_fault_stack(void) {
     static KRAIT_PER_THREAD char alt[65536];
-    int here = 0;
-    struct rlimit lim;
-    if (size == 0) {
-        if (getrlimit(RLIMIT_STACK, &lim) != 0 || lim.rlim_cur == RLIM_INFINITY) return;
-        size = (size_t)lim.rlim_cur;
-    }
-    krait_stack_top = (uintptr_t)&here + 65536;
-    krait_stack_size = (uintptr_t)size + 65536;
     stack_t ss;
     memset(&ss, 0, sizeof ss);
     ss.ss_sp = alt;
@@ -1764,6 +1776,18 @@ static void krait_stack_guard(size_t size) {
     if (sigaltstack(&ss, NULL) != 0) return;
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGBUS, &sa, NULL);
+}
+// `size` is the calling thread's stack, 0 for the main one.
+static void krait_stack_guard(size_t size) {
+    int here = 0;
+    struct rlimit lim;
+    if (size == 0) {
+        if (getrlimit(RLIMIT_STACK, &lim) != 0 || lim.rlim_cur == RLIM_INFINITY) return;
+        size = (size_t)lim.rlim_cur;
+    }
+    krait_stack_top = (uintptr_t)&here + 65536;
+    krait_stack_size = (uintptr_t)size + 65536;
+    krait_fault_stack();
 }
 #else
 static void krait_stack_guard(size_t size) { (void)size; }
@@ -2105,7 +2129,7 @@ fn is_effectful_builtin(name: &str) -> bool {
         name,
         "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count" | "env" | "stdin_read_all"
             | "file_exists" | "file_size" | "is_file" | "is_dir" | "remove_file" | "create_dir" | "list_dir" | "file_append"
-            | "exec" | "exec_status" | "spawn" | "join"
+            | "exec" | "exec_status" | "spawn" | "join" | "task_start" | "task_attempt"
     )
 }
 
@@ -2237,6 +2261,20 @@ fn abi_ctype(t: &Type) -> String {
     }
 }
 
+/// Whether a C function comes with the runtime, in the file that calls it.
+fn in_runtime(symbol: &str) -> bool {
+    ["krait_task_", "krait_net_", "krait_tls_"].iter().any(|p| symbol.starts_with(p))
+}
+
+/// How C sees a type: an `extern type` is a pointer there.
+pub fn pointers(t: &Type, checked: &Checked) -> Type {
+    match t {
+        Type::Named(n) if checked.opaque.contains_key(n) => Type::Ptr,
+        Type::Ref(x, mutable) if pointers(x, checked) != **x => if *mutable { Type::Ref(Box::new(Type::Ptr), true) } else { Type::Ptr },
+        t => t.clone(),
+    }
+}
+
 /// A C parameter declaration, handling function-pointer declarators.
 fn abi_param(t: &Type, name: &str) -> String {
     match t {
@@ -2364,6 +2402,8 @@ impl<'a> CGen<'a> {
                 "ptr_is_null" => Type::Bool,
                 "spawn" => Type::Thread,
                 "join" => Type::Unit,
+                "task_start" => Type::Ptr,
+                "task_attempt" => Type::String,
                 "str_len" => Type::I64,
                 "str_byte" => Type::U8,
                 "str_find" | "str_parse_int" | "hash" => Type::I64,
@@ -2495,9 +2535,13 @@ impl<'a> CGen<'a> {
     fn function(&mut self, f: &'a FnDecl) -> Result<(), String> {
         if f.is_extern {
             let (symbol, name) = (f.c_symbol.as_ref().unwrap_or(&f.name), &self.externs[&f.name]);
-            let ret = abi_ctype(&f.ret);
+            if in_runtime(symbol) {
+                let _ = writeln!(self.protos, "#define {} {}", name, symbol);
+                return Ok(());
+            }
+            let ret = abi_ctype(&pointers(&f.ret, self.checked));
             let params: Vec<String> =
-                f.params.iter().map(|(n, t)| abi_param(t, &format!("v_{}", n))).collect();
+                f.params.iter().map(|(n, t)| abi_param(&pointers(t, self.checked), &format!("v_{}", n))).collect();
             let params = params.join(", ");
             let decl = crate::libc::wrapper(f, symbol, name, &ret, &params)
                 .unwrap_or_else(|| format!("extern {} {}({}) KRAIT_SYMBOL(\"{}\");", ret, name, params, symbol));
@@ -3744,6 +3788,14 @@ impl<'a> CGen<'a> {
                     self.fit(c, ty, e.span)
                 }
             }
+            ExprKind::Cast(inner, Type::Named(n)) if self.checked.opaque.contains_key(n) => {
+                let c = self.expr(inner, Some(&Type::Ptr))?;
+                format!("{}({})", self.taken_fn(n), c)
+            }
+            ExprKind::Cast(inner, Type::Ptr) => {
+                let from = self.type_of(inner);
+                format!("({}).p", self.borrowed_expr(inner, Some(&from))?)
+            }
             ExprKind::Cast(inner, ty) => {
                 let from = self.type_of(inner);
                 let c = self.expr(inner, Some(ty))?;
@@ -4022,7 +4074,10 @@ impl<'a> CGen<'a> {
             }
             let symbol = self.externs.get(name).cloned().unwrap_or_else(|| name.to_string());
             let call = format!("{}({})", symbol, parts.join(", "));
-            return Ok(call);
+            return Ok(match &sig.ret {
+                Type::Named(n) if self.checked.opaque.contains_key(n) => format!("{}({})", self.taken_fn(n), call),
+                _ => call,
+            });
         }
         // A local of function type is called through its value.
         if let Some(t @ Type::Fn(_, _)) = self.local_ty(name) {
@@ -4114,10 +4169,10 @@ impl<'a> CGen<'a> {
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 let v = self.owned_expr(&args[2], &elem)?;
                 if inside {
-                    return Ok(format!("krait_buf_write_{}(&{}, {}, {})", m, place, i, v));
+                    return Ok(format!("krait_buf_write_{}((void*)&{}, {}, {})", m, place, i, v));
                 }
                 let f = self.cur_fn.clone();
-                Ok(format!("krait_buf_set_{}(&{}, {}, {}, \"{}\", {})", m, place, i, v, f, span.code()))
+                Ok(format!("krait_buf_set_{}((void*)&{}, {}, {}, \"{}\", {})", m, place, i, v, f, span.code()))
             }
             "cstr_from" => {
                 let c = self.borrowed_str_expr(&args[0])?;
@@ -4142,6 +4197,19 @@ impl<'a> CGen<'a> {
             "join" => {
                 let c = self.expr(&args[0], Some(&Type::Thread))?;
                 Ok(format!("krait_thread_join({})", c))
+            }
+            "task_start" => {
+                let ft = Type::Fn(Vec::new(), Box::new(Type::Unit));
+                let work = self.owned_expr(&args[0], &ft)?;
+                let lends = self.expr(&args[1], Some(&Type::Bool))?;
+                let ct = self.reg.ctype(&ft);
+                Ok(format!("({{ {ct} __f = {work}; krait_task_start(__f.f, __f.env, __f.drop, {lends}); }})"))
+            }
+            "task_attempt" => {
+                let ft = Type::Fn(Vec::new(), Box::new(Type::Unit));
+                let work = self.owned_expr(&args[0], &ft)?;
+                let ct = self.reg.ctype(&ft);
+                Ok(format!("({{ {ct} __f = {work}; krait_task_attempt(__f.f, __f.env, __f.drop); }})"))
             }
             "null_ptr" => Ok("((void*)0)".to_string()),
             "buffer_ptr" => {
@@ -4195,7 +4263,7 @@ impl<'a> CGen<'a> {
             "monotonic_ms" => Ok("krait_monotonic_ms()".to_string()),
             "sleep_ms" => {
                 let c = self.expr(&args[0], Some(&Type::I64))?;
-                Ok(format!("krait_sleep_ms({})", c))
+                Ok(format!("{}({})", if self.has_tasks { "krait_task_sleep" } else { "krait_sleep_ms" }, c))
             }
             "rand_i64" => {
                 let lo = self.expr(&args[0], Some(&Type::I64))?;
@@ -4534,6 +4602,15 @@ impl<'a> CGen<'a> {
                 }
                 _ => self.expr(a, Some(pt)),
             },
+            Type::Ref(inner, mutable) if matches!(&**inner, Type::Named(n) if self.checked.opaque.contains_key(n)) => {
+                let value = match &a.kind {
+                    ExprKind::Borrow(place, true) => self.lvalue(place)?,
+                    // Out of a `Vec` it is counted, so that it stays while C has it.
+                    ExprKind::Borrow(value, false) => self.borrowed_expr(value, Some(inner))?,
+                    _ => self.expr(a, Some(pt))?,
+                };
+                Ok(format!("{}({}).p", if *mutable { "&" } else { "" }, value))
+            }
             Type::Ptr => self.expr(a, Some(&Type::Ptr)),
             Type::Fn(params, ret) => {
                 let ft = pt.clone();
@@ -4967,6 +5044,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             if !drop.is_empty() {
                 code.push_str(&format!("    {}(&b->c);\n", drop));
             }
+            code.push_str("    KRAIT_THREAD_END();\n");
             code.push_str("    krait_free(b);\n#ifdef KRAIT_LIBRARY\n    krait_call_leave(krait_now, false);\n#endif\n    return NULL;\n}\n");
             code.push_str(&format!("static krait_thread {}({} c, bool lends) {{\n", name, ct));
             code.push_str("    krait_thread_box* b = (krait_thread_box*)krait_malloc(sizeof(krait_thread_box));\n");
@@ -6397,9 +6475,33 @@ impl<'a> CGen<'a> {
             Type::String | Type::CStr | Type::Fn(..) => true,
             Type::App(base, _) => base == "Buffer",
             Type::Dyn(tr) => self.dyn_impls.get(tr).is_some_and(|impls| impls.iter().any(|n| self.owns(&type_from_name(n)))),
-            Type::Named(n) => self.boxed.iter().any(|(e, _, _)| e == n),
+            Type::Named(n) => self.boxed.iter().any(|(e, _, _)| e == n) || self.checked.opaque.contains_key(n),
             _ => false,
         })
+    }
+
+    /// The function that makes Krait the owner of a pointer from C, for an `extern type`.
+    fn taken_fn(&mut self, n: &str) -> String {
+        let name = format!("krait_taken_{}", mangle(n));
+        if self.emitted_clone.insert(name.clone()) {
+            let ct = self.reg.ctype(&Type::Named(n.to_string()));
+            let owners = if self.checked.opaque[n].clone.is_none() { ", krait_hdr_alloc(0)" } else { "" };
+            let _ = writeln!(self.protos, "static {ct} {name}(void* p);");
+            let _ = writeln!(self.closures, "static {ct} {name}(void* p) {{ {ct} v = {{ p{owners} }}; return v; }}");
+        }
+        name
+    }
+
+    /// What to call for the C function that an `extern type` is cloned or dropped with.
+    fn keeper(&mut self, symbol: &str) -> String {
+        if in_runtime(symbol) {
+            return symbol.to_string();
+        }
+        let name = extern_name(&format!("keeper::{}", symbol));
+        if self.emitted_drop.insert(name.clone()) {
+            let _ = writeln!(self.protos, "extern void {}(void* p) KRAIT_SYMBOL(\"{}\");", name, symbol);
+        }
+        name
     }
 
     /// Fills an array with one value. A loop, since an initializer would list
@@ -6475,6 +6577,13 @@ impl<'a> CGen<'a> {
                     }
                 }
                 body.push_str("    return v;\n}\n");
+            }
+            Type::Named(n) if self.checked.opaque.contains_key(n) => {
+                let count = match self.checked.opaque[n].clone.clone() {
+                    Some(f) => format!("if (v.p) {}(v.p);", self.keeper(&f)),
+                    None => "krait_hdr_clone(v.owners);".to_string(),
+                };
+                let _ = writeln!(body, "static {ct} {name}({ct} v) {{ {count} return v; }}");
             }
             Type::Named(n) => {
                 if let Some(variants) = self.enums.get(n).cloned() {
@@ -6586,6 +6695,19 @@ impl<'a> CGen<'a> {
                     }
                 }
                 body.push_str("}\n");
+            }
+            Type::Named(n) if self.checked.opaque.contains_key(n) => {
+                let c = &self.checked.opaque[n];
+                let free = self.keeper(&c.drop);
+                let _ = writeln!(body, "static void {name}({ct}* v) {{");
+                if c.clone.is_some() {
+                    let _ = writeln!(body, "    if (v->p) {free}(v->p);\n    v->p = NULL;\n}}");
+                } else {
+                    let _ = writeln!(
+                        body,
+                        "    if (!v->owners) return;\n    krait_hdr* h = (krait_hdr*)v->owners - 1;\n    if (KRAIT_RC_DEC(h)) {{\n        if (v->p) {free}(v->p);\n        krait_free(h);\n    }}\n    v->p = v->owners = NULL;\n}}"
+                    );
+                }
             }
             Type::Named(n) => {
                 if let Some(variants) = self.enums.get(n).cloned() {

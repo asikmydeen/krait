@@ -56,6 +56,8 @@ pub struct Checked {
     /// Pointer identity of arithmetic expressions proved not to overflow.
     pub proved_arith: std::collections::HashSet<usize>,
     pub structs: HashMap<String, Vec<(String, Type)>>,
+    /// Which of these are an `extern type`.
+    pub opaque: HashMap<String, Opaque>,
     /// enum name -> variants with payload types
     pub enums: HashMap<String, Vec<(String, Vec<Type>)>>,
     pub fns: HashMap<String, FnSig>,
@@ -180,6 +182,9 @@ struct VarInfo {
     /// The value holds a reference to a local (in a field or a closure's
     /// captures), so it must not outlive this scope.
     borrows: bool,
+    /// There may be a `str` in it that shows text of somebody else, unlike one that comes
+    /// from a literal.
+    shows: bool,
     /// The use that decided its type, if the declaration left that open.
     decided: Option<Span>,
 }
@@ -322,6 +327,8 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("str_slice", "(s: str, start: i64, end: i64) -> String"),
     ("str_trim", "(s: str) -> String"),
     ("str_upper", "(s: str) -> String"),
+    ("task_attempt", "(work: fn()) -> String"),
+    ("task_start", "(work: fn(), lends: bool) -> Ptr"),
 ];
 
 pub fn is_builtin(name: &str) -> bool {
@@ -494,9 +501,28 @@ impl<'a> FnCtx<'a> {
         if duplicate {
             self.err(span, format!("`{}` is already declared in this scope; give this one another name", name));
         }
+        let shows = type_contains(&ty, &self.checked.structs, &self.checked.enums, &|t| *t == Type::Str);
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), VarInfo { ty, moved: None, mutable, borrows: false, decided: None });
+            scope.insert(name.to_string(), VarInfo { ty, moved: None, mutable, borrows: false, shows, decided: None });
         }
+    }
+
+    /// Whether a `str` in the value of `e` may show text that belongs to somebody else.
+    fn shows_text(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Var(n) => self.lookup(n).is_some_and(|v| v.shows),
+            ExprKind::Call(f, _) if f == "ptr_read_str" => true,
+            ExprKind::CallValue(..) | ExprKind::Value(_) => true,
+            ExprKind::Call(f, _) if self.lookup(f).is_some() => true,
+            _ => e.children().into_iter().any(|x| self.shows_text(x)),
+        }
+    }
+
+    /// Whether the task that runs `cl` uses what belongs to somebody else: a variable
+    /// through a reference, or text through a `str`.
+    fn task_lends(&self, cl: &ClosureExpr) -> bool {
+        let used = crate::ast::free_vars(&cl.body, &cl.params);
+        used.iter().filter_map(|n| self.lookup(n)).any(|v| v.borrows || v.shows || self.has_ref(&v.ty))
     }
 
     fn lookup(&self, name: &str) -> Option<&VarInfo> {
@@ -722,14 +748,21 @@ impl<'a> FnCtx<'a> {
             }
             return Type::Never;
         };
-        let ret = unnamed(&self.ret, self.registry);
+        // In an `async { ... }` that does not say what it gives, this does.
+        if let (Type::Open(_), Type::App(base, _)) = (self.known(&self.ret), unnamed(&t, self.registry)) {
+            let mut gives = targs.clone();
+            gives[0] = self.leave_open("", &Type::Never);
+            let ret = self.ret.clone();
+            self.settle(&ret, &Type::App(base, gives), e.span);
+        }
+        let ret = unnamed(&self.known(&self.ret), self.registry);
         match kind(&ret) {
             Some((k, rs)) if k == name => {
                 if let (Some(a), Some(b)) = (targs.get(1), rs.get(1)) {
                     targs[1] = unnamed(&self.settled(a.clone(), b, e.span), self.registry);
                 }
                 if targs.get(1) == rs.get(1) {
-                    self.registry.found.borrow_mut().insert((self.fn_name.clone(), e.span), vec![ret]);
+                    self.record(e.span, vec![ret]);
                 } else {
                     self.err(
                         e.span,
@@ -857,7 +890,7 @@ impl<'a> FnCtx<'a> {
     /// Whether a value of type `t` could carry a reference to a local.
     fn may_borrow(&self, t: &Type) -> bool {
         type_contains(t, &self.checked.structs, &self.checked.enums, &|t| {
-            matches!(t, Type::Ref(..) | Type::Fn(..) | Type::Dyn(_))
+            matches!(t, Type::Ref(..) | Type::Fn(..) | Type::Dyn(_)) || matches!(t, Type::Named(n) if n == TASK_HANDLE)
         })
     }
 
@@ -877,6 +910,7 @@ impl<'a> FnCtx<'a> {
             ExprKind::Closure(cl) => crate::ast::free_vars(&cl.body, &cl.params)
                 .iter()
                 .any(|n| self.lookup(n).is_some_and(|v| v.borrows || self.has_ref(&v.ty))),
+            ExprKind::Call(..) if started(e).is_some() => started(e).is_some_and(|cl| self.task_lends(cl)),
             ExprKind::Call(..)
             | ExprKind::MethodCall(..)
             | ExprKind::CallValue(..)
@@ -1186,7 +1220,7 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                     for (x, t) in [(l, &lt), (r, &rt)] {
-                        let hint = self.holds_storage(t).then_some("; compare the lengths, and the elements in a loop");
+                        let hint = if self.holds_opaque(t) { Some("; only C knows what is in it") } else { self.holds_storage(t).then_some("; compare the lengths, and the elements in a loop") };
                         if hint.is_some() || !is_comparable(t) {
                             self.err(x.span, format!("cannot compare values of type `{}`{}", t, hint.unwrap_or("")));
                             break;
@@ -1261,6 +1295,18 @@ impl<'a> FnCtx<'a> {
                     self.refined_calls.push((name.clone(), e as *const Expr as usize, e.span));
                 }
                 let t = self.call(name, args, e.span);
+                if let Some(cl) = started(e) {
+                    if self.task_lends(cl) {
+                        self.rewrites.insert(&args[1] as *const Expr as usize, Rewrite::Answer(true));
+                    }
+                    // Whoever else could write through a `&mut` would do it between two
+                    // steps of the task.
+                    for n in crate::ast::free_vars(&cl.body, &cl.params) {
+                        if let Some(v) = self.lookup_mut(&n).filter(|v| matches!(v.ty, Type::Ref(_, true))) {
+                            v.moved = v.moved.or(Some(e.span));
+                        }
+                    }
+                }
                 if name == "buffer_owns" && t == Type::Bool {
                     // Both backends see the answer instead of the question.
                     let of = match &args[0].kind {
@@ -1336,6 +1382,10 @@ impl<'a> FnCtx<'a> {
             ExprKind::StructLit(name, _, fields) => {
                 let decl = self.checked.structs.get(name).cloned();
                 match decl {
+                    Some(_) if self.checked.opaque.contains_key(name) => {
+                        self.err(e.span, format!("only C makes a `{0}`; declare the function that returns it as `-> {0}`, or write `pointer as {0}`", name));
+                        Type::Never
+                    }
                     None => {
                         self.err(e.span, format!("unknown struct `{}`", name));
                         Type::Never
@@ -1401,7 +1451,8 @@ impl<'a> FnCtx<'a> {
             }
             ExprKind::MethodCall(base, method, args) => self.method_call(base, method, args, e.span),
             ExprKind::Closure(cl) => {
-                if self.has_ref(&cl.ret) {
+                let ret = if cl.ret == FOUND_LATER { self.leave_open("", &Type::Never) } else { cl.ret.clone() };
+                if self.has_ref(&ret) {
                     self.err(cl.span, "a closure cannot return a reference (or a struct that holds one)".to_string());
                 }
                 self.around.push((self.scopes.len(), e.span));
@@ -1410,20 +1461,24 @@ impl<'a> FnCtx<'a> {
                 for (pname, pty) in &cl.params {
                     self.declare(pname, pty.clone(), false, e.span);
                 }
-                let saved_ret = std::mem::replace(&mut self.ret, cl.ret.clone());
+                let saved_ret = std::mem::replace(&mut self.ret, ret.clone());
                 let saved_loop = std::mem::replace(&mut self.in_loop, 0);
                 self.block(&cl.body);
-                if cl.ret != Type::Unit && !always_returns(&cl.body) {
-                    self.err(cl.span, format!("closure must return a value of type `{}`", cl.ret));
+                if cl.ret == FOUND_LATER && !gives_value(&cl.body) {
+                    self.settle(&ret, &Type::Unit, e.span);
+                }
+                let ret = self.known(&ret);
+                if ret != Type::Unit && !always_returns(&cl.body) {
+                    self.err(cl.span, format!("closure must return a value of type `{}`", ret));
                 }
                 self.ret = saved_ret;
                 self.in_loop = saved_loop;
                 self.pop_scope();
                 self.around.pop();
-                let sig = Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()));
+                let sig = Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(ret));
                 let frees = crate::ast::free_vars(&cl.body, &cl.params);
                 let captured = frees.iter().filter_map(|n| self.lookup(n)).map(|v| v.ty.clone()).collect();
-                self.closures.push((sig, captured));
+                self.closures.push((sig.clone(), captured));
                 // Captures are by value: non-Copy captures move.
                 for name in crate::ast::free_vars(&cl.body, &cl.params) {
                     if let Some(v) = self.lookup(&name).cloned() {
@@ -1445,7 +1500,7 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                 }
-                Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()))
+                sig
             }
             ExprKind::CallValue(callee, args) => {
                 let ct = self.expr(callee);
@@ -1477,7 +1532,12 @@ impl<'a> FnCtx<'a> {
                 ty.clone()
             }
             ExprKind::Cast(inner, ty) => {
-                let t = self.expr(inner);
+                // Reading the pointer of an `extern type` leaves the value where it is.
+                let t = if *ty == Type::Ptr { self.place_expr(inner) } else { self.expr(inner) };
+                let opaque = |t: &Type| matches!(t, Type::Named(n) if self.checked.opaque.contains_key(n));
+                if t == Type::Ptr && opaque(ty) || *ty == Type::Ptr && opaque(&t) {
+                    return ty.clone();
+                }
                 if !(t.is_numeric() && ty.is_numeric()) && t != Type::Never {
                     let hint = if let Type::Named(n) = ty { crate::suggest::other_type(n) } else { "" };
                     self.err(e.span, format!("cannot cast `{}` to `{}`{}", t, ty, hint));
@@ -1873,6 +1933,9 @@ impl<'a> FnCtx<'a> {
                 return t;
             }
             "join" => return self.string_builtin(name, args, span, &[Type::Thread], Type::Unit),
+            // For `std::task`, which has the functions to use.
+            "task_attempt" => return self.string_builtin(name, args, span, &[Type::Fn(Vec::new(), Box::new(Type::Unit))], Type::String),
+            "task_start" => return self.string_builtin(name, args, span, &[Type::Fn(Vec::new(), Box::new(Type::Unit)), Type::Bool], Type::Ptr),
             "process_id" => return self.string_builtin(name, args, span, &[], Type::I64),
             "stdin_read_all" => return self.string_builtin(name, args, span, &[], Type::String),
             "clock_ms" | "monotonic_ms" => return self.string_builtin(name, args, span, &[], Type::I64),
@@ -2164,7 +2227,9 @@ impl<'a> FnCtx<'a> {
             if !args.is_empty() {
                 self.err(span, format!("`clone` expects 0 argument(s), found {}", args.len()));
             }
-            if type_contains(&bt, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::App(..) | Type::Fn(..) | Type::Dyn(_))) {
+            if self.holds_opaque(&bt) {
+                self.err(span, format!("`{}` cannot be cloned: only C knows what is in an `extern type`", bt));
+            } else if type_contains(&bt, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::App(..) | Type::Fn(..) | Type::Dyn(_))) {
                 let how = if indexable_elem(&bt, &self.checked.structs).is_some() { "`v.slice(0, len(v))` makes a new `Vec`" } else { "make a new value from its parts" };
                 self.err(span, format!("`{}` cannot be cloned: the copy would share the elements of a `Vec` or `Buffer` with it; {}", bt, how));
             }
@@ -2531,10 +2596,12 @@ impl<'a> FnCtx<'a> {
                 self.explain(before, init, init);
                 self.locals.lets.insert(s as *const Stmt as usize, final_ty.clone());
                 let borrows = self.has_ref(&final_ty) || self.keeps_borrow(init, &final_ty);
+                let shows = self.shows_text(init);
                 let decided = if ty.is_none() { self.decided(init) } else { None };
                 self.declare(name, final_ty, *mutable, s.span);
                 if let Some(v) = self.lookup_mut(name) {
                     v.borrows = borrows;
+                    v.shows &= shows;
                     v.decided = decided;
                 }
                 if let Some((root, m)) = borrow_of {
@@ -2668,7 +2735,8 @@ impl<'a> FnCtx<'a> {
                     Some(e) => {
                         let t = self.expr_as(e, &ret);
                         if self.keeps_borrow(e, &t) {
-                            self.err(e.span, "cannot return a value that holds a borrow of a local".to_string());
+                            let task = self.task_hint(&t);
+                            self.err(e.span, format!("cannot return a value that holds a borrow of a local{}", task));
                         }
                         (t, e.span)
                     }
@@ -3005,6 +3073,18 @@ fn joined_later(s: &Stmt, rest: &[Stmt]) -> bool {
         }
     }
     false
+}
+
+/// Whether some `return` in a block has a value.
+fn gives_value(b: &Block) -> bool {
+    b.stmts.iter().any(|s| match &s.kind {
+        StmtKind::Return(v) => v.is_some(),
+        StmtKind::If { then_block, else_block, .. } => gives_value(then_block) || else_block.as_ref().is_some_and(gives_value),
+        StmtKind::While { body, .. } => gives_value(body),
+        StmtKind::Block(b) => gives_value(b),
+        StmtKind::Match { arms, .. } => arms.iter().any(|a| gives_value(&a.body)),
+        _ => false,
+    } || crate::range::stmt_exprs(s).into_iter().flat_map(Expr::values).any(gives_value))
 }
 
 /// Whether a statement can jump out of the block it is in.
@@ -3541,10 +3621,14 @@ pub fn check(
     check_sizes(program, registry, &mut errors);
     let mut enums: HashMap<String, Vec<(String, Vec<Type>)>> = HashMap::new();
     let mut extern_structs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut opaque: HashMap<String, Opaque> = HashMap::new();
     for item in &program.items {
         if let Item::Struct(sd) = item {
             if sd.is_extern {
                 extern_structs.insert(sd.name.clone());
+            }
+            if let Some(c) = &sd.opaque {
+                opaque.insert(sd.name.clone(), c.clone());
             }
         }
     }
@@ -3720,16 +3804,20 @@ pub fn check(
                 }
                 let points_at_extern_struct = |t: &Type| match t {
                     Type::Ref(inner, _) => match &**inner {
-                        Type::Named(n) => extern_structs.contains(n),
+                        Type::Named(n) => extern_structs.contains(n) || opaque.contains_key(n),
                         _ => false,
                     },
                     _ => false,
                 };
                 let returns_extern_struct = |t: &Type| match t {
-                    Type::Named(n) => extern_structs.contains(n),
+                    Type::Named(n) => extern_structs.contains(n) || opaque.contains_key(n),
                     _ => false,
                 };
-                if let Some(fix) = crate::libc::correction(f) {
+                let as_c = match &f.ret {
+                    Type::Named(n) if opaque.contains_key(n) => FnDecl { ret: Type::Ptr, ..f.clone() },
+                    _ => f.clone(),
+                };
+                if let Some(fix) = crate::libc::correction(&as_c) {
                     errors.push(CheckError {
                         span: f.span,
                         msg: format!("`{}` of the C library has other types; write `{}`", f.name, fix),
@@ -3737,11 +3825,15 @@ pub fn check(
                 }
                 for (pname, pty) in &f.params {
                     if !is_ffi_scalar(pty) && !points_at_extern_struct(pty) {
+                        let hint = match pty {
+                            Type::Named(n) if opaque.contains_key(n) => format!("; take `&{}`, since Krait keeps the value and frees it", n),
+                            t => names::for_c(t),
+                        };
                         errors.push(CheckError {
                             span: f.span,
                             msg: format!(
-                                "extern `{}` parameter `{}`: only numbers, `bool`, `CStr`, `Ptr`, functions and references to an `extern struct` can cross the C boundary, found `{}`{}",
-                                f.name, pname, pty, names::for_c(pty)
+                                "extern `{}` parameter `{}`: only numbers, `bool`, `CStr`, `Ptr`, functions and references to an `extern struct` or `extern type` can cross the C boundary, found `{}`{}",
+                                f.name, pname, pty, hint
                             ),
                         });
                     }
@@ -3790,6 +3882,7 @@ pub fn check(
         type_traits: registry.type_traits.clone(),
         traits: registry.traits.clone(),
         structs: structs.clone(),
+        opaque,
         enums: enums.clone(),
         fns: fns.clone(),
         main_ret: Type::Unit,
@@ -3829,7 +3922,9 @@ pub fn check(
                         Type::Named(n) => checked.enums.get(n).and_then(|vs| vs.iter().find(|(v, _)| v == "Err")).map(|(_, p)| p[0].clone()),
                         _ => None,
                     };
-                    let hidden = |t: &Type| matches!(t, Type::Fn(..) | Type::Thread) || matches!(t, Type::App(b, _) if b == "Buffer");
+                    let hidden = |t: &Type| {
+                        matches!(t, Type::Fn(..) | Type::Thread) || matches!(t, Type::App(b, _) if b == "Buffer") || matches!(t, Type::Named(n) if checked.opaque.contains_key(n))
+                    };
                     if checked.main_fails && err.is_some_and(|t| type_contains(&t, &checked.structs, &checked.enums, &hidden)) {
                         errors.push(CheckError { span: f.span, msg: format!("`main` cannot fail with a `{}`, which cannot be printed", targs[1]) });
                     }
@@ -4115,6 +4210,7 @@ fn hidden_from_threads(t: &Type, checked: &Checked, closures: &[(Type, Vec<Type>
     }
     seen.push(t.clone());
     match t {
+        Type::Named(n) if checked.opaque.contains_key(n) => Some(format!("a `{}` stays on the thread that made it", n)),
         Type::Ref(..) => Some("it holds a reference inside; capture the reference itself".to_string()),
         Type::Array(x, _) => hidden_from_threads(x, checked, closures, seen),
         Type::Tuple(ts) | Type::App(_, ts) => ts.iter().find_map(|t| hidden_from_threads(t, checked, closures, seen)),

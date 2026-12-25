@@ -156,6 +156,7 @@ impl Parser {
     fn parse_item(&mut self) -> PResult<Item> {
         match self.peek() {
             Tok::Fn => Ok(Item::Fn(self.parse_fn()?)),
+            Tok::Ident(_) if self.at_async_fn() => Ok(Item::Fn(self.parse_fn()?)),
             Tok::Const => {
                 let span = self.bump().span;
                 let (name, _) = self.expect_ident()?;
@@ -181,9 +182,10 @@ impl Parser {
                 match self.peek() {
                     Tok::Struct => Ok(Item::Struct(self.parse_struct_after_keyword(true)?)),
                     Tok::Fn => Ok(Item::Fn(self.parse_extern_fn(false)?)),
+                    Tok::Ident(n) if n == "type" => Ok(Item::Struct(self.parse_extern_type()?)),
                     other => Err(ParseError {
                         span: self.peek_span(),
-                        msg: format!("expected `fn` or `struct` after `extern`, found {}", other.describe()),
+                        msg: format!("expected `fn`, `struct` or `type` after `extern`, found {}", other.describe()),
                     }),
                 }
             }
@@ -284,7 +286,43 @@ impl Parser {
         }
         self.expect(Tok::RBrace)?;
         self.type_params = outer;
-        Ok(StructDecl { name, doc: std::mem::take(&mut self.pending_docs), is_extern, type_params, defaults, fields, span })
+        Ok(StructDecl { name, doc: std::mem::take(&mut self.pending_docs), is_extern, opaque: None, type_params, defaults, fields, span })
+    }
+
+    /// `extern type Name { clone: f, drop: g }`, where `f` and `g` are functions of C.
+    fn parse_extern_type(&mut self) -> PResult<StructDecl> {
+        let span = self.bump().span;
+        let (name, _) = self.expect_ident()?;
+        self.expect(Tok::LBrace)?;
+        let (mut clone, mut drop) = (None, None);
+        while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+            let (what, at) = self.expect_ident()?;
+            self.expect(Tok::Colon)?;
+            let (function, _) = self.expect_ident()?;
+            match what.as_str() {
+                "clone" => clone = Some(function),
+                "drop" => drop = Some(function),
+                _ => return Err(ParseError { span: at, msg: format!("expected `clone` or `drop`, found `{}`", what) }),
+            }
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RBrace)?;
+        let Some(drop) = drop else {
+            let msg = format!("`extern type {}` needs the C function that frees it; write `extern type {} {{ drop: NAME }}`, or use `Ptr` for what nobody has to free", name, name);
+            return Err(ParseError { span, msg });
+        };
+        Ok(StructDecl {
+            name,
+            doc: std::mem::take(&mut self.pending_docs),
+            is_extern: false,
+            opaque: Some(Opaque { clone, drop }),
+            type_params: Vec::new(),
+            defaults: Vec::new(),
+            fields: Vec::new(),
+            span,
+        })
     }
 
     fn parse_trait(&mut self) -> PResult<Item> {
@@ -358,7 +396,7 @@ impl Parser {
             if self.at(&Tok::RBrace) {
                 break;
             }
-            if !self.at(&Tok::Fn) {
+            if !self.at(&Tok::Fn) && !self.at_async_fn() {
                 return Err(ParseError {
                     span: self.peek_span(),
                     msg: format!("expected `fn` in impl block, found {}", self.peek().describe()),
@@ -462,6 +500,7 @@ impl Parser {
             c_symbol: Some(symbol),
             rust_path,
             is_extern: true,
+            is_async: false,
             type_params: Vec::new(),
             params,
             ret,
@@ -478,6 +517,10 @@ impl Parser {
     /// Parses a function, allowing `self`, `&self` and `&mut self` as the
     /// first parameter when `self_ty` is given (inside an impl block).
     fn parse_fn_with_self(&mut self, self_ty: Option<Type>) -> PResult<FnDecl> {
+        let is_async = self.at_async_fn();
+        if is_async {
+            self.bump();
+        }
         let span = self.expect(Tok::Fn)?.span;
         let (name, _) = self.expect_ident()?;
         let mut type_params: Vec<(String, Vec<String>)> = Vec::new();
@@ -546,14 +589,29 @@ impl Parser {
                 break;
             }
         }
-        let body = self.parse_body(&ret)?;
+        let mut body = self.parse_body(&ret)?;
         self.type_params = outer;
+        // `main` waits for nobody, so there it says nothing.
+        let is_async = is_async && name != "main";
+        let mut ret = ret;
+        if is_async {
+            if let Some((p, _)) = params.iter().find(|(_, t)| matches!(t, Type::Ref(..))) {
+                let msg = format!("the task of an `async fn` can outlive its caller, so `{}` cannot be a reference; take the value itself", p);
+                return Err(ParseError { span, msg });
+            }
+            if !requires.is_empty() || !ensures.is_empty() || !decreases.is_empty() {
+                return Err(ParseError { span, msg: "an `async fn` cannot have contracts; put them on a function that it calls".to_string() });
+            }
+            body = async_body(&params, &ret, body);
+            ret = Type::App(TASK.to_string(), vec![ret]);
+        }
         Ok(FnDecl {
             name,
             doc: std::mem::take(&mut self.pending_docs),
             c_symbol: None,
             rust_path: None,
             is_extern: false,
+            is_async,
             type_params,
             params,
             ret,
@@ -565,6 +623,28 @@ impl Parser {
             body,
             span,
         })
+    }
+
+    fn at_async_fn(&self) -> bool {
+        matches!(self.peek(), Tok::Ident(n) if n == "async") && matches!(self.toks.get(self.pos + 1).map(|t| &t.tok), Some(Tok::Fn))
+    }
+
+    /// Whether `async { ... }` or `async -> T { ... }` starts here. `async move` is Rust's
+    /// way to say what a closure does here anyway.
+    fn at_async_block(&self) -> bool {
+        let next = |n: usize| self.toks.get(self.pos + n).map(|t| &t.tok);
+        let after = if matches!(next(1), Some(Tok::Ident(n)) if n == "move") { 2 } else { 1 };
+        matches!(self.peek(), Tok::Ident(n) if n == "async") && matches!(next(after), Some(Tok::LBrace | Tok::Arrow))
+    }
+
+    fn parse_async_block(&mut self) -> PResult<Expr> {
+        let span = self.bump().span;
+        if matches!(self.peek(), Tok::Ident(_)) {
+            self.bump();
+        }
+        let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { FOUND_LATER };
+        let body = self.parse_body(&ret)?;
+        Ok(start_task(ret, body, span))
     }
 
     fn parse_param(&mut self, self_ty: &Option<Type>) -> PResult<(String, Type)> {
@@ -1209,6 +1289,8 @@ impl Parser {
                     if self.at(&Tok::LParen) {
                         let args = self.parse_args()?;
                         e = Expr { kind: ExprKind::MethodCall(Box::new(e), name, args), span };
+                    } else if name == "await" {
+                        e = Expr { kind: ExprKind::MethodCall(Box::new(e), name, Vec::new()), span };
                     } else {
                         e = Expr { kind: ExprKind::Field(Box::new(e), name), span };
                     }
@@ -1387,6 +1469,7 @@ impl Parser {
                 self.bump();
                 Ok(Expr { kind: ExprKind::Bool(false), span })
             }
+            Tok::Ident(_) if self.at_async_block() => self.parse_async_block(),
             Tok::Ident(_) => {
                 let path = self.parse_path()?;
                 let name = path.join("::");
@@ -1606,6 +1689,35 @@ fn return_tail(b: &mut Block, returns: bool, tails: &mut Vec<(Span, bool)>) {
         StmtKind::Block(inner) => return_tail(inner, returns, tails),
         _ => {}
     }
+}
+
+/// `async { body }` is `std::task::start(|| { body }, false)`.
+fn start_task(ret: Type, body: Block, span: Span) -> Expr {
+    let work = Expr { kind: ExprKind::Closure(ClosureExpr { params: Vec::new(), ret, body, span }), span };
+    let lends = Expr { kind: ExprKind::Bool(false), span };
+    Expr { kind: ExprKind::Call(TASK_START.to_string(), vec![work, lends]), span }
+}
+
+/// The body of an `async fn`: it starts the task and returns it. A `str` is a view of what
+/// the caller has, so the task gets a `String` of its own.
+fn async_body(params: &[(String, Type)], ret: &Type, body: Block) -> Block {
+    let span = body.span;
+    let mut outer = Vec::new();
+    let mut inner = Vec::new();
+    for (name, _) in params.iter().filter(|(_, t)| *t == Type::Str) {
+        let own = format!("__own_{}", name);
+        let copy = Expr { kind: ExprKind::Call("str_from".to_string(), vec![var(name, span)]), span };
+        outer.push(let_stmt(&own, false, copy, span));
+        inner.push(let_stmt(name, false, var(&own, span), span));
+    }
+    let body = if inner.is_empty() {
+        body
+    } else {
+        inner.push(Stmt { kind: StmtKind::Block(body), span });
+        Block { stmts: inner, span }
+    };
+    outer.push(Stmt { kind: StmtKind::Return(Some(start_task(ret.clone(), body, span))), span });
+    Block { stmts: outer, span }
 }
 
 fn var(name: &str, span: Span) -> Expr {

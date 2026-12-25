@@ -343,7 +343,7 @@ impl Formatter {
     /// Whether the source has `item` on one line.
     fn is_line(&self, item: &Item) -> bool {
         match item {
-            Item::Const(_) | Item::Mod { .. } | Item::Use { .. } => true,
+            Item::Const(_) | Item::Mod { .. } | Item::Use { .. } | Item::Struct(StructDecl { opaque: Some(_), .. }) => true,
             Item::Fn(f) => f.is_extern || self.is_line_fn(f),
             Item::Struct(StructDecl { span, .. }) | Item::Enum(EnumDecl { span, .. }) | Item::Impl { span, .. } | Item::Trait(TraitDecl { span, .. }) => {
                 self.is_on_one_line(*span)
@@ -353,7 +353,7 @@ impl Formatter {
 
     /// Clauses have lines of their own.
     fn is_line_fn(&self, f: &FnDecl) -> bool {
-        !has_clauses(f) && self.closing(f.body.span) == f.span.line
+        !has_clauses(f) && self.closing(written_fn(f).1.span) == f.span.line
     }
 
     fn item(&mut self, item: &Item) {
@@ -376,6 +376,11 @@ impl Formatter {
                 self.line(&format!("const {}: {} = {};", c.name, written_type(&c.ty), value));
             }
             Item::Fn(f) => self.fn_decl(f),
+            Item::Struct(StructDecl { name, opaque: Some(c), span, .. }) => {
+                self.before(span.line);
+                let clone = c.clone.as_ref().map_or(String::new(), |f| format!("clone: {}, ", f));
+                self.line(&format!("extern type {} {{ {}drop: {} }}", name, clone, c.drop));
+            }
             Item::Struct(s) => {
                 self.before(s.span.line);
                 let params = shown_params(&s.type_params, &s.defaults, written_type);
@@ -513,7 +518,8 @@ impl Formatter {
                 .collect();
             format!("<{}>", ps.join(", "))
         };
-        let mut ret = if f.ret == Type::Unit { String::new() } else { format!(" -> {}", f.ret) };
+        let (returns, body) = written_fn(f);
+        let mut ret = if *returns == Type::Unit { String::new() } else { format!(" -> {}", returns) };
         if f.refined_result {
             ret.push_str(&format!(" where {{ {} }}", self.expr(&f.ensures[0], 0)));
         }
@@ -530,7 +536,7 @@ impl Formatter {
         } else if f.is_extern {
             format!("extern fn {}{}({}){};", f.name, generics, params, ret)
         } else {
-            format!("fn {}{}({}){}", f.name, generics, params, ret)
+            format!("{}fn {}{}({}){}", if f.is_async { "async " } else { "" }, f.name, generics, params, ret)
         };
         if f.is_extern {
             self.line(&head);
@@ -539,7 +545,7 @@ impl Formatter {
         if !has_clauses(f) {
             let from = self.out.len();
             self.line(&format!("{} {{", head));
-            self.stmts(&f.body.stmts, f.body.span);
+            self.stmts(&body.stmts, body.span);
             self.line("}");
             if self.is_line_fn(f) {
                 self.join_lines(from);
@@ -1013,7 +1019,13 @@ impl Formatter {
             ExprKind::Check(inner, _) => return self.expr_prec(inner),
             ExprKind::Cast(inner, _) if e.byte().is_some() => return self.expr_prec(inner),
             ExprKind::Cast(inner, ty) => (11, format!("{} as {}", self.expr(inner, 11), ty)),
-            ExprKind::Call(name, args) => (13, self.list(&format!("{}(", name), ")", "", e.span, &plain(args))),
+            ExprKind::Call(name, args) => match started(e) {
+                Some(cl) if cl.span == e.span => {
+                    let ret = if matches!(cl.ret, FOUND_LATER) { String::new() } else { format!("-> {} ", written_type(&cl.ret)) };
+                    (13, format!("async {}{}", ret, self.block_text(&cl.body)))
+                }
+                _ => (13, self.list(&format!("{}(", name), ")", "", e.span, &plain(args))),
+            },
             ExprKind::GenericCall(name, targs, args) => {
                 let ts: Vec<String> = targs.iter().map(written_type).collect();
                 let args: Vec<String> = args.iter().map(|a| self.expr(a, 0)).collect();
@@ -1031,9 +1043,13 @@ impl Formatter {
                     self.inner_comments(&mut text, e.span.line);
                     text.push_str(&self.margin());
                 }
-                // After the `.` and the name.
-                let open = self.tokens.get(dot + 2).map_or(e.span, |t| t.span);
-                text = self.list(&format!("{}.{}(", text, m), ")", "", open, &plain(args));
+                if m == "await" && args.is_empty() {
+                    text.push_str(".await");
+                } else {
+                    // After the `.` and the name.
+                    let open = self.tokens.get(dot + 2).map_or(e.span, |t| t.span);
+                    text = self.list(&format!("{}.{}(", text, m), ")", "", open, &plain(args));
+                }
                 self.indent -= usize::from(split);
                 (13, text)
             }
@@ -1063,17 +1079,33 @@ impl Formatter {
             ExprKind::Closure(cl) => {
                 let ps: Vec<String> = cl.params.iter().map(|(n, t)| format!("{}: {}", n, written_type(t))).collect();
                 let ret = if cl.ret == Type::Unit { String::new() } else { format!(" -> {}", cl.ret) };
-                let mut text = format!("|{}|{} ", ps.join(", "), ret);
-                let mut body = String::new();
-                std::mem::swap(&mut self.out, &mut body);
-                let saved_indent = self.indent;
-                self.block(&cl.body);
-                let rendered = std::mem::replace(&mut self.out, body);
-                self.indent = saved_indent;
-                text.push_str(rendered.trim());
-                (13, text)
+                (13, format!("|{}|{} {}", ps.join(", "), ret, self.block_text(&cl.body)))
             }
         }
+    }
+
+    /// A block inside an expression.
+    fn block_text(&mut self, b: &Block) -> String {
+        let outer = std::mem::take(&mut self.out);
+        let indent = self.indent;
+        self.block(b);
+        self.indent = indent;
+        std::mem::replace(&mut self.out, outer).trim().to_string()
+    }
+}
+
+/// What a function says it returns, and its body as it is written: in an `async fn`, the
+/// parser has put these into the task that it starts.
+fn written_fn(f: &FnDecl) -> (&Type, &Block) {
+    let task = f.body.stmts.last().filter(|_| f.is_async).and_then(|s| match &s.kind {
+        StmtKind::Return(Some(e)) => started(e),
+        _ => None,
+    });
+    let Some(task) = task else { return (&f.ret, &f.body) };
+    match task.body.stmts.last().map(|s| &s.kind) {
+        // After copies of parameters.
+        Some(StmtKind::Block(b)) if f.body.stmts.len() > 1 => (&task.ret, b),
+        _ => (&task.ret, &task.body),
     }
 }
 

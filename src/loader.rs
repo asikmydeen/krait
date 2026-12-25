@@ -38,6 +38,7 @@ const STD: &[(&str, &str)] = &[
     ("result", include_str!("../std/result.kr")),
     ("set", include_str!("../std/set.kr")),
     ("str", include_str!("../std/str.kr")),
+    ("task", include_str!("../std/task.kr")),
     ("vec", include_str!("../std/vec.kr")),
 ];
 
@@ -1000,7 +1001,11 @@ impl<'a> Rewriter<'a> {
                     self.rewrite_expr(v);
                 }
             }
-            ExprKind::Unary(_, x) | ExprKind::Cast(x, _) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Try(x) => self.rewrite_expr(x),
+            ExprKind::Cast(x, t) => {
+                self.rewrite_expr(x);
+                self.rewrite_type(t);
+            }
+            ExprKind::Unary(_, x) | ExprKind::Check(x, _) | ExprKind::ArrayRepeat(x, _) | ExprKind::Try(x) => self.rewrite_expr(x),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.rewrite_expr(a);
                 self.rewrite_expr(b);

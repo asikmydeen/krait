@@ -54,7 +54,7 @@ pub fn render(file: &str, program: &Program) -> String {
         out.push_str("## Structs\n\n");
         for s in structs {
             let generics = shown_params(&s.type_params, &s.defaults, Type::to_string);
-            let kind = if s.is_extern { "extern struct" } else { "struct" };
+            let kind = if s.opaque.is_some() { "extern type" } else if s.is_extern { "extern struct" } else { "struct" };
             out.push_str(&format!("### `{} {}{}`\n\n", kind, s.name, generics));
             docs(&s.doc, &mut out);
             let fields: Vec<String> = s.fields.iter().map(|(n, t)| format!("`{}: {}`", n, t)).collect();
@@ -185,8 +185,15 @@ pub fn fn_sig(f: &FnDecl) -> String {
         s.push_str(&format!("<{}>", ps.join(", ")));
     }
     s.push_str(&format!("({})", params_sig(&f.params)));
-    if f.ret != Type::Unit {
-        s.push_str(&format!(" -> {}", f.ret));
+    let ret = match &f.ret {
+        Type::App(_, ts) if f.is_async => &ts[0],
+        t => t,
+    };
+    if *ret != Type::Unit {
+        s.push_str(&format!(" -> {}", ret));
+    }
+    if f.is_async {
+        s = format!("async {}", s);
     }
     if let Some(path) = &f.rust_path {
         s = format!("extern rust {s} = {path}");

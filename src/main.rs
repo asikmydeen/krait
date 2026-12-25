@@ -739,7 +739,7 @@ fn main() -> ExitCode {
         }
         "run" => {
             let stats = line.has("--stats");
-            let opts = RunOptions { check_contracts: !line.has("--no-check"), ..RunOptions::default() };
+            let opts = RunOptions { check_contracts: !line.has("--no-check"), file: file.clone(), ..RunOptions::default() };
             let start = Instant::now();
             if !stats && !line.has("--interp") {
                 if let Some(code) = run_native(&file, &line, &program_args, &program, &mut checked, None) {
@@ -1288,15 +1288,7 @@ fn runtime_code(kind: &ErrorKind) -> &'static str {
 
 fn print_runtime_error(file: &str, e: &RuntimeError) {
     let file = &e.span.file_name(file);
-    let kind = match e.kind {
-        ErrorKind::Type => "type",
-        ErrorKind::Bounds => "bounds",
-        ErrorKind::DivZero => "division by zero",
-        ErrorKind::Overflow => "overflow",
-        ErrorKind::Contract => "contract",
-        ErrorKind::StackOverflow => "stack",
-        ErrorKind::Unsupported | ErrorKind::Jump => "unsupported",
-    };
+    let kind = e.kind.text();
     let code = runtime_code(&e.kind);
     eprintln!(
         "runtime error[{}] ({}) in `{}`: {}\n  --> {}:{}:{}",
@@ -1359,6 +1351,7 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
             c_symbol: None,
             rust_path: None,
             is_extern: false,
+            is_async: false,
             type_params: Vec::new(),
             params: Vec::new(),
             ret: ast::Type::Unit,

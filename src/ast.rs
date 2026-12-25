@@ -289,6 +289,26 @@ pub enum ExprKind {
     Try(Box<Expr>),
 }
 
+/// `async { ... }` calls this, with a closure and whether that uses variables of others.
+pub const TASK_START: &str = "std::task::start";
+/// The type of what it returns.
+pub const TASK: &str = "std::task::Task";
+/// What is inside of that. While it is there, so is what the task uses.
+pub const TASK_HANDLE: &str = "std::task::Handle";
+/// The result of an `async { ... }` that does not say what it gives. The checker finds out.
+pub const FOUND_LATER: Type = Type::Open(usize::MAX);
+
+/// The closure in `async { ... }`.
+pub fn started(e: &Expr) -> Option<&ClosureExpr> {
+    match &e.kind {
+        ExprKind::Call(f, args) if f == TASK_START || f.starts_with(TASK_START) && f[TASK_START.len()..].starts_with('<') => match args.first().map(|a| &a.kind) {
+            Some(ExprKind::Closure(c)) => Some(c),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// What a `Try` binds the payload to; read exactly once.
 pub const TRY_BINDING: &str = "__try";
 
@@ -525,6 +545,8 @@ pub struct FnDecl {
     /// A Rust item for which the native build generates a C ABI wrapper.
     pub rust_path: Option<String>,
     pub is_extern: bool,
+    /// `async fn f() -> T`: `ret` is a `Task<T>`, and the body starts it.
+    pub is_async: bool,
     /// Type parameters with their trait bounds: `fn f<T: Show, U>`.
     pub type_params: Vec<(String, Vec<String>)>,
     pub params: Vec<(String, Type)>,
@@ -576,11 +598,23 @@ pub struct StructDecl {
     pub doc: Vec<String>,
     /// `extern struct`: C layout and ABI field widths, shareable with C.
     pub is_extern: bool,
+    /// `extern type`: a pointer whose inside only C knows. It has no fields.
+    pub opaque: Option<Opaque>,
     pub type_params: Vec<String>,
     /// For the last of `type_params`: the arguments when they are left out.
     pub defaults: Vec<Type>,
     pub fields: Vec<(String, Type)>,
     pub span: Span,
+}
+
+/// What C calls to keep an `extern type` and to give it up.
+#[derive(Clone, Debug)]
+pub struct Opaque {
+    /// `clone: f`: the value counts its owners itself, and `f` adds one. Without it Krait
+    /// counts them.
+    pub clone: Option<String>,
+    /// `drop: f`: frees the value, or takes one owner away.
+    pub drop: String,
 }
 
 /// `<K, V = i64>` as it is written, or nothing.

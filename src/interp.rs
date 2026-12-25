@@ -241,11 +241,27 @@ pub struct RuntimeError {
 pub struct RunOptions {
     pub check_contracts: bool,
     pub max_depth: usize,
+    /// The file that the program was started from.
+    pub file: String,
+}
+
+impl ErrorKind {
+    pub fn text(&self) -> &'static str {
+        match self {
+            ErrorKind::Type => "type",
+            ErrorKind::Bounds => "bounds",
+            ErrorKind::DivZero => "division by zero",
+            ErrorKind::Overflow => "overflow",
+            ErrorKind::Contract => "contract",
+            ErrorKind::StackOverflow => "stack",
+            ErrorKind::Unsupported | ErrorKind::Jump => "unsupported",
+        }
+    }
 }
 
 impl Default for RunOptions {
     fn default() -> Self {
-        RunOptions { check_contracts: true, max_depth: 20_000 }
+        RunOptions { check_contracts: true, max_depth: 20_000, file: String::new() }
     }
 }
 
@@ -454,6 +470,10 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
     };
     let (a, b) = (num(0), num(1));
     let r: f64 = match symbol {
+        "krait_task_join" | "krait_task_done" => return Some(Ok(Value::Bool(true))),
+        "krait_task_check" | "krait_task_pause" | "krait_task_line_call" => return Some(Ok(Value::Unit)),
+        "krait_task_line_new" => return Some(Ok(Value::Ptr(1))),
+        "krait_task_line_wait" => return Some(Err("this waits for a task that starts later; the interpreter runs each task when it starts, so use native code".to_string())),
         "atan2" => a?.atan2(b?),
         "hypot" => a?.hypot(b?),
         "cbrt" => a?.cbrt(),
@@ -1416,7 +1436,8 @@ impl<'a> Interp<'a> {
                     None => {
                         coerce_str_args(name, &mut vals);
                         self.call_or_builtin(name, vals, e.span).map_err(|err| match err.kind {
-                            ErrorKind::Bounds => self.missed(e, ErrorKind::Bounds, err.msg),
+                            // Of the builtin itself, not of what it runs.
+                            ErrorKind::Bounds if err.span == e.span => self.missed(e, ErrorKind::Bounds, err.msg),
                             _ => err,
                         })?
                     }
@@ -1795,6 +1816,8 @@ impl<'a> Interp<'a> {
                 }
                 other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
             },
+            // To or from an `extern type`.
+            _ if matches!(v, Value::Ptr(_)) => Ok(v),
             t => Err(self.err(span, ErrorKind::Unsupported, format!("casts to `{}` are not supported yet", t))),
         }
     }
@@ -1907,6 +1930,20 @@ impl<'a> Interp<'a> {
             ("cstr_from", [Value::Str(s)]) => Ok(Value::CStr(String::clone(s))),
             ("cstr_from_string", [Value::OwnedStr(s)]) => Ok(Value::CStr(String::clone(s))),
             ("join", [Value::Thread(_)]) => Ok(Value::Unit),
+            // A task runs when it starts, as it would if it never had to wait. What waits
+            // for another task finds it done.
+            ("task_start", [f @ Value::Closure(_), Value::Bool(_)]) => {
+                self.invoke_closure(f.clone(), &[], &mut Env::new(), span)?;
+                Ok(Value::Ptr(1))
+            }
+            ("task_attempt", [f @ Value::Closure(_)]) => {
+                let (depth, calls) = (self.depth, self.fn_stack.len());
+                let error = self.invoke_closure(f.clone(), &[], &mut Env::new(), span).err();
+                self.depth = depth;
+                self.fn_stack.truncate(calls);
+                let text = error.map(|e| format!("{} in `{}`: {} ({}:{})", e.kind.text(), e.fn_name, e.msg, e.span.file_name(&self.opts.file), e.span.line));
+                Ok(Value::OwnedStr(Rc::new(text.unwrap_or_default())))
+            }
             ("null_ptr", []) => Ok(Value::Ptr(0)),
             ("ptr_offset", _) | ("ptr_read_i64", _) | ("ptr_read_ptr", _) | ("ptr_read_str", _) | ("buffer_ptr", _) => {
                 Err(self.err(

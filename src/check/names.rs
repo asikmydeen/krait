@@ -230,12 +230,23 @@ impl FnCtx<'_> {
         type_contains(t, &self.checked.structs, &self.checked.enums, &storage)
     }
 
+    /// What to do about a task that uses what others own, and would outlive that.
+    pub(super) fn task_hint(&self, t: &Type) -> &'static str {
+        let task = type_contains(t, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::Named(n) if n == TASK_HANDLE));
+        if task { "; `await` the task here, or give it a value of its own, such as `let own = str_from(text);`" } else { "" }
+    }
+
+    /// Whether there is an `extern type` in a `t`.
+    pub(super) fn holds_opaque(&self, t: &Type) -> bool {
+        type_contains(t, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::Named(n) if self.checked.opaque.contains_key(n)))
+    }
+
     /// Rejects values that `hash` cannot take: `==` has to be true just for the same value.
     pub(super) fn check_hashed(&mut self, value: &Expr, t: &Type) {
         let other = |t: &Type| {
             t.is_float() || matches!(t, Type::App(..) | Type::Fn(..) | Type::Dyn(_) | Type::Ref(..) | Type::Thread | Type::Ptr | Type::CStr)
         };
-        if type_contains(t, &self.checked.structs, &self.checked.enums, &other) {
+        if self.holds_opaque(t) || type_contains(t, &self.checked.structs, &self.checked.enums, &other) {
             let made = "whole numbers, `bool` and text, also in tuples, arrays, structs and enums";
             self.err(value.span, format!("cannot hash a `{}`: a key of a `Map` or an element of a `Set` is made of {}", t, made));
         }
@@ -243,9 +254,10 @@ impl FnCtx<'_> {
 
     /// Rejects values that `print` and `println` cannot show.
     pub(super) fn check_shown(&mut self, name: &str, args: &[Expr], types: &[Type]) {
-        for (a, t) in args.iter().zip(types).filter(|(_, t)| self.holds_storage(t)).collect::<Vec<_>>() {
+        for (a, t) in args.iter().zip(types).filter(|(_, t)| self.holds_storage(t) || self.holds_opaque(t)).collect::<Vec<_>>() {
             let (text, value) = (t.to_string(), expr_source(a));
             let hint = match t {
+                _ if self.holds_opaque(t) => "only C knows what is in an `extern type`".to_string(),
                 Type::Fn(..) => "call it".to_string(),
                 _ if text == "std::vec::Vec<String>" => format!("write `{}.join(\", \")`", value),
                 Type::App(..) => format!("write `for i in 0..buffer_len({}) {{ println(buffer_get({}, i)); }}`", value, value),

@@ -1,0 +1,175 @@
+// Tasks: work that takes turns on one thread. While one waits, for a timer, the network or
+// another task, the others go on.
+//
+//   let a = async { fetch("a") };     // runs until it first has to wait
+//   let b = async { fetch("b") };
+//   println(a.await, b.await);        // both took as long as the slower one
+//
+// Any function can wait, `async` only says what need not be waited for. A task that nobody
+// awaits goes on by itself, until it ends or `main` returns.
+
+use std::result::Maybe;
+use std::result::Result;
+
+extern type Handle { clone: krait_task_share, drop: krait_task_release }
+extern type Line { clone: krait_task_line_share, drop: krait_task_line_free }
+
+extern fn krait_task_join(task: &Handle, ms: i64) -> bool;
+extern fn krait_task_done(task: &Handle) -> bool;
+extern fn krait_task_check(task: &Handle);
+extern fn krait_task_pause();
+extern fn krait_task_line_new() -> Line;
+extern fn krait_task_line_wait(line: &Line);
+extern fn krait_task_line_call(line: &Line, all: bool);
+
+/// What `async { ... }` gives. `task.await` waits for the value.
+struct Task<T> {
+    handle: Handle,
+    value: Buffer<Maybe<T>>,    // one place, filled at the end
+}
+
+/// `async { ... }` calls this. A task that `lends` uses variables of others, so its handle
+/// does not go before it ends.
+fn start<T>(work: fn() -> T, lends: bool) -> Task<T> {
+    let place = Shared::new(Maybe::No<T>());
+    let filled = place.clone();
+    let handle = task_start(|| { filled.set(Maybe::Yes(work())); }, lends) as Handle;
+    Task<T> { handle: handle, value: place.cell }
+}
+
+impl<T> Task<T> {
+    /// Waits for the task, and gives its value.
+    fn await(self) -> T {
+        krait_task_join(&self.handle, -1);
+        krait_task_check(&self.handle);
+        match buffer_get(self.value, 0) {
+            Maybe::Yes(x) => x,
+            Maybe::No => no_entry(0),
+        }
+    }
+
+    /// The value, or `Maybe::No` when it takes longer than `ms`. The task goes on then.
+    fn await_for(&self, ms: i64) -> Maybe<T> {
+        krait_task_join(&self.handle, ms);
+        buffer_get(self.value, 0)
+    }
+
+    fn is_done(&self) -> bool {
+        krait_task_done(&self.handle)
+    }
+}
+
+/// Runs `work` as a task and waits for it. A run-time error in it, such as an index that is
+/// out of bounds, stops only this work, and `Result::Err` says what it was. What the work had
+/// in use then stays in memory, so this is for errors that are rare.
+fn attempt<T>(work: fn() -> T) -> Result<T, String> {
+    let place = Shared::new(Maybe::No<T>());
+    let filled = place.clone();
+    let error = task_attempt(|| { filled.set(Maybe::Yes(work())); });
+    match place.get() {
+        Maybe::Yes(x) => Result::Ok(x),
+        Maybe::No => Result::Err(error),
+    }
+}
+
+/// Lets the other tasks go on first. Long computations call it now and then.
+fn pause() {
+    krait_task_pause();
+}
+
+/// One value that tasks and closures share. A copy made with `clone` is the same value.
+struct Shared<T> {
+    cell: Buffer<T>,
+}
+
+impl<T> Shared<T> {
+    fn new(value: T) -> Shared<T> {
+        Shared<T> { cell: buffer_filled(1, value) }
+    }
+
+    fn clone(&self) -> Shared<T> {
+        Shared<T> { cell: self.cell }
+    }
+
+    fn get(&self) -> T {
+        buffer_get(self.cell, 0)
+    }
+
+    fn set(&self, value: T) {
+        buffer_set(self.cell, 0, value);
+    }
+}
+
+/// A queue between tasks, with room for some values. A copy made with `clone` is the same
+/// queue.
+struct Channel<T> {
+    items: Buffer<Maybe<T>>,
+    state: Buffer<i64>,         // the first item, how many there are, and 1 if it is closed
+    senders: Line,
+    receivers: Line,
+}
+
+impl<T> Channel<T> {
+    /// A queue for `room` values, at least one.
+    fn new(room: i64) -> Channel<T> {
+        Channel<T> {
+            items: buffer_filled(max(room, 1), Maybe::No<T>()),
+            state: buffer_filled(3, 0),
+            senders: krait_task_line_new(),
+            receivers: krait_task_line_new(),
+        }
+    }
+
+    fn clone(&self) -> Channel<T> {
+        Channel<T> { items: self.items, state: self.state, senders: self.senders, receivers: self.receivers }
+    }
+
+    fn len(&self) -> i64 {
+        buffer_get(self.state, 1)
+    }
+
+    fn is_closed(&self) -> bool {
+        buffer_get(self.state, 2) == 1
+    }
+
+    /// Puts a value at the end, and waits while the queue is full. False if it is closed.
+    fn send(&self, value: T) -> bool {
+        let room = buffer_len(self.items);
+        while self.len() == room && !self.is_closed() {
+            krait_task_line_wait(&self.senders);
+        }
+        if self.is_closed() {
+            return false;
+        }
+        let at = (buffer_get(self.state, 0) + self.len()) % room;
+        buffer_set(self.items, at, Maybe::Yes(value));
+        buffer_set(self.state, 1, self.len() + 1);
+        krait_task_line_call(&self.receivers, false);
+        true
+    }
+
+    /// Takes the first value, and waits while there is none. `Maybe::No` once the queue is
+    /// closed and empty.
+    fn receive(&self) -> Maybe<T> {
+        while self.len() == 0 {
+            if self.is_closed() {
+                return Maybe::No;
+            }
+            krait_task_line_wait(&self.receivers);
+        }
+        let first = buffer_get(self.state, 0);
+        let value = buffer_get(self.items, first);
+        buffer_set(self.items, first, Maybe::No<T>());
+        buffer_set(self.state, 0, (first + 1) % buffer_len(self.items));
+        buffer_set(self.state, 1, self.len() - 1);
+        krait_task_line_call(&self.senders, false);
+        value
+    }
+
+    /// Nothing more comes. What is in the queue can still be received.
+    fn close(&self) {
+        buffer_set(self.state, 2, 1);
+        krait_task_line_call(&self.senders, true);
+        krait_task_line_call(&self.receivers, true);
+    }
+}
