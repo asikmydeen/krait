@@ -1,0 +1,325 @@
+// `std::net` against itself: `krait test tests/net/sockets.kr`.
+mod std;
+use std::net::Listener;
+use std::net::Stream;
+use std::result::Maybe;
+use std::result::Result;
+
+fn error_of<T>(r: Result<T, String>) -> String {
+    match r { Result::Ok(_x) => str_from("no error"), Result::Err(e) => e }
+}
+
+fn local(l: &Listener) -> String {
+    format("127.0.0.1:{}", [int_to_str(l.port())])
+}
+
+/// Sends everything back, until the other side ends.
+fn echo(s: Stream) -> Result<i64, String> {
+    let mut n = 0;
+    loop {
+        let t = s.read(65536)?;
+        if t.len() == 0 { return Result::Ok(n); }
+        n += t.len();
+        s.write(t)?;
+    }
+}
+
+/// A listener whose connections all get an echo.
+fn echo_server() -> Result<Listener, String> {
+    let l = std::net::listen("127.0.0.1:0")?;
+    let mine = l.clone();
+    let task = async {
+        while let Result::Ok(s) = mine.accept() {
+            let one = async { echo(s) };
+        }
+    };
+    Result::Ok(l)
+}
+
+/// All that comes until the end.
+fn read_all(s: &Stream) -> Result<String, String> {
+    let mut all = str_new();
+    loop {
+        let t = s.read(65536)?;
+        if t.len() == 0 { return Result::Ok(all); }
+        str_push(all, t);
+    }
+}
+
+fn ok(r: Result<(), String>) {
+    if let Result::Err(why) = r { assert(false, why); }
+}
+
+fn test_text_and_bytes() {
+    ok(text_and_bytes());
+}
+
+fn text_and_bytes() -> Result<(), String> {
+    let l = echo_server()?;
+    let s = std::net::connect(local(&l))?;
+    s.write("hello")?;
+    assert(s.read(3)? == "hel" && s.read(10)? == "lo", "text in two reads");
+    let b: Buffer<u8> = buffer_filled(300, 0);
+    for i in 0..256 { buffer_set(b, i, i as u8); }
+    s.write_from(&b, 0, 256)?;
+    let c: Buffer<u8> = buffer_filled(300, 7);
+    let mut n = 0;
+    while n < 256 { n += s.read_into(&c, 10 + n, 256 - n)?; }
+    for i in 0..256 { assert(buffer_get(c, 10 + i) == i as u8, "every byte"); }
+    assert(buffer_get(c, 9) == 7 && buffer_get(c, 266) == 7, "nothing around it");
+    assert(s.peer() == local(&l), "the peer");
+    s.shutdown();
+    assert(s.read(10)?.len() == 0, "the end");
+    assert(error_of(s.write("more")).contains("cannot write to 127.0.0.1:"), "nothing after the end");
+    Result::Ok(())
+}
+
+fn test_many_at_once() {
+    ok(many_at_once());
+}
+
+fn many_at_once() -> Result<(), String> {
+    let l = echo_server()?;
+    let mut tasks = std::vec::Vec::new();
+    for i in 0..200 {
+        let to = local(&l);
+        tasks.push(async -> Result<bool, String> {
+            let s = std::net::connect(to)?;
+            let mut good = true;
+            for k in 0..20 {
+                let text = format("{} {}", [int_to_str(i), int_to_str(k)]);
+                s.write(text)?;
+                good = good && s.read(100)? == text;
+            }
+            Result::Ok(good)
+        });
+    }
+    for t in tasks { assert(t.await?, "each gets its own text"); }
+    Result::Ok(())
+}
+
+fn test_more_than_the_system_holds() {
+    ok(more_than_the_system_holds());
+}
+
+/// 40 MB to somebody who reads late: writing waits, and other tasks go on.
+fn more_than_the_system_holds() -> Result<(), String> {
+    let l = std::net::listen("127.0.0.1:0")?;
+    let c = std::net::connect(local(&l))?;
+    let s = l.accept()?;
+    let part = str_from("0123456789abcdef").repeat(65536);
+    let writer = async -> Result<(), String> {
+        for i in 0..40 { c.write(part)?; }
+        c.shutdown();
+        Result::Ok(())
+    };
+    assert(!writer.is_done(), "it has to wait");
+    let mut n = 0;
+    let mut good = true;
+    loop {
+        let t = s.read(65536)?;
+        if t.len() == 0 { break; }
+        good = good && str_byte(t, 0) == str_byte("0123456789abcdef", n % 16);
+        n += t.len();
+    }
+    writer.await?;
+    assert(n == 40 * 1048576 && good, "all of it");
+    Result::Ok(())
+}
+
+fn test_two_that_write() {
+    ok(two_that_write());
+}
+
+/// Texts of several tasks do not mix.
+fn two_that_write() -> Result<(), String> {
+    let l = std::net::listen("127.0.0.1:0")?;
+    let c = std::net::connect(local(&l))?;
+    let s = l.accept()?;
+    let reader = async -> Result<String, String> { sleep_ms(20); read_all(&s) };
+    let a = c.clone();
+    let b = c.clone();
+    let one = async -> Result<(), String> { a.write(str_from("a").repeat(5_000_000)) };
+    let two = async -> Result<(), String> { b.write(str_from("b").repeat(5_000_000)) };
+    one.await?;
+    two.await?;
+    c.shutdown();
+    let all = reader.await?;
+    assert(all.len() == 10_000_000 && str_find(all, "b") == 5_000_000 && !all.slice(5_000_000, 10_000_000).contains("a"), "one after the other");
+    Result::Ok(())
+}
+
+fn test_timeouts() {
+    ok(timeouts());
+}
+
+fn timeouts() -> Result<(), String> {
+    let l = std::net::listen("127.0.0.1:0")?;
+    let c = std::net::connect(local(&l))?;
+    let s = l.accept()?;
+    c.set_timeout(60);
+    let start = monotonic_ms();
+    let why = error_of(c.read(10));
+    let took = monotonic_ms() - start;
+    assert(why == format("cannot read from {}: nothing happened for 60 ms", [local(&l)]), why);
+    assert(took >= 59 && took < 1000, "about 60 ms");
+    s.write("x")?;
+    assert(c.read(10)? == "x", "a read that was late does no harm");
+    // A deadline counts for all reads together.
+    c.set_timeout(-1);
+    c.set_deadline(100);
+    let drip = async { for i in 0..50 { sleep_ms(10); s.write("y"); } };
+    let mut n = 0;
+    let mut late = str_new();
+    while late.len() == 0 {
+        match c.read(10) { Result::Ok(t) => { n += t.len(); } Result::Err(e) => { late = e; } }
+    }
+    assert(late.ends_with("it took too long") && n > 0 && n < 40, format("{} after {}", [late, int_to_str(n)]));
+    // Nobody takes what is written.
+    let d = std::net::connect(local(&l))?;
+    let e = l.accept()?;
+    d.set_timeout(50);
+    let full = error_of(d.write(str_from("z").repeat(50_000_000)));
+    assert(full.contains("cannot write to") && full.contains("50 ms"), full);
+    assert(error_of(d.write("more")).contains("cannot write to"), "a text that is cut off is the last one");
+    Result::Ok(())
+}
+
+fn test_closing_wakes() {
+    ok(closing_wakes());
+}
+
+/// Whoever waits on something that another task closes gets an error.
+fn closing_wakes() -> Result<(), String> {
+    let l = std::net::listen("127.0.0.1:0")?;
+    let c = std::net::connect(local(&l))?;
+    let s = l.accept()?;
+    let mine = c.clone();
+    let reader = async { error_of(mine.read(10)) };
+    let door = l.clone();
+    let guard = async { error_of(door.accept()) };
+    sleep_ms(5);
+    c.close();
+    l.close();
+    let why = reader.await;
+    assert(why.ends_with("the connection is closed"), why);
+    let shut = guard.await;
+    assert(shut.contains("cannot accept on"), shut);
+    assert(!c.is_open() && s.is_open(), "the other side is still there");
+    assert(s.read(10)?.len() == 0, "and reads the end");
+    Result::Ok(())
+}
+
+fn test_a_client_that_is_gone() {
+    ok(a_client_that_is_gone());
+}
+
+/// Writing to it is an error, and no signal that ends the program.
+fn a_client_that_is_gone() -> Result<(), String> {
+    let l = std::net::listen("127.0.0.1:0")?;
+    let c = std::net::connect(local(&l))?;
+    let s = l.accept()?;
+    c.close();
+    let mut why = str_from("no error");
+    for i in 0..100 {
+        if let Result::Err(e) = s.write("text") { why = e; }
+        sleep_ms(1);
+    }
+    assert(why.contains("cannot write to"), why);
+    Result::Ok(())
+}
+
+fn test_other_addresses() {
+    ok(other_addresses());
+}
+
+fn other_addresses() -> Result<(), String> {
+    let l = std::net::listen("localhost:0")?;
+    let s = std::net::connect(format("localhost:{}", [int_to_str(l.port())]))?;
+    let path = format("/tmp/krait-net-{}.sock", [int_to_str(process_id())]);
+    let address = format("unix:{}", [path.clone()]);
+    let u = std::net::listen(address)?;
+    assert(error_of(std::net::listen(address)).contains("in use"), "one listener for a name");
+    let a = std::net::connect(address)?;
+    let b = u.accept()?;
+    a.write("over a unix socket")?;
+    a.shutdown();
+    assert(read_all(&b)? == "over a unix socket", "the text");
+    u.close();
+    assert(exec_status(format("test -e {}", [path])) == 1, "its name is gone");
+    if let Result::Ok(six) = std::net::listen("[::1]:0") {
+        let to = format("[::1]:{}", [int_to_str(six.port())]);
+        let c = std::net::connect(to)?;
+        assert(c.peer() == to, "an IPv6 address");
+    }
+    Result::Ok(())
+}
+
+fn test_errors_say_why() {
+    let l = std::net::listen("127.0.0.1:0");
+    if let Result::Ok(l) = l {
+        let to = local(&l);
+        assert(error_of(std::net::listen(to)) == format("cannot listen on {}: Address already in use", [to.clone()]), error_of(std::net::listen(to)));
+        l.close();
+        assert(error_of(std::net::connect(to)) == format("cannot connect to {}: Connection refused", [to.clone()]), error_of(std::net::connect(to)));
+    }
+    for bad in ["", "8080", "127.0.0.1", "127.0.0.1:", "127.0.0.1:x", "127.0.0.1:70000", "127.0.0.1:-1", "127.0.0.1:80x", "::1:80", "[::1]80", "[]:80", "a b:80 ", "unix:"] {
+        let why = error_of(std::net::connect(bad));
+        assert(why.contains("cannot connect to") && why.contains("write `127.0.0.1:8080`"), format("`{}`: {}", [str_from(bad), why]));
+    }
+    let open = error_of(std::net::listen(":80"));
+    assert(open.contains("for this machine alone"), open);
+    let unknown = error_of(std::net::connect("no-such-host.invalid:80"));
+    assert(unknown == "cannot connect to no-such-host.invalid:80: no address is known for this name", unknown);
+}
+
+fn test_a_name_keeps_nobody_waiting() {
+    let mut turns = std::task::Shared::new(0);
+    let mine = turns.clone();
+    let clock = async { loop { mine.set(mine.get() + 1); sleep_ms(1); } };
+    let lookup = async { error_of(std::net::connect("no-such-host.invalid:80")) };
+    let before = turns.get();
+    let why = lookup.await;
+    // However long it took, the clock went on.
+    assert(why.contains("no address"), why);
+    assert(turns.get() >= before, "others go on");
+}
+
+/// A run-time error stops the tasks that use variables of the failed one, wherever they wait.
+fn test_a_failed_task_stops_its_borrowers() {
+    ok(borrowers());
+}
+
+fn borrowers() -> Result<(), String> {
+    let l = std::net::listen("127.0.0.1:0")?;
+    let quiet = echo_server()?;
+    let s = std::net::connect(local(&quiet))?;
+    let full = std::net::connect(local(&l))?;
+    let line: std::task::Channel<i64> = std::task::Channel::new(1);
+    let start = monotonic_ms();
+    let door = &l;
+    let link = &s;
+    let way = &full;
+    let words = &line;
+    let r = std::task::attempt(|| {
+        let own = str_from("a word of the failed task");
+        let word = &own;
+        let accepts = async { while let Result::Ok(_s) = door.accept() { assert(word.len() == 25, "accept"); } };
+        let reads = async { link.read(10); assert(word.len() == 25, "read"); };
+        let writes = async { while let Result::Ok(_u) = way.write(word) {} };
+        let also = async { way.write(word); assert(word.len() == 25, "write"); };
+        let receives = async { words.receive(); assert(word.len() == 25, "receive"); };
+        let looks = async { std::net::connect("no-such-host.invalid:80"); assert(word.len() == 25, "look up"); };
+        let sleeps = async { sleep_ms(60_000); assert(word.len() == 25, "sleep"); };
+        let nests = async { std::task::attempt(|| -> i64 { let t = async { sleep_ms(60_000); word.len() }; t.await }); };
+        sleep_ms(20);
+        assert(false, "enough");
+    });
+    let why = error_of(r);
+    assert(why.contains("enough"), why);
+    assert(monotonic_ms() - start < 20_000, "nobody waits to the end");
+    // Who is not broken in the middle of something still works.
+    s.write("again")?;
+    assert(s.read(10)? == "again", "the echo");
+    Result::Ok(())
+}

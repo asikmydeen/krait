@@ -36,6 +36,7 @@ DOCS = [
     "docs/CLI.md",
     "docs/DEVELOPING.md",
     "docs/INTEROP.md",
+    "docs/WEB.md",
     "skills/krait/SKILL.md",
     "skills/krait/references/contracts.md",
     "skills/krait/references/errors.md",

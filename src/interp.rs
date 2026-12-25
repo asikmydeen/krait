@@ -1825,7 +1825,7 @@ impl<'a> Interp<'a> {
                 other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
             },
             // To or from an `extern type`.
-            _ if matches!(v, Value::Ptr(_)) => Ok(v),
+            _ if matches!(v, Value::Ptr(_) | Value::Closure(_)) => Ok(v),
             t => Err(self.err(span, ErrorKind::Unsupported, format!("casts to `{}` are not supported yet", t))),
         }
     }

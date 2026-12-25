@@ -316,6 +316,25 @@ fn main() {
 }
 ```
 
+## `std::http`, `std::tls` and `std::net`
+
+A web server and client, encrypted connections, and sockets. They need native code on macOS or
+Linux. [WEB.md](WEB.md) has examples, every method and the limits of a server.
+
+| Item | Meaning |
+|---|---|
+| `std::http::serve(address: str, handler: fn(&Request) -> Response) -> Result<(), String>` | answers requests until the program is told to stop |
+| `std::http::Server`, `Router`, `Request`, `Response`, `Writer` | a server with options, routes and files, and what handlers work with |
+| `std::http::websocket(r: &Request, talk: fn(&WebSocket)) -> Response` | goes on as a WebSocket |
+| `std::http::get(url) -> Result<Reply, String>`, `post(url, body)`, `request(method, url) -> Call` | ask another server, with `http://` or `https://` |
+| `std::http::Client` | the same, and keeps connections to use them again |
+| `std::http::encode(text: str) -> String`, `decode(text)` | text as a part of a URL, and back |
+| `std::tls::connect(address: str) -> Result<Stream, String>`, `Client`, `Server` | encrypted connections; a client checks the certificate |
+| `std::net::connect(address: str) -> Result<Stream, String>`, `listen(address) -> Result<Listener, String>` | connections over TCP and Unix sockets |
+
+`std::wire` is the part that reads HTTP. Programs do not need it. The compiler proves that no input
+makes it stop with an error, and `tests/run.sh` checks that this stays so.
+
 ## `std::py` and `std::node`
 
 Use `std::py::call(module: str, function: str, args: str)` and

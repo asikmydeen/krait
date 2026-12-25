@@ -4,6 +4,7 @@
    threads but `krait_task_call`. */
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/mman.h>
 #ifdef __linux__
 #include <sys/epoll.h>
@@ -42,6 +43,12 @@ typedef struct krait_task {
     bool held;                      /* it can go on, but its stack is in use: see `host` */
     bool guarded;                   /* a run-time error ends only this task */
     char* error;                    /* and this says which one it was */
+    struct krait_task *lender;      /* whose variables it may use, */
+    struct krait_task *kids;        /* those that may use its own, linked through: */
+    struct krait_task *older, *younger;
+    bool ending;                    /* it failed, and waits for these to stop */
+    bool doomed;                    /* its lender failed */
+    bool away;                      /* something else works for it, and knows its stack */
     size_t size;                    /* of the stack, after its guard */
 #ifdef KRAIT_NO_STACK_GUARD
     void* fake;
@@ -88,6 +95,9 @@ typedef struct krait_loop {
 #endif
 } krait_loop;
 static _Thread_local krait_loop* krait_here;
+/* For the runtimes of other languages, which come later in the file. */
+static void (*krait_task_forks)(int when);          /* before `fork` 0, after it 1, and 2 in the child */
+static volatile sig_atomic_t krait_task_told;       /* a signal said to end: nothing else keeps the program */
 
 static int64_t krait_task_now(void) {
 #ifdef CLOCK_UPTIME_RAW
@@ -444,16 +454,46 @@ static krait_task* krait_task_other(krait_loop* l) {
 /* Until `krait_task_wake`. */
 static void krait_task_park(krait_loop* l) {
     if (l->hosted && l->now == l->host) krait_fail("unsupported", "await", "a function that Python calls cannot wait in a program that uses JavaScript as well", 0);
+    /* One that has to stop does not wait for anything new. */
+    if (l->now->doomed && !l->now->ending && !l->now->away) krait_task_wake(l, l->now);
     krait_task* t = krait_task_other(l);
     if (t != l->now) krait_task_go(l, t);
 }
 
+/* Those that use the variables of `t` belong to `to` from now on. */
+static void krait_task_lent(krait_task* t, krait_task* to) {
+    t->lender = to;
+    if (!to) return;
+    t->younger = NULL;
+    t->older = to->kids;
+    if (to->kids) to->kids->younger = t;
+    to->kids = t;
+}
+
 static void krait_task_end(krait_loop* l, krait_task* t) {
+    krait_task* from = t->lender;
+    if (from) {
+        if (t->younger) t->younger->older = t->older; else from->kids = t->older;
+        if (t->older) t->older->younger = t->younger;
+    }
+    /* What they borrow is older than `t` when they outlive it. */
+    for (krait_task *k = t->kids, *next; k; k = next) {
+        next = k->older;
+        krait_task_lent(k, from);
+    }
+    if (from && from->ending) krait_task_wake(l, from);
     t->done = true;
     krait_task_wake_all(l, &t->awaiting);
     krait_task* to = krait_task_other(l);
     l->ended = t;
     krait_task_go(l, to);
+}
+
+/* Gives up what the task was started with. */
+static void krait_task_leave(krait_task* t) {
+    void* env = t->env;
+    t->env = NULL;
+    if (env && KRAIT_RC_DEC((krait_hdr*)env)) t->drop(env);
 }
 
 static void krait_task_entry(void) {
@@ -464,16 +504,34 @@ static void krait_task_entry(void) {
 #endif
     krait_task_tidy(l);
     t->run(t->env);
-    if (t->env && KRAIT_RC_DEC((krait_hdr*)t->env)) t->drop(t->env);
+    krait_task_leave(t);
     krait_task_end(l, t);
 }
 
-/* Ends a guarded task with an error. What it still had in use stays where it is: nobody goes
+/* Ends a guarded task with an error. Tasks that use its variables have to stop before: each
+   does where it waits next. What it still had in use stays where it is, because nobody goes
    back to give it up. */
 static void krait_task_stop(krait_loop* l, char* error) {
+    krait_task* t = l->now;
     if (!error) krait_no_memory();
-    l->now->error = error;
-    krait_task_end(l, l->now);
+    if (t->error) free(error); else t->error = error;
+    t->ending = true;
+    while (t->kids) {
+        for (krait_task* k = t->kids; k; k = k->older) {
+            if (k->doomed) continue;
+            k->doomed = true;
+            if (!k->away) krait_task_wake(l, k);
+        }
+        krait_task_park(l);
+    }
+    krait_task_leave(t);
+    krait_task_end(l, t);
+}
+
+/* Goes no further with a task whose lender failed. Whoever waited calls this, as soon as
+   nothing is left half done. */
+static void krait_task_mind(krait_loop* l) {
+    if (l->now->doomed && !l->now->ending) krait_task_stop(l, strdup("the task whose variables it uses failed"));
 }
 static void krait_task_fail(const char* kind, const char* fn, const char* msg, int at) {
     krait_loop* l = krait_here;
@@ -518,6 +576,7 @@ static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void
 #ifdef KRAIT_NO_STACK_GUARD
     t->bottom = stack + KRAIT_TASK_GUARD;
 #endif
+    if (lends || guard) krait_task_lent(t, l->now);
     /* The starter is the first to go on. */
     krait_queue_put_first(&l->ready, l->now);
     krait_task_go(l, t);
@@ -544,6 +603,7 @@ static bool krait_task_join(void* task, int64_t ms) {
         me->late = false;
         if (until) krait_timer_add(l, me, until);
         krait_task_park(l);
+        krait_task_mind(l);
         if (me->late) return t->done;
     }
     return true;
@@ -580,14 +640,19 @@ static void krait_task_pause(void) {
     krait_loop* l = krait_loop_get();
     krait_queue_put(&l->ready, l->now);
     krait_task_park(l);
+    krait_task_mind(l);
 }
 
-static void krait_task_sleep(int64_t ms) {
-    if (ms <= 0) { if (krait_here) krait_task_pause(); return; }
+static void krait_task_nap(int64_t ms) {
     krait_loop* l = krait_loop_get();
     int64_t until = krait_task_now() + (ms > INT64_C(9000000000000) ? INT64_C(9000000000000) : ms) * 1000000;
     krait_timer_add(l, l->now, until);
     krait_task_park(l);
+}
+static void krait_task_sleep(int64_t ms) {
+    if (ms <= 0) { if (krait_here) krait_task_pause(); return; }
+    krait_task_nap(ms);
+    krait_task_mind(krait_here);
 }
 
 /* ---- Lines: tasks that wait for a word of another one. */
@@ -605,6 +670,7 @@ static void krait_task_line_wait(void* line) {
     krait_loop* l = krait_loop_get();
     krait_queue_put(&((krait_line*)line)->waiting, l->now);
     krait_task_park(l);
+    krait_task_mind(l);
 }
 /* Calls the first one in the line, or everybody. */
 static void krait_task_line_call(void* line, bool all) {
@@ -620,7 +686,8 @@ static void krait_watch_open(krait_watch* w, int fd) {
     w->fd = fd;
 }
 
-/* Waits until `w` can be read, or written if `write`; false after `until`, if that is not 0.
+/* Waits until `w` can be read, or written if `write`; false after `until`, if that is not 0,
+   and when the task has to stop: call `krait_task_mind` when that is possible.
    Whoever a system call told that it would block has taken that bit out of `ready`. */
 static bool krait_watch_wait(krait_watch* w, bool write, int64_t until) {
     krait_loop* l = krait_loop_get();
@@ -640,6 +707,7 @@ static bool krait_watch_wait(krait_watch* w, bool write, int64_t until) {
     }
     krait_task* me = l->now;
     while (!(w->ready & bit)) {
+        if (me->doomed) return false;
         if (w->waiting[write].first) krait_fail("unsupported", "async", write ? "two tasks write to one connection" : "two tasks read from one connection", 0);
         me->late = false;
         krait_queue_put(&w->waiting[write], me);
@@ -674,10 +742,15 @@ static void krait_watch_close(krait_watch* w) {
 static void krait_task_on_thread(void (*job)(void*), void* arg) {
     krait_loop* l = krait_here;
     if (!l || l->now == l->host) { job(arg); return; }
+    krait_task* me = l->now;
+    bool was = me->away;
     l->job = job;
     l->job_arg = arg;
-    l->for_task = l->now;
+    l->for_task = me;
+    /* The job may let other tasks go on. None of them may wake this one. */
+    me->away = true;
     krait_task_go(l, l->host);
+    me->away = was;
 }
 
 /* From any thread: `t`, which waits in `krait_task_answer`, can go on. */
@@ -697,7 +770,9 @@ static void krait_task_call(krait_loop* l, krait_task* t) {
 }
 static void krait_task_answer(krait_loop* l) {
     l->calling++;
+    l->now->away = true;
     krait_task_park(l);
+    l->now->away = false;
 }
 
 typedef struct { void (*job)(void*); void* arg; krait_loop* loop; krait_task* task; } krait_errand;

@@ -1,0 +1,46 @@
+// A run-time error in `attempt` stops the tasks that use its variables, which are gone then.
+mod std;
+use std::task::attempt;
+use std::vec::Vec;
+
+fn watch(name: str, v: &Vec<i64>) {
+    for i in 0..3 {
+        sleep_ms(2);
+        if v.len() != 3 || v[2] != 9 { println("broken", name, i); }
+    }
+}
+
+fn work(n: i64) -> i64 {
+    let mut own: Vec<i64> = std::vec::new(3, 0);
+    for x in [n, n, 9] { own.push(x); }
+    let v = &own;
+    let one = async { watch("one", v); };
+    let two = async {
+        // Its own work has to stop before it.
+        let done = attempt(|| { watch("two", v); });
+        std::result::is_ok(&done)
+    };
+    assert(n != 1, "one is not wanted");
+    one.await;
+    if two.await { v[0] } else { -1 }
+}
+
+// Takes the stack that the failed task had, and fills it.
+fn deep(n: i64) -> i64 {
+    let a = [n, n + 1, n + 2, n + 3, n + 4, n + 5, n + 6, n + 7];
+    if n == 0 { a[3] } else { deep(n - 1) + a[2] }
+}
+
+fn main() {
+    let name = str_from("a name");
+    for n in 0..3 {
+        let copy = name.clone();
+        match attempt(|| -> i64 { println(copy); work(n) }) {
+            std::result::Result::Ok(x) => println("ok", x),
+            std::result::Result::Err(why) => println(why.slice(0, 40)),
+        }
+        if let std::result::Result::Ok(x) = attempt(|| -> i64 { deep(20) }) { println(x); }
+        sleep_ms(10);
+    }
+    println(name);
+}

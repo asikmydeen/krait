@@ -29,6 +29,7 @@ fn_value_mut E_TYPE_MISMATCH
 fn_value_type E_TYPE_MISMATCH
 generic_arity E_ARITY
 generic_type_mismatch E_TYPE_MISMATCH
+handler_keeps_text E_CHECK
 infer_conflict E_TYPE_MISMATCH
 infer_never_used E_CANNOT_INFER
 infer_unknown E_CANNOT_INFER

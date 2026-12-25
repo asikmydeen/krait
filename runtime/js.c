@@ -506,7 +506,10 @@ static void krait_js_park(krait_js_job* j) {
     j->in = &js.waits;
     if ((j->next = js.waits)) j->next->in = &j->next;
     js.waits = j;
+    /* The Promise writes to `j` when it settles, so this stack has to stay until then. */
+    j->task->away = true;
     krait_task_park(js.loop);
+    j->task->away = false;
 }
 static void krait_js_job_wake(krait_js_job* j) {
     *j->in = j->next;
@@ -542,6 +545,7 @@ static void krait_js_await(krait_js_site* site, const krait_operand* args, int n
     krait_js_job j = { site, args, n, out, to, krait_is_last(failure), false, NULL, NULL, NULL, NULL };
     krait_task_on_thread(krait_js_wait_run, &j);
     if (!j.done) krait_js_park(&j);
+    krait_task_mind(js.loop);
     krait_js_went(&j, failure);
 }
 
@@ -789,7 +793,7 @@ static krait_unit krait_js_main(void* env) {
     krait_test_result(code ? NULL : "returned false");
     krait_js_exit(code ? KRAIT_TEST_OK : KRAIT_TEST_FAILED);
 #endif
-    if (code) krait_js_exit(code);
+    if (code || krait_task_told) krait_js_exit(code);
     fflush(stdout);
     js.ended = true;
     return 0;

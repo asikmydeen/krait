@@ -54,6 +54,7 @@ krait/
     registry/           packages: `krait install`, `remove`, `update`, `search`, `publish`
   std/                  the standard library, in Krait itself (mod.kr imports the rest)
     vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr json.kr py.kr node.kr
+    net.kr tls.kr http.kr, and wire.kr, which reads HTTP and is proved
   runtime/              C, Metal and CUDA sources that go into the programs built
   tests/
     run.sh              the main suite: the language, both backends and the tools
@@ -89,6 +90,7 @@ krait/
     registry_test.py    packages: versions, the lock, git, publishing, what is refused
     cli_test.py         flags, arguments of the program, and notes about the interpreter
     names_test.py       what wrong names and uses that disagree are answered with
+    net_test.py net/    sockets, TLS, web server and clients against those of Python
     audit_check.py      every run-time error the tests hit must be listed by `krait audit`
     linux_check.sh      compiles and runs the generated C on Linux (docker)
     leak_check.sh       runs every pass program under macOS leaks --atExit
@@ -676,6 +678,10 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/names_test.py`**: the signatures of the builtins hold, a wrong name gets the
   closest ones, names and syntax of other languages get advice that compiles (`ELSEWHERE`
   and `syntax` in `suggest.rs`), and a collection whose uses disagree gets both places.
+- **`tests/net_test.py`**: sockets, TLS, the web server, WebSockets and clients against those of
+  Python on 127.0.0.1: every limit and every rule for requests, workers and signals, broken
+  requests against a second reader in Python, and the program in `examples/web`. `--short` is
+  what `tests/run.sh` runs.
 - **`tests/u64_model.py`**: random arithmetic of `u64` with every kind of integer, against
   Python's exact numbers: the same values and the same traps from both backends, and no
   proof about a check that fails.

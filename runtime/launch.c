@@ -1,5 +1,8 @@
 /* What the user starts of a program that uses JavaScript: it has the program in it, an addon
    for Node.js, and becomes a `node` that loads that. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE     /* `-std=c11` hides `syscall`, `setenv` and `mkstemps` otherwise */
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>

@@ -1,0 +1,175 @@
+// A board of notes that everybody who looks at it sees at once.
+//
+//   krait run examples/web/main.kr        // and then http://127.0.0.1:8080 in two windows
+//
+// PORT is another port, 0 for any that is free. BOARD names a file that keeps the notes when
+// the program ends. CERT and KEY are PEM files, for https.
+
+mod std;
+use std::http::Message;
+use std::http::Request;
+use std::http::Response;
+use std::http::Router;
+use std::http::Server;
+use std::http::WebSocket;
+use std::result::Maybe;
+use std::result::Result;
+use std::task::Channel;
+use std::task::Shared;
+use std::vec::Vec;
+
+const LONGEST: i64 = 1000;
+
+struct Note { id: i64, text: String }
+
+/// What all handlers work with. A copy is the same board.
+struct Board {
+    notes: Shared<Vec<Note>>,
+    next: Shared<i64>,
+    bells: Shared<Vec<Channel<bool>>>,      // one for each open page: something is new
+    file: String,
+}
+
+impl Board {
+    fn open(file: str) -> Board {
+        let board = Board { notes: Shared::new(Vec::new()), next: Shared::new(1), bells: Shared::new(Vec::new()), file: str_from(file) };
+        if file.len() > 0 && file_exists(file) {
+            for line in std::fs::read_lines(file) {
+                let o = std::json::parse(line);
+                if o.contains("text") { board.add(o.get("text")); }
+            }
+        }
+        board
+    }
+
+    fn clone(&self) -> Board {
+        Board { notes: self.notes.clone(), next: self.next.clone(), bells: self.bells.clone(), file: self.file.clone() }
+    }
+
+    fn json(&self) -> String {
+        let mut out = str_from("[");
+        for n in self.notes.get() {
+            if out.len() > 1 { str_push(out, ","); }
+            str_push(out, n.json());
+        }
+        str_push(out, "]");
+        out
+    }
+
+    fn add(&self, text: str) -> String {
+        let note = Note { id: self.next.get(), text: str_from(text) };
+        self.next.set(note.id + 1);
+        let answer = note.json();
+        let mut notes = self.notes.get();
+        notes.push(note);
+        self.change(notes);
+        answer
+    }
+
+    fn remove(&self, id: str) -> bool {
+        let mut left: Vec<Note> = Vec::new();
+        for n in self.notes.get() {
+            if int_to_str(n.id) != id { left.push(n); }
+        }
+        let found = left.len() < self.notes.get().len();
+        if found { self.change(left); }
+        found
+    }
+
+    /// Keeps the new list, and tells every open page.
+    fn change(&self, notes: Vec<Note>) {
+        self.notes.set(notes);
+        let mut open: Vec<Channel<bool>> = Vec::new();
+        for bell in self.bells.get() {
+            if bell.is_closed() { continue; }
+            // A page that is behind hears once of all that is new.
+            if bell.len() == 0 { bell.send(true); }
+            open.push(bell);
+        }
+        self.bells.set(open);
+    }
+
+    /// Writes the notes to the file, one on each line.
+    fn save(&self) {
+        if self.file.len() == 0 { return; }
+        let mut lines = str_new();
+        for n in self.notes.get() {
+            str_push(lines, n.json());
+            str_push(lines, "\n");
+        }
+        if !file_write(self.file, lines) { println("cannot write", self.file); }
+    }
+
+    /// Sends the list to a page whenever it changes, until the page is closed.
+    fn follow(&self, ws: &WebSocket) {
+        let bell: Channel<bool> = Channel::new(1);
+        bell.send(true);
+        let mut bells = self.bells.get();
+        bells.push(bell.clone());
+        self.bells.set(bells);
+        let mine = bell.clone();
+        // The page says nothing, but its end has to be heard.
+        let ends = async {
+            while let Maybe::Yes(_said) = ws.receive() {}
+            mine.close();
+        };
+        while let Maybe::Yes(_new) = bell.receive() {
+            if let Result::Err(_gone) = ws.send(self.json()) { break; }
+        }
+        bell.close();
+    }
+}
+
+impl Note {
+    fn json(&self) -> String {
+        format("{\"id\":{},\"text\":{}}", [int_to_str(self.id), std::json::quote(self.text)])
+    }
+}
+
+fn wrong(why: str) -> Response {
+    Response::json(format("{\"error\":{}}", [std::json::quote(why)])).with_status(400)
+}
+
+fn create(board: &Board, r: &Request) -> Response {
+    // The page of another site cannot send this type without asking first.
+    let kind = match r.header("content-type") { Maybe::Yes(k) => k, Maybe::No => str_new() };
+    if !kind.contains("application/json") { return wrong("send it as application/json"); }
+    let o = std::json::parse(r.body());
+    let text = if o.contains("text") { o.get("text") } else { str_new() };
+    if text.trim().len() == 0 { return wrong("write {\"text\": \"...\"}"); }
+    if text.len() > LONGEST { return wrong("a note has at most 1000 bytes"); }
+    let note = board.add(text.trim());
+    board.save();
+    Response::json(note).with_status(201)
+}
+
+fn remove(board: &Board, r: &Request) -> Response {
+    if !board.remove(r.param("id")) { return Response::status(404); }
+    board.save();
+    Response::status(204)
+}
+
+fn routes(board: &Board) -> Result<Router, String> {
+    let mut app = Router::new();
+    let (list, new, old, live) = (board.clone(), board.clone(), board.clone(), board.clone());
+    app.get("/api/notes", |r: &Request| -> Response { Response::json(list.json()) });
+    app.post("/api/notes", |r: &Request| -> Response { create(&new, r) });
+    app.delete("/api/notes/:id", |r: &Request| -> Response { remove(&old, r) });
+    app.get("/live", |r: &Request| -> Response {
+        let mine = live.clone();
+        std::http::websocket(r, |ws: &WebSocket| { mine.follow(ws); })
+    });
+    app.files("/", "examples/web/public")?;
+    Result::Ok(app)
+}
+
+fn main() -> Result<(), String> {
+    let board = Board::open(env("BOARD"));
+    let port = env("PORT");
+    let app = routes(&board)?;
+    let mut server = Server::new(format("127.0.0.1:{}", [if port.len() > 0 { port } else { str_from("8080") }]), app.handler());
+    let secure = env("CERT").len() > 0;
+    if secure { server.tls(env("CERT"), env("KEY"))?; }
+    println(format("listening on {}://127.0.0.1:{}", [str_from(if secure { "https" } else { "http" }), int_to_str(server.open()?)]));
+    server.run()
+}

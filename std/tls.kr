@@ -1,0 +1,145 @@
+// TLS: encrypted connections, which are a `std::net::Stream` like all others.
+//
+//   let s = std::tls::connect("example.com:443")?;
+//   s.write("GET / HTTP/1.0\r\nHost: example.com\r\n\r\n")?;
+//
+// It uses the OpenSSL or LibreSSL of the machine that the program runs on, and says how to
+// install one if there is none. A client only talks to a server whose certificate is good for
+// its name, by the authorities that the system trusts. TLS 1.2 and newer.
+
+use std::net::Socket;
+use std::net::Stream;
+use std::result::Result;
+
+extern type Context { clone: krait_tls_context_share, drop: krait_tls_context_free }
+
+extern fn krait_tls_client() -> Context;
+extern fn krait_tls_usual(http: bool) -> Context;
+extern fn krait_tls_server(chain: str, key: str) -> Context;
+extern fn krait_tls_missing(c: &Context) -> bool;
+extern fn krait_tls_trust(c: &Context, path: str) -> bool;
+extern fn krait_tls_trust_all(c: &Context);
+extern fn krait_tls_protocol(c: &Context, name: str);
+extern fn krait_tls_start(s: &Socket, c: &Context, host: str) -> bool;
+extern fn krait_tls_version(s: &Socket) -> String;
+
+/// How long a handshake may take, in milliseconds, unless the stream has less time.
+const HANDSHAKE_MS: i64 = 30_000;
+
+/// Connects to `host:port` over TLS. The certificate has to be good for `host`.
+fn connect(address: str) -> Result<Stream, String> {
+    let context = krait_tls_usual(false);
+    if krait_tls_missing(&context) {
+        return Result::Err(std::net::krait_net_why());
+    }
+    Client { context: context }.connect(address)
+}
+
+/// `TLSv1.3` or `TLSv1.2`, or nothing when the stream is not encrypted.
+fn version(stream: &Stream) -> String {
+    krait_tls_version(&stream.socket)
+}
+
+/// Whom a client trusts, for more than the usual.
+struct Client {
+    context: Context,
+}
+
+impl Client {
+    /// Trusts the authorities that the system trusts.
+    fn new() -> Result<Client, String> {
+        let context = krait_tls_client();
+        if krait_tls_missing(&context) {
+            return Result::Err(std::net::krait_net_why());
+        }
+        Result::Ok(Client { context: context })
+    }
+
+    fn clone(&self) -> Client {
+        Client { context: self.context }
+    }
+
+    /// Trusts the authorities in a PEM file as well, such as the one of a company.
+    fn add_ca(&self, path: str) -> Result<(), String> {
+        if !krait_tls_trust(&self.context, path) {
+            return Result::Err(std::net::krait_net_why());
+        }
+        Result::Ok(())
+    }
+
+    /// Talks to anybody, whoever they are: everyone on the way can then read and change what
+    /// is sent. For tests on one machine only; `add_ca` is better there too.
+    fn danger_accept_any_certificate(&self) {
+        krait_tls_trust_all(&self.context);
+    }
+
+    /// Names the one protocol to use, such as `http/1.1`.
+    fn protocol(&self, name: str) {
+        krait_tls_protocol(&self.context, name);
+    }
+
+    fn connect(&self, address: str) -> Result<Stream, String> {
+        let stream = std::net::connect(address)?;
+        stream.set_deadline(HANDSHAKE_MS);
+        self.start(stream.clone(), host_of(address))?;
+        stream.set_deadline(-1);
+        Result::Ok(stream)
+    }
+
+    /// Encrypts a connection that is there already. The certificate has to be good for `host`.
+    fn start(&self, stream: Stream, host: str) -> Result<Stream, String> {
+        if !krait_tls_start(&stream.socket, &self.context, host) {
+            let why = std::net::krait_net_why();
+            stream.close();
+            return Result::Err(why);
+        }
+        Result::Ok(stream)
+    }
+}
+
+/// The host in an address, without its port and brackets.
+fn host_of(address: str) -> String {
+    let mut end = str_len(address);
+    while end > 0 && str_byte(address, end - 1) != b':' {
+        end -= 1;
+    }
+    let host = str_slice(address, 0, max(end - 1, 0));
+    if host.starts_with("[") && host.ends_with("]") { host.slice(1, str_len(host) - 1) } else { host }
+}
+
+/// The certificate of a server and its key.
+struct Server {
+    context: Context,
+}
+
+impl Server {
+    /// Both are PEM files. The first has the certificate of the server, and after it those
+    /// between it and its authority.
+    fn new(chain: str, key: str) -> Result<Server, String> {
+        let context = krait_tls_server(chain, key);
+        if krait_tls_missing(&context) {
+            return Result::Err(std::net::krait_net_why());
+        }
+        Result::Ok(Server { context: context })
+    }
+
+    fn clone(&self) -> Server {
+        Server { context: self.context }
+    }
+
+    /// Names the one protocol that clients can use, such as `http/1.1`.
+    fn protocol(&self, name: str) {
+        krait_tls_protocol(&self.context, name);
+    }
+
+    /// Encrypts a connection that a listener has accepted. Set a deadline before, or a client
+    /// that says nothing keeps the task waiting.
+    fn start(&self, stream: Stream) -> Result<Stream, String> {
+        if !krait_tls_start(&stream.socket, &self.context, "") {
+            let why = std::net::krait_net_why();
+            stream.close();
+            return Result::Err(why);
+        }
+        Result::Ok(stream)
+    }
+}

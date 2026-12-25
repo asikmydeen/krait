@@ -28,7 +28,8 @@
     F(void*, PyCapsule_New, (void*, const char*, void (*)(void*))) F(void*, PyCapsule_GetPointer, (void*, const char*)) \
     F(void*, PyType_FromSpec, (void*)) F(void*, PyType_GenericNew, (void*, void*, void*)) F(void*, PyType_GetSlot, (void*, int)) F(void*, PyMemoryView_FromObject, (void*)) \
     F(void*, PyErr_Occurred, (void)) F(void, PyErr_Clear, (void)) F(void, PyErr_SetString, (void*, const char*)) F(int, PyErr_ExceptionMatches, (void*)) \
-    F(void, PyErr_Fetch, (void**, void**, void**)) F(void, PyErr_NormalizeException, (void**, void**, void**)) F(int, PyException_SetTraceback, (void*, void*))
+    F(void, PyErr_Fetch, (void**, void**, void**)) F(void, PyErr_NormalizeException, (void**, void**, void**)) F(int, PyException_SetTraceback, (void*, void*)) \
+    F(void, PyOS_BeforeFork, (void)) F(void, PyOS_AfterFork_Parent, (void)) F(void, PyOS_AfterFork_Child, (void))
 #define KRAIT_PY_OBJECTS(F) F(_Py_NoneStruct) F(PyBool_Type) F(PyLong_Type) F(PyFloat_Type) F(PyUnicode_Type) F(PyBytes_Type) F(PyByteArray_Type) F(PyList_Type) F(PyTuple_Type) F(PyDict_Type) F(PyModule_Type)
 #define KRAIT_PY_ERRORS(F) F(PyExc_TypeError) F(PyExc_AttributeError) F(PyExc_RuntimeError) F(PyExc_BufferError)
 static struct {
@@ -105,6 +106,10 @@ static const char krait_py_help[] =
     "        text += f'; `krait install pypi {e.name.split(\".\")[0]}` adds a package'\n"
     "    return name + ': ' + text if text else name\n"
     "loop = None\n"
+    "def alone():\n"
+    "    global loop\n"
+    "    loop = None\n"
+    "if hasattr(os, 'register_at_fork'): os.register_at_fork(after_in_child=alone)\n"
     "def wait(x, done):\n"
     "    global loop\n"
     "    import asyncio\n"
@@ -486,6 +491,9 @@ static void* krait_py_own_function(void* def) { return py.PyCFunction_NewEx(def,
 static bool krait_py_ours; /* whether the interpreter is there for this program alone */
 static pthread_t krait_py_first;
 static void krait_py_end(void);
+#if defined(KRAIT_TASKS) && !defined(KRAIT_LIBRARY)
+static void krait_py_fork(int when);
+#endif
 static void krait_py_begin(void) {
     void* lib = dlsym(RTLD_DEFAULT, "Py_IsInitialized") ? dlopen(NULL, RTLD_NOW) : NULL; /* a host that is Python itself */
     if (!lib) {
@@ -558,6 +566,9 @@ static void krait_py_begin(void) {
     }
 #ifndef KRAIT_LIBRARY
     if (ours) atexit(krait_py_end);
+#ifdef KRAIT_TASKS
+    if (ours) krait_task_forks = krait_py_fork;
+#endif
 #endif
 }
 
@@ -603,6 +614,14 @@ static void krait_py_leave(void) {
 #endif
     krait_py_rest();
 }
+#ifdef KRAIT_TASKS
+/* The copy has only this thread, and Python has to hear of that. */
+static void krait_py_fork(int when) {
+    if (when == 0) { krait_py_enter(); py.PyOS_BeforeFork(); return; }
+    if (when == 1) py.PyOS_AfterFork_Parent(); else py.PyOS_AfterFork_Child();
+    krait_py_leave();
+}
+#endif
 #ifdef KRAIT_ATOMIC_RC
 static void krait_py_thread_end(void) {
     if (!krait_py_left) return;
@@ -851,6 +870,9 @@ static void krait_py_await(krait_py_site* site, const krait_operand* args, int n
     krait_py_job k = { krait_py_wait_end, site, &it, 1, out, to, krait_is_last(failure), NULL, NULL };
     krait_py_job_do(&k, failure);
     krait_py_drop(&future);
+#ifdef KRAIT_TASKS
+    krait_task_mind(l);
+#endif
 }
 
 /* ---- Values that the program holds. */

@@ -1,0 +1,16 @@
+// A router keeps its handlers, and this one looks at text that is gone after the call.
+mod std;
+use std::http::Request;
+use std::http::Response;
+use std::http::Router;
+
+fn app(name: str) -> Router {
+    let mut routes = Router::new();
+    routes.get("/", |r: &Request| -> Response { Response::text(name) });
+    routes
+}
+
+fn main() {
+    let routes = app(str_from("text that goes after this line"));
+    println(1);
+}

@@ -1,0 +1,139 @@
+// The server that `tests/net_test.py` asks. Options are arguments such as `workers=2`.
+mod std;
+use std::http::Message;
+use std::http::Request;
+use std::http::Response;
+use std::http::Router;
+use std::http::Server;
+use std::http::WebSocket;
+use std::http::Writer;
+use std::result::Maybe;
+use std::result::Result;
+
+/// The value of an option, or nothing.
+fn option(name: str) -> String {
+    for i in 1..arg_count() {
+        let a = str_from(arg(i));
+        if a.starts_with(name) && a.slice(str_len(name), a.len()).starts_with("=") {
+            return a.slice(str_len(name) + 1, a.len());
+        }
+    }
+    str_new()
+}
+
+fn number(name: str, other: i64) -> i64 {
+    match option(name).try_to_int() { Maybe::Yes(n) => n, Maybe::No => other }
+}
+
+fn shown(m: Maybe<String>) -> String {
+    match m { Maybe::Yes(t) => format("[{}]", [t]), Maybe::No => str_from("nothing") }
+}
+
+/// What the server understood, one thing on each line.
+fn tell(r: &Request) -> Response {
+    let mut out = format("{} {} {}\n", [r.method(), r.target(), int_to_str(r.body_len())]);
+    str_push(out, format("path {}\n", [r.path()]));
+    for h in r.headers() {
+        str_push(out, format("{}: {}\n", [h.0, h.1]));
+    }
+    str_push(out, "\n");
+    str_push(out, r.body());
+    Response::bytes(out)
+}
+
+fn echo(ws: &WebSocket) {
+    ws.max_message(number("ws_most", 1_000_000));
+    ws.ping_every(number("ws_ping", 30_000));
+    while let Maybe::Yes(m) = ws.receive() {
+        let done = match m {
+            Message::Text(t) => {
+                if t == "close" { return; }
+                if t == "fail" { assert(false, "asked to fail"); }
+                ws.send(t)
+            }
+            Message::Binary(b) => ws.send_bytes(b),
+        };
+        if let Result::Err(why) = done { return; }
+    }
+}
+
+fn routes() -> Router {
+    let mut app = Router::new();
+    app.any("/tell", tell);
+    app.any("/tell/*rest", tell);
+    app.get("/hello", |r: &Request| -> Response { Response::text("hello") });
+    app.get("/param/:one/x/:two", |r: &Request| -> Response { Response::text(format("{}|{}", [r.param("one"), r.param("two")])) });
+    app.get("/param/:one/x/fixed", |r: &Request| -> Response { Response::text("fixed") });
+    app.get("/rest/*path", |r: &Request| -> Response { Response::text(format("rest {}", [r.param("path")])) });
+    app.get("/query", |r: &Request| -> Response { Response::text(format("{} {}", [shown(r.query("a")), shown(r.query("b c"))])) });
+    app.post("/form", |r: &Request| -> Response { Response::text(format("{} {}", [shown(r.form("a")), shown(r.form("b"))])) });
+    app.get("/cookie", |r: &Request| -> Response { Response::text(format("{} {}", [shown(r.cookie("a")), shown(r.cookie("b"))])).with_cookie("seen", "1") });
+    app.get("/peer", |r: &Request| -> Response { Response::text(format("{} {}", [r.peer(), str_from(if r.is_secure() { "secure" } else { "plain" })])) });
+    app.put("/put", |r: &Request| -> Response { Response::status(204) });
+    app.get("/old", |r: &Request| -> Response { Response::redirect("/hello") });
+    app.get("/fail", |r: &Request| -> Response { let v = std::vec::empty<i64>(); Response::text(int_to_str(v[r.body_len() + 3])) });
+    let after = std::task::Shared::new(0);
+    app.get("/orphans", |r: &Request| -> Response {
+        if let Maybe::Yes(_seen) = r.query("seen") {
+            sleep_ms(60);
+            return Response::text(int_to_str(after.get()));
+        }
+        let own = str_from("what the handler has");
+        let text = &own;
+        let count = &after;
+        let one = async { sleep_ms(30); if text.len() == 20 { count.set(count.get() + 1); } };
+        let two = async { sleep_ms(30); if r.path() == "/orphans" { count.set(count.get() + 1); } };
+        sleep_ms(1);
+        assert(false, "and its tasks still wait");
+        Response::status(204)
+    });
+    app.get("/inject", |r: &Request| -> Response { Response::text("x").with_header("X-Name", shown(r.query("v"))) });
+    app.get("/bye", |r: &Request| -> Response { Response::text("bye").with_header("Connection", "close") });
+    app.get("/sleep/:ms", |r: &Request| -> Response { sleep_ms(r.param("ms").to_int()); Response::text("slept") });
+    app.get("/pid", |r: &Request| -> Response { Response::text(int_to_str(process_id())) });
+    app.get("/die", |r: &Request| -> Response { exec_status(format("kill -9 {}", [int_to_str(process_id())])); Response::text("no") });
+    app.get("/large/:n", |r: &Request| -> Response { Response::bytes(str_from("0123456789abcdef").repeat(r.param("n").to_int() / 16)) });
+    app.get("/parts/:n", |r: &Request| -> Response {
+        let n = r.param("n").to_int();
+        Response::stream("text/plain", |w: &Writer| {
+            for i in 0..n {
+                if let Result::Err(e) = w.write(format("part {}\n", [int_to_str(i)])) { return; }
+                std::task::pause();
+            }
+        })
+    });
+    app.get("/half", |r: &Request| -> Response {
+        Response::stream("text/plain", |w: &Writer| { w.write("one\n"); assert(false, "in the middle"); })
+    });
+    app.get("/events", |r: &Request| -> Response {
+        Response::events(|w: &Writer| { w.event("tick", "1"); w.event("", "two\nlines"); })
+    });
+    app.get("/file", |r: &Request| -> Response { Response::file("tests/net/app.kr") });
+    app.get("/nofile", |r: &Request| -> Response { Response::file("tests/net/nothing") });
+    app.get("/ws", |r: &Request| -> Response { std::http::websocket(r, echo) });
+    app.get("/ws-open", |r: &Request| -> Response { std::http::websocket_from_anywhere(r, echo) });
+    app
+}
+
+fn main() -> Result<(), String> {
+    let mut app = routes();
+    let folder = option("folder");
+    if folder.len() > 0 { app.files("/files", folder)?; }
+    let mut address = option("address");
+    if address.len() == 0 { address = str_from("127.0.0.1:0"); }
+    let mut server = Server::new(address, app.handler());
+    server.workers(number("workers", 1));
+    if option("cert").len() > 0 { server.tls(option("cert"), option("key"))?; }
+    server.max_body(number("body", 1_048_576));
+    server.max_head(number("line", 8192), number("head", 16384));
+    server.max_headers(number("fields", 100));
+    server.max_connections(number("open", 10_000));
+    server.read_timeouts(number("head_ms", 10_000), number("body_ms", 60_000));
+    server.idle_timeout(number("idle_ms", 60_000));
+    server.write_timeout(number("write_ms", 30_000));
+    server.stop_timeout(number("stop_ms", 10_000));
+    println("port", server.open()?);
+    server.run()?;
+    println("ended");
+    Result::Ok(())
+}

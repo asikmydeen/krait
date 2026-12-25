@@ -4,10 +4,13 @@
 Every runtime error a program stops with must be among the places the audit
 lists, so a program it lists nothing for cannot stop. Runs the programs of
 tests/runtime_fail, tests/pass and tests/main; with arguments, those files.
+
+A program that uses the network has that effect, and nothing else that it does not do.
 """
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +52,44 @@ def check(path):
     return f"{kind} at {e['file']}:{e['line']}:{e['col']} is not listed: {[(t['line'], t['col']) for t in listed]}"
 
 
+HANDLER = "|r: &std::http::Request| -> std::http::Response { std::http::Response::text(\"x\") }"
+# What is in `main`, and the effects that it has.
+EFFECTS = [
+    ('std::net::connect("127.0.0.1:1");', "network"),
+    ('let l = std::net::listen("127.0.0.1:0");', "network"),
+    ('let s = std::net::Stream { socket: std::http::krait_net_signals(false) }; s.write("x");', "network process"),
+    ('std::tls::connect("127.0.0.1:1");', "network"),
+    ('std::tls::Server::new("chain.pem", "key.pem");', "files network"),
+    ('std::http::get("http://127.0.0.1:1/");', "network time"),
+    # A server can have workers, and send files.
+    (f'std::http::serve("127.0.0.1:0", {HANDLER});', "files network process time"),
+    # What has to do with HTTP and with no connection.
+    ('println(std::http::encode("a b"));', "print"),
+    ('let r = std::http::Response::text("x").with_header("A", "b");', ""),
+    ('let f = std::http::Router::new();', ""),
+    ('let t = async { 1 }; t.await;', ""),
+]
+
+
+def effects(tmp):
+    """The effects of each program above, and whether `--allow-effects` goes by them."""
+    wrong = 0
+    for i, (code, want) in enumerate(EFFECTS):
+        path = Path(tmp) / f"e{i}.kr"
+        path.write_text("mod std;\nfn main() {\n    " + code + "\n}\n")
+        got = sorted({t["effect"] for t in lines(["audit", str(path), "--json"]) if t.get("event") == "effect"})
+        if got != want.split():
+            wrong += 1
+            print(f"FAIL (audit) `{code}` has the effects {got}, not {want.split()}")
+        for allowed, fine in ((",".join(want.split()) or "none", True), (",".join(set(want.split()) - {"network"}) or "none", "network" not in want)):
+            r = subprocess.run([str(BIN), "check", str(path), "--allow-effects", allowed], capture_output=True, text=True)
+            if (r.returncode == 0) != fine or not fine and "`network`" not in r.stderr:
+                wrong += 1
+                print(f"FAIL (audit) `{code}` with --allow-effects {allowed}: {r.stderr[:300]}")
+    print(f"audit: the effects of {len(EFFECTS) - wrong}/{len(EFFECTS)} programs are right")
+    return wrong
+
+
 def main():
     files = [Path(a) for a in sys.argv[1:]]
     for folder in [] if files else ["runtime_fail", "pass", "main"]:
@@ -63,6 +104,9 @@ def main():
             failed += 1
             print(f"FAIL (audit) {f}: {result}")
     print(f"audit: {stopped - failed}/{stopped} runtime errors were listed")
+    if not sys.argv[1:]:
+        with tempfile.TemporaryDirectory() as tmp:
+            failed += effects(tmp)
     return 1 if failed or not stopped else 0
 
 

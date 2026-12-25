@@ -11,7 +11,7 @@ use crate::codegen_c::{c_name, mangle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The effects `--allow-effects` can name.
-pub const EFFECTS: [&str; 10] = ["print", "input", "files", "env", "process", "threads", "time", "extern", "python", "javascript"];
+pub const EFFECTS: [&str; 11] = ["print", "input", "files", "network", "env", "process", "threads", "time", "extern", "python", "javascript"];
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Trap {
@@ -182,6 +182,8 @@ fn effect_of(name: &str) -> Option<&'static str> {
         | "calloc" | "realloc" | "free" | "memcmp" | "memcpy" | "memmove" | "memset" | "snprintf" | "strcmp" | "strdup" | "strerror"
         | "strlen" | "strtoll" | "strtod" | "fmod" | "sqrt" | "floor" | "sin" | "cos" | "pow" | "fabs" | "isnan" | "isfinite" | "isnormal"
         | "S_ISDIR" | "S_ISREG" | "WIFEXITED" | "WEXITSTATUS" | "INT64_C" | "sizeof" | "if" | "while" | "for" | "switch" | "return" | "case"
+        // The words of C in front of a `(`.
+        | "void" | "__typeof__"
         | "defined" | "exit" | "_exit" | "_setjmp" | "_longjmp" | "raise" | "signal" => return None,
         n if n.starts_with("krait_rust_") => "extern",
         "krait_task_sleep" => "time",
@@ -189,9 +191,27 @@ fn effect_of(name: &str) -> Option<&'static str> {
         n if n.starts_with("krait_py_") => "python",
         n if n.starts_with("krait_js_") => "javascript",
         n if n.starts_with("krait_task_") => return None,
+        // Of `net.c`, what is about no connection. All that is not listed counts as one.
+        "krait_net_file_open" | "krait_net_folder" => "files",
+        "krait_net_fork" | "krait_net_kill" | "krait_net_ended" | "krait_net_quit" | "krait_net_lifeline" | "krait_net_signals" | "krait_net_signals_end" => "process",
+        "krait_net_date" | "krait_net_date_line" => "time",
+        "krait_net_append" | "krait_net_can_fork" | "krait_net_clear" | "krait_net_copy" | "krait_net_cores" | "krait_net_count" | "krait_net_crowd_new" | "krait_net_crowd_share"
+        | "krait_net_crowd_free" | "krait_net_date_read" | "krait_net_deals" | "krait_net_decoded" | "krait_net_decoded_text" | "krait_net_encoded"
+        | "krait_net_failed" | "krait_net_file_changed" | "krait_net_file_free" | "krait_net_file_missing" | "krait_net_file_share" | "krait_net_file_size"
+        | "krait_net_files" | "krait_net_free" | "krait_net_function_free" | "krait_net_function_get" | "krait_net_function_new" | "krait_net_function_share"
+        | "krait_net_is_utf8" | "krait_net_is_utf8_text" | "krait_net_log" | "krait_net_move" | "krait_net_room" | "krait_net_share" | "krait_net_text"
+        | "krait_net_unmask" | "krait_net_view" | "krait_net_went_well" | "krait_net_why" | "krait_net_ws_accept" | "krait_net_ws_code"
+        | "krait_net_ws_head" | "krait_tls_context_free" | "krait_tls_context_share" | "krait_tls_missing" => return None,
+        n if n.starts_with("krait_net_") || n.starts_with("krait_tls_") => "network",
         n if n.starts_with("__builtin_") || n.starts_with("__atomic_") || n.starts_with("KRAIT_") || n == "__attribute__" => return None,
         _ => "extern",
     })
+}
+
+/// The effect that a function of the runtime has besides that of `effect_of`.
+fn effect_too(name: &str) -> Option<&'static str> {
+    // They read the certificates and keys that the program names.
+    matches!(name, "krait_tls_server" | "krait_tls_trust").then_some("files")
 }
 
 /// The errors that a function of the runtime can end the program with, which are not in
@@ -201,6 +221,9 @@ fn fails_as(symbol: &str) -> &'static [&'static str] {
         "krait_task_join" => &["deadlock"],
         "krait_task_line_wait" => &["deadlock"],
         "krait_task_check" => &["task"],
+        // Two tasks that wait for the same thing at one connection.
+        "krait_net_accept" | "krait_net_crowd_accept" | "krait_net_crowd_idle" | "krait_net_read" | "krait_net_take" | "krait_net_write" | "krait_net_send_file"
+        | "krait_tls_start" => &["unsupported"],
         // `krait_rust_0_name`, not what the runtime has.
         s if s.strip_prefix("krait_rust_").is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit())) => &["rust"],
         _ => &[],
@@ -542,13 +565,14 @@ pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
             let symbol = externs.get(name).filter(|s| !crate::codegen_c::in_runtime(s));
             let name = externs.get(name).unwrap_or(name);
             let effect = if symbol.is_some() { Some("extern") } else { effect_of(name) };
-            if let Some(effect) = effect {
+            for effect in effect.into_iter().chain(effect_too(name)) {
                 effects.entry((effect, fn_name.clone())).or_insert(Effect {
                     effect,
                     fn_name: fn_name.clone(),
                     through: match effect {
                         "python" => "CPython".to_string(),
                         "javascript" => "Node.js".to_string(),
+                        "network" => if name.starts_with("krait_tls_") { "TLS" } else { "sockets" }.to_string(),
                         _ if name.starts_with("krait_rust_") => "Rust".to_string(),
                         _ => name.clone(),
                     },

@@ -1,0 +1,625 @@
+//! HTTP/1.1 as it is on the wire: reads requests, answers and chunks out of a buffer.
+//! Nothing here allocates or has effects, and the compiler proves that no input whatever
+//! makes it stop with an error:
+//!
+//!     krait check std/wire.kr --lib --no-traps --require-proved --allow-effects none
+//!
+//! It is strict where two readers could understand different things, since that is how
+//! requests are smuggled past a proxy: one length and only one, no space before a colon, no
+//! line that goes on in the next, no bare line feed.
+
+/// Higher than the length of any buffer.
+const FAR: i64 = 1_000_000_000_000_000;
+
+/// The characters of a name or a method, by number: those below 64, and the others.
+const TOKEN_LOW: i64 = 0x03FF6CFA00000000;
+const TOKEN_HIGH: i64 = 0x57FFFFFFC7FFFFFE;
+
+/// How long the parts of a message may be, in bytes, and how many header fields it may have.
+struct Limits { line: i64, head: i64, fields: i64, body: i64 }
+
+/// Where the parts of a request are. `status` is 0 for a good one, 1 when there is more to
+/// come, or what to answer instead.
+struct Head {
+    status: i64,
+    start: i64,         // of the method
+    method_end: i64,
+    path: i64,
+    path_end: i64,
+    target_end: i64,    // after the query
+    fields: i64,        // the first header field
+    fields_end: i64,    // the empty line after the last one
+    body: i64,
+    length: i64,        // of the body, or -1 when it comes in chunks
+    keep: bool,         // whether another request may follow
+    newer: bool,        // HTTP/1.1, not 1.0
+    waits: bool,        // for `100 Continue`
+    escaped: bool,      // there is a `%` in the path
+}
+
+/// The first line of an answer, and then the same as in a `Head`. `length` is -1 for chunks,
+/// and -2 when the body ends with the connection.
+struct Answer { status: i64, code: i64, fields: i64, fields_end: i64, body: i64, length: i64, keep: bool }
+
+/// What the header fields say. `end` is where the empty line is.
+struct Fields { status: i64, end: i64, length: i64, close: bool, stay: bool, hosts: i64, host: i64, host_end: i64, waits: bool }
+
+/// A part of the buffer. What is not there is `from: -1`.
+struct Part { from: i64, to: i64 }
+
+/// `size` bytes from `data` on, or 0 for the last chunk. `status` is as in a `Head`.
+struct Chunk { status: i64, size: i64, data: i64 }
+
+fn is_token(c: u8) -> bool {
+    if c < 64 { TOKEN_LOW >> (c as i64) & 1 == 1 } else if c < 128 { TOKEN_HIGH >> (c as i64 - 64) & 1 == 1 } else { false }
+}
+
+fn is_space(c: u8) -> bool {
+    c == 32 || c == 9
+}
+
+/// What `c` is as a hexadecimal digit, or -1.
+fn hex(c: u8) -> i64
+    ensures { result >= -1 && result <= 15 }
+{
+    let n = c as i64;
+    if n >= 48 && n <= 57 { n - 48 } else if n >= 97 && n <= 102 { n - 87 } else if n >= 65 && n <= 70 { n - 55 } else { -1 }
+}
+
+/// `c`, or the small letter for a capital.
+fn small(c: u8) -> i64 {
+    let n = c as i64;
+    if n >= 65 && n <= 90 { n + 32 } else { n }
+}
+
+/// Whether `from..to` is `text`.
+fn is_text(b: &Buffer<u8>, from: i64, to: i64, text: str) -> bool
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+{
+    if to - from != str_len(text) { return false; }
+    for i in 0..str_len(text) {
+        if buffer_get(b, from + i) != str_byte(text, i) { return false; }
+    }
+    true
+}
+
+/// The same for names, in which capitals do not matter.
+fn is_name(b: &Buffer<u8>, from: i64, to: i64, text: str) -> bool
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+{
+    if to - from != str_len(text) { return false; }
+    for i in 0..str_len(text) {
+        if small(buffer_get(b, from + i)) != small(str_byte(text, i)) { return false; }
+    }
+    true
+}
+
+/// Whether `text` is one of the words of a list with commas.
+fn has_word(b: &Buffer<u8>, from: i64, to: i64, text: str) -> bool
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+{
+    let mut i = from;
+    while i < to
+        invariant { from <= i }
+    {
+        while i < to && (is_space(buffer_get(b, i)) || buffer_get(b, i) == b',') { i += 1; }
+        let word = i;
+        while i < to && buffer_get(b, i) != b',' { i += 1; }
+        let mut end = i;
+        while end > word && is_space(buffer_get(b, end - 1)) { end -= 1; }
+        if end > word && is_name(b, word, end, text) { return true; }
+    }
+    false
+}
+
+/// The number that `from..to` is, or -1 when it is none below a million billions.
+fn number(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { result >= -1 && result < FAR }
+{
+    if from == to { return -1; }
+    let mut n = 0;
+    for i in from..to {
+        let c = buffer_get(b, i) as i64;
+        if c < 48 || c > 57 || n > 99_999_999_999_999 { return -1; }
+        n = n * 10 + (c - 48);
+    }
+    n
+}
+
+/// The first place from `from` on that is not in a name.
+fn token_end(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result && result <= to }
+{
+    let mut i = from;
+    while i < to && is_token(buffer_get(b, i)) { i += 1; }
+    i
+}
+
+/// The first place from `from` on that cannot be in a value: the end of the line, or what
+/// does not belong there.
+fn value_end(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result && result <= to }
+{
+    let mut i = from;
+    while i < to {
+        let c = buffer_get(b, i);
+        if c < 32 && c != 9 || c == 127 { return i; }
+        i += 1;
+    }
+    i
+}
+
+/// `from..to` without spaces around it.
+fn trimmed(b: &Buffer<u8>, from: i64, to: i64) -> Part
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result.from && result.from <= result.to && result.to <= to }
+{
+    let mut start = from;
+    while start < to && is_space(buffer_get(b, start)) { start += 1; }
+    let mut end = to;
+    while end > start && is_space(buffer_get(b, end - 1)) { end -= 1; }
+    Part { from: start, to: end }
+}
+
+/// Where the first empty line from `from` on starts, counting from the line end before it,
+/// or -1. To look for the end of a head without reading it again and again.
+fn blank_line(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { result == -1 || from <= result && result + 4 <= to }
+{
+    let mut i = from;
+    while i + 4 <= to
+        invariant { from <= i && i <= to }
+    {
+        let last = buffer_get(b, i + 3);
+        if last == 10 && buffer_get(b, i + 2) == 13 && buffer_get(b, i + 1) == 10 && buffer_get(b, i) == 13 { return i; }
+        i += if last == 10 || last == 13 { 1 } else { 4 };
+    }
+    -1
+}
+
+/// Whether a `Host` could be one: no spaces, and nothing that ends the host in a URL.
+fn is_host(b: &Buffer<u8>, from: i64, to: i64) -> bool
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+{
+    for i in from..to {
+        let c = buffer_get(b, i);
+        if c <= 32 || c >= 127 || c == b'/' || c == b'\\' || c == b'?' || c == b'#' || c == b'@' || c == b',' { return false; }
+    }
+    true
+}
+
+fn bad_fields(status: i64, at: i64) -> Fields
+    ensures { result.status == status && result.end == at && result.host == at && result.host_end == at && result.length == 0 }
+{
+    Fields { status: status, end: at, length: 0, close: true, stay: false, hosts: 0, host: at, host_end: at, waits: false }
+}
+
+/// Reads the header fields from `from` on, up to an empty line. At most `most` of them, in
+/// at most `room` bytes.
+fn read_fields(b: &Buffer<u8>, from: i64, to: i64, most: i64, room: i64) -> Fields
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result.end && result.end <= to && result.length >= -2 && result.length < FAR }
+    ensures { from <= result.host && result.host <= result.host_end && result.host_end <= to }
+{
+    let short = if to - from > room { 431 } else { 1 };
+    let mut length = -2;
+    let mut close = false;
+    let mut stay = false;
+    let mut hosts = 0;
+    let mut host = from;
+    let mut host_end = from;
+    let mut waits = false;
+    let mut left = most;
+    let mut i = from;
+    while i < to && buffer_get(b, i) != 13
+        invariant { from <= i && i <= to }
+        invariant { length >= -2 && length < FAR }
+        invariant { from <= host }
+        invariant { host <= host_end }
+        invariant { host_end <= to }
+    {
+        let name = i;
+        let name_end = token_end(b, i, to);
+        if name_end >= to { return bad_fields(short, from); }
+        // This also refuses a line that goes on with the one before, and `Name : value`.
+        if name_end == name || buffer_get(b, name_end) != b':' { return bad_fields(400, from); }
+        let line_end = value_end(b, name_end + 1, to);
+        if line_end + 1 >= to {
+            return bad_fields(if line_end < to && buffer_get(b, line_end) != 13 { 400 } else { short }, from);
+        }
+        if buffer_get(b, line_end) != 13 || buffer_get(b, line_end + 1) != 10 { return bad_fields(400, from); }
+        let value = trimmed(b, name_end + 1, line_end);
+        let size = name_end - name;
+        if size == 14 && is_name(b, name, name_end, "content-length") {
+            if length != -2 { return bad_fields(400, from); }
+            length = number(b, value.from, value.to);
+            if length < 0 { return bad_fields(400, from); }
+        } else if size == 17 && is_name(b, name, name_end, "transfer-encoding") {
+            if length != -2 { return bad_fields(400, from); }
+            if !is_name(b, value.from, value.to, "chunked") { return bad_fields(501, from); }
+            length = -1;
+        } else if size == 10 && is_name(b, name, name_end, "connection") {
+            if has_word(b, value.from, value.to, "close") { close = true; }
+            if has_word(b, value.from, value.to, "keep-alive") { stay = true; }
+        } else if size == 4 && is_name(b, name, name_end, "host") {
+            if hosts > 0 || !is_host(b, value.from, value.to) { return bad_fields(400, from); }
+            hosts = 1;
+            host = value.from;
+            host_end = value.to;
+            assert(from <= host && host <= host_end && host_end <= to, "the host is in the head");
+        } else if size == 6 && is_name(b, name, name_end, "expect") {
+            if !is_name(b, value.from, value.to, "100-continue") { return bad_fields(417, from); }
+            waits = true;
+        }
+        if left <= 0 { return bad_fields(431, from); }
+        left -= 1;
+        i = line_end + 2;
+    }
+    if i + 1 >= to { return bad_fields(short, from); }
+    if buffer_get(b, i + 1) != 10 { return bad_fields(400, from); }
+    if i - from > room { return bad_fields(431, from); }
+    Fields { status: 0, end: i, length: length, close: close, stay: stay, hosts: hosts, host: host, host_end: host_end, waits: waits }
+}
+
+fn refuse(status: i64, at: i64) -> Head
+    ensures { result.start == at && result.method_end == at && result.path == at && result.path_end == at && result.target_end == at }
+    ensures { result.status == status && result.fields == at && result.fields_end == at && result.body == at && result.length == 0 }
+{
+    Head {
+        status: status, start: at, method_end: at, path: at, path_end: at, target_end: at, fields: at, fields_end: at, body: at,
+        length: 0, keep: false, newer: true, waits: false, escaped: false,
+    }
+}
+
+/// Where the path of a target starts, or `at` the target with a status for the answer.
+struct Start { status: i64, at: i64 }
+
+/// The start of the path in `from..to`, for a target such as `http://host/path`, or `from`.
+fn after_host(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result && result <= to }
+{
+    let mut skip = 7;
+    if from + 8 <= to && is_name(b, from, from + 8, "https://") { skip = 8; }
+    if from + skip > to || skip == 7 && !is_name(b, from, from + 7, "http://") { return from; }
+    let mut i = from + skip;
+    while i < to && buffer_get(b, i) != b'/' && buffer_get(b, i) != b'?'
+        invariant { from <= i && i <= to }
+    {
+        i += 1;
+    }
+    i
+}
+
+/// The start of the host in `from..to`, which `after_host` has found.
+fn host_start(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result && result <= to }
+{
+    if from + 8 <= to && buffer_get(b, from + 7) == b'/' { return from + 8; }
+    if from + 7 <= to { return from + 7; }
+    from
+}
+
+/// A target is mostly a path, but a proxy gets a URL, and `OPTIONS *` is about the server as
+/// a whole.
+fn path_start(b: &Buffer<u8>, start: i64, word: i64, target: i64, to: i64, line: i64) -> Start
+    requires { 0 <= start && start <= word && word < target && target <= to && to <= buffer_len(b) }
+    ensures { target <= result.at && result.at <= to }
+{
+    if target >= to || buffer_get(b, target) == b'/' { return Start { status: 0, at: target }; }
+    if buffer_get(b, target) == b'*' {
+        if is_text(b, start, word, "OPTIONS") || is_text(b, start, word, "PRI") { return Start { status: 0, at: target }; }
+        return Start { status: 400, at: target };
+    }
+    let mut i = target;
+    while i < to && buffer_get(b, i) > 32 && buffer_get(b, i) < 127
+        invariant { target <= i && i <= to }
+    {
+        i += 1;
+    }
+    if i - start > line { return Start { status: 414, at: target }; }
+    if i >= to { return Start { status: 1, at: target }; }
+    if buffer_get(b, i) != 32 { return Start { status: 400, at: target }; }
+    let path = after_host(b, target, i);
+    if path == target { return Start { status: 400, at: target }; }
+    Start { status: 0, at: path }
+}
+
+/// Whether `a..a_end` and `c..c_end` are the same host.
+fn same_host(b: &Buffer<u8>, a: i64, a_end: i64, c: i64, c_end: i64) -> bool
+    requires { 0 <= a && a <= a_end && a_end <= buffer_len(b) }
+    requires { 0 <= c && c <= c_end && c_end <= buffer_len(b) }
+{
+    if a_end - a != c_end - c { return false; }
+    for i in 0..a_end - a {
+        if small(buffer_get(b, a + i)) != small(buffer_get(b, c + i)) { return false; }
+    }
+    true
+}
+
+/// After an empty line, if there is one at `from`: some clients end a body with it.
+fn after_blank(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result && result <= to }
+{
+    if from + 2 <= to && buffer_get(b, from) == 13 && buffer_get(b, from + 1) == 10 { return from + 2; }
+    from
+}
+
+/// A request that says nothing about its body has none.
+fn request_length(n: i64) -> i64
+    ensures { result >= -1 }
+{
+    if n >= -1 { return n; }
+    0
+}
+
+/// Reads the head of the request that starts at `from`; the input goes on to `to`.
+fn read_head(b: &Buffer<u8>, from: i64, to: i64, limits: &Limits) -> Head
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result.start && result.start <= result.method_end && result.method_end <= result.path }
+    ensures { result.path <= result.path_end && result.path_end <= result.target_end && result.target_end <= result.fields }
+    ensures { result.fields <= result.fields_end && result.fields_end <= result.body && result.body <= to }
+    ensures { result.length >= -1 && result.length < FAR }
+{
+    let start = after_blank(b, from, to);
+    if start + 1 == to && buffer_get(b, start) == 13 && start == from { return refuse(1, from); }
+    let word = token_end(b, start, to);
+    if word >= to { return refuse(if to - start > limits.line { 414 } else { 1 }, from); }
+    if word == start || buffer_get(b, word) != 32 { return refuse(400, from); }
+    let target = word + 1;
+    let found = path_start(b, start, word, target, to, limits.line);
+    if found.status != 0 { return refuse(found.status, from); }
+    let path = found.at;
+    let mut i = path;
+    // The path, in which a `%` needs its two digits.
+    let mut escaped = false;
+    while i < to && buffer_get(b, i) > 32 && buffer_get(b, i) < 127 && buffer_get(b, i) != b'?' && buffer_get(b, i) != b'#'
+        invariant { path <= i && i <= to }
+    {
+        if buffer_get(b, i) == b'%' {
+            escaped = true;
+            if i + 2 < to {
+                let high = hex(buffer_get(b, i + 1));
+                let low = hex(buffer_get(b, i + 2));
+                if high < 0 || low < 0 || high + low == 0 { return refuse(400, from); }
+            }
+        }
+        i += 1;
+    }
+    let path_end = i;
+    while i < to && buffer_get(b, i) > 32 && buffer_get(b, i) < 127 && buffer_get(b, i) != b'#'
+        invariant { path_end <= i && i <= to }
+    {
+        i += 1;
+    }
+    let target_end = i;
+    if i - start > limits.line { return refuse(414, from); }
+    if i < to && buffer_get(b, i) != 32 || i == target && i < to { return refuse(400, from); }
+    if i + 11 > to { return refuse(1, from); }
+    if !is_text(b, i + 1, i + 6, "HTTP/") { return refuse(400, from); }
+    let major = buffer_get(b, i + 6);
+    let minor = buffer_get(b, i + 8);
+    if major < b'0' || major > b'9' || buffer_get(b, i + 7) != b'.' || minor < b'0' || minor > b'9' || buffer_get(b, i + 9) != 13 || buffer_get(b, i + 10) != 10 { return refuse(400, from); }
+    if major != b'1' || minor > b'1' { return refuse(505, from); }
+    let newer = minor == b'1';
+    let fields = i + 11;
+    let f = read_fields(b, fields, to, limits.fields, limits.head);
+    if f.status != 0 { return refuse(f.status, from); }
+    if f.end + 2 > to { return refuse(1, from); }
+    if newer && f.hosts == 0 { return refuse(400, from); }
+    // In a URL with a host, that one counts; two that differ are a trick.
+    if path > target {
+        let host = host_start(b, target, path);
+        if host == path || !is_host(b, host, path) || f.hosts > 0 && !same_host(b, host, path, f.host, f.host_end) { return refuse(400, from); }
+    }
+    if f.length == -1 && !newer { return refuse(400, from); }
+    let length = request_length(f.length);
+    if length > limits.body || length >= FAR { return refuse(413, from); }
+    Head {
+        status: 0, start: start, method_end: word, path: path, path_end: path_end, target_end: target_end, fields: fields,
+        fields_end: f.end, body: f.end + 2, length: length,
+        keep: !f.close && (newer || f.stay), newer: newer, waits: f.waits && newer, escaped: escaped,
+    }
+}
+
+fn no_answer(status: i64, at: i64) -> Answer
+    ensures { result.status == status && result.code == 0 && result.length == 0 }
+    ensures { result.fields == at && result.fields_end == at && result.body == at }
+{
+    Answer { status: status, code: 0, fields: at, fields_end: at, body: at, length: 0, keep: false }
+}
+
+/// Reads the head of an answer. `status` is 0 for a good one, 1 when there is more to come,
+/// and something else for what is none.
+fn read_answer(b: &Buffer<u8>, from: i64, to: i64, limits: &Limits) -> Answer
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result.fields && result.fields <= result.fields_end && result.fields_end <= result.body && result.body <= to }
+    ensures { result.length >= -2 && result.length < FAR && result.code >= 0 && result.code <= 999 }
+{
+    if from + 13 > to { return no_answer(1, from); }
+    if !is_text(b, from, from + 7, "HTTP/1.") || buffer_get(b, from + 8) != 32 { return no_answer(400, from); }
+    let minor = buffer_get(b, from + 7);
+    if minor != b'0' && minor != b'1' { return no_answer(505, from); }
+    let code = number(b, from + 9, from + 12);
+    if code < 100 || code > 999 { return no_answer(400, from); }
+    let line_end = value_end(b, from + 12, to);
+    if line_end - from > limits.head { return no_answer(431, from); }
+    if line_end + 1 >= to { return no_answer(1, from); }
+    if buffer_get(b, line_end) != 13 || buffer_get(b, line_end + 1) != 10 { return no_answer(400, from); }
+    if line_end > from + 12 && buffer_get(b, from + 12) != 32 { return no_answer(400, from); }
+    let fields = line_end + 2;
+    let f = read_fields(b, fields, to, limits.fields, limits.head);
+    if f.status != 0 { return no_answer(f.status, from); }
+    if f.end + 2 > to { return no_answer(1, from); }
+    Answer {
+        status: 0, code: code, fields: fields, fields_end: f.end, body: f.end + 2, length: f.length,
+        keep: !f.close && (minor == b'1' || f.stay) && f.length != -2,
+    }
+}
+
+fn no_chunk(status: i64, at: i64) -> Chunk
+    ensures { result.status == status && result.size == 0 && result.data == at }
+{
+    Chunk { status: status, size: 0, data: at }
+}
+
+/// The first place from `from` on that has no hexadecimal digit.
+fn hex_end(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result && result <= to }
+{
+    let mut i = from;
+    while i < to && hex(buffer_get(b, i)) >= 0 { i += 1; }
+    i
+}
+
+/// After `;name=value`, which nobody uses, if it is there.
+fn after_extension(b: &Buffer<u8>, from: i64, to: i64) -> i64
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result && result <= to }
+{
+    if from >= to || buffer_get(b, from) != b';' { return from; }
+    value_end(b, from, to)
+}
+
+/// Reads the line before the next chunk. At most 256 bytes, which are plenty for a number
+/// and for extensions that nobody uses.
+fn read_chunk(b: &Buffer<u8>, from: i64, to: i64) -> Chunk
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { from <= result.data && result.data <= to }
+    ensures { result.size >= 0 && result.size < FAR }
+{
+    let digits_end = hex_end(b, from, to);
+    let mut size = 0;
+    let mut k = from;
+    while k < digits_end
+        invariant { from <= k }
+        invariant { size >= 0 && size < FAR }
+    {
+        if size >= 10_000_000_000_000 { return no_chunk(413, from); }
+        size = size * 16 + max(hex(buffer_get(b, k)), 0);
+        k += 1;
+    }
+    let i = after_extension(b, digits_end, to);
+    if i - from > 256 || digits_end < to && digits_end == from { return no_chunk(400, from); }
+    if i >= to { return no_chunk(1, from); }
+    if buffer_get(b, i) != 13 { return no_chunk(400, from); }
+    if i + 1 >= to { return no_chunk(1, from); }
+    if buffer_get(b, i + 1) != 10 { return no_chunk(400, from); }
+    Chunk { status: 0, size: size, data: i + 2 }
+}
+
+/// The value of the header field `name` from `from` on. `to` is the end of the last line.
+fn find_field(b: &Buffer<u8>, from: i64, to: i64, name: str) -> Part
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { result.from == -1 || from <= result.from && result.from <= result.to && result.to <= to }
+{
+    let mut i = from;
+    while i < to
+        invariant { from <= i && i <= to }
+    {
+        let end = token_end(b, i, to);
+        let stop = value_end(b, end, to);
+        if end < stop && is_name(b, i, end, name) { return trimmed(b, end + 1, stop); }
+        if stop + 2 > to { return Part { from: -1, to: -1 }; }
+        i = stop + 2;
+    }
+    Part { from: -1, to: -1 }
+}
+
+/// The value that belongs to `key` in `from..to`, which has the form `a=1&b=2`, or
+/// `a=1; b=2` with another `mark` between them.
+fn find_pair(b: &Buffer<u8>, from: i64, to: i64, key: str, mark: u8) -> Part
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+    ensures { result.from == -1 || from <= result.from && result.from <= result.to && result.to <= to }
+{
+    let mut i = from;
+    while i < to
+        invariant { from <= i }
+    {
+        while i < to && buffer_get(b, i) == 32 { i += 1; }
+        let start = i;
+        while i < to && buffer_get(b, i) != b'=' && buffer_get(b, i) != mark { i += 1; }
+        let middle = i;
+        while i < to && buffer_get(b, i) != mark { i += 1; }
+        // Only the names in a query have escapes.
+        let same = if mark == b';' { is_text(b, start, middle, key) } else { is_key(b, start, middle, key) };
+        if same {
+            if middle < i { return Part { from: middle + 1, to: i }; }
+            return Part { from: i, to: i };
+        }
+        i += 1;
+    }
+    Part { from: -1, to: -1 }
+}
+
+/// What the byte at `i` stands for, in text where `%20` is a space and, in a query, `+` too.
+/// An escape without its digits stands for itself.
+fn unescaped(b: &Buffer<u8>, i: i64, to: i64) -> i64
+    requires { 0 <= i && i < to && to <= buffer_len(b) }
+    ensures { result >= 0 && result <= 511 }
+{
+    let c = buffer_get(b, i) as i64;
+    if c == 37 && i + 2 < to {
+        let high = hex(buffer_get(b, i + 1));
+        let low = hex(buffer_get(b, i + 2));
+        // Above 255: it took three bytes.
+        if high >= 0 && low >= 0 { return 256 + high * 16 + low; }
+    }
+    c
+}
+
+/// Whether `from..to` is `key` once escapes are read.
+fn is_key(b: &Buffer<u8>, from: i64, to: i64, key: str) -> bool
+    requires { 0 <= from && from <= to && to <= buffer_len(b) }
+{
+    let mut i = from;
+    let mut k = 0;
+    while k < str_len(key)
+        invariant { from <= i && k >= 0 }
+    {
+        if i >= to { return false; }
+        let c = unescaped(b, i, to);
+        let plain = if c == b'+' as i64 { 32 } else { c & 255 };
+        if plain != str_byte(key, k) as i64 && c != str_byte(key, k) as i64 { return false; }
+        i += if c > 255 { 3 } else { 1 };
+        k += 1;
+    }
+    i >= to
+}
+
+/// Which bytes of `size` somebody wants: `from..to` with status 206. With 200 it is all of
+/// them, since what was asked for is no single range, and with 416 there are none there.
+struct Range { status: i64, from: i64, to: i64 }
+
+/// Reads `bytes=0-499`, `bytes=500-` or `bytes=-500`, the last 500.
+fn read_range(b: &Buffer<u8>, from: i64, to: i64, size: i64) -> Range
+    requires { 0 <= from && from <= to && to <= buffer_len(b) && size >= 0 && size < FAR }
+    ensures { 0 <= result.from && result.from <= result.to && result.to <= size }
+{
+    let all = Range { status: 200, from: 0, to: size };
+    if from + 7 > to || !is_name(b, from, from + 6, "bytes=") { return all; }
+    let start = from + 6;
+    let mut dash = start;
+    while dash < to && buffer_get(b, dash) != b'-' { dash += 1; }
+    if dash >= to { return all; }
+    let first = number(b, start, dash);
+    let last = number(b, dash + 1, to);
+    if first < 0 && start < dash || last < 0 && dash + 1 < to || first < 0 && last < 0 { return all; }
+    if first < 0 {
+        if last <= 0 || size == 0 { return Range { status: 416, from: 0, to: 0 }; }
+        if last >= size { return Range { status: 206, from: 0, to: size }; }
+        return Range { status: 206, from: size - last, to: size };
+    }
+    if last >= 0 && last < first { return all; }
+    if first >= size { return Range { status: 416, from: 0, to: 0 }; }
+    if last < first { return Range { status: 206, from: first, to: size }; }
+    if last >= size { return Range { status: 206, from: first, to: size }; }
+    Range { status: 206, from: first, to: last + 1 }
+}

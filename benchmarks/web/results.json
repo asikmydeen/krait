@@ -1,0 +1,408 @@
+[
+ {
+  "machine": "Apple M5 Pro, macOS 27.3, 18 cores",
+  "rounds": 3,
+  "seconds": 2.0,
+  "servers": {
+   "krait": "krait 0.1.4",
+   "hyper": "hyper 1.13.1, tokio 1.55.0, rustls 0.23.49",
+   "node": "node 24.22.2",
+   "bun": "bun 1.4.2"
+  },
+  "cases": {
+   "plaintext": {
+    "krait": {
+     "per_second": 95163,
+     "p50_us": 647,
+     "p99_us": 1067,
+     "load_cpu": 0.74,
+     "cpu_us": 10.3
+    },
+    "hyper": {
+     "per_second": 102222,
+     "p50_us": 624,
+     "p99_us": 869,
+     "load_cpu": 0.73,
+     "cpu_us": 9.75
+    },
+    "node": {
+     "per_second": 79929,
+     "p50_us": 777,
+     "p99_us": 1572,
+     "load_cpu": 0.58,
+     "cpu_us": 13.31
+    },
+    "bun": {
+     "per_second": 92073,
+     "p50_us": 668,
+     "p99_us": 1370,
+     "load_cpu": 0.67,
+     "cpu_us": 11.05
+    }
+   },
+   "json": {
+    "krait": {
+     "per_second": 105521,
+     "p50_us": 589,
+     "p99_us": 773,
+     "load_cpu": 0.72,
+     "cpu_us": 9.49
+    },
+    "hyper": {
+     "per_second": 106325,
+     "p50_us": 585,
+     "p99_us": 768,
+     "load_cpu": 0.73,
+     "cpu_us": 9.39
+    },
+    "node": {
+     "per_second": 82389,
+     "p50_us": 730,
+     "p99_us": 1533,
+     "load_cpu": 0.57,
+     "cpu_us": 12.93
+    },
+    "bun": {
+     "per_second": 96420,
+     "p50_us": 626,
+     "p99_us": 1282,
+     "load_cpu": 0.66,
+     "cpu_us": 10.58
+    }
+   },
+   "pipelined": {
+    "krait": {
+     "per_second": 1147208,
+     "p50_us": 870,
+     "p99_us": 1167,
+     "load_cpu": 0.51,
+     "cpu_us": 0.87
+    },
+    "hyper": {
+     "per_second": 1236983,
+     "p50_us": 812,
+     "p99_us": 1022,
+     "load_cpu": 0.54,
+     "cpu_us": 0.81
+    },
+    "node": {
+     "per_second": 100347,
+     "p50_us": 9875,
+     "p99_us": 19530,
+     "load_cpu": 0.19,
+     "cpu_us": 10.7
+    },
+    "bun": {
+     "per_second": 8976,
+     "p50_us": 110787,
+     "p99_us": 119247,
+     "load_cpu": 0.19,
+     "cpu_us": 112.49
+    }
+   },
+   "tls": {
+    "krait": {
+     "per_second": 99437,
+     "p50_us": 635,
+     "p99_us": 858,
+     "load_cpu": 0.74,
+     "cpu_us": 10.13
+    },
+    "hyper": {
+     "per_second": 100428,
+     "p50_us": 625,
+     "p99_us": 936,
+     "load_cpu": 0.74,
+     "cpu_us": 10.09
+    },
+    "node": {
+     "per_second": 74578,
+     "p50_us": 826,
+     "p99_us": 1237,
+     "load_cpu": 0.55,
+     "cpu_us": 14.48
+    },
+    "bun": {
+     "per_second": 92211,
+     "p50_us": 666,
+     "p99_us": 1387,
+     "load_cpu": 0.7,
+     "cpu_us": 11.15
+    }
+   },
+   "cores": {
+    "krait": {
+     "per_second": 158871,
+     "p50_us": 1599,
+     "p99_us": 1901,
+     "load_cpu": 0.58
+    },
+    "hyper": {
+     "per_second": 163697,
+     "p50_us": 1530,
+     "p99_us": 2847,
+     "load_cpu": 0.65
+    },
+    "node": {
+     "per_second": 160456,
+     "p50_us": 1453,
+     "p99_us": 7382,
+     "load_cpu": 0.59
+    },
+    "bun": {
+     "per_second": 84111,
+     "p50_us": 2983,
+     "p99_us": 4351,
+     "load_cpu": 0.16
+    }
+   },
+   "tls_cores": {
+    "krait": {
+     "per_second": 155912,
+     "p50_us": 1633,
+     "p99_us": 2376,
+     "load_cpu": 0.61
+    },
+    "hyper": {
+     "per_second": 161314,
+     "p50_us": 1564,
+     "p99_us": 2904,
+     "load_cpu": 0.67
+    },
+    "node": {
+     "per_second": 157754,
+     "p50_us": 1258,
+     "p99_us": 9617,
+     "load_cpu": 0.61
+    },
+    "bun": {
+     "per_second": 85827,
+     "p50_us": 2947,
+     "p99_us": 3794,
+     "load_cpu": 0.16
+    }
+   },
+   "idle": {
+    "krait": {
+     "bytes_each": 18226,
+     "answer_us": 61
+    },
+    "hyper": {
+     "bytes_each": 21896,
+     "answer_us": 64
+    },
+    "node": {
+     "bytes_each": 18763,
+     "answer_us": 72
+    },
+    "bun": {
+     "bytes_each": 1275,
+     "answer_us": 57
+    }
+   }
+  }
+ },
+ {
+  "machine": "Linux 6.18 on arm64, a virtual machine with 9 of these cores (finch)",
+  "rounds": 3,
+  "seconds": 2.0,
+  "servers": {
+   "krait": "krait 0.1.4",
+   "hyper": "hyper 1.13.1, tokio 1.55.0, rustls 0.23.49",
+   "node": "node 24.24.0",
+   "bun": "bun 1.5.0"
+  },
+  "cases": {
+   "plaintext": {
+    "krait": {
+     "per_second": 355881,
+     "p50_us": 175,
+     "p99_us": 236,
+     "load_cpu": 0.53,
+     "cpu_us": 2.81
+    },
+    "hyper": {
+     "per_second": 362417,
+     "p50_us": 171,
+     "p99_us": 253,
+     "load_cpu": 0.56,
+     "cpu_us": 2.76
+    },
+    "node": {
+     "per_second": 119878,
+     "p50_us": 510,
+     "p99_us": 1023,
+     "load_cpu": 0.29,
+     "cpu_us": 8.91
+    },
+    "bun": {
+     "per_second": 285702,
+     "p50_us": 207,
+     "p99_us": 488,
+     "load_cpu": 0.46,
+     "cpu_us": 3.57
+    }
+   },
+   "json": {
+    "krait": {
+     "per_second": 336452,
+     "p50_us": 186,
+     "p99_us": 242,
+     "load_cpu": 0.49,
+     "cpu_us": 2.97
+    },
+    "hyper": {
+     "per_second": 363012,
+     "p50_us": 171,
+     "p99_us": 267,
+     "load_cpu": 0.56,
+     "cpu_us": 2.76
+    },
+    "node": {
+     "per_second": 118314,
+     "p50_us": 516,
+     "p99_us": 1021,
+     "load_cpu": 0.28,
+     "cpu_us": 9.03
+    },
+    "bun": {
+     "per_second": 265559,
+     "p50_us": 224,
+     "p99_us": 523,
+     "load_cpu": 0.45,
+     "cpu_us": 3.86
+    }
+   },
+   "pipelined": {
+    "krait": {
+     "per_second": 1602876,
+     "p50_us": 636,
+     "p99_us": 814,
+     "load_cpu": 0.25,
+     "cpu_us": 0.62
+    },
+    "hyper": {
+     "per_second": 1953887,
+     "p50_us": 520,
+     "p99_us": 660,
+     "load_cpu": 0.27,
+     "cpu_us": 0.51
+    },
+    "node": {
+     "per_second": 212926,
+     "p50_us": 4728,
+     "p99_us": 7781,
+     "load_cpu": 0.17,
+     "cpu_us": 5.08
+    },
+    "bun": {
+     "per_second": 309250,
+     "p50_us": 3253,
+     "p99_us": 4498,
+     "load_cpu": 0.24,
+     "cpu_us": 3.32
+    }
+   },
+   "tls": {
+    "krait": {
+     "per_second": 254455,
+     "p50_us": 246,
+     "p99_us": 351,
+     "load_cpu": 0.56,
+     "cpu_us": 3.98
+    },
+    "hyper": {
+     "per_second": 301237,
+     "p50_us": 209,
+     "p99_us": 270,
+     "load_cpu": 0.66,
+     "cpu_us": 3.38
+    },
+    "node": {
+     "per_second": 90773,
+     "p50_us": 675,
+     "p99_us": 979,
+     "load_cpu": 0.32,
+     "cpu_us": 12.03
+    },
+    "bun": {
+     "per_second": 224720,
+     "p50_us": 260,
+     "p99_us": 626,
+     "load_cpu": 0.54,
+     "cpu_us": 4.55
+    }
+   },
+   "cores": {
+    "krait": {
+     "per_second": 983166,
+     "p50_us": 163,
+     "p99_us": 1386,
+     "load_cpu": 0.88
+    },
+    "hyper": {
+     "per_second": 787265,
+     "p50_us": 287,
+     "p99_us": 1145,
+     "load_cpu": 0.82
+    },
+    "node": {
+     "per_second": 685599,
+     "p50_us": 182,
+     "p99_us": 2655,
+     "load_cpu": 0.55
+    },
+    "bun": {
+     "per_second": 961416,
+     "p50_us": 153,
+     "p99_us": 2091,
+     "load_cpu": 0.8
+    }
+   },
+   "tls_cores": {
+    "krait": {
+     "per_second": 790241,
+     "p50_us": 217,
+     "p99_us": 1963,
+     "load_cpu": 0.91
+    },
+    "hyper": {
+     "per_second": 608108,
+     "p50_us": 380,
+     "p99_us": 1538,
+     "load_cpu": 0.88
+    },
+    "node": {
+     "per_second": 482025,
+     "p50_us": 261,
+     "p99_us": 3770,
+     "load_cpu": 0.56
+    },
+    "bun": {
+     "per_second": 700555,
+     "p50_us": 245,
+     "p99_us": 2570,
+     "load_cpu": 0.86
+    }
+   },
+   "idle": {
+    "krait": {
+     "bytes_each": 9959,
+     "answer_us": 39
+    },
+    "hyper": {
+     "bytes_each": 13092,
+     "answer_us": 108
+    },
+    "node": {
+     "bytes_each": 14169,
+     "answer_us": 108
+    },
+    "bun": {
+     "bytes_each": 1165,
+     "answer_us": 105
+    }
+   }
+  }
+ }
+]

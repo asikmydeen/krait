@@ -495,7 +495,11 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         gpu_family: HashSet::new(),
         has_tasks: called.contains("task_start")
             || called.contains("task_attempt")
-            || program.items.iter().any(|i| matches!(i, Item::Fn(f) if f.c_symbol.as_deref().is_some_and(in_runtime) && called.contains(f.name.as_str()))),
+            || program.items.iter().any(|i| match i {
+                Item::Fn(f) => f.c_symbol.as_deref().is_some_and(in_runtime) && called.contains(f.name.as_str()),
+                Item::Struct(s) => s.opaque.as_ref().is_some_and(|c| in_runtime(&c.drop)),
+                _ => false,
+            }),
         failure: None,
         guests: &program.guests,
         used_guests: Vec::new(),
@@ -620,6 +624,16 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     if gen.has_tasks {
         out.push_str("#define KRAIT_TASKS 1\n");
         out.push_str(TASKS);
+        out.push('\n');
+    }
+    let mentions = |name: &str| [&gen.protos, &gen.closures, &gen.workers, &gen.bodies].iter().any(|c| c.contains(name));
+    let tls = mentions("krait_tls_");
+    if tls || mentions("krait_net_") {
+        out.push_str(NET);
+        out.push('\n');
+    }
+    if tls {
+        out.push_str(TLS);
         out.push('\n');
     }
     out.push_str(&gen.foreign_runtime());
@@ -2367,13 +2381,16 @@ fn abi_ctype(t: &Type) -> String {
 }
 
 const TASKS: &str = include_str!("../runtime/task.c");
+const NET: &str = include_str!("../runtime/net.c");
+const TLS: &str = include_str!("../runtime/tls.c");
 
 /// `c` without the parts of the runtime of which `audit` knows what they do.
 pub fn without_runtimes(c: &str) -> String {
-    [TASKS, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
+    [TASKS, NET, TLS, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
 }
 
-/// Whether a C function comes with the runtime, in the file that calls it.
+/// Whether a C function comes with the runtime, in the file that calls it. Such a function
+/// can also take a `str` or a `&mut String`, and return a `String`.
 pub fn in_runtime(symbol: &str) -> bool {
     ["krait_task_", "krait_net_", "krait_tls_"].iter().any(|p| symbol.starts_with(p))
 }
@@ -2516,7 +2533,7 @@ impl<'a> CGen<'a> {
                 "str_new" | "str_from" | "str_push" | "str_concat" | "str_slice" | "str_upper" | "str_lower"
                 | "str_trim" | "int_to_str" | "float_to_str" | "float_shortest" => Type::String,
                 "cstr_from" | "cstr_from_string" => Type::CStr,
-                "null_ptr" | "ptr_offset" | "ptr_read_ptr" => Type::Ptr,
+                "null_ptr" | "ptr_offset" | "ptr_read_ptr" | "buffer_ptr" => Type::Ptr,
                 "ptr_read_i64" => Type::I64,
                 "ptr_read_str" => Type::Str,
                 "ptr_is_null" => Type::Bool,
@@ -3395,8 +3412,15 @@ impl<'a> CGen<'a> {
         match &e.kind {
             ExprKind::Value(_) | ExprKind::CallValue(..) => return true,
             ExprKind::MethodCall(base, m, args) => {
+                let of = match self.type_of(base) {
+                    Type::Named(n) => n,
+                    t => t.to_string(),
+                };
                 let suffix = format!("::{}", m);
-                if self.checked.may_change_self(m) || self.impure.iter().any(|f| f.ends_with(&suffix)) || shares(base) || args.iter().any(shares) {
+                let exact = format!("{}{}", of, suffix);
+                let impure = if self.checked.fns.contains_key(&exact) { self.impure.contains(&exact) } else { self.impure.iter().any(|f| f.ends_with(&suffix)) };
+                let steady = self.checked.steady.contains(&(&**base as *const Expr as usize));
+                if !steady && self.checked.may_change_self(m) || impure || shares(base) || args.iter().any(shares) {
                     return true;
                 }
             }
@@ -3608,9 +3632,11 @@ impl<'a> CGen<'a> {
         if !spill || !self.hoist_enabled || self.hoist_stack.is_empty() {
             return Ok(code);
         }
-        let t = match self.type_of(e) {
-            Type::IntLit => Type::I64,
-            t => t,
+        let t = match (self.type_of(e), expected) {
+            (Type::IntLit, _) => Type::I64,
+            // `buffer_empty()` alone does not say of what.
+            (Type::App(_, ts), Some(t)) if ts.contains(&Type::Never) => t.clone(),
+            (t, _) => t,
         };
         if !self.owns(&t) {
             self.hoist_named(&t, code)
@@ -3913,6 +3939,16 @@ impl<'a> CGen<'a> {
                 } else {
                     self.fit(c, ty, e.span)
                 }
+            }
+            ExprKind::Cast(inner, Type::Named(n)) if matches!(self.type_of(inner), Type::Fn(..)) => {
+                let ft = self.type_of(inner);
+                let (f, ct) = (self.owned_expr(inner, &ft)?, self.reg.ctype(&ft));
+                format!("({{ {ct} __f = {f}; {}(krait_net_function_new((void (*)(void))__f.f, __f.env, __f.drop)); }})", self.taken_fn(n))
+            }
+            ExprKind::Cast(inner, ft @ Type::Fn(..)) => {
+                let from = self.type_of(inner);
+                let (kept, ct) = (self.borrowed_expr(inner, Some(&from))?, self.reg.ctype(ft));
+                format!("({{ krait_net_function* __k = (krait_net_function*)krait_net_function_get(({kept}).p); ({ct}){{ (__typeof__((({ct}*)0)->f))__k->f, __k->env, __k->drop }}; }})")
             }
             ExprKind::Cast(inner, ty) if matches!(ty, Type::Foreign(_)) || matches!(self.type_of(inner), Type::Foreign(_)) => {
                 return self.object_cast(e, inner, ty)?.ok_or_else(|| "internal: no object to convert".to_string());
@@ -4267,20 +4303,14 @@ impl<'a> CGen<'a> {
                 let bt = self.type_of(&args[0]);
                 let elem = self.buffer_elem_of(&bt).ok_or_else(|| "buffer_len expects a Buffer".to_string())?;
                 let m = self.buffer_helpers(&elem);
-                let code = match &args[0].kind {
-                    ExprKind::Borrow(place, _) => self.lvalue(place)?,
-                    _ => self.expr(&args[0], Some(&bt))?,
-                };
+                let code = self.read_buffer(&args[0], &bt)?;
                 Ok(format!("krait_buf_len_{}({})", m, code))
             }
             "buffer_get" => {
                 let bt = self.type_of(&args[0]);
                 let elem = self.buffer_elem_of(&bt).ok_or_else(|| "buffer_get expects a Buffer".to_string())?;
                 let m = self.buffer_helpers(&elem);
-                let code = match &args[0].kind {
-                    ExprKind::Borrow(place, _) => self.lvalue(place)?,
-                    _ => self.expr(&args[0], Some(&bt))?,
-                };
+                let code = self.read_buffer(&args[0], &bt)?;
                 let code = self.kept_buffer(&args[0], &elem, code)?;
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 if inside {
@@ -4743,6 +4773,11 @@ impl<'a> CGen<'a> {
                 };
                 Ok(format!("{}({}).p", if *mutable { "&" } else { "" }, value))
             }
+            Type::Str => self.expr_str(a),
+            Type::Ref(inner, true) if **inner == Type::String => match self.ref_arg_code(pt, a)? {
+                Some(code) => Ok(code),
+                None => self.expr(a, Some(pt)),
+            },
             Type::Ptr => self.expr(a, Some(&Type::Ptr)),
             Type::Fn(params, ret) => {
                 let ft = pt.clone();
@@ -7058,6 +7093,16 @@ impl<'a> CGen<'a> {
             return self.hoist_named(&t, code);
         }
         Ok(self.coerce(code, &t, &want))
+    }
+
+    /// A buffer that a builtin only reads. One that no place holds, such as a buffer out of
+    /// another buffer, is given back after the statement.
+    fn read_buffer(&mut self, e: &'a Expr, t: &Type) -> Result<String, String> {
+        match &e.kind {
+            ExprKind::Borrow(place, _) => self.lvalue(place),
+            _ if self.is_place_read(e) => self.expr(e, Some(t)),
+            _ => self.borrowed_expr(e, Some(t)),
+        }
     }
 
     /// `code` for the buffer `e`, or a handle of its own when a later argument may put

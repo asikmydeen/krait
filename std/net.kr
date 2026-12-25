@@ -1,0 +1,173 @@
+// Connections: TCP over IPv4 and IPv6, and Unix sockets. While one waits, other tasks go on.
+//
+//   let listener = std::net::listen("127.0.0.1:8080")?;
+//   loop {
+//       let stream = listener.accept()?;
+//       async { stream.write(stream.read(4096)?) };
+//   }
+//
+// An address is `127.0.0.1:8080`, `[::1]:8080`, `example.com:80` or `unix:/path`. Listen on
+// `127.0.0.1` for programs on this machine, and on `0.0.0.0` only for everybody who can
+// reach it. Errors are text with the address and the reason.
+
+use std::result::Result;
+
+extern type Socket { clone: krait_net_share, drop: krait_net_free }
+
+extern fn krait_net_why() -> String;
+extern fn krait_net_went_well() -> bool;
+extern fn krait_net_listen(address: str, apart: bool) -> Socket;
+extern fn krait_net_connect(address: str, ms: i64) -> Socket;
+extern fn krait_net_accept(listener: &Socket) -> Socket;
+extern fn krait_net_failed(s: &Socket) -> bool;
+extern fn krait_net_is_open(s: &Socket) -> bool;
+extern fn krait_net_port(s: &Socket) -> i64;
+extern fn krait_net_peer(s: &Socket) -> String;
+extern fn krait_net_patience(s: &Socket, read_ms: i64, write_ms: i64);
+extern fn krait_net_deadline(s: &Socket, ms: i64);
+extern fn krait_net_read(s: &Socket, to: Ptr, most: i64) -> i64;
+extern fn krait_net_take(s: &Socket, most: i64) -> String;
+extern fn krait_net_write(s: &Socket, text: str, more: str) -> bool;
+extern fn krait_net_view(bytes: Ptr, from: i64, to: i64) -> str;
+extern fn krait_net_shutdown(s: &Socket);
+extern fn krait_net_close(s: &Socket);
+
+/// How long `connect` tries, in milliseconds.
+const CONNECT_MS: i64 = 30_000;
+
+/// Where connections come in. The last copy that goes closes it.
+struct Listener {
+    socket: Socket,
+}
+
+/// One connection, encrypted or not. A copy made with `clone` is the same one, and the last
+/// one that goes closes it. One task can read while another writes.
+struct Stream {
+    socket: Socket,
+}
+
+/// Waits for connections at an address. With port 0 the system picks one that is free, and
+/// `port()` tells which.
+fn listen(address: str) -> Result<Listener, String> {
+    let socket = krait_net_listen(address, false);
+    if krait_net_failed(&socket) {
+        return Result::Err(krait_net_why());
+    }
+    Result::Ok(Listener { socket: socket })
+}
+
+/// Connects to an address, and tries all that a name stands for. Gives up after 30 seconds.
+fn connect(address: str) -> Result<Stream, String> {
+    connect_within(address, CONNECT_MS)
+}
+
+/// The same with another limit. It does not count what looking up a name takes.
+fn connect_within(address: str, ms: i64) -> Result<Stream, String> {
+    let socket = krait_net_connect(address, ms);
+    if krait_net_failed(&socket) {
+        return Result::Err(krait_net_why());
+    }
+    Result::Ok(Stream { socket: socket })
+}
+
+impl Listener {
+    fn clone(&self) -> Listener {
+        Listener { socket: self.socket }
+    }
+
+    /// The number of the port, 0 for a Unix socket.
+    fn port(&self) -> i64 {
+        krait_net_port(&self.socket)
+    }
+
+    /// The next connection. An error is about this program, such as too many open files, and
+    /// not about a client.
+    fn accept(&self) -> Result<Stream, String> {
+        let socket = krait_net_accept(&self.socket);
+        if krait_net_failed(&socket) {
+            return Result::Err(krait_net_why());
+        }
+        Result::Ok(Stream { socket: socket })
+    }
+
+    /// Ends it now, whoever has a copy. A task that waits in `accept` gets an error.
+    fn close(&self) {
+        krait_net_close(&self.socket);
+    }
+}
+
+impl Stream {
+    fn clone(&self) -> Stream {
+        Stream { socket: self.socket }
+    }
+
+    /// Waits for something to read and gives it, at most `most` bytes and at most 65,536. An
+    /// empty text means that the other side has ended the connection. The text is what was
+    /// sent, which need not be UTF-8, and can end within a character.
+    fn read(&self, most: i64) -> Result<String, String> {
+        assert(most > 0, "`read` needs room for one byte at least");
+        let text = krait_net_take(&self.socket, most);
+        if !krait_net_went_well() {
+            return Result::Err(krait_net_why());
+        }
+        Result::Ok(text)
+    }
+
+    /// The same into a buffer, at `from` and without a copy: how many bytes it was, 0 at the
+    /// end.
+    fn read_into(&self, to: &Buffer<u8>, from: i64, most: i64) -> Result<i64, String> {
+        assert(from >= 0 && most > 0 && from <= buffer_len(to) - most, "`read_into` needs that room in the buffer");
+        let n = krait_net_read(&self.socket, ptr_offset(buffer_ptr(to), from), most);
+        if n < 0 {
+            return Result::Err(krait_net_why());
+        }
+        Result::Ok(n)
+    }
+
+    /// Sends all of a text. After an error nobody knows how much has arrived, so nothing more
+    /// can be sent.
+    fn write(&self, text: str) -> Result<(), String> {
+        if !krait_net_write(&self.socket, text, "") {
+            return Result::Err(krait_net_why());
+        }
+        Result::Ok(())
+    }
+
+    /// Sends the bytes `from..to` of a buffer.
+    fn write_from(&self, bytes: &Buffer<u8>, from: i64, to: i64) -> Result<(), String> {
+        assert(0 <= from && from <= to && to <= buffer_len(bytes), "`write_from` needs a part of the buffer");
+        self.write(krait_net_view(buffer_ptr(bytes), from, to))
+    }
+
+    /// How long each read and each write may wait before it is an error. Negative: for ever,
+    /// which is the default.
+    fn set_timeout(&self, ms: i64) {
+        krait_net_patience(&self.socket, ms, ms);
+    }
+
+    /// The time from now on after which every read and write is an error, however much came
+    /// until then. Negative: no such time.
+    fn set_deadline(&self, ms: i64) {
+        krait_net_deadline(&self.socket, ms);
+    }
+
+    /// The address of the other side.
+    fn peer(&self) -> String {
+        krait_net_peer(&self.socket)
+    }
+
+    /// Says that nothing more will be sent. The other side reads the end, and can still
+    /// answer.
+    fn shutdown(&self) {
+        krait_net_shutdown(&self.socket);
+    }
+
+    /// Ends the connection now, whoever has a copy.
+    fn close(&self) {
+        krait_net_close(&self.socket);
+    }
+
+    fn is_open(&self) -> bool {
+        krait_net_is_open(&self.socket)
+    }
+}

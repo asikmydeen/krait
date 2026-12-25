@@ -1,0 +1,169 @@
+// The clients that `tests/net_test.py` starts: `client WHAT ARGUMENTS [name=value ...]`.
+mod std;
+use std::http::Client;
+use std::http::Reply;
+use std::http::Writer;
+use std::net::Stream;
+use std::result::Maybe;
+use std::result::Result;
+
+fn option(name: str) -> String {
+    for i in 1..arg_count() {
+        let a = str_from(arg(i));
+        if a.starts_with(name) && a.slice(str_len(name), a.len()).starts_with("=") {
+            return a.slice(str_len(name) + 1, a.len());
+        }
+    }
+    str_new()
+}
+
+fn show(r: Result<Reply, String>) {
+    match r {
+        Result::Ok(x) => {
+            println("status", x.status(), x.url());
+            for h in x.headers() { println("header", h.0, "=", h.1); }
+            println("length", x.body().len());
+            println(x.body());
+        }
+        Result::Err(e) => println("error", e),
+    }
+}
+
+fn trusting() -> Result<Client, String> {
+    let mut c = Client::new();
+    if option("ca").len() > 0 {
+        let t = std::tls::Client::new()?;
+        t.add_ca(option("ca"))?;
+        c.tls(t);
+    }
+    if option("trust") == "all" {
+        let t = std::tls::Client::new()?;
+        t.danger_accept_any_certificate();
+        c.tls(t);
+    }
+    Result::Ok(c)
+}
+
+/// One request, with a body and header fields from options.
+fn ask(method: str, url: str) -> Result<(), String> {
+    let c = trusting()?;
+    let mut r = std::http::request(method, url);
+    if option("timeout").len() > 0 { r = r.timeout(option("timeout").to_int()); }
+    if option("follow").len() > 0 { r = r.follow(option("follow").to_int()); }
+    if option("most").len() > 0 { r = r.max_body(option("most").to_int()); }
+    if option("header").len() > 0 { r = r.with_header(option("header"), option("value")); }
+    if option("body").len() > 0 { r = r.with_body(option("body")); }
+    if option("repeat").len() > 0 { r = r.with_body(str_from("0123456789abcdef").repeat(option("repeat").to_int())); }
+    show(c.send(r));
+    Result::Ok(())
+}
+
+/// Several requests one after the other with one client.
+fn again(url: str, n: i64) -> Result<(), String> {
+    let c = trusting()?;
+    for i in 0..n {
+        match c.get(url) {
+            Result::Ok(r) => println("status", r.status(), r.body()),
+            Result::Err(e) => println("error", e),
+        }
+        if option("sleep").len() > 0 { sleep_ms(option("sleep").to_int()); }
+    }
+    match c.post(url, "text") { Result::Ok(r) => println("status", r.status(), r.body()), Result::Err(e) => println("error", e) }
+    Result::Ok(())
+}
+
+/// Many requests at the same time.
+fn together(url: str, n: i64) -> Result<(), String> {
+    let c = trusting()?;
+    let mut tasks = std::vec::Vec::new();
+    for i in 0..n {
+        let mine = c.clone();
+        let to = str_from(url);
+        tasks.push(async -> bool {
+            match mine.get(to) { Result::Ok(r) => r.is_ok(), Result::Err(e) => { println(e); false } }
+        });
+    }
+    let mut good = 0;
+    for t in tasks { if t.await { good += 1; } }
+    println("good", good);
+    Result::Ok(())
+}
+
+fn upload(url: str, n: i64) {
+    show(std::http::request("POST", url).with_stream(|w: &Writer| {
+        for i in 0..n { if let Result::Err(e) = w.write(format("piece {}\n", [int_to_str(i)])) { return; } }
+    }).send());
+}
+
+/// Reads a body piece by piece, and shows how many came.
+fn download(url: str) -> Result<(), String> {
+    let c = trusting()?;
+    let mut r = c.open(std::http::request("GET", url))?;
+    let mut n = 0;
+    let mut pieces = 0;
+    loop {
+        let t = r.read()?;
+        if t.len() == 0 { break; }
+        n += t.len();
+        pieces += 1;
+    }
+    println("status", r.status(), "length", n, "pieces", if pieces > 1 { "several" } else { "one" });
+    Result::Ok(())
+}
+
+/// Talks TLS without HTTP: sends a line and shows what comes back.
+fn secure(address: str) -> Result<(), String> {
+    let c = std::tls::Client::new()?;
+    if option("ca").len() > 0 { c.add_ca(option("ca"))?; }
+    let s = c.connect(address)?;
+    s.write("hello\n")?;
+    println(std::tls::version(&s), str_trim(s.read(100)?));
+    let part = str_from("0123456789abcdef").repeat(4096);
+    let up = s.clone();
+    let writer = async { for i in 0..64 { up.write(part); } };
+    let mut n = 0;
+    while n < 64 * 65536 {
+        let t = s.read(65536)?;
+        if t.len() == 0 { break; }
+        n += t.len();
+    }
+    println("back", n);
+    s.close();
+    Result::Ok(())
+}
+
+/// Sends back what comes over TLS.
+fn secure_echo() -> Result<(), String> {
+    let config = std::tls::Server::new(option("cert"), option("key"))?;
+    let l = std::net::listen("127.0.0.1:0")?;
+    println("port", l.port());
+    loop {
+        let raw = l.accept()?;
+        let mine = config.clone();
+        let one = async {
+            raw.set_deadline(5000);
+            match mine.start(raw) {
+                Result::Ok(s) => {
+                    while let Result::Ok(t) = s.read(65536) {
+                        if t.len() == 0 { break; }
+                        s.write(t);
+                    }
+                }
+                Result::Err(e) => println("refused", e),
+            }
+        };
+    }
+}
+
+fn main() -> Result<(), String> {
+    match arg(1) {
+        "ask" => ask(arg(2), arg(3)),
+        "again" => again(arg(2), arg(3).to_int()),
+        "together" => together(arg(2), arg(3).to_int()),
+        "upload" => { upload(arg(2), arg(3).to_int()); Result::Ok(()) }
+        "download" => download(arg(2)),
+        "secure" => secure(arg(2)),
+        "secure-echo" => secure_echo(),
+        _ => Result::Err(str_from("ask, again, together, upload, download, secure or secure-echo")),
+    }
+}

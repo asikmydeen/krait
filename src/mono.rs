@@ -52,6 +52,8 @@ pub struct TraitRegistry {
     pub decided: std::cell::RefCell<HashMap<(String, Span), Span>>,
     /// Method calls (by address) that are calls of a string builtin.
     pub string_methods: std::cell::RefCell<HashMap<usize, &'static str>>,
+    /// Another check follows, so this one proves nothing.
+    pub draft: bool,
 }
 
 #[derive(Clone)]

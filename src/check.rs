@@ -2,7 +2,7 @@
 
 use crate::ast::*;
 use crate::range::LocalTypes;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod foreign;
 mod names;
@@ -52,6 +52,8 @@ pub struct Checked {
     /// Index expressions of a `Vec`: their elements are in storage that copies
     /// of the `Vec` share.
     pub vec_reads: std::collections::HashSet<usize>,
+    /// The receivers of method calls that leave them as they are.
+    pub steady: HashSet<usize>,
     /// Variables, by address of the expression, whose value goes elsewhere
     /// here: nothing reads them until they get a new one.
     pub moves: std::collections::HashSet<usize>,
@@ -100,12 +102,12 @@ impl Checked {
 
     /// Variables evaluating `e` can write.
     pub fn writes(&self, e: &Expr, out: &mut Vec<String>) {
-        self.writes_in(e, &mut Vec::new(), out);
+        self.writes_in(e, &self.steady, &mut Vec::new(), out);
     }
 
     /// `hidden` holds the names declared inside `e` so far, which stand for
     /// other variables than the same names outside.
-    fn writes_in(&self, e: &Expr, hidden: &mut Vec<String>, out: &mut Vec<String>) {
+    fn writes_in(&self, e: &Expr, steady: &HashSet<usize>, hidden: &mut Vec<String>, out: &mut Vec<String>) {
         let mut note = |x: &Expr| {
             if let Some(n) = root_name(x).filter(|n| !hidden.iter().any(|h| h == n)) {
                 out.push(n.to_string());
@@ -113,20 +115,20 @@ impl Checked {
         };
         match &e.kind {
             ExprKind::Borrow(x, true) => note(x),
-            ExprKind::MethodCall(base, m, _) if self.may_change_self(m) => note(base),
-            ExprKind::Value(b) => self.block_writes(b, hidden, out),
+            ExprKind::MethodCall(base, m, _) if !steady.contains(&(&**base as *const Expr as usize)) && self.may_change_self(m) => note(base),
+            ExprKind::Value(b) => self.block_writes(b, steady, hidden, out),
             _ => {}
         }
         for x in e.children() {
-            self.writes_in(x, hidden, out);
+            self.writes_in(x, steady, hidden, out);
         }
     }
 
-    fn block_writes(&self, b: &Block, hidden: &mut Vec<String>, out: &mut Vec<String>) {
+    fn block_writes(&self, b: &Block, steady: &HashSet<usize>, hidden: &mut Vec<String>, out: &mut Vec<String>) {
         let outside = hidden.len();
         for s in &b.stmts {
             for x in crate::range::stmt_exprs(s) {
-                self.writes_in(x, hidden, out);
+                self.writes_in(x, steady, hidden, out);
             }
             match &s.kind {
                 StmtKind::Let { name, .. } => hidden.push(name.clone()),
@@ -134,18 +136,18 @@ impl Checked {
                     out.extend(root_name(target).filter(|n| !hidden.iter().any(|h| h == n)).map(str::to_string));
                 }
                 StmtKind::If { then_block, else_block, .. } => {
-                    self.block_writes(then_block, hidden, out);
+                    self.block_writes(then_block, steady, hidden, out);
                     if let Some(eb) = else_block {
-                        self.block_writes(eb, hidden, out);
+                        self.block_writes(eb, steady, hidden, out);
                     }
                 }
-                StmtKind::While { body, .. } => self.block_writes(body, hidden, out),
-                StmtKind::Block(inner) => self.block_writes(inner, hidden, out),
+                StmtKind::While { body, .. } => self.block_writes(body, steady, hidden, out),
+                StmtKind::Block(inner) => self.block_writes(inner, steady, hidden, out),
                 StmtKind::Match { arms, .. } => {
                     for a in arms {
                         let arm = hidden.len();
                         hidden.extend(a.pattern.binding_names());
-                        self.block_writes(&a.body, hidden, out);
+                        self.block_writes(&a.body, steady, hidden, out);
                         hidden.truncate(arm);
                     }
                 }
@@ -196,6 +198,8 @@ struct VarInfo {
     /// There may be a `str` in it that shows text of somebody else, unlike one that comes
     /// from a literal.
     shows: bool,
+    /// See `veils_text`.
+    veils: bool,
     /// The use that decided its type, if the declaration left that open.
     decided: Option<Span>,
 }
@@ -250,6 +254,7 @@ struct FnCtx<'a> {
     ops: HashMap<usize, String>,
     asked: HashMap<usize, Type>,
     moves: std::collections::HashSet<usize>,
+    steady: HashSet<usize>,
     vec_reads: std::collections::HashSet<usize>,
     fn_name: String,
     registry: &'a crate::mono::TraitRegistry,
@@ -262,6 +267,10 @@ struct FnCtx<'a> {
     /// Type arguments that later uses decide.
     holes: open::Holes,
 }
+
+/// What frees an `extern type` that keeps a function: `f as Name` puts it in, and
+/// `name as fn(i64) -> bool` gives it back. The type has to be the one it had.
+pub const FUNCTION_FREE: &str = "krait_net_function_free";
 
 /// Whether `base` is `Maybe` or `Result` from `std::result`.
 fn is_std_enum(base: &str, name: &str) -> bool {
@@ -558,7 +567,7 @@ impl<'a> FnCtx<'a> {
         }
         let shows = type_contains(&ty, &self.checked.structs, &self.checked.enums, &|t| *t == Type::Str);
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), VarInfo { ty, moved: None, mutable, borrows: false, shows, decided: None });
+            scope.insert(name.to_string(), VarInfo { ty, moved: None, mutable, borrows: false, shows, veils: false, decided: None });
         }
     }
 
@@ -570,6 +579,24 @@ impl<'a> FnCtx<'a> {
             ExprKind::CallValue(..) | ExprKind::Value(_) => true,
             ExprKind::Call(f, _) if self.lookup(f).is_some() => true,
             _ => e.children().into_iter().any(|x| self.shows_text(x)),
+        }
+    }
+
+    /// Whether a function in the value of `e`, of type `t` if that is known, uses text through a
+    /// `str` that belongs to somebody else, so that it cannot be kept for longer than that.
+    fn veils_text(&self, e: &Expr, t: Option<&Type>) -> bool {
+        let function = |t: &Type| type_contains(t, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::Fn(..) | Type::Dyn(_)));
+        // A call that gives a function may have made it from its arguments. One that keeps it
+        // out of sight, in an `extern type`, was refused such an argument.
+        let made = |ret: Option<&Type>| ret.is_none_or(function) && e.children().into_iter().any(|x| self.veils_text(x, None) || self.shows_text(x));
+        match &e.kind {
+            ExprKind::Var(n) => self.lookup(n).is_some_and(|v| v.veils),
+            ExprKind::Closure(cl) => crate::ast::free_vars(&cl.body, &cl.params).iter().filter_map(|n| self.lookup(n)).any(|v| v.veils || v.shows),
+            ExprKind::Call(f, _) if self.checked.fns.contains_key(f) => made(Some(&self.checked.fns[f].ret)),
+            ExprKind::Call(f, _) if is_builtin(f) => false,
+            ExprKind::Call(f, _) if self.lookup(f).is_some() => made(t),
+            ExprKind::MethodCall(..) | ExprKind::CallValue(..) => made(t),
+            _ => e.children().into_iter().any(|x| self.veils_text(x, None)),
         }
     }
 
@@ -935,7 +962,7 @@ impl<'a> FnCtx<'a> {
         for a in args {
             if !lent.is_empty() {
                 let mut written = Vec::new();
-                self.checked.writes(a, &mut written);
+                self.checked.writes_in(a, &self.steady, &mut Vec::new(), &mut written);
                 if let Some(n) = written.iter().find(|n| lent.contains(&n.as_str())) {
                     self.err(a.span, format!("this argument changes `{0}`, which the call already borrows; compute it with `let` before the call", n));
                 }
@@ -960,8 +987,14 @@ impl<'a> FnCtx<'a> {
     /// Whether a value of type `t` could carry a reference to a local.
     fn may_borrow(&self, t: &Type) -> bool {
         type_contains(t, &self.checked.structs, &self.checked.enums, &|t| {
-            matches!(t, Type::Ref(..) | Type::Fn(..) | Type::Dyn(_)) || matches!(t, Type::Named(n) if n == TASK_HANDLE)
+            matches!(t, Type::Ref(..) | Type::Fn(..) | Type::Dyn(_)) || matches!(t, Type::Named(n) if n == TASK_HANDLE) || self.keeps_function(t)
         })
+    }
+
+    /// Whether `t` is an `extern type` that a function can be turned into and back. A value
+    /// with one in it is no view of any text, as one with a function in it may be.
+    fn keeps_function(&self, t: &Type) -> bool {
+        matches!(t, Type::Named(n) if self.checked.opaque.get(n).is_some_and(|c| c.drop == FUNCTION_FREE))
     }
 
     fn has_ref(&self, t: &Type) -> bool {
@@ -981,6 +1014,11 @@ impl<'a> FnCtx<'a> {
                 .iter()
                 .any(|n| self.lookup(n).is_some_and(|v| v.borrows || self.has_ref(&v.ty))),
             ExprKind::Call(..) if started(e).is_some() => started(e).is_some_and(|cl| self.task_lends(cl)),
+            // What it returns has no place for a borrow, such as a `String`.
+            ExprKind::Call(f, _) if self.checked.fns.get(f).is_some_and(|sig| {
+                !self.may_borrow(&sig.ret) && !type_contains(&sig.ret, &self.checked.structs, &self.checked.enums, &|t| *t == Type::Str)
+            }) => false,
+            ExprKind::Cast(x, _) => self.borrows_local(x),
             ExprKind::Call(..)
             | ExprKind::MethodCall(..)
             | ExprKind::GenericMethod(..)
@@ -1013,6 +1051,8 @@ impl<'a> FnCtx<'a> {
         };
         let leaks_view = views(ret, self) || params.iter().filter_map(out_param).any(|t| views(&t, self));
         let stores = params.iter().filter_map(out_param).any(|t| self.may_borrow(&t));
+        let hides = |t: &Type| type_contains(t, &self.checked.structs, &self.checked.enums, &|t| self.keeps_function(t));
+        let hidden = hides(ret) || params.iter().filter_map(out_param).any(|t| hides(&t));
         for (i, a) in args.iter().enumerate() {
             let (Some(p), Some(t)) = (params.get(i), types.get(i)) else { continue };
             if leaks_view && *p == Type::Str && *t == Type::String {
@@ -1023,6 +1063,9 @@ impl<'a> FnCtx<'a> {
                         what
                     ),
                 );
+            }
+            if hidden && self.may_borrow(p) && self.veils_text(a, Some(t)) {
+                self.err(a.span, format!("`{}` may keep this function for longer than a `str` that it uses; give it a text of its own, such as `let own = str_from(text);`", what));
             }
             if stores && !matches!(p, Type::Ref(..)) && self.keeps_borrow(a, t) {
                 self.err(a.span, format!("cannot pass this to `{}`: it holds a borrow of a local that `{}` could store", what, what));
@@ -1172,7 +1215,13 @@ impl<'a> FnCtx<'a> {
         if let Some(t) = self.infer(e) {
             return t;
         }
+        let t = self.expr_kind(e);
+        // Only now is it known which methods change what they are called on.
         self.check_argument_writes(e);
+        t
+    }
+
+    fn expr_kind(&mut self, e: &Expr) -> Type {
         match &e.kind {
             ExprKind::Value(b) => self.value(e, b),
             ExprKind::Try(x) => self.try_expr(e, x),
@@ -1664,6 +1713,9 @@ impl<'a> FnCtx<'a> {
                 }
                 let opaque = |t: &Type| matches!(t, Type::Named(n) if self.checked.opaque.contains_key(n));
                 if t == Type::Ptr && opaque(ty) || *ty == Type::Ptr && opaque(&t) {
+                    return ty.clone();
+                }
+                if matches!(t, Type::Fn(..)) && self.keeps_function(ty) || matches!(ty, Type::Fn(..)) && self.keeps_function(&t) {
                     return ty.clone();
                 }
                 if !(t.is_numeric() && ty.is_numeric()) && t != Type::Never {
@@ -2450,6 +2502,9 @@ impl<'a> FnCtx<'a> {
                 }
             }
         }
+        if !matches!(sig.params.first(), Some(Type::Ref(_, true))) {
+            self.steady.insert(base as *const Expr as usize);
+        }
         // Receiver: by value moves, `&self` reads, `&mut self` needs a mutable place.
         match sig.params.first() {
             Some(Type::Ref(of, true)) => {
@@ -2753,11 +2808,13 @@ impl<'a> FnCtx<'a> {
                 self.locals.lets.insert(s as *const Stmt as usize, final_ty.clone());
                 let borrows = self.has_ref(&final_ty) || self.keeps_borrow(init, &final_ty);
                 let shows = self.shows_text(init);
+                let veils = self.may_borrow(&final_ty) && self.veils_text(init, Some(&final_ty));
                 let decided = if ty.is_none() { self.decided(init) } else { None };
                 self.declare(name, final_ty, *mutable, s.span);
                 if let Some(v) = self.lookup_mut(name) {
                     v.borrows = borrows;
                     v.shows &= shows;
+                    v.veils = veils;
                     v.decided = decided;
                 }
                 if let Some((root, m)) = borrow_of {
@@ -3996,8 +4053,11 @@ pub fn check(
                         msg: format!("`{}` of the C library has other types; write `{}`", f.name, fix),
                     });
                 }
+                // What comes with the runtime is compiled into the same file, and knows these.
+                let ours = crate::codegen_c::in_runtime(f.c_symbol.as_ref().unwrap_or(&f.name));
+                let text = |t: &Type| ours && (matches!(t, Type::Str | Type::String) || matches!(t, Type::Ref(t, true) if **t == Type::String));
                 for (pname, pty) in &f.params {
-                    if !is_ffi_scalar(pty) && !points_at_extern_struct(pty) {
+                    if !is_ffi_scalar(pty) && !points_at_extern_struct(pty) && (!text(pty) || *pty == Type::String) {
                         let hint = match pty {
                             Type::Named(n) if opaque.contains_key(n) => format!("; take `&{}`, since Krait keeps the value and frees it", n),
                             t => names::for_c(t),
@@ -4017,7 +4077,7 @@ pub fn check(
                         msg: format!("extern `{}`: returning CStr is not supported yet (the returned pointer is borrowed, not owned); {}", f.name, names::C_TEXT),
                     });
                 }
-                if f.ret != Type::Unit && !is_ffi_scalar(&f.ret) && !returns_extern_struct(&f.ret) {
+                if f.ret != Type::Unit && !is_ffi_scalar(&f.ret) && !returns_extern_struct(&f.ret) && (!text(&f.ret) || matches!(f.ret, Type::Ref(..))) {
                     errors.push(CheckError {
                         span: f.span,
                         msg: format!(
@@ -4051,6 +4111,7 @@ pub fn check(
         consts: consts.clone(),
         proved_bounds: std::collections::HashSet::new(),
         vec_reads: std::collections::HashSet::new(),
+        steady: HashSet::new(),
         moves: std::collections::HashSet::new(),
         proved_arith: std::collections::HashSet::new(),
         analysis: HashMap::new(),
@@ -4068,6 +4129,7 @@ pub fn check(
     };
     let mut closures: Vec<(Type, Vec<Type>)> = Vec::new();
     let mut thread_values: Vec<ThreadValue> = Vec::new();
+    let library = crate::loader::std_files();
 
     let mut has_main = false;
 
@@ -4143,6 +4205,7 @@ pub fn check(
                 asked: HashMap::new(),
                 moves: std::collections::HashSet::new(),
                 vec_reads: std::collections::HashSet::new(),
+                steady: HashSet::new(),
                 fn_name: f.name.clone(),
                 registry,
                 wanted: HashMap::new(),
@@ -4236,6 +4299,7 @@ pub fn check(
             let rewrites = ctx.rewrites;
             let ops = ctx.ops;
             let vec_reads = ctx.vec_reads;
+            let steady = ctx.steady;
             let moves = ctx.moves;
             closures.extend(ctx.closures);
             thread_values.extend(ctx.thread_values);
@@ -4243,6 +4307,11 @@ pub fn check(
             let locals = ctx.locals;
             let refined_calls = ctx.refined_calls;
             checked.values.extend(locals.values.iter().map(|(k, t)| (*k, t.clone())));
+            checked.rewrites.extend(rewrites);
+            checked.ops.extend(ops);
+            if registry.draft {
+                continue;
+            }
             let requires_reports = std::mem::take(&mut pending_reports);
             use crate::proof::Kind;
             let known = crate::proof::Program { fns: &fn_decls, consts: &consts, structs: &checked.structs, enums: &checked.enums, logic: &logic };
@@ -4256,8 +4325,9 @@ pub fn check(
             };
             let mut found = prove(false);
             // An external solver gives no evidence: what only it proved is trusted. It is
-            // slow to start, so it is asked where a claim stays open without it.
-            let trusts = crate::range::has_solver();
+            // slow to start, so it is asked where a claim stays open without it, and not about
+            // the library: a web server would start it 54 times.
+            let trusts = !library.get(f.span.file as usize).copied().unwrap_or(false) && crate::range::has_solver();
             if trusts && is_open(f, &found.0, &found.2) {
                 found = prove(true);
             }
@@ -4353,9 +4423,8 @@ pub fn check(
                 });
             }
             checked.analysis.insert(f.name.clone(), std::sync::Arc::new((locals, guesses)));
-            checked.rewrites.extend(rewrites);
-            checked.ops.extend(ops);
             checked.vec_reads.extend(vec_reads);
+            checked.steady.extend(steady);
             checked.moves.extend(moves);
             checked.thread_reads.extend(thread_reads);
             checked.reports.extend(pending_reports);

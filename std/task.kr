@@ -60,8 +60,9 @@ impl<T> Task<T> {
 }
 
 /// Runs `work` as a task and waits for it. A run-time error in it, such as an index that is
-/// out of bounds, stops only this work, and `Result::Err` says what it was. What the work had
-/// in use then stays in memory, so this is for errors that are rare.
+/// out of bounds, stops only this work, and `Result::Err` says what it was. Tasks that use its
+/// variables stop with it, each where it waits next. What the work had in use then stays in
+/// memory, so this is for errors that are rare.
 fn attempt<T>(work: fn() -> T) -> Result<T, String> {
     let place = Shared::new(Maybe::No<T>());
     let filled = place.clone();

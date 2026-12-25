@@ -1,0 +1,92 @@
+// A web server whose handlers use Python. `tests/net_test.py` calls it.
+mod std;
+use std::http::Request;
+use std::http::Response;
+use std::http::Router;
+use std::http::Server;
+use std::http::Writer;
+use std::result::Result;
+
+extern python {
+    import asyncio
+}
+
+extern python fn join(a: str, b: str) -> String { return '+'.join([a, b]) }
+
+extern python fn later(ms: i64, value: i64) -> Py {
+    async def wait():
+        await asyncio.sleep(ms / 1000)
+        return value
+    return wait()
+}
+
+extern python fn refuse(why: str) -> Result<String, String> { raise ValueError(why) }
+extern python fn broken(why: str) -> String { raise ValueError(why) }
+
+extern python fn ask(port: str) -> Py {
+    async def run():
+        reader, writer = await asyncio.open_connection('127.0.0.1', int(port))
+        writer.write(b'GET /later/20 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+        text = (await reader.read()).decode()
+        writer.close()
+        return 'asked: ' + text.split('\r\n\r\n', 1)[1]
+    return run()
+}
+
+/// The value of `name=value` among the arguments, or nothing.
+fn option(name: str) -> String {
+    for i in 1..arg_count() {
+        let a = str_from(arg(i));
+        if a.starts_with(name) && a.slice(name.len(), name.len() + 1) == "=" { return a.slice(name.len() + 1, a.len()); }
+    }
+    str_new()
+}
+
+fn error_text(r: Result<String, String>) -> String {
+    match r { Result::Ok(x) => x, Result::Err(e) => format("error {}", [e]) }
+}
+
+/// A run-time error, while a task that uses variables of this one waits for Python.
+fn give_up(r: &Request) -> Response {
+    let own = str_from("what the handler has");
+    let text = &own;
+    let waits = async { let n: i64 = later(150, text.len()).await; println("waited", n, text); };
+    sleep_ms(20);
+    assert(false, "it gives up");
+    Response::status(204)
+}
+
+fn main() -> Result<(), String> {
+    let mut app = Router::new();
+    app.get("/plain", |r: &Request| -> Response { Response::text("plain") });
+    app.get("/join/:a/:b", |r: &Request| -> Response { Response::text(join(r.param("a"), r.param("b"))) });
+    app.get("/later/:ms", |r: &Request| -> Response {
+        let n: i64 = later(r.param("ms").to_int(), 7).await;
+        Response::text(format("later {}", [int_to_str(n)]))
+    });
+    app.get("/caught", |r: &Request| -> Response { Response::text(error_text(refuse("no"))) });
+    app.get("/thrown", |r: &Request| -> Response { Response::text(broken("no")) });
+    app.get("/ask/:port", |r: &Request| -> Response {
+        // Python asks this very server, which has to answer meanwhile.
+        let text: String = ask(r.param("port")).await;
+        Response::text(text)
+    });
+    app.get("/parts", |r: &Request| -> Response {
+        Response::stream("text/plain", |w: &Writer| {
+            for i in 0..5 {
+                let n: i64 = later(10, i).await;
+                if let Result::Err(_gone) = w.write(format("part {}\n", [int_to_str(n)])) { return; }
+            }
+        })
+    });
+    app.get("/give-up", give_up);
+    let mut server = Server::new("127.0.0.1:0", app.handler());
+    if option("cert").len() > 0 { server.tls(option("cert"), option("key"))?; }
+    if option("workers").len() > 0 { server.workers(option("workers").to_int()); }
+    if option("stop_ms").len() > 0 { server.stop_timeout(option("stop_ms").to_int()); }
+    if option("early").len() > 0 { join("started", "early"); }
+    println("port", server.open()?);
+    server.run()?;
+    println("ended");
+    Result::Ok(())
+}

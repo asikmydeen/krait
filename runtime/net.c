@@ -1,0 +1,1138 @@
+/* Connections over TCP and Unix sockets, and what else `std::net` and `std::http` need from
+   the system: files to send, signals and processes. A descriptor here never blocks: what
+   would have to wait goes through its `krait_watch`, so that other tasks go on. */
+#include <arpa/inet.h>
+#include <limits.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+#include <sys/un.h>
+#ifdef __linux__
+#include <sys/sendfile.h>
+/* Only declared with _GNU_SOURCE. */
+extern int accept4(int fd, struct sockaddr* from, socklen_t* size, int flags);
+#endif
+#ifdef MSG_NOSIGNAL
+#define KRAIT_NET_QUIET MSG_NOSIGNAL
+#else
+#define KRAIT_NET_QUIET 0
+#endif
+
+/* What a read or a wait gives instead of a count. */
+enum { KRAIT_NET_FAILED = -1, KRAIT_NET_LATE = -2, KRAIT_NET_BLOCKS = -3 };
+
+typedef struct krait_net krait_net;
+/* What stands between a descriptor and who uses it, such as TLS. */
+typedef struct {
+    int64_t (*read)(krait_net* s, void* to, int64_t most);
+    int64_t (*write)(krait_net* s, const char* from, int64_t n);
+    bool (*holds)(krait_net* s);        /* whether it has something to read already */
+    void (*finish)(krait_net* s);       /* says that nothing more is written */
+    void (*free)(krait_net* s);
+} krait_net_layer;
+
+/* The connections of a server. */
+typedef struct krait_crowd {
+    int64_t owners, open, most;
+    bool stopping;
+    krait_net* idle;                    /* those that wait for a request */
+    krait_net* door;                    /* where new ones come from */
+    krait_queue room, empty;            /* tasks that wait for either */
+    int32_t* counts;                    /* how many each worker has, in memory that all share */
+    int64_t me, workers;
+} krait_crowd;
+
+struct krait_net {
+    krait_watch watch;                  /* its `fd` is -1 once it is closed */
+    int64_t owners;
+    int64_t patience[2];                /* how long one wait may take to read, and to write, in ms, or -1 */
+    int64_t until;                      /* when everything has to be over, in ns, or 0 */
+    const krait_net_layer* layer;
+    void* inner;
+    krait_queue writers;                /* tasks whose text comes after what is being written */
+    bool writing;
+    bool broken;                        /* a part of some text has gone out, but not the rest */
+    pid_t maker;                        /* of a Unix socket that listens, and its name */
+    char* path;
+    krait_crowd* crowd;
+    krait_net *next, *prev;             /* among the idle ones */
+    union { struct sockaddr any; struct sockaddr_in v4; struct sockaddr_in6 v6; } other;
+};
+
+/* ---- A function of Krait, kept where its type does not show. */
+typedef struct { int64_t owners; void (*f)(void); void* env; void (*drop)(void*); } krait_net_function;
+static void* krait_net_function_new(void (*f)(void), void* env, void (*drop)(void*)) {
+    krait_net_function* k = (krait_net_function*)malloc(sizeof *k);
+    if (!k) krait_no_memory();
+    k->owners = 1;
+    k->f = f;
+    k->env = env;
+    k->drop = drop;
+    return k;
+}
+static void krait_net_function_share(void* function) { ((krait_net_function*)function)->owners++; }
+static void krait_net_function_free(void* function) {
+    krait_net_function* k = (krait_net_function*)function;
+    if (--k->owners) return;
+    if (k->env && KRAIT_RC_DEC((krait_hdr*)k->env)) k->drop(k->env);
+    free(k);
+}
+/* For a copy of the function, which counts as an owner of what it uses. */
+static krait_net_function* krait_net_function_get(void* function) {
+    krait_net_function* k = (krait_net_function*)function;
+    if (k->env) KRAIT_RC_INC((krait_hdr*)k->env);
+    return k;
+}
+
+/* ---- What went wrong last. Read right after a call that failed. */
+static KRAIT_PER_THREAD char krait_net_said[1024];
+static void krait_net_say(const char* doing, const char* what, const char* why) {
+    snprintf(krait_net_said, sizeof krait_net_said, "cannot %s %.600s: %s", doing, what, why);
+}
+static krait_string krait_net_why(void) { return krait_string_from(krait_net_said, (int64_t)strlen(krait_net_said)); }
+
+/* An address as text, such as `127.0.0.1:80` or `[::1]:80`. */
+static void krait_net_name(const struct sockaddr* a, char* out, size_t room) {
+    char host[INET6_ADDRSTRLEN] = "";
+    if (a->sa_family == AF_INET) {
+        const struct sockaddr_in* v4 = (const struct sockaddr_in*)(const void*)a;
+        inet_ntop(AF_INET, &v4->sin_addr, host, sizeof host);
+        snprintf(out, room, "%s:%d", host, ntohs(v4->sin_port));
+    } else if (a->sa_family == AF_INET6) {
+        const struct sockaddr_in6* v6 = (const struct sockaddr_in6*)(const void*)a;
+        inet_ntop(AF_INET6, &v6->sin6_addr, host, sizeof host);
+        snprintf(out, room, "[%s]:%d", host, ntohs(v6->sin6_port));
+    } else {
+        snprintf(out, room, "a unix socket");
+    }
+}
+/* The last thing that a function does which waited in vain: the task may have to stop here. */
+static void krait_net_mind(void) { if (krait_here) krait_task_mind(krait_here); }
+static void krait_net_fail(krait_net* s, const char* doing, int64_t code) {
+    char name[80], late[80];
+    int64_t patience = s->patience[strncmp(doing, "read", 4) != 0];
+    krait_net_name(&s->other.any, name, sizeof name);
+    int error = errno;
+    if (code == KRAIT_NET_LATE) {
+        if (s->until && krait_task_now() >= s->until) snprintf(late, sizeof late, "it took too long");
+        else if (patience >= 0) snprintf(late, sizeof late, "nothing happened for %lld ms", (long long)patience);
+        else snprintf(late, sizeof late, "it took too long");
+    }
+    krait_net_say(doing, name, code == KRAIT_NET_LATE ? late : s->watch.fd < 0 ? "the connection is closed" : strerror(error));
+    krait_net_mind();
+}
+
+/* ---- Descriptors. */
+static krait_net* krait_net_new(int fd) {
+    krait_net* s = (krait_net*)calloc(1, sizeof *s);
+    if (!s) krait_no_memory();
+    krait_watch_open(&s->watch, fd);
+    s->owners = 1;
+    s->patience[0] = s->patience[1] = -1;
+    return s;
+}
+
+static void krait_net_prepare(int fd, bool tcp) {
+    int on = 1;
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+    if (tcp) setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+}
+
+static void krait_crowd_free(void* crowd) {
+    krait_crowd* c = (krait_crowd*)crowd;
+    if (--c->owners == 0) free(c);
+}
+static void krait_net_leave(krait_net* s) {
+    krait_crowd* c = s->crowd;
+    if (!c) return;
+    s->crowd = NULL;
+    c->open--;
+    if (c->counts) __atomic_store_n(&c->counts[c->me], (int32_t)c->open, __ATOMIC_RELAXED);
+    if (c->room.first) krait_task_wake(krait_here, c->room.first);
+    if (!c->open) krait_task_wake_all(krait_here, &c->empty);
+    krait_crowd_free(c);
+}
+
+static void krait_net_close(void* socket) {
+    krait_net* s = (krait_net*)socket;
+    int fd = s->watch.fd;
+    if (fd < 0) return;
+    if (s->layer) s->layer->free(s);
+    s->layer = NULL;
+    krait_watch_close(&s->watch);
+    s->watch.fd = -1;
+    close(fd);
+    /* A process that was forked later does not take the name away from the others. */
+    if (s->path && s->maker == getpid()) unlink(s->path);
+    free(s->path);
+    s->path = NULL;
+    krait_net_leave(s);
+}
+/* Ends a connection so that the other side sees that it is not as it should be. */
+static void krait_net_break(void* socket) {
+    krait_net* s = (krait_net*)socket;
+    struct linger now = { 1, 0 };
+    if (s->watch.fd >= 0) setsockopt(s->watch.fd, SOL_SOCKET, SO_LINGER, &now, sizeof now);
+    s->broken = true;
+    krait_net_close(s);
+}
+static void krait_net_share(void* socket) { ((krait_net*)socket)->owners++; }
+static void krait_net_free(void* socket) {
+    krait_net* s = (krait_net*)socket;
+    if (--s->owners) return;
+    krait_net_close(s);
+    free(s);
+}
+static bool krait_net_failed(void* socket) { return socket == NULL; }
+static bool krait_net_is_open(void* socket) { return socket && ((krait_net*)socket)->watch.fd >= 0; }
+static void krait_net_patience(void* socket, int64_t read_ms, int64_t write_ms) {
+    krait_net* s = (krait_net*)socket;
+    s->patience[0] = read_ms < 0 ? -1 : krait_min_i(read_ms, INT64_C(1000000000000));
+    s->patience[1] = write_ms < 0 ? -1 : krait_min_i(write_ms, INT64_C(1000000000000));
+}
+/* Everything has to be done within `ms` from now, unless that is negative. */
+static void krait_net_deadline(void* socket, int64_t ms) {
+    ((krait_net*)socket)->until = ms < 0 ? 0 : krait_task_now() + krait_min_i(ms, INT64_C(1000000000000)) * 1000000;
+}
+static krait_string krait_net_peer(void* socket) {
+    char name[80];
+    krait_net_name(&((krait_net*)socket)->other.any, name, sizeof name);
+    return krait_string_from(name, (int64_t)strlen(name));
+}
+
+/* Waits until `s` can be read or written: 0, or why not. */
+static int64_t krait_net_wait(krait_net* s, bool write) {
+    int64_t until = s->until, patience = s->patience[write];
+    if (until || patience >= 0) {
+        int64_t now = krait_task_now();
+        if (until && now >= until) return KRAIT_NET_LATE;
+        int64_t end = now + patience * 1000000;
+        if (patience >= 0 && (!until || end < until)) until = end;
+    }
+    if (!krait_watch_wait(&s->watch, write, until)) return KRAIT_NET_LATE;
+    if (s->watch.fd < 0) { errno = EBADF; return KRAIT_NET_FAILED; }
+    return 0;
+}
+
+/* One system call at most. When the last one took all there was, not even that. */
+static int64_t krait_net_try_read(krait_net* s, void* to, int64_t most) {
+    krait_watch* w = &s->watch;
+    if ((w->known & 1) && !(w->ready & 1)) return KRAIT_NET_BLOCKS;
+    for (;;) {
+        ssize_t n = recv(w->fd, to, (size_t)most, 0);
+        if (n >= 0) {
+            if (n > 0 && n < most && !w->ended) w->ready &= ~1;
+            return n;
+        }
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) return KRAIT_NET_FAILED;
+        w->ready &= ~1;
+        return KRAIT_NET_BLOCKS;
+    }
+}
+
+/* Up to `most` bytes: how many, 0 at the end, or below 0 for what went wrong. */
+static int64_t krait_net_read(void* socket, void* to, int64_t most) {
+    krait_net* s = (krait_net*)socket;
+    int64_t n;
+    if (s->layer) {
+        n = s->layer->read(s, to, most);
+    } else {
+        while ((n = krait_net_try_read(s, to, most)) == KRAIT_NET_BLOCKS)
+            if ((n = krait_net_wait(s, false)) < 0) break;
+    }
+    if (n < 0) krait_net_fail(s, "read from", n);
+    return n;
+}
+
+/* The same as text of its own. No task keeps this memory while it waits. */
+static krait_string krait_net_take(void* socket, int64_t most) {
+    static KRAIT_PER_THREAD char part[65536];
+    if (most > (int64_t)sizeof part) most = sizeof part;
+    int64_t n = krait_net_read(socket, part, most);
+    if (n >= 0) krait_net_said[0] = 0;
+    return n > 0 ? krait_string_from(part, n) : krait_string_new();
+}
+static bool krait_net_went_well(void) { return krait_net_said[0] == 0; }
+
+static int64_t krait_net_try_write(krait_net* s, struct iovec* parts, int count) {
+    struct msghdr m;
+    memset(&m, 0, sizeof m);
+    m.msg_iov = parts;
+    m.msg_iovlen = count;
+    for (;;) {
+        ssize_t n = sendmsg(s->watch.fd, &m, KRAIT_NET_QUIET);
+        if (n >= 0) return n;
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) return KRAIT_NET_FAILED;
+        s->watch.ready &= ~2;
+        return KRAIT_NET_BLOCKS;
+    }
+}
+
+/* Text of several tasks goes out one after the other. */
+static void krait_net_begin(krait_net* s) {
+    while (s->writing) {
+        krait_loop* l = krait_loop_get();
+        krait_queue_put(&s->writers, l->now);
+        krait_task_park(l);
+        krait_task_mind(l);
+    }
+    s->writing = true;
+}
+static void krait_net_end(krait_net* s) {
+    s->writing = false;
+    if (s->writers.first) krait_task_wake(krait_here, s->writers.first);
+}
+
+/* All of `a`, and then all of `b`: 0, or what went wrong. */
+static int64_t krait_net_write_turn(krait_net* s, krait_str a, krait_str b) {
+    if (s->broken) { errno = EPIPE; return KRAIT_NET_FAILED; }
+    if (s->watch.fd < 0) return KRAIT_NET_FAILED;
+    if (s->layer) {
+        int64_t n = a.len ? s->layer->write(s, a.ptr, a.len) : 0;
+        if (n < 0 || !b.len) return n;
+        if (!s->layer) { errno = EPIPE; return KRAIT_NET_FAILED; }
+        return s->layer->write(s, b.ptr, b.len);
+    }
+    struct iovec parts[2] = { { (void*)(uintptr_t)a.ptr, (size_t)a.len }, { (void*)(uintptr_t)b.ptr, (size_t)b.len } };
+    int64_t left = a.len + b.len;
+    while (left > 0) {
+        int first = parts[0].iov_len ? 0 : 1;
+        int64_t n = krait_net_try_write(s, parts + first, first || !parts[1].iov_len ? 1 : 2);
+        if (n == KRAIT_NET_BLOCKS && (n = krait_net_wait(s, true)) == 0) continue;
+        if (n < 0) return n;
+        left -= n;
+        for (int i = 0; i < 2; i++) {
+            size_t part = (size_t)n < parts[i].iov_len ? (size_t)n : parts[i].iov_len;
+            parts[i].iov_base = (char*)parts[i].iov_base + part;
+            parts[i].iov_len -= part;
+            n -= (int64_t)part;
+        }
+    }
+    return 0;
+}
+static bool krait_net_write(void* socket, krait_str a, krait_str b) {
+    krait_net* s = (krait_net*)socket;
+    krait_net_begin(s);
+    int64_t n = krait_net_write_turn(s, a, b);
+    if (n < 0) s->broken = true;
+    krait_net_end(s);
+    if (n < 0) krait_net_fail(s, "write to", n);
+    return n == 0;
+}
+
+/* Nothing more is written; the other side can still answer. */
+static void krait_net_shutdown(void* socket) {
+    krait_net* s = (krait_net*)socket;
+    if (s->watch.fd < 0) return;
+    krait_net_begin(s);
+    if (s->layer && !s->broken) s->layer->finish(s);
+    if (s->watch.fd >= 0) shutdown(s->watch.fd, SHUT_WR);
+    s->broken = true;
+    krait_net_end(s);
+}
+
+/* ---- Addresses. */
+typedef struct {
+    char host[256], port[8];
+    const char* path;                   /* of a Unix socket */
+    char text[300];
+    bool passive;
+    int error;
+    struct addrinfo* all;
+} krait_net_place;
+
+static bool krait_net_split(krait_str address, krait_net_place* p, const char* doing) {
+    memset(p, 0, sizeof *p);
+    if (address.len >= (int64_t)sizeof p->text || memchr(address.ptr, 0, (size_t)address.len)) {
+        krait_net_say(doing, "an address of that length", "it is too long, or has a zero in it");
+        return false;
+    }
+    krait_copy(p->text, address.ptr, (size_t)address.len);
+    if (strncmp(p->text, "unix:", 5) == 0 && p->text[5]) { p->path = p->text + 5; return true; }
+    const char* colon = strrchr(p->text, ':');
+    const char* from = p->text;
+    const char* to = colon;
+    if (colon && p->text[0] == '[') { from++; to = colon > from && colon[-1] == ']' ? colon - 1 : NULL; }
+    else if (colon && memchr(from, ':', (size_t)(colon - from))) to = NULL;
+    char* end = NULL;
+    long port = colon && colon[1] >= '0' && colon[1] <= '9' ? strtol(colon + 1, &end, 10) : -1;
+    if (!to || to == from || to - from >= (long)sizeof p->host || port < 0 || port > 65535 || *end) {
+        krait_net_say(doing, p->text[0] ? p->text : "an empty address", colon == p->text
+            ? "the host is missing; write `127.0.0.1` before the `:` for this machine alone, or `0.0.0.0` for every network it is in"
+            : "that is no address; write `127.0.0.1:8080`, `[::1]:8080`, `example.com:80` or `unix:/path`");
+        return false;
+    }
+    memcpy(p->host, from, (size_t)(to - from));
+    snprintf(p->port, sizeof p->port, "%ld", port);
+    return true;
+}
+
+static void krait_net_look_up(void* place) {
+    krait_net_place* p = (krait_net_place*)place;
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_socktype = SOCK_STREAM;
+    p->error = getaddrinfo(p->host, p->port, &hints, &p->all);
+}
+/* All addresses of a name. Asking for one takes a while, so a thread does that. */
+static bool krait_net_find(krait_net_place* p, const char* doing) {
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
+    if (getaddrinfo(p->host, p->port, &hints, &p->all) == 0) return true;
+    krait_task_errand(krait_net_look_up, p);
+    if (p->error == 0) return true;
+    krait_net_say(doing, p->text, p->error == EAI_NONAME ? "no address is known for this name" : gai_strerror(p->error));
+    return false;
+}
+
+static bool krait_net_unix(const char* path, struct sockaddr_un* to, const char* doing, const char* text) {
+    memset(to, 0, sizeof *to);
+    to->sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof to->sun_path) {
+        krait_net_say(doing, text, "the path of a unix socket has at most 100 bytes");
+        return false;
+    }
+    strcpy(to->sun_path, path);
+    return true;
+}
+
+/* ---- Listening. With `apart`, others can listen on the same port, and the system deals
+   connections out between them. */
+static krait_net* krait_net_bind(const struct sockaddr* at, socklen_t size, bool apart, const char* text) {
+    int on = 1, off = 0;
+    bool tcp = at->sa_family != AF_UNIX;
+    int fd = socket(at->sa_family, SOCK_STREAM, 0);
+    if (fd >= 0) {
+        krait_net_prepare(fd, tcp);
+        if (tcp) setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+        if (at->sa_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof off);
+#ifdef SO_REUSEPORT
+        if (tcp && apart) setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof on);
+#endif
+        if (bind(fd, at, size) == 0 && listen(fd, 4096) == 0) {
+            krait_net* s = krait_net_new(fd);
+            socklen_t room = sizeof s->other;
+            if (tcp) getsockname(fd, &s->other.any, &room);
+            return s;
+        }
+    }
+    (void)apart;
+    krait_net_say("listen on", text, strerror(errno));
+    if (fd >= 0) close(fd);
+    return NULL;
+}
+
+static void* krait_net_listen(krait_str address, bool apart) {
+    krait_net_place p;
+    if (!krait_net_split(address, &p, "listen on")) return NULL;
+    if (p.path) {
+        struct sockaddr_un at;
+        if (!krait_net_unix(p.path, &at, "listen on", p.text)) return NULL;
+        /* A name that nobody listens on any more is left over from a program that crashed. The
+           question is of another kind than the socket, so whoever does listen hears nothing. */
+        struct stat st;
+        if (lstat(p.path, &st) == 0 && S_ISSOCK(st.st_mode)) {
+            int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+            if (fd >= 0 && connect(fd, (struct sockaddr*)&at, sizeof at) != 0 && errno == ECONNREFUSED) unlink(p.path);
+            if (fd >= 0) close(fd);
+        }
+        krait_net* s = krait_net_bind((struct sockaddr*)&at, sizeof at, apart, p.text);
+        if (s) {
+            s->path = strdup(p.path);
+            s->maker = getpid();
+        }
+        return s;
+    }
+    if (!krait_net_find(&p, "listen on")) return NULL;
+    krait_net* s = NULL;
+    /* A name such as `localhost` stands for both kinds. The older one works for everybody. */
+    for (int family = 0; family < 2 && !s; family++)
+        for (struct addrinfo* a = p.all; a && !s; a = a->ai_next)
+            if ((a->ai_family == AF_INET) == !family) s = krait_net_bind(a->ai_addr, a->ai_addrlen, apart, p.text);
+    freeaddrinfo(p.all);
+    return s;
+}
+
+static int64_t krait_net_port(void* socket) {
+    krait_net* s = (krait_net*)socket;
+    return s->other.any.sa_family == AF_INET ? ntohs(s->other.v4.sin_port) : s->other.any.sa_family == AF_INET6 ? ntohs(s->other.v6.sin6_port) : 0;
+}
+
+/* A connection that is there already, or NULL and in `code` why there is none. A client that
+   is gone before it is let in is no error. */
+static krait_net* krait_net_try_accept(krait_net* s, int64_t* code) {
+    struct sockaddr_storage from;
+    for (;;) {
+        socklen_t size = sizeof from;
+        memset(&from, 0, sizeof from);
+#ifdef __linux__
+        int fd = accept4(s->watch.fd, (struct sockaddr*)&from, &size, SOCK_NONBLOCK | SOCK_CLOEXEC);
+#else
+        int fd = accept(s->watch.fd, (struct sockaddr*)&from, &size);
+#endif
+        if (fd >= 0) {
+            bool tcp = from.ss_family == AF_INET || from.ss_family == AF_INET6;
+#ifdef __linux__
+            int on = 1;
+            if (tcp) setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+#else
+            krait_net_prepare(fd, tcp);
+#endif
+            krait_net* c = krait_net_new(fd);
+            if (tcp) memcpy(&c->other, &from, sizeof c->other);
+            return c;
+        }
+        switch (errno) {
+        case EAGAIN:
+#if EAGAIN != EWOULDBLOCK
+        case EWOULDBLOCK:
+#endif
+            s->watch.ready &= ~1;
+            *code = KRAIT_NET_BLOCKS;
+            return NULL;
+        case EMFILE: case ENFILE: case ENOBUFS: case ENOMEM: case EBADF: case EINVAL: case ENOTSOCK: case EOPNOTSUPP:
+            *code = KRAIT_NET_FAILED;
+            return NULL;
+        default:
+            break;
+        }
+    }
+}
+
+/* The next connection, or NULL. */
+static void* krait_net_accept(void* listener) {
+    krait_net* s = (krait_net*)listener;
+    int64_t code = s->watch.fd < 0 ? KRAIT_NET_FAILED : 0;
+    while (code == 0) {
+        krait_net* c = krait_net_try_accept(s, &code);
+        if (c) return c;
+        if (code != KRAIT_NET_BLOCKS) break;
+        /* What was printed until here, such as the port, somebody may wait for. */
+        fflush(stdout);
+        code = krait_net_wait(s, false);
+    }
+    krait_net_fail(s, "accept on", code);
+    return NULL;
+}
+
+/* ---- Connecting. */
+static krait_net* krait_net_reach(const struct sockaddr* to, socklen_t size, int64_t until, const char* text) {
+    int fd = socket(to->sa_family, SOCK_STREAM, 0);
+    if (fd < 0) { krait_net_say("connect to", text, strerror(errno)); return NULL; }
+    bool tcp = to->sa_family != AF_UNIX;
+    krait_net_prepare(fd, tcp);
+    krait_net* s = krait_net_new(fd);
+    if (tcp && size <= sizeof s->other) memcpy(&s->other, to, size);
+    s->until = until;
+    int error = connect(fd, to, size) == 0 ? 0 : errno;
+    if (error == EINPROGRESS || error == EINTR) {
+        socklen_t room = sizeof error;
+        int64_t n = krait_net_wait(s, true);
+        error = n == KRAIT_NET_LATE ? ETIMEDOUT : n < 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &room) != 0 ? errno : error;
+    }
+    s->until = 0;
+    if (!error) return s;
+    krait_net_say("connect to", text, strerror(error));
+    krait_net_free(s);
+    return NULL;
+}
+
+/* Tries one address after the other, each for its share of `ms`. */
+static void* krait_net_connect(krait_str address, int64_t ms) {
+    krait_net_place p;
+    if (!krait_net_split(address, &p, "connect to")) return NULL;
+    int64_t end = ms < 0 ? 0 : krait_task_now() + krait_min_i(ms, INT64_C(1000000000000)) * 1000000;
+    if (p.path) {
+        struct sockaddr_un to;
+        krait_net* s = krait_net_unix(p.path, &to, "connect to", p.text) ? krait_net_reach((struct sockaddr*)&to, sizeof to, end, p.text) : NULL;
+        if (!s) krait_net_mind();
+        return s;
+    }
+    if (!krait_net_find(&p, "connect to")) return NULL;
+    int left = 0;
+    for (struct addrinfo* a = p.all; a; a = a->ai_next) left++;
+    krait_net* s = NULL;
+    for (struct addrinfo* a = p.all; a && !s; a = a->ai_next, left--) {
+        int64_t now = krait_task_now();
+        s = krait_net_reach(a->ai_addr, a->ai_addrlen, end ? (end > now ? now + (end - now) / left : now) : 0, p.text);
+    }
+    freeaddrinfo(p.all);
+    if (!s) krait_net_mind();
+    return s;
+}
+
+/* Whether a connection that nobody used for a while still works: the other side has neither
+   ended it nor said something that nobody asked for. */
+static bool krait_net_is_quiet(void* socket) {
+    krait_net* s = (krait_net*)socket;
+    char c;
+    if (s->watch.fd < 0 || s->broken || (s->layer && s->layer->holds(s))) return false;
+    return recv(s->watch.fd, &c, 1, MSG_PEEK | MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+}
+
+/* ---- Bytes and text. */
+static krait_string krait_net_text(void* bytes, int64_t from, int64_t to) { return krait_string_from((const char*)bytes + from, to - from); }
+/* Without a copy: for as long as the buffer stays as it is. */
+static krait_str krait_net_view(void* bytes, int64_t from, int64_t to) { return (krait_str){ (const char*)bytes + from, to - from }; }
+static void krait_net_put(void* bytes, int64_t at, krait_str text) { krait_copy((char*)bytes + at, text.ptr, (size_t)text.len); }
+static void krait_net_move(void* bytes, int64_t to, int64_t from, int64_t n) { if (n > 0) memmove((char*)bytes + to, (char*)bytes + from, (size_t)n); }
+static void krait_net_copy(void* to, int64_t at, void* from, int64_t start, int64_t n) { if (n > 0) memcpy((char*)to + at, (char*)from + start, (size_t)n); }
+/* An empty text with room for `n` bytes. */
+static krait_string krait_net_room(int64_t n) { return krait_string_alloc(n); }
+/* Takes everything out of a text, and keeps the room unless it is large. */
+static void krait_net_clear(krait_string* s) {
+    if (s->ptr && s->cap <= 16384 && !KRAIT_RC_SHARED((krait_hdr*)(void*)s->ptr - 1)) { s->len = 0; return; }
+    krait_drop_string(s);
+}
+static void krait_net_append(krait_string* s, void* bytes, int64_t from, int64_t to) { *s = krait_string_push(*s, (const char*)bytes + from, to - from); }
+/* Puts a number at the end, which is not negative. */
+static void krait_net_count(krait_string* s, int64_t n, int64_t base) {
+    char text[24];
+    int at = sizeof text;
+    do { text[--at] = "0123456789abcdef"[n % base]; n /= base; } while (n > 0);
+    *s = krait_string_push(*s, text + at, (int64_t)sizeof text - at);
+}
+
+static int krait_net_hex(char c) { return c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1; }
+/* What `%20` and, with `plus`, `+` stand for. */
+static krait_string krait_net_decoded(void* bytes, int64_t from, int64_t to, bool plus) {
+    const char* b = (const char*)bytes;
+    krait_string out = krait_string_alloc(to - from);
+    for (int64_t i = from; i < to; i++) {
+        char c = b[i];
+        if (c == '%' && i + 2 < to && krait_net_hex(b[i + 1]) >= 0 && krait_net_hex(b[i + 2]) >= 0) {
+            c = (char)(krait_net_hex(b[i + 1]) * 16 + krait_net_hex(b[i + 2]));
+            i += 2;
+        } else if (c == '+' && plus) {
+            c = ' ';
+        }
+        out.ptr[out.len++] = c;
+    }
+    return out;
+}
+static krait_string krait_net_decoded_text(krait_str s, bool plus) { return krait_net_decoded((void*)(uintptr_t)s.ptr, 0, s.len, plus); }
+/* `s` as a part of a URL: all but letters, digits and `-._~` as `%20` and so on. */
+static krait_string krait_net_encoded(krait_str s) {
+    krait_string out = krait_string_alloc(3 * s.len);
+    for (int64_t i = 0; i < s.len; i++) {
+        unsigned char c = (unsigned char)s.ptr[i];
+        if ((c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z') || c == '-' || c == '.' || c == '_' || c == '~') {
+            out.ptr[out.len++] = (char)c;
+        } else {
+            out.ptr[out.len++] = '%';
+            out.ptr[out.len++] = "0123456789ABCDEF"[c >> 4];
+            out.ptr[out.len++] = "0123456789ABCDEF"[c & 15];
+        }
+    }
+    return out;
+}
+
+/* Whether bytes are UTF-8. */
+static bool krait_net_is_utf8(void* bytes, int64_t from, int64_t to) {
+    const unsigned char* p = (const unsigned char*)bytes + from;
+    const unsigned char* end = (const unsigned char*)bytes + to;
+    while (p < end) {
+        uint64_t word;
+        if (end - p >= 8 && (memcpy(&word, p, 8), !(word & UINT64_C(0x8080808080808080)))) { p += 8; continue; }
+        if (*p < 0x80) { p++; continue; }
+        int more = *p >= 0xC2 && *p < 0xE0 ? 1 : *p >= 0xE0 && *p < 0xF0 ? 2 : *p >= 0xF0 && *p < 0xF5 ? 3 : 0;
+        if (!more || end - p <= more) return false;
+        /* Not longer than needed, no half of a pair, and none above the last character. */
+        if ((*p == 0xE0 && p[1] < 0xA0) || (*p == 0xED && p[1] > 0x9F) || (*p == 0xF0 && p[1] < 0x90) || (*p == 0xF4 && p[1] > 0x8F)) return false;
+        for (int i = 1; i <= more; i++) if ((p[i] & 0xC0) != 0x80) return false;
+        p += more + 1;
+    }
+    return true;
+}
+
+static bool krait_net_is_utf8_text(krait_str s) { return krait_net_is_utf8((void*)(uintptr_t)s.ptr, 0, s.len); }
+
+/* `n` bytes from `from` on, each changed by the next of the four at `key`. */
+static void krait_net_unmask(void* bytes, int64_t from, int64_t n, int64_t key) {
+    unsigned char* p = (unsigned char*)bytes + from;
+    unsigned char k[8];
+    memcpy(k, (unsigned char*)bytes + key, 4);
+    memcpy(k + 4, k, 4);
+    uint64_t mask, word;
+    memcpy(&mask, k, 8);
+    int64_t i = 0;
+    for (; i + 8 <= n; i += 8) { memcpy(&word, p + i, 8); word ^= mask; memcpy(p + i, &word, 8); }
+    for (; i < n; i++) p[i] ^= k[i & 7];
+}
+
+/* What comes before `n` bytes of a WebSocket: `op` with the bit for the last part. */
+static krait_string krait_net_ws_head(int64_t op, int64_t n) {
+    char head[10] = { (char)op };
+    int more = n < 126 ? 0 : n < 65536 ? 2 : 8;
+    head[1] = (char)(more == 0 ? n : more == 2 ? 126 : 127);
+    for (int i = 0; i < more; i++) head[2 + i] = (char)((uint64_t)n >> (8 * (more - 1 - i)));
+    return krait_string_from(head, 2 + more);
+}
+
+static krait_string krait_net_ws_code(int64_t code) {
+    char two[2] = { (char)(code >> 8), (char)code };
+    return krait_string_from(two, 2);
+}
+
+/* What a server answers to the key of a WebSocket: SHA-1 in Base64. */
+static krait_string krait_net_ws_accept(krait_str key) {
+    static const char mark[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    unsigned char text[128] = { 0 };
+    if (key.len > 24) key.len = 24;
+    krait_copy(text, key.ptr, (size_t)key.len);
+    memcpy(text + key.len, mark, 36);
+    int n = (int)key.len + 36, blocks = n + 9 > 64 ? 2 : 1;
+    text[n] = 0x80;
+    text[blocks * 64 - 1] = (unsigned char)(n * 8);
+    text[blocks * 64 - 2] = (unsigned char)(n * 8 >> 8);
+    uint32_t h[5] = { 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0 };
+    for (int b = 0; b < blocks; b++) {
+        uint32_t w[80], v[5];
+        for (int i = 0; i < 16; i++) {
+            const unsigned char* p = text + b * 64 + i * 4;
+            w[i] = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+        }
+        for (int i = 16; i < 80; i++) { uint32_t x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]; w[i] = x << 1 | x >> 31; }
+        memcpy(v, h, sizeof v);
+        for (int i = 0; i < 80; i++) {
+            uint32_t f = i < 20 ? (v[1] & v[2]) | (~v[1] & v[3]) : i < 40 ? v[1] ^ v[2] ^ v[3] : i < 60 ? (v[1] & v[2]) | (v[1] & v[3]) | (v[2] & v[3]) : v[1] ^ v[2] ^ v[3];
+            uint32_t k = i < 20 ? 0x5A827999 : i < 40 ? 0x6ED9EBA1 : i < 60 ? 0x8F1BBCDC : 0xCA62C1D6;
+            uint32_t x = (v[0] << 5 | v[0] >> 27) + f + v[4] + k + w[i];
+            v[4] = v[3];
+            v[3] = v[2];
+            v[2] = v[1] << 30 | v[1] >> 2;
+            v[1] = v[0];
+            v[0] = x;
+        }
+        for (int i = 0; i < 5; i++) h[i] += v[i];
+    }
+    unsigned char sum[21] = { 0 };
+    for (int i = 0; i < 20; i++) sum[i] = (unsigned char)(h[i / 4] >> (24 - i % 4 * 8));
+    char out[28];
+    for (int i = 0; i < 7; i++) {
+        uint32_t x = (uint32_t)sum[i * 3] << 16 | (uint32_t)sum[i * 3 + 1] << 8 | (i < 6 ? sum[i * 3 + 2] : 0);
+        for (int j = 0; j < 4; j++) out[i * 4 + j] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[x >> (18 - 6 * j) & 63];
+    }
+    out[27] = '=';
+    return krait_string_from(out, 28);
+}
+
+/* ---- Dates, as HTTP has them. */
+static const char krait_net_days[] = "SunMonTueWedThuFriSat", krait_net_months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+static int krait_net_date_text(char* out, size_t room, int64_t seconds) {
+    time_t t = (time_t)seconds;
+    struct tm d;
+    memset(&d, 0, sizeof d);
+    gmtime_r(&t, &d);
+    return snprintf(out, room, "%.3s, %02d %.3s %04d %02d:%02d:%02d GMT", krait_net_days + 3 * (d.tm_wday % 7), d.tm_mday % 100,
+        krait_net_months + 3 * (d.tm_mon % 12), (d.tm_year + 1900) % 10000, d.tm_hour % 100, d.tm_min % 100, d.tm_sec % 100);
+}
+static krait_string krait_net_date(int64_t seconds) {
+    char text[64];
+    return krait_string_from(text, krait_net_date_text(text, sizeof text, seconds));
+}
+/* The header line for now, which is made once a second. */
+static krait_str krait_net_date_line(void) {
+    static KRAIT_PER_THREAD char line[80];
+    static KRAIT_PER_THREAD time_t made;
+    static KRAIT_PER_THREAD int length;
+    time_t now = time(NULL);
+    if (now != made) {
+        memcpy(line, "Date: ", 6);
+        length = 6 + krait_net_date_text(line + 6, sizeof line - 8, now);
+        memcpy(line + length, "\r\n", 2);
+        length += 2;
+        made = now;
+    }
+    return (krait_str){ line, length };
+}
+/* The seconds that such a date stands for, or -1. */
+static int64_t krait_net_date_read(krait_str text) {
+    char copy[32], day[4], month[4];
+    struct tm d;
+    memset(&d, 0, sizeof d);
+    if (text.len != 29) return -1;
+    memcpy(copy, text.ptr, 29);
+    copy[29] = 0;
+    if (sscanf(copy, "%3[A-Za-z], %2d %3[A-Za-z] %4d %2d:%2d:%2d GMT", day, &d.tm_mday, month, &d.tm_year, &d.tm_hour, &d.tm_min, &d.tm_sec) != 7) return -1;
+    const char* at = strlen(month) == 3 ? strstr(krait_net_months, month) : NULL;
+    if (!at || (at - krait_net_months) % 3) return -1;
+    d.tm_mon = (int)(at - krait_net_months) / 3;
+    d.tm_year -= 1900;
+    return (int64_t)timegm(&d);
+}
+
+/* ---- Files to send. */
+typedef struct { int64_t owners; int fd; int64_t size, changed, part; } krait_net_file;
+static void krait_net_file_share(void* file) { ((krait_net_file*)file)->owners++; }
+static void krait_net_file_free(void* file) {
+    krait_net_file* f = (krait_net_file*)file;
+    if (--f->owners) return;
+    close(f->fd);
+    free(f);
+}
+
+/* Where an open file or folder really is. */
+static bool krait_net_real_path(int fd, char* out) {
+#ifdef __linux__
+    char link[40];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(link, out, PATH_MAX - 1);
+    if (n <= 0) return false;
+    out[n] = 0;
+    return true;
+#else
+    return fcntl(fd, F_GETPATH, out) != -1;
+#endif
+}
+/* The folder `path` as `krait_net_file_open` wants it, or nothing. */
+static krait_string krait_net_folder(krait_str path) {
+    char out[PATH_MAX];
+    char* p = krait_cstr(path);
+    int fd = open(p, O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+    bool ok = fd >= 0 && krait_net_real_path(fd, out);
+    if (!ok) krait_net_say("serve the folder", p, strerror(errno));
+    krait_free(p);
+    if (fd >= 0) close(fd);
+    return ok ? krait_string_from(out, (int64_t)strlen(out)) : krait_string_new();
+}
+/* An ordinary file. With a folder it has to be in there, wherever links lead: this looks at
+   the file that is open, so that nobody can swap it in between. */
+static void* krait_net_file_open(krait_str path, krait_str folder) {
+    if (path.len && memchr(path.ptr, 0, (size_t)path.len)) return NULL;
+    char real[PATH_MAX];
+    char* p = krait_cstr(path);
+    int fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    krait_free(p);
+    if (fd < 0) return NULL;
+    struct stat st;
+    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    if (ok && folder.len) {
+        bool root = folder.len == 1;
+        ok = krait_net_real_path(fd, real) && strncmp(real, folder.ptr, (size_t)folder.len) == 0 && (root || real[folder.len] == '/');
+    }
+    krait_net_file* f = ok ? (krait_net_file*)calloc(1, sizeof *f) : NULL;
+    if (!f) { close(fd); return NULL; }
+    f->owners = 1;
+    f->fd = fd;
+    f->size = (int64_t)st.st_size;
+#ifdef __APPLE__
+    f->changed = (int64_t)st.st_mtimespec.tv_sec * 1000000000 + (int64_t)st.st_mtimespec.tv_nsec;
+#else
+    f->changed = (int64_t)st.st_mtim.tv_sec * 1000000000 + (int64_t)st.st_mtim.tv_nsec;
+#endif
+    return f;
+}
+static bool krait_net_file_missing(void* file) { return file == NULL; }
+static int64_t krait_net_file_size(void* file) { return ((krait_net_file*)file)->size; }
+static int64_t krait_net_file_changed(void* file) { return ((krait_net_file*)file)->changed; }
+
+/* `n` bytes of the file, without a way through this process where the system can do that. */
+static int64_t krait_net_send_turn(krait_net* s, krait_net_file* f, int64_t from, int64_t n) {
+    if (s->broken || s->watch.fd < 0) { errno = EPIPE; return KRAIT_NET_FAILED; }
+    char* part = NULL;
+    int64_t code = 0;
+    while (n > 0 && code == 0) {
+        int64_t sent = -1;
+#if defined(__linux__) || defined(__APPLE__)
+        if (!s->layer && !part) {
+#ifdef __linux__
+            /* It has no way to leave out the signal for a connection that is gone. */
+            sigset_t pipe, before, waiting;
+            sigemptyset(&pipe);
+            sigaddset(&pipe, SIGPIPE);
+            sigpending(&waiting);
+            pthread_sigmask(SIG_BLOCK, &pipe, &before);
+            off_t at = (off_t)from;
+            sent = sendfile(s->watch.fd, f->fd, &at, (size_t)krait_min_i(n, 1 << 30));
+            int error = errno;
+            if (sent < 0 && error == EPIPE && !sigismember(&waiting, SIGPIPE)) {
+                struct timespec none = { 0, 0 };
+                sigtimedwait(&pipe, NULL, &none);
+            }
+            pthread_sigmask(SIG_SETMASK, &before, NULL);
+            errno = error;
+            bool blocks = sent < 0 && errno == EAGAIN;
+#else
+            off_t took = (off_t)n;
+            int result = sendfile(f->fd, s->watch.fd, (off_t)from, &took, NULL, 0);
+            bool blocks = result != 0 && errno == EAGAIN;
+            if (result == 0 || took > 0) sent = (int64_t)took;
+            else sent = -1;
+#endif
+            if (sent < 0 && errno == EINTR) continue;
+            if (sent < 0 && blocks) {
+                s->watch.ready &= ~2;
+                code = krait_net_wait(s, true);
+                continue;
+            }
+            if (sent < 0 && errno != EINVAL && errno != ENOSYS && errno != ENOTSUP && errno != EOPNOTSUPP) return KRAIT_NET_FAILED;
+            /* The file is shorter than it was. */
+            if (sent == 0) { errno = EIO; return KRAIT_NET_FAILED; }
+        }
+#endif
+        if (sent < 0) {
+            enum { PART = 65536 };
+            if (!part && !(part = (char*)malloc(PART))) krait_no_memory();
+            sent = pread(f->fd, part, (size_t)krait_min_i(n, PART), (off_t)from);
+            if (sent <= 0) { if (sent == 0) errno = EIO; code = KRAIT_NET_FAILED; break; }
+            code = krait_net_write_turn(s, (krait_str){ part, sent }, (krait_str){ NULL, 0 });
+        }
+        from += sent;
+        n -= sent;
+    }
+    free(part);
+    return code;
+}
+static bool krait_net_send_file(void* socket, void* file, int64_t from, int64_t n) {
+    krait_net* s = (krait_net*)socket;
+    krait_net_begin(s);
+    int64_t code = krait_net_send_turn(s, (krait_net_file*)file, from, n);
+    if (code < 0) s->broken = true;
+    krait_net_end(s);
+    if (code < 0) krait_net_fail(s, "send a file to", code);
+    return code == 0;
+}
+
+/* ---- The connections of a server. */
+static void* krait_net_crowd_new(int64_t most) {
+    krait_crowd* c = (krait_crowd*)calloc(1, sizeof *c);
+    if (!c) krait_no_memory();
+    c->owners = 1;
+    c->most = most;
+    return c;
+}
+static void krait_net_crowd_share(void* crowd) { ((krait_crowd*)crowd)->owners++; }
+static void krait_net_crowd_free(void* crowd) { krait_crowd_free(crowd); }
+/* From now on `s` counts, until it is closed. */
+static void krait_net_crowd_enter(void* crowd, void* socket) {
+    krait_crowd* c = (krait_crowd*)crowd;
+    c->owners++;
+    c->open++;
+    ((krait_net*)socket)->crowd = c;
+    if (c->counts) __atomic_store_n(&c->counts[c->me], (int32_t)c->open, __ATOMIC_RELAXED);
+}
+static int64_t krait_net_crowd_open(void* crowd) { return ((krait_crowd*)crowd)->open; }
+static bool krait_net_crowd_stopping(void* crowd) { return ((krait_crowd*)crowd)->stopping; }
+
+/* Whether another worker has fewer connections. */
+static bool krait_net_crowd_leads(krait_crowd* c) {
+    int32_t least = INT32_MAX;
+    for (int64_t i = 0; i < c->workers; i++) {
+        int32_t n = __atomic_load_n(&c->counts[i], __ATOMIC_RELAXED);
+        if (n >= 0 && n < least) least = n;
+    }
+    return c->open > least;
+}
+
+/* The next connection for the server, or NULL when it stops or something is wrong. */
+static void* krait_net_crowd_accept(void* crowd, void* listener) {
+    krait_crowd* c = (krait_crowd*)crowd;
+    krait_net* s = (krait_net*)listener;
+    int64_t code = 0;
+    c->door = s;
+    while (code == 0) {
+        while (c->open >= c->most && !c->stopping) {
+            krait_queue_put(&c->room, krait_loop_get()->now);
+            krait_task_park(krait_here);
+            krait_net_mind();
+        }
+        /* Workers with one listener take turns: who has more connections than another waits a
+           moment before it takes the next, so that the other can. */
+        for (int i = 0; c->counts && i < 3 && !c->stopping && krait_net_crowd_leads(c); i++) krait_task_sleep(1);
+        if (c->stopping) return NULL;
+        krait_net* got = krait_net_try_accept(s, &code);
+        if (got) { krait_net_crowd_enter(c, got); return got; }
+        if (code == KRAIT_NET_BLOCKS) code = krait_net_wait(s, false);
+    }
+    krait_net_fail(s, "accept on", code);
+    return NULL;
+}
+
+/* Waits for the first byte of the next request: 1 when it is there, 0 when the other side
+   said nothing for `ms`, and -1 when nothing more comes or the server stops. */
+static int64_t krait_net_crowd_idle(void* socket, int64_t ms) {
+    krait_net* s = (krait_net*)socket;
+    krait_crowd* c = s->crowd;
+    if (s->watch.fd < 0) return -1;
+    if (s->layer && s->layer->holds(s)) return 1;
+    if (c && c->stopping) return -1;
+    if (s->watch.known & s->watch.ready & 1) {
+        /* The last read got all that it had room for, so nobody knows whether more is there. */
+        char first;
+        if (recv(s->watch.fd, &first, 1, MSG_PEEK) >= 0) return 1;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) return -1;
+        s->watch.ready &= ~1;
+    }
+    if (c) {
+        s->prev = NULL;
+        s->next = c->idle;
+        if (c->idle) c->idle->prev = s;
+        c->idle = s;
+    }
+    int64_t patience = s->patience[0], until = s->until;
+    s->patience[0] = ms;
+    s->until = 0;
+    int64_t n = krait_net_wait(s, false);
+    s->patience[0] = patience;
+    s->until = until;
+    if (c) {
+        if (s->prev) s->prev->next = s->next; else c->idle = s->next;
+        if (s->next) s->next->prev = s->prev;
+        if (c->stopping) return -1;
+    }
+    if (n < 0) krait_net_mind();
+    return n == 0 ? 1 : n == KRAIT_NET_LATE ? 0 : -1;
+}
+
+/* No more connections and no more requests; what runs may end. */
+static void krait_net_crowd_stop(void* crowd) {
+    krait_crowd* c = (krait_crowd*)crowd;
+    if (c->stopping) return;
+    c->stopping = true;
+    krait_loop* l = krait_loop_get();
+    for (krait_net* s = c->idle; s; s = s->next) krait_watch_event(l, &s->watch, 1, false);
+    if (c->door) krait_watch_event(l, &c->door->watch, 1, false);
+    krait_task_wake_all(l, &c->room);
+}
+/* Waits until the last connection is gone, at most `ms`. */
+static bool krait_net_crowd_rest(void* crowd, int64_t ms) {
+    krait_crowd* c = (krait_crowd*)crowd;
+    if (!c->open) return true;
+    krait_loop* l = krait_loop_get();
+    l->now->late = false;
+    krait_queue_put(&c->empty, l->now);
+    krait_timer_add(l, l->now, krait_task_now() + ms * 1000000);
+    krait_task_park(l);
+    krait_task_mind(l);
+    return !c->open;
+}
+
+/* ---- Processes and signals. */
+
+/* Memory that worker processes share, for the number of connections that each has. */
+static void krait_net_crowd_among(void* crowd, int64_t workers) {
+    krait_crowd* c = (krait_crowd*)crowd;
+    void* m = mmap(NULL, (size_t)workers * sizeof(int32_t), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+    if (m == MAP_FAILED) return;
+    c->counts = (int32_t*)m;
+    c->workers = workers;
+}
+static void krait_net_crowd_be(void* crowd, int64_t me) {
+    krait_crowd* c = (krait_crowd*)crowd;
+    c->me = me;
+    if (c->counts) c->counts[me] = 0;
+}
+/* A worker that is gone does not hold the others back. */
+static void krait_net_crowd_gone(void* crowd, int64_t who) {
+    krait_crowd* c = (krait_crowd*)crowd;
+    if (c->counts) c->counts[who] = -1;
+}
+
+static int krait_net_bell[2] = { -1, -1 };      /* signals ring at 1, and are heard at 0 */
+static int krait_net_life[2] = { -1, -1 };      /* the first process holds 1 for as long as it lives */
+static struct sigaction krait_net_before[3];
+static const int krait_net_signs[3] = { SIGTERM, SIGINT, SIGCHLD };
+
+static void krait_net_on_signal(int sign) {
+    int error = errno;
+    char c = (char)sign;
+    if (sign != SIGCHLD) krait_task_told = 1;
+    if (send(krait_net_bell[1], &c, 1, KRAIT_NET_QUIET) < 0) {}
+    errno = error;
+}
+static void* krait_net_pair_end(int pair[2]) {
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) return NULL;
+    krait_net_prepare(pair[0], false);
+    krait_net_prepare(pair[1], false);
+    return krait_net_new(pair[0]);
+}
+/* From now on SIGTERM and SIGINT, and with `children` SIGCHLD, are bytes to read here. */
+static void* krait_net_signals(bool children) {
+    fflush(stdout);
+    void* s = krait_net_pair_end(krait_net_bell);
+    if (!s) return NULL;
+    struct sigaction on;
+    memset(&on, 0, sizeof on);
+    on.sa_handler = krait_net_on_signal;
+    on.sa_flags = SA_RESTART;
+    sigemptyset(&on.sa_mask);
+    for (int i = 0; i < (children ? 3 : 2); i++) {
+        sigaction(krait_net_signs[i], NULL, &krait_net_before[i]);
+        /* Who started this in the background wants it to go on. */
+        if (krait_net_before[i].sa_handler != SIG_IGN || i == 2) sigaction(krait_net_signs[i], &on, NULL);
+    }
+    return s;
+}
+static void krait_net_signals_end(bool children) {
+    for (int i = 0; i < (children ? 3 : 2); i++) sigaction(krait_net_signs[i], &krait_net_before[i], NULL);
+    if (krait_net_bell[1] >= 0) close(krait_net_bell[1]);
+    krait_net_bell[1] = -1;
+}
+/* Reads the end when the first process is gone, however that happened. */
+static void* krait_net_lifeline(void) { return krait_net_pair_end(krait_net_life); }
+
+/* 0 in the new process, and its number in the old one. */
+/* Whether this process can have copies of itself. */
+static bool krait_net_can_fork(void) {
+    if (!krait_loop_get()->hosted) return true;
+    krait_net_say("start", "workers", "a program that uses JavaScript is one process, because Node.js cannot be copied; leave out `workers`");
+    return false;
+}
+static int64_t krait_net_fork(void) {
+    fflush(NULL);
+    if (krait_task_forks) krait_task_forks(0);
+    pid_t pid = fork();
+    int error = errno;
+    if (krait_task_forks) krait_task_forks(pid ? 1 : 2);
+    if (pid == 0) {
+        krait_loop_forked();
+        krait_net_signals_end(true);
+        if (krait_net_life[1] >= 0) close(krait_net_life[1]);
+        krait_net_life[1] = -1;
+    } else if (pid < 0) {
+        krait_net_say("start", "a worker", strerror(error));
+    }
+    return pid;
+}
+/* Whether a process of ours has ended. */
+static bool krait_net_ended(int64_t pid) {
+    int status;
+    return waitpid((pid_t)pid, &status, WNOHANG) != 0;
+}
+static void krait_net_kill(int64_t pid, bool hard) { kill((pid_t)pid, hard ? SIGKILL : SIGTERM); }
+__attribute__((noreturn)) static void krait_net_quit(void) {
+    fflush(NULL);
+    _exit(0);
+}
+static int64_t krait_net_cores(void) {
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n > 0 ? n : 1;
+}
+/* Whether the system deals connections out between listeners on one port. */
+static bool krait_net_deals(void) {
+#if defined(__linux__) && defined(SO_REUSEPORT)
+    return true;
+#else
+    return false;
+#endif
+}
+/* Room for `n` descriptors, as far as the system lets us. */
+static void krait_net_files(int64_t n) {
+    struct rlimit lim;
+    if (getrlimit(RLIMIT_NOFILE, &lim) != 0 || lim.rlim_cur == RLIM_INFINITY || (int64_t)lim.rlim_cur >= n) return;
+    lim.rlim_cur = lim.rlim_max == RLIM_INFINITY || (int64_t)lim.rlim_max > n ? (rlim_t)n : lim.rlim_max;
+    setrlimit(RLIMIT_NOFILE, &lim);
+}
+static void krait_net_log(krait_str text) { fprintf(stderr, "%.*s\n", (int)krait_min_i(text.len, 100000), text.ptr ? text.ptr : ""); }

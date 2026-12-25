@@ -1,0 +1,21 @@
+// What `bench.py` measures: `server PORT WORKERS [CERT KEY]`.
+mod std;
+use std::http::Request;
+use std::http::Response;
+use std::http::Router;
+use std::http::Server;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let mut app = Router::new();
+    app.get("/plaintext", |r: &Request| -> Response { Response::text("Hello, World!") });
+    app.get("/json", |r: &Request| -> Response {
+        Response::json(format("{\"message\":\"{}\",\"id\":{}}", [str_from("Hello, World!"), int_to_str(42)]))
+    });
+    let mut server = Server::new(format("127.0.0.1:{}", [str_from(arg(1))]), app.handler());
+    server.workers(arg(2).to_int());
+    if arg_count() > 3 { server.tls(arg(3), arg(4))?; }
+    server.max_connections(20_000);
+    server.idle_timeout(600_000);
+    server.run()
+}

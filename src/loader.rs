@@ -30,8 +30,10 @@ pub const BUNDLED: &str = "<krait>";
 const STD: &[(&str, &str)] = &[
     ("mod", include_str!("../std/mod.kr")),
     ("fs", include_str!("../std/fs.kr")),
+    ("http", include_str!("../std/http.kr")),
     ("json", include_str!("../std/json.kr")),
     ("map", include_str!("../std/map.kr")),
+    ("net", include_str!("../std/net.kr")),
     ("node", include_str!("../std/node.kr")),
     ("path", include_str!("../std/path.kr")),
     ("py", include_str!("../std/py.kr")),
@@ -39,7 +41,9 @@ const STD: &[(&str, &str)] = &[
     ("set", include_str!("../std/set.kr")),
     ("str", include_str!("../std/str.kr")),
     ("task", include_str!("../std/task.kr")),
+    ("tls", include_str!("../std/tls.kr")),
     ("vec", include_str!("../std/vec.kr")),
+    ("wire", include_str!("../std/wire.kr")),
 ];
 
 /// For every module file by id, whether it is no code of the program: the standard library
@@ -1338,37 +1342,67 @@ impl<'a> Rewriter<'a> {
     }
 }
 
-/// Leaves out the functions of the standard library that the program cannot reach, so that
-/// what the library offers costs nothing where it is not used. Types are not known yet: a
-/// method counts as used when something calls one of its name.
+/// Leaves out the functions and types of the standard library that the program cannot reach, so that
+/// what the library offers costs nothing where it is not used. The types of expressions are
+/// not known yet: a method counts as used when something calls one of its name, and there can
+/// be a value of its type, because something that is used mentions that.
 pub fn prune(program: &mut Program) {
     if std::env::var_os("KRAIT_ALL_RUST").is_some() { return; }
     let std = std_files();
     let library = |span: Span| std.get(span.file as usize).copied().unwrap_or(false);
-    let method_key = |ty: &Type, f: &FnDecl| match f.params.first() {
-        Some((n, _)) if n == "self" => format!(".{}", f.name),
-        _ => match ty {
-            Type::Named(n) | Type::App(n, _) => format!("{}::{}", n, f.name),
-            t => format!("{}::{}", t, f.name),
-        },
-    };
+    let is_method = |f: &FnDecl| f.params.first().is_some_and(|(n, _)| n == "self");
+    // Of each type of the library, those that its fields and variants mention.
+    let mut inside: HashMap<&str, Vec<String>> = HashMap::new();
+    for item in &program.items {
+        let mut names = Vec::new();
+        let name = match item {
+            Item::Struct(s) if library(s.span) => {
+                s.fields.iter().for_each(|(_, t)| uses_type(t, &mut names));
+                &s.name
+            }
+            Item::Enum(e) if library(e.span) => {
+                e.variants.iter().flat_map(|(_, p)| p).for_each(|t| uses_type(t, &mut names));
+                &e.name
+            }
+            _ => continue,
+        };
+        inside.insert(name, names);
+    }
     // Everything the program itself has counts as used, and so do implementations of traits.
-    let mut waiting: HashMap<String, Vec<&FnDecl>> = HashMap::new();
+    let mut functions: HashMap<String, Vec<&FnDecl>> = HashMap::new();
+    let mut methods: HashMap<(String, String), Vec<&FnDecl>> = HashMap::new();
     let mut open: Vec<&FnDecl> = Vec::new();
     let mut names: Vec<String> = Vec::new();
+    let mut types: HashSet<String> = HashSet::new();
     for item in &program.items {
         match item {
-            Item::Fn(f) if library(f.span) => waiting.entry(f.name.clone()).or_default().push(f),
+            Item::Fn(f) if library(f.span) => functions.entry(f.name.clone()).or_default().push(f),
             Item::Fn(f) => open.push(f),
-            Item::Impl { trait_name: None, ty, methods, span, .. } if library(*span) => {
-                methods.iter().for_each(|f| waiting.entry(method_key(ty, f)).or_default().push(f));
+            Item::Impl { trait_name: None, ty, methods: all, span, .. } if library(*span) => {
+                let of = type_name(ty);
+                if !inside.contains_key(of.as_str()) {
+                    types.insert(of.clone());
+                }
+                for f in all {
+                    if is_method(f) {
+                        methods.entry((of.clone(), f.name.clone())).or_default().push(f);
+                    } else {
+                        functions.entry(format!("{}::{}", of, f.name)).or_default().push(f);
+                    }
+                }
             }
-            Item::Impl { methods, .. } => open.extend(methods),
+            Item::Impl { ty, methods, .. } => {
+                uses_type(ty, &mut names);
+                open.extend(methods);
+            }
             Item::Trait(t) => t.methods.iter().filter_map(|m| m.default.as_ref()).for_each(|b| uses_block(b, &mut names)),
             Item::Const(c) => uses_expr(&c.value, &mut names),
+            Item::Struct(s) if !library(s.span) => s.fields.iter().for_each(|(_, t)| uses_type(t, &mut names)),
+            Item::Enum(e) if !library(e.span) => e.variants.iter().flat_map(|(_, p)| p).for_each(|t| uses_type(t, &mut names)),
             _ => {}
         }
     }
+    let mut called: HashSet<String> = HashSet::new();
     // A `dict` that becomes a `Map` gets its table from this.
     let table = ".index".to_string();
     let mut foreign = program.foreign;
@@ -1377,6 +1411,8 @@ pub fn prune(program: &mut Program) {
     }
     while !open.is_empty() || !names.is_empty() {
         if let Some(f) = open.pop() {
+            f.params.iter().for_each(|(_, t)| uses_type(t, &mut names));
+            uses_type(&f.ret, &mut names);
             f.requires.iter().chain(&f.ensures).chain(&f.decreases).for_each(|e| uses_expr(e, &mut names));
             uses_block(&f.body, &mut names);
         }
@@ -1384,27 +1420,162 @@ pub fn prune(program: &mut Program) {
             foreign = true;
             names.push(table.clone());
         }
-        for name in names.drain(..) {
-            open.extend(waiting.remove(&name).unwrap_or_default());
+        while let Some(name) = names.pop() {
+            if let Some(m) = name.strip_prefix('.') {
+                if called.insert(m.to_string()) {
+                    types.iter().for_each(|t| open.extend(methods.remove(&(t.clone(), m.to_string())).unwrap_or_default()));
+                }
+                continue;
+            }
+            open.extend(functions.remove(&name).unwrap_or_default());
+            // The type itself, or the one before `::Yes` or `::new`.
+            let base = name.rsplit_once("::").map_or("", |(t, _)| t);
+            for t in [name.as_str(), base] {
+                if let Some(more) = inside.get(t).filter(|_| types.insert(t.to_string())) {
+                    names.extend(more.iter().cloned());
+                    called.iter().for_each(|m| open.extend(methods.remove(&(t.to_string(), m.clone())).unwrap_or_default()));
+                }
+            }
         }
     }
-    let unused: HashSet<String> = waiting.into_keys().collect();
     program.foreign = foreign;
+    let unused: HashSet<(String, String)> = methods.into_keys().collect();
+    let idle: HashSet<String> = functions.into_keys().collect();
+    let simple: HashSet<&String> = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Struct(s) if library(s.span) && s.type_params.is_empty() => Some(&s.name),
+            Item::Enum(e) if library(e.span) && e.type_params.is_empty() => Some(&e.name),
+            _ => None,
+        })
+        .collect();
+    // Generic ones cost nothing until they are used, and the language itself knows some. They
+    // go with what is in them, as `Task` does.
+    let gone: HashSet<String> = inside
+        .iter()
+        .filter(|(name, parts)| !types.contains(**name) && (simple.contains(&name.to_string()) || parts.iter().any(|p| simple.contains(p) && !types.contains(p))))
+        .map(|(name, _)| name.to_string())
+        .collect();
     program.items.retain_mut(|item| match item {
-        Item::Fn(f) => !library(f.span) || !unused.contains(&f.name),
+        Item::Fn(f) => !library(f.span) || !idle.contains(&f.name),
         Item::Impl { trait_name: None, ty, methods, span, .. } if library(*span) => {
-            methods.retain(|f| !unused.contains(&method_key(ty, f)));
+            let of = type_name(ty);
+            if gone.contains(&of) {
+                return false;
+            }
+            methods.retain(|f| if is_method(f) { !unused.contains(&(of.clone(), f.name.clone())) } else { !idle.contains(&format!("{}::{}", of, f.name)) });
             true
         }
+        Item::Struct(s) => !gone.contains(&s.name),
+        Item::Enum(e) => !gone.contains(&e.name),
         _ => true,
     });
 }
 
-/// The functions that a block mentions, methods as `.name`.
+/// Leaves out the modules of the standard library that the program has nothing to do with, not
+/// even through others. What is left is whole, so that messages can mention all of it.
+pub fn drop_modules(program: &mut Program) {
+    // Without this the library's own functions in other languages are errors as well.
+    program.foreign = true;
+    let std = std_files();
+    let library = |span: Span| std.get(span.file as usize).copied().unwrap_or(false);
+    let place = |item: &Item| match item {
+        Item::Fn(f) => f.span,
+        Item::Struct(s) => s.span,
+        Item::Enum(e) => e.span,
+        Item::Const(c) => c.span,
+        Item::Impl { span, .. } => *span,
+        Item::Trait(t) => t.span,
+        Item::Mod { span, .. } | Item::Use { span, .. } | Item::Foreign { span, .. } => *span,
+    };
+    // Which file has a name, and which names a file mentions.
+    let mut home: HashMap<String, u32> = HashMap::new();
+    let mut mentioned: HashMap<Option<u32>, Vec<String>> = HashMap::new();
+    for item in &program.items {
+        let at = place(item);
+        let file = library(at).then_some(at.file);
+        let out = mentioned.entry(file).or_default();
+        let mut function = |f: &FnDecl| {
+            f.params.iter().for_each(|(_, t)| uses_type(t, out));
+            uses_type(&f.ret, out);
+            f.requires.iter().chain(&f.ensures).chain(&f.decreases).for_each(|e| uses_expr(e, out));
+            uses_block(&f.body, out);
+        };
+        let name = match item {
+            Item::Fn(f) => {
+                function(f);
+                &f.name
+            }
+            Item::Impl { methods, ty, .. } => {
+                methods.iter().for_each(function);
+                // Methods of text can be called without a name that leads to them.
+                if file.is_some() && !matches!(ty, Type::Named(_) | Type::App(..)) {
+                    mentioned.entry(None).or_default().push(format!(".{}", type_name(ty)));
+                    home.insert(format!(".{}", type_name(ty)), at.file);
+                }
+                continue;
+            }
+            Item::Struct(s) => {
+                s.fields.iter().for_each(|(_, t)| uses_type(t, out));
+                &s.name
+            }
+            Item::Enum(e) => {
+                e.variants.iter().flat_map(|(_, p)| p).for_each(|t| uses_type(t, out));
+                &e.name
+            }
+            Item::Const(c) => {
+                uses_expr(&c.value, out);
+                &c.name
+            }
+            _ => continue,
+        };
+        if file.is_some() {
+            home.insert(name.clone(), at.file);
+        }
+    }
+    let mut kept: HashSet<u32> = HashSet::new();
+    let mut names = mentioned.remove(&None).unwrap_or_default();
+    while let Some(name) = names.pop() {
+        let base = name.rsplit_once("::").map_or("", |(t, _)| t);
+        for n in [name.as_str(), base] {
+            if let Some(file) = home.get(n).filter(|f| kept.insert(**f)) {
+                names.extend(mentioned.remove(&Some(*file)).unwrap_or_default());
+            }
+        }
+    }
+    program.items.retain(|item| !library(place(item)) || kept.contains(&place(item).file));
+}
+
+/// What the methods of a type are listed under.
+fn type_name(t: &Type) -> String {
+    match t {
+        Type::Named(n) | Type::App(n, _) => n.clone(),
+        t => t.to_string(),
+    }
+}
+
+/// The names in a type.
+fn uses_type(t: &Type, out: &mut Vec<String>) {
+    match t {
+        Type::Named(n) => out.push(n.clone()),
+        Type::App(n, ts) => {
+            out.push(n.clone());
+            ts.iter().for_each(|t| uses_type(t, out));
+        }
+        Type::Tuple(ts) => ts.iter().for_each(|t| uses_type(t, out)),
+        Type::Ref(t, _) | Type::Array(t, _) => uses_type(t, out),
+        Type::Fn(ps, r) => ps.iter().chain([&**r]).for_each(|t| uses_type(t, out)),
+        _ => {}
+    }
+}
+
+/// The functions and types that a block mentions, methods as `.name`.
 fn uses_block(b: &Block, out: &mut Vec<String>) {
     for s in &b.stmts {
         crate::range::stmt_exprs(s).into_iter().for_each(|e| uses_expr(e, out));
         match &s.kind {
+            StmtKind::Let { ty: Some(t), .. } => uses_type(t, out),
             StmtKind::If { then_block, else_block, .. } => {
                 uses_block(then_block, out);
                 else_block.iter().for_each(|b| uses_block(b, out));
@@ -1422,9 +1593,22 @@ fn uses_block(b: &Block, out: &mut Vec<String>) {
 
 fn uses_expr(e: &Expr, out: &mut Vec<String>) {
     match &e.kind {
-        ExprKind::Var(n) | ExprKind::Call(n, _) | ExprKind::GenericCall(n, ..) => out.push(n.clone()),
-        ExprKind::MethodCall(_, m, _) | ExprKind::GenericMethod(_, m, ..) => out.push(format!(".{}", m)),
-        ExprKind::Closure(c) => uses_block(&c.body, out),
+        ExprKind::Var(n) | ExprKind::Call(n, _) => out.push(n.clone()),
+        ExprKind::GenericCall(n, ts, _) | ExprKind::StructLit(n, ts, _) => {
+            out.push(n.clone());
+            ts.iter().for_each(|t| uses_type(t, out));
+        }
+        ExprKind::Cast(_, t) => uses_type(t, out),
+        ExprKind::MethodCall(_, m, _) => out.push(format!(".{}", m)),
+        ExprKind::GenericMethod(_, m, ts, _) => {
+            out.push(format!(".{}", m));
+            ts.iter().for_each(|t| uses_type(t, out));
+        }
+        ExprKind::Closure(c) => {
+            c.params.iter().for_each(|(_, t)| uses_type(t, out));
+            uses_type(&c.ret, out);
+            uses_block(&c.body, out);
+        }
         ExprKind::Value(b) => uses_block(b, out),
         _ => {}
     }

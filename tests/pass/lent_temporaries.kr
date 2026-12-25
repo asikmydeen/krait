@@ -178,4 +178,11 @@ fn main() {
     println(run(2), run(4));
     let kept = if show(&mk(40)) > 0 { mk(41) } else { mk(42) };
     println(kept.name);
+    // A buffer out of another one, which nothing else holds.
+    let rows: Buffer<Buffer<i64>> = buffer_filled(2, buffer_filled(3, 7));
+    println(buffer_get(buffer_get(rows, 1), 2), buffer_len(buffer_get(rows, 0)));
+    while buffer_get(buffer_get(rows, 0), 0) < 9 {
+        buffer_set(rows, 0, buffer_filled(1, buffer_get(buffer_get(rows, 0), 0) + 1));
+    }
+    println(buffer_len(buffer_get(rows, 0)));
 }

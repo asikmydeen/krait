@@ -127,6 +127,7 @@ See [host adapters](docs/COMPUTE_HOSTS.md) for C, C++, Rust, Python and Node.js.
 | [docs/CLI.md](docs/CLI.md) | Every command, flag, environment variable and exit code |
 | [docs/FFI.md](docs/FFI.md) | How to use existing C libraries, callbacks, `krait bind` |
 | [docs/INTEROP.md](docs/INTEROP.md) | Full interop guide: C/Rust/C++ via C ABI, in-process and child-process Python and Node.js |
+| [docs/WEB.md](docs/WEB.md) | Web servers, WebSockets, HTTPS, HTTP clients and sockets |
 | [docs/REAL_TASKS.md](docs/REAL_TASKS.md) | Three real programs, measured against C, Rust, Node.js and Bun |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | How Krait is fast, benchmark methodology and numbers |
 | [docs/SPEC.md](docs/SPEC.md) | The language reference (grammar, types, semantics, error model) |

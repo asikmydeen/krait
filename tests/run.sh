@@ -360,6 +360,24 @@ if ! python3 -B tests/names_test.py "$BIN" >"$TMP/w.log" 2>&1; then
     fail=$((fail + 1))
 fi
 
+# Sockets, TLS, the web server and its clients, against those of Python. What reads the
+# requests of strangers has to be proved to stop with an error for none of them.
+total=$((total + 1))
+if ! "$BIN" check std/wire.kr --lib --no-traps --require-proved --allow-effects none >"$TMP/w.log" 2>&1; then
+    echo "FAIL (the request reader is not proved)"
+    sed 's/^/    /' "$TMP/w.log" | head -20
+    fail=$((fail + 1))
+fi
+if command -v cc >/dev/null 2>&1; then
+    total=$((total + 1))
+    if ! python3 -B tests/net_test.py --short >"$TMP/w.log" 2>&1; then
+        echo "FAIL (network)"
+        sed 's/^/    /' "$TMP/w.log" | head -60
+        fail=$((fail + 1))
+    fi
+    command -v openssl >/dev/null 2>&1 || skipped+=("TLS (the openssl program)")
+fi
+
 # The guide's complete programs must still compile.
 if command -v python3 >/dev/null 2>&1 && [ -f tests/guide_check.py ]; then
     total=$((total + 1))
@@ -486,7 +504,7 @@ fi
 # Lines, blank lines and comments are the author's: code that is in order stays as it is.
 total=$((total + 1))
 bad=""
-for f in tests/fmt/layout.kr std/*.kr examples/*.kr examples/*/*.kr benchmarks/real/*.kr; do
+for f in tests/fmt/layout.kr std/*.kr examples/*.kr examples/*/*.kr benchmarks/real/*.kr benchmarks/web/*.kr; do
     "$BIN" fmt "$f" | cmp -s - "$f" || bad="$bad $f"
 done
 if [ -n "$bad" ]; then
@@ -685,10 +703,23 @@ printf '#!/bin/sh\ncat >/dev/null\necho asked >> "%s"\necho unknown\n' "$TMP/ask
 chmod +x "$TMP/solver.sh"
 KRAIT_SMT="$TMP/solver.sh" "$BIN" check benchmarks/real/gunzip.kr >/dev/null 2>&1
 KRAIT_SMT="$TMP/solver.sh" "$BIN" check benchmarks/real/http.kr --lib >/dev/null 2>&1
+# What is open in the library is no question of the program.
+KRAIT_SMT="$TMP/solver.sh" "$BIN" check examples/web/main.kr >/dev/null 2>&1
 few=$(cat "$TMP/asked" 2>/dev/null | wc -l | tr -d ' ')
 KRAIT_SMT="$TMP/solver.sh" "$BIN" check tests/pass/smt_contracts.kr >/dev/null 2>&1
 if [ "$few" -ne 0 ] || [ ! -s "$TMP/asked" ]; then
     echo "FAIL (the solver is asked $few questions that need no answer)"
+    fail=$((fail + 1))
+fi
+
+# What the program does not use of the library is left out, and the rest is complete.
+total=$((total + 1))
+for f in examples/closures.kr examples/web/main.kr tests/net/client.kr tests/net/js.kr tests/net/python.kr; do
+    KRAIT_DEBUG=1 "$BIN" check "$f" 2>&1 | grep 'again with all of the library' | sed "s|^|    $f: |"
+done > "$TMP/note"
+if [ -s "$TMP/note" ]; then
+    echo "FAIL (the library is checked twice)"
+    head -20 "$TMP/note"
     fail=$((fail + 1))
 fi
 

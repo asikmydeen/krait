@@ -221,6 +221,7 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 | `KRAIT_PATH` | more directories with modules, separated by `:` |
 | `KRAIT_SMT` | the solver to use |
 | `KRAIT_THREADS`, `KRAIT_GPU` | in built programs: number of threads; `off`, `host` or `metal` |
+| `KRAIT_OPENSSL` | in built programs: the folder with `libssl` and `libcrypto` for `std::tls` |
 | `KRAIT_WILD_GUESSES` | a seed: offers the kernel wrong facts, to test it |
 | `KRAIT_REQUIRE_ALL=1` | `tests/run.sh` fails for what it cannot test, as in CI |
 
@@ -286,6 +287,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `libc.rs`, `extern fn` | `tests/libc_check.py`, with `CC=gcc` and `CC=clang` on Linux |
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
+| `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
 | `loader.rs`, `manifest.rs`, `toml.rs`, `src/registry/` | `cargo test --release`; `tests/registry_test.py $K` (20 s, needs `git`, no network) |
 | `suggest.rs`, `check/names.rs`, `check/open.rs`, `BUILTINS` | `tests/names_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |

@@ -1383,10 +1383,18 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
             span: ast::Span::default(),
         }));
     }
-    // Messages mention what the library has, so an error is looked for in all of it.
+    // Messages mention what the library has, so an error is looked for in all of the modules
+    // that the program uses.
     let mut used = program.clone();
     loader::prune(&mut used);
-    finish(file, used).or_else(|_| finish(file, program))
+    finish(file, used).or_else(|errors| {
+        // For a program without errors this is a mistake in `prune`, which only takes time.
+        if std::env::var_os("KRAIT_DEBUG").is_some() {
+            errors.iter().for_each(|e| eprintln!("debug: again with all of the library, {}:{}: {}", e.file, e.line, e.msg));
+        }
+        loader::drop_modules(&mut program);
+        finish(file, program)
+    })
 }
 
 /// The front end after loading: from the names in a program to its types and proofs.
@@ -1414,7 +1422,8 @@ fn finish(file: &str, mut program: ast::Program) -> Result<Compiled, Vec<Diag>> 
     // expanded again with them, until a round finds nothing new.
     let source = program;
     let mut rounds = 0;
-    let (mut program, mut outcome) = loop {
+    registry.draft = true;
+    let (mut program, outcome) = loop {
         let mut reg = registry.clone();
         let program = match mono::monomorphize(&source, &mut reg) {
             Ok(p) => p,
@@ -1456,10 +1465,11 @@ fn finish(file: &str, mut program: ast::Program) -> Result<Compiled, Vec<Diag>> 
             // (keyed by AST address) are made for the final tree.
             let changes = check::Changes { ops: checked.ops.clone(), rewrites: checked.rewrites.clone() };
             check::apply_rewrites(&mut program, &changes);
-            outcome = check::check(&program, &registry);
         }
     }
-    match outcome {
+    // To prove takes longer than all the rest, so only the last round does.
+    registry.draft = false;
+    match check::check(&program, &registry) {
         Ok((checked, _)) => Ok(Compiled { program, checked }),
         Err(errs) => {
             for e in errs {
