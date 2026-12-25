@@ -28,6 +28,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev python3-dev nodejs z3
       - run: cargo build --release --locked
       - run: cargo test --release --locked
+      # The release has a build for Windows, which no other job compiles.
+      - run: rustup target add x86_64-pc-windows-msvc && cargo check --release --locked --target x86_64-pc-windows-msvc
       - run: bash tests/run.sh
       - run: bash tests/sanitize_check.sh
 

@@ -226,7 +226,8 @@ cargo test --release --locked    # 11 unit tests: intervals, linear prover, kern
 ```
 
 - CI runs all three on Linux and macOS, and also `tests/sanitize_check.sh` (Linux),
-  `tests/leak_check.sh` (macOS), `formal/` and 12 random tests with new seeds.
+  `tests/leak_check.sh` (macOS), `formal/` and 12 random tests with new seeds. Windows gets a
+  `cargo check --target x86_64-pc-windows-msvc`, which works on every system.
 - `tests/run.sh` has no filter. It prints `FAIL (...)` lines, then what this machine cannot test,
   then `N/M tests passed`. Work with single cases, and run it once at the end. Start it as
   `tests/run.sh`: `bash tests/run.sh` in the built-in shell of an agent tool can report a false
@@ -275,7 +276,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `audit.rs`, helpers in generated C | `tests/audit_check.py` |
 | `libc.rs`, `extern fn` | `tests/libc_check.py`, with `CC=gcc` and `CC=clang` on Linux |
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
-| `flags.rs`, `cache.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
+| `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `suggest.rs`, `check/names.rs`, `check/open.rs`, `BUILTINS` | `tests/names_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |
 | README, `skills/`, `docs/guide/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks, follows the topics `ffi` and `lib`, and checks how long the guide is. SPEC and the docs not in its list `DOCS` are not checked |

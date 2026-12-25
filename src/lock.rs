@@ -163,9 +163,9 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
         }
     }
     let exe = env::current_exe().map_err(|e| e.to_string())?;
-    let cc = env::var("CC").unwrap_or_else(|_| "cc".into());
+    let cc = env::var("CC").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "cc".into());
     let compiler = tool("krait", &exe)?;
-    let driver = tool(&cc, &resolve(&cc)?)?;
+    let driver = tool(&cc, &crate::cc::compiler()?)?;
     let mut extras = BTreeSet::new();
     for (kind, name, file) in files {
         let bytes = read(&file)?;
@@ -255,30 +255,6 @@ fn relative(base: &Path, path: &Path) -> Result<String, String> {
 }
 fn record(path: &str, bytes: &[u8]) -> String {
     format!(r#"{{"path":{},"sha256":"{}"}}"#, q(path), sha256(bytes))
-}
-fn resolve(name: &str) -> Result<PathBuf, String> {
-    let executable = |path: &PathBuf| {
-        let Ok(meta) = path.metadata() else {
-            return false;
-        };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o111 == 0 {
-                return false;
-            }
-        }
-        meta.is_file()
-    };
-    if Path::new(name).components().count() > 1 {
-        return Some(PathBuf::from(name))
-            .filter(executable)
-            .ok_or_else(|| format!("cannot execute CC {name}"));
-    }
-    env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join(name))
-        .find(executable)
-        .ok_or_else(|| format!("cannot locate CC {name}"))
 }
 fn tool(name: &str, path: &Path) -> Result<String, String> {
     Ok(format!(

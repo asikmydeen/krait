@@ -9,7 +9,8 @@ What you get depends on the machine:
 
 - **Linux and macOS**: `krait run` and `krait build` make native programs. They need a C
   compiler: `gcc` or `clang`, on a Mac after `xcode-select --install`. Without one,
-  `krait run` uses the interpreter, which is much slower, and says so.
+  `krait build` says how to install it on your system, and `krait run` uses the
+  interpreter, which is much slower, and says so.
 - **Windows**: `krait run` and `krait test` use the interpreter, and `krait build` does not
   work, because the C code it makes needs Unix. For native programs use WSL, and install
   Krait there as on Linux.

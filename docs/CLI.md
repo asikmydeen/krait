@@ -362,7 +362,7 @@ positions with characters counted as chars.
 
 | Variable | Used by | Meaning |
 |---|---|---|
-| `CC` | `build`, `run`, `test`, `compute`, `lock` | the C compiler (default `cc`): the name or path of one program, without flags. Flags go in `--cc-flags`; with some in `CC`, `build` fails and `run` interprets, and both say so |
+| `CC` | `build`, `run`, `test`, `bind`, `compute`, `lock` | the C compiler (default `cc`): the name or path of one program, without flags. Flags go in `--cc-flags`; with some in `CC`, `build` fails and `run` interprets, and both say so. When there is no C compiler, the message says how to install one on this system |
 | `KRAIT_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
 | `KRAIT_THREADS` | `build --parallel` | number of worker threads (clamped to 1..=64) |
 | `KRAIT_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked`. It is asked about claims that are open without it, for up to 3 seconds each |

@@ -219,7 +219,15 @@ def main():
            krait("run", "calls_c.kr", env={"CC": "no-such-compiler"}))
     package()
     status, _, err = krait("build", f, "-o", "x", env={"CC": "cc -O1"})
-    expect("krait build with flags in CC", (1, True), (status, "`CC` names one program, flags go in --cc-flags" in err))
+    expect("krait build with flags in CC", (1, "error: `CC` names one program, and there is none called `cc -O1`; flags go in --cc-flags\n"), (status, err))
+    # Without a C compiler every command that needs one says how to get it.
+    how = "xcode-select --install" if sys.platform == "darwin" else "install "
+    with open("map.kr", "w") as out:
+        out.write("fn half(x: u32) -> u32 { x / 2 }\nfn main() {}\n")
+    for args in (["build", f, "-o", "x"], ["bind", "zlib.h"], ["compute", "map.kr", "--map", "half", "-o", "x"], ["lock", "map.kr"]):
+        status, out, err = krait(*args, env={"PATH": "/nonexistent", "CC": ""})
+        want = "there is no C compiler, `cc` is not on the PATH; install "
+        expect(f"krait {args[0]} without a C compiler", (1, True, True), (status, want in err, how in err))
 
 
 with tempfile.TemporaryDirectory() as tmp:

@@ -6,7 +6,6 @@
 //! comparing that one file decides whether the entry still fits.
 
 use std::collections::hash_map::DefaultHasher;
-use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,39 +19,6 @@ pub struct Build<'a> {
     pub c: &'a str,
     pub cc_flags: Vec<String>,
     pub links: Vec<String>,
-}
-
-/// The C compiler, or why there is none. macOS ships a `cc` that only opens an
-/// installer window until the developer tools are there.
-fn compiler() -> Result<PathBuf, String> {
-    let set = std::env::var_os("CC").filter(|v| !v.is_empty());
-    let name = set.clone().unwrap_or_else(|| OsString::from("cc"));
-    let path = if Path::new(&name).components().count() > 1 {
-        Some(PathBuf::from(&name)).filter(|p| p.is_file())
-    } else {
-        std::env::var_os("PATH").and_then(|v| std::env::split_paths(&v).map(|d| d.join(&name)).find(|p| p.is_file()))
-    };
-    let Some(path) = path else {
-        let shown = name.to_string_lossy();
-        return Err(if shown.contains(char::is_whitespace) {
-            format!("`CC` names one program, and there is none called `{}`; flags go in --cc-flags", shown)
-        } else if set.is_some() {
-            format!("there is no C compiler `{}`, which `CC` names", shown)
-        } else {
-            "there is no C compiler, `cc` is not on the PATH".to_string()
-        });
-    };
-    if cfg!(target_os = "macos") && path.starts_with("/usr/bin") {
-        let tools = [
-            "/Library/Developer/CommandLineTools/usr/bin",
-            "/var/db/xcode_select_link",
-            "/Applications/Xcode.app",
-        ];
-        if std::env::var_os("DEVELOPER_DIR").is_none() && !tools.iter().any(|t| Path::new(t).exists()) {
-            return Err("there is no C compiler until `xcode-select --install` was run".to_string());
-        }
-    }
-    Ok(path)
 }
 
 fn root() -> Option<PathBuf> {
@@ -86,7 +52,7 @@ fn age(path: &Path) -> Duration {
 /// Path of an executable for `b.c`, building it if the cache has none. The error is
 /// what the user should hear about.
 pub fn executable(b: &Build) -> Result<PathBuf, String> {
-    let cc = compiler()?;
+    let cc = crate::cc::compiler()?;
     let root = root().ok_or("no cache directory: set HOME or KRAIT_CACHE")?;
 
     let mut stamp = format!("{} {} {:?}", env!("CARGO_PKG_VERSION"), cc.display(), modified(&cc));

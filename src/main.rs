@@ -11,6 +11,7 @@ mod audit;
 mod bind;
 #[cfg(unix)]
 mod cache;
+mod cc;
 mod check;
 mod decreases;
 mod codegen_c;
@@ -591,7 +592,13 @@ fn main() -> ExitCode {
                 eprintln!("error: cannot write {}: {}", c_path.display(), e);
                 return ExitCode::from(1);
             }
-            let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+            let cc = match cc::compiler() {
+                Ok(path) => path,
+                Err(why) => {
+                    eprintln!("error: {}", why);
+                    return ExitCode::from(1);
+                }
+            };
             let opt_level = line.value("--opt-level").unwrap_or("2");
             let native = line.has("--native");
             let lto = line.has("--lto");
@@ -675,12 +682,11 @@ fn main() -> ExitCode {
                 }
                 Ok(st) => {
                     let hint = if emit_c_path.is_none() { "; --emit-c <path> keeps the C it was given" } else { "" };
-                    eprintln!("error: `{}` failed with {}{}", cc, st, hint);
+                    eprintln!("error: `{}` failed with {}{}", cc.display(), st, hint);
                     ExitCode::from(1)
                 }
                 Err(e) => {
-                    let hint = if cc.contains(char::is_whitespace) { "; `CC` names one program, flags go in --cc-flags" } else { "" };
-                    eprintln!("error: cannot run `{}`: {}{}", cc, e, hint);
+                    eprintln!("error: cannot run `{}`: {}", cc.display(), e);
                     ExitCode::from(1)
                 }
             }

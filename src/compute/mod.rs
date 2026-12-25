@@ -237,7 +237,7 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
         )?;
     }
     write("host.c", &src)?;
-    let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let cc = crate::cc::compiler()?;
     let mut host = Command::new(&cc);
     host.current_dir(dir).args([
         "-std=c11", "-O3", "-pthread", "-fPIC", "-c", "host.c", "-o", "host.o",

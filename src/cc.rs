@@ -1,0 +1,71 @@
+//! The C compiler: which one, or what to install when there is none.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
+/// Whether `path` can be run. A shell skips the files on the PATH that cannot.
+fn runs(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    path.is_file()
+}
+
+fn on_path(program: &OsStr) -> Option<PathBuf> {
+    let mut file = program.to_os_string();
+    if !file.to_string_lossy().ends_with(std::env::consts::EXE_SUFFIX) {
+        file.push(std::env::consts::EXE_SUFFIX);
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(&file)).find(|p| runs(p))
+}
+
+/// What gets a C compiler on this system.
+fn how_to_install() -> &'static str {
+    if cfg!(target_os = "macos") {
+        return "install one with `xcode-select --install`";
+    }
+    if cfg!(windows) {
+        return "native programs need Unix, so install Krait in WSL for them";
+    }
+    let managers = [
+        ("apt-get", "install one with `apt install build-essential`"),
+        ("dnf", "install one with `dnf install gcc`"),
+        ("yum", "install one with `yum install gcc`"),
+        ("apk", "install one with `apk add build-base`"),
+        ("pacman", "install one with `pacman -S gcc`"),
+        ("zypper", "install one with `zypper install gcc`"),
+    ];
+    managers.iter().find(|(tool, _)| on_path(OsStr::new(tool)).is_some()).map_or("install `gcc` or `clang`", |(_, how)| how)
+}
+
+/// The C compiler, or why there is none. macOS ships a `cc` that only opens an
+/// installer window until the developer tools are there.
+pub fn compiler() -> Result<PathBuf, String> {
+    let set = std::env::var_os("CC").filter(|v| !v.is_empty());
+    let name = set.clone().unwrap_or_else(|| OsString::from("cc"));
+    let path = if Path::new(&name).components().count() > 1 { Some(PathBuf::from(&name)).filter(|p| runs(p)) } else { on_path(&name) };
+    let Some(path) = path else {
+        let shown = name.to_string_lossy();
+        return Err(if shown.contains(char::is_whitespace) {
+            format!("`CC` names one program, and there is none called `{}`; flags go in --cc-flags", shown)
+        } else if set.is_some() {
+            format!("there is no C compiler `{}`, which `CC` names", shown)
+        } else {
+            format!("there is no C compiler, `cc` is not on the PATH; {}", how_to_install())
+        });
+    };
+    if cfg!(target_os = "macos") && path.starts_with("/usr/bin") {
+        let tools = [
+            "/Library/Developer/CommandLineTools/usr/bin",
+            "/var/db/xcode_select_link",
+            "/Applications/Xcode.app",
+        ];
+        if std::env::var_os("DEVELOPER_DIR").is_none() && !tools.iter().any(|t| Path::new(t).exists()) {
+            return Err(format!("there is no C compiler; {}", how_to_install()));
+        }
+    }
+    Ok(path)
+}

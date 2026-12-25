@@ -36,6 +36,7 @@ krait/
     split.rs            one closed form of recursion, for native and compute code
     export.rs           shared library, C header and Python module (`--lib`)
     cache.rs            compiled programs kept for `krait run`
+    cc.rs               finds the C compiler, or says what to install
     audit.rs            reads the generated C: where it may stop, what effects it has
     laws.rs laws/       named project laws (`krait laws`)
     agent.rs            queries and edits of typed functions (`krait agent`)

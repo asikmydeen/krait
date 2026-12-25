@@ -478,7 +478,7 @@ fn usable(name: &str) -> String {
 /// Runs the preprocessor of the C compiler on `header`: a file, or a name such as
 /// `zlib.h` that the compiler finds.
 fn preprocess(header: &str, flags: &[String]) -> Result<String, String> {
-    let cc = std::env::var("CC").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "cc".to_string());
+    let cc = crate::cc::compiler()?;
     let include = if header.starts_with('/') { format!("#include \"{}\"\n", header) } else { format!("#include <{}>\n", header) };
     let mut child = std::process::Command::new(&cc)
         .args(flags)
@@ -487,11 +487,11 @@ fn preprocess(header: &str, flags: &[String]) -> Result<String, String> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| format!("cannot run `{}`: {}", cc, e))?;
+        .map_err(|e| format!("cannot run `{}`: {}", cc.display(), e))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(include.as_bytes());
     }
-    let out = child.wait_with_output().map_err(|e| format!("cannot run `{}`: {}", cc, e))?;
+    let out = child.wait_with_output().map_err(|e| format!("cannot run `{}`: {}", cc.display(), e))?;
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
         return Err(why.lines().find(|l| l.contains("error")).unwrap_or("the C compiler failed").trim().to_string());
