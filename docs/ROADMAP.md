@@ -32,7 +32,7 @@ Verification today: `tests/run.sh` (675 checks, both backends byte-identical),
 `benchmarks/bench.py`.
 
 Still genuinely missing (see the "Not implemented yet" section of SPEC.md):
-channels/async and race checking, lifetimes for returned references, and the
+channels between threads, cancelling a task, lifetimes for returned references, and the
 mechanized soundness proof for M9.
 
 ## Milestones
@@ -355,9 +355,14 @@ Progress:
   functions, so the `&&`/`||` right-hand side no longer leaks while still
   evaluating only when needed.
 
-- In-process embedding for Python (`std::py::embed_*` via libpython, tests/native/pyembed.kr)
-  and Node.js (`std::node::embed_*` via the C++ shim in examples/nodelib,
-  tests/native/nodeembed.kr), plus the documentation in docs/INTEROP.md.
+- Tasks: `async`, `.await`, channels, time limits and run-time errors as values (`std::task`), with stacks
+  that are switched in one thread; tests/pass/task_*.kr, tests/native/task_order.kr.
+- Handles of C that Krait frees (`extern type`); tests/native/extern_type.kr.
+- Python and JavaScript in the process: modules, objects, functions both ways, exceptions, coroutines and
+  promises, and arrays that are lent without a copy; tests/native/python_*.kr and
+  javascript_*.kr. They took the place of the functions `embed_*`. INTEROP.md has what is missing.
+- Web servers and clients with HTTPS and WebSockets (WEB.md), and a registry for packages
+  (PACKAGES.md).
 - Interop beyond C: Rust (any C-ABI library) via staticlib linking - verified
   end to end with `examples/rustlib` and `tests/native/rustlib.kr`; Python and
   Node.js via child-process bridges in `std/py.kr` and `std/node.kr`

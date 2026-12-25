@@ -335,43 +335,104 @@ Linux. [WEB.md](WEB.md) has examples, every method and the limits of a server.
 `std::wire` is the part that reads HTTP. Programs do not need it. The compiler proves that no input
 makes it stop with an error, and `tests/run.sh` checks that this stays so.
 
+## `std::task`
+
+`async { .. }` starts a task, and `.await` waits for its value. Tasks take turns on one thread, so
+they are for work that waits. For work that computes there are [threads](#concurrency).
+
+```krait
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+use std::task::Channel;
+use std::task::attempt;
+
+fn main() {
+    // Three workers take jobs from one queue, and put what they find in another.
+    let jobs: Channel<i64> = Channel::new(10);
+    let found: Channel<i64> = Channel::new(10);
+    for w in 0..3 {
+        let jobs = jobs.clone();
+        let found = found.clone();
+        async {
+            while let Maybe::Yes(n) = jobs.receive() {
+                sleep_ms(1);
+                found.send(n * n);
+            }
+        };
+    }
+    for n in 1..7 { jobs.send(n); }
+    jobs.close();
+    let mut sum = 0;
+    for i in 0..6 {
+        if let Maybe::Yes(x) = found.receive() { sum += x; }
+    }
+    println(sum);
+
+    let slow = async { sleep_ms(1000); "done" };
+    match slow.await_for(5) { Maybe::Yes(x) => println(x), Maybe::No => println("not yet") }
+
+    let limits = [1, 2];
+    match attempt(|| -> i64 { limits[jobs.len() + 2] }) {
+        Result::Ok(n) => println(n),
+        Result::Err(e) => println(e),
+    }
+}
+```
+
+```text
+91
+not yet
+bounds in `main`: index 2 out of bounds for array of length 2 (tasks.kr:33)
+```
+
+| Item | Meaning |
+|---|---|
+| `Task<T>` | what `async` gives |
+| `t.await -> T` | waits for the value, and consumes the task. A run-time error of the task goes on here |
+| `t.await_for(ms: i64) -> Maybe<T>` | the value, or `Maybe::No` if it takes longer. The task goes on then |
+| `t.is_done() -> bool` | whether it has ended |
+| `attempt(work: fn() -> T) -> Result<T, String>` | runs `work`, and gives a run-time error in it as `Result::Err`. The text has the kind, the function, the message and the place |
+| `pause()` | lets the other tasks go on first, for long computations |
+| `Shared::new(value: T) -> Shared<T>` | one value that tasks and closures share. `clone` gives the same one |
+| `s.get() -> T`, `s.set(value: T)` | reads and replaces it |
+| `Channel::new(room: i64) -> Channel<T>` | a queue with room for some values, at least one. `clone` gives the same one |
+| `c.send(value: T) -> bool` | puts a value at the end, and waits while the queue is full. False if it is closed |
+| `c.receive() -> Maybe<T>` | takes the first value, and waits while there is none. `Maybe::No` once it is closed and empty |
+| `c.close()`, `c.is_closed() -> bool`, `c.len() -> i64` | nothing more can be sent; whether that is so; how many values are in it |
+
+- `sleep_ms`, the connections of `std::net`, `std::tls` and `std::http`, and `.await` on
+  [Python and JavaScript](INTEROP.md#waiting) let other tasks go on. `join`, `exec`, `read_line` and reading
+  files do not: they stop the whole thread.
+- A task has a stack of 1 MB, of which only what it uses takes memory. Recursion that is deeper ends the
+  program, also in an `attempt`.
+- What `work` had in use when it failed stays in memory, so `attempt` is for errors that are rare. A
+  `Result` is for those that are expected.
+- Tasks, `Shared` and `Channel` stay on their thread. Nothing here goes from one thread to another.
+- A task cannot be cancelled, and there is no wait for the first of several. Let them send to one channel.
+- The interpreter runs each task to its end where it starts. It stops with an error where a task waits for one that
+  starts later, as the workers above do. Tasks of native code need macOS or Linux.
+
+The rules of the language are in [SPEC.md](SPEC.md#tasks).
+
 ## `std::py` and `std::node`
 
-Use `std::py::call(module: str, function: str, args: str)` and
-`std::node::call(package: str, member: str, args_json: str)` for packages
-installed with `krait install`. Both run in the native program, take a JSON array
-of positional arguments and return `Result<String, String>`. `Ok` contains a
-JSON value, including quotes for a string. `Err` carries an import, call or
-conversion error. The process keeps module state between calls. See
-[package examples and runtime requirements](INTEROP.md#installing-and-calling-packages).
-
-Process-level bridges to Python and Node.js: the code runs in a child process
-and its stdout is returned. Both modules need the corresponding runtime on
-`PATH` and work identically in the interpreter and the C backend.
+Modules and packages are used without these, with `use python::numpy as np;` and `use npm::lodash;`
+([INTEROP.md](INTEROP.md#python-and-javascript)). `std::py` and `std::node` are for names that are only
+known when the program runs, and for other processes.
 
 | Function | Meaning |
 |---|---|
-| `std::py::run(code: str) -> String` | run `python3 -c <code>`, return stdout |
-| `std::py::run_with_input(code: str, input: String) -> String` | same, with `input` on stdin |
-| `std::py::run_file(path: str) -> String` | run `python3 <path>`, return stdout |
-| `std::node::run(code: str) -> String` | run `node -e <code>`, return stdout |
-| `std::node::run_with_input(code: str, input: String) -> String` | same, with `input` on stdin |
-| `std::node::run_file(path: str) -> String` | run `node <path>`, return stdout |
-| `std::py::shell_quote(s: str) -> String` / `std::node::shell_quote(s: str) -> String` | POSIX single-quote quoting used internally |
+| `std::py::call(module: str, function: str, args: str) -> Result<String, String>` | calls a function in the process, with a JSON array of arguments. The result is JSON |
+| `std::node::call(package: str, member: str, args: str) -> Result<String, String>` | the same for JavaScript |
+| `std::py::run(code: str) -> String` | runs `python3 -c <code>`, and gives what it printed |
+| `std::py::run_with_input(code: str, input: str) -> String` | the same, with `input` on stdin |
+| `std::py::run_file(path: str) -> String` | runs `python3 <path>` |
+| `std::node::run(code)`, `run_with_input(code, input)`, `run_file(path)` | the same with `node` |
+| `std::py::shell_quote(s: str) -> String`, `std::node::shell_quote(s)` | text as one word for `sh` |
 
-In-process embedding (native builds only; link libpython / the Node shim - see `docs/INTEROP.md`):
-
-| Function | Meaning |
-|---|---|
-| `std::py::embed_start() -> bool` | start CPython inside the process (releases the GIL afterwards; each embed call holds it) |
-| `std::py::embed_eval(expr: str) -> String` | evaluate a Python expression in `__main__`, return `str(result)` |
-| `std::py::embed_run(code: str) -> String` | run Python statements, return captured stdout |
-| `std::py::embed_version() -> String` | embedded CPython version |
-| `std::py::embed_shutdown() -> i64` | finalize CPython |
-| `std::node::embed_start() -> bool` | start Node.js inside the process |
-| `std::node::embed_run(code: str) -> String` | run JavaScript, return captured stdout plus the last expression's value |
-| `std::node::embed_version() -> String` | embedded Node.js/V8 version |
-| `std::node::embed_stop() -> i64` | stop the Node.js runtime |
+`call` needs native code. The others start `python3` or `node` from `PATH`, and work in the interpreter
+too.
 
 ```krait
 mod std;
@@ -475,7 +536,7 @@ The texts of floats do not depend on the locale. Reading takes a number such as 
 |---|---|
 | `clock_ms() -> i64` | wall-clock milliseconds since the Unix epoch |
 | `monotonic_ms() -> i64` | monotonic milliseconds (process-relative in the interpreter) |
-| `sleep_ms(ms: i64)` | sleep |
+| `sleep_ms(ms: i64)` | sleep. Other [tasks](#stdtask) of the thread go on |
 | `rand_i64(lo: i64, hi: i64) -> i64` | pseudo-random integer in `[lo, hi)` |
 
 ### Concurrency
@@ -483,7 +544,9 @@ The texts of floats do not depend on the locale. Reading takes a number such as 
 | Function | Meaning |
 |---|---|
 | `spawn(f: fn()) -> Thread` | run a zero-argument closure on another thread (pthreads natively; immediately in the interpreter) |
-| `join(t: Thread)` | wait for the thread to finish |
+| `join(t: Thread)` | wait for the thread to finish. The tasks of this thread wait too |
+
+`async` and channels are in [`std::task`](#stdtask).
 
 ### Testing
 

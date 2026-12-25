@@ -236,6 +236,23 @@ Keep the workload long enough that process startup is negligible, and
 make sure the result cannot be constant-folded by the C compiler (the original
 `loop_sum` was, until an LCG dependency chain was used).
 
+### Tasks, other languages and the web
+
+What a task costs, in nanoseconds:
+
+| Operation | Time |
+|---|---|
+| start a task that does not wait, and await it | 128 |
+| start a task that waits once, and await it | 185 |
+| switch to another task and back | 36 |
+| send a number to another task through a channel with 64 places | 5 |
+
+`krait run benchmarks/tasks.kr` on an Apple M5 Pro with macOS 27.3, December 2026: the best of five
+rounds of 5,000,000, and of three runs. The runs were up to 1.7 times apart.
+
+[INTEROP.md](INTEROP.md#what-a-call-costs) has the cost of a call to Python and JavaScript, and
+[WEB.md](WEB.md) the requests that a server answers in a second.
+
 ## 4. Where the speed claims stop
 
 - The C backend inherits the C compiler's quality; it is not a novel code

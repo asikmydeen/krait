@@ -23,7 +23,8 @@ krait/
     mono.rs             impl desugaring, traits, generics (monomorphization)
     check.rs            type checker, ownership/move checker, borrow checker, contracts
     check/              open.rs: type arguments that a later use decides;
-                        names.rs: what to say about names that do not exist
+                        names.rs: what to say about names that do not exist;
+                        foreign.rs: objects of Python and JavaScript, as calls of operations
     range.rs            interval analysis + linear prover: finds facts and contract proofs
     evidence.rs         finds proofs for the checker; reads, writes and prints evidence
     proof.rs            the proof checker: derives obligations, accepts or refuses proofs
@@ -31,6 +32,8 @@ krait/
     share.rs            what a thread or parallel loop only reads
     interp.rs           tree-walking interpreter (reference semantics)
     codegen_c.rs        C11 backend, runtime, optimizations (memoize, parallel)
+    foreign.rs          objects of other languages in C, and conversions from and to them
+    raw.rs              where code of another language in a `.kr` file ends
     libc.rs             the functions of the C library: their headers and types
     fork.rs             recursion on several threads (`--parallel`)
     gpu.rs              recursion as a state machine for the GPU (`--gpu`)
@@ -38,7 +41,8 @@ krait/
     export.rs           shared library, C header and Python module (`--lib`)
     cache.rs            compiled programs kept for `krait run`
     cc.rs               finds the C compiler, or says what to install
-    packages/           npm, pip and Cargo installation, native link inputs and Rust wrappers
+    packages/           npm, pip and Cargo installation, which Python and Node.js to use,
+                        and Rust wrappers
     audit.rs            reads the generated C: where it may stop, what effects it has
     laws.rs laws/       named project laws (`krait laws`)
     agent.rs            queries and edits of typed functions (`krait agent`)
@@ -53,9 +57,15 @@ krait/
     manifest.rs         what is in krait.toml
     registry/           packages: `krait install`, `remove`, `update`, `search`, `publish`
   std/                  the standard library, in Krait itself (mod.kr imports the rest)
-    vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr json.kr py.kr node.kr
+    vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr json.kr task.kr py.kr node.kr
     net.kr tls.kr http.kr, and wire.kr, which reads HTTP and is proved
   runtime/              C, Metal and CUDA sources that go into the programs built
+    task.c              tasks: stacks, who is next, timers and descriptors
+    net.c tls.c         sockets, files to send, signals; TLS with the OpenSSL of the system
+    foreign.c           what Python and JavaScript have in common
+    python.c            CPython, opened when it is first used
+    js.c js_help.js     JavaScript, for a program that `node` loads as an addon
+    launch.c            what the user starts of such a program
   tests/
     run.sh              the main suite: the language, both backends and the tools
     compute/            suite.sh, the second suite: `krait compute`, laws, agent edits,
@@ -64,7 +74,9 @@ krait/
     pass/               *.kr + *.out: must run and print the recorded output
     fail/               *.kr: must be rejected by the compiler, with the codes in codes.txt
     runtime_fail/       *.kr: must compile but fail at run time (exit 2)
-    native/             *.kr + *.out: native-only programs (C libraries, pointers)
+    native/             *.kr + *.out: native-only programs (C libraries, pointers, Python,
+                        JavaScript, the order of tasks)
+    native_fail/        *.kr + *.out: native-only programs that stop with an error (exit 2)
     real_test.py        the programs of benchmarks/real, against references in Python
     libc_check.py       src/libc.rs against the headers of the system
     try.sh              a binary as a user has it, without the repository; for releases
@@ -97,7 +109,8 @@ krait/
     sanitize_check.sh   builds and runs every pass program under ASan + UBSan
   formal/               Z3 checks of the proof checker's rules for linear facts
   tools/                checkers of evidence that do not use the compiler, and helpers
-  benchmarks/           equal-algorithm .kr/.py/.c programs + bench.py + results.json,
+  benchmarks/           tasks.kr and foreign/: what tasks and calls of other languages cost;
+                        equal-algorithm .kr/.py/.c programs + bench.py + results.json,
                         and recorded measurements of audits, kernels and agents
   examples/             runnable sample programs, which the tests use too
   skills/krait/         a skill for agents that write Krait; it leads to `krait guide`
@@ -379,6 +392,13 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
   calls are tasks (`--parallel`), and a state machine for the GPU ([GPU.md](GPU.md)).
 - `src/share.rs`: `only_reads` decides what threads may share. Trusted as well.
 - `src/export.rs`: wrappers, header and Python module for `--lib`.
+- `src/foreign.rs`: the operations that `check/foreign.rs` writes, such as `py.method`, become calls of
+  `runtime/python.c` and `runtime/js.c`. `into_object` and `from_object` emit a function for each type
+  that is converted. JavaScript gets the operations of an expression as one script, since each
+  way to Node.js costs about 80 ns.
+- `src/raw.rs`: `length` finds the brace that closes code of another language. `give_bodies` in
+  `loader.rs` puts the code of a file together, each piece at its own line, and gives an
+  `extern python fn` a body that calls it.
 - `src/cache.rs`: `executable` builds or finds the program that `krait run` starts.
 - `src/audit.rs` reads the generated C. It relies on the names `krait_f_*`,
   `krait_clo_*` and `krait_c_*`, on `krait_fail("kind", "function", message, place)` and on calls of

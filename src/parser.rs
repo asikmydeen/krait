@@ -217,14 +217,7 @@ impl Parser {
             }
             Tok::Use => {
                 let span = self.bump().span;
-                let mut path = vec![self.expect_ident()?.0];
-                while self.eat(&Tok::ColonColon) {
-                    match self.peek() {
-                        // `use npm::"@scope/name" as name;`
-                        Tok::Str(_) => path.push(self.path_part()?),
-                        _ => path.extend(self.parse_path()?),
-                    }
-                }
+                let path = self.parse_path_with(Self::path_part)?;
                 let alias = if self.eat(&Tok::As) { Some(self.expect_ident()?.0) } else { None };
                 self.expect(Tok::Semi)?;
                 let own = path.last().is_some_and(|n| n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
@@ -242,6 +235,11 @@ impl Parser {
     }
 
     fn parse_path(&mut self) -> PResult<Vec<String>> {
+        self.parse_path_with(|p| Ok(p.expect_ident()?.0))
+    }
+
+    /// A path whose parts after the first are what `part` takes.
+    fn parse_path_with(&mut self, part: fn(&mut Self) -> PResult<String>) -> PResult<Vec<String>> {
         let mut path = vec![self.expect_ident()?.0];
         while self.eat(&Tok::ColonColon) {
             if self.at(&Tok::Lt) {
@@ -251,7 +249,7 @@ impl Parser {
                 let msg = format!("a path ends in one name; write `use {}::NAME;` for each", path.join("::"));
                 return Err(ParseError { span: self.peek_span(), msg });
             }
-            path.push(self.expect_ident()?.0);
+            path.push(part(self)?);
         }
         Ok(path)
     }

@@ -23,7 +23,8 @@ behaves exactly like the interpreter.
   | loader.rs      lex and parse each file, follow `mod`, qualify names -> one flat Program
   | sugar.rs       rewrite spellings; decreases.rs turns `decreases` into asserts
   | mono.rs        impl methods -> functions `Type::method`; one copy per type argument
-  | check.rs       types, moves, borrows; then for each function
+  | check.rs       types, moves, borrows; check/foreign.rs turns what is done with an object of
+  |                Python or JavaScript into calls of operations. Then for each function
   |                  range.rs, evidence.rs   search for proofs (not trusted)
   |                  proof.rs, logic.rs      accept or refuse them (trusted)
   v
@@ -31,6 +32,7 @@ Program + Checked
   |- interp.rs     `run --interp`: the reference semantics
   |- codegen_c.rs  C11 for `build`, `run` and `test`, then the C compiler
   |                  fork.rs: --parallel recursion, gpu.rs: --gpu, export.rs: --lib, cache.rs: `run`
+  |                  foreign.rs: objects of Python and JavaScript, and conversions
   `- audit.rs      reads the generated C for `audit`, `--no-traps` and `--allow-effects`
 ```
 
@@ -45,6 +47,9 @@ Program + Checked
 - `src/registry/` is `krait install` and its relatives. The front end only calls `registry::graph::of`,
   which reads `krait.toml`, `packages.lock` and `.krait/packages` and never the network.
 - `fmt` and `doc` parse a single file. `lsp` runs the whole front end.
+- Tasks, sockets, TLS, Python and JavaScript are C in `runtime/`, which a program gets when it uses
+  them. Python and TLS are opened when the program runs. With JavaScript the program is an addon that
+  `node` loads, and what the user starts is `runtime/launch.c`.
 
 ### Invariants
 
@@ -71,7 +76,14 @@ Program + Checked
 7. **Every owning variable in C holds one reference.** `owned_expr` gives a value away,
    `borrowed_expr` reads it, and every way out of a scope emits its drops (`emit_scope_end`,
    `emit_all_drops`, `emit_loop_exit_drops`).
-8. **In doubt, take the safe answer.** A builtin that is not listed has effects, a doubtful loop
+8. **Any call can let another task run.** Tasks of a thread switch in `krait_task_*` and
+   `krait_watch_wait`, and in what calls them. C code keeps nothing across such a call in a
+   variable that is static or of the thread. Work on another thread comes back with
+   `krait_task_call`, the only function of `task.c` for other threads.
+9. **An object of another language is touched only where that is allowed**: one of Python with its
+   lock (`krait_py_run`), one of JavaScript on the stack that Node.js called (the start of `js.c`).
+   An error must not jump over their frames: it goes through as an exception.
+10. **In doubt, take the safe answer.** A builtin that is not listed has effects, a doubtful loop
    runs serially, an unproved check stays.
 
 ### What changes together
@@ -85,6 +97,10 @@ Program + Checked
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
 | Advice on names and syntax of other languages | `ELSEWHERE` and `syntax` in `suggest.rs`, with an example in `tests/names_test.py` |
+| What can be done with an object of Python or JavaScript, or a conversion | `check/foreign.rs`, `foreign.rs`, `runtime/python.c`, and `runtime/js.c` with `js_help.js`; syntax also in `raw.rs`, `loader.rs` and `fmt.rs`; SPEC "Python and JavaScript", INTEROP |
+| What waits | `runtime/task.c` or a `krait_watch_wait` in `runtime/net.c`; `interp.rs` runs a task where it starts, and has to refuse what cannot end there; STDLIB |
+| Effect | `EFFECTS` and `effect_of` in `audit.rs`, by the start of the name in C (`krait_net_`, `krait_tls_`, `krait_py_`, `krait_js_`); CLI |
+| Kind of run-time error | The table with `E_RUNTIME_` in `codegen_c.rs`, `audit.rs`; SPEC section 22, `errors.md` |
 | Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`; STDLIB |
 | Function or method of `std` | STDLIB, and its topic in `docs/guide/` if agents will look for it |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
@@ -141,7 +157,7 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 - No dependencies and no `unsafe`. JSON, TOML, SHA-256 and LSP are written by hand.
 - State: one struct per phase with `&mut self` methods (`Parser`, `Rewriter`, `Mono`, `FnCtx`,
   `Analyzer`, `Kernel`, `Interp`, `CGen`). Globals are rare: the tables of files and places in
-  `ast.rs`. There is no async code.
+  `ast.rs`. The compiler has no async code.
 - Injection happens in one place: `Evidence` has the implementations `Finder` (search), `Recorder`
   and `Replay` (evidence files).
 - Errors: a phase collects `{ span, msg }` values and returns them all. Code generation returns
@@ -221,6 +237,8 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 | `KRAIT_PATH` | more directories with modules, separated by `:` |
 | `KRAIT_SMT` | the solver to use |
 | `KRAIT_THREADS`, `KRAIT_GPU` | in built programs: number of threads; `off`, `host` or `metal` |
+| `KRAIT_PYTHON`, `KRAIT_NODE` | the `python3` and `node` to build with; `KRAIT_NODE` also in built programs |
+| `KRAIT_LIBPYTHON` | in built programs: the library of Python to open |
 | `KRAIT_OPENSSL` | in built programs: the folder with `libssl` and `libcrypto` for `std::tls` |
 | `KRAIT_WILD_GUESSES` | a seed: offers the kernel wrong facts, to test it |
 | `KRAIT_REQUIRE_ALL=1` | `tests/run.sh` fails for what it cannot test, as in CI |
@@ -242,7 +260,7 @@ cargo test --release --locked    # 27 unit tests: intervals, linear prover, kern
   then `N/M tests passed`. Work with single cases, and run it once at the end. Start it as
   `tests/run.sh`: `bash tests/run.sh` in the built-in shell of an agent tool can report a false
   `library: CSV filter from C`.
-- On macOS `tests/native/pyembed.kr` needs Homebrew's `python@3.15` and fails without it.
+- Cases with Python need a `python3` with a shared library, and those with JavaScript Node.js 20.12.
 - There is no coverage tool. A fix comes with a case that failed before. A change to the provers
   comes with a longer run of the random tests. After a change to `proof.rs`, also break it on
   purpose and see that a test notices.
@@ -288,6 +306,9 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
+| `runtime/task.c`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/native/task_order.kr`, `tests/native_fail/`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after |
+| `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |
+| `src/packages/` | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py` |
 | `loader.rs`, `manifest.rs`, `toml.rs`, `src/registry/` | `cargo test --release`; `tests/registry_test.py $K` (20 s, needs `git`, no network) |
 | `suggest.rs`, `check/names.rs`, `check/open.rs`, `BUILTINS` | `tests/names_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |

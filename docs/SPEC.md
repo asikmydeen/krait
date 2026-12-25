@@ -15,6 +15,7 @@ function must be named `main`, and it is the entry point.
 ```
 program := item*
 item    := fnDecl | constDecl | structDecl | enumDecl | traitDecl | implDecl | modDecl | useDecl
+         | externDecl
 ```
 
 ### Constants
@@ -100,10 +101,8 @@ and not in the working directory. Its names resolve inside of it, never in the
 program that uses it. Each package is loaded once, whoever names it, so its types
 are the same everywhere.
 
-`krait install` delegates foreign package resolution to npm, pip or Cargo.
-Installed Python modules and Node exports can be called through `std::py::call`
-and `std::node::call`. Both return `std::result::Result<String, String>` with the
-serialized JSON value or an error.
+`krait install` delegates foreign package resolution to npm, pip or Cargo. Packages of
+Python and JavaScript are used as in [Python and JavaScript](#python-and-javascript).
 
 `extern rust fn local_name(x: i32) -> i32 = crate_name::module::function;`
 declares a native Rust import. Each parameter and the result can be a fixed-width
@@ -120,8 +119,10 @@ invoking it in the interpreter raises a runtime error.
   the dot), strings (`"..."` with `\n \t \r \0 \\ \"` escapes), `true`, `false`,
   and bytes: `b'a'` is a `u8`, with the same escapes and `\'`. In a pattern it is the
   number, and matches any integer type.
-- Keywords: `fn let mut return if else while struct as requires ensures true
-  false break continue`.
+- Keywords: `fn let mut return if else while for in struct enum match const as requires
+  ensures true false break continue trait impl mod use extern`.
+- `loop`, `dyn`, `invariant`, `decreases`, `async`, `await`, `type`, `python`, `js`, `npm` and
+  `node` have a meaning in some places only, and are names elsewhere.
 
 ## 4. Generics
 
@@ -410,7 +411,8 @@ types, since `impl` is restricted to them.
 | `bool` | boolean |
 | `str` | string |
 | `[T; N]` | fixed-size array of `N > 0` elements |
-| `Name` | struct type |
+| `Name` | struct, enum or [`extern type`](#handles-of-c) |
+| `Py` `Js` | an object of Python or JavaScript ([below](#python-and-javascript)) |
 | `()` | unit, the implicit return type; its only value is written `()` |
 
 Integer literals may be decimal, `0xFF`, `0b1010` or `0o17`; floats may have an
@@ -489,6 +491,50 @@ fn main() {
   Calling `f(x)` where `f` is a variable of function type is an indirect call.
 - There is no trait-object-style dynamic dispatch: closures are concrete values.
 
+### Tasks
+
+```krait
+mod std;
+use std::result::Result;
+
+async fn half(n: i64) -> Result<i64, String> {
+    sleep_ms(10);
+    if n % 2 != 0 { return Result::Err(format("{} is odd", [int_to_str(n)])); }
+    Result::Ok(n / 2)
+}
+
+fn main() -> Result<(), String> {
+    let a = half(8);                       // both sleep at the same time
+    let b = async { sleep_ms(10); "b" };
+    println(a.await?, b.await);
+    Result::Ok(())
+}
+```
+
+- `async { .. }`, or `async -> T { .. }`, is an expression of the type `std::task::Task<T>`. The block
+  runs at once, until it first has to wait. Then what is behind the expression goes on.
+- `async fn f(..) -> T` is a function that returns a `Task<T>`, and `f(..)` starts it. It has no
+  contracts and no parameters that are references. Methods can be `async`, closures cannot.
+- `t.await` waits for the task and is its value. It consumes `t`. Any function can use it, and
+  can wait in other ways: `async` says what the caller need not wait for.
+- The tasks of a thread take turns. One gives way only where it waits: at `.await`, in `sleep_ms`,
+  in the network functions of `std`, in `Channel::send` and `Channel::receive`, and in `pause`. Between
+  these no other task of the thread runs.
+- `return` and `?` in the block leave the task, with its value.
+- The block captures as a closure does: what it uses moves into it, and to change a variable from outside
+  it needs a `&mut` made before. A task that borrows a variable has to be awaited, or its block has
+  to end, before others use the variable. It cannot be returned (`E_BORROW`).
+- Dropping a `Task` does not end it. It goes on until it is done or `main` returns.
+- A run-time error in a task ends the program, unless `std::task::attempt` is around the
+  code that started it or the task calls it itself.
+- When every task of the program waits for another one, it stops with `E_RUNTIME_DEADLOCK`.
+- A `Task`, and the `Shared` and `Channel` of `std::task`, stay on the thread that made them (`E_THREAD`).
+- `async` needs `mod std;`. The functions are in [STDLIB.md](STDLIB.md#stdtask).
+
+The interpreter runs each task from start to end where it starts. The output is the same for a program
+whose tasks print nothing between their waits, or never wait. One that waits for a task that starts later
+stops with `E_RUNTIME_UNSUPPORTED` there.
+
 ## 11. Expressions
 
 Precedence, loosest first:
@@ -501,7 +547,7 @@ Precedence, loosest first:
 6. `* / %`
 7. `as T` (numeric cast)
 8. unary `-` `!`
-9. calls `f(a, b)`, indexing `a[i]`, field access `p.x`
+9. calls `f(a, b)`, indexing `a[i]`, field access `p.x`, `.await`, `?`
 
 Array literals are `[a, b, c]` and repeat literals are `[value; N]` with a
 literal count `N`; `value` is evaluated once.
@@ -831,6 +877,113 @@ comes first, with more values after it, is an error, since the braces would be
 printed: write `println(format("{} is {}", [a, b]))`. A value with a `Vec`, a `Buffer`
 or a function in it cannot be printed; print the elements in a loop.
 
+### Python and JavaScript
+
+This is the reference. [INTEROP.md](INTEROP.md) has examples, the cost of a call, and how to install
+packages.
+
+```
+useDecl     := "use" source "::" part ("::" part)* ("as" name)? ";"
+source      := "python" | "npm" | "node" | "js"
+part        := name | string
+externDecl  := "extern" "python" "{" python "}"
+             | "extern" "js" "{" javascript "}"
+             | "extern" "python" "async"? "fn" name "(" params ")" ("->" type)? contracts
+               ( "{" python "}" | "=" name ("." name)* ";" )
+             | "extern" "js" "async"? "fn" (the same, with javascript)
+argument    := expr | name "=" expr
+```
+
+`python::a::b` is the name `b` in the module `a`, or the module `a.b`; a single name that is no module is a
+builtin function. `npm::x` is the package, `node::x` the module that comes with Node.js, and `js::X` a
+global name of JavaScript. A module is loaded at the first use. `mod` with one of these names takes its place.
+
+**Operations.** A `Py` or a `Js` takes every call, method, field, index, arithmetic, bitwise or comparison
+operator, unary `-` and `!`, `len`, `print`, `for`, and stands where a `bool` is needed in `if`, `while`, `!`,
+`&&` and `||`. Each does what the other language does for it, and its result is an object again, or a `bool`
+for `!`, or an `i64` for `len`. `==` is `===` in JavaScript, and `f.new(..)` is `new f(..)`. The
+other operand can be any value that converts. `x.f = v`, `x[k] = v` and `x.f += v` change the object. Objects
+are `Copy`: every copy is the same object. They cannot be hashed, or matched with patterns.
+
+**Evaluation order.** Left to right, as elsewhere: the object, then each argument or index, then the
+operation. In `x[i] = v` the index comes before the value. Named arguments come last and are evaluated in the
+order they are written. `&&` and `||` short-circuit, and are `bool`, not one of the objects.
+
+**From Krait.** An argument, an operand or a value that is stored is converted by its type:
+
+| Krait | Python | JavaScript |
+|---|---|---|
+| integers | `int` | `number` from -2^53 to 2^53, else `bigint` |
+| `f32`, `f64` | `float` | `number` |
+| `bool` | `bool` | `boolean` |
+| `str`, `String`, `CStr` | `str`; bytes that are no UTF-8 as with `surrogateescape` | `string` |
+| `()` | `None` | `undefined` |
+| `Maybe<T>` | the value, or `None` | the value, or `undefined` |
+| `[T; N]`, `Vec<T>` | `list` | `Array` |
+| `(A, B)` | `tuple` | `Array` |
+| `Map<K, V>` | `dict` | object if `K` is text, else `Map` |
+| `Set<T>` | `set` | `Set` |
+| struct | `dict` of its fields | object |
+| enum without values | the name of the variant | the name of the variant |
+| function value | a callable | a function |
+| `&v` of a `Vec` of numbers | read-only `memoryview` of its memory | typed array, a copy |
+| `&mut v` of a `Vec` of numbers | writable `memoryview` of its memory | typed array of its memory |
+| `Py`, `Js` | the object | the object |
+
+A `Py` cannot be given to JavaScript, nor a `Js` to Python. An enum whose variants have values, a `Buffer`, a
+`dyn` value and an `extern type` cannot be given to either (`E_CHECK`).
+
+**To Krait.** An object is converted where a type of Krait is expected: a `let` with a type, an argument, a
+field, a result, an operand of a Krait operator that needs it, or with `as T`. The same table applies from right
+to left, and these are taken as well:
+
+- an `int` for a float, and a `bool` for an integer, in Python, and a `bigint` for either in JavaScript;
+- `bytes` for text in Python, and a `Uint8Array` in JavaScript;
+- anything that can be iterated for a `Vec`, and arrays of numbers through their buffer;
+- an object with attributes for a struct. A field that is missing or `None` is `Maybe::No` when the field is a
+  `Maybe`, else an error. Fields that the struct does not have are ignored;
+- `null` for `()` and `Maybe::No` in JavaScript.
+
+An integer has to be whole and in the range of its type, a float is never rounded to one, and a tuple or an
+array has to have the exact length. What does not fit is an exception of its own, with the place inside of the
+value: `expected u8, found 410 at .age`.
+
+**Errors.** `e?` after an operation gives `Result::Err(text)` to the caller when an exception was thrown
+anywhere in the chain `e`, and so does an `e` where a `Result<T, String>` is expected. The text is
+`TYPE: MESSAGE`. An error in an argument of Krait is not part of the chain. Without either it is a run-time
+error, `E_RUNTIME_PYTHON` or `E_RUNTIME_JAVASCRIPT`, at the operation. In the other direction, a function value
+that returns `Result::Err(e)` raises `RuntimeError`, or throws an `Error`. A run-time error of Krait
+in such a function ends the program there. Inside of a `std::task::attempt` or a library it is an exception
+in the other language first, and then the same error again after the operation, also when it was caught
+there.
+
+**Functions.** The body of an `extern python fn` or `extern js fn` is text of that language up to its closing
+brace. The parameters have their names there. The call converts the arguments and the result by the declared
+types. `requires` and `ensures` are checked by Krait, and never proved from the body. The types can have no
+parameters, and the result can be no reference (`E_UNSUPPORTED`). In an `impl`, `&self` is a parameter
+`self`. The blocks and functions of one file are one module of that language, in the order of the file.
+It is loaded once, when the program first calls one of its functions.
+
+**Waiting.** `x.await` on a coroutine, a future or a Promise gives its result, and other tasks of the thread
+go on meanwhile. An `extern python async fn` or `extern js async fn` returns a `Task`.
+
+**Threads.** A `Py` or `Js` stays on its thread (`E_THREAD`). Every thread can use Python. Only the thread of
+`main` can use JavaScript.
+
+**Effects.** `python` and `javascript`. Such code never counts as pure, is not run on several threads by
+`--parallel`, and cannot be used in a contract. The interpreter stops at the first operation, with
+`E_RUNTIME_UNSUPPORTED`.
+
+### Handles of C
+
+```
+externDecl := "extern" "type" Name "{" ("clone" ":" name ",")? "drop" ":" name "}"
+```
+
+An `extern type` is a pointer that a C library made and that Krait frees, with the function after `drop`, when
+its variable ends. It moves like a `String` and has no fields. With `clone`, a function that adds an owner,
+it can be copied. [FFI.md](FFI.md#handles) has the details.
+
 ## 16. Targets
 
 `krait build --target <triple>` selects the target architecture. Because the
@@ -1019,7 +1172,8 @@ growable, heap-allocated string with move semantics.
 ### Concurrency
 
 `spawn(f: fn()) -> Thread` starts a new OS thread that runs `f`; `join(t)`
-waits for it. The C backend uses pthreads. The interpreter is single-threaded
+waits for it, and does not let other [tasks](#tasks) of its own thread go on. The C
+backend uses pthreads. The interpreter is single-threaded
 (Rust `Rc` values cannot cross threads), so it runs the closure immediately
 when `spawn` is called and `join` returns at once: for race-free programs the
 observable result is the same. Programs whose output depends on thread
@@ -1039,7 +1193,7 @@ to one thread, and nobody writes what is lent with `&`. Copies of a `Buffer` or
 - A function value whose type could hide shared storage or a `&mut` cannot be
   given to a thread (`E_THREAD`); write the closure in the `spawn` call. Neither
   can a struct that holds a reference.
-- `rand_i64` and the tables of `--memoize` are separate in each thread.
+- `rand_i64`, the tables of `--memoize` and the tasks are separate in each thread.
 
 What C code does with its own memory, or through a `Ptr`, is up to that code. Lines
 that threads print at the same time may mix.
@@ -1119,7 +1273,8 @@ operand is actually evaluated, preserving short-circuit evaluation.
   `E_MONO`, `E_IMMUTABLE`, `E_CANNOT_INFER`, `E_THREAD`, `E_CONTRACT` (a precondition or
   loop invariant that is false or may be); runtime errors use `E_RUNTIME_BOUNDS`, `E_RUNTIME_OVERFLOW`,
   `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_CONTRACT`, `E_RUNTIME_TYPE`,
-  `E_RUNTIME_STACK`, `E_RUNTIME_UNSUPPORTED`. `--json` emits the same code in
+  `E_RUNTIME_STACK`, `E_RUNTIME_DEADLOCK`, `E_RUNTIME_PYTHON`, `E_RUNTIME_JAVASCRIPT`,
+  `E_RUNTIME_UNSUPPORTED`. `--json` emits the same code in
   a JSON object.
 - Runtime errors exit with status 2.
 - Otherwise the process exit status is `main`'s integer return value (its low
@@ -1128,7 +1283,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   stderr, as `println` would show `e`, and exits with status 1. An `Ok` exits
   with its integer, or 0. The error must be printable; `Maybe` is rejected.
 - Kinds: `type`, `bounds`, `division by zero`,
-  `overflow`, `contract`, `stack`, `unsupported`.
+  `overflow`, `contract`, `stack`, `deadlock`, `python`, `javascript`, `unsupported`.
 
 ## 23. Not implemented yet
 
@@ -1146,8 +1301,11 @@ operand is actually evaluated, preserving short-circuit evaluation.
   temporaries, including temporaries on the right-hand side of `&&` / `||`
   (compiled into a helper so they are created and dropped only when that
   operand is evaluated); there are no user-defined destructors.
-- **Concurrency**: `spawn`/`join` only: no channels, locks or async. The
-  interpreter runs spawned closures immediately.
+- **Concurrency**: tasks run on one thread. There are no channels or locks between
+  threads, no way to cancel a task, and no `select` for the first of several.
+  The interpreter runs spawned closures and tasks immediately.
+- **Python and JavaScript**: no type stubs, no subclasses in Krait of their classes, and
+  no JavaScript in a library or on a second thread.
 - **Packages**: one version of each in a program; no optional packages and none
   only for tests; no signatures ([PACKAGES.md](PACKAGES.md)).
 - **Verification**: contracts are proved by interval analysis, a small

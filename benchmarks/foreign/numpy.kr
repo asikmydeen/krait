@@ -1,0 +1,27 @@
+// What a call into numpy takes: the best of five rounds.
+//
+//   krait run benchmarks/foreign/numpy.kr        // KRAIT_PYTHON names a Python with numpy
+mod std;
+use std::vec::Vec;
+use python::numpy as np;
+
+fn time(what: str, n: i64, work: fn(i64)) {
+    let mut best = 1e18;
+    for round in 0..5 {
+        let begun = monotonic_ms();
+        work(n);
+        let took = (monotonic_ms() - begun) as f64 * 1e6 / n as f64;
+        if took < best { best = took; }
+    }
+    println(format("{} ns  {}", [float_to_str(best, 0), str_from(what)]));
+}
+
+fn main() {
+    let n = 1_000_000;
+    for size in [10, 1_000, 1_000_000] {
+        let mut v: Vec<f64> = Vec::new();
+        for i in 0..size { v.push(i as f64); }
+        let lent = &v;
+        time(format("np.asarray of {} f64, lent", [int_to_str(size)]), n / 4, |n: i64| { for i in 0..n { np.asarray(&lent); } });
+    }
+}

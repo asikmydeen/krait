@@ -1,0 +1,53 @@
+// What a call into Python takes: the best of five rounds.
+//
+//   krait run benchmarks/foreign/python.kr
+mod std;
+use std::vec::Vec;
+use python::builtins as py;
+
+struct Point { x: f64, y: f64 }
+
+extern python {
+    class Counter:
+        def __init__(self): self.n = 0
+        def add(self, by):
+            self.n += by
+            return self.n
+}
+
+extern python fn py_counter() -> Py { return Counter() }
+extern python fn py_add(a: i64, b: i64) -> i64 { return a + b }
+extern python fn py_len(text: str) -> i64 { return len(text) }
+extern python fn py_point(p: Point) -> Point { return p }
+
+extern python fn py_apply(f: fn(i64) -> i64, n: i64) -> i64 {
+    for i in range(n): f(i)
+    return n
+}
+
+fn time(what: str, n: i64, work: fn(i64)) {
+    let mut best = 1e18;
+    for round in 0..5 {
+        let begun = monotonic_ms();
+        work(n);
+        let took = (monotonic_ms() - begun) as f64 * 1e6 / n as f64;
+        if took < best { best = took; }
+    }
+    println(format("{} ns  {}", [float_to_str(best, 0), str_from(what)]));
+}
+
+fn main() {
+    let n = 1_000_000;
+    time("Python function (i64, i64) -> i64", n, |n: i64| { for i in 0..n { py_add(i, 1); } });
+    time("Python function (str) -> i64", n, |n: i64| { for i in 0..n { py_len("hello"); } });
+    time("Python function (struct) -> struct", n / 4, |n: i64| { for i in 0..n { py_point(Point { x: 1.0, y: 2.0 }); } });
+    let c = py_counter();
+    time("Python method, result dropped", n, |n: i64| { for i in 0..n { c.add(1); } });
+    time("Python attribute to i64", n, |n: i64| { let mut s = 0; for i in 0..n { let x: i64 = c.n; s = x; } });
+    let a = py.int(3);
+    time("Python a + b", n, |n: i64| { for i in 0..n { let b = a + 4; } });
+    time("Python calls a closure of Krait", n, |n: i64| { py_apply(|i: i64| -> i64 { i }, n); });
+    let mut v: Vec<f64> = Vec::new();
+    for i in 0..1_000_000 { v.push(i as f64); }
+    time("list of 1,000,000 f64, per element", 2_000_000, |n: i64| { for i in 0..n / 1_000_000 { py.len(v); } });
+}

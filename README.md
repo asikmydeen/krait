@@ -97,9 +97,14 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
   `krait check --watch`, `krait new`.
 - **C interop**: `extern fn`, `extern struct`, `CStr`, `Ptr`, callbacks,
   `[link] libs` / `--link`, `--target`/`--static`; sqlite3 bound and run.
-  `krait install pypi|npm|rust PACKAGE` adds existing libraries to a project.
-  Python and Node.js calls run in embedded runtimes. `extern rust fn` binds
-  Rust functions through a generated C ABI wrapper. See [package examples](docs/guide/packages.md).
+  `extern type` is a handle that Krait frees.
+- **Packages of other languages**: `use python::numpy as np;` and `use npm::lodash;` work like modules,
+  in the same process, with callbacks and arrays that are not copied. `extern rust fn` binds
+  Rust functions through a generated C ABI wrapper. `krait install pypi|npm|rust PACKAGE` adds
+  them to a project ([docs/INTEROP.md](docs/INTEROP.md)). Packages of Krait come from a registry
+  ([docs/PACKAGES.md](docs/PACKAGES.md)).
+- **Tasks and the network**: `async`, `.await`, channels, and web servers and clients with HTTPS
+  and WebSockets ([docs/WEB.md](docs/WEB.md)).
 - **Targets**: macOS and Linux, on ARM and x86-64. The tests run on macOS on ARM and on
   Linux on x86-64. On Windows there is only the interpreter.
 - **Real programs**: a JSON API over HTTP with SQLite, a gzip decompressor and statistics
@@ -126,7 +131,7 @@ See [host adapters](docs/COMPUTE_HOSTS.md) for C, C++, Rust, Python and Node.js.
 | [docs/STDLIB.md](docs/STDLIB.md) | Every standard library function and builtin |
 | [docs/CLI.md](docs/CLI.md) | Every command, flag, environment variable and exit code |
 | [docs/FFI.md](docs/FFI.md) | How to use existing C libraries, callbacks, `krait bind` |
-| [docs/INTEROP.md](docs/INTEROP.md) | Full interop guide: C/Rust/C++ via C ABI, in-process and child-process Python and Node.js |
+| [docs/INTEROP.md](docs/INTEROP.md) | Packages of Python, npm and Rust in a program, and Krait libraries for C and Python |
 | [docs/WEB.md](docs/WEB.md) | Web servers, WebSockets, HTTPS, HTTP clients and sockets |
 | [docs/REAL_TASKS.md](docs/REAL_TASKS.md) | Three real programs, measured against C, Rust, Node.js and Bun |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | How Krait is fast, benchmark methodology and numbers |

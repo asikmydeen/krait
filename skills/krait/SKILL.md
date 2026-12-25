@@ -6,8 +6,8 @@ description: Write, check, test and speed up Krait programs (.kr files), and cal
 # Writing Krait
 
 Run `krait guide`: the language, the library and how to check your work, on one page.
-`krait guide TOPIC` has more on `vec`, `string`, `map`, `set`, `io`, `ffi`, `lib`, `contracts`,
-`gpu` and `compute`.
+`krait guide TOPIC` has more on `vec`, `string`, `map`, `set`, `io`, `async`, `ffi`, `lib`,
+`packages`, `contracts`, `gpu` and `compute`.
 
 [references/errors.md](references/errors.md) has compile errors by `code`,
 [references/contracts.md](references/contracts.md) what the prover can and cannot do.

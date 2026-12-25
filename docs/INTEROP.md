@@ -1,102 +1,522 @@
 # Interop: using other languages from Krait
 
-Krait can install a library from PyPI, npm or crates.io and call it inside a
-native executable. The project uses the package manager, dependency resolver
-and build conventions of each ecosystem. The C ABI also supports independently
-built libraries and embedded runtimes.
+A program can use the packages of Python, Node.js and Rust, and any library with a C
+interface, in its own process. It can also be a library for other languages.
 
-| Language | In-process | Child process | How |
-|---|---|---|---|
-| C | yes (native) | - | `extern fn` + `--link` / `[link] libs` |
-| Rust | `extern rust fn` or a hand-written adapter | - | Cargo library with a C ABI wrapper |
-| C++, Zig, Swift, Go (`//export`) | yes (native) | - | export a C ABI and link, as for C |
-| Python | `std::py::call`, `std::py::embed_*` | `std::py::run*` on both backends | embedded CPython, or a child Python process |
-| Node.js | `std::node::call`, `std::node::embed_*` | `std::node::run*` on both backends | embedded Node/V8, or a child Node process |
-| other languages | via their C API | any runtime with a CLI | same mechanisms |
+| Language | How | More |
+|---|---|---|
+| Python | `use python::numpy as np;`, `extern python fn` | [below](#python-and-javascript) |
+| JavaScript | `use npm::lodash;`, `use node::fs;`, `extern js fn` | [below](#python-and-javascript) |
+| Rust | `extern rust fn`, or an adapter with a C interface | [below](#rust-crates) |
+| C, and what has a C interface: C++, Zig, Swift, Go | `extern fn`, `--link`, `[link] libs` | [FFI.md](FFI.md) |
+| any program | `exec`, `std::py::run`, `std::node::run` | [below](#other-processes) |
 
-"Native" means `krait run` or `krait build` (the C backend); both take
-`--link`. The interpreter (`krait run --interp`) cannot call arbitrary C functions, but child-process interop works in both
-backends because it is built on `exec`.
+All but the last row need native code, which `krait run`, `krait build` and `krait test` give.
+The interpreter (`krait run --interp`) stops with an error at the first such call.
 
-A complete guide to plain C interop is in [FFI.md](FFI.md).
+## Python and JavaScript
 
-## Installing and calling packages
+```krait
+mod std;
+use std::vec::Vec;
+use python::numpy as np;
 
-Create a project and install one dependency from each ecosystem.
+fn main() {
+    let mut samples: Vec<f64> = Vec::new();
+    for i in 0..5 { samples.push((i * i) as f64); }
+
+    let mean: f64 = np.mean(&samples);         // the memory of `samples`, without a copy
+    println("mean", mean);
+
+    let a = np.asarray(&samples);              // an object of Python
+    let b = a[a > 3.0] * 10;
+    println(b, b.shape, len(b));
+
+    let back: Vec<f64> = b;                    // and back, with a check
+    println(back[0], back.len());
+}
+```
+
+```text
+mean 6.000000
+[ 40.  90. 160.] (3,) 3
+40.000000 3
+```
+
+```krait
+mod std;
+use std::vec::Vec;
+use npm::lodash as _;
+use node::path;
+
+fn main() {
+    let name: String = _.camelCase("hello from krait");
+    println(name);
+    let groups = _.groupBy([1, 2, 3, 4], |n: i64| -> String {
+        str_from(if n % 2 == 0 { "even" } else { "odd" })
+    });
+    println(groups, groups.even.length);
+    let evens: Vec<i64> = groups.even;
+    println(evens.len(), path.join("a", "..", "b"));
+}
+```
+
+```text
+helloFromKrait
+{ odd: [ 1, 3 ], even: [ 2, 4 ] } 2
+2 b
+```
+
+The modules that come with Python and Node.js are there without anything else. For other packages,
+make a project and install them in it:
 
 ```sh
 krait new demo
 cd demo
-krait install pypi 'packaging==24.2'
-krait install npm lodash@4.17.21
-krait install rust 'libm@=0.2.15'
+krait install pypi numpy
+krait install npm lodash
+krait run                      # src/main.kr
 ```
 
-Put this program in `src/main.kr` and run `krait run`. The same source works
-with `krait build` and native `krait test`.
+`krait install pypi` and `krait install npm` alone get again what the project has listed, on another
+machine for example.
+
+| Source | Commit these files | Where the packages are |
+|---|---|---|
+| PyPI | `interop/python/requirements.txt`, and wheels of your own that it names | `.krait/python`, a virtual environment that pip fills |
+| npm | `interop/npm/package.json` and `package-lock.json` | `interop/npm/node_modules` |
+
+pip writes no lock. For the same versions everywhere, pin them all: `krait install pypi 'numpy==2.3.5'`.
+pip and npm can run code of the packages while they install them, with your permissions.
+
+### Modules and names
+
+| In the program | Meaning |
+|---|---|
+| `use python::numpy as np;` | a module of Python; `np.mean(..)` and `np::mean(..)` are the same |
+| `use python::os::path::join;` | a name in a module |
+| `python::len(x)`, `python::math::pi` | without a `use`; what is no module is a builtin function of Python |
+| `use python::builtins as py;` | all builtin functions, as `py.dict(a = 1)` |
+| `use npm::lodash;`, `use npm::"@scope/name";`, `use npm::"lodash/fp" as fp;` | a package of npm, also one of ES modules |
+| `use node::fs;` | a module that comes with Node.js |
+| `js::Math.max(1, 2)`, `js::JSON`, `js::undefined` | what every JavaScript program has |
+
+A module is loaded when the program first uses it, so a missing one is a run-time error there. Python
+modules next to the `.kr` file are found as well.
+
+### Objects
+
+What Python gives has the type `Py`, and what JavaScript gives the type `Js`. They work like values of
+Krait, and what they do is up to their language:
+
+```krait
+use python::builtins as py;
+
+fn main() {
+    let d = py.dict(name = "Ann", scores = [3, 5]);     // names of arguments with `=`
+    d["scores"].append(8);
+    d["best"] = python::max(d["scores"]);
+    for key in d { print(key, ""); }
+    println(len(d), d["best"] + 1, d.get("other") == ());
+    if d["scores"] { println(d["scores"][py.slice(0, 2)]); }
+
+    let when = js::Date.new(0);                          // `new Date(0)`
+    println(when.toISOString(), when.getTime() == 0);
+}
+```
+
+```text
+name scores best 3 9 True
+[3, 5]
+1970-01-01T00:00:00.000Z true
+```
+
+- Calls, methods, fields, `x[key]`, `+ - * / %`, comparisons, `& | ^ << >>`, `-x`, `!x`, `for`, `len`,
+  `println`, `if` and `while` work, with a value of Krait on either side of an operator.
+- Fields and items can be set, and changed with `+=`.
+- `==` is `==` in Python and `===` in JavaScript. `None` and `undefined` are `()`.
+- Copies of an object are the same object. It is given back when the last copy goes.
+- Named arguments come last. JavaScript has none, so they become one object at the end:
+  `util.inspect(x, compact = true)`.
+- There is no `with`, `**`, `//`, `is`, `typeof` or `[a:b]`. Call `__enter__`, `py.pow`, `py.slice`, or
+  write a [function in that language](#functions-in-python-and-javascript).
+
+### What becomes what
+
+An object becomes a value of Krait where a type asks for one: `let n: i64 = x;`, `x as i64`, an argument
+or a result. Values of Krait become objects when they are passed.
+
+| Krait | Python | JavaScript |
+|---|---|---|
+| `i8` to `u64` | `int` | `number`, and `bigint` past 2^53 |
+| `f32`, `f64` | `float`; an `int` is taken too | `number` |
+| `bool` | `bool` | `boolean` |
+| `str`, `String` | `str`; `bytes` are taken too | `string`; a `Uint8Array` is taken too |
+| `()` | `None` | `undefined` |
+| `Maybe<T>` | the value or `None` | the value or `undefined`; `null` is taken too |
+| `Vec<T>`, `[T; N]` | `list`; anything that `for` can go through is taken | `Array`; the same |
+| `Vec` of numbers | the same, and arrays of numbers such as those of numpy | the same, and typed arrays |
+| `Map<K, V>` | `dict` | an object when the keys are text, else a `Map` |
+| `Set<T>` | `set` | `Set` |
+| `(A, B)` | `tuple` | `Array` |
+| `struct` | `dict` with its fields; an object with these attributes is taken too | an object |
+| `enum` whose variants have no values | the name of the variant, a `str` | the name, a `string` |
+| `fn(A) -> B` | a function | a function |
+
+Nothing is guessed. A `float` is no `i64`, `410` is no `u8`, a list of three is no `(A, B)`. What does not
+fit is an error that says where:
 
 ```krait
 mod std;
 use std::result::Result;
+use python::json;
 
-extern rust fn hypotenuse(x: f64, y: f64) -> f64 = libm::hypot;
+struct User { name: String, age: u8 }
+
+fn user(text: str) -> Result<User, String> {
+    let u: User = json.loads(text)?;
+    Result::Ok(u)
+}
+
+fn main() {
+    for text in ["{\"name\": \"Ann\", \"age\": 41}", "{\"name\": \"Ann\", \"age\": 410}", "{\"name\""] {
+        match user(text) {
+            Result::Ok(u) => println(u.name, u.age),
+            Result::Err(e) => println("error:", e),
+        }
+    }
+}
+```
+
+```text
+Ann 41
+error: expected u8, found 410 at .age
+error: json.decoder.JSONDecodeError: Expecting ':' delimiter: line 1 column 8 (char 7)
+```
+
+A `Buffer`, an `enum` with values in its variants, a `dyn` and an `extern type` have no counterpart. A `Py`
+is none for JavaScript, and a `Js` none for Python: give the value a type of Krait in between.
+
+### Errors
+
+`?` after an operation, or a `Result<T, String>` as its type, catches the exception. The text has its type
+and its message. In a chain such as `o.first[1].second(2)?` the first operation that fails is the last
+one that happens.
+
+Without either, an exception is a run-time error. It prints the traceback and ends the program with status
+2, or reaches the next [`std::task::attempt`](STDLIB.md#stdtask):
+
+```text
+Traceback (most recent call last):
+  File "check.kr", line 6, in check
+    raise ValueError(f"{x} is too much")
+ValueError: 3 is too much
+runtime error[E_RUNTIME_PYTHON] (python) in `check`: ValueError: 3 is too much
+  --> check.kr:4:15
+```
+
+The code for JavaScript is `E_RUNTIME_JAVASCRIPT`. `sys.exit(2)` and `process.exit(2)` end the program with
+that status.
+
+### Functions in Python and JavaScript
+
+```krait
+mod std;
+use std::vec::Vec;
+
+struct Point { x: f64, y: f64 }
+
+extern python {
+    import statistics
+
+    def rounded(x):
+        return round(x, 2)
+}
+
+extern python fn spread(xs: &Vec<f64>) -> f64 {
+    return rounded(statistics.pstdev(xs))
+}
+
+extern python fn hypot(x: f64, y: f64) -> f64 = math.hypot;
+
+impl Point {
+    extern python fn moved(&self, by: f64) -> Point {
+        return {"x": self["x"] + by, "y": self["y"]}
+    }
+}
+
+extern js fn words(text: str) -> Vec<String> {
+    return text.split(/\s+/).filter(w => w);
+}
+
+fn main() {
+    let mut xs: Vec<f64> = Vec::new();
+    for x in [1.0, 2.0, 4.0] { xs.push(x); }
+    println(spread(&xs), hypot(3.0, 4.0));
+    println(Point { x: 1.0, y: 2.0 }.moved(0.5).x);
+    println(words(" to be  or not ").len());
+}
+```
+
+```text
+1.250000 5.000000
+1.500000
+4
+```
+
+- The code between the braces is of that language, and ends at the `}` that closes it. Errors in it name
+  the lines of the `.kr` file.
+- `extern python { .. }` and `extern js { .. }` have what the functions of the file share: imports, constants,
+  helpers and classes. They run once, when the first of these functions is called. A `use` of the file is not visible in there. JavaScript gets modules with `require`.
+- `= math.hypot;` names a function that is there already, and gives it types.
+- The checker takes the declared types for granted, and the call checks them.
+- They can have `requires` and `ensures`, which are checked when the program runs.
+- A name that means something else there, such as `class`, cannot be the name of a parameter.
+- They have no type parameters, and cannot return a reference.
+
+### Functions of Krait for them
+
+A closure or the name of a function can be passed, stored and called there:
+
+```krait
+mod std;
+use std::result::Result;
+use python::functools;
+
+extern python fn total(prices: Py, tax: fn(f64) -> Result<f64, String>) -> f64 {
+    return sum(tax(p) for p in prices)
+}
+
+fn main() {
+    println(functools.reduce(|a: i64, b: i64| -> i64 { a * b }, [1, 2, 3, 4]));
+    let tax = |x: f64| -> Result<f64, String> {
+        if x < 0.0 { return Result::Err(str_from("a price is below 0")); }
+        Result::Ok(x * 1.5)
+    };
+    println(total([1.0, 2.0], tax));
+    let bad: Result<Py, String> = python::map(tax, [-1.0]).__next__();
+    match bad { Result::Ok(x) => println(x), Result::Err(e) => println("error:", e) }
+}
+```
+
+```text
+24
+4.500000
+error: RuntimeError: a price is below 0
+```
+
+- An `Err` is raised there as an exception, which `except` and `catch` can handle.
+- A run-time error, such as an index that is out of bounds, ends the program. With `std::task::attempt` around
+  the call it runs `finally` in the other language first, and arrives at the `attempt` even if something caught it.
+- The other language can keep the function, and what it captured stays as long. So it cannot capture a
+  reference to a local variable.
+- Python can call it only on the thread that made it.
+
+### Waiting
+
+`x.await` waits for a coroutine or a Promise, and other [tasks](STDLIB.md#stdtask) go on meanwhile.
+
+```krait
+mod std;
+use std::result::Result;
+use python::asyncio;
+
+extern python { import asyncio }
+
+extern python async fn nap(ms: i64, name: str) -> String {
+    await asyncio.sleep(ms / 1000)
+    return name
+}
+
+extern js async fn later(ms: i64, name: str) -> String {
+    return new Promise(done => setTimeout(() => done(name), ms));
+}
 
 fn main() -> Result<(), String> {
-    println(std::py::call("packaging.utils", "canonicalize_name", "[\"My_Package\"]")?);
-    println(std::node::call("lodash", "camelCase", "[\"hello krait\"]")?);
-    println(hypotenuse(3.0, 4.0));
+    let begun = monotonic_ms();
+    let a = nap(100, "Python");
+    let b = later(100, "JavaScript");
+    let c = async { sleep_ms(100); "Krait" };
+    println(a.await, b.await, c.await);
+    println(monotonic_ms() - begun < 200);
+
+    let slow: Result<i64, String> = asyncio.wait_for(asyncio.sleep(10), timeout = 0.01).await;
+    match slow { Result::Ok(n) => println(n), Result::Err(e) => println("error:", e) }
     Result::Ok(())
 }
 ```
 
 ```text
-"my-package"
-"helloKrait"
+Python JavaScript Krait
+true
+error: TimeoutError
+```
+
+- A call of an `extern python async fn` or `extern js async fn` is a task that has begun. Other calls give the
+  coroutine or the Promise itself, and a coroutine begins with its `.await`.
+- Coroutines run in one event loop of asyncio, on a thread of its own. JavaScript runs in the event loop of
+  Node.js, which takes turns with the tasks.
+- A call without `.await` keeps all tasks waiting until it returns.
+- A function of Krait that waits gives JavaScript a Promise. In Python the call waits, and other tasks go
+  on. In a program that also uses JavaScript that is an error.
+- Node.js keeps the program until its timers and connections are done, also after the end of `main`, as it
+  does with every script.
+
+### Numbers without a copy
+
+| Passed | Python gets | JavaScript gets |
+|---|---|---|
+| `&v` of a `Vec` of numbers | a read-only `memoryview` of the numbers, which numpy and others use in place | a copy, a typed array |
+| `&mut v` | one that can write to them | a typed array of the numbers themselves |
+| `v` | a new `list` | a new `Array` |
+
+`v` alone copies the numbers even when `v` is a reference already, such as a parameter `v: &Vec<f64>`. Write
+`np.mean(&v)` there too.
+
+An object that keeps such a view has the memory as long as it needs it. It no longer shares the numbers
+once the `Vec` has grown.
+
+Arrays of numpy and typed arrays that become a `Vec` are copied, and their numbers are converted and checked.
+
+### Threads
+
+Every thread of the program can use Python. An object stays on the thread that made it, and Python itself runs
+one thread at a time, unless a library such as numpy lets others go on. JavaScript is only for the thread
+that `main` runs on.
+
+### What a call costs
+
+Nanoseconds for one operation, the best of five rounds of 250,000 or a million on an Apple M5 Pro with
+macOS 27.3, Python 3.12.14 and Node.js 24.22.2, December 2026. A loop of Krait makes the calls.
+
+| Operation | Python | JavaScript |
+|---|---|---|
+| call `f(i64, i64) -> i64` | 50 | 78 |
+| call `f(str) -> i64` | 48 | 82 |
+| call `f(Point) -> Point`, a struct of two floats | 68 | 296 |
+| method, `c.add(1)` | 43 | 81 |
+| field, `let x: i64 = c.n;` | 14 | 81 |
+| `a + 4` | 14 | 78 |
+| the other language calls a closure of Krait | 22 | 92 |
+| each number of a `Vec<f64>` that becomes a list | 10 | 12 |
+| lend a `Vec<f64>` with 1,000 numbers | 128 | 328 |
+| lend one with 1,000,000 numbers | 132 | 36,800 |
+
+The rows for lending are `np.asarray(&v)`, and a function that takes `&mut Vec<f64>`. For JavaScript the
+collector of Node.js counts the memory that is lent, and runs more often when it is much.
+
+```sh
+krait run benchmarks/foreign/python.kr
+krait run benchmarks/foreign/javascript.kr
+KRAIT_PYTHON=.krait/python/bin/python krait run benchmarks/foreign/numpy.kr
+```
+
+So do the loops over many small things on one side, and pass what is large at once.
+
+### Which Python and Node.js
+
+A build needs `python3` or `node`, and no development files or libraries for them.
+
+| | Python | Node.js |
+|---|---|---|
+| Version | CPython 3.9 or newer, with a shared library | 20.12 or newer |
+| Used | `KRAIT_PYTHON`, else `.krait/python` of the project, else `python3` on `PATH` | `KRAIT_NODE`, else `node` on `PATH` |
+| When the program runs | the library of that Python, or the one in `KRAIT_LIBPYTHON`; it is opened at the first use | that `node`, or the one in `KRAIT_NODE`, or the one on `PATH` |
+
+- Homebrew, python.org and uv have Pythons with the shared library. On Debian and Ubuntu it is in a package
+  such as `libpython3.13`.
+- A program that uses JavaScript is loaded by `node`: what you start runs `node`, which has the program as an
+  addon. It appears as `node` in lists of processes, and cannot be a library (`--lib`).
+- The program remembers where the packages are. After the project has moved, or for another machine, run
+  `krait install` and build again there. `node_modules` and `.krait/python` cannot be put into the program.
+- `krait audit` reports the effects `python` and `javascript`, and `--allow-effects` can refuse them. What the
+  other language does is not looked at. The same goes for proofs: they are about the Krait side of a call.
+
+### `std::py::call` and `std::node::call`
+
+For names that are only known when the program runs, there are two functions that take the arguments as a JSON
+array and give the result as JSON:
+
+```krait
+mod std;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    println(std::py::call("math", "gcd", "[12, 18]")?);
+    println(std::node::call("node:path", "join", "[\"a\", \"b\"]")?);
+    Result::Ok(())
+}
+```
+
+```text
+6
+"a/b"
+```
+
+The second argument can have dots, such as `Class.method`. An empty one calls the module itself. A coroutine or a
+Promise is awaited. `Err` has the exception, and what is no JSON is an error as well.
+
+### Other processes
+
+`std::py::run(code)` and `std::node::run(code)` start `python3` or `node` from `PATH`, and give what it printed.
+They work in the interpreter too, and take some ten milliseconds for each call.
+
+```krait
+mod std;
+
+fn main() {
+    print(std::py::run("print(6 * 7)"));
+    print(std::node::run_with_input("process.stdin.on('data', d => console.log(String(d).length))", "hello"));
+}
+```
+
+```text
+42
+5
+```
+
+There are `run_file(path)` and `shell_quote(text)` as well.
+
+### Not covered
+
+- Subclasses in Krait of a class of Python or JavaScript. Write them in an `extern python` block.
+- Type stubs: `krait check` does not know which names a module has, or their types.
+- PyPy, and the builds of Python without the global lock. Deno and Bun.
+- One file with the program, its Python and its packages.
+- Windows.
+
+## Rust crates
+
+Install the crate in a project, and declare the function with its path:
+
+```sh
+krait install rust 'libm@=0.2.15'
+```
+
+```krait
+extern rust fn hypotenuse(x: f64, y: f64) -> f64 = libm::hypot;
+
+fn main() {
+    println(hypotenuse(3.0, 4.0));
+}
+```
+
+```text
 5.000000
 ```
 
 | Source | Project files to commit | Native build and runtime |
 |---|---|---|
-| PyPI | `interop/python/requirements.txt` and any project-local wheels it names | pip installs into `.krait/python`. The compiler asks that interpreter for its headers, shared libpython and module directories. |
-| npm | `interop/npm/package.json`, `package-lock.json` beside it and any project-local package inputs | npm installs under `interop/npm/node_modules`. The compiler builds the bundled C++ shim against the selected libnode. Node resolves packages from the project's npm manifest. |
 | Cargo | `interop/rust/Cargo.toml`, `Cargo.lock`, `krait.rs`, `src/lib.rs` under the same directory, and local crate sources | Cargo builds a static library containing the generated wrappers and any adapters you wrote. The C linker uses the archive and the native libraries reported by rustc. |
 
-`krait install` restores all saved dependencies. `krait install pypi`,
-`krait install npm` and `krait install rust` restore one ecosystem. npm uses
-`npm ci` when a lock is present. Cargo fetches the locked graph, and the
-subsequent native build uses Cargo's frozen mode. pip resolves the recorded
-requirements. For reproducible Python builds, pin transitive versions and
-provide the same wheel set for the target platform.
+`krait install rust` restores the saved dependencies. Cargo fetches the locked graph, and the
+subsequent native build uses Cargo's frozen mode.
 
 The generated Cargo manifest uses `interop/rust/krait.rs` as its library
 entry. Keep that entry when adding features or dependencies to the manifest.
 It includes your project adapters from `src/lib.rs` and the wrappers for the
 Rust functions the Krait program calls.
 
-### What crosses the call boundary
-
-- Python and Node take a JSON array of positional arguments. An empty array
-  calls a function with no arguments. The package name, dotted member path
-  and arguments are passed as data. A successful result is serialized JSON.
-  A missing export, raised exception or conversion failure becomes
-  `Result::Err`. State and imported modules persist across calls. JSON values
-  are copied. To keep a foreign object alive, a module can own it and expose
-  functions that operate on it.
-- Python uses the importable module name, which may differ from the PyPI
-  distribution name. A dotted member such as `Class.method` can name a static
-  method. For Python-specific objects, keyword arguments or a binary interface,
-  expose a small Python function that translates them. Coroutine results are
-  awaited on the calling thread, which must have no active asyncio event loop.
-  A Python host loading a Krait shared library must use a matching CPython ABI.
-  Both share the interpreter's cache of imported modules.
-- Node accepts scoped packages and exported subpaths. An empty member calls a
-  callable module or its default export. A dotted member preserves the receiver
-  for method calls. The bridge loads CommonJS and ES modules, including
-  import-only exports and top-level await. It drives Node's event loop until
-  the returned promise settles. A rejection becomes `Err`, as does a pending
-  promise with no remaining event-loop work. Krait calls into this Node runtime
-  one at a time. Background JavaScript work progresses while a call drives the
-  loop. Arguments and results use JavaScript's JSON number precision.
 - Rust bindings take fixed-width numbers and booleans, and may return any
   of those or unit. Rust checks the named function and its types during the
   native build. Rust's native ABI is unstable, and a generic function needs
@@ -129,43 +549,55 @@ fn main() {
 }
 ```
 
-### Toolchains and deployment
+Rust needs Cargo, rustc and any native prerequisites of the selected crate. Cargo may run build
+scripts, with the permissions of the developer or CI job. Keep `interop/rust/target/` out of source
+control. Rust code is linked into the executable, and crates may add shared system dependencies of
+their own. Cargo validates Rust bindings at link preparation time.
 
-Native package calls run on macOS or Linux. CPython needs venv, pip, matching
-development headers and a shared libpython. Node needs npm, a C++20 compiler,
-the Node headers and a matching shared libnode. A standalone Node executable
-can run JavaScript while lacking those embedding files. On Debian/Ubuntu the
-development packages include `python3-venv`, `python3-dev` and `libnode-dev`.
-On macOS Homebrew provides shared Node and CPython builds. Use
-`KRAIT_NODE_PREFIX` to select a Node installation. Rust needs Cargo, rustc and
-any native prerequisites of the selected crate. Native npm addons and Python
-extensions must match the embedded runtime's ABI.
+## Rust libraries (C ABI, native)
 
-Keep `.krait/`, `interop/npm/node_modules/` and `interop/rust/target/`
-out of source control. npm or pip may run package installation code, and
-Cargo may run build scripts, with the permissions of the developer or CI job.
+A crate that already exports C symbols can be installed directly. From a
+Krait project, `krait install rust ../path/to/krait/examples/rustlib` installs
+the repository's static-library example. Its existing `extern fn` declarations
+work with `krait run` and `krait build` without manual link flags. Cargo builds
+the dependency from source and Krait links its exports into the program.
 
-An executable can start from a different working directory. Python and Node
-still load the runtime and packages at their configured locations. Restore
-dependencies and rebuild after moving the project or deploying to another
-host. Embedded Python and Node require a dynamically linked host build.
-Rust code is linked into the executable, and crates may add shared system
-dependencies of their own.
+To build or link the library independently, expose functions with the C ABI.
 
-As with other externally linked programs, `krait run` relinks so changes to
-libraries take effect. For repeated launches of the same build, use the
-executable from `krait build`.
+```rust
+// examples/rustlib/src/lib.rs
+#[no_mangle]
+pub extern "C" fn krait_rust_add(a: i64, b: i64) -> i64 {
+    a + b
+}
+```
 
-`krait check` checks Krait declarations and call sites. Cargo validates Rust
-bindings at link preparation time. Python and Node resolve names and check
-arguments at runtime. Package calls are native extern effects, so the interpreter
-reports its usual foreign-function error if it reaches one. The existing
-`run*` helpers below still invoke child runtimes using their own environment.
+```toml
+# examples/rustlib/Cargo.toml
+[lib]
+crate-type = ["staticlib"]
+```
 
-Krait proofs cover the Krait side of a call. A foreign runtime or native
-extension shares the process and can terminate it, including by explicitly
-exiting. Ordinary Python exceptions and rejected JavaScript promises travel
-back through the `Result` interface.
+```krait
+extern fn krait_rust_add(a: i64, b: i64) -> i64;
+
+fn main() {
+    println(krait_rust_add(2, 40));
+}
+```
+
+```sh
+(cd examples/rustlib && cargo build --release)
+krait build examples/native/interop_rust.kr -o /tmp/interop_rust \
+    --link krait_rustlib --cc-flags "-Lexamples/rustlib/target/release"
+/tmp/interop_rust
+```
+
+`examples/native/interop_rust.kr` calls the library. `tests/native/rustlib.kr`
+also checks full-width unsigned values and an extern struct.
+
+The same works for C++ (`extern "C"`), Zig (`export fn`), Swift
+(`@_cdecl`), Go (`//export` with cgo) and Objective-C.
 
 ## Calling Krait from other languages
 
@@ -253,338 +685,17 @@ A `Buffer` of `i8`..`i64`, `u8`..`u64`, `f32` or `f64` crosses as a pointer and 
 [examples/csv](../examples/csv/README.md) is a complete library that streams
 files through its caller's memory.
 
-## Rust libraries (C ABI, native)
-
-A crate that already exports C symbols can be installed directly. From a
-Krait project, `krait install rust ../path/to/krait/examples/rustlib` installs
-the repository's static-library example. Its existing `extern fn` declarations
-work with `krait run` and `krait build` without manual link flags. Cargo builds
-the dependency from source and Krait links its exports into the program.
-
-To build or link the library independently, expose functions with the C ABI.
-
-```rust
-// examples/rustlib/src/lib.rs
-#[no_mangle]
-pub extern "C" fn krait_rust_add(a: i64, b: i64) -> i64 {
-    a + b
-}
-```
-
-```toml
-# examples/rustlib/Cargo.toml
-[lib]
-crate-type = ["staticlib"]
-```
-
-```krait
-extern fn krait_rust_add(a: i64, b: i64) -> i64;
-
-fn main() {
-    println(krait_rust_add(2, 40));
-}
-```
-
-```sh
-(cd examples/rustlib && cargo build --release)
-krait build examples/native/interop_rust.kr -o /tmp/interop_rust \
-    --link krait_rustlib --cc-flags "-Lexamples/rustlib/target/release"
-/tmp/interop_rust
-```
-
-`examples/native/interop_rust.kr` calls the library. `tests/native/rustlib.kr`
-also checks full-width unsigned values and an extern struct.
-
-The same works for C++ (`extern "C"`), Zig (`export fn`), Swift
-(`@_cdecl`), Go (`//export` with cgo) and Objective-C.
-
-## Python in-process (`std::py::embed_*`, native)
-
-The compiler calls libpython directly through `extern fn` declarations in
-`std/py.kr`. No child process is started; the Python interpreter lives inside
-the Krait process.
-
-| Function | Meaning |
-|---|---|
-| `std::py::embed_start() -> bool` | start CPython once; true when it is running |
-| `std::py::embed_eval(expr: str) -> String` | evaluate a Python expression in `__main__`, return `str(result)` |
-| `std::py::embed_run(code: str) -> String` | run Python statements in `__main__` and return everything printed to stdout |
-| `std::py::embed_version() -> String` | version string of the embedded CPython |
-| `std::py::embed_shutdown() -> i64` | `Py_FinalizeEx()` (0 on success) |
-
-```krait
-mod std;
-
-fn main() {
-    println(std::py::embed_start());
-    println(std::py::embed_eval("6 * 7"));
-    println(str_trim(std::py::embed_run("import math\nprint(math.sqrt(144))")));
-    std::py::embed_run("greeting = 'hello from embedded python'");
-    println(std::py::embed_eval("greeting"));
-}
-```
-
-Output:
-
-```
-true
-42
-12.0
-hello from embedded python
-```
-
-Build: link against libpython. `python3-config --embed --ldflags` prints the
-right flags; on this machine (Homebrew Python 3.15):
-
-```sh
-krait build tests/native/pyembed.kr -o /tmp/pyembed \
-    --link python3.15 \
-    --cc-flags "-L/opt/homebrew/opt/python@3.15/Frameworks/Python.framework/Versions/3.15/lib -ldl -framework CoreFoundation"
-/tmp/pyembed
-```
-
-Notes:
-
-- State persists between calls because `embed_eval`/`embed_run` use the
-  `__main__` module's namespace.
-- `embed_run` captures stdout by installing a `StringIO` as `sys.stdout` for
-  the duration of the call.
-- Errors in Python are printed as a traceback on stderr (the embedded
-  interpreter's stdout is returned as far as it got).
-- This is native-only: the interpreter cannot call these externs.
-- When mixing the low-level `embed_*` API and package calls across threads,
-  call `embed_start()` on the main thread before starting workers. The GIL
-  protects individual Python calls. Finalize only after all callers finish.
-  When a Python host loads a Krait shared library, the host owns finalization.
-
-Official reference: [Embedding Python in Another
-Application](https://docs.python.org/3/extending/embedding.html) and the
-[Python/C API](https://docs.python.org/3/c-api/index.html). The functions used
-are `Py_Initialize`, `Py_IsInitialized`, `PyRun_StringFlags`,
-`PyRun_SimpleStringFlags`, `PyImport_AddModule`, `PyModule_GetDict`,
-`PyUnicode_FromString`, `PyDict_SetItemString`, `PyObject_Str`,
-`PyUnicode_AsUTF8`, `Py_DecRef`, `PyErr_Print`, `PyErr_Clear`, `Py_GetVersion`
-and `Py_FinalizeEx`.
-
-## Python as a child process (`std::py::run*`, both backends)
-
-| Function | Meaning |
-|---|---|
-| `std::py::run(code: str) -> String` | run `python3 -c <code>`, return stdout |
-| `std::py::run_with_input(code: str, input: String) -> String` | same, with `input` on stdin |
-| `std::py::run_file(path: str) -> String` | run `python3 <path>`, return stdout |
-| `std::py::shell_quote(s: str) -> String` | POSIX single-quote quoting |
-
-```krait
-mod std;
-
-fn main() {
-    let out = std::py::run("import json; print(json.dumps({\"a\": 1, \"b\": [2, 3]}))");
-    println(str_trim(out));
-    let echoed = std::py::run_with_input("import sys; print(sys.stdin.read().upper())", str_from("hello from krait"));
-    println(str_trim(echoed));
-}
-```
-
-Output (identical in the interpreter and the native build):
-
-```
-{"a": 1, "b": [2, 3]}
-HELLO FROM KRAIT
-```
-
-This starts one `python3` process per call and needs `python3` on `PATH`.
-Tested by `tests/pass/interop_py.kr`.
-
-## Node.js in-process (`std::node::embed_*`, native)
-
-Node.js exposes a C++ embedder API. `examples/nodelib/node_shim.cc` wraps it
-in a small C API (`krait_node_start`, `krait_node_run`, `krait_node_version`,
-`krait_node_stop`) and `std/node.kr` declares them:
-
-| Function | Meaning |
-|---|---|
-| `std::node::embed_start() -> bool` | start the embedded Node.js runtime once |
-| `std::node::embed_run(code: str) -> String` | run JavaScript and return what it wrote to stdout, plus the last expression's value |
-| `std::node::embed_version() -> String` | version string of the embedded V8 |
-| `std::node::embed_stop() -> i64` | stop the runtime (0 on success) |
-
-```krait
-mod std;
-
-fn main() {
-    println(std::node::embed_start());
-    println(str_trim(std::node::embed_run("console.log('hello from embedded node', 6 * 7)")));
-    println(str_trim(std::node::embed_run("globalThis.x = 5; console.log('set')")));
-    println(str_trim(std::node::embed_run("console.log(JSON.stringify({a: x, b: [1, 2]}))")));
-    println(str_trim(std::node::embed_run("1 + 2")));
-    println(std::node::embed_stop());
-}
-```
-
-Output:
-
-```
-true
-hello from embedded node 42
-set
-{"a":5,"b":[1,2]}
-3
-0
-```
-
-Build the shim and link it (this machine has Homebrew Node 26.14.0 with
-`libnode.147.dylib`):
-
-```sh
-cd examples/nodelib
-c++ -std=c++20 -I/opt/homebrew/opt/node/include/node -fPIC -c node_shim.cc -o node_shim.o
-ar rcs libkraitnode.a node_shim.o
-cd ../..
-krait build tests/native/nodeembed.kr -o /tmp/nodeembed \
-    --cc-flags "-Lexamples/nodelib -lkraitnode /opt/homebrew/opt/node/lib/libnode.147.dylib -lc++ -L/opt/homebrew/lib"
-/tmp/nodeembed
-```
-
-Notes:
-
-- Node's embedder API is C++20 and V8-based; the shim is C++ while Krait's
-  generated code is C11.
-That is why the shim exists.
-- Node's documentation warns that embedder API breaking changes may occur on
-  each semver-major Node release.
-Pin the Node version your binary is built with.
-- `embed_run` captures stdout by replacing `process.stdout.write` for the
-  duration of the call; `require`, `node:vm` and the rest of Node's built-in
-  modules are available.
-- This is native-only; the interpreter cannot call these externs.
-
-Official reference: [C++ embedder API | Node.js](https://nodejs.org/api/embedding.html)
-and `node.h` in the Node.js source tree.
-
-## Node.js as a child process (`std::node::run*`, both backends)
-
-| Function | Meaning |
-|---|---|
-| `std::node::run(code: str) -> String` | run `node -e <code>`, return stdout |
-| `std::node::run_with_input(code: str, input: String) -> String` | same, with `input` on stdin |
-| `std::node::run_file(path: str) -> String` | run `node <path>`, return stdout |
-
-```krait
-mod std;
-
-fn main() {
-    let out = std::node::run("console.log(JSON.stringify({a: 1, b: [2, 3]}))");
-    println(str_trim(out));
-}
-```
-
-Output (identical in both backends):
-
-```
-{"a":1,"b":[2,3]}
-```
-
-Tested by `tests/pass/interop_node.kr`.
-
-## Exchanging data
-
-- Between Krait and embedded Python/Node you exchange text: `embed_eval`/
-  `embed_run` return strings; `std::json` parses flat JSON objects and
-  `int_to_str`/`str_parse_int` convert numbers.
-- Between Krait and C you pass scalars, `CStr`, `Ptr`, `extern struct`
-  references, and receive callbacks.
-See [FFI.md](FFI.md).
-
-## Memory and thread safety
-
-Measured facts about the interop paths:
-
-**Krait-side memory.**
-- `String`, `CStr`, `Buffer` and closure environments are reference-counted and
-  dropped deterministically (scope exit, assignment, `return`); temporaries at
-borrowing positions, `Vec` indexing temporaries, `String` arguments bound to
-`str` parameters and discarded statement results are dropped too.
-- `tests/leak_check.sh` builds every program in `tests/pass` with the C backend
-  and runs it under macOS `leaks --atExit`: all 78 programs report
-0 leaked bytes.
-The native FFI tests (`sqlite3`, `sqlite_cb`, `sqlite_cb_inline`,
-`cstruct`, `rustlib`, `pyembed`, `nodeembed`) and `examples/wordfreq.kr` also
-report 0 leaked bytes.
-- Results returned by embedded Python/Node (`embed_eval`, `embed_run`) are
-  copied into Krait strings before the runtime's object is released, so Krait
-  never holds a dangling pointer.
-- Leak checks (`leaks --atExit`) report **0 leaked bytes** for:
-`tests/native/pyembed.kr`, `tests/native/nodeembed.kr`,
-`tests/pass/interop_py.kr`, `tests/pass/interop_node.kr`,
-`tests/native/rustlib.kr`, `tests/native/sqlite3.kr`,
-`tests/native/sqlite_cb.kr`, `tests/native/cstruct.kr`.
-- A discarded owning call result used to leak (e.g.
-`std::py::embed_run(x);` as a statement).
-The codegen now drops such results.
-- Passing a fresh `String` temporary or a `String` variable to a user function's
-`str` parameter used to leak (the clone was never dropped).
-`owned_expr` now
-only clones when the target takes ownership, and hoists/drops temporaries for
-borrowing targets.
-`Vec` element reads (`v[i]`, an owned copy) are treated as
-temporaries by `borrowed_expr`, and `str_from` / `format` arguments are hoisted
-the same way.
-
-**Embedded Python (in-process).**
-- `embed_start()` calls `Py_Initialize()`, installs the `__krait_run__` helper
-and then releases the GIL with `PyEval_SaveThread()`.
-Every `embed_eval` / `embed_run` / `embed_version` call acquires the GIL with
-`PyGILState_Ensure()` and releases it afterwards, so calls from several Krait
-threads are serialized by the GIL and are safe.
-Verified: calling `embed_eval` from a spawned thread plus the main thread works.
-- Call `embed_start()` and `embed_shutdown()` from one thread (typically the main
-thread).
-Do not call any `embed_*` function after `embed_shutdown()`: CPython is
-torn down at that point.
-Embedded Python's own allocations are held until `embed_shutdown()` (or process
-exit).
-- The globals dict keeps `__krait_src__` pointing at the last code string
-(one string, not growing).
-
-**Embedded Node.js (in-process).**
-- Each call takes a V8 `Locker` on the isolate, `embed_start()`/`embed_stop()`
-are guarded by a mutex, and the returned text lives in a thread-local buffer
-until the same thread's next call.
-Concurrent calls from several Krait threads work.
-Verified similarly.
-- The Node environment keeps its memory until `embed_stop()` or process exit.
-Call it at most once at the end and do not use `embed_*` afterwards.
-- Node's embedder API is unstable across semver-major Node versions; build
-the shim and the Krait program against the same Node installation.
-
-**Child-process bridges (`std::py::run*`, `std::node::run*`).**
-- One child process per call.
-The input of `run_with_input` is piped through the shell (`printf '%s' ... |
-python3 -c ...`), so there are no temporary files and concurrent calls do not
-collide.
-They need `python3` / `node` on `PATH`.
-
-**Rust static libraries.**
-- Rust's allocator and Krait's use the same system allocator, but ownership
-never crosses: Krait frees its own `CStr` arguments at scope end, and the Rust
-side copies or borrows them.
-A Rust panic unwinding out of an `extern "C"` function aborts the process
-(standard Rust behaviour) - catch panics inside the Rust function if you need
-to keep going.
-
 ## What is tested where
 
 | Feature | Test |
 |---|---|
-| C ABI, CStr, Ptr, extern struct, callbacks, `krait bind` | `tests/pass/ffi.kr`, `tests/pass/cstr.kr`, `tests/native/sqlite3.kr`, `tests/native/sqlite_cb.kr`, `tests/native/cstruct.kr` |
-| Rust staticlib | `tests/native/rustlib.kr` (built from `examples/rustlib`) |
-| Package installation, restore, linking and native calls | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py` with local package fixtures |
-| Python in-process | `tests/native/pyembed.kr` |
-| Python child process | `tests/pass/interop_py.kr` |
-| Node.js in-process | `tests/native/nodeembed.kr` (shim in `examples/nodelib`) |
-| Node.js child process | `tests/pass/interop_node.kr` |
+| Python objects, conversions, functions, errors, waiting, threads | `tests/native/python_*.kr` |
+| JavaScript objects, conversions, functions, errors, waiting | `tests/native/javascript_*.kr`, `tests/native/python_javascript.kr` |
+| Errors with their places | `tests/native_fail/`, `tests/fail/python_*.kr`, `tests/fail/javascript_*.kr` |
+| C interface, callbacks, `krait bind` | `tests/pass/ffi.kr`, `tests/pass/cstr.kr`, `tests/native/sqlite3.kr`, `tests/native/sqlite_cb.kr`, `tests/native/cstruct.kr` |
+| Libraries for C and Python | `tests/library/` |
+| Rust static library | `tests/native/rustlib.kr` (built from `examples/rustlib`) |
+| Installing packages, and calls to them | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py`, with packages made by the tests |
+| Other processes | `tests/pass/interop_py.kr`, `tests/pass/interop_node.kr` |
 
-The `tests/pass/*` programs run through both backends and must print the same
-output; `tests/native/*` programs are native-only and verified against recorded
-output.
+`tests/pass` runs in both backends, which print the same. `tests/native` is native code only.

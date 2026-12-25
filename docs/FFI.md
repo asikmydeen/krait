@@ -33,6 +33,7 @@ krait build math.kr -o math --link m
 | `Ptr` | `void*` (opaque handle) |
 | `&mut Ptr` | `void**` (out-parameter for a handle) |
 | `&T` / `&mut T` where `T` is an `extern struct` | `const T*` / `T*` |
+| `&T` / `&mut T` / a returned `T` where `T` is an [`extern type`](#handles) | `void*` / `void**` / `void*` |
 | `fn(...) -> ...` | C function pointer (callback) |
 | `extern struct` as return type | returned by value |
 
@@ -137,6 +138,56 @@ fn main() {
 
 `Ptr` values are native-only: the interpreter has no C pointers and stops with a
 clear run-time error when it reaches such an extern call.
+
+## Handles
+
+A `Ptr` has to be freed by hand, and nothing stops a second `sqlite3_close`. An `extern type` is a
+pointer that Krait frees:
+
+```krait
+mod std;
+use std::result::Result;
+
+extern type Database { drop: sqlite3_close }
+
+extern fn sqlite3_open(filename: CStr, db: &mut Database) -> i32;
+extern fn sqlite3_total_changes(db: &Database) -> i32;
+extern fn sqlite3_exec(db: &Database, sql: CStr, cb: Ptr, arg: Ptr, err: Ptr) -> i32;
+
+impl Database {
+    fn open(path: str) -> Result<Database, String> {
+        let mut db = null_ptr() as Database;
+        if sqlite3_open(cstr_from(path), &mut db) != 0 { return Result::Err(format("cannot open {}", [str_from(path)])); }
+        Result::Ok(db)
+    }
+
+    fn run(&self, sql: str) -> bool {
+        sqlite3_exec(self, cstr_from(sql), null_ptr(), null_ptr(), null_ptr()) == 0
+    }
+}
+
+fn main() -> Result<(), String> {
+    let db = Database::open(":memory:")?;
+    println(db.run("create table t(x); insert into t values (1), (2)"), sqlite3_total_changes(&db));
+    Result::Ok(())
+}                                          // sqlite3_close(db)
+```
+
+```sh
+krait run db.kr --link sqlite3             # true 2
+```
+
+- `drop` names the C function that frees one. It gets the pointer, and its result is ignored. It is
+  called once, when the variable ends, is assigned again, or goes with what it is in. For NULL it is not
+  called.
+- C sees a pointer: `&Database` is `sqlite3 *`, `&mut Database` is `sqlite3 **` for functions that give
+  one back, and a returned `Database` is one that Krait frees from then on.
+- It moves, as a `String` does, and can be in structs, enums and collections. Passing one by value to an
+  `extern fn` is an error. `db as Ptr` is the pointer, which Krait still frees, so
+  a function that takes one over needs a `Ptr` all along.
+- C libraries that count owners name that function too:
+  `extern type Image { clone: image_retain, drop: image_release }`. Such a handle can be copied.
+- It cannot be made with a literal, printed, compared, used as a key, or given to another thread.
 
 ## C strings: `CStr`
 
@@ -296,13 +347,12 @@ Any other extern function is a clear run-time error in the interpreter
 (`extern function ... is not available in the interpreter`) and works only in
 native builds.
 
-## Using Rust, Python and Node.js libraries
+## Using libraries of other languages
 
-`krait install` installs Rust crates, Python distributions and npm packages for
-in-process calls. `extern rust fn` generates a typed Rust wrapper. Python and
-Node calls exchange JSON with the embedded runtime. The low-level C ABI and
-process interfaces below also work with independently built libraries and runtimes.
-See [installing and calling packages](INTEROP.md#installing-and-calling-packages).
+Python and JavaScript need no C interface: `use python::numpy as np;`, `use npm::lodash;` and
+`extern python fn` are in [INTEROP.md](INTEROP.md#python-and-javascript), and so is
+`extern rust fn`, which makes the wrapper for a Rust function. What follows is for libraries that
+were built on their own.
 
 ### Rust (or C++, Zig, Swift, Go) libraries through the C ABI - native
 
@@ -356,43 +406,6 @@ ABI (`#[no_mangle] pub extern "C" fn`). The same applies to C++ with
 The repository has a complete working example: `examples/rustlib` (the Rust
 crate) and `examples/native/interop_rust.kr` (the Krait program), tested as
 `tests/native/rustlib.kr`.
-
-### Python and Node.js - as child processes (both backends)
-
-When you want to use an installed Python module or npm package, run that
-runtime as a child process and exchange text over stdout/stdin.
-The standard library includes two small bridges:
-
-```krait
-mod std;
-
-fn main() {
-    let out = std::py::run("import json; print(json.dumps({\"a\": 1}))");
-    println(str_trim(out));
-
-    let echoed = std::py::run_with_input(
-        "import sys; print(sys.stdin.read().upper())",
-        str_from("hello from krait")
-    );
-    println(str_trim(echoed));
-}
-```
-
-`std::py` (`std/py.kr`) provides:
-
-| Function | Meaning |
-|---|---|
-| `run(code: str) -> String` | run `python3 -c <code>`, return stdout |
-| `run_with_input(code: str, input: String) -> String` | same, with `input` on stdin |
-| `run_file(path: str) -> String` | run `python3 <path>`, return stdout |
-
-`std::node` (`std/node.kr`) provides the same with `node -e` and `node <path>`.
-Both use `sh -c` internally, so they behave identically in the interpreter and
-the native backend.
-They need `python3` / `node` on `PATH`.
-Data crosses as text - `std::json` is a convenient format for flat objects.
-This is process-level interop: it starts a child process per call and does not
-embed the Python or Node runtime in the Krait process.
 
 ## Full working examples in the repository
 

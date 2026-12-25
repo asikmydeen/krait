@@ -785,6 +785,75 @@ single-threaded), so only programs that join before observing results behave
 the same on both backends. There are no data races: what a thread writes is its
 own, and nobody writes what is lent to it with `&` ([SPEC.md](SPEC.md), "Concurrency").
 
+## Tasks
+
+A program that waits for several things at once uses tasks. `async` starts one, and `.await` waits for
+its value:
+
+```krait
+mod std;
+
+async fn load(name: String, ms: i64) -> String {
+    sleep_ms(ms);                      // or a request, see WEB.md
+    format("{} loaded", [name])
+}
+
+fn main() {
+    let begun = monotonic_ms();
+    let users = load(str_from("users"), 50);
+    let orders = load(str_from("orders"), 40);
+    println(users.await);
+    println(orders.await);
+    println(monotonic_ms() - begun < 85);
+}
+```
+
+```text
+users loaded
+orders loaded
+true
+```
+
+Tasks take turns on one thread: while one waits, the others go on. Between two waits nothing else of that
+thread runs, so what they share needs no locks. Any function can wait, also one without `async`. Work
+that computes is for `spawn`. Channels, time limits and errors in tasks are in
+[STDLIB.md](STDLIB.md#stdtask).
+
+## Python and JavaScript
+
+The packages of Python and npm are used like modules:
+
+```krait
+mod std;
+use std::result::Result;
+use python::statistics;
+use node::url;
+
+extern python fn share(part: i64, all: i64) -> String {
+    return f"{part / all:.1%}"
+}
+
+fn main() -> Result<(), String> {
+    println(statistics.median([3, 1, 2]), share(1, 8));
+    let u = url.URL.new("https://krait.example/docs?page=2");
+    let page: String = u.searchParams.get("page");
+    println(page, u.hostname);
+    let n: i64 = python::int("12a")?;      // an exception is an `Err`
+    println(n);
+    Result::Ok(())
+}
+```
+
+```text
+2 12.5%
+2 krait.example
+error: ValueError: invalid literal for int() with base 10: '12a'
+```
+
+`krait install pypi numpy` and `krait install npm lodash` add packages to a project.
+[INTEROP.md](INTEROP.md) has the conversions, functions as callbacks, arrays without a copy and what a
+call costs.
+
 ## Backends and errors
 
 - `krait run` compiles the program once and reuses the binary; `--interp` uses
@@ -808,7 +877,8 @@ own, and nobody writes what is lent to it with `&` ([SPEC.md](SPEC.md), "Concurr
 - [STDLIB.md](STDLIB.md) - every standard library function and builtin.
 - [CLI.md](CLI.md) - every command, flag, environment variable and exit code.
 - [FFI.md](FFI.md) - using existing C libraries, callbacks, `krait bind`.
-- [INTEROP.md](INTEROP.md) - all interop: Rust, embedded and child-process Python and Node.js.
+- [INTEROP.md](INTEROP.md) - packages of Python, npm and Rust in a program, and Krait in other languages.
+- [WEB.md](WEB.md) - web servers and clients, HTTPS and WebSockets.
 - [PERFORMANCE.md](PERFORMANCE.md) - how Krait is fast and the benchmark numbers.
 - [SEMANTICS.md](SEMANTICS.md) - evaluation, traps, analyses and soundness notes.
 - [DEVELOPING.md](DEVELOPING.md) - compiler architecture and how to extend it.

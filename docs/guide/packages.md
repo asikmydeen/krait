@@ -1,39 +1,51 @@
-# Using Python, Node.js and Rust packages
+# Packages of Python, npm and Rust
 
-Run these commands in a Krait project. Krait delegates installation to pip, npm and Cargo.
+What comes with Python and Node.js needs no installing. For the rest, in a project (`krait new demo`):
 
-```sh
-krait install pypi 'packaging==24.2'
-krait install npm lodash@4.17.21
-krait install rust 'libm@=0.2.15'
-```
+    krait install pypi numpy        krait install npm lodash
+    krait install rust 'libm@=0.2.15'
 
 ```krait
 mod std;
 use std::result::Result;
+use std::vec::Vec;
+use python::statistics as st;           // `use python::numpy as np;`
+use node::path;                         // `use npm::lodash as _;`
 
-extern rust fn hypotenuse(x: f64, y: f64) -> f64 = libm::hypot;
+struct User { name: String, age: i64 }
+
+extern python {
+    import json
+}
+extern python fn user(text: str) -> Result<User, String> {
+    return json.loads(text)             # Python, to the closing brace
+}
+extern js fn shout(s: str) -> String { return s.toUpperCase() + "!"; }
 
 fn main() -> Result<(), String> {
-    println(std::py::call("packaging.utils", "canonicalize_name", "[\"My_Package\"]")?);
-    println(std::node::call("lodash", "camelCase", "[\"hello krait\"]")?);
-    println(hypotenuse(3.0, 4.0));
+    let mut v: Vec<f64> = Vec::new();
+    v.push(1.0);
+    v.push(4.0);
+    let mean: f64 = st.mean(&v);        // a type makes it a value of Krait
+    println(mean, path.join("a", "b"), shout("hi"));
+    println(user("{\"name\": \"Ann\", \"age\": 41}")?.name);
+
+    let d = python::dict(a = 1);        // builtins, and names of arguments
+    d["b"] = [2, 3];                    // an object, used as in Python
+    for key in d { println(key, d[key]); }
+    println(python::sorted([3, 1, 2], key = |x: i64| -> i64 { -x }));
+    let n: i64 = python::int("x")?;     // an exception is an `Err`
+    println(n);
     Result::Ok(())
 }
 ```
 
-`krait run` prints `"my-package"`, `"helloKrait"` and `5.000000`. All three calls run
-in the Krait process. The quotes belong to the JSON strings returned by Python and Node.
-Both calls take a JSON array of positional arguments and return `Result<String, String>`.
-Use an empty member name for a callable npm module or its default export.
-
-Declare a Rust function with its Krait name, scalar signature and full Rust path.
-For Rust-specific types and ownership, write a C ABI adapter in `interop/rust/src/lib.rs`.
-The native build checks the Rust path and signature with Cargo. A Rust `dylib`-only
-crate must also offer an `rlib` target.
-
-Commit the dependency files under `interop/`. Run `krait install` to restore them on a
-new checkout. Builds need a C compiler, plus the development libraries for the runtimes
-you call. Native Python and Node executables use the installed packages at their build-time
-paths. After moving the project, restore the packages and rebuild. See `docs/INTEROP.md`
-for setup, supported types and deployment.
+- Without a type the result is a `Py` or `Js`: calls, fields, `x[i]`, operators, `len`, `for`, `println`.
+  `x as i64`, `let s: String = x;` or an argument makes it a value. What does not fit is an error.
+- `Vec` is a list, `Map` a dict, a struct a dict or object, `Maybe::No` is `None`, `()` too.
+- `&v` lends a `Vec` of numbers to numpy without a copy, `&mut v` to write; `v` alone copies.
+- `js::Math.max(1, 2)`; `new Date(0)` is `js::Date.new(0)`; there are no `**`, `with`, `x[a:b]`.
+- `x.await` waits for a coroutine or a promise. `extern js async fn` gives a task.
+- Rust: `extern rust fn hypot(x: f64, y: f64) -> f64 = libm::hypot;`, for numbers and `bool`.
+- Commit `interop/` without `node_modules`. `krait install` gets all of it again.
+- Only native code can do this, not `--interp`. More: `docs/INTEROP.md`.

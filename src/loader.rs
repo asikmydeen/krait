@@ -321,25 +321,12 @@ fn dedented(code: &str) -> String {
 /// Gives the functions of `file` that Python or JavaScript have a body that calls them.
 /// The code that is written in the file itself goes to `guests`.
 fn give_bodies(program: &mut Program, file: &str, id: u32, place: &Path, errors: &mut Vec<LoadError>) {
-    let mut guests: Vec<Guest> = Vec::new();
-    let dir = place.parent().map(|p| p.display().to_string()).unwrap_or_default();
-    let mut add = |lang: Lang, at: Span, code: &str| {
-        let i = guests.iter().position(|g| g.lang == lang).unwrap_or_else(|| {
-            guests.push(Guest { lang, file: file.to_string(), id, dir: dir.clone(), source: String::new() });
-            guests.len() - 1
-        });
-        // At its own line, so that the messages of that language are right.
-        let source = &mut guests[i].source;
-        let line = source.matches('\n').count() + 1;
-        source.push_str(&"\n".repeat(at.line.saturating_sub(line)));
-        source.push_str(code);
-        source.push('\n');
-    };
+    let mut pieces: Vec<(Lang, usize, String)> = Vec::new();
     let mut functions: Vec<(String, &mut FnDecl)> = Vec::new();
     let mut has_rust = false;
     for item in &mut program.items {
         match item {
-            Item::Foreign { lang, code, span } => add(*lang, *span, &if *lang == Lang::Python { dedented(code) } else { code.clone() }),
+            Item::Foreign { lang, code, span } => pieces.push((*lang, span.line, if *lang == Lang::Python { dedented(code) } else { code.clone() })),
             Item::Fn(f) => functions.push((String::new(), f)),
             Item::Impl { ty, methods, .. } => {
                 let of = crate::codegen_c::mangle(&ty.to_string()) + "_";
@@ -380,10 +367,10 @@ fn give_bodies(program: &mut Program, file: &str, id: u32, place: &Path, errors:
                 let word = if f.is_async { "async " } else { "" };
                 // It may be a word that means something else there.
                 let name = if of.is_empty() && !crate::raw::is_reserved(lang, &f.name) { f.name.clone() } else { format!("{of}{}_", f.name) };
-                add(lang, at, &match lang {
+                pieces.push((lang, at.line, match lang {
                     Lang::Js => format!("exports.{name} = {word}function {name}({}) {{{text}}};", names.join(", ")),
                     _ => format!("{word}def {name}({}):{}", names.join(", "), if text.trim().is_empty() { " pass" } else { &text }),
-                });
+                }));
                 let own = [file, &name].map(|s| expr(ExprKind::Str(s.to_string()))).into();
                 ExprKind::CallValue(Box::new(expr(ExprKind::Call(lang.op("own"), own))), args)
             }
@@ -402,6 +389,21 @@ fn give_bodies(program: &mut Program, file: &str, id: u32, place: &Path, errors:
         if f.is_async {
             f.ret = Type::App(TASK.to_string(), vec![std::mem::replace(&mut f.ret, Type::Unit)]);
         }
+    }
+    // Each at its own line, so that the messages of that language are right.
+    let mut guests: Vec<Guest> = Vec::new();
+    let dir = place.parent().map(|p| p.display().to_string()).unwrap_or_default();
+    pieces.sort_by_key(|(_, line, _)| *line);
+    for (lang, line, code) in pieces {
+        let i = guests.iter().position(|g| g.lang == lang).unwrap_or_else(|| {
+            guests.push(Guest { lang, file: file.to_string(), id, dir: dir.clone(), source: String::new() });
+            guests.len() - 1
+        });
+        let source = &mut guests[i].source;
+        let next = source.matches('\n').count() + 1;
+        source.push_str(&"\n".repeat(line.saturating_sub(next)));
+        source.push_str(&code);
+        source.push('\n');
     }
     program.foreign |= has_rust || !guests.is_empty();
     program.guests = guests;

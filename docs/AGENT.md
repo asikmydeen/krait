@@ -2,8 +2,8 @@
 
 Krait looks like Rust. Here is what differs, and the library with exact signatures. Rust that
 does not exist here gets an error that says what to write. `krait guide TOPIC` has more on
-`vec`, `string`, `map`, `set`, `io`, `ffi` (call C), `lib` (be called from C and Python),
-`packages` (Python, Node.js and Rust), `contracts`, `gpu` and `compute`.
+`vec`, `string`, `map`, `set`, `io`, `async` (tasks), `ffi` (call C), `lib` (be called from C and
+Python), `packages` (of Python, npm and Rust), `contracts`, `gpu` and `compute`.
 
 ```krait
 // Counts the numbers on stdin, several on a line, and prints them in order.
@@ -176,4 +176,5 @@ whole numbers, `bool`, text, and tuples, structs and enums of these; `&p` for a 
 - `requires`, `ensures`, `where`, `forall`, and checks such as `--no-traps`: `krait guide contracts`.
 - `krait laws`, `krait agent` (edits functions) and `krait lock` explain themselves with `--help`.
   `krait proofs f.kr` shows what proofs rest on.
-- `std::py::run(code: str) -> String` runs Python, `std::node::run` JavaScript.
+- `use python::math;` and `use node::fs;` are used like modules: `krait guide packages`.
+- `let t = async { f() }; t.await` waits for several things at once: `krait guide async`.

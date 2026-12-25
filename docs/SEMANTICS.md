@@ -10,7 +10,9 @@ Krait values are: integers (`i8`..`u32` and `i64`, held as `int64_t` in the C
 backend, and `u64`, held as `uint64_t`), floats (`f32` as `float`, `f64` as `double`; every
 `f32` operation rounds to single precision), `bool`, `str` (an immutable
 `(pointer, length)` view), `String` (owned heap string), `CStr` (owned,
-NUL-terminated), `Ptr` (opaque C pointer), `Buffer<T>` (heap array handle),
+NUL-terminated), `Ptr` (opaque C pointer), an `extern type` (a C pointer that Krait
+frees), `Py` and `Js` (a counted reference to an object of Python or JavaScript),
+`Buffer<T>` (heap array handle),
 fixed-size arrays `[T; N]`, tuples, structs, enums, closures, references
 (`&T`, `&mut T`, `dyn Trait` values), and the unit value `()`.
 
@@ -39,6 +41,18 @@ Function calls evaluate the arguments, bind the parameters, check each
 `requires` clause (in checked builds), run the body, check each `ensures`
 clause with `result` bound to the return value (in checked builds), and return.
 
+An operation on a `Py` or `Js` evaluates the object, then the arguments from left to
+right, converts them, and does what the other language does. Its effects and its result
+are not described here, and nothing is assumed about them: the result is converted with
+checks where a type of Krait is expected. In a chain with `?` the operations after one that throws
+are not evaluated, nor are their arguments.
+
+`async { B }` starts a task that evaluates `B`. The evaluation of `B` and of what follows
+the expression are interleaved: `B` runs first, until a wait or its end, and control goes from one task of a
+thread to another only at a wait. Which of several tasks that can go on is next is not
+specified by the language; native code takes the one that has been ready the longest. `t.await` evaluates to the value of
+`B` once it has ended.
+
 ## 3. Traps
 
 These are the only ways a checked program can fail at run time (exit status 2):
@@ -51,7 +65,14 @@ These are the only ways a checked program can fail at run time (exit status 2):
 - a failed `requires`/`ensures` contract or `assert`;
 - stack exhaustion (call depth limit in the interpreter; the OS limit
   natively);
+- an exception of Python or JavaScript that no `?` or `Result` type takes, or a value from
+  there that does not fit its type;
+- a wait while every other task waits as well (deadlock);
 - an unsupported operation (e.g. a pointer builtin in the interpreter).
+
+`std::task::attempt` turns each of these but stack exhaustion into a value. What the work
+owned at that moment is not freed. A run-time error in a task is one of the program where nobody
+attempts it, whether or not the task is awaited.
 
 In fast mode (`krait build --no-check`) contract and overflow checks and the
 bounds checks of arrays are removed, and signed overflow wraps (`-fwrapv`).
@@ -150,6 +171,11 @@ Two implementations, required to agree:
   unions for enums and `dyn Trait`, pthreads for `spawn`, reference counting
   for heap values, and `_POSIX_C_SOURCE`-guarded POSIX calls.
 
+They agree on programs that the interpreter can run. It has no Python, no JavaScript and no C but a few
+functions of libm, and stops there. It runs each task to its end where it starts, which is one
+of the allowed orders; a program that prints in several tasks between waits can print in another order
+natively, and a wait for a task that starts later stops the interpreter.
+
 `tests/run.sh` builds every test program with both backends and requires
 byte-identical output; `tests/fuzz.py` does the same for randomly generated
 programs; `tests/linux_check.sh` does the same for the generated C compiled
@@ -160,7 +186,7 @@ reported as `proved` must also hold at run time on random inputs.
 ## 7. Trusted base
 
 The compiler itself, the C compiler, libc and the OS are trusted, as are the
-C declarations in `extern fn` bindings. See `docs/TRUST.md` for the full list
+C declarations in `extern fn` bindings, and CPython and Node.js in programs that use them. See `docs/TRUST.md` for the full list
 and the known holes. In contrast, Rattle proves its compiler backend against a
 formal x86/Linux model in a proof assistant; Krait's assurance comes from
 static checks plus differential testing, not from a machine-checked proof.

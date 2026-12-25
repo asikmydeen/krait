@@ -56,7 +56,7 @@ then `KRAIT_PATH`, then the standard library built into `krait`. The files of a
 dependency skip the working directory and have dependencies of their own.
 
 `krait guide` prints the language on one page ([AGENT.md](AGENT.md)), and
-`krait guide TOPIC...` the pages in [guide](guide): `vec`, `string`, `map`, `set`, `io`, `ffi`
+`krait guide TOPIC...` the pages in [guide](guide): `vec`, `string`, `map`, `set`, `io`, `async`, `ffi`
 (calling C), `lib` (a library for C and Python), `packages`, `contracts`, `gpu` and `compute`. It lists
 them when there is no such topic.
 
@@ -72,8 +72,8 @@ Use `./dir` or `../dir` for a local directory.
 The nearest `krait.toml` determines the project. For a standalone source, install
 beside its entry file. `krait install` restores every ecosystem recorded under
 `interop/`. Supply just an ecosystem, as in `krait install npm`, to restore one.
-Native `run`, `build` and `test` select the link inputs. Source checking and formatting
-work without the foreign SDKs. See [setup and package calls](INTEROP.md#installing-and-calling-packages).
+Source checking and formatting work without the other languages. [INTEROP.md](INTEROP.md) has how to
+use the packages.
 
 ## Flags
 
@@ -222,10 +222,10 @@ error with the code shown, and the exit code is 1:
 | `--require-proved` | every `ensures`, and every `requires` at a call, is proved. A program without contracts passes | `E_UNPROVED_CONTRACT` |
 | `--require-contracts` | every function of the program has an `ensures`, except `main` and tests | `E_MISSING_CONTRACT` |
 | `--no-traps` | no place is left where the program may stop with a run-time error | `E_UNPROVED_TRAP` |
-| `--allow-effects <list>` | the program has only the listed effects, or `none`: `print`, `input`, `files`, `env`, `process`, `threads`, `time`, `extern` | `E_EFFECT` |
+| `--allow-effects <list>` | the program has only the listed effects, or `none`: `print`, `input`, `files`, `network`, `env`, `process`, `threads`, `time`, `extern`, `python`, `javascript` | `E_EFFECT` |
 
 With any of them, `check` also prints how much the result covers. None shows
-that a program ends, that memory suffices, that `extern` functions behave, or
+that a program ends, that memory suffices, that `extern` functions and the code of other languages behave, or
 that a contract says what you meant. See `krait audit`.
 
 With `--json`, each diagnostic is one JSON object on stdout:
@@ -335,7 +335,8 @@ It covers every function of the program and what they use of the standard
 library; generic functions only as they are used. It reads the generated C, so
 a check that code generation could not leave out is always listed. Kinds of
 errors: `bounds`, `overflow`, `division by zero`, `contract`, `type`,
-`unsupported` and `stack` (the function may call itself). A proved `ensures` is
+`unsupported`, `deadlock` (every task may wait for another), `python` and `javascript` (an
+exception), and `stack` (the function may call itself). A proved `ensures` is
 not listed, although it is still checked. A `requires` is listed at the calls
 that are not proved to satisfy it.
 
@@ -407,8 +408,9 @@ positions with characters counted as chars.
 |---|---|---|
 | `CC` | `build`, `run`, `test`, `bind`, `compute`, `lock` | the C compiler (default `cc`): the name or path of one program, without flags. Flags go in `--cc-flags`; with some in `CC`, `build` fails and `run` interprets, and both say so. When there is no C compiler, the message says how to install one on this system |
 | `KRAIT_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
-| `KRAIT_NODE_PREFIX` | npm installation and native package builds | Node installation containing the matching executable, headers and shared library |
-| `CXX` | native npm package builds | C++20 compiler for the Node adapter, default `c++` |
+| `KRAIT_PYTHON` | `run`, `build`, `test`, `install` | the `python3` to use. Else it is `.krait/python` of the project, then `python3` on `PATH` |
+| `KRAIT_LIBPYTHON` | programs that use Python | the library of Python (`libpython3.x.so`, `.dylib`) to open instead of the one that was found at the build |
+| `KRAIT_NODE` | `run`, `build`, `test`, and programs that use JavaScript | the `node` to use. Else it is `node` on `PATH` |
 | `KRAIT_REGISTRY` | `install`, `update`, `search`, `publish` | the registry: a folder, or the address of a git repository with `#folder`. It comes before `[registry] url` in `krait.toml` |
 | `KRAIT_OFFLINE` | the same | `1` is `--offline` |
 | `KRAIT_CACHE` | `run`, `test`, and the commands for packages | the folder for programs that were built and packages that were fetched |

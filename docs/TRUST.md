@@ -60,9 +60,17 @@ than a machine-checked proof, and it is the honest description.
   a parallelized loop never contains an extern call or a call through a
   function value (both count as effects), but the proof is by construction of
   the analysis rules.
-- **Concurrency is minimal**: `spawn(f: fn()) -> Thread` and `join(t)` exist
-  (pthreads in the C backend; the interpreter runs the closure immediately), but
-  there are no channels or async. Threads do not share storage that anyone
+- **Code of other languages is unchecked**: `extern python fn` and `extern js fn` are trusted to do what
+  their types say no more than the call checks, which is every value that comes back. Their
+  `ensures` is checked when the program runs. Python code can write to any memory, with `ctypes`
+  for example. `krait audit` lists the effects `python` and `javascript`, not what happens behind them.
+- **Tasks switch stacks** with a few lines of assembly for each kind of processor, in `runtime/task.c`. No
+  task runs between two waits of another, and a value that a task borrows cannot end before it,
+  which rests on the borrow checker. `std::task::attempt` leaves work behind with what it had in use.
+- **Handles of C** (`extern type`) are freed once by the function that the program names. That this is
+  the right one, and that C keeps no copy of the pointer, is up to the declaration.
+- **Threads**: `spawn(f: fn()) -> Thread` and `join(t)` are pthreads in the C backend, and
+  the interpreter runs the closure immediately. Threads do not share storage that anyone
   writes (see "Concurrency" in SPEC.md); this rests on the borrow checker, on
   `src/share.rs` and on the separation of storage in `spawn`, which are tested with
   ThreadSanitizer on random programs (`tests/race_fuzz.py`), not proved.

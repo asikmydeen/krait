@@ -1,0 +1,44 @@
+// What tasks cost, in nanoseconds: krait run benchmarks/tasks.kr
+mod std;
+use std::result::Maybe;
+use std::task::Channel;
+use std::task::pause;
+
+/// The best of five rounds of `n`.
+fn time(what: str, n: i64, work: fn(i64)) {
+    let mut best = 1.0e9;
+    for round in 0..5 {
+        let begun = monotonic_ms();
+        work(n);
+        let took = (monotonic_ms() - begun) as f64 * 1.0e6 / n as f64;
+        if took < best { best = took; }
+    }
+    println(format("{} ns  {}", [float_to_str(best, 0), str_from(what)]));
+}
+
+fn main() {
+    let n = 5_000_000;
+    time("start a task that does not wait, and await it", n, |n: i64| {
+        let mut sum = 0;
+        for i in 0..n { let t = async { i }; sum += t.await; }
+        assert(sum == n * (n - 1) / 2, "sum");
+    });
+    time("start a task that waits once, and await it", n, |n: i64| {
+        let mut sum = 0;
+        for i in 0..n { let t = async { pause(); i }; sum += t.await; }
+        assert(sum == n * (n - 1) / 2, "sum");
+    });
+    time("switch to another task and back", n, |n: i64| {
+        let other = async { for i in 0..n { pause(); } };
+        for i in 0..n { pause(); }
+        other.await;
+    });
+    time("send a number to another task", n, |n: i64| {
+        let c: Channel<i64> = Channel::new(64);
+        let from = c.clone();
+        async { for i in 0..n { from.send(i); } from.close(); };
+        let mut sum = 0;
+        while let Maybe::Yes(x) = c.receive() { sum += x; }
+        assert(sum == n * (n - 1) / 2, "sum");
+    });
+}

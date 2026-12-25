@@ -83,11 +83,20 @@ fn main() {
 
 ## E_UNSUPPORTED
 
-Direct Rust bindings accept numbers and booleans, and can return unit. For
-Rust-specific types use a project adapter. See `krait guide packages`.
+A type that cannot go to or come from another language. A result is a value of its
+own, never a reference. What can cross is in `krait guide packages`.
 
 ```krait error E_UNSUPPORTED
-extern rust fn label(id: u64) -> String = demo::label;
+mod std;
+use std::vec::Vec;
+extern python fn first(words: &Vec<String>) -> &String { return words[0] }
+fn main() {}
+```
+
+```krait
+mod std;
+use std::vec::Vec;
+extern python fn first(words: &Vec<String>) -> String { return words[0] }
 fn main() {}
 ```
 
@@ -183,3 +192,6 @@ Only with `--require-proved`, `--no-traps`, `--require-contracts` and
 | E_RUNTIME_DIV_ZERO | division or remainder by zero |
 | E_RUNTIME_CONTRACT | a contract or `assert` that was not proved is false |
 | E_RUNTIME_STACK | recursion too deep; write a loop |
+| E_RUNTIME_PYTHON, E_RUNTIME_JAVASCRIPT | an exception, or a value that does not fit the type it should become. `?`, or a `Result<T, String>` as its type, catches it |
+| E_RUNTIME_DEADLOCK | every task waits for another one, such as a `receive` from a channel that nobody closes |
+| E_RUNTIME_UNSUPPORTED | `--interp` cannot do this: C, Python, JavaScript, sockets, or a task that waits for one that starts later |

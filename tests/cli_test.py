@@ -12,7 +12,7 @@ from pathlib import Path
 
 KRAIT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/krait")
 ROOT = Path(__file__).resolve().parent.parent
-TOPICS = ["vec", "string", "map", "set", "io", "ffi", "lib", "packages", "contracts", "gpu", "compute"]
+TOPICS = ["vec", "string", "map", "set", "io", "async", "ffi", "lib", "packages", "contracts", "gpu", "compute"]
 DIVIDES = "fn div(a: i64, b: i64) -> i64 { a / b }\nfn main() { println(div(7, arg_count())); }\n"
 ARGS = "fn main() -> i64 { for i in 1..arg_count() { println(arg(i)); } 3 }\n"
 failures = []
