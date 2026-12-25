@@ -440,7 +440,9 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
   and `no_twins`.
 - `publish.rs`: the checks, the list of files, and the copy or the commit.
 - `lock.rs`: `packages.lock`. `edit.rs`: changes one dependency in the text of a manifest.
-- `install(args)` in `mod.rs` is for every first argument that is not in `RESERVED`.
+- `src/packages/needs.rs`: what the packages need of npm, PyPI and crates.io. `settle` compares
+  that with the files of the project and with `interop/packages.toml`, changes them with the
+  native tools, and can take it back until the manifest and the lock are written.
 
 ## Invariants any change must keep
 

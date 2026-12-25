@@ -20,7 +20,8 @@ krait remove json
 of the file as it is. Then `mod json;` in your program loads it, and `json::parse(...)` calls
 what is in its `src/lib.kr`.
 
-`krait install` without a name installs what `krait.toml` and `packages.lock` ask for. Do that
+`krait install` without a name installs what `krait.toml` and `packages.lock` ask for, and then
+the packages of Python, Node.js and Rust that the project lists. Do that
 after `git clone`, and after a change to `krait.toml` by hand. `krait check`, `build`, `run` and
 `test` never use the network. When something is missing they stop:
 
@@ -96,10 +97,76 @@ A package in a folder has no `sha256`: you may be working on it, and nothing is 
 `krait.lock` is another file. `krait lock` writes it, and it covers everything that goes into a
 build ([LOCK.md](LOCK.md)).
 
+## Packages of Python, Node.js and Rust
+
+A package can use libraries of PyPI, npm and crates.io ([INTEROP.md](INTEROP.md)). It lists them
+as a project does, and whoever installs the package gets them too. This package wraps lodash:
+
+```sh
+krait new words && cd words
+mv src/main.kr src/lib.kr
+krait install npm lodash@4
+```
+
+```krait
+// src/lib.kr
+/// `hello krait` becomes `helloKrait`.
+fn camel(text: str) -> String { npm::lodash.camelCase(text) }
+```
+
+Give the package a description and a license, and publish it. In another project:
+
+```
+$ krait install words
+installed words 1.0.0
+npm: added lodash@^4.17.21 (for words)
+```
+
+What the packages need goes into the files that the project has for the source:
+
+| Source | File |
+|---|---|
+| npm | `interop/npm/package.json` |
+| PyPI | `interop/python/requirements.txt` |
+| crates.io | `interop/rust/Cargo.toml` |
+
+So these files and the locks of npm and Cargo always say all that is installed. Commit them,
+and `interop/packages.toml` too. That file says what is only there because packages need it.
+When `krait remove` or `krait update` leaves nobody who needs it, it goes.
+
+- **The project decides.** A name that it lists itself stays as it is. If a package asks for
+  something else, there is a note: `` `router` asks for lodash@^3 and this project has
+  lodash@^4.17; it gets the one of the project ``. `krait install npm NAME`, and the same with `pypi` or
+  `rust`, makes a requirement your own. It then stays when the packages go.
+- Two packages that need the same library share it. It gets a version that suits both, and the
+  features of both if it is a crate. If there is none, the message of npm, pip or Cargo says so,
+  and which package asks for what. Nothing is changed then. Choose one yourself as above.
+- For Python, names compare as PyPI does it: `Kr_Sample` is `kr-sample`. A line with a marker
+  such as `; python_version < "3.9"` only stands for lines with the same marker.
+- If a step fails, the files are as they were. That is also so when npm, Python or Cargo is not
+  there: a package that needs it is not installed. `krait install` without a name still
+  installs all packages of Krait and the other sources, and then ends with the error.
+- With `--offline` what needs npm, PyPI or crates.io is left out, and a note says so. The next
+  `krait install` catches up.
+
+A Python or JavaScript file next to the `.kr` files of a package works as in a project:
+`import helper` and `require('./helper.js')` find it. All Python files of a program share their names, so
+call yours `words_helper.py`: a `helper.py` of the program would come first.
+
+`krait publish` refuses what others do not have: a folder, a wheel on your disk, an absolute path.
+
+```
+error: interop/npm/package.json:4: `b` comes from ../../b, which is only on this computer; publish it
+to npm or a git repository, then ask for that, as in `krait install npm b@VERSION`
+```
+
+You can still install such a package from its folder.
+
 ## Without a network
 
 Packages from git stay in the cache (`KRAIT_CACHE`, or `~/Library/Caches/krait` on macOS and
-`~/.cache/krait` on Linux). With `--offline` or `KRAIT_OFFLINE=1` nothing else is used.
+`~/.cache/krait` on Linux). With `--offline` or `KRAIT_OFFLINE=1` nothing else is used, and
+packages of Python, Node.js and Rust are left out.
 
 ## Publish a package
 
@@ -125,8 +192,8 @@ krait publish
 - The package has to pass `krait check src/lib.kr --lib`. A generic function that nobody calls is
   not checked.
 - It holds `krait.toml`, `README*`, `LICENSE*`, `src/`, `examples/`, `tests/` and `interop/`.
-  Hidden files, symbolic links, `node_modules`, `target` and what git ignores stay out. Read
-  the list that `krait publish` prints.
+  Hidden files, symbolic links, `node_modules`, `target`, `__pycache__` and what git ignores stay
+  out. Read the list that `krait publish` prints.
 - It cannot depend on a folder, which nobody else has.
 - A version never changes. Publish a new one.
 
@@ -174,8 +241,11 @@ you work on that package.
 
 ## Safety
 
-- `krait install` runs nothing that a package brings. When you run your program, the code of
-  its packages runs with it: `krait audit` lists what they do.
+- `krait install` runs nothing that a package of Krait brings. But what it needs of npm, PyPI and
+  crates.io can run code while it is installed: scripts of npm, `setup.py` and build scripts of
+  Cargo. `krait install --offline NAME` leaves that out, so you can read the list first.
+- When you run your program, the code of its packages runs with it: `krait audit` lists what
+  they do.
 - Paths out of the package, symbolic links, names that differ only by case and packages of more
   than 20 MB are refused.
 - The lock notices a change. It does not tell you whether the first version you got was good,
@@ -187,4 +257,14 @@ you work on that package.
   `krait test` also runs the `test_*` functions in `src/` of your packages.
 - Several packages in one git repository, unless it is a registry.
 - File permissions: a script in a package is not executable after `krait install`.
-- Packages of npm, PyPI and crates.io are something else, see [INTEROP.md](INTEROP.md).
+- Of what a package has in `interop/`, only its requirements count: `dependencies` of npm, the
+  lines of `requirements.txt`, and `[dependencies]` of Cargo, also those for a `target`. Its lock files,
+  development and optional dependencies, `overrides`, `[patch]`, options of pip such as `--index-url` and
+  hashes stay with the package. So does code in `interop/rust/src/lib.rs`: write it into the
+  `.kr` file, between the braces of an `extern rust fn`.
+- Two versions of a Python package in one program, and of an npm package or a crate under the
+  same name. A crate under two names has to be two versions.
+- `krait update` does not look for newer versions of npm, PyPI and crates.io. Use `npm update` in
+  `interop/npm`, `cargo update` in `interop/rust`, or `krait install SOURCE NAME`.
+- What a removed Python package needed itself stays in `.krait/python`. Delete that folder and run
+  `krait install` for a clean one.

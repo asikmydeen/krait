@@ -15,7 +15,8 @@ krait lock [FILE] [--verify]            generate or verify an offline input mani
 
 krait new <dir>                       create a package (krait.toml + src/main.kr)
 krait install [<package>...] [--offline]   install the packages of krait.toml, or add some to it
-krait install npm|pypi|rust [<package>]    the same for packages of JavaScript, Python or Rust
+krait install npm|pypi|rust [<package>] [--features <a,b>] [--no-default-features] [--offline]
+                                        only packages of JavaScript, Python or Rust
 krait remove <package>... [--offline]
 krait update [<package>...] [--offline]
 krait search [<text>] [--json] [--offline]
@@ -69,9 +70,17 @@ them when there is no such topic.
 or tarballs, wheels and Cargo library directories are resolved from the caller's directory.
 Use `./dir` or `../dir` for a local directory.
 
+For a crate, `--features a,b` turns features on and `--no-default-features` turns the default
+ones off, as in `krait install rust tokio --features rt,net --no-default-features`. For anything else
+they are an error. `krait install rust serde` always adds the feature `derive`, with which
+structs of Krait are read and written, and says so.
+
 The nearest `krait.toml` determines the project. For a standalone source, install
 beside its entry file. `krait install` restores every ecosystem recorded under
-`interop/`. Supply just an ecosystem, as in `krait install npm`, to restore one.
+`interop/`, after the packages of Krait. Supply just an ecosystem, as in `krait install npm`, to
+restore one. With `--offline` the first leaves these packages out and prints a note. The second
+then uses the caches of npm and Cargo, and for Python only what is installed already or in the
+folders of `PIP_FIND_LINKS`.
 Source checking and formatting work without the other languages. [INTEROP.md](INTEROP.md) has how to
 use the packages.
 
@@ -123,14 +132,17 @@ Refuses to overwrite an existing `krait.toml`.
 ### `krait install`, `remove`, `update`, `search` and `publish`
 
 These are about packages, and [PACKAGES.md](PACKAGES.md) explains them. They work in every
-folder of a project. When something fails they exit with 1, and `krait.toml` and
-`packages.lock` are as they were.
+folder of a project. When something fails they exit with 1, and `krait.toml`, `packages.lock` and
+the files under `interop/` are as they were.
 
 - `krait install` installs what `packages.lock` has, or chooses versions and writes it.
   `krait install router`, `router@">=1.2, <2"`, `../folder`, `https://host/x.git` and
-  `https://host/x.git#tag` add a package to `[dependencies]` first.
+  `https://host/x.git#tag` add a package to `[dependencies]` first. What the packages need of
+  npm, PyPI and crates.io is added to the files under `interop/`
+  ([PACKAGES.md](PACKAGES.md#packages-of-python-nodejs-and-rust)). Without a name, everything that is
+  listed there is installed as well.
 - `krait remove <package>...` takes packages out of `[dependencies]`, and removes what nobody
-  needs any more.
+  needs any more, also of npm, PyPI and crates.io.
 - `krait update [<package>...]` takes the newest versions that `krait.toml` allows.
 - `krait search [<text>]` lists name, newest version and description of the packages that have
   all words of the text. `--json` prints an object for each.
@@ -138,7 +150,7 @@ folder of a project. When something fails they exit with 1, and `krait.toml` and
   one in `--registry`. `--dry-run` writes nothing.
 
 `--offline` uses only what is in the cache. The first three print one line for each package
-that is not as it was.
+that is not as it was, and one for each of npm, PyPI and crates.io.
 
 ### `krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]`
 

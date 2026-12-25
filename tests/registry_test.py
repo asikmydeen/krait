@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
 """Packages: `krait install`, `remove`, `update`, `search` and `publish`, and programs that
-use them. Registries are folders and bare git repositories in a temporary folder, so it
-needs `git` and no network. registry_test.py [KRAIT]"""
+use them, also of what they need of npm, PyPI and crates.io. Registries are folders and bare
+git repositories in a temporary folder, a small server on this computer is npm, and folders
+are the other two. So it needs `git` and no network; without npm, Cargo or Python's venv it
+says what it leaves out. registry_test.py [KRAIT]"""
+import base64
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import time
+import urllib.parse
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 KRAIT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "target/release/krait")
@@ -217,7 +226,7 @@ url = "../../reg forms"
     fails("install a folder that is not there", "there is no folder ../nowhere", p, "install", "../nowhere")
     fails("install a repository that is not there", "nowhere.git", p, "install", f"file://{TMP}/nowhere.git")
     fails("install a program as an address", "transport 'ext' not allowed", p, "install", "ext::sh -c touch% pwned", GIT_ALLOW_PROTOCOL=None)
-    for name in ("js", "std", "fn", "My-Lib"):
+    for name in ("npm", "cargo", "std", "fn", "My-Lib"):
         fails(f"install {name}", f"`{name}` ", p, "install", name)
 
     # `krait remove`.
@@ -722,6 +731,392 @@ def libraries():
     expect("a package that the program does not load", 0, krait(p, "build")[0])
 
 
+# ---- packages of npm, PyPI and crates.io ----
+
+LEFT = "exports.version = '%s';\nexports.pad = (text, n) => text.padStart(n);\n"
+SAMPLE = "version = '%s'\ndef shout(text): return text.upper() + '!'\n"
+MATHS = """pub fn version() -> i64 { %d }
+#[cfg(feature = "twice")] pub fn twice(n: i64) -> i64 { n * 2 }
+#[cfg(feature = "thrice")] pub fn thrice(n: i64) -> i64 { n * 3 }
+#[cfg(feature = "plain")] pub fn plain() -> bool { true }
+#[cfg(not(feature = "plain"))] pub fn plain() -> bool { false }
+pub struct Adder { n: i64 }
+impl Adder { pub fn new(n: i64) -> Adder { Adder { n } } pub fn add(&self, m: i64) -> i64 { self.n + m } }
+"""
+
+
+def tar(top, files):
+    """The bytes of a `.tgz`, in which all files are in the folder `top`."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as t:
+        for name, text in files.items():
+            info = tarfile.TarInfo(f"{top}/{name}")
+            info.size = len(text.encode())
+            t.addfile(info, io.BytesIO(text.encode()))
+    return out.getvalue()
+
+
+def npm_registry(packages):
+    """A server with {name: {version: files}}, and its address."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urllib.parse.unquote(self.path.split("?")[0]).strip("/")
+            name, _, file = path.partition("/-/")
+            body = None
+            if file:
+                body = tars.get((name, file.removesuffix(".tgz")))
+            elif name in packages:
+                versions = {}
+                for v in packages[name]:
+                    sum = base64.b64encode(hashlib.sha512(tars[name, v]).digest()).decode()
+                    versions[v] = {"name": name, "version": v, "dist": {"tarball": f"{url}/{name}/-/{v}.tgz", "integrity": "sha512-" + sum}}
+                body = json.dumps({"name": name, "versions": versions, "dist-tags": {"latest": max(versions)}}).encode()
+            self.send_response(200 if body else 404)
+            self.end_headers()
+            self.wfile.write(body or b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    url = f"http://127.0.0.1:{server.server_port}"
+    tars = {(name, v): tar("package", {"package.json": json.dumps({"name": name, "version": v}), **files}) for name, all in packages.items() for v, files in all.items()}
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return url
+
+
+def wheel(dir, name, version, files, more=""):
+    module, info = name.lower(), f"{name}-{version}.dist-info"
+    files = {**files, f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n{more}", f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: krait\nRoot-Is-Purelib: true\nTag: py3-none-any\n"}
+    dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(dir / f"{name}-{version}-py3-none-any.whl", "w") as z:
+        for path, text in files.items():
+            z.writestr(path, text)
+        z.writestr(f"{info}/RECORD", "".join(f"{p},,\n" for p in [*files, f"{info}/RECORD"]))
+
+
+def crate(dir, name, version, lib, features, deps=""):
+    """A crate in a registry of Cargo that is a folder."""
+    lines = "".join(f"{f} = []\n" if not isinstance(features, dict) else f"{f} = {json.dumps(features[f])}\n" for f in features)
+    text = f'[package]\nname = "{name}"\nversion = "{version}"\nedition = "2021"\n[features]\n{lines}'
+    data = tar(f"{name}-{version}", {"Cargo.toml": text, "src/lib.rs": lib})
+    dir.mkdir(parents=True, exist_ok=True)
+    (dir / f"{name}-{version}.crate").write_bytes(data)
+    index = dir / "index" / name[:2] / name[2:4] / name
+    index.parent.mkdir(parents=True, exist_ok=True)
+    about = {"name": name, "vers": version, "deps": [], "cksum": hashlib.sha256(data).hexdigest(), "features": features, "yanked": False}
+    with open(index, "a") as f:
+        f.write(json.dumps(about) + "\n")
+
+
+def worlds():
+    """The three sources, as environment for `krait`."""
+    server = npm_registry({
+        "left": {v: {"index.js": LEFT % v} for v in ("1.0.0", "1.2.0", "2.0.0")},
+        "@kr/scoped": {"1.0.0": {"index.js": "exports.ten = () => 10;\n"}},
+    })
+    wheels = TMP / "wheels"
+    for v in ("1.0", "1.1", "2.0"):
+        wheel(wheels, "Kr_Sample", v, {"kr_sample.py": SAMPLE % v}, "Provides-Extra: more\nRequires-Dist: kr-extra; extra == 'more'\n")
+    wheel(wheels, "kr_extra", "1.0", {"kr_extra.py": "def ten(): return 10\n"})
+    crates = TMP / "crates"
+    for v, n in (("1.0.0", 10000), ("1.1.0", 10100), ("2.0.0", 20000)):
+        crate(crates, "kr-maths", v, MATHS % n, {"default": ["plain"], "plain": [], "twice": [], "thrice": []})
+    crate(crates, "serde", "1.0.0", "pub fn one() -> i64 { 1 }\n", {"default": [], "derive": [], "rc": []})
+    home = TMP / "cargo home"
+    write(home / "config.toml", f'[source.crates-io]\nreplace-with = "here"\n[source.here]\nlocal-registry = {json.dumps(str(crates))}\n[net]\ngit-fetch-with-cli = true\n')
+    ENV.update(npm_config_registry=server, npm_config_cache=str(TMP / "npm cache"), npm_config_update_notifier="false", npm_config_userconfig=str(TMP / "npmrc"),
+               PIP_NO_INDEX="1", PIP_FIND_LINKS=wheels.as_uri(), PIP_CONFIG_FILE=os.devnull, CARGO_HOME=str(home), KRAIT_REGISTRY=str(TMP / "reg needs"))
+
+
+def needy(name, version, source, deps="", npm=None, pip="", cargo="", **files):
+    """A package in the registry that needs packages of others."""
+    if npm:
+        files["interop/npm/package.json"] = json.dumps({"private": True, "dependencies": npm}, indent=2) + "\n"
+    if pip:
+        files["interop/python/requirements.txt"] = pip
+    if cargo:
+        files["interop/rust/Cargo.toml"] = f'[package]\nname = "x"\nversion = "0.1.0"\n\n[lib]\npath = "krait.rs"\n\n[dependencies]\n{cargo}\n\n[workspace]\n'
+    return package(TMP / "reg needs" / name / version, name, version, source, deps, **files)
+
+
+FOREIGN = ("interop/npm/package.json", "interop/npm/package-lock.json", "interop/python/requirements.txt", "interop/rust/Cargo.toml", "interop/rust/Cargo.lock", "interop/packages.toml")
+
+
+def listed(p):
+    """What a project lists of the three sources."""
+    text = lambda file: (p / file).read_text() if (p / file).exists() else ""
+    npm = json.loads(text(FOREIGN[0]) or "{}").get("dependencies", {})
+    cargo = text(FOREIGN[3]).partition("[dependencies]\n")[2].split("\n\n")[0].splitlines()
+    return npm, text(FOREIGN[2]).splitlines(), cargo
+
+
+def krait_lines(out):
+    """What `krait` itself printed, without npm and pip."""
+    ours = ("installed ", "added ", "updated ", "removed ", "nothing to do", "npm: ", "pypi: ", "rust: ", "restored ")
+    return [line for line in out.splitlines() if line.startswith(ours) and not re.match(r"(added|removed|changed) \d+ package", line)]
+
+
+def does(what, want, cwd, *args, notes=(), **env):
+    """Works, and `krait` prints `want` and the notes."""
+    status, out, err = krait(cwd, *args, **env)
+    said = [line[6:] for line in err.splitlines() if line.startswith("note: ")]
+    expect(what, (0, want, list(notes)), (status, krait_lines(out) if status == 0 else out + err, said))
+
+
+def breaks(what, parts, cwd, *args, **env):
+    """Fails, and leaves every file as it was."""
+    files = lambda: {str(f.relative_to(cwd)): f.read_bytes() for d in ("interop", ".") for f in (cwd / d).glob("**/*" if d == "interop" else "*")
+                     if f.is_file() and not {"node_modules", "target"} & set(f.relative_to(cwd).parts)}
+    before = files()
+    status, out, err = krait(cwd, *args, **env)
+    expect(what, 1, status)
+    for part in parts:
+        has(what, part, err)
+    expect(what + ": the files are as they were", before, files())
+
+
+ALL_THREE = """extern rust fn double(n: i64) -> i64 = kr_maths::twice;
+fn all(text: str) -> String {
+    let left: String = npm::left.pad(text, 5);
+    let mut loud: String = python::kr_sample.shout(left);
+    let adder = rust::kr_maths::Adder::new(double(20));
+    str_push(loud, int_to_str(adder.add(2)));
+    loud
+}
+fn near() -> i64 { python::kr_near_helper.nine() }
+fn written() -> i64 { counted("abc") }
+extern python fn counted(text: str) -> i64 {
+    import kr_near_helper
+    return len(text) + kr_near_helper.nine()
+}
+extern js fn beside() -> i64 { return require('./beside.js').eleven + require('@kr/scoped').ten(); }
+"""
+
+
+def needs():
+    """What packages need of npm, PyPI and crates.io comes and goes with them."""
+    worlds()
+    needy("all", "1.0.0", ALL_THREE, npm={"left": "^1", "@kr/scoped": "*"}, pip="kr-sample[more] >=1, <2  # why\n",
+          cargo='kr-maths = { version = "1", features = ["twice"] }', **{"src/kr_near_helper.py": "def nine(): return 9\n", "src/beside.js": "exports.eleven = 11;\n"})
+    needy("through", "1.0.0", "mod all;\nfn all(text: str) -> String { all::all(text) }\n", 'all = "1"')
+    needy("plain", "1.0.0", "fn one() -> i64 { 1 }\n")
+    main = "mod through;\nmod all;\nfn main() { println(through::all(\"ab\")); println(all::near(), all::written(), all::beside()); }\n"
+
+    p = project("needs", "", main)
+    does("a package without needs", ["installed plain 1.0.0"], p, "install", "plain")
+    expect("it brings no files", False, (p / "interop").exists() or (p / ".krait/python").exists())
+    before = state(p)
+    does("a package that needs all three, through another", [
+        "installed all 1.0.0", "installed through 1.0.0", "npm: added left@^1 (for all), @kr/scoped@* (for all)", "pypi: added kr-sample[more] >=1, <2 (for all)",
+        'rust: added kr-maths = { version = "1", features = ["twice"] } (for all)'], p, "install", "through")
+    want = {"@kr/scoped": "^1.0.0", "left": "^1.2.0"}, ["kr-sample[more] >=1, <2"], ['kr-maths = { version = "1", features = ["twice"] }']
+    expect("what the project lists", want, listed(p))
+    write(p / "krait.toml", (p / "krait.toml").read_text().replace("[dependencies]\n", '[dependencies]\nall = "1"\n'))
+    does("and by the project itself", ["nothing to do, 3 package(s) in use", *(f"restored {s} packages in {p}" for s in ("npm", "pypi", "rust"))], p, "install")
+    expect("run it", (0, "   AB!42\n9 12 21\n", ""), krait(p, "run"))
+    expect("a file of an installed package", 0, krait(p, "check", str(p / ".krait/packages/all-1.0.0/src/lib.kr"), "--lib")[0])
+    saved = [(p / f).read_bytes() for f in FOREIGN]
+    for gone in ("interop/npm/node_modules", ".krait", "interop/rust/target"):
+        shutil.rmtree(p / gone)
+    note = "packages of npm and PyPI and crates.io were left out, because they need the network; run `krait install` without `--offline`"
+    does("restore offline", ["installed all 1.0.0", "installed plain 1.0.0", "installed through 1.0.0"], p, "install", "--offline", notes=[note])
+    does("restore", ["nothing to do, 3 package(s) in use", *(f"restored {s} packages in {p}" for s in ("npm", "pypi", "rust"))], p, "install")
+    expect("run it after that", (0, "   AB!42\n9 12 21\n"), krait(p, "run")[:2])
+    expect("restore changes no file", saved, [(p / f).read_bytes() for f in FOREIGN])
+    does("remove one that another still needs", ["nothing to do, 3 package(s) in use"], p, "remove", "all")
+    does("remove offline", ["removed all 1.0.0", "removed through 1.0.0"], p, "remove", "through", "--offline", notes=[note])
+    does("and later", ["nothing to do, 1 package(s) in use", "npm: removed @kr/scoped@^1.0.0, left@^1.2.0", "pypi: removed kr-sample[more] >=1, <2", "rust: removed kr-maths"], p, "install")
+    expect("nothing is left of it", ([], False, before), ([str(f) for f in p.glob("interop")], (p / ".krait/python").exists(), state(p)))
+
+    # The project decides, and what it asked for itself stays.
+    needy("one", "1.0.0", "\n", npm={"left": "^1"}, pip="Kr.Sample>=1; python_version >= '3'\n", cargo='kr-maths = { version = "1", features = ["twice"], default-features = false }')
+    needy("two", "1.0.0", "\n", npm={"left": "^1.1"}, pip="kr_sample<2\n", cargo='kr-maths = { version = "1.0", features = ["thrice"], default-features = false }')
+    needy("three", "1.0.0", "\n", npm={"left": "^2"})
+    needy("four", "1.0.0", "\n", pip="kr-sample>=2\n")
+    needy("five", "1.0.0", "\n", cargo='kr-maths = "2"')
+    q = project("needs of two", "", "extern rust fn plain() -> bool = kr_maths::plain;\nextern rust fn twice(n: i64) -> i64 = kr_maths::twice;\nextern rust fn thrice(n: i64) -> i64 = kr_maths::thrice;\nfn main() { println(plain(), twice(2), thrice(2)); }\n")
+    does("one", ["installed one 1.0.0", "npm: added left@^1 (for one)", "pypi: added Kr.Sample>=1; python_version >= '3' (for one)",
+                 'rust: added kr-maths = { version = "1", default-features = false, features = ["twice"] } (for one)'], q, "install", "one")
+    does("two, with other features and ranges", ["installed two 1.0.0", "npm: added left@^1 ^1.1 (for one, two)", "pypi: added kr_sample<2 (for two)",
+         'rust: added kr-maths = { version = "1, 1.0", default-features = false, features = ["thrice", "twice"] } (for one, two)'], q, "install", "two")
+    expect("the features of both", (0, "false 4 6\n"), krait(q, "run")[:2])
+    breaks("a range of npm that does not fit", ["npm failed", "`three` asks for left@^2", "`one` asks for left@^1", "nothing was changed"], q, "install", "three")
+    breaks("a version of Python that does not fit", ["pip install failed", "`four` asks for kr-sample>=2"], q, "install", "four")
+    breaks("a version of Cargo that does not fit", ["failed to select a version", '`five` asks for kr-maths = "2"', "`one` asks for kr-maths"], q, "install", "five")
+    does("still the same", ["nothing to do, 2 package(s) in use", *(f"restored {s} packages in {q}" for s in ("npm", "pypi", "rust"))], q, "install")
+    does("take one of them", ["removed two 1.0.0", "npm: added left@^1 (for one)", "pypi: removed kr_sample<2", 'rust: added kr-maths = { version = "1", default-features = false, features = ["twice"] } (for one)'], q, "remove", "two")
+    expect("what is left", ({"left": "^1.2.0"}, ["Kr.Sample>=1; python_version >= '3'"]), listed(q)[:2])
+    for source, spec in (("npm", "left@1.0.0"), ("pypi", "kr-sample==1.0"), ("rust", "kr-maths@2")):
+        expect(f"ask for {spec}", 0, krait(q, "install", source, spec)[0])
+    expect("it is no matter of packages any more", False, (q / "interop/packages.toml").exists())
+    mine = listed(q)
+    notes = [f"`two` asks for {a} and this project has {b}; it gets the one of the project" for a, b in (
+        ("left@^1.1", "left@^1.0.0"), ("kr_sample<2", "kr-sample==1.0"),
+        ('kr-maths = { version = "1.0", default-features = false, features = ["thrice"] }', 'kr-maths = { version = "2", default-features = false, features = ["twice"] }'))]
+    status, out, err = krait(q, "install", "two")
+    expect("a project that lists all of it", (0, ["installed two 1.0.0"], notes), (status, krait_lines(out), [l[6:] for l in err.splitlines() if "`two`" in l]))
+    does("remove both", ["removed one 1.0.0", "removed two 1.0.0"], q, "remove", "one", "two")
+    expect("what the project asked for stays", mine, listed(q))
+
+    # The same requirement, once from a package and once by hand.
+    q = project("adopted", "", "fn main() {}\n")
+    does("from a package", ["installed three 1.0.0", "npm: added left@^2 (for three)"], q, "install", "three")
+    expect("and by hand", 0, krait(q, "install", "npm", "left@^2")[0])
+    does("so it stays", ["removed three 1.0.0"], q, "remove", "three")
+    expect("it is there", {"left": "^2.0.0"}, listed(q)[0])
+
+    # A crate for some systems alone, and Rust that is written in the package.
+    needy("some", "1.0.0", "extern rust fn six() -> i64 { kr_maths::twice(3) }\nfn n() -> i64 { six() }\n", **{
+        "interop/rust/Cargo.toml": "[target.'cfg(any(unix, windows))'.dependencies]\nkr-maths = { version = \"1\", features = [\"twice\"] }\n[target.'cfg(target_os = \"none\")'.dependencies]\nkr-maths = \"2\"\n[dev-dependencies]\nkr-tool = \"1\"\n"})
+    q = project("targets", "", "mod some;\nfn main() { println(some::n()); }\n")
+    does("for some systems", ["installed some 1.0.0", 'rust: added kr-maths = { version = "1", features = ["twice"] } for cfg(any(unix, windows)) (for some), kr-maths = "2" for cfg(target_os = "none") (for some)'], q, "install", "some")
+    expect("run it", (0, "6\n", ""), krait(q, "run"))
+    does("and away", ["removed some 1.0.0", "rust: removed kr-maths, kr-maths"], q, "remove", "some")
+    expect("no section of it is left", (False, False), ("target." in ((q / FOREIGN[3]).read_text() if (q / FOREIGN[3]).exists() else ""), (q / "interop/packages.toml").exists()))
+
+    # When the last source fails, what the first ones did goes back.
+    needy("half", "1.0.0", "\n", npm={"@kr/scoped": "1"}, pip="kr-extra\n", cargo='kr-maths = "9"')
+    q = project("half", "", "fn main() {}\n")
+    expect("ask for left", 0, krait(q, "install", "npm", "left")[0])
+    breaks("a crate that is not there", ["failed to select a version"], q, "install", "half")
+    expect("what is installed", ["left"], sorted(d.name for d in (q / "interop/npm/node_modules").iterdir() if not d.name.startswith(".")))
+    expect("no environment is left", False, (q / ".krait/python").exists() or (q / "interop/python").exists())
+
+    # A newer version needs less, and more.
+    needy("moves", "1.0.0", "\n", npm={"left": "^1", "@kr/scoped": "1"})
+    q = project("moves", "", "fn main() {}\n")
+    does("the old one", ["installed moves 1.0.0", "npm: added left@^1 (for moves), @kr/scoped@1 (for moves)"], q, "install", "moves@>=1")
+    needy("moves", "1.1.0", "\n", npm={"left": "^2"}, cargo='kr-maths = "1"')
+    does("nothing moves by itself", ["nothing to do, 1 package(s) in use", f"restored npm packages in {q}"], q, "install")
+    does("the new one", ["updated moves 1.0.0 to 1.1.0", "npm: added left@^2 (for moves); removed @kr/scoped@^1.0.0", 'rust: added kr-maths = "1" (for moves)'], q, "update")
+    expect("what it lists then", ({"left": "^2.0.0"}, [], ['kr-maths = "1"']), listed(q))
+    needy("moves", "1.2.0", "\n")
+    does("one that needs nothing", ["updated moves 1.1.0 to 1.2.0", "npm: removed left@^2.0.0", "rust: removed kr-maths"], q, "update", "moves")
+    expect("nothing is left", False, (q / "interop").exists())
+
+    # From a folder, where paths work, and from git, where they do not.
+    near = package(TMP / "folders/uses", "uses", "0.1.0", "extern rust fn crate_own() -> i64 = kr_own::own;\nfn own() -> i64 { let n: i64 = python::len(python::kr_sample.shout(\"\")); n + npm::kr_mine.six() + crate_own() }\n", **{
+        "interop/npm/package.json": '{\n  "dependencies": {\n    "kr_mine": "file:../../mine"\n  }\n}\n', "mine/package.json": '{"name": "kr_mine", "version": "1.0.0"}', "mine/index.js": "exports.six = () => 6;\n",
+        "interop/python/requirements.txt": "./wheels/Kr_Sample-2.0-py3-none-any.whl\n",
+        "interop/rust/Cargo.toml": '[package]\nname = "x"\nversion = "0.1.0"\n[dependencies]\nkr_own = { path = "../../own" }\n', "own/Cargo.toml": '[package]\nname = "kr_own"\nversion = "1.0.0"\n', "own/src/lib.rs": "pub fn own() -> i64 { 5 }\n"})
+    (near / "wheels").mkdir()
+    shutil.copy(TMP / "wheels/Kr_Sample-2.0-py3-none-any.whl", near / "wheels")
+    q = project("from a folder", "", "mod uses;\nfn main() { println(uses::own()); }\n")
+    does("install a folder", ["added uses 0.1.0 from ../../folders/uses", "npm: added kr_mine@file:../../../../folders/uses/mine (for uses)",
+         "pypi: added ../../folders/uses/wheels/Kr_Sample-2.0-py3-none-any.whl (for uses)", 'rust: added kr_own = { path = "../../../../folders/uses/own" } (for uses)'], q, "install", "../../folders/uses")
+    expect("run it", (0, "12\n", ""), krait(q, "run"))
+    does("install it again", ["nothing to do, 1 package(s) in use", *(f"restored {s} packages in {q}" for s in ("npm", "pypi", "rust"))], q, "install")
+    bare = TMP / "bare/uses.git"
+    git(TMP, "init", "-q", "--bare", "-b", "main", str(bare))
+    git(near, "init", "-q", "-b", "main")
+    git(near, "add", "-A")
+    git(near, "commit", "-qm", "paths")
+    git(near, "push", "-q", str(bare), "main")
+    q = project("from git", "", "fn main() {}\n")
+    breaks("a repository with paths", ["the package `uses` is refused: interop/npm/package.json:3: `kr_mine` comes from ../../mine, which is only on this computer"], q, "install", f"file://{bare}")
+    expect("nothing of it is there", False, (q / "interop").exists())
+    write(near / "interop/npm/package.json", '{"dependencies": {"left": "^1"}}\n')
+    shutil.rmtree(near / "interop/python")
+    # A crate from git: an address that others have too, which git finds on this computer.
+    git(near / "own", "init", "-q", "-b", "main")
+    git(near / "own", "add", "-A")
+    git(near / "own", "commit", "-qm", "own")
+    write(TMP / "gitconfig", (TMP / "gitconfig").read_text() + f'[url "file://{near}/own"]\n\tinsteadOf = https://krait.invalid/own\n')
+    write(near / "interop/rust/Cargo.toml", '[dependencies.mine]\npackage = "kr_own"\ngit = "https://krait.invalid/own"\nbranch = "main"\n')
+    write(near / "src/lib.kr", "extern rust fn own() -> i64 = mine::own;\n")
+    git(near, "add", "src", "interop")
+    git(near, "commit", "-qam", "no paths")
+    git(near, "push", "-q", str(bare), "main")
+    write(q / "src/main.kr", "mod uses;\nfn main() { println(uses::own()); }\n")
+    does("a repository without", ["installed uses 0.1.0", "npm: added left@^1 (for uses)", 'rust: added mine = { branch = "main", git = "https://krait.invalid/own", package = "kr_own" } (for uses)'], q, "install", f"file://{bare}")
+    expect("run it with a crate from git", (0, "5\n"), krait(q, "run")[:2])
+
+    # Without the native tools, and when the last step fails.
+    q = project("without tools", "", "fn main() {}\n")
+    only_git = TMP / "only git"
+    only_git.mkdir()
+    (only_git / "git").symlink_to(shutil.which("git"))
+    bare_path = {"PATH": str(only_git)}
+    for name, tool in (("three", "`npm`"), ("four", "`python3`"), ("five", "`cargo`")):
+        breaks(f"without {tool}", [f"error: there is no {tool} on the PATH, and it installs packages of", "install "], q, "install", name, **bare_path)
+        expect(f"without {tool} nothing is there", False, (q / "interop").exists())
+    does("offline it is not needed", ["installed three 1.0.0"], q, "install", "three", "--offline", notes=["packages of npm were left out, because they need the network; run `krait install` without `--offline`"], **bare_path)
+    does("and comes later", ["nothing to do, 1 package(s) in use", "npm: added left@^2 (for three)"], q, "install")
+    shutil.rmtree(q / ".krait")
+    status, out, err = krait(q, "install", **bare_path)
+    expect("restore without npm", (1, "installed three 1.0.0\n", "error: there is no `npm` on the PATH, and it installs packages of npm; install Node.js, which has it\n"), (status, out, err))
+    if os.name == "posix" and os.getuid():
+        (q / "krait.toml").rename(q / "manifest")
+        (q / "krait.toml").symlink_to("locked/krait.toml")
+        (q / "locked").mkdir()
+        (q / "manifest").rename(q / "locked/krait.toml")
+        (q / "locked").chmod(0o555)
+        breaks("a manifest that cannot be written", ["cannot write"], q, "install", "five")
+        expect("no crate is left", False, (q / "interop/rust").exists())
+        (q / "locked").chmod(0o755)
+
+    # A folder without a krait.toml, and one with packages of others alone.
+    alone = TMP / "no manifest"
+    write(alone / "interop/npm/package.json", '{"dependencies": {"left": "1.0.0"}}\n')
+    does("without a krait.toml", [f"restored npm packages in {alone}"], alone, "install")
+    expect("it is there", True, (alone / "interop/npm/node_modules/left/index.js").exists())
+    write(alone / "krait.toml", "")
+    does("without packages of Krait", [f"restored npm packages in {alone}"], alone, "install")
+
+    # Flags for one crate.
+    q = project("features", "", "fn main() {}\n")
+    status, out, _ = krait(q, "install", "rust", "kr-maths@1", "--features", "twice,thrice", "--no-default-features")
+    expect("features", (0, ['kr-maths = { version = "1", default-features = false, features = ["twice", "thrice"] }']), (status, listed(q)[2]))
+    status, out, _ = krait(q, "install", "rust", "serde", "--features", "rc")
+    expect("serde", (0, True), (status, "added the feature `derive` of serde, with which structs of Krait are read and written\n" in out))
+    expect("serde in the manifest", 'serde = { version = "1.0.0", features = ["derive", "rc"] }', next(l for l in listed(q)[2] if l.startswith("serde")).replace('"rc", "derive"', '"derive", "rc"'))
+    for args in (["npm", "left", "--features", "a"], ["pypi", "x", "--no-default-features"], ["plain", "--features", "a"], ["rust", "--features", "a"]):
+        breaks(f"{args}", ["is about one crate of Rust; write `krait install rust CRATE --"], q, "install", *args)
+
+    publish_needs()
+
+
+def publish_needs():
+    """What `krait publish` takes along, and what it refuses."""
+    q = package(TMP / "work/wraps", "wraps", "1.0.0", "extern rust fn twice(n: i64) -> i64 = kr_maths::twice;\nmod three;\nfn sum(n: i64) -> i64 { rust::kr_maths::Adder::new(n).add(twice(n)) }\n", 'three = "1"')
+    for args in (["install"], ["install", "rust", "kr-maths@1", "--features", "twice"], ["install", "pypi", "kr-sample"]):
+        expect(f"prepare: {args}", 0, krait(q, *args)[0])
+    write(q / "interop/python/requirements.txt", "--index-url https://h/simple\nkr-sample\n")
+    write(q / "interop/rust/src/lib.rs", '#[no_mangle] pub extern "C" fn x() {}\n')
+    status, out, err = krait(q, "publish")
+    want = ["interop/npm/package-lock.json", "interop/npm/package.json", "interop/packages.toml", "interop/python/requirements.txt", "interop/rust/Cargo.lock", "interop/rust/Cargo.toml", "interop/rust/krait.rs", "interop/rust/src/lib.rs"]
+    expect("publish", (0, want), (status, re.findall(r"  (interop/\S+)$", out, re.M) if status == 0 else err))
+    for part in ("interop/python/requirements.txt:1: `--index-url https://h/simple` stays here", "interop/rust/src/lib.rs has code, which programs that use the package do not get"):
+        has("publish says what others do not get", part, err)
+    user = project("user of wraps", "", "mod wraps;\nfn main() { println(wraps::sum(3)); }\n")
+    does("what needs a package itself is told from what its packages do", ["installed three 1.0.0", "installed wraps 1.0.0", "npm: added left@^2 (for three)", "pypi: added kr-sample (for wraps)",
+         'rust: added kr-maths = { version = "1", features = ["twice"] } (for wraps)'], user, "install", "wraps")
+    expect("run what was published", (0, "9\n", ""), krait(user, "run"))
+    write(q / "krait.toml", (q / "krait.toml").read_text().replace("1.0.0", "1.1.0"))
+    for file, text, message in (
+        ("interop/npm/package.json", '{\n  "dependencies": {\n    "a": "^1",\n    "b": "file:../../b"\n  }\n}\n', ":4: `b` comes from ../../b, which is only on this computer; publish it to npm or a git repository, then ask for that, as in `krait install npm b@VERSION`"),
+        ("interop/npm/package.json", '{"dependencies": {"b": "/x/b.tgz"}}', ":1: `b` comes from /x/b.tgz"),
+        ("interop/python/requirements.txt", "a\n./wheels/b-1-py3-none-any.whl\n", ":2: `b` comes from ./wheels/b-1-py3-none-any.whl"),
+        ("interop/python/requirements.txt", "b @ file:///x/b.whl\n", ":1: `b` comes from file:///x/b.whl"),
+        ("interop/python/requirements.txt", "\n-r more.txt\n", ":2: `-r more.txt` is not for a package; write the requirements themselves"),
+        ("interop/rust/Cargo.toml", '[dependencies]\na = "1"\nb = { path = "../b", version = "1" }\n', ":3: `b` comes from ../b"),
+        ("interop/rust/Cargo.toml", '[dependencies.b]\npath = "/x/b"\n', ":1: `b` comes from /x/b"),
+    ):
+        old = (q / file).read_text()
+        write(q / file, text)
+        breaks(f"publish with {text!r}", ["error: " + file + message], q, "publish")
+        write(q / file, old)
+
+
+def missing_tools():
+    """The programs that the packages of others need and this computer does not have."""
+    missing = [t for t in ("npm", "node", "cargo", "rustc", "rustdoc") if not shutil.which(t)]
+    if subprocess.run([sys.executable, "-c", "import ensurepip, venv"], capture_output=True).returncode:
+        missing.append("venv")
+    return missing
+
+
 def main():
     if not shutil.which("git"):
         sys.exit("registry_test.py needs git")
@@ -755,6 +1150,11 @@ def main():
         without_manifest()
         libraries()
         watching()
+        missing = missing_tools()
+        if missing:
+            print(f"packages of npm, PyPI and crates.io were not tested: there is no {', '.join(missing)}")
+        else:
+            needs()
     except (OSError, KeyError, StopIteration) as e:
         # A step before it went wrong, and says more.
         failures.append(f"the test stopped with {e!r}")

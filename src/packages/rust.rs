@@ -84,8 +84,8 @@ pub fn derives(root: &Path) -> bool {
 }
 
 /// Gets what the lock names, and writes the modules for it.
-fn restore(root: &Path, dir: &Path) -> Result<(), String> {
-    cargo(Command::new("cargo").current_dir(dir).args(["fetch", "--locked"]), "fetch")?;
+fn restore(root: &Path, dir: &Path, offline: bool) -> Result<(), String> {
+    cargo(tool(dir, offline).args(["fetch", "--locked"]), "fetch")?;
     bind(root, dir, &dependencies(dir, None)?)
 }
 
@@ -251,21 +251,39 @@ fn named_at(root: &Path, file: &str, line: usize) -> Option<String> {
     Some(parts.chain([name]).collect::<Vec<_>>().join("::"))
 }
 
-pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
+fn tool(dir: &Path, offline: bool) -> Command {
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(dir);
+    if offline { cmd.env("CARGO_NET_OFFLINE", "true"); }
+    cmd
+}
+
+const ADAPTERS: &str = "// Add C ABI adapters here for APIs that need Rust types.\n";
+
+/// What of a crate `krait install` asks for besides its name.
+#[derive(Default)]
+pub struct Features<'a> {
+    pub list: Option<&'a str>,
+    pub no_default: bool,
+}
+
+pub fn install(root: &Path, spec: Option<&str>, features: &Features, offline: bool) -> Result<(), String> {
     let dir = root.join("interop/rust");
-    let manifest = dir.join("Cargo.toml");
     let Some(spec) = spec else {
-        if !manifest.is_file() {
-            return Err("no interop/rust/Cargo.toml to restore; install a crate first".into());
-        }
         let _lock = cargo_lock(&dir)?;
-        return restore(root, &dir);
+        return restore(root, &dir, offline);
     };
     if spec.is_empty() || spec.starts_with('-') {
         return Err("expected a Cargo package name, name@version or local crate path".into());
     }
-    let mut add = Command::new("cargo");
-    add.current_dir(&dir).arg("add");
+    let mut add = tool(&dir, offline);
+    add.arg("add");
+    let mut list: Vec<&str> = features.list.into_iter().flat_map(|l| l.split([',', ' '])).filter(|f| !f.is_empty()).collect();
+    // Krait reads and writes its structs with what this feature derives.
+    let derive = spec.split('@').next() == Some("serde") && !list.contains(&"derive");
+    if derive { list.push("derive"); }
+    if !list.is_empty() { add.arg("--features").arg(list.join(",")); }
+    if features.no_default { add.arg("--no-default-features"); }
     let path = Path::new(spec);
     if path.components().count() > 1 || matches!(spec, "." | "..") {
         let path = path.canonicalize().map_err(|e| format!("cannot find local Rust crate {spec}: {e}"))?;
@@ -276,18 +294,51 @@ pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
     } else {
         add.args(["--", spec]);
     }
+    change(root, offline, |_| cargo(&mut add, "add").map(|_| ()))?;
+    if derive { println!("added the feature `derive` of serde, with which structs of Krait are read and written"); }
+    Ok(())
+}
 
+/// Puts `text` in the place of the manifest, and gets what it asks for.
+pub fn replace(root: &Path, edit: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
+    change(root, false, |manifest| {
+        let old = fs::read_to_string(manifest).map_err(|e| format!("cannot read {}: {e}", manifest.display()))?;
+        write(manifest, edit(&old)?.as_bytes())?;
+        // The lock keeps the versions that still fit.
+        cargo(tool(manifest.parent().unwrap_or(root), false).arg("fetch"), "fetch").map(|_| ())
+    })
+}
+
+/// Whether the project of Cargo is as the first `install` made it, but for its lock.
+pub fn is_blank(dir: &Path) -> bool {
+    let has = |file: &str, want: &str| fs::read_to_string(dir.join(file)).is_ok_and(|t| t.trim_end() == want.trim_end());
+    let manifest = fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
+    // Sections for dependencies stay when the last one goes.
+    let is_empty_section = |l: &str| l.starts_with('[') && l.ends_with("dependencies]");
+    let mut manifest = manifest.trim_end();
+    while let Some((rest, _)) = manifest.rsplit_once('\n').filter(|(_, last)| is_empty_section(last)) {
+        manifest = rest.trim_end();
+    }
+    manifest == MANIFEST.trim_end() && has("krait.rs", CRATE_ROOT) && has("src/lib.rs", ADAPTERS)
+}
+
+/// Whether a text of `src/lib.rs` has code in it.
+pub fn has_adapters(text: &str) -> bool {
+    text.lines().map(str::trim).any(|l| !l.is_empty() && !l.starts_with("//"))
+}
+
+/// Changes the manifest with `step`, makes the modules of its crates, and takes all of it
+/// back if something fails.
+fn change(root: &Path, offline: bool, step: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    let dir = root.join("interop/rust");
+    let manifest = dir.join("Cargo.toml");
     let _lock = cargo_lock(&dir)?;
     directory(&dir.join("src"))?;
     let lockfile = dir.join("Cargo.lock");
     let snapshots = [(&manifest, prior(&manifest)?), (&lockfile, prior(&lockfile)?)];
     let mut created = Vec::new();
     let result = (|| {
-        for (path, content) in [
-            (dir.join("krait.rs"), CRATE_ROOT),
-            (dir.join("src/lib.rs"), "// Add C ABI adapters here for APIs that need Rust types.\n"),
-            (manifest.clone(), MANIFEST),
-        ] {
+        for (path, content) in [(dir.join("krait.rs"), CRATE_ROOT), (dir.join("src/lib.rs"), ADAPTERS), (manifest.clone(), MANIFEST)] {
             match File::create_new(&path) {
                 Ok(mut f) => {
                     created.push(path.clone());
@@ -297,8 +348,8 @@ pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
                 Err(e) => return Err(format!("cannot create {}: {e}", path.display())),
             }
         }
-        cargo(&mut add, "add")?;
-        restore(root, &dir)
+        step(&manifest)?;
+        restore(root, &dir, offline)
     })();
     if result.is_err() {
         for path in created {

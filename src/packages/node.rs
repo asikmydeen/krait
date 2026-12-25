@@ -47,24 +47,69 @@ pub fn defines(root: &Path) -> Result<String, String> {
     Ok(code)
 }
 
-pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
+/// npm for the packages in `dir`. `KRAIT_NODE` comes with its own npm, so that packages with
+/// native code are for the same one.
+fn npm(dir: &Path, command: &str, offline: bool) -> Result<Command, String> {
+    let mut npm = Command::new(NPM);
+    if let Some(own) = beside_node() {
+        let path = env::var_os("PATH").unwrap_or_default();
+        npm.env("PATH", env::join_paths(std::iter::once(own).chain(env::split_paths(&path))).map_err(|e| e.to_string())?);
+    }
+    if offline {
+        npm.env("npm_config_offline", "true");
+    }
+    npm.current_dir(dir).arg(command).arg("--prefix").arg(dir)
+        .args(["--global=false", "--workspaces=false", "--package-lock=true", "--no-audit", "--no-fund"]);
+    Ok(npm)
+}
+
+const NPM: &str = if cfg!(windows) { "npm.cmd" } else { "npm" };
+
+fn beside_node() -> Option<PathBuf> {
+    let node = env::var_os("KRAIT_NODE").filter(|v| !v.is_empty())?;
+    Path::new(&node).parent().map(Path::to_path_buf)
+}
+
+pub fn has_npm() -> bool {
+    beside_node().is_some_and(|dir| dir.join(NPM).is_file()) || super::on_path(Path::new(NPM)).is_some()
+}
+
+fn run(npm: &mut Command) -> Result<(), String> {
+    let status = npm.status().map_err(|e| format!("cannot run npm: {}", e))?;
+    if status.success() { Ok(()) } else { Err(format!("npm failed with {}", status)) }
+}
+
+/// Writes the first `package.json`, and says whether it did.
+fn begin(dir: &Path) -> Result<bool, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
+    let manifest = dir.join("package.json");
+    let new = !manifest.exists();
+    if new {
+        fs::write(&manifest, "{\"private\":true}\n").map_err(|e| format!("cannot write {}: {}", manifest.display(), e))?;
+    }
+    Ok(new)
+}
+
+/// Takes the packages `remove` out of the project, and installs what `add` names, such as
+/// `lodash@^3`. The caller puts the files back if this fails.
+pub fn change(root: &Path, add: &[String], remove: &[String]) -> Result<(), String> {
+    let dir = root.join("interop/npm");
+    begin(&dir)?;
+    for (command, what) in [("uninstall", remove), ("install", add)] {
+        if !what.is_empty() {
+            run(npm(&dir, command, false)?.args(["--save", "--"]).args(what))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn install(root: &Path, spec: Option<&str>, offline: bool) -> Result<(), String> {
     if spec.is_some_and(|s| s.trim().is_empty() || s.starts_with('-') || s.contains(['\r', '\n', '\0'])) {
         return Err("expected an npm package name, versioned spec or local package path".into());
     }
     let dir = root.canonicalize().map_err(|e| e.to_string())?.join("interop/npm");
-    if spec.is_none() && !dir.join("package.json").is_file() {
-        return Err("no interop/npm/package.json; install an npm package first".into());
-    }
-    let mut npm = Command::new(if cfg!(windows) { "npm.cmd" } else { "npm" });
-    if let Some(node) = env::var_os("KRAIT_NODE").filter(|v| !v.is_empty()) {
-        // Its npm, so that packages with native code are for the same one.
-        let path = env::var_os("PATH").unwrap_or_default();
-        let dirs = Path::new(&node).parent().map(Path::to_path_buf).into_iter().chain(env::split_paths(&path));
-        npm.env("PATH", env::join_paths(dirs).map_err(|e| e.to_string())?);
-    }
     let restore = spec.is_none() && dir.join("package-lock.json").is_file();
-    npm.current_dir(&dir).arg(if restore { "ci" } else { "install" }).arg("--prefix").arg(&dir)
-        .args(["--global=false", "--workspaces=false", "--package-lock=true", "--no-audit", "--no-fund"]);
+    let mut npm = npm(&dir, if restore { "ci" } else { "install" }, offline)?;
     if let Some(spec) = spec {
         // npm runs under interop/npm. Resolve local specs at the caller, including tarballs.
         let local = spec.strip_prefix("file:").unwrap_or(spec);
@@ -78,14 +123,8 @@ pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
             npm.arg(spec);
         }
     }
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
-    let manifest = dir.join("package.json");
-    let new = !manifest.exists();
-    if new {
-        fs::write(&manifest, "{\"private\":true}\n").map_err(|e| format!("cannot write {}: {}", manifest.display(), e))?;
-    }
-    let result = npm.status().map_err(|e| format!("cannot run npm: {}", e))
-        .and_then(|s| if s.success() { Ok(()) } else { Err(format!("npm failed with {}", s)) });
-    if new && result.is_err() { let _ = fs::remove_file(&manifest); }
+    let new = begin(&dir)?;
+    let result = run(&mut npm);
+    if new && result.is_err() { let _ = fs::remove_file(dir.join("package.json")); }
     result
 }

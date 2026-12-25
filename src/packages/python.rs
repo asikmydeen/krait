@@ -15,7 +15,7 @@ fn run(command: &mut Command, what: &str) -> Result<(), String> {
 }
 
 /// PEP 503 treats runs of '-', '_' and '.' in distribution names as interchangeable.
-fn distribution(requirement: &str) -> String {
+pub fn distribution(requirement: &str) -> String {
     if requirement.starts_with('-') { return String::new(); }
     let name = if requirement.ends_with(".whl") && !requirement.contains(" @ ") {
         Path::new(requirement).file_name().and_then(|s| s.to_str()).unwrap_or("").split('-').next().unwrap_or("")
@@ -44,7 +44,7 @@ fn requirement(root: &Path, spec: &str) -> Result<String, String> {
     Ok(spec.to_string())
 }
 
-pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
+pub fn install(root: &Path, spec: Option<&str>, offline: bool) -> Result<(), String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let file = root.join("interop/python/requirements.txt");
     let old = match fs::read_to_string(&file) {
@@ -79,9 +79,25 @@ pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
         }
         if new != old { update = Some(new); }
     }
-    let exe = python(&root);
+    pip(&root, &file, update.as_deref(), &[], offline)
+}
+
+pub fn has_python(root: &Path) -> bool {
+    python(root).is_file() || super::on_path(Path::new(PYTHON)).is_some()
+}
+
+const PYTHON: &str = if cfg!(windows) { "python.exe" } else { "python3" };
+
+/// Makes the environment of the project what its requirements ask for, or what `text` does,
+/// which is then the text of the file. `gone` are packages that it does not name any more.
+pub fn change(root: &Path, text: &str, gone: &[String]) -> Result<(), String> {
+    pip(root, &root.join(super::PYPI), Some(text), gone, false)
+}
+
+fn pip(root: &Path, file: &Path, update: Option<&str>, gone: &[String], offline: bool) -> Result<(), String> {
+    let exe = python(root);
     if !exe.is_file() || !root.join(".krait/python/pyvenv.cfg").is_file() {
-        let mut create = Command::new(if cfg!(windows) { "python" } else { "python3" });
+        let mut create = Command::new(PYTHON);
         create.args(["-I", "-m", "venv"]).arg(root.join(".krait/python"));
         run(&mut create, "Python venv (requires Python 3 with ensurepip)")?;
     } else {
@@ -94,17 +110,27 @@ pub fn install(root: &Path, spec: Option<&str>) -> Result<(), String> {
         }
     }
     let tmp = file.with_file_name(format!(".requirements-{}.txt", std::process::id()));
-    if let Some(src) = &update {
+    if let Some(src) = update {
         fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
         fs::write(&tmp, src).map_err(|e| format!("cannot write {}: {}", tmp.display(), e))?;
     }
-    let mut pip = Command::new(exe);
-    pip.current_dir(&root).args(["-I", "-m", "pip", "--require-virtualenv", "--disable-pip-version-check", "--no-input", "install", "-r"])
-        .arg(if update.is_some() { &tmp } else { &file }).env_remove("PIP_TARGET").env_remove("PIP_PREFIX").env_remove("PIP_USER");
-    let result = run(&mut pip, "pip install");
+    let pip = |command: &str| {
+        let mut pip = Command::new(&exe);
+        pip.current_dir(root).args(["-I", "-m", "pip", "--require-virtualenv", "--disable-pip-version-check", "--no-input", command])
+            .env_remove("PIP_TARGET").env_remove("PIP_PREFIX").env_remove("PIP_USER");
+        if offline { pip.env("PIP_NO_INDEX", "1"); }
+        pip
+    };
+    let install = || run(pip("install").arg("-r").arg(if update.is_some() { &tmp } else { file }), "pip install");
+    let result = install().and_then(|_| {
+        if gone.is_empty() { return Ok(()); }
+        run(pip("uninstall").arg("-y").args(gone), "pip uninstall")?;
+        // One of them may be what another package needs, which pip does not look at.
+        install()
+    });
     if update.is_some() {
         if result.is_ok() {
-            if let Err(e) = fs::rename(&tmp, &file) {
+            if let Err(e) = fs::rename(&tmp, file) {
                 let _ = fs::remove_file(&tmp);
                 return Err(format!("cannot update {}: {}", file.display(), e));
             }

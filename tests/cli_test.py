@@ -126,15 +126,19 @@ def main():
     refused(["doc", f, "-o", "x"], "unknown flag `-o`; did you mean `--out`?")
     refused(["fmt", f, "--check"], "unknown flag `--check`; `krait fmt` takes --write")
     refused(["new", "--bare"], "unknown flag `--bare`; `krait new` takes none")
+    # Both names are packages of Krait.
     refused(["install", "other", "lib"], "there is no `krait.toml` in this folder or above it; `krait new DIR` makes a package")
-    refused(["install", "npm", "--global"], "unknown flag `--global`; `krait install` takes --offline")
-    refused(["install", "rust", "one", "two"], "expected `krait install [npm|pypi|rust [PACKAGE]]`; install one package per command")
+    refused(["install", "npm", "--global"], "unknown flag `--global`; `krait install` takes --offline, --no-default-features, --features")
+    refused(["install", "rust", "one", "two"], "expected `krait install npm|pypi|rust [PACKAGE]`; install one package per command")
+    refused(["install", "npm", "one", "--features", "a"], "`--features` is about one crate of Rust; write `krait install rust CRATE --features a,b`")
+    refused(["install", "one", "--no-default-features"], "`--no-default-features` is about one crate of Rust; write `krait install rust CRATE --no-default-features`")
     expect("package usage", True, "krait guide packages" in krait("install", "--help")[1])
     expect("help install", krait("install", "--help"), krait("help", "install"))
     for module, manager in (("py", "pypi"), ("node", "npm")):
-        Path("foreign.kr").write_text(f'mod std;\nfn main() {{ std::{module}::call("missing", "f", "[]"); }}\n')
-        status, out, err = krait("run", "--json", "foreign.kr")
-        expect("missing project " + manager, (1, True), (status, f"krait install {manager} PACKAGE" in out + err))
+        Path("foreign.kr").write_text("mod std;\nuse std::result::Result;\nfn main() -> Result<(), String> { "
+                                      f'std::{module}::call("missing", "f", "[]")?; Result::Ok(()) }}\n')
+        status, out, err = krait("run", "foreign.kr")
+        expect("missing package of " + manager, (1, True), (status, f"krait install {manager} missing" in err))
     rust = "extern rust fn positive(x: i32) -> bool = demo::positive;\n"
     Path("foreign.kr").write_text(rust + "fn main() { println(positive(1)); }\n")
     formatted = krait("fmt", "foreign.kr")[1]

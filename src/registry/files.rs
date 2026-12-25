@@ -26,9 +26,10 @@ pub enum Take {
 }
 
 /// Whether a file or folder is never part of a package, whoever put it there: hidden
-/// files, and what npm and Cargo make next to the sources.
+/// files, and what npm, Cargo and Python make next to the sources. Python does that in an
+/// installed package too, when a program runs, and the package is still the same.
 fn is_left_out(name: &str) -> bool {
-    name.starts_with('.') || name == "node_modules" || name == "target"
+    name.starts_with('.') || ["node_modules", "target", "__pycache__"].contains(&name)
 }
 
 /// Whether `path` is among the files that a package is made of.
@@ -156,6 +157,7 @@ mod tests {
             (".git/config", Some(false)),
             ("interop/js/node_modules/x/index.js", Some(false)),
             ("target/x", Some(false)),
+            ("src/__pycache__/x.pyc", Some(false)),
             ("src/targets.kr", Some(true)),
             ("../x", None),
             ("src/../../x", None),

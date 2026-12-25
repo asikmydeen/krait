@@ -7,6 +7,7 @@ use super::project::{here, location};
 use super::source::{inside, Location, Place, Registry};
 use super::version::Version;
 use crate::manifest::{self, Manifest, Origin};
+use crate::packages::needs;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -54,7 +55,8 @@ fn check(dir: &Path, packed: &HashSet<&str>) -> Result<(), String> {
         let path = Path::new(file);
         let is_std = path.starts_with(crate::loader::BUNDLED) || path.parent().is_some_and(|d| d.ends_with("std"));
         let inside = path.strip_prefix(dir).ok().and_then(Path::to_str).map(|p| p.replace('\\', "/"));
-        if is_std && inside.is_none() || packages.iter().any(|p| path.starts_with(p)) || inside.is_some_and(|p| packed.contains(p.as_str())) {
+        // Whoever uses the package gets the modules for its crates with the crates.
+        if is_std && inside.is_none() || crate::loader::is_crate(path) || packages.iter().any(|p| path.starts_with(p)) || inside.is_some_and(|p| packed.contains(p.as_str())) {
             continue;
         }
         return Err(format!("the package uses {}, which is not part of it: it is hidden, ignored by git or outside of `src`", file));
@@ -82,7 +84,11 @@ pub fn run(registry: Option<&str>, dry_run: bool, offline: bool) -> Result<(), S
         return Err("git ignores `krait.toml`, without which there is no package; take it out of `.gitignore`".to_string());
     }
     let files = files::read(&dir, all.into_iter().filter(|p| !ignored.contains(p)))?;
+    let text = |path: &str| files.iter().find(|(p, _)| p == path).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
+    let notes = needs::publishable(&needs::FILES.map(text), text("interop/rust/src/lib.rs").as_deref())?;
     check(&dir, &files.iter().map(|(p, _)| p.as_str()).collect())?;
+
+    notes.iter().for_each(|n| eprintln!("note: {}", n));
 
     let mut cache = Cache::new(offline)?;
     match is_published(&at, &name, &version, &mut cache) {

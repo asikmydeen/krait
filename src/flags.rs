@@ -54,7 +54,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "doc", flags: &[], values: &[("--out", "<dir>")], files: 1 },
     Command { name: "bind", flags: &[], values: &[("--only", "<a,b>"), ("--out", "<file.kr>"), CC_FLAGS], files: 1 },
     Command { name: "new", flags: &[], values: &[], files: 1 },
-    Command { name: "install", flags: &["--offline"], values: &[], files: MANY },
+    Command { name: "install", flags: &["--offline", "--no-default-features"], values: &[("--features", "<a,b>")], files: MANY },
     Command { name: "remove", flags: &["--offline"], values: &[], files: MANY },
     Command { name: "update", flags: &["--offline"], values: &[], files: MANY },
     Command { name: "search", flags: &["--json", "--offline"], values: &[], files: MANY },

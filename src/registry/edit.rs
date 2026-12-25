@@ -1,10 +1,16 @@
-//! Changes one dependency in the text of a `krait.toml`, and leaves every other byte as it
-//! is: comments, order and spacing belong to whoever wrote them.
+//! Changes one dependency in the text of a `krait.toml` or a `Cargo.toml`, and leaves every
+//! other byte as it is: comments, order and spacing belong to whoever wrote them.
 
 use crate::manifest::{Dependency, Origin};
 use crate::toml::{self, quote, Document, Entry, Table};
 
-const SECTION: &str = "dependencies";
+/// Where a dependency stands: in which file, and in which section of it.
+pub struct Section<'a> {
+    pub file: &'a str,
+    pub path: &'a [&'a str],
+}
+
+const KRAIT: Section = Section { file: "krait.toml", path: &["dependencies"] };
 
 /// How a manifest says where `dep` is from.
 pub fn value(dep: &Dependency) -> String {
@@ -56,61 +62,87 @@ fn is_line(entry: &Entry) -> bool {
     entry.end > entry.value_start && entry.value_start > entry.start
 }
 
-fn dependencies(doc: &Document) -> Result<Option<&Table>, String> {
-    match doc.root.get(SECTION) {
-        Some(e) if is_line(e) => Err(format!("krait.toml:{}: `{}` is written in one line; make it a section `[{}]` first", e.line, SECTION, SECTION)),
-        Some(e) => Ok(e.value.table()),
-        None => Ok(None),
+impl Section<'_> {
+    /// As a header has it.
+    fn name(&self) -> String {
+        let plain = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
+        self.path.iter().map(|s| if plain(s) { s.to_string() } else { quote(s) }).collect::<Vec<_>>().join(".")
+    }
+
+    fn parse(&self, text: &str) -> Result<Document, String> {
+        toml::parse(text).map_err(|e| format!("{}:{}: {}", self.file, e.line, e.msg))
+    }
+
+    fn table<'d>(&self, doc: &'d Document) -> Result<Option<&'d Table>, String> {
+        let mut table = &doc.root;
+        for key in self.path {
+            table = match table.get(key) {
+                Some(e) if is_line(e) => return Err(format!("{}:{}: `{}` is written in one line; make it a section `[{}]` first", self.file, e.line, key, self.name())),
+                Some(Entry { value: toml::Value::Table(t), .. }) => t,
+                _ => return Ok(None),
+            };
+        }
+        Ok(Some(table))
+    }
+
+    /// `text` with `name = value` in the section, in the place of what `name` was before.
+    pub fn set(&self, text: &str, name: &str, value: &str) -> Result<String, String> {
+        let doc = self.parse(text)?;
+        let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let table = self.table(&doc)?;
+        let mut out = text.to_string();
+        if let Some(entry) = table.and_then(|t| t.get(name)) {
+            if is_line(entry) {
+                out.replace_range(entry.value_start..entry.end, value);
+                return Ok(out);
+            }
+            return self.set(&self.remove(text, name)?, name, value);
+        }
+        let at = table.and_then(|t| {
+            let last = t.entries.iter().filter(|e| is_line(e)).map(|e| line_end(text, e.end)).max();
+            last.or_else(|| t.header.map(|h| line_end(text, h)))
+        });
+        let new = format!("{} = {}{}", name, value, end);
+        match at {
+            Some(at) => {
+                let gap = if text[..at].ends_with('\n') { "" } else { end };
+                out.insert_str(at, &format!("{}{}", gap, new));
+            }
+            None => {
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push_str(end);
+                }
+                let gap = if out.is_empty() { "" } else { end };
+                out.push_str(&format!("{}[{}]{}{}", gap, self.name(), end, new));
+            }
+        }
+        Ok(out)
+    }
+
+    /// `text` without the dependency `name`, which it has.
+    pub fn remove(&self, text: &str, name: &str) -> Result<String, String> {
+        let doc = self.parse(text)?;
+        let entry = self.table(&doc)?.and_then(|t| t.get(name)).ok_or_else(|| format!("{} has no dependency `{}`", self.file, name))?;
+        let mut out = text.to_string();
+        if is_line(entry) {
+            out.replace_range(line_start(text, entry.start)..line_end(text, entry.end), "");
+        } else if entry.end > 0 && text[entry.start..].starts_with('[') {
+            out.replace_range(entry.start..section_end(text, &doc, entry.start), "");
+        } else {
+            return Err(format!("{}:{}: `{}` has a key with dots; write it as `{} = {{ ... }}` first", self.file, entry.line, name, name));
+        }
+        Ok(out)
     }
 }
 
 /// `text` with `name = value` in `[dependencies]`, in the place of what `name` was before.
 pub fn set(text: &str, name: &str, value: &str) -> Result<String, String> {
-    let doc = toml::parse(text).map_err(|e| format!("krait.toml:{}: {}", e.line, e.msg))?;
-    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let table = dependencies(&doc)?;
-    let mut out = text.to_string();
-    if let Some(entry) = table.and_then(|t| t.get(name)) {
-        if is_line(entry) {
-            out.replace_range(entry.value_start..entry.end, value);
-            return Ok(out);
-        }
-        return set(&remove(text, name)?, name, value);
-    }
-    let at = table.and_then(|t| {
-        let last = t.entries.iter().filter(|e| is_line(e)).map(|e| line_end(text, e.end)).max();
-        last.or_else(|| t.header.map(|h| line_end(text, h)))
-    });
-    let new = format!("{} = {}{}", name, value, end);
-    match at {
-        Some(at) => {
-            let gap = if text[..at].ends_with('\n') { "" } else { end };
-            out.insert_str(at, &format!("{}{}", gap, new));
-        }
-        None => {
-            if !out.is_empty() && !out.ends_with('\n') {
-                out.push_str(end);
-            }
-            let gap = if out.is_empty() { "" } else { end };
-            out.push_str(&format!("{}[{}]{}{}", gap, SECTION, end, new));
-        }
-    }
-    Ok(out)
+    KRAIT.set(text, name, value)
 }
 
 /// `text` without the dependency `name`, which it has.
 pub fn remove(text: &str, name: &str) -> Result<String, String> {
-    let doc = toml::parse(text).map_err(|e| format!("krait.toml:{}: {}", e.line, e.msg))?;
-    let entry = dependencies(&doc)?.and_then(|t| t.get(name)).ok_or_else(|| format!("krait.toml has no dependency `{}`", name))?;
-    let mut out = text.to_string();
-    if is_line(entry) {
-        out.replace_range(line_start(text, entry.start)..line_end(text, entry.end), "");
-    } else if entry.end > 0 && text[entry.start..].starts_with('[') {
-        out.replace_range(entry.start..section_end(text, &doc, entry.start), "");
-    } else {
-        return Err(format!("krait.toml:{}: `{}` has a key with dots; write it as `{} = {{ ... }}` first", entry.line, name, name));
-    }
-    Ok(out)
+    KRAIT.remove(text, name)
 }
 
 #[cfg(test)]
@@ -142,5 +174,10 @@ mod tests {
         assert_eq!(set(long, "x", "\"1\"").unwrap(), format!("{}\n[dependencies]\nx = \"1\"\n", remove(long, "x").unwrap()));
         assert!(set("dependencies = { x = \"1\" }", "y", "\"1\"").is_err());
         assert!(remove("[dependencies]\nx.path = \"../x\"\n", "x").is_err());
+        let unix = Section { file: "Cargo.toml", path: &["target", "cfg(unix)", "dependencies"] };
+        let added = unix.set("[workspace]\n", "x", "\"1\"").unwrap();
+        assert_eq!(added, "[workspace]\n\n[target.\"cfg(unix)\".dependencies]\nx = \"1\"\n");
+        assert_eq!(unix.set(&added, "y", "\"2\"").unwrap(), format!("{}y = \"2\"\n", added));
+        assert_eq!(unix.remove(&added, "x").unwrap(), added.replace("x = \"1\"\n", ""));
     }
 }

@@ -311,7 +311,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `runtime/task.c`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/native/task_order.kr`, `tests/native_fail/`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after |
 | `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |
 | `src/packages/` | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py` |
-| `loader.rs`, `manifest.rs`, `toml.rs`, `src/registry/` | `cargo test --release`; `tests/registry_test.py $K` (20 s, needs `git`, no network) |
+| `loader.rs`, `manifest.rs`, `toml.rs`, `src/registry/`, `src/packages/needs.rs` | `cargo test --release`; `tests/registry_test.py $K` (90 s, needs `git`, no network; without npm, Cargo and venv it leaves out `needs`) |
 | `suggest.rs`, `check/names.rs`, `check/open.rs`, `BUILTINS` | `tests/names_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |
 | README, `skills/`, `docs/guide/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks, follows the topics `ffi` and `lib`, and checks how long the guide is. SPEC and the docs not in its list `DOCS` are not checked |

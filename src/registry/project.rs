@@ -1,6 +1,7 @@
 //! `krait install`, `remove`, `update` and `search`. The first three choose the packages
-//! of a project, put them into `.krait/packages` and write `packages.lock`. The manifest and
-//! the lock are the last to be written, so when something fails they are as they were.
+//! of a project, put them into `.krait/packages` and write `packages.lock`. What the packages
+//! need of other languages comes first (`packages/needs.rs`), and goes back if something fails
+//! later. The manifest and the lock are the last to be written, so then they are as they were.
 
 use super::files::{self, Files};
 use super::git::{self, Cache};
@@ -11,6 +12,7 @@ use super::source::{self, Location, Registry};
 use super::version::{Requirement, Version};
 use super::{edit, package_name};
 use crate::manifest::{self, Dependency, GitRef, Manifest, Origin};
+use crate::packages::needs;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -80,8 +82,9 @@ impl Project {
     }
 
     /// Chooses the packages for the manifest `text` and installs them. In `text` the
-    /// dependencies `any` ask for any version, and get the one that was chosen.
-    fn change(&self, text: &str, any: &[String], sources: &mut Sources) -> Result<(), String> {
+    /// dependencies `any` ask for any version, and get the one that was chosen. With `all` it
+    /// also installs what the project lists of other languages.
+    fn change(&self, text: &str, any: &[String], sources: &mut Sources, all: bool) -> Result<(), String> {
         let chosen = sources.choose(&self.parse(text)?)?;
         let mut text = text.to_string();
         for name in any {
@@ -94,11 +97,24 @@ impl Project {
         // Another run that was killed may have left some.
         let staging = self.dir.join(INSTALLED).join("new");
         let _ = fs::remove_dir_all(&staging);
+        let needs = needs::settle(&self.dir, &self.needs(&chosen), all, sources.cache.offline)?;
         let result = self.apply(&text, &chosen, &staging);
         let _ = fs::remove_dir_all(&staging);
-        result?;
+        result.map_err(|e| needs.undo(e))?;
         self.report(&chosen);
-        Ok(())
+        needs.report();
+        needs.restore()
+    }
+
+    /// What each package says that it needs of other languages.
+    fn needs(&self, chosen: &[Chosen]) -> Vec<needs::Package> {
+        let text = |l: &Locked, files: &Option<Files>, path: &str| match (files, &l.source) {
+            (Some(files), _) => files.iter().find(|(p, _)| p == path).and_then(|(_, b)| String::from_utf8(b.clone()).ok()),
+            (None, Source::Path(folder)) => fs::read_to_string(self.dir.join(folder).join(path)).ok(),
+            (None, _) => fs::read_to_string(self.dir.join(INSTALLED).join(l.folder()).join(path)).ok(),
+        };
+        let folder = |l: &Locked| if let Source::Path(p) = &l.source { Some(self.dir.join(p)) } else { None };
+        chosen.iter().map(|(l, files)| needs::Package { name: l.name.clone(), folder: folder(l), texts: needs::FILES.map(|path| text(l, files, path)) }).collect()
     }
 
     fn apply(&self, text: &str, chosen: &[Chosen], staging: &Path) -> Result<(), String> {
@@ -164,10 +180,11 @@ impl Project {
         }
         let gone = old.iter().filter(|o| !chosen.iter().any(|(l, _)| l.name == o.name));
         lines.extend(gone.map(|o| format!("removed {} {}", o.name, o.version)));
-        if lines.is_empty() {
+        // A project that only has packages of other languages hears about those.
+        if lines.is_empty() && !(chosen.is_empty() && crate::packages::has_any(&self.dir)) {
             lines.push(format!("nothing to do, {} package(s) in use", chosen.len()));
         }
-        println!("{}", lines.join("\n"));
+        lines.iter().for_each(|l| println!("{}", l));
     }
 }
 
@@ -538,6 +555,9 @@ fn argument(text: &str, project: &Project, sources: &mut Sources) -> Result<(Dep
 }
 
 pub fn install(args: &[String], offline: bool) -> Result<(), String> {
+    if args.is_empty() && manifest::find(Path::new(".")).is_none() && crate::packages::has_any(Path::new(".")) {
+        return crate::packages::restore_all(Path::new("."), offline);
+    }
     let project = Project::open()?;
     let m = project.parse(&project.text)?;
     let mut sources = project.sources(&m, &|_| false, offline)?;
@@ -553,7 +573,7 @@ pub fn install(args: &[String], offline: bool) -> Result<(), String> {
         }
         text = edit::set(&text, &dep.alias, &edit::value(&dep))?;
     }
-    project.change(&text, &any, &mut sources)
+    project.change(&text, &any, &mut sources, args.is_empty())
 }
 
 pub fn remove(names: &[String], offline: bool) -> Result<(), String> {
@@ -577,7 +597,7 @@ pub fn remove(names: &[String], offline: bool) -> Result<(), String> {
         text = edit::remove(&text, name)?;
     }
     let mut sources = project.sources(&m, &|_| false, offline)?;
-    project.change(&text, &[], &mut sources)
+    project.change(&text, &[], &mut sources, false)
 }
 
 pub fn update(names: &[String], offline: bool) -> Result<(), String> {
@@ -595,7 +615,7 @@ pub fn update(names: &[String], offline: bool) -> Result<(), String> {
         packages.insert(l.name.clone());
     }
     let mut sources = project.sources(&m, &|name| packages.is_empty() || packages.contains(name), offline)?;
-    project.change(&project.text, &[], &mut sources)
+    project.change(&project.text, &[], &mut sources, false)
 }
 
 /// Lists the packages of which the name or the description has all words of `text`.

@@ -5,7 +5,7 @@
 //! only sees `graph.rs`, which reads those two. Nothing that a package brings along runs
 //! here.
 
-mod edit;
+pub mod edit;
 mod files;
 mod git;
 pub mod graph;
@@ -47,15 +47,20 @@ pub fn package_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether nothing may be fetched.
+pub fn is_offline(line: &flags::Line) -> bool {
+    line.has("--offline") || std::env::var("KRAIT_OFFLINE").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
 /// Runs one of the commands in this file.
 pub fn command(name: &str, args: &[String]) -> ExitCode {
     let line = match flags::read(name, args) {
         Ok(line) => line,
         Err(e) => return crate::refuse(false, &e),
     };
-    let offline = line.has("--offline") || std::env::var("KRAIT_OFFLINE").is_ok_and(|v| !v.is_empty() && v != "0");
+    let offline = is_offline(&line);
     let done = match name {
-        "install" => project::install(&line.files, offline),
+        "install" => crate::packages::only_rust(&line, false).and_then(|_| project::install(&line.files, offline)),
         "remove" => project::remove(&line.files, offline),
         "update" => project::update(&line.files, offline),
         "search" => project::search(&line.files.join(" "), offline, line.has("--json")),

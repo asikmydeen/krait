@@ -119,7 +119,8 @@ pub fn read_module(path: &Path) -> std::io::Result<String> {
 /// Where a project has the modules for its crates: `rust::regex` is `regex/mod.kr` in it.
 pub const CRATES: &str = ".krait/rust";
 
-fn is_crate(file: &Path) -> bool {
+/// Whether the file is a module that `krait install rust` wrote.
+pub fn is_crate(file: &Path) -> bool {
     file.ancestors().any(|dir| dir.ends_with(CRATES))
 }
 

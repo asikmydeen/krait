@@ -64,9 +64,10 @@ usage:
   krait lock [FILE] [--verify]            record or verify offline build inputs
   krait version                           print the version
   krait new <dir>                       create a package (krait.toml + src/main.kr)
-  krait install [<package>...] [--offline]   install what krait.toml asks for, or add
-                    router, router@1.2, ../folder or https://host/x.git#tag to it
-  krait install npm|pypi|rust [<package>]   the same for packages of JavaScript, Python or Rust
+  krait install [<package>...] [--offline]   install what krait.toml and interop/ ask for, or
+                    add router, router@1.2, ../folder or https://host/x.git#tag
+  krait install npm|pypi|rust [<package>] [--offline]   only packages of JavaScript, Python or
+                    Rust; for a crate also [--features <a,b>] [--no-default-features]
   krait remove <package>... [--offline]      take a package out of krait.toml
   krait update [<package>...] [--offline]    take the newest versions that krait.toml allows
   krait search [<text>] [--json] [--offline]   list the packages in the registry
@@ -133,7 +134,6 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     match cmd {
-        "install" if !args.get(1).is_some_and(|a| packages::is_source(a)) => return registry::command(cmd, &args[1..]),
         "remove" | "update" | "search" | "publish" => return registry::command(cmd, &args[1..]),
         _ => {}
     }
@@ -195,7 +195,10 @@ fn main() -> ExitCode {
         return new_package(dir);
     }
     if cmd == "install" {
-        return match packages::install(&line.files) {
+        if !line.files.first().is_some_and(|a| packages::is_source(a)) {
+            return registry::command(cmd, &args[1..]);
+        }
+        return match packages::install(&line, registry::is_offline(&line)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => { eprintln!("error: {e}"); ExitCode::FAILURE }
         };

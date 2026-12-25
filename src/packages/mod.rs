@@ -2,6 +2,7 @@
 //! The C linker gets the host runtime or Cargo archive at the last build step.
 
 mod crates;
+pub mod needs;
 mod node;
 mod python;
 mod rust;
@@ -13,20 +14,67 @@ use std::path::{Path, PathBuf};
 const NPM: &str = "interop/npm/package.json";
 const PYPI: &str = "interop/python/requirements.txt";
 const CARGO: &str = "interop/rust/Cargo.toml";
-const MANAGERS: [(&str, &str); 3] = [("npm", NPM), ("pypi", PYPI), ("rust", CARGO)];
+
+/// Where packages of other languages come from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source { Npm, Pypi, Rust }
+
+impl Source {
+    const ALL: [Source; 3] = [Source::Npm, Source::Pypi, Source::Rust];
+
+    /// The one that `krait install NAME` means.
+    fn named(name: &str) -> Option<Source> {
+        match name {
+            "node" | "nodejs" | "npm" => Some(Source::Npm),
+            "python" | "python-pypi" | "pypi" => Some(Source::Pypi),
+            "cargo" | "rust" => Some(Source::Rust),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        ["npm", "pypi", "rust"][self as usize]
+    }
+
+    /// What people call it.
+    fn place(self) -> &'static str {
+        ["npm", "PyPI", "crates.io"][self as usize]
+    }
+
+    /// The file of a project with what it needs of it.
+    fn file(self) -> &'static str {
+        [NPM, PYPI, CARGO][self as usize]
+    }
+
+    /// An error if the program that installs its packages is not there.
+    fn tool(self, root: &Path) -> Result<(), String> {
+        let (found, name, get) = match self {
+            Source::Npm => (node::has_npm(), "npm", "install Node.js, which has it"),
+            Source::Pypi => (python::has_python(root), "python3", "install Python 3.9 or newer"),
+            Source::Rust => (on_path(Path::new(if cfg!(windows) { "cargo.exe" } else { "cargo" })).is_some(), "cargo", "install Rust from https://rustup.rs"),
+        };
+        if found { Ok(()) } else { Err(format!("there is no `{name}` on the PATH, and it installs packages of {}; {get}", self.place())) }
+    }
+}
 
 /// Whether `krait install NAME` is about the packages of another language.
 pub fn is_source(name: &str) -> bool {
-    matches!(name, "node" | "nodejs" | "npm" | "python" | "python-pypi" | "pypi" | "cargo" | "rust")
+    Source::named(name).is_some()
 }
 
-pub const HELP: &str = "krait install [npm|pypi|rust [PACKAGE]]
+pub const HELP: &str = "krait install [PACKAGE...] [--offline]
+krait install npm|pypi|rust [PACKAGE] [--offline]
+  krait install router                      a package of Krait, see docs/PACKAGES.md
   krait install npm lodash@4.17.21
   krait install pypi 'packaging==24.2'
   krait install rust 'libm@=0.2.15'
+  krait install rust tokio --features rt,net --no-default-features
 
-With just a package source, restore its saved dependencies. With no arguments,
-restore all sources recorded for this project. See `krait guide packages` for calls from Krait.";
+With no arguments, install the packages of krait.toml, what they need of npm, PyPI and
+crates.io, and what is listed under interop/. With just a package source, only what is listed
+for that. See `krait guide packages` for calls from Krait.";
+
+const USAGE: &str = "krait install npm|pypi|rust [PACKAGE]";
 
 /// Project-owned inputs to record in the offline inventory, before resolution.
 pub const INPUTS: &[(&str, &str)] = &[
@@ -38,33 +86,16 @@ pub const INPUTS: &[(&str, &str)] = &[
 /// its own directory, including when the compiler is started elsewhere.
 pub fn root(start: &Path) -> Result<PathBuf, String> {
     let dir = match manifest::find(start) {
-        Some(path) => path.parent().unwrap().to_owned(),
+        // An installed package uses what the project around it has.
+        Some(path) => crate::registry::graph::project(path.parent().unwrap()).to_owned(),
         None if start.is_dir() => start.to_owned(),
         None => start.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_owned(),
     };
     dir.canonicalize().map_err(|e| format!("cannot find {}: {e}", dir.display()))
 }
 
-pub fn install(args: &[String]) -> Result<(), String> {
-    let usage = HELP.lines().next().unwrap();
-    let (manager, spec) = match args {
-        [] => (None, None),
-        [manager] => (Some(manager.as_str()), None),
-        [manager, spec] if !spec.trim().is_empty() && !spec.starts_with('-') && !spec.contains(['\n','\r','\0']) =>
-            (Some(manager.as_str()), Some(spec.as_str())),
-        _ => return Err(format!("expected `{usage}`; install one package per command")),
-    };
-    let root = root(Path::new("."))?;
-    let managers: Vec<&str> = match manager {
-        Some("node" | "nodejs" | "npm") => vec!["npm"],
-        Some("python" | "python-pypi" | "pypi") => vec!["pypi"],
-        Some("cargo" | "rust") => vec!["rust"],
-        Some(name) => return Err(format!("unknown package source `{name}`; use npm, pypi or rust")),
-        None => MANAGERS.iter().filter(|(_, path)| root.join(path).is_file()).map(|(name, _)| *name).collect(),
-    };
-    if managers.is_empty() {
-        return Err(format!("no foreign packages to restore in {}; use {usage}", root.display()));
-    }
+/// The files under `interop/` and `.krait` for this process alone.
+fn alone(root: &Path) -> Result<fs::File, String> {
     let state = root.join(".krait");
     fs::create_dir_all(&state).map_err(|e| format!("cannot create {}: {e}", state.display()))?;
     // The OS releases this lock on exit, including when an install is interrupted.
@@ -72,19 +103,68 @@ pub fn install(args: &[String]) -> Result<(), String> {
     let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&file)
         .map_err(|e| format!("cannot open {}: {e}", file.display()))?;
     lock.lock().map_err(|e| format!("cannot lock {}: {e}", file.display()))?;
-    for manager in managers {
-        match manager {
-            "npm" => node::install(&root, spec)?,
-            "pypi" => python::install(&root, spec)?,
-            _ => rust::install(&root, spec)?,
-        }
-        if let Some(s) = spec {
-            println!("installed {s} ({manager}) in {}", root.display());
-        } else {
-            println!("restored {manager} packages in {}", root.display());
-        }
+    Ok(lock)
+}
+
+/// Whether the project in `root` lists packages of another language.
+pub fn has_any(root: &Path) -> bool {
+    Source::ALL.iter().any(|s| root.join(s.file()).is_file())
+}
+
+/// Installs what the project lists for `source`.
+fn restore(source: Source, root: &Path, offline: bool) -> Result<(), String> {
+    match source {
+        Source::Npm => node::install(root, None, offline),
+        Source::Pypi => python::install(root, None, offline),
+        Source::Rust => rust::install(root, None, &rust::Features::default(), offline),
     }
+}
+
+/// `krait install npm|pypi|rust [PACKAGE]`.
+pub fn install(line: &crate::flags::Line, offline: bool) -> Result<(), String> {
+    let (name, spec) = match &line.files[..] {
+        [source] => (source, None),
+        [source, spec] if !spec.trim().is_empty() && !spec.starts_with('-') && !spec.contains(['\n','\r','\0']) => (source, Some(spec.as_str())),
+        [_, _] => return Err(format!("expected `{USAGE}`")),
+        _ => return Err(format!("expected `{USAGE}`; install one package per command")),
+    };
+    let source = Source::named(name).ok_or_else(|| format!("unknown package source `{name}`; use npm, pypi or rust"))?;
+    let features = rust::Features { list: line.value("--features"), no_default: line.has("--no-default-features") };
+    only_rust(line, source == Source::Rust && spec.is_some())?;
+    let root = root(Path::new("."))?;
+    if spec.is_none() && !root.join(source.file()).is_file() {
+        return Err(format!("`{name}` has nothing to restore here, there is no {}; add a package with `krait install {name} PACKAGE`", source.file()));
+    }
+    source.tool(&root)?;
+    let _alone = alone(&root)?;
+    let Some(spec) = spec else {
+        restore(source, &root, offline)?;
+        println!("restored {} packages in {}", source.name(), root.display());
+        return Ok(());
+    };
+    match source {
+        Source::Npm => node::install(&root, Some(spec), offline)?,
+        Source::Pypi => python::install(&root, Some(spec), offline)?,
+        Source::Rust => rust::install(&root, Some(spec), &features, offline)?,
+    }
+    needs::adopt(&root, source, spec)?;
+    println!("installed {spec} ({}) in {}", source.name(), root.display());
     Ok(())
+}
+
+/// Refuses the flags for crates where there is none.
+pub fn only_rust(line: &crate::flags::Line, is_crate: bool) -> Result<(), String> {
+    match ["--features", "--no-default-features"].into_iter().find(|f| line.has(f)) {
+        Some(flag) if !is_crate => Err(format!("`{flag}` is about one crate of Rust; write `krait install rust CRATE {flag}{}`", if flag == "--features" { " a,b" } else { "" })),
+        _ => Ok(()),
+    }
+}
+
+/// Installs what the folder of a program without a `krait.toml` lists under `interop/`.
+pub fn restore_all(root: &Path, offline: bool) -> Result<(), String> {
+    let done = needs::settle(root, &[], true, offline)?;
+    done.report();
+    done.restore()
 }
 
 /// What the C of a program needs besides itself.
