@@ -259,6 +259,12 @@ impl FnCtx<'_> {
         type_contains(t, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::Named(n) if self.checked.opaque.contains_key(n)))
     }
 
+    /// Who knows what is in the `extern type` in a `t`.
+    pub(super) fn who_knows(&self, t: &Type) -> &'static str {
+        let rust = |t: &Type| matches!(t, Type::Named(n) if self.checked.opaque.get(n).is_some_and(|o| o.rust.is_some()));
+        if type_contains(t, &self.checked.structs, &self.checked.enums, &rust) { "Rust" } else { "C" }
+    }
+
     /// Whether there is an `extern type` in a `t` of which C knows no second owner.
     pub(super) fn has_single_owner(&self, t: &Type) -> bool {
         let single = |t: &Type| matches!(t, Type::Named(n) if self.checked.opaque.get(n).is_some_and(|o| o.clone.is_none()));
@@ -281,6 +287,7 @@ impl FnCtx<'_> {
         for (a, t) in args.iter().zip(types).filter(|(_, t)| self.holds_storage(t) || self.holds_opaque(t)).collect::<Vec<_>>() {
             let (text, value) = (t.to_string(), expr_source(a));
             let hint = match t {
+                _ if self.who_knows(t) == "Rust" => "only Rust knows what is in it; give the type a method `to_string(&self) -> String`".to_string(),
                 _ if self.holds_opaque(t) => "only C knows what is in an `extern type`".to_string(),
                 Type::Fn(..) => "call it".to_string(),
                 _ if text == "std::vec::Vec<String>" => format!("write `{}.join(\", \")`", value),

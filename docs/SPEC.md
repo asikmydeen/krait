@@ -63,7 +63,10 @@ A crate is the root file plus every file reachable through `mod`:
   module, and `std` is the same in every file with a `mod std;`.
 - The plain name of a trait also finds the trait of another module, if only one
   has it: `impl Area for Room` for `shape::Area`.
-- `use a::b::c;` imports `c` into the current module.
+- `use a::b::c;` imports `c` into the current module, and `use a::b::c as d;` under
+  another name. `use a::b::{c, d as e, f::g};` is one `use` for each name in the braces,
+  and `self` in them is `a::b` itself. `c` is a function, a type, a constant, a trait or a
+  module; `use a::b;` for a module makes `b::c` a path.
 - The crate root's items are unqualified, and `main` must be at the root.
 
 Module and item names are flattened to fully qualified names before checking,
@@ -101,15 +104,8 @@ and not in the working directory. Its names resolve inside of it, never in the
 program that uses it. Each package is loaded once, whoever names it, so its types
 are the same everywhere.
 
-`krait install` delegates foreign package resolution to npm, pip or Cargo. Packages of
-Python and JavaScript are used as in [Python and JavaScript](#python-and-javascript).
-
-`extern rust fn local_name(x: i32) -> i32 = crate_name::module::function;`
-declares a native Rust import. Each parameter and the result can be a fixed-width
-integer, float or `bool`. A function with no return type returns unit. The
-native build generates an `extern "C"` wrapper and Rust checks the call to the
-named item. An import has the `extern` effect. As with other native externs,
-invoking it in the interpreter raises a runtime error.
+`krait install` leaves the packages of other languages to npm, pip or Cargo. They are used
+as in [Python and JavaScript](#python-and-javascript) and [Rust](#rust).
 
 ## 3. Lexical elements
 
@@ -119,10 +115,12 @@ invoking it in the interpreter raises a runtime error.
   the dot), strings (`"..."` with `\n \t \r \0 \\ \"` escapes), `true`, `false`,
   and bytes: `b'a'` is a `u8`, with the same escapes and `\'`. In a pattern it is the
   number, and matches any integer type.
+- `r"..."` is a string without escapes, such as `r"\d+"`. It ends at the first `"`, or with
+  `r#"..."#` at the first `"#`, and so on with more `#`.
 - Keywords: `fn let mut return if else while for in struct enum match const as requires
   ensures true false break continue trait impl mod use extern`.
-- `loop`, `dyn`, `invariant`, `decreases`, `async`, `await`, `type`, `python`, `js`, `npm` and
-  `node` have a meaning in some places only, and are names elsewhere.
+- `loop`, `dyn`, `invariant`, `decreases`, `async`, `await`, `type`, `python`, `js`, `npm`,
+  `node`, `rust` and `borrows` have a meaning in some places only, and are names elsewhere.
 
 ## 4. Generics
 
@@ -336,6 +334,8 @@ fn main() {
   instantiated for every specialization of the type, so `v.push(x)` needs no
   explicit type arguments. Generic trait impls (`impl<T> Show for Pair<T, T>`)
   work the same way: the trait is registered for each specialization.
+- A method can have type parameters of its own, `fn map<U>(&self, f: fn(T) -> U) -> U`. A call
+  gives them as `x.map<i64>(f)` or leaves them to be inferred, like those of a function.
 - A function without `self` in a generic impl is a generic function, called by its
   path: `Vec::new()`, or `Vec::new<i64>()`.
 - `impl` also works on the builtin `String` type; `str` values can call the
@@ -411,7 +411,7 @@ types, since `impl` is restricted to them.
 | `bool` | boolean |
 | `str` | string |
 | `[T; N]` | fixed-size array of `N > 0` elements |
-| `Name` | struct, enum or [`extern type`](#handles-of-c) |
+| `Name` | struct, enum, [`extern type`](#handles-of-c) or [`extern rust type`](#rust) |
 | `Py` `Js` | an object of Python or JavaScript ([below](#python-and-javascript)) |
 | `()` | unit, the implicit return type; its only value is written `()` |
 
@@ -959,8 +959,9 @@ there.
 
 **Functions.** The body of an `extern python fn` or `extern js fn` is text of that language up to its closing
 brace. The parameters have their names there. The call converts the arguments and the result by the declared
-types. `requires` and `ensures` are checked by Krait, and never proved from the body. The types can have no
-parameters, and the result can be no reference (`E_UNSUPPORTED`). In an `impl`, `&self` is a parameter
+types. `requires` and `ensures` are checked by Krait, and never proved from the body. With type
+parameters, `extern python fn first<T>(all: Vec<T>) -> T`, each call converts by the types that it has. The
+result can be no reference (`E_UNSUPPORTED`). In an `impl`, `&self` is a parameter
 `self`. The blocks and functions of one file are one module of that language, in the order of the file.
 It is loaded once, when the program first calls one of its functions.
 
@@ -973,6 +974,76 @@ go on meanwhile. An `extern python async fn` or `extern js async fn` returns a `
 **Effects.** `python` and `javascript`. Such code never counts as pure, is not run on several threads by
 `--parallel`, and cannot be used in a contract. The interpreter stops at the first operation, with
 `E_RUNTIME_UNSUPPORTED`.
+
+### Rust
+
+This is the reference. [INTEROP.md](INTEROP.md#rust) has examples, the modules for crates, and the cost of a call.
+
+```
+externDecl := "extern" "rust" "{" rust "}"
+            | "extern" "rust" "async"? "fn" name typeParams? "(" params ")" ("->" type)? borrows? contracts
+              ( "{" rust "}" | "=" path ";" )
+            | "extern" "rust" "type" Name "=" rustType ";"
+            | "extern" "rust" "struct" Name "=" path "{" fields "}"
+            | "extern" "rust" "enum" Name "=" path "{" variants "}"
+borrows    := "borrows" "{" (name ("," name)*)? "}"
+```
+
+`rust::a::b` is the name `b` in the module that `krait install rust` has written for the crate `a`, in
+`.krait/rust/a/mod.kr`. Nothing declares these modules. `mod rust;` takes their place.
+
+**Code.** The blocks and the bodies in one file are one module of Rust, at the lines they have in the file. The
+crates of the project are in scope, and the types of the program that its functions use, by their short
+names. `krait build` gives this to rustc, whose errors are `E_CODEGEN` at the place in the file; `krait check`
+does not look into it. In a body, `?` turns an error that can be displayed into the `String` of a
+`Result<T, String>`, and `println!` writes where Krait does.
+
+**Types.** A parameter or a result can be a number, `bool`, `String`, `()`, an array, a tuple of up to six,
+`Vec`, `Map`, `Set`, `Maybe`, `Result<T, String>`, a struct or enum of the program without type
+parameters, or a type of Rust, and any of these in one another. Rust has them as `String`, `()`, `[T; N]`, `(A, B)`,
+`Vec`, `HashMap`, `HashSet`, `Option`, `Result<T, krait::Error>`, and a struct or enum with the same name and parts. A
+parameter can also be:
+
+| Krait | Rust | |
+|---|---|---|
+| `str` | `&str` | text that is no UTF-8 is a run-time error |
+| `&T` | `&T` | a list of numbers, a text and a type of Rust are not copied |
+| `&mut T` | `&mut T` | the new value is there after the call; not for arrays and tuples |
+| `&Vec<u8>` | `&Vec<u8>` | a `str` or `String` can be the argument, and is lent as its bytes |
+| `fn(A) -> B` | `impl Fn(A) -> B + Clone` | `A` can be a `str`, or a `&T` that is lent for that call |
+
+Other references cannot be results, and what has no counterpart is `E_CHECK`.
+
+**A type of Rust.** `extern rust type T = path;` is a value that only Rust looks into. It moves, is lent with `&`
+and dropped by Rust when its variable ends. It has no fields, cannot be compared or hashed, and stays
+on its thread (`E_THREAD`). `println` shows it if it has a method `to_string(&self) -> String`. Reading one out of
+a `Vec` or a field gives the same value again, not a copy. A
+function that takes it by value takes it from all of these: using it later is a run-time error.
+A function that has a `&mut T` alone and returns a `T` can return that one again, as `fn add(&mut self) -> &mut Self` does.
+
+**What a result refers to.** A type with a lifetime is written with `'static`, `= regex::Match<'static>`. What it is made of
+has to stay: a result with such a type keeps the parameters that were lent to its function, or only those in
+`borrows { }`. Krait keeps their owners until the result is dropped. A value of Rust that something else
+refers to cannot be lent as `&mut` or given away before that: this is a run-time error. What a function of Krait makes from a `&T` that Rust has lent to it cannot
+outlive that call, which is checked when it returns.
+
+**Structs and enums** that are declared with `extern rust struct` or `enum` have all the public parts of the one in Rust,
+with the types of the table, and are converted at each call. A part `_0` is the first one of a tuple struct.
+
+**Type parameters.** `extern rust fn f<T>(x: &T) -> String` is compiled once for each type it is called with, which
+is `T` in its body. So the body needs no bounds, and what the type lacks is an error of rustc at the declaration.
+
+**Waiting.** A body with `.await` in it, or a path to a function that gives a future, makes the call wait for the result, and
+other tasks of the thread go on meanwhile. `extern rust async fn` returns a `Task<T>`; it can take no references. The
+future is polled on the stack of its task. If a crate of the project uses tokio with its feature `rt`, functions find a runtime
+of it. A future is dropped when its task has to stop.
+
+**Errors.** A panic is a run-time error with the kind `rust`, `E_RUNTIME_RUST`, at the declaration, with the place of the
+panic in its text. An `Err` from a function of Krait is that function's result in Rust.
+
+**Contracts and effects.** `requires` and `ensures` are checked by Krait, and never proved from the body. The effect is
+`extern`, with the path of the import. Such a call never counts as pure, and the interpreter stops at
+it with `E_RUNTIME_UNSUPPORTED`.
 
 ### Handles of C
 
@@ -1231,9 +1302,11 @@ These methods of `String` and `str` are the builtins of the same name:
 `clone` or `to_string` for `str_from`. A method declared in an `impl String`
 comes first.
 
-`x.clone()` works on every other value too, as long as no `Vec`, `Buffer`,
-function or `dyn` value is in it: copies of those share their elements. Use
-`v.slice(0, len(v))` for a new `Vec`. A type's own method `clone` comes first.
+`x.clone()` works on every other value too, except on an `extern type` of C or
+Rust that has no `clone`. The copy shares the elements of a `Vec` or `Buffer`, and what a
+function or a `dyn` value holds: after `let w = v.clone();`, `w[0] = 1` changes
+`v[0]` too. Use `v.slice(0, len(v))` for a new `Vec`. A type's own method `clone`
+comes first.
 A parameter declared `str` in a user function, method, trait
 method or function value is borrowed too: passing a `String` variable (or a
 `Vec<String>` element) to `fn width(s: str)` does not move it, so the variable
@@ -1273,7 +1346,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   `E_MONO`, `E_IMMUTABLE`, `E_CANNOT_INFER`, `E_THREAD`, `E_CONTRACT` (a precondition or
   loop invariant that is false or may be); runtime errors use `E_RUNTIME_BOUNDS`, `E_RUNTIME_OVERFLOW`,
   `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_CONTRACT`, `E_RUNTIME_TYPE`,
-  `E_RUNTIME_STACK`, `E_RUNTIME_DEADLOCK`, `E_RUNTIME_PYTHON`, `E_RUNTIME_JAVASCRIPT`,
+  `E_RUNTIME_STACK`, `E_RUNTIME_DEADLOCK`, `E_RUNTIME_PYTHON`, `E_RUNTIME_JAVASCRIPT`, `E_RUNTIME_RUST`,
   `E_RUNTIME_UNSUPPORTED`. `--json` emits the same code in
   a JSON object.
 - Runtime errors exit with status 2.

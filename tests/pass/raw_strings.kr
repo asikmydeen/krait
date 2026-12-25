@@ -1,0 +1,12 @@
+// Texts in which `\` means nothing.
+mod std;
+fn r(s: str) -> str { s }
+
+fn main() {
+    println(r"\d+\.\w", r"", r"a//b", r"\", "end");    // a comment
+    println(r#"say "hi" \n"#, r##"a "# b"##, len(r"\\"));
+    println(r("x"), "\\d" == r"\d", r"two
+lines");
+    let r = 1;
+    println(r, format(r"{}\{}", [str_from("a"), str_from("b")]));
+}

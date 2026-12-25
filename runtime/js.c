@@ -702,10 +702,8 @@ static void krait_js_visit_reject(void* p) {
     krait_callable_free(v->c);
     js.visits--;
 }
-static void krait_js_visit_failed(krait_task* t) {
-    krait_task_on_thread(krait_js_visit_reject, t);
-    krait_js_visit_drop(t->env);
-}
+/* The task gives up what it was started with by itself. */
+static void krait_js_visit_failed(krait_task* t) { krait_task_on_thread(krait_js_visit_reject, t); }
 static krait_unit krait_js_visit_run(void* p) {
     krait_js_visit* v = (krait_js_visit*)p;
     v->c->kind->run(v->c->of, v->frame);

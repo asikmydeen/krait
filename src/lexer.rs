@@ -201,6 +201,19 @@ fn quoted(rest: &[char]) -> Option<(char, usize)> {
     }
 }
 
+/// The text of `r"..."` or `r#"..."#` at the start of `rest`, in which `\` means nothing, and
+/// how many characters all of it takes.
+pub fn raw_text(rest: &[char]) -> Option<(String, usize)> {
+    let hashes = rest.strip_prefix(&['r'])?.iter().take_while(|c| **c == '#').count();
+    let from = hashes + 2;
+    if rest.get(from - 1) != Some(&'"') {
+        return None;
+    }
+    let ends = |i: &usize| rest[*i] == '"' && rest[i + 1..].iter().take_while(|c| **c == '#').count() >= hashes;
+    let end = (from..rest.len()).find(ends)?;
+    Some((rest[from..end].iter().collect(), end + 1 + hashes))
+}
+
 /// The same for a byte, as in `b'a'`.
 pub fn byte_literal(rest: &[char]) -> Option<(char, usize)> {
     quoted(rest.strip_prefix(&['b'])?).map(|(c, length)| (c, length + 1))
@@ -286,6 +299,14 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                 continue;
             }
             while i < chars.len() && chars[i] != '\n' {
+                bump!();
+            }
+            continue;
+        }
+
+        if let Some((text, length)) = raw_text(&chars[i..]) {
+            out.push(Token { tok: Tok::Str(text), span: start });
+            for _ in 0..length {
                 bump!();
             }
             continue;
@@ -470,7 +491,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                         other => {
                             errors.push(LexError {
                                 span: Span::new(line, col),
-                                msg: format!("unknown escape sequence `\\{}`", other),
+                                msg: format!("unknown escape sequence `\\{0}`; write `\\\\{0}`, or `r\"...\"` for a text without escapes", other),
                             });
                             other
                         }

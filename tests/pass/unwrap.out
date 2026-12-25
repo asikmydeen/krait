@@ -1,0 +1,10 @@
+v 2 3 1 V
+say 1
+say 3
+v w 7
+v
+contract in `main`: assertion failed: `unwrap` found no value
+contract in `main`: assertion failed: `unwrap` found an error: flat
+contract in `main`: assertion failed: `unwrap` found an error: -7
+contract in `main`: assertion failed: `unwrap` found an error
+8

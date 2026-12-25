@@ -250,7 +250,8 @@ What a task costs, in nanoseconds:
 `krait run benchmarks/tasks.kr` on an Apple M5 Pro with macOS 27.3, December 2026: the best of five
 rounds of 5,000,000, and of three runs. The runs were up to 1.7 times apart.
 
-[INTEROP.md](INTEROP.md#what-a-call-costs) has the cost of a call to Python and JavaScript, and
+[INTEROP.md](INTEROP.md#what-a-call-costs) has the cost of a call to Python, JavaScript and
+[Rust](INTEROP.md#what-a-call-to-rust-costs), and
 [WEB.md](WEB.md) the requests that a server answers in a second.
 
 ## 4. Where the speed claims stop

@@ -17,21 +17,24 @@ jobs:
   # missing dependency does not look like a pass.
   linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       KRAIT_REQUIRE_ALL: "1"
-      # The macOS job covers this one.
-      KRAIT_MAY_SKIP: embedded Node.js
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Dependencies
-        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev python3-dev python3-venv libnode-dev npm z3
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev python3-dev python3-venv z3
       - run: cargo build --release --locked
       - run: cargo test --release --locked
       # The release has a build for Windows, which no other job compiles.
       - run: rustup target add x86_64-pc-windows-msvc && cargo check --release --locked --target x86_64-pc-windows-msvc
       - run: bash tests/run.sh
       - run: bash tests/sanitize_check.sh
+      # The examples with crates of crates.io. Nothing else needs the network.
+      - run: python3 -B tests/guide_check.py --crates
 
   # Random programs, new ones in every run. Side by side: one after the other they
   # take longer than all the rest.
@@ -65,7 +68,7 @@ jobs:
 
   macos:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     env:
       KRAIT_REQUIRE_ALL: "1"
     steps:

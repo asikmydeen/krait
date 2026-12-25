@@ -904,6 +904,47 @@ impl<'a> Mono<'a> {
         e.kind = ExprKind::Value(Box::new(Block { stmts, span }));
     }
 
+    /// Writes out `x.unwrap()` of a `Maybe` or a `Result`: without a value it stops here, and
+    /// not in the library, and says what the error is.
+    fn apply_unwrap(&mut self, e: &mut Expr) {
+        let ExprKind::MethodCall(x, name, args) = &mut e.kind else { return };
+        if name != "unwrap" || !args.is_empty() {
+            return;
+        }
+        let Some([Type::App(base, targs)]) = self.traits.inferred.get(&(self.cur_fn.clone(), e.span)).map(Vec::as_slice) else { return };
+        let (span, base, bad) = (e.span, base.clone(), targs.get(1).cloned());
+        let expr = |kind| Expr { kind, span };
+        let stmt = |kind| Stmt { kind, span };
+        let text = |s: &str| expr(ExprKind::Str(s.to_string()));
+        let payload = || expr(ExprKind::Var(TRY_BINDING.to_string()));
+        let call = |name: &str, args: Vec<Expr>| expr(ExprKind::Call(name.to_string(), args));
+        let why = match &bad {
+            Some(Type::String | Type::Str) => Some(call("str_from", vec![payload()])),
+            Some(t) if t.is_integer() => Some(call("int_to_str", vec![payload()])),
+            _ => None,
+        };
+        let message = match why {
+            Some(why) => call("format", vec![text("`unwrap` found an error: {}"), expr(ExprKind::ArrayLit(vec![why]))]),
+            None if bad.is_none() => text("`unwrap` found no value"),
+            None => text("`unwrap` found an error"),
+        };
+        let shows = matches!(message.kind, ExprKind::Call(..));
+        let (good, other) = if bad.is_none() { ("Yes", "No") } else { ("Ok", "Err") };
+        let arm = |variant: &str, bindings: &[&str], stmts: Vec<Stmt>| MatchArm {
+            pattern: Pattern::Variant { enum_name: base.clone(), variant: variant.to_string(), bindings: bindings.iter().map(|b| b.to_string()).collect() },
+            body: Block { stmts, span },
+            span,
+        };
+        let stop = vec![
+            stmt(StmtKind::Expr(call("assert", vec![expr(ExprKind::Bool(false)), message]))),
+            stmt(StmtKind::While { cond: expr(ExprKind::Bool(true)), invariants: Vec::new(), decreases: Vec::new(), body: Block { stmts: Vec::new(), span } }),
+        ];
+        let rest: &[&str] = if bad.is_none() { &[] } else if shows { &[TRY_BINDING] } else { &["_"] };
+        let arms = vec![arm(good, &[TRY_BINDING], vec![stmt(StmtKind::Give(payload()))]), arm(other, rest, stop)];
+        let scrutinee = std::mem::replace(&mut **x, payload());
+        e.kind = ExprKind::Value(Box::new(Block { stmts: vec![stmt(StmtKind::Match { scrutinee, arms })], span }));
+    }
+
     /// Writes a function used as a value as a closure that calls it.
     fn apply_fn_value(&mut self, e: &mut Expr) {
         // The arguments in the closure written here share its position.
@@ -949,6 +990,7 @@ impl<'a> Mono<'a> {
 
     fn expand_expr(&mut self, e: &mut Expr) {
         self.apply_try(e);
+        self.apply_unwrap(e);
         self.apply_fn_value(e);
         self.apply_inferred(e);
         self.apply_method(e);

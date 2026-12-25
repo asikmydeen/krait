@@ -151,6 +151,8 @@ fn crate_paths(toks: &[lexer::Token], program: &Program) -> Vec<(Vec<String>, Sp
 /// The modules for crates, which nothing declares: a path to one is enough.
 struct Crates {
     dir: PathBuf,
+    /// What Cargo.toml of the project says.
+    manifest: String,
     /// The tree that they are in, once there is one.
     top: Option<usize>,
     known: HashMap<Vec<String>, usize>,
@@ -161,7 +163,8 @@ impl Crates {
     fn new(root: &Path, cwd: &Path) -> Crates {
         let project = crate::packages::root(root).unwrap_or_default();
         let dir = project.strip_prefix(cwd).unwrap_or(&project).join(CRATES);
-        Crates { dir, top: None, known: HashMap::new(), wanted: Vec::new() }
+        let manifest = std::fs::read_to_string(project.join("interop/rust/Cargo.toml")).unwrap_or_default();
+        Crates { dir, manifest, top: None, known: HashMap::new(), wanted: Vec::new() }
     }
 
     /// The next module that a path needs, if it was not loaded yet.
@@ -174,7 +177,10 @@ impl Crates {
                 let module = self.dir.join(path[..n].join("/")).join("mod.kr");
                 if !seen::exists(&module) {
                     if n == 1 {
-                        let msg = format!("cannot find the crate `{0}`: run `krait install rust {0}`", path[0]);
+                        // In a fresh copy of the project only the modules are missing.
+                        let listed = self.manifest.lines().any(|l| l.split(['=', '.', ' ']).next().is_some_and(|w| w.replace('-', "_") == path[0]));
+                        let what = if listed { String::new() } else { format!(" rust {}", path[0]) };
+                        let msg = format!("cannot find the crate `{}`: run `krait install{}`", path[0], what);
                         errors.push(LoadError { file: file.clone(), line: span.line, col: span.col, msg });
                     }
                     break;

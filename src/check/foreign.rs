@@ -404,7 +404,7 @@ impl FnCtx<'_> {
                 }
                 let Type::Named(n) = t else { return none("") };
                 if self.checked.opaque.contains_key(n) {
-                    return none(": only C knows what is in it");
+                    return none(&format!(": only {} knows what is in it", self.who_knows(t)));
                 }
                 if seen.contains(n) {
                     return Ok(());

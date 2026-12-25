@@ -98,11 +98,11 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
 - **C interop**: `extern fn`, `extern struct`, `CStr`, `Ptr`, callbacks,
   `[link] libs` / `--link`, `--target`/`--static`; sqlite3 bound and run.
   `extern type` is a handle that Krait frees.
-- **Packages of other languages**: `use python::numpy as np;` and `use npm::lodash;` work like modules,
-  in the same process, with callbacks and arrays that are not copied. `extern rust fn` binds
-  Rust functions through a generated C ABI wrapper. `krait install pypi|npm|rust PACKAGE` adds
-  them to a project ([docs/INTEROP.md](docs/INTEROP.md)). Packages of Krait come from a registry
-  ([docs/PACKAGES.md](docs/PACKAGES.md)).
+- **Packages of other languages**: `use python::numpy as np;`, `use npm::lodash;` and
+  `use rust::regex::Regex;` work like modules, in the same process, with callbacks and arrays that are not
+  copied. `krait install pypi|npm|rust PACKAGE` adds them to a project, and functions can be written in these languages in
+  a `.kr` file ([docs/INTEROP.md](docs/INTEROP.md)). Packages of Krait come from a registry
+  ([docs/PACKAGES.md](docs/PACKAGES.md)), and bring what they need of the others.
 - **Tasks and the network**: `async`, `.await`, channels, and web servers and clients with HTTPS
   and WebSockets ([docs/WEB.md](docs/WEB.md)).
 - **Targets**: macOS and Linux, on ARM and x86-64. The tests run on macOS on ARM and on

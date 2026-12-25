@@ -1,0 +1,5 @@
+6.000000 a/b
+20.000000 40.000000
+6
+std::result::Result<(), String>::Err(rust in `fails`: in Rust (tests/native/rust_python_javascript.kr:24))
+2

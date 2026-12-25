@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Install and link an ordinary Cargo library without using the network."""
+"""Crates in a project: how they are installed, linked, and what their modules can do. All of
+them are local, so there is no network."""
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -137,10 +139,57 @@ def existing_exports(tmp):
     assert [(app / "interop/rust" / name).read_bytes() for name in ["Cargo.toml", "Cargo.lock"]] == saved
 
 
+def modules(tmp):
+    """`use rust::crate;` without any declaration, for each kind of thing that a crate has."""
+    crates = ROOT / "tests/crates"
+    app = tmp / "with modules"
+    run(tmp, KRAIT, "new", str(app))
+    run(app, KRAIT, "install", "rust", str(crates / "shop"))
+    # It uses tokio, which the project does not name.
+    run(app, KRAIT, "install", "rust", str(crates / "clock"))
+    main = app / "src/main.kr"
+    program = (crates / "shop.kr").read_text()
+    main.write_text(program)
+    want = (crates / "shop.out").read_text()
+    assert run(app, KRAIT, "run").stdout == want, "the first run"
+    assert run(app, KRAIT, "run").stdout == want, "the cached run"
+
+    module = app / ".krait/rust/corner_shop/mod.kr"
+    text = module.read_text()
+    for line in ["/// A shop and what is in it.", "extern rust type Shop = corner_shop::Shop;", "const MOST: u32 = 1000;",
+                 "    extern rust fn with(self, what: str) -> Shop = corner_shop::Shop::with;", "    Large(u16),",
+                 "    extern rust fn later(&self, n: i32) -> String { corner_shop::Shop::later(self, n).await }",
+                 "//   Shop::raw: it is `unsafe`", "//   Countdown::visit: rustc refuses it as it would be here",
+                 "//   forever: `&str, which it keeps for good` as `text`"]:
+        assert line in text.splitlines(), line
+    assert "fn old(" not in text and "fn visit(" not in text
+    formatted = run(app, KRAIT, "fmt", str(module)).stdout
+    assert formatted == text
+    assert not [l for l in run(app, KRAIT, "check").stdout.splitlines() if "error" in l]
+    audit = run(app, KRAIT, "audit").stdout
+    assert "corner_shop::Shop::take" in audit and "may stop: rust" in audit, audit
+
+    # What is no longer there is gone from the project too.
+    shutil.rmtree(app / ".krait")
+    missing = run(app, KRAIT, "check", success=False)
+    assert "cannot find the crate `clock`: run `krait install`" in missing.stderr
+    main.write_text("use rust::nothing::x;\n" + program)
+    assert "cannot find the crate `nothing`: run `krait install rust nothing`" in run(app, KRAIT, "check", success=False).stderr
+    main.write_text(program)
+    run(app, KRAIT, "install")
+    assert module.read_text() == text and run(app, KRAIT, "run").stdout == want
+
+    # A crate that cannot be described keeps nothing else from its module.
+    main.write_text("use rust::corner_shop::{Shop, Sise};\nfn main() { println(Shop::new(1)); }\n")
+    wrong = run(app, KRAIT, "check", success=False).stderr
+    assert "unresolved import `rust::corner_shop::Sise`; did you mean `rust::corner_shop::Size`?" in wrong, wrong
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="krait rust packages ") as tmp:
         os.environ["CARGO_HOME"] = str(Path(tmp) / "cargo-home")
         os.environ["KRAIT_CACHE"] = str(Path(tmp) / "krait-cache")
         test(Path(tmp))
         existing_exports(Path(tmp))
+        modules(Path(tmp))
     print("Cargo package interop passed")

@@ -1507,11 +1507,15 @@ def part_websocket():
 
 
 def alive(pid):
+    """Not one that has ended and that nobody waits for, as in a container without `init`."""
     try:
         os.kill(pid, 0)
-        return True
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rpartition(")")[2].split()[0] != "Z"
     except ProcessLookupError:
         return False
+    except OSError:
+        return True
 
 
 def gone(pids, within=5):

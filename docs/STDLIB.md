@@ -113,6 +113,9 @@ Methods on `Vec<String>`:
 | `repeat(n: i64) -> String` | concatenate `n` copies |
 | `pad_left(width: i64, fill: str) -> String` | left-pad with `fill` to `width` bytes (no-op if already wider) |
 | `lines() -> Vec<String>` | the lines, without their `\n`; one at the end starts no further line |
+| `bytes() -> Vec<u8>` | a copy of its bytes |
+
+`std::str::from_bytes(bytes: &Vec<u8>) -> Maybe<String>` is the way back: `Maybe::No` when the bytes are not UTF-8.
 
 ## `std::map`
 
@@ -187,11 +190,26 @@ key is made of, and passed the same way.
 enum Maybe<T> { Yes(T), No }
 enum Result<T, E> { Ok(T), Err(E) }
 
-fn is_yes<T>(m: &Maybe<T>) -> bool
-fn is_ok<T, E>(r: &Result<T, E>) -> bool
-fn ok_or<T, E>(m: Maybe<T>, error: E) -> Result<T, E>
-fn map_err<T, E, F>(r: Result<T, E>, f: fn(E) -> F) -> Result<T, F>
 ```
+
+| Method of `Maybe<T>` | Meaning |
+|---|---|
+| `is_yes() -> bool` / `is_no() -> bool` | whether there is a value |
+| `unwrap() -> T` | the value; without one the program stops at the call |
+| `unwrap_or(other: T) -> T` | the value, or `other` |
+| `ok_or(error: E) -> Result<T, E>` | the value, or `error` where there is none |
+| `map(f: fn(T) -> U) -> Maybe<U>` | what `f` makes of the value |
+
+| Method of `Result<T, E>` | Meaning |
+|---|---|
+| `is_ok() -> bool` / `is_err() -> bool` | whether it went well |
+| `unwrap() -> T` | the value; with an error the program stops at the call, and says what the error is |
+| `unwrap_or(other: T) -> T` | the value, or `other` |
+| `ok() -> Maybe<T>` | the value without what went wrong |
+| `map(f: fn(T) -> U) -> Result<U, E>` | what `f` makes of the value |
+| `map_err(f: fn(E) -> F) -> Result<T, F>` | the same with another error |
+
+`std::result::is_yes(&m)`, `is_ok(&r)`, `ok_or(m, error)` and `map_err(r, f)` are the same as functions.
 
 `Result` and `Maybe` take their type arguments from the context
 (`return Maybe::No;`) or explicitly (`Result::Ok<i64, String>(5)`), and are
@@ -218,8 +236,7 @@ fn main() {
 
 ```krait
 mod std;
-use std::result::Maybe;
-use std::result::Result;
+use std::result::{Maybe, Result};
 
 fn parse(s: str) -> Result<i64, String> {
     match s.try_to_int() {
@@ -245,10 +262,7 @@ function that only succeeds or fails returns `Result<(), E>`:
 
 ```krait
 mod std;
-use std::result::Maybe;
-use std::result::Result;
-use std::result::map_err;
-use std::result::ok_or;
+use std::result::{Maybe, Result};
 
 fn half(n: i64) -> Maybe<i64> {
     if n % 2 == 0 { Maybe::Yes(n / 2) } else { Maybe::No }
@@ -261,8 +275,8 @@ fn small(n: i64) -> Result<(), i64> {
 fn too_big(n: i64) -> String { format("{} is too big", [int_to_str(n)]) }
 
 fn check(n: i64) -> Result<(), String> {
-    let h = ok_or(half(n), str_from("odd"))?;
-    map_err(small(h), too_big)?;
+    let h = half(n).ok_or("odd")?;
+    small(h).map_err(too_big)?;
     Result::Ok(())
 }
 
@@ -271,7 +285,8 @@ fn main() {
 }
 ```
 
-The error given to `ok_or` is built even when there is a value.
+The error given to `ok_or` is built even when there is a value. A `str` as the error becomes the `String`
+that the function returns.
 
 ## `std::path`
 
@@ -342,8 +357,7 @@ they are for work that waits. For work that computes there are [threads](#concur
 
 ```krait
 mod std;
-use std::result::Maybe;
-use std::result::Result;
+use std::result::{Maybe, Result};
 use std::task::Channel;
 use std::task::attempt;
 

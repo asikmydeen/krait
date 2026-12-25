@@ -8,6 +8,14 @@ use python::os::path;
 use node::"fs/promises" as files;
 use npm::"@scope/name" as thing;
 use npm::lodash;
+use rust::regex::{Regex, RegexBuilder as Builder};
+use std::task::{
+    // The first one.
+    attempt,
+
+    Channel as Line,    // behind it
+    self,
+};
 
 /// A handle that C frees.
 extern type Handle { drop: handle_free }
@@ -35,6 +43,29 @@ extern js {
     const later = (ms, v) => new Promise(r => setTimeout(() => r(v), ms)); // }
     const pattern = /[}/]\}/g, text = `a ${ `}` } b`;
 }
+
+extern rust {
+    use std::collections::BTreeMap;  // }
+    const A: char = '}';   const B: &str = r#""}"#;
+    fn twice<'a>(x: &'a str) -> String { format!("{x}{{}}{x}") }
+}
+
+extern rust type Index = BTreeMap<String, Vec<i64>>;
+extern rust struct Place = geo::Place { name: String, x: i32 }
+
+extern rust enum Way = geo::Way {
+    North,
+    Turn(i32),  // to the left
+}
+
+impl Index {
+    extern rust fn new() -> Index { BTreeMap::new() }
+    /// Looks at `by` alone.
+    extern rust fn find<T>(&self, by: &T, f: fn(str) -> T) -> Result<T, String> borrows { by } { Ok(f("}"))  }
+}
+
+extern rust fn hypot(x: f64, y: f64) -> f64 = f64::hypot;
+extern rust async fn later(ms: i64) -> i64 { nap(ms).await }
 
 /// The mean of some numbers.
 extern python fn mean(xs: &Vec<f64>) -> f64 { return statistics.mean(xs) }
@@ -97,6 +128,7 @@ fn use_objects(o: Py, j: Js) -> Result<f64, String> {
     a[(0, 1)] = 5;
     a.shape = (3, 2);
     let b = a.T.reshape(-1)[0] + 1;
+    let digits = Regex::new(r"\d+//")?;    // no comment in there
     let parts = path::join("a", "b").split("/", maxsplit = 1);
     let d = js::Date.new(0).toISOString();
     let far = o.first(

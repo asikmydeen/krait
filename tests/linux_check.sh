@@ -38,6 +38,8 @@ for f in tests/native/*.kr; do
         continue
     fi
     name=$(basename "$f" .kr)
+    # Those with other languages need more than a C compiler; CI runs them on Linux.
+    case "$name" in *python*|*javascript*|rust*) continue ;; esac
     total=$((total + 1))
     "$BIN" build "$f" --emit-c "$WORK/$name.c" -o "$WORK/$name.host" >/dev/null 2>&1
     cp "${f%.kr}.out" "$WORK/$name.expected"

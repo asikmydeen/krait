@@ -819,9 +819,10 @@ thread runs, so what they share needs no locks. Any function can wait, also one 
 that computes is for `spawn`. Channels, time limits and errors in tasks are in
 [STDLIB.md](STDLIB.md#stdtask).
 
-## Python and JavaScript
+## Python, JavaScript and Rust
 
-The packages of Python and npm are used like modules:
+The packages of Python and npm are used like modules, and so are crates of Rust. Functions in these languages can be
+in the program itself:
 
 ```krait
 mod std;
@@ -833,8 +834,12 @@ extern python fn share(part: i64, all: i64) -> String {
     return f"{part / all:.1%}"
 }
 
+extern rust fn initials(name: str) -> String {
+    name.split(' ').filter_map(|part| part.chars().next()).collect()
+}
+
 fn main() -> Result<(), String> {
-    println(statistics.median([3, 1, 2]), share(1, 8));
+    println(statistics.median([3, 1, 2]), share(1, 8), initials("Ada Lovelace"));
     let u = url.URL.new("https://krait.example/docs?page=2");
     let page: String = u.searchParams.get("page");
     println(page, u.hostname);
@@ -845,13 +850,13 @@ fn main() -> Result<(), String> {
 ```
 
 ```text
-2 12.5%
+2 12.5% AL
 2 krait.example
 error: ValueError: invalid literal for int() with base 10: '12a'
 ```
 
-`krait install pypi numpy` and `krait install npm lodash` add packages to a project.
-[INTEROP.md](INTEROP.md) has the conversions, functions as callbacks, arrays without a copy and what a
+`krait install pypi numpy`, `krait install npm lodash` and `krait install rust regex` add packages to a project, for
+`use python::numpy;`, `use npm::lodash;` and `use rust::regex::Regex;`. [INTEROP.md](INTEROP.md) has the conversions, functions as callbacks, arrays without a copy and what a
 call costs.
 
 ## Backends and errors

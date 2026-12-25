@@ -190,8 +190,9 @@ Only with `--require-proved`, `--no-traps`, `--require-contracts` and
 | E_RUNTIME_BOUNDS | an index, a slice, a slice through the middle of a character, or `get` of a key that a map does not have |
 | E_RUNTIME_OVERFLOW | the result does not fit in the type |
 | E_RUNTIME_DIV_ZERO | division or remainder by zero |
-| E_RUNTIME_CONTRACT | a contract or `assert` that was not proved is false |
+| E_RUNTIME_CONTRACT | a contract or `assert` that was not proved is false, or `unwrap` found an error or no value |
 | E_RUNTIME_STACK | recursion too deep; write a loop |
 | E_RUNTIME_PYTHON, E_RUNTIME_JAVASCRIPT | an exception, or a value that does not fit the type it should become. `?`, or a `Result<T, String>` as its type, catches it |
+| E_RUNTIME_RUST | a panic in Rust, with its place, or the use of a value of Rust that was given away before. `std::task::attempt` catches it |
 | E_RUNTIME_DEADLOCK | every task waits for another one, such as a `receive` from a channel that nobody closes |
-| E_RUNTIME_UNSUPPORTED | `--interp` cannot do this: C, Python, JavaScript, sockets, or a task that waits for one that starts later |
+| E_RUNTIME_UNSUPPORTED | `--interp` cannot do this: C, Python, JavaScript, Rust, sockets, or a task that waits for one that starts later |

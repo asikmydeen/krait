@@ -2,8 +2,8 @@
 # Sanitizer check: builds every tests/pass program with the C backend under
 # AddressSanitizer + UndefinedBehaviorSanitizer, runs it, and requires the
 # output to match the expected file with no sanitizer finding. The same for
-# the programs of tests/native with tasks, handles of C and Python. Those with
-# JavaScript run inside of `node`, which has no room for a sanitizer.
+# the programs of tests/native with tasks, handles of C, Python and Rust. Those with
+# JavaScript run inside of `node`, which only Linux can load a sanitizer into.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,7 +24,7 @@ trap 'rm -rf "$OUT_DIR"' EXIT
 . tests/languages.sh
 fail=0
 total=0
-for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/native/python_*.kr; do
+for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/native/python_*.kr tests/native/rust_*.kr; do
     n=$(basename "$f" .kr)
     # heap_free.kr asserts the RSS stays under a limit; sanitizer shadow
     # memory and redzones make that threshold meaningless.
@@ -47,8 +47,25 @@ for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/n
         fail=$((fail + 1))
     fi
 done
-# Threads of the program next to tasks, and to those of Python.
-for f in tests/pass/task_threads.kr tests/native/python_threads.kr; do
+if [ "$(uname)" = Linux ] && [ "$NODE_OK" -eq 1 ]; then
+    asan=$(${CC:-cc} -print-file-name=libasan.so)
+    for f in tests/native/*javascript*.kr; do
+        n=$(basename "$f" .kr)
+        has_languages "$n" || continue
+        [ -f "$asan" ] || continue
+        total=$((total + 1))
+        # The stacks of tasks are not those that this one check knows.
+        if ! "$BIN" build "$f" -o "$OUT_DIR/$n" --cc-flags "-fsanitize=address -fno-omit-frame-pointer -g" >"$OUT_DIR/log" 2>&1 ||
+            ! ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 LD_PRELOAD=$asan "$OUT_DIR/$n" >"$OUT_DIR/log" 2>&1 ||
+            ! diff "$OUT_DIR/log" "${f%.kr}.out" >"$OUT_DIR/diff"; then
+            echo "FAIL (sanitizer): $f"
+            grep -A30 'ERROR: AddressSanitizer' "$OUT_DIR/log" | head -40 | sed 's/^/    /'
+            fail=$((fail + 1))
+        fi
+    done
+fi
+# Threads of the program next to tasks, and to those of Python and Rust.
+for f in tests/pass/task_threads.kr tests/native/python_threads.kr tests/native/rust_async.kr; do
     has_languages "$(basename "$f")" || continue
     total=$((total + 1))
     if ! "$BIN" build "$f" --parallel -o "$OUT_DIR/threads" --cc-flags "-fsanitize=thread -g" >"$OUT_DIR/log" 2>&1 ||

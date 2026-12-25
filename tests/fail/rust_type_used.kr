@@ -1,0 +1,15 @@
+mod std;
+extern rust type Bag = Vec<i64>;
+extern rust fn bag() -> Bag { Vec::new() }
+struct Two { a: Bag, n: i64 }
+fn main() {
+    let b = bag();
+    println(b);
+    println(b == bag());
+    println(hash(b));
+    let c = b.clone();
+    let t = Two { a: bag(), n: 1 };
+    let u = t.clone();
+    spawn(|| { println(b.size()); });
+    let x = b as Py;
+}

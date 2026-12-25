@@ -113,6 +113,7 @@ fn collect_comments(src: &str) -> Vec<(usize, String)> {
                 '"' => in_str = !in_str,
                 '\\' if in_str => j += 1,
                 // `b'"'` starts no text.
+                'r' if !in_str && !(j > 0 && (bytes[j - 1].is_alphanumeric() || bytes[j - 1] == '_')) => j += crate::lexer::raw_text(&bytes[j..]).map_or(0, |(_, length)| length - 1),
                 'b' if !in_str => j += crate::lexer::byte_literal(&bytes[j..]).map_or(0, |(_, length)| length - 1),
                 '/' if !in_str && j + 1 < bytes.len() && bytes[j + 1] == '/' => {
                     out.push((i + 1, raw.chars().skip(j).collect::<String>().trim_end().to_string()));
@@ -614,6 +615,9 @@ impl Formatter {
         if f.refined_result {
             ret.push_str(&format!(" where {{ {} }}", self.expr(&f.ensures[0], 0)));
         }
+        if let Some(names) = f.foreign.as_ref().and_then(|x| x.borrows.as_ref()) {
+            ret.push_str(&if names.is_empty() { " borrows {}".to_string() } else { format!(" borrows {{ {} }}", names.join(", ")) });
+        }
         let from = self.token_at(f.span);
         let open = self.tokens[from..].iter().position(|t| t.tok == Tok::LParen).map_or(0, |i| from + i);
         let params = if !params.is_empty() && self.starts_line(open + 1) {
@@ -660,9 +664,6 @@ impl Formatter {
             if !f.decreases.is_empty() {
                 let all: Vec<String> = f.decreases.iter().map(|e| self.expr(e, 0)).collect();
                 self.line(&format!("decreases {{ {} }}", all.join(", ")));
-            }
-            if let Some(names) = f.foreign.as_ref().and_then(|x| x.borrows.as_ref()) {
-                self.line(&format!("borrows {{ {} }}", names.join(", ")).replace("{  }", "{}"));
             }
             if let Some(path) = elsewhere.as_ref().filter(|s| s.starts_with('=')) {
                 self.line(path);
@@ -1031,13 +1032,26 @@ impl Formatter {
         })
     }
 
+    /// `r"\d"` keeps its form.
+    fn raw_spelling(&self, span: Span, text: &str) -> Option<String> {
+        let first = self.source.get(span.line.checked_sub(1)?)?;
+        let rest: Vec<char> = first.chars().skip(span.col - 1).collect();
+        if rest.first() != Some(&'r') {
+            return None;
+        }
+        let more = self.source[span.line..].iter().flat_map(|l| std::iter::once('\n').chain(l.chars()));
+        let rest: Vec<char> = rest.into_iter().chain(more).collect();
+        let (found, length) = crate::lexer::raw_text(&rest)?;
+        (found == text).then(|| rest[..length].iter().collect())
+    }
+
     fn expr_prec(&mut self, e: &Expr) -> (u8, String) {
         match &e.kind {
             // Numbers keep the spelling they have in the source: 0xFF, 1_000.
             ExprKind::Int(n) => (13, self.spelling(e.span, &Tok::Int(*n as i128)).unwrap_or_else(|| n.to_string())),
             ExprKind::Big(n) => (13, self.spelling(e.span, &Tok::Int(*n as i128)).unwrap_or_else(|| n.to_string())),
             ExprKind::Float(x) => (13, self.spelling(e.span, &Tok::Float(*x)).unwrap_or_else(|| format!("{:?}", x))),
-            ExprKind::Str(s) => (13, format!("{:?}", s)),
+            ExprKind::Str(s) => (13, self.raw_spelling(e.span, s).unwrap_or_else(|| format!("{:?}", s))),
             ExprKind::Bool(b) => (13, b.to_string()),
             ExprKind::Var(n) => (13, n.clone()),
             ExprKind::Unary(op, inner) => {
@@ -1224,8 +1238,7 @@ fn written_fn(f: &FnDecl) -> (&Type, &Block) {
 
 /// Whether `f` has clauses other than `where`, which is part of its first line.
 fn has_clauses(f: &FnDecl) -> bool {
-    let borrows = f.foreign.as_ref().is_some_and(|x| x.borrows.is_some());
-    borrows || f.requires.len() > f.refined_params.len() || f.ensures.len() > usize::from(f.refined_result) || !f.decreases.is_empty()
+    f.requires.len() > f.refined_params.len() || f.ensures.len() > usize::from(f.refined_result) || !f.decreases.is_empty()
 }
 
 /// `fn(i64)`, not `fn(i64) -> ()`.

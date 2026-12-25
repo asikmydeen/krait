@@ -152,6 +152,10 @@ def main():
     Path("foreign.kr").write_text("mod std;\n" + rust + 'fn answer() -> i64 { 42 }\n'
                                   + 'fn test_foreign() { std::node::call("x", "", "[]"); }\n'
                                   + 'fn main() { println(positive(1)); }\n')
+    status, _, err = krait("build", "foreign.kr", "--lib")
+    expect("a library with JavaScript", (1, True), (status, "a library cannot use JavaScript, as `test_foreign` does: Node.js has to start before it" in err))
+    text = Path("foreign.kr").read_text().replace("std::node::", "std::py::")
+    Path("foreign.kr").write_text(text)
     expect("only the library exports need linking", 0, krait("build", "foreign.kr", "--lib", "--opt-level", "0")[0])
     Path("ordinary.kr").write_text('mod std;\nfn main() { println(42); }\n')
     expect("unused native imports at O0", 0, krait("build", "ordinary.kr", "--opt-level", "0")[0])

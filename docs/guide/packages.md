@@ -3,7 +3,7 @@
 What comes with Python and Node.js needs no installing. For the rest, in a project (`krait new demo`):
 
     krait install pypi numpy        krait install npm lodash
-    krait install rust 'libm@=0.2.15'
+    krait install rust regex
 
 ```krait
 mod std;
@@ -21,13 +21,14 @@ extern python fn user(text: str) -> Result<User, String> {
     return json.loads(text)             # Python, to the closing brace
 }
 extern js fn shout(s: str) -> String { return s.toUpperCase() + "!"; }
+extern rust fn words(s: str) -> Vec<String> { s.split(' ').map(str::to_string).collect() }
 
 fn main() -> Result<(), String> {
     let mut v: Vec<f64> = Vec::new();
     v.push(1.0);
     v.push(4.0);
     let mean: f64 = st.mean(&v);        // a type makes it a value of Krait
-    println(mean, path.join("a", "b"), shout("hi"));
+    println(mean, path.join("a", "b"), shout("hi"), words("a b").len());
     println(user("{\"name\": \"Ann\", \"age\": 41}")?.name);
 
     let d = python::dict(a = 1);        // builtins, and names of arguments
@@ -46,6 +47,7 @@ fn main() -> Result<(), String> {
 - `&v` lends a `Vec` of numbers to numpy without a copy, `&mut v` to write; `v` alone copies.
 - `js::Math.max(1, 2)`; `new Date(0)` is `js::Date.new(0)`; there are no `**`, `with`, `x[a:b]`.
 - `x.await` waits for a coroutine or a promise. `extern js async fn` gives a task.
-- Rust: `extern rust fn hypot(x: f64, y: f64) -> f64 = libm::hypot;`, for numbers and `bool`.
+- Rust: after `krait install rust regex`, `use rust::regex::Regex;`. All signatures are in
+  `.krait/rust/regex/mod.kr`. An `async fn` is called without `await`: its task waits.
 - Commit `interop/` without `node_modules`. `krait install` gets all of it again.
 - Only native code can do this, not `--interp`. More: `docs/INTEROP.md`.

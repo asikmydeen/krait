@@ -649,10 +649,13 @@ fn tokio(dir: &Path, shared: &Path, target: Option<&str>, id: &str, externs: &[S
     flags
 }
 
-/// The libraries of the system that rustc says an archive needs.
+/// The libraries of the system that rustc says an archive needs. Every program has those of
+/// C, and the linker of macOS warns when it is told twice.
 fn libraries(stderr: &str) -> Vec<String> {
     let libs = stderr.lines().find_map(|l| l.split_once("native-static-libs: "));
-    libs.map_or(Vec::new(), |(_, libs)| libs.split_whitespace().map(str::to_owned).collect())
+    let apple = |libs: &str| libs.contains("-lSystem");
+    let own = |l: &&str| !matches!(*l, "-lSystem" | "-lc" | "-lm");
+    libs.map_or(Vec::new(), |(_, libs)| libs.split_whitespace().filter(|l| !apple(libs) || own(l)).map(str::to_owned).collect())
 }
 
 /// The flags that link the functions in `glue`, and the archive with them. `root` is that of

@@ -33,6 +33,7 @@ Program + Checked
   |- codegen_c.rs  C11 for `build`, `run` and `test`, then the C compiler
   |                  fork.rs: --parallel recursion, gpu.rs: --gpu, export.rs: --lib, cache.rs: `run`
   |                  foreign.rs: objects of Python and JavaScript, and conversions
+  |- glue.rs       what rustc gets for `extern rust`: the code of the program, and what C calls
   `- audit.rs      reads the generated C for `audit`, `--no-traps` and `--allow-effects`
 ```
 
@@ -47,6 +48,8 @@ Program + Checked
 - `src/registry/` is `krait install` and its relatives. The front end only calls `registry::graph::of`,
   which reads `krait.toml`, `packages.lock` and `.krait/packages` and never the network.
 - `fmt` and `doc` parse a single file. `lsp` runs the whole front end.
+- `krait install rust` writes modules of Krait for crates (`src/packages/crates.rs`, from the JSON of
+  rustdoc) into `.krait/rust`, and has rustc look at every function in them.
 - Tasks, sockets, TLS, Python and JavaScript are C in `runtime/`, which a program gets when it uses
   them. Python and TLS are opened when the program runs. With JavaScript the program is an addon that
   `node` loads, and what the user starts is `runtime/launch.c`.
@@ -98,8 +101,9 @@ Program + Checked
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
 | Advice on names and syntax of other languages | `ELSEWHERE` and `syntax` in `suggest.rs`, with an example in `tests/names_test.py` |
 | What can be done with an object of Python or JavaScript, or a conversion | `check/foreign.rs`, `foreign.rs`, `runtime/python.c`, and `runtime/js.c` with `js_help.js`; syntax also in `raw.rs`, `loader.rs` and `fmt.rs`; SPEC "Python and JavaScript", INTEROP |
+| What can cross to Rust | `fits_rust` in `check/foreign.rs`, `src/glue.rs`, and `Take` and `Give` in `runtime/glue.rs`; what crates get of it in `packages/crates.rs`; SPEC "Rust", INTEROP |
 | What waits | `runtime/task.c` or a `krait_watch_wait` in `runtime/net.c`; `interp.rs` runs a task where it starts, and has to refuse what cannot end there; STDLIB |
-| Effect | `EFFECTS` and `effect_of` in `audit.rs`, by the start of the name in C (`krait_net_`, `krait_tls_`, `krait_py_`, `krait_js_`); CLI |
+| Effect | `EFFECTS` and `effect_of` in `audit.rs`, by the start of the name in C (`krait_net_`, `krait_tls_`, `krait_py_`, `krait_js_`, `krait_rust_`); CLI |
 | Kind of run-time error | The table with `E_RUNTIME_` in `codegen_c.rs`, `audit.rs`; SPEC section 22, `errors.md` |
 | Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`; STDLIB |
 | Function or method of `std` | STDLIB, and its topic in `docs/guide/` if agents will look for it |
@@ -310,7 +314,8 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
 | `runtime/task.c`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/native/task_order.kr`, `tests/native_fail/`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after |
 | `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |
-| `src/packages/` | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py` |
+| `src/glue.rs`, `runtime/glue.rs`, `runtime/rust.c` | the cases with `rust_` in `native`, `native_fail` and `fail`; `tests/rust_packages.py`; `tests/sanitize_check.sh`; `benchmarks/foreign/rust.kr` before and after |
+| `src/packages/` | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py`; for `crates.rs` also real crates: `KRAIT_DEBUG=1 krait install rust regex` says what rustc refuses |
 | `loader.rs`, `manifest.rs`, `toml.rs`, `src/registry/`, `src/packages/needs.rs` | `cargo test --release`; `tests/registry_test.py $K` (90 s, needs `git`, no network; without npm, Cargo and venv it leaves out `needs`) |
 | `suggest.rs`, `check/names.rs`, `check/open.rs`, `BUILTINS` | `tests/names_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |

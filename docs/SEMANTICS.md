@@ -11,7 +11,8 @@ backend, and `u64`, held as `uint64_t`), floats (`f32` as `float`, `f64` as `dou
 `f32` operation rounds to single precision), `bool`, `str` (an immutable
 `(pointer, length)` view), `String` (owned heap string), `CStr` (owned,
 NUL-terminated), `Ptr` (opaque C pointer), an `extern type` (a C pointer that Krait
-frees), `Py` and `Js` (a counted reference to an object of Python or JavaScript),
+frees), an `extern rust type` (a value that Rust owns, with a count of who holds it),
+`Py` and `Js` (a counted reference to an object of Python or JavaScript),
 `Buffer<T>` (heap array handle),
 fixed-size arrays `[T; N]`, tuples, structs, enums, closures, references
 (`&T`, `&mut T`, `dyn Trait` values), and the unit value `()`.
@@ -67,6 +68,8 @@ These are the only ways a checked program can fail at run time (exit status 2):
   natively);
 - an exception of Python or JavaScript that no `?` or `Result` type takes, or a value from
   there that does not fit its type;
+- a panic in Rust, or the use of a value of Rust that was given away or that something else
+  still refers to;
 - a wait while every other task waits as well (deadlock);
 - an unsupported operation (e.g. a pointer builtin in the interpreter).
 
@@ -171,7 +174,7 @@ Two implementations, required to agree:
   unions for enums and `dyn Trait`, pthreads for `spawn`, reference counting
   for heap values, and `_POSIX_C_SOURCE`-guarded POSIX calls.
 
-They agree on programs that the interpreter can run. It has no Python, no JavaScript and no C but a few
+They agree on programs that the interpreter can run. It has no Python, no JavaScript, no Rust and no C but a few
 functions of libm, and stops there. It runs each task to its end where it starts, which is one
 of the allowed orders; a program that prints in several tasks between waits can print in another order
 natively, and a wait for a task that starts later stops the interpreter.
@@ -186,7 +189,7 @@ reported as `proved` must also hold at run time on random inputs.
 ## 7. Trusted base
 
 The compiler itself, the C compiler, libc and the OS are trusted, as are the
-C declarations in `extern fn` bindings, and CPython and Node.js in programs that use them. See `docs/TRUST.md` for the full list
+C declarations in `extern fn` bindings, and CPython, Node.js, and rustc with the crates in programs that use them. See `docs/TRUST.md` for the full list
 and the known holes. In contrast, Rattle proves its compiler backend against a
 formal x86/Linux model in a proof assistant; Krait's assurance comes from
 static checks plus differential testing, not from a machine-checked proof.

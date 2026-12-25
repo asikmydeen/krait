@@ -361,6 +361,9 @@ Progress:
 - Python and JavaScript in the process: modules, objects, functions both ways, exceptions, coroutines and
   promises, and arrays that are lent without a copy; tests/native/python_*.kr and
   javascript_*.kr. They took the place of the functions `embed_*`. INTEROP.md has what is missing.
+- Rust in the process: crates as modules, which `krait install rust` writes and has rustc check, functions in
+  a `.kr` file, types that only Rust looks into, closures both ways, and futures that a task waits for;
+  tests/native/rust_*.kr and tests/rust_packages.py.
 - Web servers and clients with HTTPS and WebSockets (WEB.md), and a registry for packages
   (PACKAGES.md).
 - Interop beyond C: Rust (any C-ABI library) via staticlib linking - verified

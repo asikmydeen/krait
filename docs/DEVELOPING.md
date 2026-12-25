@@ -34,6 +34,7 @@ krait/
     codegen_c.rs        C11 backend, runtime, optimizations (memoize, parallel)
     foreign.rs          objects of other languages in C, and conversions from and to them
     raw.rs              where code of another language in a `.kr` file ends
+    glue.rs             the crate that rustc compiles for `extern rust`
     libc.rs             the functions of the C library: their headers and types
     fork.rs             recursion on several threads (`--parallel`)
     gpu.rs              recursion as a state machine for the GPU (`--gpu`)
@@ -41,8 +42,9 @@ krait/
     export.rs           shared library, C header and Python module (`--lib`)
     cache.rs            compiled programs kept for `krait run`
     cc.rs               finds the C compiler, or says what to install
-    packages/           npm, pip and Cargo installation, which Python and Node.js to use,
-                        and Rust wrappers
+    packages/           npm, pip and Cargo installation, which Python and Node.js to use;
+                        rust.rs: building with Cargo; crates.rs: modules for crates;
+                        needs.rs: what packages of Krait need of the three
     audit.rs            reads the generated C: where it may stop, what effects it has
     laws.rs laws/       named project laws (`krait laws`)
     agent.rs            queries and edits of typed functions (`krait agent`)
@@ -64,6 +66,7 @@ krait/
     net.c tls.c         sockets, files to send, signals; TLS with the OpenSSL of the system
     foreign.c           what Python and JavaScript have in common
     python.c            CPython, opened when it is first used
+    glue.rs rust.c      what Rust and Krait hand each other, on both sides
     js.c js_help.js     JavaScript, for a program that `node` loads as an addon
     launch.c            what the user starts of such a program
   tests/
@@ -75,7 +78,7 @@ krait/
     fail/               *.kr: must be rejected by the compiler, with the codes in codes.txt
     runtime_fail/       *.kr: must compile but fail at run time (exit 2)
     native/             *.kr + *.out: native-only programs (C libraries, pointers, Python,
-                        JavaScript, the order of tasks)
+                        JavaScript, Rust, the order of tasks)
     native_fail/        *.kr + *.out: native-only programs that stop with an error (exit 2)
     real_test.py        the programs of benchmarks/real, against references in Python
     libc_check.py       src/libc.rs against the headers of the system
@@ -84,6 +87,7 @@ krait/
     modules/            multi-file module test
     packages/           two-package path-dependency workspace
     *_packages.py       offline PyPI wheel, npm module and Cargo crate integration tests
+    crates/             the crates for that, a small tokio among them, and shop.kr, which uses them
     policies/           programs for what `check`, `contracts` and `audit` report
     library/            shared libraries, called from C and from Python
     recursion/ gpu/     recursion with `--parallel` and with `--gpu`, each with a fuzzer
@@ -396,6 +400,17 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
   `runtime/python.c` and `runtime/js.c`. `into_object` and `from_object` emit a function for each type
   that is converted. JavaScript gets the operations of an expression as one script, since each
   way to Node.js costs about 80 ns.
+- `src/glue.rs`: `generate` writes a crate root and a module for each `.kr` file with Rust in it, whose
+  first lines are those of the file, so that messages of rustc have the right ones. For each function
+  there is one with a C interface. It takes pointers to values of Krait, and `Take` and `Give` in
+  `runtime/glue.rs` convert them; that file has a type with the same layout for each kind of value. `For` says how long a
+  parameter has to live, `Handle` which values are gone. `wait` polls a future on the stack of the task.
+- `src/packages/crates.rs`: `Docs` reads the JSON of rustdoc and answers what a type is and has. `Gen`
+  writes the modules: `taken` and `given` are how a type crosses in each direction, as a type of Krait
+  and code around `$`. `look` in `rust.rs` compiles the result and leaves out what rustc refuses.
+- `src/packages/rust.rs`: `build` runs Cargo on the project with the generated crate root. Each set of
+  functions has a folder of its own in `interop/rust/target/krait`, which is only built again when
+  something in it has changed. `tokio` finds the library of tokio that the crates of the project use.
 - `src/raw.rs`: `length` finds the brace that closes code of another language. `give_bodies` in
   `loader.rs` puts the code of a file together, each piece at its own line, and gives an
   `extern python fn` a body that calls it.

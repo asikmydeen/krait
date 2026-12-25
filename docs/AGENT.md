@@ -49,8 +49,7 @@ about your logic. Audits, contracts and benchmarks are for when they are asked f
 ```krait
 mod std;
 use std::vec::Vec;
-use std::result::Maybe;
-use std::result::Result;
+use std::result::{Maybe, Result};
 
 const LIMIT: i64 = 1_000;                          // a number, `bool` or `str`
 
@@ -111,7 +110,7 @@ fn main() -> Result<(), String> {
 
 - `str` is a view (a literal, a parameter), `String` owns text. A `String` passes as a `str`;
   the other way is `str_from(s)`. There is no `&str`.
-- `Maybe { Yes(x), No }` is Rust's `Option`. There is no `unwrap`: use `match`, `if let` or `?`.
+- `Maybe { Yes(x), No }` is Rust's `Option`. `?` returns the `No` or `Err`.
 - `println` takes values, and shows a float with 6 decimals. To fill in a template:
   `format("{} is {}", [a, b])`, with `String`s.
 - Overflow, an index out of range and division by 0 stop the program, always. Whole numbers are
@@ -125,7 +124,7 @@ fn main() -> Result<(), String> {
 - None of these: `pub`, macros, attributes, lifetimes, `Self`, `usize`, `char`, slices,
   iterators, shadowing in a block, `mut` parameters, functions in functions, global variables.
 - `mod name;` loads `name.kr`. `mod std;` is only in the file with `main`, and each file has its
-  own `use` lines, with one name each.
+  own `use` lines. `r"\d+"` has no escapes.
 
 ## Library
 
@@ -166,8 +165,8 @@ whole numbers, `bool`, text, and tuples, structs and enums of these; `&p` for a 
     remove(key) -> bool         len() -> i64        keys() -> Vec<K>
     key_at(i: i64) -> K         value_at(i: i64) -> V
 
-`Maybe<T>` and `Result<T, E>`: `std::result::ok_or(m, error) -> Result<T, E>`,
-`std::result::map_err(r, f) -> Result<T, F>`, `std::result::is_yes(&m) -> bool`.
+`Maybe<T>` and `Result<T, E>`: `unwrap()`, or stops, `unwrap_or(x)` and `map(f)`. The first has
+`is_yes()`, `is_no()`, `ok_or(error)`, the second `is_ok()`, `is_err()`, `ok()`, `map_err(f)`.
 
 ## Rarely needed
 
@@ -176,5 +175,5 @@ whole numbers, `bool`, text, and tuples, structs and enums of these; `&p` for a 
 - `requires`, `ensures`, `where`, `forall`, and checks such as `--no-traps`: `krait guide contracts`.
 - `krait laws`, `krait agent` (edits functions) and `krait lock` explain themselves with `--help`.
   `krait proofs f.kr` shows what proofs rest on.
-- `use python::math;` and `use node::fs;` are used like modules: `krait guide packages`.
+- `use python::math;`, `use npm::lodash;`, `use rust::regex::Regex;`: `krait guide packages`.
 - `let t = async { f() }; t.await` waits for several things at once: `krait guide async`.

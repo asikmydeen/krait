@@ -1,0 +1,57 @@
+// What a call into Rust takes: the best of five rounds.
+//
+//   krait run benchmarks/foreign/rust.kr
+mod std;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+struct Point { x: f64, y: f64 }
+
+extern rust type Counter = std::cell::Cell<i64>;
+
+impl Counter {
+    extern rust fn new() -> Counter { std::cell::Cell::new(0) }
+    extern rust fn add(&self, by: i64) -> i64 { self.set(self.get() + by); self.get() }
+}
+
+// So that rustc does not see where it is called from.
+extern rust fn rs_add(a: i64, b: i64) -> i64 { std::hint::black_box(a) + b }
+extern rust fn rs_len(text: str) -> i64 { std::hint::black_box(text).len() as i64 }
+extern rust fn rs_text(n: i64) -> String { if n > 0 { "hello".to_string() } else { String::new() } }
+extern rust fn rs_point(p: Point) -> Point { Point { x: p.y, y: p.x } }
+extern rust fn rs_maybe(n: i64) -> Maybe<i64> { Some(n) }
+extern rust fn rs_result(n: i64) -> Result<i64, String> { Ok(n) }
+extern rust fn rs_sum(v: &Vec<f64>) -> f64 { v[0] + v[v.len() - 1] }
+extern rust fn rs_apply(f: fn(i64) -> i64, n: i64) -> i64 { let mut s = 0; for i in 0..n { s ^= f(i); } s }
+extern rust fn rs_ready(n: i64) -> i64 { std::future::ready(n).await }
+extern rust fn rs_words(n: i64) -> Vec<String> { (0..n).map(|i| i.to_string()).collect() }
+
+fn time(what: str, n: i64, work: fn(i64) -> i64) {
+    let mut best = 1e18;
+    let mut sum = 0;
+    for round in 0..5 {
+        let begun = monotonic_ms();
+        sum += work(n) & 1;
+        let took = (monotonic_ms() - begun) as f64 * 1e6 / n as f64;
+        if took < best { best = took; }
+    }
+    println(format("{} ns  {}", [float_to_str(best, 1), str_from(if sum < 9 { what } else { "" })]));
+}
+
+fn main() {
+    let n = 100_000_000;
+    time("Rust function (i64, i64) -> i64", n, |n: i64| -> i64 { let mut s = 0; for i in 0..n { s ^= rs_add(i, 1); } s });
+    time("Rust function (str) -> i64", n, |n: i64| -> i64 { let mut s = 0; for i in 0..n { s ^= rs_len("hello"); } s });
+    time("Rust function (i64) -> String", n / 10, |n: i64| -> i64 { let mut s = 0; for i in 0..n { s ^= len(rs_text(i + 1)); } s });
+    time("Rust function (struct) -> struct", n, |n: i64| -> i64 { let mut s = 0.0; for i in 0..n { s = rs_point(Point { x: 1.0, y: s }).x; } s as i64 });
+    time("Rust function (i64) -> Maybe<i64>", n, |n: i64| -> i64 { let mut s = 0; for i in 0..n { s ^= rs_maybe(i).unwrap(); } s });
+    time("Rust function (i64) -> Result<i64, String>", n, |n: i64| -> i64 { let mut s = 0; for i in 0..n { s ^= rs_result(i).unwrap_or(0); } s });
+    let c = Counter::new();
+    time("Rust method", n, |n: i64| -> i64 { let mut s = 0; for i in 0..n { s = c.add(1); } s });
+    time("Rust calls a closure of Krait", n, |n: i64| -> i64 { rs_apply(|i: i64| -> i64 { i + 1 }, n) });
+    time("Rust future that is ready", n / 10, |n: i64| -> i64 { let mut s = 0; for i in 0..n { s ^= rs_ready(i); } s });
+    let mut v: Vec<f64> = Vec::new();
+    for i in 0..1_000_000 { v.push(i as f64); }
+    time("lend a Vec<f64> with 1,000,000 numbers", n, |n: i64| -> i64 { let mut s = 0.0; for i in 0..n { s = rs_sum(&v); } s as i64 });
+    time("Vec<String> of 1,000,000 from Rust, per element", 1_000_000, |n: i64| -> i64 { rs_words(n).len() });
+}

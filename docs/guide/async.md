@@ -2,10 +2,8 @@
 
 ```krait
 mod std;
-use std::result::Maybe;
-use std::result::Result;
-use std::task::Channel;
-use std::task::attempt;
+use std::result::{Maybe, Result};
+use std::task::{attempt, Channel};
 use std::vec::Vec;
 
 async fn load(name: String, ms: i64) -> Result<String, String> {

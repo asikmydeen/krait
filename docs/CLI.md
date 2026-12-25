@@ -70,6 +70,9 @@ them when there is no such topic.
 or tarballs, wheels and Cargo library directories are resolved from the caller's directory.
 Use `./dir` or `../dir` for a local directory.
 
+`krait install rust` also writes a module of Krait for each crate, `.krait/rust/libm/mod.kr`, which
+`use rust::libm;` finds ([INTEROP.md](INTEROP.md#crates)).
+
 For a crate, `--features a,b` turns features on and `--no-default-features` turns the default
 ones off, as in `krait install rust tokio --features rt,net --no-default-features`. For anything else
 they are an error. `krait install rust serde` always adds the feature `derive`, with which
@@ -268,7 +271,8 @@ Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
 `E_UNPROVED_TRAP`, `E_MISSING_CONTRACT`, `E_EFFECT`, `E_LOAD`, `E_MONO`,
 `E_CHECK`, `E_CODEGEN`, `E_USAGE` (see [Flags](#flags)), and run-time codes `E_RUNTIME_TYPE`,
 `E_RUNTIME_BOUNDS`, `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_OVERFLOW`,
-`E_RUNTIME_CONTRACT`, `E_RUNTIME_STACK`, `E_RUNTIME_UNSUPPORTED`.
+`E_RUNTIME_CONTRACT`, `E_RUNTIME_STACK`, `E_RUNTIME_DEADLOCK`, `E_RUNTIME_PYTHON`,
+`E_RUNTIME_JAVASCRIPT`, `E_RUNTIME_RUST`, `E_RUNTIME_UNSUPPORTED`.
 
 ### `krait check --watch [<file.kr>] [--max-checks N] [--json]`
 

@@ -380,6 +380,10 @@ static void krait_task_tidy(krait_loop* l) {
     krait_task* t = l->ended;
     if (!t) return;
     l->ended = NULL;
+#ifdef KRAIT_NO_STACK_GUARD
+    /* The last functions on it have not returned, so their marks are still there. */
+    __asan_unpoison_memory_region(t->stack + KRAIT_TASK_GUARD, t->size);
+#endif
     if (t->size == KRAIT_TASK_STACK && l->spare_count < KRAIT_TASK_SPARE) {
         *(char**)(t->stack + KRAIT_TASK_GUARD + KRAIT_TASK_STACK - sizeof(char*)) = l->spare;
         l->spare = t->stack;
@@ -579,10 +583,6 @@ static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void
     if (stack) {
         l->spare = *(char**)(stack + KRAIT_TASK_GUARD + KRAIT_TASK_STACK - sizeof(char*));
         l->spare_count--;
-#ifdef KRAIT_NO_STACK_GUARD
-        /* The last functions on it have not returned, so their marks are still there. */
-        __asan_unpoison_memory_region(stack + KRAIT_TASK_GUARD, KRAIT_TASK_STACK);
-#endif
     } else {
         int flags = MAP_PRIVATE | MAP_ANON | MAP_NORESERVE;
 #ifdef MAP_STACK

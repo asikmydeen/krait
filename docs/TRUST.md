@@ -64,6 +64,11 @@ than a machine-checked proof, and it is the honest description.
   their types say no more than the call checks, which is every value that comes back. Their
   `ensures` is checked when the program runs. Python code can write to any memory, with `ctypes`
   for example. `krait audit` lists the effects `python` and `javascript`, not what happens behind them.
+- **Rust is as safe as rustc makes it**, plus the code between it and Krait: `runtime/glue.rs` is `unsafe`,
+  and reads and writes values of Krait with the layout that `codegen_c.rs` gives them. What a result
+  refers to has the lifetime `'static` for rustc, and the runtime keeps it: a value cannot be changed or given
+  away while something refers to it, which is checked when the program runs. Crates can have `unsafe` code of
+  their own. `krait audit` lists the functions that are used, with the effect `extern`.
 - **Tasks switch stacks** with a few lines of assembly for each kind of processor, in `runtime/task.c`. No
   task runs between two waits of another, and a value that a task borrows cannot end before it,
   which rests on the borrow checker. `std::task::attempt` leaves work behind with what it had in use.

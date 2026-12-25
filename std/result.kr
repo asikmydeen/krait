@@ -58,13 +58,12 @@ impl<T> Maybe<T> {
         !is_yes(self)
     }
 
-    /// The value, which has to be there.
-    fn unwrap(self) -> T
-    requires { is_yes(&self) }
-    {
+    /// The value, which has to be there. Without one the program stops at the call.
+    fn unwrap(self) -> T {
         match self {
             Maybe::Yes(v) => v,
             Maybe::No => {
+                assert(false, "`unwrap` found no value");
                 loop {}
             }
         }
@@ -101,13 +100,13 @@ impl<T, E> Result<T, E> {
         !is_ok(self)
     }
 
-    /// The value. There has to be one, and no error.
-    fn unwrap(self) -> T
-    requires { is_ok(&self) }
-    {
+    /// The value. There has to be one: with an error the program stops at the call, and says
+    /// what the error is.
+    fn unwrap(self) -> T {
         match self {
             Result::Ok(v) => v,
             Result::Err(_) => {
+                assert(false, "`unwrap` found an error");
                 loop {}
             }
         }

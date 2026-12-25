@@ -5,7 +5,7 @@
 //! that code generation left in is a place that can stop, whatever the reason it
 //! was left in. When something is not understood, it is reported.
 
-use crate::ast::{sites, Item, Program, Span, StructDecl};
+use crate::ast::{sites, Foreign, Item, Program, Source, Span, StructDecl};
 use crate::check::{ContractReport, ContractStatus};
 use crate::codegen_c::{c_name, mangle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -448,6 +448,8 @@ pub fn native_imports(program: &Program, c: &str, roots: &[String]) -> BTreeSet<
 pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
     // The functions declared with `extern fn`: the name in `c`, and that of the symbol.
     let mut externs: HashMap<String, String> = HashMap::new();
+    // What `extern rust fn` imports, by the name of its symbol.
+    let mut imports: HashMap<&str, String> = HashMap::new();
     // C name -> (Krait name, declaration).
     let mut known: HashMap<String, (String, Span)> = HashMap::new();
     let mut roots = Vec::new();
@@ -462,6 +464,9 @@ pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
                 externs.insert(crate::codegen_c::extern_name(&f.name), source);
             }
             Item::Fn(f) => {
+                if let (Some(symbol), Some(Foreign { source: Source::Path(path), .. })) = (&f.c_symbol, &f.foreign) {
+                    imports.insert(symbol, path.concat());
+                }
                 known.insert(c_name(&f.name), (f.name.clone(), f.span));
                 if !f.requires.is_empty() {
                     requires.insert(c_name(&f.name), f.requires.len());
@@ -587,7 +592,7 @@ pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
                         "python" => "CPython".to_string(),
                         "javascript" => "Node.js".to_string(),
                         "network" => if name.starts_with("krait_tls_") { "TLS" } else { "sockets" }.to_string(),
-                        _ if name.starts_with("krait_rust_") => "Rust".to_string(),
+                        _ if name.starts_with("krait_rust_") => imports.get(name.as_str()).map_or("Rust".to_string(), String::clone),
                         _ => name.clone(),
                     },
                     span: decl,

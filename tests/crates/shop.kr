@@ -1,0 +1,58 @@
+// Calls what `krait install rust` makes of the crates next to this file. `rust_packages.py`
+// puts it into a project with them.
+mod std;
+use rust::clock::{self, Clock};
+use rust::corner_shop as shop;
+use rust::corner_shop::tools;
+use rust::corner_shop::{Countdown, Item, Shop, Size};
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+fn texts() -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for s in "pear fig apple kiwi".split(" ") { v.push(s); }
+    v
+}
+
+fn use_the_shop() -> Result<i64, String> {
+    let mut s = Shop::new("corner");
+    s.add("pears", 5).add("figs", 2).add("pears", 1);
+    println(s.name(), s.to_string(), s.count("pears"), s.count("plums"), s.names().join("+"));
+    println(s.take("pears", 4)?, s.stock().get_or("pears", 0));
+    s.each(|what: str, n: u32| -> bool { println("each", what, n); what == "figs" && n > 2 });
+    println(s.first().unwrap().label());
+    let mut items = s.items();
+    items.push(Item { name: "nuts".to_string(), count: 7, size: Size::Large(3), tags: texts() });
+    println(items[1].name, items[1].count, items[2].size, items[2].size.twice(), Size::Small.price());
+    s.put_all(&items);
+    let same = s.clone();
+    println(s.eq(&same), s.eq(&Shop::default()), s.clone().with("tea").count("tea"));
+    let other = Shop::from_str("market a b a")?;
+    println(other.later(4), other.count("a"), other.close());
+    println(Shop::open("night")?.name(), Shop::open("").is_err());
+    // The error says what is behind it.
+    println(shop::read("/nowhere/at/all"));
+    s.take("plums", 1)
+}
+
+fn main() {
+    println(use_the_shop());
+    println(shop::MOST, shop::GREETING(), shop::parent("/a/b.txt"), shop::letters("héllo"), shop::longer(1.5), shop::half(21));
+    println(std::str::from_bytes(&shop::stars(3).unwrap()));
+    println(shop::apply(|x: i64| -> i64 { x * 3 }, 2), shop::biggest(texts()), shop::group(texts()).get_or(4, texts()).join("+"));
+    let mut n: Vec<i32> = Vec::new();
+    for x in [4, 2, 4] { n.push(x as i32); }
+    println(shop::unique(&n).len(), shop::checksum(&"ab".bytes())[1], shop::checksum("abc")[0]);
+    let mut c = Countdown::from(3);
+    println(c.next(), c.collect().len());
+    let i = tools::flip(tools::Item { _0: 4, _1: true });
+    println(tools::limit(9, 5), i._0, i._1);
+
+    // The crate `clock` needs a runtime, also where it does not wait.
+    let mut k = Clock::new();
+    println(k.tick(1), k.tick(1), k.ticks);
+    let start = monotonic_ms();
+    let a = async { clock::after(80) };
+    let b = async { clock::after(60) };
+    println(b.await, a.await, monotonic_ms() - start < 135);
+}

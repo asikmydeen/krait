@@ -114,6 +114,9 @@ krait install npm lodash@4
 fn camel(text: str) -> String { npm::lodash.camelCase(text) }
 ```
 
+A package that wraps a crate can use its module, `use rust::regex::Regex;`: `krait install` writes the module again
+in the project that gets the package.
+
 Give the package a description and a license, and publish it. In another project:
 
 ```

@@ -1,0 +1,18 @@
+corner corner with 2 std::result::Maybe<u32>::Yes(6) std::result::Maybe<u32>::No figs+pears
+2 2
+each figs 2
+figs: 2
+pears 2 rust::corner_shop::Size::Large(3) 6.000000 1.500000
+true false std::result::Maybe<u32>::Yes(1)
+market 4 std::result::Maybe<u32>::Yes(2) 2
+night true
+std::result::Result<String, String>::Err(cannot read: No such file or directory (os error 2))
+std::result::Result<i64, String>::Err(there is no plums)
+1000 welcome std::result::Maybe<String>::Yes(/a) std::result::Result<i64, String>::Ok(5) 3.000000 10
+std::result::Maybe<String>::Yes(***)
+18 std::result::Maybe<String>::Yes(pear) pear+kiwi
+2 2 96
+std::result::Maybe<u8>::Yes(2) 2
+5 -4 false
+1 2 2
+after 60 after 80 true

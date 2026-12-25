@@ -8,7 +8,8 @@ that code first, and one with "krait map NAME" must be a map for `krait compute`
 Blocks marked `fragment` (e.g. `guide: fragment`) are skipped: they are pieces that
 only make sense in context (a module file without its main, or vice versa).
 docs/SPEC.md is excluded on purpose: it is a syntax reference full of grammar
-fragments.
+fragments. Blocks that use crates (`rust::regex`) need the network: with --crates they are
+checked in a project that has them.
 
 The pages on calling C and on libraries are also followed: the C and Python in them
 runs with the Krait.
@@ -52,10 +53,10 @@ def read(doc):
 
 
 def krait(*args, **more):
-    return subprocess.run([BIN, *args], capture_output=True, text=True, timeout=120, **more)
+    return subprocess.run([BIN, *args], capture_output=True, text=True, timeout=900, **more)
 
 
-def snippets(tmp, failures):
+def snippets(tmp, failures, crates):
     """Every complete program compiles, or fails the way it should."""
     checked = 0
     for doc in DOCS + TOPICS:
@@ -64,6 +65,9 @@ def snippets(tmp, failures):
         blocks = re.findall(r"```krait(?: (proved)| error (\w+)| map (\w+))?\n(.*?)```", read(doc), re.S)
         for proved, code, name, block in blocks:
             if "fragment" in block:
+                continue
+            if re.search(r"^use rust::", block, re.M):
+                crates.append((doc, block))
                 continue
             path = os.path.join(tmp, "b%d.kr" % checked)
             with open(path, "w") as f:
@@ -79,6 +83,26 @@ def snippets(tmp, failures):
             elif r.returncode != 0:
                 failures.append((doc, (block.splitlines() or [""])[0], r.stderr.strip()))
     return checked
+
+
+def with_crates(tmp, blocks, failures):
+    """The same for programs with crates. Those that need no server print what the page says."""
+    app = os.path.join(tmp, "with-crates")
+    krait("new", app)
+    for spec in (["regex"], ["serde"], ["serde_json"], ["reqwest", "--features", "json"]):
+        r = krait("install", "rust", *spec, cwd=app)
+        if r.returncode != 0:
+            failures.append(("krait install rust", spec[0], r.stderr.strip()))
+    for i, (doc, block) in enumerate(blocks):
+        path = os.path.join(app, "src", "b%d.kr" % i)
+        with open(path, "w") as f:
+            f.write(block)
+        after = read(doc).split(block, 1)[1]
+        printed = re.match(r"```\n\n```text\n(.*?)```", after, re.S)
+        r = krait("run", path) if printed else krait("build", path, "-o", os.path.join(tmp, "b"))
+        if r.returncode != 0 or printed and r.stdout != printed.group(1):
+            failures.append((doc, block.splitlines()[1], (r.stderr or r.stdout).strip()))
+    return len(blocks)
 
 
 def sizes(failures):
@@ -133,7 +157,10 @@ def follow(tmp, failures):
 def main():
     failures = []
     with tempfile.TemporaryDirectory(prefix="krait-guide-") as tmp:
-        checked = snippets(tmp, failures)
+        crates = []
+        checked = snippets(tmp, failures, crates)
+        if "--crates" in sys.argv:
+            checked += with_crates(tmp, crates, failures)
         sizes(failures)
         if shutil.which(os.environ.get("CC", "cc")):
             follow(tmp, failures)

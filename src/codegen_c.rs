@@ -509,7 +509,26 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     let js = program.foreign && (called.contains("js.module") || called.contains("js.own") || format!("{:?}", program.items).contains("Foreign(Js)"));
     gen.has_tasks |= js;
     if js && gen.opts.library.is_some() {
-        return Err("a library cannot use JavaScript: Node.js has to start before it; leave that to a program".to_string());
+        // The first function of the program that leads there.
+        let mut users: HashSet<String> = ["js.module", "js.own"].map(str::to_string).into();
+        let functions: Vec<&FnDecl> = program.items.iter().filter_map(|i| if let Item::Fn(f) = i { Some(f) } else { None }).collect();
+        for _ in 0..functions.len() {
+            let before = users.len();
+            for f in &functions {
+                let mut calls = Vec::new();
+                collect_calls_block(&f.body, &mut calls);
+                if calls.iter().any(|c| users.contains(c)) {
+                    users.insert(f.name.clone());
+                }
+            }
+            if users.len() == before {
+                break;
+            }
+        }
+        let std = crate::loader::std_files();
+        let own = |f: &&&FnDecl| users.contains(&f.name) && !std.get(f.span.file as usize).copied().unwrap_or(false);
+        let who = functions.iter().find(own).map_or(String::new(), |f| format!(", as `{}` does", f.name));
+        return Err(format!("a library cannot use JavaScript{who}: Node.js has to start before it; leave that to a program"));
     }
     if gen.has_tasks && gen.opts.library.is_some() {
         return Err("a library cannot have tasks: `async` and connections need the thread for themselves; leave them to a program".to_string());
@@ -7092,7 +7111,9 @@ impl<'a> CGen<'a> {
         all.iter()
             .filter(|e| match &e.kind {
                 ExprKind::Var(n) if self.checked.moves.contains(&(**e as *const Expr as usize)) => {
-                    self.local_ty(n) == Some(Type::String) && once(n) && !self.kept.contains(n)
+                    // Whoever gets something like an open file is the only one to have it.
+                    let handed = |t: Type| t == Type::String || matches!(&t, Type::Named(n) if self.checked.opaque.contains_key(n));
+                    self.local_ty(n).is_some_and(handed) && once(n) && !self.kept.contains(n)
                 }
                 _ => false,
             } || matches!(e.kind, ExprKind::Var(_) | ExprKind::Field(..))

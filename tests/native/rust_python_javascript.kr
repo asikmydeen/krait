@@ -1,0 +1,39 @@
+// The three languages in one program, each calling the others through Krait.
+mod std;
+use std::result::Result;
+use std::vec::Vec;
+use node::path;
+use python::statistics;
+
+extern rust fn squares(n: i64) -> Vec<f64> { (0..n).map(|x| (x * x) as f64).collect() }
+extern rust fn each(v: &Vec<f64>, f: fn(f64) -> f64) -> Vec<f64> { v.iter().map(|x| f(*x)).collect() }
+
+extern rust fn pause(n: i64) -> i64 {
+    let mut left = n;
+    std::future::poll_fn(|cx| { if left == 0 { return std::task::Poll::Ready(()) } left -= 1; let w = cx.waker().clone(); std::thread::spawn(move || w.wake()); std::task::Poll::Pending }).await;
+    n
+}
+
+extern python async fn slow(n: i64) -> i64 {
+    import asyncio
+    await asyncio.sleep(0.02)
+    return n
+}
+
+extern js async fn later(n: i64) -> i64 { await new Promise(r => setTimeout(r, 10)); return n; }
+extern rust fn fails() -> i64 { panic!("in Rust") }
+
+fn main() {
+    let v = squares(5);
+    let mean: f64 = statistics.mean(v);
+    println(mean, path.join("a", "b"));
+    let more = each(&v, |x: f64| -> f64 { let y: f64 = js::Math.sqrt(x); let z: f64 = python::round(y + 0.4); z * 10.0 });
+    println(more[2], more[4]);
+    let a = slow(1);
+    let b = later(2);
+    let c = async { pause(3) };
+    println(a.await + b.await + c.await);
+    let e: Result<(), String> = std::task::attempt(|| { println(fails()); });
+    println(e);
+    println(pause(2));
+}

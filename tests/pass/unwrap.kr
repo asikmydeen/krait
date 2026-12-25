@@ -1,0 +1,32 @@
+// `unwrap` gives the value, or stops at the call and says what the error is.
+mod std;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+struct P { n: i64 }
+fn m(n: i64) -> Maybe<String> { if n > 0 { Maybe::Yes("v".to_string()) } else { Maybe::No } }
+fn r(n: i64) -> Result<P, str> { if n > 0 { Result::Ok(P { n: n }) } else { Result::Err("flat") } }
+fn k(n: i64) -> Result<Vec<i64>, i64> { if n > 0 { let mut v: Vec<i64> = Vec::new(); v.push(n); Result::Ok(v) } else { Result::Err(n) } }
+fn q(n: i64) -> Result<i64, P> { Result::Err(P { n: n }) }
+fn both<T>(a: Maybe<T>, b: Maybe<T>) -> (T, T) { (a.unwrap(), b.unwrap()) }
+
+/// Without the place, which has the path of this file.
+fn why(r: Result<(), String>) {
+    match r { Result::Ok(_) => println("fine"), Result::Err(e) => println(e.slice(0, e.find(" ("))) }
+}
+
+fn say(n: i64) -> i64 { println("say", n); n }
+
+fn main() {
+    println(m(1).unwrap(), r(2).unwrap().n, k(3).unwrap()[0], len(m(1).unwrap()), m(2).unwrap().upper());
+    let p = both(m(1), Maybe::Yes("w".to_string()));
+    println(p.0, p.1, say(1) + Maybe::Yes(2).unwrap() * say(3));
+    let x = m(4);
+    let y: String = x.unwrap();
+    println(y);
+    why(std::task::attempt(|| { m(0).unwrap(); }));
+    why(std::task::attempt(|| { println(r(0).unwrap().n); }));
+    why(std::task::attempt(|| { println(k(-7).unwrap()[0]); }));
+    why(std::task::attempt(|| { println(q(1).unwrap()); }));
+    let f = |n: i64| -> i64 { k(n).unwrap()[0] };
+    println(f(8));
+}

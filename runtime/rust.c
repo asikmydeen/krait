@@ -8,7 +8,11 @@ void krait_rust_disown(void* owners, void* value, void (*drop)(void*)) {
     if (KRAIT_RC_DEC(h)) { drop(value); krait_free(h); }
 }
 void krait_rust_print(const void* text, size_t len) { fwrite(text, 1, len, stdout); }
-static const char* krait_rust_text(const char* text, int64_t len) {
+/* The place of the declaration at `at` comes with every error, so there it is left out. */
+static const char* krait_rust_text(const char* text, int64_t len, int at) {
+    char place[600];
+    int64_t n = snprintf(place, sizeof place, " (%s:%d)", krait_files[krait_sites[at].file], krait_sites[at].line);
+    if (n < (int64_t)sizeof place && n < len && memcmp(text + len - n, place, (size_t)n) == 0) len -= n;
     char* message = (char*)malloc((size_t)len + 1);
     if (!message) krait_no_memory();
     for (int64_t i = 0; i < len; i++) message[i] = text[i] ? text[i] : ' ';
@@ -21,12 +25,14 @@ static int krait_rust_at(const char* name) {
 }
 /* A panic in the function `name`. */
 __attribute__((noreturn)) void krait_rust_fail(const char* name, const char* text, int64_t len) {
-    krait_fail("rust", name, krait_rust_text(text, len), krait_rust_at(name));
+    int at = krait_rust_at(name);
+    krait_fail("rust", name, krait_rust_text(text, len, at), at);
 }
 /* The same when nothing may go on, so `attempt` does not see it. */
 __attribute__((noreturn)) void krait_rust_stop(const char* name, const char* text, int64_t len) {
     KRAIT_IN_ORDER();
-    krait_report("rust", name, krait_rust_text(text, len), krait_rust_at(name));
+    int at = krait_rust_at(name);
+    krait_report("rust", name, krait_rust_text(text, len, at), at);
     KRAIT_EXIT(KRAIT_ERROR_EXIT);
     exit(KRAIT_ERROR_EXIT);
 }

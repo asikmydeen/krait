@@ -1,6 +1,3 @@
 6
 runtime error[E_RUNTIME_DIV_ZERO] (division by zero) in `main`: integer division by zero
   --> tests/native_fail/rust_callback.kr:6:39
-  |
-6 |     println(twice(|n: i64| -> i64 { 8 / n }));
-  |                                       ^

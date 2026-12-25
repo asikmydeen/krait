@@ -1,0 +1,8 @@
+// The error has the place of the call, and the text of the `Err`.
+mod std;
+use std::result::Result;
+fn load(name: str) -> Result<i64, String> { Result::Err(format("no file `{}`", [str_from(name)])) }
+fn main() {
+    println("before");
+    println(load("a.txt").unwrap());
+}

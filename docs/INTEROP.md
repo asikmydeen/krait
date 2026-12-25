@@ -7,9 +7,34 @@ interface, in its own process. It can also be a library for other languages.
 |---|---|---|
 | Python | `use python::numpy as np;`, `extern python fn` | [below](#python-and-javascript) |
 | JavaScript | `use npm::lodash;`, `use node::fs;`, `extern js fn` | [below](#python-and-javascript) |
-| Rust | `extern rust fn`, or an adapter with a C interface | [below](#rust-crates) |
+| Rust | `use rust::regex::Regex;`, `extern rust fn` | [below](#rust) |
 | C, and what has a C interface: C++, Zig, Swift, Go | `extern fn`, `--link`, `[link] libs` | [FFI.md](FFI.md) |
 | any program | `exec`, `std::py::run`, `std::node::run` | [below](#other-processes) |
+
+In one program, after `krait install rust regex`:
+
+```krait
+mod std;
+use node::path;
+use python::statistics;
+use rust::regex::Regex;
+use std::result::Result;
+use std::vec::Vec;
+
+fn main() -> Result<(), String> {
+    let mut counts: Vec<f64> = Vec::new();
+    for found in Regex::new(r"\d+")?.find_iter("3 pears, 10 figs, 5 plums") {      // Rust
+        counts.push(found.as_str().to_float());
+    }
+    let mean: f64 = statistics.mean(&counts);                                      // Python
+    println(mean, path.join("fruit", "mean.txt"));                                 // JavaScript
+    Result::Ok(())
+}
+```
+
+```text
+6.000000 fruit/mean.txt
+```
 
 All but the last row need native code, which `krait run`, `krait build` and `krait test` give.
 The interpreter (`krait run --interp`) stops with an error at the first such call.
@@ -485,78 +510,261 @@ There are `run_file(path)` and `shell_quote(text)` as well.
 - One file with the program, its Python and its packages.
 - Windows.
 
-## Rust crates
+## Rust
 
-Install the crate in a project, and declare the function with its path:
+Crates of crates.io are used like modules, and a program can have functions of its own in Rust.
+Rust is compiled into the program: a call costs as little as one of Krait, and nothing has to be
+there when the program runs.
+
+### Crates
 
 ```sh
-krait install rust 'libm@=0.2.15'
+krait new demo
+cd demo
+krait install rust regex
+krait install rust serde_json
+krait install rust reqwest --features json      # with features of the crate
 ```
 
 ```krait
-extern rust fn hypotenuse(x: f64, y: f64) -> f64 = libm::hypot;
+mod std;
+use rust::regex::Regex;
+use std::result::Result;
 
-fn main() {
-    println(hypotenuse(3.0, 4.0));
+fn main() -> Result<(), String> {
+    let dates = Regex::new(r"(\d{4})-(\d\d)-(\d\d)")?;
+    let text = "Founded on 2024-02-29, closed on 2025-12-31.";
+    for m in dates.find_iter(text) {
+        println(m.start(), m.as_str());
+    }
+    println(dates.replace_all(text, "$3.$2.$1"));
+    Result::Ok(())
 }
 ```
 
 ```text
-5.000000
+11 2024-02-29
+33 2025-12-31
+Founded on 29.02.2024, closed on 31.12.2025.
 ```
 
-| Source | Project files to commit | Native build and runtime |
-|---|---|---|
-| Cargo | `interop/rust/Cargo.toml`, `Cargo.lock`, `krait.rs`, `src/lib.rs` under the same directory, and local crate sources | Cargo builds a static library containing the generated wrappers and any adapters you wrote. The C linker uses the archive and the native libraries reported by rustc. |
+`krait install rust` reads the documentation of a crate, and writes a module of Krait for it: its
+functions, types, methods and constants with the types they have here, and with their comments. The
+file is `.krait/rust/regex/mod.kr`. It is the place to look up a signature, and at its end is what
+has no counterpart, with the reason.
 
-`krait install rust` restores the saved dependencies. Cargo fetches the locked graph, and the
-subsequent native build uses Cargo's frozen mode.
+| In Rust | In Krait |
+|---|---|
+| `&str`, `String`, `impl AsRef<str>`, `impl Into<String>`, `&Path`, `char` | `str` as a parameter, `String` as a result |
+| `i8` to `u64`, `f32`, `f64`, `bool` | the same |
+| `usize`, `isize`, `i128`, `u128` | `i64`; a number that does not fit is a run-time error |
+| `Option<T>` | `Maybe<T>` |
+| `Result<T, E>` | `Result<T, String>`: what the error says, and what led to it |
+| `Vec<T>`, `&[T]`, `VecDeque<T>`, and iterators | `Vec<T>`, or `&Vec<T>` as a parameter |
+| `HashMap`, `BTreeMap`; `HashSet`, `BTreeSet` | `Map`; `Set` |
+| `&[u8]`, `Bytes` | `&Vec<u8>`; a text is lent as its bytes without a copy |
+| `Duration` | `f64`, in seconds |
+| `impl Read` | a `str` with all of the input |
+| `impl Write`, `&mut Vec<u8>` | nothing; the function returns the `Vec<u8>` that was written |
+| `impl Fn(A) -> B`, `FnMut`, `FnOnce` | `fn(A) -> B` |
+| a struct with public fields alone, an enum with values that cross | a struct, an enum |
+| any other type | a type that only Rust looks into, with its methods |
+| `fn f<T: Serialize>(x: &T)` | `fn f<T>(x: &T)`; rustc says whether a type fits |
+| `async fn` | a function that [waits](#waiting) |
 
-The generated Cargo manifest uses `interop/rust/krait.rs` as its library
-entry. Keep that entry when adding features or dependencies to the manifest.
-It includes your project adapters from `src/lib.rs` and the wrappers for the
-Rust functions the Krait program calls.
+- A `&mut self -> &mut Self` method gives the same value again, so that calls can be chained.
+- A function that finds things by a text or by a number is there twice, as `get(key: str)` and
+  `get_at(i: i64)`.
+- When rustc refuses a function of a module, the module leaves it out. What is there compiles, but
+  for functions with type parameters: those are compiled where they are used.
+- Types of other crates that a crate shows are in its module, such as `rust::reqwest::Url`.
 
-- Rust bindings take fixed-width numbers and booleans, and may return any
-  of those or unit. Rust checks the named function and its types during the
-  native build. Rust's native ABI is unstable, and a generic function needs
-  a concrete instantiation. Compiling the wrapper alongside the dependency
-  lets rustc select that instantiation while C sees a fixed signature. Krait
-  accepts ordinary Cargo libraries and can rebuild `staticlib` and `cdylib`
-  crates from source. For a crate that ships only a Rust `dylib`, its Cargo
-  library target must also provide an `rlib` before Krait can link it.
-  A library with Rust-specific types, ownership, callbacks or
-  error types can expose a project-owned `extern "C"` function in
-  `interop/rust/src/lib.rs`. Declare it with `extern fn` in Krait. Catch
-  panics in the Rust adapter when a call must recover from one.
-
-For example, an adapter can use a crate's own types internally and expose a
-single boolean to Krait. After `krait install rust chrono@0.4`, add this to
-`interop/rust/src/lib.rs`.
-
-```rust
-#[unsafe(no_mangle)]
-pub extern "C" fn valid_date(year: i32, month: u32, day: u32) -> bool {
-    chrono::NaiveDate::from_ymd_opt(year, month, day).is_some()
-}
-```
+With [serde](https://serde.rs), structs and enums of Krait are read and written as those of Rust are:
 
 ```krait
-extern fn valid_date(year: i32, month: u32, day: u32) -> bool;
+mod std;
+use rust::serde_json;
+use std::result::Result;
+use std::vec::Vec;
 
-fn main() {
-    println(valid_date(2024, 2, 29), valid_date(2025, 2, 29));
+struct Track { title: String, seconds: i64, tags: Vec<String> }
+
+fn main() -> Result<(), String> {
+    let t: Track = serde_json::from_str("{\"title\": \"Blue\", \"seconds\": 185, \"tags\": [\"slow\"]}")?;
+    println(t.title, t.seconds, t.tags[0]);
+    println(serde_json::to_string(&t)?);
+    Result::Ok(())
 }
 ```
 
-Rust needs Cargo, rustc and any native prerequisites of the selected crate. Cargo may run build
-scripts, with the permissions of the developer or CI job. Keep `interop/rust/target/` out of source
-control. Rust code is linked into the executable, and crates may add shared system dependencies of
-their own. Cargo validates Rust bindings at link preparation time.
+```text
+Blue 185 slow
+{"title":"Blue","seconds":185,"tags":["slow"]}
+```
 
-## Rust libraries (C ABI, native)
+This needs `krait install rust serde` too, which turns on the feature `derive`.
 
-A crate that already exports C symbols can be installed directly. From a
+### Functions in Rust
+
+What a module lacks, or what is simpler to say in Rust, goes into the program itself. This needs
+`rustc`, and a project only when it uses crates.
+
+```krait
+mod std;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+extern rust {
+    use std::collections::BTreeMap;
+}
+
+extern rust type Index = BTreeMap<String, Vec<i64>>;
+
+impl Index {
+    extern rust fn new() -> Index { BTreeMap::new() }
+    extern rust fn add(&mut self, word: str, line: i64) { self.entry(word.to_string()).or_default().push(line); }
+    extern rust fn lines(&self, word: str) -> Maybe<Vec<i64>> { self.get(word).cloned() }
+    extern rust fn each(&self, f: fn(str, i64)) { for (word, lines) in self { f(word, lines.len() as i64) } }
+}
+
+struct Span { from: i64, to: i64 }
+
+extern rust fn parse(text: str) -> Result<Span, String> {
+    let (a, b) = text.split_once("..").ok_or("no `..` in it")?;
+    Ok(Span { from: a.trim().parse()?, to: b.trim().parse()? })
+}
+
+fn main() {
+    let mut index = Index::new();
+    index.add("tea", 3);
+    index.add("tea", 8);
+    index.add("milk", 5);
+    println(index.lines("tea").unwrap().len(), index.lines("salt").is_no());
+    index.each(|word: str, n: i64| { println(word, n); });
+
+    println(parse("2 .. 40").unwrap().to);
+    println(parse("2 .. x").map(|s: Span| -> i64 { s.to }));
+}
+```
+
+```text
+2 true
+milk 1
+tea 2
+40
+std::result::Result<i64, String>::Err(invalid digit found in string)
+```
+
+| Declaration | Meaning |
+|---|---|
+| `extern rust { .. }` | code for this file: `use`, helpers, types |
+| `extern rust fn f(x: f64) -> f64 = libm::sqrt;` | a function that Rust has, by its path |
+| `extern rust fn f(x: str) -> String { .. }` | a function with its body in Rust |
+| `extern rust fn f<T>(x: &T) -> String { .. }` | one with type parameters; rustc compiles it for each type it is used with, so its body needs no bounds |
+| `extern rust type Index = BTreeMap<String, i64>;` | a type that Krait keeps and lends, and does not look into. `impl` gives it methods |
+| `extern rust struct P = geo::Point { x: f64, y: f64 }` | a struct that both know: all of its fields, with their types in Krait. `extern rust enum` is the same for an enum |
+
+In a body, the parameters have the types of the first table: a `str` is a `&str`, a `&Vec<f64>` a `&Vec<f64>`, a
+struct of Krait a struct with the same name. `?` turns any error with a text into the `String` of a
+`Result<_, String>`. `println!` prints in order with what Krait prints. An error of rustc has the line
+of the `.kr` file.
+
+### Who owns a value
+
+As in Krait, a value without `&` is given away, and `&` lends it for the call. A `Vec` of numbers, a text or
+a struct of numbers is lent without a copy. Other values are converted, which takes some nanoseconds for each part.
+
+- What Rust returns can refer to what it was lent, as the matches of a `Regex` refer to the text. Krait keeps that
+  as long as it is needed: give the type a lifetime, `extern rust type Found = regex::Match<'static>;`. A function
+  whose result refers to some of its parameters only says so with `borrows { text }` after its result.
+- A copy of a value that only Rust looks into, such as one read from a `Vec`, is the same value. When it has been
+  given away, the other one is gone as well, and its use is a run-time error. A type with a `clone` in Rust can have
+  the method here too: `extern rust fn clone(&self) -> Index { Clone::clone(self) }`.
+- Such a value stays on the thread that made it.
+- A value that a function of Krait gets from Rust as a parameter `&T` is there for that call alone.
+
+### Waiting
+
+A function of Rust that is `async` is called like any other. The task that calls it waits, and others go on, as
+with `sleep_ms`:
+
+```krait
+mod std;
+use rust::reqwest::Client;
+use std::result::Result;
+
+fn size(client: Client, url: str) -> Result<i64, String> {
+    let page = client.get(url).send()?.text()?;
+    Result::Ok(page.len())
+}
+
+fn main() -> Result<(), String> {
+    let client = Client::new();
+    let (one, two) = (client.clone(), client);
+    let a = async { size(one, "https://www.rust-lang.org/") };
+    let b = async { size(two, "https://docs.rs/") };
+    println(a.await? + b.await?);              // both at the same time
+    Result::Ok(())
+}
+```
+
+- In a function of the program, `.await` in the body makes it wait. `extern rust async fn` starts a task and gives a
+  `Task<T>`, as an `async fn` of Krait does.
+- Crates that need [tokio](https://tokio.rs) find its runtime, which `krait` starts with the first call that can need it.
+  The features of tokio are those that the crates ask for. For more, `krait install rust tokio --features full`.
+- A future runs on the thread of its task, so it does not have to be `Send`. What it spawns runs on the threads of the
+  runtime, and has to be.
+- When a task has to stop, because the one whose variables it uses has failed, its future is dropped.
+
+### Errors
+
+A panic is a run-time error, `E_RUNTIME_RUST`, with the text and the place of the panic. `std::task::attempt` catches it
+like others. An `Err` that a function of Krait returns to a crate which has no error type for it goes past the crate, to
+the `Result` of the call. An error of Krait in such a function ends the program at its own place.
+
+### Building
+
+- The first build of a project compiles its crates, which can take minutes. After that a change of the program
+  compiles its own functions in Rust again, in about a second, and `krait run` of a program that did not change starts at once.
+- Commit `interop/rust/Cargo.toml` and `Cargo.lock`, with `krait.rs` and `src/lib.rs` next to them. `krait install` gets
+  the crates again, and writes the modules. Leave `.krait/` and `interop/rust/target/` out.
+- A crate can run code of its own while it is built, with your permissions, and needs what it says, such as CMake.
+- `krait audit` reports the effect `extern` for each function that is used, with its path. It does not look into it.
+- Cargo compiles crates for another system with `krait build --target`, if rustup has that target.
+- `extern "C"` functions in `interop/rust/src/lib.rs` are linked too, and `extern fn` declares them.
+
+### What a call to Rust costs
+
+Nanoseconds for one operation, the best of five rounds on the machine [above](#what-a-call-costs):
+
+| Operation | ns |
+|---|---|
+| call `f(i64, i64) -> i64` | 0.5 |
+| call `f(str) -> i64` | 3.7 |
+| call `f(i64) -> String` | 28 |
+| call `f(Point) -> Point`, a struct of two floats | 4.5 |
+| call `f(i64) -> Maybe<i64>`, or `-> Result<i64, String>` | 0.5, 0.7 |
+| method of a value that only Rust looks into | 2.0 |
+| Rust calls a closure of Krait | 0.7 |
+| wait for a future that is ready | 20 |
+| lend a `Vec<f64>`, of any length | 1.7 |
+| each text of a `Vec<String>` that Rust returns | 28 |
+
+```sh
+krait run benchmarks/foreign/rust.kr
+```
+
+### Not covered in Rust
+
+- Traits: a type of Krait cannot implement one of a crate.
+- Closures that a crate calls from another thread, as those for `rayon` and many web servers are.
+- A stream or an iterator that never ends, as a value: ask for one item at a time in a function of your own.
+- `unsafe` functions, unions, constants as parameters, and macros. Call them in a function of your own.
+- The interpreter, and Windows.
+
+## Libraries with a C interface
+
+A crate that already exports C symbols can be installed as well. From a
 Krait project, `krait install rust ../path/to/krait/examples/rustlib` installs
 the repository's static-library example. Its existing `extern fn` declarations
 work with `krait run` and `krait build` without manual link flags. Cargo builds
@@ -694,6 +902,8 @@ files through its caller's memory.
 | Errors with their places | `tests/native_fail/`, `tests/fail/python_*.kr`, `tests/fail/javascript_*.kr` |
 | C interface, callbacks, `krait bind` | `tests/pass/ffi.kr`, `tests/pass/cstr.kr`, `tests/native/sqlite3.kr`, `tests/native/sqlite_cb.kr`, `tests/native/cstruct.kr` |
 | Libraries for C and Python | `tests/library/` |
+| Rust: values, types, closures, type parameters, waiting | `tests/native/rust_*.kr`, `tests/native_fail/rust_*.kr`, `tests/fail/rust_*.kr` |
+| Modules of crates, tokio | `tests/rust_packages.py`, with the crates in `tests/crates/` |
 | Rust static library | `tests/native/rustlib.kr` (built from `examples/rustlib`) |
 | Installing packages, and calls to them | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py`, with packages made by the tests |
 | Other processes | `tests/pass/interop_py.kr`, `tests/pass/interop_node.kr` |

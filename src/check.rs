@@ -1363,9 +1363,9 @@ impl<'a> FnCtx<'a> {
                         }
                     }
                     for (x, t) in [(l, &lt), (r, &rt)] {
-                        let hint = if self.holds_opaque(t) { Some("; only C knows what is in it") } else { self.holds_storage(t).then_some("; compare the lengths, and the elements in a loop") };
+                        let hint = if self.holds_opaque(t) { Some(format!("; only {} knows what is in it", self.who_knows(t))) } else { self.holds_storage(t).then(|| "; compare the lengths, and the elements in a loop".to_string()) };
                         if hint.is_some() || !is_comparable(t) {
-                            self.err(x.span, format!("cannot compare values of type `{}`{}", t, hint.unwrap_or("")));
+                            self.err(x.span, format!("cannot compare values of type `{}`{}", t, hint.unwrap_or_default()));
                             break;
                         }
                     }
@@ -2484,8 +2484,9 @@ impl<'a> FnCtx<'a> {
                 self.err(span, format!("`clone` expects 0 argument(s), found {}", args.len()));
             }
             if self.has_single_owner(&bt) {
-                let how = "lend it with `&`, or say in its `extern type` which C function adds an owner, `clone: NAME`";
-                self.err(span, format!("`{}` cannot be cloned: only C knows what is in it; {}", bt, how));
+                let who = self.who_knows(&bt);
+                let how = if who == "C" { "lend it with `&`, or say in its `extern type` which C function adds an owner, `clone: NAME`".to_string() } else if matches!(&bt, Type::Named(n) if self.checked.opaque.contains_key(n)) { format!("lend it with `&`, or give it the method: `extern rust fn clone(&self) -> {bt} {{ Clone::clone(self) }}`") } else { "lend it with `&`, or make a new one from its parts".to_string() };
+                self.err(span, format!("`{}` cannot be cloned: only {} knows what is in it; {}", bt, who, how));
                 // As it is, so that the error is there again when other methods have changed.
                 return bt;
             } else if type_contains(&bt, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::App(..) | Type::Fn(..) | Type::Dyn(_))) {
@@ -2515,6 +2516,12 @@ impl<'a> FnCtx<'a> {
             return Type::Never;
         }
         let fn_name = format!("{}::{}", type_name, method);
+        if let (true, Type::App(of, _)) = (method == "unwrap" && args.is_empty(), &unnamed(&bt, self.registry)) {
+            // Written out, so that an error has the place of the call: see `apply_unwrap`.
+            if is_std_enum(of, "Maybe") || is_std_enum(of, "Result") {
+                self.record(span, vec![unnamed(&bt, self.registry)]);
+            }
+        }
         let sig = match self.checked.fns.get(&fn_name).cloned() {
             Some(s) => s,
             None => {
