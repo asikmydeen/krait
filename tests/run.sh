@@ -342,6 +342,17 @@ if ! python3 -B tests/cli_test.py "$BIN" >"$TMP/w.log" 2>&1; then
     fail=$((fail + 1))
 fi
 
+# Packages: registries in folders and in git repositories, versions, the lock, publishing.
+# It needs no network.
+total=$((total + 1))
+if ! command -v git >/dev/null 2>&1; then
+    skipped+=("packages (git)")
+elif ! python3 -B tests/registry_test.py "$BIN" >"$TMP/w.log" 2>&1; then
+    echo "FAIL (packages)"
+    sed 's/^/    /' "$TMP/w.log"
+    fail=$((fail + 1))
+fi
+
 # What a wrong name, a template in `println` and uses that disagree are answered with.
 total=$((total + 1))
 if ! python3 -B tests/names_test.py "$BIN" >"$TMP/w.log" 2>&1; then

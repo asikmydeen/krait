@@ -21,7 +21,8 @@ pub struct Build<'a> {
     pub links: Vec<String>,
 }
 
-fn root() -> Option<PathBuf> {
+/// Where everything that Krait keeps between runs is.
+pub fn root() -> Option<PathBuf> {
     let var = |n: &str| std::env::var_os(n).filter(|v| !v.is_empty()).map(PathBuf::from);
     if let Some(dir) = var("KRAIT_CACHE") {
         return Some(dir);
@@ -29,8 +30,19 @@ fn root() -> Option<PathBuf> {
     if let Some(dir) = var("XDG_CACHE_HOME") {
         return Some(dir.join("krait"));
     }
+    if cfg!(windows) {
+        return var("LOCALAPPDATA").map(|dir| dir.join("krait").join("cache"));
+    }
     let home = var("HOME")?;
     Some(if cfg!(target_os = "macos") { home.join("Library/Caches/krait") } else { home.join(".cache/krait") })
+}
+
+pub fn private_dir(path: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(path)
 }
 
 fn modified(path: &Path) -> SystemTime {

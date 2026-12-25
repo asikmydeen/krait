@@ -1,7 +1,6 @@
 # Using existing libraries from Krait
 
-Krait has no package registry and no C header parser dependency: it talks to C
-directly. Any library with a C ABI can be called by declaring the functions you
+Krait talks to C directly, without a C header parser as a dependency. Any library with a C ABI can be called by declaring the functions you
 need with `extern fn`, describing the types that cross the boundary, and
 linking the library. The compiler emits ordinary C calls, so the platform's
 linker and normal library resolution apply.
@@ -91,7 +90,7 @@ Three equivalent ways to add `-l<lib>`:
 
 1. `krait build file.kr --link sqlite3 --link m` (repeatable),
 2. `[link] libs = "sqlite3 m"` in the nearest `krait.toml`,
-3. `[dependencies]` path packages whose own code uses externs.
+3. `[link] libs` in the `krait.toml` of a package that the program loads.
 
 Extra compiler flags go through `--cc-flags "-L/opt/lib -I/opt/include"`. The
 `CC` environment variable names another C compiler; it takes no flags.

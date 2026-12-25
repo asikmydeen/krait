@@ -15,6 +15,11 @@ const PYPI: &str = "interop/python/requirements.txt";
 const CARGO: &str = "interop/rust/Cargo.toml";
 const MANAGERS: [(&str, &str); 3] = [("npm", NPM), ("pypi", PYPI), ("rust", CARGO)];
 
+/// Whether `krait install NAME` is about the packages of another language.
+pub fn is_source(name: &str) -> bool {
+    matches!(name, "node" | "nodejs" | "npm" | "python" | "python-pypi" | "pypi" | "cargo" | "rust")
+}
+
 pub const HELP: &str = "krait install [npm|pypi|rust [PACKAGE]]
   krait install npm lodash@4.17.21
   krait install pypi 'packaging==24.2'
@@ -47,7 +52,7 @@ pub fn install(args: &[String]) -> Result<(), String> {
         [manager] => (Some(manager.as_str()), None),
         [manager, spec] if !spec.trim().is_empty() && !spec.starts_with('-') && !spec.contains(['\n','\r','\0']) =>
             (Some(manager.as_str()), Some(spec.as_str())),
-        _ => return Err(format!("expected {usage}")),
+        _ => return Err(format!("expected `{usage}`; install one package per command")),
     };
     let root = root(Path::new("."))?;
     let managers: Vec<&str> = match manager {

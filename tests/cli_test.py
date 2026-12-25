@@ -99,7 +99,8 @@ def package():
     status, _, err = krait("run")
     expect("a dependency that is not there", (1, True), (status, "krait.toml says it is in" in err and "nowhere`, where there is no `src/lib.kr`" in err))
     depend('lib = { version = "1" }')
-    expect("a dependency without a path", (1, "", 'error: krait.toml:5: `lib` has no path, and there is no registry; write `lib = "../lib"`\n'), krait("run"))
+    status, out, err = krait("run")
+    expect("a dependency that is not installed", (1, "", "error[E_LOAD]: `lib` is not installed; run `krait install`"), (status, out, err.split("\n")[0]))
     os.chdir("..")
 
 
@@ -125,8 +126,8 @@ def main():
     refused(["doc", f, "-o", "x"], "unknown flag `-o`; did you mean `--out`?")
     refused(["fmt", f, "--check"], "unknown flag `--check`; `krait fmt` takes --write")
     refused(["new", "--bare"], "unknown flag `--bare`; `krait new` takes none")
-    refused(["install", "other", "lib"], "unknown package source `other`; use npm, pypi or rust")
-    refused(["install", "npm", "--global"], "unknown flag `--global`; `krait install` takes none")
+    refused(["install", "other", "lib"], "there is no `krait.toml` in this folder or above it; `krait new DIR` makes a package")
+    refused(["install", "npm", "--global"], "unknown flag `--global`; `krait install` takes --offline")
     refused(["install", "rust", "one", "two"], "expected `krait install [npm|pypi|rust [PACKAGE]]`; install one package per command")
     expect("package usage", True, "krait guide packages" in krait("install", "--help")[1])
     expect("help install", krait("install", "--help"), krait("help", "install"))
@@ -205,7 +206,8 @@ def main():
 
     # The usage text and the table of flags are the same, so neither can forget one.
     _, usage, _ = krait("help")
-    for command in ("run", "test", "build", "check", "audit", "contracts", "proofs", "fmt", "doc", "bind", "lsp"):
+    for command in ("run", "test", "build", "check", "audit", "contracts", "proofs", "fmt", "doc", "bind", "lsp",
+                    "install", "remove", "update", "search", "publish"):
         lines = re.findall(rf"^  krait {command}\b.*(?:\n {{10,}}.*)*", usage, re.M)
         _, _, err = krait(command, f, "--zzzzzz")
         if command in ("run", "test"):

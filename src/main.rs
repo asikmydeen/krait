@@ -12,7 +12,7 @@ mod logic;
 mod lock;
 mod audit;
 mod bind;
-#[cfg(unix)]
+#[cfg_attr(not(unix), allow(dead_code))]
 mod cache;
 mod cc;
 mod check;
@@ -34,9 +34,11 @@ mod parser;
 mod packages;
 mod proof;
 mod range;
+mod registry;
 mod share;
 mod sugar;
 mod suggest;
+mod toml;
 mod interp;
 
 
@@ -60,7 +62,14 @@ usage:
   krait lock [FILE] [--verify]            record or verify offline build inputs
   krait version                           print the version
   krait new <dir>                       create a package (krait.toml + src/main.kr)
-  krait install [npm|pypi|rust [PACKAGE]]   install a foreign package or restore saved dependencies
+  krait install [<package>...] [--offline]   install what krait.toml asks for, or add
+                    router, router@1.2, ../folder or https://host/x.git#tag to it
+  krait install npm|pypi|rust [<package>]   the same for packages of JavaScript, Python or Rust
+  krait remove <package>... [--offline]      take a package out of krait.toml
+  krait update [<package>...] [--offline]    take the newest versions that krait.toml allows
+  krait search [<text>] [--json] [--offline]   list the packages in the registry
+  krait publish [--dry-run] [--registry <location>] [--offline]
+                    add this package to a registry: a folder or a git repository
   krait run [<file.kr>] [--no-check] [--json] [--link <lib>] [--cc-flags \"<flags>\"]
                     [--interp] [--stats]   (either one uses the interpreter)
                     [<argument>...] [-- <argument>...]   (for the program; after -- also flags)
@@ -120,6 +129,11 @@ fn main() -> ExitCode {
             print!("{}", USAGE);
         }
         return ExitCode::SUCCESS;
+    }
+    match cmd {
+        "install" if !args.get(1).is_some_and(|a| packages::is_source(a)) => return registry::command(cmd, &args[1..]),
+        "remove" | "update" | "search" | "publish" => return registry::command(cmd, &args[1..]),
+        _ => {}
     }
     let line = match flags::read(cmd, &args[1..]) {
         Ok(l) => l,
@@ -871,12 +885,10 @@ impl Drop for Scratch {
     }
 }
 
-/// Libraries from the package manifest and from `--link`.
+/// Libraries from the manifests of the package and of those it uses, and from `--link`.
 fn link_libs(file: &str, line: &flags::Line) -> Vec<String> {
-    let mut links: Vec<String> = manifest::find(std::path::Path::new(file))
-        .and_then(|p| manifest::load(&p).ok())
-        .map(|m| m.links)
-        .unwrap_or_default();
+    // The program was loaded with the same packages before.
+    let mut links = registry::graph::of(std::path::Path::new(file)).map(|g| g.links()).unwrap_or_default();
     links.extend(line.values("--link").map(str::to_string));
     links
 }
@@ -1112,6 +1124,10 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
     if phase == "load" && (msg.starts_with("expected") || msg.starts_with("unexpected") || msg.contains("literal")) {
         return "E_SYNTAX";
     }
+    // The manifest is right, and a package is missing.
+    if phase == "load" && msg.ends_with("; run `krait install`") {
+        return "E_LOAD";
+    }
     if msg.starts_with("use of moved value") {
         return "E_MOVED_VALUE";
     }
@@ -1319,15 +1335,15 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
     let mut diags: Vec<Diag> = Vec::new();
 
     // Dependencies come from the nearest krait.toml.
-    let deps: Vec<(String, std::path::PathBuf)> = manifest::find(std::path::Path::new(file))
-        .and_then(|p| manifest::load(&p).ok())
-        .map(|m| m.deps)
-        .unwrap_or_default();
-    let loaded = match source {
-        Some(text) => loader::load_overlay(std::path::Path::new(file), text, &deps, overlay),
-        None => loader::load_with_deps(std::path::Path::new(file), &deps),
+    let graph = match registry::graph::of(std::path::Path::new(file)) {
+        Ok(g) => g,
+        Err(p) => {
+            let col = usize::from(p.line > 0);
+            diags.push(Diag { file: p.file.display().to_string(), line: p.line, col, phase: "load", msg: p.msg });
+            return Err(diags);
+        }
     };
-    let mut program = match loaded {
+    let mut program = match loader::load(std::path::Path::new(file), source, &graph, overlay) {
         Ok(p) => p,
         Err(errs) => {
             for e in errs {

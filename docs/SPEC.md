@@ -58,6 +58,10 @@ A crate is the root file plus every file reachable through `mod`:
   Modules nest: a module declared inside `name.kr` is `name::child`.
 - Items are namespaced: `math::square`, `math::Point`. Names are resolved
   relative to the current module, then its ancestors, then the crate root.
+- A file is loaded once. If several modules declare it, they all name the same
+  module, and `std` is the same in every file with a `mod std;`.
+- The plain name of a trait also finds the trait of another module, if only one
+  has it: `impl Area for Room` for `shape::Area`.
 - `use a::b::c;` imports `c` into the current module.
 - The crate root's items are unqualified, and `main` must be at the root.
 
@@ -73,7 +77,8 @@ version = "0.1.0"
 entry = "src/main.kr"
 
 [dependencies]
-libx = "../libx"      # a path dependency; `mod libx;` loads libx/src/lib.kr
+libx = "../libx"      # a folder; `mod libx;` loads libx/src/lib.kr
+router = "1.2"        # a version from the registry, which `krait install` gets
 
 [link]
 libs = "sqlite3 m"    # C libraries passed to the compiler as -lsqlite3 -lm
@@ -82,13 +87,18 @@ libs = "sqlite3 m"    # C libraries passed to the compiler as -lsqlite3 -lm
 `krait run`, `krait check` and `krait build` use `entry` when no file is given,
 searching upward from the current directory (or the given file) for the
 manifest. `krait new <dir>` creates a package. `[dependencies]` maps a module
-name to a package directory: `mod libx;` then loads `libx/src/lib.kr` (or
-`src/main.kr`) when it is not found next to the file or in the working
-directory. `libx = { path = "../libx" }` is the same. A dependency root may contain
-`src/lib.kr`, `src/main.kr`, `mod.kr` or `<name>.kr`. `KRAIT_PATH` is a colon-separated list of module roots
-searched after that. If `mod std;` is found nowhere, the copy of the standard
-library built into the compiler is used. Dependencies of dependencies are not resolved
-yet; other sections are accepted and ignored.
+name to a package: `mod libx;` then loads `libx/src/lib.kr` (or `src/main.kr`,
+`mod.kr`, `<name>.kr`) when it is not found next to the file or in the working
+directory. `libx = { path = "../libx" }` is the same. Versions, git repositories,
+other names and the registry are in [PACKAGES.md](PACKAGES.md). `KRAIT_PATH` is a
+colon-separated list of module roots searched after that. If `mod std;` is found
+nowhere, the copy of the standard library built into the compiler is used. Unknown
+sections and keys are accepted and ignored.
+
+A package looks up `mod NAME;` next to its files and in its own `[dependencies]`,
+and not in the working directory. Its names resolve inside of it, never in the
+program that uses it. Each package is loaded once, whoever names it, so its types
+are the same everywhere.
 
 `krait install` delegates foreign package resolution to npm, pip or Cargo.
 Installed Python modules and Node exports can be called through `std::py::call`
@@ -1138,8 +1148,8 @@ operand is actually evaluated, preserving short-circuit evaluation.
   operand is evaluated); there are no user-defined destructors.
 - **Concurrency**: `spawn`/`join` only: no channels, locks or async. The
   interpreter runs spawned closures immediately.
-- **Krait packages**: Krait module dependencies are local paths. npm, pip and
-  Cargo resolve transitive dependencies for their own packages.
+- **Packages**: one version of each in a program; no optional packages and none
+  only for tests; no signatures ([PACKAGES.md](PACKAGES.md)).
 - **Verification**: contracts are proved by interval analysis, a small
   linear-arithmetic prover, and an optional external SMT solver (used when
   `KRAIT_SMT` names a solver or `z3` is on `PATH`). A separate checker confirms

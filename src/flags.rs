@@ -14,6 +14,8 @@ struct Command {
 
 /// The first is a file, the others are arguments of the program it starts.
 const PROGRAM: usize = usize::MAX;
+/// As many as there are; each is a package or a word.
+const MANY: usize = usize::MAX - 1;
 
 const LINK: (&str, &str) = ("--link", "<lib>");
 const CC_FLAGS: (&str, &str) = ("--cc-flags", "\"<flags>\"");
@@ -52,7 +54,11 @@ const COMMANDS: &[Command] = &[
     Command { name: "doc", flags: &[], values: &[("--out", "<dir>")], files: 1 },
     Command { name: "bind", flags: &[], values: &[("--only", "<a,b>"), ("--out", "<file.kr>"), CC_FLAGS], files: 1 },
     Command { name: "new", flags: &[], values: &[], files: 1 },
-    Command { name: "install", flags: &[], values: &[], files: 2 },
+    Command { name: "install", flags: &["--offline"], values: &[], files: MANY },
+    Command { name: "remove", flags: &["--offline"], values: &[], files: MANY },
+    Command { name: "update", flags: &["--offline"], values: &[], files: MANY },
+    Command { name: "search", flags: &["--json", "--offline"], values: &[], files: MANY },
+    Command { name: "publish", flags: &["--dry-run", "--offline"], values: &[("--registry", "<location>")], files: 0 },
     Command { name: "guide", flags: &[], values: &[], files: crate::guide::COUNT },
     // Editors name the way they talk to a server; there is only this one.
     Command { name: "lsp", flags: &["--stdio"], values: &[], files: 0 },
@@ -146,7 +152,6 @@ pub fn read(name: &str, args: &[String]) -> Result<Line, String> {
     if let Some(more) = line.files.get(takes.files) {
         return Err(match takes.files {
             0 => format!("`krait {}` takes no arguments, but was given `{}`; leave it out", name, more),
-            _ if name == "install" => "expected `krait install [npm|pypi|rust [PACKAGE]]`; install one package per command".into(),
             _ => format!("`krait {}` takes one file, and `{}` is another; run it once for each", name, more),
         });
     }

@@ -49,7 +49,9 @@ krait/
     docgen.rs           Markdown docs from doc comments (`krait doc`)
     lsp.rs              language server (`krait lsp`)
     bind.rs             parser for C declarations (`krait bind`)
-    manifest.rs         krait.toml reader
+    toml.rs             the part of TOML that krait.toml and packages.lock use
+    manifest.rs         what is in krait.toml
+    registry/           packages: `krait install`, `remove`, `update`, `search`, `publish`
   std/                  the standard library, in Krait itself (mod.kr imports the rest)
     vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr json.kr py.kr node.kr
   runtime/              C, Metal and CUDA sources that go into the programs built
@@ -84,6 +86,7 @@ krait/
     guide/              the C library that the topic `ffi` calls
     lsp_test.py         scripted LSP session
     watch_test.py       `check --watch` against `check`
+    registry_test.py    packages: versions, the lock, git, publishing, what is refused
     cli_test.py         flags, arguments of the program, and notes about the interpreter
     names_test.py       what wrong names and uses that disagree are answered with
     audit_check.py      every run-time error the tests hit must be listed by `krait audit`
@@ -198,15 +201,21 @@ and `//!` become doc tokens.
 - `///` doc comments are attached to the next item/method; `//!` to the module.
 
 ### `src/loader.rs`
-- `load_with_deps(root_path, deps)` / `load_source_with_deps(root_path, text, deps)`.
-- Module search for `mod name;`: next to the file (`name.kr` or `name/mod.kr`),
-  then the working directory, then dependencies declared in the nearest
-  `krait.toml`, then `KRAIT_PATH` entries, then the standard library in the binary
-  (`STD`).
+- `load(root, source, graph, overlay)`. `source` is the text of the first file if an editor
+  has it; `graph` is what `registry::graph::of` found.
+- Module search for `mod name;` (`Tops::find`): next to the file (`name.kr` or
+  `name/mod.kr`), then the working directory, then the dependencies of the package the file
+  is in, then `KRAIT_PATH` entries. A package skips the working directory. `std` is looked
+  up once, for the first file; the last place is the binary (`STD`).
+- A file is one `Unit`, however many `mod` lead to it (`by_file`). The program, each package
+  and `std` are trees: `Modules::outwards` looks for a path in a module and those around it,
+  up to the top of the tree. Prefixes only have to be unique (`Tops::prefix`): the program
+  picks the name of a package that it loads itself, any other has its own.
 - Flattens modules to qualified names. `use a::b::c;` imports the last segment.
   `Enum::Variant` resolves through the parent item. A `Rewriter` qualifies
   every name in expressions, types and patterns (tracking local scopes so
-  variables are left alone).
+  variables are left alone). A plain name that is left as it is means an item of the
+  program, so in a package that is an error.
 - Hooks: `KRAIT_DEBUG=1` prints the unit/module table to stderr.
 
 ### `src/sugar.rs` and `src/decreases.rs`
@@ -382,12 +391,34 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
 - `src/docgen.rs`: `render(file, &Program) -> String`.
 - `src/lsp.rs`: JSON parser/serializer, JSON-RPC framing, the LSP subset.
 - `src/bind.rs`: `bind(header_path, src, only) -> BindResult`.
-- `src/manifest.rs`: `find`, `load`, `parse`, `Manifest { dir, name,
-version, entry, deps, links }`.
+- `src/toml.rs`: `parse(text) -> Document`. Each `Entry` has its line and bytes, which
+  `registry/edit.rs` needs to change one and leave the rest.
+- `src/manifest.rs`: `find`, `load`, `parse`, `Manifest`, and `Dependency` with its `Origin`:
+  a path, a requirement or a git repository.
 - `src/flags.rs`: `COMMANDS`, the flags of each command, and `read`, which takes the
   arguments apart and refuses the rest. `USAGE` in `main.rs` has to list the same.
 - `src/main.rs`: `new_package`, `watch_check`,
   `emit`/`diagnostic_code`/`json_str`, `source_snippet`.
+
+### `src/registry/`
+
+- `graph.rs`: `of(file)` gives the packages that a program can use, and for each the names it
+  has for others. `installed(root)` lists them all. Both only read. Next to an installed
+  package is a file `NAME-VERSION.sha256`; it has to be what the lock says.
+- `version.rs`: `Version`, and `Requirement` as a list of limits.
+- `resolve.rs`: the search for one version of each package, with a jump back to the last choice
+  that had to do with a conflict. It gets versions from the trait `Offer`.
+- `project.rs`: `Sources` is the `Offer` of a project. `Project::change` does all of `install`,
+  `remove` and `update`: choose, write into `.krait/packages/new`, move into place, and at the
+  end write the manifest and the lock.
+- `source.rs`: a registry in a folder or a repository. `git.rs`: the cache has a bare, shallow
+  repository without files; `prefetch` gets the ones that are needed by their hashes. Nothing
+  is checked out, so attributes, filters and links in a repository have no effect.
+- `files.rs`: what a package may hold, and its hash. Everything foreign goes through `admit`
+  and `no_twins`.
+- `publish.rs`: the checks, the list of files, and the copy or the commit.
+- `lock.rs`: `packages.lock`. `edit.rs`: changes one dependency in the text of a manifest.
+- `install(args)` in `mod.rs` is for every first argument that is not in `RESERVED`.
 
 ## Invariants any change must keep
 
@@ -624,6 +655,10 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   requests are random or broken, and the versions in C and Rust get the same ones.
 - **`tests/libc_check.py`**: asks the C compiler whether each type in `src/libc.rs` is the
   one in the header, and compiles a program that has all of the functions.
+- **`tests/registry_test.py`**: packages from folders and from bare git repositories in a
+  temporary folder: every kind of dependency, versions, conflicts, types shared between
+  packages, the lock and the cache, publishing, two runs at once, and registries that try to
+  get out of their folder.
 - **`tests/text_model.py`**: the methods of `String`, `std::path` and `std::json` against
   Python, on texts with characters of one to four bytes, and the time for a long text.
 - **`tests/data_fuzz.py`**: random functions over trees, and random code with claims about

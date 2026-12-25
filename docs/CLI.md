@@ -14,7 +14,12 @@ krait agent symbols FILE                inspect editable symbols
 krait lock [FILE] [--verify]            generate or verify an offline input manifest
 
 krait new <dir>                       create a package (krait.toml + src/main.kr)
-krait install [npm|pypi|rust [PACKAGE]]   add one dependency or restore existing ones
+krait install [<package>...] [--offline]   install the packages of krait.toml, or add some to it
+krait install npm|pypi|rust [<package>]    the same for packages of JavaScript, Python or Rust
+krait remove <package>... [--offline]
+krait update [<package>...] [--offline]
+krait search [<text>] [--json] [--offline]
+krait publish [--dry-run] [--registry <location>] [--offline]
 krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]
                   [<argument>...] [-- <argument>...]
 krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
@@ -46,8 +51,9 @@ LAWS.kr. Lock also accepts a package directory.
   `krait run -- one two` has no file either: all that follows `--` is for the program.
 
 Relative paths in `mod` declarations are resolved against the file's
-directory, then the working directory, then any declared path dependencies,
-then `KRAIT_PATH`, then the standard library built into `krait`.
+directory, then the working directory, then the dependencies in `krait.toml`,
+then `KRAIT_PATH`, then the standard library built into `krait`. The files of a
+dependency skip the working directory and have dependencies of their own.
 
 `krait guide` prints the language on one page ([AGENT.md](AGENT.md)), and
 `krait guide TOPIC...` the pages in [guide](guide): `vec`, `string`, `map`, `set`, `io`, `ffi`
@@ -113,6 +119,26 @@ Creates a package in `<dir>`:
 - `src/main.kr` with a `main` that prints `hello from <name>`.
 
 Refuses to overwrite an existing `krait.toml`.
+
+### `krait install`, `remove`, `update`, `search` and `publish`
+
+These are about packages, and [PACKAGES.md](PACKAGES.md) explains them. They work in every
+folder of a project. When something fails they exit with 1, and `krait.toml` and
+`packages.lock` are as they were.
+
+- `krait install` installs what `packages.lock` has, or chooses versions and writes it.
+  `krait install router`, `router@">=1.2, <2"`, `../folder`, `https://host/x.git` and
+  `https://host/x.git#tag` add a package to `[dependencies]` first.
+- `krait remove <package>...` takes packages out of `[dependencies]`, and removes what nobody
+  needs any more.
+- `krait update [<package>...]` takes the newest versions that `krait.toml` allows.
+- `krait search [<text>]` lists name, newest version and description of the packages that have
+  all words of the text. `--json` prints an object for each.
+- `krait publish` checks the package, lists its files and adds it to the registry, or to the
+  one in `--registry`. `--dry-run` writes nothing.
+
+`--offline` uses only what is in the cache. The first three print one line for each package
+that is not as it was.
 
 ### `krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]`
 
@@ -383,6 +409,9 @@ positions with characters counted as chars.
 | `KRAIT_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
 | `KRAIT_NODE_PREFIX` | npm installation and native package builds | Node installation containing the matching executable, headers and shared library |
 | `CXX` | native npm package builds | C++20 compiler for the Node adapter, default `c++` |
+| `KRAIT_REGISTRY` | `install`, `update`, `search`, `publish` | the registry: a folder, or the address of a git repository with `#folder`. It comes before `[registry] url` in `krait.toml` |
+| `KRAIT_OFFLINE` | the same | `1` is `--offline` |
+| `KRAIT_CACHE` | `run`, `test`, and the commands for packages | the folder for programs that were built and packages that were fetched |
 | `KRAIT_THREADS` | `build --parallel` | number of worker threads (clamped to 1..=64) |
 | `KRAIT_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked`. It is asked about claims that are open without it, for up to 3 seconds each |
 

@@ -42,6 +42,8 @@ Program + Checked
 - `krait run` is **native** code, cached. Without a C compiler it interprets, and says so on stderr.
 - `krait compute` (`src/compute/`) is a small compiler of its own for `u32` maps. It does not use
   `codegen_c.rs`. `laws.rs`, `agent.rs` and `lock.rs` are commands of their own as well.
+- `src/registry/` is `krait install` and its relatives. The front end only calls `registry::graph::of`,
+  which reads `krait.toml`, `packages.lock` and `.krait/packages` and never the network.
 - `fmt` and `doc` parse a single file. `lsp` runs the whole front end.
 
 ### Invariants
@@ -87,6 +89,8 @@ Program + Checked
 | Function or method of `std` | STDLIB, and its topic in `docs/guide/` if agents will look for it |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |
+| Key of `krait.toml` | `manifest.rs`, and `registry/edit.rs` if a command writes it; PACKAGES |
+| What a package may hold, or its hash | `registry/files.rs`. Locks in use have the old hash, so a change needs a new `FORMAT` in `registry/lock.rs` |
 | Version | `Cargo.toml`, `Cargo.lock`, `docs/CLI.md` and `docs/INSTALL.md`. A release is a tag `v` + that version. Before it, `gh workflow run release.yml` tries the binaries for all systems |
 
 ## Key Directories
@@ -191,6 +195,7 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 | `docs/DEVELOPING.md` | More on each module, recipes, and what each test script checks |
 | `docs/SPEC.md`, `docs/SEMANTICS.md` | The language. SPEC section 23 lists what is missing |
 | `docs/TRUST.md`, `docs/FORMAL.md` | What "proved" rests on. Read both before you touch the kernel |
+| `docs/PACKAGES.md` | Packages and registries, for users |
 | `docs/CLI.md`, `docs/STDLIB.md` | Flags, builtins, `std`. `USAGE` and `std/*.kr` win over them |
 | `docs/AGENT.md`, `docs/guide/*.md` | The language on one page, and more for each topic, compiled into the binary. Agents pay for every byte of the first: it may have 9,000 with `SKILL.md`, a topic 2,500. A new topic goes into `src/guide.rs` |
 
@@ -211,7 +216,8 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 
 | Variable | Effect |
 |---|---|
-| `KRAIT_CACHE` | where `run` and `test` keep binaries |
+| `KRAIT_CACHE` | where `run` and `test` keep binaries, and `install` repositories |
+| `KRAIT_REGISTRY`, `KRAIT_OFFLINE=1` | another registry; nothing from the network |
 | `KRAIT_PATH` | more directories with modules, separated by `:` |
 | `KRAIT_SMT` | the solver to use |
 | `KRAIT_THREADS`, `KRAIT_GPU` | in built programs: number of threads; `off`, `host` or `metal` |
@@ -225,7 +231,7 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 ```sh
 tests/run.sh                     # about 10 min: language, both backends, tools, short random runs
 sh tests/compute/suite.sh $K     # 25 s: laws, agent edits, locks, refinements, compute
-cargo test --release --locked    # 11 unit tests: intervals, linear prover, kernel
+cargo test --release --locked    # 27 unit tests: intervals, linear prover, kernel, packages
 ```
 
 - CI runs all three on Linux and macOS, and also `tests/sanitize_check.sh` (Linux),
@@ -280,6 +286,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `libc.rs`, `extern fn` | `tests/libc_check.py`, with `CC=gcc` and `CC=clang` on Linux |
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
+| `loader.rs`, `manifest.rs`, `toml.rs`, `src/registry/` | `cargo test --release`; `tests/registry_test.py $K` (20 s, needs `git`, no network) |
 | `suggest.rs`, `check/names.rs`, `check/open.rs`, `BUILTINS` | `tests/names_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |
 | README, `skills/`, `docs/guide/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks, follows the topics `ffi` and `lib`, and checks how long the guide is. SPEC and the docs not in its list `DOCS` are not checked |
