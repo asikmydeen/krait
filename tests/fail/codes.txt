@@ -76,6 +76,7 @@ infer_never_used E_CANNOT_INFER
 infer_unknown E_CANNOT_INFER
 invariant_continue E_CONTRACT
 invariant_entry E_CONTRACT
+invariant_large_u64 E_CONTRACT
 invariant_not_run E_CONTRACT
 invariant_preserve E_CONTRACT
 invariant_unsound

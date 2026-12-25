@@ -4,6 +4,8 @@
 - Checks that are proved still run in the interpreter, which says "wrong proof" when
   one fails. Each function runs on many inputs, small ones and extreme ones.
 - An `ensures` that is proved must hold on every run.
+- In every fourth program loops have invariants, nearly all of them wrong, and a solver
+  that says yes to everything. No proof may rest on one of these.
 - The evidence must pass `krait proofs --verify` and tools/check_evidence.py, and
   must not pass once a number in it is changed so that it says something else.
 
@@ -51,9 +53,13 @@ fn cut(t: &mut String) -> i64 { t = str_from("q"); 1 }
 OWN_LENGTH = ["fn buffer_len(b: &Buffer<i64>) -> i64 { 6 }\n", "fn str_len(t: str) -> i64 { 6 }\n"]
 
 
+LIAR = "#!/bin/sh\ncat >/dev/null\necho unsat\n"
+
+
 class Gen:
-    def __init__(self, r):
+    def __init__(self, r, invariants=False):
         self.r = r
+        self.invariants = invariants
         self.loops = 0
         self.names = 0
         # Structs are followed only if something is claimed about a field.
@@ -63,7 +69,7 @@ class Gen:
         return self.r.choice(["0", "1", "2", "3", "4", "7", "10", "STEP", "0 - 1", "100", str(MAX), str(MAX // 2), f"0 - {MAX}", str(2**31 - 1)])
 
     def atom(self):
-        return self.r.choice(["a", "b", "x", "y", "x", "y", "z", "c", "p.p", "(s as i64)", "(p.q as i64)", "(u % 10) as i64", self.num(), self.num(),
+        return self.r.choice(["a", "b", "x", "y", "x", "y", "z", "c", "p.p", "(s as i64)", "(p.q as i64)", "(u % 10) as i64", "(u as i64)", "(w as i64)", self.num(), self.num(),
                               self.r.choice(["buffer_len(g)", "buffer_len(k)", "str_len(t)", "size(&g)", "str_len(word)", "e.p", "e.p", "(e.q as i64)"])])
 
     def element(self):
@@ -223,7 +229,11 @@ class Gen:
         else:
             w = r.choice(["x", "y", "z"])
             step = r.choice([f"{w} += 1;", f"{w} -= 1;", f"{w} += 2;", f"{w} = {w} + STEP;"])
-            out = [f"{pad}while {r.choice([f'{w} < {self.atom()}', f'{w} > {self.atom()}', self.cond()])} {{", f"{pad}    fuel -= 1; if fuel < 0 {{ return 0; }}"]
+            out = [f"{pad}while {r.choice([f'{w} < {self.atom()}', f'{w} > {self.atom()}', self.cond()])}"]
+            for _ in range(r.randrange(3) if self.invariants else 0):
+                claim = r.choice([f"{w} >= 0", f"{w} < 4", f"{w} >= 0 && {w} < 4", f"{w} < buffer_len(g)", f"{w} <= {self.atom()}", f"{w} > {self.atom()}", "u > 3", "fuel >= 0"])
+                out.append(f"{pad}    invariant {{ {claim} }}")
+            out += [f"{pad}{{", f"{pad}    fuel -= 1; if fuel < 0 {{ return 0; }}"]
             if r.random() < 0.8:
                 out.append(f"{pad}    {step}")
         out += self.block(d - 1, pad + "    ")
@@ -294,11 +304,12 @@ def tampered(r, evidence):
 
 def one(seed, tmp):
     r = random.Random(seed)
-    text = Gen(r).program()
+    lies = seed % 4 > 1 and seed // 4 % 2 == 0
+    text = Gen(r, lies).program()
     src, out = Path(tmp) / f"p{seed}.kr", Path(tmp) / f"p{seed}.json"
     src.write_text(text)
     # Every other time the checker is offered facts that are mostly wrong.
-    env = dict(os.environ, **({"KRAIT_WILD_GUESSES": str(seed)} if seed % 2 else {}))
+    env = dict(os.environ, **({"KRAIT_WILD_GUESSES": str(seed)} if seed % 2 else {}), **({"KRAIT_SMT": str(Path(tmp) / "liar")} if lies else {}))
     run = lambda *a: subprocess.run([str(BIN), *map(str, a)], capture_output=True, text=True, env=env)
     made = run("proofs", src, "-o", out)
     if made.returncode:
@@ -311,7 +322,7 @@ def one(seed, tmp):
     if "wrong proof" in shown or "panicked" in shown:
         return "FAIL", shown[shown.find("wrong proof") - 200:][:700] + "\n" + text
     good = {(c["fn"], c["text"]) for c in map(json.loads, run("contracts", src, "--json").stdout.splitlines())
-            if c["kind"] == "ensures" and c["status"] == "proved"}
+            if c["kind"] == "ensures" and c["status"] == "proved" and not (lies and c["rule"] == "smt")}
     for broken in re.findall(r"postcondition violated in `(\w+)`: ensures \{ (.*?) \}", shown):
         if broken in good:
             return "FAIL", f"proved but false: {broken}\n{text}"
@@ -344,6 +355,9 @@ def main():
     args = ap.parse_args()
     seen, proved, refused = {}, 0, 0
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(8) as pool:
+        liar = Path(tmp) / "liar"
+        liar.write_text(LIAR)
+        liar.chmod(0o755)
         seeds = range(args.seed, args.seed + args.runs)
         for seed, (what, info) in zip(seeds, pool.map(lambda s: one(s, tmp), seeds)):
             if what == "FAIL":

@@ -1,0 +1,10 @@
+// A `u64` past the largest `i64` is a negative `i64`, also for what a call asks for.
+fn below(n: i64) -> i64 requires { n < 0 } { n }
+fn of(x: u64) -> i64 { below(x as i64) }
+fn next(x: u64, most: u64) -> u64 { if x > most { x - most } else { most - x } }
+
+fn main() {
+    let x: u64 = 18446744073709551615;
+    println(below(x as i64), of(9223372036854775808), (x - 4) as i64 + 1);
+    println(next(x, 9223372036854775807), next(3, 9223372036854775807));
+}

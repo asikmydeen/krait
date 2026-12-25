@@ -65,8 +65,9 @@ Program + Checked
    overflow check from native code, so a mistake there corrupts memory. A mistake in the search
    only costs a check. Search stays outside; the kernel asks for it through the trait `Evidence`.
    It must forget what it does not understand: whatever can write to a variable has to show in
-   `written` and `aliased_in`. The interpreter keeps every check, and an error that starts with
-   `wrong proof:` is a soundness bug.
+   `written` and `aliased_in`. It uses an invariant only if it has proved it, whatever a solver
+   says. The interpreter keeps every check, and an error that starts with `wrong proof:` is a
+   soundness bug.
 4. **Nothing checks a loop invariant at run time.** One that is not proved is a compile error.
    Other contracts fall back to a check.
 5. **`audit.rs` parses the generated C.** It relies on the names `krait_f_*` and `krait_clo_*`, on

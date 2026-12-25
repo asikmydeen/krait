@@ -4427,7 +4427,7 @@ pub fn check(
                     }
                     Kind::Invariant => {
                         // Nothing checks it while the program runs, so it must be proved.
-                        if o.proved {
+                        if o.given {
                             range_facts.invariant_errors.retain(|(span, _)| *span != o.span);
                         } else if !trusts && !range_facts.invariant_errors.iter().any(|(span, _)| *span == o.span) {
                             let text = expr_source(o.at);

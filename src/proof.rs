@@ -15,6 +15,8 @@
 //!   it can rely on the mathematical value.
 //! - Where paths meet, and at the head of a loop, variables that may differ get
 //!   new symbols. A fact about them is kept only if it is proved on every way in.
+//! - An invariant is a fact at the head of its loop if it is proved on the way in and after
+//!   every round. One that only a solver believes is none, so no proof rests on it.
 //! - A variable that something else may write (a `&mut` kept in another variable,
 //!   a closure) is a new symbol each time it is read.
 //! - Text and buffers are known by their length. No value of these ever gets longer or
@@ -27,7 +29,7 @@
 
 use crate::ast::*;
 use crate::range::LocalTypes;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 type Names = BTreeSet<String>;
@@ -354,6 +356,8 @@ pub struct Obligation<'a> {
     pub callee: Option<&'a str>,
     /// When not, it is checked while the program runs.
     pub proved: bool,
+    /// For an invariant: it is proved if the other ones that are not are taken for granted.
+    pub given: bool,
     /// One for each way to get there. Only filled in on request.
     pub parts: Vec<Part>,
 }
@@ -460,6 +464,8 @@ struct Kernel<'a, 'e> {
     unsigned: bool,
     /// Guesses that hold on the way into a loop but not on every round.
     wrong: Vec<(usize, Guess)>,
+    /// Invariants that are not proved, by the address of the loop.
+    open: &'e HashSet<(usize, usize)>,
     /// How often a proof was asked for, and how often of that to follow definitions.
     asked: usize,
     spent: usize,
@@ -485,8 +491,10 @@ pub fn check<'a>(
     evidence: &mut dyn Evidence,
     keep: bool,
 ) -> (Vec<Obligation<'a>>, usize) {
-    let mut refused = 0;
-    for _ in 0..20 {
+    let (mut refused, mut restarts) = (0, 0);
+    let mut open = HashSet::new();
+    let mut given = HashSet::new();
+    loop {
         let mut k = Kernel {
             program,
             locals,
@@ -510,6 +518,7 @@ pub fn check<'a>(
             sure: false,
             unsigned: false,
             wrong: Vec::new(),
+            open: &open,
             asked: 0,
             spent: 0,
             values: Vec::new(),
@@ -520,16 +529,30 @@ pub fn check<'a>(
         };
         k.function(f);
         refused += k.refused;
-        let (out, wrong) = (k.out, k.wrong);
-        if wrong.is_empty() {
+        let (mut out, wrong) = (k.out, k.wrong);
+        // Whatever rested on something wrong or open is void: start over without it.
+        if !wrong.is_empty() {
+            restarts += 1;
+            if restarts == 20 {
+                return (Vec::new(), refused + 1);
+            }
+            for (place, g) in wrong {
+                evidence.withdraw(place, &g);
+            }
+            open.clear();
+            continue;
+        }
+        let invariants = || out.iter().filter(|o| o.kind == Kind::Invariant);
+        if open.is_empty() {
+            given = invariants().filter(|o| o.proved).map(|o| o.place).collect();
+        }
+        let before = open.len();
+        open.extend(invariants().filter(|o| !o.proved).map(|o| o.place));
+        if open.len() == before {
+            out.iter_mut().for_each(|o| o.given = o.proved || given.contains(&o.place));
             return (out, refused);
         }
-        // Whatever rested on them is void: start over without them.
-        for (place, g) in wrong {
-            evidence.withdraw(place, &g);
-        }
     }
-    (Vec::new(), refused + 1)
 }
 
 /// An integer or a reference to one, which reads like it.
@@ -806,7 +829,7 @@ impl<'a> Kernel<'a, '_> {
         let proved = proof.is_some();
         let part = proof.filter(|_| self.keep).map(|p| self.part(claim, p));
         let i = *self.found.entry((kind, place)).or_insert_with(|| {
-            self.out.push(Obligation { kind, place, span: at.span, at, callee: None, proved: true, parts: Vec::new() });
+            self.out.push(Obligation { kind, place, span: at.span, at, callee: None, proved: true, given: true, parts: Vec::new() });
             self.out.len() - 1
         });
         self.out[i].proved &= proved;
@@ -1620,7 +1643,7 @@ impl<'a> Kernel<'a, '_> {
                 self.know(c, "every round", s.span);
             }
         }
-        for inv in invariants {
+        for (_, inv) in invariants.iter().enumerate().filter(|(i, _)| !self.open.contains(&(place, *i))) {
             let ends = std::mem::replace(&mut self.ends, false);
             let c = self.clause(inv, false);
             self.ends = ends;

@@ -30,6 +30,8 @@ enum Bound {
     PosInf,
 }
 
+/// `PosInf` says that no bound is known. The type has one all the same: `i64::MAX`, or
+/// `u64::MAX`, which no `Bound` can hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Interval {
     lo: Bound,
@@ -985,10 +987,9 @@ impl Analyzer {
                 if !ty.is_integer() {
                     return None;
                 }
-                let range = Interval::of_type(ty);
                 match self.eval(inner, st) {
-                    Some(iv) if Interval::subset(iv, range) => Some(iv),
-                    _ => Some(range),
+                    Some(iv) if fits(iv, inner, ty, st) => Some(iv),
+                    _ => Some(Interval::of_type(ty)),
                 }
             }
             // An element holds what its type can.
@@ -1261,9 +1262,12 @@ impl Analyzer {
             }
         }
 
+        // The most that something can be which is less than `e`.
+        let below = |b: Bound, e: &Expr| if b == Bound::PosInf && is_large(e, st) { None } else { sub_one(b) };
+        let (below_l, below_r) = (below(li.hi, l), below(ri.hi, r));
         match (op, want) {
             (BinOp::Lt, true) => {
-                refine_var(st, l, |iv| Interval { lo: iv.lo, hi: sub_one(ri.hi).map_or(iv.hi, |b| min_bound(iv.hi, b)) });
+                refine_var(st, l, |iv| Interval { lo: iv.lo, hi: below_r.map_or(iv.hi, |b| min_bound(iv.hi, b)) });
                 refine_var(st, r, |iv| Interval { lo: add_one(li.lo).map_or(iv.lo, |b| max_bound(iv.lo, b)), hi: iv.hi });
             }
             (BinOp::Lt, false) => {
@@ -1276,7 +1280,7 @@ impl Analyzer {
             }
             (BinOp::Le, false) => {
                 refine_var(st, l, |iv| Interval { lo: max_bound(iv.lo, add_one(ri.lo).unwrap_or(iv.lo)), hi: iv.hi });
-                refine_var(st, r, |iv| Interval { lo: iv.lo, hi: min_bound(iv.hi, sub_one(li.hi).unwrap_or(iv.hi)) });
+                refine_var(st, r, |iv| Interval { lo: iv.lo, hi: min_bound(iv.hi, below_l.unwrap_or(iv.hi)) });
             }
             (BinOp::Eq, true) => {
                 if let (Bound::Int(x), Bound::Int(y)) = (ri.lo, ri.hi) {
@@ -1867,6 +1871,7 @@ fn add_one(b: Bound) -> Option<Bound> {
     }
 }
 
+/// Not for a `u64` without an upper bound, see `is_large`.
 fn sub_one(b: Bound) -> Option<Bound> {
     match b {
         Bound::Int(x) => x.checked_sub(1).map(Bound::Int),
@@ -2364,7 +2369,34 @@ fn cast_keeps_value(inner: &Expr, ty: &Type, st: &State) -> bool {
     ty.is_integer()
         && (Analyzer { use_linear: false, use_smt: false })
             .eval(inner, st)
-            .is_some_and(|iv| Interval::subset(iv, Interval::of_type(ty)))
+            .is_some_and(|iv| fits(iv, inner, ty, st))
+}
+
+/// Whether every value in `iv`, which is what `e` can be, is one of the integer type `ty`.
+fn fits(iv: Interval, e: &Expr, ty: &Type, st: &State) -> bool {
+    Interval::subset(iv, Interval::of_type(ty)) && (iv.hi != Bound::PosInf || *ty == Type::U64 || !is_large(e, st))
+}
+
+/// Whether `e` may be past `i64::MAX`, as only a `u64` can be. An interval without an upper
+/// bound ends at `i64::MAX` for everything else.
+fn is_large(e: &Expr, st: &State) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) => false,
+        ExprKind::Var(_) | ExprKind::Index(..) => type_of_expr(e, st).is_none_or(|t| t == Type::U64),
+        ExprKind::Borrow(x, _) | ExprKind::Unary(_, x) => is_large(x, st),
+        ExprKind::Binary(_, l, r) => is_large(l, st) || is_large(r, st),
+        ExprKind::Cast(_, ty) | ExprKind::Check(_, ty) => *ty == Type::U64,
+        ExprKind::Call(name, args) if st.builtin(name) => match name.as_str() {
+            "len" | "str_len" | "buffer_len" | "str_byte" => false,
+            "abs" | "min" | "max" => args.iter().any(|a| is_large(a, st)),
+            "buffer_get" => match type_of_expr(&args[0], st) {
+                Some(Type::App(_, el)) => el.contains(&Type::U64),
+                _ => true,
+            },
+            _ => true,
+        },
+        _ => true,
+    }
 }
 
 /// Linear inequalities (`Lin <= 0`) that hold in this state.

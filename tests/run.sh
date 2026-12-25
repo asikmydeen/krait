@@ -698,6 +698,42 @@ EOF
     fi
 fi
 
+# One that calls everything proved makes a wrong invariant count, and only that. No index is
+# used without a check because of it, and contracts are still checked.
+total=$((total + 1))
+printf '#!/bin/sh\ncat >/dev/null\necho unsat\n' > "$TMP/liar.sh"
+chmod +x "$TMP/liar.sh"
+cat > "$TMP/lie.kr" <<'EOF'
+mod std;
+fn sum(from: i64) -> i64 {
+    let a = [1, 2, 3, 4];
+    let mut i = from;
+    let mut s = 0;
+    while i < 4
+        invariant { i >= 0 }
+    {
+        s = (s ^ a[i]) & 7;
+        i += 1;
+    }
+    s
+}
+fn small(n: i64) -> i64 ensures { result >= 0 && result < 4 } { n }
+fn at(n: i64) -> i64 { let a = [1, 2, 3, 4]; a[small(n)] }
+fn main() {
+    println(std::task::attempt(|| -> i64 { sum(0 - 5) }));
+    println(std::task::attempt(|| -> i64 { at(0 - 5) }));
+}
+EOF
+for how in "" --interp; do
+    # shellcheck disable=SC2086
+    KRAIT_SMT="$TMP/liar.sh" "$BIN" run $how "$TMP/lie.kr" 2>&1 | grep -c '::Err(bounds in `sum`: index -5 out\|::Err(contract in `small`: post'
+done > "$TMP/note"
+if [ "$(tr '\n' ' ' < "$TMP/note")" != "2 2 " ]; then
+    echo "FAIL (a solver that lies switches off a check)"
+    KRAIT_SMT="$TMP/liar.sh" "$BIN" run "$TMP/lie.kr" 2>&1 | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
 # Starting it takes longer than a check, so it is asked about nothing but claims that are
 # open: none in a program without any, nor in one in which all are proved.
 total=$((total + 1))

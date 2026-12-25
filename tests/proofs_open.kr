@@ -65,4 +65,14 @@ fn d1(t: Tree, k: i64) { assert(maybe(&t, k) || size(&t) > 3, "no"); }
 fn d2(t: Tree, k: i64) { assert(way(&t, k) < 0 - 5 || size(&t) > 3, "no"); }
 fn d3(t: Tree) { if either(&t) { assert(size(&t) > 5, "no"); } }
 fn d4(t: Tree) { if either(&t) { assert(root(&t) == 1, "no"); } }
+// A `u64` can be more than any `i64`. As one it is negative then, and what is less than it
+// can be the largest `i64`.
+fn e1(x: u64, a: i64) { let y = x as i64; assert(a > 0 || y >= a, "no"); }
+fn e2(x: Buffer<u64>, a: i64) { assert(a > 0 || (max(buffer_get(x, 0), 1) as i64) >= a, "no"); }
+fn e3(b: i64, a: i64) {
+    let most: u64 = 9223372036854775807;
+    let w = b as u64;
+    if w > most { assert(0 >= a, "no"); }
+}
+fn e4(x: u64, a: i64) { let k: u64 = 9223372036854775807; if !(x <= k) { assert(0 >= a, "no"); } }
 fn main() {}

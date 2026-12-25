@@ -2,7 +2,8 @@
 """Checks the arithmetic of `krait proofs -o evidence.json`, without the compiler.
 
 Every proof in the file is a sum of facts with factors. This adds each one up with
-exact integers and compares. It is written from the description in docs/TRUST.md
+exact integers and compares. A fact that is an invariant has to be proved in the file
+as well. It is written from the description in docs/TRUST.md
 and shares no code with Krait. What it does not do is derive the claims and facts
 from the program: `krait proofs file.kr --verify evidence.json` does that.
 
@@ -106,6 +107,8 @@ def check_file(path):
         raise Wrong("not a file of evidence, or one of another version")
     proofs = unproved = 0
     for function in evidence["functions"]:
+        place = lambda o: (o["file"], o["line"], o["col"])
+        kept = {place(o) for o in function["obligations"] if o["kind"] == "invariant" and o["status"] == "proved"}
         for o in function["obligations"]:
             if o["status"] != "proved":
                 unproved += 1
@@ -113,6 +116,8 @@ def check_file(path):
             if not o["parts"]:
                 raise Wrong(f"{function['function']}, line {o['line']}: nothing shows `{o['text']}`")
             for p in o["parts"]:
+                if any(f["because"] == "invariant" and place(f) not in kept for f in p["facts"]):
+                    raise Wrong(f"{function['function']}, line {o['line']}, `{o['text']}`: rests on an invariant that is not proved")
                 part = {
                     "facts": {number(f["id"]): f["claim"] for f in p["facts"]},
                     "symbols": {number(s["id"]): (limit(s, "low"), limit(s, "high")) for s in p["symbols"]},
