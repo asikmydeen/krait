@@ -95,7 +95,9 @@ static struct {
    made of its text the first time. `names` lists the modules that the text uses. */
 typedef struct { const char *source, *names, *fn; int at; void* made; } krait_js_site;
 
-static void* krait_js_value(int status, void* v) { return status == 0 ? v : NULL; }
+/* What a call has put into `v`. A function would not do: C may read one argument before it
+   computes the other, and GCC does on x86-64. */
+#define krait_js_value(call, v) ((call) == 0 ? (v) : NULL)
 static void* krait_js_unit(void) { void* v; return krait_js_value(napi_get_undefined(js.env, &v), v); }
 static bool krait_js_failed(void) { bool yes = false; napi_is_exception_pending(js.env, &yes); return yes; }
 static int krait_js_type(void* o) { int t = KRAIT_JS_UNDEFINED; napi_typeof(js.env, o, &t); return t; }

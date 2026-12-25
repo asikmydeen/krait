@@ -76,7 +76,8 @@ Program + Checked
    the effect `extern`. What a program declares with `extern fn` is `krait_c_*` in C
    (`extern_name`), and any mention of that name is the effect `extern`.
 6. **C does not order operands.** An expression with several parts goes through `order_parts`.
-   Never hoist a temporary out of the right side of `&&` or `||`.
+   Never hoist a temporary out of the right side of `&&` or `||`. Nor does it order the arguments
+   of a call: in `f(g(&x), x)`, GCC on x86-64 reads `x` first, and the compilers on a Mac do not.
 7. **Every owning variable in C holds one reference.** `owned_expr` gives a value away,
    `borrowed_expr` reads it, and every way out of a scope emits its drops (`emit_scope_end`,
    `emit_all_drops`, `emit_loop_exit_drops`).
