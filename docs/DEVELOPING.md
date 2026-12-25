@@ -612,6 +612,11 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   interpreter, which keeps every check, against native code under ASan + UBSan.
 - **`tests/assign_fuzz.py`**: facts that the prover carries across assignments. What is
   called proved is evaluated in Python for every run.
+- **`tests/literal_fuzz.py`**: random integer literals in tuples, arrays, branches and
+  arguments, next to values that decide their type. The script works out the types and the
+  values: `check` must refuse what does not fit and accept the rest, and both backends
+  must print what is predicted. For type parameters it accepts either answer where a
+  literal inside of a value comes before the use that decides.
 - **`tests/vec_model.py`, `tests/map_model.py`, `tests/tree_model.py`**: `Vec` against a
   Python list, `Map` and `Set` with keys and values of many types against a dict, recursive
   enums against tuples.

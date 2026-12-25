@@ -56,6 +56,7 @@ jobs:
           - python3 tests/recursion/fuzz.py target/release/krait 150 ${{ github.run_number }}
           - python3 tests/gpu/fuzz.py target/release/krait 300 ${{ github.run_number }}
           - python3 tests/assign_fuzz.py --runs 3000 --seed ${{ github.run_number }}0000
+          - python3 tests/literal_fuzz.py --runs 8000 --seed ${{ github.run_number }}000
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev python3-dev z3
