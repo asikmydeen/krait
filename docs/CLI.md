@@ -7,7 +7,7 @@ and [offline locks](LOCK.md) for their flags and examples.
 
 ```
 krait help                              show the usage message
-krait version                           print the version (krait 0.1.3)
+krait version                           print the version (krait 0.1.4)
 krait compute FILE --map NAME -o FILE   compile an independent data-parallel map
 krait laws LAWS.kr --require NAME       verify project claims
 krait agent symbols FILE                inspect editable symbols
