@@ -1,0 +1,8 @@
+mod std;
+use std::set::Set;
+extern type Handle { drop: free_it }
+extern fn made() -> Handle;
+fn main() {
+    let mut s: Set<Handle> = Set::new();
+    s.insert(made());
+}

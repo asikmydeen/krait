@@ -1,0 +1,5 @@
+mod std;
+fn main() {
+    let t = async { std::result::Maybe::No };
+    t.await;
+}

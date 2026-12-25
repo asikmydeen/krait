@@ -1,0 +1,6 @@
+struct Point { x: f64, y: f64 }
+
+fn main() {
+    let p: Point = python::dict(x = 1);
+    println(p.x);
+}

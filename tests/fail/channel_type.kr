@@ -1,0 +1,6 @@
+mod std;
+use std::task::Channel;
+fn main() {
+    let c: Channel<i64> = Channel::new(1);
+    c.send("a");
+}

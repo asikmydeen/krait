@@ -1,0 +1,165 @@
+// Arrays, objects, maps, sets and typed arrays as values of Krait and back.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::set::Set;
+use std::vec::Vec;
+
+struct Row { id: i64, cells: Vec<f64> }
+
+extern js {
+    let kept;
+    function* odd_numbers() { yield 1; yield 3; yield 5; }
+}
+
+extern js fn kinds(x: Vec<Row>) -> String = js::JSON.stringify;
+extern js fn rows(n: i64) -> Vec<Row> { return Array.from({ length: n }, (_, i) => ({ id: i, cells: Array(i).fill(i / 2) })); }
+extern js fn same_nested(x: Vec<Vec<Maybe<String>>>) -> Vec<Vec<Maybe<String>>> { return x; }
+extern js fn same_map(x: Map<String, Vec<i64>>) -> Map<String, Vec<i64>> { if (x instanceof Map) throw x; return x; }
+extern js fn same_table(x: Map<i64, String>) -> Map<i64, String> { if (!(x instanceof Map)) throw x; return x; }
+extern js fn pairs_as_keys(x: Map<(i64, bool), String>) -> Map<(i64, bool), String> { return x; }
+extern js fn same_set(x: Set<String>) -> Set<String> { if (!(x instanceof Set)) throw x; return x; }
+extern js fn same_array(x: [i64; 3]) -> [i64; 3] { if (!Array.isArray(x)) throw x; return x; }
+extern js fn same_grid(x: [[u8; 2]; 2]) -> [[u8; 2]; 2] { return x; }
+extern js fn same_tuple(x: (i64, String, [f64; 1])) -> (i64, String, [f64; 1]) { return x; }
+extern js fn odd() -> Vec<i64> { return odd_numbers(); }
+extern js fn doubled(x: Vec<i64>) -> Vec<i64> { if (!Array.isArray(x)) throw x; return x.map(n => n * (typeof n === "bigint" ? 2n : 2)); }
+extern js fn typed(kind: str, xs: Vec<i64>) -> Js { const of = globalThis[kind]; return of.from(xs, kind.startsWith("Big") ? BigInt : Number); }
+extern js fn double(xs: &mut Vec<f64>) { for (let i = 0; i < xs.length; i++) xs[i] *= 2; }
+extern js fn fill(xs: &mut Vec<u8>, by: u8) { xs.fill(by); }
+extern js fn negate(xs: &mut Vec<i64>) { xs.forEach((x, i) => { xs[i] = -x; }); }
+extern js fn about(xs: &Vec<i32>) -> String { return `${xs.constructor.name} ${xs.length} [${xs}]`; }
+extern js fn write_to(xs: &Vec<i64>) { xs[0] = 100n; }
+extern js fn keep(xs: &mut Vec<f64>) { xs[0] += 1; kept = xs; }
+extern js fn again() -> f64 { kept[0] += 1; return kept[0]; }
+extern js fn squares(n: i64) -> Map<i64, i64> { return new Map(Array.from({ length: n }, (_, i) => [i, i * i])); }
+extern js fn special() -> Map<String, i64> { return JSON.parse('{"__proto__": 1, "constructor": 2, "b": 3, "1": 4}'); }
+extern js fn has_own(m: Map<String, i64>) -> String { return Object.keys(m).join() + " " + Object.getPrototypeOf(m).constructor.name; }
+
+fn list(from: i64, to: i64) -> Vec<i64> {
+    let mut v = Vec::new();
+    for i in from..to { v.push(i); }
+    v
+}
+
+fn lend() -> f64 {
+    let mut v: Vec<f64> = Vec::new();
+    v.push(1.0);
+    keep(&mut v);
+    v[0] += 10.0;
+    println(again(), v[0]);
+    v[0]
+}
+
+fn main() {
+    println(kinds(rows(4)), rows(0).len());
+    let made = rows(300);
+    println(made.len(), made[299].cells.len(), made[299].cells[0]);
+
+    let mut inner = Vec::new();
+    inner.push(Maybe::Yes(str_from("x")));
+    inner.push(Maybe::No);
+    let mut outer = Vec::new();
+    outer.push(inner);
+    outer.push(Vec::new());
+    let nested = same_nested(outer);
+    println(nested.len(), nested[0].len(), nested[1].len(), std::result::is_yes(&nested[0][0]), std::result::is_yes(&nested[0][1]));
+
+    // With texts as keys a `Map` is an object, else a `Map`.
+    let mut m: Map<String, Vec<i64>> = Map::new();
+    println(same_map(m.clone()).len());
+    for i in 0..20 { m.insert(format("k{}", [int_to_str(i)]), list(0, i)); }
+    let mut n = same_map(m);
+    println(n.len(), n.get("k19").len(), n.get("k0").len(), n.contains("k20"), n.key_at(19));
+    n.insert("k20", list(0, 2));
+    n.remove("k3");
+    println(n.len(), n.contains("k3"), n.get("k20").len());
+    let mut table: Map<i64, String> = Map::new();
+    table.insert(-1, str_from("a"));
+    table.insert(9007199254740993, str_from("b"));
+    println(same_table(table).get(9007199254740993));
+    let mut pairs: Map<(i64, bool), String> = Map::new();
+    pairs.insert((1, true), str_from("pair"));
+    println(pairs_as_keys(pairs).get((1, true)));
+    println(squares(1000).len(), squares(1000).get(999), special().get("__proto__"), special().get("constructor"), special().len(), special().key_at(0));
+    println(has_own(special()));
+
+    let mut words: Set<String> = Set::new();
+    println(same_set(words.clone()).len());
+    words.insert("a");
+    words.insert("");
+    println(same_set(words).contains(""));
+    let once: Set<i64> = js::Array.of(3, 1, 3, 1, 2);
+    println(once.len(), once.contains(2));
+
+    let array = same_array([1, -2, 3]);
+    println(array[0], array[1], array[2], same_grid([[1, 2], [3, 255]])[1][1]);
+    let tuple = same_tuple((5, str_from("five"), [0.5]));
+    println(tuple.0, tuple.1, tuple.2[0]);
+
+    // Anything that can be gone through is a list, and so is an array with values of both kinds.
+    println(odd().len(), odd()[2]);
+    for n in [0, 1, 15, 16, 17, 1000] {
+        let mut v = list(0, n);
+        if n > 0 { v[n - 1] = 9007199254740993; }
+        let d = doubled(v);
+        print(d.len(), if n > 1 { d[1] } else { -1 }, if n > 0 { d[n - 1] } else { -1 }, "");
+    }
+    println();
+    let split: Vec<String> = js::Set.new("aab");
+    let entries: Vec<(String, i64)> = js::Object.entries(js::JSON.parse("{\"x\": 1, \"y\": 2}"));
+    println(split.join("+"), entries.len(), entries[1].0, entries[1].1);
+
+    // Typed arrays of another type are converted, and checked.
+    for kind in ["Int8Array", "Int16Array", "Int32Array", "BigInt64Array", "Float32Array", "Float64Array"] {
+        let xs: Vec<f64> = typed(kind, list(-3, 3));
+        let ys: Vec<i16> = typed(kind, list(-3, 3));
+        print(xs.len(), xs[0], ys[5], "");
+    }
+    println();
+    for kind in ["Uint8Array", "Uint8ClampedArray", "Uint16Array", "Uint32Array", "BigUint64Array", "Float64Array"] {
+        let xs: Vec<i8> = typed(kind, list(0, 20));
+        let ys: Vec<u64> = typed(kind, list(0, 20));
+        print(xs[19], ys[19], "");
+    }
+    println();
+    for want in [-1, 300] {
+        let mut v = list(1, 3);
+        v.push(want);
+        let small: Result<Vec<u8>, String> = typed("Int32Array", v);
+        match small { Result::Ok(_) => println("?"), Result::Err(e) => println(e) }
+    }
+    let part: Vec<u8> = js::Uint8Array.of(1, 2, 255).subarray(1);
+    println(part.len(), part[1]);
+    let mixed: Result<Vec<i64>, String> = js::JSON.parse("[1, 2.5]");
+    match mixed { Result::Ok(_) => println("?"), Result::Err(e) => println(e) }
+    let bools: Vec<bool> = js::JSON.parse("[true, false]");
+    println(bools.len(), bools[0], bools[1]);
+
+    // Lent with `&mut`, the numbers are the ones of the program; with `&` they are a copy.
+    let mut xs: Vec<f64> = Vec::new();
+    for x in [0.5, 1.5, -2.0] { xs.push(x); }
+    let before = xs.clone();
+    double(&mut xs);
+    println(xs[0], xs[1], xs[2], before[1]);
+    let mut raw: Vec<u8> = Vec::new();
+    fill(&mut raw, 7);
+    for i in 0..5 { raw.push(0); }
+    fill(&mut raw, 200);
+    println(raw.len(), raw[4]);
+    let mut whole = list(1, 4);
+    negate(&mut whole);
+    println(whole[0], whole[2]);
+    let mut small: Vec<i32> = Vec::new();
+    println(about(&small));
+    for i in 0..3 { small.push((i - 1) as i32); }
+    println(about(&small));
+    let read = list(1, 4);
+    write_to(&read);
+    println(read[0]);
+    // What JavaScript keeps stays there when the `Vec` is gone.
+    println(lend());
+    for i in 0..3000 { let mut v: Vec<f64> = Vec::new(); for k in 0..100 { v.push(1.0); } double(&mut v); }
+    println(again());
+}

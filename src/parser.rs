@@ -327,6 +327,9 @@ impl Parser {
             let (what, at) = self.expect_ident()?;
             self.expect(Tok::Colon)?;
             let (function, _) = self.expect_ident()?;
+            if (what == "clone" && clone.is_some()) || (what == "drop" && drop.is_some()) {
+                return Err(ParseError { span: at, msg: format!("duplicate `{}`; an `extern type` has one", what) });
+            }
             match what.as_str() {
                 "clone" => clone = Some(function),
                 "drop" => drop = Some(function),
@@ -1409,6 +1412,9 @@ impl Parser {
                 _ => None,
             };
             if let Some(name) = named {
+                if args.iter().any(|a| matches!(&a.kind, ExprKind::StructLit(n, _, fields) if n == NAMED && fields[0].0 == name)) {
+                    return Err(ParseError { span, msg: format!("duplicate argument `{}`", name) });
+                }
                 self.bump();
                 self.bump();
                 let value = self.in_brackets(Self::parse_expr)?;
@@ -1787,6 +1793,10 @@ impl Parser {
                 self.expect(Tok::RBracket)?;
                 Ok(Expr { kind: ExprKind::ArrayLit(elems), span })
             }
+            Tok::Star if self.pos > 0 && self.toks[self.pos - 1].tok == Tok::Star => Err(ParseError {
+                span,
+                msg: "expected expression, found `*`; there is no `**`: write `pow(x, y)`, or `python::pow(x, y)` for objects".to_string(),
+            }),
             Tok::Star => Err(ParseError {
                 span,
                 msg: "expected expression, found `*`; a reference is read and assigned without it: `x`, not `*x`".to_string(),

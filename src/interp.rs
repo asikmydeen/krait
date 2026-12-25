@@ -64,6 +64,8 @@ pub enum Value {
 #[derive(Clone, Debug)]
 pub struct ClosureData {
     id: usize,
+    /// The function that it is written in.
+    home: String,
     params: Vec<(String, Type)>,
     body: Block,
     captured: Vec<(String, Value)>,
@@ -225,6 +227,8 @@ pub enum ErrorKind {
     Contract,
     StackOverflow,
     Unsupported,
+    /// What native code may be able to do.
+    NativeOnly,
     /// Not an error: `return`, `break` or `continue` inside a value, on its way
     /// from the middle of an expression to the enclosing block. See `jump`.
     Jump,
@@ -254,7 +258,7 @@ impl ErrorKind {
             ErrorKind::Overflow => "overflow",
             ErrorKind::Contract => "contract",
             ErrorKind::StackOverflow => "stack",
-            ErrorKind::Unsupported | ErrorKind::Jump => "unsupported",
+            ErrorKind::Unsupported | ErrorKind::NativeOnly | ErrorKind::Jump => "unsupported",
         }
     }
 }
@@ -471,7 +475,7 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
     let (a, b) = (num(0), num(1));
     let r: f64 = match symbol {
         "krait_task_join" | "krait_task_done" => return Some(Ok(Value::Bool(true))),
-        "krait_task_check" | "krait_task_pause" | "krait_task_line_call" => return Some(Ok(Value::Unit)),
+        "krait_task_pause" | "krait_task_line_call" => return Some(Ok(Value::Unit)),
         "krait_task_line_new" => return Some(Ok(Value::Ptr(1))),
         "krait_task_line_wait" => return Some(Err("this waits for a task that starts later; the interpreter runs each task when it starts, so use native code".to_string())),
         "atan2" => a?.atan2(b?),
@@ -757,6 +761,9 @@ pub struct Interp<'a> {
     /// the expression. See `freeze`.
     frozen: Vec<(usize, Value)>,
     next_thread: i64,
+    /// How many `attempt`s are around what runs now, and the errors of the tasks in them.
+    attempts: usize,
+    failed_tasks: Vec<RuntimeError>,
     /// Expressions whose checks native code leaves out.
     proved: std::collections::HashSet<usize>,
     /// See `Checked::thread_reads`.
@@ -821,6 +828,8 @@ impl<'a> Interp<'a> {
             jump: None,
             frozen: Vec::new(),
             next_thread: 0,
+            attempts: 0,
+            failed_tasks: Vec::new(),
             proved,
             thread_reads: checked.thread_reads.clone(),
             env_pool: Vec::new(),
@@ -877,7 +886,7 @@ impl<'a> Interp<'a> {
             Some((lang, _)) => format!("the interpreter has no {}; `krait run` without `--interp` has", lang.name()),
             None => format!("unknown function `{}`", name),
         };
-        self.err(span, ErrorKind::Unsupported, msg)
+        self.err(span, ErrorKind::NativeOnly, msg)
     }
 
     fn call(&mut self, name: &str, args: Vec<Value>, call_span: Span) -> Result<Value, RuntimeError> {
@@ -898,12 +907,19 @@ impl<'a> Interp<'a> {
         }
         if decl.is_extern {
             let symbol = decl.c_symbol.clone().unwrap_or_else(|| decl.name.clone());
+            if symbol == "krait_task_check" {
+                let failed = match args.first().cloned().map(deref_value) {
+                    Some(Value::Ptr(task)) => task.checked_sub(2).map(|i| self.failed_tasks[i].clone()),
+                    _ => None,
+                };
+                return failed.map_or(Ok(Value::Unit), Err);
+            }
             return match call_extern(&symbol, &args) {
                 Some(Ok(v)) => Ok(v),
-                Some(Err(msg)) => Err(self.err(call_span, ErrorKind::Unsupported, msg)),
+                Some(Err(msg)) => Err(self.err(call_span, ErrorKind::NativeOnly, msg)),
                 None => Err(self.err(
                     call_span,
-                    ErrorKind::Unsupported,
+                    ErrorKind::NativeOnly,
                     format!("extern function `{}` is not available in the interpreter", symbol),
                 )),
             };
@@ -1298,7 +1314,7 @@ impl<'a> Interp<'a> {
             // Monomorphization expands generic calls before execution.
             ExprKind::Try(_) => Err(self.err(e.span, ErrorKind::Type, "internal: `?` was not expanded".to_string())),
             ExprKind::GenericCall(name, _, _) | ExprKind::GenericMethod(_, name, _, _) => {
-                Err(self.err(e.span, ErrorKind::Unsupported, format!("generic call `{}` was not monomorphized", name)))
+                Err(self.err(e.span, ErrorKind::NativeOnly, format!("generic call `{}` was not monomorphized", name)))
             }
             ExprKind::Int(n) => Ok(Value::Int(*n)),
             ExprKind::Big(n) => Ok(Value::Big(*n)),
@@ -1319,7 +1335,7 @@ impl<'a> Interp<'a> {
                     (UnOp::Neg, Value::Int(n)) => n
                         .checked_neg()
                         .map(Value::Int)
-                        .ok_or_else(|| self.err(e.span, ErrorKind::Overflow, "integer negation overflow".to_string())),
+                        .ok_or_else(|| self.err(e.span, ErrorKind::Overflow, format!("integer overflow: 0 - {}", n))),
                     (UnOp::Neg, Value::Float(x)) => Ok(Value::Float(-x)),
                     (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
                     (op, v) => Err(self.err(
@@ -1523,6 +1539,7 @@ impl<'a> Interp<'a> {
                 self.next_closure += 1;
                 Ok(Value::Closure(Rc::new(ClosureData {
                     id,
+                    home: self.fn_stack.last().map_or(String::new(), |s| s.to_string()),
                     params: cl.params.clone(),
                     body: cl.body.clone(),
                     captured,
@@ -1534,7 +1551,7 @@ impl<'a> Interp<'a> {
             }
             ExprKind::Borrow(_, _) => Err(self.err(
                 e.span,
-                ErrorKind::Unsupported,
+                ErrorKind::NativeOnly,
                 "a borrow can only be passed directly as a function argument".to_string(),
             )),
             ExprKind::Index(base, idx) => {
@@ -1826,7 +1843,7 @@ impl<'a> Interp<'a> {
             },
             // To or from an `extern type`.
             _ if matches!(v, Value::Ptr(_) | Value::Closure(_)) => Ok(v),
-            t => Err(self.err(span, ErrorKind::Unsupported, format!("casts to `{}` are not supported yet", t))),
+            t => Err(self.err(span, ErrorKind::NativeOnly, format!("casts to `{}` are not supported yet", t))),
         }
     }
 
@@ -1941,14 +1958,16 @@ impl<'a> Interp<'a> {
             // A task runs when it starts, as it would if it never had to wait. What waits
             // for another task finds it done.
             ("task_start", [f @ Value::Closure(_), Value::Bool(_)]) => {
-                self.invoke_closure(f.clone(), &[], &mut Env::new(), span)?;
-                Ok(Value::Ptr(1))
+                // In an `attempt`, an error ends only the task.
+                let error = if self.attempts > 0 { self.attempt(f, span)? } else { self.invoke_closure(f.clone(), &[], &mut Env::new(), span).map(|_| None)? };
+                self.failed_tasks.extend(error.clone());
+                Ok(Value::Ptr(if error.is_some() { 1 + self.failed_tasks.len() } else { 1 }))
             }
             ("task_attempt", [f @ Value::Closure(_)]) => {
-                let (depth, calls) = (self.depth, self.fn_stack.len());
-                let error = self.invoke_closure(f.clone(), &[], &mut Env::new(), span).err();
-                self.depth = depth;
-                self.fn_stack.truncate(calls);
+                self.attempts += 1;
+                let error = self.attempt(f, span);
+                self.attempts -= 1;
+                let error = error?;
                 let text = error.map(|e| format!("{} in `{}`: {} ({}:{})", e.kind.text(), e.fn_name, e.msg, e.span.file_name(&self.opts.file), e.span.line));
                 Ok(Value::OwnedStr(Rc::new(text.unwrap_or_default())))
             }
@@ -1956,7 +1975,7 @@ impl<'a> Interp<'a> {
             ("ptr_offset", _) | ("ptr_read_i64", _) | ("ptr_read_ptr", _) | ("ptr_read_str", _) | ("buffer_ptr", _) => {
                 Err(self.err(
                     span,
-                    ErrorKind::Unsupported,
+                    ErrorKind::NativeOnly,
                     format!("`{}` needs real C pointers; it only works in native builds", name),
                 ))
             }
@@ -2452,6 +2471,22 @@ impl<'a> Interp<'a> {
         Ok(())
     }
 
+    /// Runs `f`, and gives the error that stopped it. Native code cannot go on after an
+    /// overflow of the stack, and may be able to do what the interpreter does not support.
+    fn attempt(&mut self, f: &Value, span: Span) -> Result<Option<RuntimeError>, RuntimeError> {
+        let (depth, calls) = (self.depth, self.fn_stack.len());
+        let frozen = std::mem::take(&mut self.frozen);
+        let result = self.invoke_closure(f.clone(), &[], &mut Env::new(), span);
+        self.frozen = frozen;
+        self.depth = depth;
+        self.fn_stack.truncate(calls);
+        match result {
+            Ok(_) => Ok(None),
+            Err(e) if matches!(e.kind, ErrorKind::StackOverflow | ErrorKind::NativeOnly) => Err(e),
+            Err(e) => Ok(Some(e)),
+        }
+    }
+
     fn invoke_closure<'x>(
         &mut self,
         f: Value,
@@ -2468,6 +2503,7 @@ impl<'a> Interp<'a> {
                     return Err(self.err(span, ErrorKind::StackOverflow, "call depth limit reached".to_string()));
                 }
                 self.depth += 1;
+                self.fn_stack.extend(self.fns.get(&data.home).map(|f| f.name.as_str()));
                 let mut cenv: Env = Env::new();
                 for (n, v) in &data.captured {
                     cenv.insert(n.clone(), v.clone());
@@ -2479,7 +2515,9 @@ impl<'a> Interp<'a> {
                 let flow = self.exec_block(&data.body, &mut cenv);
                 self.frozen = frozen;
                 self.depth -= 1;
-                let result = match flow? {
+                let flow = flow?;
+                self.fn_stack.pop();
+                let result = match flow {
                     Flow::Return(v) => v,
                     _ => Value::Unit,
                 };

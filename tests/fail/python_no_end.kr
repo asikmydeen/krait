@@ -1,0 +1,2 @@
+extern python fn first(x: i64) -> i64 { return "}"
+fn main() { }

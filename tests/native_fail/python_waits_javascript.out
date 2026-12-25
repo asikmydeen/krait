@@ -1,0 +1,2 @@
+2 1
+runtime error[E_RUNTIME_UNSUPPORTED] (unsupported) in `await`: a function that Python calls cannot wait in a program that uses JavaScript as well

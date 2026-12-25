@@ -1,0 +1,13 @@
+// Nobody handles this exception, so the program ends with it, and says where it was.
+extern js {
+    function deep(x) { throw new RangeError(`${x} is too much`); }
+}
+extern js fn check(x: i64) -> i64 {
+    if (x > 2) deep(x);
+    return x;
+}
+
+fn main() {
+    println(check(2));
+    println(check(3));
+}

@@ -1,0 +1,3 @@
+red
+runtime error[E_RUNTIME_JAVASCRIPT] (javascript) in `color`: expected one of `Red`, `Green`, found Blue
+  --> tests/native_fail/javascript_variant.kr:3:11

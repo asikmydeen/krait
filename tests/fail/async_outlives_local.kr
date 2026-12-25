@@ -1,0 +1,8 @@
+mod std;
+use std::task::Task;
+fn f() -> Task<i64> {
+    let mut n = 1;
+    let r = &mut n;
+    async { r += 1; r }
+}
+fn main() { println(f().await); }

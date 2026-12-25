@@ -1,0 +1,131 @@
+// Promises next to tasks of Krait. Nothing here depends on how fast it is, but that what
+// waits together does not wait in turns.
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+use std::task::Channel;
+use std::task::Shared;
+use std::task::Task;
+use std::task::pause;
+use std::vec::Vec;
+use node::timers::promises as timers;
+
+struct Page { url: String, size: i64 }
+
+extern js {
+    const later = (ms, v) => new Promise(r => setTimeout(() => r(v), ms));
+    const order = [];
+}
+
+extern js async fn nap(ms: i64, name: str) -> String { return later(ms, name); }
+extern js async fn load(url: String) -> Page { await later(1); return { url, size: url.length }; }
+extern js async fn at_once(x: i64) -> i64 { return x + 1; }
+extern js async fn no_result() { await null; }
+extern js async fn steps() -> i64 {
+    let n = 0;
+    for await (const x of (async function* () { yield 1; await later(1); yield 2; })()) n += x;
+    return n;
+}
+extern js fn thenable() -> Js { return { then(done) { setTimeout(() => done("then"), 1); } }; }
+extern js async fn all_of(fs: i64, f: fn(i64) -> i64) -> i64 {
+    const values = await Promise.all(Array.from({ length: fs }, (_, i) => f(i)));
+    return values.reduce((a, b) => a + b, 0);
+}
+extern js fn is_promise(f: fn(i64) -> i64, x: i64) -> bool { const p = f(x); return p instanceof Promise; }
+extern js async fn catches(f: fn(i64) -> Result<i64, String>) -> String {
+    const out = [];
+    for (const i of [0, 1, 2]) { try { out.push(await f(i)); } catch (e) { out.push(e.message); } }
+    return out.join();
+}
+extern js fn after(ms: i64, f: fn(i64)) { setTimeout(() => f(ms), ms); }
+extern js fn note(x: str) { order.push(x); queueMicrotask(() => order.push(x + "'")); }
+extern js fn notes() -> String { return order.join(" "); }
+impl Page {
+    extern js async fn grown(self, by: i64) -> Page { await later(1); return { ...self, size: self.size + by }; }
+}
+
+async fn twice(ms: i64) -> i64 {
+    nap(ms, "a").await;
+    nap(ms, "b").await;
+    ms * 2
+}
+
+fn main() -> Result<(), String> {
+    println(nap(1, "one").await, at_once(1).await, steps().await, thenable().await);
+    no_result().await;
+    let p = load(str_from("abc")).await.grown(10).await;
+    println(p.url, p.size);
+    println(js::Promise.resolve(5).await, (5 as Js).await, timers.setTimeout(1, "timer").await);
+
+    // Together: 40 naps of 50 ms, and tasks of Krait meanwhile.
+    let begun = monotonic_ms();
+    let mut naps = Vec::new();
+    for i in 0..40 { naps.push(nap(50, int_to_str(i))); }
+    let ticks = Shared::new(0);
+    let count = ticks.clone();
+    let ticking = async { for i in 0..5 { sleep_ms(5); count.set(count.get() + 1); } };
+    let mut names = Vec::new();
+    for t in naps { names.push(t.await); }
+    println(names.len(), names[39], ticks.get(), monotonic_ms() - begun < 1000);
+    ticking.await;
+
+    // The one that is done first goes on first.
+    let order: Channel<String> = Channel::new(3);
+    for ms in [60, 5, 30] {
+        let order = order.clone();
+        async { order.send(nap(ms, int_to_str(ms)).await); };
+    }
+    for i in 0..3 { match order.receive() { Maybe::Yes(s) => print(s, ""), Maybe::No => println("closed") } }
+    println();
+    let a = twice(10);
+    println(a.is_done(), a.await);
+
+    // Errors with `?` and `Result`.
+    let r: Result<i64, String> = js::Promise.reject(js::Error.new("rejected")).await;
+    match r { Result::Ok(_) => println("?"), Result::Err(e) => println(e) }
+    let odd: Result<i64, String> = js::Promise.resolve("text").await;
+    match odd { Result::Ok(_) => println("?"), Result::Err(e) => println(e) }
+    let any: Result<Js, String> = js::Promise.any([js::Promise.reject("a"), js::Promise.reject("b")]).await;
+    match any { Result::Ok(_) => println("?"), Result::Err(e) => println(e) }
+    let five: i64 = js::Promise.resolve(5).await?;
+    println(five);
+
+    // A function of Krait that JavaScript calls gives a Promise when it has to wait.
+    println(is_promise(|x: i64| -> i64 { x }, 1), is_promise(|x: i64| -> i64 { sleep_ms(1); x }, 1));
+    println(all_of(10, |x: i64| -> i64 { sleep_ms(10 - x); x }).await, all_of(5, |x: i64| -> i64 { at_once(x).await }).await);
+    println(catches(|i: i64| -> Result<i64, String> { sleep_ms(1); if i == 1 { return Result::Err(str_from("late no")); } Result::Ok(i) }).await);
+    println(catches(|i: i64| -> Result<i64, String> { if i == 2 { return Result::Err(str_from("no")); } Result::Ok(i) }).await);
+    let words: Channel<i64> = Channel::new(1);
+    let same = words.clone();
+    after(5, |x: i64| { same.send(x); });
+    match words.receive() { Maybe::Yes(x) => println("called after", x), Maybe::No => println("closed") }
+
+    // Microtasks run between two operations only when a task waits.
+    note("a");
+    note("b");
+    sleep_ms(1);
+    note("c");
+    println(notes());
+
+    // Many of them, with objects that belong to each.
+    let mut many = Vec::new();
+    for i in 0..500 {
+        many.push(async {
+            let o = js::Array.of(i);
+            pause();
+            o.push(at_once(i).await);
+            let n: i64 = o[0] + o[1];
+            n
+        });
+    }
+    let mut total = 0;
+    for t in many { total += t.await; }
+    println(total);
+
+    // What JavaScript still has to do is done after the end of `main`.
+    js::setTimeout(|| { println("a timer after the end"); }, 5);
+    js::process.on("exit", |code: i64| { println("exit", code); });
+    async { sleep_ms(100000); println("never"); };
+    println("end");
+    Result::Ok(())
+}

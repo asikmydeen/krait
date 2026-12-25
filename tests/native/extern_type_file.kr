@@ -1,0 +1,45 @@
+// Files of the C library as an `extern type`: what is written is there once the last one that
+// has the file is gone, because that closes it.
+mod std;
+use std::vec::Vec;
+
+extern type File { drop: fclose }
+
+extern fn fopen(path: CStr, mode: CStr) -> File;
+extern fn fputs(text: CStr, file: &File) -> i32;
+extern fn fgetc(file: &File) -> i32;
+
+struct Log { file: File, lines: i64 }
+
+impl Log {
+    fn line(&mut self, text: str) {
+        fputs(cstr_from(format("{}\n", [str_from(text)])), &self.file);
+        self.lines += 1;
+    }
+}
+
+fn open(path: str, mode: str) -> File { fopen(cstr_from(path), cstr_from(mode)) }
+
+fn main() {
+    let path = "/tmp/krait_extern_type_file.txt";
+    {
+        let mut log = Log { file: open(path, "w"), lines: 0 };
+        log.line("one");
+        log.line("two");
+        println("in the file", file_read(path).len(), log.lines);
+    }
+    println("closed", file_read(path).len());
+    // Out of a `Vec` it is closed at once.
+    let mut files: Vec<File> = Vec::new();
+    for i in 0..3 { files.push(open(path, "a")); }
+    fputs(cstr_from("three\n"), &files[2]);
+    println("before", file_read(path).len());
+    files.pop();
+    println("after", file_read(path).len());
+    fputs(cstr_from("four\n"), &files[0]);
+    files.clear();
+    println("cleared", file_read(path).len());
+    let back = open(path, "r");
+    println(fgetc(&back) == 111, ptr_is_null(open("/no/such/file", "r") as Ptr));
+    remove_file(path);
+}

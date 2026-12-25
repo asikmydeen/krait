@@ -1,0 +1,9 @@
+// An error in a task that nobody awaits ends the program all the same.
+mod std;
+
+fn main() {
+    let v = [1, 2, 3];
+    println("before");
+    async { println(v[arg_count() + 2]); };
+    println("not reached");
+}

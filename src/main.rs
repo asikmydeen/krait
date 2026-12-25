@@ -1301,7 +1301,7 @@ fn runtime_code(kind: &ErrorKind) -> &'static str {
         ErrorKind::Overflow => "E_RUNTIME_OVERFLOW",
         ErrorKind::Contract => "E_RUNTIME_CONTRACT",
         ErrorKind::StackOverflow => "E_RUNTIME_STACK",
-        ErrorKind::Unsupported | ErrorKind::Jump => "E_RUNTIME_UNSUPPORTED",
+        ErrorKind::Unsupported | ErrorKind::NativeOnly | ErrorKind::Jump => "E_RUNTIME_UNSUPPORTED",
     }
 }
 
@@ -1403,6 +1403,8 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
             errors.iter().for_each(|e| eprintln!("debug: again with all of the library, {}:{}: {}", e.file, e.line, e.msg));
         }
         loader::drop_modules(&mut program);
+        // The library has functions that use other languages.
+        program.foreign = true;
         finish(file, program)
     })
 }

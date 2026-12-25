@@ -1,0 +1,20 @@
+one 2 3 then
+abc 13
+5 5 timer
+40 39 5 true
+5 30 60 
+false 20
+Error: rejected
+expected an int, found a string
+AggregateError: All promises were rejected
+5
+false true
+45 15
+0,late no,2
+0,1,no
+called after 5
+a b a' b' c
+250000
+end
+a timer after the end
+exit 0

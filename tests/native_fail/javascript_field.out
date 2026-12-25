@@ -1,0 +1,2 @@
+runtime error[E_RUNTIME_JAVASCRIPT] (javascript) in `main`: expected a number, found null at .y
+  --> tests/native_fail/javascript_field.kr:4:28

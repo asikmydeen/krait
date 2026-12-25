@@ -1,0 +1,3 @@
+fn main() {
+    for k, v in python::dict(a = 1).items() { println(k, v); }
+}

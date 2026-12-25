@@ -1,0 +1,5 @@
+trait Named { fn name(&self) -> String; }
+struct P { x: i64 }
+impl Named for P { fn name(&self) -> String { str_from("p") } }
+fn show(n: &dyn Named) { python::print(n); }
+fn main() { show(&P { x: 1 }); }

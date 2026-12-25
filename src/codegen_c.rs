@@ -570,6 +570,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
                     let _ = writeln!(fields, "    {} v_{};", ct, fname);
                 }
             }
+            if fields.is_empty() {
+                // C has no empty structs, and `{0}` would be too much for one.
+                fields.push_str("    char none;\n");
+            }
             let name = format!("krait_s_{}", mangle(&s.name));
             gen.reg.add(name.clone(), format!("typedef struct {{\n{}}} {};", fields, name), deps);
         }
@@ -619,8 +623,13 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     if js {
         out.push_str(&launcher(&gen.opts));
     }
-    out.push_str(&prelude(&gen.opts, gen.opts.parallel || on_gpu.is_some() || called.contains("spawn"), tasks, &gen.reg.langs));
+    let threads = gen.opts.parallel || on_gpu.is_some() || called.contains("spawn");
+    out.push_str(&prelude(&gen.opts, threads, tasks, &gen.reg.langs));
     out.push('\n');
+    if threads {
+        let _ = writeln!(out, "#define KRAIT_RUN_STACK ((size_t)256 << 20)\n#define KRAIT_THREAD_STACK {}", if own_stack { "KRAIT_RUN_STACK" } else { "krait_main_stack()" });
+        out.push_str(THREADS);
+    }
     if gen.has_tasks {
         out.push_str("#define KRAIT_TASKS 1\n");
         out.push_str(TASKS);
@@ -638,7 +647,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     }
     out.push_str(&gen.foreign_runtime());
     if tasks {
-        out.push_str(&fork::runtime(own_stack));
+        out.push_str(&fork::runtime());
     }
     out.push_str(&gen.reg.emit());
     out.push('\n');
@@ -778,7 +787,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang]) -> Strin
     }
     // A host may call a library from several threads.
     s.push_str(if threads || opts.library.is_some() { "#define KRAIT_PER_THREAD _Thread_local\n" } else { "#define KRAIT_PER_THREAD\n" });
-    s.push_str("#define KRAIT_SETTLE() ((void)0)\n#define KRAIT_THREAD_END() ((void)0)\n");
+    s.push_str("#define KRAIT_SETTLE() ((void)0)\n#define KRAIT_THREAD_BEGIN() ((void)0)\n#define KRAIT_THREAD_END() ((void)0)\n");
     // Python lets go of its lock while the program waits.
     s.push_str(if langs.contains(&Lang::Python) { "static void krait_py_rest(void);\n#define KRAIT_WAITS() krait_py_rest()\n" } else { "#define KRAIT_WAITS() ((void)0)\n" });
     s.push_str(if langs.contains(&Lang::Js) { "static void krait_js_exit(int code);\n#define KRAIT_EXIT(code) krait_js_exit(code)\n" } else { "#define KRAIT_EXIT(code) ((void)0)\n" });
@@ -1563,6 +1572,31 @@ static int krait_start(void) {
         pthread_create(&t, &attr, krait_main_thread, &code) == 0) { pthread_join(t, NULL); return code; }
     krait_stack_guard(0);
     return krait_main();
+}
+"#;
+
+/// Threads have as much stack as the program itself, since the system gives them little, and
+/// say when it is full.
+const THREADS: &str = r#"static size_t krait_main_stack(void) {
+    struct rlimit lim;
+    if (getrlimit(RLIMIT_STACK, &lim) != 0 || lim.rlim_cur == RLIM_INFINITY || lim.rlim_cur > KRAIT_RUN_STACK) return KRAIT_RUN_STACK;
+    size_t page = 65536, size = ((size_t)lim.rlim_cur + page - 1) / page * page;
+    return size < ((size_t)1 << 20) ? (size_t)1 << 20 : size;
+}
+#ifdef KRAIT_LIBRARY
+/* What happens at a fault is up to the host. */
+#define KRAIT_THREAD_GUARD() ((void)0)
+#else
+#define KRAIT_THREAD_GUARD() krait_stack_guard(KRAIT_THREAD_STACK)
+#endif
+__attribute__((unused)) static int krait_thread_new(pthread_t* t, void* (*run)(void*), void* arg) {
+    pthread_attr_t attr;
+    int err = pthread_attr_init(&attr);
+    if (err) return err;
+    err = pthread_attr_setstacksize(&attr, KRAIT_THREAD_STACK);
+    if (!err) err = pthread_create(t, &attr, run, arg);
+    pthread_attr_destroy(&attr);
+    return err;
 }
 "#;
 
@@ -5259,7 +5293,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             code.push_str(&ct);
             code.push_str(" c;\n#ifdef KRAIT_LIBRARY\n    krait_call* call;\n#endif\n} krait_thread_box;\n");
             code.push_str("static void* krait_thread_start(void* arg) {\n");
-            code.push_str("    krait_thread_box* b = (krait_thread_box*)arg;\n");
+            code.push_str("    krait_thread_box* b = (krait_thread_box*)arg;\n    KRAIT_THREAD_GUARD();\n");
             code.push_str("#ifdef KRAIT_LIBRARY\n    krait_now = b->call;\n#endif\n");
             code.push_str(&format!("    {}(b->c);\n", call));
             if !drop.is_empty() {
@@ -5268,7 +5302,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             code.push_str("    KRAIT_THREAD_END();\n");
             code.push_str("    krait_free(b);\n#ifdef KRAIT_LIBRARY\n    krait_call_leave(krait_now, false);\n#endif\n    return NULL;\n}\n");
             code.push_str(&format!("static krait_thread {}({} c, bool lends) {{\n", name, ct));
-            code.push_str("    krait_thread_box* b = (krait_thread_box*)krait_malloc(sizeof(krait_thread_box));\n");
+            code.push_str("    KRAIT_THREAD_BEGIN();\n    krait_thread_box* b = (krait_thread_box*)krait_malloc(sizeof(krait_thread_box));\n");
             code.push_str("    if (!b) krait_no_memory();\n");
             code.push_str("    b->c = c;\n#ifdef KRAIT_LIBRARY\n    b->call = krait_call_enter();\n#endif\n");
             let undo = if drop.is_empty() { String::new() } else { format!("{}(&b->c); ", drop) };
@@ -5281,7 +5315,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         if (s) {{
             s->call = b->call;
             KRAIT_LOCK(s->call);
-            ok = pthread_create(&s->t, NULL, krait_thread_start, b) == 0;
+            ok = krait_thread_new(&s->t, krait_thread_start, b) == 0;
             if (ok) return krait_spawned_new(s, lends);
             KRAIT_UNLOCK(s->call);
             free(s);
@@ -5293,7 +5327,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
 #endif
     (void)lends;
     pthread_t th;
-    if (pthread_create(&th, NULL, krait_thread_start, b) != 0) {{
+    if (krait_thread_new(&th, krait_thread_start, b) != 0) {{
         {undo}krait_free(b);
         krait_fail("unsupported", "spawn", "cannot start thread", 0);
     }}
@@ -5617,7 +5651,6 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             self.declare_local(n, t.clone());
         }
         let saved_ret = std::mem::replace(&mut self.cur_ret, cl.ret.clone());
-        let saved_fn = std::mem::replace(&mut self.cur_fn, format!("<closure {}>", id));
         let saved_decl = self.current_decl.take();
 
         let mut body = sig;
@@ -5657,7 +5690,6 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         self.loop_stack = saved_loops;
         self.in_parallel_body = saved_in_parallel;
         self.cur_ret = saved_ret;
-        self.cur_fn = saved_fn;
         self.current_decl = saved_decl;
         gen?;
 
@@ -6557,18 +6589,18 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
         w.push_str("typedef struct {\n    int64_t start;\n    int64_t end;\n");
         for (name, ty) in &plan.captured {
             let ct = self.reg.ctype(ty);
-            w.push_str(&format!("    {} cap_{};\n", ct, name));
+            w.push_str(&format!("    {}{} cap_{};\n", ct, if is_wide(ty) { "*" } else { "" }, name));
         }
         for (name, _, ty) in &plan.reductions {
             let ct = self.reg.ctype(ty);
             w.push_str(&format!("    {} acc_{};\n", ct, name));
         }
         w.push_str(&format!("}} krait_par_{}_task;\n\n", k));
-        w.push_str(&format!("static void* krait_par_{}_worker(void* arg) {{\n", k));
+        w.push_str(&format!("static void* krait_par_{}_worker(void* arg) {{\n    KRAIT_THREAD_GUARD();\n", k));
         w.push_str(&format!("    krait_par_{0}_task* t = (krait_par_{0}_task*)arg;\n", k));
         w.push_str(&format!("    int64_t v_{} = t->start;\n", ind));
         for (name, ty) in &plan.captured {
-            w.push_str(&format!("    {} v_{} = t->cap_{};\n", self.reg.ctype(ty), name, name));
+            w.push_str(&format!("    {} v_{} = {}t->cap_{};\n", self.reg.ctype(ty), name, if is_wide(ty) { "*" } else { "" }, name));
         }
         for (name, op, ty) in &plan.reductions {
             w.push_str(&format!("    {} v_{} = {};\n", self.reg.ctype(ty), name, red_identity(*op)));
@@ -6630,8 +6662,8 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             "                    __tasks_{0}[__j_{0}].end = __start_{0} + (int64_t)(__span_{0} * (uint64_t)(__j_{0} + 1) / (uint64_t)__t_{0});\n",
             k
         ));
-        for (name, _) in &plan.captured {
-            out.push_str(&format!("                    __tasks_{}[__j_{}].cap_{} = v_{};\n", k, k, name, name));
+        for (name, ty) in &plan.captured {
+            out.push_str(&format!("                    __tasks_{}[__j_{}].cap_{} = {}v_{};\n", k, k, name, if is_wide(ty) { "&" } else { "" }, name));
         }
         for (name, op, _) in &plan.reductions {
             out.push_str(&format!(
@@ -6643,7 +6675,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             ));
         }
         out.push_str(&format!(
-            "                    __ran_{0}[__j_{0}] = pthread_create(&__threads_{0}[__j_{0}], NULL, krait_par_{0}_worker, &__tasks_{0}[__j_{0}]) != 0;\n                    if (__ran_{0}[__j_{0}]) krait_par_{0}_worker(&__tasks_{0}[__j_{0}]);\n",
+            "                    __ran_{0}[__j_{0}] = krait_thread_new(&__threads_{0}[__j_{0}], krait_par_{0}_worker, &__tasks_{0}[__j_{0}]) != 0;\n                    if (__ran_{0}[__j_{0}]) krait_par_{0}_worker(&__tasks_{0}[__j_{0}]);\n",
             k
         ));
         out.push_str("                }\n");
@@ -7218,7 +7250,7 @@ impl<'a> CGen<'a> {
     fn emit_drops(&mut self, out: &mut String, indent: &str, scope: &[(String, Type)]) -> Result<(), String> {
         for (name, ty) in scope.iter().rev() {
             if let Some(d) = self.drop_fn(ty)? {
-                let _ = writeln!(out, "{}{}(&v_{});", indent, d, name);
+                let _ = writeln!(out, "{}{}{}(&v_{});", indent, loop_end(name, ty), d, name);
             }
         }
         Ok(())
@@ -7249,15 +7281,27 @@ impl<'a> CGen<'a> {
                 if !seen.insert(name.clone()) {
                     let old = self.hidden.iter().find(|(at, _, n, _)| *at == i && n == name).map(|h| h.3.clone());
                     if let (Some(old), Some(d)) = (old, self.drop_fn(ty)?) {
-                        let _ = writeln!(out, "            {}({});", d, old);
+                        let _ = writeln!(out, "            {}{}({});", if loop_end(name, ty).is_empty() { String::new() } else { format!("krait_js_loop_end({old}); ") }, d, old);
                     }
                     continue;
                 }
                 if let Some(d) = self.drop_fn(ty)? {
-                    let _ = writeln!(out, "            {}(&v_{});", d, name);
+                    let _ = writeln!(out, "            {}{}(&v_{});", loop_end(name, ty), d, name);
                 }
             }
         }
         Ok(())
     }
+}
+
+/// Whether a value may be large: the threads of a loop get its address, so that the caller,
+/// which may be a task with a small stack, does not hold a copy for each.
+fn is_wide(ty: &Type) -> bool {
+    matches!(ty, Type::Array(..) | Type::Named(_) | Type::Tuple(_))
+}
+
+/// What the end of a loop over an object of JavaScript does first: a loop that is left early
+/// tells the iterator, so that a generator gets to its `finally`.
+fn loop_end(name: &str, ty: &Type) -> &'static str {
+    if name == "__for_arr" && *ty == Type::Foreign(Lang::Js) { "krait_js_loop_end(&v___for_arr); " } else { "" }
 }

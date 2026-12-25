@@ -1,0 +1,10 @@
+enum Color { Red, Green }
+
+fn name(c: Color) -> str { match c { Color::Red => "red", Color::Green => "green" } }
+
+fn main() {
+    let c: Color = python::str("Green");
+    println(name(c));
+    let d: Color = python::str("Blue");
+    println(name(d));
+}

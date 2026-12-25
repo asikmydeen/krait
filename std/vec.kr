@@ -85,7 +85,20 @@ impl<T> Vec<T> {
     fn pop(&mut self) -> T {
         let x = self[self.len - 1];
         self.len = self.len - 1;
+        self.leave();
         return x;
+    }
+
+    /// The place behind the last element gives up what it has. Values that own something,
+    /// such as an open file, would stay there. The first element takes its place, or none.
+    fn leave(&mut self) {
+        if buffer_owns(self.buf) {
+            if self.len == 0 {
+                self.clear();
+            } else {
+                buffer_set(self.buf, self.len, buffer_get(self.buf, 0));
+            }
+        }
     }
 
     /// The element at `i`, or `Maybe::No` when there is none.
@@ -105,6 +118,7 @@ impl<T> Vec<T> {
             j += 1;
         }
         self.len -= 1;
+        self.leave();
         return x;
     }
 

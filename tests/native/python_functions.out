@@ -1,0 +1,25 @@
+4 { 3 40 4.000000 4 x-y
+2 3 3
+6.000000 8.000000 10.000000 0.000000
+ann: 12.34
+4 30
+text 1.000000 2
+141
+3.000000
+None [0, None]
+[1, 2, 1, 2]
+0, RuntimeError(one is bad), 10
+TypeError: the function of Krait expects 1 argument(s), found 0
+TypeError: the function of Krait expects 1 argument(s), found 2
+TypeError: expected an int, found str at argument 1
+TypeError: expected an int, found 1180591620717411303424 at argument 1
+TypeError: expected an int, found None at argument 1
+8
+TypeError: expected an int, found str at argument 1
+RuntimeError: ValueError: invalid literal for int() with base 10: 'x'
+105 106 True [105, 106]
+0 2
+1275
+49
+81 81
+80

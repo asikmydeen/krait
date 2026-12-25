@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Leak check: builds every tests/pass program with the C backend and runs it
-# under macOS `leaks --atExit`, requiring 0 leaked bytes.
+# under macOS `leaks --atExit`, requiring 0 leaked bytes. The same for the
+# programs of tests/native with tasks, handles of C and Python. What an error
+# in an `attempt` stops stays in memory, so those programs are left out.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -14,12 +16,16 @@ if ! command -v leaks >/dev/null 2>&1; then
     exit 0
 fi
 
+. tests/languages.sh
 fail=0
 total=0
-for f in tests/pass/*.kr; do
+for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/native/python_*.kr; do
     n=$(basename "$f" .kr)
+    case "$n" in *javascript*) continue ;; esac
+    has_languages "$n" || continue
+    grep -q 'attempt(' "$f" && continue
     total=$((total + 1))
-    if ! "$BIN" build "$f" -o "/tmp/krait_leak_$n" >/dev/null 2>&1; then
+    if ! "$BIN" build "$f" -o "/tmp/krait_leak_$n" --cc-flags "$(cc_flags_of "$f")" >/dev/null 2>&1; then
         echo "FAIL (build): $f"
         fail=$((fail + 1))
         continue

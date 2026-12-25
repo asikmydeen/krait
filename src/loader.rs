@@ -364,6 +364,10 @@ fn give_bodies(program: &mut Program, file: &str, id: u32, place: &Path, errors:
             }
             Source::Code { text, at } => {
                 let names: Vec<&str> = f.params.iter().map(|(n, _)| n.as_str()).collect();
+                for n in names.iter().filter(|n| crate::raw::is_reserved(lang, n) && !matches!(**n, "exports" | "require" | "krait")) {
+                    let msg = format!("`{n}` means something else in {}; give the parameter another name", lang.name());
+                    errors.push(LoadError { file: file.to_string(), line: span.line, col: span.col, msg });
+                }
                 let word = if f.is_async { "async " } else { "" };
                 // It may be a word that means something else there.
                 let name = if of.is_empty() && !crate::raw::is_reserved(lang, &f.name) { f.name.clone() } else { format!("{of}{}_", f.name) };
@@ -765,6 +769,13 @@ fn resolve(units: Vec<Unit>, by_file: &HashMap<PathBuf, usize>) -> Result<Progra
                     }
                     let shown = path.join("::");
                     let hint = crate::suggest::elsewhere("use", &shown).map_or_else(|| no_path(&units, &modules, at, &shown), |h| format!("; {}", h));
+                    let hint = if matches!(shown.as_str(), "python" | "js" | "node" | "npm") {
+                        format!("; name what you want from it, as in `use {}::NAME;`", shown)
+                    } else if hint.is_empty() && !matches!(path[0].as_str(), "std" | "self" | "super" | "crate") && modules.module(at, &path[..1]).is_none() {
+                        format!("; write `mod {};` for a file of the program, `use python::{};` for Python, or `use npm::{};` for JavaScript", path[0], shown, shown)
+                    } else {
+                        hint
+                    };
                     let file = modules.all[at].file.clone();
                     errors.push(LoadError { file, line: span.line, col: span.col, msg: format!("unresolved import `{}`{}", shown, hint) })
                 }
@@ -856,6 +867,11 @@ fn no_path(units: &[Unit], modules: &Modules, at: usize, path: &str) -> String {
     if let Some(hint) = elsewhere("fn", path) {
         return format!("; {}", hint);
     }
+    // Only types get here: everything else is there when the program runs.
+    let way: Vec<String> = path.split("::").map(str::to_string).collect();
+    if let Some((lang, _)) = modules.foreign(at, &way) {
+        return format!("; every object of {} has the type `{}`", lang.name(), Type::Foreign(lang));
+    }
     let visible = modules.visible(at);
     let mut known: Vec<(String, String)> = Vec::new();
     for (m, unit) in units.iter().enumerate() {
@@ -878,7 +894,7 @@ fn no_path(units: &[Unit], modules: &Modules, at: usize, path: &str) -> String {
     let first_file = if top == 0 { "the file with `main`".to_string() } else { format!("`{}`", modules.all[top].file) };
     let (of, own) = path.rsplit_once("::").unwrap_or(("", path));
     // `Vec::new` without an import of `Vec`.
-    let std_type = ["vec::Vec", "map::Map", "set::Set", "result::Maybe", "result::Result"].into_iter().find(|t| t.ends_with(&format!("::{}", of)));
+    let std_type = ["vec::Vec", "map::Map", "set::Set", "result::Maybe", "result::Result", "task::Channel", "task::Shared"].into_iter().find(|t| t.ends_with(&format!("::{}", of)));
     let import = known.iter().map(|(n, _)| n.as_str()).find(|n| n.ends_with(&format!("::{}", of)));
     match (import, std_type) {
         (Some(full), _) => return format!("; add `use {};`", full),
@@ -911,13 +927,15 @@ struct Rewriter<'a> {
     units: &'a [Unit],
     locals: Vec<HashSet<String>>,
     errors: Vec<(Span, String)>,
+    /// The item or statement that is being rewritten. Types have no place of their own.
+    place: Span,
     /// Whether anything of another language came up.
     foreign: bool,
 }
 
 impl<'a> Rewriter<'a> {
     fn new(at: usize, modules: &'a Modules, defaults: &'a Defaults, units: &'a [Unit]) -> Self {
-        Rewriter { at, modules, defaults, units, locals: Vec::new(), errors: Vec::new(), foreign: false }
+        Rewriter { at, modules, defaults, units, locals: Vec::new(), errors: Vec::new(), place: Span::default(), foreign: false }
     }
 
     /// Writes a name or path that leads into another language as what it means there:
@@ -926,8 +944,15 @@ impl<'a> Rewriter<'a> {
         let (ExprKind::Var(n) | ExprKind::Call(n, _)) = &e.kind else { return };
         let (first, rest) = n.split_once("::").map_or((n.as_str(), None), |(a, b)| (a, Some(b)));
         let info = &self.modules.all[self.at];
-        if rest.is_none() && self.is_local(first) || info.items.contains_key(first) {
+        if rest.is_none() && self.is_local(first) {
             return;
+        }
+        if info.items.contains_key(first) {
+            // Nothing can be inside of a function or a constant.
+            let inside = |item: &Item| matches!(item, Item::Fn(FnDecl { name, .. }) | Item::Const(ConstDecl { name, .. }) if name == first);
+            if rest.is_none() || !self.units[self.at].program.items.iter().any(inside) {
+                return;
+            }
         }
         let way = match info.foreign.get(first) {
             Some((lang, way)) => Some((*lang, way.iter().cloned().chain(rest.iter().flat_map(|r| r.split("::")).map(str::to_string)).collect())),
@@ -1034,6 +1059,11 @@ impl<'a> Rewriter<'a> {
     fn rewrite_program(&mut self, program: &mut Program) {
         for item in &mut program.items {
             match item {
+                Item::Fn(FnDecl { span, .. }) | Item::Const(ConstDecl { span, .. }) | Item::Struct(StructDecl { span, .. }) | Item::Enum(EnumDecl { span, .. })
+                | Item::Trait(TraitDecl { span, .. }) | Item::Impl { span, .. } => self.place = *span,
+                Item::Mod { .. } | Item::Use { .. } | Item::Foreign { .. } => {}
+            }
+            match item {
                 Item::Fn(f) => {
                     for bound in f.type_params.iter_mut().flat_map(|(_, bounds)| bounds) {
                         *bound = self.trait_name(bound, f.span);
@@ -1046,7 +1076,7 @@ impl<'a> Rewriter<'a> {
                     for t in f.params.iter_mut().map(|(_, t)| t) {
                         self.rewrite_type(t);
                     }
-                    self.rewrite_type(&mut f.ret);
+                    self.rewrite_result(f);
                     self.rewrite_contracts(&mut f.requires, &mut f.ensures, &mut f.decreases);
                     self.rewrite_block(&mut f.body);
                     self.pop();
@@ -1094,6 +1124,7 @@ impl<'a> Rewriter<'a> {
                     }
                     self.rewrite_type(ty);
                     for m in methods {
+                        self.place = m.span;
                         self.locals.clear();
                         self.push();
                         for (p, _) in &mut m.params {
@@ -1102,7 +1133,7 @@ impl<'a> Rewriter<'a> {
                         for t in m.params.iter_mut().map(|(_, t)| t) {
                             self.rewrite_type(t);
                         }
-                        self.rewrite_type(&mut m.ret);
+                        self.rewrite_result(m);
                         self.rewrite_contracts(&mut m.requires, &mut m.ensures, &mut m.decreases);
                         self.rewrite_block(&mut m.body);
                         self.pop();
@@ -1129,11 +1160,21 @@ impl<'a> Rewriter<'a> {
         from.and_then(|from| types.get(from..)).unwrap_or_default().to_vec()
     }
 
+    /// The type of the result of `f`. That of an `async fn` is a `Task` that nobody has
+    /// written, and its body starts one, where a program without `std` gets the message.
+    fn rewrite_result(&mut self, f: &mut FnDecl) {
+        let before = self.errors.len();
+        self.rewrite_type(&mut f.ret);
+        if f.is_async && self.errors.get(before).is_some_and(|(_, msg)| msg.contains(TASK)) {
+            self.errors.remove(before);
+        }
+    }
+
     fn rewrite_type(&mut self, t: &mut Type) {
         match t {
             Type::Named(n) => {
                 let segs: Vec<String> = n.split("::").map(|s| s.to_string()).collect();
-                let span = Span::default();
+                let span = self.place;
                 let own = self.modules.all[self.at].items.contains_key(n);
                 *n = self.name(&segs, span, true);
                 if let Some(lang) = Lang::OF_OBJECTS.into_iter().find(|l| !own && Type::Foreign(*l).to_string() == *n) {
@@ -1149,7 +1190,7 @@ impl<'a> Rewriter<'a> {
             Type::Array(el, _) => self.rewrite_type(el),
             Type::App(name, args) => {
                 let segs: Vec<String> = name.split("::").map(|s| s.to_string()).collect();
-                *name = self.name(&segs, Span::default(), true);
+                *name = self.name(&segs, self.place, true);
                 for a in args.iter_mut() {
                     self.rewrite_type(a);
                 }
@@ -1183,6 +1224,7 @@ impl<'a> Rewriter<'a> {
     }
 
     fn rewrite_stmt(&mut self, s: &mut Stmt) {
+        self.place = s.span;
         match &mut s.kind {
             StmtKind::Let { name, ty, init, .. } => {
                 self.rewrite_expr(init);
@@ -1404,11 +1446,11 @@ pub fn prune(program: &mut Program) {
         }
     }
     let mut called: HashSet<String> = HashSet::new();
-    // A `dict` that becomes a `Map` gets its table from this.
-    let table = ".index".to_string();
+    // What makes a `Map` of entries that another language gave.
+    let tables = [".index", ".settle"].map(str::to_string);
     let mut foreign = program.foreign;
     if foreign {
-        names.push(table.clone());
+        names.extend(tables.clone());
     }
     while !open.is_empty() || !names.is_empty() {
         if let Some(f) = open.pop() {
@@ -1419,7 +1461,7 @@ pub fn prune(program: &mut Program) {
         }
         if !foreign && names.iter().any(|n| Lang::of(n).is_some()) {
             foreign = true;
-            names.push(table.clone());
+            names.extend(tables.clone());
         }
         while let Some(name) = names.pop() {
             if let Some(m) = name.strip_prefix('.') {

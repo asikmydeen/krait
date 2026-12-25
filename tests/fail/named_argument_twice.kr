@@ -1,0 +1,3 @@
+fn main() {
+    python::dict(a = 1, a = 2);
+}

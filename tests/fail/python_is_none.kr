@@ -1,0 +1,4 @@
+fn main() {
+    let x = python::None;
+    if x is () { println("nothing"); }
+}

@@ -1,0 +1,127 @@
+// Every conversion between Krait and Python, both ways, with the values at the edges.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::set::Set;
+use std::vec::Vec;
+use python::builtins as py;
+use python::math;
+
+struct Point { x: i64, y: f64 }
+enum Color { Red, Green, DarkBlue }
+struct Shape { name: String, at: Point, color: Color, tags: Vec<String>, size: Maybe<f64>, pair: (i64, bool) }
+struct Empty { }
+
+extern python fn same_i64(x: i64) -> i64 { assert type(x) is int; return x }
+extern python fn same_u64(x: u64) -> u64 { return x }
+extern python fn same_i8(x: i8) -> i8 { return x }
+extern python fn same_u8(x: u8) -> u8 { return x }
+extern python fn same_i16(x: i16) -> i16 { return x }
+extern python fn same_u16(x: u16) -> u16 { return x }
+extern python fn same_i32(x: i32) -> i32 { return x }
+extern python fn same_u32(x: u32) -> u32 { return x }
+extern python fn same_f64(x: f64) -> f64 { assert type(x) is float; return x }
+extern python fn same_f32(x: f32) -> f32 { return x }
+extern python fn same_bool(x: bool) -> bool { assert type(x) is bool; return x }
+extern python fn same_text(x: String) -> String { assert type(x) is str; return x }
+extern python fn same_view(x: str) -> String { return x }
+extern python fn same_unit(x: ()) { assert x is None }
+extern python fn same_shape(x: Shape) -> Shape { return x }
+extern python fn same_empty(x: Empty) -> Empty { assert x == {}; return x }
+extern python fn same_color(x: Color) -> Color { assert type(x) is str; return x }
+extern python fn same_maybe(x: Maybe<i64>) -> Maybe<i64> { return x }
+extern python fn same_nested(x: Vec<Vec<Maybe<String>>>) -> Vec<Vec<Maybe<String>>> { return x }
+extern python fn same_map(x: Map<String, Vec<i64>>) -> Map<String, Vec<i64>> { assert type(x) is dict; return x }
+extern python fn same_table(x: Map<(i64, bool), String>) -> Map<(i64, bool), String> { return x }
+extern python fn same_set(x: Set<String>) -> Set<String> { assert type(x) is set; return x }
+extern python fn same_array(x: [i64; 3]) -> [i64; 3] { assert type(x) is list; return x }
+extern python fn same_tuple(x: (i64, String, (f64, bool))) -> (i64, String, (f64, bool)) { assert type(x) is tuple; return x }
+extern python fn shown(x: Shape) -> String = repr;
+extern python fn typed(x: Vec<u8>) -> String { return repr(x) }
+extern python fn unit() { return 5 }
+
+fn yes(what: str, ok: bool) { if !ok { println("WRONG", what); } }
+
+fn attempt_i64(x: Py) -> String {
+    let r: Result<i64, String> = x;
+    match r { Result::Ok(n) => int_to_str(n), Result::Err(e) => e }
+}
+
+fn main() {
+    let low = -9223372036854775807 - 1;
+    for x in [0, 1, -1, low, 9223372036854775807, 9007199254740993, -9007199254740993] { yes("i64", same_i64(x) == x); }
+    let top: u64 = 18446744073709551615;
+    let half: u64 = 9223372036854775808;
+    yes("u64", same_u64(top) == top && same_u64(half) == half && same_u64(0 as u64) == (0 as u64));
+    yes("i8", same_i8(-128) == -128 && same_i8(127) == 127);
+    yes("u8", same_u8(255) == 255 && same_u8(0) == 0);
+    yes("i16", same_i16(-32768) == -32768 && same_i16(32767) == 32767);
+    yes("u16", same_u16(65535) == 65535);
+    yes("i32", same_i32(-2147483648) == -2147483648 && same_i32(2147483647) == 2147483647);
+    yes("u32", same_u32(4294967295) == 4294967295);
+    println(top, same_u64(top), py.int(top), py.int(low));
+
+    let inf: f64 = math.inf;
+    let nan: f64 = py.float("nan");
+    println(inf, -inf, nan, same_f64(-inf), same_f64(nan), same_f64(nan) == nan);
+    println(math.copysign(1.0, same_f64(-0.0)), 1.0 / same_f64(-0.0) < 0.0);
+    yes("f64", same_f64(1.7976931348623157e308) == 1.7976931348623157e308 && same_f64(5e-324) == 5e-324 && same_f64(0.1) == 0.1);
+    yes("f32", same_f32(0.1 as f32) == (0.1 as f32));
+    let small: f32 = py.float(0.1);
+    yes("f32 of a float", small == (0.1 as f32));
+    let huge: f32 = py.float("1e300");
+    println("f32", huge);
+    yes("bool", same_bool(true) && !same_bool(false));
+    let whole: f64 = py.int(3);
+    println(whole);
+
+    // Text: empty, with NUL, beyond the first plane, long.
+    for s in ["", "a", "a\0b", "\0", "é", "日本語", "😀 and 𝄞", "\n\t\"'\\"] {
+        yes("text", same_view(s) == s && same_text(str_from(s)) == s);
+    }
+    println(len(python::str("😀")), len("😀"), same_view("a\0b").len(), python::ascii("é\0😀"));
+    let mut long = str_new();
+    for i in 0..5000 { str_push(long, "0123456789é"); }
+    yes("long text", same_text(long.clone()) == long);
+    let bytes: String = py.bytes([104, 105, 0, 255]);
+    println(bytes.len(), bytes.byte(3));
+    let back = py.str(same_view(bytes)).encode("utf-8", "surrogateescape");
+    println(back == py.bytes([104, 105, 0, 255]), back);
+    let lone: String = python::chr(55357);
+    println(lone.len());
+    let mutable: String = py.bytearray(b_hello());
+    println(mutable);
+
+    // `()` and `None`.
+    same_unit(());
+    unit();
+    let nothing: () = py.None;
+    println(nothing, py.None == (), py.None);
+
+    // Structs and enums.
+    let s = Shape { name: str_from("s"), at: Point { x: 1, y: -0.5 }, color: Color::DarkBlue, tags: Vec::new(), size: Maybe::No, pair: (7, true) };
+    println(shown(s));
+    let mut tags = Vec::new();
+    tags.push(str_from("t"));
+    let t = same_shape(Shape { name: str_new(), at: Point { x: low, y: 2.0 }, color: Color::Red, tags: tags, size: Maybe::Yes(1.5), pair: (0, false) });
+    println(t.name == "", t.at.x, t.at.y, t.tags.join(","), t.pair.0, t.pair.1);
+    match t.size { Maybe::Yes(x) => println(x), Maybe::No => println("no size") }
+    match same_color(Color::Green) { Color::Red => println("red"), Color::Green => println("green"), Color::DarkBlue => println("blue") }
+    same_empty(Empty { });
+    // A field can be an attribute, and one that may be missing is `Maybe::No` then.
+    let p: Point = python::types::SimpleNamespace(x = 3, y = 4, z = "more");
+    println(p.x, p.y);
+    let bare: Shape = py.dict(name = "bare", at = py.dict(x = 0, y = 0), color = "Red", tags = py.list(), pair = (1, false));
+    match bare.size { Maybe::Yes(x) => println(x), Maybe::No => println("no size", bare.name) }
+
+    // Whole numbers of other types, and floats of whole numbers.
+    println(attempt_i64(py.eval("True")), attempt_i64(py.eval("1.0")), attempt_i64(py.eval("'1'")), attempt_i64(py.eval("2**63")));
+    println(attempt_i64(py.eval("-2**63")), attempt_i64(py.eval("-2**63 - 1")), attempt_i64(py.None));
+}
+
+fn b_hello() -> Vec<u8> {
+    let mut v = Vec::new();
+    for b in [104, 101, 108, 108, 111] { v.push(b as u8); }
+    v
+}

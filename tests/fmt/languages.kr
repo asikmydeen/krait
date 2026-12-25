@@ -1,0 +1,133 @@
+// Code of other languages stays as it is, whatever is in it, and so do the lines around it.
+mod std;
+
+use std::result::Result;
+use std::vec::Vec;
+use python::numpy as np;
+use python::os::path;
+use node::"fs/promises" as files;
+use npm::"@scope/name" as thing;
+use npm::lodash;
+
+/// A handle that C frees.
+extern type Handle { drop: handle_free }
+extern type Counted { clone: counted_add, drop: counted_drop }
+
+extern fn handle_new() -> Handle;
+extern fn handle_use(h: &Handle, c: &mut Counted) -> i64;
+
+extern python { import math }
+
+extern python {
+    import statistics  # A } in a comment.
+
+    TABLE = {"}": 1,   'b':2}
+
+    // = "Krait would take this for a comment"
+    def helper(x):
+        if x:
+            return '''}
+  }'''
+        return None
+}
+
+extern js {
+    const later = (ms, v) => new Promise(r => setTimeout(() => r(v), ms)); // }
+    const pattern = /[}/]\}/g, text = `a ${ `}` } b`;
+}
+
+/// The mean of some numbers.
+extern python fn mean(xs: &Vec<f64>) -> f64 { return statistics.mean(xs) }
+extern python fn root(x: f64) -> f64 = math.sqrt;
+extern python fn split(text: str, by: str) -> Vec<String> = str.split;
+extern js fn upper(text: str) -> String = js::String.prototype.toUpperCase.call;
+extern js fn chunk(xs: Vec<i64>, n: i64) -> Vec<Vec<i64>> = npm::lodash.chunk;
+extern js fn scoped(x: i64) -> i64 = npm::"@scope/name".run;
+extern js fn nothing() { }
+
+extern python fn odd(x: i64) -> i64 {
+	# A tab, and spaces at the end:   
+	return x  +  1
+}
+
+extern python fn checked(x: f64) -> f64
+    requires { x >= 0.0 }
+    ensures { result >= 0.0 }
+    = math.sqrt;
+
+extern js fn low(x: i64) -> i64
+    ensures { result < x }
+{
+    return x - 1; // }
+}
+
+// Tasks of the other languages.
+extern python async fn slow(x: i64) -> i64 {
+    import asyncio
+    await asyncio.sleep(0.01)
+    return x
+}
+
+extern js async fn fast(x: i64) -> i64 { return later(1, x); }
+extern python async fn direct(s: f64) = asyncio.sleep;
+
+struct Point { x: f64, y: f64 }
+
+impl Point {
+    /// From the origin.
+    extern python fn length(&self) -> f64 { return math.hypot(self["x"], self["y"]) }
+    extern js async fn moved(self, by: f64) -> Point { return { ...self, x: self.x + by }; }
+
+    async fn twice(self) -> f64 { self.x * 2.0 }
+}
+
+async fn double(n: i64) -> i64 { n * 2 }
+
+async fn sum(xs: Vec<i64>) -> i64 {
+    let mut total = 0;
+    for x in xs { total += double(x).await; }
+    // The last value.
+    total
+}
+
+async fn quiet() {}
+
+fn use_objects(o: Py, j: Js) -> Result<f64, String> {
+    let a = np.zeros((2, 3), dtype = np.float64, order = "C");
+    a[(0, 1)] = 5;
+    a.shape = (3, 2);
+    let b = a.T.reshape(-1)[0] + 1;
+    let parts = path::join("a", "b").split("/", maxsplit = 1);
+    let d = js::Date.new(0).toISOString();
+    let far = o.first(
+        1,
+        key = |x: i64| -> i64 { x + 1 },
+        // Why it is reversed.
+        reverse = true,
+    );
+    thing.run(j, lodash.map([1, 2], |x: i64| -> i64 { x }));
+    println(b, parts, d, far, js::Math::max(1, 2), python::print("x", end = ""));
+    let y: f64 = o.compute(j as Js as f64, n = 2)?;
+    let z: f64 = files.readFile("x").await?;
+    Result::Ok(y + z)
+}
+
+fn main() {
+    let a = async { 1 };
+    let b = async -> i64 { 2 };
+    let c = async {
+        // Waits first.
+        sleep_ms(1);
+        a.await + b.await
+    };
+    let r = async -> Result<i64, String> {
+        let x = c.await;
+        Result::Ok(x)
+    };
+    async { println("nobody waits for this"); };
+    println(double(2).await, async { 5 }.await, slow(1).await + fast(1).await);
+    match r.await { Result::Ok(x) => println(x), Result::Err(e) => println(e) }
+    loop {
+        match quiet().await_for(5) { std::result::Maybe::Yes(_) => { break; } std::result::Maybe::No => {} }
+    }
+}

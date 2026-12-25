@@ -1,0 +1,4 @@
+fn main() {
+    let x = js::Math;
+    let y: Py = x;
+}

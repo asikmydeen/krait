@@ -1,0 +1,2 @@
+use numpy as np;
+fn main() { println(np.pi); }

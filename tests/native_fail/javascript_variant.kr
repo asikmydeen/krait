@@ -1,0 +1,8 @@
+enum Color { Red, Green }
+
+extern js fn color(i: i64) -> Color { return ["Red", "Blue"][i]; }
+
+fn main() {
+    match color(0) { Color::Red => println("red"), Color::Green => println("green") }
+    match color(1) { Color::Red => println("red"), Color::Green => println("green") }
+}

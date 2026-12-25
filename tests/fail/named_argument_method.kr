@@ -1,0 +1,5 @@
+struct P { x: i64 }
+impl P { fn get(&self, by: i64) -> i64 { self.x + by } }
+fn main() {
+    println(P { x: 1 }.get(by = 2));
+}

@@ -1,0 +1,7 @@
+extern type Handle { drop: free_it }
+extern fn made() -> Handle;
+fn take(h: Handle) { }
+fn main() {
+    let h = made();
+    for i in 0..2 { take(h); }
+}

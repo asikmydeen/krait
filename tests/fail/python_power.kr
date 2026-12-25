@@ -1,0 +1,3 @@
+fn main() {
+    println(python::int(2) ** 5);
+}

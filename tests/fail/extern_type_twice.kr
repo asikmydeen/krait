@@ -1,0 +1,2 @@
+extern type Handle { drop: a, drop: b }
+fn main() { }

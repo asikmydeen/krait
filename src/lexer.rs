@@ -217,7 +217,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
     let mut out: Vec<Token> = Vec::new();
     let mut errors = Vec::new();
     // After `extern python`: the language whose code the next `{` starts, and how many
-    // braces of clauses such as `requires { }` are open.
+    // brackets are open, those of clauses such as `requires { }` too.
     let mut raw: Option<(Lang, usize)> = None;
 
     macro_rules! bump {
@@ -257,8 +257,8 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Vec<LexError>> {
                     }
                     continue;
                 }
-                '{' => raw = Some((lang, open + 1)),
-                '}' => raw = Some((lang, open.saturating_sub(1))),
+                '{' | '(' | '[' => raw = Some((lang, open + 1)),
+                '}' | ')' | ']' => raw = Some((lang, open.saturating_sub(1))),
                 ';' if open == 0 => raw = None,
                 _ => {}
             }

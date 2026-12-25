@@ -1,0 +1,36 @@
+fine ok 2
+index err bounds in `main`: index 3 out of bounds for array of length 3
+index below err bounds in `main`: index -1 out of bounds for array of length 3
+divide err division by zero in `main`: integer division by zero
+remainder err division by zero in `main`: integer remainder by zero
+add err overflow in `main`: integer overflow: 9223372036854775807 + 1
+multiply err overflow in `main`: integer overflow: 9223372036854775807 * 2
+negate err overflow in `main`: integer overflow: 0 - -9223372036854775808
+narrow err overflow in `main`: integer overflow: 300 does not fit in `u8`
+unsigned err overflow in `main`: integer overflow: 0 - 1 does not fit in `u64`
+shift err overflow in `main`: shift amount 64 is outside 0..=63
+assert err contract in `main`: assertion failed: zero is one
+requires err contract in `root`: precondition violated in `root`: requires { x >= 0 }
+requires, kept ok 7
+ensures err contract in `claims`: postcondition violated in `claims`: ensures { result > x }
+decreases err contract in `down`: assertion failed: `decreases` does not get smaller in this call of `down`
+text err type in `main`: cannot parse `12x` as an integer
+slice err bounds in `main`: slice 0..2 splits a UTF-8 character
+byte err bounds in `main`: byte 3 out of range for string of length 3
+file err unsupported in `main`: cannot read /no/such/file: No such file or directory
+vec err bounds in `main`: index 1 out of bounds for Vec of length 1
+pop err bounds in `std::vec::Vec<i64>::pop`: index -1 out of bounds for Vec of length 0
+map err bounds in `std::map::Map<i64, String>::get`: there is no key `3`
+nested ok 20
+nested, caught ok 50
+nested, again err division by zero in `nested`: integer division by zero
+awaited err bounds in `main`: index 5 out of bounds for array of length 3
+two deep err division by zero in `main`: integer division by zero
+not awaited ok 3
+asked for ok -1
+true
+1,2,3
+ann 3
+bounds in `main`: index 3 out of bounds for array of length 3
+inside: just a value
+225

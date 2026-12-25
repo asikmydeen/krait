@@ -1,0 +1,3 @@
+extern type Handle { drop: free_it }
+extern fn made() -> Handle;
+fn main() { python::print(made()); }

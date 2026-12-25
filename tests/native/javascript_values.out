@@ -1,0 +1,32 @@
+number 9007199254740992 bigint 9007199254740993 number -9007199254740992 bigint -9007199254740993
+number 9007199254740992 bigint 18446744073709551615
+9007199254740992 9007199254740993n -9007199254740993n 18446744073709551615n -5 -0.5 1e+300
+inf -inf nan -inf nan false
+true false true
+true inf
+5.000000 18446744073709551616.000000
+3 0 -9223372036854775808 9223372036854775807
+1.5 expected an int, found 1.5 | expected u64, found 1.5
+NaN expected an int, found NaN | expected u64, found NaN
+Infinity expected an int, found Infinity | expected u64, found Infinity
+9223372036854775808 expected an int, found 9223372036854776000 | 9223372036854775808
+-9223372036854775808 -9223372036854775808 | expected u64, found -9223372036854776000
+1e19 expected an int, found 10000000000000000000 | 10000000000000000000
+9223372036854775808 expected an int, found 9223372036854775808 | 9223372036854775808
+-9223372036854775809 expected an int, found -9223372036854775809 | expected u64, found -9223372036854775809
+18446744073709551615 expected an int, found 18446744073709551615 | 18446744073709551615
+18446744073709551616 expected an int, found 18446744073709551616 | expected u64, found 18446744073709551616
+-1 -1 | expected u64, found -1
+expected an int, found a string expected an int, found undefined expected an int, found null expected an int, found a boolean expected an int, found a symbol
+1 2 4 3 true
+3 �
+4 255
+() true undefined null
+{"name":"s","at":{"x":1,"y":-0.5},"color":"DarkBlue","tags":[],"pair":[7,true]}
+true -9223372036854775808 2.000000 t 0 false
+1.500000
+green
+3 4.000000
+no size bare
+2.000000
+expected a number, found an Array at .size

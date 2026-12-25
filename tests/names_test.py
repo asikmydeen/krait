@@ -100,6 +100,8 @@ ON = {
     "Set": ("let mut s = std::set::new(); ", "s."),
     "Maybe": ("let m = std::result::Maybe::Yes(1); ", "m."),
     "Result": ('let r: std::result::Result<i64, str> = std::result::Result::Ok(1); ', "r."),
+    "Channel": ("let c: std::task::Channel<i64> = std::task::Channel::new(1); ", "c."),
+    "Task": ("let t = async { 1 }; ", "t."),
     "number": ("let n = 3; ", "n."),
 }
 # The advice for the first name of each row of ELSEWHERE, followed.
@@ -133,6 +135,17 @@ FOLLOWED = {
     "fn to_string": "println(int_to_str(1), float_to_str(1.5));",
     "fn int": 'println(str_parse_int("1"), 1.5 as i64);',
     "fn float": 'println(str_parse_float("1.5"), 1 as f64);',
+    "fn import": "use python::math as m; fn main() { println(m.pi); }",
+    "fn require": 'use node::fs; use npm::lodash; fn main() { println(fs.existsSync("x"), lodash.camelCase("a b")); }',
+    "fn console": 'println(js::JSON.parse("1"), js::Date.new(0)); js::console.log("a");',
+    "fn asyncio": "use python::asyncio; fn main() { asyncio.sleep(1).await; }",
+    "fn async": "let t = async { 1 }; let f = || -> i64 { sleep_ms(1); 1 }; println(t.await, f());",
+    "fn await": "let t = async { 1 }; println(t.await);",
+    "fn tokio::spawn": "let t = async { 1 }; println(t.await);",
+    "fn asyncio::gather": "let a = async { 1 }; let b = async { 2 }; println(a.await, b.await);",
+    "fn asyncio::wait_for": "let t = async { 1 }; println(std::result::is_yes(&t.await_for(5)));",
+    "fn mpsc::channel": "let c = std::task::Channel::new(8); c.send(1);",
+    "fn Mutex::new": "let s = std::task::Shared::new(1); let same = s.clone(); same.set(2); println(s.get());",
     "fn round": "println(float_to_str(2.345, 2), floor(2.5 + 0.5));",
     "fn length": "println(len([1]));",
     "fn substr": 'println(str_slice("abc", 0, 1));',
@@ -176,12 +189,18 @@ FOLLOWED = {
     "Result is_err": "println(!std::result::is_ok(&r));",
     "Result map_err": "let q = std::result::map_err(r, |e: str| -> i64 { return str_len(e); });",
     "Result unwrap": "match r { std::result::Result::Ok(x) => println(x), std::result::Result::Err(e) => println(e) }",
+    "Channel recv": "match c.receive() { std::result::Maybe::Yes(x) => println(x), std::result::Maybe::No => println(0) }",
+    "Channel put": "c.send(1);",
+    "Task join": "println(t.await);",
+    "Task done": "println(t.is_done());",
     "number to_string": "println(int_to_str(n), float_to_str(1.5));",
     "number round": "println(float_to_str(2.345, 2), floor(2.5 + 0.5));",
     "number powi": "println(pow(2.0, 3.0));",
     "number wrapping_mul": "let h = 5; println((h * 31) & 0xFFFFFFFF);",
     "use collections::HashMap": "use std::map::Map; fn main() { let m = Map::new(); println(m.len()); }",
     "use collections::HashSet": "use std::set::Set; fn main() { let s = Set::new(); println(s.len()); }",
+    "use sync::mpsc": "use std::task::Channel; fn main() { let c = Channel::new(1); c.send(1); }",
+    "use sync::Mutex": "use std::task::Shared; fn main() { println(Shared::new(1).get()); }",
     "macro println": 'println(1, 2); println(format("{} is {}", [str_from("a"), str_from("b")]));',
     "macro format": 'println(format("{} is {}", [str_from("a"), str_from("b")]));',
     "macro vec": "let mut v = std::vec::empty(); v.push(1); let a = [1, 2, 3];",
@@ -225,7 +244,7 @@ def other_languages():
             else:
                 start, of = ON[on]
                 kinds = {"String": "String", "Vec": "std::vec::Vec<i64>", "array": "[i64; 2]", "Map": "std::map::Map<String, i64>", "Set": "std::set::Set<String>",
-                         "Maybe": "std::result::Maybe<i64>", "Result": "std::result::Result<i64, str>", "number": "i64"}
+                         "Channel": "std::task::Channel<i64>", "Task": "std::task::Task<i64>", "Maybe": "std::result::Maybe<i64>", "Result": "std::result::Result<i64, str>", "number": "i64"}
                 message = f"unknown function `{name}`" if on == "fn" else None
                 plain.append((f"{start}let x = {of}{name}(1);", message, name, kinds.get(on), hint))
     for bodies in (paths[::2], paths[1::2]):
@@ -424,8 +443,160 @@ def syntax():
             expect(right, {}, errors("mod std;\n" + right + "\n"))
 
 
+# What the programs of tests/fail that have to do with tasks, other languages and `extern type`
+# are told, by line.
+MESSAGES = {
+    "async_changes_capture": [(4, "cannot mutate `n` in this closure: it has a copy, and the change would be lost; lend `n` in a block around the closure, `{ let r = &mut n; ... }`, and change `r` in it")],
+    "async_closure": [(3, "expected `;`, found `:`; a closure is not `async`, and can wait as it is: `|x: i64| -> i64 { sleep_ms(x); x }`")],
+    "async_contract": [(2, "an `async fn` cannot have contracts; put them on a function that it calls")],
+    "async_decreases": [(2, "an `async fn` cannot have contracts; put them on a function that it calls")],
+    "async_mixed_results": [(3, "return: expected `i64`, found `str`; use `str_parse_int(...)`")],
+    "async_moved": [(5, "use of moved value `s`; the task at line 4, column 13 took it: lend it in a block around the task, `{ let r = &s; ... }`, and use `r` in it")],
+    "async_no_std": [(1, "unresolved path `std::task::start`; add `mod std;` to the file with `main`")],
+    "async_no_std_block": [(1, "unresolved path `std::task::start`; add `mod std;` to the file with `main`")],
+    "async_outlives": [(3, "cannot return a value that holds a borrow of a local; `await` the task here, or give it a value of its own, such as `let own = str_from(text);`")],
+    "async_outlives_local": [(6, "cannot return a value that holds a borrow of a local; `await` the task here, or give it a value of its own, such as `let own = str_from(text);`")],
+    "async_python_contract": [(2, "an `async fn` cannot have contracts; put them on a function that it calls")],
+    "async_reference": [(2, "the task of an `async fn` can outlive its caller, so `x` cannot be a reference; take the value itself")],
+    "async_result_type": [(3, "return: expected `i64`, found `str`; use `str_parse_int(...)`")],
+    "async_shared_change": [(7, "use of moved value `r`; the task at line 6, column 17 writes to it: `await` the task in a block of its own with the borrow, or change a `Shared` from `std::task`")],
+    "async_thread": [(4, "cannot give `a` to a thread: tasks and what they share stay on the thread that made them; give the thread a value that it can own")],
+    "async_unknown_result": [(3, "cannot infer type parameter `T` of `std::result::Maybe`; write it: `std::result::Maybe::No<T>()`")],
+    "await_first": [(4, "expected `)`, found identifier `f`; write `x.await`, after what it waits for")],
+    "await_number": [(4, "type `i64` has no methods; only a task and an object of Python or JavaScript can be awaited: leave out the `.await`, or start a task with `async { ... }`")],
+    "await_twice": [(5, "use of moved value `a`; it was given away at line 4, column 13: lend it there with `&a`")],
+    "channel_type": [(5, "argument 1 of `std::task::Channel<i64>::send`: expected `i64`, found `str`; use `str_parse_int(...)`")],
+    "extern_abi": [(1, "expected `fn`, `struct` or `type` after `extern`, found string literal; leave out the name of the ABI: `extern fn f(x: i64) -> i64;` is a function of C"), (1, "expected `{`, found `;`")],
+    "extern_javascript": [(1, "expected `fn`, `struct` or `type` after `extern`, found identifier `javascript`; write `extern js fn`")],
+    "extern_type_by_value": [(2, "extern `use_it` parameter `h`: only numbers, `bool`, `CStr`, `Ptr`, functions and references to an `extern struct` or `extern type` can cross the C boundary, found `Handle`; take `&Handle`, since Krait keeps the value and frees it")],
+    "extern_type_clone": [(5, "`Handle` cannot be cloned: only C knows what is in it; lend it with `&`, or say in its `extern type` which C function adds an owner, `clone: NAME`")],
+    "extern_type_compared": [(3, "cannot compare values of type `Handle`; only C knows what is in it")],
+    "extern_type_field": [(3, "struct `Handle` has no field `id`")],
+    "extern_type_immutable": [(6, "cannot mutate `h`; declare it with `let mut`")],
+    "extern_type_made": [(2, "only C makes a `Handle`; declare the function that returns it as `-> Handle`, or write `pointer as Handle`")],
+    "extern_type_main_error": [(4, "`main` cannot fail with a `Handle`, which cannot be printed")],
+    "extern_type_moved": [(7, "use of moved value `h`; it was given away at line 6, column 10: lend it there with `&h`")],
+    "extern_type_moved_in_loop": [(6, "use of moved value `h`: an earlier iteration of the loop moved it; it was given away at line 6, column 26: lend it there with `&h`")],
+    "extern_type_no_drop": [(1, "`extern type Handle` needs the C function that frees it; write `extern type Handle { drop: NAME }`, or use `Ptr` for what nobody has to free")],
+    "extern_type_out_parameter": [(5, "cannot mutate `h`; declare it with `let mut`")],
+    "extern_type_shown": [(3, "`println` cannot show a `Handle`; only C knows what is in an `extern type`")],
+    "extern_type_struct_clone": [(6, "`Session` cannot be cloned: only C knows what is in it; lend it with `&`, or say in its `extern type` which C function adds an owner, `clone: NAME`")],
+    "extern_type_thread": [(6, "cannot give `h` to a thread: a `Handle` stays on the thread that made it")],
+    "extern_type_twice": [(1, "duplicate `drop`; an `extern type` has one")],
+    "extern_type_unknown_key": [(1, "expected `clone` or `drop`, found `copy`")],
+    "extern_unknown_language": [(1, "expected `fn`, `struct` or `type` after `extern`, found identifier `ruby`; code in a program can be `extern python`, `extern js` or `extern rust`")],
+    "javascript_new": [(2, "expected `;`, found identifier `js`; write `X.new(...)`, as in `js::Date.new(0)`")],
+    "javascript_no_end": [(1, "this code of JavaScript has no `}` that closes it")],
+    "javascript_parameter_name": [(1, "`new` means something else in JavaScript; give the parameter another name"), (1, "`class` means something else in JavaScript; give the parameter another name")],
+    "javascript_python_operator": [(2, "a `Js` has no counterpart in Python; give it a type of Krait in between, as in `let text: String = x;`")],
+    "javascript_question": [(5, "an error of JavaScript is a `String`; bind it with a type first, `let r: Result<T, String> = ...;`, and convert the error with `std::result::map_err`, or return a `Result<_, String>`, found `Bad`")],
+    "javascript_thread": [(3, "cannot give `o` to a thread: a `Js` stays on the thread of `main`, the only one that can use JavaScript; give the thread a value of Krait")],
+    "javascript_triple": [(2, "expected expression, found `=`; write `==`, which is `===` for objects of JavaScript")],
+    "named_argument": [(3, "only functions of Python and JavaScript have arguments with a name; write `2` without `b = `")],
+    "named_argument_builtin": [(2, 'only functions of Python and JavaScript have arguments with a name; write `""` without `end = `')],
+    "named_argument_first": [(2, "arguments with a name come after those without")],
+    "named_argument_method": [(4, "only functions of Python and JavaScript have arguments with a name; write `2` without `by = `")],
+    "named_argument_twice": [(2, "duplicate argument `a`")],
+    "python_borrow": [(5, "Python may keep this, so it cannot use a borrow of a local")],
+    "python_callback_types": [(2, "a `Shape` has no counterpart in Python, because it has variants with values; give it a struct, or one of the values")],
+    "python_def": [(1, "expected `fn`, found identifier `def`; write `fn`, as for a function of Krait: only what is between its braces is of the other language")],
+    "python_dyn": [(4, "a `dyn Named` has no counterpart in Python")],
+    "python_enum": [(3, "a `Shape` has no counterpart in Python, because it has variants with values; give it a struct, or one of the values"), (4, "a `Shape` has no counterpart in Python, because it has variants with values; give it a struct, or one of the values")],
+    "python_field_of_number": [(3, "cannot access field `real` on `i64`")],
+    "python_from_js": [(3, "a `Py` has no counterpart in JavaScript; give it a type of Krait in between, as in `let text: String = x;`")],
+    "python_generic": [(1, "a function of Python has no type parameters; write one for each type")],
+    "python_generic_method": [(3, "a function of Python has no type parameters; write one for each type")],
+    "python_import": [(1, "expected `fn`, `struct`, `mod` or `use`, found identifier `import`; write `use python::numpy as np;` for a module of Python, and `use node::fs;` or `use npm::lodash;` for one of JavaScript")],
+    "python_is_none": [(3, "expected `{`, found identifier `is`; write `==`; `None` of Python is `()`")],
+    "python_lend_array": [(4, "only the numbers in a `Vec` can be lent as `&mut` to another language, found `[i64; 2]`")],
+    "python_lend_immutable": [(8, "cannot mutate `v`; declare it with `let mut`")],
+    "python_lend_texts": [(5, "only the numbers in a `Vec` can be lent as `&mut` to another language, found `std::vec::Vec<String>`")],
+    "python_match": [(2, "a value of Python needs a type to match on; write `let x: i64 = python::int(1);`, or `Maybe<i64>` when it can be nothing")],
+    "python_no_end": [(1, "this code of Python has no `}` that closes it")],
+    "python_no_source": [(1, "expected where Python has the function, such as `= numpy.mean;`, or its code in `{ }`, found `;`")],
+    "python_opaque": [(3, "a `Handle` has no counterpart in Python: only C knows what is in it")],
+    "python_parameter_name": [(1, "`lambda` means something else in Python; give the parameter another name")],
+    "python_power": [(2, "expected expression, found `*`; there is no `**`: write `pow(x, y)`, or `python::pow(x, y)` for objects")],
+    "python_question": [(6, "an error of Python is a `String`; bind it with a type first, `let r: Result<T, String> = ...;`, and convert the error with `std::result::map_err`, or return a `Result<_, String>`, found `i64`")],
+    "python_question_nowhere": [(2, "`?` expected a `Result` or `Maybe` from `std::result`, found `Py`")],
+    "python_reference_result": [(1, "`f`: returning a reference (or a struct that holds one) is not supported yet")],
+    "python_result_shape": [(5, "a `Ptr` has no counterpart in Python")],
+    "python_slice": [(2, "expected `]`, found `:`; write `x[python::slice(1, 2)]` for an object of Python, and `x.slice(1, 2)` for a text or a `Vec`")],
+    "python_thread": [(3, "cannot give `o` to a thread: a `Py` stays on the thread that made it; give the thread a value of Krait, and let it `use` the module itself")],
+    "python_to_function": [(2, "a `fn(i64) -> i64` has no counterpart in Python; keep the object, and call that")],
+    "python_to_str": [(2, "`let x`: expected `str`, found `String`; a `str` cannot own text, declare it as `String`"), (3, "a `str` has no counterpart in Python: it cannot own text; take a `String`")],
+    "python_type_name": [(1, "unknown type `PyObject`; use `Py`")],
+    "python_type_parameter": [(2, "a `Shape` has no counterpart in Python, because it has variants with values; give it a struct, or one of the values")],
+    "python_unpack": [(2, "expected `in`, found `,`; a loop has one variable: write `for i in 0..len(v) { let x = v[i]; ... }`, or `for pair in d.items() { ... pair[0] ... }`")],
+    "use_quoted": [(1, 'this needs a name to use it by; write `use npm::"@scope/name" as NAME;`')],
+    "use_unknown": [(1, "unresolved import `numpy`; write `mod numpy;` for a file of the program, `use python::numpy;` for Python, or `use npm::numpy;` for JavaScript")],
+}
+
+
+def messages():
+    """Each of these programs gets just these messages."""
+    folder = SRC.parent / "tests/fail"
+    for name, wants in MESSAGES.items():
+        found = errors((folder / f"{name}.kr").read_text())
+        expect(name, sorted(wants), sorted((line, text) for line, texts in found.items() for text in texts))
+
+
+PYTHON, NODE = "the interpreter has no Python", "the interpreter has no JavaScript"
+# Paths with a name of another language in them: a module `python.kr` or none, the program,
+# and what the interpreter prints, or why it stops.
+PATHS = [
+    ("", "fn main() { println(python::abs(-1)); }", PYTHON),
+    ("", "fn main() { println(js::Math.abs(-1)); }", NODE),
+    ("", "use node::path; fn main() { println(path.sep); }", NODE),
+    ("", "use npm::left_pad; fn main() { println(left_pad(1)); }", NODE),
+    ("", 'use npm::"@scope/name" as thing; fn main() { println(thing); }', NODE),
+    ("", "use python::math; fn main() { println(math.pi); }", PYTHON),
+    ("", "use python::math; fn main() { println(math::pi); }", PYTHON),
+    ("", "use python::math::sqrt as root; fn main() { println(root(4.0)); }", PYTHON),
+    # What the program has itself comes first.
+    ("", "use python::math; fn main() { let math = 5; println(math + 1); }", "6"),
+    ("", "use python::math; fn main() { for math in 0..2 { print(math); } }", "01"),
+    ("", "use python::math; fn main() { let f = |math: i64| -> i64 { math }; println(f(1) + 1); }", "2"),
+    ("", "use python::math; fn twice(math: i64) -> i64 { math * 2 } fn main() { println(twice(4)); }", "8"),
+    ("", "use python::abs; fn main() { println(abs(-1)); }", PYTHON),
+    ("", "use python::math; fn math(x: i64) -> i64 { x } fn main() { println(math(1) + 1); }", "2"),
+    ("", "struct python { x: i64 } impl python { fn abs(x: i64) -> i64 { x } } fn main() { println(python::abs(-1)); }", "-1"),
+    ("", "enum js { Math, Date } fn main() { match js::Math { js::Math => println(1), js::Date => println(2) } }", "1"),
+    ("", "struct Py { x: i64 } fn main() { let p: Py = Py { x: 1 }; println(p.x); }", "1"),
+    ("", "fn same<Js>(x: Js) -> Js { x } fn main() { println(same(1) + 1); }", "2"),
+    # A function has nothing inside, so the path goes on to Python.
+    ("", "fn python(x: i64) -> i64 { x } fn main() { println(python(1), python::abs(-1)); }", PYTHON),
+    # A module of that name.
+    ("fn abs(x: i64) -> i64 { 100 + x }", "mod python; fn main() { println(python::abs(1)); }", "101"),
+    ("fn abs(x: i64) -> i64 { 100 + x }", "mod python; use python::abs as far; fn main() { println(far(1), abs(-1)); }", "101 1"),
+    ("fn abs(x: i64) -> i64 { 100 + x }", "fn main() { println(python::abs(1)); }", PYTHON),
+    ("struct Map { x: i64 }", "mod python; fn main() { let m: python::Map = python::Map { x: 7 }; println(m.x); }", "7"),
+]
+
+
+def paths():
+    """What a path with `python`, `js`, `node` or `npm` in it leads to."""
+    for module, text, want in PATHS:
+        Path("python.kr").write_text(module)
+        Path("case.kr").write_text(text + "\n")
+        run = subprocess.run([KRAIT, "run", "--interp", "case.kr"], capture_output=True, text=True, timeout=60)
+        why = re.search(r"the interpreter has no \w+", run.stderr)
+        expect(text, want, why.group() if why else (run.stdout + run.stderr).strip())
+    Path("python.kr").unlink()
+    Path("python.kr").write_text("fn abs(x: i64) -> i64 { x }")
+    expect("a name that the module lacks", ["unresolved path `python::sqrt`"], errors("mod python;\nfn main() { println(python::sqrt(4)); }\n").get(2))
+    Path("python.kr").unlink()
+    for text, want in [
+        ("use python;", "unresolved import `python`; name what you want from it, as in `use python::NAME;`"),
+        ("fn f(x: python::Foo) { }", "unresolved path `python::Foo`; every object of Python has the type `Py`"),
+        ("fn f(x: npm::react::Foo) { }", "unresolved path `npm::react::Foo`; every object of JavaScript has the type `Js`"),
+        ("use numpy::linalg;", "unresolved import `numpy::linalg`; write `mod numpy;` for a file of the program, `use python::numpy::linalg;` for Python, or `use npm::numpy::linalg;` for JavaScript"),
+    ]:
+        expect(text, [want], errors(f"fn main() {{ }}\n{text}\n").get(2))
+
+
 def main():
-    for check in (signatures, other_languages, closest, places, templates, syntax):
+    for check in (signatures, other_languages, closest, places, templates, syntax, messages, paths):
         check()
 
 

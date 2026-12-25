@@ -1,0 +1,4 @@
+2
+255
+runtime error[E_RUNTIME_JAVASCRIPT] (javascript) in `half`: expected an int, found 2.5
+  --> tests/native_fail/javascript_overflow.kr:2:11

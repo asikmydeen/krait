@@ -1,0 +1,12 @@
+mod std;
+
+extern js async fn late() -> i64 {
+    await new Promise(r => setTimeout(r, 1));
+    throw new Error("late", { cause: "a reason" });
+}
+
+fn main() {
+    let t = late();
+    println("waiting");
+    println(t.await);
+}

@@ -1,0 +1,6 @@
+mod std;
+fn main() {
+    let a = async { str_from("a") };
+    println(a.await);
+    println(a.await);
+}

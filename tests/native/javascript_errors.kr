@@ -1,0 +1,206 @@
+// What `?`, `Result` and `attempt` make of exceptions and of values that do not fit.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::set::Set;
+use std::task::attempt;
+use std::vec::Vec;
+
+struct Point { x: f64, y: f64 }
+enum Color { Red, Green }
+struct User { name: String, age: u8, tags: Vec<String>, at: Maybe<Point>, color: Color, grid: [[i64; 2]; 2] }
+
+extern js {
+    class Odd extends Error { get message() { throw new Error("no message"); } }
+    class Quiet extends Error { }
+    const trap = new Proxy(() => { }, {
+        get(_, name) { throw new Error("trap " + String(name)); },
+        ownKeys() { throw new Error("no keys"); },
+        has() { throw new Error("no has"); },
+        apply() { throw new Error("no call"); },
+    });
+    const lazy = { *[Symbol.iterator]() { yield 1; throw new Error("in the middle"); } };
+}
+extern js fn trap_object() -> Js { return trap; }
+extern js fn lazy_object() -> Js { return lazy; }
+extern js fn getter() -> Js { return { get x() { throw new RangeError("no x"); }, y: 1 }; }
+extern js fn sparse() -> Js { return [1, , 3]; }
+extern js fn shrinks() -> Js {
+    const l = [];
+    l.push({ get x() { l.length = 0; return 1; }, y: 1 }, { x: 2, y: 2 });
+    return l;
+}
+extern js fn fails(how: str) -> i64 {
+    switch (how) {
+        case "plain": throw new RangeError("a plain one");
+        case "bare": throw new Error();
+        case "quiet": throw new Quiet("sub");
+        case "odd": throw new Odd();
+        case "nul": throw new Error("a\0b");
+        case "long": throw new Error("x".repeat(5000));
+        case "cause": throw new Error("outer", { cause: new TypeError("inner") });
+        case "many": throw new AggregateError([new Error("one"), "two"]);
+        case "text": throw "a text";
+        case "nothing": throw undefined;
+        case "object": throw { code: 5 };
+        case "null": throw null;
+        case "symbol": throw Symbol("s");
+        case "value": return "text";
+        case "lines": throw new Error("two\nlines");
+        case "deep": return fails(how) + 1;
+        case "tagged": return undefined.x;
+    }
+    return 0;
+}
+extern js fn wrong(x: i64) -> i64
+    requires { x > 0 && x < 100 }
+    ensures { result > x }
+{
+    return x - 1;
+}
+extern js async fn refuses(ms: i64) -> i64 {
+    await new Promise(r => setTimeout(r, ms));
+    throw new TypeError(`after ${ms}`);
+}
+extern js async fn at_once() -> i64 { throw new Error("before it waits"); }
+extern js async fn wrong_type() -> i64 { return "text"; }
+extern js async fn never() { await new Promise(() => { }); }
+extern js fn passes_on(f: fn(i64) -> Result<i64, String>) -> i64 { return f(1) + 1; }
+
+extern js fn tidies(f: fn(i64) -> i64, x: i64) -> i64 { try { return f(x); } finally { console.log("left JavaScript"); } }
+extern js fn ignores(f: fn(i64) -> i64, x: i64) -> i64 { try { return f(x); } catch { return -1; } }
+extern js async fn waits(f: fn(i64) -> i64, x: i64) -> i64 { return await f(x); }
+extern js async fn calls_later(f: fn(i64) -> i64, x: i64) -> i64 { await null; return f(x); }
+
+/// Without the place, which `attempt` puts at the end, and short.
+fn cut(e: str) -> String {
+    let mut end = str_len(e);
+    if str_byte(e, end - 1) == b')' && str_contains(e, ".kr:") {
+        while str_byte(e, end - 1) != b'(' { end -= 1; }
+        end -= 2;
+    }
+    let whole = str_slice(e, 0, end);
+    if end > 200 { format("{}... of {}", [whole.slice(0, 40), int_to_str(end)]) } else { whole }
+}
+
+fn say<T>(what: str, r: Result<T, String>) {
+    match r { Result::Ok(_) => println(what, "ok"), Result::Err(e) => println(what, "->", cut(e)) }
+}
+
+fn user(text: str) -> Result<User, String> {
+    let u: User = js::JSON.parse(text)?;
+    Result::Ok(u)
+}
+
+fn chain(o: Js) -> Result<i64, String> {
+    let n: i64 = o.first[0].second(2)["k"]?;
+    Result::Ok(n)
+}
+
+fn last(o: Js) -> Result<(), String> {
+    println("before");
+    let x = o.nothing.more?;
+    println("not here", x);
+    Result::Ok(())
+}
+
+fn main() {
+    let fine = "{\"name\": \"Ann\", \"age\": 41, \"tags\": [\"a\"], \"color\": \"Green\", \"grid\": [[1, 2], [3, 4]]}";
+    say("fine", user(fine));
+    for swap in [("41", "256"), ("41", "-1"), ("41", "41.5"), ("41", "\"41\""), ("41", "null"), ("\"Ann\"", "7"), ("[\"a\"]", "[\"a\", 1]"), ("[\"a\"]", "{\"a\": 1}"),
+        ("[\"a\"]", "\"a\""), ("Green", "Blue"), ("\"Green\"", "1"), ("[1, 2]", "[1]"), ("[3, 4]", "[3, 4, 5]"), ("[3, 4]", "[3, \"x\"]"), ("\"color\"", "\"colour\""),
+        ("\"color\"", "\"at\": 5, \"color\""), ("\"color\"", "\"at\": {\"x\": 1}, \"color\""), ("\"color\"", "\"at\": {\"x\": 1, \"y\": []}, \"color\"")] {
+        say("user", user(str_from(fine).replace(swap.0, swap.1)));
+    }
+
+    let mut m: Result<Map<String, i64>, String> = js::JSON.parse("{\"a\": 1, \"b\": \"x\"}");
+    say("map value", m);
+    m = js::Map.new([(1, 2)]);
+    say("map key", m);
+    m = js::Array.of(1);
+    say("map of an array", m);
+    let s: Result<Set<i64>, String> = js::Set.new("x");
+    say("set", s);
+    let v: Result<Vec<i64>, String> = 5 as Js;
+    say("vec of a number", v);
+    let v2: Result<Vec<Vec<i64>>, String> = js::JSON.parse("[[1], [2, null]]");
+    say("vec of vecs", v2);
+    let v3: Result<Vec<i64>, String> = sparse();
+    say("a hole", v3);
+    let t: Result<(i64, String), String> = js::Array.of(1);
+    say("tuple too short", t);
+    let t2: Result<(i64, String), String> = js::Array.of(1, 2);
+    say("tuple", t2);
+    let flag: Result<bool, String> = 1 as Js;
+    say("bool", flag);
+    let small: Result<i8, String> = -129 as Js;
+    say("i8", small);
+    let color: Result<Color, String> = "red" as Js;
+    say("color", color);
+    let text: Result<String, String> = js::Date.new(0);
+    say("text", text);
+    let promise: Result<i64, String> = js::Promise.resolve(5);
+    say("promise", promise);
+    let number: Result<f64, String> = js::BigInt("36893488147419103232");
+    say("float", number);
+
+    for how in ["none", "plain", "bare", "quiet", "odd", "nul", "long", "cause", "many", "text", "nothing", "object", "null", "symbol", "value", "lines", "deep"] {
+        let own = str_from(how);
+        say(how, attempt(|| -> i64 { fails(own) }));
+    }
+    say("late", attempt(|| -> i64 { refuses(2).await }));
+    say("the first", attempt(|| -> i64 { refuses(1).await + refuses(0).await }));
+    say("at once", attempt(|| -> i64 { at_once().await }));
+    say("wrong type", attempt(|| -> i64 { wrong_type().await }));
+    say("contract", attempt(|| -> i64 { wrong(5) }));
+    say("passed on", attempt(|| -> i64 { passes_on(|x: i64| -> Result<i64, String> { Result::Err(str_from("no")) }) }));
+    say("not passed on", attempt(|| -> i64 { passes_on(|x: i64| -> Result<i64, String> { Result::Ok(x) }) }));
+
+    // An error of Krait in a function that JavaScript calls goes through JavaScript as an
+    // exception, and is what it was again behind it, also when JavaScript ignored it. One after
+    // a wait makes the Promise fail that JavaScript has for the call.
+    let three = [1, 2, 3];
+    say("inside", attempt(|| -> i64 { tidies(|i: i64| -> i64 { three[i] }, 5) }));
+    say("ignored", attempt(|| -> i64 { ignores(|i: i64| -> i64 { three[i] }, 6) }));
+    say("after a wait", attempt(|| -> i64 { waits(|i: i64| -> i64 { sleep_ms(1); three[i] }, 7).await }));
+    say("called later", attempt(|| -> i64 { calls_later(|i: i64| -> i64 { three[i] }, 8).await }));
+    say("two deep", attempt(|| -> i64 { tidies(|i: i64| -> i64 { ignores(|j: i64| -> i64 { three[j] }, i + 1) }, 8) }));
+
+    // Exceptions out of the objects themselves while they are looked at.
+    let o = trap_object();
+    let n: Result<i64, String> = o;
+    say("number", n);
+    let l: Result<Vec<i64>, String> = o;
+    say("parts", l);
+    let some: Result<Vec<i64>, String> = lazy_object();
+    say("some parts", some);
+    let p: Result<Point, String> = getter();
+    say("field", p);
+    let gone: Result<Vec<Point>, String> = shrinks();
+    say("shrinks", gone);
+    { let o = trap_object(); say("call", attempt(|| { o(1); })); }
+    { let o = trap_object(); say("get", attempt(|| { println(o.x); })); }
+    { let o = trap_object(); say("len", attempt(|| { println(len(o)); })); }
+    { let o = trap_object(); say("for", attempt(|| { for x in o { println(x); } })); }
+    { let o = lazy_object(); say("for some", attempt(|| { for x in o { println(x); } })); }
+
+    // The first operation that fails is the last one that happens.
+    say("chain", chain(js::JSON.parse("{\"first\": [{}]}")));
+    say("last", last(js::Object.new()));
+    let r: Result<Js, String> = npm::no_such_package;
+    say("package", r);
+    let r2: Result<Js, String> = js::no_such_name;
+    say("name", r2);
+    let r3: Result<Js, String> = node::no_such_module;
+    say("module", r3);
+    let r4: Result<Js, String> = js::BigInt(5) + 1;
+    say("operator", r4);
+    let r5: Result<Js, String> = js::Math.new();
+    say("new", r5);
+    say("set", attempt(|| { let mut i = js::Object.freeze(js::Object.new()); i.x = 1; }));
+
+    // Nothing waits any more, so this can never go on.
+    say("never", attempt(|| { never().await; }));
+    println("end");
+}

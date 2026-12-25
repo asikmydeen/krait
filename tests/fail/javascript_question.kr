@@ -1,0 +1,8 @@
+mod std;
+use std::result::Result;
+struct Bad { why: String }
+fn f() -> Result<i64, Bad> {
+    let x: i64 = js::Number("1")?;
+    Result::Ok(x)
+}
+fn main() { f(); }

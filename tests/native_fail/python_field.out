@@ -1,0 +1,2 @@
+runtime error[E_RUNTIME_PYTHON] (python) in `main`: expected something with `y`, found dict
+  --> tests/native_fail/python_field.kr:4:32

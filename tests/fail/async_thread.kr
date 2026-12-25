@@ -1,0 +1,6 @@
+mod std;
+fn main() {
+    let a = async { 1 };
+    let t = spawn(|| { println(a.await); });
+    join(t);
+}

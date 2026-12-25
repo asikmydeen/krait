@@ -1,0 +1,3 @@
+waiting
+runtime error[E_RUNTIME_JAVASCRIPT] (javascript) in `never`: the Promise never settles: JavaScript has nothing left to do
+  --> tests/native_fail/javascript_never.kr:1:17

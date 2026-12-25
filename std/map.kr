@@ -72,18 +72,75 @@ impl<K, V> Map<K, V> {
         self.table[slot] = at;
     }
 
-    /// Makes a table with `slots` places for the entries there are.
-    fn index(&mut self, slots: i64) {
+    fn index_empty(&mut self, slots: i64) {
         self.table = std::vec::new<i64>(slots, 0);
         let mut i = 0;
         while i < slots {
             self.table.push(-1);
             i += 1;
         }
-        i = 0;
+    }
+
+    /// Makes a table with `slots` places for the entries there are.
+    fn index(&mut self, slots: i64) {
+        self.index_empty(slots);
+        let mut i = 0;
         while i < self.keys.len() {
             self.enter(i);
             i += 1;
+        }
+    }
+
+    /// For entries that another language gave all at once: makes the table that `insert`
+    /// would have made, and of equal keys only the last value stays.
+    fn settle(&mut self) {
+        let count = self.keys.len();
+        let mut slots = 0;
+        if count > SMALL {
+            slots = SMALL * 4;
+            while slots < count * 2 {
+                slots *= 2;
+            }
+            self.index_empty(slots);
+        }
+        let mut kept = 0;
+        let mut i = 0;
+        while i < count {
+            // The position of an equal key before this one, or the place for a new one.
+            let mut same = 0;
+            let mut slot = 0;
+            if slots == 0 {
+                while same < kept && self.keys[same] != self.keys[i] {
+                    same += 1;
+                }
+            } else {
+                same = kept;
+                slot = self.home(i);
+                while same == kept && self.table[slot] >= 0 {
+                    if self.keys[self.table[slot]] == self.keys[i] {
+                        same = self.table[slot];
+                    } else {
+                        slot = (slot + 1) & (slots - 1);
+                    }
+                }
+            }
+            if same == kept {
+                if slots > 0 {
+                    self.table[slot] = kept;
+                }
+                if kept < i {
+                    self.keys[kept] = self.keys[i];
+                }
+                kept += 1;
+            }
+            if same < i {
+                self.values[same] = self.values[i];
+            }
+            i += 1;
+        }
+        while self.keys.len() > kept {
+            self.keys.pop();
+            self.values.pop();
         }
     }
 

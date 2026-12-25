@@ -1,0 +1,115 @@
+// Python and JavaScript in one program: each calls the other through functions of Krait, and
+// what both have to wait for goes on together.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::task::Channel;
+use std::vec::Vec;
+use python::builtins as py;
+use python::math;
+use python::threading;
+use node::path;
+
+struct Item { name: String, count: i64, notes: Maybe<Vec<String>> }
+
+extern python { import asyncio }
+
+extern python async fn py_later(x: i64) -> i64 {
+    await asyncio.sleep(0.01)
+    return x + 1
+}
+extern js async fn js_later(x: i64) -> i64 { await new Promise(r => setTimeout(r, 10)); return x + 10; }
+extern python fn py_apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x) }
+extern js fn js_apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }
+extern python fn py_catch(f: fn(i64) -> Result<i64, String>, x: i64) -> String {
+    try: return str(f(x))
+    except Exception as e: return f"Python caught {e}"
+}
+extern js fn js_catch(f: fn(i64) -> Result<i64, String>, x: i64) -> String {
+    try { return String(f(x)); } catch (e) { return `JavaScript caught ${e.message}`; }
+}
+extern python fn py_item(x: Item) -> Item { return {**x, "count": x["count"] * 2, "notes": ["Python"]} }
+extern js fn js_item(x: Item) -> Item { return { ...x, count: x.count + 1, notes: [...(x.notes ?? []), "JavaScript"] }; }
+extern python fn py_scale(xs: &mut Vec<f64>) {
+    for i in range(len(xs)): xs[i] *= 2
+}
+extern js fn js_scale(xs: &mut Vec<f64>) { for (const i of xs.keys()) xs[i] += 1; }
+extern python fn py_words(m: Map<String, i64>) -> Map<String, i64> { return {k.upper(): v for k, v in m.items()} }
+extern js fn js_words(m: Map<String, i64>) -> Map<String, i64> { return Object.fromEntries(Object.entries(m).reverse()); }
+extern python fn py_print(x: str) { print("Python", x) }
+extern js fn js_print(x: str) { console.log("JavaScript", x); }
+
+fn py_checked(x: i64) -> Result<i64, String> { let n: i64 = py.int(py.str(x) + "?")?; Result::Ok(n) }
+fn js_checked(x: i64) -> Result<i64, String> { let n: i64 = js::BigInt("?" + (x as Js))?; Result::Ok(n) }
+
+fn bounce(n: i64) -> i64 {
+    if n == 0 { return 0; }
+    1 + py_apply(|x: i64| -> i64 { js_apply(|y: i64| -> i64 { bounce(y - 1) }, x) }, n)
+}
+
+fn main() {
+    println(math.sqrt(16.0), js::Math.sqrt(16), path.join("a", python::os::path::basename("/b/c") as String));
+
+    // Lines come out in the order that they were written in.
+    println("Krait 1");
+    py_print("2");
+    js_print("3");
+    print("Krait 4\n");
+    py_print("5");
+
+    // Values of Krait go from one to the other.
+    let item = js_item(py_item(Item { name: str_from("é😀"), count: 5, notes: Maybe::No }));
+    println(item.name, item.count);
+    match item.notes { Maybe::Yes(n) => println(n.join(", ")), Maybe::No => println("none") }
+    let mut xs: Vec<f64> = Vec::new();
+    for i in 0..3 { xs.push(i as f64); }
+    py_scale(&mut xs);
+    js_scale(&mut xs);
+    py_scale(&mut xs);
+    println(xs[0], xs[1], xs[2]);
+    let mut m: Map<String, i64> = Map::new();
+    m.insert("a", 1);
+    m.insert("b", 2);
+    let back = js_words(py_words(m));
+    println(back.key_at(0), back.get("A"), back.get("B"));
+    let text: String = python::repr("it's");
+    println(js::JSON.stringify(text), py.eval(js::JSON.stringify([1, 2]) as String));
+
+    // Calls inside of calls.
+    println(py_apply(|x: i64| -> i64 { js_apply(|y: i64| -> i64 { y * x }, 5) }, 4));
+    println(js_apply(|x: i64| -> i64 { py_apply(|y: i64| -> i64 { y * x }, 5) }, 6));
+    println(bounce(20));
+
+    // An exception of one becomes one of the other.
+    println(js_catch(|x: i64| -> Result<i64, String> { py_checked(x) }, 1));
+    println(py_catch(|x: i64| -> Result<i64, String> { js_checked(x) }, 2));
+
+    // Both wait at the same time.
+    let begun = monotonic_ms();
+    let mut all = Vec::new();
+    for i in 0..20 { all.push(py_later(i)); all.push(js_later(i)); }
+    let mut sum = 0;
+    for t in all { sum += t.await; }
+    println(sum, monotonic_ms() - begun < 1000);
+    let queue: Channel<i64> = Channel::new(1);
+    let one = queue.clone();
+    let two = queue.clone();
+    async { one.send(py_later(1).await); };
+    async { two.send(js_later(1).await); };
+    let mut both = 0;
+    for i in 0..2 { match queue.receive() { Maybe::Yes(x) => { both += x; } Maybe::No => println("closed") } }
+    println(both);
+
+    // A function that JavaScript calls can wait for Python: what it gives is a Promise then.
+    let promise = js::Promise.all([js::Promise.resolve(1), js::Promise.resolve(2)]).then(|v: Vec<i64>| -> i64 { py_later(v[1]).await });
+    println(promise.await);
+
+    // A thread of Python while Node.js has its turns.
+    let event = threading.Event();
+    threading.Timer(0.02, event.set).start();
+    let mut turns = 0;
+    while !(event.is_set() as bool) { sleep_ms(1); turns += 1; }
+    println(turns > 0);
+    println("end");
+}

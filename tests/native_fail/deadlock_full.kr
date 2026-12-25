@@ -1,0 +1,9 @@
+// The second `send` waits for room that nobody makes.
+mod std;
+use std::task::Channel;
+
+fn main() {
+    let c: Channel<i64> = Channel::new(1);
+    println(c.send(1));
+    println(c.send(2));
+}

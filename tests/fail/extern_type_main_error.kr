@@ -1,0 +1,4 @@
+mod std;
+use std::result::Result;
+extern type Handle { drop: free_it }
+fn main() -> Result<(), Handle> { Result::Ok(()) }

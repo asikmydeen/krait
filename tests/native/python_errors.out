@@ -1,0 +1,84 @@
+fine ok
+user -> expected u8, found 256 at .age
+user -> expected u8, found -1 at .age
+user -> expected u8, found float at .age
+user -> expected u8, found str at .age
+user -> expected u8, found None at .age
+user -> expected a str, found int at .name
+user -> expected a str, found int at .tags[1]
+user -> expected a list, found dict at .tags
+user -> expected a list, found str at .tags
+user -> expected one of `Red`, `Green`, found Blue at .color
+user -> expected a str, found int at .color
+user -> expected a list of 2, found 1 at .grid[0]
+user -> expected a list of 2, found 3 at .grid[1]
+user -> expected an int, found str at .grid[1][1]
+user -> expected something with `color`, found dict
+user -> expected something with `x`, found int at .at
+user -> expected something with `y`, found dict at .at
+user -> expected a float, found list at .at.y
+user -> json.decoder.JSONDecodeError: Expecting ',' delimiter: line 1 column 85 (char 84)
+map value -> expected an int, found str at [1]
+map key -> expected a str, found int at [0]
+map of a list -> expected a dict, found list
+set -> expected an int, found str at [0]
+vec of a number -> expected a list, found int
+vec of vecs -> expected an int, found None at [1][1]
+tuple too short -> expected a tuple of 2, found 1
+tuple -> expected a str, found int at [1]
+numbers -> expected u8, found 300 at [1]
+floats -> expected whole numbers, found floats
+below -> expected u64, found -1 at [1]
+bool -> expected a bool, found int
+u64 -> expected u64, found 18446744073709551616
+i8 -> expected i8, found -129
+color -> expected one of `Red`, `Green`, found red
+none ok
+plain -> python in `fails`: ValueError: a plain one
+bare -> python in `fails`: KeyError
+quiet -> python in `fails`: _krait.python_5f_errors.Quiet
+odd -> python in `fails`: an exception that has no text
+nul -> python in `fails`: ValueError: a\0b
+long -> python in `fails`: ValueError: xxxxxxxxx... of 5031
+chained -> python in `fails`: RuntimeError: outer
+assert -> python in `fails`: AssertionError: it is not
+stop -> python in `fails`: StopIteration
+text -> python in `fails`: expected an int, found str
+late -> python in `refuses`: ValueError: after 2
+the first -> python in `refuses`: ValueError: after 0
+contract -> contract in `wrong`: postcondition violated in `wrong`: ensures { result > x }
+passed on -> python in `passes_on`: RuntimeError: no
+not passed on ok
+left Python
+inside -> bounds in `main`: index 5 out of bounds for array of length 3
+ignored -> bounds in `main`: index 6 out of bounds for array of length 3
+left Python
+after a wait -> bounds in `main`: index 7 out of bounds for array of length 3
+left Python
+two deep -> bounds in `main`: index 9 out of bounds for array of length 3
+left Python
+caught inside ok
+index -> expected an int, found Trap
+float -> expected a float, found Trap
+parts -> RuntimeError: no parts
+some parts -> RuntimeError: in the middle
+field -> RuntimeError: trap x
+shrinks -> expected an int, found None at [1]
+if -> python in `main`: RuntimeError: neither
+print -> python in `main`: RuntimeError: no text
+== -> python in `main`: RuntimeError: never equal
+len -> python in `main`: RuntimeError: no length
+for -> python in `main`: RuntimeError: no parts
+1
+for some -> python in `main`: RuntimeError: in the middle
+chain -> IndexError: list index out of range
+before
+last -> AttributeError: 'int' object has no attribute 'nothing'
+module -> ModuleNotFoundError: No module named 'no_such_module'; `krait install pypi no_such_module` adds a package
+name -> AttributeError: module 'math' has no attribute 'no_such_name'
+argument -> Value
+operator -> TypeError: unsupported operand type(s) for +: 'int' and 'str'
+item -> IndexError: list index out of range
+syntax -> Syntax
+set field -> python in `main`: Attribute
+set item -> python in `main`: TypeError: 'tuple' object does not support item assignment

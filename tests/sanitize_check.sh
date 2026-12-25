@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Sanitizer check: builds every tests/pass program with the C backend under
 # AddressSanitizer + UndefinedBehaviorSanitizer, runs it, and requires the
-# output to match the expected file with no sanitizer finding.
+# output to match the expected file with no sanitizer finding. The same for
+# the programs of tests/native with tasks, handles of C and Python. Those with
+# JavaScript run inside of `node`, which has no room for a sanitizer.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,17 +21,20 @@ SAN_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g"
 OUT_DIR=$(mktemp -d)
 trap 'rm -rf "$OUT_DIR"' EXIT
 
+. tests/languages.sh
 fail=0
 total=0
-for f in tests/pass/*.kr; do
+for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/native/python_*.kr; do
     n=$(basename "$f" .kr)
     # heap_free.kr asserts the RSS stays under a limit; sanitizer shadow
     # memory and redzones make that threshold meaningless.
     if [ "$n" = "heap_free" ]; then
         continue
     fi
+    case "$n" in *javascript*) continue ;; esac
+    has_languages "$n" || continue
     total=$((total + 1))
-    if ! "$BIN" build "$f" -o "$OUT_DIR/$n" --cc-flags "$SAN_FLAGS" >"$OUT_DIR/$n.build.log" 2>&1; then
+    if ! "$BIN" build "$f" -o "$OUT_DIR/$n" --cc-flags "$(cc_flags_of "$f")$SAN_FLAGS" >"$OUT_DIR/$n.build.log" 2>&1; then
         echo "FAIL (build): $f"
         fail=$((fail + 1))
         continue
@@ -39,6 +44,17 @@ for f in tests/pass/*.kr; do
     if [ "$code" -ne 0 ] || [ "$out" != "$(cat "${f%.kr}.out")" ]; then
         echo "FAIL (sanitizer): $f (exit $code)"
         printf '%s\n' "$out" | head -20 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+done
+# Threads of the program next to tasks, and to those of Python.
+for f in tests/pass/task_threads.kr tests/native/python_threads.kr; do
+    has_languages "$(basename "$f")" || continue
+    total=$((total + 1))
+    if ! "$BIN" build "$f" --parallel -o "$OUT_DIR/threads" --cc-flags "-fsanitize=thread -g" >"$OUT_DIR/log" 2>&1 ||
+        ! "$OUT_DIR/threads" >"$OUT_DIR/log" 2>&1 || ! diff "$OUT_DIR/log" "${f%.kr}.out" >/dev/null; then
+        echo "FAIL (sanitizer thread): $f"
+        head -20 "$OUT_DIR/log" | sed 's/^/    /'
         fail=$((fail + 1))
     fi
 done

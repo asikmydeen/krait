@@ -1,0 +1,86 @@
+// Python on several threads of the program, and threads of Python itself.
+mod std;
+use std::result::Result;
+use std::vec::Vec;
+use python::builtins as py;
+use python::math;
+use python::threading;
+
+extern python {
+    import threading, queue
+
+    lock = threading.Lock()
+    total = 0
+    homes = set()
+
+    def in_thread(f, *args):
+        out = queue.Queue()
+        def run():
+            try: out.put(f(*args))
+            except Exception as e: out.put(f"{type(e).__name__}: {e}")
+        t = threading.Thread(target=run)
+        t.start()
+        t.join()
+        return out.get()
+}
+extern python fn add(x: i64) -> i64 {
+    global total
+    with lock:
+        total += x
+        homes.add(threading.get_ident())
+        return total
+}
+extern python fn threads_seen() -> i64 { return len(homes) }
+extern python fn elsewhere(f: fn(i64) -> i64) -> String { return str(in_thread(f, 1)) }
+extern python fn drops_elsewhere(f: fn(i64) -> i64) {
+    box = [f]
+    del f
+    in_thread(box.clear)
+}
+extern python async fn at_once(x: i64) -> i64 { return x * 2 }
+
+fn work(from: i64, to: i64) -> i64 {
+    let mut sum = 0;
+    let seen = py.set();
+    for i in from..to {
+        add(i);
+        seen.add(i);
+        let r: Result<i64, String> = py.int("x");
+        match r { Result::Ok(_) => println("?"), Result::Err(_) => { sum += 1; } }
+        let root: f64 = math.sqrt((i * i) as f64);
+        sum += root as i64;
+    }
+    sum + len(seen)
+}
+
+fn main() {
+    let mut a = 0;
+    let mut b = 0;
+    {
+        let x = &mut a;
+        let y = &mut b;
+        let first = spawn(|| { x = work(0, 1000); });
+        let second = spawn(|| { y = work(1000, 2000); });
+        join(first);
+        join(second);
+    }
+    println(a, b, add(0), threads_seen() > 1);
+
+    // One thread after the other, while `main` waits for a coroutine.
+    let mut kept = 0;
+    {
+        let k = &mut kept;
+        let t = spawn(|| { for i in 0..10 { k += at_once(i).await; } });
+        println(at_once(4).await);
+        join(t);
+    }
+    println(kept);
+    for i in 0..20 { let t = spawn(|| { add(0); }); join(t); }
+    println(add(0));
+
+    // A function of Krait stays on its thread, also when Python gives it up elsewhere.
+    println(elsewhere(|x: i64| -> i64 { x + 1 }));
+    let text = str_from("captured");
+    drops_elsewhere(|x: i64| -> i64 { x + len(text) });
+    println(threading.current_thread() == threading.main_thread());
+}

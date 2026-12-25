@@ -1,0 +1,9 @@
+// A number that is too large for the type that is asked for.
+use python::builtins as py;
+
+fn main() {
+    let big = py.int(2) * py.eval("2**62");
+    println(big);
+    let n: i64 = big;
+    println(n);
+}

@@ -1,0 +1,2 @@
+runtime error[E_RUNTIME_PYTHON] (python) in `rows`: expected a float, found str at [1].cells[1]
+  --> tests/native_fail/python_type.kr:7:15

@@ -1,0 +1,4 @@
+mod std;
+use std::task::Task;
+fn f(s: str) -> Task<i64> { async { len(s) } }
+fn main() { println(f("a").await); }

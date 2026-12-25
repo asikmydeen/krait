@@ -1,0 +1,5 @@
+enum Shape { Circle(f64), Empty }
+fn main() {
+    let x = python::str(Shape::Circle(1.0));
+    let s: Shape = python::str("Empty");
+}

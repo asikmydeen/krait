@@ -1,0 +1,2 @@
+extern js fn f(new: i64, class: i64) -> i64 { return 1; }
+fn main() { }

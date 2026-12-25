@@ -1,0 +1,3 @@
+extern js fn name() -> String { return { first: "a" }; }
+
+fn main() { println(name()); }

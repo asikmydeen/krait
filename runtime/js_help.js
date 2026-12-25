@@ -134,7 +134,7 @@
   };
   const explain = (e, last) => {
     if (last && e instanceof Error) {
-      const lines = String(e.stack).split('\n').filter(l => /^\s+at /.test(l) && !/\(?node:internal/.test(l));
+      const lines = String(e.stack).split('\n').filter(l => /^\s+at /.test(l) && !/node:internal|\[eval\]/.test(l));
       if (lines.length > 1) process.stderr.write([String(e), ...lines, ''].join('\n'));
     }
     // The caller has it as a text of C.

@@ -1,0 +1,2 @@
+use npm::"@scope/name";
+fn main() { }

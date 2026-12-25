@@ -1,0 +1,6 @@
+use python::builtins as py;
+fn main() {
+    let mut n = 0;
+    let r = &mut n;
+    let f = py.map(|x: i64| { r += x; }, [1]);
+}

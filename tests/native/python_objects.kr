@@ -1,0 +1,198 @@
+// Objects of Python with the syntax for the values of Krait: operators, fields, items,
+// calls, loops, conditions, and where they can be kept.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::vec::Vec;
+use python::builtins as py;
+use python::collections::abc;
+use python::contextlib::nullcontext;
+use python::fractions::Fraction;
+use python::functools;
+use python::io;
+use python::itertools;
+use python::json;
+use python::math;
+use python::os::path;
+use python::re;
+
+extern python {
+    class Counter:
+        alive = 0
+        def __init__(self, n=0):
+            self.n = n
+            Counter.alive += 1
+        def __del__(self): Counter.alive -= 1
+        def bump(self, by=1, *, times=1):
+            self.n += by * times
+            return self
+        def __enter__(self): return self
+        def __exit__(self, *e): self.n = -1
+        @property
+        def twice(self): return self.n * 2
+        @staticmethod
+        def make(n): return Counter(n)
+
+    def numbers(n):
+        try:
+            for i in range(n): yield i
+        finally:
+            print("generator closed")
+
+    def describe(*args, **named): return f"{args} {named}"
+}
+extern python fn counter() -> Py { return Counter }
+extern python fn alive() -> i64 { return Counter.alive }
+extern python fn generate(n: i64) -> Py { return numbers(n) }
+extern python fn describer() -> Py { return describe }
+extern python fn blocks() -> i64 {
+    import gc, sys
+    gc.collect()
+    return sys.getallocatedblocks()
+}
+
+struct Holder { it: Py, n: i64 }
+struct Pair { left: Holder, right: Maybe<Py> }
+
+fn make(n: i64) -> Py { let c = counter(); c(n) }
+fn first_word(text: str) -> Py { python::str(text).split(" ")[0] }
+fn show_kind(x: Py) -> String { python::type(x).__name__ }
+fn double(x: Py) -> Py { x * 2 }
+
+fn all_operators(a: Py, b: Py) {
+    println(a + b, a - b, a * b, a / b, a % b, -a);
+    println(a == b, a != b, a < b, a <= b, a > b, a >= b);
+    println(a & b, a | b, a ^ b, a << b, a >> b);
+}
+
+fn work(n: i64) {
+    let d = py.dict();
+    for i in 0..n {
+        d[i] = make(i).bump(by = 2);
+        let words = python::str("a b c").split(" ");
+        let v: Vec<String> = words;
+        let r: Result<i64, String> = d["missing"];
+        let f = |x: i64| -> i64 { x + i };
+        let l = py.list(py.map(f, [v.len()]));
+        for w in l { if w > 100000 { println(w); } }
+        let h = Holder { it: words, n: i };
+        let copy = h;
+        py.sorted([3, 1, 2], key = |x: i64| -> i64 { -x });
+    }
+}
+
+fn main() {
+    // Operators, with an object on either side.
+    all_operators(py.int(13), py.int(4));
+    let one = py.int(1);
+    println(one + 1, 1 + one, 2.5 * one, one / 4, 10 - one, 7 % py.int(4), "a" + py.str("b"), py.str("ab") * 3);
+    println(py.set([1, 2, 3]) - py.set([2]), py.list([1]) + [2], (1, 2) + py.tuple([3]));
+    println((one << 100) + 1, -(one << 64), (one << 64) % 1000);
+    println(Fraction(1, 3) + Fraction("1/6"), Fraction(1, 2) == 0.5, one == true);
+    let mut x = one;
+    x += 2;
+    x *= 5;
+    x -= 1;
+    x /= 7;
+    x %= 5;
+    println(x, one);
+
+    // What counts as true is up to Python.
+    for thing in [py.list(), py.int(0), py.str(""), py.None] { if thing { println("true"); } }
+    if py.list([0]) && !py.str("") && (one || py.int(0)) { println("all true"); }
+    let mut left = py.list([1, 2, 3]);
+    while left { left.pop(); }
+    println(len(left), !left);
+
+    // Fields, items, slices, methods, names of arguments.
+    let c = make(5);
+    c.n = c.n + 1;
+    c.n += 4;
+    c.extra = "more";
+    println(c.n, c.twice, c.extra, c.bump().n, c.bump(3).n, c.bump(by = 2, times = 4).n, counter().make(9).n);
+    let d = py.dict(a = 1);
+    d["b"] = [1, 2];
+    d[(1, 2)] = "tuple";
+    d["b"][0] = 5;
+    d["a"] += 41;
+    println(d, d["b"][-1], len(d), d.get("x"), d.get("x", 7), d.pop("a"));
+    let text = py.str("hello world");
+    println(text[py.slice(0, 5)], text[-1], text.replace("l", "L", 1).title());
+    println(describer()(1, "a", (2.5, true), key = [1, 2], other = ()));
+    println(math.gcd(12, 18), math::hypot(3.0, 4.0), path.join("a", "b"), python::os::sep);
+    println(functools.reduce(|a: i64, b: i64| -> i64 { a * b }, [1, 2, 3, 4]), re.sub("[aeiou]", "_", "education"));
+    println(json.dumps(py.dict(a = [1, 2.5, 1e100], b = py.dict()), sort_keys = true));
+    println(python::max([1, 5, 3]), python::max("a", "b", key = |s: String| -> i64 { -(s.byte(0) as i64) }));
+
+    // Loops over anything that can be gone through.
+    let mut sum = 0;
+    for i in py.range(5) { sum += i as i64; }
+    println(sum);
+    for k in py.dict(x = 1, y = 2) { print(k, ""); }
+    for pair in py.enumerate("ab", start = 1) { print(pair[0], pair[1], ""); }
+    for ch in python::str("é😀") { print(ch, ""); }
+    println();
+    for i in generate(100) { if i == 3 { break; } if i == 1 { continue; } println("at", i); }
+    println("after the loop");
+    for a in py.range(2) { for b in py.range(2) { print(a, b, ""); } }
+    println();
+    let endless = itertools.count(10, 5);
+    println(py.next(endless), py.next(endless));
+    let mut n = 0;
+    for i in endless { n += 1; if n > 3 { println(i); break; } }
+
+    // Text and numbers take an object where they are wanted.
+    let k: i64 = one + 1;
+    let half: f64 = one / 2;
+    let list = [10, 20, 30];
+    println(k, half, list[one], str_len(first_word("some words")), max(k, one as i64), sqrt(py.float(16.0)));
+    println(format("{} and {}", [str_from("text"), py.str(5)]), first_word("a b").upper().lower() == "a");
+    println(one as i64 + (py.float(2.5) as f64) as i64, (text as String).len());
+
+    // In structs, vectors, maps, tuples, closures; compared and printed there.
+    let h = Holder { it: make(1), n: 2 };
+    println(h.it.n, h.n);
+    h.it.n = 11;
+    let p = Pair { left: Holder { it: h.it, n: 1 }, right: Maybe::Yes(py.int(3)) };
+    println(p.left.it.n);
+    match p.right { Maybe::Yes(x) => println(x + 1), Maybe::No => println("none") }
+    let mut all: Vec<Py> = Vec::new();
+    all.push(one);
+    all.push(py.str("two"));
+    all.push(3.5);
+    all.push(());
+    for x in &all { print(show_kind(x), ""); }
+    println(all.len(), all[1], all[0] == 1, all[0] == all[0]);
+    let mut named: Map<String, Py> = Map::new();
+    named.insert("list", py.list([1]));
+    named.get("list").append(2);
+    println(named.get("list"));
+    let pair = (py.int(1), py.list(), 5);
+    println(pair, pair.0 + pair.2);
+    let trio = [py.int(1), py.int(2), py.int(3)];
+    println(trio[1], trio == trio, len(trio));
+    let captured = py.list();
+    let add = |x: i64| { captured.append(x); };
+    add(1);
+    add(2);
+    println(captured);
+    println(double(py.str("ab")), double(one), show_kind(py.None));
+
+    // `with` through its methods, and objects that outlive the place that made them.
+    let opened = io.StringIO();
+    let file = opened.__enter__();
+    file.write("line 1\nline 2\n");
+    println(file.getvalue().splitlines()[1]);
+    opened.__exit__((), (), ());
+    println(opened.closed, py.isinstance(opened, abc.Iterable), nullcontext(5).__enter__());
+
+    // Everything is given back.
+    println("alive", alive());
+    { let a = make(1); let b = a; let c = [a, b]; println("alive", alive()); }
+    println("alive", alive());
+    work(20);
+    let before = blocks();
+    work(2000);
+    println("alive", alive(), "kept", (blocks() - before) / 1000);
+}

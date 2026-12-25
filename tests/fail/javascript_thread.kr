@@ -1,0 +1,5 @@
+fn main() {
+    let o = js::Object.new();
+    let t = spawn(|| { println(o); });
+    join(t);
+}

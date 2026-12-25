@@ -1,0 +1,8 @@
+extern type Handle { drop: free_it }
+extern fn made() -> Handle;
+struct Session { handle: Handle, n: i64 }
+fn main() {
+    let s = Session { handle: made(), n: 1 };
+    let t = s.clone();
+    println(t.n);
+}

@@ -1,0 +1,8 @@
+// Node.js knows one thread.
+mod std;
+
+fn main() {
+    println(js::Math.max(1, 2));
+    let t = spawn(|| { println(js::Math.max(3, 4)); });
+    join(t);
+}

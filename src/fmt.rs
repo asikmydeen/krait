@@ -694,7 +694,7 @@ impl Formatter {
                 self.if_let(scrutinee, arms, "");
                 true
             }
-            StmtKind::While { cond, body, .. } if cond.span == s.span => {
+            StmtKind::While { cond, body, .. } if cond.span == s.span && !self.written(s.span, "loop") => {
                 let Some(Stmt { kind: StmtKind::Match { scrutinee, arms }, .. }) = body.stmts.first() else { return false };
                 let line = format!("while let {} = {} {{", self.pattern(&arms[0].pattern), self.header(scrutinee));
                 self.line(&line);

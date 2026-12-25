@@ -272,11 +272,13 @@ cargo test --release --locked    # 27 unit tests: intervals, linear prover, kern
 | `tests/pass` | `x.kr`, `x.out` | stdout and stderr are `x.out`: interpreted, native, `--parallel`, `--memoize --parallel`, and after `fmt` |
 | `tests/fail` | `x.kr` and **a line in `codes.txt`** | rejected with these codes |
 | `tests/runtime_fail` | `x.kr` | status 2 and the same error in both backends |
-| `tests/native` | `x.kr`, `x.out`, `// link: LIB` | native output is `x.out`; the interpreter refuses with status 2 |
+| `tests/native` | `x.kr`, `x.out`, `// link: LIB` | native output is `x.out`; the interpreter refuses with status 2. A name with `python` or `javascript` in it is skipped without that language |
+| `tests/native_fail` | `x.kr`, `x.out` | native code stops with status 2 and prints `x.out` |
 | `tests/proofs_open.kr` | an `assert` | is never proved |
 | `tests/proofs_must_trap.kr` | a function `test_*` | stops with an error |
 
-New files in the first four are found by glob. Checks of reports, policies, `library/`, `gpu/` and
+New files in the first five are found by glob. The messages of `tests/fail` programs with other
+languages in them are in `MESSAGES` of `tests/names_test.py`. Checks of reports, policies, `library/`, `gpu/` and
 `recursion/` are written out in `tests/run.sh`.
 
 ```sh

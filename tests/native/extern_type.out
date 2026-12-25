@@ -1,0 +1,58 @@
+1 20
+free 2
+free 1
+took 3
+free 3
+4 4
+giving 5
+free 5
+5
+free 6
+free 8
+free 7
+6 15
+replace
+free 9
+replaced by 10
+-1 true
+open 11
+free 11
+cannot open
+swapped 12 10
+s 13
+free 13
+free 14
+free slot
+used 15
+two 16 17
+free 15
+free 16
+free 17
+in a vector 18 190 21
+free 19
+put 21
+free 21
+removed
+free 20
+free 22
+free 18
+cleared
+free 24
+in a map 25 2
+free 25
+one left
+free 23
+removed
+in a closure 26
+free 26
+free 27
+in a task 27
+owners 2 2
+owners 5
+owners true
+owners 1
+alive 4
+last owner of 28
+free 10
+free 12
+free 4

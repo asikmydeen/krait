@@ -260,7 +260,16 @@ static bool krait_js_to_uint(void* o, uint64_t* out) {
     }
     return krait_js_type(o) == KRAIT_JS_BIGINT && napi_get_value_bigint_uint64(js.env, o, out, &exact) == 0 && exact ? true : krait_js_unfit("u64", o);
 }
-static bool krait_js_to_float(void* o, double* out) { return napi_get_value_double(js.env, o, out) == 0 ? true : krait_js_unfit("a number", o); }
+static bool krait_js_to_float(void* o, double* out) {
+    int64_t s;
+    uint64_t u;
+    bool exact = false;
+    if (napi_get_value_double(js.env, o, out) == 0) return true;
+    if (krait_js_type(o) != KRAIT_JS_BIGINT) return krait_js_unfit("a number", o);
+    if (napi_get_value_bigint_int64(js.env, o, &s, &exact) == 0 && exact) *out = (double)s;
+    else if (napi_get_value_bigint_uint64(js.env, o, &u, &exact) == 0 && exact) *out = (double)u;
+    return exact ? true : krait_js_unfit("a number", o);
+}
 static bool krait_js_to_bool(void* o, bool* out) { return napi_get_value_bool(js.env, o, out) == 0 ? true : krait_js_unfit("a boolean", o); }
 static bool krait_js_to_text(void* o, krait_string* out) {
     char few[256];
@@ -519,6 +528,7 @@ static void krait_js_job_wake(krait_js_job* j) {
 
 /* Whether the operation can go on; what went wrong goes to `failure` if there is one. */
 static bool krait_js_went(krait_js_job* j, krait_failure* failure) {
+    if (__builtin_expect(krait_stopped.on, 0)) { free(j->error); krait_stop_again(); }
     if (__builtin_expect(j->error == NULL, 1)) return true;
     if (!failure) krait_fail("javascript", j->site->fn, j->error, j->site->at);
     failure->text = j->error;
@@ -680,6 +690,22 @@ static void krait_js_visit_settle(void* p) {
     napi_close_handle_scope(js.env, scope);
     js.visits--;
 }
+/* An error of Krait ends a call that JavaScript waits for: its Promise is rejected. */
+static void* krait_js_stopped(const char* text) { void* e; return krait_js_value(napi_create_error(js.env, NULL, krait_js_name(text), &e), e); }
+static void krait_js_visit_reject(void* p) {
+    krait_task* t = (krait_task*)p;
+    krait_js_visit* v = (krait_js_visit*)t->env;
+    void* scope;
+    napi_open_handle_scope(js.env, &scope);
+    napi_reject_deferred(js.env, v->deferred, krait_js_stopped(t->error));
+    napi_close_handle_scope(js.env, scope);
+    krait_callable_free(v->c);
+    js.visits--;
+}
+static void krait_js_visit_failed(krait_task* t) {
+    krait_task_on_thread(krait_js_visit_reject, t);
+    krait_js_visit_drop(t->env);
+}
 static krait_unit krait_js_visit_run(void* p) {
     krait_js_visit* v = (krait_js_visit*)p;
     v->c->kind->run(v->c->of, v->frame);
@@ -712,7 +738,19 @@ static void* krait_js_called(void* env, void* info) {
         return NULL;
     }
     c->owners++;
-    krait_task_free(krait_task_new(krait_js_visit_run, v, krait_js_visit_drop, false, false));
+    bool inside = js.loop->host != &js.loop->main;
+    krait_task* t = krait_task_new(krait_js_visit_run, v, krait_js_visit_drop, false, c->guarded);
+    if (t->error) {
+        napi_throw(js.env, krait_js_stopped(t->error));
+        krait_stop(t->kind, t->fn, t->error, t->at, inside);
+        t->error = NULL;
+        krait_task_free(t);
+        krait_callable_free(c);
+        krait_js_visit_drop(v);
+        return NULL;
+    }
+    if (!v->done) t->failed = krait_js_visit_failed;
+    krait_task_free(t);
     if (v->done) {
         bool good;
         r = krait_js_visit_end(v, &good);
@@ -763,6 +801,12 @@ static void krait_js_drop(krait_js* v) {
     /* Another thread cannot give an object back. */
     else if (v->kind >= KRAIT_JS_OBJECT && pthread_equal(js.home, pthread_self()) && napi_reference_unref(js.env, v->is.ref, &n) == 0 && n == 0) napi_delete_reference(js.env, v->is.ref);
     v->kind = KRAIT_JS_UNDEFINED;
+}
+/* A loop that is left before the end of its iterator says so. */
+static void krait_js_loop_end(krait_js* v) {
+    static krait_js_site s = { "() => s => { const i = s[0]; s[0] = 0; if (i) i.return?.(); }", "[]", "for", 0, NULL };
+    krait_operand a = { v, krait_js_into_object, NULL };
+    if (v->kind == KRAIT_JS_OBJECT) krait_js_run(&s, &a, 1, NULL, krait_js_to_nothing, NULL);
 }
 /* As part of a struct that is printed or compared. */
 static void krait_js_put(krait_js v) {

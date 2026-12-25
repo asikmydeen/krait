@@ -1,0 +1,8 @@
+extern js async fn never() { await new Promise(() => { }); }
+
+mod std;
+
+fn main() {
+    println("waiting");
+    never().await;
+}

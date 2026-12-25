@@ -1,0 +1,13 @@
+// `??=` and eight others are another way to write `#` and the like in C, also in a text.
+const WHAT: str = "what??!";
+
+fn shout(s: str) -> String { format("{}??){}", [str_from(s), str_from("??'")]) }
+
+fn main() {
+    println("??= ??/ ??' ??( ??) ??! ??< ??> ??-");
+    println(WHAT, shout("so??("), "????!", "?", "??");
+    print("a??/\n");
+    println("??/" == "\\", str_len("??="), str_find("a??>b", "??>"), 100, "%??!");
+    match "??<" { "{" => println("a brace"), "??<" => println("three characters"), _ => println("other") }
+    assert(str_len("??-") == 3, "??-");
+}

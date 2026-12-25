@@ -1,0 +1,5 @@
+mod std;
+fn main() {
+    let n = 5;
+    println(n.await);
+}

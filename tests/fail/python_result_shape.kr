@@ -1,0 +1,6 @@
+mod std;
+use std::vec::Vec;
+use std::result::Result;
+use std::result::Maybe;
+extern python fn f() -> Vec<Ptr> { return [] }
+fn main() { f(); }

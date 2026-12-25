@@ -1,0 +1,2 @@
+extern javascript fn f() { }
+fn main() { }

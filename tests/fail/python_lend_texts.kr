@@ -1,0 +1,6 @@
+mod std;
+use std::vec::Vec;
+fn main() {
+    let mut words: Vec<String> = Vec::new();
+    python::print(&mut words);
+}

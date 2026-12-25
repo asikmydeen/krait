@@ -1,0 +1,9 @@
+// The stack of Node.js is needed for others while a function that Python calls would wait.
+mod std;
+
+extern python fn call(f: fn(i64) -> i64) -> i64 { return f(1) }
+
+fn main() {
+    println(js::Math.max(1, 2), call(|x: i64| -> i64 { x }));
+    println(call(|x: i64| -> i64 { sleep_ms(1); x }));
+}

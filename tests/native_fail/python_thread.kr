@@ -1,0 +1,13 @@
+// The contract of a function in Python, on another thread.
+mod std;
+
+extern python fn low(x: i64) -> i64
+    ensures { result > x }
+{
+    return x - 1
+}
+
+fn main() {
+    let t = spawn(|| { println(low(5)); });
+    join(t);
+}

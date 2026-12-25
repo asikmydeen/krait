@@ -1,0 +1,9 @@
+mod std;
+use std::vec::Vec;
+use std::result::Result;
+use std::result::Maybe;
+fn f() -> Result<i64, i64> {
+    let x: i64 = python::int("1")?;
+    Result::Ok(x)
+}
+fn main() { f(); }

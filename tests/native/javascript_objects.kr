@@ -1,0 +1,182 @@
+// Objects of JavaScript with the syntax for the values of Krait: operators, properties,
+// items, calls, `new`, loops, conditions, and where they can be kept.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::vec::Vec;
+use node::events::EventEmitter;
+use node::fs;
+use node::path as paths;
+use node::util;
+
+extern js {
+    let alive = 0;
+    const gone = new FinalizationRegistry(() => { alive--; });
+    class Counter {
+        static made = 0;
+        #hidden = 7;
+        constructor(n = 0) { this.n = n; Counter.made++; alive++; gone.register(this, 0); }
+        bump({ by = 1, times = 1 } = {}) { this.n += by * times; return this; }
+        get twice() { return this.n * 2; }
+        set twice(x) { this.n = x / 2; }
+        hidden() { return this.#hidden; }
+        static make(n) { return new this(n); }
+    }
+    function* numbers(n) {
+        try { for (let i = 0; i < n; i++) yield i; }
+        finally { console.log("generator closed"); }
+    }
+}
+extern js fn counter() -> Js { return Counter; }
+extern js fn generate(n: i64) -> Js { return numbers(n); }
+extern js fn describe() -> Js { return (...args) => JSON.stringify(args); }
+extern js async fn alive_after_collection() -> i64 {
+    require("node:v8").setFlagsFromString("--expose-gc");
+    const gc = require("node:vm").runInNewContext("gc");
+    for (let i = 0; i < 100 && alive > 99; i++) { gc(); await new Promise(r => setTimeout(r, 5)); }
+    return alive;
+}
+
+struct Holder { it: Js, n: i64 }
+struct Pair { left: Holder, right: Maybe<Js> }
+
+fn make(n: i64) -> Js { let c = counter(); c.new(n) }
+fn number(x: f64) -> Js { x }
+fn kind(x: Js) -> String { js::Object.prototype.toString.call(x) }
+fn double(x: Js) -> Js { x + x }
+
+fn all_operators(a: Js, b: Js) {
+    println(a + b, a - b, a * b, a / b, a % b, -a);
+    println(a == b, a != b, a < b, a <= b, a > b, a >= b);
+    println(a & b, a | b, a ^ b, a << b, a >> b);
+}
+
+fn work(n: i64) {
+    for i in 0..n {
+        let c = make(i).bump(by = 2);
+        let v: Vec<String> = ("a b c" as Js).split(" ");
+        let f = |x: i64| -> i64 { x + i };
+        for w in js::Array.of(v.len()).map(f) { if w > 100000 { println(w); } }
+        let h = Holder { it: c, n: i };
+        let copy = h;
+        if copy.it.n != i + 2 { println("wrong", i); }
+    }
+}
+
+fn first_above(xs: Js, n: i64) -> i64 {
+    for x in xs {
+        for y in generate(1) { if x as i64 > n { return x; } }
+    }
+    -1
+}
+
+fn main() {
+    // Operators, with an object on either side. `==` is `===`.
+    all_operators(number(13.0), number(4.0));
+    let one = number(1.0);
+    println(one + 1, 1 + one, 2.5 * one, one / 4, 10 - one, 7 % number(4.0), "a" + number(5.0), number(5.0) + "b");
+    println(number(5.0) == "5" as Js, js::undefined == js::JSON.parse("null"), js::NaN == js::NaN, js::BigInt(2) == 2);
+    println(js::BigInt(2) * js::BigInt("36893488147419103232"), js::BigInt(1) << js::BigInt(70), -js::BigInt(5), 5 / number(0.0));
+    let mut x = one;
+    x += 2;
+    x *= 5;
+    x -= 1;
+    x /= 7;
+    x %= 5;
+    println(x, one);
+
+    // What counts as true is up to JavaScript.
+    for thing in [number(0.0), js::NaN, "" as Js, js::undefined, js::JSON.parse("null"), false as Js] { if thing { println("true"); } }
+    if js::Array.of() && !("" as Js) && (one || number(0.0)) { println("all true"); }
+    let left = js::Array.of(1, 2, 3);
+    while left.length { left.pop(); }
+    println(len(left), !left);
+
+    // Properties, items, methods, names of arguments, `new`.
+    let c = make(5);
+    c.n = c.n + 1;
+    c.n += 4;
+    c.extra = "more";
+    c.twice = 40;
+    println(c.n, c.twice, c.extra, c.bump().n, c.bump(by = 2, times = 4).n, c.hidden(), counter().make(9).n, counter().made);
+    let d = js::Object.new();
+    d["b"] = [1, 2];
+    d["b"][0] = 5;
+    d["key with spaces"] = ();
+    d["n"] = 1;
+    d["n"] += 41;
+    println(d, d["b"][1], d.none, js::JSON.stringify(d), len(d["b"]));
+    let text = "hello world" as Js;
+    println(text.length, text[0], text.at(-1), text.replace("l", "L").toUpperCase(), text.split(" ")[1]);
+    println(describe()(1, "a", (2.5, true), [1, 2], key = 1, other = "x"), describe()());
+    println(js::Math.max(1, 5, 3), js::Math::hypot(3, 4), js::Math.PI, paths.join("a", "..", "b"), paths::sep);
+    println(js::Array.of(1, 2, 3, 4).reduce(|a: i64, b: i64, i: i64, all: Js| -> i64 { a * b }), ("education" as Js).replace(js::RegExp.new("[aeiou]", "g"), "_"));
+    println(js::Date.new(0).toISOString(), js::Map.new([("a", 1)]).get("a"), js::URL.new("http://a.b/c?d=e").searchParams.get("d"));
+    println(util.inspect(js::Array.of(1, "a"), compact = true), util::types::isDate(js::Date.new()), fs.existsSync("/no/such/file"));
+
+    // Loops over anything that can be gone through.
+    let mut sum = 0;
+    for i in js::Array.of(1, 2, 3) { sum += i as i64; }
+    println(sum);
+    for k in js::Object.keys(js::JSON.parse("{\"x\": 1, \"y\": 2}")) { print(k, ""); }
+    for pair in js::Map.new([("a", 1), ("b", 2)]) { print(pair[0], pair[1], ""); }
+    for ch in "é😀" as Js { print(ch, ""); }
+    println();
+    for i in js::Array.of(0, 1, 2, 3, 4) { if i == 3 { break; } if i == 1 { continue; } println("at", i); }
+    println("after the loop");
+    // A generator hears of a loop that is left early.
+    for i in generate(100) { if i == 2 { break; } println("at", i); }
+    println(first_above(generate(100), 3), first_above(generate(2), 3));
+    for i in generate(2) { println("at", i); }
+    for a in js::Array.of(0, 1) { for b in js::Array.of(0, 1) { print(a, b, ""); } }
+    println();
+
+    // Text and numbers take an object where they are wanted.
+    let k: i64 = one + 1;
+    let half: f64 = one / 2;
+    let list = [10, 20, 30];
+    println(k, half, list[one], str_len(text), max(k, one as i64), sqrt(number(16.0)));
+    println(format("{} and {}", [str_from("text"), one + "s"]), text.slice(0, 5) == "hello");
+
+    // In structs, vectors, maps, tuples, arrays, closures; compared and printed there.
+    let h = Holder { it: make(1), n: 2 };
+    h.it.n = 11;
+    let p = Pair { left: Holder { it: h.it, n: 1 }, right: Maybe::Yes(number(3.0)) };
+    println(p.left.it.n, h.it == p.left.it, h.it == make(11));
+    match p.right { Maybe::Yes(x) => println(x + 1), Maybe::No => println("none") }
+    let mut all: Vec<Js> = Vec::new();
+    all.push(one);
+    all.push("two");
+    all.push(c);
+    all.push(());
+    all.push(js::Symbol("s"));
+    all.push(js::BigInt(5));
+    all.push(describe());
+    for x in &all { print(kind(x), ""); }
+    println(all.len(), all[1], all[0] == 1, all[4] == all[4], all[5] == js::BigInt(5));
+    let mut named: Map<String, Js> = Map::new();
+    named.insert("list", js::Array.of(1));
+    named.get("list").push(2);
+    println(named.get("list"));
+    let pair = (one, js::Array.of(), 5);
+    println(pair, pair.0 + pair.2);
+    let trio = [one, one + 1, one + 2];
+    println(trio[1], trio == trio, trio == [one, one, one], len(trio));
+    let captured = js::Array.of();
+    let add = |x: i64| { captured.push(x); };
+    add(1);
+    add(2);
+    println(captured, double("ab"), double(one));
+
+    // Events, and objects that call back later.
+    let emitter = EventEmitter.new();
+    let seen = js::Array.of();
+    let same = seen;
+    emitter.on("word", |w: String, n: i64| { seen.push((w.upper(), n)); });
+    println(emitter.emit("word", "abc", 1), emitter.emit("other"), emitter.emit("word", "d", 2), same);
+
+    // Everything can be collected but what is still in use: `c`, and those in `h` and `emitter`.
+    work(3000);
+    println(alive_after_collection().await < 100);
+}

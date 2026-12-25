@@ -1,0 +1,26 @@
+4 { }{4}} 40 a! 2 4.000000 b.txt ba7816bf
+2 javascript_functions.kr native false 3 4
+6.000000 8.000000 10.000000 0.000000
+ann: 12.34 3
+4 30
+text 1.000000 2
+141
+3.000000
+undefined 0,0,undefined
+[ 1, 2, 1, 2 ]
+ccc bb a
+0,Error(one is bad),10
+TypeError: expected an int, found undefined at argument 1
+2
+TypeError: expected an int, found a string at argument 1
+TypeError: expected an int, found 1.1805916207174113e+21 at argument 1
+TypeError: expected an int, found null at argument 1
+TypeError: expected an int, found 1.5 at argument 1
+8
+SyntaxError: Cannot convert four to a BigInt
+TypeError: expected an int, found a string at argument 1
+Error: SyntaxError: Cannot convert x to a BigInt
+105 106 [ 105, 106 ]
+0 2 1275
+49
+100000.000000

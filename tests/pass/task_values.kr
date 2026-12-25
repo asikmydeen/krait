@@ -1,0 +1,203 @@
+// Tasks that never have to wait run from start to end where they start, so the interpreter
+// and native code agree on every line. What a task gives, owns and captures.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::task::Shared;
+use std::task::Task;
+use std::vec::Vec;
+
+struct Point { x: i64, y: f64 }
+struct Person { name: String, tags: Vec<String>, at: Maybe<Point> }
+enum Tree { Leaf(String), Node(Tree, Tree) }
+
+fn show(t: &Tree) -> String {
+    match t {
+        Tree::Leaf(s) => s.clone(),
+        Tree::Node(a, b) => format("({} {})", [show(&a), show(&b)]),
+    }
+}
+
+fn grow(depth: i64) -> Tree {
+    if depth == 0 { return Tree::Leaf(str_from("x")); }
+    let left = async { grow(depth - 1) };
+    let right = async { grow(depth - 1) };
+    Tree::Node(left.await, right.await)
+}
+
+async fn double(n: i64) -> i64 { n * 2 }
+
+async fn greet(name: str, times: i64) -> String {
+    let mut out = str_new();
+    for i in 0..times { str_push(out, name); }
+    out
+}
+
+async fn quiet(name: String) { println("quiet", name); }
+
+async fn half(n: i64) -> Result<i64, String> {
+    if n % 2 != 0 { return Result::Err(format("{} is odd", [int_to_str(n)])); }
+    Result::Ok(n / 2)
+}
+
+async fn quarter(n: i64) -> Result<i64, String> {
+    let h = half(n).await?;
+    half(h).await
+}
+
+fn show_result(r: Result<i64, String>) {
+    match r { Result::Ok(n) => println("ok", n), Result::Err(e) => println("err", e) }
+}
+
+fn fib(n: i64) -> i64 {
+    if n < 2 { return n; }
+    let a = async { fib(n - 1) };
+    fib(n - 2) + a.await
+}
+
+fn deep(n: i64) -> i64 {
+    if n == 0 { return 0; }
+    1 + deep(n - 1)
+}
+
+fn make(n: i64) -> Task<Person> {
+    let mut tags = Vec::new();
+    for i in 0..n { tags.push(format("t{}", [int_to_str(i)])); }
+    async {
+        println("making", tags.len());
+        Person { name: str_from("Ann"), tags: tags, at: Maybe::Yes(Point { x: n, y: 0.5 }) }
+    }
+}
+
+struct Holder { task: Task<i64>, name: String }
+
+impl Holder {
+    async fn sum(self, more: i64) -> i64 { self.task.await + more }
+    fn begin(&self) -> Task<i64> {
+        let n = len(self.name);
+        async { n * 100 }
+    }
+}
+
+fn main() {
+    // The start runs at once, and the value waits for whoever wants it.
+    println("before");
+    let a = async { println("inside"); 7 };
+    println("after", a.is_done());
+    println(a.await);
+
+    // What it gives owns text, vectors and more.
+    let p = make(3).await;
+    println(p.name, p.tags.join(","), p.tags.len());
+    match p.at { Maybe::Yes(at) => println(at.x, at.y), Maybe::No => println("nowhere") }
+    println(show(&grow(3)));
+    println(greet("ab", 3).await, greet("", 5).await == "", greet("z", 0).await.len());
+    quiet(str_from("one")).await;
+    quiet(str_from("two"));
+    let nothing = async { };
+    nothing.await;
+
+    // `?` in a task leaves the task.
+    show_result(quarter(12).await);
+    show_result(quarter(6).await);
+    show_result(quarter(5).await);
+    let r = async -> Result<i64, String> {
+        let x = half(8).await?;
+        let y = half(x + 1).await?;
+        Result::Ok(y)
+    };
+    show_result(r.await);
+
+    // Kept in a `Vec`, a struct, a tuple, a `Maybe`, a closure.
+    let mut all: Vec<Task<i64>> = Vec::new();
+    for i in 0..5 { all.push(double(i)); }
+    let mut sum = 0;
+    for t in all { sum += t.await; }
+    println("sum", sum);
+    let h = Holder { task: double(20), name: str_from("four") };
+    println(h.begin().await);
+    println(h.sum(2).await);
+    let pair = (double(1), greet("q", 2));
+    println(pair.0.await, pair.1.await);
+    let maybe = Maybe::Yes(double(50));
+    match maybe { Maybe::Yes(t) => println(t.await), Maybe::No => println("no") }
+    let twice = |n: i64| -> i64 { double(n).await };
+    println(twice(twice(3)));
+
+    // A task inside of a task inside of a task.
+    let outer = async {
+        let middle = async {
+            let inner = async { str_from("deep") };
+            let mut text = inner.await;
+            str_push(text, "er");
+            text
+        };
+        let mut text = middle.await;
+        str_push(text, "est");
+        text
+    };
+    println(outer.await);
+
+    // `await_for` can be asked again, and leaves the value where it is.
+    let w = greet("w", 2);
+    for i in 0..2 {
+        match w.await_for(0) { Maybe::Yes(s) => println("got", s), Maybe::No => println("late") }
+    }
+    println(w.await);
+
+    // Tasks change what they share.
+    let count = Shared::new(0);
+    let words: Shared<Vec<String>> = Shared::new(Vec::new());
+    for i in 0..4 {
+        let count = count.clone();
+        let words = words.clone();
+        async {
+            count.set(count.get() + i);
+            let mut v = words.get();
+            v.push(int_to_str(i));
+            words.set(v);
+        };
+    }
+    println(count.get(), words.get().join("-"));
+    let table: Shared<Map<String, i64>> = Shared::new(Map::new());
+    let t = async {
+        let mut m = table.get();
+        m.insert("a", 1);
+        m.insert("b", 2);
+        table.set(m);
+        table.get().len()
+    };
+    println(t.await);
+
+    // Loops, `return` and `break` in a task.
+    let found = async -> i64 {
+        for i in 0..100 {
+            if i * i > 50 { return i; }
+        }
+        -1
+    };
+    println(found.await);
+    let mut n = 0;
+    loop {
+        let more = async { n + 1 };
+        n = more.await;
+        if n == 4 { break; }
+    }
+    println(n);
+
+    println(fib(15));
+    let d = async { deep(2000) };
+    println(d.await);
+    let mut total = 0;
+    for i in 0..5000 {
+        let t = async { i % 7 };
+        total += t.await;
+    }
+    println(total);
+    let mut many = Vec::new();
+    for i in 0..3000 { many.push(async { int_to_str(i) }); }
+    let mut length = 0;
+    for t in many { length += t.await.len(); }
+    println(length);
+}

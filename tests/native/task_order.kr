@@ -1,0 +1,195 @@
+// Tasks that wait take turns. The interpreter runs each task to its end when it starts, so
+// it refuses this program at the first `receive` of something that is sent later.
+mod std;
+use std::result::Maybe;
+use std::task::Channel;
+use std::task::Shared;
+use std::task::Task;
+use std::task::pause;
+use std::vec::Vec;
+
+struct Reading { name: String, values: Vec<i64> }
+
+fn show(m: Maybe<i64>) {
+    match m { Maybe::Yes(x) => println("yes", x), Maybe::No => println("no") }
+}
+
+fn sum(c: &Channel<i64>) -> i64 {
+    let mut total = 0;
+    loop {
+        match c.receive() { Maybe::Yes(x) => { total += x; } Maybe::No => { return total; } }
+    }
+}
+
+async fn step(name: str, times: i64) {
+    let own = str_from(name);
+    for i in 0..times {
+        println(own, i);
+        pause();
+    }
+}
+
+async fn slow(ms: i64, value: String) -> String {
+    sleep_ms(ms);
+    value
+}
+
+fn deep(n: i64) -> i64 {
+    if n == 0 { pause(); return 0; }
+    1 + deep(n - 1)
+}
+
+fn waits_for(c: Channel<i64>) -> Task<Maybe<i64>> { async { c.receive() } }
+
+fn main() {
+    // A receiver that comes first waits for the sender.
+    let first: Channel<i64> = Channel::new(1);
+    let early = waits_for(first.clone());
+    println("nothing yet", early.is_done());
+    first.send(5);
+    println("sent", early.is_done());
+    show(early.await);
+
+    // Turns are taken in order.
+    let a = step("a", 3);
+    let b = step("b", 2);
+    println("both began");
+    a.await;
+    b.await;
+
+    // Who sleeps least is done first, whatever began first.
+    let order: Shared<Vec<String>> = Shared::new(Vec::new());
+    let mut naps = Vec::new();
+    for ms in [40, 10, 25] {
+        let order = order.clone();
+        naps.push(async {
+            sleep_ms(ms);
+            let mut seen = order.get();
+            seen.push(int_to_str(ms));
+            order.set(seen);
+        });
+    }
+    for t in naps { t.await; }
+    println(order.get().join(" "));
+
+    // Together they take as long as the longest one.
+    let begun = monotonic_ms();
+    let mut texts = Vec::new();
+    for i in 0..50 { texts.push(slow(50, format("n{}", [int_to_str(i)]))); }
+    let mut length = 0;
+    for t in texts { length += t.await.len(); }
+    println(length, monotonic_ms() - begun < 1000);
+
+    // `await_for` gives up, and the task goes on.
+    let late = slow(60, str_from("late"));
+    match late.await_for(5) { Maybe::Yes(s) => println(s), Maybe::No => println("not yet") }
+    match late.await_for(0) { Maybe::Yes(s) => println(s), Maybe::No => println("still not") }
+    println(late.is_done());
+    match late.await_for(5000) { Maybe::Yes(s) => println(s), Maybe::No => println("never") }
+    println(late.is_done(), late.await);
+
+    // Two tasks wait for the same one.
+    {
+        let shared = slow(10, str_from("both"));
+        let lent = &shared;
+        let x = async { match lent.await_for(1000) { Maybe::Yes(s) => s, Maybe::No => str_from("-") } };
+        let y = async { match lent.await_for(1000) { Maybe::Yes(s) => s, Maybe::No => str_from("-") } };
+        println(x.await, y.await);
+    }
+
+    // A full channel holds the sender back, and an empty one the receiver.
+    let small: Channel<i64> = Channel::new(2);
+    let from = small.clone();
+    let sender = async {
+        for i in 0..5 {
+            from.send(i);
+            println("sent", i);
+        }
+        from.close();
+    };
+    println("the queue has", small.len());
+    println("sum", sum(&small));
+    sender.await;
+
+    // Closing lets everybody go who waits.
+    let shut: Channel<i64> = Channel::new(1);
+    let mut waiting = Vec::new();
+    for i in 0..3 { waiting.push(waits_for(shut.clone())); }
+    shut.close();
+    for t in waiting { show(t.await); }
+    let full: Channel<i64> = Channel::new(1);
+    full.send(1);
+    let same = full.clone();
+    let blocked = async { same.send(2) };
+    full.close();
+    println("sent after all", blocked.await, full.len());
+
+    // Many senders and many receivers: each value comes once.
+    let work: Channel<i64> = Channel::new(4);
+    let results: Channel<i64> = Channel::new(4);
+    let senders = Shared::new(10);
+    for s in 0..10 {
+        let work = work.clone();
+        let senders = senders.clone();
+        async {
+            for i in 0..100 { work.send(s * 100 + i); }
+            senders.set(senders.get() - 1);
+            if senders.get() == 0 { work.close(); }
+        };
+    }
+    let workers = Shared::new(3);
+    for w in 0..3 {
+        let work = work.clone();
+        let results = results.clone();
+        let workers = workers.clone();
+        async {
+            results.send(sum(&work));
+            workers.set(workers.get() - 1);
+            if workers.get() == 0 { results.close(); }
+        };
+    }
+    println(sum(&results));
+
+    // Values that own memory go from task to task.
+    let readings: Channel<Reading> = Channel::new(1);
+    let out = readings.clone();
+    async {
+        for i in 0..4 {
+            let mut values = Vec::new();
+            for k in 0..i { values.push(k * k); }
+            out.send(Reading { name: format("r{}", [int_to_str(i)]), values: values });
+        }
+        out.close();
+    };
+    loop {
+        match readings.receive() {
+            Maybe::Yes(r) => println(r.name, r.values.len()),
+            Maybe::No => { break; }
+        }
+    }
+
+    // A stack stays whole while others use theirs.
+    let mut depths = Vec::new();
+    for i in 0..20 { depths.push(async { deep(i * 100) }); }
+    let mut total = 0;
+    for t in depths { total += t.await; }
+    println(total);
+
+    // Thousands at once.
+    let gate: Channel<i64> = Channel::new(1);
+    let mut crowd = Vec::new();
+    for i in 0..5000 {
+        let gate = gate.clone();
+        crowd.push(async { gate.receive(); i });
+    }
+    gate.close();
+    let mut people = 0;
+    for t in crowd { people += t.await; }
+    println(people);
+
+    // Nobody waits for these, so they stay where they are when `main` ends.
+    async { sleep_ms(100000); println("never"); };
+    let forgotten: Channel<i64> = Channel::new(1);
+    async { forgotten.receive(); println("never"); };
+    println("end");
+}

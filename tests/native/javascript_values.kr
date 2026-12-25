@@ -1,0 +1,129 @@
+// Every conversion between Krait and JavaScript, both ways, with the values at the edges.
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+use std::vec::Vec;
+
+struct Point { x: i64, y: f64 }
+enum Color { Red, Green, DarkBlue }
+struct Shape { name: String, at: Point, color: Color, tags: Vec<String>, size: Maybe<f64>, pair: (i64, bool) }
+struct Empty { }
+
+extern js fn same_i64(x: i64) -> i64 { return x; }
+extern js fn same_u64(x: u64) -> u64 { return x; }
+extern js fn same_i8(x: i8) -> i8 { return x; }
+extern js fn same_u8(x: u8) -> u8 { return x; }
+extern js fn same_i16(x: i16) -> i16 { return x; }
+extern js fn same_u16(x: u16) -> u16 { return x; }
+extern js fn same_i32(x: i32) -> i32 { return x; }
+extern js fn same_u32(x: u32) -> u32 { return x; }
+extern js fn same_f64(x: f64) -> f64 { return x; }
+extern js fn same_f32(x: f32) -> f32 { return x; }
+extern js fn same_bool(x: bool) -> bool { return x; }
+extern js fn same_text(x: String) -> String { return x; }
+extern js fn same_view(x: str) -> String { return x; }
+extern js fn same_unit(x: ()) { if (x !== undefined) throw x; }
+extern js fn same_shape(x: Shape) -> Shape { return x; }
+extern js fn same_empty(x: Empty) -> Empty { return x; }
+extern js fn same_color(x: Color) -> Color { return x; }
+extern js fn shown(x: Shape) -> String = js::JSON.stringify;
+extern js fn kind(x: i64) -> String { return `${typeof x} ${x}`; }
+extern js fn kind_u(x: u64) -> String { return `${typeof x} ${x}`; }
+extern js fn negative_zero(x: f64) -> bool { return Object.is(x, -0); }
+extern js fn characters(x: str) -> i64 { return [...x].length; }
+extern js fn units(x: str) -> i64 { return x.length; }
+extern js fn unit() { return 5; }
+
+fn yes(what: str, ok: bool) { if !ok { println("WRONG", what); } }
+
+fn read_i64(x: Js) -> String {
+    let r: Result<i64, String> = x;
+    match r { Result::Ok(n) => int_to_str(n), Result::Err(e) => e }
+}
+fn read_u64(x: Js) -> String {
+    let r: Result<u64, String> = x;
+    match r { Result::Ok(n) => int_to_str(n), Result::Err(e) => e }
+}
+
+fn main() {
+    let low = -9223372036854775807 - 1;
+    let exact = 9007199254740992;
+    for x in [0, 1, -1, low, 9223372036854775807, exact - 1, exact, exact + 1, -exact, -exact - 1] { yes("i64", same_i64(x) == x); }
+    let top: u64 = 18446744073709551615;
+    let half: u64 = 9223372036854775808;
+    yes("u64", same_u64(top) == top && same_u64(half) == half && same_u64(0 as u64) == (0 as u64));
+    yes("i8", same_i8(-128) == -128 && same_i8(127) == 127);
+    yes("u8", same_u8(255) == 255 && same_u8(0) == 0);
+    yes("i16", same_i16(-32768) == -32768 && same_i16(32767) == 32767);
+    yes("u16", same_u16(65535) == 65535);
+    yes("i32", same_i32(-2147483648) == -2147483648 && same_i32(2147483647) == 2147483647);
+    yes("u32", same_u32(4294967295) == 4294967295);
+
+    // Up to 2^53 a whole number is a `number`, and past that a `bigint`.
+    println(kind(exact), kind(exact + 1), kind(-exact), kind(-exact - 1));
+    println(kind_u(9007199254740992), kind_u(top));
+    println(9007199254740992 as Js, 9007199254740993 as Js, -9007199254740993 as Js, top as Js, -5 as Js, -0.5 as Js, 1e300 as Js);
+
+    let nan: f64 = js::NaN;
+    let inf: f64 = js::Infinity;
+    println(inf, -inf, nan, same_f64(-inf), same_f64(nan), same_f64(nan) == nan);
+    println(negative_zero(-0.0), negative_zero(0.0), 1.0 / same_f64(-0.0) < 0.0);
+    yes("f64", same_f64(1.7976931348623157e308) == 1.7976931348623157e308 && same_f64(5e-324) == 5e-324 && same_f64(0.1) == 0.1);
+    yes("f32", same_f32(0.1 as f32) == (0.1 as f32));
+    let small: f32 = js::Number("0.1");
+    let huge: f32 = js::Number("1e300");
+    println(small == (0.1 as f32), huge);
+    let whole: f64 = js::BigInt(5);
+    let large: f64 = js::BigInt("18446744073709551615");
+    println(whole, large);
+    yes("bool", same_bool(true) && !same_bool(false));
+
+    // Whole numbers out of numbers and bigints.
+    println(read_i64(js::Number("3")), read_i64(js::Number("-0")), read_i64(js::BigInt("-9223372036854775808")), read_i64(js::BigInt("9223372036854775807")));
+    for text in ["1.5", "NaN", "Infinity", "9223372036854775808", "-9223372036854775808", "1e19"] { println(text, read_i64(js::Number(text)), "|", read_u64(js::Number(text))); }
+    for text in ["9223372036854775808", "-9223372036854775809", "18446744073709551615", "18446744073709551616", "-1"] { println(text, read_i64(js::BigInt(text)), "|", read_u64(js::BigInt(text))); }
+    println(read_i64("5" as Js), read_i64(js::undefined), read_i64(js::JSON.parse("null")), read_i64(true as Js), read_i64(js::Symbol("s")));
+
+    // Text: empty, with NUL, beyond the first plane, long.
+    for s in ["", "a", "a\0b", "\0", "é", "日本語", "😀 and 𝄞", "\n\t\"'\\`${x}"] {
+        yes("text", same_view(s) == s && same_text(str_from(s)) == s);
+    }
+    println(characters("😀"), units("😀"), len("😀"), same_view("a\0b").len(), "a\0b" as Js == same_view("a\0b"));
+    for n in [250, 251, 252, 253, 254, 255, 256, 257, 5000] {
+        let mut long = str_new();
+        while long.len() < n { str_push(long, "é"); }
+        str_push(long, "x");
+        yes("long text", same_text(long.clone()) == long && (long.clone() as Js) == same_text(long));
+    }
+    let lone: String = js::String.fromCharCode(55357);
+    println(lone.len(), lone);
+    let bytes: String = js::Uint8Array.of(104, 105, 0, 255);
+    println(bytes.len(), bytes.byte(3));
+
+    // `()` is `undefined`.
+    same_unit(());
+    unit();
+    let nothing: () = js::undefined;
+    println(nothing, js::undefined == (), js::undefined, js::JSON.parse("null"));
+
+    // Structs and enums.
+    let s = Shape { name: str_from("s"), at: Point { x: 1, y: -0.5 }, color: Color::DarkBlue, tags: Vec::new(), size: Maybe::No, pair: (7, true) };
+    println(shown(s));
+    let mut tags = Vec::new();
+    tags.push(str_from("t"));
+    let t = same_shape(Shape { name: str_new(), at: Point { x: low, y: 2.0 }, color: Color::Red, tags: tags, size: Maybe::Yes(1.5), pair: (0, false) });
+    println(t.name == "", t.at.x, t.at.y, t.tags.join(","), t.pair.0, t.pair.1);
+    match t.size { Maybe::Yes(x) => println(x), Maybe::No => println("no size") }
+    match same_color(Color::Green) { Color::Red => println("red"), Color::Green => println("green"), Color::DarkBlue => println("blue") }
+    same_empty(Empty { });
+    // A field can come from the class, and one that is `undefined` or `null` is `Maybe::No`.
+    let p: Point = js::Function("return new (class { get x() { return 3; } y = 4 })")();
+    println(p.x, p.y);
+    for size in ["null", "2", "[]"] {
+        let r: Result<Shape, String> = js::JSON.parse(format("{{\"name\": \"bare\", \"at\": {{\"x\": 0, \"y\": 0}}, \"color\": \"Red\", \"tags\": [], \"pair\": [1, false], \"size\": {}}}", [str_from(size)]));
+        match r {
+            Result::Ok(bare) => match bare.size { Maybe::Yes(x) => println(x), Maybe::No => println("no size", bare.name) },
+            Result::Err(e) => println(e),
+        }
+    }
+}

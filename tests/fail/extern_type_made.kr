@@ -1,0 +1,2 @@
+extern type Handle { drop: free_it }
+fn main() { let h = Handle { }; }

@@ -1,0 +1,3 @@
+goes on
+runtime error[E_RUNTIME_BOUNDS] (bounds) in `main`: index 3 out of bounds for array of length 3
+  --> tests/native_fail/task_error_late.kr:6:35

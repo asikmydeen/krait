@@ -1,0 +1,2 @@
+runtime error[E_RUNTIME_JAVASCRIPT] (javascript) in `name`: expected a string, found an Object
+  --> tests/native_fail/javascript_type.kr:1:11

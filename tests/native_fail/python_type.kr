@@ -1,0 +1,11 @@
+// A part of a list that is of another type.
+mod std;
+use std::vec::Vec;
+
+struct Row { name: String, cells: Vec<f64> }
+
+extern python fn rows() -> Vec<Row> { return [{"name": "a", "cells": [1.5]}, {"name": "b", "cells": [2, "x"]}] }
+
+fn main() {
+    println(rows().len());
+}

@@ -3,6 +3,7 @@
 #   tests/pass/*.kr          must run and match the .out file next to it
 #   tests/fail/*.kr          must be rejected by the compiler (exit 1)
 #   tests/runtime_fail/*.kr  must compile but fail at runtime (exit 2)
+#   tests/native_fail/*.kr   the same for native code alone, with the .out file next to it
 # When a C compiler is available, every program is also rebuilt with the C
 # backend and its output must be byte-identical to the interpreter's.
 set -uo pipefail
@@ -212,19 +213,9 @@ if command -v cargo >/dev/null 2>&1 && [ -f examples/rustlib/Cargo.toml ]; then
 fi
 [ "$RUSTLIB_OK" -eq 1 ] || skipped+=("Rust static library (cargo)")
 
-# What programs with Python and JavaScript in them need.
-PYTHON_OK=0
-if python3 -c 'import os, sys, sysconfig as s; v = s.get_config_var; sys.exit(sys.version_info < (3, 9) or not any(os.path.isfile(os.path.join(d, n)) for d in (v("LIBDIR") or "", os.path.join(v("LIBDIR") or "", v("MULTIARCH") or ""), v("PYTHONFRAMEWORKPREFIX") or "") for n in (v("INSTSONAME") or "", v("LDLIBRARY") or "") if n and not n.endswith(".a")))' 2>/dev/null; then
-    PYTHON_OK=1
-else
-    skipped+=("Python in a program (a shared libpython of version 3.9 or newer)")
-fi
-NODE_OK=0
-if node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 20 || a === 20 && b >= 12 ? 0 : 1)' >/dev/null 2>&1; then
-    NODE_OK=1
-else
-    skipped+=("JavaScript in a program (Node.js 20.12 or newer)")
-fi
+. tests/languages.sh
+[ "$PYTHON_OK" -eq 1 ] || skipped+=("Python in a program (a shared libpython of version 3.9 or newer)")
+[ "$NODE_OK" -eq 1 ] || skipped+=("JavaScript in a program (Node.js 20.12 or newer)")
 
 # Each package is a local fixture, so these cover install and restore offline.
 if command -v python3 >/dev/null 2>&1 && command -v cc >/dev/null 2>&1; then
@@ -266,14 +257,9 @@ for f in tests/native/*.kr; do
     if [ "$name" = "rustlib" ] && [ "$RUSTLIB_OK" -ne 1 ]; then
         continue
     fi
-    case "$name" in
-        *python*) [ "$PYTHON_OK" -eq 1 ] || continue ;;
-    esac
-    case "$name" in
-        *javascript*) [ "$NODE_OK" -eq 1 ] || continue ;;
-    esac
+    has_languages "$name" || continue
     links=$(sed -n 's|^// link: *||p' "$f" | tr '\n' ' ')
-    ccflags=$(sed -n 's|^// cc-flags: *||p' "$f" | tr '\n' ' ')
+    ccflags=$(cc_flags_of "$f")
     total=$((total + 1))
     link_flags=()
     for l in $links; do link_flags+=(--link "$l"); done
@@ -305,6 +291,20 @@ for f in tests/native/*.kr; do
     code=$?
     if [ "$code" -ne 2 ]; then
         echo "FAIL (interpreter should reject native-only program with exit 2, got $code): $f"
+        fail=$((fail + 1))
+    fi
+done
+
+# Programs that native code stops with an error that the interpreter has not: a deadlock, or
+# an exception of another language. The messages of JavaScript have whole paths.
+for f in tests/native_fail/*.kr; do
+    has_languages "$(basename "$f")" || continue
+    total=$((total + 1))
+    actual=$("$BIN" build "$f" -o "$TMP/stops" 2>&1 >/dev/null && "$TMP/stops" 2>&1)
+    code=$?
+    if [ "$code" -ne 2 ] || [ "${actual//$PWD\//}" != "$(cat "${f%.kr}.out")" ]; then
+        echo "FAIL (native, expected a runtime failure, exit 2, got $code): $f"
+        diff <(printf '%s\n' "${actual//$PWD\//}") "${f%.kr}.out" | sed 's/^/    /'
         fail=$((fail + 1))
     fi
 done
@@ -495,7 +495,9 @@ while IFS= read -r f; do
     "$BIN" fmt "$f" > "$TMP/fmt_a.kr" 2>/dev/null && "$BIN" fmt "$TMP/fmt_a.kr" 2>/dev/null |
         cmp -s - "$TMP/fmt_a.kr" || bad="$bad $f"
 done < <(find std examples tests benchmarks -name '*.kr' -not -path 'tests/fail/*')
-"$BIN" fmt tests/fmt/members.kr | diff - tests/fmt/members.out || bad="$bad members.out"
+for f in tests/fmt/*.out; do
+    "$BIN" fmt "${f%.out}.kr" | diff - "$f" || bad="$bad $f"
+done
 if [ -n "$bad" ]; then
     echo "FAIL (fmt changes the program):$bad"
     fail=$((fail + 1))
@@ -504,7 +506,7 @@ fi
 # Lines, blank lines and comments are the author's: code that is in order stays as it is.
 total=$((total + 1))
 bad=""
-for f in tests/fmt/layout.kr std/*.kr examples/*.kr examples/*/*.kr benchmarks/real/*.kr benchmarks/web/*.kr; do
+for f in tests/fmt/layout.kr tests/fmt/languages.kr std/*.kr examples/*.kr examples/*/*.kr benchmarks/real/*.kr benchmarks/web/*.kr; do
     "$BIN" fmt "$f" | cmp -s - "$f" || bad="$bad $f"
 done
 if [ -n "$bad" ]; then
@@ -884,6 +886,11 @@ if ! printf '%s' "$doc" | grep -q '^# sample$' ||
     fail=$((fail + 1))
 fi
 total=$((total + 1))
+if ! "$BIN" doc tests/doc/languages.kr | diff - tests/doc/languages.md; then
+    echo "FAIL (krait doc: tasks and functions of other languages)"
+    fail=$((fail + 1))
+fi
+total=$((total + 1))
 "$BIN" doc tests/doc/sample.kr --out "$TMP/krait_docs" >/dev/null 2>&1
 if [ ! -f "$TMP/krait_docs/sample.md" ]; then
     echo "FAIL (krait doc --out)"
@@ -1011,6 +1018,11 @@ if command -v cc >/dev/null 2>&1; then
     (cd "$TMP/library" && "$krait_bin" build crew.kr --lib) >/dev/null 2>&1
     library "threads in a library" "$(cat tests/library/crew_c.out)" 'cc crew_host.c "$(built crew)" -lpthread -o crew_host && ./crew_host'
     (cd "$TMP/library" && "$krait_bin" build retain.kr --lib) >/dev/null 2>&1
+    if [ "$PYTHON_OK" -eq 1 ]; then
+        (cd "$TMP/library" && "$krait_bin" build guest.kr --lib) >/dev/null 2>&1
+        library "Python in it, from C" "$(cat tests/library/guest_c.out)" 'cc guest_host.c "$(built guest)" -lpthread -o guest_host && ./guest_host'
+        library "Python in it, from Python" "$(cat tests/library/guest_py.out)" 'python3 -u guest_host.py'
+    fi
     library "failed calls keep no memory" "13 of 13" 'cc retain_host.c "$(built retain)" -o rh && ./rh >rh.txt; echo "$(grep -cE "nothing kept|^wrong: 0$" rh.txt) of $(wc -l <rh.txt | tr -d " ")"'
     library "strict exports" 1 '"$krait_bin" build spans.kr --lib --strict-exports >/dev/null 2>&1; echo $?'
     library "CSV filter" 0 'python3 -B check.py csvfilter.py --runs 1500 >check.txt || cat check.txt; echo $?'

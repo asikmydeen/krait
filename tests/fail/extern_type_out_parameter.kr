@@ -1,0 +1,6 @@
+extern type Handle { drop: free_it }
+extern fn open_it(h: &mut Handle) -> i32;
+fn main() {
+    let h = null_ptr() as Handle;
+    open_it(&mut h);
+}

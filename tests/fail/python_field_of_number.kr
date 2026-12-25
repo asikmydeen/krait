@@ -1,0 +1,4 @@
+fn main() {
+    let n: i64 = python::int(1);
+    println(n.real);
+}

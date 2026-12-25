@@ -247,12 +247,12 @@ impl<'a> CGen<'a> {
             let (place, into) = self.operand(x, Lang::Js)?;
             operands.push(format!("{{ {place}, {into}, NULL }}"));
         }
-        let (source, modules) = if code == "a0" {
+        let (source, modules) = if script.names.first().is_some_and(|n| *n == code) {
             ("NULL".to_string(), "NULL".to_string())
         } else {
-            let names = |of: &str, n: usize| (0..n).map(|i| format!("{of}{i}")).collect::<Vec<_>>().join(",");
-            let source = format!("'use strict';({})=>({})=>{code}", names("$", script.modules.len()), names("a", operands.len()));
-            let modules: Vec<String> = script.modules.iter().map(|m| crate::json_str(m)).collect();
+            let of_modules: Vec<&str> = script.modules.iter().map(|(_, name)| name.as_str()).collect();
+            let source = format!("'use strict';({})=>({})=>{code}", of_modules.join(","), script.names.join(","));
+            let modules: Vec<String> = script.modules.iter().map(|(m, _)| crate::json_str(m)).collect();
             (c_string(&source), c_string(&format!("[{}]", modules.join(","))))
         };
         let ct = self.reg.ctype(t);
@@ -310,7 +310,7 @@ impl<'a> CGen<'a> {
             ("len", [x]) => format!("(x=>x.length??x.size)({})", self.js_part(x, &[], script)?),
             // A loop has its iterator, and the value that it is at.
             ("iter", [x]) => format!("[{}[Symbol.iterator](),void 0]", self.js_part(x, &[], script)?),
-            ("more", [x]) => format!("(s=>{{const r=s[0].next();s[1]=r.value;return r.done?0:{}}})({})", 1i64 << 53, self.js_part(x, &[], script)?),
+            ("more", [x]) => format!("(s=>{{const r=s[0].next();s[1]=r.value;if(r.done)s[0]=0;return r.done?0:{}}})({})", 1i64 << 53, self.js_part(x, &[], script)?),
             ("next", [x]) => format!("{}[1]", self.js_part(x, &[], script)?),
             ("await", _) => return Err("internal: a Promise inside of an operation".to_string()),
             _ => return Err(format!("internal: no operation `{what}` in JavaScript")),
@@ -352,8 +352,7 @@ impl<'a> CGen<'a> {
                 }
             }
         }
-        script.operands.push(x);
-        Ok(format!("a{}", script.operands.len() - 1))
+        Ok(script.operand(x))
     }
 
     /// Where the operand `x` is, and what makes an object of it.
@@ -688,10 +687,9 @@ impl<'a> CGen<'a> {
             "    for (int64_t i = 0; i < s.count; i++) {{\n        {kt} k; {xt} x;\n        bool ok = {kf}({first}, &k);\n        if (ok && !(ok = {get})) {{ {drop_key}}}\n        {at}v_keys.v_buf.len = {at}v_values.v_buf.len = i;\n        if (!ok) {{ {undo}{p}_close(&s); return krait_no_fit_at(i); }}\n        {at}v_keys.v_buf.data[i] = {kc}k; {at}v_values.v_buf.data[i] = {xc}x;\n    }}"
         );
         let _ = writeln!(body, "    {at}v_keys.v_buf.len = {at}v_keys.v_len = {at}v_keys.v_cap = {at}v_values.v_buf.len = {at}v_values.v_len = {at}v_values.v_cap = s.count;\n    {p}_close(&s);");
-        // As `insert` makes it.
-        let index = self.callee(&format!("{map}::index"));
+        let settle = self.callee(&format!("{map}::settle"));
         let whole = at.strip_suffix("->").or(at.strip_suffix('.')).map_or(String::new(), |m| if at.ends_with('.') { format!("&{m}") } else { m.to_string() });
-        let _ = writeln!(body, "    int64_t slots = 32;\n    while (slots < 2 * {at}v_keys.v_len) slots *= 2;\n    if ({at}v_keys.v_len > 8) {index}{whole}, slots);\n    return true;");
+        let _ = writeln!(body, "    {settle}{whole});\n    return true;");
         Ok(())
     }
 
@@ -869,20 +867,41 @@ impl CGen<'_> {
 }
 
 /// A function of JavaScript for one operation: what Krait computes for it, and the modules
-/// that it names.
+/// that it uses, each with its name there.
 #[derive(Default)]
 struct Script<'a> {
     operands: Vec<&'a Expr>,
-    modules: Vec<String>,
+    names: Vec<String>,
+    modules: Vec<(String, String)>,
 }
 
-impl Script<'_> {
-    fn module(&mut self, name: String) -> String {
-        let i = self.modules.iter().position(|m| *m == name).unwrap_or_else(|| {
-            self.modules.push(name);
-            self.modules.len() - 1
-        });
-        format!("${i}")
+impl<'a> Script<'a> {
+    /// `wish` as a name in the function, or another one. Messages of JavaScript mention it.
+    fn free_name(&self, wish: &str, other: String) -> String {
+        let plain = wish.starts_with(|c: char| c.is_ascii_alphabetic()) && wish.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let taken = self.names.iter().chain(self.modules.iter().map(|(_, n)| n)).any(|n| n == wish);
+        // `a7` may still come up, and `Symbol` is in the code of a loop.
+        let own = wish == "Symbol" || wish.strip_prefix('a').is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()));
+        if plain && !taken && !own && !crate::raw::is_reserved(Lang::Js, wish) { wish.to_string() } else { other }
+    }
+
+    fn operand(&mut self, x: &'a Expr) -> String {
+        let value = if let ExprKind::Cast(inner, Type::Foreign(_)) = &x.kind { inner } else { x };
+        let wish = if let ExprKind::Var(n) = &value.kind { n } else { "" };
+        let name = self.free_name(wish, format!("a{}", self.operands.len()));
+        self.operands.push(x);
+        self.names.push(name.clone());
+        name
+    }
+
+    fn module(&mut self, module: String) -> String {
+        if let Some((_, name)) = self.modules.iter().find(|(m, _)| *m == module) {
+            return name.clone();
+        }
+        let wish = if module.starts_with("own:") { "" } else { module.rsplit([':', '/']).next().unwrap_or_default() };
+        let name = self.free_name(wish, format!("${}", self.modules.len()));
+        self.modules.push((module, name.clone()));
+        name
     }
 }
 

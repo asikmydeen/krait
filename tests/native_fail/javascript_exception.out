@@ -1,0 +1,7 @@
+2
+RangeError: 3 is too much
+    at deep (tests/native_fail/javascript_exception.kr:3:30)
+    at Object.check (tests/native_fail/javascript_exception.kr:6:16)
+    at tests/native_fail/javascript_exception.kr:5:45
+runtime error[E_RUNTIME_JAVASCRIPT] (javascript) in `check`: RangeError: 3 is too much
+  --> tests/native_fail/javascript_exception.kr:5:11

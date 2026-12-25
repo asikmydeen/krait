@@ -1,0 +1,12 @@
+// Nobody can send any more, so nobody can go on.
+mod std;
+use std::task::Channel;
+
+fn main() {
+    let c: Channel<i64> = Channel::new(1);
+    let same = c.clone();
+    let t = async { same.receive() };
+    println("waiting");
+    t.await;
+    println("not reached");
+}

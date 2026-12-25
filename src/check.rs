@@ -240,6 +240,8 @@ struct FnCtx<'a> {
     around: Vec<(usize, Span)>,
     /// Where each closure is, with what it writes to that is declared outside of it.
     writes: HashMap<Span, Vec<String>>,
+    /// Where tasks start: the closures there are `async { ... }`.
+    tasks: std::collections::HashSet<Span>,
     thread_values: Vec<ThreadValue>,
     thread_reads: Vec<(usize, String)>,
     /// Per enclosing loop: scopes at each `break`, then at each `continue`.
@@ -1456,6 +1458,9 @@ impl<'a> FnCtx<'a> {
                         _ => {}
                     }
                 }
+                if started(e).is_some() {
+                    self.tasks.insert(e.span);
+                }
                 let t = self.call(name, args, e.span);
                 if let Some(cl) = started(e) {
                     if self.task_lends(cl) {
@@ -1477,7 +1482,8 @@ impl<'a> FnCtx<'a> {
                     };
                     let yes = type_contains(&of, &self.checked.structs, &self.checked.enums, &|t| match t {
                         Type::App(name, _) => name != "Buffer" || *t != of,
-                        t => matches!(t, Type::String | Type::CStr | Type::Fn(..) | Type::Dyn(_)),
+                        Type::Named(n) => self.checked.opaque.contains_key(n),
+                        t => matches!(t, Type::String | Type::CStr | Type::Fn(..) | Type::Dyn(_) | Type::Foreign(_)),
                     });
                     self.rewrites.insert(e as *const Expr as usize, Rewrite::Answer(yes));
                 }
@@ -2451,9 +2457,7 @@ impl<'a> FnCtx<'a> {
                     self.require_mutable_root(base);
                 }
                 Some(false) => {}
-                None => {
-                    let _ = self.expr(base);
-                }
+                None => self.give_receiver(base),
             }
             if sig.params.len() != args.len() {
                 self.err(
@@ -2474,8 +2478,11 @@ impl<'a> FnCtx<'a> {
             if !args.is_empty() {
                 self.err(span, format!("`clone` expects 0 argument(s), found {}", args.len()));
             }
-            if self.holds_opaque(&bt) {
-                self.err(span, format!("`{}` cannot be cloned: only C knows what is in an `extern type`", bt));
+            if self.has_single_owner(&bt) {
+                let how = "lend it with `&`, or say in its `extern type` which C function adds an owner, `clone: NAME`";
+                self.err(span, format!("`{}` cannot be cloned: only C knows what is in it; {}", bt, how));
+                // As it is, so that the error is there again when other methods have changed.
+                return bt;
             } else if type_contains(&bt, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::App(..) | Type::Fn(..) | Type::Dyn(_))) {
                 let how = if indexable_elem(&bt, &self.checked.structs).is_some() { "`v.slice(0, len(v))` makes a new `Vec`" } else { "make a new value from its parts" };
                 self.err(span, format!("`{}` cannot be cloned: the copy would share the elements of a `Vec` or `Buffer` with it; {}", bt, how));
@@ -2567,9 +2574,7 @@ impl<'a> FnCtx<'a> {
                 }
             }
             Some(Type::Ref(_, false)) => {}
-            _ => {
-                let _ = self.expr(base);
-            }
+            _ => self.give_receiver(base),
         }
         if sig.params.len() != args.len() + 1 {
             self.err(
@@ -2583,6 +2588,14 @@ impl<'a> FnCtx<'a> {
         let all: Vec<&Expr> = std::iter::once(base).chain(args).collect();
         self.check_escapes(&fn_name, &sig.params, &sig.ret, &all, &types);
         sig.ret
+    }
+
+    /// `base` goes to a method that takes `self`. A look at it as a place has taken the
+    /// value of anything else already.
+    fn give_receiver(&mut self, base: &Expr) {
+        if is_place_expr(base) {
+            self.expr(base);
+        }
     }
 
     /// Checks the arguments of a method call, without the receiver `base`, and
@@ -3104,6 +3117,12 @@ impl<'a> FnCtx<'a> {
                     Type::App(b, ts) => self.open_variants(b, ts),
                     _ => None,
                 };
+                let st = if let Type::Foreign(lang) = st {
+                    self.err(scrutinee.span, format!("a value of {} needs a type to match on; write `let x: i64 = {};`, or `Maybe<i64>` when it can be nothing", lang.name(), expr_source(scrutinee)));
+                    Type::Never
+                } else {
+                    st
+                };
                 let enum_name = match &st {
                     _ if open.is_some() => Some(st.to_string()),
                     Type::Named(n) if self.checked.enums.contains_key(n) => Some(n.clone()),
@@ -3113,10 +3132,6 @@ impl<'a> FnCtx<'a> {
                     }
                     Type::Never => None,
                     other if other.is_integer() || *other == Type::Bool || *other == Type::Str || *other == Type::String => None,
-                    Type::Foreign(lang) => {
-                        self.err(scrutinee.span, format!("a value of {} needs a type to match on; write `let x: i64 = {};`, or `Maybe<i64>` when it can be nothing", lang.name(), expr_source(scrutinee)));
-                        None
-                    }
                     other => {
                         self.err(scrutinee.span, format!("cannot match on `{}`", other));
                         None
@@ -3581,7 +3596,7 @@ pub fn indexable_elem(t: &Type, structs: &HashMap<String, Vec<(String, Type)>>) 
 pub fn is_comparable(t: &Type) -> bool {
     match t {
         t if t.is_numeric() => true,
-        Type::Bool | Type::Str | Type::String | Type::Unit | Type::Never => true,
+        Type::Bool | Type::Str | Type::String | Type::Unit | Type::Never | Type::Foreign(_) => true,
         Type::Dyn(_) | Type::Thread => false,
         Type::Array(el, _) => is_comparable(el),
         Type::Tuple(items) => items.iter().all(is_comparable),
@@ -4247,6 +4262,7 @@ pub fn check(
                 closures: Vec::new(),
                 around: Vec::new(),
                 writes: HashMap::new(),
+                tasks: std::collections::HashSet::new(),
                 thread_values: Vec::new(),
                 thread_reads: Vec::new(),
                 loop_exits: Vec::new(),
@@ -4520,6 +4536,7 @@ fn hidden_from_threads(t: &Type, checked: &Checked, closures: &[(Type, Vec<Type>
     }
     seen.push(t.clone());
     match t {
+        Type::Named(n) if n.starts_with("std::task::") && checked.opaque.contains_key(n) => Some("tasks and what they share stay on the thread that made them; give the thread a value that it can own".to_string()),
         Type::Named(n) if checked.opaque.contains_key(n) => Some(format!("a `{}` stays on the thread that made it", n)),
         Type::Foreign(Lang::Js) => Some("a `Js` stays on the thread of `main`, the only one that can use JavaScript; give the thread a value of Krait".to_string()),
         Type::Foreign(_) => Some(format!("a `{}` stays on the thread that made it; give the thread a value of Krait, and let it `use` the module itself", t)),
@@ -4686,10 +4703,10 @@ pub fn expr_source(e: &Expr) -> String {
             };
             format!("{} {} {}", paren(l, false), sym, paren(r, true))
         }
-        ExprKind::Call(name, args) if Lang::of(name).is_some() => {
-            foreign::object_source(name.split_once('.').map_or("", |(_, what)| what), args)
-        }
         ExprKind::Call(name, args) => {
+            if let Some((lang, what)) = Lang::of(name) {
+                return foreign::object_source(lang, what, args);
+            }
             let args: Vec<String> = args.iter().map(expr_source).collect();
             format!("{}({})", name, args.join(", "))
         }

@@ -171,7 +171,7 @@ impl FnCtx<'_> {
         if *mutable {
             self.require_mutable_root(place);
             if self.lent_numbers(&t).is_none() && t != Type::Never {
-                self.err(a.span, format!("only the numbers in a `Vec` or an array can be lent as `&mut` to another language, found `{}`", t));
+                self.err(a.span, format!("only the numbers in a `Vec` can be lent as `&mut` to another language, found `{}`", t));
             }
         }
         t
@@ -443,7 +443,7 @@ pub(super) fn operands(op: &str, e: ExprKind, span: Span) -> Vec<Expr> {
 }
 
 /// `py.method(a, "b", c)` as the program has it: `a.b(c)`.
-pub(super) fn object_source(what: &str, args: &[Expr]) -> String {
+pub(super) fn object_source(lang: Lang, what: &str, args: &[Expr]) -> String {
     let shown: Vec<String> = args.iter().map(expr_source).collect();
     let name = |i: usize| match args.get(i).map(|a| &a.kind) {
         Some(ExprKind::Str(s)) => s.clone(),
@@ -451,7 +451,8 @@ pub(super) fn object_source(what: &str, args: &[Expr]) -> String {
     };
     let rest = |from: usize| shown.get(from..).unwrap_or_default().join(", ");
     match (what, shown.as_slice()) {
-        ("module", _) => name(0).replace('.', "::"),
+        ("module", _) if lang == Lang::Js => name(0).replacen(':', "::", 1),
+        ("module", _) => format!("python::{}", name(0).replace('.', "::")),
         ("get", [x, _]) => format!("{}.{}", x, name(1)),
         ("item", [x, key]) => format!("{}[{}]", x, key),
         ("method", [x, _, ..]) => format!("{}.{}({})", x, name(1), rest(2)),

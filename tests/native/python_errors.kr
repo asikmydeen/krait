@@ -1,0 +1,225 @@
+// What `?`, `Result` and `attempt` make of exceptions and of values that do not fit.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::set::Set;
+use std::task::attempt;
+use std::vec::Vec;
+use python::array;
+use python::builtins as py;
+use python::json;
+
+struct Point { x: f64, y: f64 }
+enum Color { Red, Green }
+struct User { name: String, age: u8, tags: Vec<String>, at: Maybe<Point>, color: Color, grid: [[i64; 2]; 2] }
+
+extern python {
+    import asyncio
+
+    class Odd(Exception):
+        def __str__(self): raise ValueError("no text")
+    class Quiet(Exception): pass
+    class Trap:
+        def __getattr__(self, name): raise RuntimeError("trap " + name)
+        def __index__(self): raise RuntimeError("no index")
+        def __float__(self): raise RuntimeError("no float")
+        def __iter__(self): raise RuntimeError("no parts")
+        def __bool__(self): raise RuntimeError("neither")
+        def __str__(self): raise RuntimeError("no text")
+        def __eq__(self, other): raise RuntimeError("never equal")
+        def __len__(self): raise RuntimeError("no length")
+    class Lazy:
+        def __iter__(self):
+            yield 1
+            raise RuntimeError("in the middle")
+    def shrinks():
+        l = []
+        class Cut:
+            def __index__(self):
+                l.clear()
+                return 1
+        l.extend([Cut(), 2, 3])
+        return l
+}
+extern python fn trap() -> Py { return Trap() }
+extern python fn lazy() -> Py { return Lazy() }
+extern python fn shrinking() -> Py { return shrinks() }
+extern python fn fails(how: str) -> i64 {
+    if how == "plain": raise ValueError("a plain one")
+    if how == "bare": raise KeyError
+    if how == "quiet": raise Quiet()
+    if how == "odd": raise Odd()
+    if how == "nul": raise ValueError("a\0b")
+    if how == "long": raise ValueError("x" * 5000)
+    if how == "chained":
+        try: {}["k"]
+        except KeyError as e: raise RuntimeError("outer") from e
+    if how == "assert": assert how == "", "it is not"
+    if how == "stop": raise StopIteration
+    if how == "text": return "text"
+    return 0
+}
+
+/// The contract is about what Python does.
+extern python fn wrong(x: i64) -> i64
+    requires { x > 0 && x < 100 }
+    ensures { result > x }
+{
+    return x - 1
+}
+extern python async fn refuses(ms: i64) -> i64 {
+    await asyncio.sleep(ms / 1000)
+    raise ValueError(f"after {ms}")
+}
+extern python fn passes_on(f: fn(i64) -> Result<i64, String>) -> i64 { return f(1) + 1 }
+
+extern python fn tidies(f: fn(i64) -> i64, x: i64) -> i64 {
+    try: return f(x)
+    finally: print("left Python")
+}
+extern python fn ignores(f: fn(i64) -> i64, x: i64) -> i64 {
+    try: return f(x)
+    except BaseException: return -1
+}
+
+/// Without the place, which `attempt` puts at the end, and short.
+fn cut(e: str) -> String {
+    let mut end = str_len(e);
+    if str_byte(e, end - 1) == b')' && str_contains(e, ".kr:") {
+        while str_byte(e, end - 1) != b'(' { end -= 1; }
+        end -= 2;
+    }
+    let whole = str_slice(e, 0, end);
+    if end > 200 { format("{}... of {}", [whole.slice(0, 40), int_to_str(end)]) } else { whole }
+}
+
+/// The type of an exception whose text depends on the version of Python.
+fn kind<T>(what: str, r: Result<T, String>) {
+    match r { Result::Ok(_) => println(what, "ok"), Result::Err(e) => println(what, "->", cut(e).split("Error:")[0]) }
+}
+
+fn say<T>(what: str, r: Result<T, String>) {
+    match r { Result::Ok(_) => println(what, "ok"), Result::Err(e) => println(what, "->", cut(e)) }
+}
+
+fn user(text: str) -> Result<User, String> {
+    let u: User = json.loads(text)?;
+    Result::Ok(u)
+}
+
+fn chain(o: Py) -> Result<i64, String> {
+    let n: i64 = o.first[1].second(2)["k"]?;
+    Result::Ok(n)
+}
+
+fn last(o: Py) -> Result<(), String> {
+    println("before");
+    let x = o.nothing?;
+    println("not here", x);
+    Result::Ok(())
+}
+
+fn main() {
+    let fine = "{\"name\": \"Ann\", \"age\": 41, \"tags\": [\"a\"], \"color\": \"Green\", \"grid\": [[1, 2], [3, 4]]}";
+    say("fine", user(fine));
+    let mut texts: Vec<String> = Vec::new();
+    for swap in [("41", "256"), ("41", "-1"), ("41", "41.5"), ("41", "\"41\""), ("41", "null"), ("\"Ann\"", "7"), ("[\"a\"]", "[\"a\", 1]"), ("[\"a\"]", "{\"a\": 1}"),
+        ("[\"a\"]", "\"a\""), ("Green", "Blue"), ("\"Green\"", "1"), ("[1, 2]", "[1]"), ("[3, 4]", "[3, 4, 5]"), ("[3, 4]", "[3, \"x\"]"), ("\"color\"", "\"colour\""),
+        ("\"color\"", "\"at\": 5, \"color\""), ("\"color\"", "\"at\": {\"x\": 1}, \"color\""), ("\"color\"", "\"at\": {\"x\": 1, \"y\": []}, \"color\""), ("}", "")] {
+        texts.push(str_from(fine).replace(swap.0, swap.1));
+    }
+    for t in &texts { say("user", user(t)); }
+
+    let mut m: Result<Map<String, i64>, String> = py.dict(a = 1, b = "x");
+    say("map value", m);
+    m = py.eval("{1: 2}");
+    say("map key", m);
+    m = py.list([1]);
+    say("map of a list", m);
+    let s: Result<Set<i64>, String> = py.eval("{'x'}");
+    say("set", s);
+    let v: Result<Vec<i64>, String> = 5 as Py;
+    say("vec of a number", v);
+    let v2: Result<Vec<Vec<i64>>, String> = py.eval("[[1], [2, None]]");
+    say("vec of vecs", v2);
+    let t: Result<(i64, String), String> = py.tuple([1]);
+    say("tuple too short", t);
+    let t2: Result<(i64, String), String> = py.eval("(1, 2)");
+    say("tuple", t2);
+    let b: Result<Vec<u8>, String> = array.array("i", [1, 300]);
+    say("numbers", b);
+    let b2: Result<Vec<i64>, String> = array.array("d", [1.0]);
+    say("floats", b2);
+    let b3: Result<Vec<u64>, String> = array.array("q", [1, -1]);
+    say("below", b3);
+    let flag: Result<bool, String> = py.int(1);
+    say("bool", flag);
+    let unsigned: Result<u64, String> = py.eval("2**64");
+    say("u64", unsigned);
+    let small: Result<i8, String> = py.int(-129);
+    say("i8", small);
+    let color: Result<Color, String> = py.str("red");
+    say("color", color);
+
+    for how in ["none", "plain", "bare", "quiet", "odd", "nul", "long", "chained", "assert", "stop", "text"] {
+        let own = str_from(how);
+        say(how, attempt(|| -> i64 { fails(own) }));
+    }
+
+    say("late", attempt(|| -> i64 { refuses(2).await }));
+    say("the first", attempt(|| -> i64 { refuses(0).await + refuses(1).await }));
+    say("contract", attempt(|| -> i64 { wrong(5) }));
+    say("passed on", attempt(|| -> i64 { passes_on(|x: i64| -> Result<i64, String> { Result::Err(str_from("no")) }) }));
+    say("not passed on", attempt(|| -> i64 { passes_on(|x: i64| -> Result<i64, String> { Result::Ok(x) }) }));
+
+    // An error of Krait in a function that Python calls goes through Python as an exception,
+    // and is what it was again behind it, also when Python ignored it.
+    let three = [1, 2, 3];
+    say("inside", attempt(|| -> i64 { tidies(|i: i64| -> i64 { three[i] }, 5) }));
+    say("ignored", attempt(|| -> i64 { ignores(|i: i64| -> i64 { three[i] }, 6) }));
+    say("after a wait", attempt(|| -> i64 { tidies(|i: i64| -> i64 { sleep_ms(1); three[i] }, 7) }));
+    say("two deep", attempt(|| -> i64 { tidies(|i: i64| -> i64 { ignores(|j: i64| -> i64 { three[j] }, i + 1) }, 8) }));
+    say("caught inside", attempt(|| -> i64 {
+        tidies(|i: i64| -> i64 { match attempt(|| -> i64 { ignores(|j: i64| -> i64 { three[j] }, i) }) { Result::Ok(x) => x, Result::Err(_) => 0 } }, 9)
+    }));
+
+    // Exceptions out of the objects themselves while they are looked at.
+    let o = trap();
+    let n: Result<i64, String> = o;
+    say("index", n);
+    let x: Result<f64, String> = o;
+    say("float", x);
+    let l: Result<Vec<i64>, String> = o;
+    say("parts", l);
+    let some: Result<Vec<i64>, String> = lazy();
+    say("some parts", some);
+    let p: Result<Point, String> = o;
+    say("field", p);
+    let gone: Result<Vec<i64>, String> = shrinking();
+    say("shrinks", gone);
+    { let o = trap(); say("if", attempt(|| { if o { println("true"); } })); }
+    { let o = trap(); say("print", attempt(|| { println(o); })); }
+    { let o = trap(); say("==", attempt(|| { println(o == 1); })); }
+    { let o = trap(); say("len", attempt(|| { println(len(o)); })); }
+    { let o = trap(); say("for", attempt(|| { for x in o { println(x); } })); }
+    { let o = lazy(); say("for some", attempt(|| { for x in o { println(x); } })); }
+
+    // The first operation that fails is the last one that happens.
+    say("chain", chain(py.eval("type('A', (), {'first': [0]})()")));
+    say("last", last(py.int(5)));
+    let r: Result<Py, String> = python::no_such_module::x;
+    say("module", r);
+    let r2: Result<Py, String> = python::math::no_such_name;
+    say("name", r2);
+    let r3: Result<Py, String> = py.int("5", base = 99);
+    kind("argument", r3);
+    let r4: Result<Py, String> = py.int(5) + "a";
+    say("operator", r4);
+    let r5: Result<Py, String> = py.list()[0];
+    say("item", r5);
+    let r6: Result<Py, String> = py.eval("1 +");
+    kind("syntax", r6);
+    kind("set field", attempt(|| { let mut i = py.int(5); i.x = 1; }));
+    say("set item", attempt(|| { let mut i = py.tuple([5]); i[0] = 1; }));
+}

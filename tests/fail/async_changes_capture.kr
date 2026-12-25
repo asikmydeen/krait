@@ -1,0 +1,7 @@
+mod std;
+fn main() {
+    let mut n = 0;
+    let a = async { n += 1; };
+    a.await;
+    println(n);
+}

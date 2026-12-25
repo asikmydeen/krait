@@ -1,0 +1,2 @@
+runtime error[E_RUNTIME_CONTRACT] (contract) in `low`: postcondition violated in `low`: ensures { result > x }
+  --> tests/native_fail/python_thread.kr:5:22

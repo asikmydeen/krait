@@ -1,0 +1,12 @@
+// An error of Krait in a function that Python calls is no exception there: it ends the
+// program, also inside of `try`.
+extern python fn calm(f: fn(i64) -> i64) -> i64 {
+    try: return f(3)
+    except BaseException: return -1
+}
+
+fn main() {
+    let v = [1, 2, 3];
+    println(calm(|i: i64| -> i64 { v[i - 1] }));
+    println(calm(|i: i64| -> i64 { v[i] }));
+}

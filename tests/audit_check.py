@@ -3,7 +3,8 @@
 
 Every runtime error a program stops with must be among the places the audit
 lists, so a program it lists nothing for cannot stop. Runs the programs of
-tests/runtime_fail, tests/pass and tests/main; with arguments, those files.
+tests/runtime_fail, tests/native_fail, tests/pass and tests/main; with arguments,
+those files.
 
 A program that uses the network has that effect, and nothing else that it does not do.
 """
@@ -18,7 +19,8 @@ BIN = ROOT / "target/release/krait"
 KINDS = {
     "E_RUNTIME_BOUNDS": "bounds", "E_RUNTIME_OVERFLOW": "overflow", "E_RUNTIME_DIV_ZERO": "division by zero",
     "E_RUNTIME_CONTRACT": "contract", "E_RUNTIME_STACK": "stack", "E_RUNTIME_TYPE": "type",
-    "E_RUNTIME_UNSUPPORTED": "unsupported",
+    "E_RUNTIME_UNSUPPORTED": "unsupported", "E_RUNTIME_DEADLOCK": "deadlock", "E_RUNTIME_PYTHON": "python", "E_RUNTIME_RUST": "rust",
+    "E_RUNTIME_JAVASCRIPT": "javascript",
 }
 
 
@@ -92,7 +94,7 @@ def effects(tmp):
 
 def main():
     files = [Path(a) for a in sys.argv[1:]]
-    for folder in [] if files else ["runtime_fail", "pass", "main"]:
+    for folder in [] if files else ["runtime_fail", "native_fail", "pass", "main"]:
         files += sorted((ROOT / "tests" / folder).glob("*.kr"))
     stopped = failed = 0
     for f in files:

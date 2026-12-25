@@ -51,7 +51,8 @@ typedef struct { int op; const char* name; const char* fn; int at; void *word, *
 
 /* The part of the runtime that is easier said in Python. */
 static const char krait_py_help[] =
-    "import builtins, importlib, os, sys, types\n"
+    "import _thread, builtins, importlib, os, sys, types\n"
+    "once = _thread.RLock()\n" /* what several threads may want first at the same time */
     "os.environ.pop('PYTHONHOME', None)\n"
     "def begin(write, flush, home, argv, exe, paths, sites):\n"
     "    import io, site\n"
@@ -85,11 +86,14 @@ static const char krait_py_help[] =
     "                raise AttributeError(f\"module '{x.__name__}' has no attribute '{part}'\") from None\n"
     "    return x\n"
     "def own(name, file, code):\n"
-    "    m = types.ModuleType('_krait.' + name)\n"
-    "    m.__file__ = file\n"
-    "    exec(compile(code, file, 'exec', dont_inherit=True), m.__dict__)\n"
-    "    sys.modules[m.__name__] = m\n"
-    "    return m\n"
+    "    with once:\n"
+    "        m = sys.modules.get('_krait.' + name)\n"
+    "        if m is None:\n"
+    "            m = types.ModuleType('_krait.' + name)\n"
+    "            m.__file__ = file\n"
+    "            exec(compile(code, file, 'exec', dont_inherit=True), m.__dict__)\n"
+    "            sys.modules[m.__name__] = m\n"
+    "        return m\n"
     "def explain(e, show):\n"
     "    if show and isinstance(e, SystemExit):\n"
     "        if e.code is None: return 0\n"
@@ -113,10 +117,11 @@ static const char krait_py_help[] =
     "def wait(x, done):\n"
     "    global loop\n"
     "    import asyncio\n"
-    "    if loop is None:\n"
-    "        import threading\n"
-    "        loop = asyncio.new_event_loop()\n"
-    "        threading.Thread(target=loop.run_forever, name='krait', daemon=True).start()\n"
+    "    with once:\n"
+    "        if loop is None:\n"
+    "            import threading\n"
+    "            loop = asyncio.new_event_loop()\n"
+    "            threading.Thread(target=loop.run_forever, name='krait', daemon=True).start()\n"
     "    async def own(): return await x\n"
     "    f = asyncio.run_coroutine_threadsafe(own(), loop)\n"
     "    if done: f.add_done_callback(done)\n"
@@ -348,10 +353,12 @@ static bool krait_py_to_shown(void* o, void* out) {
 static bool krait_py_to_object(void* o, void* out) { ((krait_py*)out)->o = krait_py_kept(o); return true; }
 static bool krait_py_to_nothing(void* o, void* out) { (void)o; (void)out; return true; }
 
-/* The parts of a list or anything else that can be gone through. */
-typedef struct { void* all; int64_t count; bool tuple; } krait_py_parts;
+/* The parts of a list or anything else that can be gone through. Code that runs for one of
+   them can change a list, so that one is kept until the next. */
+typedef struct { void *all, *part; int64_t count; bool tuple; } krait_py_parts;
 static bool krait_py_open(krait_py_parts* s, void* o, const char* want) {
     if (krait_py_is(o, py.PyUnicode_Type) || krait_py_is(o, py.PyBytes_Type) || krait_py_is(o, py.PyDict_Type)) return krait_py_unfit(want, o);
+    s->part = NULL;
     s->all = py.PySequence_Fast(o, "");
     if (!s->all) return py.PyErr_ExceptionMatches(py.PyExc_TypeError) ? krait_py_unfit(want, o) : false;
     s->tuple = !krait_py_is(s->all, py.PyList_Type);
@@ -359,15 +366,26 @@ static bool krait_py_open(krait_py_parts* s, void* o, const char* want) {
     return true;
 }
 static bool krait_py_open_pairs(krait_py_parts* s, void* o) {
+    s->part = NULL;
     s->all = py.PyMapping_Items(o);
     if (!s->all) return krait_py_unfit("a dict", o);
     s->tuple = false;
     s->count = (int64_t)py.PyObject_Size(s->all);
     return true;
 }
-static void* krait_py_part(krait_py_parts* s, int64_t i) { return s->tuple ? py.PyTuple_GetItem(s->all, (intptr_t)i) : py.PyList_GetItem(s->all, (intptr_t)i); }
+static void* krait_py_part(krait_py_parts* s, int64_t i) {
+    if (s->tuple) return py.PyTuple_GetItem(s->all, (intptr_t)i);
+    void *x = py.PyList_GetItem(s->all, (intptr_t)i), *old = s->part;
+    if (!x) { py.PyErr_Clear(); x = py._Py_NoneStruct; }
+    s->part = krait_py_kept(x);
+    if (old) py.Py_DecRef(old);
+    return x;
+}
 static void* krait_py_pair_part(krait_py_parts* s, int64_t i, int which) { return py.PyTuple_GetItem(py.PyList_GetItem(s->all, (intptr_t)i), which); }
-static void krait_py_close(krait_py_parts* s) { py.Py_DecRef(s->all); }
+static void krait_py_close(krait_py_parts* s) {
+    if (s->part) py.Py_DecRef(s->part);
+    py.Py_DecRef(s->all);
+}
 
 /* The field `name` of a dict or of any other object. NULL without an exception when there is
    none and `may_lack`. The caller owns it. */
@@ -418,6 +436,47 @@ static int krait_py_to_numbers(void* o, char want, void** data, int64_t* count) 
 
 /* ---- Functions of Krait for Python. */
 static void krait_py_again(void);
+#ifdef KRAIT_LIBRARY
+static _Thread_local int krait_py_depth;
+#endif
+/* False when an error stopped it, which is in `krait_stopped` then. */
+static bool krait_py_visit(krait_callable* c, void* frame) {
+#ifdef KRAIT_LIBRARY
+    jmp_buf here;
+    jmp_buf* outer = krait_catch;
+    int depth = krait_py_depth;
+    if (_setjmp(here) == 0) {
+        krait_catch = &here;
+        c->kind->run(c->of, frame);
+        krait_catch = outer;
+        return true;
+    }
+    krait_catch = outer;
+    krait_py_depth = depth;
+    krait_stop(NULL, NULL, strdup(krait_error_text), 0, outer != NULL);
+    return false;
+#else
+#ifdef KRAIT_TASKS
+    krait_task* t = krait_here ? krait_here->now : NULL;
+    if (t && t->guarded) {
+        jmp_buf here;
+        jmp_buf* outer = t->rescue;
+        if (_setjmp(here) == 0) {
+            t->rescue = &here;
+            c->kind->run(c->of, frame);
+            t->rescue = outer;
+            return true;
+        }
+        t->rescue = outer;
+        krait_stop(t->kind, t->fn, t->error, t->at, true);
+        t->error = NULL;
+        return false;
+    }
+#endif
+    c->kind->run(c->of, frame);
+    return true;
+#endif
+}
 static void krait_py_forget(void* capsule) {
     krait_callable* c = (krait_callable*)py.PyCapsule_GetPointer(capsule, NULL);
     /* What it captured belongs to one thread. */
@@ -440,9 +499,10 @@ static void* krait_py_called(void* capsule, void* const* args, intptr_t n) {
     if (!frame) krait_no_memory();
     void* r = NULL;
     if (c->kind->take(frame, args)) {
-        c->kind->run(c->of, frame);
+        bool went = krait_py_visit(c, frame);
         krait_py_again();
-        r = krait_callable_give(c, frame);
+        if (went) r = krait_callable_give(c, frame);
+        else py.PyErr_SetString(py.PyExc_RuntimeError, krait_stopped.text ? krait_stopped.text : "");
     }
     if (frame != few) free(frame);
     if (r) return r;
@@ -488,7 +548,27 @@ static void* krait_py_write(void* self, void* const* args, intptr_t n) {
 static void* krait_py_flush(void* self, void* const* args, intptr_t n) { (void)self; (void)args; (void)n; fflush(stdout); return krait_py_unit(); }
 static void* krait_py_own_function(void* def) { return py.PyCFunction_NewEx(def, NULL, NULL); }
 
+/* In 3.9 this is only in the headers, for calls without names. */
+static void* (*krait_py_call_with)(void*, void* const*, size_t, void*);
+static void* krait_py_call_old(void* f, void* const* args, size_t n, void* names) {
+    if (!names) return krait_py_call_with(f, args, n, NULL);
+    void* named = py.PyDict_New();
+    size_t before = n & ~((size_t)1 << (8 * sizeof(size_t) - 1));
+    intptr_t count = py.PyObject_Size(names);
+    for (intptr_t i = 0; named && i < count; i++) if (py.PyDict_SetItem(named, py.PyTuple_GetItem(names, i), args[before + (size_t)i]) != 0) { py.Py_DecRef(named); named = NULL; }
+    void* r = named ? krait_py_call_with(f, args, n, named) : NULL;
+    if (named) py.Py_DecRef(named);
+    return r;
+}
+static void* krait_py_symbol(void* lib, const char* name) {
+    void* f = dlsym(lib, name);
+    if (f || strcmp(name, "PyObject_Vectorcall") != 0) return f;
+    krait_py_call_with = (void* (*)(void*, void* const*, size_t, void*))dlsym(lib, "PyObject_VectorcallDict");
+    return krait_py_call_with ? (void*)krait_py_call_old : NULL;
+}
+
 static bool krait_py_ours; /* whether the interpreter is there for this program alone */
+static int krait_py_host;  /* else what gives the lock back to the host */
 static pthread_t krait_py_first;
 static void krait_py_end(void);
 #if defined(KRAIT_TASKS) && !defined(KRAIT_LIBRARY)
@@ -504,7 +584,7 @@ static void krait_py_begin(void) {
         if (!lib) krait_py_missing(dlerror());
     }
     const char* lack = NULL;
-#define KRAIT_PY_FIND(name) if (!(*(void**)&py.name = dlsym(lib, #name))) lack = #name;
+#define KRAIT_PY_FIND(name) if (!(*(void**)&py.name = krait_py_symbol(lib, #name))) lack = #name;
 #define KRAIT_PY_FIND_FUNCTION(ret, name, args) KRAIT_PY_FIND(name)
     KRAIT_PY_FUNCTIONS(KRAIT_PY_FIND_FUNCTION)
     KRAIT_PY_OBJECTS(KRAIT_PY_FIND)
@@ -524,7 +604,7 @@ static void krait_py_begin(void) {
         py.Py_InitializeEx(0);
         if (home) setenv("PYTHONHOME", home, 1); else unsetenv("PYTHONHOME");
     } else {
-        py.PyGILState_Ensure();
+        krait_py_host = py.PyGILState_Ensure();
     }
 #define KRAIT_PY_VALUE_OF(name) py.name = *(void**)py.name;
     KRAIT_PY_ERRORS(KRAIT_PY_VALUE_OF)
@@ -575,8 +655,8 @@ static void krait_py_begin(void) {
 static pthread_once_t krait_py_once = PTHREAD_ONCE_INIT;
 #ifdef KRAIT_LIBRARY
 /* The caller may have the lock, and wants it back as it was. */
-static _Thread_local int krait_py_depth, krait_py_was;
-static void krait_py_begin_free(void) { krait_py_begin(); if (krait_py_ours) py.PyEval_SaveThread(); }
+static _Thread_local int krait_py_was;
+static void krait_py_begin_free(void) { krait_py_begin(); if (krait_py_ours) py.PyEval_SaveThread(); else py.PyGILState_Release(krait_py_host); }
 static void krait_py_enter(void) {
     if (krait_py_depth++) return;
     pthread_once(&krait_py_once, krait_py_begin_free);
@@ -803,8 +883,17 @@ static void krait_py_job_run(void* p) {
 #define KRAIT_ON_THREAD(f, x) f(x)
 #endif
 
+#if defined(KRAIT_ATOMIC_RC) && !defined(KRAIT_LIBRARY)
+/* Before the first other thread starts. Python takes the thread that it starts on for the
+   main one, whose state has to stay until the end of the process. */
+static void krait_py_begin_first(void* p) { (void)p; pthread_once(&krait_py_once, krait_py_begin_here); krait_py_rest(); }
+#undef KRAIT_THREAD_BEGIN
+#define KRAIT_THREAD_BEGIN() KRAIT_ON_THREAD(krait_py_begin_first, NULL)
+#endif
+
 static void krait_py_job_do(krait_py_job* j, krait_failure* failure) {
     KRAIT_ON_THREAD(krait_py_job_run, j);
+    if (__builtin_expect(krait_stopped.on, 0)) { free(j->error); krait_stop_again(); }
     if (__builtin_expect(j->error != NULL, 0)) {
         if (failure) failure->text = j->error; else krait_fail("python", j->site->fn, j->error, j->site->at);
     }

@@ -1,0 +1,19 @@
+18446744073709551615 18446744073709551615 18446744073709551615 -9223372036854775808
+inf -inf nan -inf nan false
+-1.0 true
+f32 inf
+3.000000
+1 4 3 '\xe9\x00\U0001f600'
+4 255
+True b'hi\x00\xff'
+3
+hello
+() True None
+{'name': 's', 'at': {'x': 1, 'y': -0.5}, 'color': 'DarkBlue', 'tags': [], 'size': None, 'pair': (7, True)}
+true -9223372036854775808 2.000000 t 0 false
+1.500000
+green
+3 4.000000
+no size bare
+1 expected an int, found float expected an int, found str expected an int, found 9223372036854775808
+-9223372036854775808 expected an int, found -9223372036854775809 expected an int, found None

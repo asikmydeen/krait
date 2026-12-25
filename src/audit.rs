@@ -218,6 +218,8 @@ fn effect_too(name: &str) -> Option<&'static str> {
 /// `c` any more.
 fn fails_as(symbol: &str) -> &'static [&'static str] {
     match symbol {
+        // A stack for the task can be too much for the system.
+        "krait_task_start" | "krait_task_attempt" => &["unsupported"],
         "krait_task_join" => &["deadlock"],
         "krait_task_line_wait" => &["deadlock"],
         "krait_task_check" => &["task"],
@@ -347,6 +349,16 @@ fn read_nodes(t: &[Tok], externs: &HashMap<String, String>) -> (HashMap<String, 
     let mut nodes: Vec<Node> = names.iter().map(|_| Node::default()).collect();
     for (name, from, to) in &defs {
         read_node(t, *from, *to, &ids, externs, &mut nodes[ids[name]]);
+    }
+    // A function that Python calls cannot wait where Node.js has the thread.
+    let has = |table: &str| t.iter().any(|x| matches!(x, Tok::Id(n) if n == table));
+    if has("krait_py_guests") && has("krait_js_guests") {
+        let waits = ["krait_task_join", "krait_task_line_wait", "krait_task_pause", "krait_task_sleep", "krait_task_errand", "krait_py_await", "krait_js_await", "krait_js_run"];
+        for n in &mut nodes {
+            if n.outside.iter().any(|name| waits.contains(&externs.get(name).unwrap_or(name).as_str())) {
+                n.fails.extend([("unsupported".to_string(), None)]);
+            }
+        }
     }
     (ids, names, nodes)
 }

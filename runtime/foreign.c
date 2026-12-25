@@ -5,10 +5,39 @@
 typedef struct { char* text; } krait_failure;
 /* Whether the program ends when that is nobody's to have. */
 static bool krait_is_last(const krait_failure* failure) {
+#ifdef KRAIT_LIBRARY
+    if (krait_catch) return false;
+#endif
 #ifdef KRAIT_TASKS
     if (krait_here && krait_here->now->guarded) return false;
 #endif
     return !failure;
+}
+
+/* An error of Krait in a function that another language calls, where it does not end the
+   program. It cannot jump over what that language has on the stack, so it is an exception
+   there, and the error that it was again after the operation that led to it, whatever became
+   of the exception. */
+static _Thread_local struct { bool on; const char *kind, *fn; char* text; int at; } krait_stopped;
+static void krait_stop(const char* kind, const char* fn, char* text, int at, bool on) {
+    free(krait_stopped.text);
+    krait_stopped.kind = kind;
+    krait_stopped.fn = fn;
+    krait_stopped.text = text;
+    krait_stopped.at = at;
+    krait_stopped.on = on;
+}
+static void krait_stop_again(void) {
+    if (__builtin_expect(!krait_stopped.on, 1)) return;
+    krait_stopped.on = false;
+#ifdef KRAIT_LIBRARY
+    snprintf(krait_error_text, sizeof krait_error_text, "%s", krait_stopped.text);
+    krait_failed = 1;
+    KRAIT_SETTLE();
+    _longjmp(*krait_catch, 1);
+#else
+    krait_fail(krait_stopped.kind, krait_stopped.fn, krait_stopped.text, krait_stopped.at);
+#endif
 }
 
 /* Code of another language in one file of the program, and the module that it became. */
@@ -130,6 +159,7 @@ typedef struct {
     int64_t owners;
     pthread_t home;                               /* the thread that has it */
     char* failed;                                 /* the `Err` that it returned */
+    bool guarded;                                 /* made where an error is not the end */
     int64_t of[];
 } krait_callable;
 static krait_callable* krait_callable_new(const krait_callable_kind* kind, const void* of, size_t size) {
@@ -139,6 +169,11 @@ static krait_callable* krait_callable_new(const krait_callable_kind* kind, const
     c->owners = 1;
     c->home = pthread_self();
     c->failed = NULL;
+#ifdef KRAIT_TASKS
+    c->guarded = krait_here && krait_here->now->guarded;
+#else
+    c->guarded = false;
+#endif
     memcpy(c->of, of, size);
     return c;
 }

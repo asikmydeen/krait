@@ -1,0 +1,7 @@
+mod std;
+extern   type  A { drop : f , clone:g }
+use   npm :: "a/b"   as   x ;
+extern python   fn f( x:i64 )->i64=a . b :: c ;
+extern js fn g( x:i64 ){return x}
+fn main(){let a=async{1};let b=async move{2};let c=async   ->i64{3};f( 1 );python::print(1,sep="",end  = "x");println(a . await+b.await+c.await());
+}

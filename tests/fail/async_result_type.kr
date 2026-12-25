@@ -1,0 +1,5 @@
+mod std;
+fn main() {
+    let a = async -> i64 { "text" };
+    println(a.await);
+}

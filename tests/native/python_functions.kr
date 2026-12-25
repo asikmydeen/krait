@@ -1,0 +1,134 @@
+// Functions written in Python, and functions of Krait that Python calls.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::vec::Vec;
+use python::builtins as py;
+use python::functools;
+
+struct Point { x: f64, y: f64 }
+struct Account { owner: String, cents: i64 }
+
+extern python {
+    import math
+    SCALE = 10
+    calls = []
+
+    def helper(x):
+        """A '}' in a text, and ''' in it."""
+        return x * SCALE  # } in a comment
+}
+
+/// The body has braces of its own.
+extern python fn braces(x: i64) -> String {
+    d = {"}": {1: '{'}, 'x': x}  # }
+    s = '''}
+}'''
+    return f"{d['x']} {d['}'][1]} {len(s)} {helper(x)}"
+}
+
+extern python fn root(x: f64) -> f64
+    requires { x >= 0.0 }
+    ensures { result >= 0.0 }
+    = math.sqrt;
+
+extern python fn split(text: str, by: str) -> Vec<String> = str.split;
+extern python fn joined(by: str, parts: Vec<String>) -> String = str.join;
+extern python fn no_result(x: i64) { calls.append(x) }
+extern python fn how_many() -> i64 { return len(calls) }
+extern python fn nothing() { }
+extern python fn class(def_: i64, by: i64) -> i64 { return def_ + by }
+extern python fn print(x: i64) -> i64 { return x }
+
+impl Point {
+    extern python fn length(self) -> f64 { return math.hypot(self["x"], self["y"]) }
+    extern python fn scaled(&self, by: f64) -> Point { return {"x": self["x"] * by, "y": self["y"] * by} }
+    extern python fn origin() -> Point { return {"x": 0, "y": 0} }
+}
+impl Account {
+    extern python fn label(&self, places: i64) -> String { return f"{self['owner']}: {self['cents'] / 100:.{places}f}" }
+}
+
+extern python fn apply(f: fn(i64) -> i64, n: i64) -> Vec<i64> { return [f(i) for i in range(n)] }
+extern python fn call_with(f: fn(String, f64, Vec<i64>) -> String) -> String { return f("text", 1, (1, 2)) }
+extern python fn call_nine(f: fn(i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64) -> i64 { return f(1, 2, 3, 4, 5, 6, 7, 8, 9) }
+extern python fn call_point(f: fn(Point) -> Point) -> Point { return f(f({"x": 1, "y": 2})) }
+extern python fn call_none(f: fn()) -> String { return repr(f()) }
+extern python fn call_maybe(f: fn(Maybe<i64>) -> Maybe<i64>) -> String { return repr([f(None), f(3)]) }
+extern python fn call_object(f: fn(Py) -> Py) -> Py { return f([1]) }
+extern python fn catches(f: fn(i64) -> Result<i64, String>) -> String {
+    out = []
+    for i in range(3):
+        try: out.append(str(f(i)))
+        except RuntimeError as e: out.append(f"{type(e).__name__}({e})")
+    return ", ".join(out)
+}
+extern python fn misuses(f: fn(i64) -> i64) -> String {
+    out = []
+    for args in ((), (1, 2), ("x",), (2**70,), (None,)):
+        try: out.append(str(f(*args)))
+        except Exception as e: out.append(f"{type(e).__name__}: {e}")
+    return "\n".join(out)
+}
+extern python fn keep(f: fn(i64) -> i64) -> Py { return f }
+extern python fn recurse(n: i64, f: fn(i64) -> i64) -> i64 { return n + f(n - 1) if n > 0 else 0 }
+
+fn down(n: i64) -> i64 { recurse(n, |m: i64| -> i64 { down(m) }) }
+
+fn adder(by: i64, name: String) -> Py {
+    keep(|x: i64| -> i64 { x + by + len(name) })
+}
+
+fn safe(x: i64) -> Result<i64, String> {
+    let n: i64 = passes_on_safely(x)?;
+    Result::Ok(n * 2)
+}
+fn passes_on_safely(x: i64) -> Py { py.int(py.str(x)) }
+
+fn main() {
+    println(braces(4), root(16.0), split("a,b,,c", ",").len(), joined("-", split("x y", " ")));
+    no_result(1);
+    no_result(2);
+    nothing();
+    println(how_many(), class(1, 2), print(3));
+    let p = Point { x: 3.0, y: 4.0 };
+    let q = p.scaled(2.0);
+    println(q.x, q.y, q.length(), Point::origin().x);
+    println(Account { owner: str_from("ann"), cents: 1234 }.label(2));
+
+    let k = 10;
+    let list = apply(|x: i64| -> i64 { x * k }, 4);
+    println(list.len(), list[3]);
+    println(call_with(|s: String, x: f64, v: Vec<i64>| -> String { format("{} {} {}", [s, float_to_str(x), int_to_str(v[1])]) }));
+    println(call_nine(|a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64| -> i64 { a + b * c + d * e + f * g + h * i }));
+    println(call_point(|p: Point| -> Point { Point { x: p.y, y: p.x + 1.0 } }).y);
+    println(call_none(|| { }), call_maybe(|m: Maybe<i64>| -> Maybe<i64> { match m { Maybe::Yes(x) => Maybe::No, Maybe::No => Maybe::Yes(0) } }));
+    println(call_object(|o: Py| -> Py { o.append(2); o * 2 }));
+
+    // An `Err` is raised there, and an exception is an `Err` here.
+    println(catches(|i: i64| -> Result<i64, String> { if i == 1 { return Result::Err(str_from("one is bad")); } Result::Ok(i * 5) }));
+    println(misuses(|x: i64| -> i64 { x + 1 }));
+    match safe(4) { Result::Ok(n) => println(n), Result::Err(e) => println(e) }
+    let bad: Result<i64, String> = keep(|x: i64| -> i64 { x })("text");
+    match bad { Result::Ok(n) => println(n), Result::Err(e) => println(e) }
+    let inside: Result<i64, String> = py.sum(py.map(|x: i64| -> Result<i64, String> { let n: i64 = py.int("x")?; Result::Ok(n) }, [1]));
+    match inside { Result::Ok(n) => println(n), Result::Err(e) => println(e) }
+
+    // Python keeps the function, and what it captured, as long as it needs it.
+    let add = adder(100, str_from("four"));
+    println(add(1), add(2), py.callable(add), py.list(py.map(add, [1, 2])));
+    let all = py.list();
+    for i in 0..3 { all.append(adder(i, str_new())); }
+    println(all[0](0), all[2](0));
+    println(down(50));
+    let compose = functools.partial(keep(|x: i64| -> i64 { x * x }), 7);
+    println(compose());
+
+    // Methods of a class that calls back.
+    py.exec("class Machine:\n    def __init__(self, step): self.step, self.at = step, 1\n    def run(self, n):\n        for _ in range(n): self.at = self.step(self.at)\n        return self.at\n");
+    let machine = py.eval("Machine")(|x: i64| -> i64 { x * 3 });
+    println(machine.run(4), machine.at);
+    machine.step = |x: i64| -> i64 { x - 1 };
+    println(machine.run(1));
+}

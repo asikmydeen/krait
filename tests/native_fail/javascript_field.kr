@@ -1,0 +1,6 @@
+struct Point { x: f64, y: f64 }
+
+fn main() {
+    let p: Point = js::JSON.parse("{\"x\": 1, \"y\": null}");
+    println(p.x);
+}

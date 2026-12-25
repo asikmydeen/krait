@@ -1,0 +1,3 @@
+waiting
+runtime error[E_RUNTIME_JAVASCRIPT] (javascript) in `late`: Error: late (a reason)
+  --> tests/native_fail/javascript_rejected.kr:3:17

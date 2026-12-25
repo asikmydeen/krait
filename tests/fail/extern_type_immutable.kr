@@ -1,0 +1,7 @@
+extern type Handle { drop: free_it }
+extern fn made() -> Handle;
+extern fn change(h: &mut Handle);
+fn main() {
+    let h = made();
+    change(&mut h);
+}

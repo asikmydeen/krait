@@ -1,0 +1,127 @@
+// Functions written in JavaScript, and functions of Krait that JavaScript calls.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::vec::Vec;
+
+struct Point { x: f64, y: f64 }
+struct Account { owner: String, cents: i64 }
+
+extern js {
+    const path = require('node:path');
+    const SCALE = 10, calls = [];
+    /* A } in a comment, and one in a regular expression: */
+    const closing = /[}/]\}/g;
+    function helper(x) { return x * SCALE; } // }
+}
+
+/// The body has braces of its own.
+extern js fn braces(x: i64) -> String {
+    const d = { "}": { 1: '{' }, x }; // }
+    const s = `}${`{${d.x}}`}}`;
+    return `${d.x} ${d["}"][1]} ${s} ${helper(x)} ${"a}}".replace(closing, "!")} ${x / 2 / 1}`;
+}
+
+extern js fn root(x: f64) -> f64
+    requires { x >= 0.0 }
+    ensures { result >= 0.0 }
+    = js::Math.sqrt;
+
+extern js fn base(p: str) -> String = node::path.basename;
+extern js fn hash(text: str) -> String { return require("node:crypto").createHash("sha256").update(text).digest("hex").slice(0, 8); }
+extern js fn no_result(x: i64) { calls.push(x); }
+extern js fn how_many() -> i64 { return calls.length; }
+extern js fn nothing() { }
+extern js fn here() -> String { return path.basename(__filename) + " " + path.basename(__dirname); }
+extern js fn sloppy() -> bool { return this === undefined; }
+// Words that mean something else in JavaScript.
+extern js fn delete(x: i64) -> i64 { return x; }
+extern js fn typeof(x: i64) -> i64 { return x + 1; }
+
+impl Point {
+    extern js fn length(self) -> f64 { return Math.hypot(self.x, self.y); }
+    extern js fn scaled(&self, by: f64) -> Point { return { x: self.x * by, y: self.y * by }; }
+    extern js fn origin() -> Point { return { x: 0, y: 0 }; }
+}
+impl Account {
+    extern js fn label(&self, places: i64) -> String { return `${self.owner}: ${(self.cents / 100).toFixed(places)}`; }
+    extern js fn length(&self) -> i64 { return self.owner.length; }
+}
+
+extern js fn apply(f: fn(i64) -> i64, n: i64) -> Vec<i64> { return Array.from({ length: n }, (_, i) => f(i)); }
+extern js fn call_with(f: fn(String, f64, Vec<i64>) -> String) -> String { return f("text", 1, new Set([1, 2])); }
+extern js fn call_nine(f: fn(i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64) -> i64 { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }
+extern js fn call_point(f: fn(Point) -> Point) -> Point { return f(f({ x: 1, y: 2 })); }
+extern js fn call_none(f: fn()) -> String { return String(f()); }
+extern js fn call_maybe(f: fn(Maybe<i64>) -> Maybe<i64>) -> String { return [f(), f(null), f(3)].map(String).join(); }
+extern js fn call_object(f: fn(Js) -> Js) -> Js { return f([1]); }
+extern js fn catches(f: fn(i64) -> Result<i64, String>) -> String {
+    return [0, 1, 2].map(i => { try { return f(i); } catch (e) { return `${e.name}(${e.message})`; } }).join();
+}
+extern js fn misuses(f: fn(i64) -> i64) -> String {
+    return [[], [1, 2], ["x"], [2 ** 70], [null], [1.5]].map(a => { try { return f(...a); } catch (e) { return String(e); } }).join("\n");
+}
+extern js fn keep(f: fn(i64) -> i64) -> Js { return f; }
+extern js fn recurse(n: i64, f: fn(i64) -> i64) -> i64 { return n > 0 ? n + f(n - 1) : 0; }
+extern js fn sorted(xs: Vec<String>, before: fn(String, String) -> i64) -> Vec<String> { return xs.sort(before); }
+extern js fn sum_with(xs: Vec<f64>, f: fn(f64) -> f64) -> f64 { let s = 0; for (const x of xs) s += f(x); return s; }
+
+fn down(n: i64) -> i64 { recurse(n, |m: i64| -> i64 { down(m) }) }
+
+fn adder(by: i64, name: String) -> Js {
+    keep(|x: i64| -> i64 { x + by + len(name) })
+}
+
+fn safe(x: str) -> Result<i64, String> {
+    let n: i64 = js::BigInt(x)?;
+    Result::Ok(n * 2)
+}
+
+fn main() {
+    println(braces(4), root(16.0), base("/a/b.txt"), hash("abc"));
+    no_result(1);
+    no_result(2);
+    nothing();
+    println(how_many(), here(), sloppy(), delete(3), typeof(3));
+    let p = Point { x: 3.0, y: 4.0 };
+    let q = p.scaled(2.0);
+    println(q.x, q.y, q.length(), Point::origin().x);
+    let a = Account { owner: str_from("ann"), cents: 1234 };
+    println(a.label(2), a.length());
+
+    let k = 10;
+    let list = apply(|x: i64| -> i64 { x * k }, 4);
+    println(list.len(), list[3]);
+    println(call_with(|s: String, x: f64, v: Vec<i64>| -> String { format("{} {} {}", [s, float_to_str(x), int_to_str(v[1])]) }));
+    println(call_nine(|a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64| -> i64 { a + b * c + d * e + f * g + h * i }));
+    println(call_point(|p: Point| -> Point { Point { x: p.y, y: p.x + 1.0 } }).y);
+    println(call_none(|| { }), call_maybe(|m: Maybe<i64>| -> Maybe<i64> { match m { Maybe::Yes(x) => Maybe::No, Maybe::No => Maybe::Yes(0) } }));
+    println(call_object(|o: Js| -> Js { o.push(2); o.concat(o) }));
+    let mut words: Vec<String> = Vec::new();
+    for w in ["ccc", "a", "bb"] { words.push(str_from(w)); }
+    println(sorted(words, |a: String, b: String| -> i64 { len(b) - len(a) }).join(" "));
+
+    // An `Err` is thrown there, and an exception is an `Err` here.
+    println(catches(|i: i64| -> Result<i64, String> { if i == 1 { return Result::Err(str_from("one is bad")); } Result::Ok(i * 5) }));
+    println(misuses(|x: i64| -> i64 { x + 1 }));
+    match safe("4") { Result::Ok(n) => println(n), Result::Err(e) => println(e) }
+    match safe("four") { Result::Ok(n) => println(n), Result::Err(e) => println(e) }
+    let bad: Result<i64, String> = keep(|x: i64| -> i64 { x })("text");
+    match bad { Result::Ok(n) => println(n), Result::Err(e) => println(e) }
+    let inside: Result<Js, String> = js::Array.of("x").map(|s: String| -> Result<i64, String> { let n: i64 = js::BigInt(s)?; Result::Ok(n) });
+    match inside { Result::Ok(n) => println(n), Result::Err(e) => println(e) }
+
+    // JavaScript keeps the function, and what it captured, as long as it needs it.
+    let add = adder(100, str_from("four"));
+    println(add(1), add(2), js::Array.of(1, 2).map(add));
+    let all = js::Array.of();
+    for i in 0..3 { all.push(adder(i, str_new())); }
+    println(all[0](0), all[2](0), down(50));
+    let bound = keep(|x: i64| -> i64 { x * x }).bind((), 7);
+    println(bound());
+
+    let mut xs: Vec<f64> = Vec::new();
+    for i in 0..100000 { xs.push(0.5); }
+    println(sum_with(xs, |x: f64| -> f64 { x * 2.0 }));
+}

@@ -1,0 +1,133 @@
+// `attempt` turns every kind of run-time error into a `Result::Err` that says what it was
+// and where, and the program goes on as if nothing had happened.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::task::Shared;
+use std::task::attempt;
+use std::vec::Vec;
+
+struct Account { name: String, balance: i64 }
+
+fn root(x: i64) -> i64
+    requires { x >= 0 }
+{
+    let mut r = 0;
+    while (r + 1) * (r + 1) <= x { r += 1; }
+    r
+}
+
+fn claims(x: i64) -> i64
+    ensures { result > x }
+{
+    x * 2
+}
+
+fn down(n: i64) -> i64
+    decreases { n }
+{
+    if n == 0 { return 0; }
+    down(n - 2)
+}
+
+/// Without the file, whose name depends on where this runs.
+fn message(e: str) -> String { str_slice(e, 0, str_find(e, " (")) }
+
+fn show(what: str, r: Result<i64, String>) {
+    match r { Result::Ok(n) => println(what, "ok", n), Result::Err(e) => println(what, "err", message(e)) }
+}
+
+fn nested(n: i64) -> i64 {
+    let r = attempt(|| -> i64 { [1, 2, 3][n] });
+    match r { Result::Ok(x) => x * 10, Result::Err(_) => 100 / (n - 7) }
+}
+
+fn main() {
+    let v = [1, 2, 3];
+    let zero = arg_count() - arg_count();
+    let big = 9223372036854775807 - zero;
+    show("fine", attempt(|| -> i64 { v[1] }));
+    show("index", attempt(|| -> i64 { v[zero + 3] }));
+    show("index below", attempt(|| -> i64 { v[zero - 1] }));
+    show("divide", attempt(|| -> i64 { 7 / zero }));
+    show("remainder", attempt(|| -> i64 { 7 % zero }));
+    show("add", attempt(|| -> i64 { big + 1 }));
+    show("multiply", attempt(|| -> i64 { big * 2 }));
+    show("negate", attempt(|| -> i64 { -(-big - 1) }));
+    show("narrow", attempt(|| -> i64 { (((200 + zero) as u8) + (100 as u8)) as i64 }));
+    show("unsigned", attempt(|| -> i64 { (((zero as u64) - (1 as u64)) & (255 as u64)) as i64 }));
+    show("shift", attempt(|| -> i64 { 1 << (zero + 64) }));
+    show("assert", attempt(|| -> i64 { assert(zero == 1, "zero is one"); 1 }));
+    show("requires", attempt(|| -> i64 { root(zero - 4) }));
+    show("requires, kept", attempt(|| -> i64 { root(zero + 50) }));
+    show("ensures", attempt(|| -> i64 { claims(zero - 3) }));
+    show("decreases", attempt(|| -> i64 { down(zero + 3) }));
+    show("text", attempt(|| -> i64 { str_parse_int("12x") }));
+    show("slice", attempt(|| -> i64 { str_from("héllo").slice(0, 2).len() }));
+    show("byte", attempt(|| -> i64 { str_from("abc").byte(zero + 3) as i64 }));
+    show("file", attempt(|| -> i64 { file_read("/no/such/file").len() }));
+    show("vec", attempt(|| -> i64 {
+        let mut w: Vec<String> = Vec::new();
+        w.push(str_from("a"));
+        w[zero + 1].len()
+    }));
+    show("pop", attempt(|| -> i64 { let mut w: Vec<i64> = Vec::new(); w.pop() }));
+    show("map", attempt(|| -> i64 { let m: Map<i64, String> = Map::new(); m.get(3).len() }));
+    show("nested", attempt(|| -> i64 { nested(1) }));
+    show("nested, caught", attempt(|| -> i64 { nested(9) }));
+    show("nested, again", attempt(|| -> i64 { nested(7) }));
+
+    // An error in a task reaches whoever awaits it, and no further than the next `attempt`.
+    show("awaited", attempt(|| -> i64 {
+        let t = async { v[zero + 5] };
+        t.await + 1
+    }));
+    show("two deep", attempt(|| -> i64 {
+        let t = async {
+            let u = async { 1 / zero };
+            u.await
+        };
+        t.await
+    }));
+    show("not awaited", attempt(|| -> i64 {
+        async { v[zero + 6] };
+        3
+    }));
+    show("asked for", attempt(|| -> i64 {
+        let t = async { v[zero + 6] };
+        match t.await_for(1) { Maybe::Yes(x) => x, Maybe::No => if t.is_done() { -1 } else { -2 } }
+    }));
+
+    // The end of the message is the place.
+    match attempt(|| -> i64 { v[zero + 3] }) {
+        Result::Ok(_) => println("no error"),
+        Result::Err(e) => println(e.ends_with(".kr:103)")),
+    }
+
+    // What the work did before the error stays, and values of any type come back.
+    let log: Shared<Vec<String>> = Shared::new(Vec::new());
+    for i in 0..5 {
+        let log = log.clone();
+        attempt(|| {
+            let mut words = log.get();
+            words.push(int_to_str(v[i]));
+            log.set(words);
+        });
+    }
+    println(log.get().join(","));
+    let account = attempt(|| -> Account { Account { name: str_from("ann"), balance: v[2] } });
+    match account { Result::Ok(a) => println(a.name, a.balance), Result::Err(e) => println(message(e)) }
+    let failed = attempt(|| -> Account { Account { name: str_from("bob"), balance: v[zero + 3] } });
+    match failed { Result::Ok(a) => println(a.name, a.balance), Result::Err(e) => println(message(e)) }
+    let inner = attempt(|| -> Result<String, String> { Result::Err(str_from("just a value")) });
+    match inner {
+        Result::Ok(r) => match r { Result::Ok(s) => println(s), Result::Err(e) => println("inside:", e) },
+        Result::Err(e) => println("outside:", e),
+    }
+    let mut fine = 0;
+    for i in 0..300 {
+        match attempt(|| -> i64 { v[i % 4] }) { Result::Ok(_) => { fine += 1; } Result::Err(_) => {} }
+    }
+    println(fine);
+}

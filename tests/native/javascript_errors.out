@@ -1,0 +1,88 @@
+fine ok
+user -> expected u8, found 256 at .age
+user -> expected u8, found -1 at .age
+user -> expected u8, found 41.5 at .age
+user -> expected u8, found a string at .age
+user -> expected u8, found null at .age
+user -> expected a string, found 7 at .name
+user -> expected a string, found 1 at .tags[1]
+user -> expected a list, found an Object at .tags
+user -> expected a list, found a string at .tags
+user -> expected one of `Red`, `Green`, found Blue at .color
+user -> expected a string, found 1 at .color
+user -> expected a list of 2, found 1 at .grid[0]
+user -> expected a list of 2, found 3 at .grid[1]
+user -> expected an int, found a string at .grid[1][1]
+user -> expected an object with `color`, found an Object
+user -> expected an object with `x`, found 5 at .at
+user -> expected an object with `y`, found an Object at .at
+user -> expected a number, found an Array at .at.y
+map value -> expected an int, found a string at [1]
+map key -> expected a string, found 1 at [0]
+map of an array -> expected an object, found an Array
+set -> expected an int, found a string at [0]
+vec of a number -> expected a list, found 5
+vec of vecs -> expected an int, found null at [1][1]
+a hole -> expected an int, found undefined at [1]
+tuple too short -> expected a tuple of 2, found 1
+tuple -> expected a string, found 2 at [1]
+bool -> expected a boolean, found 1
+i8 -> expected i8, found -129
+color -> expected one of `Red`, `Green`, found red
+text -> expected a string, found a Date
+promise -> expected an int, found a Promise, whose value `.await` gives
+float -> expected a number, found 36893488147419103232
+none ok
+plain -> javascript in `fails`: RangeError: a plain one
+bare -> javascript in `fails`: Error
+quiet -> javascript in `fails`: Error: sub
+odd -> javascript in `fails`: an exception that has no text
+nul -> javascript in `fails`: Error: a\0b
+long -> javascript in `fails`: Error: xxxxxxxxxx... of 5030
+cause -> javascript in `fails`: Error: outer (TypeError: inner)
+many -> javascript in `fails`: AggregateError: Error: one; two
+text -> javascript in `fails`: a text
+nothing -> javascript in `fails`: undefined
+object -> javascript in `fails`: { code: 5 }
+null -> javascript in `fails`: null
+symbol -> javascript in `fails`: Symbol(s)
+value -> javascript in `fails`: expected an int, found a string
+lines -> javascript in `fails`: Error: two
+lines
+deep -> javascript in `fails`: RangeError: Maximum call stack size exceeded
+late -> javascript in `refuses`: TypeError: after 2
+the first -> javascript in `refuses`: TypeError: after 1
+at once -> javascript in `at_once`: Error: before it waits
+wrong type -> javascript in `wrong_type`: expected an int, found a string
+contract -> contract in `wrong`: postcondition violated in `wrong`: ensures { result > x }
+passed on -> javascript in `passes_on`: Error: no
+not passed on ok
+left JavaScript
+inside -> bounds in `main`: index 5 out of bounds for array of length 3
+ignored -> bounds in `main`: index 6 out of bounds for array of length 3
+after a wait -> javascript in `waits`: Error: index 7 out of bounds for array of length 3
+called later -> javascript in `calls_later`: Error: index 8 out of bounds for array of length 3
+left JavaScript
+two deep -> bounds in `main`: index 9 out of bounds for array of length 3
+number -> expected an int, found a function
+parts -> expected a list, found a function
+some parts -> Error: in the middle
+field -> RangeError: no x
+shrinks -> expected an object with `x`, found undefined at [1]
+call -> javascript in `main`: Error: no call
+get -> javascript in `main`: Error: trap x
+len -> javascript in `main`: Error: trap length
+for -> javascript in `main`: Error: trap Symbol(Symbol.iterator)
+1
+for some -> javascript in `main`: Error: in the middle
+chain -> TypeError: o.first[0].second is not a function
+before
+last -> TypeError: Cannot read properties of undefined (reading 'more')
+package -> Error: Cannot find module 'no_such_package'; `krait install npm no_such_package` adds it
+name -> ReferenceError: no_such_name is not defined
+module -> Error [ERR_UNKNOWN_BUILTIN_MODULE]: No such built-in module: node:no_such_module
+operator -> TypeError: Cannot mix BigInt and other types, use explicit conversions
+new -> TypeError: Math is not a constructor
+set -> javascript in `main`: TypeError: Cannot add property x, object is not extensible
+never -> javascript in `never`: the Promise never settles: JavaScript has nothing left to do
+end

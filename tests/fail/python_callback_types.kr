@@ -1,0 +1,3 @@
+enum Shape { Circle(f64), Empty }
+extern python fn call(f: fn(Shape) -> i64) -> i64 { return 1 }
+fn main() { }

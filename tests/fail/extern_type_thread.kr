@@ -1,0 +1,8 @@
+extern type Handle { drop: free_it }
+extern fn made() -> Handle;
+extern fn use_it(h: &Handle);
+fn main() {
+    let h = made();
+    let t = spawn(|| { use_it(&h); });
+    join(t);
+}

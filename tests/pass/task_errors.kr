@@ -1,0 +1,87 @@
+// `attempt` around work that waits: an error belongs to the `attempt` that began it, whatever
+// runs in between.
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+use std::task::Channel;
+use std::task::Shared;
+use std::task::Task;
+use std::task::attempt;
+use std::task::pause;
+
+fn message(e: str) -> String { str_slice(e, 0, str_find(e, " (")) }
+
+fn show(what: str, r: Result<i64, String>) {
+    match r { Result::Ok(n) => println(what, "ok", n), Result::Err(e) => println(what, "err", message(e)) }
+}
+
+fn late(ms: i64, i: i64) -> i64 {
+    let v = [10, 20, 30];
+    sleep_ms(ms);
+    v[i]
+}
+
+fn main() {
+    show("fine", attempt(|| -> i64 { late(2, 1) }));
+    show("late", attempt(|| -> i64 { late(2, 3) }));
+
+    // Several at once, each with its own end.
+    let a = async { attempt(|| -> i64 { late(20, 4) }) };
+    let b = async { attempt(|| -> i64 { late(5, 2) }) };
+    let c = async { attempt(|| -> i64 { late(10, 5) }) };
+    show("a", a.await);
+    show("b", b.await);
+    show("c", c.await);
+
+    // The error of a task inside, awaited after it came and before.
+    show("after", attempt(|| -> i64 {
+        let t = async { late(1, 6) };
+        sleep_ms(10);
+        println("done", t.is_done());
+        t.await
+    }));
+    show("before", attempt(|| -> i64 {
+        let t = async { late(10, 7) };
+        t.await
+    }));
+    show("nested", attempt(|| -> i64 {
+        match attempt(|| -> i64 { late(1, 8) }) { Result::Ok(n) => n, Result::Err(_) => late(1, 9) }
+    }));
+
+    // A task can outlive the `attempt` that it began in. Its error is still no end of the
+    // program, but whoever awaits it has it.
+    let kept: Shared<Maybe<Task<i64>>> = Shared::new(Maybe::No<Task<i64>>());
+    let same = kept.clone();
+    show("outlived", attempt(|| -> i64 {
+        kept.set(Maybe::Yes(async { late(10, 11) }));
+        1
+    }));
+    show("later", attempt(|| -> i64 {
+        match same.get() { Maybe::Yes(t) => t.await, Maybe::No => -1 }
+    }));
+
+    // Who waits for a value from a task that failed goes on waiting for others.
+    let values: Channel<i64> = Channel::new(1);
+    let from = values.clone();
+    let bad = values.clone();
+    async { attempt(|| { bad.send(late(1, 12)); }); };
+    async { sleep_ms(10); from.send(5); };
+    match values.receive() { Maybe::Yes(x) => println("received", x), Maybe::No => println("closed") }
+
+    // Many of them, some with an error, on stacks that are used again.
+    let failed = Shared::new(0);
+    for round in 0..3 {
+        let all: Channel<i64> = Channel::new(200);
+        for i in 0..200 {
+            let all = all.clone();
+            let failed = failed.clone();
+            async {
+                let r = attempt(|| -> i64 { pause(); late(i % 3, i % 4) });
+                match r { Result::Ok(_) => {} Result::Err(_) => { failed.set(failed.get() + 1); } }
+                all.send(i);
+            };
+        }
+        for i in 0..200 { all.receive(); }
+    }
+    println("failed", failed.get());
+}

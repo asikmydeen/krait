@@ -88,7 +88,7 @@ impl FnCtx<'_> {
             t if t.is_numeric() => return "number",
             _ => return "",
         };
-        let known = [("std::vec::Vec", "Vec"), ("std::map::Map", "Map"), ("std::set::Set", "Set"), ("std::result::Maybe", "Maybe"), ("std::result::Result", "Result")];
+        let known = [("std::vec::Vec", "Vec"), ("std::map::Map", "Map"), ("std::set::Set", "Set"), ("std::result::Maybe", "Maybe"), ("std::result::Result", "Result"), ("std::task::Channel", "Channel"), ("std::task::Task", "Task")];
         known.into_iter().find(|(path, _)| base.ends_with(path)).map_or("", |(_, kind)| kind)
     }
 
@@ -135,16 +135,19 @@ impl FnCtx<'_> {
     pub(super) fn moved_value(&mut self, name: &str, t: &Type, at: Span, span: Span) {
         if let Some(writes) = self.writes.get(&at) {
             let place = format!("at line {}, column {}", at.line, at.col);
-            let msg = if let Type::Ref(..) = t {
+            let what = if self.tasks.contains(&at) { "task" } else { "closure" };
+            let msg = if let (Type::Ref(..), "task") = (t, what) {
+                format!("use of moved value `{}`; the task {} writes to it: `await` the task in a block of its own with the borrow, or change a `Shared` from `std::task`", name, place)
+            } else if let Type::Ref(..) = t {
                 format!("use of moved value `{}`; the thread {} writes to it: give each thread a variable of its own, and put the results together after `join`", name, place)
             } else {
                 let borrow = if writes.iter().any(|n| n == name) { "&mut " } else { "&" };
-                format!("use of moved value `{0}`; the closure {1} took it: lend it in a block around the closure, `{{ let r = {2}{0}; ... }}`, and use `r` in it", name, place, borrow)
+                format!("use of moved value `{0}`; the {3} {1} took it: lend it in a block around the {3}, `{{ let r = {2}{0}; ... }}`, and use `r` in it", name, place, borrow, what)
             };
             return self.err(span, msg);
         }
         // The clone of a `Vec` has the same elements, so it is no way out.
-        let copy = if self.holds_storage(t) { String::new() } else { format!(", or give away `{}.clone()`", name) };
+        let copy = if self.holds_storage(t) || self.has_single_owner(t) { String::new() } else { format!(", or give away `{}.clone()`", name) };
         self.err(
             span,
             format!("use of moved value `{}`; it was given away at line {}, column {}: lend it there with `&{}`{}", name, at.line, at.col, name, copy),
@@ -199,6 +202,9 @@ impl FnCtx<'_> {
         if let Some(hint) = elsewhere(self.kind(t), method) {
             return format!("; {}", hint);
         }
+        if method == "await" {
+            return "; only a task and an object of Python or JavaScript can be awaited: leave out the `.await`, or start a task with `async { ... }`".to_string();
+        }
         let known = self.methods(t);
         if matches!(t, Type::Str | Type::String) && IN_STD.contains(&method) {
             return "; it is in the standard library: add `mod std;` to the file with `main`".to_string();
@@ -239,6 +245,12 @@ impl FnCtx<'_> {
     /// Whether there is an `extern type` in a `t`.
     pub(super) fn holds_opaque(&self, t: &Type) -> bool {
         type_contains(t, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::Named(n) if self.checked.opaque.contains_key(n)))
+    }
+
+    /// Whether there is an `extern type` in a `t` of which C knows no second owner.
+    pub(super) fn has_single_owner(&self, t: &Type) -> bool {
+        let single = |t: &Type| matches!(t, Type::Named(n) if self.checked.opaque.get(n).is_some_and(|o| o.clone.is_none()));
+        type_contains(t, &self.checked.structs, &self.checked.enums, &single)
     }
 
     /// Rejects values that `hash` cannot take: `==` has to be true just for the same value.

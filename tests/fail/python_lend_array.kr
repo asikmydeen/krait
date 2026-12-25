@@ -1,0 +1,5 @@
+use python::builtins as py;
+fn main() {
+    let mut a = [1, 2];
+    py.sum(&mut a);
+}

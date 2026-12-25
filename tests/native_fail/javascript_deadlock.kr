@@ -1,0 +1,9 @@
+// Node.js has nothing left to do, and the only task waits.
+mod std;
+use std::task::Channel;
+
+fn main() {
+    let c: Channel<i64> = Channel::new(1);
+    println(js::Math.max(1, 2));
+    c.receive();
+}

@@ -1,0 +1,9 @@
+mod std;
+use std::vec::Vec;
+use std::result::Result;
+use std::result::Maybe;
+use python::builtins as py;
+fn main() {
+    let v: Vec<f64> = Vec::new();
+    py.memoryview(&mut v);
+}

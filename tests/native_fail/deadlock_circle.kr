@@ -1,0 +1,18 @@
+// Two tasks that wait for each other, while a third one is done.
+mod std;
+use std::result::Maybe;
+use std::task::Shared;
+use std::task::Task;
+use std::task::pause;
+
+fn main() {
+    let second: Shared<Maybe<Task<i64>>> = Shared::new(Maybe::No<Task<i64>>());
+    let seen = second.clone();
+    let a = async {
+        pause();
+        match seen.get() { Maybe::Yes(t) => t.await, Maybe::No => 0 }
+    };
+    second.set(Maybe::Yes(async { a.await }));
+    async { sleep_ms(2); println("done"); };
+    match second.get() { Maybe::Yes(t) => println(t.await), Maybe::No => println("none") }
+}

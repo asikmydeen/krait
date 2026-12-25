@@ -1,0 +1,3 @@
+extern js {
+    const a = `${ }`;
+    const b = "}

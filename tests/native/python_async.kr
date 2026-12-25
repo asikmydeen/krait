@@ -1,0 +1,140 @@
+// Coroutines of Python next to tasks of Krait. Nothing here depends on how fast it is, but
+// that what waits together does not wait in turns.
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+use std::task::Channel;
+use std::task::Shared;
+use std::task::pause;
+use std::vec::Vec;
+use python::asyncio;
+use python::builtins as py;
+use python::threading;
+use python::time;
+
+struct Page { url: String, size: i64 }
+
+extern python {
+    import asyncio, contextlib, threading
+
+    order = []
+
+    @contextlib.asynccontextmanager
+    async def session():
+        order.append("open")
+        try: yield 5
+        finally: order.append("close")
+
+    class Later:
+        def __await__(self):
+            yield from asyncio.sleep(0.001).__await__()
+            return "later"
+}
+
+extern python async fn nap(ms: i64, name: str) -> String {
+    await asyncio.sleep(ms / 1000)
+    return name
+}
+extern python async fn load(url: String) -> Page {
+    await asyncio.sleep(0.01)
+    return {"url": url, "size": len(url)}
+}
+extern python async fn at_once(x: i64) -> i64 { return x + 1 }
+extern python async fn with_session() -> i64 {
+    async with session() as n:
+        await asyncio.sleep(0.001)
+        return n
+}
+extern python fn seen() -> Vec<String> { return order }
+extern python async fn no_result() { await asyncio.sleep(0) }
+extern python fn later() -> Py { return Later() }
+extern python fn sync_call(f: fn(i64) -> i64, x: i64) -> i64 { return f(x) + 1 }
+impl Page {
+    extern python async fn grown(self, by: i64) -> Page {
+        await asyncio.sleep(0.001)
+        return {**self, "size": self["size"] + by}
+    }
+}
+
+async fn twice(ms: i64) -> i64 {
+    nap(ms, "a").await;
+    nap(ms, "b").await;
+    ms * 2
+}
+
+fn main() -> Result<(), String> {
+    println(nap(1, "one").await, at_once(1).await, with_session().await, seen().join(" "));
+    no_result().await;
+    let p = load(str_from("abc")).await.grown(10).await;
+    println(p.url, p.size);
+    println(later().await, asyncio.sleep(0.001, result = "object").await);
+
+    // Together: 40 naps of 50 ms, and tasks of Krait meanwhile.
+    let begun = monotonic_ms();
+    let mut naps = Vec::new();
+    for i in 0..40 { naps.push(nap(50, int_to_str(i))); }
+    let ticks = Shared::new(0);
+    let count = ticks.clone();
+    let ticking = async { for i in 0..5 { sleep_ms(5); count.set(count.get() + 1); } };
+    let mut names = Vec::new();
+    for t in naps { names.push(t.await); }
+    println(names.len(), names[39], ticks.get(), monotonic_ms() - begun < 1000);
+    ticking.await;
+
+    // The one that is done first goes on first.
+    let order: Channel<String> = Channel::new(3);
+    for ms in [60, 5, 30] {
+        let order = order.clone();
+        async { order.send(nap(ms, int_to_str(ms)).await); };
+    }
+    for i in 0..3 { match order.receive() { Maybe::Yes(s) => print(s, ""), Maybe::No => println("closed") } }
+    println();
+    let a = twice(10);
+    println(a.is_done(), a.await);
+
+    // Errors with `?` and `Result`.
+    let r: Result<i64, String> = asyncio.wait_for(asyncio.sleep(10), timeout = 0.005).await;
+    match r { Result::Ok(_) => println("?"), Result::Err(e) => println(e.contains("TimeoutError")) }
+    let odd: Result<i64, String> = asyncio.sleep(0.001, result = "text").await;
+    match odd { Result::Ok(_) => println("?"), Result::Err(e) => println(e) }
+    let none: Result<i64, String> = py.int(5).await;
+    match none { Result::Ok(_) => println("?"), Result::Err(e) => println(e.slice(0, 9)) }
+    let five: i64 = asyncio.sleep(0.001, result = 5).await?;
+    println(five);
+
+    // What takes a loop, what blocks a thread, and an event of `threading`.
+    py.exec("import asyncio\nasync def both(*xs): return sum(await asyncio.gather(*[asyncio.sleep(0.002, x) for x in xs]))\n");
+    let sum: i64 = py.eval("both")(1, 2, 3).await;
+    println(sum);
+    let slept = async { asyncio.to_thread(time.sleep, 0.02).await; "slept" };
+    let mut turns = 0;
+    while !slept.is_done() { turns += 1; sleep_ms(1); }
+    println(slept.await, turns > 1);
+    let event = threading.Event();
+    threading.Timer(0.01, event.set).start();
+    println(event.wait(5));
+
+    // A function of Krait that Python calls can wait, and others go on.
+    let other = async { sleep_ms(3); println("other"); 7 };
+    println(sync_call(|x: i64| -> i64 { sleep_ms(15); println("waited"); x * 2 }, 4), other.await);
+    println(sync_call(|x: i64| -> i64 { at_once(x).await * 10 }, 4));
+    let one = async { sync_call(|x: i64| -> i64 { sleep_ms(10); println("first"); x }, 1) };
+    let two = async { sync_call(|x: i64| -> i64 { sleep_ms(2); println("second"); x }, 2) };
+    println(one.await + two.await);
+
+    // Many of them, with objects that belong to each.
+    let mut many = Vec::new();
+    for i in 0..500 {
+        many.push(async {
+            let o = py.list([i]);
+            pause();
+            o.append(at_once(i).await);
+            let n: i64 = py.sum(o);
+            n
+        });
+    }
+    let mut total = 0;
+    for t in many { total += t.await; }
+    println(total);
+    Result::Ok(())
+}

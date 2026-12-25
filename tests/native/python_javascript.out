@@ -1,0 +1,21 @@
+4.0 4 a/c
+Krait 1
+Python 2
+JavaScript 3
+Krait 4
+Python 5
+é😀 11
+Python, JavaScript
+2.000000 6.000000 10.000000
+B 1 2
+"\"it's\"" [1, 2]
+20
+30
+20
+JavaScript caught ValueError: invalid literal for int() with base 10: '1?'
+Python caught SyntaxError: Cannot convert ?2 to a BigInt
+600 true
+13
+3
+true
+end

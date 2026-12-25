@@ -1,0 +1,2 @@
+true
+runtime error[E_RUNTIME_DEADLOCK] (deadlock) in `async`: every task waits for another one, so none can go on

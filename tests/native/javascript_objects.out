@@ -1,0 +1,50 @@
+17 9 52 3.25 1 -13
+false true false false true true
+4 13 9 208 0
+2 2 2.5 0.25 9 3 a5 5b
+false false false false
+73786976294838206464n 1180591620717411303424n -5n Infinity
+2 1
+all true
+0 false
+20 40 more 21 29 7 9 2
+{ b: [ 5, 2 ], 'key with spaces': undefined, n: 42 } 2 undefined {"b":[5,2],"n":42} 2
+11 h d HELLO WORLD world
+[1,"a",[2.5,true],[1,2],{"key":1,"other":"x"}] []
+5 5 3.141592653589793 b /
+24 _d_c_t__n
+1970-01-01T00:00:00.000Z 1 e
+[ 1, 'a' ] true false
+6
+x y a 1 b 2 é 😀 
+at 0
+at 2
+after the loop
+at 0
+at 1
+generator closed
+generator closed
+generator closed
+generator closed
+generator closed
+generator closed
+generator closed
+generator closed
+generator closed
+generator closed
+4 -1
+at 0
+at 1
+generator closed
+0 0 0 1 1 0 1 1 
+2 0.500000 20 11 2 4.000000
+text and 1s true
+11 true false
+4
+[object Number] [object String] [object Object] [object Undefined] [object Symbol] [object BigInt] [object Function] 7 two true true true
+[ 1, 2 ]
+(1, [], 5) 6
+2 true false 3
+[ 1, 2 ] abab 2
+true false true [ [ 'ABC', 1 ], [ 'D', 2 ] ]
+true

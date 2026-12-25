@@ -1,0 +1,13 @@
+fine ok 20
+late err bounds in `late`: index 3 out of bounds for array of length 3
+a err bounds in `late`: index 4 out of bounds for array of length 3
+b ok 30
+c err bounds in `late`: index 5 out of bounds for array of length 3
+done true
+after err bounds in `late`: index 6 out of bounds for array of length 3
+before err bounds in `late`: index 7 out of bounds for array of length 3
+nested err bounds in `late`: index 9 out of bounds for array of length 3
+outlived ok 1
+later err bounds in `late`: index 11 out of bounds for array of length 3
+received 5
+failed 150

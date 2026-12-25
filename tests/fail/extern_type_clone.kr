@@ -1,0 +1,6 @@
+extern type Handle { drop: free_it }
+extern fn made() -> Handle;
+fn main() {
+    let h = made();
+    let k = h.clone();
+}

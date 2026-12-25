@@ -1,0 +1,3 @@
+extern type Handle { drop: free_it }
+extern fn use_it(h: Handle);
+fn main() { }

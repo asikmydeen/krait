@@ -78,6 +78,11 @@ const SET: &str = "write `std::set::new()`, a `Set` from `std::set`";
 const INPUT: &str = "write `read_line()` for one line, or `stdin_read_all()` for all of them";
 const TO_INT: &str = "write `str_parse_int(s)` for a text, or `x as i64` for a number";
 const TO_FLOAT: &str = "write `str_parse_float(s)` for a text, or `x as f64` for a number";
+const START: &str = "write `let t = async { ... };` to start it, and `t.await` for its value";
+const ALL: &str = "start each one with `async { ... }`, then `await` them one after the other";
+const GLOBAL: &str = "write `js::` before what JavaScript has without an import, as in `js::JSON.parse(text)`";
+const SHARED: &str = "write `std::task::Shared::new(x)`: tasks that have a `clone` of it have the same value";
+const CHANNEL: &str = "write `std::task::Channel::new(8)`, a queue with room for 8 values";
 const ROUND: &str = "write `float_to_str(x, 2)` for a text with 2 decimals, or `floor(x + 0.5)`";
 
 /// What to write for names that Rust and other languages have: what they are used
@@ -103,7 +108,18 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("fn", &["io::stdin", "stdin", "input", "readline", "read_int", "gets"], INPUT),
     ("fn", &["io::read_to_string"], "write `stdin_read_all()`"),
     ("fn", &["thread::spawn"], "write `let t = spawn(|| { ... }); join(t);`"),
-    ("fn", &["thread::sleep", "sleep"], "write `sleep_ms(ms)`"),
+    ("fn", &["thread::sleep", "sleep", "asyncio::sleep", "time::sleep", "task::sleep", "setTimeout"], "write `sleep_ms(ms)`"),
+    ("fn", &["import", "__import__", "importlib::import_module"], "write `use python::numpy as np;` at the top of the file"),
+    ("fn", &["require"], "write `use node::fs;` or `use npm::lodash;` at the top of the file"),
+    ("fn", &["console", "JSON", "Math", "Promise", "Date", "globalThis", "BigInt", "JSON::parse", "JSON::stringify", "Promise::new"], GLOBAL),
+    ("fn", &["asyncio"], "write `use python::asyncio;` for that of Python; here `async { ... }` starts a task, and `t.await` waits for it"),
+    ("fn", &["async"], "write `async { ... }` for a task, or `async fn` for a function that starts one; a closure can wait as it is"),
+    ("fn", &["await"], "write `x.await`, after what it waits for"),
+    ("fn", &["tokio::spawn", "task::spawn", "asyncio::run", "asyncio::create_task", "runtime::block_on"], START),
+    ("fn", &["asyncio::gather", "task::join", "task::join_all", "task::gather", "futures::join", "Promise::all"], ALL),
+    ("fn", &["asyncio::wait_for", "time::timeout", "task::timeout"], "write `t.await_for(ms)`, which is `Maybe::No` when that is too short"),
+    ("fn", &["mpsc::channel", "asyncio::Queue", "task::channel", "Queue::new"], CHANNEL),
+    ("fn", &["Mutex::new", "RwLock::new", "Arc::new", "Rc::new", "RefCell::new", "Cell::new"], SHARED),
     ("fn", &["Instant::now", "SystemTime::now", "time"], "write `monotonic_ms()`"),
     ("fn", &["cmp::max"], "write `max(a, b)`"),
     ("fn", &["cmp::min"], "write `min(a, b)`"),
@@ -157,12 +173,18 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("Result", &["is_err"], "write `!std::result::is_ok(&r)`"),
     ("Result", &["map_err"], "write `std::result::map_err(r, f)`"),
     ("Result", &["unwrap", "expect", "unwrap_or", "unwrap_or_default", "map", "and_then"], MATCH_RESULT),
+    ("Channel", &["recv", "try_recv", "get", "pop", "shift", "next"], "write `receive()`, which is `Maybe::No` when the channel is closed"),
+    ("Channel", &["put", "push", "try_send"], "write `send(x)`"),
+    ("Task", &["join", "result", "wait", "get", "then"], "write `t.await`"),
+    ("Task", &["done", "is_finished"], "write `is_done()`"),
     ("number", &["to_string"], "write `int_to_str(n)`, or `float_to_str(x)` for a float"),
     ("number", &["round", "to_fixed", "toFixed"], ROUND),
     ("number", &["powi", "powf"], "write `pow(x, y)`"),
     ("number", &["wrapping_mul", "wrapping_add"], "a result that does not fit is an error; keep it small with a mask, as in `(h * 31) & 0xFFFFFFFF`"),
     ("use", &["collections::HashMap", "collections::BTreeMap"], "write `use std::map::Map;`"),
     ("use", &["collections::HashSet", "collections::BTreeSet"], "write `use std::set::Set;`"),
+    ("use", &["sync::mpsc", "mpsc::channel", "mpsc::Sender"], "write `use std::task::Channel;`"),
+    ("use", &["sync::Mutex", "sync::Arc", "rc::Rc", "cell::RefCell", "cell::Cell"], "write `use std::task::Shared;`"),
     ("macro", &["println", "print", "eprintln"], "write `println(a, b)` without the `!`, or `println(format(\"{} is {}\", [a, b]))` for `String`s in a text"),
     ("macro", &["format"], "write `format(\"{} is {}\", [a, b])` without the `!`, where `a` and `b` are `String`s"),
     ("macro", &["vec"], "write `std::vec::empty()` and `push` each element, or an array `[1, 2, 3]`"),
@@ -204,7 +226,23 @@ pub fn syntax(toks: &[Token], at: usize, msg: &str) -> Option<&'static str> {
         (&Tok::Eof, None)
     };
     let wants = |what: &str| msg.starts_with("expected") && msg[8..].trim_start().starts_with(what);
+    let first = at == 0 || toks[at - 1].span.line < toks[at].span.line;
     Some(match tok(0) {
+        Tok::Ident(w) if (w == "import" || w == "from") && first => {
+            "write `use python::numpy as np;` for a module of Python, and `use node::fs;` or `use npm::lodash;` for one of JavaScript"
+        }
+        Tok::Str(_) if *tok(1) == Tok::Extern => "leave out the name of the ABI: `extern fn f(x: i64) -> i64;` is a function of C",
+        Tok::Ident(w) if *tok(1) == Tok::Extern && matches!(w.as_str(), "javascript" | "JavaScript" | "node" | "typescript" | "ts") => "write `extern js fn`",
+        Tok::Ident(w) if *tok(1) == Tok::Extern && matches!(w.as_str(), "py" | "Python" | "python3") => "write `extern python fn`",
+        Tok::Ident(_) if *tok(1) == Tok::Extern => "code in a program can be `extern python`, `extern js` or `extern rust`",
+        Tok::Ident(w) if wants("`fn`") && matches!(w.as_str(), "def" | "function") => "write `fn`, as for a function of Krait: only what is between its braces is of the other language",
+        _ if word(1) == "await" => "write `x.await`, after what it waits for",
+        Tok::Colon | Tok::Pipe if *tok(2) == Tok::Pipe && word(3) == "async" => "a closure is not `async`, and can wait as it is: `|x: i64| -> i64 { sleep_ms(x); x }`",
+        _ if word(1) == "new" => "write `X.new(...)`, as in `js::Date.new(0)`",
+        Tok::Eq if *tok(1) == Tok::EqEq => "write `==`, which is `===` for objects of JavaScript",
+        Tok::Colon if wants("`]`") => "write `x[python::slice(1, 2)]` for an object of Python, and `x.slice(1, 2)` for a text or a `Vec`",
+        Tok::Ident(w) if w == "is" => "write `==`; `None` of Python is `()`",
+        Tok::Comma if *tok(2) == Tok::For => "a loop has one variable: write `for i in 0..len(v) { let x = v[i]; ... }`, or `for pair in d.items() { ... pair[0] ... }`",
         Tok::Ident(w) if w == "pub" || word(1) == "pub" => "leave out `pub`: other files can use everything",
         Tok::Ident(w) if w == "static" && wants("`fn`") => "write `const`",
         Tok::Ident(w) if w == "type" && wants("`fn`") => "there are no type aliases: write the type itself",
@@ -248,6 +286,11 @@ pub fn other_type(name: &str) -> &'static str {
         "float" | "double" => "; use `f64`",
         "string" => "; use `String`, or `str` for a borrowed one",
         "Self" => "; write the name of the type",
+        "PyObject" | "PyAny" => "; use `Py`",
+        "JsValue" | "any" => "; use `Js`",
+        "Promise" | "JoinHandle" | "Future" | "Coroutine" | "Awaitable" => "; use `Task` from `std::task`",
+        "Mutex" | "RwLock" | "Arc" | "Rc" | "RefCell" | "Cell" => "; use `Shared` from `std::task`",
+        "Sender" | "Receiver" | "Queue" => "; use `Channel` from `std::task`",
         _ => "",
     }
 }

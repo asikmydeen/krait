@@ -1,0 +1,3 @@
+9223372036854775808
+runtime error[E_RUNTIME_PYTHON] (python) in `main`: expected an int, found 9223372036854775808
+  --> tests/native_fail/python_overflow.kr:7:18

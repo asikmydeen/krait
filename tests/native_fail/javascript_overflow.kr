@@ -1,0 +1,9 @@
+// A number that is too large for the type that is asked for, and one with a fraction.
+extern js fn half(x: i64) -> i64 { return x / 2; }
+
+fn main() {
+    println(half(4));
+    let small: u8 = js::Math.max(1, 255);
+    println(small);
+    println(half(5));
+}

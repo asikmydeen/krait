@@ -1,0 +1,3 @@
+fn main() {
+    let d = new js::Date(0);
+}

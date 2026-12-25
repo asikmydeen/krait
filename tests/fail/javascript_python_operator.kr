@@ -1,0 +1,3 @@
+fn main() {
+    let x = python::int(1) + js::Number(1);
+}

@@ -13,18 +13,8 @@ use super::*;
 const SPLIT: (u32, u32) = (14, 48);
 
 /// Text the generated program needs once, before the types.
-pub(super) fn runtime(own_stack: bool) -> String {
-    let stack = if own_stack { "KRAIT_RUN_STACK" } else { "krait_main_stack()" };
-    let mut code = String::from(
-        "#define KRAIT_RUN_STACK ((size_t)256 << 20)\n\
-         static size_t krait_main_stack(void) {\n\
-         \x20   struct rlimit lim;\n\
-         \x20   if (getrlimit(RLIMIT_STACK, &lim) != 0 || lim.rlim_cur == RLIM_INFINITY || lim.rlim_cur > KRAIT_RUN_STACK) return KRAIT_RUN_STACK;\n\
-         \x20   size_t page = 65536, size = ((size_t)lim.rlim_cur + page - 1) / page * page;\n\
-         \x20   return size < ((size_t)1 << 20) ? (size_t)1 << 20 : size;\n\
-         }\n",
-    );
-    let _ = writeln!(code, "#define KR_WORKER_STACK {stack}\n#define KR_WORKER_START() krait_stack_guard(KR_WORKER_STACK)");
+pub(super) fn runtime() -> String {
+    let mut code = String::from("#define KR_WORKER_STACK KRAIT_THREAD_STACK\n#define KR_WORKER_START() KRAIT_THREAD_GUARD()\n");
     code.push_str(&crate::split::runtime());
     let _ = writeln!(code, "#define KRAIT_SPLIT {}", SPLIT.0);
     code.push_str(include_str!("../runtime/cpu/recurse.c"));

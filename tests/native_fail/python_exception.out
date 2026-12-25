@@ -1,0 +1,7 @@
+2
+Traceback (most recent call last):
+  File "tests/native_fail/python_exception.kr", line 6, in check
+    raise ValueError(f"{x} is too much")
+ValueError: 3 is too much
+runtime error[E_RUNTIME_PYTHON] (python) in `check`: ValueError: 3 is too much
+  --> tests/native_fail/python_exception.kr:4:15

@@ -1,0 +1,40 @@
+//! Functions of other languages.
+mod std;
+use std::vec::Vec;
+use std::task::Task;
+
+/// A database.
+extern type Db { clone: db_add, drop: db_free }
+
+/// Opens one.
+extern fn db_open(path: CStr) -> Db;
+
+extern python { import math }
+
+/// The mean.
+extern python fn mean(xs: &Vec<f64>) -> f64 = statistics.mean;
+
+/// Never less than 0.
+extern python fn root(x: f64) -> f64
+    requires { x >= 0.0 }
+    ensures { result >= 0.0 }
+{ return math.sqrt(x) }
+
+/// In a while.
+extern js async fn later(ms: i64) { await new Promise(r => setTimeout(r, ms)); }
+extern js fn camel(s: str) -> String = npm::lodash.camelCase;
+
+/// Twice.
+async fn double(n: i64) -> i64 { n * 2 }
+
+/// Gives a task that somebody else has started.
+fn started() -> Task<i64> { double(2) }
+
+struct Point { x: f64 }
+impl Point {
+    /// How far.
+    extern python fn length(&self) -> f64 { return self["x"] }
+    async fn moved(self, by: f64) -> Point { self }
+}
+/// An object.
+fn thing(o: Py, f: fn(Js) -> Py) -> Js { js::Math }

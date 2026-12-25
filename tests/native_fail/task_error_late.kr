@@ -1,0 +1,10 @@
+// An error after a wait, in a task that nobody awaits.
+mod std;
+
+fn main() {
+    let v = [1, 2, 3];
+    async { sleep_ms(2); println(v[arg_count() + 2]); };
+    println("goes on");
+    sleep_ms(1000);
+    println("not reached");
+}

@@ -1,0 +1,9 @@
+// `sys.exit` ends the program with its status, and what is printed is not lost.
+use python::atexit;
+
+fn main() {
+    atexit.register(python::print, "at the end");
+    println("before");
+    python::sys::exit(2);
+    println("not reached");
+}

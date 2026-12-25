@@ -1,0 +1,130 @@
+// `extern type`: handles of a C library that Krait frees, once, when nobody has them any more.
+// cc-flags: tests/native/extern_type.c
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::task::Shared;
+use std::vec::Vec;
+
+extern type Box { drop: box_free }
+extern type Counted { clone: shared_add, drop: shared_drop }
+
+extern fn box_new() -> Box;
+extern fn box_none() -> Box;
+extern fn box_open(out: &mut Box, ok: i32) -> i32;
+extern fn box_id(b: &Box) -> i64;
+extern fn box_swap(a: &mut Box, b: &mut Box);
+extern fn shared_new() -> Counted;
+extern fn shared_owners(c: &Counted) -> i64;
+extern fn things_alive() -> i64;
+
+struct Session { name: String, handle: Box, spare: Maybe<Box> }
+enum Slot { Free, Used(Box), Two(Box, Box) }
+
+impl Box {
+    fn id(&self) -> i64 { box_id(self) }
+    fn give(self) -> Box { println("giving", self.id()); self }
+}
+
+fn open(ok: bool) -> Result<Box, String> {
+    let mut b = null_ptr() as Box;
+    if box_open(&mut b, if ok { 1 } else { 0 }) == 0 { return Result::Err(str_from("cannot open")); }
+    Result::Ok(b)
+}
+
+fn look(b: &Box) -> i64 { b.id() * 10 }
+fn take(b: Box) { println("took", b.id()); }
+fn early(stop: bool) -> i64 {
+    let a = box_new();
+    if stop { return a.id(); }
+    let b = box_new();
+    a.id() + b.id()
+}
+
+fn twice(b: Box) -> (Box, i64) { let n = b.id(); (b, n) }
+
+fn main() {
+    // At the end of the block, the last one first.
+    {
+        let a = box_new();
+        let b = box_new();
+        println(a.id(), look(&b));
+    }
+    // Moved into a function, out of one, and through a method.
+    take(box_new());
+    let c = twice(box_new());
+    println(c.1, c.0.id());
+    println(box_new().give().id());
+    println(early(true), early(false));
+
+    // A new value takes the place of the old one.
+    let mut d = box_new();
+    println("replace");
+    d = box_new();
+    println("replaced by", d.id());
+
+    // NULL is nothing to free.
+    let none = box_none();
+    println(none.id(), ptr_is_null(none as Ptr));
+    match open(true) { Result::Ok(b) => println("open", b.id()), Result::Err(e) => println(e) }
+    match open(false) { Result::Ok(b) => println("open", b.id()), Result::Err(e) => println(e) }
+    let mut e = box_new();
+    box_swap(&mut d, &mut e);
+    println("swapped", d.id(), e.id());
+
+    // In structs, enums, tuples, vectors, maps and closures.
+    {
+        let s = Session { name: str_from("s"), handle: box_new(), spare: Maybe::Yes(box_new()) };
+        println(s.name, s.handle.id());
+    }
+    for slot in [Slot::Free, Slot::Used(box_new()), Slot::Two(box_new(), box_new())] {
+        match slot { Slot::Free => println("free slot"), Slot::Used(b) => println("used", b.id()), Slot::Two(a, b) => println("two", a.id(), b.id()) }
+    }
+    {
+        let mut v: Vec<Box> = Vec::new();
+        for i in 0..4 { v.push(box_new()); }
+        let last = v.pop();
+        println("in a vector", v[0].id(), look(&v[1]), last.id());
+        v[1] = last;
+        println("put", v[1].id());
+        v.remove(1);
+        println("removed");
+        v.push(box_new());
+        v.clear();
+        println("cleared");
+    }
+    {
+        let mut m: Map<String, Box> = Map::new();
+        m.insert("a", box_new());
+        m.insert("b", box_new());
+        m.insert("b", box_new());
+        println("in a map", m.get("b").id(), m.len());
+        m.remove("b");
+        println("one left");
+        m.remove("a");
+        println("removed");
+    }
+    {
+        let b = box_new();
+        let id = || -> i64 { b.id() };
+        println("in a closure", id());
+    }
+    let t = async { let b = box_new(); sleep_ms(1); b.id() };
+    println("in a task", t.await);
+
+    // One that counts its owners is copied with `clone`, and by whoever reads it from a place.
+    let x = shared_new();
+    {
+        let y = x.clone();
+        println("owners", shared_owners(&x), shared_owners(&y));
+        let mut v: Vec<Counted> = Vec::new();
+        v.push(y);
+        v.push(v[0]);
+        println("owners", shared_owners(&x));
+        let kept = Shared::new(v[1]);
+        println("owners", shared_owners(&kept.get()) >= 4);
+    }
+    println("owners", shared_owners(&x));
+    println("alive", things_alive());
+}

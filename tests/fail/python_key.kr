@@ -1,0 +1,6 @@
+mod std;
+use std::map::Map;
+fn main() {
+    let mut m: Map<Py, i64> = Map::new();
+    m.insert(python::int(1), 1);
+}

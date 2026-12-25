@@ -1,0 +1,3 @@
+3
+runtime error[E_RUNTIME_BOUNDS] (bounds) in `main`: index 3 out of bounds for array of length 3
+  --> tests/native_fail/javascript_callback.kr:7:37

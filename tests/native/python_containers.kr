@@ -1,0 +1,161 @@
+// Lists, dicts, sets, tuples and memory that Python shows, as values of Krait and back.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::result::Result;
+use std::set::Set;
+use std::vec::Vec;
+use python::builtins as py;
+use python::collections;
+
+struct Row { id: i64, cells: Vec<f64> }
+
+extern python {
+    import array as arrays
+
+    class Index:
+        def __init__(self, n): self.n = n
+        def __index__(self): return self.n
+
+    def odd_numbers():
+        yield from (1, 3, 5)
+}
+
+extern python fn kinds(x: Vec<Row>) -> String { return repr(x) }
+extern python fn rows(n: i64) -> Vec<Row> { return [{"id": i, "cells": [i / 2] * i} for i in range(n)] }
+extern python fn same_nested(x: Vec<Vec<Maybe<String>>>) -> Vec<Vec<Maybe<String>>> { return x }
+extern python fn same_map(x: Map<String, Vec<i64>>) -> Map<String, Vec<i64>> { assert type(x) is dict; return x }
+extern python fn same_table(x: Map<(i64, bool), String>) -> Map<(i64, bool), String> { return x }
+extern python fn same_set(x: Set<String>) -> Set<String> { assert type(x) is set; return x }
+extern python fn same_array(x: [i64; 3]) -> [i64; 3] { assert type(x) is list; return x }
+extern python fn same_grid(x: [[u8; 2]; 2]) -> [[u8; 2]; 2] { return x }
+extern python fn same_tuple(x: (i64, String, (f64, bool))) -> (i64, String, (f64, bool)) { assert type(x) is tuple; return x }
+extern python fn odd() -> Vec<i64> { return odd_numbers() }
+extern python fn indexes() -> Vec<i64> { return [Index(4), True, 5] }
+extern python fn empty_list() -> Vec<String> { return [] }
+extern python fn numbers(kind: str, xs: Vec<i64>) -> Py { return arrays.array(kind, xs) }
+extern python fn double(xs: &mut Vec<f64>) {
+    for i in range(len(xs)): xs[i] *= 2
+}
+extern python fn fill(xs: &mut Vec<u8>, by: u8) { xs[:] = bytes([by]) * len(xs) }
+extern python fn about(xs: &Vec<i32>) -> String { return f"{xs.format} {xs.itemsize} {xs.shape} {xs.readonly} {list(xs)}" }
+extern python fn write_to(xs: &Vec<i64>) -> String {
+    try: xs[0] = 1
+    except TypeError as e: return str(e)
+    return "written"
+}
+extern python fn big_map(n: i64) -> Map<i64, i64> { return {i: i * i for i in range(n)} }
+
+fn list(from: i64, to: i64) -> Vec<i64> {
+    let mut v = Vec::new();
+    for i in from..to { v.push(i); }
+    v
+}
+
+fn main() {
+    println(kinds(rows(4)), rows(0).len());
+    let made = rows(300);
+    println(made.len(), made[299].cells.len(), made[299].cells[0]);
+
+    let mut inner = Vec::new();
+    inner.push(Maybe::Yes(str_from("x")));
+    inner.push(Maybe::No);
+    let mut outer = Vec::new();
+    outer.push(inner);
+    outer.push(Vec::new());
+    let nested = same_nested(outer);
+    println(nested.len(), nested[0].len(), nested[1].len(), std::result::is_yes(&nested[0][0]), std::result::is_yes(&nested[0][1]));
+
+    let mut m: Map<String, Vec<i64>> = Map::new();
+    println(same_map(m.clone()).len());
+    for i in 0..20 { m.insert(format("k{}", [int_to_str(i)]), list(0, i)); }
+    let mut n = same_map(m);
+    println(n.len(), n.get("k19").len(), n.get("k0").len(), n.contains("k20"));
+    n.insert("k20", list(0, 2));
+    n.remove("k3");
+    println(n.len(), n.contains("k3"), n.get("k20").len(), n.keys().len());
+    let mut table: Map<(i64, bool), String> = Map::new();
+    table.insert((1, true), str_from("a"));
+    table.insert((1, false), str_from("b"));
+    println(same_table(table).get((1, false)));
+    let squares = big_map(1000);
+    println(squares.len(), squares.get(999), squares.contains(1000));
+
+    let mut words: Set<String> = Set::new();
+    println(same_set(words.clone()).len());
+    words.insert("a");
+    words.insert("");
+    println(same_set(words).contains(""));
+    // Equal ones count once, also out of a list.
+    let once: Set<i64> = py.list([3, 1, 3, 1, 2]);
+    println(once.len(), once.contains(2));
+    let mut fewer = once;
+    fewer.remove(3);
+    println(fewer.len(), fewer.contains(3));
+    // Keys that differ in Python and not here: the last one stays, as with `insert`.
+    let mixed: Map<String, i64> = py.eval("{'a': 1, b'a': 2, 'b': 3}");
+    println(mixed.len(), mixed.get("a"), mixed.get("b"));
+
+    let array = same_array([1, -2, 3]);
+    println(array[0], array[1], array[2]);
+    println(same_grid([[1, 2], [3, 255]])[1][1]);
+    let tuple = same_tuple((5, str_from("five"), (0.5, true)));
+    let last = tuple.2;
+    println(tuple.0, tuple.1, last.0, last.1);
+
+    // Anything that can be gone through is a list.
+    println(odd().len(), indexes()[0], indexes()[1], empty_list().len());
+    let from_range: Vec<u8> = py.range(250, 256);
+    let from_set: Vec<i64> = py.sorted(py.set([2, 1, 2]));
+    let from_deque: Vec<String> = collections.deque(("a", "b"));
+    let from_keys: Vec<String> = py.dict(x = 1, y = 2).keys();
+    let from_map: Vec<i64> = py.map(|x: i64| -> i64 { x * x }, [1, 2, 3]);
+    println(from_range[5], from_set.len(), from_deque.join("+"), from_keys.join("+"), from_map[2]);
+    let pairs: Vec<(String, i64)> = py.dict(x = 1, y = 2).items();
+    println(pairs.len(), pairs[1].0, pairs[1].1);
+    let counted: Map<String, i64> = collections.Counter("hello");
+    println(counted.get("l"), counted.len());
+
+    // Memory that holds numbers of another type is converted, and checked.
+    for kind in ["b", "h", "i", "q", "f", "d"] {
+        let xs: Vec<f64> = numbers(kind, list(-3, 3));
+        print(kind, xs.len(), xs[0], "");
+    }
+    println();
+    for kind in ["b", "B", "h", "H", "i", "I", "q", "Q"] {
+        let xs: Vec<i8> = numbers(kind, list(0, 20));
+        let ys: Vec<u64> = numbers(kind, list(0, 20));
+        print(kind, xs[19], ys[19], "");
+    }
+    println();
+    let sliced: Vec<i64> = py.memoryview(numbers("i", list(0, 10)))[py.slice(1, 9, 3)];
+    println(sliced.len(), sliced[0], sliced[1], sliced[2]);
+    let grid: Vec<Vec<i64>> = py.memoryview(numbers("b", list(0, 6))).cast("b", shape = [2, 3]).tolist();
+    println(grid.len(), grid[1][2]);
+    let of_bytes: Vec<u8> = py.bytes([1, 2, 255]);
+    println(of_bytes.len(), of_bytes[2]);
+    let none: Vec<f64> = numbers("d", Vec::new());
+    println(none.len());
+
+    // Lent numbers are the ones of the program, without a copy.
+    let mut xs: Vec<f64> = Vec::new();
+    for x in [0.5, 1.5, -2.0] { xs.push(x); }
+    let before = xs.clone();
+    double(&mut xs);
+    println(xs[0], xs[1], xs[2], before[1]);
+    let mut raw: Vec<u8> = Vec::new();
+    fill(&mut raw, 7);
+    for i in 0..5 { raw.push(0); }
+    fill(&mut raw, 200);
+    println(raw.len(), raw[4]);
+    let mut small: Vec<i32> = Vec::new();
+    println(about(&small));
+    for i in 0..3 { small.push((i - 1) as i32); }
+    println(about(&small));
+    println(write_to(&list(0, 3)));
+    let kept = py.memoryview(&list(5, 8));
+    println(kept[2], kept.tolist());
+    let shared = list(0, 4);
+    let total: i64 = py.sum(&shared);
+    println(total, len(shared), python::repr(shared), python::repr(made[2].cells));
+}

@@ -1,0 +1,14 @@
+// A thread that runs out of stack says so, like the program itself.
+mod std;
+
+fn deep(n: i64) -> i64 {
+    if n == 0 { return 0; }
+    let r = deep(n - 1);
+    if r > 5 { return 1; }
+    r + 1
+}
+
+fn main() {
+    let t = spawn(|| { println(deep(1000000000)); });
+    join(t);
+}

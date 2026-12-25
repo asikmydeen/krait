@@ -1,0 +1,56 @@
+// A thread, and each thread of a loop that `--parallel` spreads, has as much stack as the program
+// itself. What such a loop reads is not copied to the stack of a task for each of them.
+mod std;
+
+struct Table { rows: [i64; 4000], shift: i64 }
+
+fn deep(n: i64) -> i64 {
+    if n == 0 { return 0; }
+    let r = deep(n - 1);
+    if r > 5 { return 1; }
+    r + 1
+}
+
+fn sum_of_array(n: i64) -> i64 {
+    let mut v = [0; 4000];
+    for i in 0..n { v[i] = i * i % 1000; }
+    let mut sum = 0;
+    for i in 0..n { sum += v[i]; }
+    sum
+}
+
+fn sum_of_struct(n: i64) -> i64 {
+    let t = Table { rows: [3; 4000], shift: 2 };
+    let pair = ([1; 4000], 5);
+    let mut sum = 0;
+    for i in 0..n { sum += t.rows[i] * t.shift + pair.0[i] * pair.1; }
+    sum
+}
+
+fn wide(n: i64) -> i64 {
+    let mut v = [1; 100000];
+    v[5] = 7;
+    let mut sum = 0;
+    for i in 0..n { sum += v[i]; }
+    sum
+}
+
+fn wide_inside(k: i64) -> i64 {
+    let mut v = [1; 100000];
+    v[k % 100000] = 7;
+    let mut sum = 0;
+    let mut i = 0;
+    while i < 10 { sum += v[(i * k) % 100000]; i += 1; }
+    sum
+}
+
+fn main() {
+    println(sum_of_array(1003), sum_of_struct(4000), wide(100000));
+    let t = async { (sum_of_array(1003), sum_of_struct(4000)) };
+    println(t.await);
+    let mut sum = 0;
+    for i in 0..200 { sum += wide_inside(i); }
+    println(sum);
+    let s = spawn(|| { println(deep(15000), wide(1000)); });
+    join(s);
+}

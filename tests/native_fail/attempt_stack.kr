@@ -1,0 +1,10 @@
+// `attempt` cannot go on after the stack is full.
+mod std;
+use std::task::attempt;
+
+fn deep(n: i64) -> i64 { 1 + deep(n + 1) }
+
+fn main() {
+    let r = attempt(|| -> i64 { deep(0) });
+    println(std::result::is_ok(&r));
+}

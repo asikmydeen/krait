@@ -1,0 +1,4 @@
+mod std;
+fn main() {
+    let f = async |x: i64| -> i64 { x };
+}

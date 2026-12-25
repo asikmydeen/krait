@@ -1,0 +1,4 @@
+fn main() {
+    let x: str = python::str(1);
+    let y = python::str(1) as str;
+}

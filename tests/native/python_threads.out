@@ -1,0 +1,6 @@
+501500 1501500 1999000 true
+8
+90
+1999000
+RuntimeError: a function of Krait can only be called on the thread that made it
+True

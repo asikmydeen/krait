@@ -1,0 +1,100 @@
+// Tasks next to threads and loops that `--parallel` spreads over them. Each thread has tasks
+// of its own, and a task stays on the thread that started it.
+mod std;
+use std::result::Maybe;
+use std::result::Result;
+use std::task::Channel;
+use std::task::Shared;
+use std::task::attempt;
+use std::vec::Vec;
+
+fn square(n: i64) -> i64 { n * n }
+
+fn sum_of_squares(n: i64) -> i64 {
+    let mut v = [0; 4000];
+    for i in 0..n { v[i] = square(i) % 1000; }
+    let mut sum = 0;
+    for i in 0..n { sum += v[i]; }
+    sum
+}
+
+/// With `decreases` in a function that a task calls.
+fn fib(n: i64) -> i64
+    requires { n >= 0 && n < 40 }
+    decreases { n }
+{
+    if n < 2 { return n; }
+    fib(n - 1) + fib(n - 2)
+}
+
+async fn busy(n: i64) -> i64 {
+    let mut total = 0;
+    for i in 0..n {
+        total += sum_of_squares(1000 + i);
+        std::task::pause();
+    }
+    total
+}
+
+fn in_thread(seed: i64) -> i64 {
+    let count = Shared::new(seed);
+    let queue: Channel<i64> = Channel::new(50);
+    for i in 0..50 {
+        let count = count.clone();
+        let queue = queue.clone();
+        async { sleep_ms(0); count.set(count.get() + i); queue.send(i); };
+    }
+    let t = async { fib(15) };
+    let mut sum = t.await;
+    for i in 0..50 {
+        match queue.receive() { Maybe::Yes(x) => { sum += x; } Maybe::No => println("closed") }
+    }
+    count.get() + sum
+}
+
+fn main() {
+    let mut a = 0;
+    let mut b = 0;
+    let mut c = 0;
+    {
+        let x = &mut a;
+        let y = &mut b;
+        let one = spawn(|| { x = in_thread(1); });
+        let two = spawn(|| { y = in_thread(1000); });
+        let z = async { in_thread(5) };
+        join(one);
+        join(two);
+        c = z.await;
+    }
+    println(a, b, c);
+
+    let first = busy(3);
+    let second = busy(4);
+    println(first.await, second.await, sum_of_squares(4000));
+
+    // A thread inside of a task, and an `attempt` around both.
+    let r = attempt(|| -> i64 {
+        let t = async {
+            let mut n = 0;
+            { let m = &mut n; let s = spawn(|| { m = fib(20); }); join(s); }
+            n
+        };
+        t.await
+    });
+    match r { Result::Ok(n) => println(n), Result::Err(e) => println(e) }
+    let bad = attempt(|| -> i64 { let t = async { fib(arg_count() + 40) }; t.await });
+    println(std::result::is_ok(&bad));
+
+    // Threads that come and go, each with stacks for its tasks.
+    let mut total = 0;
+    for i in 0..30 {
+        let mut n = 0;
+        {
+            let m = &mut n;
+            let t = spawn(|| { let a = async { fib(10) }; let b = async { i }; m = a.await + b.await; });
+            join(t);
+        }
+        total += n;
+    }
+    println(total);
+}
