@@ -226,6 +226,29 @@ impl Parser {
         ParseError { span: self.peek_span(), msg: msg.to_string() }
     }
 
+    /// `<K, V = i64>` after the name of a struct or enum: the names, and the types given
+    /// for the last of them.
+    fn parse_type_params(&mut self) -> PResult<(Vec<String>, Vec<Type>)> {
+        let (mut names, mut defaults) = (Vec::new(), Vec::new());
+        if !self.eat(&Tok::Lt) {
+            return Ok((names, defaults));
+        }
+        while !self.at(&Tok::Gt) && !self.at(&Tok::Eof) {
+            let (name, span) = self.expect_ident()?;
+            if self.eat(&Tok::Eq) {
+                defaults.push(self.parse_type()?);
+            } else if !defaults.is_empty() {
+                return Err(ParseError { span, msg: format!("`{}` needs a default as well, because one before it has one", name) });
+            }
+            names.push(name);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::Gt)?;
+        Ok((names, defaults))
+    }
+
     fn parse_struct(&mut self) -> PResult<StructDecl> {
         let span = self.expect(Tok::Struct)?.span;
         self.parse_struct_after_keyword_at(false, span)
@@ -238,17 +261,7 @@ impl Parser {
 
     fn parse_struct_after_keyword_at(&mut self, is_extern: bool, span: Span) -> PResult<StructDecl> {
         let (name, _) = self.expect_ident()?;
-        let mut type_params = Vec::new();
-        if self.eat(&Tok::Lt) {
-            while !self.at(&Tok::Gt) && !self.at(&Tok::Eof) {
-                let (tp, _) = self.expect_ident()?;
-                type_params.push(tp);
-                if !self.eat(&Tok::Comma) {
-                    break;
-                }
-            }
-            self.expect(Tok::Gt)?;
-        }
+        let (type_params, defaults) = self.parse_type_params()?;
         let outer = std::mem::replace(&mut self.type_params, type_params.clone());
         self.expect(Tok::LBrace)?;
         let mut fields = Vec::new();
@@ -267,7 +280,7 @@ impl Parser {
         }
         self.expect(Tok::RBrace)?;
         self.type_params = outer;
-        Ok(StructDecl { name, doc: std::mem::take(&mut self.pending_docs), is_extern, type_params, fields, span })
+        Ok(StructDecl { name, doc: std::mem::take(&mut self.pending_docs), is_extern, type_params, defaults, fields, span })
     }
 
     fn parse_trait(&mut self) -> PResult<Item> {
@@ -379,17 +392,7 @@ impl Parser {
     fn parse_enum(&mut self) -> PResult<EnumDecl> {
         let span = self.expect(Tok::Enum)?.span;
         let (name, _) = self.expect_ident()?;
-        let mut type_params = Vec::new();
-        if self.eat(&Tok::Lt) {
-            while !self.at(&Tok::Gt) && !self.at(&Tok::Eof) {
-                let (tp, _) = self.expect_ident()?;
-                type_params.push(tp);
-                if !self.eat(&Tok::Comma) {
-                    break;
-                }
-            }
-            self.expect(Tok::Gt)?;
-        }
+        let (type_params, defaults) = self.parse_type_params()?;
         let outer = std::mem::replace(&mut self.type_params, type_params.clone());
         self.expect(Tok::LBrace)?;
         let mut variants = Vec::new();
@@ -416,7 +419,7 @@ impl Parser {
         }
         self.expect(Tok::RBrace)?;
         self.type_params = outer;
-        Ok(EnumDecl { name, doc: std::mem::take(&mut self.pending_docs), type_params, variants, span })
+        Ok(EnumDecl { name, doc: std::mem::take(&mut self.pending_docs), type_params, defaults, variants, span })
     }
 
     fn parse_fn(&mut self) -> PResult<FnDecl> {
@@ -749,9 +752,7 @@ impl Parser {
     /// the returned value - also through the branches of a final `if`/`match`.
     fn parse_body(&mut self, ret: &Type) -> PResult<Block> {
         let outer = std::mem::take(&mut self.tails);
-        let in_header = std::mem::replace(&mut self.no_struct_lit, false);
-        let body = self.parse_block();
-        self.no_struct_lit = in_header;
+        let body = self.in_brackets(Self::parse_block);
         let mut tails = std::mem::replace(&mut self.tails, outer);
         let mut body = body?;
         return_tail(&mut body, *ret != Type::Unit, &mut tails);
@@ -1129,25 +1130,39 @@ impl Parser {
         }
     }
 
+    /// Parses something in brackets, where `{` cannot open the body that a header waits for.
+    fn in_brackets<T>(&mut self, parse: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        let in_header = std::mem::replace(&mut self.no_struct_lit, false);
+        let r = parse(self);
+        self.no_struct_lit = in_header;
+        r
+    }
+
+    /// `(a, b)` after what is called.
+    fn parse_args(&mut self) -> PResult<Vec<Expr>> {
+        self.expect(Tok::LParen)?;
+        let mut args = Vec::new();
+        while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+            args.push(self.in_brackets(Self::parse_expr)?);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RParen)?;
+        Ok(args)
+    }
+
     fn parse_postfix(&mut self) -> PResult<Expr> {
         let mut e = self.parse_primary()?;
         loop {
             let span = self.peek_span();
             match self.peek() {
                 Tok::LParen => {
-                    self.bump();
                     let name = match &e.kind {
                         ExprKind::Var(n) => Some(n.clone()),
                         _ => None,
                     };
-                    let mut args = Vec::new();
-                    while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
-                        args.push(self.parse_expr()?);
-                        if !self.eat(&Tok::Comma) {
-                            break;
-                        }
-                    }
-                    self.expect(Tok::RParen)?;
+                    let args = self.parse_args()?;
                     e = Expr {
                         kind: match name {
                             Some(n) => ExprKind::Call(n, args),
@@ -1158,7 +1173,7 @@ impl Parser {
                 }
                 Tok::LBracket => {
                     self.bump();
-                    let idx = self.parse_expr()?;
+                    let idx = self.in_brackets(Self::parse_expr)?;
                     self.expect(Tok::RBracket)?;
                     e = Expr { kind: ExprKind::Index(Box::new(e), Box::new(idx)), span };
                 }
@@ -1175,15 +1190,7 @@ impl Parser {
                         return Err(self.turbofish());
                     }
                     if self.at(&Tok::LParen) {
-                        self.bump();
-                        let mut args = Vec::new();
-                        while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
-                            args.push(self.parse_expr()?);
-                            if !self.eat(&Tok::Comma) {
-                                break;
-                            }
-                        }
-                        self.expect(Tok::RParen)?;
+                        let args = self.parse_args()?;
                         e = Expr { kind: ExprKind::MethodCall(Box::new(e), name, args), span };
                     } else {
                         e = Expr { kind: ExprKind::Field(Box::new(e), name), span };
@@ -1318,9 +1325,7 @@ impl Parser {
     fn parse_value(&mut self) -> PResult<Expr> {
         let span = self.peek_span();
         let outer = std::mem::take(&mut self.tails);
-        let in_header = std::mem::replace(&mut self.no_struct_lit, false);
-        let stmt = self.parse_stmt();
-        self.no_struct_lit = in_header;
+        let stmt = self.in_brackets(Self::parse_stmt);
         let mut tails = std::mem::replace(&mut self.tails, outer);
         let mut block = match stmt? {
             Stmt { kind: StmtKind::Block(b), .. } => b,
@@ -1386,15 +1391,7 @@ impl Parser {
                     }
                 }
                 if !type_args.is_empty() && self.at(&Tok::LParen) {
-                    self.bump();
-                    let mut args = Vec::new();
-                    while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
-                        args.push(self.parse_expr()?);
-                        if !self.eat(&Tok::Comma) {
-                            break;
-                        }
-                    }
-                    self.expect(Tok::RParen)?;
+                    let args = self.parse_args()?;
                     return Ok(Expr { kind: ExprKind::GenericCall(name, type_args, args), span });
                 }
                 // Struct literal? `Name { field: expr, ... }`.
@@ -1437,14 +1434,11 @@ impl Parser {
                 if self.eat(&Tok::RParen) {
                     return Ok(Expr { kind: ExprKind::TupleLit(Vec::new()), span });
                 }
-                let saved = std::mem::replace(&mut self.no_struct_lit, false);
-                let first = self.parse_expr();
-                self.no_struct_lit = saved;
-                let first = first?;
+                let first = self.in_brackets(Self::parse_expr)?;
                 if self.eat(&Tok::Comma) {
                     let mut items = vec![first];
                     while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
-                        items.push(self.parse_expr()?);
+                        items.push(self.in_brackets(Self::parse_expr)?);
                         if !self.eat(&Tok::Comma) {
                             break;
                         }
@@ -1482,7 +1476,7 @@ impl Parser {
                 if self.eat(&Tok::RBracket) {
                     return Ok(Expr { kind: ExprKind::ArrayLit(Vec::new()), span });
                 }
-                let first = self.parse_expr()?;
+                let first = self.in_brackets(Self::parse_expr)?;
                 if self.eat(&Tok::Semi) {
                     let n = match self.bump().tok {
                         Tok::Int(n) if n >= 0 => n as usize,
@@ -1501,7 +1495,7 @@ impl Parser {
                     if self.at(&Tok::RBracket) {
                         break;
                     }
-                    elems.push(self.parse_expr()?);
+                    elems.push(self.in_brackets(Self::parse_expr)?);
                 }
                 self.expect(Tok::RBracket)?;
                 Ok(Expr { kind: ExprKind::ArrayLit(elems), span })

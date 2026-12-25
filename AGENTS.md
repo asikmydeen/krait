@@ -169,6 +169,7 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
   for a `String`. `println` takes values, not a template.
 - In `std`, constructors are free functions (`std::vec::new(capacity, sample)`), paths are written
   in full (`std::vec::Vec<String>`), and misuse traps; `try_get` and `try_pop` return a `Maybe`.
+  What a generic method only reads is a `Lent<K>`: a `str` when `K` is `String`.
 
 **Docs and commits**
 
@@ -226,7 +227,7 @@ cargo test --release --locked    # 11 unit tests: intervals, linear prover, kern
 ```
 
 - CI runs all three on Linux and macOS, and also `tests/sanitize_check.sh` (Linux),
-  `tests/leak_check.sh` (macOS), `formal/` and 13 random tests with new seeds. Windows gets a
+  `tests/leak_check.sh` (macOS), `formal/` and 14 random tests with new seeds. Windows gets a
   `cargo check --target x86_64-pc-windows-msvc`, which works on every system.
 - `tests/run.sh` has no filter. It prints `FAIL (...)` lines, then what this machine cannot test,
   then `N/M tests passed`. Work with single cases, and run it once at the end. Start it as
@@ -282,4 +283,4 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | README, `skills/`, `docs/guide/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks, follows the topics `ffi` and `lib`, and checks how long the guide is. SPEC and the docs not in its list `DOCS` are not checked |
 
 Random tests take `--runs N --seed S`. Exceptions: `$K N S` for `assert_fuzz.py`, `recursion/fuzz.py`
-and `gpu/fuzz.py`, `N S` for `tree_model.py` and `text_model.py`, `N` for `map_model.py`.
+and `gpu/fuzz.py`, `N S` for `tree_model.py`, `text_model.py` and `map_model.py`.

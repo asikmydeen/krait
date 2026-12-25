@@ -53,11 +53,7 @@ pub fn render(file: &str, program: &Program) -> String {
     if !structs.is_empty() {
         out.push_str("## Structs\n\n");
         for s in structs {
-            let generics = if s.type_params.is_empty() {
-                String::new()
-            } else {
-                format!("<{}>", s.type_params.join(", "))
-            };
+            let generics = shown_params(&s.type_params, &s.defaults, Type::to_string);
             let kind = if s.is_extern { "extern struct" } else { "struct" };
             out.push_str(&format!("### `{} {}{}`\n\n", kind, s.name, generics));
             docs(&s.doc, &mut out);
@@ -71,11 +67,7 @@ pub fn render(file: &str, program: &Program) -> String {
     if !enums.is_empty() {
         out.push_str("## Enums\n\n");
         for e in enums {
-            let generics = if e.type_params.is_empty() {
-                String::new()
-            } else {
-                format!("<{}>", e.type_params.join(", "))
-            };
+            let generics = shown_params(&e.type_params, &e.defaults, Type::to_string);
             out.push_str(&format!("### `enum {}{}`\n\n", e.name, generics));
             docs(&e.doc, &mut out);
             let variants: Vec<String> = e

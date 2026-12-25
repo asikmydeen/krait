@@ -1,0 +1,11 @@
+// Two floats that look alike can differ, so there is no key with one in it.
+mod std;
+use std::map::Map;
+
+struct Shape { sides: i64, size: f64 }
+
+fn main() {
+    let mut m = Map::new();
+    m.insert(&Shape { sides: 3, size: 1.5 }, 1);
+    println(m.len());
+}

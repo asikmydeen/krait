@@ -1,50 +1,61 @@
 # Map
 
-A map from text to `i64`, in order of insertion. There is no other key or value type.
+`Map<K, V>` from keys to values, in order of insertion. The first uses decide the types.
 
 ```krait
 mod std;
+use std::map::Map;
+use std::result::Maybe;
 use std::vec::Vec;
 
-struct Person { name: String, age: i64 }
+struct Point { x: i64, y: i64 }
+
+fn count(words: &Map<String, i64>, word: str) -> i64 { words.get(word) }
 
 fn main() {
-    let mut counts = std::map::new();
+    let mut words = Map::new();
     for word in "b a b".split(" ") {
-        counts.insert(word, counts.get(word) + 1);      // `get` of a new key is 0
+        words.insert(word, words.get(word) + 1);        // `get` of a new number is 0
     }
-    let mut keys = counts.keys();                       // a Vec<String>
+    let mut keys = words.keys();
     keys.sort();
-    for key in keys { println(key, counts.get(key)); }
-    for i in 0..counts.len() {                          // in order of insertion
-        println(counts.key_at(i), counts.value_at(i));
+    for key in keys { println(key, count(&words, key)); }
+    for i in 0..words.len() {                           // in order of insertion
+        println(words.key_at(i), words.value_at(i));
     }
 
-    // Other values: keep them in a `Vec`, and their positions in the map.
-    let mut people = Vec::new();
-    let mut place = std::map::new();
-    place.insert("ada", people.len());
-    people.push(Person { name: str_from("ada"), age: 36 });
-    if place.contains("ada") { println(people[place.get("ada")].age); }
+    // Groups: change the value, and put it back.
+    let mut groups = Map::new();
+    for word in "one two three".split(" ") {
+        let n = word.len();
+        let mut group = groups.get_or(n, Vec::new());
+        group.push(word);
+        groups.insert(n, group);
+    }
+    println(groups.get(3).join(","));
 
-    // Other keys: as text.
-    let mut seen = std::map::new();
-    let (x, y) = (3, -4);
-    seen.insert(format("{},{}", [int_to_str(x), int_to_str(y)]), 1);
-    println(seen.contains("3,-4"));
+    // A struct or an enum as a key is lent with `&`.
+    let mut names = Map::new();
+    names.insert(&Point { x: 1, y: 2 }, str_from("home"));
+    match names.try_get(&Point { x: 2, y: 2 }) {
+        Maybe::Yes(name) => println(name),
+        Maybe::No => println("nothing there"),
+    }
 }
 ```
 
-    std::map::new() -> Map          `use std::map::Map;` for the type: `m: &mut Map`
-    insert(key: str, value: i64)    new, or in place of the old value
-    get(key: str) -> i64            0 when it is not there: ask `contains`
-    contains(key: str) -> bool
-    remove(key: str) -> bool        whether it was there; takes time for a large map
-    len() -> i64
-    key_at(i: i64) -> String        value_at(i: i64) -> i64
-    keys() -> Vec<String>           values() -> Vec<i64>, copies
+    Map::new()                    also `std::map::new()`
+    insert(key, value: V)         new, or in place of the old value
+    get(key) -> V                 0 for a missing number, else a missing key stops
+    get_or(key, other: V) -> V    try_get(key) -> Maybe<V>
+    contains(key) -> bool         len() -> i64
+    remove(key) -> bool           whether it was there; takes time for a large map
+    key_at(i: i64) -> K           value_at(i: i64) -> V
+    keys() -> Vec<K>              values() -> Vec<V>, copies
+    find(key) -> i64              its position or -1: `m.values[i].push(x)`
 
-- A key can be a literal, a `str` or a `String`, which stays yours.
+- Keys: whole numbers, `bool`, text, and tuples, arrays, structs and enums of these. No floats.
+- A key that is text can be a literal, a `str` or a `String`, which stays yours. The map copies it.
+- As the type of a parameter: `m: &mut Map<String, i64>`. `Map` alone means the same.
 - By value, largest first: sort numbers that hold the value and the position, see
   `krait guide vec`.
-- For small whole numbers as keys a `Vec` indexed by them is faster.

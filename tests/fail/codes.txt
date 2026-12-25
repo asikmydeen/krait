@@ -45,6 +45,8 @@ libc_types E_CHECK
 literal_range E_LITERAL_RANGE
 main_error_unprintable E_CHECK
 main_maybe E_CHECK
+map_float_key E_CHECK
+map_struct_key E_TYPE_MISMATCH
 method_errors E_SYNTAX
 move_error E_MOVED_VALUE
 move_in_loop E_MOVED_VALUE
@@ -74,6 +76,8 @@ try_maybe_in_result E_TYPE_MISMATCH
 try_moves E_MOVED_VALUE
 try_operand E_TYPE_MISMATCH
 type_contains_itself E_CHECK
+type_default_order E_SYNTAX
+type_default_unknown E_CHECK
 u64_literal E_SYNTAX
 u64_mixed_bits E_CHECK
 unit_as_int E_TYPE_MISMATCH

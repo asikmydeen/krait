@@ -56,7 +56,7 @@ def together(what, bodies, wanted, items=""):
 VALUES = {
     "number": "2", "i64": "1", "f64": "1.5", "bool": "true", "str": '"text"', "String": 'str_from("text")',
     "Ptr": "null_ptr()", "Buffer<T>": "b", "T": "7", "[String; N]": '[str_from("a")]', "fn()": "|| { }",
-    "Thread": "spawn(|| { })", "Vec, array or text": "[1, 2]", "values, ...": "1",
+    "Thread": "spawn(|| { })", "Vec, array or text": "[1, 2]", "values, ...": "1", "K": '"key"',
 }
 
 
@@ -73,7 +73,7 @@ def signatures():
         args = [VALUES[t.split(" = ")[0]] for t in takes]
         if name == "format":
             args[0] = '"{}"'
-        result = {"number": "i64", "T": "i64", "Buffer<T>": "Buffer<i64>"}.get(ret, ret)
+        result = {"number": "i64", "T": "i64", "V": "i64", "Buffer<T>": "Buffer<i64>"}.get(ret, ret)
         start = "let mut b: Buffer<i64> = buffer_filled(2, 0); " if "b" in args else ""
         call = f"{name}({', '.join(args)})"
         if result == "Thread":
@@ -157,8 +157,8 @@ FOLLOWED = {
     "Vec delete": "v.remove(0);",
     "Vec with_capacity": "let mut w = std::vec::empty(); w.push(1);",
     "Map contains_key": 'println(m.contains("k"));',
-    "Map get_or": 'println(m.get("k"));',
-    "Map entry": 'let key = "k"; m.insert(key, m.get(key) + 1);',
+    "Map get_or_default": 'println(m.get_or("k", 1));',
+    "Map entry": 'let key = "k"; m.insert(key, m.get_or(key, 0) + 1);',
     "Map put": 'm.insert("k", 1);',
     "Map iter": "for i in 0..m.len() { println(m.key_at(i), m.value_at(i)); }",
     "Map delete": 'm.remove("k");',
@@ -224,7 +224,7 @@ def other_languages():
                 paths.append((f"let x = std::{name}(1);", f"unresolved path `std::{name}`; {hint}"))
             else:
                 start, of = ON[on]
-                kinds = {"String": "String", "Vec": "std::vec::Vec<i64>", "array": "[i64; 2]", "Map": "std::map::Map", "Set": "std::set::Set",
+                kinds = {"String": "String", "Vec": "std::vec::Vec<i64>", "array": "[i64; 2]", "Map": "std::map::Map<String, i64>", "Set": "std::set::Set<String>",
                          "Maybe": "std::result::Maybe<i64>", "Result": "std::result::Result<i64, str>", "number": "i64"}
                 message = f"unknown function `{name}`" if on == "fn" else None
                 plain.append((f"{start}let x = {of}{name}(1);", message, name, kinds.get(on), hint))

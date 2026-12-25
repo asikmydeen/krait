@@ -371,9 +371,30 @@ fn resolve(units: Vec<Unit>) -> Result<Program, Vec<LoadError>> {
             eprintln!("[loader] module {:?} items={:?} imports={:?}", i.prefix, i.items, i.imports);
         }
     }
+    // Twice, since a default can be a type that has defaults itself.
+    let mut defaults = Defaults::new();
+    for _ in 0..2 {
+        let mut known = Defaults::new();
+        for (unit, info) in units.iter().zip(infos.iter()) {
+            let mut r = Rewriter { info, defaults: &defaults, units: &units, all_items: &all_items, locals: Vec::new(), errors: Vec::new() };
+            for item in &unit.program.items {
+                let (name, params, types) = match item {
+                    Item::Struct(s) => (&s.name, s.type_params.len(), &s.defaults),
+                    Item::Enum(e) => (&e.name, e.type_params.len(), &e.defaults),
+                    _ => continue,
+                };
+                if !types.is_empty() {
+                    let mut types = types.clone();
+                    types.iter_mut().for_each(|t| r.rewrite_type(t));
+                    known.insert(info.items[name].clone(), (params, types));
+                }
+            }
+        }
+        defaults = known;
+    }
     let mut out = Program::default();
     for (unit, info) in units.iter().zip(infos.iter()) {
-        let mut r = Rewriter { info, units: &units, all_items: &all_items, locals: Vec::new(), errors: Vec::new() };
+        let mut r = Rewriter { info, defaults: &defaults, units: &units, all_items: &all_items, locals: Vec::new(), errors: Vec::new() };
         let mut program = unit.program.clone();
         r.rewrite_program(&mut program);
         for e in r.errors {
@@ -490,8 +511,13 @@ fn no_path(units: &[Unit], path: &str) -> String {
     near
 }
 
+/// Of each generic type with defaults, by its full name: how many type parameters it has,
+/// and the types for the last of them.
+type Defaults = HashMap<String, (usize, Vec<Type>)>;
+
 struct Rewriter<'a> {
     info: &'a ModuleInfo,
+    defaults: &'a Defaults,
     units: &'a [Unit],
     all_items: &'a HashSet<String>,
     locals: Vec<HashSet<String>>,
@@ -569,11 +595,14 @@ impl<'a> Rewriter<'a> {
                     self.pop();
                 }
                 Item::Struct(s) => {
-                    for (_, t) in &mut s.fields {
+                    for t in s.fields.iter_mut().map(|(_, t)| t).chain(&mut s.defaults) {
                         self.rewrite_type(t);
                     }
                 }
                 Item::Enum(en) => {
+                    for t in &mut en.defaults {
+                        self.rewrite_type(t);
+                    }
                     for (_, payload) in &mut en.variants {
                         for t in payload {
                             self.rewrite_type(t);
@@ -619,20 +648,33 @@ impl<'a> Rewriter<'a> {
         }
     }
 
+    /// The type arguments of `name` after the `given` first ones, if all of them have a
+    /// default.
+    fn left_out(&self, name: &str, given: usize) -> Vec<Type> {
+        let Some((params, types)) = self.defaults.get(name) else { return Vec::new() };
+        let from = (types.len() + given).checked_sub(*params);
+        from.and_then(|from| types.get(from..)).unwrap_or_default().to_vec()
+    }
+
     fn rewrite_type(&mut self, t: &mut Type) {
         match t {
             Type::Named(n) => {
                 let segs: Vec<String> = n.split("::").map(|s| s.to_string()).collect();
                 let span = Span::default();
                 *n = self.name(&segs, span, true);
+                let args = self.left_out(n, 0);
+                if !args.is_empty() {
+                    *t = Type::App(std::mem::take(n), args);
+                }
             }
             Type::Array(el, _) => self.rewrite_type(el),
             Type::App(name, args) => {
                 let segs: Vec<String> = name.split("::").map(|s| s.to_string()).collect();
                 *name = self.name(&segs, Span::default(), true);
-                for a in args {
+                for a in args.iter_mut() {
                     self.rewrite_type(a);
                 }
+                args.extend(self.left_out(name, args.len()));
             }
             Type::Ref(inner, _) => self.rewrite_type(inner),
             Type::Fn(args, ret) => {

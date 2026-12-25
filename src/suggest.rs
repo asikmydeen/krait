@@ -73,8 +73,8 @@ const BYTES: &str = "write `for i in 0..s.len() { ... s.byte(i) ... }`, which go
 const LOOP: &str = "write `for x in &v { ... }`, or `for i in 0..len(v) { ... v[i] ... }`";
 const MATCH_MAYBE: &str = "write `match m { std::result::Maybe::Yes(x) => ..., std::result::Maybe::No => ... }`";
 const MATCH_RESULT: &str = "write `match r { std::result::Result::Ok(x) => ..., std::result::Result::Err(e) => ... }`";
-const MAP: &str = "write `std::map::new()`, a map from `String` to `i64`";
-const SET: &str = "write `std::set::new()`, a set of `String`";
+const MAP: &str = "write `std::map::new()`, a `Map` from `std::map`";
+const SET: &str = "write `std::set::new()`, a `Set` from `std::set`";
 const INPUT: &str = "write `read_line()` for one line, or `stdin_read_all()` for all of them";
 const TO_INT: &str = "write `str_parse_int(s)` for a text, or `x as i64` for a number";
 const TO_FLOAT: &str = "write `str_parse_float(s)` for a text, or `x as f64` for a number";
@@ -137,8 +137,8 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("Vec", &["delete", "erase", "swap_remove"], "write `remove(i)`"),
     ("Vec", &["with_capacity"], "write `std::vec::empty()`"),
     ("Map", &["contains_key", "containsKey", "has_key", "has"], "write `contains(key)`"),
-    ("Map", &["get_or", "get_or_default", "getOrDefault"], "write `get(key)`, which is 0 for a key that is not there"),
-    ("Map", &["entry"], "write `m.insert(key, m.get(key) + 1);`"),
+    ("Map", &["get_or_default", "getOrDefault", "get_or_insert"], "write `get_or(key, other)`"),
+    ("Map", &["entry", "get_mut"], "write `m.insert(key, m.get_or(key, 0) + 1);`"),
     ("Map", &["put", "set", "add"], "write `insert(key, value)`"),
     ("Map", &["iter", "items", "entries"], "write `for i in 0..m.len() { ... m.key_at(i) ... m.value_at(i) ... }`"),
     ("Map", &["delete", "erase"], "write `remove(key)`"),
@@ -239,8 +239,8 @@ pub fn syntax(toks: &[Token], at: usize, msg: &str) -> Option<&'static str> {
 pub fn other_type(name: &str) -> &'static str {
     match name {
         "Option" => "; use `Maybe` from `std::result`",
-        "HashMap" | "BTreeMap" => "; use `Map` from `std::map`, a map from `String` to `i64`",
-        "HashSet" | "BTreeSet" => "; use `Set` from `std::set`, a set of `String`",
+        "HashMap" | "BTreeMap" => "; use `Map` from `std::map`",
+        "HashSet" | "BTreeSet" => "; use `Set` from `std::set`",
         "Box" => "; leave out the box: an `enum` can hold itself",
         "char" => "; use `u8` for a byte, or a `String`",
         "int" | "isize" | "usize" => "; use `i64`",

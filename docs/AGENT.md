@@ -13,21 +13,18 @@ use std::result::Maybe;
 
 fn main() {
     let mut numbers = Vec::new();          // the first `push` makes it a Vec<i64>
-    let mut counts = std::map::new();      // from String to i64
+    let mut counts = std::map::new();      // the first `insert` makes it a Map<i64, i64>
     for line in stdin_read_all().lines() {
         for word in line.split(" ") {
             if let Maybe::Yes(n) = word.try_to_int() {
-                let key = int_to_str(n);
-                if !counts.contains(key) {
-                    numbers.push(n);
-                }
-                counts.insert(key, counts.get(key) + 1);     // `get` of a new key is 0
+                if !counts.contains(n) { numbers.push(n); }
+                counts.insert(n, counts.get(n) + 1);     // `get` of a new number is 0
             }
         }
     }
     numbers.sort();
     for n in numbers {
-        println(n, "x", counts.get(int_to_str(n)));          // spaces between values
+        println(n, "x", counts.get(n));    // spaces between values
     }
 }
 ```
@@ -160,13 +157,14 @@ fn main() -> Result<(), String> {
                                                     something else: `krait guide vec`
     join(by: str) -> String                         only of `String`
 
-`std::map::Map`, made by `std::map::new()`, and `std::set::Set`, by `std::set::new()`, with text
-as keys:
+`std::map::Map<K, V>`, made by `Map::new()`, and `std::set::Set<T>`, by `Set::new()`. Keys are
+whole numbers, `bool`, text, and tuples, structs and enums of these; `&p` for a struct or enum:
 
-    insert(key: str, value: i64)                    of a set: insert(key: str)
-    get(key: str) -> i64, or 0                      contains(key: str) -> bool
-    remove(key: str) -> bool    len() -> i64        key_at(i: i64) -> String
-    value_at(i: i64) -> i64                         keys() -> Vec<String>
+    insert(key, value: V)                           of a set: insert(key)
+    get(key) -> V, 0 for a missing number, or stops get_or(key, other: V) -> V
+    try_get(key) -> Maybe<V>                        contains(key) -> bool
+    remove(key) -> bool         len() -> i64        keys() -> Vec<K>
+    key_at(i: i64) -> K         value_at(i: i64) -> V
 
 `Maybe<T>` and `Result<T, E>`: `std::result::ok_or(m, error) -> Result<T, E>`,
 `std::result::map_err(r, f) -> Result<T, F>`, `std::result::is_yes(&m) -> bool`.

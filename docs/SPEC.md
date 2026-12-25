@@ -157,6 +157,23 @@ fn main() {
 }
 ```
 
+The last type parameters of a struct or an enum can have defaults, for arguments that are
+left out where a type is written, and for those that no use decides:
+
+```krait
+struct Tagged<T, N = i64> { value: T, tag: N }
+
+fn next(t: &Tagged<bool>) -> i64 { t.tag + 1 }      // a `Tagged<bool, i64>`
+```
+
+A default cannot mention the other parameters. A name alone, such as `Map`, is a type
+when all of its parameters have one.
+
+`Lent<T>` stands for the type in which a function takes a `T` that it only reads: `str`
+for a `String`, `T` itself when it is copied (§13), and `&T` for everything else. A generic
+function with a parameter `key: Lent<K>` can then be called with a literal, a number or
+`&point`; `key.clone()` gives a `K` of its own.
+
 An integer literal only says that something is a number: `v.push(1)` makes a
 `Vec<i64>` unless another use asks for another number type. When uses disagree, the
 error names the use that decided and the one that does not fit. When none decides, as
@@ -182,6 +199,8 @@ fn main() {
 ```
 
 Rules:
+- For a parameter whose type is copied (§13), such as `i64` or `str`, `&value` is the same as
+  `value`.
 - Call arguments use `&value` or `&mut place`. A place is a variable or a field
   or element of one; `&mut place` requires the root to be a mutable variable (or
   a `&mut` parameter). Any other value lent with `&`, such as
@@ -497,8 +516,8 @@ total += match kind { 0 => continue, 1 => 10, _ => { let k = f(kind); k * 2 } };
   take the type of the others. `str` and `String` are not mixed.
 - A branch cannot give a value that holds a borrow of a local.
 - At the start of a statement, `if`, `match` and `{` begin a statement. In the
-  head of an `if`, `while`, `match` or `for`, a `{ ... }` value goes in
-  parentheses.
+  head of an `if`, `while`, `match` or `for`, a `{ ... }` value or a struct literal goes in
+  parentheses, unless it is in some already: `if m.contains(&Point { x: 1 }) { ... }`.
 - Contracts and loop invariants cannot contain them.
 - `break` and `continue` in a `while` condition belong to the loop around it.
 
@@ -772,6 +791,7 @@ on using the builtin.
 | `pow(a, b)` | `f64` | |
 | `abs(x)` | numeric | |
 | `min(a, b) max(a, b)` | numeric | |
+| `hash(x)` | `i64` | equal for equal values; `x` is made of whole numbers, `bool` and text |
 
 Printing: integers in decimal, booleans as `true`/`false`, strings as their
 raw bytes, and floats with exactly six fractional digits (as C's `%.6f`), or as `nan`,

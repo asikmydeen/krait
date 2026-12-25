@@ -1,0 +1,3 @@
+4 1 true 2 false x
+3 9
+Tree<str>::Pair(Tree<str>::Leaf(a), Tree<str>::Leaf(b))

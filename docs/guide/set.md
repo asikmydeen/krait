@@ -1,13 +1,13 @@
 # Set
 
-A set of texts, in order of insertion. There is no other element type.
+`Set<T>`: different values, in order of insertion. The first use decides the type.
 
 ```krait
 mod std;
 use std::set::Set;
 use std::vec::Vec;
 
-fn common(a: &Set, b: &Set) -> Vec<String> {
+fn common(a: &Set<String>, b: &Set<String>) -> Vec<String> {
     let mut out = Vec::new();
     for i in 0..a.len() {
         if b.contains(a.key_at(i)) { out.push(a.key_at(i)); }
@@ -16,15 +16,18 @@ fn common(a: &Set, b: &Set) -> Vec<String> {
 }
 
 fn main() {
-    let mut seen = std::set::new();
+    let mut seen = Set::new();
     for word in "b a b".split(" ") {
         if !seen.contains(word) { println("first time:", word); }
         seen.insert(word);
     }
     let mut other = Set::new();
     other.insert("a");
-    other.insert(int_to_str(42));            // numbers as text
     println(seen.len(), common(&seen, &other).join(","), other.remove("a"));
+
+    let mut visited = Set::new();
+    visited.insert((3, -4));                 // a tuple of numbers
+    println(visited.contains((3, -4)));
 
     // Small whole numbers: a `Vec<bool>` is faster.
     let mut used: Vec<bool> = Vec::new();
@@ -34,9 +37,11 @@ fn main() {
 }
 ```
 
-    std::set::new() -> Set          `use std::set::Set;` for the type
-    insert(key: str)                contains(key: str) -> bool
-    remove(key: str) -> bool        whether it was there; takes time for a large set
-    len() -> i64                    key_at(i: i64) -> String
+    Set::new()                      also `std::set::new()`
+    insert(key)                     contains(key) -> bool
+    remove(key) -> bool             whether it was there; takes time for a large set
+    len() -> i64                    key_at(i: i64) -> T
 
-A key can be a literal, a `str` or a `String`, which stays yours.
+- Elements are what a `Map` takes as keys: whole numbers, `bool`, text, and tuples, arrays,
+  structs and enums of these. A struct or an enum is lent: `s.contains(&p)`.
+- `Set` alone, as the type of a parameter, means `Set<String>`.

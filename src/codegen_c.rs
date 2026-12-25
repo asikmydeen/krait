@@ -292,6 +292,7 @@ pub struct CGen<'a> {
     emitted_buffer_helpers: HashSet<String>,
     emitted_prints: HashSet<String>,
     emitted_eq: HashSet<String>,
+    emitted_hash: HashSet<String>,
     emitted_clone: HashSet<String>,
     emitted_drop: HashSet<String>,
     emitted_vcalls: HashSet<String>,
@@ -439,6 +440,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         emitted_buffer_helpers: HashSet::new(),
         emitted_prints: HashSet::new(),
         emitted_eq: HashSet::new(),
+        emitted_hash: HashSet::new(),
         emitted_clone: HashSet::new(),
         emitted_drop: HashSet::new(),
         emitted_vcalls: HashSet::new(),
@@ -919,8 +921,24 @@ static void krait_put_f64(double x) {
     char text[512];
     krait_write(text, 1, (size_t)krait_f64_text(text, sizeof text, x, 6), stdout);
 }
-static inline bool krait_str_same(krait_str a, krait_str b) {
-    return a.len == b.len && (a.len == 0 || krait_cmp(a.ptr, b.ptr, (size_t)a.len) == 0);
+/* `hash`: the interpreter has the same steps. */
+static inline uint64_t krait_mix(uint64_t h, uint64_t word) {
+    unsigned __int128 p = (unsigned __int128)(h ^ word) * UINT64_C(0x9E3779B97F4A7C15);
+    return (uint64_t)p ^ (uint64_t)(p >> 64);
+}
+static uint64_t krait_hash_text(uint64_t h, krait_str s) {
+    int64_t i = 0;
+    for (; i + 8 <= s.len; i += 8) {
+        uint64_t word;
+        memcpy(&word, s.ptr + i, 8);
+        h = krait_mix(h, word);
+    }
+    uint64_t last = 0;
+    for (int64_t j = s.len; j-- > i;) last = last << 8 | (unsigned char)s.ptr[j];
+    return krait_mix(h, last | (uint64_t)(s.len & 255) << 56);
+}
+static inline bool krait_str_eq(krait_str a, krait_str b) {
+    return a.len == b.len && krait_cmp(a.ptr, b.ptr, (size_t)a.len) == 0;
 }
 
 "#,
@@ -974,9 +992,6 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20       if (krait_cmp(s.ptr + i, n.ptr, (size_t)n.len) == 0) return i;\n\
          \x20   return -1;\n\
          }\n\
-         static int krait_str_eq(krait_str a, krait_str b) {\n\
-         \x20   return a.len == b.len && krait_cmp(a.ptr, b.ptr, (size_t)a.len) == 0;\n\
-         }\n\
          static inline krait_str krait_text(const krait_string* s) {\n\
          \x20   return (krait_str){ s->ptr, s->len };\n\
          }\n\
@@ -1024,6 +1039,16 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   char msg[256];\n\
          \x20   snprintf(msg, sizeof msg, \"cannot parse `%.*s` as %s\", krait_shown(s), s.ptr, what);\n\
          \x20   krait_fail(\"type\", fn, msg, line);\n\
+         }\n\
+         __attribute__((noreturn)) static void krait_no_key(krait_str key, const char* fn, int line) {\n\
+         \x20   char msg[256];\n\
+         \x20   snprintf(msg, sizeof msg, \"there is no key `%.*s`\", krait_shown(key), key.ptr);\n\
+         \x20   krait_fail(\"bounds\", fn, msg, line);\n\
+         }\n\
+         __attribute__((noreturn)) static void krait_no_number_key(const char* form, uint64_t key, const char* fn, int line) {\n\
+         \x20   char text[32];\n\
+         \x20   int n = snprintf(text, sizeof text, form, key);\n\
+         \x20   krait_no_key((krait_str){ text, n }, fn, line);\n\
          }\n\
          static int64_t krait_string_parse_int(krait_str s, const char* fn, int line) {\n\
          \x20   int64_t a = 0, b = s.len;\n\
@@ -2049,6 +2074,8 @@ fn is_pure_builtin(name: &str) -> bool {
             | "str_upper"
             | "str_lower"
             | "str_trim"
+            | "hash"
+            | "no_entry"
             | "str_parse_int"
             | "str_parse_float"
             | "int_to_str"
@@ -2332,7 +2359,7 @@ impl<'a> CGen<'a> {
                 "join" => Type::Unit,
                 "str_len" => Type::I64,
                 "str_byte" => Type::U8,
-                "str_find" | "str_parse_int" => Type::I64,
+                "str_find" | "str_parse_int" | "hash" => Type::I64,
                 "str_contains" | "str_eq" | "file_write" | "file_exists" => Type::Bool,
                 "arg_count" | "arg" => if name == "arg" { Type::Str } else { Type::I64 },
                 "file_read" | "read_line" | "format" | "env" | "stdin_read_all" | "list_dir" => Type::String,
@@ -3474,6 +3501,20 @@ impl<'a> CGen<'a> {
                 let ty = expected.cloned().unwrap_or_else(|| t.clone());
                 return Ok(format!("({}){{0}}", self.reg.ctype(&ty)));
             }
+            ExprKind::Call(name, args) if name == "no_entry" => {
+                let of = self.type_of(&args[0]);
+                let key = self.borrowed_expr(&args[0], Some(&of))?;
+                let place = format!("\"{}\", {}", self.cur_fn, e.span.code());
+                let stop = match &of {
+                    Type::Str | Type::String => format!("krait_no_key({}, {})", self.coerce(key, &of, &Type::Str), place),
+                    Type::U64 => format!("krait_no_number_key(\"%llu\", (uint64_t)({}), {})", key, place),
+                    t if t.is_integer() => format!("krait_no_number_key(\"%lld\", (uint64_t)({}), {})", key, place),
+                    _ => format!("(void)({}), krait_fail(\"bounds\", \"{}\", \"there is no such key\", {})", key, self.cur_fn, e.span.code()),
+                };
+                // Its type comes from where it goes.
+                let ty = expected.cloned().unwrap_or(Type::Unit);
+                return Ok(format!("({}, ({}){{0}})", stop, self.reg.ctype(&ty)));
+            }
             ExprKind::Int(n) => {
                 if expected.map(|x| x.is_float()).unwrap_or(false) {
                     format!("{}.0", n)
@@ -3833,6 +3874,7 @@ impl<'a> CGen<'a> {
                     _ => ">=",
                 };
                 // Comparisons only read their operands: fresh temporaries are dropped.
+                let calls = crate::range::contains_call(l) || crate::range::contains_call(r);
                 if float {
                     let lc = self.borrowed_expr(l, Some(&Type::F64))?;
                     let rc = self.borrowed_expr(r, Some(&Type::F64))?;
@@ -3843,17 +3885,15 @@ impl<'a> CGen<'a> {
                     && matches!(rt, Type::Str | Type::String)
                     && matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge)
                 {
-                    let lc = self.borrowed_expr(l, Some(&lt))?;
-                    let rc = self.borrowed_expr(r, Some(&rt))?;
-                    let lc = self.coerce(lc, &lt, &Type::Str);
-                    let rc = self.coerce(rc, &rt, &Type::Str);
+                    let lc = self.read_operand(l, &Type::Str, calls)?;
+                    let rc = self.read_operand(r, &Type::Str, calls)?;
                     Ok(format!("(krait_str_cmp({}, {}) {} 0)", lc, rc, sym))
                 } else if matches!(lt, Type::Array(..) | Type::Tuple(..) | Type::Named(..))
                     && matches!(op, BinOp::Eq | BinOp::Ne)
                 {
                     let inner = self.eq_fn(&lt)?;
-                    let lc = self.borrowed_expr(l, Some(&lt))?;
-                    let rc = self.borrowed_expr(r, Some(&lt))?;
+                    let lc = self.read_operand(l, &lt, calls)?;
+                    let rc = self.read_operand(r, &lt, calls)?;
                     if op == BinOp::Eq {
                         Ok(format!("{}({}, {})", inner, lc, rc))
                     } else {
@@ -3863,12 +3903,10 @@ impl<'a> CGen<'a> {
                     && matches!(rt, Type::Str | Type::String)
                     && matches!(op, BinOp::Eq | BinOp::Ne)
                 {
-                    let lc = self.borrowed_expr(l, Some(&lt))?;
-                    let rc = self.borrowed_expr(r, Some(&rt))?;
-                    let lc = self.coerce(lc, &lt, &Type::Str);
-                    let rc = self.coerce(rc, &rt, &Type::Str);
+                    let lc = self.read_operand(l, &Type::Str, calls)?;
+                    let rc = self.read_operand(r, &Type::Str, calls)?;
                     let not = if op == BinOp::Eq { "" } else { "!" };
-                    Ok(format!("({}krait_str_same({}, {}))", not, lc, rc))
+                    Ok(format!("({}krait_str_eq({}, {}))", not, lc, rc))
                 } else {
                     let lc = self.borrowed_expr(l, Some(&Type::I64))?;
                     let rc = self.borrowed_expr(r, Some(&Type::I64))?;
@@ -4204,6 +4242,13 @@ impl<'a> CGen<'a> {
                 let a = self.read_text(args, 0)?;
                 let b = self.read_text(args, 1)?;
                 Ok(format!("(krait_string_find({}, {}) >= 0)", a, b))
+            }
+            "hash" => {
+                let t = self.type_of(&args[0]);
+                let text = matches!(t, Type::Str | Type::String);
+                let t = if text { Type::Str } else { t };
+                let v = self.read_operand(&args[0], &t, crate::range::contains_call(&args[0]))?;
+                Ok(format!("((int64_t){})", self.hash_code(&t, "0", &v)?))
             }
             "str_eq" => {
                 let a = self.read_text(args, 0)?;
@@ -5444,6 +5489,70 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             other => return Err(format!("cannot compare values of type `{}`", other)),
         }
         body.push_str("}\n");
+        self.closures.push_str(&body);
+        Ok(name)
+    }
+
+    /// A C expression for the hash of `v`, which has type `t`, after what `h` stands for.
+    fn hash_code(&mut self, t: &Type, h: &str, v: &str) -> Result<String, String> {
+        Ok(match t {
+            Type::Str | Type::String => format!("krait_hash_text({}, {})", h, self.coerce(v.to_string(), t, &Type::Str)),
+            Type::Unit => format!("((void)({}), {})", v, h),
+            t if t.is_integer() || *t == Type::Bool => format!("krait_mix({}, (uint64_t)({}))", h, v),
+            _ => format!("{}({}, {})", self.hash_fn(t)?, h, v),
+        })
+    }
+
+    /// Emits (once) a `uint64_t f(uint64_t h, T v)` that hashes an aggregate the way the
+    /// interpreter does, and returns its name.
+    fn hash_fn(&mut self, t: &Type) -> Result<String, String> {
+        let name = format!("krait_hash_{}", mangle(&t.to_string()));
+        if !self.emitted_hash.insert(name.clone()) {
+            return Ok(name);
+        }
+        let ct = self.reg.ctype(t);
+        // An enum may contain itself.
+        let _ = writeln!(self.protos, "static uint64_t {}(uint64_t h, {} v);", name, ct);
+        let mut body = format!("static uint64_t {}(uint64_t h, {} v) {{\n", name, ct);
+        match t {
+            Type::Array(elem, n) => {
+                let code = self.hash_code(elem, "h", "v.data[i]")?;
+                let _ = writeln!(body, "    for (int64_t i = 0; i < {}; i++) h = {};", n, code);
+            }
+            Type::Tuple(items) => {
+                for (i, it) in items.iter().enumerate() {
+                    let code = self.hash_code(it, "h", &format!("v.f{}", i))?;
+                    let _ = writeln!(body, "    h = {};", code);
+                }
+            }
+            Type::Named(n) => match self.enums.get(n).cloned() {
+                Some(variants) => {
+                    body.push_str("    switch (v.tag) {\n");
+                    for (vname, payload) in &variants {
+                        // The name of a variant counts, not its number.
+                        let _ = writeln!(body, "    case krait_tag_{}_{}:", mangle(n), mangle(vname));
+                        let _ = writeln!(body, "        h = krait_hash_text(h, (krait_str){{ \"{}\", {} }});", vname, vname.len());
+                        for (j, pt) in payload.iter().enumerate() {
+                            let at = self.payload_at("v", n, vname, j, pt);
+                            let code = self.hash_code(pt, "h", &at)?;
+                            let _ = writeln!(body, "        h = {};", code);
+                        }
+                        body.push_str("        break;\n");
+                    }
+                    body.push_str("    }\n");
+                }
+                None => {
+                    let raw = self.extern_structs.contains(n);
+                    for (fname, ft) in self.checked.structs.get(n).cloned().unwrap_or_default() {
+                        let at = format!("v.{}{}", if raw { "" } else { "v_" }, fname);
+                        let code = self.hash_code(&ft, "h", &at)?;
+                        let _ = writeln!(body, "    h = {};", code);
+                    }
+                }
+            },
+            other => return Err(format!("cannot hash values of type `{}`", other)),
+        }
+        body.push_str("    return h;\n}\n");
         self.closures.push_str(&body);
         Ok(name)
     }
@@ -6689,14 +6798,21 @@ impl<'a> CGen<'a> {
         self.hoist_named(&t, handle)
     }
 
-    /// Text that a builtin only reads. An element of a `Vec` is read where it is
-    /// when no argument runs code that could change the `Vec` meanwhile.
+    /// Text that a builtin only reads.
     fn read_text(&mut self, args: &'a [Expr], i: usize) -> Result<String, String> {
-        let e = &args[i];
-        if self.in_vec(e) && root_var(e).is_some() && self.type_of(e) == Type::String && !args.iter().any(crate::range::contains_call) {
-            return Ok(format!("krait_text(&{})", self.lvalue(e)?));
+        self.read_operand(&args[i], &Type::Str, args.iter().any(crate::range::contains_call))
+    }
+
+    /// `borrowed_expr` for what a builtin or an operator only reads. An element of a `Vec`
+    /// is read where it is, unless one of the operands `calls` something, which could
+    /// change the `Vec` meanwhile.
+    fn read_operand(&mut self, e: &'a Expr, want: &Type, calls: bool) -> Result<String, String> {
+        let t = self.type_of(e);
+        if calls || !self.owns(&t) || !self.in_vec(e) || root_var(e).is_none() {
+            return self.borrowed_expr(e, Some(want));
         }
-        self.borrowed_expr(e, Some(&Type::Str))
+        let place = self.lvalue(e)?;
+        Ok(if (&t, want) == (&Type::String, &Type::Str) { format!("krait_text(&{})", place) } else { self.coerce(place, &t, want) })
     }
 
     /// `borrowed_expr` for text.

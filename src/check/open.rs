@@ -6,13 +6,15 @@
 //! what it finds must follow from a use: nothing here may guess.
 
 use super::*;
-use crate::mono::{is_builtin_generic, Generic, TraitRegistry};
+use crate::mono::{is_builtin_generic, lent, Generic, TraitRegistry, LENT};
 
 #[derive(Default)]
 struct Hole {
     /// What it turned out to be, which can have holes itself. An integer literal
     /// leaves the kind of number to later uses.
     is: Option<Type>,
+    /// What it is when no use decides it.
+    default: Option<Type>,
     /// The use that decided it.
     at: Span,
     /// A use that would have decided it has no type, because of another error.
@@ -28,11 +30,26 @@ pub(super) struct Holes {
 
 /// `base<args>` under the name of its specialization, if the program has that already.
 pub(super) fn applied(base: &str, args: Vec<Type>, reg: &TraitRegistry) -> Type {
+    if let (LENT, [of]) = (base, args.as_slice()) {
+        if !mentions(of, &|t| matches!(t, Type::Open(_) | Type::Never | Type::Param(_))) {
+            return lent(of.clone());
+        }
+    }
     let name = crate::mono::spec_name(base, &args);
     if !is_builtin_generic(base) && reg.specialized.contains_key(&name) {
         return Type::Named(name);
     }
     Type::App(base.to_string(), args)
+}
+
+/// The type `T` whose `Lent<T>` takes a `t`.
+pub(super) fn owner(t: &Type) -> Type {
+    match t {
+        Type::Str => Type::String,
+        Type::Ref(t, _) => owner(t),
+        Type::App(b, ts) if b == LENT && ts.len() == 1 => ts[0].clone(),
+        t => t.clone(),
+    }
 }
 
 /// Whether `t` is a generic struct or enum the program has no specialization of yet.
@@ -86,9 +103,17 @@ impl FnCtx<'_> {
         !self.holes.list.is_empty()
     }
 
-    /// A type argument that later uses have to decide.
-    pub(super) fn leave_open(&mut self) -> Type {
-        self.holes.list.push(Hole::default());
+    /// The argument for the type parameter `p` of what gives a `ret`, which later uses have
+    /// to decide.
+    pub(super) fn leave_open(&mut self, p: &str, ret: &Type) -> Type {
+        let default = if let Type::App(base, ts) = ret {
+            let types = self.registry.defaults.get(base).map_or(&[][..], Vec::as_slice);
+            let at = ts.iter().position(|t| matches!(t, Type::Param(n) if n == p));
+            at.and_then(|at| types.get((at + types.len()).checked_sub(ts.len())?)).cloned()
+        } else {
+            None
+        };
+        self.holes.list.push(Hole { default, ..Hole::default() });
         Type::Open(self.holes.list.len() - 1)
     }
 
@@ -136,12 +161,15 @@ impl FnCtx<'_> {
 
     fn meet(&mut self, a: &Type, b: &Type, at: Span) {
         match (a, b) {
+            (Type::App(l, ts), t) | (t, Type::App(l, ts)) if l == LENT && ts.len() == 1 => self.meet(&ts[0], &owner(t), at),
             // Reading a reference gives what it refers to.
             (Type::Ref(a, _), b) | (b, Type::Ref(a, _)) => self.meet(a, b, at),
             (Type::Open(n), Type::Open(m)) if n == m => {}
             (Type::Open(n), Type::Open(m)) => {
                 let (from, to) = if self.holes.list[*n].is.is_none() { (n, m) } else { (m, n) };
-                self.holes.list[*to].failed |= self.holes.list[*from].failed;
+                let (failed, default) = (self.holes.list[*from].failed, self.holes.list[*from].default.take());
+                let hole = &mut self.holes.list[*to];
+                (hole.failed, hole.default) = (hole.failed || failed, hole.default.take().or(default));
                 self.decide(*from, Type::Open(*to), at);
             }
             (Type::Open(n), Type::Never) | (Type::Never, Type::Open(n)) => self.holes.list[*n].failed = true,
@@ -181,7 +209,7 @@ impl FnCtx<'_> {
 
     /// The type of an integer literal, for later uses to decide.
     fn literal(&mut self, at: Span) -> Type {
-        self.holes.list.push(Hole { is: Some(Type::IntLit), at, failed: false });
+        self.holes.list.push(Hole { is: Some(Type::IntLit), at, ..Hole::default() });
         Type::Open(self.holes.list.len() - 1)
     }
 
@@ -297,6 +325,7 @@ impl FnCtx<'_> {
         let left = hand_over(self, uses, &reg.found);
         // An integer literal is an `i64` when nothing asks for another number.
         self.holes.list.iter_mut().filter(|h| h.is == Some(Type::IntLit)).for_each(|h| h.is = Some(Type::I64));
+        self.holes.list.iter_mut().filter(|h| h.is.is_none() && !h.failed).for_each(|h| h.is = h.default.take());
         let left = hand_over(self, left, &reg.literals);
         // The type of `v.push(x)` with an unknown `x` is not what is wrong there.
         let failed = |t: &Type| matches!(self.known(t), Type::Open(n) if self.holes.list[n].failed);

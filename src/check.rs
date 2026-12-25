@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 mod names;
 mod open;
-use open::{applied, pinned, unexpanded};
+use open::{applied, owner, pinned, unexpanded};
 
 #[derive(Clone, Debug)]
 pub struct CheckError {
@@ -167,6 +167,8 @@ pub enum Rewrite {
     Cast(Type),
     /// A question about a type, which has its answer now.
     Answer(bool),
+    /// What is not in a map of numbers.
+    Zero,
     /// `&text` where a `str` is wanted, which is `text`.
     Lend,
 }
@@ -278,6 +280,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("float_to_str", "(x: f64, decimals: i64 = 6) -> String"),
     ("floor", "(x: f64) -> f64"),
     ("format", "(template: str, values: [String; N]) -> String"),
+    ("hash", "(x: T) -> i64"),
     ("int_to_str", "(n: i64) -> String"),
     ("is_dir", "(path: str) -> bool"),
     ("is_file", "(path: str) -> bool"),
@@ -287,6 +290,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("max", "(a: number, b: number) -> number"),
     ("min", "(a: number, b: number) -> number"),
     ("monotonic_ms", "() -> i64"),
+    ("no_entry", "(key: K) -> V"),
     ("null_ptr", "() -> Ptr"),
     ("pow", "(x: f64, y: f64) -> f64"),
     ("print", "(values, ...)"),
@@ -327,11 +331,12 @@ pub fn is_builtin(name: &str) -> bool {
 }
 
 const BUILTINS_OF_ANY_TYPE: &[&str] =
-    &["print", "println", "len", "pow", "abs", "min", "max", "format", "buffer_filled", "buffer_empty", "buffer_len", "buffer_owns", "buffer_get", "buffer_set", "buffer_ptr"];
+    &["print", "println", "len", "pow", "abs", "min", "max", "format", "hash", "no_entry", "buffer_filled", "buffer_empty", "buffer_len", "buffer_owns", "buffer_get", "buffer_set", "buffer_ptr"];
 
 /// Matches a generic declaration's type against a concrete one.
 fn bind(p: &Type, t: &Type, reg: &crate::mono::TraitRegistry, out: &mut HashMap<String, Type>) {
     match (p, t) {
+        (Type::App(b, ps), t) if b == crate::mono::LENT && ps.len() == 1 => bind(&ps[0], &owner(t), reg, out),
         (Type::Param(_), Type::Never) => {}
         (Type::Param(n), t) => {
             let t = match t {
@@ -463,7 +468,7 @@ impl<'a> FnCtx<'a> {
         let missing = |t: &Type| type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never));
         let open: Vec<&String> = tparams.iter().filter(|p| found.get(*p).is_none_or(missing)).collect();
         for p in &open {
-            found.insert(p.to_string(), self.leave_open());
+            found.insert(p.to_string(), self.leave_open(p, &ret));
         }
         // An argument that failed to check already has its own error. This one goes
         // with the whole round when a later use decides the type.
@@ -999,11 +1004,11 @@ impl<'a> FnCtx<'a> {
             ExprKind::Index(base, idx) => {
                 let bt = self.place_expr(base);
                 let it = self.expr(idx);
-                if !it.is_integer() && it != Type::Never {
-                    self.err(idx.span, format!("array index must be an integer, found `{}`", it));
-                }
                 match self.element(&bt) {
                     Some(elem) => {
+                        if !it.is_integer() && it != Type::Never {
+                            self.err(idx.span, format!("array index must be an integer, found `{}`", it));
+                        }
                         if !matches!(bt, Type::Array(..)) {
                             self.vec_reads.insert(e as *const Expr as usize);
                         }
@@ -1011,8 +1016,12 @@ impl<'a> FnCtx<'a> {
                     }
                     None if bt == Type::Never => Type::Never,
                     None => {
-                        let text = matches!(bt, Type::Str | Type::String);
-                        let hint = if text { format!("; write `{}.byte({})`", expr_source(base), expr_source(idx)) } else { String::new() };
+                        let (of, at) = (expr_source(base), expr_source(idx));
+                        let hint = match &bt {
+                            Type::Str | Type::String => format!("; write `{}.byte({})`", of, at),
+                            t if self.is_map(t) => format!("; write `{}.get({})`", of, at),
+                            _ => String::new(),
+                        };
                         self.err(e.span, format!("cannot index value of type `{}`{}", bt, hint));
                         Type::Never
                     }
@@ -1029,7 +1038,7 @@ impl<'a> FnCtx<'a> {
     /// Every other
     /// parameter type is checked as a value, which moves non-`Copy` arguments.
     fn arg_expr(&mut self, a: &Expr, param: &Type) -> Type {
-        if *param == Type::Str {
+        if *param == Type::Str || matches!(param, Type::App(b, _) if b == crate::mono::LENT) {
             return self.place_expr(a);
         }
         self.expect(a, param, true);
@@ -1244,6 +1253,9 @@ impl<'a> FnCtx<'a> {
                         t => matches!(t, Type::String | Type::CStr | Type::Fn(..) | Type::Dyn(_)),
                     });
                     self.rewrites.insert(e as *const Expr as usize, Rewrite::Answer(yes));
+                }
+                if name == "no_entry" && self.wanted.get(&(e as *const Expr as usize)).is_some_and(Type::is_numeric) {
+                    self.rewrites.insert(e as *const Expr as usize, Rewrite::Zero);
                 }
                 let negative = || args.iter().any(|a| literal_int(a).is_some_and(|n| n < 0));
                 if (name == "abs" || matches!(name.as_str(), "min" | "max") && negative()) && !self.checked.fns.contains_key(name) && self.lookup(name).is_none() {
@@ -1544,16 +1556,7 @@ impl<'a> FnCtx<'a> {
                             _ => false,
                         };
                         if !ok {
-                            let shown = declared.as_ref().map(|t| t.to_string()).unwrap_or_else(|| "non-reference".to_string());
-                            let hint = match &declared {
-                                Some(Type::Ref(..)) => String::new(),
-                                _ if **inner == Type::Str => format!("; declare the parameter of `{}` as `str`, which is a view already", name),
-                                _ => format!("; write `&{}{}`", if *want_mut { "mut " } else { "" }, expr_source(a)),
-                            };
-                            self.err(
-                                a.span,
-                                format!("argument {} of `{}`: expected `{}`, found `{}`{}", i + 1, name, pt, shown, hint),
-                            );
+                            self.not_lent(a, &format!("argument {} of `{}`", i + 1, name), name, &pt, declared.as_ref());
                         }
                     }
                 },
@@ -1576,11 +1579,25 @@ impl<'a> FnCtx<'a> {
         self.check_escapes(name, params, ret, &args.iter().collect::<Vec<_>>(), &types);
     }
 
-    /// The argument itself, or the place when `&place` is written where a `str` is
-    /// wanted: text is lent without the `&`, so both mean the same.
+    /// Reports that the argument `a` of `name`, a variable of type `is` if it is one, is not
+    /// the reference that is wanted.
+    fn not_lent(&mut self, a: &Expr, what: &str, name: &str, want: &Type, is: Option<&Type>) {
+        let Type::Ref(inner, want_mut) = want else { return };
+        let shown = is.map_or("non-reference".to_string(), Type::to_string);
+        let hint = match is {
+            Some(Type::Ref(..)) => String::new(),
+            _ if **inner == Type::Str => format!("; declare the parameter of `{}` as `str`, which is a view already", name),
+            _ => format!("; write `&{}{}`", if *want_mut { "mut " } else { "" }, expr_source(a)),
+        };
+        self.err(a.span, format!("{}: expected `{}`, found `{}`{}", what, want, shown, hint));
+    }
+
+    /// The argument itself, or the place when `&place` is written where a `str` or a
+    /// value that is copied anyway is wanted: these are lent without the `&`, so both
+    /// mean the same.
     fn lent_text<'e>(&mut self, a: &'e Expr, param: &Type) -> &'e Expr {
         match &a.kind {
-            ExprKind::Borrow(place, false) if *param == Type::Str => {
+            ExprKind::Borrow(place, false) if is_copy(param) && !matches!(param, Type::Ref(..) | Type::Never | Type::Open(_)) => {
                 self.rewrites.insert(a as *const Expr as usize, Rewrite::Lend);
                 place
             }
@@ -1652,7 +1669,9 @@ impl<'a> FnCtx<'a> {
                     return Type::I64;
                 }
                 if t != Type::Never {
-                    self.err(args[0].span, format!("len expects an array, Vec or str, found `{}`", t));
+                    // Also what `for x in m` comes to.
+                    let hint = self.how_to_visit(&t, &args[0]).map_or(String::new(), |how| format!("; {}", how));
+                    self.err(args[0].span, format!("len expects an array, Vec or str, found `{}`{}", t, hint));
                 }
                 return Type::Never;
             }
@@ -1700,6 +1719,18 @@ impl<'a> FnCtx<'a> {
                     self.same_sign(name, &types.iter().map(|(a, t)| (*a, t)).collect::<Vec<_>>(), span);
                 }
                 return if t == Type::IntLit { Type::I64 } else { t };
+            }
+            "hash" | "no_entry" => {
+                let [value] = args else {
+                    self.err(span, format!("{} takes one argument", name));
+                    return Type::Never;
+                };
+                let t = self.place_expr(value);
+                if name == "no_entry" {
+                    return Type::Never;
+                }
+                self.check_hashed(value, &t);
+                return Type::I64;
             }
             "str_new" => return self.string_builtin(name, args, span, &[], Type::String),
             "str_from" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
@@ -2269,7 +2300,7 @@ impl<'a> FnCtx<'a> {
                             _ => false,
                         };
                         if !ok {
-                            self.err(a.span, format!("argument {} of `{}`: expected `{}`", i + 1, fn_name, pt));
+                            self.not_lent(a, &format!("argument {} of `{}`", i + 1, fn_name), fn_name, &pt, declared.as_ref());
                         }
                     }
                 },
@@ -2541,13 +2572,22 @@ impl<'a> FnCtx<'a> {
                     ExprKind::Index(base, idx) => {
                         let bt = self.place_expr(base);
                         let it = self.expr(idx);
-                        if !it.is_integer() && it != Type::Never {
-                            self.err(idx.span, "array index must be an integer".to_string());
-                        }
                         match self.element(&bt) {
-                            Some(elem) => self.unify(&vt, &elem, value.span, "assignment"),
+                            Some(elem) => {
+                                if !it.is_integer() && it != Type::Never {
+                                    self.err(idx.span, "array index must be an integer".to_string());
+                                }
+                                self.unify(&vt, &elem, value.span, "assignment");
+                            }
                             None if bt == Type::Never => {}
-                            None => self.err(target.span, format!("cannot index `{}`", bt)),
+                            None => {
+                                let hint = if self.is_map(&bt) {
+                                    format!("; write `{}.insert({}, {});`", expr_source(base), expr_source(idx), expr_source(value))
+                                } else {
+                                    String::new()
+                                };
+                                self.err(target.span, format!("cannot index `{}`{}", bt, hint));
+                            }
                         }
                         self.require_mutable_root(base);
                     }
@@ -3368,6 +3408,7 @@ fn rewrite_expr(e: &mut Expr, rw: &HashMap<usize, Rewrite>) {
             Rewrite::Check(t) => ExprKind::Check(inner, t.clone()),
             Rewrite::Cast(t) => ExprKind::Cast(inner, t.clone()),
             Rewrite::Answer(yes) => ExprKind::Bool(*yes),
+            Rewrite::Zero => ExprKind::Int(0),
         };
     }
 }

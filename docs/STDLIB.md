@@ -116,38 +116,69 @@ Methods on `Vec<String>`:
 
 ## `std::map`
 
-A string-keyed map to `i64`. Keys keep insertion order. Finding a key takes about
-the same time however many there are, except in `remove`, which goes through
-the whole map. The hash is not meant for keys an attacker chooses.
+`Map<K, V>`, from keys to values. `Map` alone is a `Map<String, i64>`. Keys keep insertion
+order. Finding a key takes about the same time however many there are, except in
+`remove`, which goes through the whole map. The hash is not meant for keys an attacker
+chooses.
 
-A key can be a literal, a `str` or a `String`, which stays yours: to count words,
-write `m.insert(word, m.get(word) + 1);`.
+A key is made of whole numbers, `bool` and text, also in tuples, arrays, structs and
+enums. There is no float in it: two that look alike can differ. A value can be anything.
+
+A key is passed as `Lent<K>`: text as a `str`, so that a literal or a `String`, which stays
+yours, will do; numbers and other values that are copied as they are; a struct or an enum
+as `&key`. To count words, write `m.insert(word, m.get(word) + 1);`.
 
 | Function / method | Meaning |
 |---|---|
-| `std::map::new() -> Map`, `Map::new()` | empty map |
+| `std::map::new<K, V>() -> Map<K, V>`, `Map::new()` | empty map; the types come from the context or from the first uses |
 | `len() -> i64` | number of entries |
-| `contains(key: str) -> bool` | key present |
-| `get(key: str) -> i64` | value for `key`, or 0 when absent |
-| `insert(key: str, value: i64)` | insert or update; a new key is copied |
-| `remove(key: str) -> bool` | remove; returns whether it was present |
-| `key_at(i: i64) -> String` | key at position `i` (insertion order) |
-| `value_at(i: i64) -> i64` | value at position `i` |
-| `keys() -> Vec<String>` | copy of all keys, in insertion order |
-| `values() -> Vec<i64>` | copy of all values, in insertion order |
+| `contains(key: Lent<K>) -> bool` | key present |
+| `get(key: Lent<K>) -> V` | value for `key`; when absent, 0 if values are numbers, otherwise a run-time error |
+| `get_or(key: Lent<K>, other: V) -> V` | value for `key`, or `other` when absent |
+| `try_get(key: Lent<K>) -> std::result::Maybe<V>` | value for `key`, or `Maybe::No` when absent |
+| `insert(key: Lent<K>, value: V)` | insert or update; a new key is copied |
+| `remove(key: Lent<K>) -> bool` | remove; returns whether it was present |
+| `find(key: Lent<K>) -> i64` | position of `key`, or -1 |
+| `key_at(i: i64) -> K` | key at position `i` (insertion order) |
+| `value_at(i: i64) -> V` | value at position `i` |
+| `keys() -> Vec<K>` | copy of all keys, in insertion order |
+| `values() -> Vec<V>` | copy of all values, in insertion order |
+
+What `get` gives is a copy. A `Vec` or another map that is a value shares its elements with
+the copy, so put it back after a change, or change it in its place:
+
+```krait
+mod std;
+use std::map::Map;
+use std::vec::Vec;
+
+fn main() {
+    let mut groups = Map::new();
+    for word in "one two three".split(" ") {
+        let n = word.len();
+        let mut group = groups.get_or(n, Vec::new());
+        group.push(word);
+        groups.insert(n, group);
+    }
+    let at = groups.find(5);
+    groups.values[at].push(str_from("seven"));
+    println(groups.get(3).join(","), groups.get(5).join(","));
+}
+```
 
 ## `std::set`
 
-A string set backed by the map.
+`Set<T>`, backed by the map. `Set` alone is a `Set<String>`. An element is made of what a
+key is made of, and passed the same way.
 
 | Function / method | Meaning |
 |---|---|
-| `std::set::new() -> Set`, `Set::new()` | empty set |
-| `insert(key: str)` | add; a new key is copied |
-| `contains(key: str) -> bool` | membership |
-| `remove(key: str) -> bool` | remove; returns whether it was present |
+| `std::set::new<T>() -> Set<T>`, `Set::new()` | empty set |
+| `insert(key: Lent<T>)` | add; a new element is copied |
+| `contains(key: Lent<T>) -> bool` | membership |
+| `remove(key: Lent<T>) -> bool` | remove; returns whether it was present |
 | `len() -> i64` | size |
-| `key_at(i: i64) -> String` | key at insertion position `i` |
+| `key_at(i: i64) -> T` | element at insertion position `i` |
 
 ## `std::result`
 
@@ -349,6 +380,7 @@ Integers print as signed or unsigned according to their type.
 | `abs(x)` | absolute value |
 | `min(a, b)`, `max(a, b)` | minimum / maximum |
 | `x as T` | numeric cast; integer-to-integer casts truncate to the target width; float-to-integer saturates |
+| `hash(x) -> i64` | the same number for equal values, in every run; for what can be a key of a map |
 
 ### Strings
 

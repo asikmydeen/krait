@@ -1,0 +1,9 @@
+mod std;
+use std::vec::Vec;
+
+fn main() {
+    let mut m = std::map::new();
+    m.insert("a", Vec::new());
+    m.insert("b", Vec::new<i64>());
+    println(m.get("größer").len());
+}

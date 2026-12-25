@@ -1,28 +1,30 @@
-// A set of strings, backed by the map.
+// A set, backed by the map. `Lent<T>` is how an element is passed to be looked at, as for
+// the keys of a map.
 
-struct Set {
-    m: std::map::Map,
+/// `Set` alone is a `Set<String>`.
+struct Set<T = String> {
+    m: std::map::Map<T, bool>,
 }
 
-fn new() -> Set {
-    return Set { m: std::map::new() };
+fn new<T>() -> Set<T> {
+    return Set<T> { m: std::map::new() };
 }
 
-impl Set {
+impl<T> Set<T> {
     /// The same as `std::set::new`.
-    fn new() -> Set {
+    fn new() -> Set<T> {
         return new();
     }
 
-    fn insert(&mut self, key: str) {
-        self.m.insert(key, 1);
+    fn insert(&mut self, key: Lent<T>) {
+        self.m.insert(key, true);
     }
 
-    fn contains(&self, key: str) -> bool {
+    fn contains(&self, key: Lent<T>) -> bool {
         return self.m.contains(key);
     }
 
-    fn remove(&mut self, key: str) -> bool {
+    fn remove(&mut self, key: Lent<T>) -> bool {
         return self.m.remove(key);
     }
 
@@ -30,7 +32,7 @@ impl Set {
         return self.m.len();
     }
 
-    fn key_at(&self, i: i64) -> String {
+    fn key_at(&self, i: i64) -> T {
         return self.m.key_at(i);
     }
 }

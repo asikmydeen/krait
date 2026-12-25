@@ -1,10 +1,14 @@
-// A map from String to i64 that keeps the order of insertion. The entries are in
-// two vectors; past a few of them, a table of their positions, looked up by hash,
-// saves comparing with every key.
+// A map that keeps the order of insertion. The entries are in two vectors; past a few
+// of them, a table of their positions, looked up by hash, saves comparing with every
+// key.
+//
+// `Lent<K>` is how a key is passed to be looked at: text as a `str`, a number as it is,
+// and a struct or an enum as `&key`.
 
-struct Map {
-    keys: std::vec::Vec<String>,
-    values: std::vec::Vec<i64>,
+/// `Map` alone is a `Map<String, i64>`.
+struct Map<K = String, V = i64> {
+    keys: std::vec::Vec<K>,
+    values: std::vec::Vec<V>,
     /// Positions in `keys`, or -1. The length is 0 for a small map, else a power
     /// of two at least twice the number of entries.
     table: std::vec::Vec<i64>,
@@ -12,28 +16,17 @@ struct Map {
 
 const SMALL: i64 = 8;
 
-fn new() -> Map {
-    return Map {
+fn new<K, V>() -> Map<K, V> {
+    return Map<K, V> {
         keys: std::vec::empty(),
         values: std::vec::empty(),
         table: std::vec::empty(),
     };
 }
 
-/// FNV-1a over the bytes, in 32 bits.
-fn hash(key: str) -> i64 {
-    let mut h = 2166136261;
-    let mut i = 0;
-    while i < str_len(key) {
-        h = ((h ^ str_byte(key, i) as i64) * 16777619) & 0xFFFFFFFF;
-        i += 1;
-    }
-    h
-}
-
-impl Map {
+impl<K, V> Map<K, V> {
     /// The same as `std::map::new`.
-    fn new() -> Map {
+    fn new() -> Map<K, V> {
         return new();
     }
 
@@ -41,22 +34,22 @@ impl Map {
         return self.keys.len();
     }
 
-    /// The position of `key`, or -1.
-    fn find(&self, key: str) -> i64 {
+    /// The position of `key`, or -1. `m.values[i]` can be changed where it is.
+    fn find(&self, key: Lent<K>) -> i64 {
         let slots = self.table.len();
         if slots == 0 {
             let mut i = 0;
             while i < self.keys.len() {
-                if str_eq(self.keys[i], key) {
+                if self.keys[i] == key {
                     return i;
                 }
                 i += 1;
             }
             return -1;
         }
-        let mut slot = std::map::hash(key) & (slots - 1);
+        let mut slot = hash(key) & (slots - 1);
         while self.table[slot] >= 0 {
-            if str_eq(self.keys[self.table[slot]], key) {
+            if self.keys[self.table[slot]] == key {
                 return self.table[slot];
             }
             slot = (slot + 1) & (slots - 1);
@@ -64,10 +57,15 @@ impl Map {
         return -1;
     }
 
+    /// The place in the table for the key at position `at`, if nothing else is there.
+    fn home(&self, at: i64) -> i64 {
+        return hash(self.keys[at]) & (self.table.len() - 1);
+    }
+
     /// Enters position `at` in the table, which has room.
     fn enter(&mut self, at: i64) {
         let slots = self.table.len();
-        let mut slot = std::map::hash(self.keys[at]) & (slots - 1);
+        let mut slot = self.home(at);
         while self.table[slot] >= 0 {
             slot = (slot + 1) & (slots - 1);
         }
@@ -89,27 +87,46 @@ impl Map {
         }
     }
 
-    fn contains(&self, key: str) -> bool {
+    fn contains(&self, key: Lent<K>) -> bool {
         return self.find(key) >= 0;
     }
 
-    /// The value of `key`, or 0 when it is not there.
-    fn get(&self, key: str) -> i64 {
+    /// The value of `key`. When it is not there, a number is 0, and any other value stops
+    /// the program.
+    fn get(&self, key: Lent<K>) -> V {
         let at = self.find(key);
         if at < 0 {
-            return 0;
+            return no_entry(key);
+        }
+        return self.values[at];
+    }
+
+    /// The value of `key`, or `Maybe::No` when it is not there.
+    fn try_get(&self, key: Lent<K>) -> std::result::Maybe<V> {
+        let at = self.find(key);
+        if at < 0 {
+            return std::result::Maybe::No;
+        }
+        return std::result::Maybe::Yes(self.values[at]);
+    }
+
+    /// The value of `key`, or `other` when it is not there.
+    fn get_or(&self, key: Lent<K>, other: V) -> V {
+        let at = self.find(key);
+        if at < 0 {
+            return other;
         }
         return self.values[at];
     }
 
     /// Sets the value of `key`. A new key is copied.
-    fn insert(&mut self, key: str, value: i64) {
+    fn insert(&mut self, key: Lent<K>, value: V) {
         let at = self.find(key);
         if at >= 0 {
             self.values[at] = value;
             return;
         }
-        self.keys.push(str_from(key));
+        self.keys.push(key.clone());
         self.values.push(value);
         let count = self.keys.len();
         if count <= SMALL && self.table.len() == 0 {
@@ -124,7 +141,7 @@ impl Map {
 
     /// Removes `key`, keeping the order of the others; takes time in proportion
     /// to the size of the map.
-    fn remove(&mut self, key: str) -> bool {
+    fn remove(&mut self, key: Lent<K>) -> bool {
         let at = self.find(key);
         if at < 0 {
             return false;
@@ -132,22 +149,22 @@ impl Map {
         if self.table.len() > 0 {
             self.leave(at);
         }
-        self.keys.remove_at(at);
-        self.values.remove_at(at);
+        self.keys.remove(at);
+        self.values.remove(at);
         return true;
     }
 
     /// Takes position `at` out of the table; those behind it move up by one.
     fn leave(&mut self, at: i64) {
         let mask = self.table.len() - 1;
-        let mut hole = std::map::hash(self.keys[at]) & mask;
+        let mut hole = self.home(at);
         while self.table[hole] != at {
             hole = (hole + 1) & mask;
         }
         // An entry that is past its own place because of this one moves back.
         let mut slot = (hole + 1) & mask;
         while self.table[slot] >= 0 {
-            let home = std::map::hash(self.keys[self.table[slot]]) & mask;
+            let home = self.home(self.table[slot]);
             if ((slot - home) & mask) >= ((slot - hole) & mask) {
                 self.table[hole] = self.table[slot];
                 hole = slot;
@@ -168,32 +185,20 @@ impl Map {
     }
 
     /// A copy of all keys, in insertion order.
-    fn keys(&self) -> std::vec::Vec<String> {
-        let mut out = std::vec::new<String>(self.len() + 1, str_new());
-        let mut i = 0;
-        while i < self.len() {
-            out.push(self.keys.get(i));
-            i += 1;
-        }
-        return out;
+    fn keys(&self) -> std::vec::Vec<K> {
+        return self.keys.slice(0, self.keys.len());
     }
 
     /// A copy of all values, in insertion order.
-    fn values(&self) -> std::vec::Vec<i64> {
-        let mut out = std::vec::new<i64>(self.len() + 1, 0);
-        let mut i = 0;
-        while i < self.len() {
-            out.push(self.values.get(i));
-            i += 1;
-        }
-        return out;
+    fn values(&self) -> std::vec::Vec<V> {
+        return self.values.slice(0, self.values.len());
     }
 
-    fn key_at(&self, i: i64) -> String {
+    fn key_at(&self, i: i64) -> K {
         return self.keys.get(i);
     }
 
-    fn value_at(&self, i: i64) -> i64 {
+    fn value_at(&self, i: i64) -> V {
         return self.values.get(i);
     }
 }

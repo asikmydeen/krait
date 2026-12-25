@@ -37,6 +37,8 @@ pub struct TraitRegistry {
     pub templates: Vec<ImplTemplate>,
     /// Generic declarations: type parameters and shape.
     pub generics: HashMap<String, (Vec<String>, Generic)>,
+    /// For the last type parameters of a struct or enum: the types when they are left out.
+    pub defaults: HashMap<String, Vec<Type>>,
     /// `Vec<i64>` -> (`Vec`, [`i64`]) for every specialized type.
     pub specialized: HashMap<String, (String, Vec<Type>)>,
     /// Inferred so far; monomorphization uses these.
@@ -122,9 +124,11 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
     }
     for (name, s) in &generic_structs {
         traits.generics.insert(name.clone(), (s.type_params.clone(), Generic::Struct(s.fields.clone())));
+        traits.defaults.insert(name.clone(), s.defaults.clone());
     }
     for (name, e) in &generic_enums {
         traits.generics.insert(name.clone(), (e.type_params.clone(), Generic::Enum(e.variants.clone())));
+        traits.defaults.insert(name.clone(), e.defaults.clone());
     }
     let type_traits_snapshot = traits.type_traits.clone();
     let mut mono = Mono {
@@ -412,7 +416,20 @@ pub fn desugar_impls(program: &mut Program) -> Result<TraitRegistry, Vec<MonoErr
 
 /// Generic types provided by the compiler rather than declared in source.
 pub fn is_builtin_generic(name: &str) -> bool {
-    name == "Buffer"
+    name == "Buffer" || name == LENT
+}
+
+/// `Lent<T>`: how a function gets a `T` that it only reads. Specialization puts that type
+/// in its place.
+pub const LENT: &str = "Lent";
+
+/// The type that `Lent<T>` stands for.
+pub fn lent(t: Type) -> Type {
+    match t {
+        Type::String => Type::Str,
+        t if crate::check::is_copy(&t) => t,
+        t => Type::Ref(Box::new(t), false),
+    }
 }
 
 /// Builds a concrete impl method from a trait's default body, replacing
@@ -511,6 +528,9 @@ impl<'a> Mono<'a> {
             Type::App(base, args) if is_builtin_generic(base) => {
                 for a in args.iter_mut() {
                     self.mono_type(a);
+                }
+                if let (LENT, [of]) = (base.as_str(), args.as_slice()) {
+                    *t = lent(of.clone());
                 }
             }
             Type::App(base, args) => {

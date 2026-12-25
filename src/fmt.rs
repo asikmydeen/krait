@@ -378,11 +378,7 @@ impl Formatter {
             Item::Fn(f) => self.fn_decl(f),
             Item::Struct(s) => {
                 self.before(s.span.line);
-                let params = if s.type_params.is_empty() {
-                    String::new()
-                } else {
-                    format!("<{}>", s.type_params.join(", "))
-                };
+                let params = shown_params(&s.type_params, &s.defaults, written_type);
                 let kind = if s.is_extern { "extern struct" } else { "struct" };
                 self.line(&format!("{} {}{} {{", kind, s.name, params));
                 self.indent += 1;
@@ -397,7 +393,7 @@ impl Formatter {
             }
             Item::Enum(e) => {
                 self.before(e.span.line);
-                let params = if e.type_params.is_empty() { String::new() } else { format!("<{}>", e.type_params.join(", ")) };
+                let params = shown_params(&e.type_params, &e.defaults, written_type);
                 self.line(&format!("enum {}{} {{", e.name, params));
                 self.indent += 1;
                 let (mut at, end) = (e.span.line, self.closing(e.span));
@@ -842,9 +838,15 @@ impl Formatter {
     /// in parentheses.
     fn header(&mut self, e: &Expr) -> String {
         fn braces(f: &Formatter, e: &Expr) -> bool {
-            matches!(e.kind, ExprKind::StructLit(..))
-                || (matches!(e.kind, ExprKind::Value(_)) && f.written(e.span, "{"))
-                || e.children().into_iter().any(|x| braces(f, x))
+            // What is in brackets cannot be taken for the body.
+            let outside = match &e.kind {
+                ExprKind::StructLit(..) => return true,
+                ExprKind::Value(_) if f.written(e.span, "{") => return true,
+                ExprKind::Call(..) | ExprKind::GenericCall(..) | ExprKind::TupleLit(_) | ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat(..) => return false,
+                ExprKind::MethodCall(x, ..) | ExprKind::CallValue(x, _) | ExprKind::Index(x, _) => vec![&**x],
+                _ => e.children(),
+            };
+            outside.into_iter().any(|x| braces(f, x))
         }
         let text = self.expr(e, 0);
         if braces(self, e) { format!("({})", text) } else { text }

@@ -1,0 +1,28 @@
+// In brackets a struct literal can stand in the head of a statement.
+mod std;
+use std::result::Maybe;
+
+struct Point { x: i64, y: i64 }
+
+const MAX: i64 = 3;
+
+fn norm(p: &Point) -> i64 { p.x * p.x + p.y * p.y }
+
+fn pick(p: Point) -> Maybe<i64> { if p.x > 0 { Maybe::Yes(p.x) } else { Maybe::No } }
+
+fn main() {
+    if norm(&Point { x: MAX, y: 0 }) == 9 { println("call"); }
+    while norm(&Point { x: MAX, y: 0 }) < 9 { println("never"); }
+    for i in 0..norm(&Point { x: 1, y: 1 }) { println(i); }
+    if let Maybe::Yes(x) = pick(Point { x: 5, y: 0 }) { println(x); }
+    match pick(Point { x: 0, y: 1 }) {
+        Maybe::Yes(x) => println(x),
+        Maybe::No => println("none"),
+    }
+    let one = 1;
+    if [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }][one].y == 4 { println("array"); }
+    if (Point { x: 1, y: 2 }, true).1 { println("tuple"); }
+    // Outside of brackets `{` opens the body, also after a name such as this one.
+    if one < MAX { println("body"); }
+    match MAX { 3 => println("three"), _ => println("other") }
+}

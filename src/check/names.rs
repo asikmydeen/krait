@@ -92,6 +92,24 @@ impl FnCtx<'_> {
         known.into_iter().find(|(path, _)| base.ends_with(path)).map_or("", |(_, kind)| kind)
     }
 
+    pub(super) fn is_map(&self, t: &Type) -> bool {
+        self.kind(t) == "Map"
+    }
+
+    /// How to go through a map or a set.
+    pub(super) fn how_to_visit(&self, t: &Type, value: &Expr) -> Option<String> {
+        let m = match &value.kind {
+            // What a loop keeps it in.
+            ExprKind::Var(n) if n.starts_with("__") => "m".to_string(),
+            _ => expr_source(value),
+        };
+        match self.kind(t) {
+            "Map" => Some(format!("write `for i in 0..{0}.len() {{ ... {0}.key_at(i) ... {0}.value_at(i) ... }}`", m)),
+            "Set" => Some(format!("write `for i in 0..{0}.len() {{ ... {0}.key_at(i) ... }}`", m)),
+            _ => None,
+        }
+    }
+
     /// `name` is written to at `span`. A closure has a copy of a number from outside,
     /// which nobody looks at after the call.
     pub(super) fn write_from_closure(&mut self, name: &str, span: Span) {
@@ -212,6 +230,17 @@ impl FnCtx<'_> {
         type_contains(t, &self.checked.structs, &self.checked.enums, &storage)
     }
 
+    /// Rejects values that `hash` cannot take: `==` has to be true just for the same value.
+    pub(super) fn check_hashed(&mut self, value: &Expr, t: &Type) {
+        let other = |t: &Type| {
+            t.is_float() || matches!(t, Type::App(..) | Type::Fn(..) | Type::Dyn(_) | Type::Ref(..) | Type::Thread | Type::Ptr | Type::CStr)
+        };
+        if type_contains(t, &self.checked.structs, &self.checked.enums, &other) {
+            let made = "whole numbers, `bool` and text, also in tuples, arrays, structs and enums";
+            self.err(value.span, format!("cannot hash a `{}`: a key of a `Map` or an element of a `Set` is made of {}", t, made));
+        }
+    }
+
     /// Rejects values that `print` and `println` cannot show.
     pub(super) fn check_shown(&mut self, name: &str, args: &[Expr], types: &[Type]) {
         for (a, t) in args.iter().zip(types).filter(|(_, t)| self.holds_storage(t)).collect::<Vec<_>>() {
@@ -221,7 +250,7 @@ impl FnCtx<'_> {
                 _ if text == "std::vec::Vec<String>" => format!("write `{}.join(\", \")`", value),
                 Type::App(..) => format!("write `for i in 0..buffer_len({}) {{ println(buffer_get({}, i)); }}`", value, value),
                 _ if text.starts_with("std::vec::Vec<") => format!("write `for x in &{} {{ println(x); }}`", value),
-                _ => "print the parts that have no `Vec` in them".to_string(),
+                _ => self.how_to_visit(t, a).unwrap_or_else(|| "print the parts that have no `Vec` in them".to_string()),
             };
             self.err(a.span, format!("`{}` cannot show a `{}`; {}", name, text, hint));
         }

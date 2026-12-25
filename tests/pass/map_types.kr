@@ -1,0 +1,119 @@
+// Maps from many types to many types, and sets of them.
+mod std;
+use std::map::Map;
+use std::result::Maybe;
+use std::set::Set;
+use std::vec::Vec;
+
+struct Point { x: i64, y: i64 }
+enum Kind { Word, Number(i64), Both(String, Kind) }
+struct Index { by_name: Map, pages: Map<i64, Vec<String>>, tags: Set<Kind> }
+
+// `Lent<K>` is what a method of the map takes for a key.
+fn count<K>(m: &mut Map<K, i64>, key: Lent<K>) { m.insert(key, m.get(key) + 1); }
+
+fn most<K>(m: &Map<K, i64>) -> K {
+    let mut best = 0;
+    for i in 1..m.len() { if m.value_at(i) > m.value_at(best) { best = i; } }
+    m.key_at(best)
+}
+
+fn turned<K, V>(m: &Map<K, V>) -> Map<V, K> {
+    let mut out = Map::new();
+    for i in 0..m.len() {
+        let v = m.value_at(i);
+        out.insert(&v, m.key_at(i));
+    }
+    out
+}
+
+fn double(n: i64) -> i64 { n * 2 }
+
+fn main() {
+    // Totals: a number that is not there is 0.
+    let mut spent = Map::new();
+    for line in ["food 2.5", "travel 100", "food 4.25"] {
+        let at = line.find(" ");
+        let name = line.slice(0, at);
+        spent.insert(name, spent.get(name) + line.slice(at + 1, line.len()).to_float());
+    }
+    println(spent.get("food"), spent.get("travel"), spent.get("rent"));
+
+    // Numbers as keys, texts as values.
+    let mut names = Map::new();
+    names.insert(3, str_from("three"));
+    names.insert(-1, str_from("minus one"));
+    println(names.get(3), names.get(&-1), names.contains(4), names.try_get(4), names.get_or(4, str_from("?")));
+
+    // Groups: a value that changes goes back, or is changed where it is.
+    let mut groups = Map::new();
+    for word in "a bb cc d eee".split(" ") {
+        let n = word.len();
+        let mut group = groups.get_or(n, Vec::new());
+        group.push(word);
+        groups.insert(n, group);
+    }
+    let at = groups.find(3);
+    groups.values[at].push(str_from("fff"));
+    for i in 0..groups.len() { println(groups.key_at(i), groups.value_at(i).join(",")); }
+
+    // Structs, tuples and enums as keys.
+    let mut places = Map::new();
+    let p = Point { x: 3, y: 4 };
+    places.insert(&Point { x: 1, y: 2 }, Kind::Word);
+    places.insert(&p, Kind::Both(str_from("s"), Kind::Number(5)));
+    if places.contains(&Point { x: 1, y: 2 }) { println(places.get(&p), places.contains(&Point { x: 2, y: 1 }), places.key_at(1).y); }
+    let mut grid = Map::new();
+    for i in 0..100 { grid.insert((i % 10, i / 10), i); }
+    println(grid.len(), grid.get((3, 7)), grid.get(&(7, 3)), grid.contains((10, 0)), grid.get((10, 0)));
+    let mut kinds: Map<Kind, u8> = Map::new();
+    kinds.insert(&Kind::Both(str_from("a"), Kind::Word), 200);
+    println(kinds.get(&Kind::Both(str_from("a"), Kind::Word)), kinds.get(&Kind::Both(str_from("b"), Kind::Word)), kinds.get(&Kind::Word));
+
+    // The same function for every kind of key.
+    let mut (words, lengths) = (Map::new(), Map::new());
+    let mut points = Map::new();
+    let mut bytes = Map::new();
+    for w in "b a b c b".split(" ") {
+        count(&mut words, w);
+        count(&mut lengths, w.len());
+    }
+    for i in 0..5 { count(&mut points, &Point { x: i % 2, y: 0 }); }
+    for i in 0..5 { count(&mut bytes, "hello".byte(i)); }
+    println(most(&words), most(&lengths), most(&points), most(&bytes), bytes.get(b'l'));
+    let back = turned(&words);
+    println(back.get(3), back.get(1), back.len());
+    for key in points.keys() { println(key, points.get(&key)); }
+
+    // Maps in maps and in a struct. `Map` alone goes from `String` to `i64`.
+    let mut outer: Map<String, Map> = Map::new();
+    for pair in ["x.a", "x.b", "y.a", "x.a"] {
+        let parts = pair.split(".");
+        let mut inner = outer.get_or(parts[0], Map::new());
+        inner.insert(parts[1], inner.get(parts[1]) + 1);
+        outer.insert(parts[0], inner);
+    }
+    println(outer.get("x").get("a"), outer.get("x").len(), outer.get("y").len(), outer.contains("z"));
+    let mut index = Index { by_name: Map::new(), pages: Map::new(), tags: Set::new() };
+    index.by_name.insert("a", 1);
+    index.pages.insert(7, Vec::new());
+    index.tags.insert(&Kind::Number(4));
+    println(index.by_name.get("a"), index.pages.get(7).len(), index.tags.contains(&Kind::Number(4)), index.tags.contains(&Kind::Word));
+
+    // Sets.
+    let mut seen = Set::new();
+    for n in [5, 3, 5, 9] { if !seen.contains(n) { seen.insert(n); } }
+    println(seen.len(), seen.key_at(1), seen.remove(3), seen.len());
+    let mut large: Set<u64> = Set::new();
+    for i in 0..100 { large.insert(18446744073709551615 - i as u64); }
+    println(large.len(), large.contains(18446744073709551600), large.contains(5));
+
+    // Many entries, removed again.
+    let mut big = Map::new();
+    for i in 0..500 { big.insert(&Point { x: i, y: i * i }, int_to_str(i)); }
+    for i in 0..500 { if i % 3 != 0 { big.remove(&Point { x: i, y: i * i }); } }
+    println(big.len(), big.get(&Point { x: 3, y: 9 }), big.contains(&Point { x: 4, y: 16 }), big.key_at(166).x, big.value_at(166));
+
+    // Equal values have one hash, and `&` before what is copied anyway changes nothing.
+    println(hash("abc") == hash(str_from("abc")), hash((1, "a")) == hash((1, str_from("a"))), hash(1) == hash(2), double(&4));
+}

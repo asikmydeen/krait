@@ -610,7 +610,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/assign_fuzz.py`**: facts that the prover carries across assignments. What is
   called proved is evaluated in Python for every run.
 - **`tests/vec_model.py`, `tests/map_model.py`, `tests/tree_model.py`**: `Vec` against a
-  Python list, `Map` against a dict, recursive enums against tuples.
+  Python list, `Map` and `Set` with keys and values of many types against a dict, recursive
+  enums against tuples.
 - **`tests/real_test.py`**: the programs of `benchmarks/real`. Their files, packed data and
   requests are random or broken, and the versions in C and Rust get the same ones.
 - **`tests/libc_check.py`**: asks the C compiler whether each type in `src/libc.rs` is the

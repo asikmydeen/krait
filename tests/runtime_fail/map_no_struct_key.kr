@@ -1,0 +1,9 @@
+mod std;
+
+struct Point { x: i64 }
+
+fn main() {
+    let mut m = std::map::new();
+    m.insert(&Point { x: 1 }, true);
+    println(m.get(&Point { x: 2 }));
+}

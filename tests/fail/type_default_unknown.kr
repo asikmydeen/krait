@@ -1,0 +1,3 @@
+struct Pair<A, B = A> { a: A, b: B }
+
+fn main() {}

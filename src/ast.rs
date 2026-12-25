@@ -553,6 +553,8 @@ pub struct EnumDecl {
     pub name: String,
     pub doc: Vec<String>,
     pub type_params: Vec<String>,
+    /// For the last of `type_params`: the arguments when they are left out.
+    pub defaults: Vec<Type>,
     pub variants: Vec<(String, Vec<Type>)>,
     pub span: Span,
 }
@@ -564,8 +566,23 @@ pub struct StructDecl {
     /// `extern struct`: C layout and ABI field widths, shareable with C.
     pub is_extern: bool,
     pub type_params: Vec<String>,
+    /// For the last of `type_params`: the arguments when they are left out.
+    pub defaults: Vec<Type>,
     pub fields: Vec<(String, Type)>,
     pub span: Span,
+}
+
+/// `<K, V = i64>` as it is written, or nothing.
+pub fn shown_params(params: &[String], defaults: &[Type], show: fn(&Type) -> String) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let plain = params.len() - defaults.len();
+    let all = params.iter().enumerate().map(|(i, p)| match i.checked_sub(plain) {
+        Some(d) => format!("{} = {}", p, show(&defaults[d])),
+        None => p.clone(),
+    });
+    format!("<{}>", all.collect::<Vec<_>>().join(", "))
 }
 
 #[derive(Clone, Debug)]

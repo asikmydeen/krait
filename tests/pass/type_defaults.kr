@@ -1,0 +1,28 @@
+// Type arguments that are left out have the default of the struct or enum.
+struct Point { x: i64 }
+struct Tagged<T = Point, N = i64> { value: T, tag: N }
+enum Tree<K = i64> { Leaf(K), Pair(Tree<K>, Tree<K>) }
+struct Holder<T = Tagged> { inner: T }
+
+fn tagged(x: i64) -> Tagged { Tagged { value: Point { x: x }, tag: 1 } }
+
+fn show(t: &Tagged, u: &Tagged<bool>, v: &Tagged<bool, str>) {
+    println(t.value.x, t.tag, u.value, u.tag, v.value, v.tag);
+}
+
+fn sum(t: &Tree) -> i64 {
+    match t {
+        Tree::Leaf(k) => k,
+        Tree::Pair(a, b) => sum(&a) + sum(&b),
+    }
+}
+
+fn inner(h: &Holder) -> i64 { h.inner.value.x }
+
+fn pair<T>(a: Tree<T>, b: Tree<T>) -> Tree<T> { Tree::Pair(a, b) }
+
+fn main() {
+    show(&tagged(4), &Tagged { value: true, tag: 2 }, &Tagged { value: false, tag: "x" });
+    println(sum(&pair(Tree::Leaf(1), Tree::Leaf(2))), inner(&Holder { inner: tagged(9) }));
+    println(pair(Tree::Leaf("a"), Tree::Leaf("b")));
+}

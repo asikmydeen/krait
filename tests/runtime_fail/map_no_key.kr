@@ -1,0 +1,9 @@
+// `get` gives 0 for a number that is not there, but has nothing to give for a text.
+mod std;
+
+fn main() {
+    let mut m = std::map::new();
+    m.insert(1, str_from("one"));
+    println(m.get(1), m.get_or(2, str_from("two")));
+    println(m.get(3));
+}

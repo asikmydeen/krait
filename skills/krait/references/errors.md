@@ -168,7 +168,7 @@ Only with `--require-proved`, `--no-traps`, `--require-contracts` and
 
 | Code | Cause |
 |---|---|
-| E_RUNTIME_BOUNDS | an index, a slice, or a slice through the middle of a character |
+| E_RUNTIME_BOUNDS | an index, a slice, a slice through the middle of a character, or `get` of a key that a map does not have |
 | E_RUNTIME_OVERFLOW | the result does not fit in the type |
 | E_RUNTIME_DIV_ZERO | division or remainder by zero |
 | E_RUNTIME_CONTRACT | a contract or `assert` that was not proved is false |

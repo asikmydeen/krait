@@ -547,6 +547,39 @@ pub fn val_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
+/// A step of `hash`, as `krait_mix` of the C backend does it.
+fn mix(h: u64, word: u64) -> u64 {
+    let p = u128::from(h ^ word) * 0x9E37_79B9_7F4A_7C15;
+    p as u64 ^ (p >> 64) as u64
+}
+
+/// `krait_hash_text` of the C backend: eight bytes at a time, then the rest and the length.
+pub fn hash_text(h: u64, s: &str) -> u64 {
+    let (mut h, mut rest) = (h, s.as_bytes());
+    while let Some((word, after)) = rest.split_first_chunk::<8>() {
+        h = mix(h, u64::from_le_bytes(*word));
+        rest = after;
+    }
+    let mut last = [0; 8];
+    last[..rest.len()].copy_from_slice(rest);
+    last[7] = s.len() as u8;
+    mix(h, u64::from_le_bytes(last))
+}
+
+fn hash_value(h: u64, v: &Value) -> u64 {
+    match v {
+        Value::Int(n) => mix(h, *n as u64),
+        Value::Big(n) => mix(h, *n),
+        Value::Bool(b) => mix(h, u64::from(*b)),
+        Value::Str(s) | Value::OwnedStr(s) => hash_text(h, s),
+        Value::Array(vs) | Value::Tuple(vs) => vs.iter().fold(h, hash_value),
+        Value::Struct(s) => s.fields.iter().fold(h, |h, (_, v)| hash_value(h, v)),
+        Value::Enum(e) => e.payload.iter().fold(hash_text(h, &e.variant), hash_value),
+        Value::Ref(cell) => hash_value(h, &cell.borrow()),
+        _ => h,
+    }
+}
+
 /// If `v` is a `Vec`-like struct (a struct whose `buf` field is a Buffer),
 /// returns its shared element storage.
 fn vec_storage(v: &Value) -> Option<(Rc<RefCell<Vec<Value>>>, usize)> {
@@ -1812,6 +1845,15 @@ impl<'a> Interp<'a> {
             ("min", [a, b]) if a.wide().zip(b.wide()).is_some() => Ok(if a.wide() < b.wide() { a.clone() } else { b.clone() }),
             ("max", [a, b]) if a.wide().zip(b.wide()).is_some() => Ok(if a.wide() > b.wide() { a.clone() } else { b.clone() }),
             ("min", [a, b]) => Ok(if a.as_num() <= b.as_num() { a.clone() } else { b.clone() }),
+            ("hash", [v]) => Ok(Value::Int(hash_value(0, v) as i64)),
+            ("no_entry", [key]) => {
+                let msg = match key {
+                    Value::Str(s) | Value::OwnedStr(s) => format!("there is no key `{}`", shown(s)),
+                    Value::Int(_) | Value::Big(_) => format!("there is no key `{}`", key.render()),
+                    _ => "there is no such key".to_string(),
+                };
+                Err(self.err(span, ErrorKind::Bounds, msg))
+            }
             ("buffer_empty", []) => Ok(Value::Buffer(Rc::new(RefCell::new(Vec::new())))),
             ("buffer_filled", [Value::Int(n), seed]) => {
                 let n = *n;

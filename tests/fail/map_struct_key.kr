@@ -1,0 +1,11 @@
+// A key that is not copied is lent with `&`.
+mod std;
+use std::map::Map;
+
+struct Point { x: i64 }
+
+fn main() {
+    let mut m: Map<Point, i64> = Map::new();
+    let p = Point { x: 1 };
+    m.insert(p, 1);
+}

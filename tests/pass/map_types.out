@@ -1,0 +1,18 @@
+6.750000 100.000000 0.000000
+three minus one false std::result::Maybe<String>::No ?
+1 a,d
+2 bb,cc
+3 eee,fff
+Kind::Both(s, Kind::Number(5)) false 4
+100 73 37 false 0
+200 0 0
+b 1 Point { x: 0, y: 0 } 108 2
+b c 2
+Point { x: 0, y: 0 } 3
+Point { x: 1, y: 0 } 2
+2 2 1 false
+1 0 true false
+3 3 true 2
+100 true false
+167 3 false 498 498
+true true false 8

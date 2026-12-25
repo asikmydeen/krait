@@ -8,7 +8,7 @@ use crate::ast::*;
 /// Builtins that only look at these arguments, so `&x` there means `x`.
 fn reads(name: &str) -> &'static [usize] {
     match name {
-        "len" | "str_len" | "str_from" | "str_upper" | "str_lower" | "str_trim" | "str_parse_int" | "str_parse_float" | "str_slice" | "str_byte"
+        "len" | "hash" | "no_entry" | "str_len" | "str_from" | "str_upper" | "str_lower" | "str_trim" | "str_parse_int" | "str_parse_float" | "str_slice" | "str_byte"
         | "int_to_str" | "float_to_str" | "float_shortest" | "abs" | "sqrt" | "floor" | "sin" | "cos" | "buffer_len" | "buffer_get" | "buffer_set"
         | "file_read" | "file_exists" | "file_size" | "is_file" | "is_dir" | "list_dir" | "remove_file" | "create_dir" | "env"
         | "exec" | "exec_status" => &[0],
@@ -232,8 +232,14 @@ fn unknown_types(program: &Program) -> Vec<(Span, String)> {
         match item {
             Item::Fn(f) => function(f, &[], &mut check),
             Item::Impl { methods, type_params, .. } => methods.iter().for_each(|f| function(f, type_params, &mut check)),
-            Item::Struct(s) => s.fields.iter().for_each(|(_, t)| check(t, &s.type_params, s.span)),
-            Item::Enum(e) => e.variants.iter().flat_map(|(_, ts)| ts).for_each(|t| check(t, &e.type_params, e.span)),
+            Item::Struct(s) => {
+                s.defaults.iter().for_each(|t| check(t, &[], s.span));
+                s.fields.iter().for_each(|(_, t)| check(t, &s.type_params, s.span));
+            }
+            Item::Enum(e) => {
+                e.defaults.iter().for_each(|t| check(t, &[], e.span));
+                e.variants.iter().flat_map(|(_, ts)| ts).for_each(|t| check(t, &e.type_params, e.span));
+            }
             _ => {}
         }
     }

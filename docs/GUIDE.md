@@ -444,6 +444,9 @@ Type arguments may be left out where the arguments or the expected type settle
 them: `id(5)`, `Pair { first: 1, second: true }`. Each use is
 monomorphized, so there is no runtime cost and no dynamic dispatch.
 
+A struct or enum can give defaults to its last type parameters:
+`struct Pair<A, B = i64> { .. }`. Then `Pair<bool>` is a `Pair<bool, i64>`.
+
 ## Methods and traits
 
 ```krait
@@ -678,8 +681,8 @@ file argument.
 |---|---|
 | `std::vec` | `Vec<T>`: `Vec::new()` or `empty<T>()`, `new<T>(cap, seed)` and methods `len`, `capacity`, `is_empty`, `get`, `set`, `push`, `pop`, `remove`, `first`, `last`, `clear`, `extend`; on `Vec<i64>`: `sort`, `contains`, `index_of`, `remove_at`, `reverse`, `min`, `max`, `sum`, `each`, `map`, `filter`, `fold`; on `Vec<String>`: `sort`, `contains`, `remove_at`, `join` |
 | `std::str` | `String` methods: len, char_at, index_of, to_upper, to_lower, to_int, try_to_int, to_float, try_to_float, split, replace, starts_with, ends_with, repeat, pad_left, lines |
-| `std::map` | a string-keyed map to i64: `new()` plus methods len, contains, get, insert, remove, key_at, value_at |
-| `std::set` | a string set: `new()` plus methods insert, remove, contains, len, key_at |
+| `std::map` | `Map<K, V>`: `Map::new()` and methods insert, get, get_or, try_get, contains, remove, len, find, key_at, value_at, keys, values |
+| `std::set` | `Set<T>`: `Set::new()` and methods insert, contains, remove, len, key_at |
 | `std::result` | `Maybe<T>`, `Result<T, E>`, is_yes, is_ok |
 | `std::json` | flat-object JSON: escape, quote, object, parse (returns a JsonObject) |
 | `std::py` | run Python code in a child process: run, run_with_input, run_file |
@@ -706,6 +709,9 @@ fn main() {
     let mut m = std::map::new();
     m.insert("k", m.get("k") + 1);
     println(m.len(), m.get("k"));
+    let mut names = std::map::new();    // from `i64` to `String`
+    names.insert(7, str_from("seven"));
+    println(names.get(7), names.get_or(8, str_from("none")));
 }
 ```
 
