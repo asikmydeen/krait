@@ -1,8 +1,10 @@
 name: Compute and agent checks
 on:
   pull_request:
+    paths-ignore: ["registry/**"]
   push:
     branches: [main]
+    paths-ignore: ["registry/**"]
 permissions:
   contents: read
 jobs:

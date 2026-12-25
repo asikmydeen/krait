@@ -1,9 +1,12 @@
 name: Check
 
+# No test reads what is in the registry.
 on:
   pull_request:
+    paths-ignore: ["registry/**"]
   push:
     branches: [main]
+    paths-ignore: ["registry/**"]
 
 permissions:
   contents: read

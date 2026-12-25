@@ -523,6 +523,7 @@ def attacks():
     expect("without the hidden link", ["krait.toml", "lib.kr", "src"], sorted(f.name for f in (p / ".krait/packages/good-1.0.0").rglob("*")))
     ok("no colors from a description", "good  1.0.0  d [31m\n", p, "search", "good")
     fails("a folder that is not there", ["no folder `registry` in", "attacks.git", "no package was published there yet"], p, "search", KRAIT_REGISTRY=f"{bare}#registry")
+    ok("a folder without packages, as before the first one", f"no package in {bare}#deep/good/1.0.0/src\n", p, "search", KRAIT_REGISTRY=f"{bare}#deep/good/1.0.0/src")
     fails("a folder that leads out", "is not a path inside of a package", p, "search", KRAIT_REGISTRY=f"{bare}#../x")
 
     # A lock is as foreign as a package.

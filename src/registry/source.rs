@@ -93,8 +93,9 @@ impl Registry {
                 all.into_iter().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).filter_map(|e| e.file_name().into_string().ok()).collect()
             }
             Place::Git { url, folder } => {
-                let names = cache.repo(url)?.folders(&self.commit, folder)?;
-                if names.is_empty() {
+                let repo = cache.repo(url)?;
+                let names = repo.folders(&self.commit, folder)?;
+                if names.is_empty() && repo.files(&self.commit, folder)?.is_empty() {
                     let place = if folder.is_empty() { "nothing".to_string() } else { format!("no folder `{}`", folder) };
                     return Err(format!("there is {} in {}, so no package was published there yet; `KRAIT_REGISTRY` or `[registry] url` name another registry", place, url));
                 }

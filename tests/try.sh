@@ -84,3 +84,39 @@ case "$(uname -s)" in
         same "krait build" "CAKE, TEA 775" "$(./hello tea=450 cake=325)"
         ;;
 esac
+
+cat > src/turns.kr <<'EOF'
+mod std;
+
+fn main() {
+    let slow = async { std::task::pause(); 40 };
+    let quick = async { 2 };
+    println(slow.await + quick.await);
+}
+EOF
+same "tasks" "42" "$("$krait" run src/turns.kr)"
+
+# A registry can be a folder, which needs no network.
+mkdir ../registry
+"$krait" new ../greet
+cd ../greet
+rm src/main.kr
+echo 'fn hi(name: str) -> String { format("hi {}", [str_from(name)]) }' > src/lib.kr
+cat > krait.toml <<'EOF'
+[package]
+name = "greet"
+version = "1.2.0"
+description = "Says hi"
+license = "MIT"
+EOF
+same "krait publish" 0 "$("$krait" publish --registry ../registry >&2; echo $?)"
+cd ../hello
+printf '\n[registry]\nurl = "../registry"\n' >> krait.toml
+same "krait search" "greet  1.2.0  Says hi" "$("$krait" search)"
+same "krait install" "installed greet 1.2.0" "$("$krait" install greet)"
+cat > src/main.kr <<'EOF'
+mod greet;
+
+fn main() { println(greet::hi("Ann")); }
+EOF
+same "a program with a package" "hi Ann" "$("$krait" run)"
