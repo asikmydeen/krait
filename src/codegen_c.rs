@@ -881,10 +881,13 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
          #define KRAIT_RC_INC(h) ((void)__atomic_fetch_add(&(h)->rc, 1, __ATOMIC_RELAXED))\n\
          #define KRAIT_RC_DEC(h) (__atomic_sub_fetch(&(h)->rc, 1, __ATOMIC_ACQ_REL) <= 0)\n\
          #define KRAIT_RC_SHARED(h) ((int32_t)__atomic_load_n(&(h)->rc, __ATOMIC_ACQUIRE) > 1)\n\
+         /* Not even an array of JavaScript shows it, so it may move. Those count above the owners. */\n\
+         #define KRAIT_RC_ALONE(h) (__atomic_load_n(&(h)->rc, __ATOMIC_ACQUIRE) == 1)\n\
          #else\n\
          #define KRAIT_RC_INC(h) ((void)(h)->rc++)\n\
          #define KRAIT_RC_DEC(h) (--(h)->rc <= 0)\n\
          #define KRAIT_RC_SHARED(h) ((int32_t)(h)->rc > 1)\n\
+         #define KRAIT_RC_ALONE(h) ((h)->rc == 1)\n\
          #endif\n\
          static int64_t krait_clock_ms(void) {\n\
          \x20   struct timeval tv = { 0, 0 };\n\
@@ -5010,7 +5013,7 @@ impl<'a> CGen<'a> {
         // them they move there. What the new places hold is only zeros, or copies of `x`.
         let _ = writeln!(code, "__attribute__((noinline)) static {bt} krait_buf_grown_{m}({bt} b, int64_t n) {{");
         let _ = writeln!(code, "    int64_t size = (int64_t)sizeof({sc});\n    if (n < b.len) n = b.len;\n    {bt} to = {{ NULL, n }};\n    if (n == 0) return to;");
-        code.push_str("    if (!b.data) { to.data = krait_hdr_zeros(n * size); return to; }\n    krait_hdr* h = (krait_hdr*)b.data - 1;\n    if (KRAIT_RC_SHARED(h)) {\n        to.data = krait_hdr_alloc(n * size);\n");
+        code.push_str("    if (!b.data) { to.data = krait_hdr_zeros(n * size); return to; }\n    krait_hdr* h = (krait_hdr*)b.data - 1;\n    if (!KRAIT_RC_ALONE(h)) {\n        to.data = krait_hdr_alloc(n * size);\n");
         match &clone {
             Some(cl) => {
                 let _ = writeln!(code, "        for (int64_t i = 0; i < b.len; i++) to.data[i] = {cl}(b.data[i]);");
