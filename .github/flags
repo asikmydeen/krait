@@ -1,4 +1,5 @@
-now:
-noslp:-fno-tree-slp-vectorize
-o3:-O3
-native:-march=native
+now now
+two two
+noslp now -fno-tree-slp-vectorize
+twonoslp two -fno-tree-slp-vectorize
+o3 two -O3
