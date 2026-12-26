@@ -1,0 +1,262 @@
+//! CSV: rows of text to values and back, as RFC 4180 describes it.
+//!
+//!     let people = csv::table(file_read("people.csv"))?;
+//!     for i in 0..people.len() { println(people.get(i, "name")); }
+//!
+//! The functions that end in `_with` take the character between the fields, such as `";"`.
+mod std;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+// ---------------------------------------------------------------- tables
+
+/// Rows with names for their columns.
+struct Table {
+    names: Vec<String>,
+    rows: Vec<Vec<String>>,         // each as long as `names`
+}
+
+/// Reads a table. Its first row has the names of the columns.
+fn table(text: str) -> Result<Table, String> { table_with(text, ",") }
+
+fn table_with(text: str, delimiter: str) -> Result<Table, String> {
+    let mut place = start(text, delimiter);
+    let names = match read_row(text, &mut place)? {
+        Maybe::Yes(row) => row,
+        Maybe::No => return Result::Err(str_from("there is no first row with the names of the columns")),
+    };
+    let mut rows = Vec::new();
+    while let Maybe::Yes(row) = read_row(text, &mut place)? {
+        if row.len() != names.len() {
+            return Result::Err(wrong(place.row, format("this row has {} fields, and the first one {}", [int_to_str(row.len()), int_to_str(names.len())])));
+        }
+        rows.push(row);
+    }
+    Result::Ok(Table { names: names, rows: rows })
+}
+
+impl Table {
+    /// The number of rows, without the one with the names.
+    fn len(&self) -> i64 { self.rows.len() }
+
+    /// Where the column `name` is: `let age = people.column("age")?;`, then `row[age]`.
+    fn column(&self, name: str) -> Result<i64, String> {
+        let mut at = -1;
+        for i in 0..self.names.len() {
+            if self.names[i] == name {
+                if at >= 0 { return Result::Err(format("two columns have the name `{}`; take them from `rows` by their numbers", [str_from(name)])); }
+                at = i;
+            }
+        }
+        if at < 0 { return Result::Err(format("no column `{}`; there are `{}`", [str_from(name), self.names.join("`, `")])); }
+        Result::Ok(at)
+    }
+
+    /// The field of row `i` in the column `name`. Without such a row or column the program stops.
+    fn get(&self, i: i64, name: str) -> String { self.rows[i][self.column(name).unwrap()] }
+
+    fn to_text(&self) -> String { self.to_text_with(",") }
+
+    fn to_text_with(&self, delimiter: str) -> String {
+        let mut out = str_new();
+        put_row(&mut out, &self.names, delimiter);
+        put_rows(&mut out, &self.rows, delimiter);
+        out
+    }
+}
+
+// ---------------------------------------------------------------- reading rows
+
+/// All rows. They can have different numbers of fields.
+fn parse(text: str) -> Result<Vec<Vec<String>>, String> { parse_with(text, ",") }
+
+fn parse_with(text: str, delimiter: str) -> Result<Vec<Vec<String>>, String> {
+    let mut place = start(text, delimiter);
+    let mut rows = Vec::new();
+    while let Maybe::Yes(row) = read_row(text, &mut place)? { rows.push(row); }
+    Result::Ok(rows)
+}
+
+/// Gives one row after the other, which takes less memory than all of them.
+struct Reader { text: String, place: Place }
+
+fn reader(text: String) -> Reader { reader_with(text, ",") }
+
+fn reader_with(text: String, delimiter: str) -> Reader {
+    let place = start(text, delimiter);
+    Reader { text: text, place: place }
+}
+
+impl Reader {
+    /// The next row: `while let Maybe::Yes(row) = r.next()? { ... }`. After an error there are no
+    /// more, because nobody knows where the next one begins.
+    fn next(&mut self) -> Result<Maybe<Vec<String>>, String> {
+        let mut place = self.place;
+        let row = read_row(self.text, &mut place);
+        if row.is_err() { place.at = self.text.len(); }
+        self.place = place;
+        row
+    }
+
+    /// The line on which the last row began, for messages.
+    fn line(&self) -> i64 { self.place.row }
+}
+
+/// Where a reader is: at byte `at`, on line `line`, after a row that began on line `row`.
+struct Place { at: i64, line: i64, row: i64, delimiter: u8 }
+
+fn start(text: str, delimiter: str) -> Place {
+    let delimiter = delimiter_byte(delimiter);
+    // Excel puts a byte order mark before the first row.
+    let mark = text.len() >= 3 && text.byte(0) == 0xEF && text.byte(1) == 0xBB && text.byte(2) == 0xBF;
+    Place { at: if mark { 3 } else { 0 }, line: 1, row: 1, delimiter: delimiter }
+}
+
+fn delimiter_byte(delimiter: str) -> u8 {
+    assert(delimiter.len() == 1, "between fields there has to be one ASCII character");
+    let b = delimiter.byte(0);
+    assert(b != b'"' && !is_break(b), "a quote or a line break cannot be between fields");
+    b
+}
+
+fn wrong(line: i64, what: str) -> String { format("line {}: {}", [int_to_str(line), str_from(what)]) }
+
+fn is_break(b: u8) -> bool { b == b'\n' || b == b'\r' }
+
+/// Goes behind the line break at `p.at`: `\n`, `\r\n` or `\r`.
+fn skip_break(text: str, p: &mut Place) {
+    if text.byte(p.at) == b'\r' && p.at + 1 < text.len() && text.byte(p.at + 1) == b'\n' { p.at += 1; }
+    p.at += 1;
+    p.line += 1;
+}
+
+fn read_row(text: str, p: &mut Place) -> Result<Maybe<Vec<String>>, String> {
+    while p.at < text.len() && is_break(text.byte(p.at)) { skip_break(text, p); }
+    if p.at >= text.len() { return Result::Ok(Maybe::No); }
+    p.row = p.line;
+    let mut row = Vec::new();
+    row.push(read_field(text, p)?);
+    while p.at < text.len() && text.byte(p.at) == p.delimiter {
+        p.at += 1;
+        row.push(read_field(text, p)?);
+    }
+    if p.at < text.len() { skip_break(text, p); }
+    Result::Ok(Maybe::Yes(row))
+}
+
+/// Reads up to a delimiter, a line break or the end.
+fn read_field(text: str, p: &mut Place) -> Result<String, String> {
+    if p.at < text.len() && text.byte(p.at) == b'"' { return read_quoted(text, p); }
+    let from = p.at;
+    while p.at < text.len() {
+        let b = text.byte(p.at);
+        if b == p.delimiter || is_break(b) { break; }
+        if b == b'"' { return Result::Err(wrong(p.line, "a quote in a field that does not begin with one; such a field has to be in quotes, with its own quotes doubled")); }
+        skip_character(text, p)?;
+    }
+    Result::Ok(str_slice(text, from, p.at))
+}
+
+fn read_quoted(text: str, p: &mut Place) -> Result<String, String> {
+    let line = p.line;
+    p.at += 1;
+    let mut from = p.at;
+    let mut out = str_new();
+    while p.at < text.len() {
+        let b = text.byte(p.at);
+        if is_break(b) {
+            skip_break(text, p);
+        } else if b != b'"' {
+            skip_character(text, p)?;
+        } else if p.at + 1 < text.len() && text.byte(p.at + 1) == b'"' {
+            str_push(out, str_slice(text, from, p.at + 1));
+            p.at += 2;
+            from = p.at;
+        } else {
+            str_push(out, str_slice(text, from, p.at));
+            p.at += 1;
+            if p.at < text.len() && text.byte(p.at) != p.delimiter && !is_break(text.byte(p.at)) {
+                return Result::Err(wrong(p.line, "text after a closing quote; a quote in a field has to be doubled"));
+            }
+            return Result::Ok(out);
+        }
+    }
+    Result::Err(wrong(line, "a field begins with a quote that is never closed"))
+}
+
+fn skip_character(text: str, p: &mut Place) -> Result<(), String> {
+    let n = character_len(text, p.at);
+    if n == 0 { return Result::Err(wrong(p.line, "this is not UTF-8; convert the file first, for example with `iconv`")); }
+    p.at += n;
+    Result::Ok(())
+}
+
+/// The length of the character at byte `i`, or 0 when it is not UTF-8.
+fn character_len(s: str, i: i64) -> i64 {
+    let b = s.byte(i);
+    if b < 0x80 { return 1; }
+    let n = if b < 0xC2 { 0 } else if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else if b < 0xF5 { 4 } else { 0 };
+    if n == 0 || i + n > s.len() { return 0; }
+    // Nothing that has a shorter form, no half of a surrogate pair, and nothing after U+10FFFF.
+    let low: u8 = if b == 0xE0 { 0xA0 } else if b == 0xF0 { 0x90 } else { 0x80 };
+    let high: u8 = if b == 0xED { 0x9F } else if b == 0xF4 { 0x8F } else { 0xBF };
+    if s.byte(i + 1) < low || s.byte(i + 1) > high { return 0; }
+    for k in 2..n {
+        if s.byte(i + k) & 0xC0 != 0x80 { return 0; }
+    }
+    n
+}
+
+// ---------------------------------------------------------------- writing rows
+
+/// The rows as text, with a line break after each.
+fn to_text(rows: &Vec<Vec<String>>) -> String { to_text_with(rows, ",") }
+
+fn to_text_with(rows: &Vec<Vec<String>>, delimiter: str) -> String {
+    let mut out = str_new();
+    put_rows(&mut out, rows, delimiter);
+    out
+}
+
+/// One row as text, without a line break: `println(csv::line(&row));`.
+fn line(row: &Vec<String>) -> String { line_with(row, ",") }
+
+fn line_with(row: &Vec<String>, delimiter: str) -> String {
+    let mut out = str_new();
+    put_fields(&mut out, row, delimiter);
+    out
+}
+
+fn put_rows(out: &mut String, rows: &Vec<Vec<String>>, delimiter: str) {
+    for i in 0..rows.len() { put_row(out, &rows[i], delimiter); }
+}
+
+fn put_row(out: &mut String, row: &Vec<String>, delimiter: str) {
+    put_fields(out, row, delimiter);
+    str_push(out, "\n");
+}
+
+fn put_fields(out: &mut String, row: &Vec<String>, delimiter: str) {
+    let between = delimiter_byte(delimiter);
+    for i in 0..row.len() {
+        if i > 0 { str_push(out, delimiter); }
+        put_field(out, row[i], between, row.len() == 1);
+    }
+}
+
+fn put_field(out: &mut String, text: str, delimiter: u8, alone: bool) {
+    // Without quotes a row of one empty field is an empty line, which nobody reads as a row, and
+    // a byte order mark at the start of the file is no part of the field.
+    let mut quotes = if text.len() == 0 { alone } else { text.byte(0) == 0xEF };
+    for i in 0..text.len() {
+        let b = text.byte(i);
+        if b == delimiter || b == b'"' || is_break(b) { quotes = true; }
+    }
+    if !quotes {
+        str_push(out, text);
+        return;
+    }
+    str_push(out, "\"");
+    str_push(out, text.replace("\"", "\"\""));
+    str_push(out, "\"");
+}
