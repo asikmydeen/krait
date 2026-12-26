@@ -48,4 +48,22 @@ fn main() {
         }
     }
     println("wrong", wrong);
+
+    // Short parts of a longer text, which has more of them on both sides.
+    let around = "a,b\n\"c;,,\"\"d\r\nefg,h\"i\nj,,k;lmnopq,rs\"t\n\ruvwx,,yz;\"ab,c\nd;e,fg\"h,ij\nklm;n\"o,p";
+    let mut seen = 0;
+    for set in ",|,\"|,\"\n\r|,;\"\n\r|abcdefghi|z".split("|") {
+        for from in 0..24 {
+            for size in 0..41 {
+                let x = around.positions(set, from, from + size);
+                let y = slowly(around, set, from, from + size);
+                seen += y.len();
+                if x.len() != y.len() { wrong += 1; continue; }
+                for i in 0..x.len() { if x[i] != y[i] { wrong += 1; } }
+            }
+        }
+    }
+    println("wrong", wrong, "of", seen);
+    let most = 9_223_372_036_854_775_807;
+    println("a,b".positions(",", -most - 1, most).len(), "a,b".positions(",", most, -most - 1).len(), "a,b".positions(",", 1, -most - 1).len());
 }

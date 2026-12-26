@@ -212,7 +212,7 @@ in `krait.toml`, or that of the file if one is given.
 | `--opt-level <0..3|s>` | passed as `-O<level>` to the C compiler (default `2`) |
 | `--native` | add `-march=native` |
 | `--lto` | add `-flto` |
-| `--cc-flags "<flags>"` | extra flags, split on whitespace |
+| `--cc-flags "<flags>"` | extra flags, split on whitespace. They come after those of Krait, so they win over them |
 | `--no-check` | remove contract and overflow checks and the bounds checks of arrays, and add `-fwrapv` (overflow wraps). An index outside an array becomes undefined behaviour. Division by zero and the bounds of `Vec` and `Buffer` are still checked |
 | `--memoize` | cache pure, self-recursive, integer-parameter functions (purity is provable because Krait has no global mutable state) |
 | `--parallel` | run provably independent `while` loops and recursive calls on several threads (count from `KRAIT_THREADS`, default online CPUs, max 64; loops under 64 iterations run serially) |

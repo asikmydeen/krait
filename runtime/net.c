@@ -592,7 +592,8 @@ static void krait_net_copy(void* to, int64_t at, void* from, int64_t start, int6
 static krait_string krait_net_room(int64_t n) { return krait_string_alloc(n); }
 /* Takes everything out of a text, and keeps the room unless it is large. */
 static void krait_net_clear(krait_string* s) {
-    if (s->ptr && s->cap <= 16384 && !KRAIT_RC_SHARED((krait_hdr*)(void*)s->ptr - 1)) { s->len = 0; return; }
+    int64_t room = krait_string_own(s->ptr);
+    if (room > 0 && room <= 16384) { s->len = 0; return; }
     krait_drop_string(s);
 }
 static void krait_net_append(krait_string* s, void* bytes, int64_t from, int64_t to) { *s = krait_string_push(*s, (const char*)bytes + from, to - from); }

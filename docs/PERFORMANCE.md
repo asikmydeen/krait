@@ -37,11 +37,17 @@ values directly to C values:
 - structs/arrays -> C structs (value semantics = C struct assignment)
 - enums -> tag + union
 - `Vec<T>` -> struct with a heap `Buffer<T>`
-- strings -> `{char*, len, cap}` with a refcount header
+- strings -> `{char*, len}`, two words that functions take and return in registers. A
+  header in front of the bytes has the reference count and how much room there is
 
 `--opt-level 3 --native --lto` are available when you want more from the C
 compiler; in the benchmark suite they did not beat `-O2` by more than noise, so
 the default stays portable `-O2`.
+
+On Linux the C compiler also gets `-fstack-protector`. The GCC of Ubuntu guards the
+stack of every function that has a variable with an address, which is most functions
+that return a text. With this flag it does so for those with an array of bytes, as the
+compiler on macOS does. `--cc-flags "-fstack-protector-strong"` brings the other back.
 
 ### Checked by default, and at C parity
 

@@ -62,10 +62,11 @@ static krait_string krait_file_part(krait_str path, int64_t from, int64_t size, 
     }
     krait_free(p);
     p = NULL;
-    krait_string s = krait_string_alloc((size < left ? size : left) + 512);
+    int64_t cap = krait_string_cap((size < left ? size : left) + 512);
+    krait_string s = krait_string_alloc(cap);
     int64_t at = size > end.len ? size - end.len : 0; /* where an `end` may begin that ends the text */
     for (;;) {
-        int64_t room = s.cap - s.len, stop = -1;
+        int64_t room = cap - s.len, stop = -1;
         ssize_t n = pread(f->fd, s.ptr + s.len, (size_t)(room < 1 << 30 ? room : 1 << 30), (off_t)(from + s.len));
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) goto failed;
@@ -78,7 +79,7 @@ static krait_string krait_file_part(krait_str path, int64_t from, int64_t size, 
         }
         if (stop >= 0) { s.len = stop + end.len; break; }
         if (end.len) at = krait_max_i(at, s.len - end.len + 1);
-        if (s.len == s.cap) s = krait_string_room(s, s.cap);
+        if (s.len == cap) s.ptr = krait_string_moved(s.ptr, s.len, cap = krait_string_cap(2 * cap));
     }
     f->next = from + s.len;
     if (!stays) { krait_file_end(f); return s; }

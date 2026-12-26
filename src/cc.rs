@@ -13,6 +13,13 @@ pub fn unused_sections<'a>(linux: bool, level: &'a str, flags: impl Iterator<Ite
     }
 }
 
+/// Ubuntu has GCC guard the stack in every function whose variables have an address, which are
+/// most small ones that give back a text. What a program writes to is checked or proved, so this
+/// leaves the guard where macOS has it: in functions with an array of bytes.
+pub fn stack_guard(linux: bool) -> &'static [&'static str] {
+    if linux { &["-fstack-protector"] } else { &[] }
+}
+
 /// The libraries of the system that the C in `c` needs. They come after everything that
 /// may need them: on Linux the order counts.
 pub fn system_libraries(linux: bool, c: &str) -> &'static [&'static str] {

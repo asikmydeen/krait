@@ -82,7 +82,8 @@ Program + Checked
    `borrowed_expr` reads it, and every way out of a scope emits its drops (`emit_scope_end`,
    `emit_all_drops`, `emit_loop_exit_drops`). Only what `main` has at its end stays, if it is
    nothing but memory (`last_drop`). Storage moves only if it is `KRAIT_RC_ALONE`: an array of
-   JavaScript can show that of a `Vec` without being an owner.
+   JavaScript can show that of a `Vec` without being an owner. That of a text has its room above
+   the count (`krait_string_block`), so only `krait_string_drop` lets go of it.
 8. **Any call can let another task run.** Tasks of a thread switch in `krait_task_*` and
    `krait_watch_wait`, and in what calls them. C code keeps nothing across such a call in a
    variable that is static or of the thread. Work on another thread comes back with
