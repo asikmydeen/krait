@@ -319,25 +319,27 @@ fn look(text: str, p: &mut Place) -> i64 {
     while mark < p.marks.len() && text.byte(p.marks[mark]) == delimiter { mark += 1; }
     // Behind them the ends take the places of the marks, of which there are at least as many.
     let mut end = mark;
+    let mut begin = if mark == p.ends { first } else { p.marks[mark - 1] + 1 };
     let mut next = -1;
     while next < 0 && mark < p.marks.len() {
-        let i = p.marks[mark];
-        let b = text.byte(i);
-        mark += 1;
-        if b == b'"' {
-            if i != (if end == p.ends { first } else { p.marks[end - 1] + 1 }) {
+        let mut i = p.marks[mark];
+        if text.byte(i) == b'"' {
+            if i != begin {
                 return fail(text, p, i, line, "a quote in a field that does not begin with one; such a field has to be in quotes, with its own quotes doubled");
             }
-            mark = after_quotes(text, p, mark, &mut line);
+            mark = after_quotes(text, p, mark + 1, &mut line);
             if mark < 0 { return WRONG; }
-        } else {
-            p.marks[end] = i;
-            end += 1;
-            if b != delimiter {
-                next = after_break(text, i);
-                mark += next - i - 1;
-                line += 1;
-            }
+            if mark >= p.marks.len() { break; }
+            i = p.marks[mark];
+        }
+        p.marks[end] = i;
+        end += 1;
+        begin = i + 1;
+        mark += 1;
+        if text.byte(i) != delimiter {
+            next = after_break(text, i);
+            mark += next - begin;
+            line += 1;
         }
     }
     if next < 0 {
@@ -360,8 +362,8 @@ fn look(text: str, p: &mut Place) -> i64 {
     ROW
 }
 
-/// The number of the mark behind a field in quotes, whose text begins at mark `from`, or -1 if
-/// something is wrong. If the marks end before that is sure, there is no such mark.
+/// The number of the mark at the end of a field in quotes, whose text begins at mark `from`, or -1
+/// if something is wrong. If the marks end before that is sure, there is no such mark.
 fn after_quotes(text: str, p: &mut Place, from: i64, line: &mut i64) -> i64 {
     let first = line;
     let mut mark = from;
@@ -369,19 +371,19 @@ fn after_quotes(text: str, p: &mut Place, from: i64, line: &mut i64) -> i64 {
         let i = p.marks[mark];
         let b = text.byte(i);
         mark += 1;
-        if b == p.delimiter { continue; }
-        let next = i + 1 < text.len() && mark < p.marks.len() && p.marks[mark] == i + 1;
         if b == b'"' {
-            if next && text.byte(i + 1) == b'"' {
+            // Behind the last quote is the end of the field, and behind any other one a second.
+            if mark < p.marks.len() && p.marks[mark] == i + 1 {
+                if text.byte(i + 1) != b'"' { return mark; }
                 mark += 1;
-            } else if next || i + 1 >= p.seen {
+            } else if i + 1 >= p.seen {
                 return mark;
             } else {
                 fail(text, p, i + 1, line, "text after a closing quote; a quote in a field has to be doubled");
                 return -1;
             }
-        } else {
-            if b == b'\r' && next && text.byte(i + 1) == b'\n' { mark += 1; }
+        } else if b != p.delimiter {
+            mark += after_break(text, i) - i - 1;
             line += 1;
         }
     }
