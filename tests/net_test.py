@@ -21,6 +21,7 @@ import json
 import os
 import random
 import re
+import resource
 import select
 import shutil
 import signal
@@ -79,13 +80,13 @@ def sane(name, said):
 class App:
     """A server that prints its port at the end of the first line. One that `keeps` memory until
     the end is not asked about leaks: Python does, and so does `std::task::attempt` with what a
-    handler had in use that failed."""
+    handler had in use that failed. The new process calls `first` before it is the server."""
 
-    def __init__(self, *args, path="tests/net/app.kr", env=None, keeps=False):
+    def __init__(self, *args, path="tests/net/app.kr", env=None, keeps=False, first=None):
         if keeps:
             env = {"ASAN_OPTIONS": "detect_leaks=0"}
         self.log = tempfile.TemporaryFile("w+", dir=TMP)
-        self.process = subprocess.Popen([build(path), *args], cwd=ROOT, stdout=subprocess.PIPE, stderr=self.log, text=True, env={**os.environ, **(env or {})}, start_new_session=True)
+        self.process = subprocess.Popen([build(path), *args], cwd=ROOT, stdout=subprocess.PIPE, stderr=self.log, text=True, env={**os.environ, **(env or {})}, start_new_session=True, preexec_fn=first)
         line = self.process.stdout.readline()
         port = re.search(r"\d+$", line)
         if not port:
@@ -1570,6 +1571,30 @@ def part_workers():
         check("which is printed", "a worker of the server ended; starting another" in app.errors(), app.errors())
         os.kill(app.process.pid, signal.SIGKILL)
         check("workers do not outlive the first process", gone(seen))
+    # The signal finds workers in every state between their first instruction and their first
+    # connection. Before the server has handlers, it ends the program.
+    for i in range(20 if ARGS.short else 60):
+        with App("workers=3", "stop_ms=3000") as app:
+            time.sleep(i % 10 / 5000)
+            status, took = app.stop()
+            if not check("a server ends that is told so right after its start", status in (0, -signal.SIGTERM) and took < 2, (status, took)):
+                break
+    with App("workers=2", "stop_ms=3000", first=lambda: signal.signal(signal.SIGTERM, signal.SIG_IGN)) as app:
+        one(app.port, HELLO)
+        status, took = app.stop(signal.SIGINT)
+        told = check("one that ignores SIGTERM ends with SIGINT", status == 0 and took < 2, (status, took))
+    # Krait 0.2.1 fails the check above. Here it would send SIGTERM to -1, which is every process
+    # of the user. No limit holds for root.
+    if told and os.geteuid():
+        most = resource.getrlimit(resource.RLIMIT_NPROC)[1]
+        with App("workers=2", "stop_ms=3000", first=lambda: resource.setrlimit(resource.RLIMIT_NPROC, (1, most))) as app:
+            time.sleep(0.3)
+            check("a worker that cannot start is printed", "cannot start a worker: Resource temporarily unavailable" in app.errors(), app.errors())
+            if hasattr(resource, "prlimit"):
+                resource.prlimit(app.process.pid, resource.RLIMIT_NPROC, (most, most))
+                same("and starts later", one(app.port, HELLO).body, b"hello")
+            status, took = app.stop()
+            check("and such a server ends too", status == 0 and took < 2, (status, took))
     for workers in ("1", "2"):
         with App(f"workers={workers}", "stop_ms=300") as app:
             with connect(app.port) as s:

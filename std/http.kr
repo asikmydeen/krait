@@ -43,10 +43,11 @@ extern fn krait_net_crowd_gone(crowd: &Crowd, who: i64);
 extern fn krait_net_signals(children: bool) -> Socket;
 extern fn krait_net_signals_end(children: bool);
 extern fn krait_net_lifeline() -> Socket;
+extern fn krait_net_let_go();
 extern fn krait_net_can_fork() -> bool;
 extern fn krait_net_fork() -> i64;
 extern fn krait_net_ended(pid: i64) -> bool;
-extern fn krait_net_kill(pid: i64, hard: bool);
+extern fn krait_net_kill(pid: i64);
 extern fn krait_net_quit();
 extern fn krait_net_cores() -> i64;
 extern fn krait_net_deals() -> bool;
@@ -900,30 +901,45 @@ impl Server {
         if self.listeners.len() == 1 {
             krait_net_crowd_among(&self.core.crowd, self.processes);
         }
+        // The process of each worker, or 0, and when it started, or may start.
         let mut pids = Vec::new();
-        let mut born = Vec::new();
+        let mut times = Vec::new();
         for i in 0..self.processes {
-            pids.push(self.start_worker(i, &life));
-            born.push(monotonic_ms());
+            pids.push(0);
+            times.push(0);
         }
-        while !self.hear(&bell, -1) {
+        // How long nothing has to be done, or -1 until a signal comes.
+        let mut rest = 0;
+        while !self.hear(&bell, rest) {
+            rest = -1;
             for i in 0..pids.len() {
-                if pids[i] > 0 && !krait_net_ended(pids[i]) {
-                    continue;
+                let now = monotonic_ms();
+                if pids[i] > 0 {
+                    if !krait_net_ended(pids[i]) {
+                        continue;
+                    }
+                    pids[i] = 0;
+                    krait_net_crowd_gone(&self.core.crowd, i);
+                    krait_net_log("a worker of the server ended; starting another");
+                    // One that cannot even start would keep the machine busy.
+                    times[i] = if now - times[i] < 1000 { now + 200 } else { now };
                 }
-                krait_net_crowd_gone(&self.core.crowd, i);
-                krait_net_log("a worker of the server ended; starting another");
-                // One that cannot even start would keep the machine busy.
-                if monotonic_ms() - born[i] < 1000 {
-                    sleep_ms(200);
+                if now >= times[i] {
+                    let pid = self.start_worker(i, &life);
+                    times[i] = now;
+                    if pid > 0 {
+                        pids[i] = pid;
+                        continue;
+                    }
+                    // Mostly too many processes. That passes when some of them end.
+                    krait_net_crowd_gone(&self.core.crowd, i);
+                    krait_net_log(std::net::krait_net_why());
+                    times[i] = now + 1000;
                 }
-                pids[i] = self.start_worker(i, &life);
-                born[i] = monotonic_ms();
+                rest = if rest < 0 { times[i] - now } else { min(rest, times[i] - now) };
             }
         }
-        for i in 0..pids.len() {
-            krait_net_kill(pids[i], false);
-        }
+        krait_net_let_go();
         // Each of them stops in time by itself. This is for one that hangs.
         let end = monotonic_ms() + self.stop_ms + 1000;
         let mut left = pids.len();
@@ -942,9 +958,7 @@ impl Server {
             }
         }
         for i in 0..pids.len() {
-            if pids[i] > 0 {
-                krait_net_kill(pids[i], true);
-            }
+            krait_net_kill(pids[i]);
         }
         krait_net_signals_end(true);
         Result::Ok(())
@@ -976,7 +990,7 @@ impl Server {
         krait_net_crowd_be(&self.core.crowd, i);
         let crowd = self.core.crowd;
         let end = life.clone();
-        // The first process may be gone without a word.
+        // The first process says so when it is time to stop, and may be gone without a word.
         let watcher = async {
             std::net::krait_net_take(&end.socket, 1);
             krait_net_crowd_stop(&crowd);

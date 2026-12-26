@@ -314,7 +314,8 @@ A server is one process on one core unless `workers(n)` says how many processes 
 for each core. They share the port but no memory: what a handler keeps in a `Shared` is there only
 for its own worker, and so are open WebSockets. Keep what all have to see in a database or a file.
 
-A worker that ends is replaced. The first process only watches them and answers nothing itself.
+A worker that ends is replaced, and one that cannot start, because there are too many processes, is
+tried again every second. The first process only watches them and answers nothing itself.
 
 On SIGTERM or SIGINT the server takes no more connections, ends those that wait for a request, and
 gives requests that run 10 seconds to finish. `stop_timeout(ms)` changes that. `server.stop()` does the

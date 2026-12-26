@@ -1080,18 +1080,30 @@ static void krait_net_signals_end(bool children) {
     if (krait_net_bell[1] >= 0) close(krait_net_bell[1]);
     krait_net_bell[1] = -1;
 }
-/* Reads the end when the first process is gone, however that happened. */
+/* Reads the end when the first process lets go, or is gone, however that happened. */
 static void* krait_net_lifeline(void) { return krait_net_pair_end(krait_net_life); }
+/* All workers have to stop. The end stays there to be read, so it reaches one that is not
+   ready for signals yet, or that ignores them. */
+static void krait_net_let_go(void) {
+    if (krait_net_life[1] >= 0) close(krait_net_life[1]);
+    krait_net_life[1] = -1;
+}
 
-/* 0 in the new process, and its number in the old one. */
 /* Whether this process can have copies of itself. */
 static bool krait_net_can_fork(void) {
     if (!krait_loop_get()->hosted) return true;
     krait_net_say("start", "workers", "a program that uses JavaScript is one process, because Node.js cannot be copied; leave out `workers`");
     return false;
 }
+/* 0 in the new process, its number in the old one, and -1 when there can be no more. */
 static int64_t krait_net_fork(void) {
     fflush(NULL);
+    /* The new process begins with the handlers of this one, and what they hear rings here.
+       So signals wait until it has given them up. */
+    sigset_t signs, before;
+    sigemptyset(&signs);
+    for (int i = 0; i < 3; i++) sigaddset(&signs, krait_net_signs[i]);
+    pthread_sigmask(SIG_BLOCK, &signs, &before);
     if (krait_task_forks) krait_task_forks(0);
     pid_t pid = fork();
     int error = errno;
@@ -1099,11 +1111,10 @@ static int64_t krait_net_fork(void) {
     if (pid == 0) {
         krait_loop_forked();
         krait_net_signals_end(true);
-        if (krait_net_life[1] >= 0) close(krait_net_life[1]);
-        krait_net_life[1] = -1;
-    } else if (pid < 0) {
-        krait_net_say("start", "a worker", strerror(error));
+        krait_net_let_go();
     }
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
+    if (pid < 0) krait_net_say("start", "a worker", strerror(error));
     return pid;
 }
 /* Whether a process of ours has ended. */
@@ -1111,7 +1122,8 @@ static bool krait_net_ended(int64_t pid) {
     int status;
     return waitpid((pid_t)pid, &status, WNOHANG) != 0;
 }
-static void krait_net_kill(int64_t pid, bool hard) { kill((pid_t)pid, hard ? SIGKILL : SIGTERM); }
+/* Ends a worker that did not stop. No other number: -1 would mean every process there is. */
+static void krait_net_kill(int64_t pid) { if (pid > 0) kill((pid_t)pid, SIGKILL); }
 __attribute__((noreturn)) static void krait_net_quit(void) {
     fflush(NULL);
     _exit(0);

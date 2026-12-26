@@ -193,7 +193,7 @@ fn effect_of(name: &str) -> Option<&'static str> {
         n if n.starts_with("krait_task_") => return None,
         // Of `net.c`, what is about no connection. All that is not listed counts as one.
         "krait_net_file_open" | "krait_net_folder" => "files",
-        "krait_net_fork" | "krait_net_kill" | "krait_net_ended" | "krait_net_quit" | "krait_net_lifeline" | "krait_net_signals" | "krait_net_signals_end" => "process",
+        "krait_net_fork" | "krait_net_kill" | "krait_net_ended" | "krait_net_quit" | "krait_net_lifeline" | "krait_net_let_go" | "krait_net_signals" | "krait_net_signals_end" => "process",
         "krait_net_date" | "krait_net_date_line" => "time",
         "krait_net_append" | "krait_net_can_fork" | "krait_net_clear" | "krait_net_copy" | "krait_net_cores" | "krait_net_count" | "krait_net_crowd_new" | "krait_net_crowd_share"
         | "krait_net_crowd_free" | "krait_net_date_read" | "krait_net_deals" | "krait_net_decoded" | "krait_net_decoded_text" | "krait_net_encoded"
