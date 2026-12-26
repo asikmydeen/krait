@@ -1,0 +1,187 @@
+mod std;
+mod csv;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+fn same(got: str, wanted: str) { assert(got == wanted, format("got {}\nwanted {}", [str_from(got), str_from(wanted)])); }
+
+/// The rows with `|` between fields and `/` after each row, or the error.
+fn shown(r: &Result<Vec<Vec<String>>, String>) -> String {
+    match r {
+        Result::Ok(rows) => {
+            let mut out = str_new();
+            for row in &rows { str_push(out, row.join("|")); str_push(out, "/"); }
+            out
+        }
+        Result::Err(e) => e.clone(),
+    }
+}
+
+fn test_rows() {
+    same(shown(&csv::parse("a,b\n1,2\n")), "a|b/1|2/");
+    same(shown(&csv::parse("a,b\r\n1,2")), "a|b/1|2/");
+    same(shown(&csv::parse("a\rb\r")), "a/b/");
+    same(shown(&csv::parse(",\n,,\n")), "|/||/");
+    same(shown(&csv::parse(" a , b \n")), " a | b /");
+    same(shown(&csv::parse("")), "");
+    same(shown(&csv::parse("\n\r\n\na\n\n\nb\n\n")), "a/b/");
+    same(shown(&csv::parse("é;€\n")), "é;€/");
+}
+
+fn test_quotes() {
+    same(shown(&csv::parse("\"a,b\",\"c\"\"d\",\"\"\n\"\"\n")), "a,b|c\"d|//");
+    same(shown(&csv::parse("\"two\nlines\r\n\",x")), "two\nlines\r\n|x/");
+    same(shown(&csv::parse("\"\"\"\"\"\",\"é\"")), "\"\"|é/");
+}
+
+fn test_errors() {
+    same(shown(&csv::parse("a\nb,\"c")), "line 2: a field begins with a quote that is never closed");
+    same(shown(&csv::parse("\"a\n\nb\" x")), "line 3: text after a closing quote; a quote in a field has to be doubled");
+    same(shown(&csv::parse("a\n\n5\" pipe")), "line 3: a quote in a field that does not begin with one; such a field has to be in quotes, with its own quotes doubled");
+    same(shown(&csv::parse("1, \"a, b\"")), "line 1: a quote in a field that does not begin with one; such a field has to be in quotes, with its own quotes doubled");
+}
+
+fn test_byte_order_mark() {
+    let mut bytes: Vec<u8> = Vec::new();
+    bytes.push(0xEF);
+    bytes.push(0xBB);
+    bytes.push(0xBF);
+    let mark = std::str::from_bytes(&bytes).unwrap();
+    same(shown(&csv::parse(format("{}a,b", [mark]))), "a|b/");
+    let mut row = Vec::new();
+    row.push(format("{}a", [mark]));
+    same(shown(&csv::parse(csv::line(&row))), format("{}a/", [mark]));
+}
+
+fn test_other_delimiters() {
+    same(shown(&csv::parse_with("a;b,c\n\"x;y\";z", ";")), "a|b,c/x;y|z/");
+    same(shown(&csv::parse_with("a\tb", "\t")), "a|b/");
+    let row = "a;b|c,d".split("|");
+    same(csv::line_with(&row, ";"), "\"a;b\";c,d");
+    same(csv::line(&row), "a;b,\"c,d\"");
+}
+
+fn test_table() {
+    let t = csv::table("name,age,x\nAda,36,1\n\"Lovelace, A.\",,2\n").unwrap();
+    assert(t.len() == 2 && t.names.len() == 3 && t.rows[0].len() == 3, "its size");
+    same(t.get(1, "name"), "Lovelace, A.");
+    assert(t.get(0, "age").to_int() == 36 && t.get(1, "age") == "", "by name");
+    assert(t.column("age").unwrap() == 1 && t.column("name").unwrap() == 0, "columns");
+    match t.column("Age") {
+        Result::Ok(_) => assert(false, "no such column"),
+        Result::Err(e) => same(e, "no column `Age`; there are `name`, `age`, `x`"),
+    }
+    match csv::table("a,b,a\n1,2,3\n").unwrap().column("a") {
+        Result::Ok(_) => assert(false, "which one?"),
+        Result::Err(e) => same(e, "two columns have the name `a`; take them from `rows` by their numbers"),
+    }
+    same(t.to_text(), "name,age,x\nAda,36,1\n\"Lovelace, A.\",,2\n");
+    same(t.to_text_with(";"), "name;age;x\nAda;36;1\nLovelace, A.;;2\n");
+    assert(csv::table("a;b\n1;2").unwrap().names.len() == 1 && csv::table_with("a;b\n1;2", ";").unwrap().names.len() == 2, "delimiters");
+}
+
+fn refused(text: str) -> String {
+    match csv::table(text) { Result::Ok(_) => str_from("fine"), Result::Err(e) => e }
+}
+
+fn test_table_errors() {
+    same(refused("\n"), "there is no first row with the names of the columns");
+    same(refused("a,b\n1,\"2\n3\"\n\n1\n"), "line 5: this row has 1 fields, and the first one 2");
+    same(refused("a\n"), "fine");
+}
+
+fn test_reader() {
+    let mut r = csv::reader("a,b\n\n\"1\n2\",3\nx\n".clone());
+    let mut lines = Vec::new();
+    let mut fields = 0;
+    while let Maybe::Yes(row) = r.next().unwrap() {
+        lines.push(int_to_str(r.line()));
+        fields += row.len();
+    }
+    same(lines.join(" "), "1 3 5");
+    assert(fields == 5 && r.next().unwrap().is_no(), "all of them, and then none");
+    let mut broken = csv::reader(str_from("a\n\"b\"c\nd\n"));
+    assert(broken.next().unwrap().is_yes() && broken.next().is_err() && broken.next().unwrap().is_no(), "an error is the end");
+}
+
+fn test_writing() {
+    let mut rows = Vec::new();
+    for text in "plain|a,b|say \"hi\"||two\nlines|back\rhere| x ".split("|") {
+        let mut row = Vec::new();
+        row.push(text);
+        rows.push(row);
+    }
+    same(csv::to_text(&rows), "plain\n\"a,b\"\n\"say \"\"hi\"\"\"\n\"\"\n\"two\nlines\"\n\"back\rhere\"\n x \n");
+    same(shown(&csv::parse(csv::to_text(&rows))), "plain/a,b/say \"hi\"//two\nlines/back\rhere/ x /");
+    same(csv::line(&"|".split("|")), ",");
+}
+
+// One row at a time.
+
+fn error_of<T>(r: &Result<T, String>) -> String {
+    match r { Result::Ok(_) => str_from("fine"), Result::Err(e) => e.clone() }
+}
+
+fn test_cursor() {
+    let mut r = csv::reader(str_from("a,\"b \"\"1\"\"\",\n\n\"7\", 8 ,\"-2.5\"\n"));
+    assert(r.read().unwrap() && r.len() == 3 && r.line() == 1, "the first row");
+    same(r.at(0), "a");
+    same(r.at(1), "b \"1\"");
+    same(r.at(2), "");
+    same(r.row().join("|"), "a|b \"1\"|");
+    same(error_of(&r.int_at(1)), "line 1: `b \"1\"` is no whole number");
+    assert(r.read().unwrap() && r.line() == 3, "the second");
+    assert(r.int_at(0).unwrap() == 7 && r.int_at(1).unwrap() == 8 && r.float_at(2).unwrap() == -2.5 && r.float_at(0).unwrap() == 7.0, "numbers");
+    same(error_of(&r.int_at(2)), "line 3: `-2.5` is no whole number");
+    assert(!r.read().unwrap() && r.len() == 0 && !r.read().unwrap(), "the end stays the end");
+    let mut broken = csv::reader(str_from("a\n\"b\"c\nd\n"));
+    assert(broken.read().unwrap(), "the first");
+    same(error_of(&broken.read()), "line 2: text after a closing quote; a quote in a field has to be doubled");
+    assert(!broken.read().unwrap(), "an error is the end");
+}
+
+fn test_columns() {
+    let mut r = csv::reader_with(str_from("id;name;\"a;b\"\n1;\"x;\"\"y\"\"\";3\n2;;\n4;5\n6;7;8\n"), ";");
+    assert(r.column("name").unwrap() == 1 && r.column("a;b").unwrap() == 2, "where they are");
+    same(error_of(&r.column("Name")), "no column `Name`; there are `id`, `name`, `a;b`");
+    let some = r.columns("name,id").unwrap();
+    let one = r.columns("name").unwrap();
+    assert(r.names.len() == 3 && r.columns("\"a;b\"").unwrap()[0] == 2 && r.columns("id,x").is_err(), "several");
+    assert(r.read().unwrap(), "the first row is not the one with the names");
+    same(r.line_of(&some), "\"x;\"\"y\"\"\";1");
+    assert(r.read().unwrap(), "the second row");
+    same(r.line_of(&some), ";2");
+    same(r.line_of(&one), "\"\"");
+    same(error_of(&r.read()), "line 4: this row has 2 fields, and the first one 3");
+    assert(!r.read().unwrap(), "an error is the end");
+    let mut none = csv::reader(str_from("\n"));
+    same(error_of(&none.column("a")), "there is no first row with the names of the columns");
+}
+
+/// A file that is read in several pieces, with a field that has more than one of them.
+fn test_file() {
+    let path = format("/tmp/krait_csv_test_{}.csv", [int_to_str(process_id())]);
+    let long = "0123456789 \"\"quoted\"\", é\n".repeat(60000);
+    let mut text = str_from("id,text\n");
+    for i in 0..20000 { str_push(text, format("{},\"a\nb{}\"\r\n", [int_to_str(i), int_to_str(i)])); }
+    str_push(text, format("x,\"{}\"\nlast,z", [long]));
+    assert(text.len() > 1500000 && file_write(path, text), "a file");
+    let mut r = csv::open(path).unwrap();
+    let id = r.column("id").unwrap();
+    let mut n = 0;
+    while n < 20000 {
+        assert(r.read().unwrap() && r.int_at(id).unwrap() == n && r.at(1) == format("a\nb{}", [int_to_str(n)]) && r.line() == 2 + 2 * n, "a row");
+        n += 1;
+    }
+    assert(r.read().unwrap() && r.at(1) == long.replace("\"\"", "\"") && r.line() == 40002, "the long one");
+    assert(r.read().unwrap() && r.at(0) == "last" && r.at(1) == "z" && r.line() == 100003 && !r.read().unwrap(), "the last one");
+    file_write(path, "a\n\"b");
+    let mut open = csv::open_with(path, ";").unwrap();
+    assert(open.read().unwrap(), "the first");
+    same(error_of(&open.read()), "line 2: a field begins with a quote that is never closed");
+    file_write(path, "");
+    let mut none = csv::open(path).unwrap();
+    assert(!none.read().unwrap(), "nothing in it");
+    remove_file(path);
+    same(error_of(&csv::open(path)), format("there is no file `{}`", [path]));
+}
