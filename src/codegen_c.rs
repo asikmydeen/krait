@@ -891,16 +891,17 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
          typedef struct { int64_t rc; } krait_hdr;\n\
          #ifdef KRAIT_ATOMIC_RC\n\
          #define KRAIT_RC_INC(h) ((void)__atomic_fetch_add(&(h)->rc, 1, __ATOMIC_RELAXED))\n\
-         #define KRAIT_RC_DEC(h) (__atomic_sub_fetch(&(h)->rc, 1, __ATOMIC_ACQ_REL) <= 0)\n\
-         #define KRAIT_RC_SHARED(h) ((int32_t)__atomic_load_n(&(h)->rc, __ATOMIC_ACQUIRE) > 1)\n\
-         /* Not even an array of JavaScript shows it, so it may move. Those count above the owners. */\n\
-         #define KRAIT_RC_ALONE(h) (__atomic_load_n(&(h)->rc, __ATOMIC_ACQUIRE) == 1)\n\
+         #define KRAIT_RC_LESS(h) __atomic_sub_fetch(&(h)->rc, 1, __ATOMIC_ACQ_REL)\n\
+         #define KRAIT_RC_READ(h) __atomic_load_n(&(h)->rc, __ATOMIC_ACQUIRE)\n\
          #else\n\
          #define KRAIT_RC_INC(h) ((void)(h)->rc++)\n\
-         #define KRAIT_RC_DEC(h) (--(h)->rc <= 0)\n\
-         #define KRAIT_RC_SHARED(h) ((int32_t)(h)->rc > 1)\n\
-         #define KRAIT_RC_ALONE(h) ((h)->rc == 1)\n\
+         #define KRAIT_RC_LESS(h) (--(h)->rc)\n\
+         #define KRAIT_RC_READ(h) ((h)->rc)\n\
          #endif\n\
+         #define KRAIT_RC_DEC(h) (KRAIT_RC_LESS(h) <= 0)\n\
+         #define KRAIT_RC_SHARED(h) ((int32_t)KRAIT_RC_READ(h) > 1)\n\
+         /* Not even an array of JavaScript shows it, so it may move. Those count above the owners. */\n\
+         #define KRAIT_RC_ALONE(h) (KRAIT_RC_READ(h) == 1)\n\
          static int64_t krait_clock_ms(void) {\n\
          \x20   struct timeval tv = { 0, 0 };\n\
          \x20   gettimeofday(&tv, NULL);\n\
@@ -1250,70 +1251,72 @@ static inline bool krait_str_eq(krait_str a, krait_str b) {
 "#,
     );
     s.push_str(
-        r#"typedef struct { char* ptr; int64_t len; int64_t cap; } krait_string;
-static krait_string krait_string_new(void) { krait_string s = { NULL, 0, 0 }; return s; }
+        r#"/* No more than two words, so that functions take and give it in registers. */
+typedef struct { char* ptr; int64_t len; } krait_string;
+static krait_string krait_string_new(void) { krait_string s = { NULL, 0 }; return s; }
 /* What a block has room for that has room for `n` bytes. */
 static inline int64_t krait_string_cap(int64_t n) { return ((n > 0 ? n : 1) + 7) / 16 * 16 + 8; }
-/* What a function gives is mostly copied, and GCC copies two words at once. On x86-64 that has to
-   wait long when they were stored one by one. */
-static inline krait_string krait_string_of(char* ptr, int64_t len, int64_t cap) {
-#ifdef __x86_64__
-    typedef int64_t two __attribute__((vector_size(16)));
-    union { two head; krait_string s; } u;
-    u.s.cap = cap;
-    u.head = (two){ (int64_t)ptr, len };
-    return u.s;
-#else
-    return (krait_string){ ptr, len, cap };
-#endif
+/* A new block for a text, with room for `cap` bytes. Above the count of its owners it has its size
+   in steps of 16 bytes, or 0 if that is not known, as for 32 GB: then it counts as full. */
+static inline char* krait_string_block(void* block, int64_t cap) {
+    krait_hdr* h = (krait_hdr*)block;
+    int64_t steps = (cap + (int64_t)sizeof *h) / 16;
+    if (!h) krait_no_memory();
+    h->rc = (steps >> 31 ? 0 : steps << 32) + 1;
+    return (char*)(h + 1);
 }
-static inline krait_string krait_string_alloc(int64_t cap) {
-    cap = krait_string_cap(cap);
-    return (krait_string){ (char*)krait_hdr_alloc(cap), 0, cap };
+/* What the block of a text has room for, or less if it is not known, or not that of one owner. */
+static inline int64_t krait_string_own(const char* ptr) {
+    if (!ptr) return 0;
+    int64_t rc = KRAIT_RC_READ((const krait_hdr*)(const void*)ptr - 1);
+    return (int32_t)rc > 1 ? 0 : (rc >> 28) - (int64_t)sizeof(krait_hdr);
+}
+static inline krait_string krait_string_alloc(int64_t n) {
+    int64_t cap = krait_string_cap(n);
+    return (krait_string){ krait_string_block(krait_malloc(sizeof(krait_hdr) + (size_t)cap), cap), 0 };
 }
 static krait_string krait_string_clone(krait_string s) { krait_hdr_clone(s.ptr); return s; }
-static void krait_string_drop(krait_string s) { krait_hdr_drop(s.ptr); }
-static krait_string krait_string_from(const char* p, int64_t n) {
-    int64_t cap = krait_string_cap(n);
-    char* to = (char*)krait_hdr_alloc(cap);
-    krait_copy_short(to, p, (size_t)n);
-    return krait_string_of(to, n, cap);
+static void krait_string_drop(krait_string s) {
+    if (!s.ptr) return;
+    krait_hdr* h = (krait_hdr*)(void*)s.ptr - 1;
+    if ((int32_t)KRAIT_RC_LESS(h) <= 0) krait_free(h);
 }
-/* A text in parts that `krait_string_room` takes, so that it can stay in registers. */
-#define KRAIT_PARTS(s) (s).ptr, (s).len, (s).cap
-/* The same text with room for `n` more bytes, in a block that is its own. */
-__attribute__((noinline)) static krait_string krait_string_room(char* ptr, int64_t len, int64_t cap, int64_t n) {
-    if (cap <= 0) cap = 24;
-    while (cap < len + n) cap *= 2;
-    cap = krait_string_cap(cap);
+static krait_string krait_string_from(const char* p, int64_t n) {
+    krait_string s = krait_string_alloc(n);
+    krait_copy_short(s.ptr, p, (size_t)n);
+    s.len = n;
+    return s;
+}
+/* A text of `len` bytes in a block with room for `cap`, which is its own. */
+static char* krait_string_moved(char* ptr, int64_t len, int64_t cap) {
     krait_hdr* h = ptr ? (krait_hdr*)(void*)ptr - 1 : NULL;
-    if (h && KRAIT_RC_ALONE(h)) {
-        /* A large block can grow without a copy, and without room for both. */
-        h = (krait_hdr*)krait_grown(h, sizeof *h + (size_t)len, sizeof *h + (size_t)cap);
-        if (!h) krait_no_memory();
-        return krait_string_of((char*)(h + 1), len, cap);
-    }
-    char* to = (char*)krait_hdr_alloc(cap);
+    size_t size = sizeof *h + (size_t)(cap = krait_string_cap(cap));
+    /* A large block can grow without a copy, and without room for both. */
+    if (h && !KRAIT_RC_SHARED(h)) return krait_string_block(krait_grown(h, sizeof *h + (size_t)len, size), cap);
+    char* to = krait_string_block(krait_malloc(size), cap);
     krait_copy(to, ptr, (size_t)len);
-    krait_hdr_drop(ptr);
-    return krait_string_of(to, len, cap);
+    krait_string_drop((krait_string){ ptr, len });
+    return to;
+}
+/* The same with room for `n` more bytes, and for some that may follow. */
+__attribute__((noinline)) static char* krait_string_room(char* ptr, int64_t len, int64_t n) {
+    int64_t cap = 24;
+    while (cap < len + n) cap *= 2;
+    return krait_string_moved(ptr, len, cap);
 }
 /* What is at `p` is not in `s`, unless somebody else has `s` as well. */
 __attribute__((always_inline)) static inline void krait_string_add(krait_string* s, const char* p, int64_t n) {
     if (n == 0) return;
     char* to = s->ptr;
     int64_t len = s->len;
-    if (__builtin_expect(n > s->cap - len || KRAIT_RC_SHARED((krait_hdr*)to - 1), 0)) {
-        *s = krait_string_room(KRAIT_PARTS(*s), n);
-        to = s->ptr;
-    }
+    if (__builtin_expect(len + n > krait_string_own(to), 0)) s->ptr = to = krait_string_room(to, len, n);
     s->len = len + n;
     KRAIT_COPY_TEXT(to + len, p, (size_t)n);
 }
 static inline krait_string krait_string_push(krait_string s, const char* p, int64_t n) { krait_string_add(&s, p, n); return s; }
 static krait_string krait_string_concat(krait_string a, krait_string b) {
     a = krait_string_push(a, b.ptr, b.len);
-    krait_hdr_drop(b.ptr);
+    krait_string_drop(b);
     return a;
 }
 static krait_string krait_clone_string(krait_string v) { return krait_string_clone(v); }
@@ -1514,13 +1517,14 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static krait_string krait_read_all(FILE* f) {\n\
          \x20   struct stat st;\n\
          \x20   bool known = fstat(fileno(f), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;\n\
-         \x20   krait_string s = krait_string_alloc(known ? (int64_t)st.st_size + 1 : 65536);\n\
+         \x20   int64_t cap = krait_string_cap(known ? (int64_t)st.st_size + 1 : 65536);\n\
+         \x20   krait_string s = krait_string_alloc(cap);\n\
          \x20   for (;;) {\n\
-         \x20       int64_t room = s.cap - s.len, most = 1 << 30; /* `read` of macOS takes less than 2 GB */\n\
+         \x20       int64_t room = cap - s.len, most = 1 << 30; /* `read` of macOS takes less than 2 GB */\n\
          \x20       size_t n = fread(s.ptr + s.len, 1, (size_t)(room < most ? room : most), f);\n\
          \x20       if (n == 0) return s;\n\
          \x20       s.len += (int64_t)n;\n\
-         \x20       if (s.len == s.cap) s = krait_string_room(KRAIT_PARTS(s), s.cap);\n\
+         \x20       if (s.len == cap) s.ptr = krait_string_moved(s.ptr, s.len, cap = krait_string_cap(2 * cap));\n\
          \x20   }\n\
          }\n\
          static krait_string krait_stdin_read_all(void) {\n\
@@ -5199,16 +5203,16 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
     }
 
     /// The receiver of a `String` method called on a `str` value: a temporary
-    /// `krait_string` view (ptr/len/cap) over the borrowed bytes.
+    /// `krait_string` over the borrowed bytes.
     /// `String`
     /// methods take `&self` and only read through it; the buffer stays owned by
     /// the original value.
     fn str_receiver_view(&mut self, base: &'a Expr) -> Result<String, String> {
         let code = self.expr_str(base)?;
         if let Some(name) = self.hoist(&Type::Str, code.clone()) {
-            return Ok(format!("(&(krait_string){{ (char*){0}.ptr, {0}.len, {0}.len }})", name));
+            return Ok(format!("(&(krait_string){{ (char*){0}.ptr, {0}.len }})", name));
         }
-        Ok(format!("(&(krait_string){{ (char*)({0}).ptr, ({0}).len, ({0}).len }})", code))
+        Ok(format!("(&(krait_string){{ (char*)({0}).ptr, ({0}).len }})", code))
     }
 
     /// The same for what looks at the bytes: they are where a `Vec<u8>` has them.

@@ -413,7 +413,6 @@ impl Str {
 pub struct Text {
     ptr: *mut u8,
     len: i64,
-    cap: i64,
 }
 impl Text {
     pub unsafe fn read<'a>(&self) -> &'a str {
@@ -431,7 +430,7 @@ impl Give<Text> for &str {
         unsafe {
             let ptr = krait_rust_alloc(n.max(1) as i64) as *mut u8;
             ptr.copy_from_nonoverlapping(self.as_ptr(), n);
-            Text { ptr, len: n as i64, cap: n.max(1) as i64 }
+            Text { ptr, len: n as i64 }
         }
     }
 }
