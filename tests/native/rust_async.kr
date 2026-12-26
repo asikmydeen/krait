@@ -57,7 +57,7 @@ extern rust fn polls(n: i64) -> i64 {
     let (mut left, mut count) = (n, 0);
     std::future::poll_fn(|cx| { count += 1; if left == 0 { Poll::Ready(count) } else { left -= 1; cx.waker().wake_by_ref(); Poll::Pending } }).await
 }
-// Waits until `call_all` ends it.
+// Waits until `end_all` ends it.
 extern rust fn turn(i: i64) -> i64 {
     std::future::poll_fn(|cx| {
         let (mut all, i) = (TURNS.lock().unwrap(), i as usize);
@@ -68,9 +68,10 @@ extern rust fn turn(i: i64) -> i64 {
     }).await;
     i
 }
-// Another thread ends all of them, one after the other, and only then this one goes on.
-extern rust fn call_all() {
-    std::thread::spawn(|| for t in TURNS.lock().unwrap().iter_mut() { t.0 = true; t.1.take().unwrap().wake(); }).join().unwrap()
+// Another thread ends all of them, the last one first, and only then this one goes on. (With naps
+// a slow machine decides: 80 ms can take longer than 160.)
+extern rust fn end_all() {
+    std::thread::spawn(|| for t in TURNS.lock().unwrap().iter_mut().rev() { t.0 = true; t.1.take().unwrap().wake(); }).join().unwrap()
 }
 extern rust async fn later(ms: i64, name: str) -> String { nap(ms, "").await; format!("{name} after {ms}") }
 extern rust async fn fails(ms: i64) -> i64 { nap(ms, "").await; panic!("no luck") }
@@ -91,19 +92,13 @@ fn main() {
     words.push("abcd".to_string());
     println(longest(&words));
 
-    // The last one that starts ends first.
+    // The one that ends first goes on first, also when all end before this thread looks.
     let done: std::task::Channel<i64> = std::task::Channel::new(8);
-    for ms in [160, 80, 5] {
-        let to = done.clone();
-        let t = async { let r = rest(ms); to.send(r); };
-    }
-    println("started", done.receive().unwrap(), done.receive().unwrap(), done.receive().unwrap());
-    // Who is called first goes on first, also when all calls come before this thread looks.
     for i in 0..5 {
         let to = done.clone();
         let t = async { let r = turn(i); to.send(r); };
     }
-    call_all();
+    end_all();
     for i in 0..5 { print(done.receive().unwrap(), ""); }
     println("in turn");
 
