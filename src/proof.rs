@@ -1054,6 +1054,16 @@ impl<'a> Kernel<'a, '_> {
                 let ty = self.type_of(e);
                 self.any("field", ty.as_ref())
             }
+            ExprKind::Call(name, args) if name == "assert" && args.len() == 2 && !self.program.fns.contains_key(name) => {
+                let ok = self.eval_in(&args[0], to);
+                // The message is only made when `ok` is false, as `b` in `a || b`.
+                let (start, dead) = (self.facts.len(), self.dead);
+                self.branch(&ok, false, args[0].span);
+                self.eval_in(&args[1], to);
+                self.facts.truncate(start);
+                self.dead = dead;
+                self.call(name, args, vec![ok, Val::Other], e)
+            }
             ExprKind::Call(name, args) => {
                 let list: Vec<&'a Expr> = args.iter().collect();
                 let vals = self.operands(&list, to);

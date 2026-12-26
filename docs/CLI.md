@@ -347,7 +347,7 @@ function with an effect outside the program's memory:
 
 ```
 f.kr:4:204  main  may stop: division by zero
-f.kr:4:1  main  effect: print (printf)
+f.kr:4:1  main  effect: print (stdout)
 ```
 
 It covers every function of the program and what they use of the standard

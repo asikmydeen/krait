@@ -90,6 +90,9 @@ pub struct Checked {
     /// Shared references that threads capture: the address of the closure
     /// given to `spawn`, and the variable.
     pub thread_reads: std::collections::HashSet<(usize, String)>,
+    /// Calls of `buffer_grow`, by address, whose new places are empty, with the type of the
+    /// elements. See `has_empty`.
+    pub vacant: HashMap<usize, Type>,
 }
 
 impl Checked {
@@ -268,6 +271,10 @@ struct FnCtx<'a> {
     gives: Vec<Gives>,
     /// Type arguments that later uses decide.
     holes: open::Holes,
+    /// See `Checked::vacant`.
+    vacant: HashMap<usize, Type>,
+    /// What the last `for` loop goes through, by address.
+    looped: usize,
 }
 
 /// What frees an `extern type` that keeps a function: `f as Name` puts it in, and
@@ -289,6 +296,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("buffer_empty", "() -> Buffer<T>"),
     ("buffer_filled", "(n: i64, seed: T) -> Buffer<T>"),
     ("buffer_get", "(b: Buffer<T>, i: i64) -> T"),
+    ("buffer_grow", "(b: Buffer<T>, n: i64, x: T) -> Buffer<T>"),
     ("buffer_len", "(b: Buffer<T>) -> i64"),
     ("buffer_owns", "(b: Buffer<T>) -> bool"),
     ("buffer_ptr", "(b: Buffer<T>) -> Ptr"),
@@ -303,7 +311,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("exec_status", "(command: str) -> i64"),
     ("file_append", "(path: str, text: str) -> bool"),
     ("file_exists", "(path: str) -> bool"),
-    ("file_read", "(path: str) -> String"),
+    ("file_read", "(path: str, from: i64 = 0, size: i64 = all) -> String"),
     ("file_size", "(path: str) -> i64"),
     ("file_write", "(path: str, text: str) -> bool"),
     ("float_shortest", "(x: f64) -> String"),
@@ -344,7 +352,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("str_concat", "(a: String, b: String) -> String"),
     ("str_contains", "(s: str, part: str) -> bool"),
     ("str_eq", "(a: str, b: str) -> bool"),
-    ("str_find", "(s: str, part: str) -> i64"),
+    ("str_find", "(s: str, part: str, from: i64 = 0) -> i64"),
     ("str_from", "(s: str) -> String"),
     ("str_from_bytes", "(b: Buffer<u8>, n: i64) -> String"),
     ("str_len", "(s: str) -> i64"),
@@ -352,10 +360,12 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("str_new", "() -> String"),
     ("str_parse_float", "(s: str) -> f64"),
     ("str_parse_int", "(s: str) -> i64"),
+    ("str_positions", "(s: str, bytes: str, from: i64, to: i64) -> Buffer<i64>"),
     ("str_push", "(s: String, part: str) -> String"),
     ("str_slice", "(s: str, start: i64, end: i64) -> String"),
     ("str_trim", "(s: str) -> String"),
     ("str_upper", "(s: str) -> String"),
+    ("str_valid_up_to", "(s: str) -> i64"),
     ("task_attempt", "(work: fn()) -> String"),
     ("task_start", "(work: fn(), lends: bool) -> Ptr"),
 ];
@@ -365,13 +375,18 @@ pub fn is_builtin(name: &str) -> bool {
 }
 
 const BUILTINS_OF_ANY_TYPE: &[&str] =
-    &["print", "println", "len", "pow", "abs", "min", "max", "format", "hash", "no_entry", "buffer_filled", "buffer_empty", "buffer_len", "buffer_owns", "buffer_get", "buffer_set", "buffer_ptr"];
+    &["print", "println", "len", "pow", "abs", "min", "max", "format", "hash", "no_entry", "buffer_filled", "buffer_empty", "buffer_grow", "buffer_len", "buffer_owns", "buffer_get", "buffer_set", "buffer_ptr"];
 
 /// A list of bytes.
 pub const BYTES: &str = "std::vec::Vec<u8>";
 
 pub fn bytes_type() -> Type {
     Type::App("Buffer".to_string(), vec![Type::U8])
+}
+
+/// What `str_positions` gives.
+pub fn positions_type() -> Type {
+    Type::App("Buffer".to_string(), vec![Type::I64])
 }
 
 /// Matches a generic declaration's type against a concrete one.
@@ -956,31 +971,38 @@ impl<'a> FnCtx<'a> {
     /// A call borrows a variable from the moment that argument is reached, so
     /// no later argument may change it.
     fn check_argument_writes(&mut self, e: &Expr) {
-        let mut lent: Vec<&str> = Vec::new();
+        let mut lent: Vec<String> = Vec::new();
         let args = match &e.kind {
             ExprKind::Call(f, args) => {
                 if self.lookup(f).is_some() {
-                    lent.push(f);
+                    lent.push(f.clone());
                 }
                 args
             }
             ExprKind::MethodCall(base, _, args) | ExprKind::GenericMethod(base, _, _, args) | ExprKind::CallValue(base, args) => {
-                lent.extend(root_name(base));
+                lent.extend(base.place());
                 args
             }
             _ => return,
         };
         for a in args {
+            let place = if let ExprKind::Borrow(place, _) = &a.kind { place.place() } else { None };
             if !lent.is_empty() {
                 let mut written = Vec::new();
-                self.checked.writes_in(a, &self.steady, &mut Vec::new(), &mut written);
-                if let Some(n) = written.iter().find(|n| lent.contains(&n.as_str())) {
-                    self.err(a.span, format!("this argument changes `{0}`, which the call already borrows; compute it with `let` before the call", n));
+                match &a.kind {
+                    // The call changes this place, and no more of the variable.
+                    ExprKind::Borrow(x, true) => {
+                        written.extend(place.clone());
+                        self.checked.writes_in(x, &self.steady, &mut Vec::new(), &mut written);
+                    }
+                    _ => self.checked.writes_in(a, &self.steady, &mut Vec::new(), &mut written),
+                }
+                if let Some(p) = written.iter().find(|p| lent.iter().any(|l| overlap(l, p))) {
+                    let name = p.split('.').next().unwrap_or(p);
+                    self.err(a.span, format!("this argument changes `{}`, which the call already borrows; compute it with `let` before the call", name));
                 }
             }
-            if let ExprKind::Borrow(place, _) = &a.kind {
-                lent.extend(root_name(place));
-            }
+            lent.extend(place);
         }
     }
 
@@ -1487,6 +1509,11 @@ impl<'a> FnCtx<'a> {
                     });
                     self.rewrites.insert(e as *const Expr as usize, Rewrite::Answer(yes));
                 }
+                if let ("buffer_grow", Some(el)) = (name.as_str(), Self::buffer_elem(&t)) {
+                    if has_empty(&el, &self.checked, &mut Vec::new()) {
+                        self.vacant.insert(e as *const Expr as usize, el);
+                    }
+                }
                 if name == "no_entry" && self.wanted.get(&(e as *const Expr as usize)).is_some_and(Type::is_numeric) {
                     self.rewrites.insert(e as *const Expr as usize, Rewrite::Zero);
                 }
@@ -1765,31 +1792,18 @@ impl<'a> FnCtx<'a> {
     /// Checks the arguments of a call to a function or a function value.
     fn call_args(&mut self, name: &str, params: &[Type], ret: &Type, args: &[Expr]) {
         // Aliasing: a mutable borrow may not overlap another argument.
-        let mut mut_roots: Vec<(usize, String)> = Vec::new();
+        let mut lent: Vec<(usize, String)> = Vec::new();
         for (i, a) in args.iter().enumerate() {
             match &a.kind {
-                ExprKind::Borrow(place, true) => {
-                    if let Some(r) = root_name(place) {
-                        mut_roots.push((i, r.to_string()));
-                    }
-                }
-                ExprKind::Var(n) => {
-                    if let Some(v) = self.lookup(n) {
-                        if matches!(v.ty, Type::Ref(_, true)) {
-                            mut_roots.push((i, n.clone()));
-                        }
-                    }
-                }
+                ExprKind::Borrow(place, true) => lent.extend(place.place().map(|p| (i, p))),
+                ExprKind::Var(n) if self.lookup(n).is_some_and(|v| matches!(v.ty, Type::Ref(_, true))) => lent.push((i, n.clone())),
                 _ => {}
             }
         }
-        for (i, root) in &mut_roots {
+        for (i, place) in &lent {
             for (j, other) in args.iter().enumerate() {
-                if j != *i && expr_mentions(other, root) {
-                    self.err(
-                        other.span,
-                        format!("cannot borrow `{}` as mutable while it is also used here", root),
-                    );
+                if j != *i && uses(other, place) {
+                    self.err(other.span, also_used(place));
                 }
             }
         }
@@ -2073,7 +2087,10 @@ impl<'a> FnCtx<'a> {
             "str_len" => return self.string_builtin(name, args, span, &[Type::Str], Type::I64),
             "str_byte" => return self.string_builtin(name, args, span, &[Type::Str, Type::I64], Type::U8),
             "str_bytes" => return self.string_builtin(name, args, span, &[Type::Str], bytes_type()),
+            "str_positions" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str, Type::I64, Type::I64], positions_type()),
+            "str_valid_up_to" => return self.string_builtin(name, args, span, &[Type::Str], Type::I64),
             "str_from_bytes" => return self.string_builtin(name, args, span, &[bytes_type(), Type::I64], Type::String),
+            "str_find" if args.len() == 3 => return self.string_builtin(name, args, span, &[Type::Str, Type::Str, Type::I64], Type::I64),
             "str_find" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::I64),
             "str_contains" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
             "str_eq" => return self.string_builtin(name, args, span, &[Type::Str, Type::Str], Type::Bool),
@@ -2142,7 +2159,7 @@ impl<'a> FnCtx<'a> {
                 // Fits a buffer of any type.
                 return Type::App("Buffer".to_string(), vec![Type::Never]);
             }
-            "buffer_filled" | "buffer_len" | "buffer_owns" | "buffer_get" | "buffer_set" => {
+            "buffer_filled" | "buffer_grow" | "buffer_len" | "buffer_owns" | "buffer_get" | "buffer_set" => {
                 return self.buffer_builtin(name, args, span)
             }
             "env" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
@@ -2199,6 +2216,10 @@ impl<'a> FnCtx<'a> {
             "assert" => return self.string_builtin(name, args, span, &[Type::Bool, Type::Str], Type::Unit),
             "arg_count" => return self.string_builtin(name, args, span, &[], Type::I64),
             "arg" => return self.string_builtin(name, args, span, &[Type::I64], Type::Str),
+            "file_read" if matches!(args.len(), 2 | 3) => {
+                let params = [Type::Str, Type::I64, Type::I64];
+                return self.string_builtin(name, args, span, &params[..args.len()], Type::String);
+            }
             "file_read" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
             "list_dir" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
             "remove_file" | "is_file" | "is_dir" => return self.string_builtin(name, args, span, &[Type::Str], Type::Bool),
@@ -2253,6 +2274,31 @@ impl<'a> FnCtx<'a> {
                 self.unify(&n, &Type::I64, args[0].span, "buffer_filled count");
                 let elem = self.expr(&args[1]);
                 Type::App("Buffer".to_string(), vec![pinned(&elem)])
+            }
+            "buffer_grow" => {
+                if args.len() != 3 {
+                    self.err(span, "buffer_grow expects (buffer, count, filler)".to_string());
+                    return Type::Never;
+                }
+                let bt = self.expr(&args[0]);
+                let n = self.expr(&args[1]);
+                self.unify(&n, &Type::I64, args[1].span, "buffer_grow count");
+                let Some(elem) = Self::buffer_elem(&bt) else {
+                    self.err(args[0].span, format!("buffer_grow expects a Buffer, found `{}`", bt));
+                    return Type::Never;
+                };
+                // It is copied, so the caller keeps it.
+                self.expect(&args[2], &elem, true);
+                let x = self.place_expr(&args[2]);
+                if self.keeps_borrow(&args[2], &x) {
+                    self.err(args[2].span, "cannot store a value that holds a borrow of a local".to_string());
+                }
+                if elem == Type::Never {
+                    // `buffer_empty()` does not say of what.
+                    return Type::App("Buffer".to_string(), vec![pinned(&x)]);
+                }
+                self.unify(&x, &elem, args[2].span, "buffer filler");
+                bt
             }
             "buffer_len" | "buffer_owns" | "buffer_get" | "buffer_set" => {
                 let want = if name == "buffer_set" { 3 } else if name == "buffer_get" { 2 } else { 1 };
@@ -2525,7 +2571,10 @@ impl<'a> FnCtx<'a> {
         let sig = match self.checked.fns.get(&fn_name).cloned() {
             Some(s) => s,
             None => {
-                if let (Type::String | Type::Str, Some((name, params, ret))) = (&bt, string_method(method)) {
+                if let (Type::String | Type::Str, Some((name, mut params, ret))) = (&bt, string_method(method)) {
+                    if name == "str_find" && args.len() == 2 {
+                        params.push(Type::I64);
+                    }
                     if args.len() != params.len() {
                         self.err(span, format!("`{}` expects {} argument(s), found {}", method, params.len(), args.len()));
                     }
@@ -2594,6 +2643,11 @@ impl<'a> FnCtx<'a> {
                 format!("`{}` expects {} argument(s), found {}", fn_name, sig.params.len() - 1, args.len()),
             );
         }
+        // An element of a `Vec` cannot be lent for that long: another handle may lead to it.
+        if fn_name == "String::lines" && self.looped == e as *const Expr as usize && (base.path().is_some() || !is_place_expr(base)) {
+            let lent = bt == Type::String && base.path().is_some();
+            self.registry.string_methods.borrow_mut().insert(base as *const Expr as usize, if lent { LINES_LENT } else { LINES });
+        }
         let mut types = vec![bt];
         let by_mut = matches!(sig.params.first(), Some(Type::Ref(_, true)));
         types.extend(self.method_args(&fn_name, base, by_mut, sig.params.get(1..).unwrap_or(&[]), args));
@@ -2614,22 +2668,21 @@ impl<'a> FnCtx<'a> {
     /// gives the types of those passed by value.
     fn method_args(&mut self, fn_name: &str, base: &Expr, by_mut: bool, params: &[Type], args: &[Expr]) -> Vec<Type> {
         // A mutable borrow may not overlap another reference in the same call.
-        let receiver = root_name(base).map(|r| (r.to_string(), by_mut));
-        let mut seen: Vec<(String, bool)> = receiver.into_iter().collect();
+        let mut seen: Vec<(String, bool)> = base.place().map(|p| (p, by_mut)).into_iter().collect();
         for a in args {
             let borrowed = match &a.kind {
-                ExprKind::Borrow(place, m) => root_name(place).map(|r| (r.to_string(), *m)),
+                ExprKind::Borrow(place, m) => place.place().map(|p| (p, *m)),
                 ExprKind::Var(n) => match self.lookup(n).map(|v| &v.ty) {
                     Some(Type::Ref(_, m)) => Some((n.clone(), *m)),
                     _ => None,
                 },
                 _ => None,
             };
-            if let Some((root, m)) = borrowed {
-                if seen.iter().any(|(r, sm)| *r == root && (m || *sm)) {
-                    self.err(a.span, format!("cannot borrow `{}` as mutable while it is also used here", root));
+            if let Some((place, m)) = borrowed {
+                if seen.iter().any(|(p, sm)| overlap(p, &place) && (m || *sm)) {
+                    self.err(a.span, also_used(&place));
                 }
-                seen.push((root, m));
+                seen.push((place, m));
             }
         }
         let mut types = vec![Type::Never; args.len()];
@@ -2687,12 +2740,10 @@ impl<'a> FnCtx<'a> {
                     let at = self.arg_expr(a, &pt);
                     // Text lent as `str` is not copied, so the method must not be
                     // able to change or free it.
-                    if by_mut && at == Type::String && pt == Type::Str && overlaps(base, a) {
-                        let root = root_name(base).unwrap_or_default();
-                        self.err(
-                            a.span,
-                            format!("cannot borrow `{}` as mutable while it is also used here; pass a copy: `{}.clone()`", root, expr_source(a)),
-                        );
+                    if let (true, Type::String, Type::Str, Some(own), Some(other)) = (by_mut, &at, &pt, base.place(), a.place()) {
+                        if overlap(&own, &other) {
+                            self.err(a.span, format!("{}; pass a copy: `{}.clone()`", also_used(&own), expr_source(a)));
+                        }
                     }
                     self.unify_arg(&at, &pt, a.span, &format!("argument {} of `{}`", i + 1, fn_name));
                     types[i] = at;
@@ -2855,6 +2906,9 @@ impl<'a> FnCtx<'a> {
         // returns whether this statement always transfers control (return/break/continue)
         match &s.kind {
             StmtKind::Let { name, ty, mutable, init } => {
+                if name == foreign::LOOP {
+                    self.looped = init as *const Expr as usize;
+                }
                 let mut borrow_of: Option<(String, bool)> = None;
                 let it = match &init.kind {
                     ExprKind::Borrow(place, m) => {
@@ -3386,7 +3440,7 @@ fn gives_value(b: &Block) -> bool {
 }
 
 /// Whether a statement can jump out of the block it is in.
-fn may_leave(s: &Stmt) -> bool {
+pub fn may_leave(s: &Stmt) -> bool {
     let block = |b: &Block| b.stmts.iter().any(may_leave);
     let within = match &s.kind {
         StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue => true,
@@ -3493,6 +3547,48 @@ fn string_method(name: &str) -> Option<(&'static str, Vec<Type>, Type)> {
 const COPY: &str = "(copy)";
 const COPY_VAR: &str = "(copy of a variable)";
 
+/// What `text.lines()` is marked with where a `for` loop goes through it: such a loop needs no
+/// list of them. The second is for a text that has a place, which the loop only borrows.
+const LINES: &str = "(lines)";
+const LINES_LENT: &str = "(lines of a variable)";
+
+/// Lets the block that `for line in text.lines()` stands for look for each line when it is its
+/// turn: `lines` splits at every `\n`, and one at the end ends the last line.
+fn step_through_lines(b: &mut Block, methods: &HashMap<usize, &'static str>) {
+    let [Stmt { kind: StmtKind::Let { name, init, .. }, span }, _, Stmt { kind: StmtKind::While { cond, body, .. }, .. }] = b.stmts.as_mut_slice() else { return };
+    let ExprKind::MethodCall(text, ..) = &mut init.kind else { return };
+    let lent = match methods.get(&(&**text as *const Expr as usize)) {
+        Some(&LINES) => false,
+        Some(&LINES_LENT) => true,
+        _ => return,
+    };
+    // The lines are those that were there when the loop began.
+    if name != foreign::LOOP || lent && root_name(text).is_none_or(|n| crate::ast::free_vars(body, &[]).iter().any(|v| v == n)) {
+        return;
+    }
+    let span = *span;
+    let at = |kind| Expr { kind, span };
+    let var = |n: &str| at(ExprKind::Var(n.to_string()));
+    let all = || var(foreign::LOOP);
+    let [i, end] = foreign::LOOP_ENDS;
+    let call = |f: &str, args| at(ExprKind::Call(f.to_string(), args));
+    let less = |a, b| at(ExprKind::Binary(BinOp::Lt, Box::new(a), Box::new(b)));
+    let [Stmt { kind: StmtKind::Let { init: line, .. }, .. }, Stmt { kind: StmtKind::Assign { value: next, .. }, .. }, ..] = body.stmts.as_mut_slice() else { return };
+    let text = std::mem::replace(&mut **text, at(ExprKind::Bool(false)));
+    *init = if lent { at(ExprKind::Borrow(Box::new(text), false)) } else { text };
+    *cond = less(var(i), call("str_len", vec![all()]));
+    *line = call("str_slice", vec![all(), var(i), var(end)]);
+    *next = at(ExprKind::Binary(BinOp::Add, Box::new(var(end)), Box::new(at(ExprKind::Int(1)))));
+    let stmt = |kind| Stmt { kind, span };
+    let found = call("str_find", vec![all(), at(ExprKind::Str("\n".to_string())), var(i)]);
+    let last = stmt(StmtKind::Assign { target: var(end), value: call("str_len", vec![all()]) });
+    let find = [
+        stmt(StmtKind::Let { name: end.to_string(), ty: None, mutable: true, init: found }),
+        stmt(StmtKind::If { cond: less(var(end), at(ExprKind::Int(0))), then_block: Block { stmts: vec![last], span }, else_block: None }),
+    ];
+    body.stmts.splice(..0, find);
+}
+
 /// Replaces the marked method calls (by the address of what they are called on).
 pub fn apply_string_methods(program: &mut Program, methods: &HashMap<usize, &'static str>) {
     fn expr(e: &mut Expr, m: &HashMap<usize, &'static str>) {
@@ -3503,7 +3599,7 @@ pub fn apply_string_methods(program: &mut Program, methods: &HashMap<usize, &'st
         }
         e.children_mut().into_iter().for_each(|x| expr(x, m));
         let ExprKind::MethodCall(base, _, args) = &mut e.kind else { return };
-        if let Some(name) = m.get(&(&**base as *const Expr as usize)) {
+        if let Some(name) = m.get(&(&**base as *const Expr as usize)).filter(|name| ![LINES, LINES_LENT].contains(name)) {
             let span = e.span;
             let base = std::mem::replace(&mut **base, Expr { kind: ExprKind::Bool(false), span });
             if *name == COPY {
@@ -3525,6 +3621,7 @@ pub fn apply_string_methods(program: &mut Program, methods: &HashMap<usize, &'st
         }
     }
     fn block(b: &mut Block, m: &HashMap<usize, &'static str>) {
+        step_through_lines(b, m);
         for s in &mut b.stmts {
             match &mut s.kind {
                 StmtKind::Let { init: e, .. } | StmtKind::Expr(e) | StmtKind::Give(e) | StmtKind::Return(Some(e)) => expr(e, m),
@@ -3647,12 +3744,40 @@ pub fn root_name(e: &Expr) -> Option<&str> {
     }
 }
 
-fn expr_mentions(e: &Expr, name: &str) -> bool {
-    match &e.kind {
-        ExprKind::Var(n) => n == name,
-        ExprKind::Closure(cl) => crate::ast::free_vars(&cl.body, &cl.params).iter().any(|n| n == name),
-        ExprKind::Value(b) => crate::ast::free_vars(b, &[]).iter().any(|n| n == name),
-        _ => e.children().into_iter().any(|x| expr_mentions(x, name)),
+/// Whether `e` uses something that shares storage with `place`. Two fields of one variable do not.
+fn uses(e: &Expr, place: &str) -> bool {
+    match (e.path(), &e.kind) {
+        (Some(p), _) => overlap(&p, place),
+        (_, ExprKind::Closure(cl)) => crate::ast::free_vars(&cl.body, &cl.params).iter().any(|n| overlap(n, place)),
+        (_, ExprKind::Value(b)) => crate::ast::free_places(b, &[]).iter().any(|p| overlap(p, place)),
+        _ => e.children().into_iter().any(|x| uses(x, place)),
+    }
+}
+
+fn also_used(place: &str) -> String {
+    format!("cannot borrow `{}` as mutable while it is also used here", place.split('.').next().unwrap_or(place))
+}
+
+/// Whether the type has a value that is only zeros in memory, and that nobody has to give
+/// back: 0, `false`, an empty text or `Buffer`, and what has nothing else in it. That of an
+/// enum is its first variant. `inside` has the types that `t` is a part of.
+pub fn has_empty(t: &Type, checked: &Checked, inside: &mut Vec<String>) -> bool {
+    match t {
+        Type::Bool | Type::Str | Type::String | Type::Ptr | Type::Unit => true,
+        t if t.is_numeric() => true,
+        Type::App(b, _) => b == "Buffer",
+        Type::Array(el, _) => has_empty(el, checked, inside),
+        Type::Tuple(items) => items.iter().all(|t| has_empty(t, checked, inside)),
+        Type::Named(n) if !checked.opaque.contains_key(n) && !inside.contains(n) => {
+            inside.push(n.clone());
+            let all = match checked.enums.get(n) {
+                Some(variants) => variants.first().is_some_and(|(_, p)| p.iter().all(|t| has_empty(t, checked, inside))),
+                None => checked.structs.get(n).is_some_and(|fs| fs.iter().all(|(_, t)| has_empty(t, checked, inside))),
+            };
+            inside.pop();
+            all
+        }
+        _ => false,
     }
 }
 
@@ -4206,6 +4331,7 @@ pub fn check(
         reports: Vec::new(),
         rewrites: HashMap::new(),
         thread_reads: std::collections::HashSet::new(),
+        vacant: HashMap::new(),
     };
     let mut closures: Vec<(Type, Vec<Type>)> = Vec::new();
     let mut thread_values: Vec<ThreadValue> = Vec::new();
@@ -4293,6 +4419,8 @@ pub fn check(
                 builtin: None,
                 gives: Vec::new(),
                 holes: Default::default(),
+                vacant: HashMap::new(),
+                looped: 0,
             };
             for (pname, pty) in &f.params {
                 let mutable = matches!(pty, Type::Ref(_, true));
@@ -4382,6 +4510,7 @@ pub fn check(
             let vec_reads = ctx.vec_reads;
             let steady = ctx.steady;
             let moves = ctx.moves;
+            let vacant = ctx.vacant;
             closures.extend(ctx.closures);
             thread_values.extend(ctx.thread_values);
             let thread_reads = ctx.thread_reads;
@@ -4508,6 +4637,7 @@ pub fn check(
             checked.vec_reads.extend(vec_reads);
             checked.steady.extend(steady);
             checked.moves.extend(moves);
+            checked.vacant.extend(vacant);
             checked.thread_reads.extend(thread_reads);
             checked.reports.extend(pending_reports);
         }
@@ -4665,36 +4795,6 @@ pub fn claim_source(e: &Expr) -> String {
 }
 
 /// Renders an expression back to source for contract reports.
-/// Whether two places may share storage: one is part of the other, as far as
-/// their fields tell. Elements of the same thing count as shared.
-fn overlaps(a: &Expr, b: &Expr) -> bool {
-    fn path<'e>(e: &'e Expr, out: &mut Vec<&'e str>) -> bool {
-        match &e.kind {
-            ExprKind::Var(n) => {
-                out.push(n);
-                true
-            }
-            // Whatever is inside an element is as good as the whole.
-            ExprKind::Field(base, f) => {
-                let exact = path(base, out);
-                if exact {
-                    out.push(f);
-                }
-                exact
-            }
-            ExprKind::Index(base, _) => {
-                path(base, out);
-                false
-            }
-            _ => false,
-        }
-    }
-    let (mut x, mut y) = (Vec::new(), Vec::new());
-    path(a, &mut x);
-    path(b, &mut y);
-    !x.is_empty() && !y.is_empty() && x.iter().zip(&y).all(|(p, q)| p == q)
-}
-
 pub fn expr_source(e: &Expr) -> String {
     let e = e.written();
     match &e.kind {

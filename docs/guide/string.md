@@ -11,7 +11,7 @@ fn initials(name: str) -> String {
     let mut out = str_new();
     for word in name.split(" ") {
         if word.len() > 0 {
-            str_push(out, word.slice(0, 1).upper());     // appends to `out`
+            str_push(out, word.slice(0, 1).upper());
         }
     }
     out
@@ -42,7 +42,7 @@ fn main() {
     trim() trim_start() trim_end() upper() lower() clone() -> String
     split(by: str) -> Vec<String>   "a,,b" gives 3 parts, "" gives 1
     lines() -> Vec<String>          without the "\n", and nothing after the last
-    find(part: str) -> i64          first position, or -1
+    find(part: str) -> i64          first position, or -1; find(part, from: i64)
     contains(part: str) starts_with(part: str) ends_with(part: str) -> bool
     replace(from: str, to: str) -> String    all of them
     repeat(n: i64) -> String        pad_left(width: i64, fill: str) -> String

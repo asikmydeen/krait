@@ -1,0 +1,49 @@
+// `for line in text.lines()` goes through the lines that were there when it began.
+mod std;
+use std::vec::Vec;
+
+struct Item { name: String, n: i64 }
+
+struct Doc { text: String, items: Vec<Item>, sum: i64 }
+
+impl Doc {
+    fn add(&mut self, line: str) { self.sum += line.len(); self.text = str_from("gone"); }
+    fn all(&mut self) {
+        for line in self.text.lines() { self.add(line); }
+        println(self.sum, self.text);
+    }
+    fn count(&mut self) {
+        for line in self.text.lines() { self.sum += line.len(); }
+        println(self.sum, self.text);
+    }
+}
+
+fn main() {
+    let mut v = Vec::new();
+    v.push(Item { name: "one\ntwo\n\nthree".repeat(3), n: 1 });
+    let mut w = v.clone();
+    for line in v[0].name.lines() {
+        w[0].name = "x".repeat(40);
+        println(line, line.len());
+    }
+    println(v[0].name, w[0].name);
+    let mut s = str_from("a\nbb\nccc\n");
+    for line in s.lines() { str_push(s, line); str_push(s, "!"); println(line); }
+    println(s);
+    for line in s.clone().lines() { s = str_from(line); }
+    println(s);
+    let mut d = Doc { text: "x\nyy\n".repeat(20), items: v, sum: 0 };
+    d.all();
+    d.text = "x\nyy\n".repeat(2);
+    d.count();
+    for line in d.items[0].name.lines() { d.items[0].name = str_from("z"); print(line, ""); }
+    println(d.items[0].name);
+    let t = ("p\nq", 1);
+    for line in t.0.lines() { print(line, ""); }
+    println();
+    for line in "".lines() { println("never", line); }
+    for line in "\n".lines() { println("[", line, "]"); }
+    for line in "last".lines() { println(line); break; }
+    let get: fn() -> String = || -> String { str_from("m\nn") };
+    for line in get().lines() { if line == "m" { continue; } println(line); }
+}

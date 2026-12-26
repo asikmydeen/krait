@@ -62,6 +62,9 @@ krait/
     vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr json.kr task.kr py.kr node.kr
     net.kr tls.kr http.kr, and wire.kr, which reads HTTP and is proved
   runtime/              C, Metal and CUDA sources that go into the programs built
+    blocks.c            memory for small values, where all values stay on one thread
+    floats.c            floats as text and text as floats
+    positions.c         `str_positions`: which of many bytes are in a set
     task.c              tasks: stacks, who is next, timers and descriptors
     net.c tls.c         sockets, files to send, signals; TLS with the OpenSSL of the system
     foreign.c           what Python and JavaScript have in common
@@ -383,6 +386,18 @@ iteration.
 - Aggregates: `eq_fn` (structural equality), `render_fn` / `print_stmt`
 (printing), `buffer_helpers` (per-element-type buffer functions), `spawn_helper`
 (threads), `dyn_method_call` (virtual dispatch).
+- Fewer copies: `takes_of` finds the variables and places whose value a statement can hand
+  over, because nobody reads them before they get a new one; `appended` lets
+  `s = str_push(s, x)` grow `s` where it is; `takes_all` moves out of a value without a name
+  what the arms of a `match` bind; and `is_view` says that a slice, a trimmed text or a number
+  as text, which somebody only looks at, needs no storage. `rests` and `may_lose` decide
+  whether the text it is a part of stays until the statement ends. All of them say no when in
+  doubt, and then there is a copy.
+- Memory: where no thread, library or other language can get at a value, `generate` takes
+  `runtime/blocks.c`, whose blocks come from pages with one size each. Tools that look for
+  memory errors need every block from `malloc`: a sanitizer turns that on by itself, and
+  `-DKRAIT_CHECK_MEMORY` does it for others, as in `tests/leak_check.sh`. Then `main` drops
+  what it still has, too; otherwise the end of the program does (`last_drop`).
 - Automatic parallelization: `plan_parallel` (analysis of `Facts`) and
 `gen_parallel` (worker function, thread management in the driver, serial fallback).
 - Runtime prelude (`prelude()`): C11 runtime helpers (refcounted strings and

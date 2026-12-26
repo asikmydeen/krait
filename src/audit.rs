@@ -168,8 +168,8 @@ fn definitions(t: &[Tok]) -> Vec<(String, usize, usize)> {
 /// The effect of a C function; `None` when it has none.
 fn effect_of(name: &str) -> Option<&'static str> {
     Some(match name {
-        "printf" | "putchar" | "fputs" | "fwrite" | "putc" | "fflush" | "fprintf" => "print",
-        "fgets" | "getc" => "input",
+        "printf" | "putchar" | "putc" | "fprintf" | "stdout" => "print",
+        "getline" | "getc" | "stdin" => "input",
         "fopen" | "opendir" | "remove" | "mkdir" | "stat" => "files",
         "getenv" => "env",
         "popen" | "system" => "process",
@@ -177,11 +177,11 @@ fn effect_of(name: &str) -> Option<&'static str> {
         "clock_gettime" | "gettimeofday" | "usleep" | "getpid" => "time",
         // `exit` is how a helper reports that memory ran out.
         // On what one of the above opened, or on nothing but memory.
-        "fclose" | "fread" | "closedir" | "readdir" | "pclose" | "pthread_join" | "pthread_detach" | "pthread_self" | "pthread_equal"
-        | "pthread_mutex_init" | "pthread_mutex_destroy" | "pthread_mutex_lock" | "pthread_mutex_unlock" | "malloc"
+        "fclose" | "fread" | "fwrite" | "fwrite_unlocked" | "fputs" | "fflush" | "ferror" | "pread" | "memchr" | "fileno" | "fstat" | "setvbuf" | "closedir" | "readdir" | "pclose" | "pthread_join" | "pthread_detach" | "pthread_self" | "pthread_equal"
+        | "pthread_attr_init" | "pthread_attr_setstacksize" | "pthread_attr_destroy" | "pthread_mutex_init" | "pthread_mutex_destroy" | "pthread_mutex_lock" | "pthread_mutex_unlock" | "malloc" | "posix_memalign"
         | "calloc" | "realloc" | "free" | "memcmp" | "memcpy" | "memmove" | "memset" | "snprintf" | "strcmp" | "strdup" | "strerror"
-        | "strlen" | "strtoll" | "strtod" | "fmod" | "sqrt" | "floor" | "sin" | "cos" | "pow" | "fabs" | "isnan" | "isfinite" | "isnormal"
-        | "S_ISDIR" | "S_ISREG" | "WIFEXITED" | "WEXITSTATUS" | "INT64_C" | "sizeof" | "if" | "while" | "for" | "switch" | "return" | "case"
+        | "strlen" | "strtoll" | "strtod" | "fmod" | "sqrt" | "floor" | "sin" | "cos" | "pow" | "fabs" | "isnan" | "isfinite" | "isnormal" | "signbit"
+        | "S_ISDIR" | "S_ISREG" | "WIFEXITED" | "WEXITSTATUS" | "INT64_C" | "UINT64_C" | "sizeof" | "if" | "while" | "for" | "switch" | "return" | "case"
         // The words of C in front of a `(`.
         | "void" | "__typeof__"
         | "defined" | "exit" | "_exit" | "_setjmp" | "_longjmp" | "raise" | "signal" => return None,
@@ -308,6 +308,9 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
             } else {
                 node.calls.push((name.clone(), place));
             }
+        } else if matches!(name.as_str(), "stdin" | "stdout") {
+            // Whoever gets one reads what the user gives the program, or prints.
+            node.outside.insert(name.clone());
         } else if defined.contains_key(name) {
             node.taken.push(name.clone());
         }

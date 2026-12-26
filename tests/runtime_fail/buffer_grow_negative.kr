@@ -1,0 +1,8 @@
+// A buffer cannot grow to fewer elements than none.
+fn less(n: i64) -> i64 { n - 5 }
+
+fn main() {
+    let b = buffer_grow(buffer_filled(2, 7), less(8), 0);
+    println(buffer_len(b));
+    println(buffer_len(buffer_grow(b, less(2), 0)));
+}

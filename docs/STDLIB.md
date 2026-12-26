@@ -112,8 +112,10 @@ Methods on `Vec<String>`:
 | `starts_with(prefix: str) -> bool` / `ends_with(suffix: str) -> bool` | prefix/suffix test |
 | `repeat(n: i64) -> String` | concatenate `n` copies |
 | `pad_left(width: i64, fill: str) -> String` | left-pad with `fill` to `width` bytes (no-op if already wider) |
-| `lines() -> Vec<String>` | the lines, without their `\n`; one at the end starts no further line |
+| `lines() -> Vec<String>` | the lines, without their `\n`; one at the end starts no further line. `for line in s.lines()` takes one after the other and makes no list |
+| `positions(bytes: str, from: i64, to: i64) -> Vec<i64>` | where from `from` up to `to` one of these bytes is, in order. In a long text this finds commas and line breaks much faster than a loop with `byte` |
 | `bytes() -> Vec<u8>` | a copy of its bytes |
+| `valid_up_to() -> i64` | how many bytes come before the first that is not UTF-8, so `len()` if all of it is. Only a text from outside, such as a file, can have others |
 
 `std::str::from_bytes(bytes: &Vec<u8>) -> Maybe<String>` is the way back: `Maybe::No` when the bytes are not UTF-8.
 
@@ -496,7 +498,7 @@ Integers print as signed or unsigned according to their type.
 | `str_upper(s)`, `str_lower(s)`, `str_trim(s)` | ASCII case conversion, trim whitespace |
 | `str_len(s) -> i64` | byte length |
 | `str_byte(s, i) -> u8` | the byte at `i`; run-time error when out of range |
-| `str_find(s, needle) -> i64` | first offset or -1 |
+| `str_find(s, needle, from: i64 = 0) -> i64` | first offset at `from` or after it, or -1; also `s.find(needle, from)` |
 | `str_contains(s, needle) -> bool` | substring test |
 | `str_eq(a, b) -> bool` | text equality |
 | `str_parse_int(s) -> i64`, `str_parse_float(s) -> f64` | the same as `s.to_int()` and `s.to_float()` |
@@ -516,6 +518,8 @@ The texts of floats do not depend on the locale. Reading takes a number such as 
 | Function | Meaning |
 |---|---|
 | `buffer_filled(n, seed) -> Buffer<T>` | heap array of `n` copies of `seed`, at most 2^32, which gives the element type; a literal takes the one that is wanted: `let b: Buffer<u8> = buffer_filled(4, 0);` |
+| `buffer_empty() -> Buffer<T>` | one without elements or storage |
+| `buffer_grow(b, n, x) -> Buffer<T>` | `b` with `n` elements, if that is more than it has. The new ones are 0, `false`, `""` or made of these; only for a type without such a value, such as a function, they are `x`. It takes `b`, and moves what is in it where nothing else has it |
 | `buffer_len(b) -> i64` | element count |
 | `buffer_owns(b) -> bool` | whether elements of this type own memory, such as `String`s; known at compile time |
 | `buffer_get(b, i) -> T` | read; bounds-checked |
@@ -535,6 +539,7 @@ The texts of floats do not depend on the locale. Reading takes a number such as 
 | `read_line() -> String` | one line from stdin without the newline |
 | `stdin_read_all() -> String` | everything left on stdin |
 | `file_read(path: str) -> String` | file contents; run-time error when unreadable |
+| `file_read(path: str, from: i64, size: i64) -> String` | a piece of it, for a file of any size: from byte `from` on at least `size` bytes, and then up to the end of the line. `""` at the end of the file, and without `size` all that is left. The next piece begins at `from + piece.len()` |
 | `file_write(path: str, contents) -> bool` | write (create/truncate) a file |
 | `file_append(path: str, contents) -> bool` | append to a file |
 | `file_exists(path: str) -> bool` | whether the path exists |
@@ -566,7 +571,7 @@ The texts of floats do not depend on the locale. Reading takes a number such as 
 
 | Function | Meaning |
 |---|---|
-| `assert(cond: bool, msg: str)` | do nothing when `cond` is true; otherwise a run-time error with `msg` |
+| `assert(cond: bool, msg: str)` | do nothing when `cond` is true, and then `msg` is not even evaluated; otherwise a run-time error with `msg` |
 
 ### FFI
 

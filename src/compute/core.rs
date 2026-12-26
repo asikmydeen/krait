@@ -321,7 +321,7 @@ impl<'a> Core<'a> {
         let mut called = [
             "std::vec::new<u32>",
             "std::vec::Vec<u32>::push",
-            "std::vec::Vec<u32>::grow",
+            "std::vec::Vec<u32>::make_room",
         ]
         .iter()
         .filter_map(|name| self.functions.get(name));

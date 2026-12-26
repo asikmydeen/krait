@@ -1,0 +1,77 @@
+// A text or list that a call replaces, `s = f(s, ..)`, is still there when a later argument
+// leaves the statement.
+mod std;
+use std::result::Result;
+use std::vec::Vec;
+
+struct Page { out: String, items: Vec<i64>, pretty: bool }
+
+fn part(n: i64) -> Result<String, String> {
+    if n == 3 { Result::Err(str_from("three")) } else { Result::Ok(format("<{}>", [int_to_str(n)])) }
+}
+
+fn small(n: i64) -> Result<i64, String> { if n == 3 { Result::Err(str_from("three")) } else { Result::Ok(n) } }
+
+fn join(a: String, b: String) -> String { format("{}{}", [a, b]) }
+
+fn wrap(a: String) -> String { println("wrap"); format("({})", [a]) }
+
+fn with(v: Vec<i64>, n: i64) -> Vec<i64> { let mut more = v; more.push(n); more }
+
+impl Page {
+    fn push(&mut self, n: i64) -> Result<(), String> {
+        str_push(self.out, part(n)?);
+        Result::Ok(())
+    }
+    fn replace(&mut self, n: i64) -> Result<(), String> {
+        self.out = join(self.out, part(n)?);
+        self.items = with(self.items, small(n)?);
+        Result::Ok(())
+    }
+    fn nested(&mut self, n: i64) -> Result<(), String> {
+        self.out = join(wrap(self.out), part(n)?);
+        self.out = str_concat(str_push(self.out, "a"), part(n + 1)?);
+        Result::Ok(())
+    }
+    fn next(&mut self) {
+        for i in 0..3 {
+            self.out = join(self.out, if i == 1 { continue; } else if self.pretty { str_from("!") } else { str_from("?") });
+            self.items = with(self.items, if i == 1 { continue; } else { i });
+        }
+    }
+}
+
+fn push(out: &mut String, n: i64) -> Result<(), String> {
+    str_push(out, part(n)?);
+    out = join(out, part(n + 1)?);
+    out = join(wrap(out), part(n + 2)?);
+    Result::Ok(())
+}
+
+fn show(step: str, r: Result<(), String>, text: str) {
+    match r { Result::Ok(_) => {} Result::Err(e) => println(step, "stops at", e, "with", text) }
+}
+
+fn main() {
+    let mut p = Page { out: str_from("p "), items: Vec::new(), pretty: true };
+    for i in 0..6 {
+        let first = p.push(i);
+        show("push", first, p.out);
+        let second = p.replace(i);
+        show("replace", second, p.out);
+        p.next();
+    }
+    println(p.out, p.items.len());
+    p.out = str_from("n");
+    for i in 0..6 {
+        let r = p.nested(i);
+        show("nested", r, p.out);
+    }
+    println(p.out);
+    let mut s = str_from("s ");
+    for i in 0..6 {
+        let r = push(&mut s, i);
+        show("push", r, s);
+    }
+    println(s);
+}

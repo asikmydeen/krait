@@ -1,0 +1,51 @@
+// `positions` against the slow way, with sets and pieces of all sizes.
+mod std;
+use std::vec::Vec;
+
+fn show(v: &Vec<i64>) { for x in v { print(x, ""); } println("|", v.len()); }
+
+/// The slow way.
+fn slowly(s: str, bytes: str, from: i64, to: i64) -> Vec<i64> {
+    let mut out = Vec::new();
+    for i in max(from, 0)..min(to, s.len()) {
+        for k in 0..bytes.len() {
+            if bytes.byte(k) == s.byte(i) { out.push(i); break; }
+        }
+    }
+    out
+}
+
+fn main() {
+    show(&"a,b;c\n".positions(",;\n", 0, 6));
+    show(&"a,b;c\n".positions(",;\n", -5, 100));
+    show(&"a,b;c\n".positions(",;\n", 2, 5));
+    show(&"a,b;c\n".positions("", 0, 6));
+    show(&"".positions(",", 0, 6));
+    show(&"abc".positions(",", 3, 1));
+    println("abcé".valid_up_to(), "".valid_up_to());
+    let mut seed = 7;
+    let mut wrong = 0;
+    for round in 0..400 {
+        let mut s = str_new();
+        let size = round * 3 % 331;
+        for i in 0..size {
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+            let c = seed / 65536 % 24;
+            str_push(s, "abcdefghijkl,;\n\r\"mnopqrs".slice(c, c + 1));
+        }
+        let sets = "a|,|,\n|,\n\r|,\n\r\"|,\n\r\"ab|,,,,,|,\n\r\";abcdefg|zz".split("|");
+        let set = sets[round % sets.len()];
+        seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+        let from = seed / 65536 % (size + 3) - 1;
+        seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+        let to = seed / 65536 % (size + 3) - 1;
+        for pair in [(0, size), (from, to), (from, size)] {
+            let (a, b) = pair;
+            let x = s.positions(set, a, b);
+            let y = slowly(s, set, a, b);
+            if x.len() != y.len() { wrong += 1; continue; }
+            for i in 0..x.len() { if x[i] != y[i] { wrong += 1; } }
+        }
+    }
+    println("wrong", wrong);
+}

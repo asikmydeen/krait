@@ -57,6 +57,12 @@ def check(path):
 HANDLER = "|r: &std::http::Request| -> std::http::Response { std::http::Response::text(\"x\") }"
 # What is in `main`, and the effects that it has.
 EFFECTS = [
+    # What only needs memory, although it is made of functions of the C library.
+    ('let mut m = std::map::new(); m.insert("a", 1); println(m.len(), float_shortest(0.1), str_parse_float("1e-7"), "a,b".positions(",", 0, 3).len());', "print"),
+    ('println(read_line());', "input print"),
+    ('let t = spawn(|| { println(1); }); join(t);', "print threads"),
+    ('let s = stdin_read_all();', "input"),
+    ('file_write("/dev/null", file_read("/dev/null", 0, 5));', "files"),
     ('std::net::connect("127.0.0.1:1");', "network"),
     ('let l = std::net::listen("127.0.0.1:0");', "network"),
     ('let s = std::net::Stream { socket: std::http::krait_net_signals(false) }; s.write("x");', "network process"),

@@ -27,6 +27,7 @@ statement or iteration.
 ## 2. Evaluation
 
 Evaluation is strict, left to right, and short-circuiting for `&&` and `||`.
+`assert(c, m)` evaluates `m` only when `c` is false, for the error that follows.
 Statements execute in order inside blocks with lexical scope. `return`
 transfers control to the caller with the returned value (or unit). `if` and
 `while` conditions must be `bool`. `for i in a..b` and `for x in arr` are

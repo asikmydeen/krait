@@ -466,6 +466,24 @@ impl Expr {
         out
     }
 
+    /// How a variable or fields of it are written: `self.out`. Other expressions have none.
+    pub fn path(&self) -> Option<String> {
+        match &self.kind {
+            ExprKind::Var(n) => Some(n.clone()),
+            ExprKind::Field(x, field) => Some(format!("{}.{}", x.path()?, field)),
+            _ => None,
+        }
+    }
+
+    /// The same for elements, and for what is in them, where it is the place of all elements:
+    /// `self.items` for `self.items[i].name`.
+    pub fn place(&self) -> Option<String> {
+        self.path().or_else(|| match &self.kind {
+            ExprKind::Field(x, _) | ExprKind::Index(x, _) => x.place(),
+            _ => None,
+        })
+    }
+
     /// The first `?` in this expression.
     pub fn find_try(&self) -> Option<&Expr> {
         match self.kind {
@@ -783,12 +801,27 @@ pub fn free_vars(b: &Block, params: &[(String, Type)]) -> Vec<String> {
     let mut bound: Vec<std::collections::HashSet<String>> =
         vec![params.iter().map(|(n, _)| n.clone()).collect()];
     let mut out: Vec<String> = Vec::new();
-    walk_block(b, &mut bound, &mut out);
+    walk_block(b, &mut bound, &mut out, false);
+    out
+}
+
+/// Whether two places, as `Expr::path` writes them, share storage: one is the other or a part of it.
+pub fn overlap(a: &str, b: &str) -> bool {
+    let within = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+    within(a, b) || within(b, a)
+}
+
+/// The same, but where a block only uses a field of a variable, that is the place: `self.out`.
+pub fn free_places(b: &Block, params: &[(String, Type)]) -> Vec<String> {
+    let mut bound = vec![params.iter().map(|(n, _)| n.clone()).collect()];
+    let mut out = Vec::new();
+    walk_block(b, &mut bound, &mut out, true);
     out
 }
 
 fn mention(bound: &[std::collections::HashSet<String>], out: &mut Vec<String>, name: &str) {
-    let is_bound = bound.iter().any(|s| s.contains(name));
+    let root = name.split('.').next().unwrap_or(name);
+    let is_bound = bound.iter().any(|s| s.contains(root));
     if !is_bound && !out.iter().any(|n| n == name) {
         out.push(name.to_string());
     }
@@ -798,47 +831,48 @@ fn walk_block(
     b: &Block,
     bound: &mut Vec<std::collections::HashSet<String>>,
     out: &mut Vec<String>,
+    fields: bool,
 ) {
     bound.push(Default::default());
     for s in &b.stmts {
         match &s.kind {
             StmtKind::Let { name, init, .. } => {
-                walk_expr(init, bound, out);
+                walk_expr(init, bound, out, fields);
                 bound.last_mut().unwrap().insert(name.clone());
             }
             StmtKind::Assign { target, value } => {
-                walk_expr(target, bound, out);
-                walk_expr(value, bound, out);
+                walk_expr(target, bound, out, fields);
+                walk_expr(value, bound, out, fields);
             }
-            StmtKind::Expr(e) | StmtKind::Give(e) => walk_expr(e, bound, out),
+            StmtKind::Expr(e) | StmtKind::Give(e) => walk_expr(e, bound, out, fields),
             StmtKind::Return(v) => {
                 if let Some(e) = v {
-                    walk_expr(e, bound, out);
+                    walk_expr(e, bound, out, fields);
                 }
             }
             StmtKind::If { cond, then_block, else_block } => {
-                walk_expr(cond, bound, out);
-                walk_block(then_block, bound, out);
+                walk_expr(cond, bound, out, fields);
+                walk_block(then_block, bound, out, fields);
                 if let Some(eb) = else_block {
-                    walk_block(eb, bound, out);
+                    walk_block(eb, bound, out, fields);
                 }
             }
             StmtKind::While { cond, invariants, body, .. } => {
-                walk_expr(cond, bound, out);
+                walk_expr(cond, bound, out, fields);
                 for inv in invariants {
-                    walk_expr(inv, bound, out);
+                    walk_expr(inv, bound, out, fields);
                 }
-                walk_block(body, bound, out);
+                walk_block(body, bound, out, fields);
             }
-            StmtKind::Block(inner) => walk_block(inner, bound, out),
+            StmtKind::Block(inner) => walk_block(inner, bound, out, fields),
             StmtKind::Match { scrutinee, arms } => {
-                walk_expr(scrutinee, bound, out);
+                walk_expr(scrutinee, bound, out, fields);
                 for arm in arms {
                     bound.push(Default::default());
                     for name in arm.pattern.binding_names() {
                         bound.last_mut().unwrap().insert(name);
                     }
-                    walk_block(&arm.body, bound, out);
+                    walk_block(&arm.body, bound, out, fields);
                     bound.pop();
                 }
             }
@@ -852,6 +886,7 @@ fn walk_expr(
     e: &Expr,
     bound: &mut Vec<std::collections::HashSet<String>>,
     out: &mut Vec<String>,
+    fields: bool,
 ) {
     match &e.kind {
         ExprKind::Var(n) => mention(bound, out, n),
@@ -859,17 +894,17 @@ fn walk_expr(
             // The callee may be a variable that holds a function.
             mention(bound, out, name);
             for a in args {
-                walk_expr(a, bound, out);
+                walk_expr(a, bound, out, fields);
             }
         }
         ExprKind::ArrayLit(args) => {
             for a in args {
-                walk_expr(a, bound, out);
+                walk_expr(a, bound, out, fields);
             }
         }
         ExprKind::GenericCall(_, _, args) => {
             for a in args {
-                walk_expr(a, bound, out);
+                walk_expr(a, bound, out, fields);
             }
         }
         ExprKind::Unary(_, x)
@@ -878,41 +913,45 @@ fn walk_expr(
         | ExprKind::ArrayRepeat(x, _)
         | ExprKind::Try(x)
         | ExprKind::Borrow(x, _) => {
-            walk_expr(x, bound, out)
+            walk_expr(x, bound, out, fields)
         }
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
-            walk_expr(a, bound, out);
-            walk_expr(b, bound, out);
+            walk_expr(a, bound, out, fields);
+            walk_expr(b, bound, out, fields);
         }
-        ExprKind::Field(a, _) => walk_expr(a, bound, out),
+        ExprKind::Field(a, _) => match e.path() {
+            Some(place) if fields => mention(bound, out, &place),
+            _ => walk_expr(a, bound, out, fields),
+        },
         ExprKind::TupleLit(items) => {
             for t in items {
-                walk_expr(t, bound, out);
+                walk_expr(t, bound, out, fields);
             }
         }
         ExprKind::StructLit(_, _, fs) => {
             for (_, v) in fs {
-                walk_expr(v, bound, out);
+                walk_expr(v, bound, out, fields);
             }
         }
         ExprKind::MethodCall(base, _, args) | ExprKind::GenericMethod(base, _, _, args) => {
-            walk_expr(base, bound, out);
+            walk_expr(base, bound, out, fields);
             for a in args {
-                walk_expr(a, bound, out);
+                walk_expr(a, bound, out, fields);
             }
         }
         ExprKind::CallValue(callee, args) => {
-            walk_expr(callee, bound, out);
+            walk_expr(callee, bound, out, fields);
             for a in args {
-                walk_expr(a, bound, out);
+                walk_expr(a, bound, out, fields);
             }
         }
         ExprKind::Closure(cl) => {
             bound.push(cl.params.iter().map(|(n, _)| n.clone()).collect());
-            walk_block(&cl.body, bound, out);
+            // It keeps the whole variable.
+            walk_block(&cl.body, bound, out, false);
             bound.pop();
         }
-        ExprKind::Value(b) => walk_block(b, bound, out),
+        ExprKind::Value(b) => walk_block(b, bound, out, fields),
         ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
     }
 }

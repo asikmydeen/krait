@@ -1,0 +1,67 @@
+// What a value without a name holds goes to the names in a pattern.
+mod std;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+enum Shape { Named(String, i64), Pair(String, String), List(Vec<String>), Nested(Maybe<String>), Empty }
+enum Tree { Leaf(String), Node(Tree, Tree) }
+
+fn shape(i: i64) -> Shape {
+    match i {
+        0 => Shape::Named(format("n{}", [int_to_str(i)]), i),
+        1 => Shape::Pair(format("a{}", [int_to_str(i)]), format("b{}", [int_to_str(i)])),
+        2 => { let mut v = Vec::new(); v.push(str_from("x")); v.push(str_from("y")); Shape::List(v) }
+        3 => Shape::Nested(Maybe::Yes(format("in{}", [int_to_str(i)]))),
+        _ => Shape::Empty,
+    }
+}
+
+fn show(i: i64) -> String {
+    match shape(i) {
+        Shape::Named(s, n) => format("{}/{}", [s, int_to_str(n)]),
+        Shape::Pair(a, _) => a,
+        Shape::List(v) => v.join("+"),
+        Shape::Nested(m) => m.unwrap_or(str_from("none")),
+        Shape::Empty => str_from("empty"),
+    }
+}
+
+fn some(i: i64) -> String {
+    let mut out = str_new();
+    for k in 0..5 {
+        match shape((i + k) % 5) {
+            Shape::Pair(a, b) => { if i == 2 { continue; } str_push(out, b); str_push(out, a); }
+            Shape::Named(s, _) => { if i == 3 { return s; } str_push(out, s); }
+            _ => str_push(out, "."),
+        }
+    }
+    out
+}
+
+fn tree(n: i64) -> Tree { if n == 0 { Tree::Leaf(str_from("l")) } else { Tree::Node(tree(n - 1), Tree::Leaf(int_to_str(n))) } }
+
+fn text(t: &Tree) -> String {
+    match t { Tree::Leaf(s) => s.clone(), Tree::Node(a, b) => format("({} {})", [text(&a), text(&b)]) }
+}
+
+fn first(n: i64) -> String {
+    match tree(n) { Tree::Leaf(s) => s, Tree::Node(a, b) => format("[{}|{}]", [text(&a), text(&b)]) }
+}
+
+fn next(v: &mut Vec<String>) -> Maybe<String> { v.try_pop() }
+
+fn main() {
+    for i in 0..5 { println(show(i), some(i)); }
+    println(first(0), first(3));
+    let mut v = "a b c d".split(" ");
+    let mut all = Vec::new();
+    while let Maybe::Yes(s) = next(&mut v) {
+        if s == "c" { continue; }
+        let last = s == "b";
+        all.push(s);
+        if last { break; }
+    }
+    println(all.join(""), v.len());
+    if let Maybe::Yes(s) = next(&mut v) { println(s); }
+    if let Maybe::Yes(_) = next(&mut v) { println("one"); } else { println("none"); }
+}

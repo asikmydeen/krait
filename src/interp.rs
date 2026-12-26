@@ -520,6 +520,68 @@ fn coerce_str_args(name: &str, vals: &mut [Value]) {
     }
 }
 
+/// Where `part` is in `s` from byte `from` on, or -1.
+fn find_from(s: &[u8], part: &[u8], from: usize) -> i64 {
+    let Some(rest) = s.get(from..) else { return -1 };
+    let at = if part.is_empty() { Some(0) } else { rest.windows(part.len()).position(|w| w == part) };
+    at.map_or(-1, |i| (from + i) as i64)
+}
+
+/// The bytes of a file from `from` on: `size` of them, and then those up to the end of the line.
+fn read_part(path: &str, from: u64, size: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{BufRead, Read, Seek, SeekFrom};
+    let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
+    file.seek(SeekFrom::Start(from))?;
+    let mut bytes = Vec::new();
+    file.by_ref().take(size).read_to_end(&mut bytes)?;
+    if bytes.last().is_some_and(|b| *b != b'\n') {
+        file.read_until(b'\n', &mut bytes)?;
+    }
+    Ok(bytes)
+}
+
+/// Text with a `?` for each byte that is no UTF-8. It is as long as the bytes were, so that
+/// who counts them knows where the next part begins.
+fn same_length_text(mut bytes: Vec<u8>) -> String {
+    loop {
+        match String::from_utf8(bytes) {
+            Ok(s) => return s,
+            Err(e) => {
+                let at = e.utf8_error().valid_up_to();
+                bytes = e.into_bytes();
+                bytes[at] = b'?';
+            }
+        }
+    }
+}
+
+/// The value of a type that has one without anything in it: see `check::has_empty`.
+fn empty_value(t: &Type, checked: &Checked) -> Value {
+    let all = |ts: &[Type]| ts.iter().map(|t| empty_value(t, checked)).collect::<Vec<_>>();
+    match t {
+        Type::Bool => Value::Bool(false),
+        Type::Str => Value::Str(Rc::new(String::new())),
+        Type::String => text(String::new()),
+        Type::Ptr => Value::Ptr(0),
+        Type::Unit => Value::Unit,
+        t if t.is_float() => Value::Float(0.0),
+        Type::App(..) => Value::Buffer(Rc::new(RefCell::new(Vec::new()))),
+        Type::Array(el, n) => Value::Array(vec![empty_value(el, checked); *n]),
+        Type::Tuple(items) => Value::Tuple(all(items)),
+        Type::Named(n) => match checked.enums.get(n) {
+            Some(variants) => {
+                let (variant, payload) = &variants[0];
+                Value::Enum(Rc::new(EnumData { name: n.clone(), variant: variant.clone(), payload: all(payload) }))
+            }
+            None => {
+                let fields = checked.structs[n].iter().map(|(f, t)| (f.clone(), empty_value(t, checked))).collect();
+                Value::Struct(Box::new(StructData { name: n.clone(), fields }))
+            }
+        },
+        _ => Value::Int(0),
+    }
+}
+
 fn monotonic_ms() -> i64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(std::time::Instant::now).elapsed().as_millis() as i64
@@ -768,6 +830,9 @@ pub struct Interp<'a> {
     proved: std::collections::HashSet<usize>,
     /// See `Checked::thread_reads`.
     thread_reads: std::collections::HashSet<(usize, String)>,
+    /// What the new places of a `buffer_grow` hold, by address of the call. See
+    /// `Checked::vacant`.
+    vacant: HashMap<usize, Value>,
     /// Reusable call environments: one allocation per depth instead of per call.
     env_pool: Vec<Env<'a>>,
     /// Which parameters of each function are references.
@@ -832,6 +897,7 @@ impl<'a> Interp<'a> {
             failed_tasks: Vec::new(),
             proved,
             thread_reads: checked.thread_reads.clone(),
+            vacant: checked.vacant.iter().map(|(at, t)| (*at, empty_value(t, checked))).collect(),
             env_pool: Vec::new(),
             ref_params,
             out,
@@ -1450,6 +1516,28 @@ impl<'a> Interp<'a> {
                     return Ok(Value::Thread(self.next_thread));
                 }
                 let frozen = self.frozen.len();
+                match (name.as_str(), args.as_slice()) {
+                    // The message is only made when it is needed.
+                    ("assert", [ok, message]) if !self.fns.contains_key(name.as_str()) => {
+                        let mut vals = vec![self.eval(ok, env)?, Value::Unit];
+                        if vals[0] != Value::Bool(true) {
+                            vals[1] = self.eval(message, env)?;
+                            coerce_str_args(name, &mut vals);
+                        }
+                        self.frozen.truncate(frozen);
+                        return self.call_or_builtin(name, vals, e.span);
+                    }
+                    ("buffer_grow", [b, n, x]) if !self.fns.contains_key(name.as_str()) => {
+                        let (b, n) = (self.eval(b, env)?, self.eval(n, env)?);
+                        let x = match self.vacant.get(&(e as *const Expr as usize)) {
+                            Some(x) => x.clone(),
+                            None => self.eval(x, env)?,
+                        };
+                        self.frozen.truncate(frozen);
+                        return self.call_or_builtin(name, vec![b, n, x], e.span);
+                    }
+                    _ => {}
+                }
                 let refs = if self.ref_params.is_empty() { None } else { self.ref_params.get(name.as_str()).cloned() };
                 let (mut vals, writeback) = self.eval_args(args, env, refs.as_ref().map(|r| r.as_slice()))?;
                 // User functions are dispatched directly: no builtin-name
@@ -1799,6 +1887,15 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// How many elements a buffer gets.
+    fn room(&self, n: i64, span: Span) -> Result<usize, RuntimeError> {
+        match n {
+            ..=-1 => Err(self.err(span, ErrorKind::Bounds, format!("negative buffer length {}", n))),
+            0..=4_294_967_296 => Ok(n as usize),
+            _ => Err(self.err(span, ErrorKind::Bounds, format!("buffer of {} elements is too large", n))),
+        }
+    }
+
     /// The error of a check in `e`. Native code leaves out checks that are proved;
     /// here they all run, so a proof that is wrong shows.
     fn missed(&self, e: &Expr, kind: ErrorKind, msg: String) -> RuntimeError {
@@ -1908,15 +2005,18 @@ impl<'a> Interp<'a> {
             }
             ("buffer_empty", []) => Ok(Value::Buffer(Rc::new(RefCell::new(Vec::new())))),
             ("buffer_filled", [Value::Int(n), seed]) => {
-                let n = *n;
-                if n < 0 {
-                    return Err(self.err(span, ErrorKind::Bounds, format!("negative buffer length {}", n)));
-                }
-                if n > 4_294_967_296 {
-                    return Err(self.err(span, ErrorKind::Bounds, format!("buffer of {} elements is too large", n)));
-                }
-                Ok(Value::Buffer(Rc::new(RefCell::new(vec![seed.clone(); n as usize]))))
+                let n = self.room(*n, span)?;
+                Ok(Value::Buffer(Rc::new(RefCell::new(vec![seed.clone(); n]))))
             }
+            ("buffer_grow", [b, Value::Int(n), x]) => match unwrap_buffer(b) {
+                Some(buf) => {
+                    let n = self.room(*n, span)?;
+                    let mut items = buf.borrow().clone();
+                    items.resize(n.max(items.len()), x.clone());
+                    Ok(Value::Buffer(Rc::new(RefCell::new(items))))
+                }
+                None => Err(self.err(span, ErrorKind::Type, "buffer_grow expects a Buffer".to_string())),
+            },
             ("buffer_len", [b]) => match unwrap_buffer(b) {
                 Some(buf) => Ok(Value::Int(buf.borrow().len() as i64)),
                 None => Err(self.err(span, ErrorKind::Type, "buffer_len expects a Buffer".to_string())),
@@ -2007,6 +2107,20 @@ impl<'a> Interp<'a> {
                 };
                 Ok(Value::Buffer(Rc::new(RefCell::new(s.bytes().map(|b| Value::Int(b as i64)).collect()))))
             }
+            ("str_positions", [a, b, Value::Int(from), Value::Int(to)]) => {
+                let (Some(s), Some(bytes)) = (str_of(a), str_of(b)) else {
+                    return Err(self.err(span, ErrorKind::Type, "str_positions expects strings".to_string()));
+                };
+                let (from, to) = ((*from).max(0) as usize, (*to).clamp(0, s.len() as i64) as usize);
+                let part = s.as_bytes().get(from..to).unwrap_or_default();
+                let found = part.iter().enumerate().filter(|(_, b)| bytes.as_bytes().contains(b));
+                Ok(Value::Buffer(Rc::new(RefCell::new(found.map(|(i, _)| Value::Int((from + i) as i64)).collect()))))
+            }
+            // All text is UTF-8 here.
+            ("str_valid_up_to", [a]) => match str_of(a) {
+                Some(s) => Ok(Value::Int(s.len() as i64)),
+                None => Err(self.err(span, ErrorKind::Type, "str_valid_up_to expects a string".to_string())),
+            },
             ("str_from_bytes", [b, Value::Int(n)]) => {
                 let Some(buf) = unwrap_buffer(b) else {
                     return Err(self.err(span, ErrorKind::Type, "str_from_bytes expects a Buffer".to_string()));
@@ -2040,8 +2154,11 @@ impl<'a> Interp<'a> {
                     )),
                 }
             }
-            ("str_find", [a, b]) => match (str_of(a), str_of(b)) {
-                (Some(x), Some(y)) => Ok(Value::Int(x.find(y).map(|i| i as i64).unwrap_or(-1))),
+            ("str_find", [a, b, more @ ..]) => match (str_of(a), str_of(b), more) {
+                (Some(x), Some(y), [] | [Value::Int(_)]) => {
+                    let from = if let [Value::Int(n)] = more { (*n).max(0) as usize } else { 0 };
+                    Ok(Value::Int(find_from(x.as_bytes(), y.as_bytes(), from)))
+                }
                 _ => Err(self.err(span, ErrorKind::Type, "str_find expects strings".to_string())),
             },
             ("str_contains", [a, b]) => match (str_of(a), str_of(b)) {
@@ -2176,7 +2293,14 @@ impl<'a> Interp<'a> {
                 Ok(bytes) => Ok(text(String::from_utf8_lossy(&bytes).to_string())),
                 Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read {}: {}", path, e))),
             },
-            ("file_write", [Value::Str(path), Value::OwnedStr(contents)]) => {
+            ("file_read", [Value::Str(path), Value::Int(from), more @ ..]) => {
+                let size = if let [Value::Int(n)] = more { (*n).max(1) as u64 } else { u64::MAX };
+                match read_part(path, (*from).max(0) as u64, size) {
+                    Ok(bytes) => Ok(text(same_length_text(bytes))),
+                    Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read {}: {}", path, e))),
+                }
+            }
+            ("file_write", [Value::Str(path), Value::Str(contents) | Value::OwnedStr(contents)]) => {
                 Ok(Value::Bool(std::fs::write(path.as_str(), contents.as_bytes()).is_ok()))
             }
             ("file_exists", [Value::Str(path)]) => Ok(Value::Bool(std::path::Path::new(path.as_str()).exists())),
@@ -2199,7 +2323,7 @@ impl<'a> Interp<'a> {
                 std::fs::metadata(path.as_str()).map(|m| m.is_dir()).unwrap_or(false),
             )),
             ("create_dir", [Value::Str(path)]) => Ok(Value::Bool(std::fs::create_dir(path.as_str()).is_ok())),
-            ("file_append", [Value::Str(path), Value::OwnedStr(contents)]) => {
+            ("file_append", [Value::Str(path), Value::Str(contents) | Value::OwnedStr(contents)]) => {
                 use std::io::Write as _;
                 let ok = std::fs::OpenOptions::new()
                     .append(true)

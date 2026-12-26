@@ -19,7 +19,7 @@ fn new<T>(cap: i64, seed: T) -> Vec<T> {
     if c < 1 {
         c = 1;
     }
-    return Vec<T> { buf: buffer_filled(c, seed), len: 0, cap: c };
+    return Vec<T> { buf: buffer_grow(buffer_empty(), c, seed), len: 0, cap: c };
 }
 
 /// A vector without storage: the first `push` allocates it.
@@ -57,29 +57,26 @@ impl<T> Vec<T> {
         if self.cap == 0 {
             return;
         }
-        let newcap = self.cap * 2;
-        let mut nb = buffer_filled(newcap, buffer_get(self.buf, 0));
-        let mut i = 0;
-        while i < self.len {
-            buffer_set(nb, i, buffer_get(self.buf, i));
-            i = i + 1;
-        }
-        self.buf = nb;
-        self.cap = newcap;
+        let room = self.cap * 2;
+        let first = buffer_get(self.buf, 0);
+        self.buf = buffer_grow(self.buf, room, first);
+        self.cap = room;
     }
 
     fn push(&mut self, x: T) {
-        if self.cap == 0 {
-            self.buf = buffer_filled(4, x);
-            self.len = 1;
-            self.cap = 4;
-            return;
-        }
         if self.len == self.cap {
-            self.grow();
+            self.make_room(&x);
         }
         buffer_set(self.buf, self.len, x);
         self.len = self.len + 1;
+    }
+
+    /// What `push` seldom needs, so that the rest is short enough to be inlined. `x` fills the
+    /// new places if elements of its type cannot be empty.
+    fn make_room(&mut self, x: &T) {
+        let room = if self.cap == 0 { 4 } else { self.cap * 2 };
+        self.buf = buffer_grow(self.buf, room, x);
+        self.cap = room;
     }
 
     fn pop(&mut self) -> T {

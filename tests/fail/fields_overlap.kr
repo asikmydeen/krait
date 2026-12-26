@@ -1,0 +1,19 @@
+// Two fields can be lent in one call, but not a field and what it is part of.
+struct P { a: i64, b: i64 }
+struct Q { p: P, n: i64 }
+fn two(x: &mut i64, y: &mut i64) { x += 1; y += 1; }
+fn one(x: &mut P, y: i64) { x.a += y; }
+fn part(x: &mut P, y: &mut i64) { x.a += y; }
+fn bump(x: &mut P) -> i64 { x.a += 1; x.a }
+fn main() {
+    let mut p = P { a: 1, b: 2 };
+    two(&mut p.a, &mut p.a);
+    one(&mut p, p.b);
+    let mut q = Q { p: P { a: 1, b: 2 }, n: 0 };
+    part(&mut q.p, &mut q.p.a);
+    part(&mut q.p, &mut q.n);
+    two(&mut q.n, &mut q.p.a);
+    one(&mut q.p, bump(&mut q.p));
+    let mut v = [1, 2];
+    two(&mut v[0], &mut v[1]);
+}

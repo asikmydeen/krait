@@ -1,0 +1,49 @@
+// The message of an `assert` is made only when it fails.
+mod std;
+use std::result::Result;
+use std::vec::Vec;
+
+fn made(s: str) -> String { println("made", s); str_from(s) }
+
+fn checked(n: i64) -> i64 {
+    assert(n < 3, format("{} is too much", [made(int_to_str(n))]));
+    n
+}
+
+fn first<T>(v: &Vec<T>) -> T {
+    assert(v.len() > 0, made("nothing in it"));
+    v[0]
+}
+
+fn main() {
+    let v = [1, 2, 3];
+    let mut n = 3;
+    assert(n > 2, made("never"));
+    // This has no such element, and changes nothing.
+    assert(n > 2, int_to_str(v[n + n]));
+    assert(n > 2, { n = 0; str_from("changed") });
+    println(n);
+    // The text is still there.
+    let s = str_from("kept");
+    assert(s.len() == 4, s);
+    let t = s;
+    assert(t == "kept", t);
+    println(t);
+    for i in 0..3 { print(checked(i), ""); }
+    println();
+    let mut names = Vec::new();
+    names.push(str_from("one"));
+    println(first(&names));
+    // Here it is needed, once.
+    for i in 2..4 {
+        match std::task::attempt(|| -> i64 { checked(i) }) {
+            Result::Ok(x) => println("fine", x),
+            Result::Err(e) => println("stopped", e.contains("3 is too much")),
+        }
+    }
+    names.pop();
+    match std::task::attempt(|| -> String { first(&names) }) {
+        Result::Ok(x) => println("fine", x),
+        Result::Err(e) => println("stopped", e.contains("nothing in it")),
+    }
+}

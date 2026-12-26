@@ -1,0 +1,50 @@
+// Buffers with more room keep what they had, and so do other handles to the old one.
+mod std;
+use std::vec::Vec;
+
+struct Item { name: String, sizes: Vec<i64> }
+enum Shape { Named(String), Round(f64) }
+enum Work { Now(fn(i64) -> i64), Never }
+
+fn count(s: str) -> i64 { println("asked", s); s.len() }
+
+fn main() {
+    let mut a = buffer_filled(2, 7);
+    let old = a.clone();
+    a = buffer_grow(a, 4, 1);
+    buffer_set(a, 0, 5);
+    println(buffer_len(a), buffer_get(a, 0), buffer_get(a, 1), buffer_get(a, 3));
+    println(buffer_len(old), buffer_get(old, 0));
+    // Never fewer than there are.
+    a = buffer_grow(a, count("ab"), 0);
+    println(buffer_len(a), buffer_len(buffer_grow(a, 0, 0)));
+    // Text, and what has text in it. What nobody has put there is empty.
+    let mut names = buffer_filled(1, str_from("first"));
+    let kept = names.clone();
+    names = buffer_grow(names, 3, str_from("x"));
+    println(buffer_len(names), buffer_get(names, 0), "[", buffer_get(names, 2), "]");
+    buffer_set(names, 2, str_from("third"));
+    println(buffer_get(names, 2), buffer_len(kept));
+    let mut items: Vec<Item> = Vec::new();
+    for i in 0..20 {
+        let mut sizes = Vec::new();
+        for k in 0..i { sizes.push(k * k); }
+        items.push(Item { name: "n".repeat(i), sizes: sizes });
+    }
+    let half = items.clone();
+    for i in 20..40 { items.push(Item { name: str_from("late"), sizes: Vec::new() }); }
+    println(items.len(), items[19].name.len(), items[19].sizes[18], items[39].name, half.len(), half[19].sizes.len());
+    // Elements that cannot be empty.
+    let mut works = Vec::new();
+    for i in 0..9 { works.push(if i % 3 == 2 { Work::Never } else { Work::Now(|x: i64| -> i64 { x * i }) }); }
+    let mut sum = 0;
+    for w in works { match w { Work::Now(f) => { sum += f(10); } Work::Never => { sum += 1; } } }
+    println(sum);
+    let mut shapes = Vec::new();
+    for i in 0..7 { shapes.push(if i % 2 == 0 { Shape::Named(int_to_str(i)) } else { Shape::Round(i as f64) }); }
+    for s in shapes { match s { Shape::Named(n) => print(n, ""), Shape::Round(r) => print(r, "") } }
+    println();
+    let mut deep: Vec<Vec<String>> = Vec::new();
+    for i in 0..10 { deep.push("a b c".split(" ")); }
+    println(deep.len(), deep[9].join("-"));
+}

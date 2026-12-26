@@ -1,0 +1,106 @@
+// One field of a variable is read or lent while another one changes.
+mod std;
+use std::vec::Vec;
+
+struct Pair { a: String, b: String, n: i64 }
+struct Outer { pair: Pair, text: String }
+
+fn reset(p: &mut Pair) -> i64 { p.b = str_from("gone"); p.n += 1; p.n }
+fn both(x: str, n: i64, y: str) -> String { format("{}/{}/{}", [str_from(x), int_to_str(n), str_from(y)]) }
+
+impl Pair {
+    /// Reads one field while the other one grows.
+    fn copy_over(&mut self) {
+        str_push(self.a, str_slice(self.b, 1, 3));
+        str_push(self.a, str_trim(self.b));
+        str_push(self.b, str_slice(self.b, 0, 2));
+        str_push(self.a, if self.n > 0 { "+" } else { "-" });
+        str_push(self.a, if self.n > 0 { self.b.slice(0, 1) } else { str_from("none") });
+    }
+    /// The same text in both: a push must not change the other one.
+    fn share(&mut self) {
+        self.a = self.b;
+        str_push(self.a, str_slice(self.b, 0, 4));
+        str_push(self.a, self.b);
+        str_push(self.b, self.a);
+    }
+    fn change(&mut self) -> String { both(str_slice(self.b, 0, 2), reset(self), self.b) }
+    fn grow(&mut self) -> i64 { str_push(self.b, "0123456789012345678901234567890123456789"); self.b.len() }
+    fn late(&mut self) { str_push(self.a, both(str_slice(self.b, 0, 2), self.grow(), "end")); }
+}
+
+struct Inner { n: i64, text: String, items: Vec<i64> }
+struct Two { name: String, a: Inner, b: Inner, count: i64 }
+
+fn take(name: str, x: &mut Inner, by: i64) -> i64 {
+    x.n += by;
+    str_push(x.text, name);
+    x.items.push(name.len());
+    x.n
+}
+fn swap(x: &mut Inner, y: &mut Inner) { let t = x.n; x.n = y.n; y.n = t; str_push(y.text, x.text); }
+fn look(x: &Inner, y: &mut Inner) { y.n = x.n * 2; str_push(y.text, x.text); }
+
+impl Inner {
+    fn join(&mut self, other: &Inner, more: &mut i64) { self.n += other.n; more += 1; str_push(self.text, other.text); }
+}
+
+impl Two {
+    fn all(&mut self) {
+        println(take(self.name, &mut self.a, self.count));
+        swap(&mut self.a, &mut self.b);
+        look(&self.a, &mut self.b);
+        self.a.join(&self.b, &mut self.count);
+        take(str_slice(self.name, 0, 2), &mut self.b, self.a.n);
+        take(self.a.text, &mut self.b, 1);
+    }
+    fn same(&mut self) {
+        // Both fields have the same text for a moment.
+        self.a.text = self.name;
+        take(self.name, &mut self.a, 1);
+        take(self.b.text, &mut self.a, 1);
+    }
+}
+
+fn show(o: &Two) { println(o.name, o.a.n, o.a.text, o.a.items.len(), o.b.n, o.b.text, o.b.items.len(), o.count); }
+
+fn texts() {
+    let mut p = Pair { a: str_from("a"), b: str_from(" bcd "), n: 1 };
+    p.copy_over();
+    println(p.a, p.b, p.n);
+    p.share();
+    println(p.a);
+    println(p.b);
+    println(p.change(), p.b, p.n);
+    p.late();
+    println(p.a, p.b);
+    let mut o = Outer { pair: p, text: str_from("text") };
+    str_push(o.text, str_slice(o.pair.a, 0, 3));
+    str_push(o.pair.a, str_slice(o.text, 0, 3));
+    str_push(o.pair.a, str_slice(o.pair.a, 0, 3));
+    str_push(o.pair.a, str_slice(o.pair.b, 0, o.pair.grow() - 40));
+    println(o.text, o.pair.a);
+    let mut v = Vec::new();
+    v.push(o);
+    str_push(v[0].text, str_slice(v[0].pair.a, 0, 5));
+    str_push(v[0].pair.a, str_slice(v[0].pair.a, 0, 5));
+    println(v[0].text, v[0].pair.a);
+}
+
+fn numbers() {
+    let mut o = Two { name: str_from("name"), a: Inner { n: 1, text: str_from("a"), items: Vec::new() }, b: Inner { n: 2, text: str_from("b"), items: Vec::new() }, count: 10 };
+    o.all();
+    show(&o);
+    o.same();
+    show(&o);
+    take(o.name, &mut o.b, 3);
+    o.a.join(&o.b, &mut o.count);
+    swap(&mut o.b, &mut o.a);
+    show(&o);
+    let mut v = Vec::new();
+    v.push(o);
+    v[0].all();
+    println(v[0].name, v[0].a.n, v[0].a.text.len(), v[0].b.n, v[0].b.text.len(), v[0].count);
+}
+
+fn main() { texts(); numbers(); }

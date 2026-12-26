@@ -1,0 +1,44 @@
+// Texts and lists of many sizes come and go in a random order, and none has bytes of another.
+mod std;
+use std::vec::Vec;
+
+struct Slot { from: i64, text: String, list: Vec<i64> }
+
+fn next(seed: &mut i64, below: i64) -> i64 {
+    seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+    seed / 65536 % below
+}
+
+fn wrong(s: &Slot, all: str) -> i64 {
+    let mut n = if s.text == all.slice(s.from, s.from + s.text.len()) { 0 } else { 1 };
+    for i in 0..s.list.len() { if s.list[i] != s.from + i { n += 1; } }
+    n
+}
+
+fn main() {
+    let mut all = str_new();
+    for i in 0..3000 { str_push(all, int_to_str(i * 7919)); }
+    let mut seed = 5;
+    let mut slots = Vec::new();
+    for i in 0..500 { slots.push(Slot { from: 0, text: str_new(), list: Vec::new() }); }
+    let mut bad = 0;
+    let mut bytes = 0;
+    for step in 0..30000 {
+        let i = next(&mut seed, 500);
+        bad += wrong(&slots[i], all);
+        let from = next(&mut seed, 9000);
+        // Mostly short ones, as in real programs.
+        let size = if next(&mut seed, 10) > 0 { next(&mut seed, 60) } else { next(&mut seed, 5000) };
+        bytes += size;
+        let mut list = Vec::new();
+        for k in 0..size % 9 { list.push(from + k); }
+        slots[i] = Slot { from: from, text: all.slice(from, from + size), list: list };
+        // One that grows, a byte or many at a time.
+        let j = next(&mut seed, 500);
+        let end = slots[j].from + slots[j].text.len();
+        let more = if step % 50 == 0 { 900 } else { 1 };
+        str_push(slots[j].text, all.slice(end, min(end + more, all.len())));
+    }
+    for i in 0..slots.len() { bad += wrong(&slots[i], all); }
+    println("wrong", bad, "of", bytes);
+}

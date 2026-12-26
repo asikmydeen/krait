@@ -240,8 +240,10 @@ Rules:
   through such a copy as well, it works on a copy of the element, which is stored
   back when the call returns.
 - `&mut T` can be passed where `&T` is expected, not the other way round.
-- Within one call, a mutable borrow may not overlap another argument that uses
-  the same variable.
+- Within one call, a mutable borrow may not overlap another argument. Two fields
+  of one variable do not overlap: `f(self.text, &mut self.place)`. A field and
+  what it is part of do, and so do two elements of one `Vec` or array. A closure
+  uses the whole of each variable in it.
 - A `&mut T` parameter is assignable; a `&T` parameter is not.
 - Local bindings may hold references: `let r = &mut x;` borrows `x` until the
   last use of `r` (NLL-style) or the end of its scope, whichever comes first.
@@ -697,7 +699,9 @@ evaluated before the others.
 
 An `assert` that is proved is no longer a place where `krait audit` says the
 program may stop, and what an `assert` says is known after it. `krait contracts`
-lists asserts with their status.
+lists asserts with their status. The message is evaluated only when the assert
+fails: `assert(i < n, format("no place {}", [int_to_str(i)]));` costs no more than
+the comparison.
 
 A `while` loop may carry `invariant { P }` clauses:
 
@@ -1223,7 +1227,7 @@ growable, heap-allocated string with move semantics.
 | `str_len(s)` | `i64` |
 | `str_slice(s, start, end)` | `String` |
 | `str_byte(s, i)` | `u8` |
-| `str_find(s, needle)` | `i64` (-1 if absent) |
+| `str_find(s, needle[, from])` | `i64`: the first place at `from` or after it, or -1 |
 | `str_contains(s, needle)` | `bool` |
 | `str_eq(a, b)` | `bool` |
 | `str_upper(s)` `str_lower(s)` `str_trim(s)` | `String` |
@@ -1232,7 +1236,7 @@ growable, heap-allocated string with move semantics.
 | `arg_count()` `arg(i)` | `i64`, `str` |
 | `env(name)` | `String` (empty when unset) |
 | `stdin_read_all()` | `String` - everything left on stdin |
-| `assert(cond, msg)` | `()` - runtime error with `msg` when `cond` is false |
+| `assert(cond, msg)` | `()` - runtime error with `msg` when `cond` is false; `msg` is evaluated only then |
 | `exec(cmd)` `exec_status(cmd)` | `String` (stdout) / `i64` (exit status) - runs `cmd` with `sh -c` |
 | `clock_ms()` `monotonic_ms()` `sleep_ms(ms)` | wall-clock milliseconds, monotonic milliseconds, sleep |
 | `rand_i64(lo, hi)` | `i64` in `[lo, hi)` |
@@ -1271,6 +1275,7 @@ that threads print at the same time may mix.
 The `Thread` handle cannot be copied, and a thread that is never joined simply
 runs to completion (its runtime bookkeeping is freed by the thread itself).
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
+| `file_read(path, from[, size])` | `String` - from byte `from` on, at least `size` bytes and then up to the end of the line; empty at the end of the file |
 | `file_append(path, contents)` `remove_file(path)` `create_dir(path)` | `bool` |
 | `list_dir(path)` | `String` - entries sorted, one per line (empty when the directory cannot be read) |
 | `file_size(path)` | `i64` bytes, or `-1` when the path does not exist |

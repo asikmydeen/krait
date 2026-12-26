@@ -25,7 +25,8 @@ for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/n
     has_languages "$n" || continue
     grep -q 'attempt(' "$f" && continue
     total=$((total + 1))
-    if ! "$BIN" build "$f" -o "/tmp/krait_leak_$n" --cc-flags "$(cc_flags_of "$f")" >/dev/null 2>&1; then
+    # `leaks` only sees what `malloc` gives, and what `main` drops before the program ends.
+    if ! "$BIN" build "$f" -o "/tmp/krait_leak_$n" --cc-flags "$(cc_flags_of "$f")-DKRAIT_CHECK_MEMORY" >/dev/null 2>&1; then
         echo "FAIL (build): $f"
         fail=$((fail + 1))
         continue

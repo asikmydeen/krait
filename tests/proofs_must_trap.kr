@@ -495,4 +495,34 @@ fn test_sum_in_ensures() {
     println(sum_in_ensures(v(9223372036854775807)));
 }
 
+// What is in the message of an `assert` that holds has not run.
+fn test_index_in_a_message() {
+    let a = arr();
+    let i = v(7);
+    assert(i > 0, int_to_str(a[i]));
+    println(a[i]);
+}
+
+fn test_change_in_a_message() {
+    let a = arr();
+    let mut i = v(7);
+    assert(i > 0, {
+        i = 1;
+        str_from("no")
+    });
+    println(a[i]);
+}
+
+fn test_sum_in_a_message() {
+    let n = v(9223372036854775807);
+    assert(n > 0, int_to_str(n + 1));
+    println(n + 1);
+}
+
+fn test_message_when_it_fails() {
+    let a = arr();
+    let i = v(7);
+    assert(i < 0, int_to_str(a[i]));
+}
+
 fn main() {}

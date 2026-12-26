@@ -1,0 +1,20 @@
+push stops at three with p <0><0>!!<1><1>!!<2><2>!!
+replace stops at three with p <0><0>!!<1><1>!!<2><2>!!
+p <0><0>!!<1><1>!!<2><2>!!!!<4><4>!!<5><5>!! 17
+wrap
+wrap
+wrap
+nested stops at three with (((n)<0>a<1>)<1>a<2>)<2>
+wrap
+nested stops at three with (((n)<0>a<1>)<1>a<2>)<2>
+wrap
+wrap
+(((((n)<0>a<1>)<1>a<2>)<2>)<4>a<5>)<5>a<6>
+wrap
+wrap
+push stops at three with (s <0><1>)<2><1><2>
+push stops at three with (s <0><1>)<2><1><2><2>
+push stops at three with (s <0><1>)<2><1><2><2>
+wrap
+wrap
+(((s <0><1>)<2><1><2><2><4><5>)<6><5><6>)<7>

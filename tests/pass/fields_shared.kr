@@ -1,0 +1,51 @@
+// Two fields that share their elements in one call: what changes in one does not in the other.
+mod std;
+use std::vec::Vec;
+
+struct Item { name: String, n: i64 }
+struct S { a: Vec<String>, b: Vec<String>, x: Vec<Item>, y: Vec<Item>, t: String, u: String }
+
+fn change(x: &String, v: &mut Vec<String>) { v[0] = "z".repeat(50); println(x.len(), v[0].len()); }
+fn change_str(x: str, v: &mut Vec<String>) { v[0] = "y".repeat(60); println(x.len(), v[0].len()); }
+fn change_item(x: &mut Item, v: &mut Vec<Item>) { v[0].name = "w".repeat(70); x.n += 1; v[0].n += 10; println(x.name.len(), x.n, v[0].n); }
+fn look_item(x: &Item, v: &mut Vec<Item>) { v[0].name = "w".repeat(80); v[0].n = 99; println(x.name.len(), x.n, v[0].n); }
+fn texts(x: str, y: &mut String) { str_push(y, "0123456789012345678901234567890123456789"); y = str_from("short"); println(x, y); }
+
+impl Item { fn with(&self, v: &mut Vec<Item>) { v[0].name = str_from("gone"); println(self.name.len(), v[0].name); } }
+impl S {
+    fn all(&mut self) {
+        change(&self.a[0], &mut self.b);
+        self.b = self.a.clone();
+        change_str(self.a[0], &mut self.b);
+        self.b = self.a.clone();
+        change_str(self.a[0].slice(1, 9), &mut self.b);
+        self.b = self.a.clone();
+        change_str(self.a[0].trim(), &mut self.b);
+        change_item(&mut self.x[0], &mut self.y);
+        println(self.x[0].n, self.y[0].n, self.x[0].name.len(), self.y[0].name.len());
+        self.y = self.x.clone();
+        look_item(&self.x[0], &mut self.y);
+        self.y = self.x.clone();
+        self.x[0].with(&mut self.y);
+        texts(self.t, &mut self.u);
+        self.u = self.t;
+        texts(self.t.slice(2, 20), &mut self.u);
+        self.u = self.t;
+        texts(self.t.trim(), &mut self.u);
+        println(self.t, self.u);
+    }
+}
+
+fn main() {
+    let mut a = Vec::new();
+    a.push(" x ".repeat(12));
+    let mut x = Vec::new();
+    x.push(Item { name: "n".repeat(33), n: 1 });
+    let t = " text ".repeat(9);
+    let mut s = S { a: a, b: Vec::new(), x: x, y: Vec::new(), t: t, u: str_new() };
+    s.b = s.a.clone();
+    s.y = s.x.clone();
+    s.u = s.t;
+    s.all();
+    println(s.a[0].len(), s.b[0].len(), s.x[0].name.len(), s.y[0].name.len());
+}

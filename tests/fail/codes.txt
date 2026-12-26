@@ -60,6 +60,7 @@ extern_type_thread E_THREAD
 extern_type_twice E_DUPLICATE
 extern_type_unknown_key E_SYNTAX
 extern_unknown_language E_SYNTAX
+fields_overlap E_BORROW
 fn_value_alias E_BORROW
 fn_value_any_type E_CHECK
 fn_value_by_value E_TYPE_MISMATCH

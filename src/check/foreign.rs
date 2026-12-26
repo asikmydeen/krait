@@ -117,8 +117,8 @@ impl Checked {
 }
 
 /// What a `for` loop goes through, and where it stops: see `desugar_for`.
-const LOOP: &str = "__for_arr";
-const LOOP_ENDS: [&str; 2] = ["__for_i", "__for_end"];
+pub(super) const LOOP: &str = "__for_arr";
+pub(super) const LOOP_ENDS: [&str; 2] = ["__for_i", "__for_end"];
 
 fn address(e: &Expr) -> usize {
     e as *const Expr as usize

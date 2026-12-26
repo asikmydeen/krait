@@ -1685,11 +1685,11 @@ impl<'a> CGen<'a> {
         let _ = writeln!(self.protos, "static {ret} {name}_gpu({});", if params.is_empty() { "void".into() } else { params.join(", ") });
         let _ = writeln!(
             out,
-            "static {ret} {name}_gpu({}) {{\n    uint32_t in[] = {{ {} }}, out[{}];\n    if (kg_call({id}, \"{}\", in, out, {n}, {data}, {count})) return {value};\n    return {normal}{});\n}}",
+            "static {ret} {name}_gpu({}) {{\n    uint32_t in[] = {{ {} }}, out[{}];\n    if (kg_call({id}, {}, in, out, {n}, {data}, {count})) return {value};\n    return {normal}{});\n}}",
             if params.is_empty() { "void".into() } else { params.join(", ") },
             words.join(", "),
             n.max(1),
-            c_escape(&f.name),
+            c_string(&f.name),
             args.join(", "),
         );
         Ok(())

@@ -1,0 +1,51 @@
+// A file piece by piece: each one goes on to the end of its last line.
+mod std;
+use std::vec::Vec;
+
+fn say<T>(x: T) -> T { println("asked"); x }
+
+fn main() {
+    let path = "/tmp/krait_file_parts_test.txt";
+    file_write(path, "line one\nline two é\n\nthree");
+    println(file_read(path, 9));
+    print(file_read(path, 0, 3));
+    print(file_read(path, 0, 9));
+    print(file_read(path, 0, 10));
+    println("[", file_read(path, 20, 1), "]");
+    println("[", file_read(path, 22, 1), "]");
+    // Nothing behind the end, and before the start is the start.
+    println("[", file_read(path, 1000), "]", file_read(path, -5, 0).len(), file_read(path, -5) == file_read(path));
+    println(file_read(say(path), say(5), say(1)));
+    for size in [1, 2, 7, 9, 12, 28, 29, 1000] {
+        let mut from = 0;
+        let mut parts = 0;
+        let mut all = str_new();
+        loop {
+            let piece = file_read(path, from, size);
+            if piece == "" { break; }
+            assert(piece.ends_with("\n") || from + piece.len() == file_size(path), "a whole line");
+            from += piece.len();
+            parts += 1;
+            str_push(all, piece);
+        }
+        println(size, parts, all == file_read(path));
+    }
+    // One long line, and an empty file.
+    file_write(path, "0123456789".repeat(20000));
+    println(file_read(path, 5, 100).len());
+    file_write(path, "");
+    println("[", file_read(path, 0, 100), "]");
+    remove_file(path);
+
+    // `find` from a place on.
+    let s = "one, two, three";
+    println(s.find(", "), s.find(", ", 4), s.find(", ", 9), s.find("", 4), s.find("", 15), s.find("", 16), s.find("one", -7), s.find("one", 1));
+    let mut words = Vec::new();
+    let mut from = 0;
+    while from >= 0 {
+        let end = s.find(", ", from);
+        words.push(if end < 0 { s.slice(from, s.len()) } else { s.slice(from, end) });
+        from = if end < 0 { -1 } else { end + 2 };
+    }
+    println(words.join("|"));
+}

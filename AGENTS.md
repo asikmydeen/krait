@@ -80,7 +80,8 @@ Program + Checked
    of a call: in `f(g(&x), x)`, GCC on x86-64 reads `x` first, and the compilers on a Mac do not.
 7. **Every owning variable in C holds one reference.** `owned_expr` gives a value away,
    `borrowed_expr` reads it, and every way out of a scope emits its drops (`emit_scope_end`,
-   `emit_all_drops`, `emit_loop_exit_drops`).
+   `emit_all_drops`, `emit_loop_exit_drops`). Only what `main` has at its end stays, if it is
+   nothing but memory (`last_drop`).
 8. **Any call can let another task run.** Tasks of a thread switch in `krait_task_*` and
    `krait_watch_wait`, and in what calls them. C code keeps nothing across such a call in a
    variable that is static or of the thread. Work on another thread comes back with
@@ -120,7 +121,7 @@ Program + Checked
 | Path | What to know |
 |---|---|
 | `src/` | One flat crate. The `//!` comment at the top of a file says what it decides and what is trusted. Read it first |
-| `std/`, `runtime/` | Compiled into the binary with `include_str!`. `runtime/gpu/{prelude,machine,lane}.h` compile both as Metal and as C |
+| `std/`, `runtime/` | Compiled into the binary with `include_str!`. `runtime/gpu/{prelude,machine,lane}.h` compile both as Metal and as C. A program whose values stay on one thread has its small blocks from `runtime/blocks.c` instead of `malloc`, which tools for memory errors cannot see: with a sanitizer, or `-DKRAIT_CHECK_MEMORY`, all are from `malloc`, and `main` drops everything |
 | `tests/` | See [Testing & QA](#testing--qa) |
 | `formal/` | Z3 checks of the kernel's linear rules, with hashes of the parts of `proof.rs` they describe |
 | `tools/` | `check_evidence.py` and `check_compute.py` check evidence without the compiler |
@@ -305,7 +306,8 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `range.rs`, `evidence.rs` | `cargo test --release`; `tests/prove_fuzz.py`, `tests/assign_fuzz.py`, `tests/assert_fuzz.py $K` |
 | `proof.rs`, `logic.rs` | the same, and `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `formal/check.py`, `formal/test_guards.py` |
 | `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/state_fuzz.py`, `tests/literal_fuzz.py`, `tests/tree_model.py`, `tests/u64_model.py`, `tests/f32_model.py`, `tests/float_model.py`; `tests/sanitize_check.sh` (1 min) |
-| ownership, `std/` | `tests/vec_model.py`, `tests/map_model.py`, `tests/text_model.py`; `tests/leak_check.sh` (macOS, 2.5 min) |
+| ownership, `std/`, `runtime/blocks.c` | `tests/vec_model.py`, `tests/map_model.py`, `tests/text_model.py`; `tests/leak_check.sh` (macOS, 2.5 min) |
+| `runtime/floats.c`, `runtime/positions.c` | `tests/float_model.py --runs 100000`; `tests/pass/text_positions.kr` |
 | `share.rs`, `fork.rs`, `--parallel` | `tests/race_fuzz.py`, `tests/recursion/fuzz.py $K` |
 | `gpu.rs`, `runtime/gpu/` | `tests/gpu/fuzz.py $K`; `sh tests/gpu/float.sh $K` |
 | `src/compute/`, `runtime/`, laws, locks, agent edits | `sh tests/compute/suite.sh $K`, with `--metal` on a Mac |

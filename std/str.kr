@@ -40,22 +40,16 @@ fn from_bytes(bytes: &std::vec::Vec<u8>) -> std::result::Maybe<String> {
     return std::result::Maybe::Yes(text);
 }
 
-// These go byte by byte: a slice of one byte would stop at a character like `é`.
+// These go byte by byte: a slice of one byte would stop at a character like `é`. The compiler has
+// `len`, `byte`, `slice`, `find`, `contains` and a few more itself, and so knows what they give:
+// `string_method` in `check.rs`.
 impl String {
-    fn len(&self) -> i64 {
-        return str_len(self);
-    }
-
     fn char_at(&self, i: i64) -> String {
         return str_slice(self, i, i + 1);
     }
 
     fn index_of(&self, needle: str) -> i64 {
         return str_find(self, needle);
-    }
-
-    fn contains(&self, needle: str) -> bool {
-        return str_contains(self, needle);
     }
 
     /// Drops leading spaces, tabs, newlines and carriage returns.
@@ -108,17 +102,19 @@ impl String {
 
     /// The number, or `Maybe::No` when the text is not one or does not fit an `i64`.
     fn try_to_int(&self) -> std::result::Maybe<i64> {
-        if !self.looks_like_int() {
+        let minus = str_len(self) > 0 && str_byte(self, 0) == 45;
+        let mut i = if minus { 1 } else { 0 };
+        if i == str_len(self) {
             return std::result::Maybe::No;
         }
-        let minus = str_byte(self, 0) == 45;
-        let mut i = if minus { 1 } else { 0 };
-        // Counts down, because the smallest number has no positive counterpart.
-        let lowest = if minus { -9223372036854775808 } else { -9223372036854775807 };
+        // Counts down, because the smallest number has no positive counterpart. One more
+        // digit fits behind `most`, but only up to `last` behind `most` itself.
+        let most = -922337203685477580;
+        let last = if minus { 8 } else { 7 };
         let mut n = 0;
         while i < str_len(self) {
             let digit = str_byte(self, i) as i64 - 48;
-            if n < (lowest + digit) / 10 {
+            if digit < 0 || digit > 9 || n < most || n == most && digit > last {
                 return std::result::Maybe::No;
             }
             n = n * 10 - digit;
@@ -216,6 +212,20 @@ impl String {
 
     fn ends_with(&self, suffix: str) -> bool {
         return is_at(self, suffix, str_len(self) - str_len(suffix));
+    }
+
+    /// Where the bytes are that are one of `bytes`, in order, from byte `from` up to `to`. For a
+    /// long text this is much faster than a look at one byte after the other.
+    fn positions(&self, bytes: str, from: i64, to: i64) -> std::vec::Vec<i64> {
+        let found = str_positions(self, bytes, from, to);
+        let n = buffer_len(found);
+        return std::vec::Vec<i64> { buf: found, len: n, cap: n };
+    }
+
+    /// How many bytes come before the first that are no UTF-8: all of them, if there are none.
+    /// Only a text from outside, such as a file, can have any.
+    fn valid_up_to(&self) -> i64 {
+        return str_valid_up_to(self);
     }
 
     /// The bytes of the text, as a list of its own.

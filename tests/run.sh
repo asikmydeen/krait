@@ -411,6 +411,19 @@ if [ "$a" != "11" ] || [ "$b" != "11" ]; then
     fail=$((fail + 1))
 fi
 
+# A line of any length, the last one without its end, and what is after it.
+printf 'fn main() {\n    let s = read_line();\n    println(s.len(), read_line(), read_line(), "[", read_line(), "]");\n}\n' > "$TMP/line.kr"
+awk 'BEGIN { for (i = 0; i < 3000; i++) printf "abcde"; printf "\n\nlast" }' > "$TMP/lines"
+"$BIN" build "$TMP/line.kr" -o "$TMP/line_bin" >/dev/null 2>&1
+for how in "$BIN run --interp $TMP/line.kr" "$TMP/line_bin"; do
+    total=$((total + 1))
+    a=$($how < "$TMP/lines" 2>&1)
+    if [ "$a" != "15000  last [  ]" ]; then
+        echo "FAIL (read_line: $how gives $a)"
+        fail=$((fail + 1))
+    fi
+done
+
 # Test runner: test_* functions run, pass and fail with the right statuses.
 total=$((total + 1))
 out=$("$BIN" test tests/runner/pass_test.kr 2>&1)
@@ -571,8 +584,8 @@ fi
 # add_bounded()'s return; an unconstrained function keeps its checks.
 total=$((total + 1))
 "$BIN" build tests/pass/linear_elimination.kr -o "$TMP/linelim" --emit-c "$TMP/linelim.c" >/dev/null 2>&1
-pick_body=$(sed -n '/static int64_t krait_f_pick(/,/^}/p' "$TMP/linelim.c")
-add_body=$(sed -n '/static int64_t krait_f_add_5f_bounded(/,/^}/p' "$TMP/linelim.c")
+pick_body=$(sed -n '/^static inline int64_t krait_f_pick(/,/^}/p' "$TMP/linelim.c")
+add_body=$(sed -n '/^static inline int64_t krait_f_add_5f_bounded(/,/^}/p' "$TMP/linelim.c")
 if printf '%s' "$pick_body" | grep -q 'krait_idx(' ||
     printf '%s' "$add_body" | grep '__kresult' | grep -q 'krait_add_i(' ||
     ! printf '%s' "$add_body" | grep -q '(int64_t)(v_x) + (int64_t)(v_y)'; then
@@ -593,7 +606,7 @@ fn main() {
 }
 KR
 "$BIN" build "$TMP/unbounded.kr" -o "$TMP/unbounded" --emit-c "$TMP/unbounded.c" >/dev/null 2>&1
-if ! sed -n '/static int64_t krait_f_pick(/,/^}/p' "$TMP/unbounded.c" | grep -q 'krait_idx('; then
+if ! sed -n '/^static inline int64_t krait_f_pick(/,/^}/p' "$TMP/unbounded.c" | grep -q 'krait_idx('; then
     echo "FAIL (unconstrained index must keep its bounds check)"
     fail=$((fail + 1))
 fi
@@ -772,7 +785,7 @@ fi
 total=$((total + 1))
 "$BIN" build tests/pass/smt_bounds.kr -o "$TMP/smtbounds" --cc-flags "" >/dev/null 2>&1
 "$BIN" build tests/pass/smt_bounds.kr -o "$TMP/smtbounds" --emit-c "$TMP/smtbounds.c" >/dev/null 2>&1
-sq_checks=$(sed -n '/static int64_t krait_f_pick_5f_sq(/,/^}/p' "$TMP/smtbounds.c" | grep -c 'krait_idx(')
+sq_checks=$(sed -n '/^static inline int64_t krait_f_pick_5f_sq(/,/^}/p' "$TMP/smtbounds.c" | grep -c 'krait_idx(')
 if [ "$sq_checks" -ne 0 ]; then
     echo "FAIL (the index is a square below 4, but its check remains: $sq_checks)"
     fail=$((fail + 1))
@@ -860,7 +873,7 @@ fi
 # overflow or bounds helpers in its body.
 total=$((total + 1))
 if "$BIN" build tests/pass/checked_arith.kr -o "$TMP/ca" --emit-c "$TMP/ca.c" >/dev/null 2>&1; then
-    body=$(sed -n '/static krait_unit krait_f_main(void)/,$p' "$TMP/ca.c")
+    body=$(sed -n '/^static inline krait_unit krait_f_main() {/,$p' "$TMP/ca.c")
     if printf '%s' "$body" | grep -qE 'krait_(add|sub|mul)_i\(|krait_idx\('; then
         echo "FAIL (checked build still emits checks for proved arithmetic)"
         printf '%s\n' "$body" | grep -E 'krait_(add|sub|mul)_i\(|krait_idx\(' | sed 's/^/    /'

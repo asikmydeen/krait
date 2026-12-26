@@ -1433,6 +1433,15 @@ impl Analyzer {
                     st.values.extend(rhs.values);
                 }
             }
+            ExprKind::Call(name, args) if name == "assert" && args.len() == 2 && st.builtin(name) => {
+                self.visit_nested(&args[0], st, ctx);
+                if !args[1].values().is_empty() {
+                    let mut failed = st.clone();
+                    self.refine(&mut failed, &args[0], false);
+                    self.visit_nested(&args[1], &mut failed, ctx);
+                    st.values.extend(failed.values);
+                }
+            }
             _ => {
                 for x in e.children() {
                     self.visit_nested(x, st, ctx);
@@ -1445,8 +1454,9 @@ impl Analyzer {
     fn used_indexes(&self, e: &Expr, st: &mut State) {
         match &e.kind {
             ExprKind::Closure(_) | ExprKind::Value(_) => return,
-            // The right side may not have run.
+            // The right side may not have run, nor what makes the message.
             ExprKind::Binary(BinOp::And | BinOp::Or, a, _) => return self.used_indexes(a, st),
+            ExprKind::Call(name, args) if name == "assert" && args.len() == 2 && st.builtin(name) => return self.used_indexes(&args[0], st),
             _ => {}
         }
         for x in e.children() {

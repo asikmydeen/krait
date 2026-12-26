@@ -75,4 +75,9 @@ fn e3(b: i64, a: i64) {
     if w > most { assert(0 >= a, "no"); }
 }
 fn e4(x: u64, a: i64) { let k: u64 = 9223372036854775807; if !(x <= k) { assert(0 >= a, "no"); } }
+// The message of an `assert` is made only when it fails, so what is known in there and what it
+// changes says nothing about what follows.
+fn f1(t: Tree) { assert(size(&t) > 1, int_to_str(far(&t))); assert(size(&t) > 3, "no"); }
+fn f2(k: i64) { let mut n = 0; assert(k > 3, { n = 7; str_from("no") }); assert(n == 7, "no"); }
+fn f3(k: i64) { assert(k > 3, { assert(k > 100, "no"); str_from("no") }); assert(k > 100, "no"); }
 fn main() {}
