@@ -770,6 +770,10 @@ compiles and runs them inside a Debian container, for the machine Docker runs on
 output to match the recorded `.out` with no sanitizer report.
 `heap_free.kr`
   (an RSS threshold) is skipped because sanitizer overhead makes it meaningless.
+  The same for the programs of `tests/native` with tasks, C, Python, Rust and, on Linux,
+  JavaScript. Those run with `detect_stack_use_after_return=1`: Node.js goes on while a
+  function that it called waits, so what still points into the stack of that call is the
+  likely mistake, and without the option it only crashes on some processors.
 - **`tests/guide_check.py`**: compiles every complete program embedded in the files of
   its list `DOCS`: the README, the guides and references for users, this file and the
   agent skill, and of `docs/guide/`. Blocks containing `fragment` are skipped; those marked

@@ -86,7 +86,8 @@ Program + Checked
 8. **Any call can let another task run.** Tasks of a thread switch in `krait_task_*` and
    `krait_watch_wait`, and in what calls them. C code keeps nothing across such a call in a
    variable that is static or of the thread. Work on another thread comes back with
-   `krait_task_call`, the only function of `task.c` for other threads.
+   `krait_task_call`, the only function of `task.c` for other threads. Only a task that `lends`
+   may point to the one that started it: what JavaScript calls returns while its task waits.
 9. **An object of another language is touched only where that is allowed**: one of Python with its
    lock (`krait_py_run`), one of JavaScript on the stack that Node.js called (the start of `js.c`).
    An error must not jump over their frames: it goes through as an exception.

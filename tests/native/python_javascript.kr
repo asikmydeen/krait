@@ -4,7 +4,7 @@ mod std;
 use std::map::Map;
 use std::result::Maybe;
 use std::result::Result;
-use std::task::Channel;
+use std::task::{attempt, Channel};
 use std::vec::Vec;
 use python::builtins as py;
 use python::math;
@@ -111,5 +111,21 @@ fn main() {
     let mut turns = 0;
     while !(event.is_set() as bool) { sleep_ms(1); turns += 1; }
     println(turns > 0);
+
+    // A function that Python calls cannot wait here, but tasks that use its variables have to stop
+    // before an error leaves it.
+    let limits = [1, 2, 3];
+    for i in 7..9 {
+        let r = attempt(|| -> i64 { py_apply(|x: i64| -> i64 {
+            let mut own = Vec::new();
+            own.push(x);
+            let lent = &own;
+            let slow = async { sleep_ms(5); println("not here"); lent.len() };
+            let quick = async { sleep_ms(1); println("nor here"); lent.len() };
+            limits[x] + slow.await + quick.await
+        }, i) });
+        match r { Result::Ok(x) => println(x), Result::Err(e) => println(e) }
+    }
+    sleep_ms(10);
     println("end");
 }

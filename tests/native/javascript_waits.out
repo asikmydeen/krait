@@ -1,0 +1,3 @@
+javascript in `from_below`: Error: Error: index 3 out of bounds for array of length 3 (tests/native/javascript_waits.kr:12)
+javascript in `from_below`: Error: Error: index 23 out of bounds for array of length 3 (tests/native/javascript_waits.kr:12)
+754

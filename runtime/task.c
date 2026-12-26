@@ -550,7 +550,19 @@ static void krait_task_stop(krait_loop* l, const char* kind, const char* fn, con
             k->doomed = true;
             if (krait_task_within_reach(l, k)) krait_task_wake(l, k);
         }
-        krait_task_park(l);
+        if (!l->hosted || t != l->host) { krait_task_park(l); continue; }
+        /* This stack cannot wait before the other event loop has its turn. But those that are
+           ready can go on, as when it starts a task, and that is enough unless one of them
+           waits for that loop. */
+        krait_task* next = krait_task_first(l);
+        if (!next) {
+            char text[600];
+            snprintf(text, sizeof text, "%.400s; `attempt` cannot catch this while a task that uses variables of the function waits for JavaScript", t->error);
+            t->guarded = false;
+            krait_fail(t->kind, t->fn, text, t->at);
+        }
+        krait_queue_put_first(&l->ready, t);
+        krait_task_go(l, next);
     }
     if (t->rescue) {
         t->ending = false;
@@ -574,7 +586,9 @@ static void krait_task_fail(const char* kind, const char* fn, const char* msg, i
 }
 
 /* Runs `run(env)` until it waits for the first time or ends, and gives a handle. A task that
-   `lends` uses variables of its starter, so the last handle does not go before it ends. */
+   `lends` uses variables of its starter, so the last handle does not go before it ends. No other
+   task may keep its starter: that can be a job on the thread's own stack, as in `krait_task_go`,
+   which is gone as soon as it returns. With `guard` a run-time error ends only this task. */
 static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void* env, void (*drop)(void*), bool lends, bool guard) {
     krait_loop* l = krait_loop_get();
     krait_task* t = (krait_task*)calloc(1, sizeof *t);
@@ -605,7 +619,7 @@ static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void
 #ifdef KRAIT_NO_STACK_GUARD
     t->bottom = stack + KRAIT_TASK_GUARD;
 #endif
-    if (lends || guard) krait_task_lent(t, l->now);
+    if (lends) krait_task_lent(t, l->now);
     /* The starter is the first to go on. */
     krait_queue_put_first(&l->ready, l->now);
     krait_task_go(l, t);
@@ -648,7 +662,7 @@ static void krait_task_check(void* task) {
 
 /* Runs something to its end, and gives the run-time error that stopped it, or no text. */
 static krait_string krait_task_attempt(krait_unit (*run)(void*), void* env, void (*drop)(void*)) {
-    krait_task* t = krait_task_new(run, env, drop, false, true);
+    krait_task* t = krait_task_new(run, env, drop, true, true);
     krait_task_join(t, -1);
     krait_string text = krait_string_new();
     if (t->error) {
