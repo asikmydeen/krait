@@ -16,8 +16,9 @@ krait install https://host/x.git#v1        # a git repository, at a tag, branch 
 krait remove json
 ```
 
-The registry has `json`, `csv`, `args` for the command line, `dates` and `sqlite`.
-[registry/README.md](../registry/README.md) compares their speed with libraries of other languages.
+The registry has `json`, `csv`, `args` for the command line, `dates` and `sqlite`. `krait guide registry`
+has a program with all of them, and [registry/README.md](../registry/README.md) compares their speed with
+libraries of other languages.
 
 `krait install NAME` adds the package to `[dependencies]` in `krait.toml` and leaves the rest
 of the file as it is. Then `mod json;` in your program loads it, and `json::parse(...)` calls

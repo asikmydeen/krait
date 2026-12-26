@@ -1,6 +1,6 @@
 name: Check
 
-# No test reads what is in the registry.
+# What is in the registry is only compiled with the page of the guide about it.
 on:
   pull_request:
     paths-ignore: ["registry/**"]

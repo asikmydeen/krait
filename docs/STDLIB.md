@@ -312,7 +312,7 @@ Paths are a `str`:
 
 A flat-object JSON subset: strings and bare scalars (numbers, `true`, `false`,
 `null`).
-No nested objects/arrays.
+No nested objects/arrays: for these and for large files there is the package `json`, `krait install json`.
 
 | Function | Meaning |
 |---|---|

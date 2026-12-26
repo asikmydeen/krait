@@ -3,7 +3,7 @@
 const PAGE: &str = include_str!("../docs/AGENT.md");
 
 /// In the order the page names them.
-const TOPICS: [(&str, &str); 12] = [
+const TOPICS: [(&str, &str); 13] = [
     ("vec", include_str!("../docs/guide/vec.md")),
     ("string", include_str!("../docs/guide/string.md")),
     ("map", include_str!("../docs/guide/map.md")),
@@ -12,6 +12,7 @@ const TOPICS: [(&str, &str); 12] = [
     ("async", include_str!("../docs/guide/async.md")),
     ("ffi", include_str!("../docs/guide/ffi.md")),
     ("lib", include_str!("../docs/guide/lib.md")),
+    ("registry", include_str!("../docs/guide/registry.md")),
     ("packages", include_str!("../docs/guide/packages.md")),
     ("contracts", include_str!("../docs/guide/contracts.md")),
     ("gpu", include_str!("../docs/guide/gpu.md")),

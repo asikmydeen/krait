@@ -9,7 +9,8 @@ Blocks marked `fragment` (e.g. `guide: fragment`) are skipped: they are pieces t
 only make sense in context (a module file without its main, or vice versa).
 docs/SPEC.md is excluded on purpose: it is a syntax reference full of grammar
 fragments. Blocks that use crates (`rust::regex`) need the network: with --crates they are
-checked in a project that has them.
+checked in a project that has them. The page `registry` is checked in one with the newest
+version of each package in registry/.
 
 The pages on calling C and on libraries are also followed: the C and Python in them
 runs with the Krait.
@@ -56,9 +57,22 @@ def krait(*args, **more):
     return subprocess.run([BIN, *args], capture_output=True, text=True, timeout=900, **more)
 
 
+def registry_project(tmp):
+    """A project that has the newest version of each package of the registry."""
+    app = os.path.join(tmp, "with-packages")
+    os.makedirs(app)
+    with open(os.path.join(app, "krait.toml"), "w") as f:
+        f.write("[dependencies]\n")
+        for folder in sorted(glob.glob(os.path.join(ROOT, "registry/*/"))):
+            newest = max(os.listdir(folder), key=lambda v: [int(n) for n in v.split(".")])
+            f.write('%s = "%s"\n' % (os.path.basename(folder[:-1]), os.path.join(folder, newest)))
+    return app
+
+
 def snippets(tmp, failures, crates):
     """Every complete program compiles, or fails the way it should."""
     checked = 0
+    packages = registry_project(tmp)
     for doc in DOCS + TOPICS:
         if not os.path.exists(os.path.join(ROOT, doc)):
             continue
@@ -69,7 +83,7 @@ def snippets(tmp, failures, crates):
             if re.search(r"^use rust::", block, re.M):
                 crates.append((doc, block))
                 continue
-            path = os.path.join(tmp, "b%d.kr" % checked)
+            path = os.path.join(packages if doc == "docs/guide/registry.md" else tmp, "b%d.kr" % checked)
             with open(path, "w") as f:
                 f.write(block)
             r = krait("check", path, *(["--json"] if code else ["--require-proved"] if proved else []))

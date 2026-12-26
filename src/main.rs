@@ -52,12 +52,13 @@ use std::time::Instant;
 const VERSION: &str = concat!("krait ", env!("CARGO_PKG_VERSION"));
 
 const USAGE: &str = "\
-Krait 0.1 - a fast-compiling systems language with checkable contracts
+Krait - a fast-compiling systems language with checkable contracts
 
 usage:
   krait help                              show this message
   krait guide [<topic>...]                print the language on one page, or more on a topic:
-                                          vec string map set io async ffi lib packages contracts gpu compute
+                                          vec string map set io async ffi lib registry packages
+                                          contracts gpu compute
   krait compute FILE --map FN -o OUTPUT   compile a typed map (see compute --help)
   krait laws FILE --require NAME          check named project laws
   krait agent symbols|symbol|edit FILE    query and edit typed functions
