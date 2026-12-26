@@ -881,7 +881,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
          \x20   if (n >= 4) { uint32_t a, b; memcpy(&a, from, 4); memcpy(&b, from + n - 4, 4); memcpy(to, &a, 4); memcpy(to + n - 4, &b, 4); return; }\n\
          \x20   if (n) { to[0] = from[0]; to[n / 2] = from[n / 2]; to[n - 1] = from[n - 1]; }\n\
          }\n\
-         __attribute__((noinline)) static void krait_copy_text(char* to, const char* from, size_t n) { krait_copy_short(to, from, n); }\n\
+         static inline void krait_copy_text(char* to, const char* from, size_t n) { krait_copy_short(to, from, n); }\n\
          /* The length of a text in the program is one that the C compiler knows. */\n\
          #define KRAIT_COPY_TEXT(to, from, n) (__builtin_constant_p(n) ? (void)memcpy(to, from, n) : krait_copy_text(to, from, n))\n\
          static inline int krait_cmp(const void* a, const void* b, size_t n) { return n ? memcmp(a, b, n) : 0; }\n\
@@ -1271,7 +1271,7 @@ static krait_string krait_string_from(const char* p, int64_t n) {
 }
 /* `s` with room for `n` more bytes, in a block that is its own. */
 __attribute__((noinline)) static krait_string krait_string_room(krait_string s, int64_t n) {
-    int64_t cap = s.cap > 0 ? s.cap : 40;
+    int64_t cap = s.cap > 0 ? s.cap : 24;
     while (cap < s.len + n) cap *= 2;
     krait_hdr* h = s.ptr ? (krait_hdr*)(void*)s.ptr - 1 : NULL;
     if (h && KRAIT_RC_ALONE(h)) {
@@ -3305,15 +3305,18 @@ impl<'a> CGen<'a> {
                 if let Some(f) = self.hoist_stack.last_mut() {
                     f.pending.clear();
                 }
-                out.push_str("        {\n");
-                let _ = writeln!(out, "            {} __kresult = {};", ct, code);
+                let mut rest = String::new();
                 if let Some(f) = self.current_decl {
-                    self.ensures_into(f, out)?;
+                    self.ensures_into(f, &mut rest)?;
                 }
-                self.emit_all_drops(out)?;
+                self.emit_all_drops(&mut rest)?;
                 self.gone = None;
-                out.push_str("            return __kresult;\n");
-                out.push_str("        }\n");
+                if rest.is_empty() {
+                    // Without a variable C compilers write a struct to where the caller wants it.
+                    let _ = writeln!(out, "        return {};", code);
+                } else {
+                    let _ = writeln!(out, "        {{\n            {} __kresult = {};\n{}            return __kresult;\n        }}", ct, code, rest);
+                }
             }
             StmtKind::If { cond, then_block, else_block } => {
                 let c = self.expr(cond, Some(&Type::Bool))?;
