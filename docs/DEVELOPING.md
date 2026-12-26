@@ -114,6 +114,7 @@ krait/
   formal/               Z3 checks of the proof checker's rules for linear facts
   tools/                checkers of evidence that do not use the compiler, and helpers
   benchmarks/           tasks.kr and foreign/: what tasks and calls of other languages cost;
+                        packages/: those of the registry against libraries of other languages;
                         equal-algorithm .kr/.py/.c programs + bench.py + results.json,
                         and recorded measurements of audits, kernels and agents
   examples/             runnable sample programs, which the tests use too

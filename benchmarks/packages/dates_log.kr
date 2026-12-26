@@ -1,0 +1,15 @@
+// Reads times with their offsets, moves each by 90 minutes, and writes them in another form.
+mod std;
+mod dates;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let mut sundays = 0;
+    for line in file_read(arg(1)).lines() {
+        let t = dates::parse_time(line)?.add_ms(90 * dates::MINUTE);
+        if t.date.weekday() == 7 { sundays += 1; }
+        println(t.format("%d.%m.%Y %H:%M:%S"));
+    }
+    println(sundays);
+    Result::Ok(())
+}

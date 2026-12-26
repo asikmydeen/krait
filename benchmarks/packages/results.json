@@ -1,0 +1,152 @@
+{
+ "machine": "Apple M5 Pro, 18 cores, Darwin 27.3.0",
+ "versions": {
+  "krait": "krait 0.2.0",
+  "c": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "node": "v24.22.2",
+  "python": "3.12.14"
+ },
+ "runs": 11,
+ "tasks": {
+  "json": {
+   "what": "json: 200,000 orders, 51 MB",
+   "times": {
+    "krait": {
+     "ms": 400.3,
+     "best_ms": 394.8,
+     "mb": 640.8
+    },
+    "python": {
+     "ms": 756.2,
+     "best_ms": 743.1,
+     "mb": 533.5
+    },
+    "rust": {
+     "ms": 315.6,
+     "best_ms": 310.7,
+     "mb": 779.1
+    },
+    "structs": {
+     "ms": 151.4,
+     "best_ms": 145.1,
+     "mb": 175.1
+    },
+    "node": {
+     "ms": 330.2,
+     "best_ms": 321.2,
+     "mb": 573.7
+    }
+   }
+  },
+  "csv": {
+   "what": "csv: 1,000,000 rows, 37 MB",
+   "times": {
+    "krait": {
+     "ms": 279.2,
+     "best_ms": 272.6,
+     "mb": 105.7
+    },
+    "python": {
+     "ms": 449.6,
+     "best_ms": 432.6,
+     "mb": 15.7
+    },
+    "rust": {
+     "ms": 85.4,
+     "best_ms": 78.0,
+     "mb": 1.9
+    },
+    "node": {
+     "ms": 534.7,
+     "best_ms": 522.7,
+     "mb": 793.3
+    }
+   }
+  },
+  "args": {
+   "what": "args: one start of a program",
+   "times": {
+    "krait": {
+     "ms": 6.6,
+     "best_ms": 5.8,
+     "mb": 1.7
+    },
+    "python": {
+     "ms": 23.7,
+     "best_ms": 22.0,
+     "mb": 16.3
+    },
+    "rust": {
+     "ms": 6.9,
+     "best_ms": 6.2,
+     "mb": 2.1
+    },
+    "node": {
+     "ms": 30.4,
+     "best_ms": 28.6,
+     "mb": 50.2
+    }
+   }
+  },
+  "dates": {
+   "what": "dates: 1,000,000 times, 25 MB",
+   "times": {
+    "krait": {
+     "ms": 216.0,
+     "best_ms": 205.6,
+     "mb": 132.6
+    },
+    "python": {
+     "ms": 1401.3,
+     "best_ms": 1376.2,
+     "mb": 15.6
+    },
+    "rust": {
+     "ms": 203.1,
+     "best_ms": 196.1,
+     "mb": 29.0
+    },
+    "node": {
+     "ms": 2251.4,
+     "best_ms": 2206.7,
+     "mb": 434.3
+    }
+   }
+  },
+  "sqlite": {
+   "what": "sqlite: 500,000 rows written and read",
+   "times": {
+    "krait": {
+     "ms": 220.1,
+     "best_ms": 207.7,
+     "mb": 19.2
+    },
+    "python": {
+     "ms": 432.8,
+     "best_ms": 419.7,
+     "mb": 36.5
+    },
+    "rust": {
+     "ms": 204.5,
+     "best_ms": 195.3,
+     "mb": 19.3
+    },
+    "node": {
+     "ms": 420.8,
+     "best_ms": 415.7,
+     "mb": 117.0
+    }
+   }
+  }
+ },
+ "libraries": {
+  "chrono": "0.4.46",
+  "clap": "4.6.10",
+  "csv": "1.4.0",
+  "rusqlite": "0.37.0",
+  "serde_json": "1.0.157",
+  "papaparse": "5.7.2",
+  "dayjs": "1.11.23"
+ }
+}

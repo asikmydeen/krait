@@ -10,11 +10,14 @@ You need the program `git` for registries and packages that are in git, 2.29 or 
 ```sh
 krait search json                          # what there is
 krait install json                         # the newest version
-krait install json@0.3                     # one that fits `0.3`
+krait install json@0.2                     # one that fits `0.2`
 krait install ../mylib                     # a folder
 krait install https://host/x.git#v1        # a git repository, at a tag, branch or commit
 krait remove json
 ```
+
+The registry has `json`, `csv`, `args` for the command line, `dates` and `sqlite`.
+[registry/README.md](../registry/README.md) compares their speed with libraries of other languages.
 
 `krait install NAME` adds the package to `[dependencies]` in `krait.toml` and leaves the rest
 of the file as it is. Then `mod json;` in your program loads it, and `json::parse(...)` calls

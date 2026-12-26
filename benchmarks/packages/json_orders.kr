@@ -1,0 +1,22 @@
+// Reads orders, adds what each one costs, and writes the expensive ones.
+mod std;
+mod json;
+use json::Value;
+use std::result::Result;
+use std::vec::Vec;
+
+fn main() -> Result<(), String> {
+    let orders = json::parse(file_read(arg(1)))?;
+    let mut all = 0;
+    let mut out = Vec::new();
+    for i in 0..orders.len() {
+        let order = orders.at(i);
+        let mut total = 0;
+        for item in order.get_list("items")? { total += item.get_int("count")? * item.get_int("price")?; }
+        all += total;
+        if total > 50000 { out.push(order.with("total", Value::Int(total))); }
+    }
+    println(Value::List(out).to_text());
+    println(all);
+    Result::Ok(())
+}

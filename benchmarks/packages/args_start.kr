@@ -1,0 +1,16 @@
+// A small program with a command line: how long does one start take?
+mod std;
+mod args;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let cli = args::command("resize", "Makes pictures smaller")
+        .option("w", "width", "PIXELS", "the new width").default("800")
+        .option("o", "out", "DIR", "where to write them").default(".")
+        .flag("v", "verbose", "say what is done")
+        .argument("FILE", "the picture")
+        .several("MORE", "more pictures");
+    let given = cli.parse()?;
+    println(given.get_int("width")?, given.get_text("out")?, given.has("verbose"), given.get_text("FILE")?, given.all("MORE").join(","));
+    Result::Ok(())
+}
