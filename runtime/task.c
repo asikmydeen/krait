@@ -94,7 +94,7 @@ typedef struct krait_loop {
     krait_task* for_task;
     bool hosted;                    /* the thread's own stack belongs to another event loop */
     pthread_mutex_t lock;
-    krait_task* called;             /* by other threads, linked through `next` */
+    krait_task* called;             /* by other threads, linked through `next`, the last one first */
 #ifndef __linux__
     struct kevent changes[64];      /* told to the system with the next question */
     int change_count;
@@ -331,9 +331,16 @@ static void krait_poll_ask(krait_loop* l, int64_t wait) {
 #endif
     if (!rang) return;
     pthread_mutex_lock(&l->lock);
-    krait_task* t = l->called;
+    krait_task *t = NULL, *last = l->called;
     l->called = NULL;
     pthread_mutex_unlock(&l->lock);
+    /* They go on in the order in which they were called. */
+    while (last) {
+        krait_task* before = last->next;
+        last->next = t;
+        t = last;
+        last = before;
+    }
     while (t) {
         krait_task* next = t->next;
         l->calling--;

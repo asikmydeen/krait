@@ -2,6 +2,7 @@
 std::result::Result<i64, String>::Ok(5) std::result::Result<i64, String>::Err(too much)
 abcd
 started 5 80 160
+0 1 2 3 4 in turn
 second after 3 first after 90
 6
 2225
