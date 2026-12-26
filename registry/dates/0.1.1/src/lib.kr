@@ -1,0 +1,474 @@
+//! Dates of the calendar, and times in UTC.
+//!
+//!     let start = dates::parse("2026-01-31")?;
+//!     println(start.add_months(1).to_text(), start.format("%A, %d %B %Y"));
+//!     println(dates::now().to_text(), dates::today().days() - start.days());
+//!
+//! The calendar is that of ISO 8601, from the year 1 to 9999. Of two dates the earlier one has
+//! fewer `days()`, and of two times the earlier one has a smaller `unix_ms()`.
+mod std;
+use std::result::{Maybe, Result};
+
+/// For `add_ms`: `t.add_ms(2 * dates::HOUR)`.
+const SECOND: i64 = 1000;
+
+const MINUTE: i64 = 60_000;
+
+const HOUR: i64 = 3_600_000;
+
+const DAY: i64 = 86_400_000;
+
+// Days since 1970-01-01.
+const FIRST_DAY: i64 = -719_162;
+
+const LAST_DAY: i64 = 2_932_896;
+
+/// A day. `date`, `parse` and the other functions only make days that there are.
+struct Date { year: i64, month: i64, day: i64 }
+
+/// A time in UTC.
+struct DateTime { date: Date, hour: i64, minute: i64, second: i64, ms: i64 }
+
+// ---------------------------------------------------------------- dates
+
+/// The program stops when there is no such day. For what somebody else wrote there is `parse`.
+fn date(year: i64, month: i64, day: i64) -> Date {
+    let problem = no_day(year, month, day);
+    assert(problem == "", problem);
+    Date { year: year, month: month, day: day }
+}
+
+/// Reads a date like `2026-12-25`.
+fn parse(text: str) -> Result<Date, String> {
+    let mut s = Scanner { text: text, at: 0 };
+    let year = s.number(4, 4);
+    let dashes = s.take(b'-');
+    let month = s.number(2, 2);
+    let more = s.take(b'-');
+    let day = s.number(2, 2);
+    if !dashes || !more || year < 0 || month < 0 || day < 0 || s.at < text.len() {
+        return Result::Err(format("`{}` is no date like `2026-12-25`", [str_from(text)]));
+    }
+    let problem = no_day(year, month, day);
+    if problem != "" { return Result::Err(format("`{}` is no date: {}", [str_from(text), problem])); }
+    Result::Ok(Date { year: year, month: month, day: day })
+}
+
+/// The day now, in UTC.
+fn today() -> Date { now().date }
+
+/// The date that is `days` after 1970-01-01.
+fn from_days(days: i64) -> Date {
+    assert(days >= FIRST_DAY && days <= LAST_DAY, "the date is not in the years 1 to 9999");
+    // Years from March to February, in groups of 400. The leap day is the last day of a year then.
+    let z = days + 719_468;
+    let group = z / 146_097;
+    let day_of_group = z % 146_097;
+    let year = (day_of_group - day_of_group / 1460 + day_of_group / 36_524 - day_of_group / 146_096) / 365;
+    let day_of_year = day_of_group - (365 * year + year / 4 - year / 100);
+    let m = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * m + 2) / 5 + 1;
+    if m < 10 { Date { year: group * 400 + year, month: m + 3, day: day } } else { Date { year: group * 400 + year + 1, month: m - 9, day: day } }
+}
+
+fn is_leap(year: i64) -> bool { year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) }
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month { 2 => if is_leap(year) { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 }
+}
+
+/// Why there is no such day, or an empty text.
+fn no_day(year: i64, month: i64, day: i64) -> String {
+    if year < 1 || year > 9999 { return format("the year {} is not from 1 to 9999", [int_to_str(year)]); }
+    if month < 1 || month > 12 { return format("there is no month {}", [int_to_str(month)]); }
+    if day < 1 || day > days_in_month(year, month) { return format("{} {} has no day {}", [str_from(month_name(month)), int_to_str(year), int_to_str(day)]); }
+    str_new()
+}
+
+impl Date {
+    /// `2026-12-25`.
+    fn to_text(&self) -> String { self.format("%Y-%m-%d") }
+
+    /// `format("%d.%m.%Y")` gives `25.12.2026`. The codes are those of `strftime` in C.
+    fn format(&self, pattern: str) -> String { self.at(0, 0, 0).format(pattern) }
+
+    /// The days since 1970-01-01, below zero before. The difference of two is how far apart they are.
+    fn days(&self) -> i64 {
+        let y = if self.month > 2 { self.year } else { self.year - 1 };
+        let m = (self.month + 9) % 12;
+        let day_of_year = (153 * m + 2) / 5 + self.day - 1;
+        y * 365 + y / 4 - y / 100 + y / 400 + day_of_year - 719_468
+    }
+
+    /// 1 is Monday, and 7 Sunday.
+    fn weekday(&self) -> i64 { (self.days() - FIRST_DAY) % 7 + 1 }
+
+    /// 1 is the 1st of January.
+    fn day_of_year(&self) -> i64 { self.days() - date(self.year, 1, 1).days() + 1 }
+
+    /// The year and the week as ISO 8601 counts them. The first days of January can be in the
+    /// last week of the year before, and the last days of December in the first week of the next.
+    fn week(&self) -> (i64, i64) {
+        let thursday = from_days(self.days() - self.weekday() + 4);
+        (thursday.year, (thursday.day_of_year() - 1) / 7 + 1)
+    }
+
+    /// The date `n` days later, or earlier when `n` is below zero.
+    fn add_days(&self, n: i64) -> Date { from_days(self.days() + n) }
+
+    /// The same day `n` months later. When that month is too short it is its last day.
+    fn add_months(&self, n: i64) -> Date {
+        let months = self.year * 12 + self.month - 1 + n;
+        assert(months >= 12 && months < 120_000, "the date is not in the years 1 to 9999");
+        let year = months / 12;
+        let month = months % 12 + 1;
+        Date { year: year, month: month, day: min(self.day, days_in_month(year, month)) }
+    }
+
+    /// A time on this day. The program stops when there is no such time.
+    fn at(&self, hour: i64, minute: i64, second: i64) -> DateTime {
+        let problem = no_time(hour, minute, second);
+        assert(problem == "", problem);
+        DateTime { date: self, hour: hour, minute: minute, second: second, ms: 0 }
+    }
+}
+
+// ---------------------------------------------------------------- times
+
+/// The time now.
+fn now() -> DateTime { from_unix_ms(clock_ms()) }
+
+/// The time `ms` milliseconds after the start of 1970.
+fn from_unix_ms(ms: i64) -> DateTime {
+    // Division rounds towards zero, and a day begins at midnight before 1970 too.
+    let days = if ms >= 0 { ms / DAY } else { (ms + 1) / DAY - 1 };
+    let rest = ms - days * DAY;
+    DateTime { date: from_days(days), hour: rest / HOUR, minute: rest / MINUTE % 60, second: rest / SECOND % 60, ms: rest % SECOND }
+}
+
+/// Reads a time like `2026-12-25T10:30:00Z` or `2026-12-25 10:30:00.250+01:00`. The result is in
+/// UTC. A time without an offset is taken as UTC, and digits after the milliseconds are left out.
+fn parse_time(text: str) -> Result<DateTime, String> {
+    match iso_fields(text) {
+        Maybe::Yes(f) => f.time(text),
+        Maybe::No => Result::Err(format("`{}` is no time like `2026-12-25T10:30:00Z`", [str_from(text)])),
+    }
+}
+
+fn iso_fields(text: str) -> Maybe<Fields> {
+    let mut s = Scanner { text: text, at: 0 };
+    let mut f = no_fields();
+    f.year = s.number(4, 4);
+    if !s.take(b'-') { return Maybe::No; }
+    f.month = s.number(2, 2);
+    if !s.take(b'-') { return Maybe::No; }
+    f.day = s.number(2, 2);
+    if !s.take(b'T') && !s.take(b't') && !s.take(b' ') { return Maybe::No; }
+    f.hour = s.number(2, 2);
+    if !s.take(b':') { return Maybe::No; }
+    f.minute = s.number(2, 2);
+    if !s.take(b':') { return Maybe::No; }
+    f.second = s.number(2, 2);
+    if s.take(b'.') {
+        let from = s.at;
+        f.ms = s.number(1, 3);
+        for i in s.at..from + 3 { f.ms *= 10; }
+        while s.number(1, 1) >= 0 {}
+    }
+    if s.at < text.len() { f.offset = s.offset(); }
+    if s.at < text.len() || f.has_gap() { Maybe::No } else { Maybe::Yes(f) }
+}
+
+/// Why there is no such time, or an empty text.
+fn no_time(hour: i64, minute: i64, second: i64) -> String {
+    if hour < 0 || hour > 23 { return format("there is no hour {}", [int_to_str(hour)]); }
+    if minute < 0 || minute > 59 { return format("there is no minute {}", [int_to_str(minute)]); }
+    if second < 0 || second > 59 { return format("there is no second {}", [int_to_str(second)]); }
+    str_new()
+}
+
+impl DateTime {
+    /// `2026-12-25T10:30:00Z`, or `2026-12-25T10:30:00.250Z` when there are milliseconds.
+    fn to_text(&self) -> String {
+        self.format(if self.ms == 0 { "%Y-%m-%dT%H:%M:%SZ" } else { "%Y-%m-%dT%H:%M:%S.%LZ" })
+    }
+
+    /// The milliseconds since the start of 1970, as `clock_ms()` counts them.
+    fn unix_ms(&self) -> i64 { self.date.days() * DAY + self.hour * HOUR + self.minute * MINUTE + self.second * SECOND + self.ms }
+
+    /// The time `n` milliseconds later, or earlier when `n` is below zero.
+    fn add_ms(&self, n: i64) -> DateTime { from_unix_ms(self.unix_ms() + n) }
+
+    /// `format("%d.%m.%Y %H:%M")` gives `25.12.2026 10:30`. The codes are those of `strftime` in C.
+    fn format(&self, pattern: str) -> String {
+        // A code has two bytes, and what it stands for has nine at most, as `Wednesday`.
+        let mut out: Buffer<u8> = buffer_filled(pattern.len() * 5, 0);
+        let mut at = 0;
+        let mut i = 0;
+        while i < pattern.len() {
+            if pattern.byte(i) == b'%' {
+                at = self.put(&mut out, at, code_at(pattern, i));
+                i += 2;
+            } else {
+                buffer_set(out, at, pattern.byte(i));
+                at += 1;
+                i += 1;
+            }
+        }
+        str_from_bytes(out, at)
+    }
+
+    /// Writes what `code` stands for at byte `at` of `out`, and gives the place after it.
+    fn put(&self, out: &mut Buffer<u8>, at: i64, code: u8) -> i64 {
+        match code {
+            b'Y' => put_number(out, at, self.date.year, 4, b'0'),
+            b'y' => put_number(out, at, self.date.year % 100, 2, b'0'),
+            b'm' => put_number(out, at, self.date.month, 2, b'0'),
+            b'd' => put_number(out, at, self.date.day, 2, b'0'),
+            b'e' => put_number(out, at, self.date.day, 2, b' '),
+            b'j' => put_number(out, at, self.date.day_of_year(), 3, b'0'),
+            b'B' => put_text(out, at, month_name(self.date.month), 9),
+            b'b' => put_text(out, at, month_name(self.date.month), 3),
+            b'A' => put_text(out, at, weekday_name(self.date.weekday()), 9),
+            b'a' => put_text(out, at, weekday_name(self.date.weekday()), 3),
+            b'H' => put_number(out, at, self.hour, 2, b'0'),
+            b'I' => put_number(out, at, (self.hour + 11) % 12 + 1, 2, b'0'),
+            b'p' => put_text(out, at, half_name(self.hour / 12 + 1), 2),
+            b'M' => put_number(out, at, self.minute, 2, b'0'),
+            b'S' => put_number(out, at, self.second, 2, b'0'),
+            b'L' => put_number(out, at, self.ms, 3, b'0'),
+            b'z' => put_text(out, at, "+0000", 5),
+            _ => put_text(out, at, "%", 1),
+        }
+    }
+}
+
+/// Writes `n` with `width` digits. `fill` stands before a number that has fewer.
+fn put_number(out: &mut Buffer<u8>, at: i64, n: i64, width: i64, fill: u8) -> i64 {
+    let mut rest = n;
+    for i in 1..width + 1 {
+        buffer_set(out, at + width - i, if rest == 0 && i > 1 { fill } else { b'0' + (rest % 10) as u8 });
+        rest = rest / 10;
+    }
+    at + width
+}
+
+/// Writes the first `most` bytes of `text`.
+fn put_text(out: &mut Buffer<u8>, at: i64, text: str, most: i64) -> i64 {
+    let n = min(text.len(), most);
+    for i in 0..n { buffer_set(out, at + i, text.byte(i)); }
+    at + n
+}
+
+// ---------------------------------------------------------------- other ways to write a time
+
+/// Reads a time that `pattern` describes: `dates::parse_as("25.12.2026", "%d.%m.%Y")?.date`. The
+/// codes are those of `format`. A number can have fewer digits, as in `5.3.2026`, if there is no
+/// other number directly before or after it. What the pattern leaves out of the time of day is 0,
+/// and with `%z` the result is in UTC.
+fn parse_as(text: str, pattern: str) -> Result<DateTime, String> {
+    let mut s = Scanner { text: text, at: 0 };
+    let mut f = no_fields();
+    f.hour = 0;
+    f.minute = 0;
+    f.second = 0;
+    let mut half = 0;
+    let mut hour12 = false;
+    let mut weekday = 0;
+    let mut fits = true;
+    let mut after_number = false;
+    let mut i = 0;
+    while i < pattern.len() && fits {
+        if pattern.byte(i) != b'%' {
+            fits = s.take(pattern.byte(i));
+            after_number = false;
+            i += 1;
+            continue;
+        }
+        let code = code_at(pattern, i);
+        let before_number = i + 3 < pattern.len() && pattern.byte(i + 2) == b'%' && is_number(pattern.byte(i + 3));
+        let least = if after_number || before_number { 2 } else { 1 };
+        match code {
+            b'Y' => { f.year = s.number(4, 4); }
+            b'y' => {
+                let year = s.number(2, 2);
+                f.year = if year < 0 { -1 } else if year < 69 { 2000 + year } else { 1900 + year };
+            }
+            b'm' => { f.month = s.number(least, 2); }
+            b'd' => { f.day = s.number(least, 2); }
+            b'e' => {
+                s.take(b' ');
+                f.day = s.number(1, 2);
+            }
+            b'j' => { assert(false, "`%j` is only for `format`"); }
+            b'B' | b'b' => { f.month = s.name(month_name, 12); }
+            b'A' | b'a' => {
+                weekday = s.name(weekday_name, 7);
+                fits = weekday > 0;
+            }
+            b'H' => { f.hour = s.number(least, 2); }
+            b'I' => {
+                hour12 = true;
+                let hour = s.number(least, 2);
+                f.hour = if hour < 1 || hour > 12 { -1 } else { hour % 12 };
+            }
+            b'p' => {
+                half = s.name(half_name, 2);
+                fits = half > 0;
+            }
+            b'M' => { f.minute = s.number(least, 2); }
+            b'S' => { f.second = s.number(least, 2); }
+            b'L' => { f.ms = s.number(3, 3); }
+            b'z' => { f.offset = s.offset(); }
+            _ => { fits = s.take(b'%'); }
+        }
+        after_number = is_number(code);
+        i += 2;
+        fits = fits && !f.is_wrong();
+    }
+    if !fits || s.at < text.len() { return Result::Err(format("`{}` is not written like `{}`", [str_from(text), str_from(pattern)])); }
+    assert(!f.has_gap(), "the pattern needs a year, a month and a day");
+    assert(hour12 == (half > 0), "the pattern needs both `%I` and `%p`, or none of them");
+    if half == 2 { f.hour += 12; }
+    let time = f.time(text)?;
+    if weekday > 0 && weekday != date(f.year, f.month, f.day).weekday() {
+        return Result::Err(format("`{}` is no {}", [str_from(text), str_from(weekday_name(weekday))]));
+    }
+    Result::Ok(time)
+}
+
+/// The letter after the `%` at `i`.
+fn code_at(pattern: str, i: i64) -> u8 {
+    let code = if i + 1 < pattern.len() { pattern.byte(i + 1) } else { 0 };
+    assert(is_number(code) || is_one_of(code, "ejBbAapz%"), "the pattern has a `%` that is none of %Y %y %m %d %e %j %B %b %A %a %H %I %p %M %S %L %z %%");
+    code
+}
+
+/// Whether the code stands for a number with zeros before it.
+fn is_number(code: u8) -> bool { is_one_of(code, "YymdHIMSL") }
+
+fn is_one_of(b: u8, all: str) -> bool {
+    for i in 0..all.len() {
+        if all.byte(i) == b { return true; }
+    }
+    false
+}
+
+/// What was read of a time. -1 stands for what was not there, or not like it has to be.
+struct Fields { year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64, ms: i64, offset: i64 }
+
+const NONE: i64 = -2;
+
+const NO_OFFSET: i64 = 1_000_000;
+
+fn no_fields() -> Fields { Fields { year: NONE, month: NONE, day: NONE, hour: NONE, minute: NONE, second: NONE, ms: 0, offset: 0 } }
+
+impl Fields {
+    fn is_wrong(&self) -> bool {
+        self.year == -1 || self.month == -1 || self.day == -1 || self.hour == -1 || self.minute == -1 || self.second == -1 || self.ms < 0 || self.offset == NO_OFFSET
+    }
+
+    fn has_gap(&self) -> bool {
+        self.is_wrong() || self.year == NONE || self.month == NONE || self.day == NONE || self.hour == NONE || self.minute == NONE || self.second == NONE
+    }
+
+    /// The time in UTC, or why there is none.
+    fn time(&self, text: str) -> Result<DateTime, String> {
+        let mut problem = no_day(self.year, self.month, self.day);
+        if problem == "" { problem = no_time(self.hour, self.minute, self.second); }
+        if problem != "" { return Result::Err(format("`{}` is no time: {}", [str_from(text), problem])); }
+        let day = Date { year: self.year, month: self.month, day: self.day };
+        let ms = DateTime { date: day, hour: self.hour, minute: self.minute, second: self.second, ms: self.ms }.unix_ms() - self.offset * MINUTE;
+        if ms < FIRST_DAY * DAY || ms >= (LAST_DAY + 1) * DAY { return Result::Err(format("`{}` is not in the years 1 to 9999 of UTC", [str_from(text)])); }
+        Result::Ok(from_unix_ms(ms))
+    }
+}
+
+struct Scanner { text: str, at: i64 }
+
+impl Scanner {
+    fn take(&mut self, b: u8) -> bool {
+        if self.at >= self.text.len() || str_byte(self.text, self.at) != b { return false; }
+        self.at += 1;
+        true
+    }
+
+    /// A number of `least` to `most` digits, or -1.
+    fn number(&mut self, least: i64, most: i64) -> i64 {
+        let from = self.at;
+        let mut n = 0;
+        while self.at < self.text.len() && self.at < from + most {
+            let b = str_byte(self.text, self.at);
+            if b < b'0' || b > b'9' { break; }
+            n = n * 10 + (b - b'0');
+            self.at += 1;
+        }
+        if self.at - from < least { -1 } else { n }
+    }
+
+    /// `Z`, `+01:00` or `+0100` in minutes, or `NO_OFFSET`.
+    fn offset(&mut self) -> i64 {
+        if self.take(b'Z') || self.take(b'z') { return 0; }
+        let west = self.take(b'-');
+        if !west && !self.take(b'+') { return NO_OFFSET; }
+        let hours = self.number(2, 2);
+        self.take(b':');
+        let minutes = self.number(2, 2);
+        if hours < 0 || hours > 23 || minutes < 0 || minutes > 59 { return NO_OFFSET; }
+        if west { -(hours * 60 + minutes) } else { hours * 60 + minutes }
+    }
+
+    /// Which of the names 1 to `count` is here, whole or its first three letters, or -1.
+    fn name(&mut self, names: fn(i64) -> str, count: i64) -> i64 {
+        for n in 1..count + 1 {
+            let whole = names(n);
+            for size in [whole.len(), min(whole.len(), 3)] {
+                if self.has_letters(whole, size) {
+                    self.at += size;
+                    return n;
+                }
+            }
+        }
+        -1
+    }
+
+    /// Whether the first `size` letters of `word` are here, small or large.
+    fn has_letters(&self, word: str, size: i64) -> bool {
+        if self.at + size > self.text.len() { return false; }
+        for i in 0..size {
+            if str_byte(self.text, self.at + i) | 32 != word.byte(i) | 32 { return false; }
+        }
+        true
+    }
+}
+
+fn half_name(half: i64) -> str { if half == 1 { "AM" } else { "PM" } }
+
+fn month_name(month: i64) -> str {
+    match month {
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        _ => "December",
+    }
+}
+
+fn weekday_name(weekday: i64) -> str {
+    match weekday {
+        1 => "Monday",
+        2 => "Tuesday",
+        3 => "Wednesday",
+        4 => "Thursday",
+        5 => "Friday",
+        6 => "Saturday",
+        _ => "Sunday",
+    }
+}
