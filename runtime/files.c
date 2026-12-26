@@ -78,7 +78,7 @@ static krait_string krait_file_part(krait_str path, int64_t from, int64_t size, 
         }
         if (stop >= 0) { s.len = stop + end.len; break; }
         if (end.len) at = krait_max_i(at, s.len - end.len + 1);
-        if (s.len == s.cap) s = krait_string_room(s, s.cap);
+        if (s.len == s.cap) s = krait_string_room(KRAIT_PARTS(s), s.cap);
     }
     f->next = from + s.len;
     if (!stays) { krait_file_end(f); return s; }

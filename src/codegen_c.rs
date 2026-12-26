@@ -1254,8 +1254,19 @@ static inline bool krait_str_eq(krait_str a, krait_str b) {
 static krait_string krait_string_new(void) { krait_string s = { NULL, 0, 0 }; return s; }
 /* What a block has room for that has room for `n` bytes. */
 static inline int64_t krait_string_cap(int64_t n) { return ((n > 0 ? n : 1) + 7) / 16 * 16 + 8; }
-/* What these give is put together where the caller wants it: x86-64 waits long for a struct that
-   was stored in parts and is copied as a whole. */
+/* What a function gives is mostly copied, and GCC copies two words at once. On x86-64 that has to
+   wait long when they were stored one by one. */
+static inline krait_string krait_string_of(char* ptr, int64_t len, int64_t cap) {
+#ifdef __x86_64__
+    typedef int64_t two __attribute__((vector_size(16)));
+    union { two head; krait_string s; } u;
+    u.s.cap = cap;
+    u.head = (two){ (int64_t)ptr, len };
+    return u.s;
+#else
+    return (krait_string){ ptr, len, cap };
+#endif
+}
 static inline krait_string krait_string_alloc(int64_t cap) {
     cap = krait_string_cap(cap);
     return (krait_string){ (char*)krait_hdr_alloc(cap), 0, cap };
@@ -1266,26 +1277,26 @@ static krait_string krait_string_from(const char* p, int64_t n) {
     int64_t cap = krait_string_cap(n);
     char* to = (char*)krait_hdr_alloc(cap);
     krait_copy_short(to, p, (size_t)n);
-    return (krait_string){ to, n, cap };
+    return krait_string_of(to, n, cap);
 }
-/* `s` with room for `n` more bytes, in a block that is its own. */
-__attribute__((noinline)) static krait_string krait_string_room(krait_string s, int64_t n) {
-    int64_t cap = s.cap > 0 ? s.cap : 24;
-    while (cap < s.len + n) cap *= 2;
-    krait_hdr* h = s.ptr ? (krait_hdr*)(void*)s.ptr - 1 : NULL;
+/* A text in parts that `krait_string_room` takes, so that it can stay in registers. */
+#define KRAIT_PARTS(s) (s).ptr, (s).len, (s).cap
+/* The same text with room for `n` more bytes, in a block that is its own. */
+__attribute__((noinline)) static krait_string krait_string_room(char* ptr, int64_t len, int64_t cap, int64_t n) {
+    if (cap <= 0) cap = 24;
+    while (cap < len + n) cap *= 2;
+    cap = krait_string_cap(cap);
+    krait_hdr* h = ptr ? (krait_hdr*)(void*)ptr - 1 : NULL;
     if (h && KRAIT_RC_ALONE(h)) {
         /* A large block can grow without a copy, and without room for both. */
-        s.cap = krait_string_cap(cap);
-        h = (krait_hdr*)krait_grown(h, sizeof *h + (size_t)s.len, sizeof *h + (size_t)s.cap);
+        h = (krait_hdr*)krait_grown(h, sizeof *h + (size_t)len, sizeof *h + (size_t)cap);
         if (!h) krait_no_memory();
-        s.ptr = (char*)(h + 1);
-        return s;
+        return krait_string_of((char*)(h + 1), len, cap);
     }
-    krait_string fresh = krait_string_alloc(cap);
-    krait_copy(fresh.ptr, s.ptr, (size_t)s.len);
-    fresh.len = s.len;
-    krait_hdr_drop(s.ptr);
-    return fresh;
+    char* to = (char*)krait_hdr_alloc(cap);
+    krait_copy(to, ptr, (size_t)len);
+    krait_hdr_drop(ptr);
+    return krait_string_of(to, len, cap);
 }
 /* What is at `p` is not in `s`, unless somebody else has `s` as well. */
 __attribute__((always_inline)) static inline void krait_string_add(krait_string* s, const char* p, int64_t n) {
@@ -1293,7 +1304,7 @@ __attribute__((always_inline)) static inline void krait_string_add(krait_string*
     char* to = s->ptr;
     int64_t len = s->len;
     if (__builtin_expect(n > s->cap - len || KRAIT_RC_SHARED((krait_hdr*)to - 1), 0)) {
-        *s = krait_string_room(*s, n);
+        *s = krait_string_room(KRAIT_PARTS(*s), n);
         to = s->ptr;
     }
     s->len = len + n;
@@ -1509,7 +1520,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20       size_t n = fread(s.ptr + s.len, 1, (size_t)(room < most ? room : most), f);\n\
          \x20       if (n == 0) return s;\n\
          \x20       s.len += (int64_t)n;\n\
-         \x20       if (s.len == s.cap) s = krait_string_room(s, s.cap);\n\
+         \x20       if (s.len == s.cap) s = krait_string_room(KRAIT_PARTS(s), s.cap);\n\
          \x20   }\n\
          }\n\
          static krait_string krait_stdin_read_all(void) {\n\
@@ -5008,14 +5019,10 @@ impl<'a> CGen<'a> {
         let helper = format!("krait_at_{}", mangle(&bt.to_string()));
         if self.emitted_call_helpers.insert(helper.clone()) {
             let has_len = matches!(&bt, Type::Named(n) if self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(f, t)| f == "len" && t.is_integer())));
-            // Two questions take less than the smaller of both lengths.
-            let (outside, len) = if has_len {
-                ("!krait_in(i, v->v_len) || !krait_in(i, v->v_buf.len)", "krait_min_i(v->v_len, v->v_buf.len)")
-            } else {
-                ("!krait_in(i, v->v_buf.len)", "v->v_buf.len")
-            };
+            let len = if has_len { "v->v_len < v->v_buf.len ? v->v_len : v->v_buf.len" } else { "v->v_buf.len" };
             let _ = writeln!(self.closures, "static inline {ec}* {helper}(const {vc}* v, int64_t i, const char* fn, int line) {{");
-            let _ = writeln!(self.closures, "    if ({outside}) krait_outside(\"index %lld out of bounds for Vec of length %lld\", i, {len}, fn, line);");
+            let _ = writeln!(self.closures, "    int64_t n = {len};");
+            self.closures.push_str("    if (!krait_in(i, n)) krait_outside(\"index %lld out of bounds for Vec of length %lld\", i, n, fn, line);\n");
             self.closures.push_str("    return &v->v_buf.data[i];\n}\n");
         }
         let base_code = self.lvalue(base)?;
