@@ -1,0 +1,38 @@
+// Goes through a file of any size, with one value in memory at a time.
+mod std;
+mod json;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let path = "/tmp/visits.jsonl";
+    file_write(path, "");
+    let mut w = json::writer();
+    let mut lines = str_new();
+    for i in 0..1_000_000 {
+        w.object();
+        w.name("page");
+        w.text(format("/item/{}", [int_to_str(i % 700)]));
+        w.name("ms");
+        w.int(i * 7919 % 1000);
+        w.end_object();
+        str_push(lines, w.take());
+        str_push(lines, "\n");
+        if lines.len() > 65536 {
+            file_append(path, lines);
+            lines = str_new();
+        }
+    }
+    file_append(path, lines);
+
+    // For one large list: `r.list()?;` before the loop, and `r.end()?;` after it.
+    let mut r = json::open(path)?;
+    let mut visits = 0;
+    let mut slow = 0;
+    while r.more()? {
+        let visit = r.value()?;
+        visits += 1;
+        if visit.get_int("ms")? >= 990 { slow += 1; }
+    }
+    println(visits, slow);
+    Result::Ok(())
+}

@@ -1,0 +1,1122 @@
+//! JSON: text to values and back.
+//!
+//!     let order = json::parse("{\"id\": 7, \"items\": [\"tea\"]}")?;
+//!     println(order.get_int("id")?, order.get("items").len());
+//!
+//! A `Value` never changes. `with` and `without` give a new one.
+//!
+//! `json::open` reads a file of any size, without a `Value` for all of it.
+mod std;
+use std::map::Map;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+enum Value {
+    Null,
+    Bool(bool),
+    Int(i64),                       // a number without a fraction that fits
+    Float(f64),                     // any other number
+    Text(String),
+    List(Vec<Value>),
+    Object(Vec<Member>),            // in the order of the text
+}
+
+/// A member of an object.
+struct Member { name: String, value: Value }
+
+/// How many lists and objects can be in each other. More could use up the stack.
+const MAX_DEPTH: i64 = 128;
+
+// ---------------------------------------------------------------- making values
+
+fn text(s: str) -> Value { Value::Text(str_from(s)) }
+
+/// An object without members: `json::object().with("id", Value::Int(7))`.
+fn object() -> Value { Value::Object(Vec::new()) }
+
+impl Value {
+    /// This object with one more member, or with another value for the one it has.
+    fn with(&self, key: str, value: Value) -> Value {
+        let mut members = self.members("with");
+        for i in 0..members.len() {
+            if members[i].name == key {
+                members[i].value = value;
+                return Value::Object(members);
+            }
+        }
+        members.push(Member { name: str_from(key), value: value });
+        Value::Object(members)
+    }
+
+    /// This object without a member. If it has none of that name, it is the same.
+    fn without(&self, key: str) -> Value {
+        let mut members = self.members("without");
+        for i in 0..members.len() {
+            if members[i].name == key {
+                members.remove(i);
+                break;
+            }
+        }
+        Value::Object(members)
+    }
+
+    /// A copy of the members, for a method that changes it.
+    fn members(&self, method: str) -> Vec<Member> {
+        match self {
+            Value::Object(members) => members.slice(0, members.len()),
+            _ => {
+                assert(false, format("`{}` is for objects, not for {}", [str_from(method), self.describe()]));
+                Vec::new()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- looking at values
+
+    /// The member `key`. `Value::Null` if there is none, or if this is no object.
+    fn get(&self, key: str) -> Value {
+        match self {
+            Value::Object(members) => {
+                for i in 0..members.len() {
+                    if members[i].name == key { return members[i].value; }
+                }
+                Value::Null
+            }
+            _ => Value::Null,
+        }
+    }
+
+    /// Element `i` of a list. `Value::Null` if there is none, or if this is no list.
+    fn at(&self, i: i64) -> Value {
+        match self {
+            Value::List(items) => items.try_get(i).unwrap_or(Value::Null),
+            _ => Value::Null,
+        }
+    }
+
+    /// The number of elements or members. 0 for what is no list and no object.
+    fn len(&self) -> i64 {
+        match self {
+            Value::List(items) => items.len(),
+            Value::Object(members) => members.len(),
+            _ => 0,
+        }
+    }
+
+    /// Whether there is a member `key`. It can be `null`.
+    fn has(&self, key: str) -> bool {
+        match self {
+            Value::Object(members) => {
+                for i in 0..members.len() {
+                    if members[i].name == key { return true; }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// The names of the members, in order.
+    fn keys(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Value::Object(members) = self {
+            for i in 0..members.len() { out.push(members[i].name); }
+        }
+        out
+    }
+
+    fn is_null(&self) -> bool {
+        match self { Value::Null => true, _ => false }
+    }
+
+    fn as_bool(&self) -> Maybe<bool> {
+        match self { Value::Bool(b) => Maybe::Yes(b), _ => Maybe::No }
+    }
+
+    /// Also for `3.0` and `1e3`, up to 2^53.
+    fn as_int(&self) -> Maybe<i64> {
+        match self {
+            Value::Int(n) => Maybe::Yes(n),
+            Value::Float(x) => if x == floor(x) && abs(x) <= 9007199254740992.0 { Maybe::Yes(x as i64) } else { Maybe::No },
+            _ => Maybe::No,
+        }
+    }
+
+    /// Any number.
+    fn as_float(&self) -> Maybe<f64> {
+        match self {
+            Value::Int(n) => Maybe::Yes(n as f64),
+            Value::Float(x) => Maybe::Yes(x),
+            _ => Maybe::No,
+        }
+    }
+
+    fn as_text(&self) -> Maybe<String> {
+        match self { Value::Text(s) => Maybe::Yes(s.clone()), _ => Maybe::No }
+    }
+
+    fn as_list(&self) -> Maybe<Vec<Value>> {
+        match self { Value::List(items) => Maybe::Yes(items.slice(0, items.len())), _ => Maybe::No }
+    }
+
+    fn as_object(&self) -> Maybe<Map<String, Value>> {
+        match self {
+            Value::Object(members) => {
+                let mut out = Map::new();
+                for i in 0..members.len() { out.insert(members[i].name, members[i].value); }
+                Maybe::Yes(out)
+            }
+            _ => Maybe::No,
+        }
+    }
+
+    // ---------------------------------------------------------------- members of a known type
+
+    fn get_bool(&self, key: str) -> Result<bool, String> {
+        match self.get(key).as_bool() {
+            Maybe::Yes(b) => Result::Ok(b),
+            Maybe::No => Result::Err(self.wrong(key, "`true` or `false`")),
+        }
+    }
+
+    fn get_int(&self, key: str) -> Result<i64, String> {
+        match self.get(key).as_int() {
+            Maybe::Yes(n) => Result::Ok(n),
+            Maybe::No => Result::Err(self.wrong(key, "a whole number")),
+        }
+    }
+
+    fn get_float(&self, key: str) -> Result<f64, String> {
+        match self.get(key).as_float() {
+            Maybe::Yes(x) => Result::Ok(x),
+            Maybe::No => Result::Err(self.wrong(key, "a number")),
+        }
+    }
+
+    fn get_text(&self, key: str) -> Result<String, String> {
+        match self.get(key).as_text() {
+            Maybe::Yes(s) => Result::Ok(s),
+            Maybe::No => Result::Err(self.wrong(key, "a text")),
+        }
+    }
+
+    fn get_list(&self, key: str) -> Result<Vec<Value>, String> {
+        match self.get(key).as_list() {
+            Maybe::Yes(items) => Result::Ok(items),
+            Maybe::No => Result::Err(self.wrong(key, "a list")),
+        }
+    }
+
+    /// As a `Value`, to go on with `get_text` and the others.
+    fn get_object(&self, key: str) -> Result<Value, String> {
+        let value = self.get(key);
+        match value {
+            Value::Object(_) => Result::Ok(value),
+            _ => Result::Err(self.wrong(key, "an object")),
+        }
+    }
+
+    fn wrong(&self, key: str, wanted: str) -> String {
+        match self {
+            Value::Object(_) => {
+                if !self.has(key) { return format("`{}` is missing", [str_from(key)]); }
+                format("`{}` has to be {}, not {}", [str_from(key), str_from(wanted), self.get(key).describe()])
+            }
+            _ => format("`{}` is missing, because this is {} and not an object", [str_from(key), self.describe()]),
+        }
+    }
+
+    /// What this is, for a message.
+    fn describe(&self) -> String {
+        match self {
+            Value::Text(_) => str_from("a text"),
+            Value::List(_) => str_from("a list"),
+            Value::Object(_) => str_from("an object"),
+            _ => self.to_text(),
+        }
+    }
+
+    // ---------------------------------------------------------------- writing
+
+    /// JSON in one line, without spaces.
+    fn to_text(&self) -> String {
+        let mut w = writer();
+        w.value(self);
+        w.done()
+    }
+
+    /// JSON for people: a line for each element and member, two spaces in for each level.
+    fn pretty(&self) -> String {
+        let mut w = pretty_writer();
+        w.value(self);
+        w.done()
+    }
+}
+
+/// A text as JSON, with its quotes: for those who write JSON by hand.
+fn quote(s: str) -> String {
+    let mut w = writer();
+    w.text(s);
+    w.done()
+}
+
+// ---------------------------------------------------------------- writing piece by piece
+
+/// Writes JSON without a `Value` for it: `w.object(); w.name("id"); w.int(7); w.end_object();`.
+/// Commas come by themselves.
+struct Writer {
+    out: String,
+    next: i64,                      // what comes before the next element or name: see below
+    depth: i64,
+    pretty: bool,
+}
+
+const NOTHING: i64 = 0;
+const LINE: i64 = 1;                // a new line, if it is JSON for people
+const COMMA: i64 = 2;               // a comma, and then the same
+
+fn writer() -> Writer { Writer { out: str_new(), next: NOTHING, depth: 0, pretty: false } }
+
+/// One that writes a line for each element and member, two spaces in for each level.
+fn pretty_writer() -> Writer { Writer { out: str_new(), next: NOTHING, depth: 0, pretty: true } }
+
+impl Writer {
+    /// What was written.
+    fn done(&self) -> String { self.out }
+
+    /// What was written since the last time. Print that now and then, and a long text is never in
+    /// memory as a whole. Outside of all lists and objects the next value has nothing to do with it.
+    fn take(&mut self) -> String {
+        let out = self.out;
+        self.out = str_new();
+        if self.depth == 0 { self.next = NOTHING; }
+        out
+    }
+
+    fn object(&mut self) { self.open("{", ",{"); }
+
+    fn end_object(&mut self) { self.close("}"); }
+
+    fn list(&mut self) { self.open("[", ",["); }
+
+    fn end_list(&mut self) { self.close("]"); }
+
+    /// The name of a member. Its value comes next.
+    fn name(&mut self, name: str) {
+        self.begin("\"", ",\"");
+        self.characters(name);
+        str_push(self.out, if self.pretty { "\": " } else { "\":" });
+        self.next = NOTHING;
+    }
+
+    fn text(&mut self, s: str) {
+        self.begin("\"", ",\"");
+        self.characters(s);
+        str_push(self.out, "\"");
+    }
+
+    fn int(&mut self, n: i64) {
+        self.begin("", ",");
+        str_push(self.out, int_to_str(n));
+    }
+
+    /// JSON has no word for what is not finite, so that becomes `null`.
+    fn float(&mut self, x: f64) {
+        if x - x != 0.0 {
+            self.null();
+            return;
+        }
+        self.begin("", ",");
+        str_push(self.out, float_shortest(x));
+        // Larger ones have an exponent.
+        if x == floor(x) && abs(x) < 1e16 { str_push(self.out, ".0"); }
+    }
+
+    fn bool(&mut self, b: bool) { if b { self.begin("true", ",true"); } else { self.begin("false", ",false"); } }
+
+    fn null(&mut self) { self.begin("null", ",null"); }
+
+    fn value(&mut self, v: &Value) {
+        match v {
+            Value::Null => self.null(),
+            Value::Bool(b) => self.bool(b),
+            Value::Int(n) => self.int(n),
+            Value::Float(x) => self.float(x),
+            Value::Text(s) => self.text(s),
+            Value::List(items) => {
+                self.list();
+                for i in 0..items.len() { self.value(&items[i]); }
+                self.end_list();
+            }
+            Value::Object(members) => {
+                self.object();
+                for i in 0..members.len() {
+                    self.name(members[i].name);
+                    self.value(&members[i].value);
+                }
+                self.end_object();
+            }
+        }
+    }
+
+    /// Writes how an element or a name begins, or the same with the comma that has to be before it.
+    fn begin(&mut self, start: str, with_comma: str) {
+        if self.pretty && self.next != NOTHING {
+            if self.next == COMMA { str_push(self.out, ","); }
+            self.line();
+            str_push(self.out, start);
+        } else {
+            str_push(self.out, if self.next == COMMA { with_comma } else { start });
+        }
+        self.next = COMMA;
+    }
+
+    fn line(&mut self) {
+        str_push(self.out, "\n");
+        for i in 0..self.depth { str_push(self.out, "  "); }
+    }
+
+    fn open(&mut self, start: str, with_comma: str) {
+        self.begin(start, with_comma);
+        self.depth += 1;
+        self.next = LINE;
+    }
+
+    fn close(&mut self, bracket: str) {
+        self.depth -= 1;
+        if self.pretty && self.next == COMMA { self.line(); }
+        str_push(self.out, bracket);
+        self.next = COMMA;
+    }
+
+    /// What is within the quotes.
+    fn characters(&mut self, s: str) {
+        // Most texts have only ASCII that stands for itself.
+        let mut n = 0;
+        while n < s.len() && s.byte(n) < 0x80 && is_plain(s.byte(n)) { n += 1; }
+        if n == s.len() { str_push(self.out, s); } else { self.escaped(s, n); }
+    }
+
+    /// A text whose first `n` bytes stand for themselves.
+    fn escaped(&mut self, s: str, n: i64) {
+        if s.valid_up_to() < s.len() {
+            self.escaped(repaired(s), 0);
+            return;
+        }
+        let mut from = 0;
+        for i in n..s.len() {
+            let b = s.byte(i);
+            if is_plain(b) { continue; }
+            str_push(self.out, str_slice(s, from, i));
+            from = i + 1;
+            let short = match b { b'"' => "\\\"", b'\\' => "\\\\", b'\n' => "\\n", b'\r' => "\\r", b'\t' => "\\t", 8 => "\\b", 12 => "\\f", _ => "" };
+            str_push(self.out, short);
+            if short == "" {
+                str_push(self.out, if b < 16 { "\\u000" } else { "\\u001" });
+                str_push(self.out, "0123456789abcdef".slice(b as i64 & 15, (b as i64 & 15) + 1));
+            }
+        }
+        str_push(self.out, str_slice(s, from, s.len()));
+    }
+}
+
+/// Whether a byte stands for itself in a text of JSON.
+fn is_plain(b: u8) -> bool { b >= 32 && b != b'"' && b != b'\\' }
+
+/// The text with U+FFFD for each byte that is not UTF-8. Texts from files can have some.
+fn repaired(s: str) -> String {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < s.len() {
+        let n = character_len(s, i);
+        if n == 0 { out.extend(&"�".bytes()); }
+        for k in 0..n { out.push(s.byte(i + k)); }
+        i += max(n, 1);
+    }
+    std::str::from_bytes(&out).unwrap()
+}
+
+/// The length of the character at byte `i`, or 0 when it is not UTF-8.
+fn character_len(s: str, i: i64) -> i64 {
+    let b = s.byte(i);
+    if b < 0x80 { return 1; }
+    let n = if b < 0xC2 { 0 } else if b < 0xE0 { 2 } else if b < 0xF0 { 3 } else if b < 0xF5 { 4 } else { 0 };
+    if n == 0 || i + n > s.len() { return 0; }
+    // Nothing that has a shorter form, no half of a surrogate pair, and nothing after U+10FFFF.
+    let low: u8 = if b == 0xE0 { 0xA0 } else if b == 0xF0 { 0x90 } else { 0x80 };
+    let high: u8 = if b == 0xED { 0x9F } else if b == 0xF4 { 0x8F } else { 0xBF };
+    if s.byte(i + 1) < low || s.byte(i + 1) > high { return 0; }
+    for k in 2..n {
+        if s.byte(i + k) & 0xC0 != 0x80 { return 0; }
+    }
+    n
+}
+
+// ---------------------------------------------------------------- reading
+
+/// Reads one value, with white space around it or not. An error says where it is.
+fn parse(text: str) -> Result<Value, String> {
+    let mut p = start(text);
+    let value = value_at(text, &mut p, 0)?;
+    end_at(text, &mut p)?;
+    Result::Ok(value)
+}
+
+/// Where the reading is, and what is kept on the way.
+struct Place {
+    at: i64,
+    end: i64,                       // of the text, or of what is UTF-8 in it
+    names: Vec<String>,             // see `name_at`
+    after: Vec<i64>,                // for each of them, the one that came after it last time
+    last: i64,                      // the last one
+    file: String,                   // what the text is a piece of, or ""
+    start: i64,                     // where in the file it begins
+    more: bool,                     // whether the file goes on behind the text
+}
+
+fn start(text: str) -> Place {
+    Place { at: 0, end: text.valid_up_to(), names: Vec::new(), after: Vec::new(), last: 0, file: str_new(), start: 0, more: false }
+}
+
+/// The byte at `at`, or 0 at the end. No JSON has a 0 in it.
+fn peek(text: str, p: &Place) -> u8 { if p.at < p.end { text.byte(p.at) } else { 0 } }
+
+/// What is wrong at `at`, and where that is. Lines and characters count from 1.
+fn failed(text: str, p: &Place, what: str) -> String {
+    let mut line = 1;
+    let mut column = 1;
+    if is_cut(p) { return str_new(); }
+    // Nobody counts before there is an error, so what was before this piece is read once more.
+    let mut from = 0;
+    while from < p.start {
+        let piece = file_read(p.file, from, min(PIECE, p.start - from), "");
+        if piece == "" { break; }
+        count(piece, piece.len(), &mut line, &mut column);
+        from += piece.len();
+    }
+    count(text, min(p.at, p.end), &mut line, &mut column);
+    let what = if p.at >= p.end && p.end < text.len() { "this is not UTF-8" } else { what };
+    format("line {}, column {}: {}", [int_to_str(line), int_to_str(column), str_from(what)])
+}
+
+/// How long an escape, `false` and what else is told by its beginning can be, and more.
+const AHEAD: i64 = 64;
+
+/// Whether what is wrong at `at` can be right in a longer piece of the file. Then nobody sees the
+/// error: see `Reader.cut`.
+fn is_cut(p: &Place) -> bool { p.more && p.at + AHEAD > p.end }
+
+/// The error of something that goes on behind the piece.
+fn cut_off<T>(p: &mut Place) -> Result<T, String> {
+    p.at = p.end;
+    Result::Err(str_new())
+}
+
+/// Goes on with the line and the column over the first `n` bytes of a text.
+fn count(text: str, n: i64, line: &mut i64, column: &mut i64) {
+    for i in 0..n {
+        let b = text.byte(i);
+        if b == b'\n' {
+            line += 1;
+            column = 1;
+        } else if b & 0xC0 != 0x80 {
+            column += 1;
+        }
+    }
+}
+
+fn expected(text: str, p: &Place, what: str) -> String {
+    failed(text, p, format(if p.at < p.end { "expected {}" } else { "expected {}, but the text ends" }, [str_from(what)]))
+}
+
+fn space(text: str, p: &mut Place) {
+    let mut i = p.at;
+    while i < p.end && is_space(text.byte(i)) { i += 1; }
+    p.at = i;
+}
+
+fn is_space(b: u8) -> bool { b == b' ' || b == b'\n' || b == b'\t' || b == b'\r' }
+
+fn end_at(text: str, p: &mut Place) -> Result<(), String> {
+    space(text, p);
+    if p.at < text.len() { return Result::Err(failed(text, p, "something follows the value")); }
+    Result::Ok(())
+}
+
+/// The value at `at`, or behind the white space there. `depth` lists and objects are around it.
+fn value_at(text: str, p: &mut Place, depth: i64) -> Result<Value, String> {
+    space(text, p);
+    match peek(text, p) {
+        b'"' => Result::Ok(Value::Text(text_at(text, p)?)),
+        b'{' => object_at(text, p, depth),
+        b'[' => list_at(text, p, depth),
+        b't' => word_at(text, p, "true", Value::Bool(true)),
+        b'f' => word_at(text, p, "false", Value::Bool(false)),
+        b'n' => word_at(text, p, "null", Value::Null),
+        b'-' | b'0' | b'1' | b'2' | b'3' | b'4' | b'5' | b'6' | b'7' | b'8' | b'9' => number_at(text, p),
+        b'\'' => Result::Err(failed(text, p, "a text has to be in double quotes")),
+        _ => Result::Err(expected(text, p, "a value")),
+    }
+}
+
+fn is_word(text: str, p: &Place, word: str) -> bool {
+    if p.at + word.len() > p.end { return false; }
+    for i in 0..word.len() {
+        if text.byte(p.at + i) != word.byte(i) { return false; }
+    }
+    true
+}
+
+fn word_at(text: str, p: &mut Place, word: str, value: Value) -> Result<Value, String> {
+    if !is_word(text, p, word) { return Result::Err(expected(text, p, "a value")); }
+    p.at += word.len();
+    Result::Ok(value)
+}
+
+/// Goes into a list or object, of which `depth` are around it.
+fn enter_at(text: str, p: &mut Place, depth: i64) -> Result<(), String> {
+    if depth >= MAX_DEPTH { return Result::Err(failed(text, p, format("more than {} lists and objects in each other", [int_to_str(MAX_DEPTH)]))); }
+    p.at += 1;
+    space(text, p);
+    Result::Ok(())
+}
+
+/// Whether another element follows the one before `at`. If not, `close` does.
+fn more_at(text: str, p: &mut Place, close: u8) -> Result<bool, String> {
+    space(text, p);
+    let b = peek(text, p);
+    if b == close { return Result::Ok(false); }
+    if b != b',' { return Result::Err(expected(text, p, if close == b']' { "`,` or `]`" } else { "`,` or `}`" })); }
+    p.at += 1;
+    space(text, p);
+    let next = peek(text, p);
+    if next == close { return Result::Err(failed(text, p, "nothing follows the last comma; remove it")); }
+    if next == 0 && p.more { return cut_off(p); }
+    Result::Ok(true)
+}
+
+fn list_at(text: str, p: &mut Place, depth: i64) -> Result<Value, String> {
+    enter_at(text, p, depth)?;
+    let mut items = Vec::new();
+    let mut more = peek(text, p) != b']';
+    while more {
+        items.push(value_at(text, p, depth + 1)?);
+        more = more_at(text, p, b']')?;
+    }
+    p.at += 1;
+    Result::Ok(Value::List(items))
+}
+
+fn object_at(text: str, p: &mut Place, depth: i64) -> Result<Value, String> {
+    enter_at(text, p, depth)?;
+    let mut members = Vec::new();
+    let mut more = peek(text, p) != b'}';
+    while more {
+        let slot = slot_at(text, p);
+        let name = if slot >= 0 { p.names[slot] } else { name_at(text, p)? };
+        members.push(Member { name: name, value: value_at(text, p, depth + 1)? });
+        more = more_at(text, p, b'}')?;
+    }
+    p.at += 1;
+    Result::Ok(Value::Object(if has_doubles(&members) { without_doubles(&members) } else { members }))
+}
+
+/// The number of the name at `at` in `names`, and goes past its colon. -1 for one with an escape, a
+/// space before the colon or a mistake: that is for `name_at`.
+///
+/// The same names come again and again, and mostly in the same order. So 64 of them are kept and
+/// shared, each at a place that some of its bytes decide.
+fn slot_at(text: str, p: &mut Place) -> i64 {
+    if peek(text, p) != b'"' { return -1; }
+    if p.names.len() == 0 {
+        for i in 0..64 {
+            p.names.push(str_new());
+            p.after.push(0);
+        }
+    }
+    let first = p.at + 1;
+    let mut slot = p.after[p.last];
+    let mut end = first + p.names[slot].len();
+    if end + 1 >= p.end || text.byte(end) != b'"' || p.names[slot] != str_slice(text, first, end) {
+        end = plain_until(text, first, p.end);
+        if end + 1 >= p.end || text.byte(end) != b'"' || end == first { return -1; }
+        slot = (end - first + text.byte(first) as i64 * 3 + text.byte((first + end) / 2) as i64 * 5 + text.byte(end - 1) as i64 * 7) & 63;
+        if p.names[slot] != str_slice(text, first, end) { p.names[slot] = str_slice(text, first, end); }
+    }
+    if text.byte(end + 1) != b':' { return -1; }
+    p.after[p.last] = slot;
+    p.last = slot;
+    p.at = end + 2;
+    slot
+}
+
+/// The name of a member, up to its colon.
+fn name_at(text: str, p: &mut Place) -> Result<String, String> {
+    if peek(text, p) != b'"' { return Result::Err(expected(text, p, "a name in double quotes")); }
+    let name = text_at(text, p)?;
+    space(text, p);
+    if peek(text, p) != b':' { return Result::Err(expected(text, p, "`:`")); }
+    p.at += 1;
+    Result::Ok(name)
+}
+
+/// The text at a quote.
+fn text_at(text: str, p: &mut Place) -> Result<String, String> {
+    let first = p.at + 1;
+    let mut i = plain_until(text, first, p.end);
+    if i < p.end && text.byte(i) == b'"' {
+        p.at = i + 1;
+        return Result::Ok(str_slice(text, first, i));
+    }
+    let open = p.at;
+    let mut from = first;
+    let mut out = str_new();
+    while i < p.end {
+        str_push(out, str_slice(text, from, i));
+        p.at = i;
+        let b = text.byte(i);
+        if b == b'"' {
+            p.at = i + 1;
+            return Result::Ok(out);
+        }
+        if b != b'\\' { return Result::Err(failed(text, p, "a line break, tab or control character in a text; write `\\n`, `\\t` or `\\u00..`")); }
+        escape_at(text, p, &mut out)?;
+        from = p.at;
+        i = plain_until(text, from, p.end);
+    }
+    if p.more { return cut_off(p); }
+    p.at = if p.end < text.len() { p.end } else { open };
+    Result::Err(failed(text, p, "this text has no closing quote"))
+}
+
+/// The first byte from `i` on that does not stand for itself in a text, or `end`.
+fn plain_until(text: str, i: i64, end: i64) -> i64 {
+    let mut at = i;
+    while at < end && is_plain(text.byte(at)) { at += 1; }
+    at
+}
+
+fn escape_at(text: str, p: &mut Place, out: &mut String) -> Result<(), String> {
+    let start = p.at;
+    p.at += 1;
+    let plain = match peek(text, p) { b'"' => "\"", b'\\' => "\\", b'/' => "/", b'n' => "\n", b'r' => "\r", b't' => "\t", _ => "" };
+    if plain != "" {
+        p.at += 1;
+        str_push(out, plain);
+        return Result::Ok(());
+    }
+    if peek(text, p) == b'b' || peek(text, p) == b'f' {
+        put_character(out, if peek(text, p) == b'b' { 8 } else { 12 });
+        p.at += 1;
+        return Result::Ok(());
+    }
+    if peek(text, p) != b'u' {
+        p.at = start;
+        return Result::Err(failed(text, p, "unknown escape; a backslash itself is `\\\\`"));
+    }
+    let mut code = hex4_at(text, p)?;
+    if code >= 0xD800 && code < 0xDC00 && is_word(text, p, "\\u") {
+        p.at += 1;
+        let low = hex4_at(text, p)?;
+        // Before anything else than a second half, the first one stays alone.
+        if low >= 0xDC00 && low < 0xE000 { code = 0x10000 + (code - 0xD800) * 1024 + (low - 0xDC00); }
+    }
+    if code >= 0xD800 && code < 0xE000 {
+        p.at = start;
+        return Result::Err(failed(text, p, "half of a surrogate pair"));
+    }
+    put_character(out, code);
+    Result::Ok(())
+}
+
+/// The number after a `u`.
+fn hex4_at(text: str, p: &mut Place) -> Result<i64, String> {
+    p.at += 1;
+    let mut code = 0;
+    for i in 0..4 {
+        let b = peek(text, p);
+        let digit = if b >= b'0' && b <= b'9' { b - b'0' } else if b >= b'a' && b <= b'f' { b - b'a' + 10 } else if b >= b'A' && b <= b'F' { b - b'A' + 10 } else { 16 };
+        if digit > 15 { return Result::Err(expected(text, p, "four hexadecimal digits after `\\u`")); }
+        code = code * 16 + digit;
+        p.at += 1;
+    }
+    Result::Ok(code)
+}
+
+/// Appends a character as UTF-8.
+fn put_character(out: &mut String, code: i64) {
+    let bytes: Buffer<u8> = buffer_filled(4, 0);
+    let mut n = 1;
+    if code < 0x80 {
+        buffer_set(bytes, 0, code as u8);
+    } else {
+        n = if code < 0x800 { 2 } else if code < 0x10000 { 3 } else { 4 };
+        let mut rest = code;
+        for i in 1..n {
+            buffer_set(bytes, n - i, (0x80 | rest & 63) as u8);
+            rest = rest >> 6;
+        }
+        let lead = if n == 2 { 0xC0 } else if n == 3 { 0xE0 } else { 0xF0 };
+        buffer_set(bytes, 0, (lead | rest) as u8);
+    }
+    str_push(out, str_from_bytes(bytes, n));
+}
+
+fn is_digit(b: u8) -> bool { b >= b'0' && b <= b'9' }
+
+fn number_at(text: str, p: &mut Place) -> Result<Value, String> {
+    match short_number(text, p) {
+        Maybe::Yes(n) => Result::Ok(Value::Int(n)),
+        Maybe::No => long_number(text, p),
+    }
+}
+
+/// The whole number at `at`, if it has less than 18 digits, as nearly all have. Everything else is
+/// left where it is.
+fn short_number(text: str, p: &mut Place) -> Maybe<i64> {
+    let below = peek(text, p) == b'-';
+    let first = if below { p.at + 1 } else { p.at };
+    let mut i = first;
+    let mut n = 0;
+    while i < p.end && i < first + 18 && is_digit(text.byte(i)) {
+        n = n * 10 + (text.byte(i) - b'0');
+        i += 1;
+    }
+    if i == first || i == first + 18 || i > first + 1 && text.byte(first) == b'0' { return Maybe::No; }
+    if i < p.end {
+        if text.byte(i) == b'.' || text.byte(i) == b'e' || text.byte(i) == b'E' { return Maybe::No; }
+    } else if p.more {
+        return Maybe::No;
+    }
+    p.at = i;
+    Maybe::Yes(if below { -n } else { n })
+}
+
+fn digits_at(text: str, p: &mut Place) -> Result<(), String> {
+    if !is_digit(peek(text, p)) { return Result::Err(expected(text, p, "a digit")); }
+    while is_digit(peek(text, p)) { p.at += 1; }
+    Result::Ok(())
+}
+
+/// A number with a fraction, an exponent, many digits or a mistake.
+fn long_number(text: str, p: &mut Place) -> Result<Value, String> {
+    let start = p.at;
+    if peek(text, p) == b'-' { p.at += 1; }
+    let first = p.at;
+    digits_at(text, p)?;
+    let mut whole = true;
+    if p.at > first + 1 && text.byte(first) == b'0' {
+        p.at = first;
+        return Result::Err(failed(text, p, "a number cannot begin with a 0"));
+    }
+    if peek(text, p) == b'.' {
+        whole = false;
+        p.at += 1;
+        digits_at(text, p)?;
+    }
+    if peek(text, p) == b'e' || peek(text, p) == b'E' {
+        whole = false;
+        p.at += 1;
+        if peek(text, p) == b'+' || peek(text, p) == b'-' { p.at += 1; }
+        digits_at(text, p)?;
+    }
+    if p.at >= p.end && p.more { return cut_off(p); }
+    // A slice cannot end in front of a byte that is not UTF-8.
+    if p.at >= p.end && p.end < text.len() { return Result::Err(failed(text, p, "")); }
+    let digits = str_slice(text, start, p.at);
+    if whole {
+        if let Maybe::Yes(n) = digits.try_to_int() { return Result::Ok(Value::Int(n)); }
+    }
+    let x = digits.to_float();
+    if x - x != 0.0 {
+        p.at = start;
+        return Result::Err(failed(text, p, "the number is too large"));
+    }
+    Result::Ok(Value::Float(x))
+}
+
+fn has_doubles(members: &Vec<Member>) -> bool {
+    if members.len() > 16 {
+        let mut names = std::set::new();
+        for i in 0..members.len() { names.insert(members[i].name); }
+        return names.len() < members.len();
+    }
+    for i in 1..members.len() {
+        for k in 0..i {
+            if members[i].name == members[k].name { return true; }
+        }
+    }
+    false
+}
+
+/// Of those with one name, the last value stays, at the place of the first.
+fn without_doubles(members: &Vec<Member>) -> Vec<Member> {
+    let mut last = Map::new();
+    for i in 0..members.len() { last.insert(members[i].name, members[i].value); }
+    let mut out = Vec::new();
+    for i in 0..last.len() { out.push(Member { name: last.key_at(i), value: last.value_at(i) }); }
+    out
+}
+
+// ---------------------------------------------------------------- reading piece by piece
+
+/// Reads JSON without a `Value` for it, into structs for example:
+///
+///     r.object()?;
+///     while r.more()? {
+///         match r.name()? {
+///             "id" => { id = r.int()?; }
+///             _ => r.skip()?,
+///         }
+///     }
+struct Reader {
+    text: String,                   // all of it, or a piece of the file
+    place: Place,
+    close: u8,                      // what ends the list or object, or 0 outside of all
+    around: Vec<u8>,                // the same for those that it is in
+    first: bool,                    // whether nothing was read in it yet
+}
+
+/// How much of a file is read at once.
+const PIECE: i64 = 65_000;
+
+fn reader(text: String) -> Reader {
+    let place = start(text);
+    Reader { text: text, place: place, close: 0, around: Vec::new(), first: false }
+}
+
+/// Reads a file, one piece after the other, so that it can have any size.
+fn open(path: str) -> Result<Reader, String> {
+    if !is_file(path) { return Result::Err(format("there is no file `{}`", [str_from(path)])); }
+    let mut r = reader(file_read(path, 0, PIECE, ""));
+    r.place.file = str_from(path);
+    r.place.more = true;
+    Result::Ok(r)
+}
+
+impl Reader {
+    /// Goes into an object. `more` says whether it has another member, and `name` reads its name.
+    fn object(&mut self) -> Result<(), String> { self.enter(b'{', b'}', "an object") }
+
+    /// Goes into a list. `more` says whether it has another element.
+    fn list(&mut self) -> Result<(), String> { self.enter(b'[', b']', "a list") }
+
+    fn enter(&mut self, open: u8, close: u8, what: str) -> Result<(), String> {
+        let first = self.place.at;
+        space(self.text, &mut self.place);
+        let found = peek(self.text, &self.place) == open;
+        if !found || self.around.len() >= MAX_DEPTH {
+            if self.cut(first) { return self.enter(open, close, what); }
+            if !found { return Result::Err(expected(self.text, &self.place, what)); }
+            return enter_at(self.text, &mut self.place, MAX_DEPTH);
+        }
+        self.place.at += 1;
+        self.around.push(self.close);
+        self.close = close;
+        self.first = true;
+        Result::Ok(())
+    }
+
+    /// Whether another member or element follows. After the last one it goes out of the object or
+    /// list. Outside of all it says whether another value follows, as on the next line of a log.
+    fn more(&mut self) -> Result<bool, String> {
+        if self.close == 0 {
+            space(self.text, &mut self.place);
+            while self.cut(self.place.at) { space(self.text, &mut self.place); }
+            return Result::Ok(self.place.at < self.text.len());
+        }
+        let first = self.place.at;
+        space(self.text, &mut self.place);
+        let b = peek(self.text, &self.place);
+        if b == self.close {
+            self.place.at += 1;
+            self.close = self.around.pop();
+            self.first = false;
+            return Result::Ok(false);
+        }
+        if self.first && b != 0 {
+            self.first = false;
+            return Result::Ok(true);
+        }
+        if !self.first && b == b',' {
+            self.place.at += 1;
+            space(self.text, &mut self.place);
+            let next = peek(self.text, &self.place);
+            if next != self.close && next != 0 { return Result::Ok(true); }
+        }
+        self.place.at = first;
+        self.seldom_more()
+    }
+
+    /// The same after a mistake, or where the text ends.
+    fn seldom_more(&mut self) -> Result<bool, String> {
+        let first = self.place.at;
+        if self.first {
+            self.place.at = self.place.end;
+            if self.cut(first) { return self.more(); }
+            self.first = false;
+            return Result::Ok(true);
+        }
+        let found = more_at(self.text, &mut self.place, self.close);
+        if found.is_err() && self.cut(first) { return self.more(); }
+        found
+    }
+
+    /// Whether there was an error only because the piece ends where it does. Then there is more of
+    /// the file now, to read what begins at `first` once more.
+    fn cut(&mut self, first: i64) -> bool {
+        if !is_cut(&self.place) { return false; }
+        self.place.at = first;
+        self.read_on();
+        true
+    }
+
+    /// Reads the next piece of the file, and drops what is before `at`.
+    fn read_on(&mut self) {
+        // Nobody gets past a byte that is not UTF-8.
+        if self.place.end < self.text.len() {
+            self.place.more = false;
+            return;
+        }
+        let rest = self.text.slice(self.place.at, self.text.len());
+        self.text = str_new();
+        self.place.start += self.place.at;
+        self.place.at = 0;
+        // With something that is longer than a piece the next one is as long as that.
+        let piece = file_read(self.place.file, self.place.start + rest.len(), max(PIECE, rest.len()), "");
+        self.place.more = piece != "";
+        self.text = str_concat(rest, piece);
+        self.place.end = self.text.valid_up_to();
+    }
+
+    /// The name of a member. Its value comes next.
+    fn name(&mut self) -> Result<String, String> {
+        space(self.text, &mut self.place);
+        let slot = slot_at(self.text, &mut self.place);
+        if slot >= 0 { return Result::Ok(self.place.names[slot]); }
+        self.seldom_name()
+    }
+
+    fn seldom_name(&mut self) -> Result<String, String> {
+        let first = self.place.at;
+        let found = name_at(self.text, &mut self.place);
+        if found.is_err() && self.cut(first) { return self.name(); }
+        found
+    }
+
+    fn text(&mut self) -> Result<String, String> {
+        space(self.text, &mut self.place);
+        if peek(self.text, &self.place) == b'"' {
+            let first = self.place.at + 1;
+            let end = plain_until(self.text, first, self.place.end);
+            if end < self.place.end && self.text.byte(end) == b'"' {
+                self.place.at = end + 1;
+                return Result::Ok(str_slice(self.text, first, end));
+            }
+        }
+        self.seldom_text()
+    }
+
+    fn seldom_text(&mut self) -> Result<String, String> {
+        let first = self.place.at;
+        if peek(self.text, &self.place) != b'"' {
+            if self.cut(first) { return self.text(); }
+            return Result::Err(expected(self.text, &self.place, "a text"));
+        }
+        let found = text_at(self.text, &mut self.place);
+        if found.is_err() && self.cut(first) { return self.text(); }
+        found
+    }
+
+    /// Also for `3.0` and `1e3`, up to 2^53.
+    fn int(&mut self) -> Result<i64, String> {
+        space(self.text, &mut self.place);
+        if let Maybe::Yes(n) = short_number(self.text, &mut self.place) { return Result::Ok(n); }
+        let first = self.place.start + self.place.at;
+        match self.number("a whole number")?.as_int() {
+            Maybe::Yes(n) => Result::Ok(n),
+            Maybe::No => {
+                self.place.at = first - self.place.start;
+                space(self.text, &mut self.place);
+                while self.cut(self.place.at) {}
+                Result::Err(expected(self.text, &self.place, "a whole number"))
+            }
+        }
+    }
+
+    fn float(&mut self) -> Result<f64, String> { Result::Ok(self.number("a number")?.as_float().unwrap()) }
+
+    fn number(&mut self, what: str) -> Result<Value, String> {
+        let first = self.place.at;
+        space(self.text, &mut self.place);
+        let b = peek(self.text, &self.place);
+        if b != b'-' && !is_digit(b) {
+            if self.cut(first) { return self.number(what); }
+            return Result::Err(expected(self.text, &self.place, what));
+        }
+        let found = number_at(self.text, &mut self.place);
+        if found.is_err() && self.cut(first) { return self.number(what); }
+        found
+    }
+
+    fn bool(&mut self) -> Result<bool, String> {
+        let first = self.place.at;
+        space(self.text, &mut self.place);
+        let yes = is_word(self.text, &self.place, "true");
+        if !yes && !is_word(self.text, &self.place, "false") {
+            if self.cut(first) { return self.bool(); }
+            return Result::Err(expected(self.text, &self.place, "`true` or `false`"));
+        }
+        self.place.at += if yes { 4 } else { 5 };
+        Result::Ok(yes)
+    }
+
+    /// Whether `null` comes next. Then it is read.
+    fn null(&mut self) -> bool {
+        let first = self.place.at;
+        space(self.text, &mut self.place);
+        let yes = is_word(self.text, &self.place, "null");
+        if yes { self.place.at += 4; } else if self.cut(first) { return self.null(); }
+        yes
+    }
+
+    /// Whatever comes next.
+    fn value(&mut self) -> Result<Value, String> {
+        let first = self.place.at;
+        let depth = self.around.len();
+        let found = value_at(self.text, &mut self.place, depth);
+        if found.is_err() && self.cut(first) { return self.value(); }
+        found
+    }
+
+    /// Goes past what comes next.
+    fn skip(&mut self) -> Result<(), String> {
+        space(self.text, &mut self.place);
+        match peek(self.text, &self.place) {
+            b'{' => {
+                self.object()?;
+                while self.more()? {
+                    self.name()?;
+                    self.skip()?;
+                }
+            }
+            b'[' => {
+                self.list()?;
+                while self.more()? { self.skip()?; }
+            }
+            0 => {
+                if self.cut(self.place.at) { return self.skip(); }
+                self.value()?;
+            }
+            _ => { self.value()?; }
+        }
+        Result::Ok(())
+    }
+
+    /// An error if something follows.
+    fn end(&mut self) -> Result<(), String> {
+        let found = end_at(self.text, &mut self.place);
+        if self.cut(self.place.at) { return self.end(); }
+        found
+    }
+}
