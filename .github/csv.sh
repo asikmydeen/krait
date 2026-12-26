@@ -16,7 +16,7 @@ s = importlib.util.spec_from_file_location("bench", "benchmarks/packages/bench.p
 m.rows(pathlib.Path("/tmp/w/data.csv"), 1_000_000)
 P
 python3 .github/shapes.py /tmp/w 300000
-gh release download v0.2.2 -R asikmydeen/krait -D /tmp/w/krait022 -p '*x86_64*linux*' && ls /tmp/w/krait022 && (cd /tmp/w/krait022 && tar xf *.tar.gz)
+gh release download v0.2.2 -R asikmydeen/krait -D /tmp/w/krait022 -p 'krait-linux-x86_64.tar.gz' && ls /tmp/w/krait022 && (cd /tmp/w/krait022 && tar xf *.tar.gz)
 old=$(find /tmp/w/krait022 -type f -name krait | head -1); $old --version
 for p in csv_fields csv_filter; do
     target/release/krait build /tmp/w/new-src/$p.kr -o /tmp/w/$p
