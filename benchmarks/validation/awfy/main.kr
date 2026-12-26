@@ -1,0 +1,14 @@
+mod std;
+mod sieve;
+mod mandelbrot;
+
+fn main() {
+    if arg(1) == "sieve" {
+        assert(arg(2).to_int() > 0, "expected a positive iteration count");
+        for i in 0..arg(2).to_int() { assert(sieve::sieve() == 669, "sieve"); }
+    } else {
+        assert(arg(1) == "mandelbrot", "unknown workload");
+        let size = arg(2).to_int();
+        assert(mandelbrot::mandelbrot(size) == arg(3).to_int(), "mandelbrot");
+    }
+}

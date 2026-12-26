@@ -1,0 +1,108 @@
+{
+  "count": 1048576,
+  "checksum_each": 134742016,
+  "rounds": 5,
+  "clock": "Rust std::time::Instant::elapsed().as_nanos() through a scalar extern rust function",
+  "minimum_adjacent_clock_delta_ns": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "work": "sum of (x + 1), x[i] = i mod 256; 1 scalar call per element or 1 batch call",
+  "krait_local_ns": [
+    304583,
+    406250,
+    325333,
+    406375,
+    319625
+  ],
+  "median_krait_local_ns": 325333,
+  "median_ns": {
+    "python": {
+      "scalar_ns": 123625584,
+      "batch_ns": 3706375
+    },
+    "javascript": {
+      "scalar_ns": 94311208,
+      "batch_ns": 6271042
+    },
+    "rust": {
+      "scalar_ns": 797458,
+      "batch_ns": 100459
+    }
+  },
+  "samples": [
+    {
+      "python": {
+        "scalar_ns": 121317166,
+        "batch_ns": 3373209
+      },
+      "javascript": {
+        "scalar_ns": 96717500,
+        "batch_ns": 7334916
+      },
+      "rust": {
+        "scalar_ns": 766750,
+        "batch_ns": 96709
+      }
+    },
+    {
+      "python": {
+        "scalar_ns": 127612250,
+        "batch_ns": 3621250
+      },
+      "javascript": {
+        "scalar_ns": 105023375,
+        "batch_ns": 6841667
+      },
+      "rust": {
+        "scalar_ns": 872958,
+        "batch_ns": 128708
+      }
+    },
+    {
+      "python": {
+        "scalar_ns": 127345333,
+        "batch_ns": 3778959
+      },
+      "javascript": {
+        "scalar_ns": 94311208,
+        "batch_ns": 6271042
+      },
+      "rust": {
+        "scalar_ns": 843875,
+        "batch_ns": 104333
+      }
+    },
+    {
+      "python": {
+        "scalar_ns": 121410584,
+        "batch_ns": 3706375
+      },
+      "javascript": {
+        "scalar_ns": 90538583,
+        "batch_ns": 6106750
+      },
+      "rust": {
+        "scalar_ns": 797458,
+        "batch_ns": 99500
+      }
+    },
+    {
+      "python": {
+        "scalar_ns": 123625584,
+        "batch_ns": 3771000
+      },
+      "javascript": {
+        "scalar_ns": 89078000,
+        "batch_ns": 6098083
+      },
+      "rust": {
+        "scalar_ns": 790208,
+        "batch_ns": 100459
+      }
+    }
+  ]
+}

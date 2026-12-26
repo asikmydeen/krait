@@ -1,0 +1,4 @@
+normal old code 0 new code 0 first message:
+stderr old code 0 new code 1 first message: FAIL (sanitizer thread): tests/library/crew.kr (exit 0)
+extra old code 0 new code 1 first message: FAIL (sanitizer thread): tests/library/crew.kr (exit 0)
+status old code 42 new code 1 first message: FAIL (sanitizer thread): tests/library/crew.kr (exit 42)

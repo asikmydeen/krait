@@ -1,0 +1,19 @@
+{
+  "toolchain": {
+    "krait": "krait 0.2.3",
+    "python": "3.12.14 15.0.0",
+    "node": "{\"node\":\"24.22.2\",\"napi\":\"10\",\"icu\":\"78.3\"}",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)"
+  },
+  "unicode": {
+    "rows": 19074,
+    "comparisons_per_ecosystem": 381480,
+    "ecosystems": 3,
+    "comparisons": 1144440,
+    "mismatches": 0
+  },
+  "node_api": {
+    "operations": 3,
+    "mismatches": 0
+  }
+}

@@ -1,0 +1,13 @@
+# Published fixtures across Krait's native boundaries
+
+Run this from a Linux or macOS host with a C compiler, Cargo, rustc, npm, Node with matching development headers, CPython with a shared library and the release Krait binary. The recorded run used macOS arm64, Python 3.12.14 (Unicode 15.0.0), Node 24.22.2 (Node-API 10 and ICU 78.3) and rustc 1.98.1. Only macOS arm64 was exercised. Each run creates a fresh temporary project and fetches public fixtures, verifying their SHA-256 digests. It pins unicode-normalization 0.1.26 and replays the measured Cargo dependency lock. Use the Python and Node versions from the recorded run for comparable results. An older runtime can normalize a character differently because its Unicode database predates the corpus.
+
+```sh
+python3.12 run.py --krait /absolute/path/to/target/release/krait
+```
+
+For Unicode conformance rule 1, Krait reads all 19,074 listed records and calls four forms of normalization with each of the five input columns. It compares the returned Krait string from each runtime against the specified output column. There were 381,480 expectations per runtime and 1,144,440 total. This demonstrates exact UTF-8 argument and return transport through three native interfaces on this corpus. It also tests the normalizers supplied by the three ecosystems. Rule 2 covering unlisted Unicode scalar values, invalid UTF-8 and arbitrary C ABI types are outside this run. CPython's test suite and the Rust Unicode crate also consume the Unicode Consortium's normalization data. [Corpus](https://www.unicode.org/Public/15.0.0/ucd/NormalizationTest.txt) · [CPython test](https://github.com/python/cpython/blob/v3.12.14/Lib/test/test_unicodedata.py#L373-L420) · [Rust corpus generation](https://github.com/unicode-rs/unicode-normalization/blob/v0.1.26/scripts/unicode.py)
+
+For Node-API, the driver compiles the original Node test addon and installs it via Krait's npm installer. Krait invokes Multiply with read-only byte and mutable double vectors, checks results including negative zero, and reads an external C-created Int8Array back into a Krait vector. Three operations from two upstream methods passed. This subset tests a native addon and fixed numeric vectors. It covers neither all typed-array variants nor the complete Node-API or Test262 suites. [Upstream test oracle](https://github.com/nodejs/node/blob/v24.22.2/test/js-native-api/test_typedarray/test.js#L8-L40) · [Native fixture](https://github.com/nodejs/node/blob/v24.22.2/test/js-native-api/test_typedarray/test_typedarray.c)
+
+The runner exits nonzero on a mismatched fixture hash, failed build or install, comparator mismatch, timeout, or unexpected result count. Timing is outside its scope.

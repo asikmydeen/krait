@@ -1,0 +1,8 @@
+41773 blocks
+COUNTER_SMOKE Linux 6.1.0-50-amd64 x86_64 unknown
+before=76 allocated=4172 freed=76 delta=4096
+COUNTER_SMOKE_ASAN_EXIT=0
+before=96 allocated=4192 freed=96 delta=4096
+COUNTER_SMOKE_TSAN_EXIT=0
+COUNTER_SMOKE_SHUTDOWN
+[    3.231906] reboot: Power down

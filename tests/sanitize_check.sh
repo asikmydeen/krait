@@ -79,23 +79,38 @@ for f in tests/pass/task_threads.kr tests/native/python_threads.kr tests/native/
     fi
 done
 # Libraries: calls that fail give their memory back, also while threads use it.
+library_compiler="$PWD/$BIN"
 for l in retain crew guest; do
     [ "$l" = guest ] && [ "$PYTHON_OK" -eq 0 ] && continue
-    "$BIN" build "tests/library/$l.kr" --lib --emit-c "$OUT_DIR/$l.c" -o "$OUT_DIR/$l.lib" >/dev/null 2>&1
-    header=$(find "$OUT_DIR" -name "$l.h" | head -1)
+    # Compile using the basename recorded in the expected diagnostics.
+    if ! (cp "tests/library/$l.kr" "$OUT_DIR/$l.kr" && cd "$OUT_DIR" && "$library_compiler" build "$l.kr" --lib --emit-c "$l.c") >"$OUT_DIR/log" 2>&1; then
+        total=$((total + 1))
+        fail=$((fail + 1))
+        echo "FAIL (library build): tests/library/$l.kr"
+        head -20 "$OUT_DIR/log" | sed 's/^/    /'
+        continue
+    fi
     kinds="address,undefined"
     # ThreadSanitizer keeps what longjmp skips, and has no room for all of retain's calls.
     [ "$l" = retain ] || kinds="$kinds thread"
     for kind in $kinds; do
         total=$((total + 1))
-        if ! ${CC:-cc} -w -g -O1 -fsanitize="$kind" -I "$(dirname "${header:-.}")" -Itests/library "$OUT_DIR/$l.c" "tests/library/${l}_host.c" \
-            -o "$OUT_DIR/host" -lpthread -lm >"$OUT_DIR/log" 2>&1 ||
-            ! ASAN_OPTIONS=detect_leaks=0 "$OUT_DIR/host" >"$OUT_DIR/log" 2>&1 || ! grep -q "^wrong: 0" "$OUT_DIR/log"; then
-            echo "FAIL (sanitizer $kind): tests/library/$l.kr"
+        if ! ${CC:-cc} -w -g -O1 -fsanitize="$kind" -DKRAIT_SANITIZER_ALLOCATOR -I "$OUT_DIR" -Itests/library "$OUT_DIR/$l.c" "tests/library/${l}_host.c" \
+            -o "$OUT_DIR/host" -lpthread -lm >"$OUT_DIR/log" 2>&1; then
+            echo "FAIL (build $kind): tests/library/$l.kr"
             head -20 "$OUT_DIR/log" | sed 's/^/    /'
+            fail=$((fail + 1))
+            continue
+        fi
+        ASAN_OPTIONS=detect_leaks=0 "$OUT_DIR/host" >"$OUT_DIR/stdout" 2>"$OUT_DIR/stderr"
+        status=$?
+        if [ "$status" -ne 0 ] || [ -s "$OUT_DIR/stderr" ] || ! cmp -s "tests/library/${l}_c.out" "$OUT_DIR/stdout"; then
+            echo "FAIL (sanitizer $kind): tests/library/$l.kr (exit $status)"
+            head -20 "$OUT_DIR/stderr" | sed 's/^/    /'
+            diff -u "tests/library/${l}_c.out" "$OUT_DIR/stdout" | head -30
             fail=$((fail + 1))
         fi
     done
 done
-echo "$((total - fail))/$total programs clean under ASan+UBSan"
+echo "$((total - fail))/$total sanitizer configurations passed"
 [ "$fail" -eq 0 ]

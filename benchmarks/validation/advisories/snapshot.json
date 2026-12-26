@@ -1,0 +1,17 @@
+{
+  "npm": {
+    "sha256": "c44e1ec7686ed2c88cc6c08d39c0d020cb62a4764db3794ab467ea10ec987ab7",
+    "generation": "1798313635858295",
+    "last_modified": "Sat, 26 Dec 2026 19:33:55 GMT"
+  },
+  "PyPI": {
+    "sha256": "0212245e118a08847b30ee2168c62e7014665881f66b1af56f5827533dd4203e",
+    "generation": "1798327146130702",
+    "last_modified": "Sat, 26 Dec 2026 23:19:06 GMT"
+  },
+  "crates.io": {
+    "sha256": "29c7227de3a137f46ff7c30c778e337ee50fa648abc3b7a6952ee7f1b9f7d831",
+    "generation": "1798115615530018",
+    "last_modified": "Thu, 24 Dec 2026 12:33:35 GMT"
+  }
+}

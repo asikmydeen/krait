@@ -1,0 +1,56 @@
+{
+  "baseline_commit": "cf101a7c7728c897df436581ae5634a72eee7a2b",
+  "platform": "macOS 27.3 arm64",
+  "wheel": "krait_py_sample 1.0 (synthetic local wheel from tests/pypi_packages.py)",
+  "observed": {
+    "brew-path_none-override": {
+      "installed_with": "3.15.3",
+      "wheel_called_from_venv": 42,
+      "app_exit": 0,
+      "embedded_venv_site": true,
+      "app_result": "42"
+    },
+    "brew-path_brew-override": {
+      "installed_with": "3.15.3",
+      "wheel_called_from_venv": 42,
+      "app_exit": 2,
+      "embedded_venv_site": false,
+      "app_result": "ModuleNotFoundError: krait_py_sample"
+    },
+    "brew-path_mise-override": {
+      "installed_with": "3.15.3",
+      "wheel_called_from_venv": 42,
+      "app_exit": 2,
+      "embedded_venv_site": false,
+      "app_result": "ModuleNotFoundError: krait_py_sample"
+    },
+    "mise-path_none-override": {
+      "installed_with": "3.12.14",
+      "wheel_called_from_venv": 42,
+      "app_exit": 0,
+      "embedded_venv_site": true,
+      "app_result": "42"
+    },
+    "mise-path_mise-override": {
+      "installed_with": "3.12.14",
+      "wheel_called_from_venv": 42,
+      "app_exit": 2,
+      "embedded_venv_site": false,
+      "app_result": "ModuleNotFoundError: krait_py_sample"
+    },
+    "mise-path_brew-override": {
+      "installed_with": "3.12.14",
+      "wheel_called_from_venv": 42,
+      "app_exit": 2,
+      "embedded_venv_site": false,
+      "app_result": "ModuleNotFoundError: krait_py_sample"
+    }
+  },
+  "test_replay": "python3 compare.py /path/to/checkout; the driver uses absolute local interpreter paths defined near the top. Run it from a fresh directory to start each test without a project venv.",
+  "patched_tests": [
+    "Targeted new fixture first failed on cf101a7 because install rejected a PATH containing only the explicitly named interpreter.",
+    "PyPI fixture passes with fixed compiler, PATH selecting 3.12.14 and KRAIT_PYTHON 3.15.3, and passes with those versions reversed.",
+    "Unpatched stock fixture also passes with PATH selecting 3.15.3 and KRAIT_PYTHON unset."
+  ],
+  "notes": "A KRAIT_PYTHON override pointing to a standalone interpreter selects its own package environment at build time; the deliberate project-venv skip is independent of the installer fix."
+}

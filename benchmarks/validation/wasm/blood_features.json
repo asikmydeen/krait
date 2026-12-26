@@ -1,0 +1,291 @@
+{
+  "main": {
+    "capabilities": {
+      "positionEncoding": null,
+      "documentSymbolProvider": null,
+      "foldingRangeProvider": null,
+      "workspaceSymbolProvider": null
+    },
+    "test_verdicts": {
+      "fresh": [
+        {
+          "test": "test_caller",
+          "status": "ok"
+        },
+        {
+          "test": "test_independent",
+          "status": "ok"
+        },
+        {
+          "tests": 2,
+          "failed": 0
+        }
+      ],
+      "unchanged": [
+        {
+          "test": "test_caller",
+          "status": "ok"
+        },
+        {
+          "test": "test_independent",
+          "status": "ok"
+        },
+        {
+          "tests": 2,
+          "failed": 0
+        }
+      ],
+      "changed": [
+        {
+          "test": "test_caller",
+          "status": "failed",
+          "message": "test_caller: assertion failed: caller",
+          "code": "E_RUNTIME_CONTRACT",
+          "file": "suite.kr",
+          "line": 3,
+          "col": 26
+        },
+        {
+          "test": "test_independent",
+          "status": "ok"
+        },
+        {
+          "tests": 2,
+          "failed": 1
+        }
+      ],
+      "restored": [
+        {
+          "test": "test_caller",
+          "status": "ok"
+        },
+        {
+          "test": "test_independent",
+          "status": "ok"
+        },
+        {
+          "tests": 2,
+          "failed": 0
+        }
+      ]
+    },
+    "list": {
+      "accepted": false
+    },
+    "filter": {
+      "accepted": false
+    },
+    "timings": {
+      "accepted": false
+    },
+    "model_i64_native": {
+      "matches_golden": false
+    },
+    "model_i64_interp": {
+      "matches_golden": false
+    },
+    "testing_i64_native": {
+      "matches_golden": false
+    },
+    "testing_i64_interp": {
+      "matches_golden": false
+    }
+  },
+  "ports": {
+    "capabilities": {
+      "positionEncoding": "utf-16",
+      "documentSymbolProvider": true,
+      "foldingRangeProvider": true,
+      "workspaceSymbolProvider": null
+    },
+    "test_verdicts": {
+      "fresh": [
+        {
+          "test": "test_caller",
+          "status": "ok"
+        },
+        {
+          "test": "test_independent",
+          "status": "ok"
+        },
+        {
+          "tests": 2,
+          "failed": 0
+        }
+      ],
+      "unchanged": [
+        {
+          "test": "test_caller",
+          "status": "ok"
+        },
+        {
+          "test": "test_independent",
+          "status": "ok"
+        },
+        {
+          "tests": 2,
+          "failed": 0
+        }
+      ],
+      "changed": [
+        {
+          "test": "test_caller",
+          "status": "failed",
+          "message": "test_caller: assertion failed: caller",
+          "code": "E_RUNTIME_CONTRACT",
+          "file": "suite.kr",
+          "line": 3,
+          "col": 26
+        },
+        {
+          "test": "test_independent",
+          "status": "ok"
+        },
+        {
+          "tests": 2,
+          "failed": 1
+        }
+      ],
+      "restored": [
+        {
+          "test": "test_caller",
+          "status": "ok"
+        },
+        {
+          "test": "test_independent",
+          "status": "ok"
+        },
+        {
+          "tests": 2,
+          "failed": 0
+        }
+      ]
+    },
+    "list": {
+      "accepted": true
+    },
+    "filter": {
+      "accepted": true
+    },
+    "timings": {
+      "accepted": true
+    },
+    "model_i64_native": {
+      "matches_golden": true
+    },
+    "model_i64_interp": {
+      "matches_golden": true
+    },
+    "testing_i64_native": {
+      "matches_golden": true
+    },
+    "testing_i64_interp": {
+      "matches_golden": true
+    }
+  },
+  "blood": {
+    "capabilities": {
+      "positionEncoding": "utf-16",
+      "documentSymbolProvider": true,
+      "foldingRangeProvider": true,
+      "workspaceSymbolProvider": true
+    },
+    "list": {
+      "listed": 4,
+      "picked": 4,
+      "executed": 0,
+      "passed": 0,
+      "failed": 0,
+      "refused": 0,
+      "cached": 0
+    },
+    "time": {
+      "listed": 0,
+      "picked": 1,
+      "executed": 1,
+      "passed": 1,
+      "failed": 0,
+      "refused": 0,
+      "cached": 0
+    },
+    "storage": {
+      "listed": 0,
+      "picked": 1,
+      "executed": 1,
+      "passed": 1,
+      "failed": 0,
+      "refused": 0,
+      "cached": 0
+    },
+    "scheduling": {
+      "listed": 0,
+      "picked": 1,
+      "executed": 1,
+      "passed": 1,
+      "failed": 0,
+      "refused": 0,
+      "cached": 0
+    },
+    "property": {
+      "listed": 0,
+      "picked": 1,
+      "executed": 1,
+      "passed": 0,
+      "failed": 1,
+      "refused": 0,
+      "cached": 0
+    },
+    "replay": {
+      "listed": 0,
+      "picked": 1,
+      "executed": 1,
+      "passed": 0,
+      "failed": 1,
+      "refused": 0,
+      "cached": 0
+    },
+    "witness": {
+      "original": "bt1_14_study.property_0_535",
+      "reduced": "bt1_14_study.property_0_1",
+      "replay_diagnostic": "assertion_failed: 0 < 1"
+    },
+    "test_verdicts": {
+      "fresh": {
+        "listed": 0,
+        "picked": 2,
+        "executed": 2,
+        "passed": 2,
+        "failed": 0,
+        "refused": 0,
+        "cached": 0
+      },
+      "unchanged": {
+        "listed": 0,
+        "picked": 2,
+        "executed": 0,
+        "passed": 2,
+        "failed": 0,
+        "refused": 0,
+        "cached": 2
+      },
+      "changed": {
+        "listed": 0,
+        "picked": 2,
+        "executed": 1,
+        "passed": 1,
+        "failed": 1,
+        "refused": 0,
+        "cached": 1
+      },
+      "restored": {
+        "listed": 0,
+        "picked": 2,
+        "executed": 0,
+        "passed": 2,
+        "failed": 0,
+        "refused": 0,
+        "cached": 2
+      }
+    }
+  }
+}

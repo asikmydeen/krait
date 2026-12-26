@@ -1,0 +1,227 @@
+{
+  "toolchain": {
+    "system": "macOS-27.3-arm64-arm-64bit",
+    "python": "Python 3.12.14",
+    "node": "v24.22.2",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "cc": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+    "krait": "krait 0.2.3",
+    "commit": "cf101a7c7728c897df436581ae5634a72eee7a2b",
+    "cpu": "Apple M5 Pro"
+  },
+  "rounds": 3,
+  "statistic": "per fresh process minimum of five rounds in ns/op (last transport rows labeled per element); rounded by upstream fixture",
+  "process_seconds": {
+    "python": [
+      1.573,
+      1.606,
+      1.203
+    ],
+    "javascript": [
+      75.051,
+      89.62,
+      69.571
+    ],
+    "rust": [
+      12.671,
+      12.627,
+      12.523
+    ]
+  },
+  "raw": {
+    "python": {
+      "Python function (i64, i64) -> i64": [
+        53.0,
+        62.0,
+        50.0
+      ],
+      "Python function (str) -> i64": [
+        48.0,
+        56.0,
+        47.0
+      ],
+      "Python function (struct) -> struct": [
+        76.0,
+        84.0,
+        68.0
+      ],
+      "Python method, result dropped": [
+        48.0,
+        59.0,
+        45.0
+      ],
+      "Python attribute to i64": [
+        15.0,
+        20.0,
+        14.0
+      ],
+      "Python a + b": [
+        14.0,
+        19.0,
+        13.0
+      ],
+      "Python calls a closure of Krait": [
+        23.0,
+        30.0,
+        21.0
+      ],
+      "list of 1,000,000 f64, per element": [
+        12.0,
+        15.0,
+        9.0
+      ]
+    },
+    "javascript": {
+      "JavaScript function (i64, i64) -> i64": [
+        89.0,
+        91.0,
+        85.0
+      ],
+      "JavaScript function (str) -> i64": [
+        97.0,
+        102.0,
+        89.0
+      ],
+      "JavaScript function (struct) -> struct": [
+        372.0,
+        400.0,
+        324.0
+      ],
+      "JavaScript method, result dropped": [
+        92.0,
+        111.0,
+        83.0
+      ],
+      "JavaScript property to i64": [
+        88.0,
+        97.0,
+        81.0
+      ],
+      "JavaScript a + b": [
+        93.0,
+        95.0,
+        85.0
+      ],
+      "JavaScript calls a closure of Krait": [
+        93.0,
+        94.0,
+        85.0
+      ],
+      "Float64Array of 10 f64, lent": [
+        428.0,
+        472.0,
+        376.0
+      ],
+      "Float64Array of 1000 f64, lent": [
+        420.0,
+        568.0,
+        380.0
+      ],
+      "Float64Array of 1000000 f64, lent": [
+        43184.0,
+        56164.0,
+        45564.0
+      ],
+      "array of 1,000,000 f64, per element": [
+        14.0,
+        17.0,
+        14.0
+      ]
+    },
+    "rust": {
+      "Rust function (i64, i64) -> i64": [
+        0.6,
+        0.7,
+        1.0
+      ],
+      "Rust function (str) -> i64": [
+        5.1,
+        5.9,
+        6.0
+      ],
+      "Rust function (i64) -> String": [
+        17.5,
+        24.5,
+        18.8
+      ],
+      "Rust function (struct) -> struct": [
+        5.2,
+        5.4,
+        5.1
+      ],
+      "Rust function (i64) -> Maybe<i64>": [
+        0.6,
+        0.6,
+        0.5
+      ],
+      "Rust function (i64) -> Result<i64, String>": [
+        0.8,
+        0.9,
+        0.8
+      ],
+      "Rust method": [
+        2.2,
+        2.6,
+        2.2
+      ],
+      "Rust calls a closure of Krait": [
+        0.9,
+        0.9,
+        0.8
+      ],
+      "Rust future that is ready": [
+        34.4,
+        21.9,
+        22.3
+      ],
+      "lend a Vec<f64> with 1,000,000 numbers": [
+        2.4,
+        2.0,
+        1.9
+      ],
+      "Vec<String> of 1,000,000 from Rust, per element": [
+        25.0,
+        24.0,
+        21.0
+      ]
+    }
+  },
+  "median_ns": {
+    "python": {
+      "Python function (i64, i64) -> i64": 53.0,
+      "Python function (str) -> i64": 48.0,
+      "Python function (struct) -> struct": 76.0,
+      "Python method, result dropped": 48.0,
+      "Python attribute to i64": 15.0,
+      "Python a + b": 14.0,
+      "Python calls a closure of Krait": 23.0,
+      "list of 1,000,000 f64, per element": 12.0
+    },
+    "javascript": {
+      "JavaScript function (i64, i64) -> i64": 89.0,
+      "JavaScript function (str) -> i64": 97.0,
+      "JavaScript function (struct) -> struct": 372.0,
+      "JavaScript method, result dropped": 92.0,
+      "JavaScript property to i64": 88.0,
+      "JavaScript a + b": 93.0,
+      "JavaScript calls a closure of Krait": 93.0,
+      "Float64Array of 10 f64, lent": 428.0,
+      "Float64Array of 1000 f64, lent": 420.0,
+      "Float64Array of 1000000 f64, lent": 45564.0,
+      "array of 1,000,000 f64, per element": 14.0
+    },
+    "rust": {
+      "Rust function (i64, i64) -> i64": 0.7,
+      "Rust function (str) -> i64": 5.9,
+      "Rust function (i64) -> String": 18.8,
+      "Rust function (struct) -> struct": 5.2,
+      "Rust function (i64) -> Maybe<i64>": 0.6,
+      "Rust function (i64) -> Result<i64, String>": 0.8,
+      "Rust method": 2.2,
+      "Rust calls a closure of Krait": 0.9,
+      "Rust future that is ready": 22.3,
+      "lend a Vec<f64> with 1,000,000 numbers": 2.0,
+      "Vec<String> of 1,000,000 from Rust, per element": 24.0
+    }
+  }
+}

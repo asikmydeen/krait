@@ -1,0 +1,249 @@
+{
+  "scanned_at_utc": "2026-12-26",
+  "scanner": "OSV-Scanner 2.8.1, osv-scalibr 0.5.4, commit 1ee9155198d8701459969e99cf07c9520a7f2111",
+  "public_package_versions": {
+    "npm": 149,
+    "crates.io": 42,
+    "PyPI": 8
+  },
+  "affected_package_versions": 4,
+  "alias_deduplicated_advisory_groups": 15,
+  "compiler_external_cargo_dependencies": 0,
+  "findings": [
+    {
+      "package": {
+        "name": "chrono",
+        "version": "0.4.42",
+        "ecosystem": "crates.io",
+        "purl": "pkg:cargo/chrono@0.4.42"
+      },
+      "groups": 1,
+      "advisories": [
+        {
+          "id": "RUSTSEC-2026-0543",
+          "aliases": [
+            "RUSTSEC-2026-0543"
+          ],
+          "listed_fixes": [],
+          "max_severity": "",
+          "url": "https://osv.dev/vulnerability/RUSTSEC-2026-0543"
+        }
+      ]
+    },
+    {
+      "package": {
+        "name": "lodash",
+        "version": "4.17.21",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/lodash@4.17.21"
+      },
+      "groups": 2,
+      "advisories": [
+        {
+          "id": "GHSA-r5fr-rjxr-66jc",
+          "aliases": [
+            "CVE-2026-4800",
+            "GHSA-r5fr-rjxr-66jc"
+          ],
+          "listed_fixes": [
+            "4.18.0"
+          ],
+          "max_severity": "8.1",
+          "url": "https://osv.dev/vulnerability/GHSA-r5fr-rjxr-66jc"
+        },
+        {
+          "id": "GHSA-xxjr-mmjv-4gpg",
+          "aliases": [
+            "CVE-2025-13465",
+            "GHSA-xxjr-mmjv-4gpg"
+          ],
+          "listed_fixes": [
+            "4.17.23"
+          ],
+          "max_severity": "6.9",
+          "url": "https://osv.dev/vulnerability/GHSA-xxjr-mmjv-4gpg"
+        }
+      ]
+    },
+    {
+      "package": {
+        "name": "pip",
+        "version": "21.2.4",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/pip@21.2.4"
+      },
+      "groups": 7,
+      "advisories": [
+        {
+          "id": "GHSA-mq26-g339-26xf",
+          "aliases": [
+            "CVE-2023-5752",
+            "GHSA-mq26-g339-26xf",
+            "PYSEC-2023-228"
+          ],
+          "listed_fixes": [
+            "23.3"
+          ],
+          "max_severity": "6.8",
+          "url": "https://osv.dev/vulnerability/GHSA-mq26-g339-26xf"
+        },
+        {
+          "id": "GHSA-4xh5-x5gv-qwph",
+          "aliases": [
+            "CVE-2025-8869",
+            "GHSA-4xh5-x5gv-qwph",
+            "PYSEC-2026-1795"
+          ],
+          "listed_fixes": [
+            "25.3"
+          ],
+          "max_severity": "5.9",
+          "url": "https://osv.dev/vulnerability/GHSA-4xh5-x5gv-qwph"
+        },
+        {
+          "id": "GHSA-6vgw-5pg2-w6jp",
+          "aliases": [
+            "CVE-2026-1703",
+            "GHSA-6vgw-5pg2-w6jp",
+            "PYSEC-2026-1796"
+          ],
+          "listed_fixes": [
+            "26.0"
+          ],
+          "max_severity": "2.0",
+          "url": "https://osv.dev/vulnerability/GHSA-6vgw-5pg2-w6jp"
+        },
+        {
+          "id": "GHSA-wf93-45jw-7689",
+          "aliases": [
+            "CVE-2026-8643",
+            "GHSA-wf93-45jw-7689",
+            "PYSEC-2026-196"
+          ],
+          "listed_fixes": [
+            "26.1.2"
+          ],
+          "max_severity": "8.0",
+          "url": "https://osv.dev/vulnerability/GHSA-wf93-45jw-7689"
+        },
+        {
+          "id": "GHSA-58qw-9mgm-455v",
+          "aliases": [
+            "CVE-2026-3219",
+            "GHSA-58qw-9mgm-455v",
+            "PYSEC-2026-2875"
+          ],
+          "listed_fixes": [
+            "26.1"
+          ],
+          "max_severity": "4.6",
+          "url": "https://osv.dev/vulnerability/GHSA-58qw-9mgm-455v"
+        },
+        {
+          "id": "GHSA-jp4c-xjxw-mgf9",
+          "aliases": [
+            "CVE-2026-6357",
+            "GHSA-jp4c-xjxw-mgf9",
+            "PYSEC-2026-2876"
+          ],
+          "listed_fixes": [
+            "26.1"
+          ],
+          "max_severity": "5.3",
+          "url": "https://osv.dev/vulnerability/GHSA-jp4c-xjxw-mgf9"
+        },
+        {
+          "id": "GHSA-qwm4-qh6w-59xr",
+          "aliases": [
+            "CVE-2026-13346",
+            "GHSA-qwm4-qh6w-59xr",
+            "PYSEC-2026-3721"
+          ],
+          "listed_fixes": [
+            "26.2.0"
+          ],
+          "max_severity": "6.5",
+          "url": "https://osv.dev/vulnerability/GHSA-qwm4-qh6w-59xr"
+        }
+      ]
+    },
+    {
+      "package": {
+        "name": "setuptools",
+        "version": "58.0.4",
+        "ecosystem": "PyPI",
+        "purl": "pkg:pypi/setuptools@58.0.4"
+      },
+      "groups": 5,
+      "advisories": [
+        {
+          "id": "GHSA-r9hx-vwmv-q579",
+          "aliases": [
+            "BIT-setuptools-2022-40897",
+            "CVE-2022-40897",
+            "GHSA-r9hx-vwmv-q579",
+            "PYSEC-2022-43012"
+          ],
+          "listed_fixes": [
+            "65.5.1"
+          ],
+          "max_severity": "8.7",
+          "url": "https://osv.dev/vulnerability/GHSA-r9hx-vwmv-q579"
+        },
+        {
+          "id": "GHSA-5rjg-fvgr-3xxf",
+          "aliases": [
+            "BIT-setuptools-2025-47273",
+            "CVE-2025-47273",
+            "GHSA-5rjg-fvgr-3xxf",
+            "PYSEC-2025-49"
+          ],
+          "listed_fixes": [
+            "78.1.1"
+          ],
+          "max_severity": "8.8",
+          "url": "https://osv.dev/vulnerability/GHSA-5rjg-fvgr-3xxf"
+        },
+        {
+          "id": "GHSA-cx63-2mw6-8hw5",
+          "aliases": [
+            "BIT-setuptools-2024-6345",
+            "CVE-2024-6345",
+            "GHSA-cx63-2mw6-8hw5",
+            "PYSEC-2026-1918"
+          ],
+          "listed_fixes": [
+            "70.0.0"
+          ],
+          "max_severity": "8.8",
+          "url": "https://osv.dev/vulnerability/GHSA-cx63-2mw6-8hw5"
+        },
+        {
+          "id": "GHSA-h35f-9h28-mq5c",
+          "aliases": [
+            "BIT-setuptools-2026-59890",
+            "CVE-2026-59890",
+            "GHSA-h35f-9h28-mq5c",
+            "PYSEC-2026-3447"
+          ],
+          "listed_fixes": [
+            "83.0.0"
+          ],
+          "max_severity": "6.1",
+          "url": "https://osv.dev/vulnerability/GHSA-h35f-9h28-mq5c"
+        },
+        {
+          "id": "GHSA-xmj3-9gf7-h52w",
+          "aliases": [
+            "GHSA-xmj3-9gf7-h52w"
+          ],
+          "listed_fixes": [
+            "84.1.0"
+          ],
+          "max_severity": "1.0",
+          "url": "https://osv.dev/vulnerability/GHSA-xmj3-9gf7-h52w"
+        }
+      ]
+    }
+  ]
+}

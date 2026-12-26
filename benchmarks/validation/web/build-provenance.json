@@ -1,0 +1,7 @@
+{
+  "compiler_version": "krait 0.2.3",
+  "compiler_tree_head": "cf101a7c7728c897df436581ae5634a72eee7a2b",
+  "compiler_binary_sha256": "5a2a997a49f1055917db0fc8b0119afef18942320262fd06ad5558b7e0a41dd8",
+  "dispatch_binary_sha256": "fa4ef80f18e1243c2b0dee45f15b63eff0514e14dec5138754f06e121ae92580",
+  "kernel": "macOS-27.3-arm64-arm-64bit"
+}

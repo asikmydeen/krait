@@ -1,0 +1,29 @@
+#!/bin/sh
+# Replay from a prepared example with locally installed dependencies and built React assets.
+set -eu
+if [ "$#" -ne 2 ]; then
+    echo "usage: sh replay_dispatch.sh /absolute/path/to/dispatch/project /absolute/path/to/release/krait" >&2
+    exit 2
+fi
+DISPATCH=$(cd "$1" && pwd)
+KRAIT=$2
+DRIVERS=$(CDPATH= cd "$(dirname "$0")" && pwd)
+scratch=$(mktemp -d -t krait-web-repeat)
+if [ ! -x "$KRAIT" ] || [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
+    echo "This replay needs macOS arm64 and an absolute path to an executable Krait compiler." >&2
+    exit 2
+fi
+echo "Evidence directory: $scratch"
+cd "$scratch"
+python3 -B "$DRIVERS/snapshot_dispatch.py" "$DISPATCH" --verify "$DRIVERS/dispatch-source-sha256.json"
+mkdir -p dispatch/web
+rsync -a --exclude data --exclude interop-demo --exclude target "$DISPATCH"/app dispatch/
+rsync -a "$DISPATCH"/benchmarks "$DISPATCH"/labels dispatch/
+rsync -a "$DISPATCH"/web/dist dispatch/web/
+curl -fLsS -o k6.zip https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-macos-arm64.zip
+echo '5715745adf4e5ebc92965b26b7785e54e685a370466448cb587b383330a24f20  k6.zip' | shasum -a 256 --check
+unzip -q k6.zip
+(cd dispatch/app && KRAIT_CACHE="$scratch/cache" CARGO_NET_OFFLINE=true "$KRAIT" build src/server.kr -o "$scratch/dispatch-bin")
+for phase in check measure; do
+    python3 -B "$DRIVERS/web_probe.py" --project dispatch --exe "$scratch/dispatch-bin" --k6 "$scratch/k6-v2.4.0-macos-arm64/k6" --phase "$phase" --output "$scratch/$phase.json"
+done

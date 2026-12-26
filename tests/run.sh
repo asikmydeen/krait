@@ -1074,7 +1074,7 @@ if command -v cc >/dev/null 2>&1; then
         library "Python in it, from C" "$(cat tests/library/guest_c.out)" 'cc guest_host.c "$(built guest)" -lpthread -o guest_host && ./guest_host'
         library "Python in it, from Python" "$(cat tests/library/guest_py.out)" 'python3 -u guest_host.py'
     fi
-    library "failed calls keep no memory" "13 of 13" 'cc retain_host.c "$(built retain)" -o rh && ./rh >rh.txt; echo "$(grep -cE "nothing kept|^wrong: 0$" rh.txt) of $(wc -l <rh.txt | tr -d " ")"'
+    library "failed calls keep no memory" "$(cat tests/library/retain_c.out)" 'cc retain_host.c "$(built retain)" -o rh && ./rh'
     library "strict exports" 1 '"$krait_bin" build spans.kr --lib --strict-exports >/dev/null 2>&1; echo $?'
     library "CSV filter" 0 'python3 -B check.py csvfilter.py --runs 1500 >check.txt || cat check.txt; echo $?'
     printf 'name,city\n"a ""b""",Oslo\nc,Rome\n' > "$TMP/library/p.csv"

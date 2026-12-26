@@ -1,0 +1,6 @@
+vec_element_places: exit=0 Process 3154: 0 leaks for 0 total leaked bytes.
+map_types: exit=0 Process 3288: 0 leaks for 0 total leaked bytes.
+text_positions: exit=0 Process 3494: 0 leaks for 0 total leaked bytes.
+task_threads: exit=0 Process 3600: 0 leaks for 0 total leaked bytes.
+python_values: exit=0 Process 3724: 0 leaks for 0 total leaked bytes.
+rust_values: exit=0 Process 4038: 0 leaks for 0 total leaked bytes.

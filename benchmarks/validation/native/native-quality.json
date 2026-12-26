@@ -1,0 +1,34 @@
+{
+  "krait_revision": "cf101a7c7728c897df436581ae5634a72eee7a2b",
+  "krait_version": "0.2.3",
+  "system": "macOS 27.3 arm64",
+  "cpu": "Apple M5 Pro",
+  "clang": "Apple Clang 21.0.0",
+  "python": "CPython 3.15.3",
+  "node": "24.22.2",
+  "rust": "1.98.1",
+  "runs": {
+    "asan_ubsan": 174,
+    "tsan": 5,
+    "sanitizer_failures": 0,
+    "leaks_fixture_count": 6,
+    "leaks_reported_bytes_each": 0,
+    "checked_libc_declarations": 321,
+    "header_mismatches": 0,
+    "strict_c11_downstream_client": "matched fixture output",
+    "single_geo_generated_c_coverage": {
+      "lines": [
+        178,
+        1088
+      ],
+      "functions": [
+        31,
+        171
+      ],
+      "branches": [
+        46,
+        158
+      ]
+    }
+  }
+}

@@ -2,6 +2,8 @@
 
 Krait is fast in two different places: compiling, and running.
 
+For measured comparisons with Blood, C++, Node and Python, including the cost of foreign calls and a database-backed web application, see [External validation of Krait 0.2.3](EXTERNAL_VALIDATION.md).
+
 ## 1. Compile speed
 
 - **Single small binary, no build system.** The compiler is a Rust program with

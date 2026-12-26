@@ -1,0 +1,45 @@
+mod std;
+use python::unicodedata;
+
+extern js fn js_norm(s: str, form: str) -> String { return s.normalize(form); }
+extern rust fn rs_norm(s: str, form: str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    match form {
+        "NFC" => s.nfc().collect(),
+        "NFD" => s.nfd().collect(),
+        "NFKC" => s.nfkc().collect(),
+        "NFKD" => s.nfkd().collect(),
+        _ => unreachable!(),
+    }
+}
+
+fn main() -> i64 {
+    let forms = ["NFC", "NFD", "NFKC", "NFKD"];
+    let mut rows = 0;
+    let mut checks = 0;
+    let mut errors = 0;
+    for line in file_read(arg(1)).lines() {
+        let fields = line.split("\t");
+        assert(fields.len() == 5, "expected five columns");
+        rows += 1;
+        for f in 0..4 {
+            let form = forms[f];
+            for c in 0..5 {
+                let idx = if f < 2 && c >= 3 { f + 3 } else { f + 1 };
+                let input = fields[c];
+                let expected = fields[idx];
+                let p: String = unicodedata.normalize(form, input);
+                let j = js_norm(input, form);
+                let r = rs_norm(input, form);
+                if p != expected || j != expected || r != expected {
+                    if errors < 4 { println("bad row/form/column; Python/Node/Rust matched",
+                                             rows, form, c, p == expected, j == expected, r == expected); }
+                    errors += 1;
+                }
+                checks += 1;
+            }
+        }
+    }
+    println(rows, checks, errors);
+    if errors == 0 { 0 } else { 1 }
+}

@@ -1,0 +1,16 @@
+// Adapted from the Are We Fast Yet? Sieve benchmark. See NOTICE.md.
+fn sieve() -> i64 {
+    let mut flags = [true; 5000];
+    let mut count = 0;
+    for i in 2..5001 {
+        if flags[i - 1] {
+            count += 1;
+            let mut k = i + i;
+            while k <= 5000 {
+                flags[k - 1] = false;
+                k += i;
+            }
+        }
+    }
+    count
+}

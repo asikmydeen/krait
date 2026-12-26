@@ -1,0 +1,87 @@
+{
+  "node": "v24.22.2",
+  "v8": "13.6.233.17-node.63",
+  "krait": "krait 0.2.3",
+  "platform": "macOS-27.3-arm64-arm-64bit",
+  "calls": 8192,
+  "runs": 3,
+  "rows": {
+    "fresh-1000": {
+      "elements": 1000,
+      "checksum": 8192000,
+      "untraced_ns_per_call": [
+        856.8,
+        725.7,
+        712.0
+      ],
+      "traced_collections": [
+        3,
+        3,
+        3
+      ],
+      "median_untraced_ns_per_call": 725.7
+    },
+    "fresh-1000000": {
+      "elements": 1000000,
+      "checksum": 8192000000,
+      "untraced_ns_per_call": [
+        72208.0,
+        66597.4,
+        66105.0
+      ],
+      "traced_collections": [
+        531,
+        547,
+        535
+      ],
+      "median_untraced_ns_per_call": 66597.4
+    },
+    "reuse-1000": {
+      "elements": 1000,
+      "checksum": 8192000,
+      "untraced_ns_per_call": [
+        181.6,
+        159.1,
+        154.5
+      ],
+      "traced_collections": [
+        0,
+        0,
+        0
+      ],
+      "median_untraced_ns_per_call": 159.1
+    },
+    "reuse-1000000": {
+      "elements": 1000000,
+      "checksum": 8192000000,
+      "untraced_ns_per_call": [
+        154.5,
+        164.6,
+        125.4
+      ],
+      "traced_collections": [
+        0,
+        0,
+        0
+      ],
+      "median_untraced_ns_per_call": 154.5
+    }
+  },
+  "external_byte_deltas_3_retained_views_of_1m_f64": [
+    [
+      8000040,
+      8000000,
+      8000000
+    ],
+    [
+      8000040,
+      8000000,
+      8000000
+    ],
+    [
+      8000040,
+      8000000,
+      8000000
+    ]
+  ]
+}

@@ -1,0 +1,31 @@
+// Adapted from the Are We Fast Yet? Mandelbrot benchmark. See NOTICE.md.
+fn mandelbrot(size: i64) -> i64 {
+    let mut total = 0;
+    let mut byte = 0;
+    let mut bits = 0;
+    for y in 0..size {
+        let ci = 2.0 * (y as f64) / (size as f64) - 1.0;
+        for x in 0..size {
+            let cr = 2.0 * (x as f64) / (size as f64) - 1.5;
+            let mut rr = 0.0;
+            let mut ii = 0.0;
+            let mut imag = 0.0;
+            let mut escaped = 0;
+            for step in 0..50 {
+                let real = rr - ii + cr;
+                imag = 2.0 * real * imag + ci;
+                rr = real * real;
+                ii = imag * imag;
+                if rr + ii > 4.0 { escaped = 1; break; }
+            }
+            byte = (byte << 1) + escaped;
+            bits += 1;
+            if bits == 8 || x == size - 1 {
+                total += byte << (8 - bits);
+                byte = 0;
+                bits = 0;
+            }
+        }
+    }
+    total
+}
