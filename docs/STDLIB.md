@@ -539,7 +539,8 @@ The texts of floats do not depend on the locale. Reading takes a number such as 
 | `read_line() -> String` | one line from stdin without the newline |
 | `stdin_read_all() -> String` | everything left on stdin |
 | `file_read(path: str) -> String` | file contents; run-time error when unreadable |
-| `file_read(path: str, from: i64, size: i64) -> String` | a piece of it, for a file of any size: from byte `from` on at least `size` bytes, and then up to the end of the line. `""` at the end of the file, and without `size` all that is left. The next piece begins at `from + piece.len()` |
+| `file_read(path: str, from: i64, size: i64) -> String` | a piece of it, for a file of any size: from byte `from` on at least `size` bytes, and then up to the end of the line. `""` at the end of the file, and without `size` all that is left. The next piece begins at `from + piece.len()`, and comes from the same file, even if its name belongs to another one by then |
+| `file_read(path: str, from: i64, size: i64, end: str) -> String` | the same up to the next `end`, for example `";"`. With `""` it is `size` bytes, and what the last character needs |
 | `file_write(path: str, contents) -> bool` | write (create/truncate) a file |
 | `file_append(path: str, contents) -> bool` | append to a file |
 | `file_exists(path: str) -> bool` | whether the path exists |

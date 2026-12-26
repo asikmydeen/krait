@@ -9,9 +9,9 @@ line two é
  ]
 [ three ]
 [  ] 9 true
-asked
-asked
-asked
+asked for path
+asked for from
+asked for size
 one
 
 1 4 true
@@ -24,5 +24,39 @@ one
 1000 1 true
 199995
 [  ]
+[a;][bb;][ccc;][é茶x;][;][last] [a;bb;][ccc;][é茶x;][;last] [a;bb;][ccc;é茶x;][;last]
+[a;bb;ccc;é茶x;;][last] [a;bb;ccc;é茶x;;][last] [a;bb;ccc;é茶x;;last] [a;bb;ccc;é茶x;;last]
+[a][;][b][b][;][c][c][c][;][é][茶][x][;][;][l][a][s][t] [a;bb;ccc;é][茶x;;last] [a;bb;ccc;é][茶x;;last] [a;bb;ccc;é茶x;;last]
+asked for path
+asked for from
+asked for size
+asked for end
+bb;
+1 one
+ 2 one
+ 1 two
+ 2 two
+0 false
+1 three
+ 2 one
+ 2 two
+2 one
+3 one
+ 3 two
+ 3 three
+0 3 one
+4 four
+ 4 three
+4 one
+5 two
+0 10 11 12 13 14 15 16 17 18 19 20 21 
+3 20 22 24 26 28 30 32 34 36 38 40 42 
+6 30 33 36 39 42 45 48 51 54 57 60 63 
+3 20 22 24 26 28 30 32 34 36 38 40 42 
+9 
+[  ] true
+5 four
+[  ]  short
+false
 3 8 -1 4 15 -1 0 -1
 one|two|three

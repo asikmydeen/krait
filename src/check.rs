@@ -311,7 +311,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("exec_status", "(command: str) -> i64"),
     ("file_append", "(path: str, text: str) -> bool"),
     ("file_exists", "(path: str) -> bool"),
-    ("file_read", "(path: str, from: i64 = 0, size: i64 = all) -> String"),
+    ("file_read", "(path: str, from: i64 = 0, size: i64 = all, end: str = \"\\n\") -> String"),
     ("file_size", "(path: str) -> i64"),
     ("file_write", "(path: str, text: str) -> bool"),
     ("float_shortest", "(x: f64) -> String"),
@@ -2216,8 +2216,8 @@ impl<'a> FnCtx<'a> {
             "assert" => return self.string_builtin(name, args, span, &[Type::Bool, Type::Str], Type::Unit),
             "arg_count" => return self.string_builtin(name, args, span, &[], Type::I64),
             "arg" => return self.string_builtin(name, args, span, &[Type::I64], Type::Str),
-            "file_read" if matches!(args.len(), 2 | 3) => {
-                let params = [Type::Str, Type::I64, Type::I64];
+            "file_read" if matches!(args.len(), 2..=4) => {
+                let params = [Type::Str, Type::I64, Type::I64, Type::Str];
                 return self.string_builtin(name, args, span, &params[..args.len()], Type::String);
             }
             "file_read" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),

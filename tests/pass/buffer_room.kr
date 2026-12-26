@@ -5,8 +5,15 @@ use std::vec::Vec;
 struct Item { name: String, sizes: Vec<i64> }
 enum Shape { Named(String), Round(f64) }
 enum Work { Now(fn(i64) -> i64), Never }
+struct Page { text: String }
 
 fn count(s: str) -> i64 { println("asked", s); s.len() }
+
+/// Leaves memory behind that has something in it.
+fn litter(n: i64) -> i64 {
+    let used = buffer_filled(n, 77);
+    buffer_get(used, n - 1)
+}
 
 fn main() {
     let mut a = buffer_filled(2, 7);
@@ -47,4 +54,28 @@ fn main() {
     let mut deep: Vec<Vec<String>> = Vec::new();
     for i in 0..10 { deep.push("a b c".split(" ")); }
     println(deep.len(), deep[9].join("-"));
+
+    // Large ones, whose new places nobody writes to before they are read.
+    let mut numbers: Buffer<i64> = buffer_empty();
+    let mut words: Buffer<String> = buffer_empty();
+    let mut page = Page { text: str_new() };
+    let mut parts = Vec::new();
+    let mut strange = 0;
+    for n in [10, 1000, 30_000, 70_000, 200_000] {
+        strange += litter(n) - 77;
+        let had = buffer_len(words);
+        numbers = buffer_grow(numbers, n, 0);
+        words = buffer_grow(words, n, str_from("x"));
+        for i in had..n {
+            if buffer_get(numbers, i) != 0 || buffer_get(words, i) != "" { strange += 1; }
+            buffer_set(numbers, i, i);
+            buffer_set(words, i, int_to_str(i));
+        }
+        for i in had..n { str_push(page.text, buffer_get(words, i)); }
+        // This is the same text, and the next `str_push` must not take it away.
+        parts.push(page.text);
+        for i in 0..n { if buffer_get(numbers, i) != i || buffer_get(words, i) != int_to_str(i) { strange += 1; } }
+    }
+    for i in 0..parts.len() { if !page.text.starts_with(parts[i]) { strange += 1; } }
+    println(strange, page.text.len(), parts[0], parts[3].len(), page.text.slice(page.text.len() - 12, page.text.len()));
 }

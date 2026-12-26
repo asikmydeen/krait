@@ -342,6 +342,8 @@ pub struct CGen<'a> {
     /// Values, by address of the expression, that this statement can hand over
     /// instead of sharing: nothing reads them before they get a new value.
     takes: HashSet<usize>,
+    /// The variable that a `return` gives away as it is: there is nothing left of it to drop.
+    gone: Option<String>,
     /// Those of them that the value being generated does hand over.
     given: HashSet<usize>,
     /// The statement being generated, in a function's body.
@@ -497,6 +499,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         alone: false,
         levels: 1,
         takes: HashSet::new(),
+        gone: None,
         given: HashSet::new(),
         current: None,
         views: HashSet::new(),
@@ -688,6 +691,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push('\n');
     }
     let mentions = |name: &str| [&gen.protos, &gen.closures, &gen.workers, &gen.bodies].iter().any(|c| c.contains(name));
+    if mentions("krait_file_part(") || mentions("krait_remove_file(") {
+        out.push_str(FILES);
+        out.push('\n');
+    }
     if mentions("krait_positions(") {
         out.push_str(POSITIONS);
         out.push('\n');
@@ -742,6 +749,8 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push_str(if own_stack { OWN_STACK } else { "static int krait_start(void) { krait_stack_guard(0); return krait_main(); }\n" });
         out.push_str(if gen.opts.tests.is_some() {
             TEST_RUN
+        } else if sole {
+            "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; krait_out_start(); return krait_start(); }\n"
         } else {
             "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; return krait_start(); }\n"
         });
@@ -815,7 +824,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
     // them by default and hides _SC_NPROCESSORS_ONLN if we define this.
     s.push_str("#if !defined(__APPLE__)\n#define _DEFAULT_SOURCE 1\n#define _POSIX_C_SOURCE 200809L\n#endif\n");
     s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <errno.h>\n");
-    s.push_str("#include <signal.h>\n#include <sys/resource.h>\n#include <sys/wait.h>\n#include <sys/stat.h>\n#include <dirent.h>\n");
+    s.push_str("#include <signal.h>\n#include <fcntl.h>\n#include <sys/mman.h>\n#include <sys/resource.h>\n#include <sys/wait.h>\n#include <sys/stat.h>\n#include <dirent.h>\n");
     s.push_str("#include <sys/time.h>\n#include <time.h>\n#include <unistd.h>\n");
     s.push_str(CHECK_MEMORY);
     if sole {
@@ -937,6 +946,26 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
          static void* krait_hdr_alloc(int64_t bytes) { return krait_hdr_new((krait_hdr*)krait_malloc(sizeof(krait_hdr) + (size_t)bytes)); }\n\
          /* Pages that nobody writes to are never touched. */\n\
          static void* krait_hdr_zeros(int64_t bytes) { return krait_hdr_new((krait_hdr*)krait_calloc(sizeof(krait_hdr) + (size_t)bytes)); }\n\
+         /* The same for the `n` bytes at `p`, which are in a block that is nobody else's. */\n\
+         static void krait_zero(char* p, size_t n) {\n\
+         #if !defined(KRAIT_CHECK_MEMORY) && (defined(MADV_ZERO) || defined(__linux__))\n\
+         #ifdef MADV_ZERO\n\
+         \x20   int zeros = MADV_ZERO;\n\
+         #else\n\
+         \x20   int zeros = MADV_DONTNEED; /* private memory without a file is then new */\n\
+         #endif\n\
+         \x20   if (n >= 262144) {\n\
+         \x20       uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);\n\
+         \x20       size_t before = (size_t)(-(uintptr_t)p % page), whole = (n - before) / page * page;\n\
+         \x20       if (madvise(p + before, whole, zeros) == 0) {\n\
+         \x20           memset(p, 0, before);\n\
+         \x20           p += before + whole;\n\
+         \x20           n -= before + whole;\n\
+         \x20       }\n\
+         \x20   }\n\
+         #endif\n\
+         \x20   memset(p, 0, n);\n\
+         }\n\
          static void* krait_hdr_clone(void* data) {\n\
          \x20   if (data) KRAIT_RC_INC((krait_hdr*)data - 1);\n\
          \x20   return data;\n\
@@ -1091,6 +1120,14 @@ static inline int64_t krait_min_i(int64_t a, int64_t b) { return a < b ? a : b; 
 static inline int64_t krait_max_i(int64_t a, int64_t b) { return a > b ? a : b; }
 static inline double krait_min_d(double a, double b) { return a <= b ? a : b; }
 static inline double krait_max_d(double a, double b) { return a >= b ? a : b; }
+#ifdef KRAIT_SOLE
+/* The C library takes 4 KB for a file, which means many calls of the system, and 64 KB for some
+   devices. A person sees each line at once. */
+static void krait_out_start(void) {
+    static char room[16384];
+    if (!isatty(1)) setvbuf(stdout, room, _IOFBF, sizeof room);
+}
+#endif
 /* What the program prints goes to the buffer of `stdout`, like what a C function prints. */
 static inline void krait_out(const char* p, size_t n) {
 #if defined(KRAIT_SOLE) && defined(__APPLE__)
@@ -1101,6 +1138,15 @@ static inline void krait_out(const char* p, size_t n) {
         stdout->_w -= (int)n;
         return;
     }
+#elif defined(KRAIT_SOLE) && defined(__GLIBC__)
+    /* The same. Here the end is before the place if it is written by lines. */
+    if (stdout->_IO_write_end - stdout->_IO_write_ptr > (int64_t)n) {
+        krait_copy_text(stdout->_IO_write_ptr, p, n);
+        stdout->_IO_write_ptr += n;
+        return;
+    }
+    if (n) fwrite_unlocked(p, 1, n, stdout);
+    return;
 #elif defined(KRAIT_SOLE)
     if (n) fwrite_unlocked(p, 1, n, stdout);
     return;
@@ -1203,9 +1249,11 @@ static inline bool krait_str_eq(krait_str a, krait_str b) {
     s.push_str(
         r#"typedef struct { char* ptr; int64_t len; int64_t cap; } krait_string;
 static krait_string krait_string_new(void) { krait_string s = { NULL, 0, 0 }; return s; }
+/* What a block has room for that has room for `n` bytes. */
+static inline int64_t krait_string_cap(int64_t n) { return ((n > 0 ? n : 1) + 7) / 16 * 16 + 8; }
 static krait_string krait_string_alloc(int64_t cap) {
     krait_string s;
-    s.cap = ((cap > 0 ? cap : 1) + 7) / 16 * 16 + 8; /* fills the block */
+    s.cap = krait_string_cap(cap);
     s.ptr = (char*)krait_hdr_alloc(s.cap);
     s.len = 0;
     return s;
@@ -1222,6 +1270,15 @@ static krait_string krait_string_from(const char* p, int64_t n) {
 __attribute__((noinline)) static krait_string krait_string_room(krait_string s, int64_t n) {
     int64_t cap = s.cap > 0 ? s.cap : 24;
     while (cap < s.len + n) cap *= 2;
+    krait_hdr* h = s.ptr ? (krait_hdr*)(void*)s.ptr - 1 : NULL;
+    if (h && KRAIT_RC_ALONE(h)) {
+        /* A large block can grow without a copy, and without room for both. */
+        s.cap = krait_string_cap(cap);
+        h = (krait_hdr*)krait_grown(h, sizeof *h + (size_t)s.len, sizeof *h + (size_t)s.cap);
+        if (!h) krait_no_memory();
+        s.ptr = (char*)(h + 1);
+        return s;
+    }
     krait_string fresh = krait_string_alloc(cap);
     krait_copy(fresh.ptr, s.ptr, (size_t)s.len);
     fresh.len = s.len;
@@ -1296,13 +1353,19 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          }\n\
          /* How many of these bytes are UTF-8 before the first that are not. */\n\
          static int64_t krait_utf8_end(const uint8_t* p, int64_t n) {\n\
+         \x20   const uint64_t high = UINT64_C(0x8080808080808080);\n\
          \x20   int64_t i = 0;\n\
          \x20   while (i < n) {\n\
-         \x20       uint64_t eight;\n\
-         \x20       while (i + 8 <= n && (memcpy(&eight, p + i, 8), (eight & UINT64_C(0x8080808080808080)) == 0)) i += 8;\n\
+         \x20       /* Most text is ASCII. */\n\
+         \x20       uint64_t w, x, y, z;\n\
+         \x20       while (i + 32 <= n && (memcpy(&w, p + i, 8), memcpy(&x, p + i + 8, 8), memcpy(&y, p + i + 16, 8), memcpy(&z, p + i + 24, 8), ((w | x | y | z) & high) == 0)) i += 32;\n\
+         \x20       while (i + 8 <= n && (memcpy(&w, p + i, 8), (w & high) == 0)) i += 8;\n\
+         #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__\n\
+         \x20       if (i + 8 <= n) i += __builtin_ctzll(w & high) / 8;\n\
+         #endif\n\
+         \x20       while (i < n && p[i] < 0x80) i++;\n\
          \x20       if (i == n) break;\n\
          \x20       uint8_t c = p[i];\n\
-         \x20       if (c < 0x80) { i++; continue; }\n\
          \x20       int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;\n\
          \x20       if (c < 0xC2 || c > 0xF4 || i + more >= n) return i;\n\
          \x20       uint8_t next = p[i + 1];\n\
@@ -1495,32 +1558,6 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   fclose(f);\n\
          \x20   return s;\n\
          }\n\
-         /* From byte `from` on `size` bytes, and then on to the end of the line. */\n\
-         static krait_string krait_file_part(krait_str path, int64_t from, int64_t size, const char* fn, int line) {\n\
-         \x20   char* p = krait_cstr(path);\n\
-         \x20   FILE* f = fopen(p, \"rb\");\n\
-         \x20   if (!f) krait_file_fail(path, fn, line);\n\
-         \x20   krait_free(p);\n\
-         \x20   struct stat st;\n\
-         \x20   if (from < 0) from = 0;\n\
-         \x20   if (size < 1) size = 1;\n\
-         \x20   int64_t left = fstat(fileno(f), &st) == 0 && S_ISREG(st.st_mode) ? (st.st_size > from ? (int64_t)st.st_size - from : 0) : 65536;\n\
-         \x20   krait_string s = krait_string_alloc((size < left ? size : left) + 512);\n\
-         \x20   for (;;) {\n\
-         \x20       int64_t room = s.cap - s.len, most = s.len < size && size - s.len < room ? size - s.len : room;\n\
-         \x20       ssize_t n = pread(fileno(f), s.ptr + s.len, (size_t)(most < 1 << 30 ? most : 1 << 30), (off_t)(from + s.len));\n\
-         \x20       if (n < 0 && errno == EINTR) continue;\n\
-         \x20       if (n < 0) krait_file_fail(path, fn, line);\n\
-         \x20       if (n == 0) break;\n\
-         \x20       int64_t at = s.len + 1 < size ? size - 1 : s.len; /* the first byte that may end it */\n\
-         \x20       s.len += n;\n\
-         \x20       const char* end = at < s.len ? (const char*)memchr(s.ptr + at, '\\n', (size_t)(s.len - at)) : NULL;\n\
-         \x20       if (end) { s.len = end + 1 - s.ptr; break; }\n\
-         \x20       if (s.len == s.cap) s = krait_string_room(s, s.cap);\n\
-         \x20   }\n\
-         \x20   fclose(f);\n\
-         \x20   return s;\n\
-         }\n\
          static bool krait_file_write(krait_str path, krait_str contents) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"wb\");\n\
@@ -1590,12 +1627,6 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   int rc = stat(p, &st);\n\
          \x20   krait_free(p);\n\
          \x20   return rc == 0 && S_ISDIR(st.st_mode);\n\
-         }\n\
-         static bool krait_remove_file(krait_str path) {\n\
-         \x20   char* p = krait_cstr(path);\n\
-         \x20   int rc = remove(p);\n\
-         \x20   krait_free(p);\n\
-         \x20   return rc == 0;\n\
          }\n\
          static bool krait_create_dir(krait_str path) {\n\
          \x20   char* p = krait_cstr(path);\n\
@@ -2552,6 +2583,7 @@ fn abi_ctype(t: &Type) -> String {
 
 const BLOCKS: &str = include_str!("../runtime/blocks.c");
 const FLOATS: &str = include_str!("../runtime/floats.c");
+const FILES: &str = include_str!("../runtime/files.c");
 const POSITIONS: &str = include_str!("../runtime/positions.c");
 const TASKS: &str = include_str!("../runtime/task.c");
 const NET: &str = include_str!("../runtime/net.c");
@@ -3255,9 +3287,16 @@ impl<'a> CGen<'a> {
             StmtKind::Return(v) => {
                 let ret = self.cur_ret.clone();
                 let ct = self.reg.ctype(&ret);
-                let code = match v {
-                    Some(e) => self.owned_expr(e, &ret)?,
-                    None => "0".to_string(),
+                self.gone = match v.as_ref().map(|e| (e, &e.kind)) {
+                    Some((e, ExprKind::Var(n))) if self.takes.contains(&(e as *const Expr as usize)) && self.type_of(e) == ret => {
+                        Some(n.clone()).filter(|n| self.local_ty(n).as_ref() == Some(&ret))
+                    }
+                    _ => None,
+                };
+                let code = match (v, self.gone.clone()) {
+                    (_, Some(n)) => format!("v_{}", n),
+                    (Some(e), None) => self.owned_expr(e, &ret)?,
+                    (None, None) => "0".to_string(),
                 };
                 // `__kresult` has taken the value: it is no longer a temporary of this statement.
                 if let Some(f) = self.hoist_stack.last_mut() {
@@ -3269,6 +3308,7 @@ impl<'a> CGen<'a> {
                     self.ensures_into(f, out)?;
                 }
                 self.emit_all_drops(out)?;
+                self.gone = None;
                 out.push_str("            return __kresult;\n");
                 out.push_str("        }\n");
             }
@@ -4832,7 +4872,8 @@ impl<'a> CGen<'a> {
                 let Some(from) = args.get(1) else { return Ok(format!("krait_file_read({}, \"{}\", {})", a, f, span.code())) };
                 let from = self.expr(from, Some(&Type::I64))?;
                 let size = args.get(2).map_or(Ok("INT64_MAX".to_string()), |n| self.expr(n, Some(&Type::I64)))?;
-                Ok(format!("krait_file_part({}, {}, {}, \"{}\", {})", a, from, size, f, span.code()))
+                let end = args.get(3).map_or(Ok("(krait_str){ \"\\n\", 1 }".to_string()), |s| self.borrowed_expr(s, Some(&Type::Str)))?;
+                Ok(format!("krait_file_part({}, {}, {}, {}, \"{}\", {})", a, from, size, end, f, span.code()))
             }
             "file_write" => {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
@@ -5023,7 +5064,7 @@ impl<'a> CGen<'a> {
         let buffer_drop = self.drop_fn(&Type::App("Buffer".to_string(), vec![elem.clone()])).unwrap_or(None).unwrap_or_default();
         let _ = writeln!(code, "        {}(&({bt}){{ b.data, b.len }});", buffer_drop);
         code.push_str("    } else {\n        h = (krait_hdr*)krait_grown(h, sizeof *h + (size_t)(b.len * size), sizeof *h + (size_t)(n * size));\n        if (!h) krait_no_memory();\n        to.data = (void*)(h + 1);\n    }\n");
-        code.push_str("    memset(to.data + b.len, 0, (size_t)((n - b.len) * size));\n    return to;\n}\n");
+        code.push_str("    krait_zero((char*)(to.data + b.len), (size_t)((n - b.len) * size));\n    return to;\n}\n");
         let _ = writeln!(code, "static {bt} krait_buf_grown_with_{m}({bt} b, int64_t n, {ec} x) {{\n    {bt} to = krait_buf_grown_{m}(b, n);");
         match (&clone, &drop) {
             (Some(cl), Some(d)) => {
@@ -7675,6 +7716,9 @@ impl<'a> CGen<'a> {
                     if let (Some(old), Some(d)) = (old, self.drop_fn(ty)?) {
                         let _ = writeln!(out, "            {}{}({});", if loop_end(name, ty).is_empty() { String::new() } else { format!("krait_js_loop_end({old}); ") }, d, old);
                     }
+                    continue;
+                }
+                if self.gone.as_ref() == Some(name) {
                     continue;
                 }
                 if let Some(d) = self.drop_fn(ty)? {

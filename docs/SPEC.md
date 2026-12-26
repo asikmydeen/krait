@@ -1275,7 +1275,7 @@ that threads print at the same time may mix.
 The `Thread` handle cannot be copied, and a thread that is never joined simply
 runs to completion (its runtime bookkeeping is freed by the thread itself).
 | `file_read(path)` `file_write(path, contents)` `file_exists(path)` | `String`, `bool`, `bool` |
-| `file_read(path, from[, size])` | `String` - from byte `from` on, at least `size` bytes and then up to the end of the line; empty at the end of the file |
+| `file_read(path, from[, size[, end]])` | `String` - from byte `from` on, at least `size` bytes and then up to the next `end`, which is `"\n"` unless given; with `""`, up to the end of the character. Empty at the end of the file. Reading on where a piece ended reads the same file, even if its name belongs to another one by then |
 | `file_append(path, contents)` `remove_file(path)` `create_dir(path)` | `bool` |
 | `list_dir(path)` | `String` - entries sorted, one per line (empty when the directory cannot be read) |
 | `file_size(path)` | `i64` bytes, or `-1` when the path does not exist |

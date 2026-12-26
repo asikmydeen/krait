@@ -32,7 +32,7 @@ fn main() -> i64 {
     env(name: str) -> String        "" when it is not set
 
     file_read(path: str) -> String  stops the program when it cannot be read
-    file_read(path: str, from: i64, size: i64) -> String    a piece, up to the end of a line;
+    file_read(path: str, from: i64, size: i64, end = "\n") -> String    a piece, up to `end`;
         the next one is at `from + piece.len()`, "" at the end
     file_write(path: str, text: str) -> bool      replaces the file
     file_append(path: str, text: str) -> bool

@@ -507,7 +507,8 @@ fn coerce_str_args(name: &str, vals: &mut [Value]) {
         "str_push" => &[1],
         "str_find" | "str_contains" => &[1],
         "str_from" | "cstr_from" => &[0],
-        "file_read" | "file_write" | "file_append" | "file_exists" | "list_dir" | "remove_file" | "create_dir" => &[0],
+        "file_read" => &[0, 3],
+        "file_write" | "file_append" | "file_exists" | "list_dir" | "remove_file" | "create_dir" => &[0],
         "env" | "exec" | "exec_status" => &[0],
         "assert" => &[1],
         _ => &[],
@@ -527,17 +528,12 @@ fn find_from(s: &[u8], part: &[u8], from: usize) -> i64 {
     at.map_or(-1, |i| (from + i) as i64)
 }
 
-/// The bytes of a file from `from` on: `size` of them, and then those up to the end of the line.
-fn read_part(path: &str, from: u64, size: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::{BufRead, Read, Seek, SeekFrom};
-    let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
-    file.seek(SeekFrom::Start(from))?;
-    let mut bytes = Vec::new();
-    file.by_ref().take(size).read_to_end(&mut bytes)?;
-    if bytes.last().is_some_and(|b| *b != b'\n') {
-        file.read_until(b'\n', &mut bytes)?;
-    }
-    Ok(bytes)
+/// A file that was read up to `next`, and not to its end. The next piece comes from the same file,
+/// even if its name belongs to another one by then: see `runtime/files.c`.
+struct OpenFile {
+    path: String,
+    next: u64,
+    file: std::fs::File,
 }
 
 /// Text with a `?` for each byte that is no UTF-8. It is as long as the bytes were, so that
@@ -833,6 +829,8 @@ pub struct Interp<'a> {
     /// What the new places of a `buffer_grow` hold, by address of the call. See
     /// `Checked::vacant`.
     vacant: HashMap<usize, Value>,
+    open_files: Vec<Option<OpenFile>>,
+    open_turn: usize,
     /// Reusable call environments: one allocation per depth instead of per call.
     env_pool: Vec<Env<'a>>,
     /// Which parameters of each function are references.
@@ -898,6 +896,8 @@ impl<'a> Interp<'a> {
             proved,
             thread_reads: checked.thread_reads.clone(),
             vacant: checked.vacant.iter().map(|(at, t)| (*at, empty_value(t, checked))).collect(),
+            open_files: (0..8).map(|_| None).collect(),
+            open_turn: 0,
             env_pool: Vec::new(),
             ref_params,
             out,
@@ -1944,6 +1944,71 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// Puts `f` where nothing is, or in the place of the others in turn.
+    fn keep_file(&mut self, f: OpenFile) {
+        let count = self.open_files.len();
+        let free = self.open_files.iter().position(|x| x.is_none());
+        let at = free.unwrap_or_else(|| {
+            self.open_turn += 1;
+            (self.open_turn - 1) % count
+        });
+        self.open_files[at] = Some(f);
+    }
+
+    /// Takes out the file with this name whose next piece begins at `next`, or any with this name.
+    fn take_file(&mut self, path: &str, next: Option<u64>) -> Option<OpenFile> {
+        for i in 0..self.open_files.len() {
+            match self.open_files[i].take() {
+                Some(f) if f.path == path && next.map_or(true, |n| f.next == n) => return Some(f),
+                Some(f) => self.keep_file(f),
+                None => {}
+            }
+        }
+        None
+    }
+
+    /// The bytes of a file from `from` on: `size` of them, and then those up to the next `end`. If
+    /// that is empty, up to the end of the character.
+    fn read_part(&mut self, path: &str, from: u64, size: u64, end: &[u8]) -> std::io::Result<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let f = if from > 0 { self.take_file(path, Some(from)) } else { None };
+        let (mut stays, file) = match f {
+            Some(f) => (true, f.file),
+            None => {
+                let file = std::fs::File::open(path)?;
+                (file.metadata()?.is_file(), file)
+            }
+        };
+        (&file).seek(SeekFrom::Start(from))?;
+        let mut bytes = Vec::new();
+        // Where an `end` may begin that ends the text.
+        let mut at = size.saturating_sub(end.len() as u64);
+        let mut most = size.saturating_add(512);
+        loop {
+            if (&file).take(most).read_to_end(&mut bytes)? == 0 {
+                stays = false;
+                break;
+            }
+            let stop = match end {
+                [] => (at..bytes.len() as u64).find(|i| bytes[*i as usize] & 0xC0 != 0x80).map(|i| i as i64),
+                _ => Some(find_from(&bytes, end, at as usize)).filter(|i| *i >= 0),
+            };
+            if let Some(stop) = stop {
+                bytes.truncate(stop as usize + end.len());
+                break;
+            }
+            at = at.max((bytes.len() + 1).saturating_sub(end.len().max(1)) as u64);
+            most = 65536;
+        }
+        if stays {
+            // Another file of that name, which was read before, no longer counts.
+            let next = from + bytes.len() as u64;
+            self.take_file(path, Some(next));
+            self.keep_file(OpenFile { path: path.to_string(), next, file });
+        }
+        Ok(bytes)
+    }
+
     fn call_or_builtin(&mut self, name: &str, args: Vec<Value>, span: Span) -> Result<Value, RuntimeError> {
         if !self.variants.is_empty() && name.contains("::") {
             if let Some(enum_name) = self.variants.get(name) {
@@ -2294,8 +2359,9 @@ impl<'a> Interp<'a> {
                 Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read {}: {}", path, e))),
             },
             ("file_read", [Value::Str(path), Value::Int(from), more @ ..]) => {
-                let size = if let [Value::Int(n)] = more { (*n).max(1) as u64 } else { u64::MAX };
-                match read_part(path, (*from).max(0) as u64, size) {
+                let size = if let [Value::Int(n), ..] = more { (*n).max(1) as u64 } else { u64::MAX };
+                let end = if let [_, Value::Str(end)] = more { end.as_bytes() } else { b"\n" };
+                match self.read_part(path, (*from).max(0) as u64, size, end) {
                     Ok(bytes) => Ok(text(same_length_text(bytes))),
                     Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read {}: {}", path, e))),
                 }
@@ -2312,7 +2378,10 @@ impl<'a> Interp<'a> {
                 names.sort();
                 Ok(text(names.join("\n")))
             }
-            ("remove_file", [Value::Str(path)]) => Ok(Value::Bool(std::fs::remove_file(path.as_str()).is_ok())),
+            ("remove_file", [Value::Str(path)]) => {
+                while self.take_file(path, None).is_some() {}
+                Ok(Value::Bool(std::fs::remove_file(path.as_str()).is_ok()))
+            }
             ("file_size", [Value::Str(path)]) => Ok(Value::Int(
                 std::fs::metadata(path.as_str()).map(|m| m.len() as i64).unwrap_or(-1),
             )),

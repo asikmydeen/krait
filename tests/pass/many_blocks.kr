@@ -20,11 +20,12 @@ fn main() {
     for i in 0..3000 { str_push(all, int_to_str(i * 7919)); }
     let mut seed = 5;
     let mut slots = Vec::new();
-    for i in 0..500 { slots.push(Slot { from: 0, text: str_new(), list: Vec::new() }); }
+    // Enough of them that no size gets along with its first page.
+    for i in 0..2500 { slots.push(Slot { from: 0, text: str_new(), list: Vec::new() }); }
     let mut bad = 0;
     let mut bytes = 0;
-    for step in 0..30000 {
-        let i = next(&mut seed, 500);
+    for step in 0..40000 {
+        let i = next(&mut seed, 2500);
         bad += wrong(&slots[i], all);
         let from = next(&mut seed, 9000);
         // Mostly short ones, as in real programs.
@@ -34,7 +35,7 @@ fn main() {
         for k in 0..size % 9 { list.push(from + k); }
         slots[i] = Slot { from: from, text: all.slice(from, from + size), list: list };
         // One that grows, a byte or many at a time.
-        let j = next(&mut seed, 500);
+        let j = next(&mut seed, 2500);
         let end = slots[j].from + slots[j].text.len();
         let more = if step % 50 == 0 { 900 } else { 1 };
         str_push(slots[j].text, all.slice(end, min(end + more, all.len())));

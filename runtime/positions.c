@@ -39,12 +39,19 @@ static int64_t* krait_positions(krait_str s, krait_str bytes, int64_t from, int6
     for (; n % 4; n++) set[n] = set[0];
     if (from < 0) from = 0;
     if (to > s.len) to = s.len;
-    for (int64_t i = from; n && i < to; i += 64) all += __builtin_popcountll(krait_hits_before(s.ptr, i, to, set, n));
+    /* They are counted before there is a place for them. Of a short text, what was seen stays. */
+    uint64_t seen[256];
+    bool stays = to - from <= (int64_t)(64 * (sizeof seen / sizeof *seen));
+    for (int64_t i = from; n && i < to; i += 64) {
+        uint64_t bits = krait_hits_before(s.ptr, i, to, set, n);
+        all += __builtin_popcountll(bits);
+        if (stays) seen[(i - from) / 64] = bits;
+    }
     *count = all;
     if (all == 0) return NULL;
     int64_t* out = (int64_t*)krait_hdr_alloc(all * (int64_t)sizeof *out);
     for (int64_t i = from; at < all; i += 64) {
-        uint64_t bits = krait_hits_before(s.ptr, i, to, set, n);
+        uint64_t bits = stays ? seen[(i - from) / 64] : krait_hits_before(s.ptr, i, to, set, n);
         int64_t end = at + __builtin_popcountll(bits);
         /* Eight at a time, where there is room for more than there are: nobody can foresee
            how many the next block has. */

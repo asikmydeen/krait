@@ -170,15 +170,15 @@ fn effect_of(name: &str) -> Option<&'static str> {
     Some(match name {
         "printf" | "putchar" | "putc" | "fprintf" | "stdout" => "print",
         "getline" | "getc" | "stdin" => "input",
-        "fopen" | "opendir" | "remove" | "mkdir" | "stat" => "files",
+        "fopen" | "open" | "opendir" | "remove" | "mkdir" | "stat" => "files",
         "getenv" => "env",
         "popen" | "system" => "process",
         "pthread_create" => "threads",
         "clock_gettime" | "gettimeofday" | "usleep" | "getpid" => "time",
         // `exit` is how a helper reports that memory ran out.
         // On what one of the above opened, or on nothing but memory.
-        "fclose" | "fread" | "fwrite" | "fwrite_unlocked" | "fputs" | "fflush" | "ferror" | "pread" | "memchr" | "fileno" | "fstat" | "setvbuf" | "closedir" | "readdir" | "pclose" | "pthread_join" | "pthread_detach" | "pthread_self" | "pthread_equal"
-        | "pthread_attr_init" | "pthread_attr_setstacksize" | "pthread_attr_destroy" | "pthread_mutex_init" | "pthread_mutex_destroy" | "pthread_mutex_lock" | "pthread_mutex_unlock" | "malloc" | "posix_memalign"
+        "close" | "isatty" | "fclose" | "fread" | "fwrite" | "fwrite_unlocked" | "fputs" | "fflush" | "ferror" | "pread" | "memchr" | "fileno" | "fstat" | "setvbuf" | "closedir" | "readdir" | "pclose" | "pthread_join" | "pthread_detach" | "pthread_self" | "pthread_equal"
+        | "pthread_attr_init" | "pthread_attr_setstacksize" | "pthread_attr_destroy" | "pthread_mutex_init" | "pthread_mutex_destroy" | "pthread_mutex_lock" | "pthread_mutex_unlock" | "malloc" | "posix_memalign" | "madvise" | "sysconf"
         | "calloc" | "realloc" | "free" | "memcmp" | "memcpy" | "memmove" | "memset" | "snprintf" | "strcmp" | "strdup" | "strerror"
         | "strlen" | "strtoll" | "strtod" | "fmod" | "sqrt" | "floor" | "sin" | "cos" | "pow" | "fabs" | "isnan" | "isfinite" | "isnormal" | "signbit"
         | "S_ISDIR" | "S_ISREG" | "WIFEXITED" | "WEXITSTATUS" | "INT64_C" | "UINT64_C" | "sizeof" | "if" | "while" | "for" | "switch" | "return" | "case"

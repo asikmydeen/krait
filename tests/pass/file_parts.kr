@@ -1,8 +1,20 @@
-// A file piece by piece: each one goes on to the end of its last line.
+// A file piece by piece: each one goes on to the end of its last line, or to another text.
 mod std;
 use std::vec::Vec;
 
-fn say<T>(x: T) -> T { println("asked"); x }
+fn say<T>(name: str, x: T) -> T { println("asked for", name); x }
+
+/// The pieces of a file, each in brackets.
+fn pieces(path: str, size: i64, end: str) -> String {
+    let mut out = str_new();
+    let mut from = 0;
+    loop {
+        let piece = file_read(path, from, size, end);
+        if piece == "" { return out; }
+        from += piece.len();
+        str_push(out, format("[{}]", [piece]));
+    }
+}
 
 fn main() {
     let path = "/tmp/krait_file_parts_test.txt";
@@ -15,7 +27,7 @@ fn main() {
     println("[", file_read(path, 22, 1), "]");
     // Nothing behind the end, and before the start is the start.
     println("[", file_read(path, 1000), "]", file_read(path, -5, 0).len(), file_read(path, -5) == file_read(path));
-    println(file_read(say(path), say(5), say(1)));
+    println(file_read(say("path", path), say("from", 5), say("size", 1)));
     for size in [1, 2, 7, 9, 12, 28, 29, 1000] {
         let mut from = 0;
         let mut parts = 0;
@@ -35,7 +47,66 @@ fn main() {
     println(file_read(path, 5, 100).len());
     file_write(path, "");
     println("[", file_read(path, 0, 100), "]");
+
+    // Up to another text, or if that is empty to the end of a character.
+    file_write(path, "a;bb;ccc;é茶x;;last");
+    println(pieces(path, 1, ";"), pieces(path, 3, ";"), pieces(path, 5, ";"));
+    println(pieces(path, 1, ";;"), pieces(path, 14, ";;"), pieces(path, 1, "none"), pieces(path, 1, "\n"));
+    println(pieces(path, 1, ""), pieces(path, 10, ""), pieces(path, 11, ""), pieces(path, 1000, ""));
+    println(file_read(say("path", str_from(path)), say("from", 2), say("size", 2), say("end", str_from(";"))));
+    // The text can begin in what was read first, and end in what comes then.
+    for before in 505..530 {
+        file_write(path, format("{}</end>{}", ["-".repeat(before), "+".repeat(600)]));
+        assert(file_read(path, 0, 1, "</end>").len() == before + 6, "one piece");
+        assert(file_read(path, 3, before, "</end>").len() == before + 3, "the same from within");
+        assert(file_read(path, 0, before + 6, "</end>").len() == before + 6, "it ends right there");
+        assert(file_read(path, 0, before + 7, "</end>").len() == before + 606, "too late for that");
+        file_write(path, format("{}{}", ["-".repeat(before), "é".repeat(600)]));
+        assert(file_read(path, 0, before + 1, "").len() == before + 2, "a whole character");
+        assert(file_read(path, 0, before + 2, "").len() == before + 2, "no more than that");
+    }
+
+    // Another file between two pieces. Who goes on where a piece ended reads the same file, even if
+    // its name belongs to another one by then, and who begins anew does not.
+    let other = "/tmp/krait_file_parts_other.txt";
+    file_write(path, "1 one\n1 two\n1 three\n");
+    file_write(other, "2 one\n2 two\n2 three\n");
+    print(file_read(path, 0, 1), file_read(other, 0, 1), file_read(path, 6, 1), file_read(other, 6, 1));
+    println(exec_status("mv /tmp/krait_file_parts_other.txt /tmp/krait_file_parts_test.txt"), file_exists(other));
+    print(file_read(path, 12, 1), file_read(path, 0, 1), file_read(path, 6, 1));
+    file_write(other, "3 one\n3 two\n3 three\n");
+    print(file_read(path, 0, 1));
+    exec_status("mv /tmp/krait_file_parts_other.txt /tmp/krait_file_parts_test.txt");
+    print(file_read(path, 0, 1), file_read(path, 6, 1), file_read(path, 12, 1));
+    // From any other place, and after the end of a file, it is the one that has the name now.
+    file_write(other, "4 one\n4 two\n4 three\n4 four\n");
+    print(file_read(path, 20, 1).len(), file_read(path, 0, 1));
+    exec_status("mv /tmp/krait_file_parts_other.txt /tmp/krait_file_parts_test.txt");
+    print(file_read(path, 20, 1), file_read(path, 12, 1));
+    // One that the program itself removed is gone, also for who was reading it.
+    print(file_read(path, 0, 1));
     remove_file(path);
+    file_write(path, "5 one\n5 two\n5 three\n");
+    print(file_read(path, 6, 1));
+    // More of them than stay open.
+    let mut names = Vec::new();
+    for i in 10..22 {
+        names.push(format("/tmp/krait_file_parts_{}.txt", [int_to_str(i)]));
+        file_write(names[i - 10], format("{}\n{}\n{}\n", [int_to_str(i), int_to_str(i * 2), int_to_str(i * 3)]));
+    }
+    for place in [0, 3, 6, 3, 9] {
+        let mut all = str_new();
+        for name in &names { str_push(all, file_read(name, place, 1).replace("\n", " ")); }
+        println(place, all);
+    }
+    for name in &names { remove_file(name); }
+    // One that grows, and one that is written anew.
+    println("[", file_read(path, 20, 1), "]", file_append(path, "5 four\n"));
+    print(file_read(path, 20, 1));
+    file_write(path, "short\n");
+    print("[", file_read(path, 20, 1), "] ", file_read(path, 0, 1));
+    remove_file(path);
+    println(file_exists(path));
 
     // `find` from a place on.
     let s = "one, two, three";

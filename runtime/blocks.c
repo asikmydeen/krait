@@ -4,7 +4,10 @@
 
    The blocks in a page begin 8 bytes after a multiple of 16, where `malloc` never puts one:
    that tells `krait_free` whose a block is. What comes after the counter in front of a value
-   is then at a multiple of 16. */
+   is then at a multiple of 16.
+
+   Most programs have only a few blocks at once, but of many sizes. So up to 64, 128, 256 and
+   512 bytes, all sizes begin with one page together, whose blocks are large enough for each. */
 #if defined(KRAIT_CHECK_MEMORY) || UINTPTR_MAX < UINT64_MAX
 #define krait_malloc(n) malloc(n)
 #define krait_calloc(n) calloc(1, n)
@@ -27,21 +30,25 @@ static krait_page* krait_pages[KRAIT_SIZES + 1] = { &krait_no_page, KRAIT_4(KRAI
 #undef KRAIT_4
 
 static krait_page* krait_page_new(size_t k) {
+    static bool begun[KRAIT_SIZES + 1];
     void* at = NULL;
     if (posix_memalign(&at, KRAIT_PAGE, KRAIT_PAGE)) return NULL;
     krait_page* g = (krait_page*)at;
-    size_t first = ((sizeof *g + 15) & ~(size_t)15) + 8;
-    *g = (krait_page){ .fresh = (char*)at + first, .end = (char*)at + KRAIT_PAGE, .prev = g, .next = g, .size = (uint16_t)k };
+    size_t first = ((sizeof *g + 15) & ~(size_t)15) + 8, most = k <= 4 ? 4 : k <= 8 ? 8 : k <= 16 ? 16 : 32;
+    *g = (krait_page){ .fresh = (char*)at + first, .end = (char*)at + KRAIT_PAGE, .prev = g, .next = g, .size = (uint16_t)(begun[most] ? k : most) };
+    if (!begun[most]) for (size_t i = most == 4 ? 1 : most / 2 + 1; i <= most; i++) krait_pages[i] = g;
+    begun[most] = true;
     return krait_pages[k] = g;
 }
 
 /* A block of `k` times 16 bytes when the page in use has none to spare. */
 __attribute__((noinline)) static void* krait_block_new(size_t k) {
-    krait_page* g = krait_pages[k];
-    while (g != &krait_no_page) {
+    for (;;) {
+        krait_page* g = krait_pages[k];
+        if (g == &krait_no_page && !(g = krait_page_new(k))) return NULL;
         if (!g->spare) {
             /* A few more at a time, so that memory which nobody needs is not touched. */
-            size_t size = k * 16, count = 2048 / size, room = (size_t)(g->end - g->fresh) / size;
+            size_t size = (size_t)g->size * 16, count = 2048 / size, room = (size_t)(g->end - g->fresh) / size;
             if (count > room) count = room;
             for (size_t i = count; i-- > 0;) {
                 void** p = (void**)(g->fresh + i * size);
@@ -56,14 +63,13 @@ __attribute__((noinline)) static void* krait_block_new(size_t k) {
             g->used++;
             return p;
         }
-        /* It comes back when one of its blocks does. */
+        /* It comes back when one of its blocks does, and then only for its own size. */
         g->full = true;
         g->prev->next = g->next;
         g->next->prev = g->prev;
-        krait_pages[k] = g = g->next == g ? &krait_no_page : g->next;
+        for (size_t i = 1; i <= g->size; i++)
+            if (krait_pages[i] == g) krait_pages[i] = i == g->size && g->next != g ? g->next : &krait_no_page;
     }
-    g = krait_page_new(k);
-    return g ? krait_block_new(k) : NULL;
 }
 
 /* After a block of `g` came back, when the page was full or is empty now. */

@@ -65,6 +65,7 @@ krait/
     blocks.c            memory for small values, where all values stay on one thread
     floats.c            floats as text and text as floats
     positions.c         `str_positions`: which of many bytes are in a set
+    files.c             `file_read` in pieces, from files that stay open, and `remove_file`
     task.c              tasks: stacks, who is next, timers and descriptors
     net.c tls.c         sockets, files to send, signals; TLS with the OpenSSL of the system
     foreign.c           what Python and JavaScript have in common
@@ -393,7 +394,11 @@ iteration.
   as text, which somebody only looks at, needs no storage. `rests` and `may_lose` decide
   whether the text it is a part of stays until the statement ends. All of them say no when in
   doubt, and then there is a copy.
-- Memory: where no thread, library or other language can get at a value, `generate` takes
+- Memory: a text or `Buffer` that grows stays where it is, if `KRAIT_RC_ALONE` says that nobody
+  else has the block. That is not the same as `!KRAIT_RC_SHARED`: an array of JavaScript shows
+  the storage of a `Vec` without being an owner. New places of a large `Buffer` are zeros that
+  take no memory before somebody writes to them (`krait_zero`).
+- Where no thread, library or other language can get at a value, `generate` takes
   `runtime/blocks.c`, whose blocks come from pages with one size each. Tools that look for
   memory errors need every block from `malloc`: a sanitizer turns that on by itself, and
   `-DKRAIT_CHECK_MEMORY` does it for others, as in `tests/leak_check.sh`. Then `main` drops
