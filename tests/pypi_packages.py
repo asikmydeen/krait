@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install, restore, and call a Python wheel from native Krait without a registry."""
 import os
+import shlex
 from pathlib import Path
 import shutil
 import subprocess
@@ -102,11 +103,34 @@ with tempfile.TemporaryDirectory(prefix='krait python packages ') as tmp:
         assert (proc.returncode == 0) == ok, (args, proc.returncode, proc.stdout, proc.stderr)
         return proc
 
+    # Selecting a Python for venv creation works with another interpreter name and no python3 on PATH.
+    base_python = env.pop('KRAIT_PYTHON', '') or sys.executable
+    if os.name == 'posix':
+        commands = root / 'commands'
+        commands.mkdir()
+        marker = root / 'interpreter ran'
+        selected = commands / 'chosen python'
+        selected.write_text("#!/bin/sh\n: > " + shlex.quote(str(marker)) + "\nexec " +
+                            shlex.quote(shutil.which(base_python) or base_python) + ' "$@"\n')
+        selected.chmod(0o755)
+        saved_path = env['PATH']
+        env.update(KRAIT_PYTHON=str(commands / 'missing python'), PATH=str(commands))
+        missing = krait('install', 'pypi', str(local), ok=False)
+        assert 'cannot run Python venv' in missing.stderr and not (root / '.krait/python').exists(), missing
+        env['KRAIT_PYTHON'] = selected.name
+    else:
+        env['KRAIT_PYTHON'] = base_python
     krait('install', 'pypi', os.path.relpath(local, root / 'src'), cwd=root / 'src')
+    if os.name == 'posix':
+        assert marker.is_file()
+        marker.unlink()
+        env.update(PATH=saved_path, KRAIT_PYTHON=str(selected))
     requirements = root / 'interop/python/requirements.txt'
     assert requirements.read_text().splitlines() == ['./vendor wheels/' + local.name]
     requirements.write_text('# project requirements\n' + requirements.read_text())
     krait('install', 'pypi', 'krait-py-sample==1.0')
+    if os.name == 'posix':
+        assert not marker.exists(), 'an existing project environment must be reused'
     assert requirements.read_text() == '# project requirements\nkrait-py-sample==1.0\n'
     krait('install', 'pypi', 'krait-py-sample==1.0')
     initial = requirements.read_bytes()
@@ -114,6 +138,9 @@ with tempfile.TemporaryDirectory(prefix='krait python packages ') as tmp:
     assert requirements.read_bytes() == initial
     shutil.rmtree(root / '.krait/python')
     krait('install', 'pypi')
+    if os.name == 'posix':
+        assert marker.exists(), 'restore must use the selected Python to rebuild the environment'
+    env.pop('KRAIT_PYTHON')
     assert krait('run').stdout == EXPECTED
     krait('test')
     krait('build', '-o', str(root / 'app'))

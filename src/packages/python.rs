@@ -1,6 +1,7 @@
 //! A project virtual environment managed by pip, and what a program has to know to start its
 //! CPython.
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -83,10 +84,14 @@ pub fn install(root: &Path, spec: Option<&str>, offline: bool) -> Result<(), Str
 }
 
 pub fn has_python(root: &Path) -> bool {
-    python(root).is_file() || super::on_path(Path::new(PYTHON)).is_some()
+    python(root).is_file() || configured().is_some() || super::on_path(Path::new(PYTHON)).is_some()
 }
 
 const PYTHON: &str = if cfg!(windows) { "python.exe" } else { "python3" };
+
+fn configured() -> Option<OsString> {
+    std::env::var_os("KRAIT_PYTHON").filter(|v| !v.is_empty())
+}
 
 /// Makes the environment of the project what its requirements ask for, or what `text` does,
 /// which is then the text of the file. `gone` are packages that it does not name any more.
@@ -97,7 +102,7 @@ pub fn change(root: &Path, text: &str, gone: &[String]) -> Result<(), String> {
 fn pip(root: &Path, file: &Path, update: Option<&str>, gone: &[String], offline: bool) -> Result<(), String> {
     let exe = python(root);
     if !exe.is_file() || !root.join(".krait/python/pyvenv.cfg").is_file() {
-        let mut create = Command::new(PYTHON);
+        let mut create = Command::new(configured().unwrap_or_else(|| PYTHON.into()));
         create.args(["-I", "-m", "venv"]).arg(root.join(".krait/python"));
         run(&mut create, "Python venv (requires Python 3 with ensurepip)")?;
     } else {
@@ -144,7 +149,7 @@ fn pip(root: &Path, file: &Path, update: Option<&str>, gone: &[String], offline:
 /// The interpreter whose libpython and packages a program gets: the one that the user names,
 /// that of the project, or the first one on `PATH`.
 fn interpreter(root: &Path) -> Result<PathBuf, String> {
-    if let Some(exe) = std::env::var_os("KRAIT_PYTHON").filter(|v| !v.is_empty()) {
+    if let Some(exe) = configured() {
         return Ok(PathBuf::from(exe));
     }
     let own = python(root);

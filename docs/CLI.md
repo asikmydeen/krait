@@ -427,7 +427,7 @@ positions with characters counted as chars.
 |---|---|---|
 | `CC` | `build`, `run`, `test`, `bind`, `compute`, `lock` | the C compiler (default `cc`): the name or path of one program, without flags. Flags go in `--cc-flags`; with some in `CC`, `build` fails and `run` interprets, and both say so. When there is no C compiler, the message says how to install one on this system |
 | `KRAIT_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
-| `KRAIT_PYTHON` | `run`, `build`, `test`, `install` | the `python3` to use. Else it is `.krait/python` of the project, then `python3` on `PATH` |
+| `KRAIT_PYTHON` | `run`, `build`, `test`, `install` | selects the interpreter and its packages for a build. A new project environment is created with this Python. With it unset, a build uses `.krait/python`, then `python3` on `PATH` |
 | `KRAIT_LIBPYTHON` | programs that use Python | the library of Python (`libpython3.x.so`, `.dylib`) to open instead of the one that was found at the build |
 | `KRAIT_NODE` | `run`, `build`, `test`, and programs that use JavaScript | the `node` to use. Else it is `node` on `PATH` |
 | `KRAIT_REGISTRY` | `install`, `update`, `search`, `publish` | the registry: a folder, or the address of a git repository with `#folder`. It comes before `[registry] url` in `krait.toml` |

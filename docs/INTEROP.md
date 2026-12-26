@@ -449,6 +449,7 @@ A build needs `python3` or `node`, and no development files or libraries for the
 | Used | `KRAIT_PYTHON`, else `.krait/python` of the project, else `python3` on `PATH` | `KRAIT_NODE`, else `node` on `PATH` |
 | When the program runs | the library of that Python, or the one in `KRAIT_LIBPYTHON`; it is opened at the first use | that `node`, or the one in `KRAIT_NODE`, or the one on `PATH` |
 
+- To choose Python when creating the project environment, run `KRAIT_PYTHON=/path/to/python krait install pypi PACKAGE`. Later installs reuse that environment. Leave `KRAIT_PYTHON` unset when building to use the project's packages.
 - Homebrew, python.org and uv have Pythons with the shared library. On Debian and Ubuntu it is in a package
   such as `libpython3.13`.
 - A program that uses JavaScript is loaded by `node`: what you start runs `node`, which has the program as an
