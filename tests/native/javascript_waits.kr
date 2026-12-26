@@ -1,0 +1,31 @@
+// Calls from JavaScript that wait inside of an `attempt`. JavaScript has a Promise then and goes
+// on, so what was on its stack is gone when such a call ends, and something else is there.
+mod std;
+use std::result::Result;
+use std::task::attempt;
+
+extern js {
+    const deep = (n, f) => n ? deep(n - 1, f) : f();
+    // Leaves references to objects on the stack, further down than the calls came from.
+    const litter = (n, ...o) => n ? litter(n - 1, ...o) + 1 : 0;
+}
+extern js async fn from_below(f: fn(i64) -> i64, x: i64) -> i64 {
+    const p = deep(10 + x, () => f(x));
+    litter(400, {}, {}, {}, {}, {}, {}, {});
+    return await p;
+}
+extern js async fn again(f: fn(i64) -> i64, x: i64) -> i64 { return await f(x); }
+
+fn main() {
+    let limits = [1, 2, 3];
+    let mut sum = 0;
+    for i in 0..40 {
+        let inner = |x: i64| -> i64 { sleep_ms(2); if x % 20 == 3 { limits[x] } else { x } };
+        let outer = |x: i64| -> i64 { again(inner, x).await };
+        match attempt(|| -> i64 { from_below(outer, i).await }) {
+            Result::Ok(x) => { sum += x; }
+            Result::Err(e) => println(e),
+        }
+    }
+    println(sum);
+}

@@ -54,15 +54,15 @@ if [ "$(uname)" = Linux ] && [ "$NODE_OK" -eq 1 ]; then
         has_languages "$n" || continue
         [ -f "$asan" ] || continue
         total=$((total + 1))
-        # The stacks of tasks are not those that this one check knows.
+        # JavaScript goes on while a call of it waits, so a pointer into a stack that is gone is
+        # the likely mistake. And Node.js must not have the handler for faults, or there is a
+        # crash without a report.
         if ! "$BIN" build "$f" -o "$OUT_DIR/$n" --cc-flags "-fsanitize=address -fno-omit-frame-pointer -g" >"$OUT_DIR/log" 2>&1 ||
-            ! ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 LD_PRELOAD=$asan "$OUT_DIR/$n" >"$OUT_DIR/log" 2>&1 ||
+            ! ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1:handle_segv=2 LD_PRELOAD=$asan "$OUT_DIR/$n" >"$OUT_DIR/log" 2>&1 ||
             ! diff "$OUT_DIR/log" "${f%.kr}.out" >"$OUT_DIR/diff"; then
             echo "FAIL (sanitizer): $f"
-            # Node.js has a handler of its own for faults, so there can be a crash without a
-            # report. Then this says how far the program came.
-            grep -A30 'ERROR: AddressSanitizer' "$OUT_DIR/log" | head -40 | sed 's/^/    /' ||
-                tail -5 "$OUT_DIR/log" | sed 's/^/    /'
+            grep -A30 'ERROR: AddressSanitizer' "$OUT_DIR/log" | head -40 | sed 's/^/    /'
+            tail -5 "$OUT_DIR/log" | sed 's/^/    /'
             fail=$((fail + 1))
         fi
     done
