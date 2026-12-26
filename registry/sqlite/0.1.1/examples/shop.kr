@@ -1,0 +1,33 @@
+// A table with a few items, prepared statements and a transaction.
+mod std;
+mod sqlite;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let db = sqlite::open(":memory:")?;                 // or `sqlite::open("shop.db")`
+    db.run("create table items(id integer primary key, name text unique, price integer)")?;
+
+    let add = db.prepare("insert into items(name, price) values (?, ?)")?;
+    for name in "Tea Milk Coffee".split(" ") {
+        add.bind_text(1, name);
+        add.bind_int(2, name.len() * 100);
+        add.run()?;
+    }
+    println(db.last_id(), db.changes());
+
+    let cheap = db.prepare("select id, name, price from items where price < ? order by name")?;
+    cheap.bind_int(1, 500);
+    while cheap.next()? { println(cheap.get_int("id")?, cheap.get_text("name")?, cheap.get_int("price")?); }
+
+    // Both statements, or none of them. A closure takes what it uses, so lend it the database.
+    let d = &db;
+    let moved = db.transaction(|| -> Result<(), String> {
+        d.run("update items set price = price - 50 where name = 'Tea'")?;
+        d.run("insert into items(name) values ('Milk')")
+    });
+    println(moved);
+    let tea = db.prepare("select price from items where name = 'Tea'")?;
+    tea.next()?;
+    println(tea.get_int("price")?);
+    Result::Ok(())
+}

@@ -1,0 +1,214 @@
+mod std;
+mod sqlite;
+use sqlite::{Database, Value};
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+fn same(got: str, wanted: str) { assert(got == wanted, format("got {}\nwanted {}", [str_from(got), str_from(wanted)])); }
+
+fn error<T>(r: Result<T, String>) -> String {
+    match r { Result::Ok(_) => str_from("fine"), Result::Err(e) => e }
+}
+
+fn shop() -> Database {
+    let db = sqlite::open(":memory:").unwrap();
+    db.run("create table items(id integer primary key, name text unique, price real, note text, picture blob); insert into items(name, price) values ('Tea', 12.5), ('Milk', 2)").unwrap();
+    db
+}
+
+/// The first column of the first row.
+fn first(db: &Database, sql: str) -> Value {
+    let q = db.prepare(sql).unwrap();
+    assert(q.next().unwrap(), "a row");
+    q.at(0)
+}
+
+fn count(db: &Database) -> i64 { first(db, "select count(*) from items").as_int().unwrap() }
+
+fn test_rows() {
+    let db = shop();
+    let q = db.prepare("select id, name, price, note from items order by id").unwrap();
+    let mut seen = Vec::new();
+    while q.next().unwrap() {
+        assert(q.get("note").is_null() && q.get_int("id").unwrap() == seen.len() + 1, "id and note");
+        seen.push(format("{} {}", [q.get_text("name").unwrap(), float_to_str(q.get_float("price").unwrap(), 2)]));
+    }
+    same(seen.join(", "), "Tea 12.50, Milk 2.00");
+    same(q.names().join(" "), "id name price note");
+    // After the last row it begins again.
+    assert(q.next().unwrap() && q.get_int("id").unwrap() == 1, "again");
+    q.reset();
+    assert(q.next().unwrap() && q.get_int("id").unwrap() == 1, "and after `reset`");
+}
+
+fn test_values() {
+    let db = sqlite::open(":memory:").unwrap();
+    db.run("create table t(x)").unwrap();
+    let put = db.prepare("insert into t values (?)").unwrap();
+    let mut bytes: Vec<u8> = Vec::new();
+    for b in [0, 255, 128, 65] { bytes.push(b as u8); }
+    let mut values = Vec::new();
+    values.push(Value::Null);
+    for n in [0, -1, 9223372036854775807, -9223372036854775807 - 1] { values.push(Value::Int(n)); }
+    for x in [0.5, -1e300, 5e-324] { values.push(Value::Float(x)); }
+    for s in ["", "é😀", "a\0b", "it's; -- \"x\""] { values.push(Value::Text(str_from(s))); }
+    values.push(Value::Blob(Vec::new()));
+    values.push(Value::Blob(bytes));
+    for v in &values { put.bind(1, &v); put.run().unwrap(); }
+    let q = db.prepare("select x, typeof(x) as kind from t order by rowid").unwrap();
+    let mut i = 0;
+    while q.next().unwrap() {
+        same(whole(&q.get("x")), whole(&values[i]));
+        i += 1;
+    }
+    assert(i == values.len(), "all of them");
+}
+
+/// All of a value as text.
+fn whole(v: &Value) -> String {
+    match v {
+        Value::Text(s) => format("text {} {}", [int_to_str(s.len()), s]),
+        Value::Blob(b) => {
+            let mut out = format("blob {}", [int_to_str(b.len())]);
+            for x in b { str_push(out, " "); str_push(out, int_to_str(x as i64)); }
+            out
+        }
+        _ => v.describe(),
+    }
+}
+
+fn test_binding() {
+    let db = shop();
+    let q = db.prepare("select name from items where price > ? and name <> ?").unwrap();
+    q.bind_float(1, 1.0);
+    q.bind_text(2, "Tea");
+    assert(q.next().unwrap() && q.get_text("name").unwrap() == "Milk" && !q.next().unwrap(), "Milk");
+    // Another value in the middle of the rows.
+    assert(q.next().unwrap(), "again");
+    q.bind_text(2, "Milk");
+    assert(q.next().unwrap() && q.get_text("name").unwrap() == "Tea" && !q.next().unwrap(), "Tea");
+    let named = db.prepare("update items set note = :note where name = :name").unwrap();
+    named.bind_text(named.parameter(":note"), "green");
+    named.bind_text(named.parameter(":name"), "Tea");
+    named.run().unwrap();
+    assert(db.changes() == 1, "one row");
+    // What looks like SQL is only a text.
+    let evil = "x'); drop table items; --";
+    let add = db.prepare("insert into items(name) values (?)").unwrap();
+    add.bind_text(1, evil);
+    add.run().unwrap();
+    assert(db.last_id() == 3 && count(&db) == 3, "three rows");
+    same(first(&db, "select name from items where id = 3").as_text().unwrap(), evil);
+}
+
+fn test_errors() {
+    let db = shop();
+    same(error(db.run("selec 1")), "near \"selec\": syntax error");
+    same(error(db.prepare("select weight from items")), "no such column: weight");
+    same(error(db.prepare(" -- only this")), "there is no statement in the SQL");
+    same(error(db.prepare("select 1; select 2")), "there is more than one statement in the SQL; use `run`, or prepare them one by one");
+    assert(db.prepare("select 1; -- one\n /* and */ ").is_ok(), "a comment is no statement");
+    let add = db.prepare("insert into items(name) values (?)").unwrap();
+    add.bind_text(1, "Tea");
+    same(error(add.run()), "UNIQUE constraint failed: items.name");
+    add.bind_text(1, "Coffee");
+    add.run().unwrap();
+    same(error(sqlite::open("/no/such/folder/x.db")), "cannot open `/no/such/folder/x.db`: unable to open database file");
+}
+
+fn test_wrong_columns() {
+    let db = shop();
+    let q = db.prepare("select name, price, note, 7 as n, 7.0 as f, 1.5 as g, id, 1 as id from items").unwrap();
+    assert(q.next().unwrap(), "a row");
+    same(error(q.get_int("name")), "`name` has to be a whole number, not a text");
+    same(error(q.get_int("note")), "`note` has to be a whole number, not NULL");
+    same(error(q.get_int("g")), "`g` has to be a whole number, not 1.5");
+    same(error(q.get_text("n")), "`n` has to be a text, not 7");
+    same(error(q.get_float("name")), "`name` has to be a number, not a text");
+    same(error(q.get_blob("name")), "`name` has to be a blob, not a text");
+    same(error(q.get_text("names")), "no column `names`; there are `name`, `price`, `note`, `n`, `f`, `g`, `id`, `id`");
+    same(error(q.get_int("id")), "two columns have the name `id`; give one another name with `as`");
+    assert(q.get_int("f").unwrap() == 7 && q.get_float("n").unwrap() == 7.0, "whole numbers");
+}
+
+fn test_transaction() {
+    let db = shop();
+    let d = &db;
+    let done = db.transaction(|| -> Result<i64, String> {
+        d.run("insert into items(name) values ('A')")?;
+        d.run("insert into items(name) values ('B')")?;
+        Result::Ok(d.last_id())
+    });
+    assert(done.unwrap() == 4 && count(&db) == 4, "both");
+    let failed = db.transaction(|| -> Result<(), String> {
+        d.run("insert into items(name) values ('C')")?;
+        d.run("insert into items(name) values ('A')")?;
+        Result::Ok(())
+    });
+    same(error(failed), "UNIQUE constraint failed: items.name");
+    assert(count(&db) == 4, "none of the two");
+    let nested = db.transaction(|| -> Result<(), String> {
+        d.run("insert into items(name) values ('D')")?;
+        d.transaction(|| -> Result<(), String> { Result::Ok(()) })
+    });
+    same(error(nested), "cannot start a transaction within a transaction");
+    assert(count(&db) == 4, "nothing of it");
+    db.run("pragma foreign_keys = on; create table notes(item integer references items(id) deferrable initially deferred)").unwrap();
+    let late = db.transaction(|| -> Result<(), String> { d.run("insert into notes values (99)") });
+    same(error(late), "FOREIGN KEY constraint failed");
+    db.run("begin; commit").unwrap();
+}
+
+fn test_other_columns_since() {
+    let db = shop();
+    let q = db.prepare("select * from items where id = 1").unwrap();
+    db.run("alter table items drop column note; alter table items add column size integer default 5").unwrap();
+    assert(q.next().unwrap() && q.names().join(" ") == "id name price picture size", "the names of now");
+    assert(q.get_int("size").unwrap() == 5 && q.get_float("price").unwrap() == 12.5, "the values of now");
+}
+
+fn test_files() {
+    let path = format("/tmp/krait_sqlite_{}.db", [int_to_str(process_id())]);
+    {
+        let db = sqlite::open(path).unwrap();
+        db.run("create table t(x); insert into t values (1)").unwrap();
+    }
+    let db = sqlite::open_read_only(path).unwrap();
+    assert(first(&db, "select x from t").as_int().unwrap() == 1, "from the file");
+    same(error(db.run("insert into t values (2)")), "attempt to write a readonly database");
+    remove_file(path);
+    assert(sqlite::open_read_only(path).is_err(), "it makes no file");
+    // A database that its statement outlives.
+    let q = statement();
+    assert(q.next().unwrap() && q.get_int("n").unwrap() == 2, "still there");
+}
+
+fn statement() -> sqlite::Statement { shop().prepare("select count(*) as n from items").unwrap() }
+
+fn test_clone() {
+    let mut kept = Maybe::No;
+    {
+        let db = shop();
+        kept = Maybe::Yes(db.clone());
+    }
+    let db = kept.unwrap();
+    let count_them = || -> i64 { count(&db) };
+    assert(count_them() == 2, "the copy keeps it open");
+}
+
+extern fn fork() -> i32;
+extern fn waitpid(child: i32, status: Ptr, options: i32) -> i32;
+extern fn _exit(status: i32);
+
+fn test_other_process() {
+    let db = shop();
+    let q = db.prepare("select 1 as n").unwrap();
+    let child = fork();
+    if child == 0 {
+        let why = "another process opened this database; each worker has to open it by itself";
+        _exit(if error(db.run("select 1")) == why && error(db.prepare("select 1")) == why && error(q.run()) == why && error(q.next()) == why { 0 } else { 1 });
+    }
+    let status: Buffer<i32> = buffer_filled(1, -1);
+    assert(waitpid(child, buffer_ptr(status), 0) == child && buffer_get(status, 0) == 0, "the child gets errors");
+    assert(q.next().unwrap() && count(&db) == 2, "and this process goes on");
+}
