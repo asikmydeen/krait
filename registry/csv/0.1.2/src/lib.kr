@@ -1,0 +1,484 @@
+//! CSV: rows of text to values and back, as RFC 4180 describes it.
+//!
+//!     let people = csv::table(file_read("people.csv"))?;
+//!     for i in 0..people.len() { println(people.get(i, "name")); }
+//!
+//! `csv::open` keeps only one row at a time, for large files:
+//!
+//!     let mut r = csv::open("people.csv")?;
+//!     let age = r.column("age")?;
+//!     while r.read()? { println(r.at(age)); }
+//!
+//! The functions that end in `_with` take the character between the fields, such as `";"`.
+mod std;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+// ---------------------------------------------------------------- tables
+
+/// Rows with names for their columns.
+struct Table {
+    names: Vec<String>,
+    rows: Vec<Vec<String>>,         // each as long as `names`
+}
+
+/// Reads a table. Its first row has the names of the columns.
+fn table(text: str) -> Result<Table, String> { table_with(text, ",") }
+
+fn table_with(text: str, delimiter: str) -> Result<Table, String> {
+    let mut place = start(text, delimiter);
+    if !find_row(text, &mut place)? { return Result::Err(no_names()); }
+    let names = row_of(text, &place);
+    let mut rows = Vec::new();
+    while find_row(text, &mut place)? {
+        if place.fields != names.len() { return Result::Err(other_length(&place, names.len())); }
+        rows.push(row_of(text, &place));
+    }
+    Result::Ok(Table { names: names, rows: rows })
+}
+
+impl Table {
+    /// The number of rows, without the one with the names.
+    fn len(&self) -> i64 { self.rows.len() }
+
+    /// Where the column `name` is: `let age = people.column("age")?;`, then `row[age]`.
+    fn column(&self, name: str) -> Result<i64, String> { position(&self.names, name) }
+
+    /// The field of row `i` in the column `name`. Without such a row or column the program stops.
+    fn get(&self, i: i64, name: str) -> String { self.rows[i][self.column(name).unwrap()] }
+
+    fn to_text(&self) -> String { self.to_text_with(",") }
+
+    fn to_text_with(&self, delimiter: str) -> String {
+        let mut out = str_new();
+        put_row(&mut out, &self.names, delimiter);
+        put_rows(&mut out, &self.rows, delimiter);
+        out
+    }
+}
+
+fn no_names() -> String { str_from("there is no first row with the names of the columns") }
+
+fn position(names: &Vec<String>, name: str) -> Result<i64, String> {
+    let mut at = -1;
+    for i in 0..names.len() {
+        if names[i] == name {
+            if at >= 0 { return Result::Err(format("two columns have the name `{}`; take them from `rows` by their numbers", [str_from(name)])); }
+            at = i;
+        }
+    }
+    if at < 0 { return Result::Err(format("no column `{}`; there are `{}`", [str_from(name), names.join("`, `")])); }
+    Result::Ok(at)
+}
+
+fn other_length(p: &Place, names: i64) -> String {
+    wrong(p.row, format("this row has {} fields, and the first one {}", [int_to_str(p.fields), int_to_str(names)]))
+}
+
+/// All rows. They can have different numbers of fields.
+fn parse(text: str) -> Result<Vec<Vec<String>>, String> { parse_with(text, ",") }
+
+fn parse_with(text: str, delimiter: str) -> Result<Vec<Vec<String>>, String> {
+    let mut place = start(text, delimiter);
+    let mut rows = Vec::new();
+    while find_row(text, &mut place)? { rows.push(row_of(text, &place)); }
+    Result::Ok(rows)
+}
+
+// ---------------------------------------------------------------- one row after the other
+
+/// Has one row at a time, of a text or of a file.
+struct Reader {
+    names: Vec<String>,             // of the columns, once `column` was asked for one
+    text: String,                   // all of it, or a piece of the file
+    place: Place,
+    file: String,                   // "" for a text, and at the end of the file
+    next: i64,                      // where the next piece of the file begins
+}
+
+/// How much of a file is read at once.
+const PIECE: i64 = 1_048_576;
+
+/// Reads a file, one piece after the other.
+fn open(path: str) -> Result<Reader, String> { open_with(path, ",") }
+
+fn open_with(path: str, delimiter: str) -> Result<Reader, String> {
+    if !is_file(path) { return Result::Err(format("there is no file `{}`", [str_from(path)])); }
+    let mut r = reader_with(file_read(path, 0, PIECE), delimiter);
+    r.next = r.text.len();
+    r.file = str_from(path);
+    Result::Ok(r)
+}
+
+fn reader(text: String) -> Reader { reader_with(text, ",") }
+
+fn reader_with(text: String, delimiter: str) -> Reader {
+    let place = start(text, delimiter);
+    Reader { names: Vec::new(), text: text, place: place, file: str_new(), next: 0 }
+}
+
+impl Reader {
+    /// Goes to the next row, and gives false after the last one: `while r.read()? { ... }`. After
+    /// an error there are no more, because mostly nobody knows where the next one begins.
+    fn read(&mut self) -> Result<bool, String> {
+        let mut found = find_row(self.text, &mut self.place);
+        while self.place.over && self.file != "" {
+            self.read_on();
+            found = find_row(self.text, &mut self.place);
+        }
+        if self.names.len() > 0 && self.place.fields != self.names.len() && found.is_ok() && !self.place.over {
+            found = Result::Err(other_length(&self.place, self.names.len()));
+        }
+        if found.is_err() {
+            self.place.at = self.text.len();
+            self.place.seen = self.text.len();
+            self.place.mark = self.place.marks.len();
+            self.file = str_new();
+        }
+        found
+    }
+
+    /// Reads the next piece of the file, behind what there is of a row that began in this one.
+    fn read_on(&mut self) {
+        let rest = self.text.slice(self.place.first, self.text.len());
+        // With a row that is longer than a piece the next one is as long as that.
+        let piece = file_read(self.file, self.next, max(PIECE, rest.len()));
+        if piece == "" { self.file = str_new(); }
+        self.next += piece.len();
+        self.text = if rest == "" { piece } else { str_concat(rest, piece) };
+        self.place.at = 0;
+        self.place.first = 0;
+        self.place.line = self.place.row;
+        self.place.marks.clear();
+        self.place.mark = 0;
+        self.place.seen = 0;
+        self.place.valid = self.text.valid_up_to();
+    }
+
+    /// Where the column `name` is, for `at`. The first time this reads a row: that with the names.
+    fn column(&mut self, name: str) -> Result<i64, String> {
+        if self.names.len() == 0 {
+            if !self.read()? { return Result::Err(no_names()); }
+            self.names = self.row();
+        }
+        position(&self.names, name)
+    }
+
+    /// Where several columns are, for `line_of`: `r.columns("name,age")?`.
+    fn columns(&mut self, names: str) -> Result<Vec<i64>, String> {
+        let mut all = Vec::new();
+        for row in parse(names)? {
+            for name in row { all.push(self.column(name)?); }
+        }
+        Result::Ok(all)
+    }
+
+    /// Field `i` of the row. Without such a field the program stops.
+    fn at(&self, i: i64) -> String { field(self.text, &self.place, i) }
+
+    /// The same as a number, with spaces around it or not. An error says on which line it is none.
+    fn int_at(&self, i: i64) -> Result<i64, String> {
+        let (from, to) = inside(self.text, &self.place, i);
+        match str_trim(str_slice(self.text, from, to)).try_to_int() {
+            Maybe::Yes(n) => Result::Ok(n),
+            Maybe::No => Result::Err(self.no_number(i, "whole number")),
+        }
+    }
+
+    fn float_at(&self, i: i64) -> Result<f64, String> {
+        let (from, to) = inside(self.text, &self.place, i);
+        match str_trim(str_slice(self.text, from, to)).try_to_float() {
+            Maybe::Yes(x) => Result::Ok(x),
+            Maybe::No => Result::Err(self.no_number(i, "number")),
+        }
+    }
+
+    fn no_number(&self, i: i64, wanted: str) -> String { wrong(self.line(), format("`{}` is no {}", [self.at(i), str_from(wanted)])) }
+
+    /// These fields of the row as a line without its line break, with the quotes that they have:
+    /// `println(r.line_of(&columns));`.
+    fn line_of(&self, columns: &Vec<i64>) -> String {
+        let mut out = str_new();
+        for k in 0..columns.len() {
+            let from = start_of(&self.place, columns[k]);
+            let to = end_of(&self.place, columns[k]);
+            if k > 0 { str_push(out, str_slice(self.place.kinds, 0, 1)); }
+            // The same as in `put_field`.
+            let quotes = if from == to { columns.len() == 1 } else { self.text.byte(from) == 0xEF };
+            if quotes { str_push(out, "\""); }
+            str_push(out, str_slice(self.text, from, to));
+            if quotes { str_push(out, "\""); }
+        }
+        out
+    }
+
+    /// The fields of the row.
+    fn row(&self) -> Vec<String> { row_of(self.text, &self.place) }
+
+    /// How many fields the row has.
+    fn len(&self) -> i64 { self.place.fields }
+
+    /// The line on which the row began, for messages.
+    fn line(&self) -> i64 { self.place.row }
+
+    /// Goes to the next row, and gives its fields.
+    fn next(&mut self) -> Result<Maybe<Vec<String>>, String> {
+        Result::Ok(if self.read()? { Maybe::Yes(self.row()) } else { Maybe::No })
+    }
+}
+
+// ---------------------------------------------------------------- finding rows
+
+/// The last row that was found, and where the next one begins.
+struct Place {
+    at: i64,                        // the next row begins here,
+    line: i64,                      //   on this line
+    first: i64,                     // the last one began here,
+    row: i64,                       //   on this line,
+    ends: i64,                      //   and its fields end at `marks[ends]` and those behind it
+    fields: i64,                    // how many it has
+    marks: Vec<i64>,                // where delimiters, quotes and line breaks are, up to byte `seen`
+    seen: i64,
+    mark: i64,                      // `marks[mark]` is the first one in the next row
+    kinds: String,                  // the bytes that have a mark, beginning with the delimiter
+    short: bool,                    // whether the marks ended before the row did
+    over: bool,                     // whether the text did, and more of it would help
+    valid: i64,                     // the first byte that is not UTF-8, or the length of the text
+}
+
+/// For how many bytes marks are taken at once.
+const WINDOW: i64 = 65_536;
+
+fn start(text: str, delimiter: str) -> Place {
+    delimiter_byte(delimiter);
+    // Excel puts a byte order mark before the first row.
+    let mark = text.len() >= 3 && text.byte(0) == 0xEF && text.byte(1) == 0xBB && text.byte(2) == 0xBF;
+    let at = if mark { 3 } else { 0 };
+    Place {
+        at: at, line: 1, first: at, row: 1, ends: 0, fields: 0,
+        marks: Vec::new(), mark: 0, seen: at, kinds: format("{}\"\n\r", [str_from(delimiter)]),
+        short: false, over: false, valid: text.valid_up_to(),
+    }
+}
+
+/// Looks for the next row that is not empty.
+fn find_row(text: str, p: &mut Place) -> Result<bool, String> {
+    let mut found = look(text, p);
+    let mut size = WINDOW;
+    while p.short {
+        // Once more from where the row begins, and with twice as much if that is not enough.
+        p.at = p.first;
+        p.line = p.row;
+        p.seen = min(p.at + size, text.len());
+        p.marks = text.positions(p.kinds, p.at, p.seen);
+        p.mark = 0;
+        size *= 2;
+        found = look(text, p);
+    }
+    found
+}
+
+/// The same, as far as there are marks.
+fn look(text: str, p: &mut Place) -> Result<bool, String> {
+    let delimiter = p.kinds.byte(0);
+    let mut at = p.at;
+    let mut line = p.line;
+    let mut mark = p.mark;
+    while mark < p.marks.len() && p.marks[mark] == at && is_break(text.byte(at)) {
+        let next = after_break(text, at);
+        mark += next - at;
+        at = next;
+        line += 1;
+    }
+    p.first = at;
+    p.row = line;
+    p.ends = mark;
+    p.fields = 0;
+    p.short = false;
+    p.over = false;
+    // The ends of the fields take the places of the marks, of which there are at least as many.
+    let mut end = mark;
+    let mut field = at;
+    let mut done = false;
+    while !done && mark < p.marks.len() {
+        let i = p.marks[mark];
+        let b = text.byte(i);
+        mark += 1;
+        if b == b'"' {
+            if i != field { return failed(text, p, i, line, "a quote in a field that does not begin with one; such a field has to be in quotes, with its own quotes doubled"); }
+            mark = after_quotes(text, p, mark, &mut line)?;
+        } else {
+            p.marks[end] = i;
+            end += 1;
+            field = i + 1;
+            done = b != delimiter;
+        }
+    }
+    if done {
+        at = after_break(text, field - 1);
+        mark += at - field;
+        line += 1;
+    } else if p.seen < text.len() {
+        p.short = true;
+        return Result::Ok(false);
+    } else if at >= text.len() {
+        p.over = true;
+        return Result::Ok(false);
+    } else {
+        // The end of the text is that of the last row.
+        at = text.len();
+        if end < p.marks.len() { p.marks[end] = at; } else { p.marks.push(at); }
+        end += 1;
+        mark = p.marks.len();
+    }
+    p.fields = end - p.ends;
+    if at > p.valid { return failed(text, p, at, line, ""); }
+    p.at = at;
+    p.line = line;
+    p.mark = mark;
+    Result::Ok(true)
+}
+
+/// The number of the mark behind a field in quotes, whose text begins at mark `from`. If the marks
+/// end before that is sure, there is no such mark.
+fn after_quotes(text: str, p: &mut Place, from: i64, line: &mut i64) -> Result<i64, String> {
+    let first = line;
+    let mut mark = from;
+    while mark < p.marks.len() {
+        let i = p.marks[mark];
+        let b = text.byte(i);
+        let next = i + 1 < text.len() && mark + 1 < p.marks.len() && p.marks[mark + 1] == i + 1;
+        mark += 1;
+        if b == b'"' {
+            if next && text.byte(i + 1) == b'"' {
+                mark += 1;
+            } else if next || i + 1 >= p.seen {
+                return Result::Ok(mark);
+            } else {
+                return failed(text, p, i + 1, line, "text after a closing quote; a quote in a field has to be doubled");
+            }
+        } else if is_break(b) {
+            if b == b'\r' && next && text.byte(i + 1) == b'\n' { mark += 1; }
+            line += 1;
+        }
+    }
+    if p.seen < text.len() { return Result::Ok(mark); }
+    // More text would only help where this one is UTF-8.
+    p.over = p.valid >= text.len();
+    failed(text, p, text.len(), first, "a field begins with a quote that is never closed")
+}
+
+/// The error at byte `i`, unless there is text before it that is not UTF-8.
+fn failed<T>(text: str, p: &Place, i: i64, line: i64, what: str) -> Result<T, String> {
+    if i <= p.valid { return Result::Err(wrong(line, what)); }
+    let mut at = p.first;
+    let mut row = p.row;
+    while at < p.valid {
+        if is_break(text.byte(at)) { row += 1; at = after_break(text, at); } else { at += 1; }
+    }
+    Result::Err(wrong(row, "this is not UTF-8; convert the file first, for example with `iconv`"))
+}
+
+fn delimiter_byte(delimiter: str) -> u8 {
+    assert(delimiter.len() == 1, "between fields there has to be one ASCII character");
+    let b = delimiter.byte(0);
+    assert(b != b'"' && !is_break(b), "a quote or a line break cannot be between fields");
+    b
+}
+
+fn wrong(line: i64, what: str) -> String { format("line {}: {}", [int_to_str(line), str_from(what)]) }
+
+fn is_break(b: u8) -> bool { b == b'\n' || b == b'\r' }
+
+/// The byte after the line break at `i`: `\n`, `\r\n` or `\r`.
+fn after_break(text: str, i: i64) -> i64 {
+    if text.byte(i) == b'\r' && i + 1 < text.len() && text.byte(i + 1) == b'\n' { i + 2 } else { i + 1 }
+}
+
+// ---------------------------------------------------------------- the fields of a row
+
+/// Where field `i` ends.
+fn end_of(p: &Place, i: i64) -> i64 {
+    if i < 0 || i >= p.fields { no_field(p, i); }
+    p.marks[p.ends + i]
+}
+
+fn no_field(p: &Place, i: i64) {
+    assert(false, format("there is no field {}: the row on line {} has {}", [int_to_str(i), int_to_str(p.row), int_to_str(p.fields)]));
+}
+
+/// Where it begins.
+fn start_of(p: &Place, i: i64) -> i64 { if i == 0 { p.first } else { end_of(p, i - 1) + 1 } }
+
+/// Where its text begins and ends: within the quotes, if it has any.
+fn inside(text: str, p: &Place, i: i64) -> (i64, i64) {
+    let to = end_of(p, i);
+    let from = start_of(p, i);
+    if from < to && text.byte(from) == b'"' { (from + 1, to - 1) } else { (from, to) }
+}
+
+fn field(text: str, p: &Place, i: i64) -> String {
+    let (from, to) = inside(text, p, i);
+    if to < end_of(p, i) && str_find(text, "\"", from) < to { return str_slice(text, from, to).replace("\"\"", "\""); }
+    str_slice(text, from, to)
+}
+
+fn row_of(text: str, p: &Place) -> Vec<String> {
+    let mut row = std::vec::new(p.fields, str_new());
+    for i in 0..p.fields { row.push(field(text, p, i)); }
+    row
+}
+
+// ---------------------------------------------------------------- writing rows
+
+/// The rows as text, with a line break after each.
+fn to_text(rows: &Vec<Vec<String>>) -> String { to_text_with(rows, ",") }
+
+fn to_text_with(rows: &Vec<Vec<String>>, delimiter: str) -> String {
+    let mut out = str_new();
+    put_rows(&mut out, rows, delimiter);
+    out
+}
+
+/// One row as text, without a line break: `println(csv::line(&row));`.
+fn line(row: &Vec<String>) -> String { line_with(row, ",") }
+
+fn line_with(row: &Vec<String>, delimiter: str) -> String {
+    let mut out = str_new();
+    put_fields(&mut out, row, delimiter);
+    out
+}
+
+fn put_rows(out: &mut String, rows: &Vec<Vec<String>>, delimiter: str) {
+    for i in 0..rows.len() { put_row(out, &rows[i], delimiter); }
+}
+
+fn put_row(out: &mut String, row: &Vec<String>, delimiter: str) {
+    put_fields(out, row, delimiter);
+    str_push(out, "\n");
+}
+
+fn put_fields(out: &mut String, row: &Vec<String>, delimiter: str) {
+    let between = delimiter_byte(delimiter);
+    for i in 0..row.len() {
+        if i > 0 { str_push(out, delimiter); }
+        put_field(out, row[i], between, row.len() == 1);
+    }
+}
+
+fn put_field(out: &mut String, text: str, delimiter: u8, alone: bool) {
+    // Without quotes a row of one empty field is an empty line, which nobody reads as a row, and
+    // a byte order mark at the start of the file is no part of the field.
+    let mut quotes = if text.len() == 0 { alone } else { text.byte(0) == 0xEF };
+    for i in 0..text.len() {
+        let b = text.byte(i);
+        if b == delimiter || b == b'"' || is_break(b) { quotes = true; }
+    }
+    if !quotes {
+        str_push(out, text);
+        return;
+    }
+    str_push(out, "\"");
+    str_push(out, text.replace("\"", "\"\""));
+    str_push(out, "\"");
+}
