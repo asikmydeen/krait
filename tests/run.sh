@@ -161,11 +161,14 @@ if command -v cc >/dev/null 2>&1; then
     # The parallel build must also agree with the interpreter. Memoized
     # functions run no tasks, so there is a build without that as well.
     for f in tests/pass/*.kr; do
+        # One after the other, because some of them write files.
+        interp=$("$BIN" run --interp "$f" 2>&1)
+        native="there is no program"
         total=$((total + 1))
-        if ! "$BIN" build "$f" -o "$TMP/tasks" --parallel >/dev/null 2>&1 ||
-            ! diff <("$BIN" run --interp "$f" 2>&1) <("$TMP/tasks" 2>&1) >"$TMP/note"; then
+        "$BIN" build "$f" -o "$TMP/tasks" --parallel >/dev/null 2>&1 && native=$("$TMP/tasks" 2>&1)
+        if [ "$interp" != "$native" ]; then
             echo "FAIL (parallel build without memoization disagrees): $f"
-            sed 's/^/    /' "$TMP/note"
+            diff <(printf '%s\n' "$interp") <(printf '%s\n' "$native") | sed 's/^/    /'
             fail=$((fail + 1))
         fi
         total=$((total + 1))
@@ -175,7 +178,6 @@ if command -v cc >/dev/null 2>&1; then
             fail=$((fail + 1))
             continue
         fi
-        interp=$("$BIN" run --interp "$f" 2>&1)
         native=$("$TMP/$name" 2>&1)
         if [ "$interp" != "$native" ]; then
             echo "FAIL (parallel build disagrees): $f"
