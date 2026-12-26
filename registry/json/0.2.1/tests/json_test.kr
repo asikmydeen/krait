@@ -1,0 +1,277 @@
+mod std;
+mod json;
+use json::{Reader, Value};
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+/// What `text` is after it was read and written again, or the error.
+fn again(text: str) -> String {
+    match json::parse(text) {
+        Result::Ok(value) => value.to_text(),
+        Result::Err(e) => e,
+    }
+}
+
+fn same(got: str, wanted: str) { assert(got == wanted, format("got {}\nwanted {}", [str_from(got), str_from(wanted)])); }
+
+fn test_values() {
+    for text in "null|true|false|0|-0.0|7|-12|1.5|1e21|\"\"|\"a\"|[]|{}|[[],{}]|[1,\"b\",null]|{\"b\":1,\"a\":{\"c\":[2]}}".split("|") {
+        same(again(text), text);
+    }
+}
+
+fn test_white_space() { same(again(" \r\n\t{ \"a\" : [ 1 , 2 ] , \"b\" : { } } \n"), "{\"a\":[1,2],\"b\":{}}"); }
+
+fn test_numbers() {
+    same(again("[9223372036854775807, -9223372036854775808]"), "[9223372036854775807,-9223372036854775808]");
+    same(again("[9223372036854775808, 1E+2, 0.10, -0, 1e-7]"), "[9.223372036854776e18,100.0,0.1,0,1e-7]");
+    let v = json::parse("[3.0, 2.5, 1e3, 9007199254740992.0, 9007199254740994.0, 7]").unwrap();
+    assert(v.at(0).as_int().unwrap() == 3 && v.at(2).as_int().unwrap() == 1000 && v.at(5).as_int().unwrap() == 7, "whole numbers");
+    assert(v.at(1).as_int().is_no() && v.at(4).as_int().is_no(), "not whole, or not exact");
+    assert(v.at(3).as_int().unwrap() == 9007199254740992, "the last that is exact");
+    assert(v.at(5).as_float().unwrap() == 7.0, "a whole number is a number");
+}
+
+fn test_not_finite() {
+    let zero = 0.0;
+    same(Value::Float(1.0 / zero).to_text(), "null");
+    same(Value::Float(zero / zero).to_text(), "null");
+}
+
+fn test_escapes() {
+    same(again("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\""), "\"\\\"\\\\/\\b\\f\\n\\r\\t\"");
+    same(again("\"\\u0041\\u00e9\\u20AC\\ud83d\\ude00\\u0000\\u001f\""), "\"Aé€😀\\u0000\\u001f\"");
+    same(again("\"é€😀\""), "\"é€😀\"");
+    same(json::quote("say \"hi\"\n"), "\"say \\\"hi\\\"\\n\"");
+    assert(json::parse("\"a\\u0000b\"").unwrap().as_text().unwrap().len() == 3, "a 0 is a character");
+}
+
+fn test_errors() {
+    same(again(""), "line 1, column 1: expected a value, but the text ends");
+    same(again("[1, 2"), "line 1, column 6: expected `,` or `]`, but the text ends");
+    same(again("{\n  \"é\": tru\n}"), "line 2, column 8: expected a value");
+    same(again("[1,]"), "line 1, column 4: nothing follows the last comma; remove it");
+    same(again("{\"a\": 1,}"), "line 1, column 9: nothing follows the last comma; remove it");
+    same(again("{\"a\" 1}"), "line 1, column 6: expected `:`");
+    same(again("{a: 1}"), "line 1, column 2: expected a name in double quotes");
+    same(again("['a']"), "line 1, column 2: a text has to be in double quotes");
+    same(again("1 2"), "line 1, column 3: something follows the value");
+    same(again("012"), "line 1, column 1: a number cannot begin with a 0");
+    same(again("[-]"), "line 1, column 3: expected a digit");
+    same(again("[1.e3]"), "line 1, column 4: expected a digit");
+    same(again("1e999"), "line 1, column 1: the number is too large");
+    same(again("[\"abc"), "line 1, column 2: this text has no closing quote");
+    same(again("\"a\\qb\""), "line 1, column 3: unknown escape; a backslash itself is `\\\\`");
+    same(again("\"\\ud83d!\""), "line 1, column 2: half of a surrogate pair");
+    same(again("\"\\ude00\""), "line 1, column 2: half of a surrogate pair");
+    same(again("\"\\ud83d\\ud83d\""), "line 1, column 2: half of a surrogate pair");
+    same(again("\"\\u12\""), "line 1, column 6: expected four hexadecimal digits after `\\u`");
+    assert(json::parse("\"a\nb\"").is_err() && json::parse("\"a\tb\"").is_err(), "control characters");
+}
+
+fn test_depth() {
+    let open = "[";
+    let close = "]";
+    assert(json::parse(format("{}{}", [open.repeat(128), close.repeat(128)])).is_ok(), "128 are fine");
+    same(again(open.repeat(100000)), "line 1, column 129: more than 128 lists and objects in each other");
+    same(again("{\"a\":".repeat(129)), "line 1, column 641: more than 128 lists and objects in each other");
+}
+
+fn test_last_of_equal_names() {
+    same(again("{\"a\": 1, \"b\": 2, \"a\": 3}"), "{\"a\":3,\"b\":2}");
+    let mut text = str_from("{");
+    for i in 0..1000 { str_push(text, format("\"k{}\": {}, ", [int_to_str(i % 900), int_to_str(i)])); }
+    str_push(text, "\"last\": null}");
+    let v = json::parse(text).unwrap();
+    assert(v.len() == 901 && v.get_int("k5").unwrap() == 905 && v.get_int("k899").unwrap() == 899, "of many");
+    same(v.keys().slice(0, 3).join(" "), "k0 k1 k2");
+    let map = v.as_object().unwrap();
+    assert(map.len() == 901 && map.get("k99").as_int().unwrap() == 999 && map.get("last").is_null(), "as a map");
+}
+
+fn test_members() {
+    let v = json::parse("{\"id\": 7, \"name\": \"Tea\", \"new\": true, \"price\": 12.5, \"tags\": [\"a\"], \"by\": {\"x\": 1}, \"note\": null}").unwrap();
+    assert(v.get_int("id").unwrap() == 7 && v.get_text("name").unwrap() == "Tea" && v.get_bool("new").unwrap(), "simple ones");
+    assert(v.get_float("price").unwrap() == 12.5 && v.get_float("id").unwrap() == 7.0, "numbers");
+    assert(v.get_list("tags").unwrap().len() == 1 && v.get_object("by").unwrap().get_int("x").unwrap() == 1, "those with others in them");
+    assert(v.get("by").get("x").as_int().unwrap() == 1 && v.get("by").get("y").get("z").is_null(), "deeper");
+    assert(v.has("note") && v.get("note").is_null() && !v.has("nothing") && v.get("nothing").is_null(), "null and nothing");
+    assert(v.len() == 7 && v.keys().join(" ") == "id name new price tags by note", "in order");
+    assert(v.at(0).is_null() && v.get("tags").at(1).is_null() && v.get("tags").at(-1).is_null(), "no such element");
+    assert(v.get("name").len() == 0 && !v.get("name").has("x") && v.get("name").keys().len() == 0, "a text has no members");
+}
+
+fn wrong(r: &Result<i64, String>) -> String {
+    match r { Result::Ok(n) => int_to_str(n), Result::Err(e) => e.clone() }
+}
+
+fn test_wrong_members() {
+    let v = json::parse("{\"a\": \"x\", \"b\": null, \"c\": 2.5, \"d\": [], \"e\": {}, \"f\": true}").unwrap();
+    same(wrong(&v.get_int("a")), "`a` has to be a whole number, not a text");
+    same(wrong(&v.get_int("b")), "`b` has to be a whole number, not null");
+    same(wrong(&v.get_int("c")), "`c` has to be a whole number, not 2.5");
+    same(wrong(&v.get_int("d")), "`d` has to be a whole number, not a list");
+    same(wrong(&v.get_int("e")), "`e` has to be a whole number, not an object");
+    same(wrong(&v.get_int("f")), "`f` has to be a whole number, not true");
+    same(wrong(&v.get_int("g")), "`g` is missing");
+    same(wrong(&v.get("d").get_int("g")), "`g` is missing, because this is a list and not an object");
+    same(wrong(&Value::Null.get_int("g")), "`g` is missing, because this is null and not an object");
+    assert(v.get_text("b").is_err() && v.get_bool("a").is_err() && v.get_float("a").is_err() && v.get_list("e").is_err() && v.get_object("d").is_err(), "others");
+}
+
+fn test_making() {
+    let mut tags = Vec::new();
+    tags.push(json::text("hot"));
+    tags.push(Value::Null);
+    let tea = json::object().with("name", json::text("Tea")).with("price", Value::Int(1250)).with("tags", Value::List(tags));
+    same(tea.to_text(), "{\"name\":\"Tea\",\"price\":1250,\"tags\":[\"hot\",null]}");
+    same(tea.pretty(), "{\n  \"name\": \"Tea\",\n  \"price\": 1250,\n  \"tags\": [\n    \"hot\",\n    null\n  ]\n}");
+    same(json::parse("{\"a\": [], \"b\": {}}").unwrap().pretty(), "{\n  \"a\": [],\n  \"b\": {}\n}");
+    let mut members = Vec::new();
+    members.push(json::Member { name: str_from("n"), value: Value::Int(-1234567890123) });
+    members.push(json::Member { name: str_from("m"), value: Value::Int(1000000000) });
+    same(Value::Object(members).to_text(), "{\"n\":-1234567890123,\"m\":1000000000}");
+    if let Value::Object(all) = tea {
+        let mut names = str_new();
+        for m in &all { str_push(names, m.name); str_push(names, m.value.describe()); }
+        same(names, "namea textprice1250tagsa list");
+    }
+}
+
+fn test_values_do_not_change() {
+    let a = json::parse("{\"x\": 1, \"y\": [1, 2]}").unwrap();
+    let b = a.with("x", Value::Int(2));
+    let c = b.without("y").with("z", Value::Null).without("nothing");
+    same(a.to_text(), "{\"x\":1,\"y\":[1,2]}");
+    same(b.to_text(), "{\"x\":2,\"y\":[1,2]}");
+    same(c.to_text(), "{\"x\":2,\"z\":null}");
+    let mut items = a.get_list("y").unwrap();
+    items[0] = Value::Int(9);
+    items.push(Value::Int(3));
+    let mut members = a.as_object().unwrap();
+    members.insert("x", Value::Null);
+    same(a.to_text(), "{\"x\":1,\"y\":[1,2]}");
+}
+
+// Reading and writing piece by piece.
+
+struct Item { name: String, price: i64, weight: f64, fresh: bool, note: Maybe<String> }
+
+fn read_item(r: &mut Reader) -> Result<Item, String> {
+    let mut item = Item { name: str_new(), price: 0, weight: 0.0, fresh: false, note: Maybe::No };
+    r.object()?;
+    while r.more()? {
+        match r.name()? {
+            "name" => { item.name = r.text()?; }
+            "price" => { item.price = r.int()?; }
+            "weight" => { item.weight = r.float()?; }
+            "fresh" => { item.fresh = r.bool()?; }
+            "note" => { if !r.null() { item.note = Maybe::Yes(r.text()?); } }
+            _ => { r.skip()?; }
+        }
+    }
+    Result::Ok(item)
+}
+
+fn read_items(text: str) -> Result<Vec<Item>, String> {
+    let mut r = json::reader(str_from(text));
+    let mut items = Vec::new();
+    r.list()?;
+    while r.more()? { items.push(read_item(&mut r)?); }
+    r.end()?;
+    Result::Ok(items)
+}
+
+fn test_reader() {
+    let items = read_items(" [ {\"name\": \"T\\u00e9a\", \"price\" :3.0, \"weight\":2,\"fresh\":true , \"note\": null}, {}, {\"x\": [{\"y\": [1, {}]}, \"]\"], \"note\": \"n\", \"weight\": 0.5, \"price\": -9223372036854775808, \"name\": \"\"} ] ").unwrap();
+    assert(items.len() == 3, "all of them");
+    assert(items[0].name == "Téa" && items[0].price == 3 && items[0].weight == 2.0 && items[0].fresh && items[0].note.is_no(), "the first");
+    assert(items[1].name == "" && items[1].price == 0, "one without members");
+    assert(items[2].price == -9223372036854775808 && items[2].weight == 0.5 && items[2].note == Maybe::Yes(str_from("n")), "the last");
+    let mut r = json::reader(str_from("{\"a\": {\"b\": [1, 2]}, \"c\": 3} "));
+    r.object().unwrap();
+    assert(r.more().unwrap() && r.name().unwrap() == "a", "the first name");
+    same(r.value().unwrap().to_text(), "{\"b\":[1,2]}");
+    assert(r.more().unwrap() && r.name().unwrap() == "c" && r.int().unwrap() == 3 && !r.more().unwrap() && r.end().is_ok(), "after a value");
+}
+
+fn error_of(text: str) -> String {
+    match read_items(text) { Result::Ok(_) => str_from("fine"), Result::Err(e) => e }
+}
+
+fn test_reader_errors() {
+    same(error_of("{}"), "line 1, column 1: expected a list");
+    same(error_of("[1]"), "line 1, column 2: expected an object");
+    same(error_of("[{\"name\": 5}]"), "line 1, column 11: expected a text");
+    same(error_of("[{\"price\": \"5\"}]"), "line 1, column 12: expected a whole number");
+    same(error_of("[{\"price\": 2.5}]"), "line 1, column 12: expected a whole number");
+    same(error_of("[{\"price\": 9223372036854775808}]"), "line 1, column 12: expected a whole number");
+    same(error_of("[{\"weight\": null}]"), "line 1, column 13: expected a number");
+    same(error_of("[{\"fresh\": tru}]"), "line 1, column 12: expected `true` or `false`");
+    same(error_of("[{\"note\": nul}]"), "line 1, column 11: expected a text");
+    same(error_of("[{\"x\": [1, {\"y\" 2}]}]"), "line 1, column 17: expected `:`");
+    same(error_of("[{\"x\": [1,]}]"), "line 1, column 11: nothing follows the last comma; remove it");
+    same(error_of("[{name: 1}]"), "line 1, column 3: expected a name in double quotes");
+    same(error_of("[{}\n, {} {}]"), "line 2, column 6: expected `,` or `]`");
+    same(error_of("[] []"), "line 1, column 4: something follows the value");
+    same(error_of("[{\"name\": \"a\""), "line 1, column 14: expected `,` or `}`, but the text ends");
+    let mut deep = json::reader("[".repeat(200));
+    assert(deep.skip().is_err(), "not deeper than `parse`");
+}
+
+/// More names than are kept, in an order that changes.
+fn test_many_names() {
+    let mut text = str_from("[");
+    for k in 0..6 {
+        if k > 0 { str_push(text, ","); }
+        str_push(text, "{");
+        for i in 0..200 { str_push(text, format(if i > 0 { ",\"{}\":{}" } else { "\"{}\":{}" }, [name_of((i * (k + 1)) % 199 + i / 199), int_to_str(i)])); }
+        str_push(text, "}");
+    }
+    str_push(text, "]");
+    let mut r = json::reader(text);
+    r.list().unwrap();
+    for k in 0..6 {
+        assert(r.more().unwrap(), "another object");
+        r.object().unwrap();
+        for i in 0..200 {
+            assert(r.more().unwrap() && r.name().unwrap() == name_of((i * (k + 1)) % 199 + i / 199) && r.int().unwrap() == i, "a name");
+        }
+        assert(!r.more().unwrap(), "the end of the object");
+    }
+    assert(!r.more().unwrap() && r.end().is_ok(), "the end");
+}
+
+fn name_of(i: i64) -> String {
+    match i % 5 { 0 => format("a{}b", [int_to_str(i / 10)]), 1 => int_to_str(i), 2 => format("é{}", [int_to_str(i)]), 3 => format("\\u0041{}", [int_to_str(i)]).replace("\\u0041", "A"), _ => "x".repeat(i % 7) }
+}
+
+fn test_writer() {
+    for people in [false, true] {
+        let mut w = if people { json::pretty_writer() } else { json::writer() };
+        w.object();
+        w.name("a\"b");
+        w.list();
+        w.int(1);
+        w.float(2.0);
+        w.float(1e300);
+        w.text("line\n😀");
+        w.bool(true);
+        w.bool(false);
+        w.null();
+        w.list();
+        w.end_list();
+        w.object();
+        w.end_object();
+        w.end_list();
+        w.name("");
+        w.value(&json::parse("{\"x\": [1, {\"y\": null}]}").unwrap());
+        w.end_object();
+        let v = json::parse(w.done()).unwrap();
+        same(w.done(), if people { v.pretty() } else { v.to_text() });
+    }
+    let zero = 0.0;
+    let mut w = json::writer();
+    w.float(1.0 / zero);
+    same(w.done(), "null");
+}
