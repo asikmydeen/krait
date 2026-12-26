@@ -1,0 +1,4 @@
+now:
+noslp:-fno-tree-slp-vectorize
+o3:-O3
+native:-march=native

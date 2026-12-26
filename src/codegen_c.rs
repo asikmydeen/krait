@@ -3253,7 +3253,12 @@ impl<'a> CGen<'a> {
                 let tt = self.type_of(target);
                 if let Some(part) = self.appended(target, value) {
                     self.order_parts(value);
-                    let part = self.expr_str(part)?;
+                    // The text that grows is no element itself, so an element stays as it is.
+                    let whole = self.in_vec(part);
+                    let mut part = self.read_operand(part, &Type::Str, self.acts(part))?;
+                    if whole {
+                        part = self.hoist_named(&Type::Str, part)?;
+                    }
                     let place = self.lvalue(target)?;
                     let _ = writeln!(out, "        krait_string_add(&({}), ({1}).ptr, ({1}).len);", place, part);
                 } else if self.owns(&tt) {
