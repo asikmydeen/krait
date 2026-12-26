@@ -1,0 +1,6 @@
+[package]
+name = "dates"
+version = "0.1.0"
+description = "Dates of the calendar and times in UTC, with ISO 8601 and other formats"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/krait"
