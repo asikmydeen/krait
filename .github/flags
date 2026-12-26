@@ -1,5 +1,10 @@
 now now
-two two
-noslp now -fno-tree-slp-vectorize
-twonoslp two -fno-tree-slp-vectorize
-o3 two -O3
+unroll unroll
+o3 now -O3
+unrollo3 unroll -O3
+peel now -fpeel-loops
+unswitch now -funswitch-loops
+clone now -fipa-cp-clone
+inline now --param=max-inline-insns-auto=30 --param=max-inline-insns-single=200 --param=inline-min-speedup=15
+pre now -ftree-partial-pre -fsplit-paths -fgcse-after-reload
+o3noinline now -O3 --param=max-inline-insns-auto=15 --param=max-inline-insns-single=70 --param=inline-min-speedup=30
