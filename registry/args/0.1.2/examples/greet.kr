@@ -1,0 +1,26 @@
+// krait run examples/greet.kr -- --times 2 -u Ann Bob
+mod std;
+mod args;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let cli = args::command("greet", "Greets people")
+        .option("t", "times", "N", "how often").default("1")
+        .option("", "word", "WORD", "the first word").default("Hello")
+        .flag("u", "upper", "in capital letters")
+        .argument("NAME", "who is greeted")
+        .several("MORE", "more people");
+    let given = cli.parse()?;
+    if given.has("help") {
+        println(cli.help());
+        return Result::Ok(());
+    }
+
+    let mut names = given.all("NAME");
+    names.extend(&given.all("MORE"));
+    for i in 0..given.get_int("times")? {
+        let line = format("{} {}!", [given.get_text("word")?, names.join(" and ")]);
+        println(if given.has("upper") { line.upper() } else { line });
+    }
+    Result::Ok(())
+}

@@ -1,0 +1,372 @@
+//! The arguments of a program: flags, options with a value, the rest, and a help text for them.
+//!
+//!     let cli = args::command("resize", "Makes pictures smaller")
+//!         .option("w", "width", "PIXELS", "the new width").default("800")
+//!         .flag("v", "verbose", "say what is done")
+//!         .argument("FILE", "the picture");
+//!     let given = cli.parse()?;
+//!     if given.has("help") { println(cli.help()); return Result::Ok(()); }
+//!     println(given.get_text("FILE")?, given.get_int("width")?, given.has("verbose"));
+mod std;
+use std::map::Map;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+/// What a program can be given.
+struct Command {
+    name: String,
+    about: String,
+    options: Vec<Choice>,
+    arguments: Vec<Argument>,
+}
+
+/// `-w PIXELS`, `--width PIXELS`.
+struct Choice {
+    short: String,                  // one character, or empty
+    long: String,
+    value: String,                  // what the value is called, or empty for a flag
+    other: Maybe<String>,           // the value when none is given
+    help: String,
+}
+
+struct Argument { name: String, need: Need, help: String }
+
+enum Need { One, Optional, Several }
+
+/// The start of every command. It has the flag `--help`, or `-h`; what comes after that is not read.
+fn command(name: str, about: str) -> Command {
+    let c = Command { name: str_from(name), about: str_from(about), options: Vec::new(), arguments: Vec::new() };
+    c.flag("h", "help", "show this text")
+}
+
+/// The arguments that this program got, without its name.
+fn words() -> Vec<String> {
+    let mut out = Vec::new();
+    for i in 1..arg_count() { out.push(str_from(arg(i))); }
+    out
+}
+
+// ---------------------------------------------------------------- what there is
+
+impl Command {
+    /// `-v` and `--verbose`, which are given or not. `short` can be empty.
+    fn flag(self, short: str, long: str, help: str) -> Command { self.with_choice(short, long, "", help) }
+
+    /// `-w 10`, `-w10`, `--width 10` and `--width=10`. `value` is its name in the help text.
+    fn option(self, short: str, long: str, value: str, help: str) -> Command {
+        assert(value != "", format("the value of `--{}` needs a name", [str_from(long)]));
+        self.with_choice(short, long, value, help)
+    }
+
+    /// The value of the option before this when it is not given.
+    fn default(self, value: str) -> Command {
+        let mut c = self;
+        let last = c.options.len() - 1;
+        assert(c.options[last].value != "", "`default` has to follow an `option`");
+        c.options[last].other = Maybe::Yes(str_from(value));
+        c
+    }
+
+    /// An argument that has to be there.
+    fn argument(self, name: str, help: str) -> Command { self.with_argument(name, Need::One, help) }
+
+    /// An argument that can be left out.
+    fn optional(self, name: str, help: str) -> Command { self.with_argument(name, Need::Optional, help) }
+
+    /// Any number of arguments, also none, after all others.
+    fn several(self, name: str, help: str) -> Command { self.with_argument(name, Need::Several, help) }
+
+    fn with_choice(self, short: str, long: str, value: str, help: str) -> Command {
+        assert(short.len() <= 1 && short != "-", format("`{}` is no short name; it has to be one ASCII character, or empty", [str_from(short)]));
+        assert(long != "" && !long.starts_with("-") && !long.contains("=") && !long.contains(" "), format("`{}` is no name for an option; write it without `--`", [str_from(long)]));
+        assert(!self.has(long), format("`{}` is there already", [str_from(long)]));
+        assert(short == "" || self.find_short(short) < 0, format("two options are `-{}`", [str_from(short)]));
+        let mut c = self;
+        c.options.push(Choice { short: str_from(short), long: str_from(long), value: str_from(value), other: Maybe::No, help: str_from(help) });
+        c
+    }
+
+    fn with_argument(self, name: str, need: Need, help: str) -> Command {
+        let mut c = self;
+        assert(!c.has(name), format("`{}` is there already", [str_from(name)]));
+        for a in &c.arguments {
+            assert(a.need == Need::One || a.need == Need::Optional && need != Need::One, format("`{}` cannot follow `{}`, which can be missing", [str_from(name), a.name]));
+        }
+        c.arguments.push(Argument { name: str_from(name), need: need, help: str_from(help) });
+        c
+    }
+
+    fn find_long(&self, name: str) -> i64 {
+        for i in 0..self.options.len() {
+            if self.options[i].long == name { return i; }
+        }
+        -1
+    }
+
+    fn find_short(&self, name: str) -> i64 {
+        for i in 0..self.options.len() {
+            if self.options[i].short == name { return i; }
+        }
+        -1
+    }
+
+    /// Whether there is an option or an argument of that name.
+    fn has(&self, name: str) -> bool {
+        for a in &self.arguments {
+            if a.name == name { return true; }
+        }
+        self.find_long(name) >= 0
+    }
+
+    // ---------------------------------------------------------------- the help text
+
+    /// What `--help` shows, without a line break at the end.
+    fn help(&self) -> String {
+        let mut left = Vec::new();
+        for a in &self.arguments { left.push(a.name.clone()); }
+        for o in &self.options {
+            let short = if o.short == "" { str_from("    ") } else { format("-{}, ", [o.short]) };
+            let value = if o.value == "" { str_new() } else { format(" {}", [o.value]) };
+            left.push(format("{}--{}{}", [short, o.long, value]));
+        }
+        let mut width = 0;
+        for l in &left { width = max(width, l.len()); }
+        let mut lines = Vec::new();
+        if self.about != "" { lines.push(self.about.clone()); lines.push(str_new()); }
+        lines.push(self.usage());
+        lines.push(str_new());
+        for i in 0..self.arguments.len() { lines.push(help_line(left[i], width, self.arguments[i].help)); }
+        if self.arguments.len() > 0 { lines.push(str_new()); }
+        // `--help`, the first one, goes to the end.
+        for k in 1..self.options.len() + 1 {
+            let i = k % self.options.len();
+            let o = self.options[i];
+            let other = match o.other { Maybe::Yes(value) => format(" ({} if not given)", [value]), Maybe::No => str_new() };
+            lines.push(help_line(left[self.arguments.len() + i], width, format("{}{}", [o.help, other])));
+        }
+        lines.join("\n")
+    }
+
+    /// `usage: resize [options] FILE`.
+    fn usage(&self) -> String {
+        let mut out = format("usage: {} [options]", [self.name]);
+        for a in &self.arguments {
+            let shown = match a.need {
+                Need::One => format(" {}", [a.name]),
+                Need::Optional => format(" [{}]", [a.name]),
+                Need::Several => format(" [{}...]", [a.name]),
+            };
+            str_push(out, shown);
+        }
+        out
+    }
+
+    // ---------------------------------------------------------------- reading what is given
+
+    /// Reads the arguments of this program.
+    fn parse(&self) -> Result<Given, String> { self.parse_words(&words()) }
+
+    /// Reads other arguments: those after the name of a subcommand, or those of a test.
+    fn parse_words(&self, words: &Vec<String>) -> Result<Given, String> {
+        let mut given = Given { command: self, values: Map::new() };
+        let mut plain = Vec::new();
+        let mut i = 0;
+        while i < words.len() {
+            let word = words[i];
+            i += 1;
+            if word == "--" {
+                while i < words.len() { plain.push(words[i]); i += 1; }
+            } else if word.starts_with("--") {
+                let equals = word.find("=");
+                let name = if equals < 0 { word.slice(2, word.len()) } else { word.slice(2, equals) };
+                let at = self.find_long(name);
+                if at < 0 { return Result::Err(self.unknown(format("--{}", [name]))); }
+                let o = self.options[at];
+                if o.value == "" {
+                    if equals >= 0 { return Result::Err(self.wrong(format("`--{}` takes no value", [name]))); }
+                    given.add(o.long, "");
+                } else if equals >= 0 {
+                    given.add(o.long, word.slice(equals + 1, word.len()));
+                } else {
+                    given.add(o.long, self.value_after(word, o.value, words, i)?);
+                    i += 1;
+                }
+            } else if word.starts_with("-") && word != "-" && !self.is_number(word) {
+                // `-vw10` is `-v -w 10`.
+                let mut k = 1;
+                while k < word.len() {
+                    let next = character_end(word, k);
+                    let name = word.slice(k, next);
+                    let at = self.find_short(name);
+                    if at < 0 { return Result::Err(self.unknown(format("-{}", [name]))); }
+                    let o = self.options[at];
+                    k = next;
+                    if o.value == "" {
+                        given.add(o.long, "");
+                        continue;
+                    }
+                    if k < word.len() {
+                        given.add(o.long, word.slice(if word.byte(k) == b'=' { k + 1 } else { k }, word.len()));
+                    } else {
+                        given.add(o.long, self.value_after(format("-{}", [name]), o.value, words, i)?);
+                        i += 1;
+                    }
+                    k = word.len();
+                }
+            } else {
+                plain.push(word);
+            }
+            // Whoever asks for help does not have to get the rest right.
+            if given.has("help") { return Result::Ok(given); }
+        }
+        self.place(&plain, &mut given)?;
+        for o in &self.options {
+            if let Maybe::Yes(value) = o.other {
+                if !given.has(o.long) { given.add(o.long, value); }
+            }
+        }
+        Result::Ok(given)
+    }
+
+    /// Gives the arguments their names.
+    fn place(&self, plain: &Vec<String>, given: &mut Given) -> Result<(), String> {
+        let mut used = 0;
+        for a in &self.arguments {
+            if a.need == Need::One && used >= plain.len() { return Result::Err(self.wrong(format("{} is missing", [a.name]))); }
+            let last = if a.need == Need::Several { plain.len() } else { min(used + 1, plain.len()) };
+            while used < last {
+                given.add(a.name, plain[used]);
+                used += 1;
+            }
+        }
+        if used < plain.len() { return Result::Err(self.wrong(format("nothing takes `{}`", [plain[used]]))); }
+        Result::Ok(())
+    }
+
+    /// The word at `i`, which is the value of `option`.
+    fn value_after(&self, option: str, value: str, words: &Vec<String>, i: i64) -> Result<String, String> {
+        if i >= words.len() { return Result::Err(self.wrong(format("`{}` needs a value, {}", [str_from(option), str_from(value)]))); }
+        let word = words[i];
+        // More likely the value was forgotten.
+        if word.starts_with("-") && word != "-" && !looks_like_number(word) {
+            return Result::Err(self.wrong(format("`{}` needs a value, {}; if that is `{}`, write `{}={}`", [str_from(option), str_from(value), word, str_from(option), word])));
+        }
+        Result::Ok(word)
+    }
+
+    /// Whether `word` is a number below zero, and no option.
+    fn is_number(&self, word: str) -> bool { looks_like_number(word) && self.find_short(word.slice(1, 2)) < 0 }
+
+    fn wrong(&self, what: str) -> String { format("{}\n{}", [str_from(what), self.usage()]) }
+
+    fn unknown(&self, option: str) -> String {
+        let mut near = str_new();
+        let mut least = 3;
+        for o in &self.options {
+            let long = format("--{}", [o.long]);
+            let d = distance(option, long);
+            if d < least && d < option.len() - 2 { least = d; near = format("; did you mean `{}`?", [long]); }
+        }
+        self.wrong(format("there is no option `{}`{}", [str_from(option), near]))
+    }
+}
+
+fn help_line(left: str, width: i64, help: str) -> String {
+    let space = " ";
+    format("  {}{}  {}", [str_from(left), space.repeat(width - left.len()), str_from(help)]).trim_end()
+}
+
+fn looks_like_number(word: str) -> bool { word.starts_with("-") && word.try_to_float().is_yes() }
+
+/// Where the character that begins at byte `i` ends.
+fn character_end(s: str, i: i64) -> i64 {
+    let mut end = i + 1;
+    while end < s.len() && s.byte(end) & 0xC0 == 0x80 { end += 1; }
+    end
+}
+
+/// How many characters have to be changed, added or removed to get from `a` to `b`.
+fn distance(a: str, b: str) -> i64 {
+    let mut row = Vec::new();
+    for j in 0..b.len() + 1 { row.push(j); }
+    for i in 0..a.len() {
+        let mut before = i;
+        row[0] = i + 1;
+        for j in 0..b.len() {
+            let change = before + (if a.byte(i) == b.byte(j) { 0 } else { 1 });
+            before = row[j + 1];
+            row[j + 1] = min(change, min(before, row[j]) + 1);
+        }
+    }
+    row[b.len()]
+}
+
+// ---------------------------------------------------------------- what is given
+
+/// What the program got. Options go by their long name, arguments by theirs. A name that the
+/// command does not have is a mistake in the program, and stops it.
+struct Given {
+    command: Command,
+    values: Map<String, Vec<String>>,       // a flag has an empty value for each time
+}
+
+impl Given {
+    fn add(&mut self, name: str, value: str) {
+        let at = self.values.find(name);
+        if at >= 0 {
+            self.values.values[at].push(str_from(value));
+            return;
+        }
+        let mut first = Vec::new();
+        first.push(str_from(value));
+        self.values.insert(name, first);
+    }
+
+    /// Whether it was given, or has a default.
+    fn has(&self, name: str) -> bool { self.count(name) > 0 }
+
+    /// How often it was given: 3 for `-vvv`.
+    fn count(&self, name: str) -> i64 { self.all(name).len() }
+
+    /// Its value. That is the last one if there are several.
+    fn get(&self, name: str) -> Maybe<String> {
+        let all = self.all(name);
+        all.try_get(all.len() - 1)
+    }
+
+    /// All its values, in order.
+    fn all(&self, name: str) -> Vec<String> {
+        if !self.command.has(name) { assert(false, format("`{}` has no option and no argument `{}`", [self.command.name, str_from(name)])); }
+        match self.values.try_get(name) {
+            Maybe::Yes(all) => all.slice(0, all.len()),
+            Maybe::No => Vec::new(),
+        }
+    }
+
+    fn get_text(&self, name: str) -> Result<String, String> {
+        match self.get(name) {
+            Maybe::Yes(value) => Result::Ok(value),
+            Maybe::No => Result::Err(format("{} is missing", [self.shown(name)])),
+        }
+    }
+
+    fn get_int(&self, name: str) -> Result<i64, String> {
+        let value = self.get_text(name)?;
+        match value.try_to_int() {
+            Maybe::Yes(n) => Result::Ok(n),
+            Maybe::No => Result::Err(format("{} has to be a whole number, not `{}`", [self.shown(name), value])),
+        }
+    }
+
+    fn get_float(&self, name: str) -> Result<f64, String> {
+        let value = self.get_text(name)?;
+        match value.try_to_float() {
+            Maybe::Yes(x) => Result::Ok(x),
+            Maybe::No => Result::Err(format("{} has to be a number, not `{}`", [self.shown(name), value])),
+        }
+    }
+
+    fn shown(&self, name: str) -> String {
+        if self.command.find_long(name) >= 0 { format("`--{}`", [str_from(name)]) } else { str_from(name) }
+    }
+}
