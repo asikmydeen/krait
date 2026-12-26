@@ -59,7 +59,10 @@ if [ "$(uname)" = Linux ] && [ "$NODE_OK" -eq 1 ]; then
             ! ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 LD_PRELOAD=$asan "$OUT_DIR/$n" >"$OUT_DIR/log" 2>&1 ||
             ! diff "$OUT_DIR/log" "${f%.kr}.out" >"$OUT_DIR/diff"; then
             echo "FAIL (sanitizer): $f"
-            grep -A30 'ERROR: AddressSanitizer' "$OUT_DIR/log" | head -40 | sed 's/^/    /'
+            # Node.js has a handler of its own for faults, so there can be a crash without a
+            # report. Then this says how far the program came.
+            grep -A30 'ERROR: AddressSanitizer' "$OUT_DIR/log" | head -40 | sed 's/^/    /' ||
+                tail -5 "$OUT_DIR/log" | sed 's/^/    /'
             fail=$((fail + 1))
         fi
     done
