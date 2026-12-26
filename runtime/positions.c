@@ -1,5 +1,6 @@
 /* Bytes of a text that are in a set, found many at a time. */
 typedef uint8_t krait_v16 __attribute__((vector_size(16)));
+typedef uint64_t krait_v2 __attribute__((vector_size(16)));
 
 /* A bit for each byte of `hit`, which are all 0 or 255: one bit stays of each byte, and the
    product has the sum of the bytes at its top. */
@@ -88,18 +89,18 @@ static inline int64_t* krait_positions(krait_str s, krait_str bytes, int64_t fro
         memcpy(&a, p, 16);
         memcpy(&b, p + n - 16, 16);
     } else {
+        uint64_t first, last;
         if (n >= 8) {
-            memcpy(half, p, 8);
-            memcpy(half + 1, p + n - 8, 8);
+            memcpy(&first, p, 8);
+            memcpy(&last, p + n - 8, 8);
         } else {
             uint32_t x, y;
             memcpy(&x, p, 4);
             memcpy(&y, p + n - 4, 4);
-            half[0] = x | (uint64_t)x << 32;
-            half[1] = y | (uint64_t)y << 32;
+            first = x | (uint64_t)x << 32;
+            last = y | (uint64_t)y << 32;
         }
-        memcpy(&a, half, 16);
-        b = a;
+        a = b = (krait_v16)(krait_v2){ first, last };
     }
     for (int64_t k = 0; k < bytes.len; k++) {
         krait_v16 want = (krait_v16){ 0 } + (uint8_t)bytes.ptr[k];

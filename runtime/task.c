@@ -550,7 +550,19 @@ static void krait_task_stop(krait_loop* l, const char* kind, const char* fn, con
             k->doomed = true;
             if (krait_task_within_reach(l, k)) krait_task_wake(l, k);
         }
-        krait_task_park(l);
+        if (!l->hosted || t != l->host) { krait_task_park(l); continue; }
+        /* This stack cannot wait before the other event loop has its turn. But those that are
+           ready can go on, as when it starts a task, and that is enough unless one of them
+           waits for that loop. */
+        krait_task* next = krait_task_first(l);
+        if (!next) {
+            char text[600];
+            snprintf(text, sizeof text, "%.400s; `attempt` cannot catch this while a task that uses variables of the function waits for JavaScript", t->error);
+            t->guarded = false;
+            krait_fail(t->kind, t->fn, text, t->at);
+        }
+        krait_queue_put_first(&l->ready, t);
+        krait_task_go(l, next);
     }
     if (t->rescue) {
         t->ending = false;

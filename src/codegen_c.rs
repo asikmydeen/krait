@@ -1254,20 +1254,19 @@ static inline bool krait_str_eq(krait_str a, krait_str b) {
 static krait_string krait_string_new(void) { krait_string s = { NULL, 0, 0 }; return s; }
 /* What a block has room for that has room for `n` bytes. */
 static inline int64_t krait_string_cap(int64_t n) { return ((n > 0 ? n : 1) + 7) / 16 * 16 + 8; }
-static krait_string krait_string_alloc(int64_t cap) {
-    krait_string s;
-    s.cap = krait_string_cap(cap);
-    s.ptr = (char*)krait_hdr_alloc(s.cap);
-    s.len = 0;
-    return s;
+/* What these give is put together where the caller wants it: x86-64 waits long for a struct that
+   was stored in parts and is copied as a whole. */
+static inline krait_string krait_string_alloc(int64_t cap) {
+    cap = krait_string_cap(cap);
+    return (krait_string){ (char*)krait_hdr_alloc(cap), 0, cap };
 }
 static krait_string krait_string_clone(krait_string s) { krait_hdr_clone(s.ptr); return s; }
 static void krait_string_drop(krait_string s) { krait_hdr_drop(s.ptr); }
 static krait_string krait_string_from(const char* p, int64_t n) {
-    krait_string s = krait_string_alloc(n > 0 ? n : 1);
-    krait_copy_short(s.ptr, p, (size_t)n);
-    s.len = n;
-    return s;
+    int64_t cap = krait_string_cap(n);
+    char* to = (char*)krait_hdr_alloc(cap);
+    krait_copy_short(to, p, (size_t)n);
+    return (krait_string){ to, n, cap };
 }
 /* `s` with room for `n` more bytes, in a block that is its own. */
 __attribute__((noinline)) static krait_string krait_string_room(krait_string s, int64_t n) {
@@ -5009,10 +5008,14 @@ impl<'a> CGen<'a> {
         let helper = format!("krait_at_{}", mangle(&bt.to_string()));
         if self.emitted_call_helpers.insert(helper.clone()) {
             let has_len = matches!(&bt, Type::Named(n) if self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(f, t)| f == "len" && t.is_integer())));
-            let len = if has_len { "v->v_len < v->v_buf.len ? v->v_len : v->v_buf.len" } else { "v->v_buf.len" };
+            // Two questions take less than the smaller of both lengths.
+            let (outside, len) = if has_len {
+                ("!krait_in(i, v->v_len) || !krait_in(i, v->v_buf.len)", "krait_min_i(v->v_len, v->v_buf.len)")
+            } else {
+                ("!krait_in(i, v->v_buf.len)", "v->v_buf.len")
+            };
             let _ = writeln!(self.closures, "static inline {ec}* {helper}(const {vc}* v, int64_t i, const char* fn, int line) {{");
-            let _ = writeln!(self.closures, "    int64_t n = {len};");
-            self.closures.push_str("    if (!krait_in(i, n)) krait_outside(\"index %lld out of bounds for Vec of length %lld\", i, n, fn, line);\n");
+            let _ = writeln!(self.closures, "    if ({outside}) krait_outside(\"index %lld out of bounds for Vec of length %lld\", i, {len}, fn, line);");
             self.closures.push_str("    return &v->v_buf.data[i];\n}\n");
         }
         let base_code = self.lvalue(base)?;
