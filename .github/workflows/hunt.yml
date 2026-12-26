@@ -5,30 +5,16 @@ on:
 permissions:
   contents: read
 jobs:
-  hunt:
-    name: "0.2.2 with the settings of CI ${{ matrix.part }}"
+  csv:
+    name: "csv ${{ matrix.part }}"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        part: [1, 2, 3, 4]
     steps:
-      - id: cpu
-        run: |
-          lscpu | grep "Model name"
-          lscpu | grep -q 7763 && echo "right=yes" >> $GITHUB_OUTPUT || true
-      - if: steps.cpu.outputs.right
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - if: steps.cpu.outputs.right
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - if: steps.cpu.outputs.right
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gdb > /dev/null
-          git checkout -q a6d25992eaf31b086bcb6c8acc795ed8e267f08d -- runtime src Cargo.toml Cargo.lock
-          cargo build --release --locked 2>&1 | tail -2
-          for at in 1 4; do rm -rf /tmp/hunt; bash .github/hunt.sh asan $at 3 || true; done
+      - uses: actions/checkout@v4
+      - run: bash .github/csv.sh
+        env:
+          GH_TOKEN: ${{ github.token }}

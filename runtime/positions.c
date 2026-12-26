@@ -1,5 +1,9 @@
-/* `str_positions` looks at 64 bytes at a time. */
+/* Bytes of a text that are in a set, found many at a time. */
 typedef uint8_t krait_v16 __attribute__((vector_size(16)));
+
+/* A bit for each byte of `hit`, which are all 0 or 255: one bit stays of each byte, and the
+   product has the sum of the bytes at its top. */
+static inline uint64_t krait_bits(uint64_t hit) { return (hit & UINT64_C(0x8040201008040201)) * UINT64_C(0x0101010101010101) >> 56; }
 
 /* A bit for each of the 64 bytes at `p` that is one of the `n` in `set`, a multiple of four. */
 static inline uint64_t krait_hits(const char* p, const krait_v16* set, int64_t n) {
@@ -11,9 +15,7 @@ static inline uint64_t krait_hits(const char* p, const krait_v16* set, int64_t n
             hit |= (krait_v16)(v == set[k]) | (krait_v16)(v == set[k + 1]) | (krait_v16)(v == set[k + 2]) | (krait_v16)(v == set[k + 3]);
         uint64_t half[2];
         memcpy(half, &hit, 16);
-        /* One bit stays of each byte, and the product has the sum of the bytes at its top. */
-        for (int h = 0; h < 2; h++)
-            bits |= ((half[h] & UINT64_C(0x8040201008040201)) * UINT64_C(0x0101010101010101) >> 56) << (16 * part + 8 * h);
+        for (int h = 0; h < 2; h++) bits |= krait_bits(half[h]) << (16 * part + 8 * h);
     }
     return bits;
 }
@@ -27,7 +29,7 @@ static inline uint64_t krait_hits_before(const char* s, int64_t i, int64_t to, c
 }
 
 /* Where the bytes of `s` from `from` to `to` are that are in `bytes`, and how many. */
-static int64_t* krait_positions(krait_str s, krait_str bytes, int64_t from, int64_t to, int64_t* count) {
+static int64_t* krait_positions_of(krait_str s, krait_str bytes, int64_t from, int64_t to, int64_t* count) {
     krait_v16 set[256];
     bool known[256] = { false };
     int64_t n = 0, all = 0, at = 0;
@@ -64,4 +66,54 @@ static int64_t* krait_positions(krait_str s, krait_str bytes, int64_t from, int6
         at = end;
     }
     return out;
+}
+
+/* A list of `from` plus the place of each bit. */
+static int64_t* krait_positions_in(uint64_t bits, int64_t from, int64_t* count) {
+    int64_t n = *count = __builtin_popcountll(bits);
+    int64_t* out = (int64_t*)krait_hdr_alloc(n * (int64_t)sizeof *out);
+    for (int64_t i = 0; i < n; i++, bits &= bits - 1) out[i] = from + __builtin_ctzll(bits);
+    return out;
+}
+
+/* The same. A part of at most 32 bytes, such as a word or a field, mostly has none of them, and
+   that is soon seen: two pieces of 16, 8 or 4 bytes that may overlap have all of it. */
+static inline int64_t* krait_positions(krait_str s, krait_str bytes, int64_t from, int64_t to, int64_t* count) {
+    int64_t n = to - from;
+    if (from < 0 || to > s.len || n < 4 || n > 32) return krait_positions_of(s, bytes, from, to, count);
+    const char* p = s.ptr + from;
+    krait_v16 a, b, hit_a = { 0 }, hit_b = { 0 };
+    uint64_t half[2], other[2];
+    if (n >= 16) {
+        memcpy(&a, p, 16);
+        memcpy(&b, p + n - 16, 16);
+    } else {
+        if (n >= 8) {
+            memcpy(half, p, 8);
+            memcpy(half + 1, p + n - 8, 8);
+        } else {
+            uint32_t x, y;
+            memcpy(&x, p, 4);
+            memcpy(&y, p + n - 4, 4);
+            half[0] = x | (uint64_t)x << 32;
+            half[1] = y | (uint64_t)y << 32;
+        }
+        memcpy(&a, half, 16);
+        b = a;
+    }
+    for (int64_t k = 0; k < bytes.len; k++) {
+        krait_v16 want = (krait_v16){ 0 } + (uint8_t)bytes.ptr[k];
+        hit_a |= (krait_v16)(a == want);
+        hit_b |= (krait_v16)(b == want);
+    }
+    krait_v16 any = hit_a | hit_b;
+    memcpy(half, &any, 16);
+    *count = 0;
+    if (__builtin_expect((half[0] | half[1]) == 0, 1)) return NULL;
+    memcpy(half, &hit_a, 16);
+    memcpy(other, &hit_b, 16);
+    uint64_t bits = n >= 16 ? krait_bits(half[0]) | krait_bits(half[1]) << 8 | (krait_bits(other[0]) | krait_bits(other[1]) << 8) << (n - 16)
+        : n >= 8 ? krait_bits(half[0]) | krait_bits(half[1]) << (n - 8)
+        : (krait_bits(half[0]) & 15) | (krait_bits(half[1]) & 15) << (n - 4);
+    return krait_positions_in(bits, from, count);
 }

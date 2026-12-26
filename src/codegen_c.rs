@@ -874,13 +874,16 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
          static inline void krait_copy(void* to, const void* from, size_t n) { if (n) memcpy(to, from, n); }\n\
          /* The same for text, which is mostly short: then a call takes longer than the copy. Two\n\
          \x20  parts that may overlap have all of it. (An array would get a canary on the stack.) */\n\
-         static inline void krait_copy_text(char* to, const char* from, size_t n) {\n\
+         __attribute__((always_inline)) static inline void krait_copy_short(char* to, const char* from, size_t n) {\n\
          \x20   if (n > 32) { memcpy(to, from, n); return; }\n\
          \x20   if (n >= 16) { unsigned __int128 a, b; memcpy(&a, from, 16); memcpy(&b, from + n - 16, 16); memcpy(to, &a, 16); memcpy(to + n - 16, &b, 16); return; }\n\
          \x20   if (n >= 8) { uint64_t a, b; memcpy(&a, from, 8); memcpy(&b, from + n - 8, 8); memcpy(to, &a, 8); memcpy(to + n - 8, &b, 8); return; }\n\
          \x20   if (n >= 4) { uint32_t a, b; memcpy(&a, from, 4); memcpy(&b, from + n - 4, 4); memcpy(to, &a, 4); memcpy(to + n - 4, &b, 4); return; }\n\
          \x20   if (n) { to[0] = from[0]; to[n / 2] = from[n / 2]; to[n - 1] = from[n - 1]; }\n\
          }\n\
+         __attribute__((noinline)) static void krait_copy_text(char* to, const char* from, size_t n) { krait_copy_short(to, from, n); }\n\
+         /* The length of a text in the program is one that the C compiler knows. */\n\
+         #define KRAIT_COPY_TEXT(to, from, n) (__builtin_constant_p(n) ? (void)memcpy(to, from, n) : krait_copy_text(to, from, n))\n\
          static inline int krait_cmp(const void* a, const void* b, size_t n) { return n ? memcmp(a, b, n) : 0; }\n\
          static inline size_t krait_write(const void* p, size_t size, size_t n, FILE* f) { return n ? fwrite(p, size, n, f) : 0; }\n\
          typedef uintptr_t krait_thread;\n\
@@ -1133,7 +1136,7 @@ static inline void krait_out(const char* p, size_t n) {
 #if defined(KRAIT_SOLE) && defined(__APPLE__)
     /* What `putc_unlocked` does. There is room only if `stdout` is not written by lines. */
     if (stdout->_w > 0 && (size_t)stdout->_w > n) {
-        krait_copy_text((char*)stdout->_p, p, n);
+        KRAIT_COPY_TEXT((char*)stdout->_p, p, n);
         stdout->_p += n;
         stdout->_w -= (int)n;
         return;
@@ -1141,7 +1144,7 @@ static inline void krait_out(const char* p, size_t n) {
 #elif defined(KRAIT_SOLE) && defined(__GLIBC__)
     /* The same. Here the end is before the place if it is written by lines. */
     if (stdout->_IO_write_end - stdout->_IO_write_ptr > (int64_t)n) {
-        krait_copy_text(stdout->_IO_write_ptr, p, n);
+        KRAIT_COPY_TEXT(stdout->_IO_write_ptr, p, n);
         stdout->_IO_write_ptr += n;
         return;
     }
@@ -1262,13 +1265,13 @@ static krait_string krait_string_clone(krait_string s) { krait_hdr_clone(s.ptr);
 static void krait_string_drop(krait_string s) { krait_hdr_drop(s.ptr); }
 static krait_string krait_string_from(const char* p, int64_t n) {
     krait_string s = krait_string_alloc(n > 0 ? n : 1);
-    krait_copy_text(s.ptr, p, (size_t)n);
+    krait_copy_short(s.ptr, p, (size_t)n);
     s.len = n;
     return s;
 }
 /* `s` with room for `n` more bytes, in a block that is its own. */
 __attribute__((noinline)) static krait_string krait_string_room(krait_string s, int64_t n) {
-    int64_t cap = s.cap > 0 ? s.cap : 24;
+    int64_t cap = s.cap > 0 ? s.cap : 40;
     while (cap < s.len + n) cap *= 2;
     krait_hdr* h = s.ptr ? (krait_hdr*)(void*)s.ptr - 1 : NULL;
     if (h && KRAIT_RC_ALONE(h)) {
@@ -1295,7 +1298,7 @@ __attribute__((always_inline)) static inline void krait_string_add(krait_string*
         to = s->ptr;
     }
     s->len = len + n;
-    krait_copy_text(to + len, p, (size_t)n);
+    KRAIT_COPY_TEXT(to + len, p, (size_t)n);
 }
 static inline krait_string krait_string_push(krait_string s, const char* p, int64_t n) { krait_string_add(&s, p, n); return s; }
 static krait_string krait_string_concat(krait_string a, krait_string b) {
@@ -2986,7 +2989,7 @@ impl<'a> CGen<'a> {
             let _ = writeln!(body, "    return {}; /* unreachable: checker requires a return on every path */", zero);
         }
         body.push_str("}\n\n");
-        if body[head..].contains("krait_buf_grown_") {
+        if ["krait_buf_grown_", "krait_file_"].iter().any(|c| body[head..].contains(c)) {
             // Runs seldom, and callers such as `push` are small enough to be inlined without it.
             body.insert_str(head, "__attribute__((noinline)) ");
         } else if !self.forking {
@@ -5085,10 +5088,12 @@ impl<'a> CGen<'a> {
 
         // Writing an element takes ownership of `v` and releases the old one.
         let _ = writeln!(code, "static inline void krait_buf_write_{}({}* b, int64_t i, {} v) {{", m, bt, ec);
-        if let Some(d) = &drop {
-            let _ = writeln!(code, "    {}(&b->data[i]);", d);
+        match &drop {
+            // Mostly there was none, as in a `Vec` that grows.
+            Some(_) if *elem == Type::String => code.push_str("    krait_string old = b->data[i];\n    b->data[i] = v;\n    if (old.ptr) krait_string_drop(old);\n}\n"),
+            Some(d) => { let _ = writeln!(code, "    {}(&b->data[i]);\n    b->data[i] = v;\n}}", d); }
+            None => code.push_str("    b->data[i] = v;\n}\n"),
         }
-        code.push_str("    b->data[i] = v;\n}\n");
         let _ = writeln!(code, "static inline void krait_buf_set_{}({}* b, int64_t i, {} v, const char* fn, int line) {{", m, bt, ec);
         code.push_str("    if (!krait_in(i, b->len)) krait_outside(\"index %lld out of bounds for buffer of length %lld\", i, b->len, fn, line);\n");
         let _ = writeln!(code, "    krait_buf_write_{}(b, i, v);\n}}", m);
@@ -7210,7 +7215,8 @@ impl<'a> CGen<'a> {
                 body.push_str("    krait_hdr* h = ((krait_hdr*)v->data) - 1;\n");
                 body.push_str("    if (KRAIT_RC_DEC(h)) {\n");
                 if let Some(ed) = elem_drop {
-                    let _ = writeln!(body, "        for (int64_t i = 0; i < v->len; i++) {}(&v->data[i]);", ed);
+                    let each = if matches!(elem, Some(Type::String)) { "krait_string_drop(v->data[i])".to_string() } else { format!("{ed}(&v->data[i])") };
+                    let _ = writeln!(body, "        for (int64_t i = 0, n = v->len; i < n; i++) {each};");
                 }
                 body.push_str("        krait_free(h);\n    }\n");
                 body.push_str("    v->data = NULL;\n    v->len = 0;\n}\n");

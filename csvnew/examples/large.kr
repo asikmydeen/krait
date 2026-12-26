@@ -1,0 +1,20 @@
+// Goes through a file of any size, with one row in memory at a time.
+mod std;
+mod csv;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    file_write("/tmp/people.csv", "name,city,age\n\"Lovelace, Ada\",London,36\nAlan,Wilmslow,41\nGrace,\"New York\",85\n");
+
+    let mut r = csv::open("/tmp/people.csv")?;
+    let age = r.column("age")?;
+    let some = r.columns("city,name")?;
+    let mut sum = 0;
+    while r.read()? {
+        let years = r.int_at(age)?;
+        sum += years;
+        if years > 40 { println(r.line_of(&some)); }
+    }
+    println("all of them:", sum);
+    Result::Ok(())
+}
