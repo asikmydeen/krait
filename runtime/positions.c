@@ -60,12 +60,15 @@ static int64_t* krait_positions_of(krait_str s, krait_str bytes, int64_t from, i
         int64_t end = at + __builtin_popcountll(bits);
         /* Eight at a time, where there is room for more than there are: nobody can foresee
            how many the next block has. */
-        bool room = all - at >= 64;
-        for (int64_t k = at; k < end; k += room ? 8 : 1)
-            for (int j = 0; j < (room ? 8 : 1); j++) {
-                out[k + j] = i + __builtin_ctzll(bits | UINT64_C(1) << 63);
-                bits &= bits - 1;
-            }
+        if (all - at >= 64)
+            for (int64_t k = at; k < end; k += 8)
+#pragma GCC unroll 8
+                for (int j = 0; j < 8; j++) {
+                    out[k + j] = i + __builtin_ctzll(bits | UINT64_C(1) << 63);
+                    bits &= bits - 1;
+                }
+        else
+            for (int64_t k = at; k < end; k++, bits &= bits - 1) out[k] = i + __builtin_ctzll(bits);
         at = end;
     }
     return out;

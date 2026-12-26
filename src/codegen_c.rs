@@ -890,14 +890,17 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
          typedef struct { const char* ptr; int64_t len; } krait_str;\n\
          typedef struct { int64_t rc; } krait_hdr;\n\
          #ifdef KRAIT_ATOMIC_RC\n\
-         #define KRAIT_RC_INC(h) ((void)__atomic_fetch_add(&(h)->rc, 1, __ATOMIC_RELAXED))\n\
+         #define KRAIT_RC_MORE(h) __atomic_add_fetch(&(h)->rc, 1, __ATOMIC_RELAXED)\n\
          #define KRAIT_RC_LESS(h) __atomic_sub_fetch(&(h)->rc, 1, __ATOMIC_ACQ_REL)\n\
          #define KRAIT_RC_READ(h) __atomic_load_n(&(h)->rc, __ATOMIC_ACQUIRE)\n\
          #else\n\
-         #define KRAIT_RC_INC(h) ((void)(h)->rc++)\n\
+         #define KRAIT_RC_MORE(h) (++(h)->rc)\n\
          #define KRAIT_RC_LESS(h) (--(h)->rc)\n\
          #define KRAIT_RC_READ(h) ((h)->rc)\n\
          #endif\n\
+         /* The lower half counts the owners. More than it can count fill 32 GB, and then the program\n\
+         \x20  ends as one of Rust does. A message would keep small functions from being inlined. */\n\
+         #define KRAIT_RC_INC(h) ((int32_t)KRAIT_RC_MORE(h) < 0 ? __builtin_trap() : (void)0)\n\
          #define KRAIT_RC_DEC(h) (KRAIT_RC_LESS(h) <= 0)\n\
          #define KRAIT_RC_SHARED(h) ((int32_t)KRAIT_RC_READ(h) > 1)\n\
          /* Not even an array of JavaScript shows it, so it may move. Those count above the owners. */\n\
