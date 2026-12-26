@@ -208,7 +208,7 @@ impl Reader {
         for k in 0..columns.len() {
             let (from, to) = part_of(&self.place, columns[k]);
             if k > 0 { str_push(out, str_slice(self.place.kinds, 0, 1)); }
-            // The same as in `put_field`.
+            // The same as in `put_fields`.
             let quotes = if from == to { columns.len() == 1 } else { self.text.byte(from) == 0xEF };
             if quotes { str_push(out, "\""); }
             str_push(out, str_slice(self.text, from, to));
