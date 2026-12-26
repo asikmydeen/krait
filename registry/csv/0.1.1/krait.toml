@@ -1,0 +1,6 @@
+[package]
+name = "csv"
+version = "0.1.1"
+description = "Reads and writes CSV: tables with named columns, and quoted fields"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/krait"
