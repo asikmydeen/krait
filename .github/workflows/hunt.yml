@@ -6,38 +6,29 @@ permissions:
   contents: read
 jobs:
   hunt:
-    name: "fixed: ${{ matrix.case }} ${{ matrix.kind }} ${{ matrix.at_once }} ${{ matrix.part }}"
+    name: "0.2.2 with the settings of CI ${{ matrix.part }}"
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        kind: [own]
-        at_once: [8]
-        part: [1, 2, 3, 4]
-        case: [javascript_errors]
-        include:
-          - { kind: own, at_once: 4, part: 5, case: javascript_errors }
-          - { kind: asan, at_once: 4, part: 6, case: javascript_errors }
-          - { kind: own, at_once: 8, part: 7, case: javascript_waits }
-          - { kind: plain, at_once: 8, part: 8, case: javascript_waits }
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - id: cpu
+        run: |
+          lscpu | grep "Model name"
+          lscpu | grep -q 7763 && echo "right=yes" >> $GITHUB_OUTPUT || true
+      - if: steps.cpu.outputs.right
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - if: steps.cpu.outputs.right
+        uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gdb > /dev/null
-      - run: cargo build --release --locked 2>&1 | tail -2
-      - run: bash .github/hunt.sh ${{ matrix.kind }} ${{ matrix.at_once }} 10 ${{ matrix.case }}
-      - if: failure()
-        run: cd /tmp/hunt && ls -la cores | head -20 && (ls cores/core.* | grep -v txt | head -2 | xargs -I{} zstd -q -3 {}; true)
-      - if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cores-${{ matrix.kind }}-${{ matrix.at_once }}-${{ matrix.part }}
-          path: |
-            /tmp/hunt/cores/*.zst
-            /tmp/hunt/cores/*.txt
-            /tmp/hunt/bad.*
-            /tmp/hunt/a
-          retention-days: 1
+      - if: steps.cpu.outputs.right
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gdb > /dev/null
+          git checkout -q a6d25992eaf31b086bcb6c8acc795ed8e267f08d -- runtime src Cargo.toml Cargo.lock
+          cargo build --release --locked 2>&1 | tail -2
+          for at in 1 4; do rm -rf /tmp/hunt; bash .github/hunt.sh asan $at 3 || true; done
