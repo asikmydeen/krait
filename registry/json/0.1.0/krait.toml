@@ -1,0 +1,6 @@
+[package]
+name = "json"
+version = "0.1.0"
+description = "Reads and writes JSON, with lists and objects in each other"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/krait"
