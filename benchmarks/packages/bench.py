@@ -3,7 +3,8 @@
 
 Each task is the same program in Krait, Python, Node.js and Rust, written the way one would
 write it there. All of them have to print the same, byte for byte, before anything is timed.
-Times are medians of whole processes, which take turns, with the start of the process in them.
+Times are medians of whole processes, with the start of the process in them. They run one after
+the other, in another order in each round.
 Memory is the most that the process had.
 
 usage: python3 benchmarks/packages/bench.py [json] [csv] [args] [dates] [sqlite]
@@ -38,14 +39,43 @@ rusqlite = "0.37"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 """
+# For each task its programs, and what they use. The first one of each language is the usual way.
 TASKS = {
-    "json": ("json_orders", {"python": "json", "node": "JSON", "rust": "serde_json", "structs": "serde_json, structs"}),
-    "csv": ("csv_filter", {"python": "csv", "node": "papaparse", "rust": "csv"}),
-    "args": ("args_start", {"python": "argparse", "node": "parseArgs", "rust": "clap"}),
-    "dates": ("dates_log", {"python": "datetime", "node": "dayjs", "rust": "chrono"}),
-    "sqlite": ("sqlite_rows", {"python": "sqlite3", "node": "node:sqlite", "rust": "rusqlite"}),
+    "json": {
+        "krait": ("json_orders.kr", "json"),
+        "krait_structs": ("json_structs.kr", "json, structs"),
+        "rust": ("json_orders.rs", "serde_json"),
+        "rust_structs": ("json_structs.rs", "serde_json, structs"),
+        "node": ("json_orders.mjs", "JSON"),
+        "python": ("json_orders.py", "json"),
+    },
+    "csv": {
+        "krait": ("csv_filter.kr", "csv"),
+        "krait_fields": ("csv_fields.kr", "csv, each field"),
+        "rust": ("csv_filter.rs", "csv"),
+        "node": ("csv_filter.mjs", "papaparse"),
+        "python": ("csv_filter.py", "csv"),
+    },
+    "args": {
+        "krait": ("args_start.kr", "args"),
+        "rust": ("args_start.rs", "clap"),
+        "node": ("args_start.mjs", "parseArgs"),
+        "python": ("args_start.py", "argparse"),
+    },
+    "dates": {
+        "krait": ("dates_log.kr", "dates"),
+        "rust": ("dates_log.rs", "chrono"),
+        "node": ("dates_log.mjs", "dayjs"),
+        "python": ("dates_log.py", "datetime"),
+    },
+    "sqlite": {
+        "krait": ("sqlite_rows.kr", "sqlite"),
+        "rust": ("sqlite_rows.rs", "rusqlite"),
+        "node": ("sqlite_rows.mjs", "node:sqlite"),
+        "python": ("sqlite_rows.py", "sqlite3"),
+    },
 }
-LANGUAGES = {"krait": "Krait", "rust": "Rust", "structs": "Rust", "node": "Node.js", "python": "Python"}
+LANGUAGES = {".kr": "Krait", ".rs": "Rust", ".mjs": "Node.js", ".py": "Python"}
 
 
 # ---------------------------------------------------------------- data
@@ -101,24 +131,32 @@ def run(command, **more):
     return r.stdout
 
 
+def renew(file):
+    """macOS starts a program faster that it has known for a while. A new name in the signature makes all new."""
+    if sys.platform == "darwin":
+        run(["codesign", "--force", "--sign", "-", "--identifier", f"bench-{time.time_ns()}", file])
+    return [file]
+
+
 def build(names, krait, tmp):
-    """Every version that can run here, as {task: {language: command}}, and the versions of the libraries."""
-    made, libraries = {name: {} for name in names}, {}
-    for name in names:
-        file = TASKS[name][0]
-        run([krait, "build", HERE / f"{file}.kr", "-o", tmp / file])
-        made[name]["krait"] = [tmp / file]
-        made[name]["python"] = [sys.executable, HERE / f"{file}.py"]
+    """The programs that can run here, as {task: {program: command}}, and the versions of the libraries."""
+    commands, libraries = {}, {}
+    programs = [(name, program, HERE / file) for name in names for program, (file, _) in TASKS[name].items()]
+    of = lambda suffix: [p for p in programs if p[2].suffix == suffix]
+    for name, program, file in of(".kr"):
+        run([krait, "build", file, "-o", tmp / file.stem])
+        commands[name, program] = renew(tmp / file.stem)
+    for name, program, file in of(".py"):
+        commands[name, program] = [sys.executable, file]
     if shutil.which("cargo"):
         crate = tmp / "rust"
         (crate / "src/bin").mkdir(parents=True, exist_ok=True)
         (crate / "Cargo.toml").write_text(CARGO)
-        programs = [(name, "rust", TASKS[name][0]) for name in names] + [("json", "structs", "json_structs")] * ("json" in names)
-        for _, _, file in programs:
-            shutil.copy(HERE / f"{file}.rs", crate / "src/bin")
+        for name, program, file in of(".rs"):
+            shutil.copy(file, crate / "src/bin")
         run(["cargo", "build", "--release"], cwd=crate)
-        for name, language, file in programs:
-            made[name][language] = [crate / "target/release" / file]
+        for name, program, file in of(".rs"):
+            commands[name, program] = renew(shutil.copy(crate / "target/release" / file.stem, tmp / f"{file.stem}_rust"))
         lock = (crate / "Cargo.lock").read_text().split("[[package]]")
         for p in lock:
             for name in ("chrono", "clap", "csv", "rusqlite", "serde_json"):
@@ -131,10 +169,10 @@ def build(names, krait, tmp):
         run(["npm", "install", "--silent", "papaparse@5", "dayjs@1"], cwd=folder)
         for name in ("papaparse", "dayjs"):
             libraries[name] = json.loads((folder / f"node_modules/{name}/package.json").read_text())["version"]
-        for name in names:
-            shutil.copy(HERE / f"{TASKS[name][0]}.mjs", folder)
-            made[name]["node"] = [shutil.which("node"), "--no-warnings", folder / f"{TASKS[name][0]}.mjs"]
-    return made, libraries
+        for name, program, file in of(".mjs"):
+            shutil.copy(file, folder)
+            commands[name, program] = [shutil.which("node"), "--no-warnings", folder / file.name]
+    return {name: {p: commands[name, p] for p in TASKS[name] if (name, p) in commands} for name in names}, libraries
 
 
 # ---------------------------------------------------------------- measuring
@@ -163,7 +201,9 @@ def race(commands, runs):
             sys.exit(f"error: {name} prints something else; nothing is timed\n{r.stdout[-300:]}")
     took, memory, order = {n: [] for n in commands}, {n: [] for n in commands}, list(commands)
     for n in range(runs + 1):
-        for name in order[n % len(order):] + order[:n % len(order)]:
+        # What ran before counts too: after a large process the next one starts later.
+        random.Random(n).shuffle(order)
+        for name in order:
             seconds, most = once(commands[name])
             if n:  # The first round is to warm up.
                 took[name].append(seconds)
@@ -173,11 +213,9 @@ def race(commands, runs):
 
 def show(title, name, found):
     print(f"\n{title}\n\n| | Time | Memory |\n|---|---:|---:|")
-    for language, shown in LANGUAGES.items():
-        if language in found:
-            t = found[language]
-            library = f", `{TASKS[name][1][language]}`" if language != "krait" else f", `{name}`"
-            print(f"| {shown}{library} | {t['ms']:.0f} ms | {t['mb']:.0f} MB |" if t["ms"] >= 100 else f"| {shown}{library} | {t['ms']:.1f} ms | {t['mb']:.0f} MB |")
+    for program, t in found.items():
+        file, library = TASKS[name][program]
+        print(f"| {LANGUAGES[Path(file).suffix]}, `{library}` | {t['ms']:.{0 if t['ms'] >= 100 else 1}f} ms | {t['mb']:.0f} MB |")
 
 
 def version(*command):
@@ -224,7 +262,7 @@ def main():
                 more, title = [str(size(500_000))], f"sqlite: {size(500_000):,} rows written and read"
             else:
                 more, title = "-w 640 --verbose --out=small a.png b.png c.png".split(), "args: one start of a program"
-            found = race({language: [*command, *more] for language, command in made[name].items()}, args.runs * (3 if name == "args" else 1))
+            found = race({program: [*command, *more] for program, command in made[name].items()}, args.runs * (3 if name == "args" else 1))
             result["tasks"][name] = {"what": title, "times": found}
             show(title, name, found)
     Path(args.json).write_text(json.dumps(result, indent=1) + "\n")

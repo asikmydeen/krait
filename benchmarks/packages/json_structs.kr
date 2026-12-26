@@ -1,0 +1,113 @@
+// The same with a struct for each object, as in `json_structs.rs`.
+mod std;
+mod json;
+use json::{Reader, Writer};
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+struct Order { by: Person, id: i64, items: Vec<Item>, mass: f64, note: Maybe<String>, paid: bool }
+struct Person { city: String, name: String }
+struct Item { count: i64, name: String, price: i64 }
+
+fn read_order(r: &mut Reader) -> Result<Order, String> {
+    let mut o = Order { by: Person { city: str_new(), name: str_new() }, id: 0, items: Vec::new(), mass: 0.0, note: Maybe::No, paid: false };
+    r.object()?;
+    while r.more()? {
+        match r.name()? {
+            "by" => { o.by = read_person(r)?; }
+            "id" => { o.id = r.int()?; }
+            "items" => {
+                r.list()?;
+                while r.more()? { o.items.push(read_item(r)?); }
+            }
+            "mass" => { o.mass = r.float()?; }
+            "note" => { if !r.null() { o.note = Maybe::Yes(r.text()?); } }
+            "paid" => { o.paid = r.bool()?; }
+            _ => { r.skip()?; }
+        }
+    }
+    Result::Ok(o)
+}
+
+fn read_person(r: &mut Reader) -> Result<Person, String> {
+    let mut p = Person { city: str_new(), name: str_new() };
+    r.object()?;
+    while r.more()? {
+        match r.name()? {
+            "city" => { p.city = r.text()?; }
+            "name" => { p.name = r.text()?; }
+            _ => { r.skip()?; }
+        }
+    }
+    Result::Ok(p)
+}
+
+fn read_item(r: &mut Reader) -> Result<Item, String> {
+    let mut item = Item { count: 0, name: str_new(), price: 0 };
+    r.object()?;
+    while r.more()? {
+        match r.name()? {
+            "count" => { item.count = r.int()?; }
+            "name" => { item.name = r.text()?; }
+            "price" => { item.price = r.int()?; }
+            _ => { r.skip()?; }
+        }
+    }
+    Result::Ok(item)
+}
+
+fn write_order(w: &mut Writer, o: &Order, total: i64) {
+    w.object();
+    w.name("by");
+    w.object();
+    w.name("city");
+    w.text(o.by.city);
+    w.name("name");
+    w.text(o.by.name);
+    w.end_object();
+    w.name("id");
+    w.int(o.id);
+    w.name("items");
+    w.list();
+    for i in 0..o.items.len() {
+        w.object();
+        w.name("count");
+        w.int(o.items[i].count);
+        w.name("name");
+        w.text(o.items[i].name);
+        w.name("price");
+        w.int(o.items[i].price);
+        w.end_object();
+    }
+    w.end_list();
+    w.name("mass");
+    w.float(o.mass);
+    w.name("note");
+    match o.note { Maybe::Yes(s) => w.text(s), Maybe::No => w.null() }
+    w.name("paid");
+    w.bool(o.paid);
+    w.name("total");
+    w.int(total);
+    w.end_object();
+}
+
+fn main() -> Result<(), String> {
+    let mut r = json::reader(file_read(arg(1)));
+    let mut orders = Vec::new();
+    r.list()?;
+    while r.more()? { orders.push(read_order(&mut r)?); }
+    r.end()?;
+    let mut all = 0;
+    let mut w = json::writer();
+    w.list();
+    for k in 0..orders.len() {
+        let mut total = 0;
+        for i in 0..orders[k].items.len() { total += orders[k].items[i].count * orders[k].items[i].price; }
+        all += total;
+        if total > 50000 { write_order(&mut w, &orders[k], total); }
+    }
+    w.end_list();
+    println(w.done());
+    println(all);
+    Result::Ok(())
+}

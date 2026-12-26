@@ -1,0 +1,24 @@
+// The same with a value for each field that is written.
+mod std;
+mod csv;
+use std::result::Result;
+use std::vec::Vec;
+
+fn main() -> Result<(), String> {
+    let mut r = csv::open(arg(1))?;
+    let id = r.column("id")?;
+    let name = r.column("name")?;
+    let price = r.column("price")?;
+    let mut kept = 0;
+    while r.read()? {
+        if r.int_at(price)? < 5000 { continue; }
+        let mut out = Vec::new();
+        out.push(r.at(price));
+        out.push(r.at(id));
+        out.push(r.at(name));
+        println(csv::line(&out));
+        kept += 1;
+    }
+    println(kept);
+    Result::Ok(())
+}

@@ -103,6 +103,8 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
   copied. `krait install pypi|npm|rust PACKAGE` adds them to a project, and functions can be written in these languages in
   a `.kr` file ([docs/INTEROP.md](docs/INTEROP.md)). Packages of Krait come from a registry
   ([docs/PACKAGES.md](docs/PACKAGES.md)), and bring what they need of the others.
+- **Packages of its own**: `json`, `csv`, `args`, `dates` and `sqlite`, which are as fast as the crates
+  for the same or faster ([registry](registry/README.md)).
 - **Tasks and the network**: `async`, `.await`, channels, and web servers and clients with HTTPS
   and WebSockets ([docs/WEB.md](docs/WEB.md)).
 - **Targets**: macOS and Linux, on ARM and x86-64. The tests run on macOS on ARM and on
