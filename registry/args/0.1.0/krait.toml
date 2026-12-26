@@ -1,0 +1,6 @@
+[package]
+name = "args"
+version = "0.1.0"
+description = "Command line arguments: flags, options, and a help text for them"
+license = "Apache-2.0"
+repository = "https://github.com/asikmydeen/krait"

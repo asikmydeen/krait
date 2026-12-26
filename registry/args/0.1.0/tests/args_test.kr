@@ -1,0 +1,102 @@
+mod std;
+mod args;
+use args::{Command, Given};
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+fn same(got: str, wanted: str) { assert(got == wanted, format("got {}\nwanted {}", [str_from(got), str_from(wanted)])); }
+
+fn resize() -> Command {
+    args::command("resize", "Makes pictures smaller")
+        .option("w", "width", "PIXELS", "the new width").default("800")
+        .option("", "out", "DIR", "where to write them")
+        .flag("v", "verbose", "say what is done")
+        .flag("n", "dry-run", "write nothing")
+        .argument("FILE", "the picture")
+        .several("MORE", "more pictures")
+}
+
+/// What `line` gives, with its words between single spaces.
+fn given(line: str) -> Result<Given, String> {
+    if line == "" { return resize().parse_words(&Vec::new()); }
+    resize().parse_words(&line.split(" "))
+}
+
+/// The first line of the error.
+fn error(line: str) -> String {
+    match given(line) {
+        Result::Ok(_) => str_from("fine"),
+        Result::Err(e) => {
+            assert(e.ends_with("\nusage: resize [options] FILE [MORE...]"), "the usage follows");
+            e.lines()[0]
+        }
+    }
+}
+
+fn test_spellings() {
+    for line in "-w 10 a|-w10 a|-w=10 a|--width 10 a|--width=10 a|a -w 10|-vw10 a|-vnw 10 a|-w 5 -w 10 a".split("|") {
+        let g = given(line).unwrap();
+        assert(g.get_int("width").unwrap() == 10, line);
+        same(g.get_text("FILE").unwrap(), "a");
+        assert(g.has("verbose") == line.contains("-v") && g.has("dry-run") == line.contains("-vn"), line);
+    }
+}
+
+fn test_defaults() {
+    let g = given("a").unwrap();
+    assert(g.get_int("width").unwrap() == 800 && g.has("width") && g.count("width") == 1, "the default");
+    assert(!g.has("out") && g.get("out").is_no() && !g.has("verbose") && g.count("verbose") == 0 && !g.has("help"), "not given");
+    assert(given("-w 5 -w 7 a").unwrap().all("width").join(",") == "5,7", "all of them");
+    assert(given("-vvv --verbose a").unwrap().count("verbose") == 4, "a flag has a count");
+}
+
+fn test_arguments() {
+    let g = given("a b - -- -v --out c").unwrap();
+    same(g.get_text("FILE").unwrap(), "a");
+    same(g.all("MORE").join(" "), "b - -v --out c");
+    assert(given("a").unwrap().all("MORE").len() == 0 && !given("a").unwrap().has("MORE"), "none");
+    let one = args::command("cp", "").argument("FROM", "").optional("TO", "");
+    assert(one.parse_words(&"a".split(" ")).unwrap().get("TO").is_no(), "left out");
+    same(one.parse_words(&"a b".split(" ")).unwrap().get_text("TO").unwrap(), "b");
+    assert(one.parse_words(&"a b c".split(" ")).is_err(), "one too many");
+}
+
+fn test_numbers() {
+    let sum = args::command("sum", "").option("", "from", "N", "").option("5", "five", "N", "").several("N", "");
+    let g = sum.parse_words(&"-1 2 -.5 --from -7 -1e3".split(" ")).unwrap();
+    same(g.all("N").join(" "), "-1 2 -.5 -1e3");
+    assert(g.get_int("from").unwrap() == -7 && g.get_float("from").unwrap() == -7.0, "below zero");
+    assert(sum.parse_words(&"-5 -1".split(" ")).unwrap().get_int("five").unwrap() == -1, "an option that is a digit");
+}
+
+fn test_errors() {
+    same(error(""), "FILE is missing");
+    same(error("--widht 10 a"), "there is no option `--widht`; did you mean `--width`?");
+    same(error("--widht=10 a"), "there is no option `--widht`; did you mean `--width`?");
+    same(error("--colour a"), "there is no option `--colour`");
+    same(error("-vx a"), "there is no option `-x`");
+    same(error("-é a"), "there is no option `-é`");
+    same(error("a -w"), "`-w` needs a value, PIXELS");
+    same(error("a --width"), "`--width` needs a value, PIXELS");
+    same(error("--out --verbose a"), "`--out` needs a value, DIR; if that is `--verbose`, write `--out=--verbose`");
+    same(error("--verbose=1 a"), "`--verbose` takes no value");
+    match args::command("one", "").argument("A", "").parse_words(&"x y".split(" ")) {
+        Result::Ok(_) => assert(false, "one too many"),
+        Result::Err(e) => same(e, "nothing takes `y`\nusage: one [options] A"),
+    }
+}
+
+fn test_wrong_values() {
+    let g = given("--width=1x a").unwrap();
+    match g.get_int("width") { Result::Ok(_) => assert(false, "no number"), Result::Err(e) => same(e, "`--width` has to be a whole number, not `1x`") }
+    match g.get_float("width") { Result::Ok(_) => assert(false, "no number"), Result::Err(e) => same(e, "`--width` has to be a number, not `1x`") }
+    match g.get_text("out") { Result::Ok(_) => assert(false, "not there"), Result::Err(e) => same(e, "`--out` is missing") }
+    match g.get_int("FILE") { Result::Ok(_) => assert(false, "no number"), Result::Err(e) => same(e, "FILE has to be a whole number, not `a`") }
+}
+
+fn test_help() {
+    assert(given("--help").unwrap().has("help") && given("-vh --bad").unwrap().has("help") && given("a -h").unwrap().has("help"), "nothing else has to be right");
+    same(error("--bad --help"), "there is no option `--bad`");
+    same(resize().help(), "Makes pictures smaller\n\nusage: resize [options] FILE [MORE...]\n\n  FILE                the picture\n  MORE                more pictures\n\n  -w, --width PIXELS  the new width (800 if not given)\n      --out DIR       where to write them\n  -v, --verbose       say what is done\n  -n, --dry-run       write nothing\n  -h, --help          show this text");
+    same(args::command("x", "").optional("A", "").help(), "usage: x [options] [A]\n\n  A\n\n  -h, --help  show this text");
+}
