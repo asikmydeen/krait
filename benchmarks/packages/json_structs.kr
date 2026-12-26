@@ -92,7 +92,7 @@ fn write_order(w: &mut Writer, o: &Order, total: i64) {
 }
 
 fn main() -> Result<(), String> {
-    let mut r = json::reader(file_read(arg(1)));
+    let mut r = json::open(arg(1))?;
     let mut orders = Vec::new();
     r.list()?;
     while r.more()? { orders.push(read_order(&mut r)?); }

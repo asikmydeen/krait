@@ -76,6 +76,29 @@ TASKS = {
     },
 }
 LANGUAGES = {".kr": "Krait", ".rs": "Rust", ".mjs": "Node.js", ".py": "Python"}
+# Linux counts for a new process what the one had that starts it. So this small one does, and says
+# how many nanoseconds and kilobytes the program took.
+STARTER = r"""
+#define _DEFAULT_SOURCE
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+int main(int argc, char** argv) {
+    struct timespec a, b;
+    struct rusage used;
+    int status = 1;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    pid_t pid = fork();
+    if (pid == 0) { dup2(open("/dev/null", O_WRONLY), 1); execv(argv[1], argv + 1); _exit(127); }
+    wait4(pid, &status, 0, &used);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    printf("%lld %ld %d", (b.tv_sec - a.tv_sec) * 1000000000LL + b.tv_nsec - a.tv_nsec, used.ru_maxrss, status);
+    return argc < 2;
+}
+"""
 
 
 # ---------------------------------------------------------------- data
@@ -178,18 +201,23 @@ def build(names, krait, tmp):
 # ---------------------------------------------------------------- measuring
 
 
-def once(command):
+def once(command, starter):
     """Seconds, and the most memory it had. `subprocess` would add some milliseconds of its own."""
-    start = time.perf_counter()
-    pid = os.posix_spawn(command[0], list(map(str, command)), os.environ, file_actions=[(os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0)])
-    _, status, usage = os.wait4(pid, 0)
-    took = time.perf_counter() - start
+    command = list(map(str, command))
+    if starter:
+        took, most, status = map(int, run([starter, *command]).split())
+        took, most = took / 1e9, most * 1024
+    else:
+        start = time.perf_counter()
+        pid = os.posix_spawn(command[0], command, os.environ, file_actions=[(os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0)])
+        _, status, usage = os.wait4(pid, 0)
+        took, most = time.perf_counter() - start, usage.ru_maxrss
     if os.waitstatus_to_exitcode(status):
-        sys.exit(f"error: {' '.join(map(str, command))} ended with {os.waitstatus_to_exitcode(status)}")
-    return took, usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+        sys.exit(f"error: {' '.join(command)} ended with {os.waitstatus_to_exitcode(status)}")
+    return took, most
 
 
-def race(commands, runs):
+def race(commands, runs, starter):
     want = None
     for name, command in commands.items():
         r = subprocess.run(command, capture_output=True)
@@ -204,7 +232,7 @@ def race(commands, runs):
         # What ran before counts too: after a large process the next one starts later.
         random.Random(n).shuffle(order)
         for name in order:
-            seconds, most = once(commands[name])
+            seconds, most = once(commands[name], starter)
             if n:  # The first round is to warm up.
                 took[name].append(seconds)
                 memory[name].append(most)
@@ -249,6 +277,11 @@ def main():
         tmp = Path(args.keep or folder)
         tmp.mkdir(parents=True, exist_ok=True)
         made, result["libraries"] = build(names, args.krait, tmp)
+        starter = None
+        if sys.platform != "darwin":
+            starter = tmp / "starter"
+            (tmp / "starter.c").write_text(STARTER)
+            run(["cc", "-O2", "-o", starter, tmp / "starter.c"])
         size = lambda n: max(1, int(n * args.scale))
         data = {"json": (orders, size(200_000)), "csv": (rows, size(1_000_000)), "dates": (times, size(1_000_000))}
         for name in names:
@@ -262,7 +295,7 @@ def main():
                 more, title = [str(size(500_000))], f"sqlite: {size(500_000):,} rows written and read"
             else:
                 more, title = "-w 640 --verbose --out=small a.png b.png c.png".split(), "args: one start of a program"
-            found = race({program: [*command, *more] for program, command in made[name].items()}, args.runs * (3 if name == "args" else 1))
+            found = race({program: [*command, *more] for program, command in made[name].items()}, args.runs * (3 if name == "args" else 1), starter)
             result["tasks"][name] = {"what": title, "times": found}
             show(title, name, found)
     Path(args.json).write_text(json.dumps(result, indent=1) + "\n")

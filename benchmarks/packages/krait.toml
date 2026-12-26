@@ -1,7 +1,7 @@
 # The versions that `results.json` is about.
 [dependencies]
-json = "../../registry/json/0.2.1"
-csv = "../../registry/csv/0.1.2"
+json = "../../registry/json/0.2.2"
+csv = "../../registry/csv/0.1.3"
 args = "../../registry/args/0.1.2"
 dates = "../../registry/dates/0.1.2"
 sqlite = "../../registry/sqlite/0.1.2"
