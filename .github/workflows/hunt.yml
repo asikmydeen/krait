@@ -1,0 +1,43 @@
+name: Hunt
+on:
+  push:
+    branches: [hunt-javascript-crash]
+permissions:
+  contents: read
+jobs:
+  hunt:
+    name: "${{ matrix.kind }} ${{ matrix.at_once }} ${{ matrix.part }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [asan]
+        at_once: [1, 4, 12]
+        part: [1, 2, 3, 4]
+        include:
+          - { kind: own, at_once: 4, part: 1 }
+          - { kind: own, at_once: 8, part: 2 }
+          - { kind: plain, at_once: 4, part: 1 }
+          - { kind: plain, at_once: 12, part: 2 }
+          - { kind: plain, at_once: 1, part: 3 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gdb > /dev/null
+      - run: cargo build --release --locked 2>&1 | tail -2
+      - run: bash .github/hunt.sh ${{ matrix.kind }} ${{ matrix.at_once }} 20
+      - if: failure()
+        run: cd /tmp/hunt && ls -la cores | head -20 && (ls cores/core.* | grep -v txt | head -2 | xargs -I{} zstd -q -3 {}; true)
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cores-${{ matrix.kind }}-${{ matrix.at_once }}-${{ matrix.part }}
+          path: |
+            /tmp/hunt/cores/*.zst
+            /tmp/hunt/cores/*.txt
+            /tmp/hunt/bad.*
+            /tmp/hunt/a
+          retention-days: 1
