@@ -139,3 +139,6 @@ python3 tests/real_test.py                             # the tests of these prog
 
 [results.json](../benchmarks/real/results.json) has the numbers of this page, and the sizes and
 build times of the programs.
+
+The [CommonMark renderer](../examples/commonmark/README.md) renders this documentation and compares
+its HTML, running time and peak memory with the C and Blood renderers.

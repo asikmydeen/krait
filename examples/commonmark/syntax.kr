@@ -1,0 +1,142 @@
+//! Inline link destinations, reference labels and paragraph reference definitions.
+use std::map::Map;
+use text::byte_at;
+
+struct Target { url: String, title: String, has_title: bool }
+struct Parsed { end: i64, target: Target }
+struct Span { start: i64, end: i64, next: i64 }
+
+fn missing() -> Span { Span { start: 0, end: 0, next: -1 } }
+fn none() -> Parsed { Parsed { end: -1, target: Target { url: str_new(), title: str_new(), has_title: false } } }
+fn horizontal(c: i64) -> bool { c == 32 || c == 9 }
+
+fn spaces(s: str, from: i64) -> i64 {
+    let mut i = from;
+    while horizontal(byte_at(s, i)) { i += 1; }
+    if byte_at(s, i) == 10 {
+        i += 1;
+        while horizontal(byte_at(s, i)) { i += 1; }
+    }
+    i
+}
+
+/// Return the byte just after a closing bracket, or -1 on a malformed reference label.
+fn label_end(s: str, at: i64) -> i64 {
+    if byte_at(s, at) != b'[' as i64 { return -1; }
+    let mut i = at + 1;
+    let mut count = 0;
+    while i < s.len() && count <= 999 {
+        let c = byte_at(s, i);
+        if c == b']' as i64 { return i + 1; }
+        if c == b'[' as i64 { return -1; }
+        if c == b'\\' as i64 && text::ascii_punct(byte_at(s, i + 1)) { i += 1; count += 1; }
+        i += text::width(byte_at(s, i));
+        count += 1;
+    }
+    -1
+}
+
+fn destination(s: str, from: i64) -> Span {
+    let angled = byte_at(s, from) == b'<' as i64;
+    let start = if angled { from + 1 } else { from };
+    let mut i = start;
+    let mut depth = 0;
+    while i < s.len() {
+        let c = byte_at(s, i);
+        if c == b'\\' as i64 && text::ascii_punct(byte_at(s, i + 1)) { i += 2; continue; }
+        if angled {
+            if c == b'>' as i64 { return Span { start: start, end: i, next: i + 1 }; }
+            if c == b'<' as i64 || c == 10 { return missing(); }
+        } else {
+            if c <= 32 || c == 127 { break; }
+            if c == b'(' as i64 { depth += 1; }
+            if c == b')' as i64 {
+                if depth == 0 { break; }
+                depth -= 1;
+            }
+        }
+        i += 1;
+    }
+    if angled || depth != 0 || start == i { return missing(); }
+    Span { start: start, end: i, next: i }
+}
+
+fn title(s: str, from: i64) -> Span {
+    let open = byte_at(s, from);
+    if open != b'"' as i64 && open != b'\'' as i64 && open != b'(' as i64 { return missing(); }
+    let close = if open == b'(' as i64 { 41 } else { open };
+    let mut i = from + 1;
+    while i < s.len() {
+        let c = byte_at(s, i);
+        if c == b'\\' as i64 && text::ascii_punct(byte_at(s, i + 1)) { i += 2; continue; }
+        if c == close { return Span { start: from + 1, end: i, next: i + 1 }; }
+        if c == b'(' as i64 && open == b'(' as i64 { return missing(); }
+        if c == 10 {
+            let mut j = i + 1;
+            while horizontal(byte_at(s, j)) { j += 1; }
+            if byte_at(s, j) == 10 { return missing(); }
+        }
+        i += 1;
+    }
+    missing()
+}
+
+/// Parse the parenthesized part immediately after a link's closing bracket.
+fn inline_target(s: str, at: i64) -> Parsed {
+    if byte_at(s, at) != b'(' as i64 { return none(); }
+    let start = spaces(s, at + 1);
+    if byte_at(s, start) == b')' as i64 {
+        return Parsed { end: start + 1, target: Target { url: str_new(), title: str_new(), has_title: false } };
+    }
+    let dest = destination(s, start);
+    if dest.next < 0 { return none(); }
+    let after = spaces(s, dest.next);
+    let mut end = after;
+    let mut name = str_new();
+    let mut has_title = false;
+    if after > dest.next && byte_at(s, after) != b')' as i64 {
+        let t = title(s, after);
+        if t.next < 0 { return none(); }
+        has_title = true;
+        name = text::decode(s.slice(t.start, t.end));
+        end = spaces(s, t.next);
+    }
+    if byte_at(s, end) != b')' as i64 { return none(); }
+    Parsed { end: end + 1, target: Target { url: text::decode(s.slice(dest.start, dest.end)), title: name, has_title: has_title } }
+}
+
+fn line_end(s: str, at: i64) -> i64 {
+    let mut i = at;
+    while horizontal(byte_at(s, i)) { i += 1; }
+    if i == s.len() { return i; }
+    if byte_at(s, i) == 10 { return i + 1; }
+    -1
+}
+
+/// Consume a definition at the beginning of paragraph content. The first definition wins.
+fn definition(s: str, refs: &mut Map<String, Target>) -> i64 {
+    let mut at = 0;
+    while horizontal(byte_at(s, at)) { at += 1; }
+    let label = label_end(s, at);
+    if label < 0 || byte_at(s, label) != b':' as i64 { return 0; }
+    let key = text::fold(s.slice(at + 1, label - 1));
+    if key.len() == 0 { return 0; }
+    let dest = destination(s, spaces(s, label + 1));
+    if dest.next < 0 { return 0; }
+    let mut end = line_end(s, dest.next);
+    let mut name = str_new();
+    let mut has_title = false;
+    let after = spaces(s, dest.next);
+    if after > dest.next {
+        let t = title(s, after);
+        if t.next >= 0 {
+            let both = line_end(s, t.next);
+            if both >= 0 { end = both; has_title = true; name = text::decode(s.slice(t.start, t.end)); }
+        }
+    }
+    if end < 0 { return 0; }
+    if !refs.contains(key) {
+        refs.insert(key, Target { url: text::decode(s.slice(dest.start, dest.end)), title: name, has_title: has_title });
+    }
+    end
+}

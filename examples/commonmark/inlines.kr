@@ -1,0 +1,307 @@
+//! Resolve CommonMark inline delimiters after enclosing links and images are known.
+use std::vec::Vec;
+use std::map::Map;
+use syntax::Target;
+use text::byte_at;
+
+/// before and after hold closing and opening emphasis tags on a delimiter run.
+/// alt is already escaped for an enclosing image's alt attribute.
+struct Piece { body: String, alt: String, before: String, after: String }
+struct Delimiter { piece: i64, mark: i64, size: i64, opens: bool, closes: bool }
+struct Bracket { piece: i64, at: i64, delimiters: i64, image: bool }
+
+fn piece(body: String, alt: String) -> Piece {
+    Piece { body: body, alt: alt, before: str_new(), after: str_new() }
+}
+
+fn literal(parts: &mut Vec<Piece>, s: str) {
+    let value = text::escaped(s);
+    parts.push(piece(value.clone(), value));
+}
+
+fn marks(c: i64, count: i64) -> String {
+    if c == b'*' as i64 { return "*".repeat(count); }
+    "_".repeat(count)
+}
+
+/// A closing run takes the nearest eligible opener. Matching consumes intervening delimiters.
+fn emphasis(parts: &mut Vec<Piece>, runs: &mut Vec<Delimiter>, from: i64) {
+    let mut candidates: Vec<i64> = Vec::new();
+    // A failed search bounds later searches with the same character, flanking and size modulo three.
+    let mut floor = [-1; 12];
+    for i in from..runs.len() {
+        let close = runs[i];
+        let mut left = close.size;
+        if close.closes {
+            let bucket = (if close.mark == b'*' as i64 { 6 } else { 0 }) + (if close.opens { 3 } else { 0 }) + close.size % 3;
+            while left > 0 {
+                let mut k = candidates.len() - 1;
+                while k >= 0 {
+                    let idx = candidates[k];
+                    if idx <= floor[bucket] { k = -1; break; }
+                    let open = runs[idx];
+                    if open.mark == close.mark && (!(close.opens || open.closes) ||
+                        close.size % 3 == 0 || (close.size + open.size) % 3 != 0) {
+                        break;
+                    }
+                    k -= 1;
+                }
+                if k < 0 { floor[bucket] = i - 1; break; }
+                let index = candidates[k];
+                let open = runs[index];
+                let available = parts[open.piece].body.len();
+                let take = if available >= 2 && left >= 2 { 2 } else { 1 };
+                let opening = if take == 2 { "<strong>" } else { "<em>" };
+                let closing = if take == 2 { "</strong>" } else { "</em>" };
+                let mut tags = str_from(opening);
+                str_push(tags, parts[open.piece].after);
+                parts[open.piece].after = tags;
+                let mut endtags = parts[close.piece].before;
+                str_push(endtags, closing);
+                parts[close.piece].before = endtags;
+                parts[open.piece].body = marks(open.mark, available - take);
+                parts[open.piece].alt = marks(open.mark, available - take);
+                left -= take;
+                parts[close.piece].body = marks(close.mark, left);
+                parts[close.piece].alt = marks(close.mark, left);
+                while candidates.len() > k + 1 { candidates.pop(); }
+                if available == take { candidates.pop(); }
+            }
+        }
+        if close.opens && left > 0 { candidates.push(i); }
+    }
+    while runs.len() > from { runs.pop(); }
+}
+
+fn run_end(s: str, at: i64, c: i64) -> i64 {
+    let mut i = at;
+    while byte_at(s, i) == c { i += 1; }
+    i
+}
+
+fn scheme(s: str) -> bool {
+    if !text::alpha(byte_at(s, 0)) { return false; }
+    let mut i = 1;
+    while i < s.len() {
+        let c = byte_at(s, i);
+        if c == b':' as i64 { return i >= 2 && i <= 32; }
+        if !(text::alpha(c) || text::digit(c) || c == b'+' as i64 || c == b'-' as i64 || c == b'.' as i64) { return false; }
+        i += 1;
+    }
+    false
+}
+
+fn email(s: str) -> bool {
+    let sep = s.find("@");
+    if sep < 1 || sep >= s.len() - 1 { return false; }
+    for i in 0..sep {
+        let c = byte_at(s, i);
+        if !text::alpha(c) && !text::digit(c) {
+            if c >= 128 || !"!#$%&'*+-/=?^_`{|}~.".contains(s.slice(i, i + 1)) { return false; }
+        }
+    }
+    let mut size = 0;
+    for i in sep + 1..s.len() {
+        let c = byte_at(s, i);
+        if c == b'.' as i64 {
+            if size == 0 || byte_at(s, i - 1) == b'-' as i64 { return false; }
+            size = 0;
+        } else {
+            if !(text::alpha(c) || text::digit(c) || c == b'-' as i64 && size > 0) { return false; }
+            size += 1;
+            if size > 63 { return false; }
+        }
+    }
+    size > 0 && byte_at(s, s.len() - 1) != 45
+}
+
+fn angle(s: str, at: i64, parts: &mut Vec<Piece>, raw: bool) -> i64 {
+    let mut i = at + 1;
+    while i < s.len() {
+        let c = byte_at(s, i);
+        if c <= 32 || c == b'<' as i64 || c == b'>' as i64 { break; }
+        i += 1;
+    }
+    if byte_at(s, i) == b'>' as i64 {
+        let label = s.slice(at + 1, i);
+        let uri = scheme(label);
+        if uri || email(label) {
+            let mut url = str_new();
+            if !uri { str_push(url, "mailto:"); }
+            str_push(url, label);
+            let display = text::escaped(label);
+            let body = format("<a href=\"{}\">{}</a>", [text::href(url, raw), display.clone()]);
+            parts.push(piece(body, display));
+            return i + 1;
+        }
+    }
+    let end = html::tag_end(s, at);
+    if end > at {
+        let tag = s.slice(at, end);
+        let alt = text::escaped(tag);
+        parts.push(piece(if raw { tag } else { str_from("<!-- raw HTML omitted -->") }, alt));
+    }
+    end
+}
+
+fn resolve_target(s: str, bracket: &Bracket, close: i64, refs: &Map<String, Target>) -> syntax::Parsed {
+    let tail = close + 1;
+    let direct = syntax::inline_target(s, tail);
+    if direct.end >= 0 { return direct; }
+    let end = syntax::label_end(s, tail);
+    let full = end > tail + 2;
+    let mut key = str_new();
+    if full {
+        key = text::fold(s.slice(tail + 1, end - 1));
+    } else {
+        if syntax::label_end(s, bracket.at) != tail { return syntax::none(); }
+        key = text::fold(s.slice(bracket.at + 1, close));
+    }
+    if !refs.contains(key) { return syntax::none(); }
+    syntax::Parsed { end: if end > tail { end } else { tail }, target: refs.get(key) }
+}
+
+fn link(parts: &mut Vec<Piece>, bracket: &Bracket, target: &Target, raw: bool) {
+    let mut tag = if bracket.image { str_from("<img src=\"") } else { str_from("<a href=\"") };
+    str_push(tag, text::href(target.url, raw));
+    let mut alt = str_new();
+    if bracket.image {
+        for i in bracket.piece + 1..parts.len() { str_push(alt, parts[i].alt); }
+        while parts.len() > bracket.piece + 1 { parts.pop(); }
+        str_push(tag, "\" alt=\"");
+        str_push(tag, alt);
+    }
+    if target.has_title {
+        str_push(tag, "\" title=\"");
+        str_push(tag, text::escaped(target.title));
+    }
+    if bracket.image { str_push(tag, "\" />"); } else { str_push(tag, "\">"); }
+    parts[bracket.piece] = piece(tag, alt);
+    if !bracket.image { parts.push(piece(str_from("</a>"), str_new())); }
+}
+
+fn render(s: str, refs: &Map<String, Target>, raw: bool) -> String {
+    let mut parts: Vec<Piece> = Vec::new();
+    let mut runs: Vec<Delimiter> = Vec::new();
+    let mut brackets: Vec<Bracket> = Vec::new();
+    let mut last_link = -1;
+    let mut i = 0;
+    // A failed search for a closing code span records the last run of each size.
+    let mut last_tick: Map<i64, i64> = Map::new();
+    let mut scanned_ticks = false;
+    while i < s.len() {
+        let c = byte_at(s, i);
+        if c == b'`' as i64 {
+            let end = run_end(s, i, c);
+            let count = end - i;
+            let mut j = end;
+            let mut matched = false;
+            if !scanned_ticks || last_tick.get_or(count, -1) > i {
+                while j < s.len() {
+                    let next = s.find("`", j);
+                    if next < 0 { break; }
+                    j = run_end(s, next, c);
+                    if !scanned_ticks { last_tick.insert(j - next, next); }
+                    if j - next == count {
+                        let mut contents = s.slice(end, next).replace("\n", " ");
+                        if contents.starts_with(" ") && contents.ends_with(" ") && run_end(contents, 0, 32) != contents.len() {
+                            contents = contents.slice(1, contents.len() - 1);
+                        }
+                        let value = text::escaped(contents);
+                        parts.push(piece(format("<code>{}</code>", [value.clone()]), value));
+                        matched = true;
+                        break;
+                    }
+                }
+                if !matched { scanned_ticks = true; }
+            }
+            if matched { i = j; } else { literal(&mut parts, s.slice(i, end)); i = end; }
+        } else if c == b'*' as i64 || c == b'_' as i64 {
+            let end = run_end(s, i, c);
+            let before = text::prev(s, i);
+            let after = text::code(s, end);
+            let left = !text::whitespace(after) && (!text::punct(after) || text::whitespace(before) || text::punct(before));
+            let right = !text::whitespace(before) && (!text::punct(before) || text::whitespace(after) || text::punct(after));
+            runs.push(Delimiter { piece: parts.len(), mark: c, size: end - i,
+                opens: left && (c == b'*' as i64 || !right || text::punct(before)),
+                closes: right && (c == b'*' as i64 || !left || text::punct(after)) });
+            literal(&mut parts, s.slice(i, end));
+            i = end;
+        } else if c == b'[' as i64 || c == b'!' as i64 && byte_at(s, i + 1) == b'[' as i64 {
+            let at = if c == b'!' as i64 { i + 1 } else { i };
+            brackets.push(Bracket { piece: parts.len(), at: at, delimiters: runs.len(), image: c == b'!' as i64 });
+            literal(&mut parts, s.slice(i, at + 1));
+            i = at + 1;
+        } else if c == b']' as i64 && brackets.len() > 0 {
+            let bracket = brackets.pop();
+            if bracket.image || bracket.at > last_link {
+                let found = resolve_target(s, &bracket, i, refs);
+                if found.end >= 0 {
+                    emphasis(&mut parts, &mut runs, bracket.delimiters);
+                    link(&mut parts, &bracket, &found.target, raw);
+                    if !bracket.image { last_link = bracket.at; }
+                    i = found.end;
+                    continue;
+                }
+            }
+            literal(&mut parts, "]");
+            i += 1;
+        } else if c == b'<' as i64 {
+            let end = angle(s, i, &mut parts, raw);
+            if end > i { i = end; } else { literal(&mut parts, "<"); i += 1; }
+        } else if c == b'&' as i64 {
+            let mut value = str_new();
+            let end = text::entity(s, i, &mut value);
+            if end > i {
+                literal(&mut parts, value);
+                i = end;
+            } else {
+                literal(&mut parts, "&");
+                i += 1;
+            }
+        } else if c == b'\\' as i64 && text::ascii_punct(byte_at(s, i + 1)) {
+            literal(&mut parts, s.slice(i + 1, i + 2));
+            i += 2;
+        } else if c == 10 || c == b'\\' as i64 && byte_at(s, i + 1) == 10 || c == 32 || c == 9 {
+            let start = i;
+            while byte_at(s, i) == 32 || byte_at(s, i) == 9 { i += 1; }
+            let escaped_break = i == start && c == b'\\' as i64;
+            if escaped_break { i += 1; }
+            if byte_at(s, i) == 10 {
+                let hard = escaped_break || i - start >= 2 && byte_at(s, i - 1) == 32 && byte_at(s, i - 2) == 32;
+                parts.push(piece(if hard { str_from("<br />\n") } else { str_from("\n") }, str_from(" ")));
+                i += 1;
+                while byte_at(s, i) == 32 || byte_at(s, i) == 9 { i += 1; }
+            } else {
+                literal(&mut parts, s.slice(start, i));
+            }
+        } else {
+            let start = i;
+            i += 1;
+            while i < s.len() {
+                let next = byte_at(s, i);
+                if next == b'`' as i64 || next == b'*' as i64 || next == b'_' as i64 || next == b'[' as i64 || next == b']' as i64 || next == b'!' as i64 ||
+                    next == b'<' as i64 || next == b'&' as i64 || next == b'\\' as i64 || next == 10 {
+                    break;
+                }
+                if next == 32 || next == 9 {
+                    let mut after_space = i + 1;
+                    while byte_at(s, after_space) == 32 || byte_at(s, after_space) == 9 { after_space += 1; }
+                    if byte_at(s, after_space) == 10 { break; }
+                    i = after_space;
+                } else {
+                    i += 1;
+                }
+            }
+            literal(&mut parts, s.slice(start, i));
+        }
+    }
+    emphasis(&mut parts, &mut runs, 0);
+    let mut out = str_new();
+    for j in 0..parts.len() {
+        str_push(out, parts[j].before);
+        str_push(out, parts[j].body);
+        str_push(out, parts[j].after);
+    }
+    out
+}

@@ -1,0 +1,112 @@
+# krait-mark
+
+A standalone CommonMark 0.31.2 Markdown-to-HTML command written in Krait. It reads
+one UTF-8 document from a file or stdin and writes an HTML fragment to stdout.
+The executable contains the parser, renderer and character tables. It has no
+Markdown library or interpreter dependency.
+
+Build and run the command from the Krait checkout.
+
+```sh
+cargo build --release --locked
+target/release/krait build examples/commonmark/main.kr -o target/krait-mark
+target/krait-mark README.md > target/readme.html
+printf '# Hello\n' | target/krait-mark
+```
+
+With no file or with `-`, the command reads stdin. Use `--` before a filename
+beginning with a dash. The default mode omits raw HTML and suppresses dangerous
+link destinations following cmark's default rendering policy. Use `--unsafe-html`
+to preserve author-supplied HTML, as the specification examples require.
+`--commonmark` explicitly selects the command's dialect. GitHub tables, task
+lists and terminal rendering are outside this release.
+
+## Parser
+
+The first pass matches container prefixes, builds the block tree and collects
+reference definitions, including definitions appearing after their use. The
+second pass resolves inline delimiters, links, code spans and images. The tree
+and delimiter stacks use Krait vectors. Rendering walks the tree iteratively.
+Peak memory includes the input, block tree and HTML output for one document.
+[Block parser](blocks.kr) · [Inline parser](inlines.kr) · [Link syntax](syntax.kr)
+
+The character tables are compiled into the executable. To regenerate them from
+the same inputs, run `python3.12 examples/commonmark/gen_tables.py` with CPython
+3.12.14. [Text handling](text.kr) · [Data sources and licenses](NOTICE.md)
+
+## Check the output
+
+The official examples are vendored so the test needs no network connection.
+The checker compares stdout byte for byte, checks the exit status, and exercises
+both file and stdin input. Supplying a cmark 0.31.2 executable also checks this
+repository's README and every Markdown file under `docs/` in both HTML modes.
+
+```sh
+python3 -B examples/commonmark/check.py target/krait-mark
+python3 -B examples/commonmark/check.py target/krait-mark --cmark /path/to/cmark
+python3 -B examples/commonmark/check.py target/release/krait --interpreter
+```
+
+One regression covers a place where the comparison tools disagree. A line that
+starts with two unmatched backticks can still contain two later single-backtick
+code spans. krait-mark and Blood render both spans. cmark 0.31.2 leaves the
+second pair literal. All three agree on the official examples and timed documents.
+[Code spans in the specification](https://spec.commonmark.org/0.31.2/#code-spans)
+
+## Compare performance
+
+Build cmark 0.31.2 in CMake Release mode and build Blood's bmd from the v0.0.25
+source tree with the matching compiler using `blood build --release bmd.main -o bmd`.
+Use a normal checked native Krait build. The driver takes those three executables
+and `test/spec.txt` from the cmark source tree. [C source](https://github.com/commonmark/cmark/tree/0.31.2) · [Blood source](https://github.com/anomalyco/blood/tree/v0.0.25/apps/bmd)
+
+```sh
+python3 -B examples/commonmark/bench.py --krait target/krait-mark \
+  --cmark /path/to/cmark --bmd /path/to/bmd --spec-text /path/to/cmark-source/test/spec.txt \
+  --rounds 24 --output target/render-times.json
+```
+
+The three inputs are the repository README, the CommonMark specification and
+16 copies of that specification separated by blank lines. The last is a synthetic
+large document. Each run starts a process, reads the file and writes its HTML
+to a temporary file. The driver checks every byte after the timer stops. It
+uses three warmups per tool and cycles through all six orders. Peak RSS comes
+from the operating system's per-child resource counters, which also report CPU time. The report includes
+the input and executable hashes, all raw samples and their medians.
+
+### Measured runs
+
+On December 27, 2026, two sessions ran on an 18-core Apple M5 Pro with 48 GiB
+running macOS 27.3. Each session measured 24 runs per tool per input. Each range
+below spans the two session medians. The one-minute load averages at the start
+and end of the sessions were 29.7 to 28.9, 28.9 to 27.7. These measurements describe a
+shared host. [First session](../../benchmarks/commonmark/macos-arm64.json) · [Repeat](../../benchmarks/commonmark/macos-arm64-repeat.json)
+
+| Input | Bytes | Krait | C | Blood |
+|---|---:|---:|---:|---:|
+| Krait README | 10,295 | 7.19–8.60 ms | 7.54–9.05 ms | 7.63–9.41 ms |
+| CommonMark specification | 205,025 | 9.00–10.31 ms | 9.82–11.52 ms | 8.64–10.07 ms |
+| Specification repeated 16 times | 3,280,430 | 29.90–31.79 ms | 36.76–38.37 ms | 16.24–17.97 ms |
+| Large input throughput |  | 98.4–104.6 MiB/s | 81.5–85.1 MiB/s | 174.1–192.6 MiB/s |
+| Large input median peak RSS |  | 22.1 MiB | 26.2–26.3 MiB | 3.1 MiB |
+
+The Krait build used compiler 0.3.1 from a clean copy of commit `8361690`.
+cmark used Apple Clang 21.0.0, CMake Release and static libcmark. bmd 0.1.0 used
+Blood 0.0.25's release build. The C and Blood sources were the tagged versions
+linked above. The Krait executable was 220,264 bytes.
+
+## Inspect the checks
+
+```sh
+target/release/krait contracts examples/commonmark/main.kr
+target/release/krait proofs examples/commonmark/main.kr -o target/mark-evidence.json
+target/release/krait build examples/commonmark/main.kr -o target/krait-mark --emit-c target/mark.c
+python3 -B tools/check_lowering.py target/mark.c target/mark-evidence.json
+```
+
+The measured Krait build proved both explicit text-cursor postconditions. In
+the renderer's own source it proved 119 arithmetic and eight bounds obligations.
+Another 124 arithmetic and six bounds obligations remained for run time. Across
+the full executable, including the standard library, the independent lowering
+checker matched 158 omitted checks to their evidence. The specification tests
+check Markdown semantics separately.

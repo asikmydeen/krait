@@ -1,0 +1,128 @@
+//! Lexical rules shared by inline HTML and the seven HTML block types.
+use text::{byte_at, alpha, digit};
+
+fn space(c: i64) -> bool { c == 32 || c == 9 || c == 10 || c == 12 || c == 13 }
+
+fn skip(s: str, from: i64) -> i64 {
+    let mut i = from;
+    while space(byte_at(s, i)) { i += 1; }
+    i
+}
+
+fn tag_name(s: str, from: i64) -> i64 {
+    if !alpha(byte_at(s, from)) { return from; }
+    let mut i = from + 1;
+    while alpha(byte_at(s, i)) || digit(byte_at(s, i)) || byte_at(s, i) == b'-' as i64 { i += 1; }
+    i
+}
+
+fn attribute(s: str, from: i64) -> i64 {
+    let first = byte_at(s, from);
+    if !(alpha(first) || first == b'_' as i64 || first == b':' as i64) { return from; }
+    let mut i = from + 1;
+    while alpha(byte_at(s, i)) || digit(byte_at(s, i)) || byte_at(s, i) == b'_' as i64 ||
+        byte_at(s, i) == b':' as i64 || byte_at(s, i) == b'-' as i64 || byte_at(s, i) == b'.' as i64 {
+        i += 1;
+    }
+    let equal = skip(s, i);
+    if byte_at(s, equal) != b'=' as i64 { return i; }
+    let value = skip(s, equal + 1);
+    let quote = byte_at(s, value);
+    if quote == b'"' as i64 || quote == b'\'' as i64 {
+        let end = s.find(s.slice(value, value + 1), value + 1);
+        if end < 0 { return from; }
+        return end + 1;
+    }
+    let mut end = value;
+    while end < s.len() {
+        let c = byte_at(s, end);
+        if space(c) || c == b'"' as i64 || c == b'\'' as i64 || c == b'=' as i64 || c == b'<' as i64 || c == b'>' as i64 || c == b'`' as i64 { break; }
+        end += 1;
+    }
+    if end == value { from } else { end }
+}
+
+fn after(s: str, from: i64, marker: str) -> i64 {
+    let end = s.find(marker, from);
+    if end < 0 { -1 } else { end + marker.len() }
+}
+
+/// End of an inline HTML construct, or at if the opening angle was literal.
+fn tag_end(s: str, at: i64) -> i64 {
+    if byte_at(s, at) != b'<' as i64 { return at; }
+    let c = byte_at(s, at + 1);
+    if c == b'!' as i64 || c == b'?' as i64 {
+        let mut end = -1;
+        if std::str::is_at(s, "<!--", at) {
+            if std::str::is_at(s, ">", at + 4) { return at + 5; }
+            if std::str::is_at(s, "->", at + 4) { return at + 6; }
+            end = after(s, at + 4, "-->");
+        } else if c == b'?' as i64 {
+            end = after(s, at + 2, "?>");
+        } else if std::str::is_at(s, "<![CDATA[", at) {
+            end = after(s, at + 9, "]]>");
+        } else if alpha(byte_at(s, at + 2)) {
+            end = after(s, at + 3, ">");
+        }
+        if end < 0 { return at; }
+        return end;
+    }
+    let start = if c == b'/' as i64 { at + 2 } else { at + 1 };
+    let mut i = tag_name(s, start);
+    if i == start { return at; }
+    if c == b'/' as i64 {
+        let end = skip(s, i);
+        if byte_at(s, end) == b'>' as i64 { return end + 1; }
+        return at;
+    }
+    loop {
+        let next = skip(s, i);
+        if byte_at(s, next) == b'>' as i64 { return next + 1; }
+        if std::str::is_at(s, "/>", next) { return next + 2; }
+        if next == i { return at; }
+        i = attribute(s, next);
+        if i == next { return at; }
+    }
+    at
+}
+
+const TAGS: str = " address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul ";
+
+/// The caller has already removed up to three columns of indentation.
+fn block_kind(s: str) -> i64 {
+    if byte_at(s, 0) != b'<' as i64 { return 0; }
+    if s.starts_with("<!--") { return 2; }
+    if s.starts_with("<?") { return 3; }
+    if s.starts_with("<![CDATA[") { return 5; }
+    if s.starts_with("<!") && alpha(byte_at(s, 2)) { return 4; }
+    let closing = byte_at(s, 1) == b'/' as i64;
+    let start = if closing { 2 } else { 1 };
+    let end = tag_name(s, start);
+    if end == start { return 0; }
+    let name = s.slice(start, end).lower();
+    let next = byte_at(s, end);
+    if !closing && (name == "pre" || name == "script" || name == "style" || name == "textarea") &&
+        (next == -1 || space(next) || next == b'>' as i64) {
+        return 1;
+    }
+    if (next == -1 || space(next) || next == b'>' as i64 || std::str::is_at(s, "/>", end)) &&
+        TAGS.contains(format(" {} ", [name])) {
+        return 6;
+    }
+    let finish = tag_end(s, 0);
+    if finish > 0 && skip(s, finish) == s.len() { return 7; }
+    0
+}
+
+fn block_end(s: str, kind: i64) -> bool {
+    if kind == 1 {
+        let lower = s.lower();
+        return lower.contains("</pre>") || lower.contains("</script>") || lower.contains("</style>") ||
+            lower.contains("</textarea>");
+    }
+    if kind == 2 { return s.contains("-->"); }
+    if kind == 3 { return s.contains("?>"); }
+    if kind == 4 { return s.contains(">"); }
+    if kind == 5 { return s.contains("]]>"); }
+    false
+}
