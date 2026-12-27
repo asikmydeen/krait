@@ -69,13 +69,14 @@ if hasattr(os, "symlink") and os.name == "posix":
 (root / "target").mkdir()
 (root / "target" / "generated.kr").write_text("fn hidden_generated() {}\n")
 send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-      "params": {"workspaceFolders": [{"uri": root.as_uri(), "name":"root"}], "rootUri": away.as_uri()}})
+      "params": {"workspaceFolders": [{"uri": root.as_uri(), "name":"root"}], "rootUri": away.as_uri(),
+                 "capabilities": {"workspace":{"workspaceEdit":{"documentChanges":True}}}}})
 r = recv()
 check("initialize", r and r.get("id") == 1 and "capabilities" in (r.get("result") or {}), r)
 
 caps = r["result"]["capabilities"]
 check("document capabilities", caps.get("positionEncoding") == "utf-16" and
-      caps.get("documentSymbolProvider") and caps.get("foldingRangeProvider") and caps.get("workspaceSymbolProvider"), caps)
+      caps.get("renameProvider", {}).get("prepareProvider") and caps.get("documentSymbolProvider") and caps.get("foldingRangeProvider") and caps.get("workspaceSymbolProvider"), caps)
 
 send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
@@ -223,6 +224,87 @@ send({"jsonrpc":"2.0", "method":"textDocument/didClose", "params":{"textDocument
 recv()
 (root/"many.kr").write_text("".join(f"fn f_{n:03d}() {{}}\n" for n in reversed(range(220))))
 check("deterministic limit", names("f_") == [f"f_{n:03d}" for n in range(200)])
+# The entry and a child both have unsaved changes. A third module exists only in the editor.
+project = root / "order app"
+src = project / "src"
+src.mkdir(parents=True)
+(project / "krait.toml").write_text('[package]\nname = "orders"\n')
+entry = src / "main.kr"
+rates = src / "rates.kr"
+other_rates = src / "other.kr"
+entry.write_text("fn main() {}\n")
+rates.write_text("fn removed_on_disk() {}\n")
+entry_text = """mod rates;
+mod other;
+use rates::{price, FEE};
+use rates::price as amount;
+fn shadow(price: i64) -> i64 { return price; }
+fn main() {
+    let local_fee = 9;
+    println("🥝 price", price(1), rates::price(FEE), amount(2), other::price(), local_fee);
+}
+"""
+rates_text = """const FEE: i64 = 3;
+fn price(n: i64) -> i64 { return n + FEE; }
+fn twice() -> i64 { return (price)(price(1)); }
+"""
+other_text = "fn price() -> i64 { return 99; }\nextern js fn raw_amount() -> i64 { return 8; }\n"
+open_doc(entry.as_uri(), entry_text)
+open_doc(rates.as_uri(), rates_text)
+open_doc(other_rates.as_uri(), other_text)
+
+def rename_at(file, text, line, needle, method, new=None):
+    prefix, name = needle.split("|")
+    source = text.splitlines()[line]
+    col = utf16(source[:source.index(prefix + name) + len(prefix)])
+    params = {"textDocument":{"uri":file.as_uri()}, "position":{"line":line, "character":col}}
+    if new is not None:
+        params["newName"] = new
+    send({"jsonrpc":"2.0","id":20,"method":"textDocument/"+method,"params":params})
+    return recv()
+
+def preview(message, texts):
+    changed = {}
+    for doc in message.get("result", {}).get("documentChanges", []):
+        loc = doc["textDocument"]
+        check("rename returns buffer version", loc["version"] == 1, loc)
+        target = loc["uri"]
+        lines = texts[target].splitlines(keepends=True)
+        edits = sorted(doc["edits"], key=lambda e: tuple(e["range"]["start"][k] for k in ("line", "character")), reverse=True)
+        for edit in edits:
+            start, end = edit["range"]["start"], edit["range"]["end"]
+            n = start["line"]
+            check("single line edit", n == end["line"])
+            raw = lines[n].encode("utf-16-le")
+            lines[n] = (raw[:2*start["character"]] + edit["newText"].encode("utf-16-le") + raw[2*end["character"]:]).decode("utf-16-le")
+        changed[target] = "".join(lines)
+    return changed
+
+texts = {entry.as_uri():entry_text, rates.as_uri():rates_text, other_rates.as_uri():other_text}
+prep = rename_at(entry, entry_text, 7, "rates::|price", "prepareRename")
+check("rename prepares exact reference", (prep.get("result") or {}).get("placeholder") == "price", prep)
+message = rename_at(entry, entry_text, 7, "rates::|price", "rename", "net_price")
+expected_entry = entry_text.replace("{price,", "{net_price,").replace("rates::price", "rates::net_price").replace(" price(1)", " net_price(1)")
+check("multi-file preview matches compiler bindings, aliases and UTF-16",
+      preview(message, texts) == {entry.as_uri():expected_entry, rates.as_uri():rates_text.replace("price", "net_price")}, message)
+check("rename preview never writes to files", entry.read_text() == "fn main() {}\n" and rates.read_text() == "fn removed_on_disk() {}\n" and not other_rates.exists())
+const_edit = rename_at(rates, rates_text, 0, "const |FEE", "rename", "RATE")
+check("rename reaches constant in grouped imports and expressions",
+      preview(const_edit, texts) == {entry.as_uri():entry_text.replace("FEE", "RATE"), rates.as_uri():rates_text.replace("FEE", "RATE")}, const_edit)
+capture = rename_at(rates, rates_text, 0, "const |FEE", "rename", "local_fee")
+check("reject capture even when both values type check", "error" in capture, capture)
+for line, needle in [(4, "return |price"), (7, "|amount("), (7, '🥝 |price'), (5, "fn |main")]:
+    refused = rename_at(entry, entry_text, line, needle, "prepareRename")
+    check("unsupported rename refused " + needle, refused.get("result") is None, refused)
+foreign = rename_at(other_rates, other_text, 1, "fn |raw_amount", "prepareRename")
+check("refuse a foreign declaration with a generated Krait body", foreign.get("result") is None, foreign)
+invalid = rename_at(rates, rates_text, 1, "fn |price", "rename", "fn")
+check("invalid declaration name refused", "error" in invalid, invalid)
+send({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+    "textDocument":{"uri":other_rates.as_uri(),"version":2},"contentChanges":[{"text":"fn broken {"}]}})
+recv()
+broken = rename_at(rates, rates_text, 1, "fn |price", "rename", "new_price")
+check("rename checks the current unsaved module graph", "error" in broken, broken)
 scratch.cleanup()
 outside.cleanup()
 

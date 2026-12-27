@@ -2,6 +2,7 @@
 //!
 //! Uses UTF-16 positions on the wire. The lexer and parser count Unicode scalar values.
 //! Outlines use parsed source and editor buffers. Diagnostics and hover run the front end.
+mod rename;
 mod workspace;
 
 use crate::analyze;
@@ -331,6 +332,8 @@ pub fn run() -> std::process::ExitCode {
     let mut writer = std::io::BufWriter::new(stdout.lock());
     let mut docs: HashMap<String, String> = HashMap::new();
     let mut workspace = workspace::Workspace::default();
+    let mut versions = HashMap::new();
+    let mut versioned_edits = false;
 
     loop {
         let body = match read_message(&mut reader) {
@@ -352,6 +355,8 @@ pub fn run() -> std::process::ExitCode {
         match method.as_str() {
             "initialize" => {
                 workspace.initialize(&params);
+                versioned_edits = params.get("capabilities").and_then(|c| c.get("workspace"))
+                    .and_then(|w| w.get("workspaceEdit")).and_then(|w| w.get("documentChanges")) == Some(&Json::Bool(true));
                 let caps = Json::obj(vec![
                     (
                         "capabilities",
@@ -366,6 +371,7 @@ pub fn run() -> std::process::ExitCode {
                             ("foldingRangeProvider", Json::Bool(true)),
                             ("hoverProvider", Json::Bool(true)),
                             ("definitionProvider", Json::Bool(true)),
+                            ("renameProvider", Json::obj(vec![("prepareProvider", Json::Bool(true))])),
                         ]),
                     ),
                     (
@@ -391,6 +397,7 @@ pub fn run() -> std::process::ExitCode {
                 if let Some(doc) = params.get("textDocument") {
                     let uri = doc.get("uri").and_then(|u| u.as_str()).unwrap_or("").to_string();
                     let text = doc.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
+                    versions.insert(uri.clone(), doc.get("version").cloned().unwrap_or(Json::Null));
                     docs.insert(uri.clone(), text.clone());
                     publish_diagnostics(&mut writer, &uri, &text);
                 }
@@ -407,6 +414,7 @@ pub fn run() -> std::process::ExitCode {
                     _ => None,
                 }) {
                     if let Some(text) = changes.get("text").and_then(|t| t.as_str()) {
+                        versions.insert(uri.clone(), params.get("textDocument").and_then(|d| d.get("version")).cloned().unwrap_or(Json::Null));
                         docs.insert(uri.clone(), text.to_string());
                         publish_diagnostics(&mut writer, &uri, text);
                     }
@@ -419,6 +427,7 @@ pub fn run() -> std::process::ExitCode {
                     .and_then(|u| u.as_str())
                     .unwrap_or("")
                     .to_string();
+                versions.remove(&uri);
                 docs.remove(&uri);
                 let p = Json::obj(vec![("uri", Json::str(uri.clone())), ("diagnostics", Json::Arr(Vec::new()))]);
                 notify(&mut writer, "textDocument/publishDiagnostics", p);
@@ -429,6 +438,17 @@ pub fn run() -> std::process::ExitCode {
                     if method == "textDocument/documentSymbol" { document_symbols(uri, text) } else { folding_ranges(text) }
                 });
                 respond(&mut writer, id, Json::Arr(items));
+            }
+            "textDocument/rename" | "textDocument/prepareRename" => {
+                let prepare = method == "textDocument/prepareRename";
+                match rename::request(&params, &docs, &workspace, prepare, versioned_edits.then_some(&versions)) {
+                    Ok(result) => respond(&mut writer, id, result),
+                    Err(_) if prepare => respond(&mut writer, id, Json::Null),
+                    Err(msg) => write_message(&mut writer, &Json::obj(vec![
+                        ("jsonrpc", Json::str("2.0")), ("id", id.unwrap_or(Json::Null)),
+                        ("error", Json::obj(vec![("code", Json::Num(-32803.0)), ("message", Json::str(msg))])),
+                    ])),
+                }
             }
             "textDocument/hover" => {
                 let result = hover_or_definition(&params, &docs, false);

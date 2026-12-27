@@ -1101,7 +1101,10 @@ and definition for top-level declarations. `textDocument/documentSymbol` returns
 locations for parsed declarations and methods in the open document. `textDocument/foldingRange`
 returns complete multiline brace blocks in that buffer. Both return an empty array for a
 closed document. Lines and UTF-16 character offsets start at zero. Lifecycle messages are
-`initialize`, `shutdown` and `exit`.
+`initialize`, `shutdown` and `exit`. `textDocument/prepareRename` and
+`textDocument/rename` identify Krait free functions and constants by their bindings in
+the entry's module graph. Rename returns a checked workspace edit over the current
+buffers. Clients that advertise `workspaceEdit.documentChanges` receive document versions.
 
 ## 19. Watching
 

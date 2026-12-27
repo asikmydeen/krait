@@ -24,7 +24,7 @@ pub(super) fn file_path(uri: &str) -> Option<PathBuf> {
     (p.is_absolute() && !p.components().any(|c| c == Component::ParentDir)).then_some(p)
 }
 
-fn file_uri(path: &Path) -> Option<String> {
+pub(super) fn file_uri(path: &Path) -> Option<String> {
     let mut uri = String::from("file://");
     let text = path.to_str()?;
     #[cfg(windows)]
@@ -109,6 +109,15 @@ impl Workspace {
                 p.push(c);
                 (p == path || !ignored_dir(&p)) && !fs::symlink_metadata(&p).is_ok_and(|m| m.is_symlink())
             })
+        })
+    }
+
+    pub fn may_rename(&self, path: &Path, project: &Path) -> bool {
+        let Ok(relative) = path.strip_prefix(project) else { return false };
+        let mut p = project.to_path_buf();
+        source(path) && (self.single_file || self.includes(path)) && relative.components().all(|part| {
+            p.push(part);
+            (p == path || !ignored_dir(&p)) && !fs::symlink_metadata(&p).is_ok_and(|m| m.is_symlink())
         })
     }
 
