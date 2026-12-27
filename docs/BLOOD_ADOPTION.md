@@ -130,9 +130,30 @@ python3 -B benchmarks/comparison/test_reuse.py --krait target/release/krait
 
 ## Independent checks
 
+On macOS arm64, the final required language run at `dadd822` passed **1,820/1,820**
+checks with no reported skips, including the threaded library fixture. The integrated
+Rust unit suite passed 34/34, CLI checks 381/381, and 186 watch comparisons matched
+fresh checks. The native safety lanes passed 185/185 sanitizer configurations and
+168/168 eligible macOS leak checks. All six model, property and service fixtures
+also passed an individual leak check, including both deliberate-error fixtures.
+The compute suite passed with Metal, Node and Wasmtime. Clippy correctness and
+performance checks and the Windows cross-compile passed. Windows execution and
+a full Linux release run remain unmeasured here.
+
+```sh
+cargo build --release --locked
+cargo test --release --locked
+env -u KRAIT_PYTHON KRAIT_REQUIRE_ALL=1 tests/run.sh
+sh tests/compute/suite.sh target/release/krait --metal
+CC=clang UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 tests/sanitize_check.sh
+tests/leak_check.sh
+```
+
 - The integrated exporter produced 12 scalar modules checked by wasm-tools. Each engine returned all 273 expected results, including 127 upstream WebAssembly integer assertions. The existing comparison driver labels the baseline native build `main_native` and the integrated exporter `ports`. Batch ABI tests also cover zero length, maximum capacity, memory growth and rejecting an oversized request without partially writing the buffer. [Independent engine results](../benchmarks/validation/wasm/integrated.json) · [Batch host checks](../tests/compute/wasm.py)
 - Krait passed all 1,144,440 Unicode comparisons through CPython, Node and Rust and three operations from an upstream Node-API typed-array fixture. The runner fetches pinned inputs and checks their digests before executing them. [Fixtures and command](../benchmarks/validation/interop/README.md)
 - The Dispatch example updated its npm, Rust and Python dependencies. Using identical OSV database snapshots, published version matches fell from 15 across 199 versions to zero across 173 versions. Forty API parity cases, eight native tests, five frontend tests and HTTP lifecycle checks passed on the updated project. [Inventory, fixes and exact scope](../benchmarks/validation/advisories/2026-12-27/README.md)
 - Exercising file providers uncovered an interpreter mismatch for owned string arguments to `is_file`, `is_dir` and `file_size`. Both backends now accept those paths. The native file reader also closes the stream and releases its allocations before reporting a failed read. [Provider regression](../tests/pass/test_services.kr)
 - The library build tests caught an unused disk provider pulling the task runtime into C libraries. The loader now retains standard-library trait implementations when the concrete type is reachable. A regression also covers a type and trait sharing the same name. [Library build checks](../tests/cli_test.py)
 - Allocation checks found callback environments retained on abandoned task stacks during property shrinking and rejected replays. The scalar and tape property runners now keep callback ownership with the caller. Ordinary counterexamples, replay-shape failures and deliberate traps have separately exercised fixtures. User callbacks that trap with their own unrelated live allocations still inherit the native task runtime's documented cleanup limits. [Property runner and scope](STDLIB.md) · [Task semantics](SEMANTICS.md)
+- The new property callbacks exposed a formatter bug. In Krait, `(object.field)(x)` calls the function stored in a field, while `object.field(x)` looks up a method. The formatter now preserves the parentheses. The follow-up check formatted 399 source files twice and verified 46 canonical source layouts. [Golden fixture](../tests/fmt/members.kr)
+- An intermediate macOS sweep observed empty output once from the threaded C library fixture. The original host and rebuilt hosts passed 25 isolated runs. The harness now reports the child's exit status and retains build diagnostics. The earlier failure's cause remains unconfirmed. [Library host and runner](../tests/run.sh)
