@@ -1047,8 +1047,9 @@ if command -v cc >/dev/null 2>&1; then
     library() { # name, expected output, command run in the library's folder
         total=$((total + 1))
         actual=$(cd "$TMP/library" && eval "$3" 2>&1)
-        if [ "$actual" != "$2" ]; then
-            echo "FAIL (library: $1)"
+        local status=$?
+        if [ "$status" -ne 0 ] || [ "$actual" != "$2" ]; then
+            echo "FAIL (library: $1, exit $status)"
             diff <(printf '%s\n' "$actual") <(printf '%s\n' "$2") | head -20 | sed 's/^/    /'
             fail=$((fail + 1))
         fi
@@ -1066,8 +1067,7 @@ if command -v cc >/dev/null 2>&1; then
     fi
     (cd "$TMP/library" && "$krait_bin" build decimal.kr --lib --strict-exports) >/dev/null 2>&1
     library "floats in other locales" done 'cc decimal_host.c "$(built decimal)" -o decimal_host && ./decimal_host'
-    (cd "$TMP/library" && "$krait_bin" build crew.kr --lib) >/dev/null 2>&1
-    library "threads in a library" "$(cat tests/library/crew_c.out)" 'cc crew_host.c "$(built crew)" -lpthread -o crew_host && ./crew_host'
+    library "threads in a library" "$(cat tests/library/crew_c.out)" '"$krait_bin" build crew.kr --lib >/dev/null && cc crew_host.c "$(built crew)" -lpthread -o crew_host && ./crew_host'
     (cd "$TMP/library" && "$krait_bin" build retain.kr --lib) >/dev/null 2>&1
     if [ "$PYTHON_OK" -eq 1 ]; then
         (cd "$TMP/library" && "$krait_bin" build guest.kr --lib) >/dev/null 2>&1
