@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Drives `krait lsp` over stdio and checks the protocol subset we support."""
 
+import io
 import json
 import os
 import subprocess
@@ -263,21 +264,23 @@ def rename_at(file, text, line, needle, method, new=None):
     send({"jsonrpc":"2.0","id":20,"method":"textDocument/"+method,"params":params})
     return recv()
 
+def apply(text, edits):
+    lines = text.splitlines(keepends=True)
+    for edit in sorted(edits, key=lambda e: tuple(e["range"]["start"][k] for k in ("line", "character")), reverse=True):
+        start, end = edit["range"]["start"], edit["range"]["end"]
+        n = start["line"]
+        check("single line edit", n == end["line"])
+        raw = lines[n].encode("utf-16-le")
+        lines[n] = (raw[:2*start["character"]] + edit["newText"].encode("utf-16-le") + raw[2*end["character"]:]).decode("utf-16-le")
+    return "".join(lines)
+
 def preview(message, texts):
     changed = {}
     for doc in message.get("result", {}).get("documentChanges", []):
         loc = doc["textDocument"]
         check("rename returns buffer version", loc["version"] == 1, loc)
         target = loc["uri"]
-        lines = texts[target].splitlines(keepends=True)
-        edits = sorted(doc["edits"], key=lambda e: tuple(e["range"]["start"][k] for k in ("line", "character")), reverse=True)
-        for edit in edits:
-            start, end = edit["range"]["start"], edit["range"]["end"]
-            n = start["line"]
-            check("single line edit", n == end["line"])
-            raw = lines[n].encode("utf-16-le")
-            lines[n] = (raw[:2*start["character"]] + edit["newText"].encode("utf-16-le") + raw[2*end["character"]:]).decode("utf-16-le")
-        changed[target] = "".join(lines)
+        changed[target] = apply(texts[target], doc["edits"])
     return changed
 
 texts = {entry.as_uri():entry_text, rates.as_uri():rates_text, other_rates.as_uri():other_text}
@@ -323,6 +326,164 @@ except subprocess.TimeoutExpired:
 
 if proc.returncode != 0:
     failures.append("server exit code: %s" % proc.returncode)
+
+
+def talk(init, messages, cwd=None):
+    """Answers of a new server to `messages`, by id, and what it published, by URI."""
+    data = [{"id":0, "method":"initialize", "params":init}, *messages, {"id":"end", "method":"shutdown"}, {"method":"exit"}]
+    ran = subprocess.run([BIN, "lsp"], input=b"".join(m if isinstance(m, bytes) else frame({"jsonrpc":"2.0", **m}) for m in data),
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, cwd=cwd)
+    check("server survives", ran.returncode == 0, ran.stderr[-300:])
+    answers, published = {}, {}
+    out = io.BytesIO(ran.stdout)
+    while (m := read_msg(out)) is not None:
+        if "id" in m:
+            answers[m["id"]] = m
+        else:
+            published[m["params"]["uri"]] = m["params"]["diagnostics"]
+    check("server answers to the end", "end" in answers, answers)
+    return answers, published
+
+
+def opening(uri, text):
+    return {"method":"textDocument/didOpen", "params":{"textDocument":{"uri":uri, "languageId":"krait", "version":1, "text":text}}}
+
+
+def asking(method, uri, line, character, **more):
+    return {"id":1, "method":"textDocument/" + method,
+            "params":{"textDocument":{"uri":uri}, "position":{"line":line, "character":character}, **more}}
+
+
+def write_files(base, files):
+    for name, text in files.items():
+        (base / name).parent.mkdir(parents=True, exist_ok=True)
+        (base / name).write_text(text)
+
+
+def rename_f(base, files, at="util.kr", new="gg", init=None, buffers=None):
+    """Renames the `f` that `at` starts with. Gives the files that change, or the message."""
+    write_files(base, files)
+    buffers = {at:files[at], **(buffers or {})}
+    init = {"workspaceFolders":[{"uri":base.as_uri(), "name":"p"}]} if init is None else init
+    answer = talk(init, [*(opening((base / n).as_uri(), t) for n, t in buffers.items()),
+                         asking("rename", (base / at).as_uri(), 0, 3, newName=new)])[0][1]
+    if "error" in answer:
+        return answer["error"]["message"]
+    texts = {(base / n).as_uri():(n, t) for n, t in {**files, **buffers}.items()}
+    return {texts[u][0]:apply(texts[u][1], edits) for u, edits in answer["result"]["changes"].items()}
+
+
+def checks(path, *flags):
+    ran = subprocess.run([BIN, "check", str(path), *flags], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    check("%s checks after the rename" % path.name, ran.returncode == 0, ran.stdout)
+
+
+UTIL = "fn f(x: i64) -> i64 { return x + 1; }\n"
+MAIN = "mod util;\nfn main() { println(util::f(1)); }\n"
+LIB = "mod util;\nfn api(x: i64) -> i64 { return util::f(x); }\n"
+with tempfile.TemporaryDirectory(prefix="krait-roots-") as d:
+    d = Path(d).resolve()
+    renamed = lambda files: {n:t.replace("fn f(", "fn gg(").replace("::f(", "::gg(") for n, t in files.items()}
+
+    # Without a manifest the document is a root, and so is what loads it.
+    plain = {"main.kr":MAIN, "util.kr":UTIL}
+    got = rename_f(d / "plain", plain)
+    check("rename from inside a module edits what loads it", got == renamed(plain), got)
+    write_files(d / "plain", got if isinstance(got, dict) else {})
+    checks(d / "plain" / "main.kr")
+    for name, init in [("null", {"workspaceFolders":None}), ("empty", {"workspaceFolders":[]}),
+                       ("empty list and root", {"workspaceFolders":[], "rootUri":(d / "empty list and root").as_uri()})]:
+        got = rename_f(d / name, plain, init=init)
+        check("rename with folders: " + name, got == renamed(plain), got)
+    got = rename_f(d / "unsaved", {"util.kr":UTIL}, buffers={"main.kr":MAIN})
+    check("an unsaved program is a root", got == renamed(plain), got)
+    # `part.kr` only checks inside the program, which has the module that it names.
+    inside = {"main.kr":"mod part;\nmod util;\nfn main() { println(part::f(1)); }\n",
+              "part.kr":"fn f(x: i64) -> i64 { return util::one(x); }\n", "util.kr":"fn one(x: i64) -> i64 { return x; }\n"}
+    got = rename_f(d / "inside", inside, at="part.kr")
+    check("rename from a module that is no program", got == {n:t for n, t in renamed(inside).items() if n != "util.kr"}, got)
+    # The name of a builtin: the compiler has the function as `self::min`.
+    builtin = {n:t.replace("f(", "min(") for n, t in plain.items()}
+    got = rename_f(d / "builtin", builtin)
+    check("rename away from the name of a builtin",
+          got == {n:t.replace("fn min(", "fn gg(").replace("::min(", "::gg(") for n, t in builtin.items()}, got)
+
+    # An entry, a library, and a test in a file of its own. `part.kr` is a module of the test,
+    # and in the program of the test the function has a longer path.
+    package = {"krait.toml":'[package]\nname = "p"\n', "src/main.kr":MAIN, "src/lib.kr":LIB, "src/util.kr":UTIL,
+               "src/t.kr":"mod part;\nfn test_f() { assert(part::twice(1) == 3, \"twice\"); }\n",
+               "src/part.kr":"mod util;\nfn twice(x: i64) -> i64 { return util::f(x) + 1; }\n",
+               "target/old.kr":MAIN}
+    got = rename_f(d / "package", package, at="src/util.kr")
+    edited = {n:t for n, t in renamed(package).items() if n in ("src/main.kr", "src/lib.kr", "src/util.kr", "src/part.kr")}
+    check("rename edits every program of a package", got == edited, got)
+    write_files(d / "package", got if isinstance(got, dict) else {})
+    checks(d / "package" / "src/main.kr")
+    checks(d / "package" / "src/lib.kr", "--lib")
+    checks(d / "package" / "src/t.kr", "--lib")
+
+    # A broken program counts if it has the name.
+    for name, text in [("type error", "mod util;\nfn test_f() { let y: bool = util::f(1); }\n"),
+                       ("no module", "mod nowhere;\nfn test_f() { util::f(1); }\n"),
+                       ("no syntax", "mod util;\nfn test_f() { util::f(1);\n"),
+                       ("no tokens", 'mod util;\nfn test_f() { util::f(1); "\n')]:
+        got = rename_f(d / ("broken " + name), {**package, "src/t.kr":text}, at="src/util.kr")
+        check("refuse for a broken program: " + name,
+              got == "`src/t.kr` also has `f` and does not check; fix it first, or rename by hand", got)
+    got = rename_f(d / "broken elsewhere", {**package, "src/t.kr":"mod util;\nfn test_g() { let y: bool = 1; }\n",
+                                            "src/part.kr":"fn twice() {}\n"}, at="src/util.kr")
+    check("a broken program without the name does not matter",
+          got == {n:t for n, t in edited.items() if n != "src/part.kr"}, got)
+    got = rename_f(d / "broken module", {**package, "src/t.kr":"mod util;\nmod part;\nfn test_g() { let y: bool = 1; }\n",
+                                         "src/part.kr":"fn twice(x: i64) -> i64 { return util::f(x); }\n"}, at="src/util.kr")
+    check("refuse for a module that only a broken program loads", isinstance(got, str) and "`src/part.kr`" in got and "`src/t.kr`" in got, got)
+    got = rename_f(d / "broken library", {**package, "src/lib.kr":"fn api() -> i64 { return true; }\n"}, at="src/util.kr")
+    check("a broken library refuses", isinstance(got, str) and "return" in got, got)
+
+    # `gg` is free in the entry and the library, and taken in the test.
+    got = rename_f(d / "capture", {**package, "src/t.kr":"mod util;\nuse util::f;\nfn gg(x: i64) -> i64 { return x; }\nfn test_f() { assert(f(1) == gg(2), \"f\"); }\n"},
+                   at="src/util.kr")
+    check("a conflict in another root refuses", isinstance(got, str) and "does not check" not in got, got)
+    # In each program `f` is that of its own first file.
+    shared = {"krait.toml":package["krait.toml"], "src/shared.kr":"fn g() -> i64 { return f(); }\n",
+              "src/main.kr":"fn f() -> i64 { return 1; }\nmod shared;\nfn main() { println(shared::g()); }\n",
+              "src/lib.kr":"fn f() -> i64 { return 2; }\nmod shared;\n"}
+    got = rename_f(d / "shared", shared, at="src/main.kr")
+    check("refuse a reference with two meanings", isinstance(got, str) and "disagree" in got, got)
+
+    # Paths that are not escaped as they should be. The module has to be found.
+    for folder, shape in [("sub", "file://{0}/sub/../sub/main.kr"), ("a#b", "file://{0}/a#b/main.kr"),
+                          ("a?b", "file://{0}/a?b/main.kr"), ("a%x é", "file://{0}/a%x %C3%A9/main.kr"),
+                          ("four", "file:///{0}/four/main.kr")]:
+        write_files(d / folder, plain)
+        odd = shape.format(d)
+        answers, published = talk({}, [opening(odd, MAIN), asking("hover", odd, 1, 27)])
+        check("modules are found from " + shape, published.get(odd) == [] and "fn util::f" in json.dumps(answers[1]), (answers, published))
+
+    # The place of a function is in its own file, with the columns of that file.
+    where = d / "definition"
+    unicode_util = 'fn first() { println("🥝"); } fn f(x: i64) -> i64 { return x; }\n'
+    write_files(where, {"main.kr":MAIN, "util.kr":unicode_util})
+    main_uri, util_uri = (where / "main.kr").as_uri(), (where / "util.kr").as_uri()
+    column = utf16(unicode_util[:unicode_util.index("fn f(")])
+    for name, buffers in [("disk", []), ("buffer", [opening(util_uri, unicode_util)])]:
+        got = talk({}, [opening(main_uri, MAIN), *buffers, asking("definition", main_uri, 1, 27)])[0][1]["result"]
+        check("definition in another module, from " + name,
+              got and got["uri"] == util_uri and got["range"]["start"] == {"line":0, "character":column}, got)
+    with_std = 'mod std;\nfn main() { println(std::str::is_at("ab", "b", 1)); }\n'
+    # The repository has a `std` of its own, which a server that is started in it would find.
+    answers, published = talk({}, [opening(main_uri, with_std), asking("definition", main_uri, 1, 34),
+                                   {**asking("hover", main_uri, 1, 34), "id":2}], cwd=where)
+    check("the library in the compiler is no place", published[main_uri] == [] and "is_at" in json.dumps(answers[2]) and answers[1]["result"] is None, (answers, published))
+
+    # Values that are too deep are no messages. The next one is answered.
+    deep = b'{"a":' + b"[" * 200000
+    fine = b'{"jsonrpc":"2.0","id":5,"method":"shutdown","params":' + b"[" * 100 + b"]" * 100 + b"}"
+    answers, _ = talk({}, [b"Content-Length: %d\r\n\r\n" % len(m) + m for m in (deep, fine)])
+    check("a nested message below the limit", 5 in answers, answers)
+    (d / "deep.json").write_bytes(deep)
+    ran = subprocess.run([BIN, "agent", "api-diff", str(d / "deep.json"), str(d / "deep.json")], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    check("a nested snapshot is an error", ran.returncode in (1, 2) and b"overflowed" not in ran.stderr, (ran.returncode, ran.stdout, ran.stderr))
 
 if failures:
     print("FAIL (lsp):")

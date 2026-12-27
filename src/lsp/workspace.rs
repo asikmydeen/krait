@@ -8,20 +8,36 @@ pub(super) fn file_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let raw = rest.strip_prefix("localhost").filter(|p| p.starts_with('/')).unwrap_or(rest);
     if !raw.starts_with('/') || raw.starts_with("//") || raw.contains(['?', '#']) { return None; }
-    let mut bytes = Vec::new();
-    let mut iter = raw.bytes();
-    while let Some(b) = iter.next() {
-        bytes.push(if b == b'%' {
-            let next = |ch: u8| (ch as char).to_digit(16).map(|n| n as u8);
-            next(iter.next()?)? * 16 + next(iter.next()?)?
-        } else { b });
-    }
-    let text = String::from_utf8(bytes).ok()?;
+    let (bytes, valid) = unescape(raw);
+    let text = String::from_utf8(bytes).ok().filter(|_| valid)?;
     if text.contains('\0') { return None; }
     #[cfg(windows)]
     let text = text.strip_prefix('/').filter(|p| p.as_bytes().get(1) == Some(&b':')).unwrap_or(&text);
     let p = PathBuf::from(text);
     (p.is_absolute() && !p.components().any(|c| c == Component::ParentDir)).then_some(p)
+}
+
+/// The bytes of a path in a URI, and whether every `%` in it starts an escape. One that does
+/// not stays as it is.
+pub(super) fn unescape(raw: &str) -> (Vec<u8>, bool) {
+    let digit = |b: Option<&u8>| b.and_then(|b| (*b as char).to_digit(16)).map(|n| n as u8);
+    let (mut bytes, mut valid) = (Vec::with_capacity(raw.len()), true);
+    let mut rest = raw.as_bytes();
+    while let Some((&b, tail)) = rest.split_first() {
+        rest = tail;
+        if b != b'%' { bytes.push(b); continue; }
+        match (digit(tail.first()), digit(tail.get(1))) {
+            (Some(high), Some(low)) => {
+                bytes.push(high * 16 + low);
+                rest = &tail[2..];
+            }
+            _ => {
+                bytes.push(b);
+                valid = false;
+            }
+        }
+    }
+    (bytes, valid)
 }
 
 pub(super) fn file_uri(path: &Path) -> Option<String> {
@@ -50,6 +66,34 @@ fn folders(value: Option<&Json>) -> impl Iterator<Item = PathBuf> + '_ {
     items.iter().filter_map(|f| file_path(f.get("uri")?.as_str()?))
 }
 
+/// The source files that a walk from `dirs` finds. It follows no symbolic links.
+pub(super) fn files_below(mut dirs: Vec<PathBuf>) -> BTreeSet<PathBuf> {
+    let mut files = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    while let Some(dir) = dirs.pop() {
+        if !visited.insert(dir.clone()) { continue; }
+        let Ok(entries) = fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            let p = entry.path();
+            if kind.is_dir() && !ignored_dir(&p) { dirs.push(p); }
+            else if kind.is_file() && source(&p) { files.insert(p); }
+        }
+    }
+    files
+}
+
+// An unsaved file is absent from the directory listing. Check the same directory
+// exclusions and symbolic links the disk walk would encounter before admitting it.
+fn reaches(root: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else { return false };
+    let mut p = root.to_path_buf();
+    relative.components().all(|c| {
+        p.push(c);
+        (p == path || !ignored_dir(&p)) && !fs::symlink_metadata(&p).is_ok_and(|m| m.is_symlink())
+    })
+}
+
 struct Outline {
     text: String,
     uri: String,
@@ -66,12 +110,14 @@ pub(super) struct Workspace {
 impl Workspace {
     pub fn initialize(&mut self, params: &Json) {
         self.roots = folders(params.get("workspaceFolders")).collect();
-        if !matches!(params.get("workspaceFolders"), Some(Json::Arr(_))) {
+        // Some editors send an empty list when they open a single file.
+        let listed = matches!(params.get("workspaceFolders"), Some(Json::Arr(items)) if !items.is_empty());
+        if !listed {
             if let Some(p) = params.get("rootUri").and_then(Json::as_str).and_then(file_path) {
                 self.roots.insert(p);
             }
         }
-        self.single_file = self.roots.is_empty() && !matches!(params.get("workspaceFolders"), Some(Json::Arr(_)));
+        self.single_file = self.roots.is_empty() && !listed;
     }
 
     pub fn change(&mut self, params: &Json) {
@@ -82,47 +128,22 @@ impl Workspace {
         }
     }
 
-    fn files(&self) -> BTreeSet<PathBuf> {
-        let mut files = BTreeSet::new();
-        let mut dirs: Vec<_> = self.roots.iter().cloned().collect();
-        let mut visited = BTreeSet::new();
-        while let Some(dir) = dirs.pop() {
-            if !visited.insert(dir.clone()) { continue; }
-            let Ok(entries) = fs::read_dir(dir) else { continue };
-            for entry in entries.flatten() {
-                let Ok(kind) = entry.file_type() else { continue };
-                let p = entry.path();
-                if kind.is_dir() && !ignored_dir(&p) { dirs.push(p); }
-                else if kind.is_file() && source(&p) { files.insert(p); }
-            }
-        }
-        files
+    fn includes(&self, path: &Path) -> bool {
+        self.roots.iter().any(|root| reaches(root, path))
     }
 
-    // An unsaved file is absent from the directory listing. Check the same directory
-    // exclusions and symbolic links the disk walk would encounter before admitting it.
-    fn includes(&self, path: &Path) -> bool {
-        self.roots.iter().any(|root| {
-            let Ok(relative) = path.strip_prefix(root) else { return false };
-            let mut p = root.clone();
-            relative.components().all(|c| {
-                p.push(c);
-                (p == path || !ignored_dir(&p)) && !fs::symlink_metadata(&p).is_ok_and(|m| m.is_symlink())
-            })
-        })
+    /// Where the programs are that can load `path` when no manifest says so.
+    pub fn folder<'a>(&'a self, path: &'a Path) -> Option<&'a Path> {
+        if self.single_file { return path.parent(); }
+        self.roots.iter().find(|root| reaches(root, path)).map(PathBuf::as_path)
     }
 
     pub fn may_rename(&self, path: &Path, project: &Path) -> bool {
-        let Ok(relative) = path.strip_prefix(project) else { return false };
-        let mut p = project.to_path_buf();
-        source(path) && (self.single_file || self.includes(path)) && relative.components().all(|part| {
-            p.push(part);
-            (p == path || !ignored_dir(&p)) && !fs::symlink_metadata(&p).is_ok_and(|m| m.is_symlink())
-        })
+        source(path) && (self.single_file || self.includes(path)) && reaches(project, path)
     }
 
     pub fn search(&mut self, query: &str, docs: &HashMap<String, String>) -> Vec<Json> {
-        let mut files: BTreeMap<_, _> = self.files().into_iter().map(|p| (p, None)).collect();
+        let mut files: BTreeMap<_, _> = files_below(self.roots.iter().cloned().collect()).into_iter().map(|p| (p, None)).collect();
         for (uri, text) in docs {
             if let Some(p) = file_path(uri) {
                 if source(&p) && (self.single_file || self.includes(&p)) {

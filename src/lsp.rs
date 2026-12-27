@@ -59,10 +59,14 @@ impl Json {
     }
 }
 
+/// How deep arrays and objects can be in each other. The parser and those that walk a value
+/// recurse, and the text can come from anywhere.
+const MAX_DEPTH: usize = 128;
+
 pub fn parse(src: &str) -> Option<Json> {
     let chars: Vec<char> = src.chars().collect();
     let mut i = 0;
-    let v = parse_value(&chars, &mut i)?;
+    let v = parse_value(&chars, &mut i, 0)?;
     skip_ws(&chars, &mut i);
     if i != chars.len() {
         return None;
@@ -76,8 +80,11 @@ fn skip_ws(c: &[char], i: &mut usize) {
     }
 }
 
-fn parse_value(c: &[char], i: &mut usize) -> Option<Json> {
+fn parse_value(c: &[char], i: &mut usize, depth: usize) -> Option<Json> {
     skip_ws(c, i);
+    if depth == MAX_DEPTH && matches!(c.get(*i), Some('{' | '[')) {
+        return None;
+    }
     match c.get(*i)? {
         '{' => {
             *i += 1;
@@ -89,7 +96,7 @@ fn parse_value(c: &[char], i: &mut usize) -> Option<Json> {
             }
             loop {
                 skip_ws(c, i);
-                let key = match parse_value(c, i)? {
+                let key = match parse_value(c, i, depth + 1)? {
                     Json::Str(s) => s,
                     _ => return None,
                 };
@@ -98,7 +105,7 @@ fn parse_value(c: &[char], i: &mut usize) -> Option<Json> {
                     return None;
                 }
                 *i += 1;
-                let value = parse_value(c, i)?;
+                let value = parse_value(c, i, depth + 1)?;
                 fields.push((key, value));
                 skip_ws(c, i);
                 match c.get(*i) {
@@ -120,7 +127,7 @@ fn parse_value(c: &[char], i: &mut usize) -> Option<Json> {
                 return Some(Json::Arr(items));
             }
             loop {
-                items.push(parse_value(c, i)?);
+                items.push(parse_value(c, i, depth + 1)?);
                 skip_ws(c, i);
                 match c.get(*i) {
                     Some(',') => *i += 1,
@@ -633,7 +640,10 @@ fn hover_or_definition(params: &Json, docs: &HashMap<String, String>, want_defin
     };
 
     if want_definition {
-        let range = Lines::new(text).range(span, 1);
+        let file = span.file_name(&path);
+        // The library in the compiler is no file, so there is nothing to open.
+        let Some((uri, text)) = (if file == path { Some((uri, text.clone())) } else { opened(&file, docs) }) else { return Json::Null };
+        let range = Lines::new(&text).range(span, 1);
         Json::obj(vec![("uri", Json::str(uri)), ("range", range)])
     } else {
         Json::obj(vec![(
@@ -644,6 +654,15 @@ fn hover_or_definition(params: &Json, docs: &HashMap<String, String>, want_defin
             ]),
         )])
     }
+}
+
+/// The URI and the text of a file: those of its buffer if the editor has one.
+fn opened(file: &str, docs: &HashMap<String, String>) -> Option<(String, String)> {
+    let path = std::path::absolute(file).ok()?;
+    let same = crate::watch::canonical(&path);
+    docs.iter().find(|(uri, _)| crate::watch::canonical(path_from_uri(uri).as_ref()) == same)
+        .map(|(uri, text)| (uri.clone(), text.clone()))
+        .or_else(|| Some((workspace::file_uri(&path)?, std::fs::read_to_string(&path).ok()?)))
 }
 
 fn symbol(program: &Program, _checked: &Checked, word: &str) -> Option<(String, Span)> {
@@ -729,6 +748,10 @@ fn word_at(text: &str, line0: usize, ch0: usize) -> Option<String> {
     }
 }
 
+/// Editors do not all escape a path as they should. Its text still leads to the file.
 fn path_from_uri(uri: &str) -> String {
-    workspace::file_path(uri).and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_else(|| uri.to_string())
+    workspace::file_path(uri).and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_else(|| {
+        let (path, _) = workspace::unescape(uri.strip_prefix("file://").unwrap_or(uri));
+        String::from_utf8_lossy(&path).into_owned()
+    })
 }
