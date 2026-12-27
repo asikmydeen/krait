@@ -343,9 +343,12 @@ impl Evidence for Replay<'_> {
     }
 }
 
+/// Below this a JSON reader gets every whole number as it was written.
+const EXACT: i128 = 1 << 53;
+
 /// As text when a JSON reader might round it.
 fn number(n: i128) -> Json {
-    if n.abs() < 1 << 53 {
+    if n.abs() < EXACT {
         Json::Num(n as f64)
     } else {
         Json::Str(n.to_string())
@@ -354,7 +357,7 @@ fn number(n: i128) -> Json {
 
 fn read_number(j: &Json) -> Option<i128> {
     match j {
-        Json::Num(n) if n.fract() == 0.0 && n.abs() < 9e15 => Some(*n as i128),
+        Json::Num(n) if n.fract() == 0.0 && n.abs() < EXACT as f64 => Some(*n as i128),
         Json::Str(s) => s.parse().ok(),
         _ => None,
     }

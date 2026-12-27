@@ -1256,6 +1256,9 @@ if command -v python3 >/dev/null 2>&1; then
     # That the `else` never runs is proved, so what is in it is nothing to prove.
     printf 'fn f(x: i64, y: i64) {\n    if x == x { } else { println(y + 2); }\n}\nfn main() { f(1, 2); }\n' > "$TMP/never.kr"
     check "evidence: of code that never runs" 0 "$("$BIN" proofs "$TMP/never.kr" -o "$TMP/never.json" >"$TMP/note" 2>&1 && "$BIN" proofs "$TMP/never.kr" --verify "$TMP/never.json" >"$TMP/note" 2>&1; echo $?)"
+    # The limit of `x >> 10` is the largest number that evidence does not have as text.
+    printf 'fn f(x: i64) -> i64 { (x >> 10) / 4 }\nfn main() { println(f(5000)); }\n' > "$TMP/limit.kr"
+    check "evidence: with a limit just below 2^53" 0 "$("$BIN" proofs "$TMP/limit.kr" -o "$TMP/limit.json" >"$TMP/note" 2>&1 && "$BIN" proofs "$TMP/limit.kr" --verify "$TMP/limit.json" >"$TMP/note" 2>&1; echo $?)"
     check "evidence: of another program is refused" 1 "$("$BIN" proofs examples/threads.kr --verify "$TMP/evidence.json" >"$TMP/note" 2>&1; echo $?)"
     for how in "" --interp; do
         # shellcheck disable=SC2086
