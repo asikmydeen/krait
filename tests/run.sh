@@ -7,7 +7,7 @@
 # When a C compiler is available, every program is also rebuilt with the C
 # backend and its output must be byte-identical to the interpreter's.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd -P "$(dirname "$0")/.."
 
 BIN=./target/release/krait
 if [ ! -x "$BIN" ]; then
