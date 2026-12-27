@@ -1,0 +1,67 @@
+mod std;
+use std::result::Maybe;
+use std::task::{Channel, Scope, ScopeOutcome, Exit, Poll, Shared, cancel_token};
+
+fn race_delays(a: i64, b: i64, winner: i64) {
+    let exits = Shared::new(0);
+    let mut scope = Scope::virtual_time(0);
+    for i in 0..2 {
+        let fresh = Shared::new(true);
+        let log = exits.clone();
+        let delay = if i == 0 { a } else { b };
+        scope.add(|now: i64| -> Poll {
+            if fresh.get() { fresh.set(false); return Poll::Sleep(delay); }
+            assert(now == delay, "winning deadline");
+            Poll::Done
+        }, |why: &Exit| {
+            let code = match why { Exit::Succeeded => 1, Exit::Failed => 2, Exit::Cancelled => 3 };
+            log.set(log.get() * 10 + code);
+        });
+    }
+    let token = cancel_token();
+    match scope.race(&token) {
+        ScopeOutcome::Won(id) => assert(id == winner, "stable race winner"),
+        _ => assert(false, "race"),
+    }
+    assert(exits.get() == 13 && token.is_cancelled(), "loser finalized before race returned");
+}
+
+fn main() {
+    race_delays(40, 10, 1);
+    race_delays(3, 3, 0);
+
+    let channel: Channel<i64> = Channel::new(1);
+    channel.send(9);
+    match channel.try_receive() {
+        Maybe::Yes(value) => assert(value == 9, "nonblocking receive"),
+        Maybe::No => assert(false, "message lost"),
+    }
+    let mut scope = Scope::virtual_time(4);
+    let visits = Shared::new(0);
+    let count = visits.clone();
+    let reader = channel.clone();
+    scope.add(|now: i64| -> Poll {
+        count.set(count.get() + 1);
+        match reader.try_receive() { Maybe::No => Poll::Sleep(1), Maybe::Yes(_) => Poll::Done }
+    }, |why: &Exit| {});
+    let closer = channel.clone();
+    scope.add(|now: i64| -> Poll { Poll::Sleep(100000) }, |why: &Exit| { closer.close(); });
+    let token = cancel_token();
+    match scope.run_for(&token, 3) {
+        ScopeOutcome::TimedOut => assert(visits.get() == 3 && channel.is_closed(), "deadline wins ties and closes channel"),
+        _ => assert(false, "expected timeout"),
+    }
+    assert(token.is_cancelled(), "timeout signalled");
+    match channel.try_receive() { Maybe::No => {} _ => assert(false, "empty closed queue") }
+
+    let mut zero = Scope::virtual_time(0);
+    zero.add(|now: i64| -> Poll { assert(false, "deadline already due"); Poll::Done }, |why: &Exit| {});
+    match zero.run_for(&cancel_token(), 0) { ScopeOutcome::TimedOut => {} _ => assert(false, "zero deadline") }
+
+    let mut large = Scope::virtual_time(9223372036854775807);
+    large.add(|now: i64| -> Poll { Poll::Done }, |why: &Exit| {});
+    match large.run_for(&cancel_token(), 10) { ScopeOutcome::Completed => {} _ => assert(false, "remaining duration") }
+    let empty = Scope::virtual_time(0);
+    match empty.race(&cancel_token()) { ScopeOutcome::Completed => {} _ => assert(false, "empty race") }
+    println("scoped race, timeout and nonblocking channel");
+}

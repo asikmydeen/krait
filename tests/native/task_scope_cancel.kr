@@ -1,0 +1,31 @@
+mod std;
+use std::task::{Channel, Scope, ScopeOutcome, Exit, Poll, Shared, cancel_token};
+
+fn main() {
+    let token = cancel_token();
+    let request: Channel<i64> = Channel::new(1);
+    let read = request.clone();
+    let signal = token.clone();
+    let canceller = async {
+        read.receive();
+        signal.cancel();
+    };
+    let ended = Shared::new(false);
+    let seen = ended.clone();
+    let mut scope = Scope::real();
+    scope.add(|now: i64| -> Poll {
+        request.send(1);
+        Poll::Sleep(60000)
+    }, |why: &Exit| {
+        match why {
+            Exit::Cancelled => seen.set(true),
+            _ => assert(false, "expected cancellation"),
+        }
+    });
+    match scope.run(&token) {
+        ScopeOutcome::Cancelled => assert(ended.get(), "sleeper finalized"),
+        _ => assert(false, "expected scope cancellation"),
+    }
+    canceller.await;
+    println("native task cancelled sleeping child");
+}

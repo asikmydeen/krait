@@ -10,6 +10,7 @@
 
 use std::result::Maybe;
 use std::result::Result;
+use std::vec::Vec;
 
 extern type Handle { clone: krait_task_share, drop: krait_task_release }
 extern type Line { clone: krait_task_line_share, drop: krait_task_line_free }
@@ -167,10 +168,174 @@ impl<T> Channel<T> {
         value
     }
 
+    /// Takes the first queued value immediately. An empty channel gives No,
+    /// whether closed or still open.
+    fn try_receive(&self) -> Maybe<T> {
+        if self.len() == 0 { Maybe::No } else { self.receive() }
+    }
+
     /// Nothing more comes. What is in the queue can still be received.
     fn close(&self) {
         buffer_set(self.state, 2, 1);
         krait_task_line_call(&self.senders, true);
         krait_task_line_call(&self.receivers, true);
     }
+}
+
+// Cooperative scopes dispatch a child only until its next poll result. All
+// owned state lives in the callbacks between turns, including while it sleeps.
+enum Poll { Done, Yield, Sleep(i64), Fail(String) }
+enum Exit { Succeeded, Failed, Cancelled }
+enum ScopeOutcome { Completed, Won(i64), Cancelled, TimedOut, Failed(i64, String) }
+
+struct CancelToken { requested: Shared<bool> }
+
+fn cancel_token() -> CancelToken { CancelToken { requested: Shared::new(false) } }
+
+impl CancelToken {
+    fn cancel(&self) { self.requested.set(true); }
+    fn is_cancelled(&self) -> bool { self.requested.get() }
+    fn clone(&self) -> CancelToken { CancelToken { requested: self.requested.clone() } }
+}
+
+struct ScopedJob {
+    poll: fn(i64) -> Poll,
+    cleanup: fn(&Exit),
+}
+
+// The scope builder contains only jobs. A run owns its scheduling state;
+// copying the builder cannot share a partially drained ready queue.
+struct Scope {
+    jobs: Vec<ScopedJob>,
+    // -1 selects the monotonic clock. All virtual times are nonnegative.
+    start_ms: i64,
+}
+
+impl Scope {
+    fn real() -> Scope { Scope { jobs: Vec::new(), start_ms: -1 } }
+
+    fn virtual_time(start_ms: i64) -> Scope
+        requires { start_ms >= 0 }
+    { Scope { jobs: Vec::new(), start_ms: start_ms } }
+
+    fn add(&mut self, poll: fn(i64) -> Poll, cleanup: fn(&Exit)) -> i64 {
+        let id = self.jobs.len();
+        self.jobs.push(ScopedJob { poll: poll, cleanup: cleanup });
+        id
+    }
+
+    /// Wait for every registered child. A failed child stops the remaining polls.
+    fn run(self, token: &CancelToken) -> ScopeOutcome {
+        self.drive(token, false, -1)
+    }
+
+    /// Stop at the first successful child and finalize all remaining children.
+    fn race(self, token: &CancelToken) -> ScopeOutcome {
+        self.drive(token, true, -1)
+    }
+
+    /// The deadline wins ties with ready children. Each callback runs to its
+    /// next poll result before the clock can be observed again.
+    fn run_for(self, token: &CancelToken, limit_ms: i64) -> ScopeOutcome
+        requires { limit_ms >= 0 }
+    {
+        self.drive(token, false, limit_ms)
+    }
+
+    fn drive(self, token: &CancelToken, race: bool, limit: i64) -> ScopeOutcome {
+        let n = self.jobs.len();
+        let start = if self.start_ms < 0 { monotonic_ms() } else { self.start_ms };
+        let mut now = start;
+        // A terminal job has ready=-1. Scanning in enqueue order breaks deadline ties.
+        let ready = buffer_filled(n, now);
+        let order = buffer_filled(n, 0);
+        for i in 0..n { buffer_set(order, i, i); }
+        let mut outcome = ScopeOutcome::Completed;
+        loop {
+            if token.is_cancelled() { outcome = ScopeOutcome::Cancelled; break; }
+            let mut chosen = -1;
+            let mut position = -1;
+            for p in 0..n {
+                let i = buffer_get(order, p);
+                let due = buffer_get(ready, i);
+                if due >= 0 && (chosen < 0 || due < buffer_get(ready, chosen)) {
+                    chosen = i;
+                    position = p;
+                }
+            }
+            if chosen < 0 { break; }
+            let mut due = buffer_get(ready, chosen);
+            if limit >= 0 && due - start >= limit { due = start + limit; }
+            if self.start_ms >= 0 {
+                now = due;
+            } else {
+                now = monotonic_ms();
+                if due > now {
+                    // A token can be signalled by another native task while this scope waits.
+                    sleep_ms(min(due - now, 10));
+                    continue;
+                }
+            }
+            if limit >= 0 && now - start >= limit { outcome = ScopeOutcome::TimedOut; break; }
+            let job = self.jobs[chosen];
+            let result = poll_scoped(&job, now);
+            match result {
+                Poll::Done => {
+                    buffer_set(ready, chosen, -1);
+                    let error = finish_scoped(&job, Exit::Succeeded);
+                    if error.len() > 0 { token.cancel(); outcome = ScopeOutcome::Failed(chosen, error); break; }
+                    if race { outcome = ScopeOutcome::Won(chosen); break; }
+                }
+                Poll::Fail(why) => {
+                    buffer_set(ready, chosen, -1);
+                    token.cancel();
+                    finish_scoped(&job, Exit::Failed);
+                    outcome = ScopeOutcome::Failed(chosen, why);
+                    break;
+                }
+                Poll::Yield => {}
+                Poll::Sleep(delay) => {
+                    if delay < 0 || delay > 9223372036854775807 - now {
+                        buffer_set(ready, chosen, -1);
+                        token.cancel();
+                        finish_scoped(&job, Exit::Failed);
+                        outcome = ScopeOutcome::Failed(chosen, str_from("scoped task timer is out of range"));
+                        break;
+                    }
+                    now += delay;
+                }
+            }
+            if buffer_get(ready, chosen) >= 0 {
+                buffer_set(ready, chosen, now);
+                while position < n - 1 {
+                    buffer_set(order, position, buffer_get(order, position + 1));
+                    position += 1;
+                }
+                buffer_set(order, position, chosen);
+            }
+            if self.start_ms < 0 { pause(); }
+        }
+        for i in 0..n {
+            if buffer_get(ready, i) >= 0 {
+                token.cancel();
+                let job = self.jobs[i];
+                finish_scoped(&job, Exit::Cancelled);
+            }
+        }
+        outcome
+    }
+}
+
+fn poll_scoped(job: &ScopedJob, now: i64) -> Poll {
+    let mut polled = Poll::Done;
+    let error = {
+        let slot = &mut polled;
+        task_attempt(|| { slot = (job.poll)(now); })
+    };
+    if error.len() > 0 { Poll::Fail(error) } else { polled }
+}
+
+fn finish_scoped(job: &ScopedJob, exit: Exit) -> String {
+    let reason = &exit;
+    task_attempt(|| { (job.cleanup)(reason); })
 }

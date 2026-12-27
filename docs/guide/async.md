@@ -41,7 +41,8 @@ fn main() -> Result<(), String> {
   Any function can use `.await` and `sleep_ms`; `main` too.
 - Tasks take turns on one thread, and change only where one waits, so shared data needs no lock.
   For work that computes, use `spawn(|| { .. })`, and `join(t)`.
-- A task goes on when nobody awaits it, and ends with `main`. It cannot be cancelled.
+- A detached `Task<T>` ends with `main`. For cancellable poll-based jobs use
+  `std::task::Scope`. `Scope::virtual_time(0)` also runs under `--interp`.
 - It takes what it uses, as a closure does. To change a variable, use `std::task::Shared`:
   `let n = Shared::new(0); let m = n.clone();`, `m.set(m.get() + 1)`.
 - An `async fn` has no `&` parameters: give it a `String`, or a `clone()`.

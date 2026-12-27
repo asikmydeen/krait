@@ -573,6 +573,7 @@ bounds in `main`: index 2 out of bounds for array of length 2 (tasks.kr:33)
 | `Channel::new(room: i64) -> Channel<T>` | a queue with room for some values, at least one. `clone` gives the same one |
 | `c.send(value: T) -> bool` | puts a value at the end, and waits while the queue is full. False if it is closed |
 | `c.receive() -> Maybe<T>` | takes the first value, and waits while there is none. `Maybe::No` once it is closed and empty |
+| `c.try_receive() -> Maybe<T>` | takes a queued value immediately. An empty channel gives `Maybe::No` |
 | `c.close()`, `c.is_closed() -> bool`, `c.len() -> i64` | nothing more can be sent; whether that is so; how many values are in it |
 
 - `sleep_ms`, the connections of `std::net`, `std::tls` and `std::http`, and `.await` on
@@ -583,11 +584,73 @@ bounds in `main`: index 2 out of bounds for array of length 2 (tasks.kr:33)
 - What `work` had in use when it failed stays in memory, so `attempt` is for errors that are rare. A
   `Result` is for those that are expected.
 - Tasks, `Shared` and `Channel` stay on their thread. Nothing here goes from one thread to another.
-- A task cannot be cancelled, and there is no wait for the first of several. Let them send to one channel.
+- An ordinary `Task<T>` runs until it ends. Use a channel to combine results from several tasks.
 - The interpreter runs each task to its end where it starts. It stops with an error where a task waits for one that
   starts later, as the workers above do. Tasks of native code need macOS or Linux.
 
 The rules of the language are in [SPEC.md](SPEC.md#tasks).
+
+### Cooperative task scopes
+
+`Scope::real()` runs children against the monotonic clock. For a deterministic
+schedule on both backends, `Scope::virtual_time(start_ms)` takes a nonnegative
+initial time and advances to the next deadline without a wall-clock sleep.
+
+`scope.add(poll, cleanup)` registers two owned callbacks and returns a child ID
+starting at zero. The poll function receives the current time in milliseconds.
+`Poll::Done` finishes the job, `Poll::Yield` makes it ready again, and
+`Poll::Sleep(ms)` makes it ready at the poll time plus the nonnegative delay.
+`Poll::Fail(message)` ends the scope with that cause. Out-of-range deadlines and
+caught callback errors also fail the scope. Jobs with equal deadlines run in
+the order they became ready, so yielding moves a child behind its ready peers.
+
+`scope.run(&token)` observes a token from `cancel_token()` between turns.
+Holding a clone lets another callback call `token.cancel()`. After the first
+failure, no sibling receives another poll. Every registered cleanup runs once
+per invocation, even for a child whose first poll never started. Finished jobs
+receive `Exit::Succeeded`, a failing poll receives `Exit::Failed`, and pending
+jobs receive `Exit::Cancelled` in registration order. A failing cleanup after
+an otherwise successful poll becomes the first error. Further cleanup errors
+preserve the original outcome. The result is `ScopeOutcome::Completed`,
+`Cancelled`, or `Failed(child_id, message)`.
+
+`scope.race(&token)` returns `Won(child_id)` when the first child finishes
+successfully, after finalizing pending siblings. An empty race returns
+`Completed`. `scope.run_for(&token, limit_ms)` sets a nonnegative timeout
+from the start of the run. The scheduler checks the deadline before each poll.
+A due timeout wins ties with ready jobs and
+returns `TimedOut` after cleanup. Either operation signals the token when
+cancelling pending children. A poll waiting for a message can use
+`channel.try_receive()` and return `Poll::Sleep(ms)` while the queue is empty.
+
+Each poll must return to the scope to allow cancellation or another child to run.
+Use the poll time and `Poll::Sleep` for a replayable timer. A poll that uses
+ordinary `sleep_ms`, launches detached work, or calls a host library inherits
+that operation's normal scheduling and cleanup behavior. The scope owns the
+registered callbacks. It cannot interrupt a blocked foreign call or impose a
+schedule on arbitrary stackful `async` tasks. Runtime errors in callbacks have
+the same abandoned-frame allocation limits as `attempt`.
+
+```krait
+mod std;
+use std::task::{Scope, ScopeOutcome, Poll, Exit, Shared, cancel_token};
+
+fn main() {
+    let visits = Shared::new(0);
+    let count = visits.clone();
+    let mut scope = Scope::virtual_time(100);
+    scope.add(|now: i64| -> Poll {
+        count.set(count.get() + 1);
+        if count.get() == 1 { return Poll::Sleep(5); }
+        assert(now == 105, "timer");
+        Poll::Done
+    }, |reason: &Exit| {});
+    match scope.run(&cancel_token()) {
+        ScopeOutcome::Completed => assert(visits.get() == 2, "two turns"),
+        _ => assert(false, "expected completion"),
+    }
+}
+```
 
 ## `std::py` and `std::node`
 

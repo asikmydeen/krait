@@ -1,0 +1,84 @@
+mod std;
+use std::task::{Scope, ScopeOutcome, Exit, Poll, cancel_token, Shared};
+
+fn noop(reason: &Exit) {}
+
+fn code(reason: &Exit) -> i64 {
+    match reason { Exit::Succeeded => 1, Exit::Failed => 2, Exit::Cancelled => 3 }
+}
+
+fn races() {
+    let turns = Shared::new(0);
+    let sequence = Shared::new(0);
+    let ended = Shared::new(0);
+    let token = cancel_token();
+    let mut scope = Scope::virtual_time(25);
+    for i in 0..3 {
+        let visits = Shared::new(0);
+        let trace = sequence.clone();
+        let count = turns.clone();
+        let drops = ended.clone();
+        scope.add(|now: i64| -> Poll {
+            count.set(count.get() + 1);
+            trace.set(trace.get() * 10 + i + 1);
+            let seen = visits.get();
+            visits.set(seen + 1);
+            if seen == 0 { assert(now == 25, "start instant"); return Poll::Sleep(if i < 2 { 3 } else { 1 }); }
+            if i == 2 { assert(now == 26, "short timer"); return Poll::Done; }
+            assert(now == 28, "identical deadlines");
+            if i == 0 { return Poll::Yield; }
+            Poll::Fail(str_from("first failure"))
+        }, |why: &Exit| { drops.set(drops.get() * 10 + code(why)); });
+    }
+    match scope.run(&token) {
+        ScopeOutcome::Failed(id, why) => assert(id == 1 && why == "first failure", "first failure and stable id"),
+        _ => assert(false, "expected failed scope"),
+    }
+    assert(token.is_cancelled() && turns.get() == 6 && sequence.get() == 123312, "deterministic ready queue");
+    assert(ended.get() == 123, "successful child, failing child, cancelled sibling finalized once");
+}
+
+fn main() {
+    for i in 0..3 { races(); }
+    let token = cancel_token();
+    let signal = token.clone();
+    let done = Shared::new(0);
+    let log = done.clone();
+    let mut s = Scope::virtual_time(0);
+    s.add(|now: i64| -> Poll { signal.cancel(); Poll::Sleep(10) }, |why: &Exit| { log.set(code(why)); });
+    s.add(|now: i64| -> Poll { assert(false, "cancelled child ran"); Poll::Done }, noop);
+    match s.run(&token) {
+        ScopeOutcome::Cancelled => assert(done.get() == 3, "explicit cancellation finalizes sleepers"),
+        _ => assert(false, "cancel outcome"),
+    }
+    let mut r = Scope::real();
+    r.add(|now: i64| -> Poll { assert(now >= 0, "monotonic clock"); Poll::Done }, noop);
+    match r.run(&cancel_token()) {
+        ScopeOutcome::Completed => {}
+        _ => assert(false, "real clock"),
+    }
+    let mut empty = Scope::virtual_time(0);
+    match empty.run(&cancel_token()) {
+        ScopeOutcome::Completed => {}
+        _ => assert(false, "empty scope"),
+    }
+    let visits = Shared::new(0);
+    let clock = visits.clone();
+    let mut timer = Scope::real();
+    timer.add(|now: i64| -> Poll {
+        if clock.get() == 0 { clock.set(now + 2); return Poll::Sleep(2); }
+        assert(now >= clock.get(), "real timer fires at the requested instant or later");
+        Poll::Done
+    }, noop);
+    match timer.run(&cancel_token()) {
+        ScopeOutcome::Completed => assert(visits.get() > 0, "real wait"),
+        _ => assert(false, "real timer"),
+    }
+    let mut huge = Scope::virtual_time(9223372036854775807);
+    huge.add(|now: i64| -> Poll { Poll::Sleep(1) }, noop);
+    match huge.run(&cancel_token()) {
+        ScopeOutcome::Failed(_, why) => assert(why.contains("timer"), "invalid timer checked"),
+        _ => assert(false, "overflow timer"),
+    }
+    println("scoped timers, cancellation, cleanup");
+}

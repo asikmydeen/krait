@@ -1,0 +1,30 @@
+mod std;
+use std::task::{Scope, ScopeOutcome, Exit, Poll, Shared, cancel_token};
+
+fn main() {
+    for during_cleanup in [true, false] {
+        let ended = Shared::new(0);
+        let token = cancel_token();
+        let mut scope = Scope::virtual_time(0);
+        scope.add(|now: i64| -> Poll { assert(during_cleanup, "poll failure"); Poll::Done },
+            |why: &Exit| { assert(!during_cleanup, "cleanup failure"); });
+        scope.add(|now: i64| -> Poll { assert(false, "sibling ran"); Poll::Done }, |why: &Exit| {
+            match why {
+                Exit::Cancelled => println("cancelled sibling finalizer"),
+                _ => assert(false, "sibling finalizer reason"),
+            }
+            assert(false, "sibling finalizer failed");
+        });
+        let last = ended.clone();
+        scope.add(|now: i64| -> Poll { Poll::Done }, |why: &Exit| { last.set(last.get() + 1); });
+        match scope.run(&token) {
+            ScopeOutcome::Failed(id, message) => {
+                let expected = if during_cleanup { "cleanup failure" } else { "poll failure" };
+                assert(id == 0 && message.contains(expected), "first error survives cleanup");
+            }
+            _ => assert(false, "expected child error"),
+        }
+        assert(ended.get() == 1 && token.is_cancelled(), "next sibling finalized exactly once");
+    }
+    println("scoped errors and finalizers");
+}
