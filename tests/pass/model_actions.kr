@@ -1,0 +1,133 @@
+mod std;
+use std::model::{Property, Verdict, Witness, Limit, Path, Step, check_actions, step};
+use std::vec::Vec;
+
+fn graph(s: i64) -> Vec<Step> {
+    let mut out = Vec::new();
+    if s == 0 {
+        out.push(step("enter", 1));
+    } else if s == 1 {
+        out.push(step("left", 2));
+        out.push(step("right", 3));
+        out.push(step("finish", 4));
+    } else if s == 2 || s == 3 {
+        out.push(step("back", 1));
+        out.push(step("finish", 4));
+    } else if s == 4 {
+        out.push(step("after goal", 5));
+    }
+    out
+}
+
+fn goal(s: i64) -> bool { s == 4 }
+
+fn empty(s: i64) -> Vec<Step> { Vec::new() }
+
+// Both named actions are always enabled. Only one state has an internal edge
+// for each name, so a weakly fair counterexample must visit both.
+fn choices(s: i64) -> Vec<Step> {
+    let mut out = Vec::new();
+    if s != 2 {
+        out.push(step("move", 1 - s));
+        out.push(step("a", if s == 0 { 0 } else { 2 }));
+        out.push(step("b", if s == 1 { 1 } else { 2 }));
+    }
+    out
+}
+
+fn fair(left: str, right: str) -> Property {
+    let mut names: Vec<String> = Vec::new();
+    names.push(str_from(left));
+    names.push(str_from(right));
+    Property::Eventually(names)
+}
+
+fn check_trace(path: &Path, loop_start: i64) {
+    let mut here = path.initial;
+    let mut loop_state = -1;
+    assert(here == 0 && loop_start < path.steps.len(), "nonempty cycle");
+    for i in 0..path.steps.len() {
+        if i == loop_start { loop_state = here; }
+        let taken = path.steps[i];
+        let mut found = false;
+        for available in graph(here) {
+            if available.action == taken.action && available.state == taken.state { found = true; }
+        }
+        assert(found && here != 4, "the trace replays without reaching the goal");
+        here = taken.state;
+    }
+    assert(loop_state == here, "period closes");
+}
+
+fn main() {
+    match check_actions(0, 10, 20, graph, |s: i64| -> bool { s != 3 }, Property::Always) {
+        Verdict::Violated(w, _) => match w {
+            Witness::Unsafe(p) => {
+                assert(p.initial == 0 && p.steps.len() == 2, "two edges to the unsafe state");
+                assert(p.steps[0].action == "enter" && p.steps[1].action == "right" && p.steps[1].state == 3, "named actions")
+            }
+            _ => assert(false, "safety path"),
+        },
+        _ => assert(false, "unsafe state"),
+    }
+    match check_actions(0, 10, 20, graph, goal, fair("finish", "unavailable")) {
+        Verdict::Complete(c) => assert(c.states == 5 && c.transitions == 8, "fair progress and goal cutoff"),
+        _ => assert(false, "continuously enabled finish prevents infinite avoidance"),
+    }
+    match check_actions(0, 10, 20, graph, goal, fair("left", "right")) {
+        Verdict::Violated(w, _) => match w {
+            Witness::Cycle(p, k) => check_trace(&p, k),
+            _ => assert(false, "expected loop"),
+        },
+        _ => assert(false, "left and right need not take finish"),
+    }
+    match check_actions(0, 3, 6, choices, |s: i64| -> bool { s == 2 }, fair("a", "b")) {
+        Verdict::Violated(w, _) => match w {
+            Witness::Cycle(p, start) => {
+                let mut here = p.initial;
+                let mut first = -1;
+                let mut a = false;
+                let mut b = false;
+                for i in 0..p.steps.len() {
+                    let hop = p.steps[i];
+                    if i == start { first = here; }
+                    if i >= start && hop.action == "a" { a = true; }
+                    if i >= start && hop.action == "b" { b = true; }
+                    let mut valid = false;
+                    for e in choices(here) { if hop.action == e.action && hop.state == e.state { valid = true; } }
+                    assert(valid && hop.state != 2, "actual goal-avoiding edge");
+                    here = hop.state;
+                }
+                assert(a && b && first == here, "repeatable fair period takes both internal actions")
+            }
+            _ => assert(false, "cycle needed"),
+        },
+        _ => assert(false, "there is an infinite fair execution"),
+    }
+    match check_actions(9, 1, 0, empty, goal, fair("finish", "finish")) {
+        Verdict::Violated(w, _) => match w {
+            Witness::Deadlock(p) => assert(p.steps.len() == 0 && p.initial == 9, "deadlock at start"),
+            _ => assert(false, "finite deadlock path"),
+        },
+        _ => assert(false, "deadlocks violate eventuality"),
+    }
+    match check_actions(4, 1, 0, graph, goal, Property::Eventually(Vec::new())) {
+        Verdict::Complete(c) => assert(c.transitions == 0 && c.states == 1, "initial goal"),
+        _ => assert(false, "goal already reached"),
+    }
+    match check_actions(0, 2, 20, graph, goal, fair("finish", "left")) {
+        Verdict::Bounded(reason, c) => match reason {
+            Limit::States => assert(c.states == 2 && c.transitions == 2, "state budget"),
+            _ => assert(false, "expected state limit"),
+        },
+        _ => assert(false, "partial exploration cannot establish liveness"),
+    }
+    match check_actions(0, 10, 1, graph, goal, Property::Eventually(Vec::new())) {
+        Verdict::Bounded(reason, c) => match reason {
+            Limit::Transitions => assert(c.states == 2 && c.transitions == 1, "edge budget"),
+            _ => assert(false, "expected transition limit"),
+        },
+        _ => assert(false, "bounded is inconclusive"),
+    }
+    println("named safety, fairness, deadlock, lasso, budgets");
+}

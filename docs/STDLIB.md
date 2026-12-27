@@ -331,6 +331,42 @@ fn main() {
 }
 ```
 
+### Named actions and eventual progress
+
+`check_actions(initial, max_states, max_transitions, successors, predicate, property)`
+accepts integer state keys. Each key must encode the entire modeled state. The
+deterministic successor callback returns a `Vec<Step>`. Use
+`std::model::step("deliver", next_state)` to label a transition. The predicate
+is a `fn(i64) -> bool`.
+
+- `Property::Always` checks the predicate throughout the reachable graph. A
+  violation returns `Witness::Unsafe(path)` with a shortest path.
+- `Property::Eventually(names)` checks whether every maximal execution reaches a
+  state satisfying the predicate. Exploration stops expanding a path when it
+  reaches such a state. A terminal state reached earlier gives
+  `Witness::Deadlock(path)`. An infinite counterexample gives
+  `Witness::Cycle(path, loop_start)`.
+- Supply an empty `Vec<String>` for unrestricted scheduling. Each supplied name
+  requires **weak action fairness** on infinite executions. If an action with
+  that name is continuously enabled from some point on, a same-named action
+  must recur infinitely often. A state enables a name if it has any outgoing
+  edge with that name, including edges leading to the goal. Fairness does not
+  prescribe which of several edges with the same name to take.
+
+`Verdict::Complete(counts)` establishes the selected property for the supplied
+graph and fairness assumptions. `Verdict::Bounded(limit, counts)` is
+inconclusive. Budgets count admitted states and inspected transitions. Once
+exploration fits, the checker examines strongly connected components in the
+goal-avoiding graph. It builds a closed walk that witnesses every requested
+fairness condition. Callback execution, graph storage and witness construction
+also take resources.
+
+For `Verdict::Violated(witness, counts)`, start replay at `path.initial` and
+follow each named `path.steps[i]` to its `state`. In a cycle, repeat the suffix
+starting at the edge index `loop_start`. The suffix has at least one edge and
+returns to its starting state. This models all paths in the supplied transition
+system. The native task scheduler is a separate implementation.
+
 ## `std::testing`
 
 `check_i64(seed, trials, low, high, property)` runs a deterministic `fn(i64) -> bool`
