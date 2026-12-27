@@ -2417,7 +2417,7 @@ fn linear_assumptions(st: &State) -> Vec<Lin> {
     const MAX_ASSUMPTION: i64 = 1 << 40;
     for (name, iv) in &st.vars {
         if let Bound::Int(lo) = iv.lo {
-            if lo.abs() <= MAX_ASSUMPTION {
+            if (-MAX_ASSUMPTION..=MAX_ASSUMPTION).contains(&lo) {
                 // name >= lo  <=>  lo - name <= 0
                 let mut coeffs = std::collections::BTreeMap::new();
                 coeffs.insert(name.clone(), -1i128);
@@ -2425,7 +2425,7 @@ fn linear_assumptions(st: &State) -> Vec<Lin> {
             }
         }
         if let Bound::Int(hi) = iv.hi {
-            if hi.abs() <= MAX_ASSUMPTION {
+            if (-MAX_ASSUMPTION..=MAX_ASSUMPTION).contains(&hi) {
                 // name <= hi  <=>  name - hi <= 0
                 let mut coeffs = std::collections::BTreeMap::new();
                 coeffs.insert(name.clone(), 1i128);
