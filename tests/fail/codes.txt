@@ -153,6 +153,9 @@ python_type_parameter E_CHECK
 python_unpack E_SYNTAX
 receiver_changed E_BORROW
 receiver_text E_BORROW
+returned_borrow_live E_BORROW
+returned_borrow_place E_BORROW
+returned_borrow_source E_BORROW E_UNSUPPORTED
 rust_async_lent E_SYNTAX
 rust_change_tuple E_CHECK
 rust_function_kept E_CHECK

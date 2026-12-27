@@ -1,0 +1,18 @@
+struct Pair { a: i64 }
+struct Held { ref: &i64 }
+fn view(p: &Pair) -> &i64 { &p.a }
+fn main() {
+    let mut p = Pair { a: 1 };
+    let first = view(&p);
+    let alias = &first;
+    let held = Held { ref: &alias };
+    p.a = 2;
+    println(held.ref);
+    let second = view(&p);
+    let closure = || -> i64 { second };
+    p.a = 3;
+    println(closure());
+    let third = view(&p);
+    let moved = p;
+    println(third, moved.a);
+}

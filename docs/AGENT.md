@@ -118,7 +118,7 @@ fn main() -> Result<(), String> {
   `i64`, or `i8` to `u64`; mixed ones work. `x as u8` keeps the low bits, `b'a'` is a `u8`. Nothing wraps around, so
   a hash needs a mask: `(h * 31) & 0xFFFFFFFF`.
 - `v[i]` is a copy; change it in place: `v[i].x = 1`, `f(&mut v[i])`. `v.clone()` shares its
-  elements, `v.slice(0, v.len())` copies them. References cannot be returned, or kept in a `Vec`.
+  elements, `v.slice(0, v.len())` copies them. A scalar view may return from one shared parameter (SPEC §5).
 - A closure takes what it uses, and copies numbers. To use a value again later, or to change
   one, lend it in a block: `{ let r = &mut sum; each(&v, |x: i64| { r += x; }); }`.
 - An array has a fixed length: `let mut a = [0; 8];`, `len(a)`, `&[i64; 8]` as a parameter.

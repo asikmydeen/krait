@@ -1,0 +1,15 @@
+struct Pair { a: i64, b: i64 }
+fn local(p: &Pair) -> &i64 {
+    let n = p.a;
+    if n > 0 { return &n; }
+    &p.b
+}
+fn shadow(p: &Pair) -> &i64 {
+    {
+        let p = Pair { a: 0, b: 1 };
+        return &p.a;
+    }
+}
+fn multiple(a: &i64, b: &i64) -> &i64 { &a }
+fn mutable(a: &mut i64) -> &mut i64 { &mut a }
+fn main() {}

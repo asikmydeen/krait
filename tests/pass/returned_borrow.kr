@@ -1,0 +1,26 @@
+struct Number { count: i64 }
+struct Record { part: Number, label: String }
+
+fn count(n: &Number) -> &i64 { &n.count }
+
+fn view(r: &Record) -> &i64 {
+    let n = &r.part;
+    if n.count > 1 { return count(n); }
+    let alias = count(&r.part);
+    &alias
+}
+
+fn label(r: &Record) -> String { r.label.clone() }
+fn read(r: &Record) -> i64 { let borrowed = view(r); borrowed }
+
+fn main() {
+    let mut value = Record { part: Number { count: 9 }, label: str_from("original") };
+    let owned = label(&value);
+    let first = view(&value);
+    let alias = &first;
+    println(alias + 1);
+    value.part.count = 1;
+    value.label = str_from("changed");
+    let second = view(&value);
+    println(second, read(&value), owned);
+}

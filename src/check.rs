@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 mod foreign;
 mod names;
 mod open;
+mod origin;
 pub use foreign::Known;
 use open::{applied, owner, pinned, unexpanded};
 
@@ -192,6 +193,7 @@ pub enum Rewrite {
 #[derive(Clone)]
 struct VarInfo {
     ty: Type,
+    origin: Option<origin::Origin>,
     /// Where the value was given away.
     moved: Option<Span>,
     mutable: bool,
@@ -231,6 +233,8 @@ struct FnCtx<'a> {
     /// Integer literal values by source position, for range checking.
     literal_at: HashMap<Span, i128>,
     ret: Type,
+    /// The direct call whose returned borrow is being bound or forwarded.
+    view_site: usize,
     errors: Vec<CheckError>,
     in_loop: usize,
     /// The statement being checked is `let t = spawn(...)` with its `join(t)`
@@ -593,7 +597,7 @@ impl<'a> FnCtx<'a> {
         }
         let shows = type_contains(&ty, &self.checked.structs, &self.checked.enums, &|t| *t == Type::Str);
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), VarInfo { ty, moved: None, mutable, borrows: false, shows, veils: false, decided: None });
+            scope.insert(name.to_string(), VarInfo { ty, origin: None, moved: None, mutable, borrows: false, shows, veils: false, decided: None });
         }
     }
 
@@ -797,6 +801,10 @@ impl<'a> FnCtx<'a> {
     /// A function's name used as a value. Monomorphization writes it out as a
     /// closure that calls the function, from what is recorded here.
     fn fn_value(&mut self, e: &Expr, name: &str) -> Option<Type> {
+        if self.decls.get(name).is_some_and(|f| origin::signature(f)) {
+            self.err(e.span, format!("cannot erase the returned borrow origin of `{name}` into a function value"));
+            return Some(Type::Never);
+        }
         if self.refinements.contains_key(name) {
             self.err(e.span, format!("cannot erase the parameter refinements of `{name}` into a function value"));
             return Some(Type::Never);
@@ -1463,6 +1471,9 @@ impl<'a> FnCtx<'a> {
                 }
             }
             ExprKind::Call(name, args) => {
+                if self.view_call(e) && self.view_site != e as *const Expr as usize {
+                    self.err(e.span, "a returned borrow needs a direct `let` binding or a forwarding `return`");
+                }
                 if self.refinements.contains_key(name) && self.lookup(name).is_none() {
                     self.refined_calls.push((name.clone(), e as *const Expr as usize, e.span));
                 }
@@ -1484,6 +1495,11 @@ impl<'a> FnCtx<'a> {
                     self.tasks.insert(e.span);
                 }
                 let t = self.call(name, args, e.span);
+                if self.view_call(e) {
+                    if let [a] = &args[..] {
+                        if let ExprKind::Var(n) = &a.kind { self.check_read(n, a.span); }
+                    }
+                }
                 if let Some(cl) = started(e) {
                     if self.task_lends(cl) {
                         self.rewrites.insert(&args[1] as *const Expr as usize, Rewrite::Answer(true));
@@ -1606,6 +1622,9 @@ impl<'a> FnCtx<'a> {
                                     if let Some(root) = root_name(place) {
                                         let root = root.to_string();
                                         self.add_borrow(&root, *is_mut, None);
+                                        if let Some((origin, _)) = self.shared_origin(fexpr) {
+                                            if origin.root != root { self.add_borrow(&origin.root, false, None); }
+                                        }
                                     }
                                 }
                                 (_, Some(Type::Ref(..))) => {
@@ -2910,6 +2929,10 @@ impl<'a> FnCtx<'a> {
                     self.looped = init as *const Expr as usize;
                 }
                 let mut borrow_of: Option<(String, bool)> = None;
+                let mut origin = None;
+                let view = self.view_call(init);
+                let outer = self.view_site;
+                if view { self.view_site = init as *const Expr as usize; }
                 let it = match &init.kind {
                     ExprKind::Borrow(place, m) => {
                         self.borrow_place(place, *m, s.span);
@@ -2918,6 +2941,7 @@ impl<'a> FnCtx<'a> {
                         }
                         let t = self.place_expr(place);
                         self.lasting_place(place);
+                        origin = self.shared_origin(init).map(|(o, _)| o);
                         Type::Ref(Box::new(t), *m)
                     }
                     _ => match ty {
@@ -2928,6 +2952,12 @@ impl<'a> FnCtx<'a> {
                         }
                     },
                 };
+                self.view_site = outer;
+                if view {
+                    origin = self.shared_origin(init).map(|(o, _)| o);
+                    if origin.is_none() { self.err(init.span, "a returned borrow needs a stable shared origin; borrow a named local or its record field"); }
+                }
+                let source = origin.as_ref().map(|o| o.root.clone());
                 let before = self.errors.len();
                 let final_ty = match ty {
                     Some(declared) => {
@@ -2944,6 +2974,7 @@ impl<'a> FnCtx<'a> {
                 let decided = if ty.is_none() { self.decided(init) } else { None };
                 self.declare(name, final_ty, *mutable, s.span);
                 if let Some(v) = self.lookup_mut(name) {
+                    v.origin = origin;
                     v.borrows = borrows;
                     v.shows &= shows;
                     v.veils = veils;
@@ -2951,6 +2982,11 @@ impl<'a> FnCtx<'a> {
                 }
                 if let Some((root, m)) = borrow_of {
                     self.add_borrow(&root, m, Some(name.clone()));
+                    if let Some(source) = source.filter(|source| *source != root) {
+                        self.add_borrow(&source, false, Some(name.clone()));
+                    }
+                } else if let Some(source) = source {
+                    self.add_borrow(&source, false, Some(name.clone()));
                 }
                 false
             }
@@ -3078,6 +3114,23 @@ impl<'a> FnCtx<'a> {
             StmtKind::Return(v) => {
                 let ret = self.ret.clone();
                 let (t, span) = match v {
+                    Some(e) if matches!(ret, Type::Ref(_, false)) && self.around.is_empty()
+                        && self.decls.get(&self.fn_name).is_some_and(|f| origin::signature(f)) => {
+                        let outer = self.view_site;
+                        self.view_site = e as *const Expr as usize;
+                        let t = match &e.kind {
+                            ExprKind::Borrow(place, false) => {
+                                self.borrow_place(place, false, e.span);
+                                Type::Ref(Box::new(self.place_expr(place)), false)
+                            }
+                            _ => self.expr(e),
+                        };
+                        self.view_site = outer;
+                        if !self.shared_origin(e).is_some_and(|(o, t)| o.parameter && Type::Ref(Box::new(t), false) == ret) {
+                            self.err(e.span, "returned borrow must originate in the shared parameter; return its address, an inline record field, or forward a shared view");
+                        }
+                        (t, e.span)
+                    }
                     Some(e) => {
                         let t = self.expr_as(e, &ret);
                         if self.keeps_borrow(e, &t) {
@@ -4300,7 +4353,8 @@ pub fn check(
                     });
                 }
             }
-            if type_contains(&f.ret, &structs, &enums, &|t| matches!(t, Type::Ref(..))) {
+            if type_contains(&f.ret, &structs, &enums, &|t| matches!(t, Type::Ref(..)))
+                && !origin::signature(f) {
                 errors.push(CheckError {
                     span: f.span,
                     msg: format!("`{}`: returning a reference (or a struct that holds one) is not supported yet", f.name),
@@ -4414,6 +4468,7 @@ pub fn check(
                 vec_reads: std::collections::HashSet::new(),
                 steady: HashSet::new(),
                 fn_name: f.name.clone(),
+                view_site: 0,
                 registry,
                 wanted: HashMap::new(),
                 builtin: None,
@@ -4425,6 +4480,11 @@ pub fn check(
             for (pname, pty) in &f.params {
                 let mutable = matches!(pty, Type::Ref(_, true));
                 ctx.declare(pname, pty.clone(), mutable, f.span);
+                if matches!(pty, Type::Ref(_, false)) {
+                    ctx.lookup_mut(pname).unwrap().origin = Some(origin::Origin {
+                        root: pname.clone(), parameter: origin::signature(f),
+                    });
+                }
             }
 
             // `ensures` is checked at every `return`, where a local of the same

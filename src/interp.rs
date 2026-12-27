@@ -1195,6 +1195,10 @@ impl<'a> Interp<'a> {
             }
             StmtKind::Return(v) => {
                 let val = match v {
+                    Some(Expr { kind: ExprKind::Borrow(place, false), .. }) => {
+                        // A shared origin stays frozen while the returned view is live.
+                        Value::Ref(Rc::new(RefCell::new(self.eval(place, env)?)))
+                    }
                     Some(e) => self.eval(e, env)?,
                     None => Value::Unit,
                 };

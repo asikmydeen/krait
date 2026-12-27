@@ -254,9 +254,18 @@ Rules:
 - Struct fields may hold references (`struct Cursor { data: &Vec<i64> }`).
   Constructing one with `&place` / `&mut place` starts a lexical borrow lasting
   until the end of the enclosing scope; reading a reference field reads the
-  referent, and assigning through a `&mut` field writes to it. References
-  still cannot appear in array elements or return types, and there are no
-  explicit lifetime annotations yet.
+  referent, and assigning through a `&mut` field writes to it.
+- A plain function with exactly one shared parameter can return a shared reference
+  to a number or `bool`. Write `fn count(p: &Point) -> &i64 { &p.count }`.
+  Every return, including an early exit, must trace to that parameter through
+  named shared reborrows and inline record fields. A direct call to another such
+  function can forward its result. Bind a call with `let v = count(&p);`
+  to keep its source borrowed through the last use of `v`. A captured view or
+  a reference kept in a record extends that borrow to the enclosing scope.
+  The checker rejects temporary origins, indexed projections, multiple parameters,
+  mutable returns, receiver methods, contracts on these functions, erasure into
+  a function value, and records containing reference, function or dynamic fields
+  as origins. A result with its own storage can use the ordinary return rules.
 
 ## 6. Enums and matching
 
@@ -770,8 +779,8 @@ A `String`
 passed to a `str` parameter is a borrowed view and is not moved either.
 A method that may change its receiver cannot be given a view of the receiver's own
 text: write `d.add(d.text.clone())`.
-There are
-no explicit lifetime annotations and references cannot be returned.
+Shared scalar views follow the single-origin rule in §5. Krait infers their
+origin from the shared parameter.
 
 ## 14. Contracts
 
@@ -1374,10 +1383,9 @@ operand is actually evaluated, preserving short-circuit evaluation.
 
 ## 23. Not implemented yet
 
-- **Lifetimes**: no explicit lifetime annotations; borrows end at the last use
-  of the reference variable (or its scope end); references cannot be returned
-  or stored in array elements; references in structs are checked at the scope
-  where they are created.
+- **Lifetimes**: returned views are limited to §5. Explicit lifetime annotations,
+  returned aggregates holding references and references in array elements are
+  unsupported. References in structs are checked at the scope where they are created.
 - **Traits**: no associated types or constants; generic trait objects
   (`dyn Trait<T>`) are not supported; `dyn` values cannot be compared; no
   printing restrictions beyond the C backend's formatting.
