@@ -1,0 +1,39 @@
+// The messages of these errors have the input in them, and still tell of the same error.
+mod std;
+use std::model::{Verdict, Witness, Property, Step, check_actions, step};
+use std::result::Result;
+use std::testing::{Tape, check_i64, check_tape};
+use std::vec::Vec;
+
+fn at(x: i64) -> bool { let a = [0; 8]; a[x] == 0 }
+fn cube(x: i64) -> bool { x * x * x < 9223372036854775807 }
+fn pair(t: &mut Tape) -> bool {
+    let n = t.pick(1, 50);
+    let i = t.pick(0, 100);
+    let a = [0; 60];
+    a[n + i] == 0
+}
+
+/// Without the place at the end.
+fn text(message: str) -> String { message.split(" (")[0] }
+
+fn next(s: i64) -> Vec<Step> {
+    let mut to = Vec::new();
+    if s == 0 { to.push(step("left", 1)); to.push(step("right", 2)); }
+    to
+}
+
+fn main() {
+    match check_i64(3, 200, 0, 1000, at) { Result::Ok(_) => println("ok"), Result::Err(e) => println(e.value, text(e.message)) }
+    match check_i64(3, 200, 0, 9000000000, cube) { Result::Ok(_) => println("ok"), Result::Err(e) => println(e.value, text(e.message)) }
+    match check_tape(3, 200, 100, pair) { Result::Ok(_) => println("ok"), Result::Err(e) => println(e.token, text(e.message)) }
+    // The budget ends after a state that is not safe was found.
+    match check_actions(0, 2, 100, next, |s: i64| -> bool { s != 1 }, Property::Always) {
+        Verdict::Violated(how, counts) => match how {
+            Witness::Unsafe(path) => println("violated by", path.steps[0].action, counts.states),
+            _ => println("violated in another way"),
+        },
+        Verdict::Bounded(_, counts) => println("bounded", counts.states),
+        Verdict::Complete(_) => println("complete"),
+    }
+}

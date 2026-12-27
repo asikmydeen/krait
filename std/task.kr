@@ -16,6 +16,7 @@ extern type Handle { clone: krait_task_share, drop: krait_task_release }
 extern type Line { clone: krait_task_line_share, drop: krait_task_line_free }
 
 extern fn krait_task_join(task: &Handle, ms: i64) -> bool;
+extern fn krait_task_join_for(task: &Handle, ms: i64) -> bool;
 extern fn krait_task_done(task: &Handle) -> bool;
 extern fn krait_task_check(task: &Handle);
 extern fn krait_task_pause();
@@ -51,7 +52,7 @@ impl<T> Task<T> {
 
     /// The value, or `Maybe::No` when it takes longer than `ms`. The task goes on then.
     fn await_for(&self, ms: i64) -> Maybe<T> {
-        krait_task_join(&self.handle, ms);
+        krait_task_join_for(&self.handle, ms);
         buffer_get(self.value, 0)
     }
 

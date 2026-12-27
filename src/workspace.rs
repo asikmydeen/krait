@@ -2,6 +2,7 @@
 
 use crate::manifest;
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
@@ -59,7 +60,7 @@ fn members() -> Result<Vec<Member>, String> {
     for dir in cwd.ancestors() {
         let path = dir.join("krait.toml");
         if !path.is_file() { continue; }
-        let root = manifest::load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let root = manifest::load_own(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let Some(paths) = root.members else { continue };
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -67,7 +68,7 @@ fn members() -> Result<Vec<Member>, String> {
             let path = dir.join(&member).join("krait.toml");
             let file = path.canonicalize().map_err(|e| format!("cannot open {}: {e}", path.display()))?;
             if !seen.insert(file.clone()) { return Err(format!("duplicate workspace member `{}`", member.display())); }
-            let pkg = manifest::load(&file).map_err(|e| format!("{}: {e}", path.display()))?;
+            let pkg = manifest::load_own(&file).map_err(|e| format!("{}: {e}", path.display()))?;
             let name = pkg.name.clone().unwrap_or_else(|| member.display().to_string());
             let mut entry = pkg.entry_path();
             let lib = pkg.dir.join("src/lib.kr");
@@ -79,10 +80,23 @@ fn members() -> Result<Vec<Member>, String> {
     Err("no workspace found; add `[workspace]` with a `members` list in krait.toml".into())
 }
 
+/// The variables with folders in them. Those that are relative start where the command was given,
+/// and each member gets it in a folder of its own.
+fn folders() -> std::io::Result<Vec<(&'static str, OsString)>> {
+    let cwd = std::env::current_dir()?;
+    let set = |name: &'static str| std::env::var(name).ok().filter(|v| !v.is_empty()).map(|v| (name, v));
+    let cache = set("KRAIT_CACHE").map(|(n, v)| (n, cwd.join(v).into_os_string()));
+    let registry = set("KRAIT_REGISTRY").filter(|(_, v)| !crate::registry::is_url(v)).map(|(n, v)| (n, cwd.join(v).into_os_string()));
+    let modules = set("KRAIT_PATH").map(|(n, v)| (n, v.split(':').map(|d| cwd.join(d).into_os_string()).collect::<Vec<_>>().join(":".as_ref())));
+    Ok([cache, registry, modules].into_iter().flatten().collect())
+}
+
 pub fn run(args: &[String]) -> ExitCode {
     if matches!(args.first().map(String::as_str), Some("--help" | "-h")) { println!("{USAGE}"); return ExitCode::SUCCESS; }
     let Some((cmd, options)) = args.split_first() else { return crate::refuse(false, USAGE) };
     let json = options.iter().any(|v| v == "--json");
+    // What the tests to run have in their names.
+    let mut filter = None;
     match cmd.as_str() {
         "list" | "grants" if options.is_empty() || options == ["--json"] => {}
         "check" | "test" | "install" => {
@@ -93,6 +107,7 @@ pub fn run(args: &[String]) -> ExitCode {
             if !line.files.is_empty() || line.before_dashes.is_some() || line.has("--watch") {
                 return crate::refuse(json, "workspace commands use the declared member entries; pass only member options");
             }
+            if !line.has("--list") { filter = line.value("--filter").map(str::to_owned); }
         }
         _ => return crate::refuse(json, USAGE),
     }
@@ -104,7 +119,12 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(exe) => exe,
         Err(e) => return crate::refuse(json, &e.to_string()),
     };
+    let folders = match folders() {
+        Ok(folders) => folders,
+        Err(e) => return crate::refuse(json, &format!("cannot read the working directory: {e}")),
+    };
     let mut code = 0;
+    let mut matched = filter.is_none();
     for member in members {
         if cmd == "grants" {
             let graph = match crate::registry::graph::of(&member.entry) {
@@ -131,17 +151,25 @@ pub fn run(args: &[String]) -> ExitCode {
             } else { println!("{}\t{}", member.name, member.dir.display()); }
             continue;
         }
-        let mut child = Command::new(&exe);
-        child.current_dir(&member.dir).arg(cmd).args(options);
-        if cmd != "install" {
-            child.arg(&member.entry);
-            if cmd == "check" && member.library && !options.iter().any(|o| o == "--lib") { child.arg("--lib"); }
-        }
-        match child.status() {
+        let start = |more: Option<&str>| {
+            let mut child = Command::new(&exe);
+            child.current_dir(&member.dir).envs(folders.iter().map(|(n, v)| (n, v))).arg(cmd).args(options).args(more);
+            if cmd != "install" { child.arg(&member.entry); }
+            child
+        };
+        // A member without such a test is no mistake if another one has it. One that does not
+        // compile says so below.
+        if filter.is_some() && start(Some("--list")).output().is_ok_and(|o| o.status.success() && o.stdout.is_empty()) { continue; }
+        matched = true;
+        let library = cmd == "check" && member.library && !options.iter().any(|o| o == "--lib");
+        match start(library.then_some("--lib")).status() {
             Ok(s) if s.success() => {}
             Ok(s) => code = code.max(s.code().unwrap_or(1).clamp(1, 255) as u8),
             Err(e) => { eprintln!("error: cannot start Krait in {}: {e}", member.dir.display()); code = code.max(1); }
         }
     }
-    ExitCode::from(code)
+    match filter {
+        Some(text) if !matched => crate::refuse(json, &format!("no test in the workspace matches `{text}`; use `--list` to see test names")),
+        _ => ExitCode::from(code),
+    }
 }

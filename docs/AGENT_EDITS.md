@@ -58,8 +58,10 @@ the changes and exits 0. With `--deny-breaking` it also exits 1 and sets
 `code` to `breaking_api`. The same record contains the full diff.
 
 When a package declares `exports` in `krait.toml`, the snapshot includes the
-listed functions, constants, types and traits. An exported type includes its
-fields, variants and methods. Without a list, the snapshot covers named
+listed functions, constants, types and traits. It also includes each type and
+trait of the package that these lead to: a consumer can receive a value of a type that
+the list leaves out, and use its fields, variants and methods. Without a list,
+the snapshot covers named
 declarations under the root source directory, excluding the entry-point
 `main`, `test_*` functions, dependencies, standard library and generated Rust
 bindings. Snapshot a dependency separately to check its API.

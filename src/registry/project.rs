@@ -63,7 +63,7 @@ impl Project {
     }
 
     fn parse(&self, text: &str) -> Result<Manifest, String> {
-        manifest::parse(text, &self.dir.join("krait.toml")).map_err(|e| e.to_string())
+        manifest::parse_own(text, &self.dir.join("krait.toml")).map_err(|e| e.to_string())
     }
 
     fn sources(&self, m: &Manifest, update: &dyn Fn(&str) -> bool, offline: bool) -> Result<Sources, String> {

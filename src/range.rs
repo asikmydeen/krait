@@ -2898,42 +2898,60 @@ fn find_in_path(name: &str) -> Option<String> {
     None
 }
 
+/// A solver, with the size of its file and when that was written: another one can come to its place.
+#[derive(Clone, PartialEq)]
+struct Executable {
+    path: String,
+    args: &'static [&'static str],
+    stamp: Option<(u64, std::time::SystemTime)>,
+}
+
 #[derive(Default)]
 struct Solver {
-    command: OnceCell<Option<(String, Vec<String>)>>,
+    command: OnceCell<Option<Executable>>,
     answers: HashMap<String, bool>,
 }
 
 thread_local!(static SOLVER: RefCell<Solver> = RefCell::new(Solver::default()));
 
-/// Editors and watchers share a process across checks. Re-discover the solver and retry
-/// its queries for each program revision, including queries that previously timed out.
+/// Editors and watchers check many times in one process, and meanwhile a solver can come, go or
+/// change. As long as it is the same its answers stay, also that it has none: to find that out
+/// takes seconds, which nobody wants to wait for after each key.
 pub fn reset_solver() {
-    SOLVER.with(|s| *s.borrow_mut() = Solver::default());
+    SOLVER.with(|s| {
+        let mut s = s.borrow_mut();
+        let Some(before) = s.command.take() else { return };
+        if s.command() != before.as_ref() {
+            s.answers.clear();
+        }
+    });
 }
 
 impl Solver {
-    fn command(&self) -> Option<&(String, Vec<String>)> {
+    fn command(&self) -> Option<&Executable> {
         self.command.get_or_init(|| {
             if let Ok(path) = std::env::var("KRAIT_SMT") {
                 let path = path.trim().to_string();
                 if !path.is_empty() {
-                    return Some(solver_args(path));
+                    return Some(Executable::new(path));
                 }
             }
-            ["z3", "cvc5"].iter().find_map(|name| find_in_path(name)).map(solver_args)
+            ["z3", "cvc5"].iter().find_map(|name| find_in_path(name)).map(Executable::new)
         }).as_ref()
+    }
+}
+
+impl Executable {
+    fn new(path: String) -> Executable {
+        let args: &[&str] = if path.to_ascii_lowercase().contains("cvc5") { &["--lang=smt2", "--tlimit=3000"] } else { &["-in", "-smt2", "-T:3"] };
+        let stamp = std::fs::metadata(&path).and_then(|m| Ok((m.len(), m.modified()?))).ok();
+        Executable { path, args, stamp }
     }
 }
 
 /// Whether an answer may come from an external solver, which gives no evidence.
 pub fn has_solver() -> bool {
     SOLVER.with(|s| s.borrow().command().is_some())
-}
-
-fn solver_args(path: String) -> (String, Vec<String>) {
-    let args: &[&str] = if path.to_ascii_lowercase().contains("cvc5") { &["--lang=smt2", "--tlimit=3000"] } else { &["-in", "-smt2", "-T:3"] };
-    (path, args.iter().map(|a| a.to_string()).collect())
 }
 
 fn smt_term(e: &Expr, st: &State, vars: &mut BTreeSet<String>) -> Option<String> {
@@ -3079,9 +3097,9 @@ fn run_solver(script: &str) -> Option<bool> {
     if let Some(answer) = SOLVER.with(|s| s.borrow().answers.get(script).copied()) {
         return Some(answer);
     }
-    let (exe, args) = SOLVER.with(|s| s.borrow().command().cloned())?;
-    let mut child = Command::new(&exe)
-        .args(&args)
+    let Executable { path, args, .. } = SOLVER.with(|s| s.borrow().command().cloned())?;
+    let mut child = Command::new(&path)
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

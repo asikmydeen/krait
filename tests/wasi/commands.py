@@ -35,6 +35,50 @@ with tempfile.TemporaryDirectory(prefix="krait wasi ") as folder:
     build(here / "main.kr", module)
     assert subprocess.check_output([runtime, module], input=sample, text=True) == expected
     assert subprocess.check_output([krait, "run", "--interp", here / "main.kr"], input=sample, text=True) == expected
+    # The library, with what it has for other languages left out.
+    source = tmp / "library.kr"
+    source.write_text('''mod std;
+use std::map::Map;
+use std::vec::Vec;
+fn main() {
+    let mut words: Map<String, i64> = Map::new();
+    let mut sizes: Vec<i64> = Vec::new();
+    for w in "b a b c".split(" ") { let n = words.get_or(w, 0); words.insert(w, n + 1); sizes.push(w.len()); }
+    println(words.len(), words.get_or("b", 0), sizes.len(), 0.1 + 0.2);
+}
+''')
+    library = tmp / "library.wasm"
+    build(source, library)
+    assert subprocess.check_output([runtime, library], text=True) == subprocess.check_output([krait, "run", "--interp", source], text=True)
+
+    # An address has 32 bits. A size that has more stops the program, and does not lose them.
+    stops = {
+        "a buffer": "let b: Buffer<i64> = buffer_filled(str_parse_int(\"536870913\"), 0);\n    println(buffer_len(b));",
+        "a buffer that grows": "let b: Buffer<i64> = buffer_filled(1, 7);\n    println(buffer_len(buffer_grow(b, str_parse_int(\"536870913\"), 0)));",
+        "a size for C": "println(ptr_is_null(malloc(str_parse_int(\"4294967304\"))));",
+    }
+    source = tmp / "sizes.kr"
+    for what, code in stops.items():
+        source.write_text(f"extern fn malloc(n: i64) -> Ptr;\nfn main() {{\n    {code}\n}}\n")
+        build(source, tmp / "sizes.wasm")
+        r = subprocess.run([runtime, tmp / "sizes.wasm"], capture_output=True, text=True)
+        assert r.returncode == 2 and r.stdout == "" and "out of memory" in r.stderr, (what, r)
+    source.write_text("extern fn labs(x: i64) -> i64;\nfn main() { println(labs(-5000000000)); }\n")
+    assert "`labs` takes or gives a `long` of C, which has only 32 bits on wasm32-wasip1; use `llabs`" in build(source, tmp / "sizes.wasm", ok=False)
+    source.write_text("extern fn llabs(x: i64) -> i64;\nfn main() { println(llabs(-5000000000)); }\n")
+    build(source, tmp / "sizes.wasm")
+    assert subprocess.check_output([runtime, tmp / "sizes.wasm"], text=True) == "5000000000\n"
+
+    # More than the 64 KB that a stack has unless somebody asks for more.
+    source.write_text("fn sum(n: i64) -> i64 {\n    let mut a = [0; 60000];\n    for i in 0..60000 { a[i] = i; }\n    if n == 0 { a[59999] } else { a[n] + sum(n - 1) }\n}\nfn main() { println(sum(10)); }\n")
+    build(source, tmp / "sizes.wasm")
+    assert subprocess.check_output([runtime, tmp / "sizes.wasm"], text=True) == "60054\n"
+    main = "mod std;\n%sfn main() {\n    %s\n}\n"
+    for own, code, what in [("", 'println(exec("true"));', "`exec`"), ("", "let t = async { 1 };\n    println(t.await);", "a task or a connection"),
+                            ("extern js fn one() -> i64 { return 1; }\n", "println(one());", "JavaScript"),
+                            ("extern python fn one() -> i64 { return 1 }\n", "println(one());", "Python")]:
+        source.write_text(main % (own, code))
+        assert f"the program uses {what}, which is not available on wasm32-wasip1" in build(source, tmp / "sizes.wasm", ok=False), what
     source = tmp / "permit.kr"
     source.write_text('fn main() { println(file_exists("data.txt")); }\n')
     (tmp / "data.txt").write_text("host file")

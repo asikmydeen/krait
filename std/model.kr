@@ -240,6 +240,16 @@ fn fair_cycle(g: &Graph, fair: &Vec<String>) -> Verdict {
     Verdict::Complete(g.counts())
 }
 
+// The budget ends the search. States that were found before that can still be unsafe.
+fn bounded(g: &Graph, expanded: i64, always: bool, predicate: fn(i64) -> bool, limit: Limit, counts: Counts) -> Verdict {
+    if always {
+        for i in expanded..g.parents.len() {
+            if !predicate(g.parents.key_at(i)) { return Verdict::Violated(Witness::Unsafe(g.prefix(i)), counts); }
+        }
+    }
+    Verdict::Bounded(limit, counts)
+}
+
 /// Always checks a state invariant. Eventually requires every maximal execution
 /// to reach the predicate. Its names require weak fairness on infinite executions.
 fn check_actions(initial: i64, max_states: i64, max_transitions: i64, successors: fn(i64) -> Vec<Step>, predicate: fn(i64) -> bool, property: Property) -> Verdict
@@ -263,11 +273,12 @@ fn check_actions(initial: i64, max_states: i64, max_transitions: i64, successors
                 return Verdict::Violated(Witness::Deadlock(g.prefix(next)), g.counts());
             }
             for transition in &steps {
-                if g.edges.len() == max_transitions { return Verdict::Bounded(Limit::Transitions, g.counts()); }
+                if g.edges.len() == max_transitions { return bounded(&g, next + 1, !eventual, predicate, Limit::Transitions, g.counts()); }
                 let mut to = g.parents.find(transition.state);
                 if to < 0 {
                     if g.parents.len() == max_states {
-                        return Verdict::Bounded(Limit::States, Counts { states: max_states, transitions: g.edges.len() + 1 });
+                        let counts = Counts { states: max_states, transitions: g.edges.len() + 1 };
+                        return bounded(&g, next + 1, !eventual, predicate, Limit::States, counts);
                     }
                     to = g.parents.len();
                     g.parents.insert(transition.state, g.edges.len());

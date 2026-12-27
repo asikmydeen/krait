@@ -22,6 +22,7 @@ def structure(source):
     clean = list(source)
     notes = []
     counts = None
+    inventory_at = 0
     byte_at = 0
     previous = 0
     for token in TOKENS.finditer(source):
@@ -39,12 +40,14 @@ def structure(source):
             if counts is not None or not comment.startswith(INVENTORY):
                 raise Wrong("ambiguous lowering inventory")
             counts = set()
+            inventory_at = byte_at
             for row in comment[len(INVENTORY):-2].splitlines():
                 match = ROW.fullmatch(row)
                 if not match:
                     raise Wrong("malformed lowering inventory")
                 identity, digest, at = match.groups()
-                key = identity, digest, int(at)
+                # Counted back from the inventory: a build can put lines at the top afterwards.
+                key = identity, digest, inventory_at - int(at)
                 if key in counts:
                     raise Wrong("duplicate lowering inventory row")
                 counts.add(key)
@@ -141,10 +144,16 @@ def verify(c_path, evidence):
         if not claim or claim["status"] != "proved":
             raise Wrong(f"generated C uses {identity} without a proved certificate")
         stop = ends[start - 1]
-        code = source[end + 1:stop]
-        if source[end:end + 1] != " " or hashlib.sha256(code.encode()).hexdigest() != digest:
+        # The annotation has parentheses of its own, or is inside of those that the expression has.
+        for before, after in ("", ""), ("(", ")"):
+            code = before + source[end + 1:stop] + after
+            if hashlib.sha256(code.encode()).hexdigest() == digest:
+                break
+        else:
             raise Wrong(f"lowered expression differs at {identity}")
-        if not same_operation(claim.get("operation"), clean[end + 1:stop], clean[max(0, start - 512):start - 1]):
+        if source[end:end + 1] != " ":
+            raise Wrong(f"lowered expression differs at {identity}")
+        if not same_operation(claim.get("operation"), before + clean[end + 1:stop] + after, clean[max(0, start - 512):start - 1]):
             raise Wrong(f"lowered operation disagrees with evidence at {identity}")
     return len(notes)
 

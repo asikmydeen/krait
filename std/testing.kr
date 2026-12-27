@@ -66,9 +66,27 @@ fn failure_i64(value: i64, property: fn(i64) -> bool) -> Maybe<String> {
     outcome(passed, error)
 }
 
+// What a message says without the numbers in it, which mostly come from the input, as in
+// `index 534 out of bounds`. The place in parentheses at the end stays as it is.
+fn kind_of(message: str) -> String {
+    let mut place = len(message);
+    while place > 0 && str_byte(message, place - 1) != 40 { place -= 1; }
+    let mut kind = str_new();
+    let mut from = 0;
+    for i in 0..place {
+        let c = str_byte(message, i);
+        if c >= 48 && c <= 57 {
+            str_push(kind, str_slice(message, from, i));
+            from = i + 1;
+        }
+    }
+    str_push(kind, str_slice(message, from, len(message)));
+    kind
+}
+
 fn fails_like(value: i64, message: str, property: fn(i64) -> bool) -> bool {
     match failure_i64(value, property) {
-        Maybe::Yes(why) => why == message,
+        Maybe::Yes(why) => kind_of(why) == kind_of(message),
         Maybe::No => false,
     }
 }
@@ -87,7 +105,8 @@ fn shrink_i64(original: i64, target: i64, message: str, property: fn(i64) -> boo
     unrank(witness)
 }
 
-/// Sample the inclusive interval and shrink the first failure, preserving its message.
+/// Sample the inclusive interval and shrink the first failure to one of the same error. The
+/// message is that of the smaller value.
 /// A successful result means that all the requested trials passed.
 fn check_i64(seed: i64, trials: i64, low: i64, high: i64, property: fn(i64) -> bool) -> Result<(), Counterexample>
     requires { trials > 0 && low <= high }
@@ -96,8 +115,9 @@ fn check_i64(seed: i64, trials: i64, low: i64, high: i64, property: fn(i64) -> b
         let original = sample_i64(seed, trial, low, high);
         if let Maybe::Yes(why) = failure_i64(original, property) {
             let value = shrink_i64(original, min(max(0, low), high), why, property);
+            let message = match failure_i64(value, property) { Maybe::Yes(last) => last, Maybe::No => why };
             return Result::Err(Counterexample { seed: seed, trial: trial, original: original,
-                value: value, message: why });
+                value: value, message: message });
         }
     }
     Result::Ok(())
@@ -221,11 +241,12 @@ fn probe_tape(before: &std::vec::Vec<i64>, i: i64, value: i64, why: str, propert
     let mut tape = draw_tape(0, values, false);
     let run = run_tape(&mut tape, property);
     if !run.valid { return false; }
-    match run.message { Maybe::No => false, Maybe::Yes(message) => message == why }
+    match run.message { Maybe::No => false, Maybe::Yes(message) => kind_of(message) == kind_of(why) }
 }
 
 /// Shrink coordinates toward zero within the original ranges and the shared replay budget.
-/// Each accepted probe must still use the whole tape and fail with the same diagnostic.
+/// Each accepted probe must still use the whole tape and fail with the same error. The message is
+/// that of the last one.
 fn check_tape(seed: i64, trials: i64, budget: i64, property: fn(&mut Tape) -> bool) -> Result<(), TapeFailure>
     requires { trials > 0 && budget >= 0 }
 {
@@ -261,8 +282,11 @@ fn check_tape(seed: i64, trials: i64, budget: i64, property: fn(&mut Tape) -> bo
                     }
                 }
             }
+            let token = tape_token(&draws.values);
+            let mut last = draw_tape(0, draws.values, false);
+            let message = match run_tape(&mut last, property).message { Maybe::Yes(text) => text, Maybe::No => why };
             return Result::Err(TapeFailure { seed: seed, trial: trial, original: original,
-                token: tape_token(&draws.values), message: why, probes: probes });
+                token: token, message: message, probes: probes });
         }
     }
     Result::Ok(())

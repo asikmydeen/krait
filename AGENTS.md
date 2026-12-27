@@ -101,7 +101,7 @@ Program + Checked
 |---|---|
 | Builtin function | `check.rs` (`BUILTINS` with its signature, for several types also `BUILTINS_OF_ANY_TYPE`, and `call`), `sugar.rs` (`reads`), `interp.rs` (`call_or_builtin`, `coerce_str_args`), `codegen_c.rs` (`type_of`, `call`, `prelude`, `is_pure_builtin` or `is_effectful_builtin`), `audit.rs` (`effect_of`); SPEC, STDLIB, AGENT |
 | Kind of expression or statement | Rust finds only the exhaustive matches. These end in `_ =>` and need a look: `always_returns`, `may_leave`, `breaks` (`check.rs`), `collect_writes_expr` (`range.rs`), `written`, `aliased_in` (`proof.rs`), `stmt` (`share.rs`), `acts`, `expr_mentions`, `uses_root_outside_len` (`codegen_c.rs`). `Expr::children` gives nothing for `Closure` and `Value` |
-| Function of the C library | Its header and types in `libc.rs`; `tests/libc_check.py` compares them with the headers, on macOS and on Linux |
+| Function of the C library | Its header and types in `libc.rs`, where a `long` and a size have letters of their own for WebAssembly; `tests/libc_check.py` compares them with the headers, on macOS and on Linux |
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
@@ -111,7 +111,7 @@ Program + Checked
 | What waits | `runtime/task.c` or a `krait_watch_wait` in `runtime/net.c`; `interp.rs` runs a task where it starts, and has to refuse what cannot end there; STDLIB |
 | Effect | `EFFECTS` and `effect_of` in `audit.rs`, by the start of the name in C (`krait_net_`, `krait_tls_`, `krait_py_`, `krait_js_`, `krait_rust_`); CLI |
 | Kind of run-time error | The table with `E_RUNTIME_` in `codegen_c.rs`, `audit.rs`; SPEC section 22, `errors.md` |
-| Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`; STDLIB |
+| Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`, and `ON_DEMAND` there if no other module uses it, or every command gets slower; STDLIB |
 | Function or method of `std` | STDLIB, and its topic in `docs/guide/` if agents will look for it |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |

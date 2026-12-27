@@ -51,6 +51,7 @@ with tempfile.TemporaryDirectory(prefix="krait members ") as tmp:
     (helper / "krait.toml").write_text(helper_manifest + ceiling)
     (leaf / "krait.toml").write_text('[package]\nname = "leaf"\n[capabilities]\nrequires = ["files"]\n')
     assert "package `leaf` requires service `files`" in run(app, "check", status=1)
+    assert json.loads(run(app, "check", "--json", status=1).splitlines()[0])["code"] == "E_EFFECT"
     (leaf / "krait.toml").write_text('[package]\nname = "leaf"\n')
     source.write_text('fn read() -> i64 { file_size("missing") }\n')
     for args in [("check",), ("run", "--interp"), ("build",), ("test", "--interp")]:
@@ -63,6 +64,15 @@ with tempfile.TemporaryDirectory(prefix="krait members ") as tmp:
     assert "package `app` reaches `files`" in run(app, "check", status=1)
     (app / "krait.toml").write_text(app_manifest + '[toolchain]\nversion = "9999.0.0"\n')
     assert "requires Krait 9999.0.0" in run(app, "check", status=1)
+    assert json.loads(run(app, "check", "src/main.kr", "--json", status=1).splitlines()[0])["code"] == "E_LOAD"
+    # Which compiler the authors of a dependency use is no matter to who uses it.
+    pinned = {app: app_manifest, helper: helper_manifest + '[toolchain]\nversion = "9999.0.0"\n'}
+    for folder, text in pinned.items():
+        (folder / "krait.toml").write_text(text)
+    run(app, "check")
+    assert "requires Krait 9999.0.0" in run(helper, "check", "src/lib.kr", "--lib", status=1)
+    (helper / "krait.toml").write_text(helper_manifest)
+    (app / "krait.toml").write_text(app_manifest + '[toolchain]\nversion = "9999.0.0"\n')
     os.environ.pop("KRAIT_TOOLCHAINS", None)
     assert "requires Krait 9999.0.0" in run(app, "toolchain", "exec", "version", status=1)
     if os.name == "posix":
@@ -106,15 +116,50 @@ with tempfile.TemporaryDirectory(prefix="krait package callbacks ") as tmp:
     (helper / "krait.toml").write_text('[package]\nname = "helper"\n[capabilities]\nallow = ["files"]\n')
     run(app, "check")
 
-with tempfile.TemporaryDirectory(prefix="krait locked workspace ") as tmp:
+with tempfile.TemporaryDirectory(prefix="krait own traits ") as tmp:
+    # A trait of a package that has the name of one of the library, and a module of the library
+    # that only a package mentions.
     root = Path(tmp)
+    for folder, manifest, source in [
+        ("timers", "", "trait Clock { fn now_ms(&self) -> i64; }\nfn read(c: &dyn Clock) -> i64 { c.now_ms() }\n"
+                       "fn twice<T: Clock>(c: &T) -> i64 { c.now_ms() * 2 }\n"),
+        ("notes", "", "mod std;\nuse std::services::{MemoryFiles, memory_files};\n"
+                      "fn size() -> i64 { let m: MemoryFiles = memory_files(); 3 }\n"),
+        ("app", '[dependencies]\ntimers = "../timers"\nnotes = "../notes"\n',
+         "mod std;\nmod timers;\nmod notes;\nstruct Fake { t: i64 }\nimpl Clock for Fake { fn now_ms(&self) -> i64 { self.t } }\n"
+         "fn main() { let f = Fake { t: 7 }; println(timers::read(&f), timers::twice(&f), notes::size()); }\n")]:
+        (root / folder / "src").mkdir(parents=True)
+        (root / folder / "krait.toml").write_text(f'[package]\nname = "{folder}"\n{manifest}')
+        (root / folder / "src" / ("main.kr" if folder == "app" else "lib.kr")).write_text(source)
+    for how in ([], ["--interp"]):
+        assert run(root / "app", "run", *how).strip() == "7 14 3"
+
+with tempfile.TemporaryDirectory(prefix="krait timed waits ") as tmp:
+    # A wait that ends after a time looks at the clock, one for a task does not.
+    root = Path(tmp)
+    (root / "src").mkdir()
+    (root / "krait.toml").write_text('[package]\nname = "app"\n[capabilities]\nallow = ["print"]\n')
+    wait = "mod std;\nfn main() {\n    let t = async { 1 };\n    println(%s);\n}\n"
+    entry = root / "src/main.kr"
+    entry.write_text(wait % "t.await")
+    assert run(root, "run").strip() == "1"
+    entry.write_text(wait % "t.await_for(5).is_yes()")
+    assert "package `app` reaches `time` in" in run(root, "run", status=1)
+    (root / "krait.toml").unlink()
+    assert run(root, "run", "src/main.kr").strip() == "true"
+    assert "has the effect `time` through `krait_task_join_for`" in run(root, "check", "src/main.kr", "--allow-effects", "print", status=1)
+
+with tempfile.TemporaryDirectory(prefix="krait locked workspace ") as tmp:
+    root = Path(tmp).resolve()
     registry = root / "registry"
     os.environ["KRAIT_REGISTRY"] = str(registry)
     (root / "krait.toml").write_text('[workspace]\nmembers = ["first", "second"]\n')
     for major in (1, 2):
         folder = registry / "meter" / f"{major}.0.0"
         (folder / "src").mkdir(parents=True)
-        (folder / "krait.toml").write_text(f'[package]\nname = "meter"\nversion = "{major}.0.0"\n')
+        # The second one was made with another compiler, which its users need not have.
+        pin = '[toolchain]\nversion = "9999.0.0"\n' if major == 2 else ""
+        (folder / "krait.toml").write_text(f'[package]\nname = "meter"\nversion = "{major}.0.0"\n{pin}')
         (folder / "src/lib.kr").write_text(f"fn reading() -> i64 {{ {major} }}\n")
     members = []
     for major, name, alias in [(1, "first", "distance"), (2, "second", "measure")]:
@@ -134,6 +179,25 @@ with tempfile.TemporaryDirectory(prefix="krait locked workspace ") as tmp:
     for major, (m, lock) in enumerate(zip(members, locks), 1):
         assert lock == (m / "packages.lock").read_bytes()
         assert run(m, "run").strip() == str(major)
+    # A folder in a variable is meant from where the command is given, not from each member.
+    for m in members:
+        shutil.rmtree(m / ".krait/packages")
+        (m / "packages.lock").unlink()
+    os.environ["KRAIT_REGISTRY"] = "registry"
+    run(root, "workspace", "install", "--offline")
+    assert locks == [(m / "packages.lock").read_bytes() for m in members]
+    os.environ["KRAIT_REGISTRY"] = str(registry)
+    # A test that only one member has.
+    for m, name in zip(members, ("test_near", "test_far")):
+        entry = m / "src/main.kr"
+        entry.write_text(entry.read_text() + f"fn {name}() -> bool {{ true }}\n")
+    for how in ([], ["--interp"]):
+        said = run(root, "workspace", "test", "--filter", "near", *how)
+        assert "test test_near ... ok" in said and "far" not in said and "no test" not in said, said
+    assert "no test in the workspace matches `middle`" in run(root, "workspace", "test", "--filter", "middle", status=1)
+    entry.write_text(entry.read_text() + "fn broken() -> i64 { true }\n")
+    assert "E_TYPE_MISMATCH" in run(root, "workspace", "test", "--filter", "near", status=1)
+    entry.write_text(entry.read_text().replace("fn broken() -> i64 { true }\n", ""))
     manifest = members[0] / "krait.toml"
     manifest.write_text(manifest.read_text() + 'more = { package = "meter", version = "2" }\n')
     error = run(root, "workspace", "install", "--offline", status=1)

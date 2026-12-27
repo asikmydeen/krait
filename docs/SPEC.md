@@ -62,7 +62,8 @@ A crate is the root file plus every file reachable through `mod`:
 - A file is loaded once. If several modules declare it, they all name the same
   module, and `std` is the same in every file with a `mod std;`.
 - The plain name of a trait also finds the trait of another module, if only one
-  has it: `impl Area for Room` for `shape::Area`.
+  has it: `impl Area for Room` for `shape::Area`. Those of `std` only count if no
+  other module has one.
 - `use a::b::c;` imports `c` into the current module, and `use a::b::c as d;` under
   another name. `use a::b::{c, d as e, f::g};` is one `use` for each name in the braces,
   and `self` in them is `a::b` itself. `c` is a function, a type, a constant, a trait or a

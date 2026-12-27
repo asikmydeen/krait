@@ -474,7 +474,7 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
     };
     let (a, b) = (num(0), num(1));
     let r: f64 = match symbol {
-        "krait_task_join" | "krait_task_done" => return Some(Ok(Value::Bool(true))),
+        "krait_task_join" | "krait_task_join_for" | "krait_task_done" => return Some(Ok(Value::Bool(true))),
         "krait_task_pause" | "krait_task_line_call" => return Some(Ok(Value::Unit)),
         "krait_task_line_new" => return Some(Ok(Value::Ptr(1))),
         "krait_task_line_wait" => return Some(Err("this waits for a task that starts later; the interpreter runs each task when it starts, so use native code".to_string())),

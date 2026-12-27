@@ -21,7 +21,7 @@ BIN = ROOT / "target/release/krait"
 CC = os.environ.get("CC", "cc")
 # The C type of an argument, one that is wider if there is one, and what the result is
 # for `__builtin_classify_type` (an integer, a pointer, a real number) and `sizeof`.
-KINDS = {"h": ("I", "L", 1, 2), "i": ("I", "L", 1, 4), "l": ("L", None, 1, 8), "f": ("F", "D", 8, 4), "d": ("D", None, 8, 8), "p": ("P", None, 5, 8)}
+KINDS = {"h": ("I", "L", 1, 2), "i": ("I", "L", 1, 4), "l": ("L", None, 1, 8), "s": ("L", None, 1, 8), "w": ("L", None, 1, 8), "f": ("F", "D", 8, 4), "d": ("D", None, 8, 8), "p": ("P", None, 5, 8)}
 # `mode_t` has 16 bits and `nfds_t` 32 on a Mac, and more on Linux.
 NARROWER_HERE = {"creat", "chmod", "fchmod", "mkdir", "mkfifo", "umask", "poll"}
 # Nothing is said about an argument that is too wide: `...` on a Mac, an `enum` on Linux.

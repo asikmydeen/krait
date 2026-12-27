@@ -257,6 +257,9 @@ pub(crate) fn parse_file(file: &str, src: &str, id: u32, target: &Path) -> Resul
 
 /// The name of the tree with the standard library in it, which the checker knows.
 const STD_PREFIX: &str = "std";
+/// Modules of the library in the compiler that no other module of it uses. They load when a file
+/// of the program or of a package has their name, or every program would wait until they are read.
+const ON_DEMAND: [&str; 3] = ["model", "services", "testing"];
 /// That of the tree with the crates in it.
 const RUST_PREFIX: &str = "rust";
 
@@ -296,8 +299,19 @@ pub(crate) fn load_sources(root: &Path, source: Option<&str>, graph: &Graph, ove
     let mut file_packages = std::collections::BTreeMap::new();
     let mut crates = Crates::new(root, &tops.cwd);
     let mut queue = vec![Wanted { path: root.to_path_buf(), prefix: String::new(), parent: None, package: 0 }];
+    // Those of `ON_DEMAND` that nothing has asked for yet, and the names that files have.
+    let mut waiting: Vec<(&str, Wanted)> = Vec::new();
+    let mut named = [false; ON_DEMAND.len()];
+    let library = Path::new(BUNDLED).join(STD_PREFIX).join("mod.kr");
 
-    while let Some(Wanted { path, prefix, parent, package }) = queue.pop().or_else(|| crates.next(&mut units, &mut errors)) {
+    loop {
+        let next = queue.pop().or_else(|| crates.next(&mut units, &mut errors)).or_else(|| {
+            let at = waiting.iter().position(|(name, _)| ON_DEMAND.iter().zip(named).any(|(n, asked)| n == name && asked))?;
+            let (name, wanted) = waiting.swap_remove(at);
+            units[wanted.parent?].children.push((name.to_string(), canonical(&wanted.path)));
+            Some(wanted)
+        });
+        let Some(Wanted { path, prefix, parent, package }) = next else { break };
         let canonical = canonical(&path);
         if by_file.contains_key(&canonical) {
             continue;
@@ -322,6 +336,9 @@ pub(crate) fn load_sources(root: &Path, source: Option<&str>, graph: &Graph, ove
                 continue;
             }
         };
+        if !path.starts_with(BUNDLED) {
+            ON_DEMAND.iter().zip(&mut named).for_each(|(name, asked)| *asked |= src.contains(name));
+        }
         let id = if is_root { 0 } else { file_id(&file_str) };
         file_packages.insert(id, package);
         if let Some(names) = index.as_deref_mut() { names.sources.insert(path.clone(), src.clone()); }
@@ -340,8 +357,13 @@ pub(crate) fn load_sources(root: &Path, source: Option<&str>, graph: &Graph, ove
             let Item::Mod { name, span } = item else { continue };
             match tops.find(name, &path, is_root, package) {
                 Ok(Found { path: child, own: true, package }) => {
-                    children.push((name.clone(), self::canonical(&child)));
-                    queue.push(Wanted { path: child, prefix: qualify(&prefix, name), parent: Some(at), package });
+                    let wanted = Wanted { path: child, prefix: qualify(&prefix, name), parent: Some(at), package };
+                    if let Some(name) = ON_DEMAND.iter().find(|n| *n == name && path == library) {
+                        waiting.push((name, wanted));
+                        continue;
+                    }
+                    children.push((name.clone(), self::canonical(&wanted.path)));
+                    queue.push(wanted);
                 }
                 Ok(Found { path: child, own: false, package }) => {
                     children.push((name.clone(), self::canonical(&child)));
@@ -1229,7 +1251,13 @@ impl<'a> Rewriter<'a, '_> {
         let mut found = named(&own);
         if found.is_empty() {
             let visible = modules.visible(at);
-            found = named(&others.into_iter().filter(|m| visible.contains_key(m)).collect::<Vec<_>>());
+            // `std` comes last: it gets new traits, which must not stand in the way of others.
+            let (std, packages): (Vec<usize>, Vec<usize>) =
+                others.into_iter().filter(|m| visible.contains_key(m)).partition(|m| Some(modules.top(*m)) == modules.std);
+            found = named(&packages);
+            if found.is_empty() {
+                found = named(&std);
+            }
         }
         if found.len() > 1 {
             let list = found.iter().map(|q| format!("`{}`", q)).collect::<Vec<_>>().join(" and ");
@@ -1833,6 +1861,8 @@ fn uses_type(t: &Type, out: &mut Vec<String>) {
         Type::Tuple(ts) => ts.iter().for_each(|t| uses_type(t, out)),
         Type::Ref(t, _) | Type::Array(t, _) => uses_type(t, out),
         Type::Fn(ps, r) => ps.iter().chain([&**r]).for_each(|t| uses_type(t, out)),
+        // As an operation on such an object, which needs the same runtime.
+        Type::Foreign(lang) => out.push(lang.op("object")),
         _ => {}
     }
 }

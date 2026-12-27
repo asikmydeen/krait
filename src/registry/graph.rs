@@ -61,8 +61,9 @@ pub fn of(file: &Path) -> Result<Graph, Problem> {
     let Some(path) = manifest::find(file) else {
         return Ok(Graph { packages: vec![Package { name: String::new(), dir: PathBuf::new(), deps: Vec::new(), links: Vec::new(), effects: None, requires: Vec::new(), exports: None }] });
     };
-    let root = load(&path)?;
-    let project = project(&root.dir).to_path_buf();
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let project = project(dir).to_path_buf();
+    let root = load(&path, if project == dir { manifest::load_own } else { manifest::load })?;
     let lock = lock::read(&project);
     let mut walk = Walk { project, lock, packages: Vec::new(), manifests: Vec::new(), by_dir: HashMap::new() };
     let name = root.name.clone().unwrap_or_default();
@@ -80,9 +81,9 @@ pub fn of(file: &Path) -> Result<Graph, Problem> {
     Ok(Graph { packages: walk.packages })
 }
 
-fn load(path: &Path) -> Result<Manifest, Problem> {
+fn load(path: &Path, read: fn(&Path) -> Result<Manifest, manifest::Error>) -> Result<Manifest, Problem> {
     seen::note(path);
-    manifest::load(path).map_err(|e| Problem { file: path.to_path_buf(), line: e.line, msg: e.msg })
+    read(path).map_err(|e| Problem { file: path.to_path_buf(), line: e.line, msg: e.msg })
 }
 
 struct Walk {
@@ -149,7 +150,7 @@ impl Walk {
         if crate::watch::read_to_string(&seal).ok() != locked.sha256 || !crate::watch::is_file(&dir.join("krait.toml")) {
             return Err(problem(self, format!("`{}` {} is not installed; run `krait install`", locked.name, locked.version)));
         }
-        let m = load(&dir.join("krait.toml"))?;
+        let m = load(&dir.join("krait.toml"), manifest::load)?;
         Ok(self.add(locked.name, m))
     }
 
@@ -161,15 +162,14 @@ impl Walk {
         }
         let path = dir.join("krait.toml");
         let m = if seen::exists(&path) {
-            load(&path)?
+            load(&path, manifest::load)?
         } else {
             manifest::parse("", &path).map_err(|e| Problem { file: path.clone(), line: e.line, msg: e.msg })?
         };
         Ok(self.add(m.name.clone().unwrap_or_else(|| name.to_string()), m))
     }
 
-    /// A package that is there twice would have two types of each name. A project that has
-    /// Check explicit requirements even for a dependency whose current code never calls the service.
+    /// What a dependency requires has to be granted even if its code does not use it now.
     fn service_grants(&self) -> Result<(), Problem> {
         for (at, root) in self.manifests.iter().enumerate() {
             let Some(allowed) = &root.effects else { continue };
@@ -187,6 +187,7 @@ impl Walk {
         Ok(())
     }
 
+    /// A package that is there twice would have two types of each name. A project that has
     /// all its packages in folders decides on their names itself.
     fn one_of_each(&self) -> Result<(), Problem> {
         let installed = |p: &Package| p.dir.parent().is_some_and(|d| d.ends_with(INSTALLED));

@@ -701,6 +701,9 @@ static bool krait_task_join(void* task, int64_t ms) {
     return true;
 }
 
+/* The same with a name of its own, because `audit.rs` reads from it that this looks at the clock. */
+static bool krait_task_join_for(void* task, int64_t ms) { return krait_task_join(task, ms); }
+
 static bool krait_task_done(void* task) { return ((krait_task*)task)->done; }
 
 /* Whoever wants the value of a task that failed fails in the same way. */

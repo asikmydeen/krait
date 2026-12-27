@@ -497,13 +497,30 @@ and symbolic links in a workspace are skipped. Adding or removing workspace fold
 files and closing unsaved buffers take effect on the next search.
 
 Use the editor's Rename Symbol command on a Krait free function or constant, its import,
-or a reference to it. The server returns a previewable workspace edit. It checks the
-entry and reachable modules with their current editor buffers, then checks the proposed
-edits and resolves the references again. Explicit import aliases keep their spelling.
-Renaming refuses captures, invalid programs, and changes outside the project source tree.
-Locals, methods, types, foreign declarations, async functions and `main` have no rename
-provider. The scope is one manifest entry (or the selected standalone file) and its
-modules. Other applications that depend on the project are outside this scope.
+or a reference to it. The server returns a previewable workspace edit. Open buffers take
+precedence over files on disk. Explicit import aliases keep their spelling. Locals, methods,
+types, foreign declarations, async functions and `main` have no rename provider.
+
+A rename looks at every program that can use the name:
+
+- the entry of `krait.toml` and `src/lib.kr`, or without a manifest the document itself;
+- every other `.kr` file of the project with a `mod` of a module other than `std`, such as a
+  test or a second program. The project is the folder of `krait.toml`. Without one it is the
+  workspace folder, or the folder of the document if the editor has no workspace. Hidden
+  directories, node_modules, target and symbolic links are skipped.
+
+It checks each program that loads the declaration, edits all of them together, then checks
+them and resolves the references again. It refuses
+
+- a new name that is taken, or that would change what a reference means in any program;
+- a reference that names different declarations in different programs;
+- an edit outside the project or the workspace;
+- an entry, library or document with an error, unless another program loads it without one;
+- any other program with an error if it, or a module that only it loads, has the old name.
+  The message names the file. A program with an error that does not have the name is left alone.
+
+Applications in other folders that depend on the project are not looked at. Nor are programs
+that load the declaration only through `mod std;`.
 
 ## Environment variables
 
@@ -536,8 +553,14 @@ its C symbol with `--wasm-imports adjust`. The host supplies that function under
 `krait_host.adjust`. The normal compiler checks its signature. WASI and browser hosts
 must supply the module's actual imports to instantiate it. The browser acceptance fixture
 implements the descriptors for its input and output. Embedded Python, Node, native
-threads and OS process services require facilities outside this command target. Ordinary
-Krait strings, control flow, contracts and source modules use the usual compiler.
+threads, tasks, connections and OS process services require facilities outside this command target,
+and a program that uses them is refused. Ordinary
+Krait strings, control flow, contracts, `mod std;` and source modules use the usual compiler.
+
+An address has 32 bits there. A buffer or a text that would need more memory than that ends the
+program with `out of memory`, as a system without enough of it does. Functions of C with a `long` are
+refused, since it has 32 bits as well: `llabs` and `strtoll` do the same with 64. The stack has 8 MB, and
+recursion that is deeper is a trap of the host, without a message of Krait.
 
 ## The generated C file
 
@@ -545,7 +568,8 @@ In checked builds, `--emit-c` marks proof-based bounds and arithmetic elisions w
 the corresponding stable obligation IDs. Use `krait proofs FILE -o evidence.json` and
 `python3 -B tools/check_lowering.py app.c evidence.json` to replay their arithmetic and
 compare each lowering with the proof's operation kind. A generated inventory records
-the byte offset, obligation ID and digest of each annotated C expression. The checker
+the obligation ID and digest of each annotated C expression, and how many bytes before the inventory it is.
+The checker
 finds removed, moved or edited annotations and verifies the generated operator or helper
 for arithmetic and indexing. A narrowing check may lower to its operand alone.
 An ID depends on the qualified function, claim, kind and occurrence among identical claims.

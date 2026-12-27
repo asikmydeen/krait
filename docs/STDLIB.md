@@ -394,7 +394,9 @@ Call the property on `value` to replay the smaller example. `failure_i64(value, 
 returns `Maybe::Yes(message)` on failure, including the original diagnostic for a trap.
 
 The shrinker tries the in-range value nearest zero, then bisects toward that value
-while retaining the same failure message. It finds a local boundary for nonmonotonic
+while the failure stays the same: the message may only have other numbers in it, as in
+`index 534 out of bounds`, and the place has to be the same. `message` is that of the smaller
+value. It finds a local boundary for nonmonotonic
 properties. Use a property whose outcome depends only on its input. Time, I/O and
 mutable external state can change the result on replay. Each trial runs as a task and joins
 before the next trial. If a property traps, owning locals in its abandoned frames can retain
@@ -646,6 +648,8 @@ schedule on arbitrary stackful `async` tasks. When a poll or cleanup traps, the
 runtime releases its active copies of captured Krait memory, such as a captured
 `Shared<i64>` or `String`. Unrelated owning locals and captures requiring
 foreign destructors retain the abandoned-frame limits of [`attempt`](SEMANTICS.md).
+The same holds for a scope that runs in a task which an error elsewhere stops, because that task
+lends variables of the function that failed: it runs no more cleanups, and does not signal its workers.
 
 ```krait
 mod std;
@@ -773,7 +777,7 @@ The texts of floats do not depend on the locale. Reading takes a number such as 
 | `env(name: str) -> String` | environment variable, empty when unset |
 | `process_id() -> i64` | process id |
 | `exec(cmd: str) -> String` | run `sh -c cmd`, return stdout |
-| `exec_status(cmd: str) -> i64` | run `sh -c cmd`, return exit status |
+| `exec_status(cmd: str) -> i64` | run `sh -c cmd`, return exit status, or -1 if a signal ended it |
 | `read_line() -> String` | one line from stdin without the newline |
 | `stdin_read_all() -> String` | everything left on stdin |
 | `file_read(path: str) -> String` | file contents; run-time error when unreadable |

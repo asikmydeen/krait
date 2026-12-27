@@ -166,7 +166,8 @@ pub fn string(table: &Table, key: &str) -> Result<Option<String>, Error> {
     }
 }
 
-/// Read the pin before choosing a compiler that can interpret the rest of the manifest.
+/// The compiler that `[toolchain]` asks for, and its line. The rest of the manifest may be for
+/// that one only.
 pub fn toolchain(doc: &toml::Document) -> Result<Option<(String, usize)>, Error> {
     let Some(entry) = doc.root.get("toolchain") else { return Ok(None) };
     let table = entry.value.table().ok_or_else(|| Error { line: entry.line, msg: "write the compiler version under [toolchain]".into() })?;
@@ -206,11 +207,6 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, Error> {
     }).transpose();
     let effects = names("allow")?;
     let requires = names("requires")?.unwrap_or_default();
-    if let Some((required, at)) = toolchain(&doc)? {
-        if required != env!("CARGO_PKG_VERSION") {
-            return Err(Error { line: at, msg: format!("this project requires Krait {required}, running {}; use `krait toolchain exec` with the project's compiler installed", env!("CARGO_PKG_VERSION")) });
-        }
-    }
     let members = section("workspace")?.get("members").map(|e| {
         let invalid = || Error { line: e.line, msg: "`members` takes a nonempty array of relative paths to packages".into() };
         let Value::List(paths) = &e.value else { return Err(invalid()) };
@@ -288,9 +284,29 @@ fn dependency(entry: &Entry) -> Result<Dependency, Error> {
     Ok(Dependency { alias, package, from, line: entry.line })
 }
 
+fn read(path: &Path) -> Result<String, Error> {
+    crate::watch::read_to_string(path).map_err(|e| Error { line: 0, msg: format!("cannot read {}: {}", path.display(), e) })
+}
+
+/// The manifest of a package that is used. Which compiler its authors work with is no matter:
+/// whoever uses it may have another one.
 pub fn load(path: &Path) -> Result<Manifest, Error> {
-    let src = crate::watch::read_to_string(path).map_err(|e| Error { line: 0, msg: format!("cannot read {}: {}", path.display(), e) })?;
-    parse(&src, path)
+    parse(&read(path)?, path)
+}
+
+/// The manifest of the project that somebody works on, unless it asks for another compiler.
+pub fn load_own(path: &Path) -> Result<Manifest, Error> {
+    parse_own(&read(path)?, path)
+}
+
+pub fn parse_own(src: &str, path: &Path) -> Result<Manifest, Error> {
+    match toolchain(&toml::parse(src)?)? {
+        Some((wanted, line)) if wanted != env!("CARGO_PKG_VERSION") => Err(Error {
+            line,
+            msg: format!("this project requires Krait {wanted}, running {}; use `krait toolchain exec` with the project's compiler installed", env!("CARGO_PKG_VERSION")),
+        }),
+        _ => parse(src, path),
+    }
 }
 
 #[cfg(test)]

@@ -115,7 +115,9 @@ exact toolchain pin. If it matches the running compiler, Krait uses itself. For 
 versions set `KRAIT_TOOLCHAINS` to an absolute directory containing
 `VERSION/bin/krait` (or `krait.exe` on Windows). The launcher checks the executable's
 reported version before passing through the command and its arguments. Provision these
-compilers separately. Ordinary package commands diagnose an incompatible package pin.
+compilers separately. Other commands refuse to work on a project that asks for another
+version. The pin is for whoever works on the package: one that a dependency has does not
+count for its users.
 
 ## Package effects
 

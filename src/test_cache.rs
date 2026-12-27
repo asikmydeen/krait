@@ -125,6 +125,7 @@ pub fn records(file: &str, program: &Program, checked: &Checked, names: &[String
             identity.push_str(&format!(" {cc:?} {} {:?}", metadata.len(), metadata.modified().ok()?));
         }
         cache::private_dir(&dir).ok()?;
+        prune(&dir);
         Some((dir, identity))
     };
     let Some((dir, identity)) = prepare() else { return vec![None; names.len()] };
@@ -135,6 +136,16 @@ pub fn records(file: &str, program: &Program, checked: &Checked, names: &[String
         let key = sha256(format!("{identity} {closure}").as_bytes());
         dir.join(key).to_str().map(str::to_owned)
     }).collect()
+}
+
+/// A test has another record after each change above it, so the oldest go when there are many.
+fn prune(dir: &Path) {
+    const KEEP: usize = 4096;
+    let Ok(all) = std::fs::read_dir(dir) else { return };
+    let mut all: Vec<PathBuf> = all.flatten().map(|e| e.path()).collect();
+    if all.len() < 2 * KEEP { return; }
+    all.sort_by_cached_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+    all[..all.len() - KEEP].iter().for_each(|p| { let _ = std::fs::remove_file(p); });
 }
 
 pub fn hit(path: &str) -> bool {

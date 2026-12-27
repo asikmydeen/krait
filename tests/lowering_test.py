@@ -70,11 +70,22 @@ with tempfile.TemporaryDirectory() as work:
     additions = [o for o in claims if o.get("operation") == "add" and o["id"] in refs]
     assert additions
     add = next(m for m in MARK.finditer(before) if m[1] == additions[0]["id"])
-    code = re.match(r" (\(\(int64_t\).*? \+ \(int64_t\)\(.*?\)\))", before[add.end():])[1]
+    code = re.match(r" (\(int64_t\).*? \+ \(int64_t\)\(.*?\)\))", before[add.end():])[1]
     wrong = code.replace(" + ", " - ", 1)
-    digest = hashlib.sha256(wrong.encode()).hexdigest()
+    digest = hashlib.sha256(("(" + wrong).encode()).hexdigest()
     changed = before[:add.end()] + before[add.end():].replace(code, wrong, 1)
     refused("changed native operator with matching checksum", changed.replace(add[2], digest))
+    # As many terms as without the annotations, each of which is one more level in C.
+    long = tmp / "long.kr"
+    long.write_text("fn total(v: i64) -> i64 {\n    let a = v & 255;\n    " + " + ".join(["a"] * 340) + "\n}\nfn main() { println(total(arg_count())); }\n")
+    # The build puts lines at the top for a program that uses Python.
+    guest = tmp / "guest.kr"
+    guest.write_text("mod std;\nuse python::math;\nfn main() {\n    let a = [1, 2, 3];\n    let mut s = 0;\n    for i in 0..3 { s = (s + a[i]) % 100; }\n    println(s, math.sqrt(16.0) as f64);\n}\n")
+    has_python = subprocess.run(["python3-config", "--embed", "--ldflags"], capture_output=True).returncode == 0
+    for src in (long, guest) if has_python else (long,):
+        run(krait, "build", src, "--emit-c", c, "-o", app)
+        run(krait, "proofs", src, "-o", evidence)
+        assert verify(c, evidence) > 0, src
     for fixture in ("checked_arith", "buffer_room", "u64_full", "text_positions"):
         src = repo / "tests/pass" / (fixture + ".kr")
         run(krait, "build", src, "--emit-c", c, "-o", app)

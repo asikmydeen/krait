@@ -100,7 +100,7 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
     let mut identity = "null".to_string();
     if let Some(path) = package {
         let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let m = manifest::parse(&text, &path).map_err(|e| e.to_string())?;
+        let m = manifest::parse_own(&text, &path).map_err(|e| e.to_string())?;
         root = if start.is_dir() || start.file_name() == path.file_name() {
             m.entry_path()
         } else {

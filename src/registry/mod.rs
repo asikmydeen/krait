@@ -16,6 +16,7 @@ mod resolve;
 mod source;
 pub mod version;
 
+pub use git::is_url;
 pub use graph::installed;
 
 use crate::flags;

@@ -99,7 +99,9 @@ catch (e) { console.log('ERR', e.message); }
         assert mismatch in run(krait, 'schema', 'check', schema, candidate, status=1)
     out = app/'models.kr'
     previous = out.read_bytes()
-    candidate.write_text(original.replace('sku = "text"', 'fn = "text"'))
-    assert 'QuoteRequest.fn' in run(krait, 'schema', 'generate', candidate, '--out', out, status=1)
+    # `mro` is what every class of Python has, so a dataclass takes it for the default of the field.
+    for reserved in ('fn', 'mro'):
+        candidate.write_text(original.replace('sku = "text"', reserved + ' = "text"'))
+        assert f'QuoteRequest.{reserved}' in run(krait, 'schema', 'generate', candidate, '--out', out, status=1)
     assert out.read_bytes() == previous
 print('application schema round trips passed in Krait native, interpreter, Python, Node and Rust')

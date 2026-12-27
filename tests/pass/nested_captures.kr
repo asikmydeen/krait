@@ -1,0 +1,37 @@
+// Closures inside of closures that have values of the same types, in a program with tasks.
+mod std;
+use std::result::Result;
+use std::task::{Shared, attempt};
+
+fn twice(f: fn() -> String) -> String { format("{} {}", [f(), f()]) }
+
+fn main() {
+    let n = Shared::new(0);
+    let a = n.clone();
+    let t = async {
+        let b = a.clone();
+        let u = async { b.set(b.get() + 1); };
+        u.await;
+        a.set(a.get() + 1);
+    };
+    t.await;
+    println(n.get());
+
+    let word = str_from("outer");
+    println(twice(|| -> String {
+        let inner = format("{}/inner", [word]);
+        twice(|| -> String { inner })
+    }));
+
+    // The error leaves both of them, and each gives up what it has.
+    let zero = arg_count() - arg_count();
+    let other = str_from("other");
+    let failed = attempt(|| -> i64 {
+        let more = format("{} and more", [other]);
+        match attempt(|| -> i64 { println(more); more.len() / zero }) {
+            Result::Ok(x) => x,
+            Result::Err(e) => { println(str_contains(e, "division by zero")); other.len() / zero }
+        }
+    });
+    println(match failed { Result::Ok(_) => "went well", Result::Err(_) => "stopped" });
+}

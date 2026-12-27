@@ -1,0 +1,34 @@
+// A struct with a value of any type that has a trait.
+mod std;
+use std::vec::Vec;
+trait Speak { fn say(&self) -> i64; fn grow(&mut self); }
+struct Dog { n: i64 }
+struct Cat { name: String, lives: Vec<i64> }
+struct Hut { d: dyn Speak, label: String }
+struct Street { first: Hut, second: Hut }
+impl Speak for Dog { fn say(&self) -> i64 { self.n } fn grow(&mut self) { self.n += 1; } }
+impl Speak for Cat {
+    fn say(&self) -> i64 { self.name.len() + self.lives.len() }
+    fn grow(&mut self) { self.lives.push(self.lives.len()); str_push(self.name, "!"); }
+}
+fn cat(name: str) -> Cat { Cat { name: str_from(name), lives: Vec::new() } }
+fn hut(d: dyn Speak, label: str) -> Hut { Hut { d: d, label: str_from(label) } }
+fn heard(h: &Hut) -> i64 { h.d.say() }
+fn main() {
+    let h = Hut { d: Dog { n: 1 }, label: str_from("one") };
+    println(h.d.say(), h.label);
+    let mut s = Street { first: hut(cat("Mia"), "a"), second: hut(Dog { n: 7 }, "b") };
+    s.first.d.grow();
+    s.second.d.grow();
+    println(heard(&s.first), heard(&s.second), s.first.label);
+    s.first = hut(cat("Tom the cat"), "c");
+    s.second.d = cat("x");
+    println(heard(&s.first), heard(&s.second));
+    let mut all: Vec<dyn Speak> = Vec::new();
+    for i in 0..5 { if i % 2 == 0 { all.push(Dog { n: i }); } else { all.push(cat("odd")); } }
+    let mut sum = 0;
+    for i in 0..all.len() { sum += all[i].say(); }
+    println(all.len(), sum);
+    let moved = s.first;
+    println(moved.d.say(), moved.label);
+}

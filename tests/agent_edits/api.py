@@ -126,6 +126,31 @@ fn helper_value(x: i64) -> i64 ensures { result == x } { x }
     saved.write_text(json.dumps(legacy))
     assert run('api-diff', saved, a)['contracts_compared'] is False
     assert run('api-diff', saved, a, '--deny-breaking', status=1)['code'] == 'contract_coverage_unknown'
+    # A consumer gets values of types that the list leaves out, and uses what they have.
+    (a/'krait.toml').write_text(manifest+'exports = ["mk"]\n')
+    hidden = """struct Inner { deep: i64 }
+struct Hidden { a: i64, inner: Inner }
+struct Unused { x: i64 }
+trait Twice { fn twice(&self) -> i64; }
+impl Twice for Hidden { fn twice(&self) -> i64 { self.a + self.a } }
+impl Hidden { fn plain(&self) -> i64 { self.a } }
+fn mk() -> Hidden { Hidden { a: 1, inner: Inner { deep: 2 } } }
+"""
+    library.write_text(hidden)
+    use = 'mod meter; fn main() { let h = meter::mk(); println(h.a, h.inner.deep, h.plain(), h.twice()); }'
+    assert downstream(use, 'run').strip() == '1 2 1 2'
+    snap = run('api', a)
+    assert set(snap['symbols']) == {'fn mk', 'type Hidden', 'type Inner', 'trait Twice', 'impl Twice for Hidden',
+                                    'method Twice for Hidden::twice', 'method Hidden::plain'}, snap
+    saved.write_text(json.dumps(snap))
+    library.write_text(hidden.replace('Unused { x', 'Unused { y'))
+    assert run('api-diff', saved, a, '--deny-breaking')['changes'] == []
+    for old, new, symbol in [('deep', 'depth', 'type Inner'), ('fn plain(&self)', 'fn plain(&self, n: i64)', 'method Hidden::plain')]:
+        library.write_text(hidden.replace(old, new))
+        diff = run('api-diff', saved, a, '--deny-breaking', status=1)
+        assert diff['breaking'] and [c['symbol'] for c in diff['changes']] == [symbol], diff
+        downstream(use, 'check', status=1)
+    library.write_text(lib)
     (a/'krait.toml').write_text(manifest+'exports = ["typo"]\n')
     assert run('api', a, status=1)['code'] == 'check'
     (a/'krait.toml').write_text(manifest+'exports = []\n')

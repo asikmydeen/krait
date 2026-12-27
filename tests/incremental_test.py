@@ -48,7 +48,7 @@ fn identity<T>(x: T) -> T { x }
     reused, total = compare("cold", 0)
     assert reused == 0 and total >= 6
     assert compare("fresh process warm", 0) == (total, total)
-    index, = (cache / "krait-interface-reads-v1").iterdir()
+    index, = (cache / "krait-interface-reads-v2").iterdir()
     names = {line.split("\t")[0] for line in index.read_text().splitlines()[1:]}
     assert {"fn main", "fn value::identity", "fn value::first"} <= names
 

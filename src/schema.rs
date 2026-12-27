@@ -12,10 +12,11 @@ struct Schema {
 }
 
 fn name(s: &str, ty: bool) -> bool {
-    // Every spelling becomes a source identifier in Krait, Python and Rust. Reserve names the emitters import.
+    // Every spelling becomes a source identifier in Krait, Python and Rust. Reserve names the emitters import,
+    // and `mro`, which a dataclass takes for a default because every class of Python has it.
     const RESERVED: &str = "Self String Result Enum None True False TypeError ValueError Err Ok Some Option
         and as assert async await break class continue def del elif else except False finally for from global if import
-        in is lambda nonlocal not or pass raise return True try while with yield
+        in is lambda mro nonlocal not or pass raise return True try while with yield
         abstract become box crate do dyn enum extern final fn gen impl let loop macro match mod move mut override
         priv pub ref self static struct super trait type typeof union unsafe unsized use virtual where yield";
     let mut bytes = s.bytes();
@@ -82,7 +83,7 @@ fn generate(schema: &Schema, out: &Path) -> Result<(), String> {
         crate::analyze_inner(file, Some(&code), false).map_err(|errors| errors.into_iter()
             .map(|d| format!("{}:{}: {}", d.file, d.line, d.msg)).collect::<Vec<_>>().join("\n"))?;
     }
-    let tmp = out.with_extension(format!("{ext}.schema-tmp"));
+    let tmp = out.with_extension(format!("{ext}.{}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&tmp)
         .map_err(|e| format!("{}: {e}", tmp.display()))?;
     let result = (|| {

@@ -234,6 +234,17 @@ def package_entry():
         compare_revisions(root, args, edits)
 
 
+def nothing_to_watch():
+    """A mistake in the command ends it, as it does without `--watch`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for args, status, said in [(["nofile.kr"], 1, "cannot read nofile.kr"), ([], 2, "no krait.toml found")]:
+            r = subprocess.run([KRAIT, "check", *args, "--watch"], cwd=tmp, capture_output=True, text=True, timeout=10)
+            assert r.returncode == status and said in r.stderr, r
+        Path(tmp, "krait.toml").write_text('[toolchain]\nversion = "9999.0.0"\n')
+        r = subprocess.run([KRAIT, "check", "--watch"], cwd=tmp, capture_output=True, text=True, timeout=10)
+        assert r.returncode == 1 and "requires Krait 9999.0.0" in r.stderr, r
+
+
 def solver_changes():
     """Every revision discovers the solver and retries the current queries."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -257,6 +268,7 @@ def solver_changes():
 def main():
     content_edits()
     package_entry()
+    nothing_to_watch()
     if os.name == "posix":
         package_alias()
         solver_changes()

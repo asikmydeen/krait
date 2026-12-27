@@ -71,7 +71,7 @@ fn size(bytes: u64) -> String {
 /// Publishes the package that the working directory is in.
 pub fn run(registry: Option<&str>, dry_run: bool, offline: bool) -> Result<(), String> {
     let dir = here()?;
-    let m = manifest::load(&dir.join("krait.toml")).map_err(|e| e.to_string())?;
+    let m = manifest::load_own(&dir.join("krait.toml")).map_err(|e| e.to_string())?;
     let (name, version) = identity(&m)?;
     let at = location(m.registry.as_deref(), registry, &dir)?;
     if offline && !dry_run && matches!(at.place, Place::Git { .. }) {

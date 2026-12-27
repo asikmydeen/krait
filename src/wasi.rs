@@ -11,8 +11,11 @@ pub fn imports(program: &Program, line: &Line) -> Result<Vec<String>, String> {
     for flag in ["--native", "--lib", "--parallel", "--gpu", "--link", "--static"] {
         if line.has(flag) { return Err(format!("`{flag}` is unavailable for a WASI command")); }
     }
-    if program.foreign || !program.guests.is_empty() {
-        return Err("embedded native language runtimes are unavailable on wasm32-wasip1".into());
+    if let Some(why) = program.items.iter().find_map(|i| match i {
+        Item::Fn(f) if f.is_extern => crate::libc::on_wasm(f.c_symbol.as_ref().unwrap_or(&f.name)),
+        _ => None,
+    }) {
+        return Err(why);
     }
     let mut imports = Vec::new();
     for name in line.values("--wasm-imports").flat_map(|s| s.split(',')) {
@@ -30,6 +33,12 @@ pub fn imports(program: &Program, line: &Line) -> Result<Vec<String>, String> {
 }
 
 pub fn build(line: &Line, source: &str, output: &str, c: &str) -> Result<(), String> {
+    // What of the runtime is in the program. Objects of JavaScript need tasks as well.
+    let parts = [("krait_py_help", "Python"), ("krait_js_help", "JavaScript"), ("krait_rust_alloc", "Rust"), ("krait_exec", "`exec`"),
+        ("krait_loop_get", "a task or a connection"), ("pthread_create", "a thread")];
+    if let Some((_, what)) = parts.iter().find(|(part, _)| c.contains(part)) {
+        return Err(format!("the program uses {what}, which is not available on wasm32-wasip1"));
+    }
     let out = Path::new(output);
     let scratch = crate::Scratch::beside(out, "wasi")?;
     let input = scratch.0.join("app.c");
@@ -60,6 +69,9 @@ pub fn build(line: &Line, source: &str, output: &str, c: &str) -> Result<(), Str
     if line.has("--lto") { cmd.arg("-flto"); }
     if line.has("--no-check") { cmd.arg("-fwrapv"); }
     cmd.arg(&input).args(["-D_WASI_EMULATED_GETPID", "-lwasi-emulated-getpid", "-lm"]);
+    // As much as the first thread has elsewhere, instead of 64 KB. It comes before the data, so
+    // that a program that needs more stops and does not write into them.
+    cmd.args(["-Wl,-z,stack-size=8388608", "-Wl,--stack-first"]);
     cmd.args(line.value("--cc-flags").unwrap_or("").split_whitespace());
     let result = cmd.arg("-o").arg(&module).output().map_err(|e| format!("cannot run {}: {e}; set WASI_SDK_PATH to a WASI SDK installation", cc.display()))?;
     if !result.status.success() {

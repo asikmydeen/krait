@@ -623,7 +623,8 @@ and add a test in `tests/pass/` with its `.out`.
 
 1. Edit the relevant file in `std/` (e.g. `std/vec.kr`) - it is ordinary Krait code -
    and build the compiler again. A new module also needs `mod name;` in `std/mod.kr` and
-   a line in `STD` in `src/loader.rs`.
+   a line in `STD` in `src/loader.rs`. If no other module of `std` uses it, its name goes into
+   `ON_DEMAND` there: then only programs with that name in them load it.
 2. Add an example or a `tests/pass/*.kr` program using it, and record its output:
    `./target/release/krait run --interp tests/pass/my_test.kr > tests/pass/my_test.out 2>&1`.
    A generic function that nothing calls is not even checked.

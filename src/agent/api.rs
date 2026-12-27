@@ -151,13 +151,14 @@ fn collect(root: &Path, api: &mut Api) -> Result<()> {
     let package = &graph.packages[0];
     let exports = package.exports.as_ref().filter(|_| loader::library(&package.dir, &package.name)
         .and_then(|p| p.canonicalize().ok()).as_deref() == Some(root));
-    let exposed = |name: &str| exports.is_none_or(|names| names.contains(name.strip_prefix("self::").unwrap_or(name)));
     let libraries = loader::std_files();
     let own: Vec<_> = module_files().iter().enumerate().map(|(i, p)| {
         let path = PathBuf::from(p);
         !libraries[i] && program.file_packages.get(&(i as u32)) == Some(&0) && path.canonicalize().is_ok_and(|p| p.starts_with(dir))
     }).collect();
     let local = |span: Span| span.file == 0 || own.get(span.file as usize) == Some(&true);
+    let shown = exports.map(|names| reached(&program, names, &local));
+    let exposed = |name: &str| shown.as_ref().is_none_or(|names| names.contains(name));
     for item in program.items {
         match item {
             Item::Fn(f) if local(f.span) && exposed(&f.name) && (exports.is_some() || f.name != "main" && public_fn(&f.name)) => {
@@ -209,6 +210,61 @@ fn collect(root: &Path, api: &mut Api) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The declarations that an export list leads to. Who uses the package gets values of types that
+/// the list leaves out too, and with them their fields, variants and methods.
+fn reached(program: &Program, exports: &BTreeSet<String>, local: &dyn Fn(Span) -> bool) -> BTreeSet<String> {
+    fn names(ty: &Type, out: &mut BTreeSet<String>) {
+        match ty {
+            Type::Named(n) | Type::Dyn(n) => { out.insert(n.clone()); }
+            Type::App(n, args) => { out.insert(n.clone()); args.iter().for_each(|t| names(t, out)); }
+            Type::Tuple(ts) => ts.iter().for_each(|t| names(t, out)),
+            Type::Array(t, _) | Type::Ref(t, _) => names(t, out),
+            Type::Fn(ts, ret) => { ts.iter().for_each(|t| names(t, out)); names(ret, out); }
+            _ => {}
+        }
+    }
+    fn function(f: &FnDecl, out: &mut BTreeSet<String>) {
+        out.extend(f.type_params.iter().flat_map(|(_, bounds)| bounds.iter().cloned()));
+        f.params.iter().for_each(|(_, t)| names(t, out));
+        names(&f.ret, out);
+    }
+    // A name that something else has at the top is `self::name`.
+    let listed = |name: &&String| exports.contains(name.strip_prefix("self::").unwrap_or(name));
+    let mut shown: BTreeSet<String> = program.items.iter().filter_map(|item| match item {
+        Item::Fn(f) => Some(&f.name),
+        Item::Const(c) => Some(&c.name),
+        Item::Struct(s) => Some(&s.name),
+        Item::Enum(e) => Some(&e.name),
+        Item::Trait(t) => Some(&t.name),
+        _ => None,
+    }).filter(listed).cloned().collect();
+    loop {
+        let before = shown.len();
+        for item in &program.items {
+            match item {
+                Item::Fn(f) if local(f.span) && shown.contains(&f.name) => function(f, &mut shown),
+                Item::Const(c) if local(c.span) && shown.contains(&c.name) => names(&c.ty, &mut shown),
+                Item::Struct(s) if local(s.span) && shown.contains(&s.name) => {
+                    s.defaults.iter().chain(s.fields.iter().map(|(_, t)| t)).for_each(|t| names(t, &mut shown));
+                }
+                Item::Enum(e) if local(e.span) && shown.contains(&e.name) => {
+                    e.defaults.iter().chain(e.variants.iter().flat_map(|(_, ts)| ts)).for_each(|t| names(t, &mut shown));
+                }
+                Item::Trait(t) if local(t.span) && shown.contains(&t.name) => for m in &t.methods {
+                    m.params.iter().for_each(|(_, t)| names(t, &mut shown));
+                    names(&m.ret, &mut shown);
+                },
+                Item::Impl { trait_name, ty: Type::Named(n) | Type::App(n, _), methods, span, .. } if local(*span) && shown.contains(n) => {
+                    shown.extend(trait_name.clone());
+                    methods.iter().filter(|f| public_fn(&f.name)).for_each(|f| function(f, &mut shown));
+                }
+                _ => {}
+            }
+        }
+        if shown.len() == before { return shown; }
+    }
 }
 
 /// Each clause carries its readable condition and the identity of the complete resolved expression.

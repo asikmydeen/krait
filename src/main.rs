@@ -241,7 +241,7 @@ fn main() -> ExitCode {
     let starts_program = matches!(cmd, "run" | "test");
     let here = || manifest::find(std::path::Path::new("."));
     let has_no_file = line.files.is_empty() || starts_program && line.before_dashes == Some(0);
-    let package = match has_no_file.then(here).flatten().map(|p| manifest::load(&p)) {
+    let package = match has_no_file.then(here).flatten().map(|p| manifest::load_own(&p)) {
         Some(Err(e)) => {
             eprintln!("error: {}", e);
             return ExitCode::from(1);
@@ -661,6 +661,7 @@ fn main() -> ExitCode {
                 run: None,
                 tests: None,
                 test_records: Vec::new(),
+                wasm: wasi,
                 wasm_imports,
                 guard_ids: (emit_c_path.is_some() && !no_check).then(|| evidence::lowering_ids(&program, &checked)),
                 gpu: line.value("--gpu").map_or(Vec::new(), |v| v.split(',').map(|n| n.trim().to_string()).collect()),
@@ -780,7 +781,7 @@ fn main() -> ExitCode {
                         }
                     }
                     other => {
-                        eprintln!("error: unsupported target `{}` (known: aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl)", other);
+                        eprintln!("error: unsupported target `{}` (known: aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl, wasm32-wasip1)", other);
                         return ExitCode::from(1);
                     }
                 }
@@ -1222,8 +1223,8 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
     if phase == "codegen" && msg.contains('\n') {
         return "E_CODEGEN";
     }
-    // The manifest is right, and a package is missing.
-    if phase == "load" && msg.ends_with("; run `krait install`") {
+    // The manifest is right, and a package or the compiler for it is missing.
+    if phase == "load" && (msg.ends_with("; run `krait install`") || msg.starts_with("this project requires Krait ")) {
         return "E_LOAD";
     }
     if msg.starts_with("use of moved value") {
@@ -1258,7 +1259,7 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
     if msg.starts_with("cannot mutate") || msg.starts_with("cannot assign to") {
         return "E_IMMUTABLE";
     }
-    if msg.starts_with("effect not allowed") {
+    if msg.starts_with("effect not allowed") || msg.starts_with("package ` requires service `") {
         return "E_EFFECT";
     }
     if msg.contains("borrow") {
@@ -1273,6 +1274,7 @@ pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
         || msg.starts_with("unknown enum")
         || msg.starts_with("unknown trait")
         || msg.starts_with("unknown extern")
+        || msg.starts_with("unknown package export")
     {
         return "E_UNKNOWN_NAME";
     }
@@ -1678,7 +1680,7 @@ fn check_entry(file: Option<&str>) -> Result<String, ExitCode> {
         eprintln!("error: no input file and no krait.toml found\n\n{}", USAGE);
         return Err(ExitCode::from(2));
     };
-    manifest::load(&path).map(|m| m.entry_path().display().to_string()).map_err(|e| {
+    manifest::load_own(&path).map(|m| m.entry_path().display().to_string()).map_err(|e| {
         eprintln!("error: {}", e);
         ExitCode::FAILURE
     })
@@ -1698,11 +1700,17 @@ fn watch_check(explicit: Option<&str>, json: bool, need_main: bool, policies: &P
                 let path = std::path::Path::new(&file);
                 watch::note(path);
                 let ok = match (!json).then(|| watch::read_to_string(path)) {
-                    Some(Err(e)) => { eprintln!("error: cannot read {}: {}", file, e); false }
+                    Some(Err(e)) => {
+                        eprintln!("error: cannot read {}: {}", file, e);
+                        // A file that was never there is a mistake in the command.
+                        if checks == 0 { return ExitCode::FAILURE; }
+                        false
+                    }
                     _ => check_once(&file, json, need_main, policies, &mut timings),
                 };
                 (file, if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
             }
+            Err(code) if checks == 0 => return code,
             Err(code) => (String::from("krait.toml"), code),
         };
         drop(timings);

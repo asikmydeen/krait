@@ -24,6 +24,7 @@ static int64_t krait_exec_status(krait_str cmd) {
     KRAIT_WAITS();
     int rc = system(p);
     krait_free(p);
-    if (rc == -1) return -1;
+    /* A signal ended it, which is no status. */
+    if (rc == -1 || !WIFEXITED(rc)) return -1;
     return (int64_t)WEXITSTATUS(rc);
 }

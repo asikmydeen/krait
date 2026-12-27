@@ -39,6 +39,8 @@ pub struct COptions {
     pub test_records: Vec<Option<String>>,
     /// Functions whose calls may run on the GPU.
     pub gpu: Vec<String>,
+    /// For WebAssembly, whose addresses have 32 bits.
+    pub wasm: bool,
     /// Selected scalar C declarations that must be imports from the WebAssembly host.
     pub wasm_imports: Vec<String>,
     pub guard_ids: Option<HashMap<(usize, &'static str), String>>,
@@ -57,6 +59,7 @@ impl Default for COptions {
             tests: None,
             test_records: Vec::new(),
             gpu: Vec::new(),
+            wasm: false,
             wasm_imports: Vec::new(),
             guard_ids: None,
         }
@@ -110,7 +113,7 @@ impl TypeRegistry {
     fn deps_of(&mut self, t: &Type) -> Vec<String> {
         match t {
             Type::Ref(..) => Vec::new(),
-            Type::Array(..) | Type::Fn(..) => vec![self.ctype(t)],
+            Type::Array(..) | Type::Fn(..) | Type::Dyn(_) => vec![self.ctype(t)],
             Type::Named(n) => vec![format!("krait_s_{}", mangle(n))],
             Type::Tuple(items) => {
                 let mut deps = Vec::new();
@@ -562,6 +565,14 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         return Err("a library cannot have tasks: `async` and connections need the thread for themselves; leave them to a program".to_string());
     }
 
+    // A field can be a `dyn`, which has room for each of these.
+    for (ty, tr) in &checked.type_traits {
+        gen.reg.dyn_impls.entry(tr.clone()).or_default().push(ty.clone());
+    }
+    for v in gen.reg.dyn_impls.values_mut() {
+        v.sort();
+    }
+
     // Enums become a tag enum plus a struct holding a union of payloads.
     for item in &program.items {
         if let Item::Enum(en) = item {
@@ -627,12 +638,6 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     }
 
     gen.main_ret = checked.main_ret.clone();
-    for (ty, tr) in &checked.type_traits {
-        gen.reg.dyn_impls.entry(tr.clone()).or_default().push(ty.clone());
-    }
-    for v in gen.reg.dyn_impls.values_mut() {
-        v.sort();
-    }
     gen.dyn_impls = gen.reg.dyn_impls.clone();
     gen.forked = gen.families(program);
     let mut on_gpu = None;
@@ -758,9 +763,11 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
                 if let Some(offsets) = counts.get_mut(key) { offsets.push(at); }
             }
         }
+        // Counted back from here, because the build may still put lines at the top.
+        let end = out.len() + 1;
         out.push_str("\n/* krait lowering inventory v1\n");
         for (key, offsets) in counts {
-            for at in offsets { let _ = writeln!(out, "{key} {at}"); }
+            for at in offsets { let _ = writeln!(out, "{key} {}", end - at); }
         }
         out.push_str("*/\n");
     }
@@ -790,6 +797,33 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         }
     }
     Ok(out)
+}
+
+/// Whether one pair of parentheses is around all of a C expression.
+fn in_parentheses(c: &str) -> bool {
+    let b = c.as_bytes();
+    let (mut i, mut depth) = (0, 0usize);
+    while i < b.len() {
+        match b[i] {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 { return i + 1 == b.len(); }
+            }
+            quote @ (b'\'' | b'"') => {
+                i += 1;
+                while i < b.len() && b[i] != quote { i += if b[i] == b'\\' { 2 } else { 1 }; }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => match c[i + 2..].find("*/") {
+                Some(n) => i += n + 3,
+                None => return false,
+            },
+            _ => {}
+        }
+        if depth == 0 { return false; }
+        i += 1;
+    }
+    false
 }
 
 /// Block comments in generated C, skipping literals, escapes and line comments.
@@ -1016,9 +1050,17 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
          \x20   h->rc = 1;\n\
          \x20   return (void*)(h + 1);\n\
          }\n\
-         static void* krait_hdr_alloc(int64_t bytes) { return krait_hdr_new((krait_hdr*)krait_malloc(sizeof(krait_hdr) + (size_t)bytes)); }\n\
+         /* The size of a block with `bytes` in it. With addresses of 32 bits that can be more than\n\
+         \x20  there is, and a size that lost its upper half would make a block that is too small. */\n\
+         static inline size_t krait_block_size(int64_t bytes) {\n\
+         #if SIZE_MAX < INT64_MAX\n\
+         \x20   if (bytes > (int64_t)(SIZE_MAX - sizeof(krait_hdr))) krait_no_memory();\n\
+         #endif\n\
+         \x20   return sizeof(krait_hdr) + (size_t)bytes;\n\
+         }\n\
+         static void* krait_hdr_alloc(int64_t bytes) { return krait_hdr_new((krait_hdr*)krait_malloc(krait_block_size(bytes))); }\n\
          /* Pages that nobody writes to are never touched. */\n\
-         static void* krait_hdr_zeros(int64_t bytes) { return krait_hdr_new((krait_hdr*)krait_calloc(sizeof(krait_hdr) + (size_t)bytes)); }\n\
+         static void* krait_hdr_zeros(int64_t bytes) { return krait_hdr_new((krait_hdr*)krait_calloc(krait_block_size(bytes))); }\n\
          /* The same for the `n` bytes at `p`, which are in a block that is nobody else's. */\n\
          static void krait_zero(char* p, size_t n) {\n\
          #if !defined(KRAIT_CHECK_MEMORY) && (defined(MADV_ZERO) || defined(__linux__))\n\
@@ -1130,6 +1172,9 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
          \x20   return n;\n\
          }\n\n",
     );
+    if opts.wasm {
+        s.push_str("/* A size for a function of C: one that its 32 bits cannot say is more than there is memory. */\nstatic inline void krait_c_size(int64_t n) { if (n < INT32_MIN || n > (int64_t)SIZE_MAX) krait_no_memory(); }\n");
+    }
     s.push_str(STACK_GUARD);
     if opts.bounds_checks {
         s.push_str(
@@ -1342,7 +1387,7 @@ static inline int64_t krait_string_own(const char* ptr) {
 }
 static inline krait_string krait_string_alloc(int64_t n) {
     int64_t cap = krait_string_cap(n);
-    return (krait_string){ krait_string_block(krait_malloc(sizeof(krait_hdr) + (size_t)cap), cap), 0 };
+    return (krait_string){ krait_string_block(krait_malloc(krait_block_size(cap)), cap), 0 };
 }
 static krait_string krait_string_clone(krait_string s) { krait_hdr_clone(s.ptr); return s; }
 static void krait_string_drop(krait_string s) {
@@ -1359,7 +1404,7 @@ static krait_string krait_string_from(const char* p, int64_t n) {
 /* A text of `len` bytes in a block with room for `cap`, which is its own. */
 static char* krait_string_moved(char* ptr, int64_t len, int64_t cap) {
     krait_hdr* h = ptr ? (krait_hdr*)(void*)ptr - 1 : NULL;
-    size_t size = sizeof *h + (size_t)(cap = krait_string_cap(cap));
+    size_t size = krait_block_size(cap = krait_string_cap(cap));
     /* A large block can grow without a copy, and without room for both. */
     if (h && !KRAIT_RC_SHARED(h)) return krait_string_block(krait_grown(h, sizeof *h + (size_t)len, size), cap);
     char* to = krait_string_block(krait_malloc(size), cap);
@@ -2984,7 +3029,7 @@ impl<'a> CGen<'a> {
                 let _ = writeln!(self.protos, "extern {ret} {name}({params}) __attribute__((import_module(\"krait_host\"), import_name(\"{symbol}\")));");
                 return Ok(());
             }
-            let decl = crate::libc::wrapper(f, symbol, name, &ret, &params)
+            let decl = crate::libc::wrapper(f, symbol, name, &ret, &params, self.opts.wasm)
                 .unwrap_or_else(|| format!("extern {} {}({}) KRAIT_SYMBOL(\"{}\");", ret, name, params, symbol));
             let _ = writeln!(self.protos, "{}", decl);
             return Ok(());
@@ -3993,7 +4038,9 @@ impl<'a> CGen<'a> {
         if let Some(id) = self.opts.guard_ids.as_ref().and_then(|ids| ids.get(&(ptr, kind))) {
             let hash = crate::lock::sha256(c.as_bytes());
             self.guard_shapes.borrow_mut().insert((id.clone(), hash.clone()));
-            format!("(/* krait elided {id} {hash} */ {c})")
+            // C compilers do not take any number of parentheses, so those that are there will do.
+            let inside = c.strip_prefix('(').filter(|_| in_parentheses(&c));
+            format!("(/* krait elided {id} {hash} */ {}", inside.map_or_else(|| format!("{c})"), str::to_string))
         } else { c }
     }
 
@@ -5169,7 +5216,7 @@ impl<'a> CGen<'a> {
         }
         let buffer_drop = self.drop_fn(&Type::App("Buffer".to_string(), vec![elem.clone()])).unwrap_or(None).unwrap_or_default();
         let _ = writeln!(code, "        {}(&({bt}){{ b.data, b.len }});", buffer_drop);
-        code.push_str("    } else {\n        h = (krait_hdr*)krait_grown(h, sizeof *h + (size_t)(b.len * size), sizeof *h + (size_t)(n * size));\n        if (!h) krait_no_memory();\n        to.data = (void*)(h + 1);\n    }\n");
+        code.push_str("    } else {\n        h = (krait_hdr*)krait_grown(h, sizeof *h + (size_t)(b.len * size), krait_block_size(n * size));\n        if (!h) krait_no_memory();\n        to.data = (void*)(h + 1);\n    }\n");
         code.push_str("    krait_zero((char*)(to.data + b.len), (size_t)((n - b.len) * size));\n    return to;\n}\n");
         let _ = writeln!(code, "static {bt} krait_buf_grown_with_{m}({bt} b, int64_t n, {ec} x) {{\n    {bt} to = krait_buf_grown_{m}(b, n);");
         match (&clone, &drop) {
@@ -6061,6 +6108,8 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                     let cleanup = if callback {
                         format!("krait_task_unshare_callback((({}*)slot)->env)", self.reg.ctype(t))
                     } else { format!("{drop}(slot)") };
+                    // A closure inside of this one comes before it in C, and may need the same.
+                    writeln!(self.protos, "static void {release}(void* slot);").unwrap();
                     writeln!(pre, "static void {release}(void* slot) {{ {cleanup}; }}").unwrap();
                 }
                 writeln!(body, "    krait_capture guard_{n}; krait_task_guard_capture(&guard_{n}, &v_{n}, {release});").unwrap();

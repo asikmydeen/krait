@@ -4,4 +4,6 @@ fn main() {
     print(out);
     println(exec_status("exit 3"));
     println(exec_status("true"));
+    // A signal is no status, and 0 would mean that all went well.
+    println(exec_status("kill -9 $$"));
 }
