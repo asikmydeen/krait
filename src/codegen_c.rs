@@ -39,6 +39,7 @@ pub struct COptions {
     pub test_records: Vec<Option<String>>,
     /// Functions whose calls may run on the GPU.
     pub gpu: Vec<String>,
+    pub guard_ids: Option<HashMap<(usize, &'static str), String>>,
 }
 
 impl Default for COptions {
@@ -54,6 +55,7 @@ impl Default for COptions {
             tests: None,
             test_records: Vec::new(),
             gpu: Vec::new(),
+            guard_ids: None,
         }
     }
 }
@@ -273,6 +275,7 @@ impl TypeRegistry {
 pub struct CGen<'a> {
     checked: &'a Checked,
     opts: COptions,
+    guard_shapes: std::cell::RefCell<std::collections::BTreeSet<(String, String)>>,
     reg: TypeRegistry,
     protos: String,
     bodies: String,
@@ -444,6 +447,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     let mut gen = CGen {
         checked,
         opts,
+        guard_shapes: Default::default(),
         reg: TypeRegistry::default(),
         protos: String::new(),
         bodies: String::new(),
@@ -736,6 +740,24 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push_str(&g.wrappers);
     }
     out.push_str(&gen.bodies);
+    if gen.opts.guard_ids.is_some() {
+        // Code may be generated speculatively or copied into multiple expressions. Locate the
+        // markers in the completed translation, including nested and repeated operations.
+        let mut counts = std::collections::BTreeMap::new();
+        for (id, hash) in gen.guard_shapes.borrow().iter() {
+            counts.insert(format!("{id} {hash}"), Vec::new());
+        }
+        for (at, comment) in guard_comments(&out) {
+            if let Some(key) = comment.strip_prefix("/* krait elided ").and_then(|s| s.strip_suffix(" */")) {
+                if let Some(offsets) = counts.get_mut(key) { offsets.push(at); }
+            }
+        }
+        out.push_str("\n/* krait lowering inventory v1\n");
+        for (key, offsets) in counts {
+            for at in offsets { let _ = writeln!(out, "{key} {at}"); }
+        }
+        out.push_str("*/\n");
+    }
     if let Some(exports) = &gen.opts.library {
         out.push_str(exports);
     }
@@ -762,6 +784,35 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         }
     }
     Ok(out)
+}
+
+/// Block comments in generated C, skipping literals, escapes and line comments.
+fn guard_comments(source: &str) -> impl Iterator<Item = (usize, &str)> {
+    let b = source.as_bytes();
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        while i < b.len() {
+            let start = i;
+            i += 1;
+            match b[start] {
+                quote @ (b'\'' | b'"') => {
+                    while i < b.len() {
+                        let ch = b[i]; i += 1;
+                        if ch == b'\\' && i < b.len() { i += 1; } else if ch == quote { break; }
+                    }
+                }
+                b'/' if b.get(i) == Some(&b'/') => { i += 1; while i < b.len() && b[i] != b'\n' { i += 1; } }
+                b'/' if b.get(i) == Some(&b'*') => {
+                    i += 1;
+                    while i + 1 < b.len() && (b[i], b[i + 1]) != (b'*', b'/') { i += 1; }
+                    i = (i + 2).min(b.len());
+                    return Some((start, &source[start..i]));
+                }
+                _ => {}
+            }
+        }
+        None
+    })
 }
 
 /// The other half of a program that uses JavaScript, up to the `#else`: see
@@ -3670,7 +3721,7 @@ impl<'a> CGen<'a> {
                 let base_code = self.lvalue(base)?;
                 let mut it = self.expr(idx, Some(&Type::I64))?;
                 if self.checked.proved_bounds.contains(&(e as *const Expr as usize)) {
-                    return Ok(format!("({}).data[(int64_t)({})]", base_code, it));
+                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("({}).data[(int64_t)({})]", base_code, it)));
                 }
                 if self.type_of(idx) == Type::U64 {
                     it = format!("krait_index_u({}, \"{}\", {})", it, self.cur_fn, e.span.code());
@@ -3949,6 +4000,15 @@ impl<'a> CGen<'a> {
             }
             _ => self.order(&e.children()),
         }
+    }
+
+    /// Include the evidence identity at the C operation that used it, if requested.
+    fn elided(&self, ptr: usize, kind: &'static str, c: String) -> String {
+        if let Some(id) = self.opts.guard_ids.as_ref().and_then(|ids| ids.get(&(ptr, kind))) {
+            let hash = crate::lock::sha256(c.as_bytes());
+            self.guard_shapes.borrow_mut().insert((id.clone(), hash.clone()));
+            format!("(/* krait elided {id} {hash} */ {c})")
+        } else { c }
     }
 
     /// Lowers `e` to a C expression.
@@ -4266,7 +4326,7 @@ impl<'a> CGen<'a> {
             ExprKind::Check(inner, ty) => {
                 let c = self.expr(inner, Some(ty))?;
                 if self.checked.proved_arith.contains(&(e as *const Expr as usize)) {
-                    c
+                    self.elided(e as *const Expr as usize, "arithmetic", c)
                 } else {
                     self.fit(c, ty, e.span)
                 }
@@ -4357,7 +4417,7 @@ impl<'a> CGen<'a> {
         let rc = self.expr(r, Some(&Type::U64))?;
         let text = crate::check::op_text(op);
         if matches!(op, BinOp::Shl | BinOp::Shr) {
-            let n = self.shift_amount(rc, r, proved(self, inner), e.span);
+            let n = self.shift_amount(rc, r, proved(self, inner), inner as *const Expr as usize, e.span);
             return Ok(format!("((uint64_t)({}) {} {})", lc, text, n));
         }
         if matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor) {
@@ -4368,8 +4428,9 @@ impl<'a> CGen<'a> {
             return Ok(format!("krait_mix_u({}, '{}', {}, {})", self.widened(lc, l), text, self.widened(rc, r), at));
         }
         let divides = matches!(op, BinOp::Div | BinOp::Rem);
-        if proved(self, if divides { inner } else { e }) {
-            return Ok(format!("((uint64_t)({}) {} (uint64_t)({}))", lc, text, rc));
+        let guard = if divides { inner } else { e };
+        if proved(self, guard) {
+            return Ok(self.elided(guard as *const Expr as usize, "arithmetic", format!("((uint64_t)({}) {} (uint64_t)({}))", lc, text, rc)));
         }
         let name = match op {
             BinOp::Add => "add",
@@ -4395,9 +4456,9 @@ impl<'a> CGen<'a> {
         format!("(krait_wide)({})({})", ty, code)
     }
 
-    fn shift_amount(&self, code: String, e: &Expr, proved: bool, span: Span) -> String {
+    fn shift_amount(&self, code: String, e: &Expr, proved: bool, ptr: usize, span: Span) -> String {
         if proved {
-            return format!("(int64_t)({})", code);
+            return self.elided(ptr, "arithmetic", format!("(int64_t)({})", code));
         }
         let of = if self.type_of(e) == Type::U64 { "_u" } else { "" };
         format!("krait_shift{}({}, \"{}\", {})", of, code, self.cur_fn, span.code())
@@ -4477,7 +4538,7 @@ impl<'a> CGen<'a> {
             _ if op.is_bitwise() => {
                 let lc = self.expr(l, Some(&Type::I64))?;
                 let rc = self.expr(r, Some(&Type::I64))?;
-                let checked = |rc: String| self.shift_amount(rc, r, self.checked.proved_arith.contains(&ptr), span);
+                let checked = |rc: String| self.shift_amount(rc, r, self.checked.proved_arith.contains(&ptr), ptr, span);
                 Ok(match op {
                     BinOp::Shl => format!("((int64_t)((uint64_t)({}) << {}))", lc, checked(rc)),
                     BinOp::Shr => format!("((int64_t)({}) >> {})", lc, checked(rc)),
@@ -4513,7 +4574,7 @@ impl<'a> CGen<'a> {
                         };
                         let lc = self.expr(l, Some(&Type::I64))?;
                         let rc = self.expr(r, Some(&Type::I64))?;
-                        return Ok(format!("((int64_t)({}) {} (int64_t)({}))", lc, sym, rc));
+                        return Ok(self.elided(ptr, "arithmetic", format!("((int64_t)({}) {} (int64_t)({}))", lc, sym, rc)));
                     }
                     let operand_ty = Type::I64;
                     let lc = self.expr(l, Some(&operand_ty))?;
@@ -4627,7 +4688,7 @@ impl<'a> CGen<'a> {
                 }
                 let seed = self.owned_expr(&args[1], &elem)?;
                 let m = self.buffer_helpers(&elem);
-                let n = if inside { n } else { format!("krait_room({}, \"{}\", {})", n, self.cur_fn, span.code()) };
+                let n = if inside { self.elided(e as *const Expr as usize, "bounds", n) } else { format!("krait_room({}, \"{}\", {})", n, self.cur_fn, span.code()) };
                 Ok(format!("krait_buf_filled_{}({}, {})", m, n, seed))
             }
             "buffer_grow" => {
@@ -4658,7 +4719,7 @@ impl<'a> CGen<'a> {
                 let code = self.kept_buffer(&args[0], &elem, code)?;
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 if inside {
-                    return Ok(format!("krait_buf_read_{}({}, {})", m, code, i));
+                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("krait_buf_read_{}({}, {})", m, code, i)));
                 }
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_buf_get_{}({}, {}, \"{}\", {})", m, code, i, f, span.code()))
@@ -4675,7 +4736,7 @@ impl<'a> CGen<'a> {
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 let v = self.owned_expr(&args[2], &elem)?;
                 if inside {
-                    return Ok(format!("krait_buf_write_{}((void*)&{}, {}, {})", m, place, i, v));
+                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("krait_buf_write_{}((void*)&{}, {}, {})", m, place, i, v)));
                 }
                 let f = self.cur_fn.clone();
                 Ok(format!("krait_buf_set_{}((void*)&{}, {}, {}, \"{}\", {})", m, place, i, v, f, span.code()))
@@ -4816,7 +4877,7 @@ impl<'a> CGen<'a> {
                 let a = self.read_text(args, 0)?;
                 let i = self.expr(&args[1], Some(&Type::I64))?;
                 if inside {
-                    return Ok(format!("krait_str_read({}, {})", a, i));
+                    return Ok(self.elided(e as *const Expr as usize, "bounds", format!("krait_str_read({}, {})", a, i)));
                 }
                 Ok(format!("krait_str_byte({}, {}, \"{}\", {})", a, i, self.cur_fn, span.code()))
             }

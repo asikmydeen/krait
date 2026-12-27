@@ -533,6 +533,44 @@ fn declarations(program: &Program) -> HashMap<String, &FnDecl> {
     all.collect()
 }
 
+fn operation(e: &crate::ast::Expr) -> Option<&'static str> {
+    use crate::ast::{BinOp, ExprKind};
+    match &e.kind {
+        ExprKind::Index(..) => Some("index"),
+        ExprKind::Call(name, _) => match name.as_str() {
+            "buffer_get" => Some("buffer_get"), "buffer_set" => Some("buffer_set"),
+            "buffer_filled" => Some("buffer_filled"), "str_byte" => Some("str_byte"), _ => None,
+        },
+        ExprKind::Check(inner, crate::ast::Type::U64) if matches!(&inner.kind, ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, ..)) => operation(inner),
+        ExprKind::Check(..) => Some("fit"),
+        ExprKind::Binary(op, ..) => match op {
+            BinOp::Add => Some("add"), BinOp::Sub => Some("sub"), BinOp::Mul => Some("mul"),
+            BinOp::Div => Some("div"), BinOp::Rem => Some("rem"), BinOp::Shl | BinOp::Shr => Some("shift"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Stable names for inspection of the checks elided from emitted C. These names never
+/// decide whether to elide a check. Only the kernel's facts on the final tree do that.
+pub fn lowering_ids(program: &Program, checked: &Checked) -> HashMap<(usize, &'static str), String> {
+    let fns = declarations(program);
+    let logic = crate::logic::logic(&fns, &checked.structs, &checked.enums);
+    let mut guards = HashMap::new();
+    for f in functions(program) {
+        let Some(analysis) = checked.analysis.get(&f.name) else { continue };
+        let mut finder = Finder { guesses: analysis.1.clone() };
+        let Some((list, _)) = again(f, &fns, checked, &logic, &mut finder) else { continue };
+        for (o, id) in list.iter().zip(ids(&f.name, &list)) {
+            if matches!(o.kind, crate::proof::Kind::Bounds | crate::proof::Kind::Arithmetic) && o.proved {
+                guards.insert((o.place.0, o.kind.name()), id);
+            }
+        }
+    }
+    guards
+}
+
 /// Every obligation of the program with its evidence, and all answers the checker
 /// needs to go through it again.
 pub fn collect(program: &Program, checked: &Checked, root: &str) -> Json {
@@ -555,6 +593,9 @@ pub fn collect(program: &Program, checked: &Checked, root: &str) -> Json {
         let obligations = list.iter().zip(ids).map(|(o, id)| {
             let mut fields = vec![("id", Json::Str(id)), ("kind", Json::str(o.kind.name()))];
             fields.extend(o.callee.map(|c| ("callee", Json::str(c))));
+            if matches!(o.kind, crate::proof::Kind::Bounds | crate::proof::Kind::Arithmetic) {
+                if let Some(op) = operation(o.at) { fields.push(("operation", Json::str(op))); }
+            }
             fields.push(("text", Json::Str(crate::check::claim_source(o.at))));
             fields.extend(write_place(o.span, root));
             fields.push(("status", Json::str(if o.proved { "proved" } else { "unproved" })));

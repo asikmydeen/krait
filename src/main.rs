@@ -639,6 +639,7 @@ fn main() -> ExitCode {
                 run: None,
                 tests: None,
                 test_records: Vec::new(),
+                guard_ids: (emit_c_path.is_some() && !no_check).then(|| evidence::lowering_ids(&program, &checked)),
                 gpu: line.value("--gpu").map_or(Vec::new(), |v| v.split(',').map(|n| n.trim().to_string()).collect()),
             };
             let on_gpu = !opts.gpu.is_empty();
