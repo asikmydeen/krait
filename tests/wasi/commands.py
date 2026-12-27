@@ -65,6 +65,10 @@ fn main() {
         assert r.returncode == 2 and r.stdout == "" and "out of memory" in r.stderr, (what, r)
     source.write_text("extern fn labs(x: i64) -> i64;\nfn main() { println(labs(-5000000000)); }\n")
     assert "`labs` takes or gives a `long` of C, which has only 32 bits on wasm32-wasip1; use `llabs`" in build(source, tmp / "sizes.wasm", ok=False)
+    # One that the host gives under such a name has nothing to do with C.
+    source.write_text("extern fn random() -> i64;\nfn main() { println(random()); }\n")
+    build(source, tmp / "sizes.wasm", "--wasm-imports", "random")
+    assert b"random" in (tmp / "sizes.wasm").read_bytes()
     source.write_text("extern fn llabs(x: i64) -> i64;\nfn main() { println(llabs(-5000000000)); }\n")
     build(source, tmp / "sizes.wasm")
     assert subprocess.check_output([runtime, tmp / "sizes.wasm"], text=True) == "5000000000\n"
@@ -76,9 +80,14 @@ fn main() {
     main = "mod std;\n%sfn main() {\n    %s\n}\n"
     for own, code, what in [("", 'println(exec("true"));', "`exec`"), ("", "let t = async { 1 };\n    println(t.await);", "a task or a connection"),
                             ("extern js fn one() -> i64 { return 1; }\n", "println(one());", "JavaScript"),
-                            ("extern python fn one() -> i64 { return 1 }\n", "println(one());", "Python")]:
+                            ("extern python fn one() -> i64 { return 1 }\n", "println(one());", "Python"),
+                            ("", "let t = spawn(|| { println(1); });\n    join(t);", "a thread")]:
         source.write_text(main % (own, code))
         assert f"the program uses {what}, which is not available on wasm32-wasip1" in build(source, tmp / "sizes.wasm", ok=False), what
+    # Their names in a text are only a text.
+    source.write_text('fn main() { println("pthread_create krait_exec krait_loop_get krait_py_help\\n#define KRAIT_ATOMIC_RC 1\\n"); }\n')
+    build(source, tmp / "sizes.wasm")
+    assert subprocess.check_output([runtime, tmp / "sizes.wasm"], text=True).startswith("pthread_create krait_exec")
     source = tmp / "permit.kr"
     source.write_text('fn main() { println(file_exists("data.txt")); }\n')
     (tmp / "data.txt").write_text("host file")

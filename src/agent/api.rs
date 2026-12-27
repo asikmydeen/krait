@@ -159,6 +159,11 @@ fn collect(root: &Path, api: &mut Api) -> Result<()> {
     let local = |span: Span| span.file == 0 || own.get(span.file as usize) == Some(&true);
     let shown = exports.map(|names| reached(&program, names, &local));
     let exposed = |name: &str| shown.as_ref().is_none_or(|names| names.contains(name));
+    let declared: BTreeSet<String> = program.items.iter().filter_map(|item| match item {
+        Item::Struct(s) if local(s.span) => Some(s.name.clone()),
+        Item::Enum(e) if local(e.span) => Some(e.name.clone()),
+        _ => None,
+    }).collect();
     for item in program.items {
         match item {
             Item::Fn(f) if local(f.span) && exposed(&f.name) && (exports.is_some() || f.name != "main" && public_fn(&f.name)) => {
@@ -190,8 +195,12 @@ fn collect(root: &Path, api: &mut Api) -> Result<()> {
                 insert(api, format!("trait {}", t.name), format!("trait {{ {} }}", methods.join(", ")))?;
             }
             Item::Impl { trait_name, ty, methods, type_params, span } if local(span) => {
-                if exports.is_some() && !matches!(&ty, Type::Named(n) | Type::App(n, _) if exposed(n))
-                    && !trait_name.as_deref().is_some_and(exposed) { continue; }
+                // Nobody gets a value of a type of the package that no export leads to, whatever traits it has.
+                let seen = match &ty {
+                    Type::Named(n) | Type::App(n, _) if exposed(n) || declared.contains(n) => exposed(n),
+                    _ => trait_name.as_deref().is_some_and(exposed),
+                };
+                if exports.is_some() && !seen { continue; }
                 let generics = shown_params(&type_params, &[], |t| t.to_string());
                 let owner = match trait_name {
                     Some(tr) => {

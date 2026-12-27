@@ -257,9 +257,10 @@ pub(crate) fn parse_file(file: &str, src: &str, id: u32, target: &Path) -> Resul
 
 /// The name of the tree with the standard library in it, which the checker knows.
 const STD_PREFIX: &str = "std";
-/// Modules of the library in the compiler that no other module of it uses. They load when a file
-/// of the program or of a package has their name, or every program would wait until they are read.
-const ON_DEMAND: [&str; 3] = ["model", "services", "testing"];
+/// Modules of the library in the compiler that no other module of it uses, and the words by which a
+/// file asks for them: their names, and those of their traits, which need no path. They load when a
+/// file of the program or of a package has one, or every program would wait until they are read.
+const ON_DEMAND: [(&str, &[&str]); 3] = [("model", &["model"]), ("services", &["services", "Clock", "TextFiles"]), ("testing", &["testing"])];
 /// That of the tree with the crates in it.
 const RUST_PREFIX: &str = "rust";
 
@@ -299,17 +300,17 @@ pub(crate) fn load_sources(root: &Path, source: Option<&str>, graph: &Graph, ove
     let mut file_packages = std::collections::BTreeMap::new();
     let mut crates = Crates::new(root, &tops.cwd);
     let mut queue = vec![Wanted { path: root.to_path_buf(), prefix: String::new(), parent: None, package: 0 }];
-    // Those of `ON_DEMAND` that nothing has asked for yet, and the names that files have.
+    // Those of `ON_DEMAND` that nothing has loaded yet, and which of them files have asked for.
     let mut waiting: Vec<(&str, Wanted)> = Vec::new();
-    let mut named = [false; ON_DEMAND.len()];
+    let mut wanted = [false; ON_DEMAND.len()];
     let library = Path::new(BUNDLED).join(STD_PREFIX).join("mod.kr");
 
     loop {
         let next = queue.pop().or_else(|| crates.next(&mut units, &mut errors)).or_else(|| {
-            let at = waiting.iter().position(|(name, _)| ON_DEMAND.iter().zip(named).any(|(n, asked)| n == name && asked))?;
-            let (name, wanted) = waiting.swap_remove(at);
-            units[wanted.parent?].children.push((name.to_string(), canonical(&wanted.path)));
-            Some(wanted)
+            let at = waiting.iter().position(|(name, _)| ON_DEMAND.iter().zip(wanted).any(|((n, _), asked)| n == name && asked))?;
+            let (name, module) = waiting.swap_remove(at);
+            units[module.parent?].children.push((name.to_string(), canonical(&module.path)));
+            Some(module)
         });
         let Some(Wanted { path, prefix, parent, package }) = next else { break };
         let canonical = canonical(&path);
@@ -337,7 +338,7 @@ pub(crate) fn load_sources(root: &Path, source: Option<&str>, graph: &Graph, ove
             }
         };
         if !path.starts_with(BUNDLED) {
-            ON_DEMAND.iter().zip(&mut named).for_each(|(name, asked)| *asked |= src.contains(name));
+            ON_DEMAND.iter().zip(&mut wanted).for_each(|((_, words), asked)| *asked |= words.iter().any(|w| src.contains(w)));
         }
         let id = if is_root { 0 } else { file_id(&file_str) };
         file_packages.insert(id, package);
@@ -357,13 +358,13 @@ pub(crate) fn load_sources(root: &Path, source: Option<&str>, graph: &Graph, ove
             let Item::Mod { name, span } = item else { continue };
             match tops.find(name, &path, is_root, package) {
                 Ok(Found { path: child, own: true, package }) => {
-                    let wanted = Wanted { path: child, prefix: qualify(&prefix, name), parent: Some(at), package };
-                    if let Some(name) = ON_DEMAND.iter().find(|n| *n == name && path == library) {
-                        waiting.push((name, wanted));
+                    let module = Wanted { path: child, prefix: qualify(&prefix, name), parent: Some(at), package };
+                    if let Some((name, _)) = ON_DEMAND.iter().find(|(n, _)| *n == name && path == library) {
+                        waiting.push((name, module));
                         continue;
                     }
-                    children.push((name.clone(), self::canonical(&wanted.path)));
-                    queue.push(wanted);
+                    children.push((name.clone(), self::canonical(&module.path)));
+                    queue.push(module);
                 }
                 Ok(Found { path: child, own: false, package }) => {
                     children.push((name.clone(), self::canonical(&child)));

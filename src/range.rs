@@ -2921,7 +2921,8 @@ pub fn reset_solver() {
     SOLVER.with(|s| {
         let mut s = s.borrow_mut();
         let Some(before) = s.command.take() else { return };
-        if s.command() != before.as_ref() {
+        // Nobody knows whether it is the same without a file to look at.
+        if s.command() != before.as_ref() || before.is_some_and(|b| b.stamp.is_none()) {
             s.answers.clear();
         }
     });
@@ -2944,6 +2945,8 @@ impl Solver {
 impl Executable {
     fn new(path: String) -> Executable {
         let args: &[&str] = if path.to_ascii_lowercase().contains("cvc5") { &["--lang=smt2", "--tlimit=3000"] } else { &["-in", "-smt2", "-T:3"] };
+        // A name without a folder is looked up as the system does it, so that its file is known.
+        let path = if std::path::Path::new(&path).components().count() > 1 { path } else { find_in_path(&path).unwrap_or(path) };
         let stamp = std::fs::metadata(&path).and_then(|m| Ok((m.len(), m.modified()?))).ok();
         Executable { path, args, stamp }
     }

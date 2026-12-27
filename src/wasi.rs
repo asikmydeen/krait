@@ -11,12 +11,6 @@ pub fn imports(program: &Program, line: &Line) -> Result<Vec<String>, String> {
     for flag in ["--native", "--lib", "--parallel", "--gpu", "--link", "--static"] {
         if line.has(flag) { return Err(format!("`{flag}` is unavailable for a WASI command")); }
     }
-    if let Some(why) = program.items.iter().find_map(|i| match i {
-        Item::Fn(f) if f.is_extern => crate::libc::on_wasm(f.c_symbol.as_ref().unwrap_or(&f.name)),
-        _ => None,
-    }) {
-        return Err(why);
-    }
     let mut imports = Vec::new();
     for name in line.values("--wasm-imports").flat_map(|s| s.split(',')) {
         // Import names are also written into C attributes. Accept only ordinary identifiers.
@@ -29,13 +23,22 @@ pub fn imports(program: &Program, line: &Line) -> Result<Vec<String>, String> {
         }
         if !imports.iter().any(|n| n == name) { imports.push(name.to_owned()); }
     }
-    Ok(imports)
+    // What the host gives is no function of the C library, whatever its name is.
+    let from_c = program.items.iter().filter_map(|i| match i {
+        Item::Fn(f) if f.is_extern => Some(f.c_symbol.as_ref().unwrap_or(&f.name)).filter(|n| !imports.contains(n)),
+        _ => None,
+    });
+    match from_c.into_iter().find_map(|n| crate::libc::on_wasm(n)) {
+        Some(why) => Err(why),
+        None => Ok(imports),
+    }
 }
 
 pub fn build(line: &Line, source: &str, output: &str, c: &str) -> Result<(), String> {
-    // What of the runtime is in the program. Objects of JavaScript need tasks as well.
-    let parts = [("krait_py_help", "Python"), ("krait_js_help", "JavaScript"), ("krait_rust_alloc", "Rust"), ("krait_exec", "`exec`"),
-        ("krait_loop_get", "a task or a connection"), ("pthread_create", "a thread")];
+    // What of the runtime is in the program. Objects of JavaScript need tasks as well. These are
+    // whole lines, or beginnings of them, which no text of the program can have in C.
+    let parts = [("\nstatic const char krait_py_help[]", "Python"), ("\nstatic void* krait_js_help(", "JavaScript"), ("\nvoid* krait_rust_alloc(", "Rust"),
+        ("\nstatic krait_string krait_exec(", "`exec`"), ("\nstatic krait_loop* krait_loop_get(void)", "a task or a connection"), ("\n#define KRAIT_ATOMIC_RC 1\n", "a thread")];
     if let Some((_, what)) = parts.iter().find(|(part, _)| c.contains(part)) {
         return Err(format!("the program uses {what}, which is not available on wasm32-wasip1"));
     }

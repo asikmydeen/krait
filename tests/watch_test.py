@@ -253,16 +253,21 @@ def solver_changes():
         text = (Path(__file__).resolve().parent / "pass" / "smt_contracts.kr").read_text()
         source.write_text(text)
         def change(answer):
-            solver = root / "z3"
+            solver = root / "bin" / "z3"
+            solver.parent.mkdir(exist_ok=True)
             solver.write_text("#!/bin/sh\n/bin/cat >/dev/null\necho " + answer + "\n")
             solver.chmod(0o755)
             update = root / "main.new"
             update.write_text(text + "// " + answer + "\n")
             update.replace(source)
-        env = dict(os.environ, PATH=str(root), KRAIT_SMT="")
+        env = dict(os.environ, PATH=str(root / "bin"), KRAIT_SMT="")
         args = [KRAIT, "check", "main.kr", "--json", "--require-proved"]
         compare_revisions(root, args, [(lambda: None, 1), (lambda: change("unsat"), 0),
                                        (lambda: change("unknown"), 1)], env)
+        # A name alone is a file as well, which can change.
+        change("unsat")
+        compare_revisions(root, args, [(lambda: None, 0), (lambda: change("unknown"), 1), (lambda: change("unsat"), 0)],
+                          dict(env, KRAIT_SMT="z3"))
 
 
 def main():

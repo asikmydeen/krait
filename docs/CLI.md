@@ -520,7 +520,8 @@ them and resolves the references again. It refuses
   The message names the file. A program with an error that does not have the name is left alone.
 
 Applications in other folders that depend on the project are not looked at. Nor are programs
-that load the declaration only through `mod std;`.
+that load the declaration only through `mod std;`. Each program is checked twice, which takes some
+milliseconds for each: a rename that concerns hundreds of them takes seconds.
 
 ## Environment variables
 

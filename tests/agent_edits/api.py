@@ -131,6 +131,7 @@ fn helper_value(x: i64) -> i64 ensures { result == x } { x }
     hidden = """struct Inner { deep: i64 }
 struct Hidden { a: i64, inner: Inner }
 struct Unused { x: i64 }
+impl Twice for Unused { fn twice(&self) -> i64 { 0 } }
 trait Twice { fn twice(&self) -> i64; }
 impl Twice for Hidden { fn twice(&self) -> i64 { self.a + self.a } }
 impl Hidden { fn plain(&self) -> i64 { self.a } }
@@ -144,6 +145,9 @@ fn mk() -> Hidden { Hidden { a: 1, inner: Inner { deep: 2 } } }
                                     'method Twice for Hidden::twice', 'method Hidden::plain'}, snap
     saved.write_text(json.dumps(snap))
     library.write_text(hidden.replace('Unused { x', 'Unused { y'))
+    assert run('api-diff', saved, a, '--deny-breaking')['changes'] == []
+    # Another type has the same trait, and still nobody can get one.
+    library.write_text(hidden.replace('Unused', 'Renamed'))
     assert run('api-diff', saved, a, '--deny-breaking')['changes'] == []
     for old, new, symbol in [('deep', 'depth', 'type Inner'), ('fn plain(&self)', 'fn plain(&self, n: i64)', 'method Hidden::plain')]:
         library.write_text(hidden.replace(old, new))

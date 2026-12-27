@@ -1,0 +1,15 @@
+// The plain name of a trait finds one of the library, also where nothing else names its module.
+mod std;
+
+struct Fixed { t: i64 }
+
+impl Clock for Fixed { fn now_ms(&self) -> i64 { self.t } }
+
+fn later<T: Clock>(c: &T) -> i64 { c.now_ms() + 1 }
+
+fn main() {
+    let f = Fixed { t: 3 };
+    println(later(&f));
+    let c: dyn Clock = f;
+    println(c.now_ms());
+}
