@@ -1,0 +1,17 @@
+{
+  "recorded_utc": "2026-12-27",
+  "build_command": "KRAIT_CACHE=<private-cache> CARGO_NET_OFFLINE=true krait build src/server.kr -o <private-server>",
+  "compiler_version": "krait 0.2.3",
+  "compiler_tree_base": "6a1a5a6dd3fe753ab1bead236092ce8dca376d51",
+  "compiler_tree": "integrated release build including uncommitted changes",
+  "compiler_binary_sha256": "bb5ae6709b3d8a554e4a64d53dbe7d5c62f564a09e569b36169705d0e95b63d4",
+  "dispatch_binary_sha256": "03db39a127c3a73828e2efd0b116f047c80b41de064c3b27e6abc2ca6cf1ce1d",
+  "controlled_dispatch_binary_sha256": "16280d002ff95cee188724279ddc53292afcfcf03eac30e0a756ceb034eed3cb",
+  "k6_binary_sha256": "4ba3769157ac5ef1fdb303fd9e11010458eb742da53d5a4d3d70e0ee709306ee",
+  "k6_release_zip_sha256": "5715745adf4e5ebc92965b26b7785e54e685a370466448cb587b383330a24f20",
+  "python_driver_sha256": "e2bdb192ea540e358bc98b4971f4a758d485879a930cd17e92d9eb9f9a8682a2",
+  "js_driver_sha256": "94cc4864693884e01e3f72ffe8e0e4e1cf11d95c76f21adf5aa5e1cc78516beb",
+  "fixture_manifest_sha256": "18f156cc2830115795f9ff7c532a2ec13cb340ec7ce5387cbcfe837b53312af4",
+  "controlled_fixture_manifest_sha256": "e35eacae0f728102fd63df5b0bb2a148dac64df4ac52a3e907441b76b5bd7573",
+  "kernel": "macOS-27.3-arm64-arm-64bit"
+}

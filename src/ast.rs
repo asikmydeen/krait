@@ -46,6 +46,15 @@ pub fn sites() -> Vec<Span> {
 
 static FILES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+/// Start the next watch revision after its predecessor's program and audit have been dropped.
+/// Cached syntax is reusable only when the new loader gives its file the same numeric id.
+pub fn reset_source_locations() {
+    FILES.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let mut sites = SITES.lock().unwrap_or_else(|e| e.into_inner());
+    sites.0.clear();
+    sites.1.clear();
+}
+
 /// The number spans use for a module's file.
 pub fn file_id(path: &str) -> u32 {
     let mut files = FILES.lock().unwrap_or_else(|e| e.into_inner());

@@ -31,3 +31,5 @@ jobs:
           node-version: 22
       - run: cargo build --release --locked
       - run: sh tests/compute/suite.sh target/release/krait
+        env:
+          KRAIT_REQUIRE_ALL: '1'

@@ -21,7 +21,6 @@ from pathlib import Path
 SOURCE = r'''mod std;
 use std::vec::Vec;
 extern js fn fresh(xs: &mut Vec<f64>) -> i64 { return xs.length; }
-extern js fn view(xs: &mut Vec<f64>) -> Js { return xs; }
 extern js fn reused(xs: Js) -> i64 { return xs.length; }
 extern js fn begin() -> i64 { process.getBuiltinModule('fs').writeSync(1, 'WORK_BEGIN\n'); return Number(process.hrtime.bigint() / 1000n); }
 extern js fn end() -> i64 { const us=Number(process.hrtime.bigint() / 1000n); process.getBuiltinModule('fs').writeSync(1, 'WORK_END\n'); return us; }
@@ -54,7 +53,7 @@ fn main() {
 '''
 # Sample Node trace prefix: [pid:0x...] 12 ms: Scavenge ... MB, ...
 GC_LINE = re.compile(r"^\[\d+:0x[0-9a-fA-F]+\]\s+\d+ ms: .+\bMB,")
-STEPS = (("fresh", "", "fresh(&mut v)"), ("reuse", "let a = view(&mut v);", "reused(a)"))
+STEPS = (("fresh", "", "fresh(&mut v)"), ("reuse", "let a = std::node::view(&mut v);", "reused(a)"))
 
 
 def executable(name):

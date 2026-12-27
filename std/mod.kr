@@ -1,12 +1,15 @@
 mod vec;
 mod str;
 mod map;
+mod model;
 mod result;
 mod set;
+mod services;
 mod path;
 mod fs;
 mod json;
 mod task;
+mod testing;
 mod net;
 mod tls;
 mod http;

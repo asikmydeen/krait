@@ -1,5 +1,6 @@
 """Time a fresh CLI process checking the same dependency graph in Krait and Blood."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -50,6 +51,16 @@ def main():
     timings = {name: {} for name in ("krait", "blood")}
     versions = {name: subprocess.check_output([getattr(args, name), flag], text=True).strip()
                 for name, flag in (("krait", "version"), ("blood", "--version"))}
+    cpu = platform.processor() or platform.machine()
+    if platform.system() == "Darwin":
+        cpu = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
+    elif Path("/proc/cpuinfo").is_file():
+        descriptions = Path("/proc/cpuinfo").read_text().splitlines()
+        cpu = next((line.partition(":")[2].strip() for line in descriptions
+                    if line.partition(":")[0].strip() == "model name"), cpu)
+    environment = {"cpu": cpu, "logical_cpus": os.cpu_count(), "python": platform.python_version(),
+                   "driver_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                   "blood_sha256": hashlib.sha256(args.blood.read_bytes()).hexdigest()}
     for round_index in range(args.rounds):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -80,7 +91,7 @@ def main():
                     timings[lang].setdefault(step, []).append(round(elapsed, 3))
     summaries = {lang: {step: statistics.median(values) for step, values in times.items()}
                  for lang, times in timings.items()}
-    print(json.dumps({"versions": versions, "system": platform.platform(), "rounds": args.rounds,
+    print(json.dumps({"versions": versions, "system": platform.platform(), "environment": environment, "rounds": args.rounds,
                       "groups": args.groups, "leaves_per_group": args.leaves,
                       "median_ms": summaries, "samples_ms": timings}, indent=2))
 

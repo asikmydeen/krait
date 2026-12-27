@@ -1,0 +1,51 @@
+// Bounded breadth-first exploration of the graph supplied by a Krait program.
+use std::map::Map;
+use std::vec::Vec;
+
+struct Counts { states: i64, transitions: i64 }
+enum Limit { States, Transitions }
+
+enum Outcome {
+    Exhausted(Counts),
+    Bounded(Limit, Counts),
+    Violated(Vec<i64>, Counts),
+}
+
+// The insertion order is the BFS queue. Each value points to its parent's index;
+// -1 marks the root. Storing indices avoids copying a path for each successor.
+fn trace(parents: &Map<i64, i64>, leaf: i64) -> Vec<i64> {
+    let mut path = Vec::new();
+    let mut index = leaf;
+    while index >= 0 {
+        path.push(parents.key_at(index));
+        index = parents.value_at(index);
+    }
+    path.reverse();
+    path
+}
+
+/// Check each newly admitted state, including the initial one, exactly once.
+/// Count every inspected edge, including duplicates and self-loops.
+fn explore_i64(initial: i64, max_states: i64, max_transitions: i64, successors: fn(i64) -> Vec<i64>, invariant: fn(i64) -> bool) -> Outcome
+    requires { max_states > 0 && max_transitions >= 0 }
+{
+    let mut parents: Map<i64, i64> = Map::new();
+    parents.insert(initial, -1);
+    let mut counts = Counts { states: 1, transitions: 0 };
+    if !invariant(initial) { return Outcome::Violated(trace(&parents, 0), counts); }
+    let mut next = 0;
+    while next < counts.states {
+        for child in successors(parents.key_at(next)) {
+            if counts.transitions == max_transitions { return Outcome::Bounded(Limit::Transitions, counts); }
+            counts.transitions += 1;
+            if !parents.contains(child) {
+                if counts.states == max_states { return Outcome::Bounded(Limit::States, counts); }
+                parents.insert(child, next);
+                counts.states += 1;
+                if !invariant(child) { return Outcome::Violated(trace(&parents, counts.states - 1), counts); }
+            }
+        }
+        next += 1;
+    }
+    Outcome::Exhausted(counts)
+}

@@ -1,4 +1,5 @@
 //! Revision-bound edits of top-level function bodies. No user code runs here.
+mod api;
 use crate::{
     ast::{FnDecl, Item, Span},
     check::{self, ContractStatus},
@@ -18,7 +19,8 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "krait agent symbols FILE | symbol FILE NAME | edit FILE NAME --revision REV (--body '{ ... }' | --body-file PATH) [--dry-run | --apply] [--laws FILE --require NAMES] [check policies] [--json]";
+const USAGE: &str = "krait agent symbols FILE | symbol FILE NAME | edit FILE NAME --revision REV (--body '{ ... }' | --body-file PATH) [--dry-run | --apply] [--laws FILE --require NAMES] [check policies] [--json]
+krait agent api PACKAGE|FILE [--json] | api-diff BASELINE CANDIDATE [--deny-breaking] [--json]";
 type Failure = (&'static str, String);
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -27,9 +29,14 @@ pub fn run(args: &[String]) -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    match execute(args) {
-        Ok(receipt) => {
-            println!("{{\"version\":1,\"ok\":true,{receipt}}}");
+    let result = match args.first().map(String::as_str) {
+        Some("api" | "api-diff") => api::command(args),
+        _ => execute(args).map(|receipt| (receipt, false)),
+    };
+    match result {
+        Ok((receipt, rejected)) => {
+            println!("{{\"version\":1,\"ok\":{},{receipt}}}", !rejected);
+            if rejected { return ExitCode::FAILURE; }
             ExitCode::SUCCESS
         }
         Err((code, message)) => {

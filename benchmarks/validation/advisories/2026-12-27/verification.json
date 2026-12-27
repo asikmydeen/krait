@@ -1,0 +1,57 @@
+{
+  "date_utc": "2026-12-27",
+  "machine": {
+    "os": "macOS-27.3-arm64-arm-64bit",
+    "cpu": "Apple M5 Pro"
+  },
+  "engine_versions": {
+    "k6": "k6 v2.4.0 (commit/dd9395906d, go1.26.11, darwin/arm64)",
+    "node": "v24.22.2",
+    "node_sqlite": "3.53.4",
+    "python": "Python 3.12.14"
+  },
+  "python_sqlite": "3.53.1",
+  "python_pip": "26.3.1",
+  "calendar": {
+    "cases": 187587,
+    "accepted": 148289,
+    "input_sha256": "7e0943385835debcccd60d1bcc106e8f3666cefd5c990257f67dbfba1e600d8f",
+    "original_and_updated_stdout_sha256": "e9b9d4fa3fee1bba5a163da65b140c813368db704b2e516a704b3b7b7117bf37"
+  },
+  "native_tests_passed": 8,
+  "frontend_tests_passed": 5,
+  "lifecycle_tests_passed": 1,
+  "http_parity_cases": 40,
+  "http_smoke": {
+    "krait": {
+      "requests": 24,
+      "connections": 8
+    },
+    "node": {
+      "requests": 24,
+      "connections": 8
+    },
+    "python": {
+      "requests": 24,
+      "connections": 8
+    }
+  },
+  "listener_and_process_groups_closed": 7,
+  "listener_and_process_groups_started": 7,
+  "scan_replay_exit_status": {
+    "original": 1,
+    "updated": 0
+  },
+  "report_sha256": "30c5bb5b322dbb41fbb2f7516d38e8dc6b2bf111b4703791a40b7032ae060029",
+  "name_formatter_sha256": "126f5b8b5910742e620e451e29b92247a65f6a7672bfe81ad5ffb875d6062608",
+  "app_sha256": {
+    "app/src/server.kr": "986e6ce1b908945d25f647fec694f814d03b7a79f8e6958afe9757e23d196de1",
+    "benchmarks/parity.py": "4d2bd15d7e15c08afe6a9c8aca75a293700b941d3345a8644d3c96a9bc7270c2",
+    "benchmarks/run.py": "0dceeee4777e8012edd5a57e5feaefd23854f082f05d1df61094d38f9b0c8884",
+    "benchmarks/node_server.cjs": "fda5810018082dc9cfa68061ced2029b53454e67b1f737f00243551928a56c8a",
+    "benchmarks/python_server.py": "c2b306bef4c54d520dbda249988e0c8b614218938deb9b47a58a9f4cb4c51ebc",
+    "web/dist/index.html": "c22db971523d8e80fc3406500e4419fd272f22c3824c98dfcd31a69143d20ee6",
+    "app/src/calendar.kr": "4751cddec0968657cdbb0c102d165b44c2e1f79a1442015b1819f34af6d20b6d",
+    "dispatch": "93d298f7ce3703af296bc68d6b434c86f4c495372e6e48da35a39d57f51a1ca3"
+  }
+}

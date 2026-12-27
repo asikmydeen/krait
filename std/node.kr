@@ -6,6 +6,12 @@
 
 use std::result::Result;
 
+/// A JavaScript typed array over the current elements of a numeric vector.
+/// Pass the returned object to each call that should share this view.
+fn view<T>(values: &mut std::vec::Vec<T>) -> Js {
+    (&mut values) as Js
+}
+
 /// Quotes a string for a POSIX shell (single-quote escaping).
 fn shell_quote(s: str) -> String {
     let mut out = str_from("'");

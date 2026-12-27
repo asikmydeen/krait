@@ -1,6 +1,7 @@
 //! Explicit compilation of independent, statically total u32 maps.
 mod core;
 mod locals;
+mod wasm;
 use crate::ast::Item;
 use core::Core;
 use std::{
@@ -11,6 +12,7 @@ use std::{
 
 const HELP: &str = "krait compute FILE --map NAME[,NAME...] [-o FILE] [--lib]
   --backend serial|cpu|metal|auto|mixed|cuda   default cpu
+  --emit-wasm -o FILE [--wasm-buffer]    WebAssembly scalar export, optional in-place batch
   --gpu-percent N                        mixed backend, 1..99 (default 50)
   --op map|sum|scan|zip                      native u32 input, u64 reductions
   --workers N --grain N [--adaptive | --fork-join]       up to 64 workers
@@ -36,6 +38,8 @@ struct Opt {
     fork_join: bool,
     explain: bool,
     emit: bool,
+    wasm: bool,
+    wasm_buffer: bool,
     eval: Option<u32>,
     right: Option<u32>,
 }
@@ -59,6 +63,8 @@ impl Opt {
             fork_join: false,
             explain: false,
             emit: false,
+            wasm: false,
+            wasm_buffer: false,
             eval: None,
             right: None,
         };
@@ -96,9 +102,17 @@ impl Opt {
                 "--adaptive" => o.adaptive = true,
                 "--explain" => o.explain = true,
                 "--emit-metal" => o.emit = true,
+                "--emit-wasm" => o.wasm = true,
+                "--wasm-buffer" => o.wasm_buffer = true,
                 _ if flag.starts_with('-') => return Err(crate::flags::unknown_in(HELP, flag)),
                 _ => return Err(format!("`krait compute` takes one file, and `{flag}` is another; run it once for each")),
             }
+        }
+        if o.wasm_buffer && !o.wasm { return Err("`--wasm-buffer` requires `--emit-wasm`".into()); }
+        if o.wasm && (o.output.is_none() || !matches!(o.op.as_str(), "map" | "zip")
+            || seen.iter().any(|flag| !matches!(flag.as_str(), "--map" | "--emit-wasm" | "--wasm-buffer" | "--op" | "-o")))
+        {
+            return Err("`--emit-wasm` takes `--map`, `-o FILE` and optionally `--op map|zip` and `--wasm-buffer`".into());
         }
         if o.names.is_empty()
             || !matches!(
@@ -162,15 +176,6 @@ fn metal(core: &Core, zip: bool) -> String {
 }
 
 fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
-    let body = core.body();
-    let metal_enabled = matches!(o.backend.as_str(), "metal" | "mixed")
-        || (o.backend == "auto" && o.metal_min.is_some() && cfg!(target_os = "macos"));
-    if metal_enabled && !cfg!(target_os = "macos") {
-        return Err("Metal requires macOS".into());
-    }
-    if !cfg!(unix) || cfg!(target_pointer_width = "32") {
-        return Err("compute requires a 64-bit POSIX host".into());
-    }
     if out.extension().is_some_and(|v| v == "kr")
         || out
             .canonicalize()
@@ -182,6 +187,20 @@ fn build(o: &Opt, core: &Core, out: &Path) -> Result<(), String> {
     let scratch = crate::Scratch::beside(out, "compute")?;
     let dir = &scratch.0;
     let zip = o.op == "zip";
+    if o.wasm {
+        wasm::build(core, zip, o.wasm_buffer, dir)?;
+        return fs::rename(dir.join("product"), out).map_err(|e| e.to_string());
+    }
+    let body = core.body();
+    let metal_enabled = matches!(o.backend.as_str(), "metal" | "mixed")
+        || (o.backend == "auto" && o.metal_min.is_some() && cfg!(target_os = "macos"));
+    if metal_enabled && !cfg!(target_os = "macos") {
+        return Err("Metal requires macOS".into());
+    }
+    if !cfg!(unix) || cfg!(target_pointer_width = "32") {
+        return Err("compute requires a 64-bit POSIX host".into());
+    }
+
     let resident = o.lib && o.backend == "metal" && o.op == "map" && core.single_split().is_none();
     let params = params(zip);
     let stride = if zip { 2 } else { 1 };

@@ -1,0 +1,66 @@
+mod std;
+use std::testing::{Tape, check_tape, replay};
+use std::result::{Maybe, Result};
+
+fn bounds(t: &mut Tape) -> bool {
+    let x = t.pick(0, 40);
+    let y = t.pick(0, x);
+    0 <= y && y <= x
+}
+fn wrong(t: &mut Tape) -> bool {
+    let x = t.pick(0, 40);
+    let y = t.pick(5, 50);
+    x < 3 || y < 9
+}
+fn no_draw(t: &mut Tape) -> bool { false }
+fn one(t: &mut Tape) -> bool { t.pick(1, 10) >= 1 }
+fn branch(t: &mut Tape) -> bool {
+    let x = t.pick(0, 8);
+    if x == 0 { return false; }
+    t.pick(1, x) < 1
+}
+fn full(t: &mut Tape) -> bool {
+    for i in 0..256 {
+        t.pick(-9223372036854775807 - 1, 9223372036854775807);
+    }
+    true
+}
+
+fn main() {
+    assert(check_tape(7, 40, 0, bounds).is_ok(), "dependent draws");
+    match check_tape(0, 50, 200, wrong) {
+        Result::Ok(_) => assert(false, "must fail"),
+        Result::Err(e) => {
+            assert(e.token == "kt1,3,9" && e.probes <= 200, "shrunken witness");
+            match replay(e.token, wrong) {
+                Result::Ok(result) => match result {
+                    Maybe::Yes(m) => assert(m == e.message, "same failure"),
+                    Maybe::No => assert(false, "unexpected pass"),
+                },
+                Result::Err(_) => assert(false, "replay failed"),
+            }
+            match check_tape(0, 50, 0, wrong) {
+                Result::Ok(_) => assert(false, "must fail without shrinking"),
+                Result::Err(again) => assert(again.trial == e.trial && again.original == e.original &&
+                    again.token == e.original && again.probes == 0, "deterministic and bounded"),
+            }
+        }
+    }
+    assert(replay("kt1", no_draw).is_ok(), "empty tape");
+    assert(replay("kt1,1", one).is_ok() && replay("kt1,0", one).is_err(), "draw range");
+    assert(replay("kt1", one).is_err() && replay("kt1,1,2", one).is_err(), "draw count");
+    assert(replay("kt1,0,1", branch).is_err() && replay("kt1,2,3", branch).is_err(),
+        "dependent range and number of draws");
+    match check_tape(0, 1, 30, branch) {
+        Result::Err(e) => assert(replay(e.token, branch).is_ok(), "shrunken branch still replays"),
+        Result::Ok(_) => assert(false, "expected branch failure"),
+    }
+    let mut edge = format("kt1{}", [",-9223372036854775808".repeat(256)]);
+    assert(replay(edge, full).is_ok(), "256 full-range draws");
+    str_push(edge, ",0");
+    assert(replay(edge, full).is_err(), "tape length limit");
+    for bad in ["", "kt2,1", "kt1,", "kt1,01", "kt1,9223372036854775808"] {
+        assert(replay(bad, no_draw).is_err(), "malformed replay");
+    }
+    println("property tapes ok");
+}

@@ -139,7 +139,7 @@ pub fn find(start: &Path) -> Option<PathBuf> {
     loop {
         let candidate = dir.join("krait.toml");
         crate::loader::seen::note(&candidate);
-        if candidate.is_file() {
+        if crate::watch::is_file(&candidate) {
             return Some(candidate);
         }
         if !dir.pop() {
@@ -228,7 +228,7 @@ fn dependency(entry: &Entry) -> Result<Dependency, Error> {
 }
 
 pub fn load(path: &Path) -> Result<Manifest, Error> {
-    let src = std::fs::read_to_string(path).map_err(|e| Error { line: 0, msg: format!("cannot read {}: {}", path.display(), e) })?;
+    let src = crate::watch::read_to_string(path).map_err(|e| Error { line: 0, msg: format!("cannot read {}: {}", path.display(), e) })?;
     parse(&src, path)
 }
 

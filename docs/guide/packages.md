@@ -45,6 +45,7 @@ fn main() -> Result<(), String> {
   `x as i64`, `let s: String = x;` or an argument makes it a value. What does not fit is an error.
 - `Vec` is a list, `Map` a dict, a struct a dict or object, `Maybe::No` is `None`, `()` too.
 - `&v` lends a `Vec` of numbers to numpy without a copy, `&mut v` to write; `v` alone copies.
+- `let view = std::node::view(&mut v);` gives a JavaScript typed array to reuse across calls.
 - `js::Math.max(1, 2)`; `new Date(0)` is `js::Date.new(0)`; there are no `**`, `with`, `x[a:b]`.
 - `x.await` waits for a coroutine or a promise. `extern js async fn` gives a task.
 - Rust: after `krait install rust regex`, `use rust::regex::Regex;`. All signatures are in

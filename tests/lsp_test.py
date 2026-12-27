@@ -4,9 +4,12 @@
 import json
 import os
 import subprocess
+from pathlib import Path
+import tempfile
 import sys
 
-BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target", "release", "krait")
+BIN = str(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else
+          Path(__file__).resolve().parents[1] / "target/release/krait")
 
 
 def frame(obj):
@@ -48,13 +51,31 @@ def check(name, cond, detail=""):
         failures.append("%s: %s" % (name, detail))
 
 
-uri = "file:///tmp/krait_lsp_test.kr"
+scratch = tempfile.TemporaryDirectory(prefix="krait-lsp-")
+disk = Path(scratch.name) / "not saved.kr"
+disk.write_text("fn disk_only() {}\n")
+uri = disk.as_uri()
 bad = "fn add(a: i64) -> i64 {\n    return a + true;\n}\n\nfn main() {\n    println(add(1));\n}\n"
 good = "fn add(a: i64) -> i64 {\n    return a + 1;\n}\n\nfn main() {\n    println(add(1));\n}\n"
 
-send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+root = Path(scratch.name)
+outside = tempfile.TemporaryDirectory(prefix="krait-lsp-outside-")
+away = Path(outside.name)
+other = root / "other é %.kr"
+other.write_text("fn disk_function() {}\n")
+(away / "external.kr").write_text("fn outside_boundary() {}\n")
+if hasattr(os, "symlink") and os.name == "posix":
+    (root / "linked").symlink_to(away, target_is_directory=True)
+(root / "target").mkdir()
+(root / "target" / "generated.kr").write_text("fn hidden_generated() {}\n")
+send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+      "params": {"workspaceFolders": [{"uri": root.as_uri(), "name":"root"}], "rootUri": away.as_uri()}})
 r = recv()
 check("initialize", r and r.get("id") == 1 and "capabilities" in (r.get("result") or {}), r)
+
+caps = r["result"]["capabilities"]
+check("document capabilities", caps.get("positionEncoding") == "utf-16" and
+      caps.get("documentSymbolProvider") and caps.get("foldingRangeProvider") and caps.get("workspaceSymbolProvider"), caps)
 
 send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
@@ -79,6 +100,131 @@ send({"jsonrpc": "2.0", "id": 3, "method": "textDocument/definition",
 r = recv()
 check("definition points at the declaration",
       r and r.get("id") == 3 and (r.get("result") or {}).get("range", {}).get("start", {}).get("line") == 0, r)
+
+def change(text):
+    send({"jsonrpc": "2.0", "method": "textDocument/didChange",
+          "params": {"textDocument": {"uri": uri}, "contentChanges": [{"text": text}]}})
+    return recv()["params"]["diagnostics"]
+
+
+def request(method, **extra):
+    send({"jsonrpc": "2.0", "id": 7, "method": "textDocument/" + method,
+          "params": {"textDocument": {"uri": uri}, **extra}})
+    return recv()["result"]
+
+
+def utf16(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+# Top-level symbols and methods come from the unsaved document even when type checking fails.
+outline = [
+    'const WORD: str = "🥝"; fn add() -> i64 { return 3; }',
+    "struct Count { n: i64 }",
+    "enum Day { Morning, Night }",
+    "trait Read { fn value(&self) -> i64; }",
+    "impl Read for Count { fn value(&self) -> i64 { return self.n; } }",
+    "extern js fn outer() -> i64 {",
+    '  const factory = () => { return { inside: "}" }; };',
+    "  return 9;",
+    "}",
+    "fn main() {",                         # line 9
+    '    println("🥝"); if true {',
+    '        println("}"); // { sole comment brace',
+    "    }",
+    '    println(r#"{"#);',                # raw string has an unmatched brace
+    "    undefined_name();",               # type error leaves syntax valid
+    "}",
+    "mod local;",
+]
+change("\r\n".join(outline))
+symbols = request("documentSymbol")
+names = [(s["name"], s["kind"], s.get("containerName")) for s in symbols]
+check("parsed flat document outline", names == [
+    ("WORD",14,None), ("add",12,None), ("Count",23,None), ("Day",10,None), ("Read",11,None),
+    ("value",6,"Read"), ("value",6,"Read for Count"), ("outer",12,None), ("main",12,None),
+    ("local",2,None)], names)
+for symbol in symbols:
+    loc = symbol["location"]
+    start, end = loc["range"]["start"], loc["range"]["end"]
+    raw = outline[start["line"]].encode("utf-16-le")
+    selected = raw[2*start["character"]:2*end["character"]].decode("utf-16-le")
+    check("exact name range for " + symbol["name"], start["line"] == end["line"] and
+          loc["uri"] == uri and selected == symbol["name"], loc)
+folds = request("foldingRange")
+check("matched nested, foreign and ignored literal/comment braces",
+      [(f["startLine"], f["endLine"]) for f in folds] == [(5,8),(9,15),(10,12)], folds)
+
+# The lexer can still identify complete blocks in a file with incomplete outer syntax.
+change("fn unfinished() {\n  if true {\n    println(0);\n  }\n")
+check("no stale symbols for invalid syntax", request("documentSymbol") == [])
+check("matched inner folds survive incomplete outer block",
+      request("foldingRange") == [{"startLine":1, "endLine":3}])
+change('fn unfinished() { "unclosed')
+check("invalid tokens clear folds and symbols", request("foldingRange") == [] and request("documentSymbol") == [])
+
+# JSON escaping of astral characters must agree with raw UTF-8, including existing LSP calls.
+prefix = 'fn main() { println("🥝🥝🥝"); '
+text = prefix + 'add(); } fn add() {}'
+check("valid unicode overlay", change(text) == [])
+call = {"line": 0, "character": utf16(prefix) + 1}
+check("hover reads UTF-16 cursor", "fn add" in json.dumps(request("hover", position=call)))
+inside_emoji = {"line": 0, "character": utf16(prefix[:prefix.index("🥝")]) + 1}
+check("no symbol halfway through a surrogate pair", request("hover", position=inside_emoji) is None)
+definition = request("definition", position=call)
+check("definition reports UTF-16", definition is not None and
+      definition["range"]["start"] == {"line":0, "character":utf16(text[:text.index("fn add")])}, definition)
+diagnostics = change(prefix + 'unknown(); }')
+check("diagnostic uses UTF-16", diagnostics and
+      diagnostics[0]["range"]["start"] == {"line":0, "character":utf16(prefix + "unknown")}, diagnostics)
+
+send({"jsonrpc":"2.0", "method":"textDocument/didClose", "params":{"textDocument":{"uri":uri}}})
+recv()
+check("closed document has no symbols or folds", request("documentSymbol") == [] and request("foldingRange") == [])
+check("editor requests preserve disk source", disk.read_text() == "fn disk_only() {}\n")
+def workspace(query):
+    send({"jsonrpc":"2.0", "id":12, "method":"workspace/symbol", "params":{"query":query}})
+    return recv()
+
+def names(query):
+    return [item["name"] for item in workspace(query)["result"]]
+
+check("workspace uses saved file after close", names("DISK_") == ["disk_function","disk_only"])
+check("workspace URI escapes UTF-8", workspace("function")["result"][0]["location"]["uri"] == other.as_uri())
+check("source boundaries", names("hidden_generated") == [] and names("outside_boundary") == [])
+check("invalid query gets protocol error", workspace(None)["error"]["code"] == -32602)
+other.write_text("fn edit_function() {}\n")
+check("changed file refreshed", names("function") == ["edit_function"])
+moved = other.with_name("renamed.kr")
+other.rename(moved)
+check("workspace moves location on rename", workspace("function")["result"][0]["location"]["uri"] == moved.as_uri())
+moved.unlink()
+check("workspace forgets deleted file", names("function") == [])
+unsaved = (root/"draft.kr").as_uri()
+def open_doc(target, contents):
+    send({"jsonrpc":"2.0", "method":"textDocument/didOpen",
+          "params":{"textDocument":{"uri":target,"languageId":"krait","version":1,"text":contents}}})
+    recv()
+
+open_doc(unsaved,"fn brand_new() {}")
+open_doc(uri,"fn in_buffer() {}")
+open_doc((away/"draft.kr").as_uri(),"fn outside_buffer() {}")
+check("editors override disk and supply new files", names("") == ["brand_new","in_buffer"])
+def folders(added, removed):
+    data = lambda paths: [{"uri":p.as_uri(),"name":p.name} for p in paths]
+    send({"jsonrpc":"2.0","method":"workspace/didChangeWorkspaceFolders",
+          "params":{"event":{"added":data(added),"removed":data(removed)}}})
+folders([away], [root])
+check("changed workspace folders", names("") == ["outside_boundary","outside_buffer"])
+folders([], [away])
+check("empty workspace folders", names("") == [])
+folders([root], [])
+send({"jsonrpc":"2.0", "method":"textDocument/didClose", "params":{"textDocument":{"uri":uri}}})
+recv()
+(root/"many.kr").write_text("".join(f"fn f_{n:03d}() {{}}\n" for n in reversed(range(220))))
+check("deterministic limit", names("f_") == [f"f_{n:03d}" for n in range(200)])
+scratch.cleanup()
+outside.cleanup()
 
 send({"jsonrpc": "2.0", "id": 9, "method": "shutdown", "params": {}})
 r = recv()

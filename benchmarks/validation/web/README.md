@@ -1,5 +1,8 @@
 # Dispatch HTTP validation with Grafana k6
 
+The [2026-12-27 follow-up](2026-12-27/README.md) reruns the same workload on the
+upgraded Dispatch dependencies and integrated release build.
+
 This exercise uses the installed copy of the Dispatch full-stack project in
 `/Users/ammydeen/projects/krait-interop-example`. The main compiler's web and SQLite benchmarks
 have Node baselines; Dispatch supplies matching Krait, Node and Python implementations plus

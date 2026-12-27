@@ -1,0 +1,200 @@
+{
+  "platform": "macOS-27.3-arm64-arm-64bit",
+  "upstream_suite_revision": "92a3d806c7d70f5b63f125e6155b8d76304509f1",
+  "upstream_suite_sha256": "f3b7e8fd641893ea0989a8ab801fce0654d276d27b5cad9cf482291a422cffe8",
+  "upstream_assertions_per_compiler_per_engine": 127,
+  "project_assertions_per_compiler_per_engine": 146,
+  "engines": {
+    "wasmtime": "wasmtime 52.0.1 (f2806c6e8 2026-12-22)",
+    "wasm_tools": "wasm-tools 1.264.0 (9929c14cf 2026-12-02)",
+    "node": "v24.22.2"
+  },
+  "versions": {
+    "krait_main": "krait 0.2.3",
+    "krait_ports": "krait 0.2.3",
+    "blood": "blood 0.0.24 (store vintage #e480e909)"
+  },
+  "results": {
+    "main_native": {
+      "and": {
+        "vectors": 8,
+        "backend": "serial"
+      },
+      "or": {
+        "vectors": 8,
+        "backend": "serial"
+      },
+      "xor": {
+        "vectors": 10,
+        "backend": "serial"
+      },
+      "shr_u": {
+        "vectors": 17,
+        "backend": "serial"
+      },
+      "lt_u": {
+        "vectors": 14,
+        "backend": "serial"
+      },
+      "le_u": {
+        "vectors": 14,
+        "backend": "serial"
+      },
+      "gt_u": {
+        "vectors": 14,
+        "backend": "serial"
+      },
+      "ge_u": {
+        "vectors": 14,
+        "backend": "serial"
+      },
+      "eq": {
+        "vectors": 14,
+        "backend": "serial"
+      },
+      "ne": {
+        "vectors": 14,
+        "backend": "serial"
+      },
+      "green": {
+        "vectors": 73,
+        "backend": "serial"
+      },
+      "intensity": {
+        "vectors": 73,
+        "backend": "serial"
+      }
+    },
+    "ports": {
+      "and": {
+        "vectors_per_engine": 8,
+        "module_bytes": 74,
+        "module_sha256": "82c83183e50dcc6a995920bd061a4891566e9bf7bd12f3ff1a408da4cf5c9c9a"
+      },
+      "or": {
+        "vectors_per_engine": 8,
+        "module_bytes": 74,
+        "module_sha256": "593543fec1cfe7b7388206cc547934e0b9a0c6010bf7e60739ef7f458ffa1503"
+      },
+      "xor": {
+        "vectors_per_engine": 10,
+        "module_bytes": 74,
+        "module_sha256": "d96ae1d57ffef71830780b4b69192eb446830f2d188ef3ea10e9ef32abc52384"
+      },
+      "shr_u": {
+        "vectors_per_engine": 17,
+        "module_bytes": 74,
+        "module_sha256": "566dc0219f5fbaad4eccad514b5d74cc4d44b285fc58f5497987363a7e22120d"
+      },
+      "lt_u": {
+        "vectors_per_engine": 14,
+        "module_bytes": 74,
+        "module_sha256": "9f111c2c8324f95f0fa7969866ac25a384a24bc6eb2af411693bccb0b1b28d57"
+      },
+      "le_u": {
+        "vectors_per_engine": 14,
+        "module_bytes": 74,
+        "module_sha256": "c959e4afd02b6a9763a2bf28969364f2964567062bb88243b0a8d7165a84946f"
+      },
+      "gt_u": {
+        "vectors_per_engine": 14,
+        "module_bytes": 74,
+        "module_sha256": "8ec66a4a7591944e6dd81e8b94ae618b80071000b2beddcc9a2cd6a9b008e2ba"
+      },
+      "ge_u": {
+        "vectors_per_engine": 14,
+        "module_bytes": 74,
+        "module_sha256": "ebce9bb187db03b282c6343cc5b381683d8e6a93f2e959981dca8cc1d75ea0c9"
+      },
+      "eq": {
+        "vectors_per_engine": 14,
+        "module_bytes": 74,
+        "module_sha256": "bba9306421d00b107f45821fb79269a9be258270072c89655ca45faaaaa873a3"
+      },
+      "ne": {
+        "vectors_per_engine": 14,
+        "module_bytes": 74,
+        "module_sha256": "aa0ea6ef5ca11ce2ebfe2b1980486d330909c380aead6a9e746a1cff6a398286"
+      },
+      "green": {
+        "vectors_per_engine": 73,
+        "module_bytes": 77,
+        "module_sha256": "39e95429cefd1ce05341572b0579e16cf5cfe7b624d662997a62507b55e7ea79"
+      },
+      "intensity": {
+        "vectors_per_engine": 73,
+        "module_bytes": 82,
+        "module_sha256": "b71fe058ec92a2fda7f5a61c9ae33d6afe90f406dd7ea217e66197ad18a71213"
+      }
+    },
+    "blood": {
+      "and": {
+        "vectors_per_engine": 8,
+        "module_bytes": 2415,
+        "module_sha256": "72d244a685887c21d6acb03cf592ddbb7c5e3ddfaa7b8ac85d72ffb89b97a7b7"
+      },
+      "or": {
+        "vectors_per_engine": 8,
+        "module_bytes": 2415,
+        "module_sha256": "313ae7ad7167aac007bd9b2fec8fc70b0ac5e44660b288fc4ba98dbb5c1ddc88"
+      },
+      "xor": {
+        "vectors_per_engine": 10,
+        "module_bytes": 2415,
+        "module_sha256": "a824041baab06d0262dc4f156b4fd7681d1ce94692c5277f5f49abb51c8e268f"
+      },
+      "shr_u": {
+        "vectors_per_engine": 17,
+        "module_bytes": 2415,
+        "module_sha256": "b25136b0c39911ad536878b947e510151064d85523121fe22b69a78ef55a1dfe"
+      },
+      "lt_u": {
+        "vectors_per_engine": 14,
+        "module_bytes": 2415,
+        "module_sha256": "b66ac8c5b7f675ea1f45fa2a23a61fe498136723b329e11fa9fc46b1694c48a4"
+      },
+      "le_u": {
+        "vectors_per_engine": 14,
+        "module_bytes": 2415,
+        "module_sha256": "307248640bc257a164743f9c58f8c47c73459b243d8e1ec5b2403aa0869ee69b"
+      },
+      "gt_u": {
+        "vectors_per_engine": 14,
+        "module_bytes": 2415,
+        "module_sha256": "1d3ea995ba086318afe590106102100372ce938777afc2df4d930e506dd7cf6c"
+      },
+      "ge_u": {
+        "vectors_per_engine": 14,
+        "module_bytes": 2415,
+        "module_sha256": "8678c1492b9a01641d3d6728200c6175971ee38cd9c3e2fe8a601198cccef245"
+      },
+      "eq": {
+        "vectors_per_engine": 14,
+        "module_bytes": 2415,
+        "module_sha256": "7d5cc99dd459106f8917ff50291d80f76ce66b31ca2e8feda82959dad4bb5811"
+      },
+      "ne": {
+        "vectors_per_engine": 14,
+        "module_bytes": 2415,
+        "module_sha256": "3ab3ffcbf42ac430d634e479a90e4fe5abb81c23eb60c423b941a0fb1496460c"
+      },
+      "green": {
+        "vectors_per_engine": 73,
+        "module_bytes": 2424,
+        "module_sha256": "57bb5b0705376b904c276c664fc5cab5423fcf78f470e44035f0554b0ead8cff"
+      },
+      "intensity": {
+        "vectors_per_engine": 73,
+        "module_bytes": 2429,
+        "module_sha256": "66aab1b47ae324a9fa92d26a1bc99c34bcb9d6e2a7581b3b79c4cc2e89fd35c3"
+      }
+    }
+  },
+  "main_emit_wasm": {
+    "exit": 1,
+    "stderr_first_line": [
+      "compute: unknown flag `--emit-wasm`; usage: krait compute FILE --map NAME[,NAME...] [-o FILE] [--lib]"
+    ],
+    "artifact": false
+  }
+}

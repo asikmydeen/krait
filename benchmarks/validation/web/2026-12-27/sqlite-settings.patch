@@ -1,0 +1,27 @@
+--- a/app/src/store.kr
++++ b/app/src/store.kr
+@@ -28,4 +28,6 @@
+             db.row_factory = sqlite3.Row
+             db.execute('PRAGMA foreign_keys = ON')
++            db.execute('PRAGMA synchronous = 1')
++            db.execute('PRAGMA checkpoint_fullfsync = 1')
+             if initialize:
+                 db.execute('PRAGMA journal_mode = WAL').fetchone()
+--- a/benchmarks/python_server.py
++++ b/benchmarks/python_server.py
+@@ -87,4 +87,6 @@
+         db.row_factory = sqlite3.Row
+         db.execute('PRAGMA foreign_keys = ON')
++        db.execute('PRAGMA synchronous = 1')
++        db.execute('PRAGMA checkpoint_fullfsync = 1')
+         if initialize:
+             db.execute('PRAGMA journal_mode = WAL').fetchone()
+--- a/benchmarks/run.py
++++ b/benchmarks/run.py
+@@ -40,4 +40,6 @@
+ db = sqlite3.connect(sys.argv[1])
+ db.execute('pragma journal_mode=wal')
++db.execute('pragma synchronous=1')
++db.execute('pragma checkpoint_fullfsync=1')
+ settings = {key: db.execute('pragma '+key).fetchone()[0] for key in
+             ['journal_mode','synchronous','checkpoint_fullfsync','fullfsync','page_size','wal_autocheckpoint']}

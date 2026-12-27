@@ -9,8 +9,11 @@ and [offline locks](LOCK.md) for their flags and examples.
 krait help                              show the usage message
 krait version                           print the version (krait 0.2.3)
 krait compute FILE --map NAME -o FILE   compile an independent data-parallel map
+krait compute FILE --map NAME --emit-wasm -o FILE   build a WebAssembly scalar module
+      --wasm-buffer                       also export an in-place batch over instance memory
 krait laws LAWS.kr --require NAME       verify project claims
 krait agent symbols FILE                inspect editable symbols
+krait agent api-diff OLD NEW --deny-breaking   compare checked source declarations
 krait lock [FILE] [--verify]            generate or verify an offline input manifest
 
 krait new <dir>                       create a package (krait.toml + src/main.kr)
@@ -20,6 +23,7 @@ krait install npm|pypi|rust [<package>] [--features <a,b>] [--no-default-feature
 krait remove <package>... [--offline]
 krait update [<package>...] [--offline]
 krait search [<text>] [--json] [--offline]
+krait why <package> [--json]           explain a dependency in the local Krait package graph
 krait publish [--dry-run] [--registry <location>] [--offline]
 krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] [--cc-flags "<flags>"]
                   [<argument>...] [-- <argument>...]
@@ -27,7 +31,7 @@ krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
                   [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"]
                   [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>]
                   [--target <triple>] [--static] [--require-proved]
-krait check [<file.kr>] [--json] [--require-proved] [--require-contracts] [--no-traps] [--allow-effects <list>]
+krait check [<file.kr>] [--json] [--timings] [--require-proved] [--require-contracts] [--no-traps] [--allow-effects <list>]
                   [--watch] [--max-checks <n>] [--lib]
 krait audit [<file.kr>] [--json] [--lib]
 krait contracts [<file.kr>] [--json] [--lib]
@@ -36,7 +40,8 @@ krait proofs [<file.kr>] --verify <evidence.json>
 krait fmt <file.kr> [--write]
 krait doc <file.kr> [--out <dir>]
 krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags "<flags>"]
-krait test [<file.kr>] [--json] [--interp] [--link <lib>] [--cc-flags "<flags>"]
+krait test [<file.kr>] [--json] [--interp] [--list] [--filter <text>] [--exact] [--reuse]
+                 [--link <lib>] [--cc-flags "<flags>"]
 krait lsp [--stdio]                   start the language server on stdio
 ```
 
@@ -227,10 +232,26 @@ in `krait.toml`, or that of the file if one is given.
 The generated C defines `_DEFAULT_SOURCE` and `_POSIX_C_SOURCE` on non-Apple
 platforms.
 
-### `krait check [<file.kr>] [--json]`
+### `krait check [<file.kr>] [--json] [--timings]`
 
 Parses, resolves modules, monomorphizes and type/borrow/contract-checks the
 program. Prints `<file>: ok` on success.
+
+`--timings` writes one JSON object on stderr for each check, including failed checks
+and each `--watch` cycle. The record has `event` set to `timings`, `unit` set to `ms`,
+a `stages` object and a `total`. The values are monotonic wall-clock milliseconds.
+
+| Stage | Work measured |
+|---|---|
+| `load_resolve` | Find the entry, read the package graph, load and parse modules, resolve names and prune unused definitions |
+| `desugar_mono` | Desugar surface syntax and impls, and instantiate generic functions and types |
+| `check_draft` | Run draft type checks, infer type arguments and prepare rewrites |
+| `check_prove` | Run the final type, borrow and contract checks with proof search enabled |
+| `audit` | Generate and inspect C when `--no-traps` or `--allow-effects` requires it |
+
+Each stage accumulates its elapsed time across inference rounds and retries.
+A stage appears only if the check reached it. The total also includes policy
+enforcement and diagnostic output. Watch polling between checks is excluded.
 
 These flags, which `krait build` takes too, demand more. Breaking one is an
 error with the code shown, and the exit code is 1:
@@ -279,10 +300,17 @@ Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
 
 ### `krait check --watch [<file.kr>] [--max-checks N] [--json]`
 
-Checks again whenever something the check looked at changes: the file, its modules, a
-place where a missing module could appear, `krait.toml`. Each check does what `krait
-check` does with the same options, `--no-traps`, `--allow-effects`, `--require-proved`
-and `--require-contracts` included, and prints the same on stdout. On stderr:
+Watches the entry file, resolved modules, other places an import could resolve, and package
+inputs such as `krait.toml`, `packages.lock` and `interop/rust/Cargo.toml`. Saving the same
+bytes to the same resolved path leaves the current result in place. Changing a file, adding
+a missing module or redirecting a module symlink runs the full check. Without a file argument,
+the watcher finds the current package and reads its entry again after each change. It keeps
+syntax for up to 128 files totalling 1 MiB of source in memory. When that cache holds all
+source modules, an edit that preserves the module graph, names, imports and generic defaults
+also reuses successful name resolution for unchanged files. Every real edit checks types,
+contracts and the requested policies on the resulting program. It discovers the solver and
+keeps its answers only for that check. Its stdout matches a fresh
+`check` with the same options. On stderr:
 
 ```
 [krait watch] checked file.kr in 0.08 ms (ok)
@@ -393,7 +421,7 @@ the end with the reason. The summary goes to stderr:
 is for the C compiler, which reads the header first. [FFI.md](FFI.md) says how the types
 map.
 
-### `krait test [<file.kr>] [--json] [--interp]`
+### `krait test [<file.kr>] [--json] [--interp] [--list] [--filter <text>] [--exact] [--reuse]`
 
 Runs every zero-argument function whose name starts with `test_` (in the root
 module or any module) as cached native code, like `krait run`; `--interp`, or a
@@ -402,6 +430,27 @@ it returns `true` or `()`, fails when it returns `false` or hits a run-time
 error (such as a failing `assert`). Natively each test is its own process, so
 one that crashes does not stop the rest. A failure names its place
 (`--> file:line:col`). Test files need no `main`.
+
+`--list` checks the program and prints one qualified test name per line without
+starting a test or the C compiler. With `--json`, each line is a
+`{"test":"module::test_name"}` object. `--filter <text>` selects names containing
+the case-sensitive text. Add `--exact` to match the entire qualified name.
+For example, `krait test --filter pricing::test_rounding --exact` runs one test.
+A filtered run that matches nothing exits 1. An empty listing succeeds.
+
+`--reuse` remembers local successes for tests made of scalar integer and boolean
+expressions, assertions, local loops, conditional blocks and direct calls to other eligible
+functions. It checks source and contracts on every invocation. A hit prints
+`ok (cached)` or adds `"cached":true` to the test's JSON result. The key includes
+the compiler binary, project entry path, backend, function bodies and contracts,
+transitive callees and scalar constants. Moving source spans can cost a hit.
+Native keys also include the selected C compiler's path, size and modification time.
+
+Tests using recursion, external state, printing, foreign calls or unrecognized
+operations execute each time. Native runs with foreign code, linked libraries,
+custom C flags or compiler overrides also execute each time. A failure always
+runs again. An ordinary `krait test` executes every selected test. Removing
+`test-verdicts-v1` under `KRAIT_CACHE` clears the saved results.
 
 ```
 test test_add ... ok
@@ -415,16 +464,26 @@ Exits 1 if anything failed. With `--json`, one object per test plus a summary
 
 ### `krait lsp`
 
-Speaks the Language Server Protocol over stdio: `initialize`, full document
-sync (`didOpen`/`didChange`/`didClose`), `publishDiagnostics`, `hover`
-(signature of the declaration under the cursor), `goToDefinition` (declaration
-location for top-level items), `shutdown`, `exit`. Positions are 0-based LSP
-positions with characters counted as chars.
+Speaks LSP over stdio with full document sync, diagnostics, hover and go-to-definition.
+`textDocument/documentSymbol` lists the open file's named declarations and methods. It returns
+flat symbol locations with a container name for methods. `textDocument/foldingRange` returns
+line ranges for complete multiline brace blocks. Braces in strings and comments are ignored.
+Both requests use the latest open buffer. An unparseable document has an empty outline;
+balanced blocks can still fold when only the syntax is incomplete. Positions count zero-based
+lines and UTF-16 code units. The server supports `initialize`, `shutdown` and `exit`.
+
+`workspace/symbol` searches names in .kr files in the editor's workspace folders, or its
+root URI. Unsaved buffers take precedence. Without a workspace it searches open local files.
+A query is a case-insensitive substring. An empty query matches all names. Results are sorted
+by name, file and source order and limited to 200. Hidden directories, node_modules, target
+and symbolic links in a workspace are skipped. Adding or removing workspace folders, renaming
+files and closing unsaved buffers take effect on the next search.
 
 ## Environment variables
 
 | Variable | Used by | Meaning |
 |---|---|---|
+| `KRAIT_WASM_CC`, `KRAIT_WASM_LD` | `compute --emit-wasm` | paths to a wasm32-capable Clang and LLVM's wasm-ld (defaults `clang` and `wasm-ld`) |
 | `CC` | `build`, `run`, `test`, `bind`, `compute`, `lock` | the C compiler (default `cc`): the name or path of one program, without flags. Flags go in `--cc-flags`; with some in `CC`, `build` fails and `run` interprets, and both say so. When there is no C compiler, the message says how to install one on this system |
 | `KRAIT_PATH` | all commands | colon-separated module roots searched after the file's directory, the working directory and manifest dependencies |
 | `KRAIT_PYTHON` | `run`, `build`, `test`, `install` | selects the interpreter and its packages for a build. A new project environment is created with this Python. With it unset, a build uses `.krait/python`, then `python3` on `PATH` |

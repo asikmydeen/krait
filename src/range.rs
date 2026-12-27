@@ -17,11 +17,11 @@
 
 use crate::ast::*;
 use crate::proof::{Guess, RESULT};
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Bound {
@@ -2898,29 +2898,37 @@ fn find_in_path(name: &str) -> Option<String> {
     None
 }
 
-/// Whether an answer may come from an external solver, which gives no evidence.
-pub fn has_solver() -> bool {
-    solver_command().is_some()
+#[derive(Default)]
+struct Solver {
+    command: OnceCell<Option<(String, Vec<String>)>>,
+    answers: HashMap<String, bool>,
 }
 
-fn solver_command() -> Option<(String, Vec<String>)> {
-    static CACHE: OnceLock<Option<(String, Vec<String>)>> = OnceLock::new();
-    CACHE
-        .get_or_init(|| {
+thread_local!(static SOLVER: RefCell<Solver> = RefCell::new(Solver::default()));
+
+/// Editors and watchers share a process across checks. Re-discover the solver and retry
+/// its queries for each program revision, including queries that previously timed out.
+pub fn reset_solver() {
+    SOLVER.with(|s| *s.borrow_mut() = Solver::default());
+}
+
+impl Solver {
+    fn command(&self) -> Option<&(String, Vec<String>)> {
+        self.command.get_or_init(|| {
             if let Ok(path) = std::env::var("KRAIT_SMT") {
                 let path = path.trim().to_string();
                 if !path.is_empty() {
                     return Some(solver_args(path));
                 }
             }
-            for name in ["z3", "cvc5"] {
-                if let Some(path) = find_in_path(name) {
-                    return Some(solver_args(path));
-                }
-            }
-            None
-        })
-        .clone()
+            ["z3", "cvc5"].iter().find_map(|name| find_in_path(name)).map(solver_args)
+        }).as_ref()
+    }
+}
+
+/// Whether an answer may come from an external solver, which gives no evidence.
+pub fn has_solver() -> bool {
+    SOLVER.with(|s| s.borrow().command().is_some())
 }
 
 fn solver_args(path: String) -> (String, Vec<String>) {
@@ -3068,14 +3076,10 @@ fn smt_script(st: &State, goal: &Expr) -> Option<String> {
 }
 
 fn run_solver(script: &str) -> Option<bool> {
-    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock() {
-        if let Some(v) = guard.get(script) {
-            return Some(*v);
-        }
+    if let Some(answer) = SOLVER.with(|s| s.borrow().answers.get(script).copied()) {
+        return Some(answer);
     }
-    let (exe, args) = solver_command()?;
+    let (exe, args) = SOLVER.with(|s| s.borrow().command().cloned())?;
     let mut child = Command::new(&exe)
         .args(&args)
         .stdin(Stdio::piped())
@@ -3092,14 +3096,12 @@ fn run_solver(script: &str) -> Option<bool> {
     // Anything but these two, such as `timeout`, is no proof either.
     let answer = stdout.lines().map(str::trim).find(|l| matches!(*l, "sat" | "unsat"));
     let proved = answer == Some("unsat");
-    if let Ok(mut guard) = cache.lock() {
-        guard.insert(script.to_string(), proved);
-    }
+    SOLVER.with(|s| s.borrow_mut().answers.insert(script.to_string(), proved));
     Some(proved)
 }
 
 fn smt_proves(st: &State, e: &Expr) -> bool {
-    if solver_command().is_none() {
+    if !has_solver() {
         return false;
     }
     match smt_script(st, e) {

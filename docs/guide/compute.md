@@ -15,6 +15,7 @@ fn main() { println(soften(4660)); }
 
     krait compute f.kr --map soften --eval 4660          one value, to check it
     krait compute f.kr --map soften -o soften            a program: `u32`s in, `u32`s out
+    krait compute f.kr --map soften --emit-wasm -o soften.wasm  # exports krait_scalar(u32)
     krait compute f.kr --map soften --lib -o soften.dylib       a shared library
       --backend serial | cpu (default) | metal | auto | mixed
       --op sum | scan | zip       one `u64` total, `u64` running totals, or pairs for f(a, b)

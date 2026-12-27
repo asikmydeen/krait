@@ -13,6 +13,7 @@ krait install json                         # the newest version
 krait install json@0.2                     # one that fits `0.2`
 krait install ../mylib                     # a folder
 krait install https://host/x.git#v1        # a git repository, at a tag, branch or commit
+krait why json                             # one shortest path to the Krait dependency
 krait remove json
 ```
 
@@ -35,6 +36,13 @@ error[E_LOAD]: `json` is not installed; run `krait install`
 
 Commit `krait.toml` and `packages.lock`. The packages themselves are in `.krait/packages`, which
 git ignores.
+
+Run `krait why <name>` from the project or one of its subdirectories. It follows
+the local Krait dependency graph, including transitive dependencies and packages
+in sibling folders. You can supply a package name or an alias. The command prints
+a path such as `app -> web (router) -> json`. Ties follow alias order. Add
+`--json` for a `path` array. An unknown name exits 1. npm, pip and Cargo maintain
+their own dependency graphs.
 
 ## What `krait.toml` can say
 

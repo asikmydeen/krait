@@ -1,0 +1,35 @@
+mod std;
+mod checkouts;
+use checkouts::{Status, availability};
+use std::services::{SystemClock, FixedClock};
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    if arg_count() != 2 { return Result::Err(str_from("usage: checkouts EXPIRY_UNIX_MS")); }
+    let expiry = arg(1).try_to_int().ok_or(str_from("expiration must be an integer"))?;
+    if expiry < 0 { return Result::Err(str_from("expiration must be nonnegative")); }
+    let system = SystemClock {};
+    match availability(&system, expiry) {
+        Status::Available => println("available"),
+        Status::Reserved(ms) => println("reserved for", ms, "ms"),
+    }
+    Result::Ok(())
+}
+
+fn test_active_reservation() {
+    let clock = FixedClock { time_ms: 1000 };
+    match availability(&clock, 1015) {
+        Status::Reserved(ms) => assert(ms == 15, "remaining time"),
+        Status::Available => assert(false, "reservation ended early"),
+    }
+}
+
+fn test_expiration_boundary() {
+    for now in [1015, 1016] {
+        let clock = FixedClock { time_ms: now };
+        match availability(&clock, 1015) {
+            Status::Available => (),
+            Status::Reserved(_) => assert(false, "expired reservation"),
+        }
+    }
+}

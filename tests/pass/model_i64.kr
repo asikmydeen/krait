@@ -1,0 +1,82 @@
+mod std;
+use std::model::{Limit, Outcome, explore_i64};
+use std::vec::Vec;
+
+fn graph(state: i64) -> Vec<i64> {
+    let mut out = Vec::new();
+    if state == 0 {
+        for k in [1, 1, 2] { out.push(k); }
+    } else if state == 1 {
+        for k in [0, 3] { out.push(k); }
+    } else if state == 2 {
+        out.push(4);
+    } else {
+        out.push(4);
+    }
+    out
+}
+
+fn holds(state: i64) -> bool { true }
+
+fn main() {
+    match explore_i64(0, 5, 8, graph, holds) {
+        Outcome::Exhausted(count) => println("exhausted", count.states, count.transitions),
+        _ => assert(false, "graph fits exactly including duplicates, a cycle and a self-loop"),
+    }
+    match explore_i64(0, 5, 8, graph, |s: i64| -> bool { s != 4 }) {
+        Outcome::Violated(path, count) => {
+            assert(path.len() == 3 && path[0] == 0 && path[1] == 2 && path[2] == 4, "shortest path");
+            println("violation", count.states, count.transitions);
+        }
+        _ => assert(false, "reachable violation"),
+    }
+    match explore_i64(0, 4, 8, graph, holds) {
+        Outcome::Bounded(limit, count) => match limit {
+            Limit::States => println("states", count.states, count.transitions),
+            _ => assert(false, "wrong budget reason"),
+        },
+        _ => assert(false, "visited four states before discovering a fifth"),
+    }
+    match explore_i64(0, 5, 7, graph, holds) {
+        Outcome::Bounded(limit, count) => match limit {
+            Limit::Transitions => println("transitions", count.states, count.transitions),
+            _ => assert(false, "wrong budget reason"),
+        },
+        _ => assert(false, "the last self-loop still consumes a transition"),
+    }
+    match explore_i64(-1, 1, 0, graph, |s: i64| -> bool { false }) {
+        Outcome::Violated(path, count) => {
+            assert(path.len() == 1 && path[0] == -1 && count.transitions == 0, "root checked before expansion");
+        }
+        _ => assert(false, "initial violation"),
+    }
+    match explore_i64(7, 1, 0, |s: i64| -> Vec<i64> { Vec::new() }, holds) {
+        Outcome::Exhausted(count) => assert(count.states == 1 && count.transitions == 0, "terminal initial state"),
+        _ => assert(false, "zero edges suffice"),
+    }
+    match explore_i64(0, 1, 0, graph, holds) {
+        Outcome::Bounded(limit, count) => match limit {
+            Limit::Transitions => assert(count.states == 1 && count.transitions == 0, "no edge inspected"),
+            _ => assert(false, "edge budget checked before admitting a successor"),
+        },
+        _ => assert(false, "a nonempty adjacency list needs a transition"),
+    }
+    match explore_i64(0, 9223372036854775807, 9223372036854775807, |s: i64| -> Vec<i64> { Vec::new() }, holds) {
+        Outcome::Exhausted(count) => assert(count.states == 1, "allocate for reached states, even with unlimited headroom"),
+        _ => assert(false, "terminal graph with large budgets"),
+    }
+    let ring = |s: i64| -> Vec<i64> {
+        let mut out = Vec::new();
+        out.push((s + 1) % 80);
+        out
+    };
+    match explore_i64(0, 80, 80, ring, holds) {
+        Outcome::Exhausted(count) => assert(count.states == 80 && count.transitions == 80, "indexed ring"),
+        _ => assert(false, "visited map grew beyond the small unindexed case"),
+    }
+    let trapped = std::task::attempt(|| -> bool {
+        let all = explore_i64(0, 1, 0, graph, |s: i64| -> bool { assert(false, "bad invariant"); true });
+        true
+    });
+    assert(trapped.is_err(), "callback traps propagate");
+}

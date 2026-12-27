@@ -1,0 +1,59 @@
+// Explicit dependencies for programs that read a clock or store text by name.
+use std::result::{Maybe, Result};
+
+trait Clock {
+    fn now_ms(&self) -> i64;
+}
+struct SystemClock {}
+impl Clock for SystemClock {
+    fn now_ms(&self) -> i64 { clock_ms() }
+}
+struct FixedClock { time_ms: i64 }
+impl Clock for FixedClock {
+    fn now_ms(&self) -> i64 { self.time_ms }
+}
+
+// The host treats the name as a path. MemoryFiles uses the exact name as a key.
+enum ReadText { Text(String), Error(String) }
+
+fn unreadable(name: str) -> ReadText {
+    ReadText::Error(format("cannot read {}", [str_from(name)]))
+}
+
+trait TextFiles {
+    fn read(&self, name: String) -> ReadText;
+    fn write(&mut self, name: String, value: String) -> bool;
+    fn remove(&mut self, name: String) -> bool;
+}
+
+struct HostFiles {}
+impl TextFiles for HostFiles {
+    fn read(&self, name: String) -> ReadText {
+        if !is_file(name) { return unreadable(name); }
+        let result = { let path = &name; std::task::attempt(|| -> String { file_read(path) }) };
+        match result {
+            Result::Ok(s) => ReadText::Text(s), Result::Err(_) => unreadable(name),
+        }
+    }
+    fn write(&mut self, name: String, value: String) -> bool { file_write(name, value) }
+    fn remove(&mut self, name: String) -> bool { remove_file(name) }
+}
+
+struct MemoryFiles { files: std::map::Map<String, String> }
+
+fn memory_files() -> MemoryFiles {
+    MemoryFiles { files: std::map::new<String, String>() }
+}
+impl TextFiles for MemoryFiles {
+    fn read(&self, name: String) -> ReadText {
+        match self.files.try_get(name) {
+            Maybe::No => unreadable(name),
+            Maybe::Yes(value) => ReadText::Text(value),
+        }
+    }
+    fn write(&mut self, name: String, value: String) -> bool {
+        self.files.insert(name, value);
+        true
+    }
+    fn remove(&mut self, name: String) -> bool { self.files.remove(name) }
+}

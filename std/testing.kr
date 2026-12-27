@@ -1,0 +1,265 @@
+// Reproducible integer properties. The callback must depend only on its argument.
+use std::result::{Maybe, Result};
+
+struct Counterexample {
+    seed: i64,
+    trial: i64,
+    original: i64,
+    value: i64,
+    message: String,
+}
+
+impl Counterexample {
+    fn describe(&self) -> String {
+        format("property failed at seed {}, trial {}: {} shrank to {}: {}",
+            [int_to_str(self.seed), int_to_str(self.trial), int_to_str(self.original),
+                int_to_str(self.value), self.message.clone()])
+    }
+}
+
+// A 32-bit integer mixer. Its products fit in u64 before truncation.
+fn mix32(input: u32) -> u32 {
+    let mut x = input as u64;
+    x = ((x ^ (x >> 16)) * 2246822507) & 0xffffffff;
+    x = ((x ^ (x >> 13)) * 3266489909) & 0xffffffff;
+    (x ^ (x >> 16)) as u32
+}
+
+// Flipping the sign bit puts signed values in ascending unsigned order.
+fn rank(x: i64) -> u64 { (x as u64) ^ 9223372036854775808 }
+fn unrank(x: u64) -> i64 { (x ^ 9223372036854775808) as i64 }
+
+/// Recreate trial N without running trials 0..N. The interval includes both endpoints.
+fn sample_i64(seed: i64, trial: i64, low: i64, high: i64) -> i64
+    requires { trial >= 0 && low <= high }
+{
+    let bits = seed as u64;
+    let index = trial as u64;
+    // Mix the seed into both halves, including for the first draw of a small seed.
+    let upper = mix32((bits >> 32) as u32 ^ mix32((trial as u32) ^ (seed as u32) ^ 0x9e3779b9));
+    let lower = mix32(((index >> 32) as u32) ^ (seed as u32) ^ upper ^ 0x85ebca6b);
+    let word = ((upper as u64) << 32) | (lower as u64);
+    let start = rank(low);
+    let span = rank(high) - start;
+    if span == 18446744073709551615 { return unrank(word); }
+    unrank(start + word % (span + 1))
+}
+
+// Keep the callback and its result in the waiting caller. A trapped property
+// abandons its stack before any owning locals on it can be dropped.
+struct ScalarProperty { run: fn(i64) -> bool }
+
+fn outcome(passed: bool, error: String) -> Maybe<String> {
+    if error.len() != 0 { return Maybe::Yes(error); }
+    if passed { Maybe::No<String>() } else { Maybe::Yes(str_from("property returned false")) }
+}
+
+/// A trap retains its diagnostic, including where it happened.
+fn failure_i64(value: i64, property: fn(i64) -> bool) -> Maybe<String> {
+    let callback = ScalarProperty { run: property };
+    let mut passed = false;
+    let error = {
+        let borrowed = &callback;
+        let result = &mut passed;
+        task_attempt(|| { let ok = (borrowed.run)(value); result = ok; })
+    };
+    outcome(passed, error)
+}
+
+fn fails_like(value: i64, message: str, property: fn(i64) -> bool) -> bool {
+    match failure_i64(value, property) {
+        Maybe::Yes(why) => why == message,
+        Maybe::No => false,
+    }
+}
+
+/// Try the nearest point to zero, then bisect between a nonmatching input and the
+/// current witness. This takes at most 64 bisections, even across the signed limits.
+fn shrink_i64(original: i64, target: i64, message: str, property: fn(i64) -> bool) -> i64 {
+    if original == target { return original; }
+    if fails_like(target, message, property) { return target; }
+    let mut other = rank(target);
+    let mut witness = rank(original);
+    while max(other, witness) - min(other, witness) > 1 {
+        let mid = min(other, witness) + (max(other, witness) - min(other, witness)) / 2;
+        if fails_like(unrank(mid), message, property) { witness = mid; } else { other = mid; }
+    }
+    unrank(witness)
+}
+
+/// Sample the inclusive interval and shrink the first failure, preserving its message.
+/// A successful result means that all the requested trials passed.
+fn check_i64(seed: i64, trials: i64, low: i64, high: i64, property: fn(i64) -> bool) -> Result<(), Counterexample>
+    requires { trials > 0 && low <= high }
+{
+    for trial in 0..trials {
+        let original = sample_i64(seed, trial, low, high);
+        if let Maybe::Yes(why) = failure_i64(original, property) {
+            let value = shrink_i64(original, min(max(0, low), high), why, property);
+            return Result::Err(Counterexample { seed: seed, trial: trial, original: original,
+                value: value, message: why });
+        }
+    }
+    Result::Ok(())
+}
+
+// A property draws its own inputs, so later ranges and the number of draws can
+// depend on earlier values. A replay consumes exactly the recorded sequence.
+struct Tape {
+    state: std::task::Shared<Draws>,
+}
+
+struct Draws {
+    values: std::vec::Vec<i64>,
+    lows: std::vec::Vec<i64>,
+    highs: std::vec::Vec<i64>,
+    pos: i64,
+    seed: i64,
+    recording: bool,
+    valid: bool,
+}
+
+impl Tape {
+    fn pick(&mut self, low: i64, high: i64) -> i64 {
+        let mut draws = self.state.get();
+        let i = draws.pos;
+        let mut valid = low <= high && i < 256;
+        if valid && !draws.recording {
+            valid = i < draws.values.len() && low <= draws.values[i] && draws.values[i] <= high;
+        }
+        if !valid {
+            draws.valid = false;
+            self.state.set(draws);
+            assert(false, "invalid tape draw or replay");
+            return 0;
+        }
+        draws.pos += 1;
+        let value = if draws.recording {
+            let x = sample_i64(draws.seed, i, low, high);
+            draws.values.push(x);
+            draws.lows.push(low);
+            draws.highs.push(high);
+            x
+        } else { draws.values[i] };
+        // Publish every completed draw, including those preceding a trapped property.
+        self.state.set(draws);
+        value
+    }
+}
+
+struct TapeFailure {
+    seed: i64,
+    trial: i64,
+    original: String,
+    token: String,
+    message: String,
+    probes: i64,
+}
+
+struct TapeTrial {
+    message: Maybe<String>,
+    valid: bool,
+}
+
+// The caller owns the function and lends it until task_attempt joins. A trapped
+// callback abandons its stack, so that stack must not own a copy of the function.
+struct TapeProperty { run: fn(&mut Tape) -> bool }
+
+fn run_tape(tape: &mut Tape, property: fn(&mut Tape) -> bool) -> TapeTrial {
+    let callback = TapeProperty { run: property };
+    let mut passed = false;
+    let error = {
+        let borrowed = &callback;
+        let result = &mut passed;
+        task_attempt(|| { let ok = (borrowed.run)(&mut tape); result = ok; })
+    };
+    let state = tape.state.get();
+    TapeTrial { valid: state.valid && state.pos == state.values.len(), message: outcome(passed, error) }
+}
+
+fn draw_tape(seed: i64, values: std::vec::Vec<i64>, recording: bool) -> Tape {
+    Tape { state: std::task::Shared::new(Draws { values: values, lows: std::vec::Vec::new(),
+        highs: std::vec::Vec::new(), seed: seed, pos: 0, recording: recording, valid: true }) }
+}
+
+fn tape_token(values: &std::vec::Vec<i64>) -> String {
+    let mut parts: std::vec::Vec<String> = std::vec::Vec::new();
+    parts.push(str_from("kt1"));
+    for i in 0..values.len() { parts.push(int_to_str(values[i])); }
+    parts.join(",")
+}
+
+/// A malformed token or a different draw shape gives Err. Ok contains the observed outcome.
+fn replay(token: str, property: fn(&mut Tape) -> bool) -> Result<Maybe<String>, String> {
+    if str_len(token) > 5379 { return Result::Err(str_from("tape token too long")); }
+    let parts = token.split(",");
+    if parts.len() > 257 || parts.len() == 0 || parts[0] != "kt1" {
+        return Result::Err(str_from("invalid tape token"));
+    }
+    let mut values: std::vec::Vec<i64> = std::vec::Vec::new();
+    for i in 1..parts.len() {
+        match parts[i].try_to_int() {
+            Maybe::Yes(x) => {
+                if int_to_str(x) != parts[i] { return Result::Err(str_from("invalid tape integer")); }
+                values.push(x);
+            }
+            Maybe::No => return Result::Err(str_from("invalid tape integer")),
+        }
+    }
+    let mut tape = draw_tape(0, values, false);
+    let run = run_tape(&mut tape, property);
+    if !run.valid { return Result::Err(str_from("property used a different draw shape")); }
+    Result::Ok(run.message)
+}
+
+fn probe_tape(before: &std::vec::Vec<i64>, i: i64, value: i64, why: str, property: fn(&mut Tape) -> bool) -> bool {
+    // A Vec clone shares its Buffer. Rejected candidates must keep the witness intact.
+    let mut values = before.slice(0, before.len());
+    values[i] = value;
+    let mut tape = draw_tape(0, values, false);
+    let run = run_tape(&mut tape, property);
+    if !run.valid { return false; }
+    match run.message { Maybe::No => false, Maybe::Yes(message) => message == why }
+}
+
+/// Shrink coordinates toward zero within the original ranges and the shared replay budget.
+/// Each accepted probe must still use the whole tape and fail with the same diagnostic.
+fn check_tape(seed: i64, trials: i64, budget: i64, property: fn(&mut Tape) -> bool) -> Result<(), TapeFailure>
+    requires { trials > 0 && budget >= 0 }
+{
+    for trial in 0..trials {
+        let trial_seed = sample_i64(seed, trial, -9223372036854775807 - 1, 9223372036854775807);
+        let mut tape = draw_tape(trial_seed, std::vec::Vec::new(), true);
+        let run = run_tape(&mut tape, property);
+        assert(run.valid, "invalid property draw");
+        if let Maybe::Yes(why) = run.message {
+            let mut draws = tape.state.get();
+            let original = tape_token(&draws.values);
+            let mut probes = 0;
+            for i in 0..draws.values.len() {
+                let value = draws.values[i];
+                let target = min(max(0, draws.lows[i]), draws.highs[i]);
+                if value != target && probes < budget {
+                    probes += 1;
+                    if probe_tape(&draws.values, i, target, why, property) {
+                        draws.values[i] = target;
+                    } else {
+                        let mut other = rank(target);
+                        let mut witness = rank(value);
+                        while probes < budget && max(other, witness) - min(other, witness) > 1 {
+                            let mid = min(other, witness) + (max(other, witness) - min(other, witness)) / 2;
+                            probes += 1;
+                            if probe_tape(&draws.values, i, unrank(mid), why, property) {
+                                witness = mid;
+                                draws.values[i] = unrank(mid);
+                            } else { other = mid; }
+                        }
+                    }
+                }
+            }
+            return Result::Err(TapeFailure { seed: seed, trial: trial, original: original,
+                token: tape_token(&draws.values), message: why, probes: probes });
+        }
+    }
+    Result::Ok(())
+}

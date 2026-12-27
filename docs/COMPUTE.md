@@ -19,6 +19,57 @@ python3 -c 'import sys,struct; sys.stdout.buffer.write(struct.pack("=I", 3054198
 
 Use `--backend cpu` to run the same example without Metal. Each computation above returns 7396. Output from an executable is binary. Send diagnostics to stderr with KRAIT_COMPUTE_REPORT=1 and KRAIT_METAL_DIAGNOSTICS=1.
 
+## WebAssembly scalar modules
+
+`--emit-wasm` compiles the same checked map or zip through freestanding C to an import-free
+`wasm32-unknown-unknown` module. It requires Clang with wasm32 support and LLVM's `wasm-ld`.
+Set `KRAIT_WASM_CC` or `KRAIT_WASM_LD` to select the tools. Each variable names one executable.
+A WASI SDK, sysroot and C runtime are unnecessary. With the standalone toolchain on macOS,
+`brew install llvm lld` provides both tools. When using Rust's bundled `wasm-ld`, set
+`KRAIT_WASM_LD` to its executable and make the LLVM shared library in the Rust sysroot's
+`lib` directory available to the linker.
+
+```sh
+target/release/krait compute examples/compute/pixels.kr --map intensity --emit-wasm -o intensity.wasm
+node -e 'const fs = require("node:fs"); const module = new WebAssembly.Module(fs.readFileSync("intensity.wasm")); const { krait_scalar } = new WebAssembly.Instance(module).exports; console.log(krait_scalar(0x12345678) >>> 0)'
+```
+
+This prints `7396`. In a browser, `WebAssembly.instantiateStreaming(fetch("intensity.wasm"))`
+returns the same export when the server sends the `application/wasm` media type. A unary map exports
+`krait_scalar(i32) -> i32`. With `--op zip` the signature is `krait_scalar(i32, i32) -> i32`.
+Both use the unsigned bit pattern, so JavaScript reads results as `fn(...args) >>> 0`. Supply
+integral arguments within the u32 range. Fusion, local scalarized storage, and eligible split
+recursion follow the usual compute rules. The host can invoke the scalar export once per lane. Native host dispatch flags, reductions, WASI programs and general Krait
+`main` functions are outside this interface.
+
+### Batch maps with WebAssembly memory
+
+Add `--wasm-buffer` to a scalar export command for an in-place batch over instance memory.
+The host owns the bytes at and above `krait_buffer_base() -> i32`, an aligned byte offset after
+the module's data and stack. The instance exports `memory` and `krait_batch(count: i32) -> i32`.
+Interpret the base and count as unsigned 32-bit integers. Words are little-endian u32s.
+A unary map consumes `count` input words. A zip consumes pairs `x0,y0,x1,y1,...`.
+Both write `count` result words starting at the base. A call returns 1 on success, including
+a zero-length batch, or 0 if the inputs do not fit. An oversized batch leaves all words
+untouched. The function never grows or frees memory. A host can grow the instance by whole
+64 KiB pages and must recreate its views after growth. Host writes below the base can damage
+the module's own storage.
+
+For a module built with `--map intensity --emit-wasm --wasm-buffer`, a JavaScript caller can
+process an array of pixels in a single call.
+
+```js
+const {memory, krait_buffer_base, krait_batch} = instance.exports;
+const pixels = [0x12345678, 0x0000ff00];
+const base = krait_buffer_base() >>> 0;
+const extra = base + pixels.length * 4 - memory.buffer.byteLength;
+if (extra > 0) memory.grow(Math.ceil(extra / 65536));
+const view = new DataView(memory.buffer, base);
+pixels.forEach((x, i) => view.setUint32(i * 4, x, true));
+if (!krait_batch(pixels.length)) throw Error("batch exceeds instance memory");
+const result = pixels.map((_, i) => view.getUint32(i * 4, true)); // [7396, 65025]
+```
+
 ## Operations and eligibility
 
 | Command options | Input per lane | Output |

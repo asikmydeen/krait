@@ -1,0 +1,27 @@
+// Deliberately caught callback errors exercise native task unwinding.
+mod std;
+use std::result::{Maybe, Result};
+use std::testing::{check_i64, failure_i64};
+
+fn different_failures(x: i64) -> bool {
+    assert(x < 100, "above the limit");
+    false
+}
+
+fn main() {
+    match check_i64(5, 1, 0, 1000, different_failures) {
+        Result::Err(e) => {
+            assert(e.value == 100 && e.message.contains("above the limit"), "do not switch from a trap to false");
+            match failure_i64(e.value, different_failures) {
+                Maybe::Yes(why) => assert(e.message == why, "replay the same trap"),
+                Maybe::No => assert(false, "lost trap"),
+            }
+        }
+        Result::Ok(_) => assert(false, "expected the trap"),
+    }
+    let invalid = std::task::attempt(|| -> bool {
+        check_i64(0, 0, 0, 0, different_failures).is_ok()
+    });
+    assert(invalid.is_err(), "an empty campaign cannot pass");
+    println("trapped scalar properties ok");
+}

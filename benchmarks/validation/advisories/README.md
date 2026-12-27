@@ -1,5 +1,8 @@
 # Dispatch public dependency advisories
 
+The [2026-12-27 dependency update](2026-12-27/README.md) reran this snapshot after the
+Dispatch example changed its npm, Cargo and Python packages.
+
 OSV-Scanner 2.8.1 (OSV-SCALIBR 0.5.4) scanned a local CycloneDX inventory offline on
 2026-12-26 UTC. Only whole, public OSV ecosystem databases and the public scanner binary
 were fetched for the scan. The standalone SBOM contains only public names and versions.

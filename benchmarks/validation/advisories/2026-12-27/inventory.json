@@ -1,0 +1,1404 @@
+{
+  "packages": [
+    {
+      "ecosystem": "cargo",
+      "name": "aho-corasick",
+      "version": "1.1.5",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "jiff",
+      "version": "1.1.1",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "jiff-core",
+      "version": "1.1.1",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "jiff-static",
+      "version": "1.1.1",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "log",
+      "version": "0.4.35",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "memchr",
+      "version": "2.8.4",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "portable-atomic",
+      "version": "1.15.0",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "portable-atomic-util",
+      "version": "0.2.8",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "proc-macro2",
+      "version": "1.0.112",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "quote",
+      "version": "1.0.47",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "regex",
+      "version": "1.13.2",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "regex-automata",
+      "version": "0.4.19",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "regex-syntax",
+      "version": "0.8.12",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "serde_core",
+      "version": "1.0.230",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "serde_derive",
+      "version": "1.0.230",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "syn",
+      "version": "3.0.10",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "unicode-ident",
+      "version": "1.0.27",
+      "sources": [
+        "app/interop/rust/Cargo.lock"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/code-frame",
+      "version": "7.29.20",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/compat-data",
+      "version": "7.29.17",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/core",
+      "version": "7.29.21",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/generator",
+      "version": "7.29.21",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/helper-compilation-targets",
+      "version": "7.29.17",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/helper-globals",
+      "version": "7.29.17",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/helper-module-imports",
+      "version": "7.29.17",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/helper-module-transforms",
+      "version": "7.29.20",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/helper-plugin-utils",
+      "version": "7.29.17",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/helper-string-parser",
+      "version": "7.29.20",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/helper-validator-identifier",
+      "version": "7.29.20",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/helper-validator-option",
+      "version": "7.29.17",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/helpers",
+      "version": "7.29.20",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/parser",
+      "version": "7.29.21",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/plugin-transform-react-jsx-self",
+      "version": "7.29.7",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/plugin-transform-react-jsx-source",
+      "version": "7.29.7",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/template",
+      "version": "7.29.17",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/traverse",
+      "version": "7.29.20",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@babel/types",
+      "version": "7.29.20",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/aix-ppc64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/android-arm",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/android-arm64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/android-x64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/darwin-arm64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/darwin-x64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/freebsd-arm64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/freebsd-x64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/linux-arm",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/linux-arm64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/linux-ia32",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/linux-loong64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/linux-mips64el",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/linux-ppc64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/linux-riscv64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/linux-s390x",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/linux-x64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/netbsd-arm64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/netbsd-x64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/openbsd-arm64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/openbsd-x64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/openharmony-arm64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/sunos-x64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/win32-arm64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/win32-ia32",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@esbuild/win32-x64",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@fontsource-variable/dm-sans",
+      "version": "5.3.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@fontsource/barlow-condensed",
+      "version": "5.3.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@jridgewell/gen-mapping",
+      "version": "0.3.13",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@jridgewell/remapping",
+      "version": "2.3.5",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@jridgewell/resolve-uri",
+      "version": "3.1.3",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@jridgewell/sourcemap-codec",
+      "version": "1.6.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@jridgewell/trace-mapping",
+      "version": "0.3.31",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@kurkle/color",
+      "version": "0.6.6",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@playwright/test",
+      "version": "1.66.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-compose-refs",
+      "version": "1.1.7",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-context",
+      "version": "1.3.2",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-dialog",
+      "version": "1.3.7",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-dismissable-layer",
+      "version": "1.3.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-focus-guards",
+      "version": "1.2.3",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-focus-scope",
+      "version": "1.4.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-id",
+      "version": "1.1.8",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-portal",
+      "version": "1.3.2",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-presence",
+      "version": "1.1.16",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-primitive",
+      "version": "2.2.5",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-slot",
+      "version": "1.5.5",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-callback-ref",
+      "version": "1.1.8",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-controllable-state",
+      "version": "1.3.5",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-effect-event",
+      "version": "0.0.8",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/react-use-layout-effect",
+      "version": "1.1.7",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@radix-ui/utils",
+      "version": "0.0.7",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rolldown/pluginutils",
+      "version": "1.0.0-beta.27",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-android-arm-eabi",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-android-arm64",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-android-x64",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-darwin-arm64",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-darwin-x64",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-freebsd-arm64",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-freebsd-x64",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-arm-gnueabihf",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-arm-musleabihf",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-arm64-gnu",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-arm64-musl",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-loong64-gnu",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-loong64-musl",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-ppc64-gnu",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-ppc64-musl",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-riscv64-gnu",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-riscv64-musl",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-s390x-gnu",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-x64-gnu",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-linux-x64-musl",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-openbsd-x64",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-openharmony-arm64",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-win32-arm64-msvc",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-win32-ia32-msvc",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-win32-x64-gnu",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@rollup/rollup-win32-x64-msvc",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@types/babel__core",
+      "version": "7.20.5",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@types/babel__generator",
+      "version": "7.27.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@types/babel__template",
+      "version": "7.4.4",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@types/babel__traverse",
+      "version": "7.28.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@types/estree",
+      "version": "1.0.11",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "@vitejs/plugin-react",
+      "version": "4.7.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "baseline-browser-mapping",
+      "version": "2.11.46",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "browserslist",
+      "version": "4.30.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "caniuse-lite",
+      "version": "1.0.30001835",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "chart.js",
+      "version": "4.6.4",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "convert-source-map",
+      "version": "2.0.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "debug",
+      "version": "4.4.3",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "decimal.js",
+      "version": "10.6.0",
+      "sources": [
+        "app/interop/npm/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "detect-node-es",
+      "version": "1.1.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "electron-to-chromium",
+      "version": "1.5.515",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "esbuild",
+      "version": "0.25.12",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "escalade",
+      "version": "3.2.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "fdir",
+      "version": "6.5.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "fsevents",
+      "version": "2.3.3",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "gensync",
+      "version": "1.0.0-beta.2",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "get-nonce",
+      "version": "1.0.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "js-tokens",
+      "version": "4.0.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "jsesc",
+      "version": "3.1.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "json5",
+      "version": "2.2.3",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "lodash",
+      "version": "4.18.1",
+      "sources": [
+        "app/interop/npm/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "lru-cache",
+      "version": "5.1.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "lucide-react",
+      "version": "0.468.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "ms",
+      "version": "2.1.3",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "nanoid",
+      "version": "3.3.20",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "node-releases",
+      "version": "2.0.71",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "picocolors",
+      "version": "1.1.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "picomatch",
+      "version": "4.0.7",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "playwright",
+      "version": "1.66.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "playwright-core",
+      "version": "1.66.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "postcss",
+      "version": "8.5.35",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "react",
+      "version": "19.3.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "react-dom",
+      "version": "19.3.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "react-refresh",
+      "version": "0.17.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "react-remove-scroll",
+      "version": "2.7.2",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "react-remove-scroll-bar",
+      "version": "2.3.9",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "react-style-singleton",
+      "version": "2.2.3",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "rollup",
+      "version": "4.71.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "scheduler",
+      "version": "0.28.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "semver",
+      "version": "6.3.2",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "source-map-js",
+      "version": "1.3.0",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "tinyglobby",
+      "version": "0.2.17",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "tslib",
+      "version": "2.9.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "update-browserslist-db",
+      "version": "1.4.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "use-callback-ref",
+      "version": "1.3.3",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "use-sidecar",
+      "version": "1.1.3",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "vite",
+      "version": "6.4.6",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "npm",
+      "name": "yallist",
+      "version": "3.1.1",
+      "sources": [
+        "web/package-lock.json"
+      ]
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "annotated-types",
+      "version": "0.8.0",
+      "sources": [
+        "app/interop/python/constraints.txt",
+        "installed Python environment"
+      ]
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "packaging",
+      "version": "24.2",
+      "sources": [
+        "app/interop/python/requirements.txt",
+        "installed Python environment"
+      ]
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pip",
+      "version": "26.3.1",
+      "sources": [
+        "app/interop/python/requirements.txt",
+        "venv bootstrap tools"
+      ]
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pydantic",
+      "version": "2.12.5",
+      "sources": [
+        "app/interop/python/requirements.txt",
+        "installed Python environment"
+      ]
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "pydantic-core",
+      "version": "2.41.5",
+      "sources": [
+        "app/interop/python/constraints.txt",
+        "installed Python environment"
+      ]
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "typing-extensions",
+      "version": "4.16.0",
+      "sources": [
+        "app/interop/python/constraints.txt",
+        "installed Python environment"
+      ]
+    },
+    {
+      "ecosystem": "pypi",
+      "name": "typing-inspection",
+      "version": "0.4.5",
+      "sources": [
+        "app/interop/python/constraints.txt",
+        "installed Python environment"
+      ]
+    }
+  ],
+  "manifest_sha256": {
+    "app/interop/npm/package-lock.json": "22c254534157f08c0ff4185fbabbb853830ec2a6ba1d46cd052a9212f36e3d6c",
+    "web/package-lock.json": "ff06dea93d37e273d8417a91b9c5ef9660ae4ac12d7a93132de7f10fa38a8186",
+    "app/interop/rust/Cargo.lock": "58a0ce24800f934e10b79ec20918a90eee82cfb5fa0b58166be2f96f2132e168",
+    "app/interop/python/requirements.txt": "6fc7b014800796ad54da86cb63ce84c701d071eb8a785ef5f8e4fae025854654",
+    "app/interop/python/constraints.txt": "c886699ca945f97cd11405220ca6fd8358dccd713ea54d36b68d1ce32805bf13"
+  },
+  "compiler_lock_sha256": "bd32aeff02657d099104d95fe50f6cb53a53df57a4eda36a310a91d4fb4bb14b",
+  "compiler_external_locked_dependencies": 0
+}

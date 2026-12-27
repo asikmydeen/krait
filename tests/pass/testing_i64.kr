@@ -1,0 +1,35 @@
+mod std;
+use std::result::Result;
+use std::testing::{check_i64, sample_i64};
+
+fn below_six_hundred(x: i64) -> bool { x < 600 }
+
+fn main() {
+    match check_i64(5, 50, 0, 1000, below_six_hundred) {
+        Result::Err(e) => {
+            println(e.describe());
+            assert(sample_i64(e.seed, e.trial, 0, 1000) == e.original, "replay the original trial");
+            assert(!below_six_hundred(e.value), "replay the shrunk witness");
+        }
+        Result::Ok(_) => assert(false, "expected a counterexample"),
+    }
+    match check_i64(-1, 5, -1000, -1, |x: i64| -> bool { x > -12 }) {
+        Result::Err(e) => assert(e.value == -12, "shrink negative inputs toward the nearest bound"),
+        Result::Ok(_) => assert(false, "expected a negative counterexample"),
+    }
+    let bottom = -9223372036854775807 - 1;
+    let top = 9223372036854775807;
+    for seed in [0, bottom, top] {
+        assert(sample_i64(seed, top, top, top) == top, "singleton upper bound");
+        assert(sample_i64(seed, top, bottom, bottom) == bottom, "singleton lower bound");
+    }
+    assert((sample_i64(0, 0, bottom, top) >> 32) != (sample_i64(1, 0, bottom, top) >> 32),
+           "small seeds vary the high half of the first full-width sample");
+    match check_i64(5, 4, top - 32, top, |x: i64| -> bool { x < 9223372036854775791 }) {
+        Result::Err(e) => assert(e.value == top - 16, "shrink near i64 maximum"),
+        Result::Ok(_) => assert(false, "missed selected extreme input"),
+    }
+    println(sample_i64(-23, 0, bottom, top), sample_i64(-23, 1, bottom, top), sample_i64(-23, 2, bottom, top));
+    let passing = check_i64(0, 128, -41, 137, |x: i64| -> bool { -41 <= x && x <= 137 });
+    assert(passing.is_ok(), "draws remain within the inclusive interval");
+}

@@ -1,0 +1,147 @@
+{
+  "steps": 30000000,
+  "seed": 7,
+  "checksum": 444595307398,
+  "rounds": 8,
+  "host": "macOS-27.3-arm64-arm-64bit",
+  "cpu": "arm64",
+  "tools": {
+    "krait": "krait 0.2.2",
+    "blood": "blood 0.0.24 (store vintage #e480e909)"
+  },
+  "cc": "cc",
+  "summary": {
+    "krait": {
+      "kernel_ms": {
+        "median": 69.0,
+        "min": 60,
+        "max": 83
+      },
+      "process_ms": {
+        "median": 80.854,
+        "min": 66.579,
+        "max": 94.408
+      },
+      "empty_process_ms": {
+        "median": 10.566,
+        "min": 6.729,
+        "max": 17.425
+      }
+    },
+    "blood": {
+      "kernel_ms": {
+        "median": 72.0,
+        "min": 61,
+        "max": 78
+      },
+      "process_ms": {
+        "median": 83.895,
+        "min": 67.475,
+        "max": 89.133
+      },
+      "empty_process_ms": {
+        "median": 10.111,
+        "min": 6.573,
+        "max": 20.656
+      }
+    }
+  },
+  "samples": [
+    {
+      "krait": {
+        "kernel_ms": 60,
+        "process_ms": 66.579,
+        "empty_process_ms": 6.729
+      },
+      "blood": {
+        "kernel_ms": 61,
+        "process_ms": 67.475,
+        "empty_process_ms": 6.573
+      }
+    },
+    {
+      "blood": {
+        "kernel_ms": 62,
+        "process_ms": 69.01,
+        "empty_process_ms": 7.471
+      },
+      "krait": {
+        "kernel_ms": 61,
+        "process_ms": 67.681,
+        "empty_process_ms": 10.904
+      }
+    },
+    {
+      "krait": {
+        "kernel_ms": 63,
+        "process_ms": 72.135,
+        "empty_process_ms": 10.229
+      },
+      "blood": {
+        "kernel_ms": 67,
+        "process_ms": 81.593,
+        "empty_process_ms": 12.859
+      }
+    },
+    {
+      "blood": {
+        "kernel_ms": 69,
+        "process_ms": 79.338,
+        "empty_process_ms": 12.079
+      },
+      "krait": {
+        "kernel_ms": 66,
+        "process_ms": 78.389,
+        "empty_process_ms": 11.873
+      }
+    },
+    {
+      "krait": {
+        "kernel_ms": 72,
+        "process_ms": 83.319,
+        "empty_process_ms": 10.059
+      },
+      "blood": {
+        "kernel_ms": 78,
+        "process_ms": 87.218,
+        "empty_process_ms": 10.138
+      }
+    },
+    {
+      "blood": {
+        "kernel_ms": 77,
+        "process_ms": 86.197,
+        "empty_process_ms": 8.836
+      },
+      "krait": {
+        "kernel_ms": 73,
+        "process_ms": 83.439,
+        "empty_process_ms": 10.051
+      }
+    },
+    {
+      "krait": {
+        "kernel_ms": 83,
+        "process_ms": 94.408,
+        "empty_process_ms": 17.425
+      },
+      "blood": {
+        "kernel_ms": 78,
+        "process_ms": 89.133,
+        "empty_process_ms": 10.084
+      }
+    },
+    {
+      "blood": {
+        "kernel_ms": 75,
+        "process_ms": 87.713,
+        "empty_process_ms": 20.656
+      },
+      "krait": {
+        "kernel_ms": 80,
+        "process_ms": 93.566,
+        "empty_process_ms": 13.153
+      }
+    }
+  ]
+}

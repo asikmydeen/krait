@@ -400,7 +400,27 @@ error: TimeoutError
 `np.mean(&v)` there too.
 
 An object that keeps such a view has the memory as long as it needs it. It no longer shares the numbers
-once the `Vec` has grown.
+once the `Vec` has moved to a larger backing allocation. The view's length is fixed when it is created.
+
+When several JavaScript calls should use the same typed array, create it once. Creating a fresh
+view over a large vector on every call increases Node's external-memory accounting and can trigger
+frequent garbage collection. Each call to `std::node::view` gives a new JavaScript object, as does each
+direct `&mut v` argument. Passing the returned `Js` again preserves its identity.
+
+```krait
+mod std;
+use std::vec::Vec;
+
+fn main() {
+    let mut values: Vec<f64> = Vec::new();
+    values.push(2.0);
+    values.push(4.0);
+    let samples = std::node::view(&mut values);
+    samples.reverse();
+    samples.fill(3.5, 0, 1);
+    println(values[0], values[1]);     // 3.500000 2.000000
+}
+```
 
 Arrays of numpy and typed arrays that become a `Vec` are copied, and their numbers are converted and checked.
 

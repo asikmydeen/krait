@@ -1,16 +1,14 @@
 //! A Language Server Protocol server over stdio.
 //!
-//! Hand-rolled: the project has no dependencies, so JSON parsing, JSON-RPC
-//! framing and the LSP subset (initialize, document sync, diagnostics, hover,
-//! go-to-definition, shutdown) are implemented here.
-//!
-//! Positions: LSP lines and characters are 0-based; Krait spans are 1-based.
-//! Characters are counted as chars (not UTF-16 code units), which is exact for
-//! ASCII sources.
+//! Uses UTF-16 positions on the wire. The lexer and parser count Unicode scalar values.
+//! Outlines use parsed source and editor buffers. Diagnostics and hover run the front end.
+mod workspace;
 
 use crate::analyze;
 use crate::ast::{Item, Span};
 use crate::check::Checked;
+use crate::lexer::{lex, Tok};
+use crate::parser::Parser;
 use crate::ast::Program;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -153,10 +151,18 @@ fn parse_value(c: &[char], i: &mut usize) -> Option<Json> {
                             'b' => out.push('\u{8}'),
                             'f' => out.push('\u{c}'),
                             'u' => {
-                                let hex: String = c.get(*i..*i + 4)?.iter().collect();
-                                *i += 4;
-                                let n = u32::from_str_radix(&hex, 16).ok()?;
-                                out.push(char::from_u32(n).unwrap_or('\u{fffd}'));
+                                let mut value = hex_unit(c, i)?;
+                                if (0xd800..=0xdbff).contains(&value) {
+                                    let mut next = *i;
+                                    if let Some(low) = expect(c, &mut next, "\\u")
+                                        .and_then(|()| hex_unit(c, &mut next))
+                                        .filter(|low| (0xdc00..=0xdfff).contains(low))
+                                    {
+                                        value = 0x10000 + ((value - 0xd800) << 10) + low - 0xdc00;
+                                        *i = next;
+                                    }
+                                }
+                                out.push(char::from_u32(value).unwrap_or('\u{fffd}'));
                             }
                             _ => return None,
                         }
@@ -187,6 +193,12 @@ fn parse_value(c: &[char], i: &mut usize) -> Option<Json> {
             text.parse::<f64>().ok().map(Json::Num)
         }
     }
+}
+
+fn hex_unit(c: &[char], i: &mut usize) -> Option<u32> {
+    let hex: String = c.get(*i..*i + 4)?.iter().collect();
+    *i += 4;
+    u32::from_str_radix(&hex, 16).ok()
 }
 
 fn expect(c: &[char], i: &mut usize, word: &str) -> Option<()> {
@@ -318,6 +330,7 @@ pub fn run() -> std::process::ExitCode {
     let stdout = std::io::stdout();
     let mut writer = std::io::BufWriter::new(stdout.lock());
     let mut docs: HashMap<String, String> = HashMap::new();
+    let mut workspace = workspace::Workspace::default();
 
     loop {
         let body = match read_message(&mut reader) {
@@ -338,11 +351,19 @@ pub fn run() -> std::process::ExitCode {
 
         match method.as_str() {
             "initialize" => {
+                workspace.initialize(&params);
                 let caps = Json::obj(vec![
                     (
                         "capabilities",
                         Json::obj(vec![
                             ("textDocumentSync", Json::Num(1.0)),
+                            ("positionEncoding", Json::str("utf-16")),
+                            ("documentSymbolProvider", Json::Bool(true)),
+                            ("workspaceSymbolProvider", Json::Bool(true)),
+                            ("workspace", Json::obj(vec![("workspaceFolders", Json::obj(vec![
+                                ("supported", Json::Bool(true)), ("changeNotifications", Json::Bool(true)),
+                            ]))])),
+                            ("foldingRangeProvider", Json::Bool(true)),
                             ("hoverProvider", Json::Bool(true)),
                             ("definitionProvider", Json::Bool(true)),
                         ]),
@@ -355,6 +376,17 @@ pub fn run() -> std::process::ExitCode {
                 respond(&mut writer, id, caps);
             }
             "initialized" => {}
+            "workspace/didChangeWorkspaceFolders" => workspace.change(&params),
+            "workspace/symbol" => {
+                if let Some(query) = params.get("query").and_then(Json::as_str) {
+                    respond(&mut writer, id, Json::Arr(workspace.search(query, &docs)));
+                } else {
+                    write_message(&mut writer, &Json::obj(vec![
+                        ("jsonrpc", Json::str("2.0")), ("id", id.unwrap_or(Json::Null)),
+                        ("error", Json::obj(vec![("code", Json::Num(-32602.0)), ("message", Json::str("expected a string query"))])),
+                    ]));
+                }
+            }
             "textDocument/didOpen" => {
                 if let Some(doc) = params.get("textDocument") {
                     let uri = doc.get("uri").and_then(|u| u.as_str()).unwrap_or("").to_string();
@@ -391,6 +423,13 @@ pub fn run() -> std::process::ExitCode {
                 let p = Json::obj(vec![("uri", Json::str(uri.clone())), ("diagnostics", Json::Arr(Vec::new()))]);
                 notify(&mut writer, "textDocument/publishDiagnostics", p);
             }
+            "textDocument/documentSymbol" | "textDocument/foldingRange" => {
+                let uri = params.get("textDocument").and_then(|d| d.get("uri")).and_then(Json::as_str);
+                let items = uri.and_then(|u| docs.get(u).map(|text| (u, text))).map_or_else(Vec::new, |(uri, text)| {
+                    if method == "textDocument/documentSymbol" { document_symbols(uri, text) } else { folding_ranges(text) }
+                });
+                respond(&mut writer, id, Json::Arr(items));
+            }
             "textDocument/hover" => {
                 let result = hover_or_definition(&params, &docs, false);
                 respond(&mut writer, id, result);
@@ -411,24 +450,126 @@ pub fn run() -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
+/// Krait counts scalars, LSP counts UTF-16 units. Only supplementary characters
+/// add a unit. Index them once so looking up every symbol on a long line stays cheap.
+struct Line {
+    len: usize,
+    extra: Vec<usize>,
+}
+
+impl Line {
+    fn units(&self, col: usize) -> usize {
+        let col = col.min(self.len);
+        col + self.extra.partition_point(|&at| at < col)
+    }
+}
+
+struct Lines(Vec<Line>);
+
+impl Lines {
+    fn new(text: &str) -> Self {
+        Self(text.split('\n').map(|line| {
+            let mut extra = Vec::new();
+            let mut len = 0;
+            for c in line.strip_suffix('\r').unwrap_or(line).chars() {
+                if c.len_utf16() == 2 { extra.push(len); }
+                len += 1;
+            }
+            Line { len, extra }
+        }).collect())
+    }
+
+    fn range(&self, span: Span, width: usize) -> Json {
+        let line = span.line.saturating_sub(1).min(self.0.len() - 1);
+        let col = span.col.saturating_sub(1);
+        let pos = |col| Json::obj(vec![
+            ("line", Json::Num(line as f64)),
+            ("character", Json::Num(self.0[line].units(col) as f64)),
+        ]);
+        Json::obj(vec![("start", pos(col)), ("end", pos(col.saturating_add(width)))])
+    }
+}
+
+/// A flat SymbolInformation outline works for clients with or without hierarchical symbol support.
+fn document_symbols(uri: &str, text: &str) -> Vec<Json> {
+    let Ok(tokens) = lex(text) else { return Vec::new(); };
+    let mut parser = Parser::new(tokens);
+    let Ok(program) = parser.parse_program() else { return Vec::new(); };
+    let tokens = parser.tokens();
+    let lines = Lines::new(text);
+    let mut out = Vec::new();
+    let mut add = |name: &str, span: Span, kind: u8, container: Option<&str>| {
+        // Each named declaration's parser span is its keyword, followed by the name itself.
+        let Ok(at) = tokens.binary_search_by_key(&span, |t| t.span) else { return; };
+        let Some(token) = tokens.get(at + 1) else { return; };
+        if !matches!(&token.tok, Tok::Ident(n) if n == name) { return; }
+        let location = Json::obj(vec![("uri", Json::str(uri)), ("range", lines.range(token.span, name.chars().count()))]);
+        let mut fields = vec![("name", Json::str(name)), ("kind", Json::Num(kind as f64)), ("location", location)];
+        if let Some(owner) = container { fields.push(("containerName", Json::str(owner))); }
+        out.push(Json::obj(fields));
+    };
+    for item in program.items {
+        match item {
+            Item::Mod { name, span } => add(&name, span, 2, None),
+            Item::Fn(f) => add(&f.name, f.span, 12, None),
+            Item::Const(c) => add(&c.name, c.span, 14, None),
+            Item::Enum(e) => add(&e.name, e.span, 10, None),
+            Item::Struct(s) => add(&s.name, s.span, 23, None),
+            Item::Trait(t) => {
+                add(&t.name, t.span, 11, None);
+                for m in t.methods { add(&m.name, m.span, 6, Some(&t.name)); }
+            }
+            Item::Impl { ty, methods, trait_name, .. } => {
+                let owner = match trait_name { Some(t) => format!("{t} for {ty}"), None => ty.to_string() };
+                for m in methods { add(&m.name, m.span, 6, Some(&owner)); }
+            }
+            Item::Use { .. } | Item::Foreign { .. } => {}
+        }
+    }
+    out
+}
+
+fn folding_ranges(text: &str) -> Vec<Json> {
+    let Ok(tokens) = lex(text) else { return Vec::new(); };
+    let mut opens = Vec::new();
+    let mut pairs = Vec::new();
+    for t in tokens {
+        let start = t.span.line - 1;
+        match t.tok {
+            Tok::LBrace => opens.push(start),
+            Tok::RBrace => {
+                if let Some(open) = opens.pop() {
+                    if open < start { pairs.push((open, start)); }
+                }
+            }
+            // Foreign bodies arrive as one lexer token, with both outer braces consumed.
+            Tok::Raw(body) => {
+                let newlines = body.bytes().filter(|&b| b == b'\n').count();
+                if newlines > 0 { pairs.push((start, start + newlines)); }
+            }
+            _ => {}
+        }
+    }
+    // Line-only clients can display at most one fold beginning on any given line.
+    pairs.sort_unstable_by_key(|&(start, end)| (start, std::cmp::Reverse(end)));
+    pairs.dedup_by_key(|pair| pair.0);
+    pairs.into_iter().map(|(start, end)| Json::obj(vec![
+        ("startLine", Json::Num(start as f64)), ("endLine", Json::Num(end as f64)),
+    ])).collect()
+}
+
 fn publish_diagnostics(w: &mut impl Write, uri: &str, text: &str) {
     let path = path_from_uri(uri);
     let mut diagnostics = Vec::new();
     if let Err(errs) = analyze(&path, Some(text)) {
+        let lines = Lines::new(text);
         for d in errs {
             // An error in a module this file loads is shown at the top.
             let here = d.file == path;
-            let line = if here { d.line.saturating_sub(1) } else { 0 };
-            let col = if here { d.col.saturating_sub(1) } else { 0 };
+            let span = if here { Span::new(d.line, d.col) } else { Span::new(1, 1) };
             let msg = if here { d.msg } else { format!("{}:{}:{}: {}", d.file, d.line, d.col, d.msg) };
             diagnostics.push(Json::obj(vec![
-                (
-                    "range",
-                    Json::obj(vec![
-                        ("start", Json::obj(vec![("line", Json::Num(line as f64)), ("character", Json::Num(col as f64))])),
-                        ("end", Json::obj(vec![("line", Json::Num(line as f64)), ("character", Json::Num((col + 1) as f64))])),
-                    ]),
-                ),
+                ("range", lines.range(span, 1)),
                 ("severity", Json::Num(1.0)),
                 ("source", Json::str("krait")),
                 ("code", Json::str(d.phase)),
@@ -472,10 +613,7 @@ fn hover_or_definition(params: &Json, docs: &HashMap<String, String>, want_defin
     };
 
     if want_definition {
-        let range = Json::obj(vec![
-            ("start", Json::obj(vec![("line", Json::Num(span.line.saturating_sub(1) as f64)), ("character", Json::Num(span.col.saturating_sub(1) as f64))])),
-            ("end", Json::obj(vec![("line", Json::Num(span.line.saturating_sub(1) as f64)), ("character", Json::Num(span.col as f64))])),
-        ]);
+        let range = Lines::new(text).range(span, 1);
         Json::obj(vec![("uri", Json::str(uri)), ("range", range)])
     } else {
         Json::obj(vec![(
@@ -538,7 +676,13 @@ fn word_at(text: &str, line0: usize, ch0: usize) -> Option<String> {
     let line = text.lines().nth(line0)?;
     let chars: Vec<char> = line.chars().collect();
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
-    let mut i = ch0;
+    let mut units = 0;
+    let mut i = 0;
+    while i < chars.len() && units < ch0 {
+        units += chars[i].len_utf16();
+        i += 1;
+    }
+    if units != ch0 { return None; }
     if i >= chars.len() {
         i = chars.len().checked_sub(1)?;
     }
@@ -566,21 +710,5 @@ fn word_at(text: &str, line0: usize, ch0: usize) -> Option<String> {
 }
 
 fn path_from_uri(uri: &str) -> String {
-    let rest = uri.strip_prefix("file://").unwrap_or(uri);
-    let mut out = String::new();
-    let bytes: Vec<char> = rest.chars().collect();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == '%' && i + 2 < bytes.len() {
-            let hex: String = bytes[i + 1..i + 3].iter().collect();
-            if let Ok(b) = u8::from_str_radix(&hex, 16) {
-                out.push(b as char);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    out
+    workspace::file_path(uri).and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_else(|| uri.to_string())
 }

@@ -290,6 +290,128 @@ fn main() {
 The error given to `ok_or` is built even when there is a value. A `str` as the error becomes the `String`
 that the function returns.
 
+## `std::model`
+
+`explore_i64(initial, max_states, max_transitions, successors, invariant)` walks
+the graph supplied by two callbacks. `successors(state) -> Vec<i64>` gives the
+outgoing edges in order. `invariant(state) -> bool` checks each newly admitted
+state, including the initial state. Supply deterministic callbacks and a complete
+list of successors for the model of interest.
+
+| `Outcome` variant | Meaning |
+|---|---|
+| `Exhausted(counts)` | Every reachable state passed and every outgoing edge was inspected. |
+| `Bounded(limit, counts)` | Another distinct state or another edge exceeded the budget. `Limit::States` and `Limit::Transitions` name the budget reached. |
+| `Violated(path, counts)` | The invariant returned false. The path lists states from the initial state to the violation, using the fewest edges. Successor order breaks ties. |
+
+`Counts.states` counts distinct admitted states. `Counts.transitions` counts
+inspected edges, including duplicates, self-loops and the edge that reveals a
+state beyond the state budget. The initial state requires one slot. Zero
+transitions suffice for a terminal initial state. Reaching a limit exactly
+still allows `Exhausted` if no more work remains. A callback trap propagates.
+The budgets cover the walk. A callback still constructs its entire successor
+vector when a state is expanded.
+
+```krait
+mod std;
+use std::model::{explore_i64, Outcome};
+use std::vec::Vec;
+
+fn next(s: i64) -> Vec<i64> {
+    let mut out = Vec::new();
+    if s < 3 { out.push(s + 1); }
+    out
+}
+
+fn main() {
+    match explore_i64(0, 4, 3, next, |s: i64| -> bool { s <= 3 }) {
+        Outcome::Exhausted(counts) => assert(counts.states == 4, "expected four states"),
+        _ => assert(false, "walk did not finish"),
+    }
+}
+```
+
+## `std::testing`
+
+`check_i64(seed, trials, low, high, property)` runs a deterministic `fn(i64) -> bool`
+on `trials` inputs in the inclusive interval. All four parameters are `i64`.
+It requires `trials > 0` and `low <= high`. `Result::Ok(())` means every sample passed.
+
+```krait
+mod std;
+use std::result::Result;
+use std::testing::check_i64;
+
+fn main() {
+    let checked = check_i64(23, 100, 0, 1000, |rows: i64| -> bool {
+        let pages = (rows + 24) / 25;
+        pages * 25 >= rows
+    });
+    if let Result::Err(e) = checked { assert(false, e.describe()); }
+}
+```
+
+A false return or a Krait run-time error gives `Result::Err(Counterexample)`.
+Its fields are `seed`, `trial` (zero-based), `original`, `value` and `message`.
+`sample_i64(seed, trial, low, high)` reproduces the original input directly.
+Call the property on `value` to replay the smaller example. `failure_i64(value, property)`
+returns `Maybe::Yes(message)` on failure, including the original diagnostic for a trap.
+
+The shrinker tries the in-range value nearest zero, then bisects toward that value
+while retaining the same failure message. It finds a local boundary for nonmonotonic
+properties. Use a property whose outcome depends only on its input. Time, I/O and
+mutable external state can change the result on replay. Each trial runs as a task and joins
+before the next trial. If a property traps, owning locals in its abandoned frames can retain
+memory, as with `std::task::attempt`.
+
+Use `check_tape(seed, trials, budget, property)` when one trial needs several
+integers or a later input depends on an earlier one. The callback receives
+`&mut Tape`. Each `pick(low, high)` draws an integer from the inclusive range.
+It must request at most 256 values per trial. A false return or a trap yields a
+`TapeFailure` with the seed, zero-based trial, original token, smaller token
+(`token`), message and number of shrink probes (`probes`). A budget of zero keeps
+the original witness. Accepted shrinks consume the full tape within each requested
+range and reproduce the same failure.
+
+`replay(token, property)` consumes the recorded integers directly. It returns
+`Ok(No)` for a pass, `Ok(Yes(message))` for a failure and `Err(reason)` for a
+malformed token or changed draw shape. The token starts with `kt1`, followed by
+one comma and a signed decimal integer per draw.
+
+```krait
+mod std;
+use std::testing::{Tape, check_tape, replay};
+use std::result::Result;
+
+fn fits(t: &mut Tape) -> bool {
+    let size = t.pick(1, 100);
+    let index = t.pick(0, size);
+    index < size
+}
+
+fn main() {
+    assert(replay("kt1,5,5", fits).unwrap().is_yes(), "expected the index boundary to fail");
+    if let Result::Err(failure) = check_tape(42, 100, 64, fits) {
+        println(failure.token, failure.message);
+    }
+}
+```
+
+## `std::services`
+
+Accept `&dyn Clock` to read Unix milliseconds. `SystemClock {}` uses `clock_ms()`.
+`FixedClock { time_ms: 1015 }` returns the supplied value on every call.
+
+Accept `&mut dyn TextFiles` to write or remove text by name. `read(name: String)`
+also works through `&dyn TextFiles` and returns `ReadText::Text(String)` or
+`ReadText::Error(String)`. `write(name: String, value: String)` replaces the
+contents, and `remove(name: String)` removes the file. Both return success as
+a boolean. `HostFiles {}` reads regular files on the host and uses the task runtime
+to catch read errors. Each `memory_files()` call makes an
+independent store with exact string keys and no directory semantics. The
+checkout example in `examples/service-injection/` passes a clock to the same
+handler in the CLI and tests.
+
 ## `std::path`
 
 Paths are a `str`:
@@ -434,13 +556,14 @@ The rules of the language are in [SPEC.md](SPEC.md#tasks).
 ## `std::py` and `std::node`
 
 Modules and packages are used without these, with `use python::numpy as np;` and `use npm::lodash;`
-([INTEROP.md](INTEROP.md#python-and-javascript)). `std::py` and `std::node` are for names that are only
-known when the program runs, and for other processes.
+([INTEROP.md](INTEROP.md#python-and-javascript)). These modules also call names supplied at run time,
+start other processes, and let several JavaScript calls use one view of a numeric vector.
 
 | Function | Meaning |
 |---|---|
 | `std::py::call(module: str, function: str, args: str) -> Result<String, String>` | calls a function in the process, with a JSON array of arguments. The result is JSON |
 | `std::node::call(package: str, member: str, args: str) -> Result<String, String>` | the same for JavaScript |
+| `std::node::view<T>(values: &mut std::vec::Vec<T>) -> Js` | creates a writable JavaScript typed array for a numeric element type. Reuse the result across calls. Its length is fixed when created |
 | `std::py::run(code: str) -> String` | runs `python3 -c <code>`, and gives what it printed |
 | `std::py::run_with_input(code: str, input: str) -> String` | the same, with `input` on stdin |
 | `std::py::run_file(path: str) -> String` | runs `python3 <path>` |

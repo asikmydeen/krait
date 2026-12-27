@@ -43,7 +43,7 @@ impl Locked {
 pub fn read(project: &Path) -> Result<Option<Vec<Locked>>, String> {
     let path = project.join(FILE);
     crate::loader::seen::note(&path);
-    let text = match std::fs::read_to_string(&path) {
+    let text = match crate::watch::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("cannot read {}: {}", path.display(), e)),

@@ -1,0 +1,13 @@
+{
+  "scanned_at_utc": "2026-12-27",
+  "scanner": "OSV-Scanner 2.8.1, osv-scalibr 0.5.4, commit 1ee9155198d8701459969e99cf07c9520a7f2111",
+  "public_package_versions": {
+    "npm": 149,
+    "crates.io": 17,
+    "PyPI": 7
+  },
+  "affected_package_versions": 0,
+  "alias_deduplicated_advisory_groups": 0,
+  "compiler_external_cargo_dependencies": 0,
+  "findings": []
+}

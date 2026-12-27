@@ -1,0 +1,21 @@
+// Deliberately caught callback errors exercise native task unwinding.
+mod std;
+use std::testing::{Tape, check_tape};
+use std::result::Result;
+
+fn invalid(t: &mut Tape) -> bool { t.pick(10, 1) == 0 }
+fn trapped(t: &mut Tape) -> bool {
+    let x = t.pick(5, 10);
+    assert(x < 5, "intentional");
+    false
+}
+
+fn main() {
+    match check_tape(1, 1, 12, trapped) {
+        Result::Err(e) => assert(e.token == "kt1,5" && e.message.contains("intentional"), "trap shrinks"),
+        Result::Ok(_) => assert(false, "expected trap"),
+    }
+    let bad_range = std::task::attempt(|| -> bool { check_tape(0, 1, 0, invalid).is_ok() });
+    assert(bad_range.is_err(), "invalid draw cannot pass a campaign");
+    println("trapped tape properties ok");
+}

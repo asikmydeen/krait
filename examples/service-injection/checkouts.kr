@@ -1,0 +1,15 @@
+// The checkout policy receives its clock at the boundary of the application.
+use std::services::Clock;
+
+enum Status {
+    Available,
+    Reserved(i64),
+}
+
+fn availability(clock: &dyn Clock, expires_ms: i64) -> Status
+    requires { expires_ms >= 0 }
+{
+    let now = clock.now_ms();
+    assert(now >= 0, "clock must return milliseconds since the Unix epoch");
+    if now >= expires_ms { Status::Available } else { Status::Reserved(expires_ms - now) }
+}

@@ -1,6 +1,6 @@
 # Input, files, processes, time
 
-These need no `mod std;`, except `lines`, `split` and `std::fs`.
+`lines`, `split` and `std::fs` need `mod std;`.
 
 ```krait
 mod std;
@@ -8,7 +8,7 @@ mod std;
 fn main() -> i64 {
     if arg_count() < 2 {
         println("usage: krait run f.kr -- FILE");
-        return 1;                                    // the exit status
+        return 1;
     }
     let path = arg(1);
     if !file_exists(path) {
@@ -49,8 +49,8 @@ fn main() -> i64 {
 
 - `fn main() -> Result<(), String>` prints an `Err` to stderr and exits with 1.
 - Only run-time errors go to stderr too.
-- A thread, `let t = spawn(|| { ... }); join(t);`, takes what it uses. Lend it that in a
-  block: `{ let r = &mut sum; let t = spawn(|| { r = 42; }); join(t); }`, then read `sum`.
-  What it only reads: `let r = &text;`.
+- A thread takes what it uses. To lend it a value:
+  `{ let r = &mut sum; let t = spawn(|| { r = 42; }); join(t); }`. For reads, use `&text`.
+- Inject a clock or text store with `std::services::{Clock, TextFiles}`. See `docs/STDLIB.md`.
 - JSON, CSV, options such as `--verbose`, SQLite: `krait guide registry`.
 - Python and Node as processes: `std::py::run(code: str) -> String`, `std::node::run`.

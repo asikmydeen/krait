@@ -1,0 +1,496 @@
+{
+  "machine": "Apple M5 Pro, 18 cores, 48 GiB, macOS 27.3 arm64",
+  "krait_commit": "371b588e4f4ab4f0a186cfc53e4546f70b196cf8",
+  "blood_release_commit": "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a",
+  "small": {
+    "versions": {
+      "krait": "krait 0.2.2",
+      "blood": "blood 0.0.24 (store vintage #e480e909)"
+    },
+    "system": "macOS-27.3-arm64-arm-64bit",
+    "rounds": 7,
+    "groups": 8,
+    "leaves_per_group": 24,
+    "median_ms": {
+      "krait": {
+        "fresh": 14.983,
+        "unchanged": 12.955,
+        "unrelated_body": 12.633,
+        "called_signature_error": 15.153,
+        "fixed": 13.987
+      },
+      "blood": {
+        "fresh": 224.783,
+        "unchanged": 14.971,
+        "unrelated_body": 36.703,
+        "called_signature_error": 28.636,
+        "fixed": 13.717
+      }
+    },
+    "samples_ms": {
+      "krait": {
+        "fresh": [
+          15.864,
+          13.844,
+          17.553,
+          18.077,
+          14.983,
+          13.583,
+          13.142
+        ],
+        "unchanged": [
+          11.931,
+          12.171,
+          15.615,
+          13.957,
+          34.548,
+          12.452,
+          12.955
+        ],
+        "unrelated_body": [
+          12.182,
+          12.526,
+          12.877,
+          12.633,
+          24.49,
+          12.095,
+          12.914
+        ],
+        "called_signature_error": [
+          15.153,
+          15.142,
+          19.834,
+          17.245,
+          15.597,
+          14.655,
+          14.391
+        ],
+        "fixed": [
+          11.978,
+          12.957,
+          19.315,
+          13.987,
+          14.336,
+          14.487,
+          11.93
+        ]
+      },
+      "blood": {
+        "fresh": [
+          217.516,
+          219.452,
+          231.152,
+          248.658,
+          262.782,
+          224.783,
+          213.969
+        ],
+        "unchanged": [
+          13.802,
+          16.457,
+          14.591,
+          17.209,
+          48.736,
+          14.971,
+          14.118
+        ],
+        "unrelated_body": [
+          40.3,
+          32.326,
+          37.266,
+          47.288,
+          36.703,
+          33.368,
+          31.144
+        ],
+        "called_signature_error": [
+          25.389,
+          28.636,
+          33.31,
+          29.982,
+          29.826,
+          24.206,
+          24.324
+        ],
+        "fixed": [
+          12.427,
+          13.72,
+          24.089,
+          12.538,
+          15.085,
+          13.32,
+          13.717
+        ]
+      }
+    }
+  },
+  "large": {
+    "versions": {
+      "krait": "krait 0.2.2",
+      "blood": "blood 0.0.24 (store vintage #e480e909)"
+    },
+    "system": "macOS-27.3-arm64-arm-64bit",
+    "rounds": 7,
+    "groups": 32,
+    "leaves_per_group": 64,
+    "median_ms": {
+      "krait": {
+        "fresh": 135.9,
+        "unchanged": 135.932,
+        "unrelated_body": 130.04,
+        "called_signature_error": 246.265,
+        "fixed": 137.431
+      },
+      "blood": {
+        "fresh": 264.198,
+        "unchanged": 16.128,
+        "unrelated_body": 34.965,
+        "called_signature_error": 40.66,
+        "fixed": 14.157
+      }
+    },
+    "samples_ms": {
+      "krait": {
+        "fresh": [
+          134.647,
+          128.732,
+          140.184,
+          140.298,
+          135.9,
+          144.175,
+          132.366
+        ],
+        "unchanged": [
+          136.211,
+          123.136,
+          125.569,
+          140.292,
+          135.932,
+          125.173,
+          140.916
+        ],
+        "unrelated_body": [
+          150.078,
+          129.869,
+          123.853,
+          134.316,
+          130.04,
+          127.139,
+          133.279
+        ],
+        "called_signature_error": [
+          237.08,
+          285.838,
+          236.05,
+          252.232,
+          246.265,
+          236.122,
+          250.755
+        ],
+        "fixed": [
+          136.815,
+          141.885,
+          137.431,
+          137.389,
+          138.632,
+          129.884,
+          140.518
+        ]
+      },
+      "blood": {
+        "fresh": [
+          268.406,
+          256.3,
+          263.943,
+          259.289,
+          264.198,
+          286.993,
+          295.906
+        ],
+        "unchanged": [
+          16.762,
+          19.699,
+          16.128,
+          17.711,
+          15.629,
+          16.066,
+          15.283
+        ],
+        "unrelated_body": [
+          31.847,
+          38.038,
+          39.242,
+          32.807,
+          34.907,
+          44.158,
+          34.965
+        ],
+        "called_signature_error": [
+          37.215,
+          40.66,
+          42.278,
+          40.644,
+          39.994,
+          41.532,
+          46.938
+        ],
+        "fixed": [
+          13.71,
+          16.312,
+          13.325,
+          15.121,
+          14.874,
+          13.465,
+          14.157
+        ]
+      }
+    }
+  },
+  "port_comparison": {
+    "small": {
+      "versions": {
+        "krait": "krait 0.2.2",
+        "blood": "blood 0.0.24 (store vintage #e480e909)"
+      },
+      "system": "macOS-27.3-arm64-arm-64bit",
+      "rounds": 7,
+      "groups": 8,
+      "leaves_per_group": 24,
+      "median_ms": {
+        "krait": {
+          "fresh": 14.674,
+          "unchanged": 12.4,
+          "unrelated_body": 12.481,
+          "called_signature_error": 14.311,
+          "fixed": 12.89
+        },
+        "blood": {
+          "fresh": 230.195,
+          "unchanged": 18.419,
+          "unrelated_body": 36.489,
+          "called_signature_error": 29.82,
+          "fixed": 14.775
+        }
+      },
+      "samples_ms": {
+        "krait": {
+          "fresh": [
+            11.482,
+            17.04,
+            16.104,
+            14.674,
+            14.847,
+            13.769,
+            12.143
+          ],
+          "unchanged": [
+            11.054,
+            12.4,
+            13.325,
+            11.392,
+            15.623,
+            13.736,
+            11.962
+          ],
+          "unrelated_body": [
+            13.162,
+            15.937,
+            12.481,
+            15.043,
+            11.677,
+            11.821,
+            11.386
+          ],
+          "called_signature_error": [
+            18.244,
+            14.143,
+            14.412,
+            15.126,
+            13.561,
+            14.311,
+            12.625
+          ],
+          "fixed": [
+            13.517,
+            12.735,
+            11.689,
+            14.196,
+            11.509,
+            13.098,
+            12.89
+          ]
+        },
+        "blood": {
+          "fresh": [
+            223.059,
+            244.799,
+            236.426,
+            230.195,
+            239.032,
+            227.817,
+            222.528
+          ],
+          "unchanged": [
+            14.697,
+            21.264,
+            20.506,
+            18.419,
+            17.499,
+            18.453,
+            15.813
+          ],
+          "unrelated_body": [
+            35.309,
+            38.267,
+            36.981,
+            42.236,
+            34.969,
+            36.489,
+            33.61
+          ],
+          "called_signature_error": [
+            29.82,
+            34.355,
+            33.258,
+            31.986,
+            28.859,
+            26.983,
+            28.633
+          ],
+          "fixed": [
+            27.209,
+            14.775,
+            14.69,
+            14.645,
+            14.977,
+            18.823,
+            13.322
+          ]
+        }
+      }
+    },
+    "large": {
+      "versions": {
+        "krait": "krait 0.2.2",
+        "blood": "blood 0.0.24 (store vintage #e480e909)"
+      },
+      "system": "macOS-27.3-arm64-arm-64bit",
+      "rounds": 7,
+      "groups": 32,
+      "leaves_per_group": 64,
+      "median_ms": {
+        "krait": {
+          "fresh": 43.148,
+          "unchanged": 37.587,
+          "unrelated_body": 36.617,
+          "called_signature_error": 54.2,
+          "fixed": 37.09
+        },
+        "blood": {
+          "fresh": 282.234,
+          "unchanged": 19.419,
+          "unrelated_body": 33.463,
+          "called_signature_error": 41.308,
+          "fixed": 13.387
+        }
+      },
+      "samples_ms": {
+        "krait": {
+          "fresh": [
+            47.105,
+            39.442,
+            64.715,
+            40.599,
+            43.148,
+            46.563,
+            42.719
+          ],
+          "unchanged": [
+            37.783,
+            35.962,
+            40.802,
+            37.027,
+            36.979,
+            38.999,
+            37.587
+          ],
+          "unrelated_body": [
+            37.627,
+            36.617,
+            39.603,
+            35.503,
+            37.569,
+            33.326,
+            35.302
+          ],
+          "called_signature_error": [
+            54.234,
+            55.973,
+            55.95,
+            49.572,
+            52.012,
+            51.487,
+            54.2
+          ],
+          "fixed": [
+            37.832,
+            45.885,
+            37.01,
+            37.254,
+            37.09,
+            35.853,
+            36.149
+          ]
+        },
+        "blood": {
+          "fresh": [
+            358.268,
+            269.895,
+            314.625,
+            268.504,
+            276.721,
+            282.234,
+            285.056
+          ],
+          "unchanged": [
+            15.975,
+            20.698,
+            19.566,
+            19.419,
+            15.398,
+            20.435,
+            16.267
+          ],
+          "unrelated_body": [
+            33.946,
+            32.1,
+            36.5,
+            33.458,
+            31.114,
+            33.463,
+            35.564
+          ],
+          "called_signature_error": [
+            46.288,
+            40.572,
+            41.308,
+            39.927,
+            39.203,
+            45.986,
+            41.309
+          ],
+          "fixed": [
+            13.101,
+            13.698,
+            13.339,
+            13.121,
+            13.387,
+            15.207,
+            13.929
+          ]
+        }
+      }
+    },
+    "note": "Krait release build on the port branch with shared immutable function names. The language and leak suites were running during this follow-up."
+  }
+}

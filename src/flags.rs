@@ -23,7 +23,7 @@ const EFFECTS: (&str, &str) = ("--allow-effects", "<none|print,files,...>");
 
 const COMMANDS: &[Command] = &[
     Command { name: "run", flags: &["--no-check", "--json", "--interp", "--stats"], values: &[LINK, CC_FLAGS], files: PROGRAM },
-    Command { name: "test", flags: &["--json", "--interp"], values: &[LINK, CC_FLAGS], files: PROGRAM },
+    Command { name: "test", flags: &["--json", "--interp", "--list", "--exact", "--reuse"], values: &[LINK, CC_FLAGS, ("--filter", "<text>")], files: PROGRAM },
     Command {
         name: "build",
         flags: &[
@@ -38,7 +38,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "check",
-        flags: &["--json", "--lib", "--watch", "--require-proved", "--require-contracts", "--no-traps"],
+        flags: &["--json", "--lib", "--watch", "--timings", "--require-proved", "--require-contracts", "--no-traps"],
         values: &[EFFECTS, ("--max-checks", "<n>")],
         files: 1,
     },
@@ -57,6 +57,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "install", flags: &["--offline", "--no-default-features"], values: &[("--features", "<a,b>")], files: MANY },
     Command { name: "remove", flags: &["--offline"], values: &[], files: MANY },
     Command { name: "update", flags: &["--offline"], values: &[], files: MANY },
+    Command { name: "why", flags: &["--json"], values: &[], files: 1 },
     Command { name: "search", flags: &["--json", "--offline"], values: &[], files: MANY },
     Command { name: "publish", flags: &["--dry-run", "--offline"], values: &[("--registry", "<location>")], files: 0 },
     Command { name: "guide", flags: &[], values: &[], files: crate::guide::COUNT },
@@ -71,6 +72,7 @@ const OTHERS: [&str; 4] = ["compute", "laws", "agent", "lock"];
 
 /// Flags that would do nothing without another one.
 const NEEDS: &[(&str, &str, &str)] = &[
+    ("--exact", "--filter", "--filter <text>"),
     ("--strict-exports", "--lib", "--lib"),
     ("--max-checks", "--watch", "--watch"),
     ("--static", "--target", "--target x86_64-unknown-linux-musl"),

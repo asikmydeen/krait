@@ -508,7 +508,8 @@ fn coerce_str_args(name: &str, vals: &mut [Value]) {
         "str_find" | "str_contains" => &[1],
         "str_from" | "cstr_from" => &[0],
         "file_read" => &[0, 3],
-        "file_write" | "file_append" | "file_exists" | "list_dir" | "remove_file" | "create_dir" => &[0],
+        "file_write" | "file_append" | "file_exists" | "file_size" | "is_file" | "is_dir"
+        | "list_dir" | "remove_file" | "create_dir" => &[0],
         "env" | "exec" | "exec_status" => &[0],
         "assert" => &[1],
         _ => &[],

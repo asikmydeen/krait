@@ -1,0 +1,44 @@
+{
+  "system": "macOS-27.3-arm64-arm-64bit",
+  "entry": "server.kr",
+  "contracts": {
+    "proved": 67,
+    "unproved": 9,
+    "assumed": 23
+  },
+  "entry_sha256": "986e6ce1b908945d25f647fec694f814d03b7a79f8e6958afe9757e23d196de1",
+  "compiler_sha256": {
+    "baseline": "8be057e4376f33b26d201bb13cd002a2a741cdfd5392ebd1b88c53ee176c6892",
+    "candidate": "c5b6698bfdb2b051bc35623ea3db0779b51ba5a532181075ee52fa040e022bc9"
+  },
+  "pairs": 9,
+  "samples_ms": {
+    "baseline": [
+      155.358,
+      152.271,
+      148.053,
+      148.505,
+      159.336,
+      152.755,
+      170.231,
+      164.128,
+      169.552
+    ],
+    "candidate": [
+      161.638,
+      153.983,
+      137.849,
+      134.062,
+      149.338,
+      139.858,
+      146.456,
+      188.007,
+      172.707
+    ]
+  },
+  "median_ms": {
+    "baseline": 155.358,
+    "candidate": 149.338
+  },
+  "median_paired_saving_ms": 9.998
+}

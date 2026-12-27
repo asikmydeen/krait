@@ -1,0 +1,45 @@
+mod std;
+use std::vec::Vec;
+
+extern js fn distinct(a: Js, b: &mut Vec<f64>) -> bool {
+    return a !== b && a.buffer !== b.buffer && b.tag === undefined;
+}
+extern js async fn add_later(a: Js) -> f64 {
+    await Promise.resolve();
+    a[0] += 0.5;
+    return a[0];
+}
+
+fn bytes() -> Js {
+    let mut v: Vec<u8> = Vec::new();
+    v.push(42);
+    std::node::view(&mut v)
+}
+
+fn main() {
+    let mut values = std::vec::new(2, 0.0);
+    values.push(1.0);
+    let before = values.clone();
+    let view = std::node::view(&mut values);
+    let again = view;
+    view.tag = "first";
+    let tag: String = again.tag;
+    assert(tag == "first" && distinct(view, &mut values), "fresh and reused identities");
+    let separate = std::node::view(&mut values);
+    assert(!js::Object.is(view, separate) && !js::Object.is(view.buffer, separate.buffer), "new view");
+    let after = add_later(again).await;
+    assert(after == 1.5 && values[0] == after && before[0] == 1.0, "writes through retained view");
+    values.push(2.0);
+    assert(len(view) == 1 && values.len() == 2, "fixed length within capacity");
+    values.push(3.0);
+    values[0] = 7.0;
+    let old: f64 = view[0];
+    assert(old == 1.5, "retained old allocation after growth");
+    let kept = bytes();
+    let first: u8 = kept[0];
+    assert(first == 42, "view outlives local vector");
+    let mut empty: Vec<i32> = Vec::new();
+    let zero = std::node::view(&mut empty);
+    assert(len(zero) == 0 && js::ArrayBuffer.isView(zero), "empty typed array");
+    println("JavaScript views passed");
+}

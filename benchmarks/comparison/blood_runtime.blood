@@ -1,0 +1,33 @@
+namespace reservoir
+
+fn simulate(samples: i64, seed: i64) -> i64 {
+    let sensor = seed
+    let stored: i64 = 50000
+    let imported: i64 = 0
+    let spilled: i64 = 0
+    let hour: i64 = 0
+    while hour < samples {
+        sensor = (sensor * 25173 + 13849) % 65536
+        let available = stored + sensor - 32768
+        if available < 0 {
+            imported = imported - available
+            stored = 0
+        } else if available > 100000 {
+            spilled = spilled + available - 100000
+            stored = 100000
+        } else {
+            stored = available
+        }
+        hour = hour + 1
+    }
+    imported * 7 + spilled * 3 + stored
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let samples = (std.sys.Env.arg(0) ?? "").parse_i64() ?? 0i64
+    let seed = (std.sys.Env.arg(1) ?? "").parse_i64() ?? 0i64
+    let start = std.sys.Clock.now() / 1000000
+    let total = simulate(samples, seed)
+    let elapsed = std.sys.Clock.now() / 1000000 - start
+    std.sys.Stdio.write_out("$total $elapsed\n")?
+}

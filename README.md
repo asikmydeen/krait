@@ -137,6 +137,9 @@ See [host adapters](docs/COMPUTE_HOSTS.md) for C, C++, Rust, Python and Node.js.
 | [docs/WEB.md](docs/WEB.md) | Web servers, WebSockets, HTTPS, HTTP clients and sockets |
 | [docs/REAL_TASKS.md](docs/REAL_TASKS.md) | Three real programs, measured against C, Rust, Node.js and Bun |
 | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | How Krait is fast, benchmark methodology and numbers |
+| [docs/BLOOD_COMPARISON.md](docs/BLOOD_COMPARISON.md) | Measured Krait and Blood workloads, supported ports and next compiler changes |
+| [docs/BLOOD_ADOPTION.md](docs/BLOOD_ADOPTION.md) | Integrated Blood-inspired features, current validation, costs and remaining work |
+| [docs/EXTERNAL_VALIDATION.md](docs/EXTERNAL_VALIDATION.md) | Release baseline for native performance, interop and application checks |
 | [docs/SPEC.md](docs/SPEC.md) | The language reference (grammar, types, semantics, error model) |
 | [docs/SEMANTICS.md](docs/SEMANTICS.md) | Evaluation, traps, analyses and soundness notes |
 | [docs/DEVELOPING.md](docs/DEVELOPING.md) | Compiler architecture, how to add features, tests, invariants |

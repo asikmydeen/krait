@@ -1,0 +1,335 @@
+{
+  "machine": {
+    "system": "macOS-27.3-arm64-arm-64bit",
+    "arch": "arm64",
+    "logical_cpus": 18,
+    "load_start": [
+      20.181640625,
+      26.89013671875,
+      23.92822265625
+    ],
+    "cpu": "Apple M5 Pro",
+    "load_end": [
+      22.3935546875,
+      26.658203125,
+      23.95947265625
+    ]
+  },
+  "phase": "measure",
+  "route": "GET /api/orders/SEED-000000 through SEED-000999",
+  "sqlite": {
+    "journal_mode": "wal",
+    "synchronous": 2,
+    "checkpoint_fullfsync": 0,
+    "fullfsync": 0,
+    "page_size": 4096,
+    "wal_autocheckpoint": 1000,
+    "version": "3.53.1"
+  },
+  "engine_versions": {
+    "k6": "k6 v2.4.0 (commit/dd9395906d, go1.26.11, darwin/arm64)",
+    "node": "v24.22.2",
+    "node_sqlite": "3.53.4",
+    "python": "Python 3.12.14"
+  },
+  "clients": 8,
+  "duration_seconds": 3,
+  "processes": [
+    {
+      "name": "krait",
+      "pid": 97739,
+      "port": 58228,
+      "listener_gone": true,
+      "group_gone": true
+    },
+    {
+      "name": "krait",
+      "pid": 97830,
+      "port": 58236,
+      "listener_gone": true,
+      "group_gone": true
+    },
+    {
+      "name": "node",
+      "pid": 98092,
+      "port": 58296,
+      "listener_gone": true,
+      "group_gone": true
+    },
+    {
+      "name": "python",
+      "pid": 98317,
+      "port": 58359,
+      "listener_gone": true,
+      "group_gone": true
+    },
+    {
+      "name": "node",
+      "pid": 98633,
+      "port": 58414,
+      "listener_gone": true,
+      "group_gone": true
+    },
+    {
+      "name": "python",
+      "pid": 98890,
+      "port": 58490,
+      "listener_gone": true,
+      "group_gone": true
+    },
+    {
+      "name": "krait",
+      "pid": 99427,
+      "port": 58545,
+      "listener_gone": true,
+      "group_gone": true
+    },
+    {
+      "name": "python",
+      "pid": 381,
+      "port": 58600,
+      "listener_gone": true,
+      "group_gone": true
+    },
+    {
+      "name": "krait",
+      "pid": 1522,
+      "port": 58653,
+      "listener_gone": true,
+      "group_gone": true
+    },
+    {
+      "name": "node",
+      "pid": 2387,
+      "port": 58706,
+      "listener_gone": true,
+      "group_gone": true
+    }
+  ],
+  "trials": [
+    {
+      "engine": "krait",
+      "stage": "smoke",
+      "round": 1,
+      "completed": 24,
+      "connections": 8,
+      "req_per_s": 437.58888524231486,
+      "p95_ms": 19.1864,
+      "p99_ms": 20.49196,
+      "raw": "measure-0-krait-smoke.json"
+    },
+    {
+      "engine": "krait",
+      "stage": "timed",
+      "round": 1,
+      "completed": 1794,
+      "connections": 8,
+      "req_per_s": 594.9538363578479,
+      "p95_ms": 18.506249999999998,
+      "p99_ms": 23.48236,
+      "raw": "measure-0-krait-timed.json"
+    },
+    {
+      "engine": "node",
+      "stage": "smoke",
+      "round": 1,
+      "completed": 24,
+      "connections": 8,
+      "req_per_s": 459.7877313307023,
+      "p95_ms": 16.794799999999995,
+      "p99_ms": 21.21645,
+      "raw": "measure-0-node-smoke.json"
+    },
+    {
+      "engine": "node",
+      "stage": "timed",
+      "round": 1,
+      "completed": 1691,
+      "connections": 8,
+      "req_per_s": 561.140412529459,
+      "p95_ms": 25.5185,
+      "p99_ms": 31.73379999999999,
+      "raw": "measure-0-node-timed.json"
+    },
+    {
+      "engine": "python",
+      "stage": "smoke",
+      "round": 1,
+      "completed": 24,
+      "connections": 8,
+      "req_per_s": 1146.241283790238,
+      "p95_ms": 7.338399999999999,
+      "p99_ms": 7.82241,
+      "raw": "measure-0-python-smoke.json"
+    },
+    {
+      "engine": "python",
+      "stage": "timed",
+      "round": 1,
+      "completed": 4964,
+      "connections": 8,
+      "req_per_s": 1653.2134920071924,
+      "p95_ms": 6.8477,
+      "p99_ms": 8.196069999999999,
+      "raw": "measure-0-python-timed.json"
+    },
+    {
+      "engine": "node",
+      "stage": "smoke",
+      "round": 2,
+      "completed": 24,
+      "connections": 8,
+      "req_per_s": 299.4572337638031,
+      "p95_ms": 23.933149999999994,
+      "p99_ms": 32.45925999999999,
+      "raw": "measure-1-node-smoke.json"
+    },
+    {
+      "engine": "node",
+      "stage": "timed",
+      "round": 2,
+      "completed": 1617,
+      "connections": 8,
+      "req_per_s": 536.2970628034705,
+      "p95_ms": 26.523799999999987,
+      "p99_ms": 34.42676,
+      "raw": "measure-1-node-timed.json"
+    },
+    {
+      "engine": "python",
+      "stage": "smoke",
+      "round": 2,
+      "completed": 24,
+      "connections": 8,
+      "req_per_s": 827.1583663622265,
+      "p95_ms": 5.431349999999999,
+      "p99_ms": 6.42993,
+      "raw": "measure-1-python-smoke.json"
+    },
+    {
+      "engine": "python",
+      "stage": "timed",
+      "round": 2,
+      "completed": 4941,
+      "connections": 8,
+      "req_per_s": 1645.4056019716895,
+      "p95_ms": 7.174,
+      "p99_ms": 8.7036,
+      "raw": "measure-1-python-timed.json"
+    },
+    {
+      "engine": "krait",
+      "stage": "smoke",
+      "round": 2,
+      "completed": 24,
+      "connections": 8,
+      "req_per_s": 384.45519495082175,
+      "p95_ms": 27.129549999999995,
+      "p99_ms": 30.56239,
+      "raw": "measure-1-krait-smoke.json"
+    },
+    {
+      "engine": "krait",
+      "stage": "timed",
+      "round": 2,
+      "completed": 1071,
+      "connections": 8,
+      "req_per_s": 354.67710143698866,
+      "p95_ms": 28.354999999999997,
+      "p99_ms": 31.7639,
+      "raw": "measure-1-krait-timed.json"
+    },
+    {
+      "engine": "python",
+      "stage": "smoke",
+      "round": 3,
+      "completed": 24,
+      "connections": 8,
+      "req_per_s": 1108.0843990950643,
+      "p95_ms": 7.3088500000000005,
+      "p99_ms": 7.61628,
+      "raw": "measure-2-python-smoke.json"
+    },
+    {
+      "engine": "python",
+      "stage": "timed",
+      "round": 3,
+      "completed": 4819,
+      "connections": 8,
+      "req_per_s": 1604.2777188162902,
+      "p95_ms": 7.312799999999998,
+      "p99_ms": 9.12774,
+      "raw": "measure-2-python-timed.json"
+    },
+    {
+      "engine": "krait",
+      "stage": "smoke",
+      "round": 3,
+      "completed": 24,
+      "connections": 8,
+      "req_per_s": 374.7072599531616,
+      "p95_ms": 21.8678,
+      "p99_ms": 22.27786,
+      "raw": "measure-2-krait-smoke.json"
+    },
+    {
+      "engine": "krait",
+      "stage": "timed",
+      "round": 3,
+      "completed": 993,
+      "connections": 8,
+      "req_per_s": 329.2797329153393,
+      "p95_ms": 49.34339999999999,
+      "p99_ms": 102.6308,
+      "raw": "measure-2-krait-timed.json"
+    },
+    {
+      "engine": "node",
+      "stage": "smoke",
+      "round": 3,
+      "completed": 24,
+      "connections": 8,
+      "req_per_s": 333.7830132261519,
+      "p95_ms": 40.39379999999999,
+      "p99_ms": 50.13384,
+      "raw": "measure-2-node-smoke.json"
+    },
+    {
+      "engine": "node",
+      "stage": "timed",
+      "round": 3,
+      "completed": 1104,
+      "connections": 8,
+      "req_per_s": 364.7023612495813,
+      "p95_ms": 39.357299999999995,
+      "p99_ms": 88.66874999999995,
+      "raw": "measure-2-node-timed.json"
+    }
+  ],
+  "driver_sha256": "94cc4864693884e01e3f72ffe8e0e4e1cf11d95c76f21adf5aa5e1cc78516beb",
+  "app_file_sha256": {
+    "app/src/server.kr": "986e6ce1b908945d25f647fec694f814d03b7a79f8e6958afe9757e23d196de1",
+    "benchmarks/parity.py": "4d2bd15d7e15c08afe6a9c8aca75a293700b941d3345a8644d3c96a9bc7270c2",
+    "benchmarks/run.py": "0dceeee4777e8012edd5a57e5feaefd23854f082f05d1df61094d38f9b0c8884",
+    "benchmarks/node_server.cjs": "fda5810018082dc9cfa68061ced2029b53454e67b1f737f00243551928a56c8a",
+    "benchmarks/python_server.py": "c2b306bef4c54d520dbda249988e0c8b614218938deb9b47a58a9f4cb4c51ebc",
+    "web/dist/index.html": "c22db971523d8e80fc3406500e4419fd272f22c3824c98dfcd31a69143d20ee6"
+  },
+  "median": {
+    "krait": {
+      "req_per_s": 354.67710143698866,
+      "p95_ms": 28.354999999999997,
+      "p99_ms": 31.7639
+    },
+    "node": {
+      "req_per_s": 536.2970628034705,
+      "p95_ms": 26.523799999999987,
+      "p99_ms": 34.42676
+    },
+    "python": {
+      "req_per_s": 1645.4056019716895,
+      "p95_ms": 7.174,
+      "p99_ms": 8.7036
+    }
+  }
+}

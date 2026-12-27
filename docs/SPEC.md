@@ -1089,13 +1089,19 @@ in the interpreter with `--interp`. It prints one line per test, a summary, and 
 if anything failed. Test files need no `main`. `--json` prints one JSON object
 per test plus a final `{"tests": N, "failed": M}`.
 
+`--list` prints the qualified names after checking the program. `--filter <text>`
+selects a case-sensitive substring of the qualified name, and `--exact` with
+the filter selects the whole name. Listing an empty selection succeeds. Running
+a filtered selection with no matches exits 1.
+
 ## 18. Language server
 
-`krait lsp` speaks the Language Server Protocol over stdio: full document
-sync, `textDocument/publishDiagnostics`, `textDocument/hover` (the declaration's
-signature) and `textDocument/definition` (the declaration's location) for
-top-level items, plus `initialize`, `shutdown` and `exit`. Positions use LSP's
-0-based lines and characters counted in chars.
+`krait lsp` uses stdio and full-document sync. It publishes diagnostics and provides hover
+and definition for top-level declarations. `textDocument/documentSymbol` returns flat symbol
+locations for parsed declarations and methods in the open document. `textDocument/foldingRange`
+returns complete multiline brace blocks in that buffer. Both return an empty array for a
+closed document. Lines and UTF-16 character offsets start at zero. Lifecycle messages are
+`initialize`, `shutdown` and `exit`.
 
 ## 19. Watching
 

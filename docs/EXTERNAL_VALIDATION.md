@@ -1,5 +1,8 @@
 # External validation of Krait 0.2.3
 
+Subsequent fixes, measurements and the current status of the Blood-inspired
+features are recorded in [Adopting Blood features in Krait](BLOOD_ADOPTION.md).
+
 A release build of Krait 0.2.3 passed published Unicode fixtures through Python, Node and Rust, matched the reference outputs on two cross-language CPU workloads, and passed 179 native sanitizer configurations. One API read favored Python, while the checked Krait loop and Rust batch were fastest among the seven implementations of the integer workload.
 
 The tests ran on 26 December 2026 on a shared Apple M5 Pro, 18 cores, 48 GiB, macOS 27.3 arm64. Current Krait was `cf101a7c7728c897df436581ae5634a72eee7a2b`. The separate Blood-inspired Krait checkout was `daa2fa7ef584a7b4ab0384cc4293fe4926e0db70` and identified itself as 0.2.2. Blood was release 0.0.24. Krait used locked Cargo release builds. Each driver below records its own tool and fixture requirements. [Krait revision](https://github.com/asikmydeen/krait/commit/cf101a7c7728c897df436581ae5634a72eee7a2b) · [Blood release](https://github.com/anomalyco/blood/releases/tag/v0.0.24)

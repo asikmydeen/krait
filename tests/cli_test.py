@@ -70,6 +70,149 @@ def flags_in(text):
     return set(re.findall(r"(?<![\w-])--?[a-z][a-z-]*", text))
 
 
+def check_timings():
+    Path("syntax.kr").write_text("fn main( {\n")
+    Path("mistyped.kr").write_text("fn main() { let x: i64 = true; }\n")
+    checked = {"load_resolve", "desugar_mono", "check_draft", "check_prove"}
+    cases = [
+        (["check", "f.kr"], 0, checked),
+        (["check", "f.kr", "--allow-effects", "print"], 0, checked | {"audit"}),
+        (["check", "f.kr", "--no-traps"], 1, checked | {"audit"}),
+        (["check", "mistyped.kr", "--no-traps"], 1, checked),
+        (["check", "syntax.kr"], 1, {"load_resolve"}),
+        (["check", "missing-timing-test.kr"], 1, {"load_resolve"}),
+    ]
+    for args, status, stages in cases:
+        for mode in ([], ["--json"]):
+            label = " ".join([*args, *mode, "--timings"])
+            plain = krait(*args, *mode)
+            code, out, err = krait(*args, *mode, "--timings")
+            lines = err.splitlines(keepends=True)
+            records = [s for s in lines if s.startswith('{"event":"timings"')]
+            expect(label + " emits one timing record", 1, len(records))
+            expect(label + " preserves diagnostics", plain, (code, out, "".join(s for s in lines if s not in records)))
+            expect(label + " exit status", status, code)
+            if len(records) == 1:
+                record = json.loads(records[0])
+                expect(label + " fields", {"event", "unit", "stages", "total"}, set(record))
+                expect(label + " units and reached stages", ("ms", stages), (record["unit"], set(record["stages"])))
+                values = [record["total"], *record["stages"].values()]
+                expect(label + " durations", True, all(type(v) in (int, float) and 0 <= v <= record["total"] for v in values))
+
+
+def test_selection():
+    with open("select.kr", "w") as f:
+        f.write('mod nested;\nfn test_total() { println("ran root"); }\n'
+                'fn test_unselected() -> bool { false }\nfn test_with_input(n: i64) {}\n')
+    with open("nested.kr", "w") as f:
+        f.write('fn test_total() { println("ran nested"); }\n')
+    args = ["test", "select.kr"]
+    names = ["test_total", "test_unselected", "nested::test_total"]
+    status, out, err = krait(*args, "--list", env={"CC": "/absent/cc"})
+    expect("list qualified tests, without executing or compiling C", (0, sorted(names), ""), (status, sorted(out.splitlines()), err))
+    status, out, err = krait(*args, "--list", "--json", "--filter", "total")
+    expect("JSON test listing", (0, sorted([names[0], names[2]]), ""),
+           (status, sorted(json.loads(line)["test"] for line in out.splitlines()), err))
+    expect("empty listing", (0, "", ""), krait(*args, "--list", "--filter", "TOTAL"))
+    refused([*args, "--exact"], "`--exact` does nothing without `--filter`; add `--filter <text>`")
+    refused([*args, "--filter", "missing"], "no test matches `missing`; use `--list` to see test names")
+    for backend in ([], ["--interp"]):
+        status, out, err = krait(*args, *backend, "--filter", "total")
+        expect("substring selects both qualified names " + str(backend), (0, True, True, True, ""),
+               (status, "ran root\n" in out, "ran nested\n" in out, out.endswith("2 test(s), 0 failed\n"), err))
+        expect("exact qualified selection " + str(backend), (0, "ran nested\ntest nested::test_total ... ok\n1 test(s), 0 failed\n", ""),
+               krait(*args, *backend, "--filter", names[2], "--exact"))
+
+
+def test_reuse():
+    src = Path("reuse.kr")
+    original = ('const result: i64 = 7;\n'
+                'fn inner() -> i64 { result }\n'
+                'fn outer() -> i64 { inner() }\n'
+                'fn test_value() -> bool { outer() == 7 }\n'
+                'fn test_alone() -> bool { let mut n = 1; while n < 7 { n += 1; } n == 7 }\n'
+                'fn test_output() { println("hello from test"); }\n')
+    cache = Path("verdict-cache").resolve()
+    env = {"KRAIT_CACHE": str(cache), **dict.fromkeys(
+        ("CC", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT", "DEVELOPER_DIR",
+         "MACOSX_DEPLOYMENT_TARGET", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD"), "")}
+    for mode in (["--interp"], []):
+        src.write_text(original)
+        args = ["test", str(src), "--json", *mode]
+        def run(label, cached, failed=(), flags=("--reuse",)):
+            status, out, err = krait(*args, *flags, env=env)
+            lines = out.splitlines()
+            events = [json.loads(line) for line in lines if line.startswith("{")]
+            results = {r["test"]: r for r in events if "test" in r}
+            got = (status, set(results), {n for n, r in results.items() if r.get("cached")},
+                   {n for n, r in results.items() if r["status"] == "failed"},
+                   lines.count("hello from test"), events[-1] if events else None, err)
+            want = (int(bool(failed)), {"test_value", "test_alone", "test_output"}, set(cached),
+                    set(failed), 1, {"tests": 3, "failed": len(failed)}, "")
+            expect(label + " " + str(mode), want, got)
+
+        pure = ["test_value", "test_alone"]
+        run("separate first run per backend", [])
+        run("repeat with observable output", pure)
+        run("ordinary test always executes", [], flags=())
+        src.write_text(original.replace("= 7;", "= 8;"))
+        run("global constant changed through two callees", ["test_alone"], ["test_value"])
+        run("failure executes on retry", ["test_alone"], ["test_value"])
+        src.write_text(original.replace("{ inner() }", "{ 9 }"))
+        run("helper body changed", ["test_alone"], ["test_value"])
+        src.write_text(original.replace("-> i64 { result }", "-> i64 ensures { result != 7 } { result }"))
+        run("only a transitive postcondition changed", ["test_alone"], ["test_value"])
+        src.write_text(original)
+        run("restored code", pure)
+        src.write_text(original.replace("n == 7", "n == true"))
+        status, out, _ = krait(*args, "--reuse", env=env)
+        expect("even cached programs get checked " + str(mode), (1, False), (status, '"cached":true' in out))
+        src.write_text(original)
+        if not mode:
+            run("custom compilation flags always execute", [], flags=("--reuse", "--cc-flags", "-O0"))
+            env["CC"] = "cc"
+            run("explicit compiler always executes", [])
+            env["CC"] = ""
+        records = list((cache / "test-verdicts-v1").iterdir())
+        expect("has verdict records " + str(mode), True, len(records) >= 2)
+        for path in records:
+            path.write_text(path.name + "?")
+        run("damaged records cause execution", [])
+        run("damaged records repaired", pure)
+
+        dependent = Path("test-env.kr")
+        dependent.write_text('fn setting() -> bool { env("KRAIT_TEST_SETTING") == "yes" }\n'
+                             'fn test_setting() -> bool { setting() }\n')
+        for value, code in (("yes", 0), ("yes", 0), ("no", 1), ("yes", 0)):
+            status, out, err = krait("test", str(dependent), "--json", "--reuse", *mode,
+                                     env={**env, "KRAIT_TEST_SETTING": value})
+            expect("observe changed environment in a callee " + str(mode),
+                   (code, False, ""), (status, '"cached":true' in out, err))
+
+
+def dependency_path():
+    here = Path.cwd()
+    for name, deps in (("app", 'z = "../right"\nb = "../left"'), ("left", 'inner = "../base"'),
+                       ("right", 'base = "../base"'), ("base", "")):
+        folder = Path("why-project") / name
+        folder.mkdir(parents=True)
+        (folder / "krait.toml").write_text(f'[package]\nname = "{name}"\n[dependencies]\n{deps}\n')
+    subdir = Path("why-project/app/src")
+    subdir.mkdir()
+    os.chdir(subdir)
+    try:
+        opts = {"KRAIT_OFFLINE": "1"}
+        for target in ("base", "inner"):
+            status, out, err = krait("why", target, "--json", env=opts)
+            expect("shortest dependency path with aliases: " + target,
+                   (0, {"path": ["app", "b (left)", "inner (base)"]}, ""), (status, json.loads(out), err))
+        expect("direct dependency via its package name", (0, "app -> z (right)\n", ""), krait("why", "right", env=opts))
+        status, out, _ = krait("why", "unknown", "--json", env=opts)
+        expect("unknown dependency", (1, True), (status, "no Krait dependency" in json.loads(out)["message"]))
+    finally:
+        os.chdir(here)
+
+
 def package():
     """`krait new`, and commands in the folder it makes."""
     expect("krait new", 0, krait("new", "tool")[0])
@@ -157,6 +300,17 @@ def main():
     text = Path("foreign.kr").read_text().replace("std::node::", "std::py::")
     Path("foreign.kr").write_text(text)
     expect("only the library exports need linking", 0, krait("build", "foreign.kr", "--lib", "--opt-level", "0")[0])
+    Path("service.kr").write_text('mod std;\nuse std::services::{Clock, FixedClock};\n'
+                                  'fn ms(clock: &dyn Clock) -> i64 { clock.now_ms() }\n'
+                                  'fn timestamp() -> i64 { let c = FixedClock { time_ms: 1015 }; ms(&c) }\n')
+    expect("a borrowed clock in a library leaves out unused services", 0, krait("build", "service.kr", "--lib")[0])
+    generated = Path(".krait/rust/twins")
+    generated.mkdir(parents=True)
+    (generated / "mod.kr").write_text("struct Inner { x: i64 }\nstruct Twin { member: Inner }\n"
+                                      "trait Twin { fn get(&self) -> i64 { 42 } }\nasync fn background() -> i64 { 42 }\n")
+    Path("twins.kr").write_text("mod std;\nuse rust::twins::Twin;\nfn member(t: Twin) -> i64 { t.member.x }\n"
+                                "fn api() -> i64 { 0 }\n")
+    expect("a type and trait of the same name retain their dependencies", 0, krait("build", "twins.kr", "--lib")[0])
     Path("ordinary.kr").write_text('mod std;\nfn main() { println(42); }\n')
     expect("unused native imports at O0", 0, krait("build", "ordinary.kr", "--opt-level", "0")[0])
     expect("unused native imports on cached run at O0", (0, "42\n", ""), krait("run", "ordinary.kr", "--cc-flags", "-O0"))
@@ -193,7 +347,7 @@ def main():
     # A flag that needs a value: at the end, and before another flag.
     for command, flags in {
         "run": ["--link", "--cc-flags"],
-        "test": ["--link", "--cc-flags"],
+        "test": ["--link", "--cc-flags", "--filter"],
         "build": ["-o", "--emit-c", "--opt-level", "--cc-flags", "--gpu", "--link", "--target", "--allow-effects"],
         "check": ["--allow-effects", "--max-checks"],
         "proofs": ["-o", "--verify"],
@@ -275,6 +429,10 @@ def main():
     expect("a call of C without a C compiler", (1, "", "error: there is no C compiler `no-such-compiler`, which `CC` names\n"),
            krait("run", "calls_c.kr", env={"CC": "no-such-compiler"}))
     nobody_reads()
+    check_timings()
+    test_selection()
+    test_reuse()
+    dependency_path()
     package()
     status, _, err = krait("build", f, "-o", "x", env={"CC": "cc -O1"})
     expect("krait build with flags in CC", (1, "error: `CC` names one program, and there is none called `cc -O1`; flags go in --cc-flags\n"), (status, err))

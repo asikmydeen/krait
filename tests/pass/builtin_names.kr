@@ -16,6 +16,16 @@ fn sqrt(x: f64) -> f64 {
     x + 0.5
 }
 
+// The explicit borrow must reach a function or callback that hides a builtin.
+// It is removed for a read-only builtin in the following function.
+fn abs(x: &i64) -> i64 { x + 40 }
+fn local(x: i64) -> i64 {
+    let max = |a: &i64, b: &i64| -> i64 { a + b };
+    max(&x, &x)
+}
+fn builtin(x: i64) -> i64 { max(&x, &x) }
+fn call(len: fn(&i64) -> i64, x: i64) -> i64 { len(&x) }
+
 fn main() {
     let mut v: Vec<i64> = std::vec::empty();
     for i in 0..20 {
@@ -24,4 +34,7 @@ fn main() {
     let f = min;
     println(min(1, 2), f(3, 4), str_len("abc"), sqrt(4.0), v.len());
     println(max(1, 2));
+    let v2 = 2;
+    let user = abs;
+    println(abs(&v2), user(&v2), local(v2), builtin(v2), call(abs, v2));
 }

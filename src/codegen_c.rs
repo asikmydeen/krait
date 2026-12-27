@@ -36,6 +36,7 @@ pub struct COptions {
     pub run: Option<bool>,
     /// Built for `krait test`: functions to run, each in its own process.
     pub tests: Option<Vec<String>>,
+    pub test_records: Vec<Option<String>>,
     /// Functions whose calls may run on the GPU.
     pub gpu: Vec<String>,
 }
@@ -51,6 +52,7 @@ impl Default for COptions {
             library: None,
             run: None,
             tests: None,
+            test_records: Vec::new(),
             gpu: Vec::new(),
         }
     }
@@ -755,6 +757,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
             "int main(int argc, char** argv) { krait_argc = argc; krait_argv = argv; return krait_start(); }\n"
         });
         if gen.opts.tests.is_some() {
+            if !gen.opts.test_records.is_empty() { out.push_str(include_str!("../runtime/test_cache.c")); }
             out.push_str(TEST_MAIN);
         }
     }
@@ -768,9 +771,10 @@ fn launcher(opts: &COptions) -> String {
     if let Some(tests) = &opts.tests {
         out.push_str("#include <signal.h>\n#include <sys/wait.h>\n");
         out.push_str(&run_mode(opts));
-        out.push_str(&test_names(tests));
+        out.push_str(&test_names(tests, &opts.test_records));
         out.push_str(TEST_RESULT);
         out.push_str("static void krait_test_run(int argc, char** argv) {\n    char which[16];\n    snprintf(which, sizeof which, \"%d\", krait_test);\n    setenv(\"KRAIT_TEST\", which, 1);\n    krait_launch(argc, argv);\n}\n");
+        if !opts.test_records.is_empty() { out.push_str(include_str!("../runtime/test_cache.c")); }
         out.push_str(TEST_MAIN);
     } else {
         out.push_str("int main(int argc, char** argv) { krait_launch(argc, argv); }\n");
@@ -787,10 +791,15 @@ fn run_mode(opts: &COptions) -> &'static str {
     }
 }
 
-fn test_names(tests: &[String]) -> String {
+fn test_names(tests: &[String], records: &[Option<String>]) -> String {
     let names: Vec<String> = tests.iter().map(|t| c_string(t) + ", ").collect();
+    let mut prefix = String::new();
+    if !records.is_empty() {
+        let paths: Vec<_> = records.iter().map(|s| s.as_deref().map(c_string).unwrap_or_else(|| "NULL".into())).collect();
+        prefix = format!("#define KRAIT_TEST_REUSE 1\nstatic const char* const krait_test_records[] = {{ {} }};\n", paths.join(", "));
+    }
     format!(
-        "#define KRAIT_TEST 1\nstatic const char* const krait_tests[] = {{ {}NULL }};\nstatic int krait_test;\nenum {{ KRAIT_TEST_OK = 96, KRAIT_TEST_FAILED = 97 }};\n",
+        "{prefix}#define KRAIT_TEST 1\nstatic const char* const krait_tests[] = {{ {}NULL }};\nstatic int krait_test;\nenum {{ KRAIT_TEST_OK = 96, KRAIT_TEST_FAILED = 97 }};\n",
         names.concat()
     )
 }
@@ -865,7 +874,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
     s.push_str(" };\n");
     s.push_str(run_mode(opts));
     if let Some(tests) = &opts.tests {
-        s.push_str(&test_names(tests));
+        s.push_str(&test_names(tests, &opts.test_records));
     }
     s.push_str(
         "__attribute__((noreturn)) static void krait_no_memory(void);\n\
@@ -1570,11 +1579,17 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          static krait_string krait_file_read(krait_str path, const char* fn, int line) {\n\
          \x20   char* p = krait_cstr(path);\n\
          \x20   FILE* f = fopen(p, \"rb\");\n\
-         \x20   if (!f) krait_file_fail(path, fn, line);\n\
+         \x20   if (!f) {\n\
+         \x20       int why = errno; krait_free(p); errno = why;\n\
+         \x20       krait_file_fail(path, fn, line);\n\
+         \x20   }\n\
          \x20   krait_free(p);\n\
          \x20   setvbuf(f, NULL, _IONBF, 0); /* straight into the text */\n\
          \x20   krait_string s = krait_read_all(f);\n\
-         \x20   if (ferror(f)) krait_file_fail(path, fn, line); /* a folder, for example */\n\
+         \x20   if (ferror(f)) {\n\
+         \x20       int why = errno; fclose(f); krait_string_drop(s); errno = why;\n\
+         \x20       krait_file_fail(path, fn, line);\n\
+         \x20   }\n\
          \x20   fclose(f);\n\
          \x20   return s;\n\
          }\n\
@@ -1735,12 +1750,28 @@ const TEST_MAIN: &str = r#"
 int main(int argc, char** argv) {
     int count = (int)(sizeof krait_tests / sizeof krait_tests[0]) - 1, failed = 0;
     for (krait_test = 0; krait_test < count; krait_test++) {
+#ifdef KRAIT_TEST_REUSE
+        const char *record = krait_test_records[krait_test];
+        if (krait_test_hit(record)) {
+#ifdef KRAIT_RUN_JSON
+            printf("{\"test\":\"%s\",\"status\":\"ok\",\"cached\":true}\n", krait_tests[krait_test]);
+#else
+            printf("test %s ... ok (cached)\n", krait_tests[krait_test]);
+#endif
+            continue;
+        }
+#endif
         fflush(stdout);
         pid_t pid = fork();
         if (pid == 0) krait_test_run(argc, argv);
         int st = 0;
         while (pid > 0 && waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-        if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == KRAIT_TEST_OK) continue;
+        if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == KRAIT_TEST_OK) {
+#ifdef KRAIT_TEST_REUSE
+            krait_test_save(record);
+#endif
+            continue;
+        }
         failed++;
         if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == KRAIT_TEST_FAILED) continue;
         char why[96];
@@ -6743,7 +6774,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
         }
 
         let written: Vec<String> =
-            facts.writes.keys().cloned().filter(|v| !facts.declared.contains(v)).collect();
+            facts.writes.keys().filter(|v| !facts.declared.contains(*v)).cloned().collect();
 
         // Induction variable: exactly one write, exactly `i = i + 1`.
         if *facts.writes.get(&ind).unwrap_or(&0) != 1 {

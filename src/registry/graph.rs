@@ -90,11 +90,17 @@ struct Walk {
     by_dir: HashMap<PathBuf, usize>,
 }
 
+/// A package lookup depends on the directory's target even when another alias already
+/// loaded it and no files below this spelling of the path will be opened.
+fn package_dir(dir: &Path) -> PathBuf {
+    crate::watch::note(dir);
+    crate::watch::canonical(dir)
+}
+
 impl Walk {
     fn add(&mut self, name: String, m: Manifest) -> usize {
         let at = self.packages.len();
-        let dir = std::fs::canonicalize(&m.dir).unwrap_or_else(|_| m.dir.clone());
-        self.by_dir.insert(dir, at);
+        self.by_dir.insert(package_dir(&m.dir), at);
         self.packages.push(Package { name, dir: m.dir.clone(), deps: Vec::new(), links: m.links.clone() });
         self.manifests.push(m);
         at
@@ -129,12 +135,13 @@ impl Walk {
             return self.folder(self.project.join(path), &locked.name);
         }
         let dir = self.project.join(INSTALLED).join(locked.folder());
-        if let Some(at) = self.by_dir.get(&std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone())) {
+        if let Some(at) = self.by_dir.get(&package_dir(&dir)) {
             return Ok(*at);
         }
         let seal = seal(&dir);
         seen::note(&seal);
-        if std::fs::read_to_string(&seal).ok() != locked.sha256 || !dir.join("krait.toml").is_file() {
+        seen::note(&dir.join("krait.toml"));
+        if crate::watch::read_to_string(&seal).ok() != locked.sha256 || !crate::watch::is_file(&dir.join("krait.toml")) {
             return Err(problem(self, format!("`{}` {} is not installed; run `krait install`", locked.name, locked.version)));
         }
         let m = load(&dir.join("krait.toml"))?;
@@ -144,7 +151,7 @@ impl Walk {
     /// The package in a folder, which need not have a manifest, nor even be there: that
     /// matters when a `mod` asks for it.
     fn folder(&mut self, dir: PathBuf, name: &str) -> Result<usize, Problem> {
-        if let Some(at) = self.by_dir.get(&std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone())) {
+        if let Some(at) = self.by_dir.get(&package_dir(&dir)) {
             return Ok(*at);
         }
         let path = dir.join("krait.toml");
@@ -172,6 +179,41 @@ impl Walk {
 }
 
 impl Graph {
+    /// A shortest dependency path, keeping the alias chosen on each edge. Graph::of
+    /// has already resolved lock versions and checked package names.
+    pub fn why(&self, target: &str) -> Option<Vec<String>> {
+        let mut parents: Vec<Option<(usize, &str)>> = vec![None; self.packages.len()];
+        let mut queue = std::collections::VecDeque::from([0usize]);
+        while let Some(from) = queue.pop_front() {
+            let mut edges: Vec<_> = self.packages[from].deps.iter().collect();
+            edges.sort();
+            for (alias, to) in edges {
+                let package = &self.packages[*to];
+                if package.name == target || alias == target {
+                    let mut path = vec![Self::edge_label(alias, &package.name)];
+                    let mut at = from;
+                    while let Some((prev, edge)) = parents[at] {
+                        path.push(Self::edge_label(edge, &self.packages[at].name));
+                        at = prev;
+                    }
+                    let root = &self.packages[0].name;
+                    path.push(if root.is_empty() { "project".into() } else { root.clone() });
+                    path.reverse();
+                    return Some(path);
+                }
+                if *to != 0 && parents[*to].is_none() {
+                    parents[*to] = Some((from, alias.as_str()));
+                    queue.push_back(*to);
+                }
+            }
+        }
+        None
+    }
+
+    fn edge_label(alias: &str, name: &str) -> String {
+        if alias == name { name.to_owned() } else { format!("{alias} ({name})") }
+    }
+
     /// The C libraries that the packages need of which the program has a file.
     pub fn links(&self) -> Vec<String> {
         let files = crate::ast::module_files();

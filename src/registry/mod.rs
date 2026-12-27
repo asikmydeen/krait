@@ -58,6 +58,25 @@ pub fn command(name: &str, args: &[String]) -> ExitCode {
         Ok(line) => line,
         Err(e) => return crate::refuse(false, &e),
     };
+    if name == "why" {
+        let json = line.has("--json");
+        let Some(target) = line.files.first() else { return crate::refuse(json, "`krait why` needs a dependency name") };
+        let graph = match graph::of(std::path::Path::new(".")) {
+            Ok(graph) => graph,
+            Err(e) => {
+                crate::emit(json, &e.file.to_string_lossy(), e.line, 1, "load", &e.msg);
+                return ExitCode::FAILURE;
+            }
+        };
+        let Some(path) = graph.why(target) else {
+            return crate::refuse(json, &format!("no Krait dependency named `{}` in this project", target));
+        };
+        if json {
+            let names: Vec<_> = path.iter().map(|n| crate::json_str(n)).collect();
+            println!("{{\"path\":[{}]}}", names.join(","));
+        } else { println!("{}", path.join(" -> ")); }
+        return ExitCode::SUCCESS;
+    }
     let offline = is_offline(&line);
     let done = match name {
         "install" => crate::packages::only_rust(&line, false).and_then(|_| project::install(&line.files, offline)),

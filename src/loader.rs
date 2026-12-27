@@ -16,7 +16,9 @@ use crate::parser::Parser;
 use crate::registry::graph::Graph;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+#[derive(Clone)]
 pub struct LoadError {
     pub file: String,
     pub line: usize,
@@ -33,14 +35,17 @@ const STD: &[(&str, &str)] = &[
     ("http", include_str!("../std/http.kr")),
     ("json", include_str!("../std/json.kr")),
     ("map", include_str!("../std/map.kr")),
+    ("model", include_str!("../std/model.kr")),
     ("net", include_str!("../std/net.kr")),
     ("node", include_str!("../std/node.kr")),
     ("path", include_str!("../std/path.kr")),
     ("py", include_str!("../std/py.kr")),
     ("result", include_str!("../std/result.kr")),
+    ("services", include_str!("../std/services.kr")),
     ("set", include_str!("../std/set.kr")),
     ("str", include_str!("../std/str.kr")),
     ("task", include_str!("../std/task.kr")),
+    ("testing", include_str!("../std/testing.kr")),
     ("tls", include_str!("../std/tls.kr")),
     ("vec", include_str!("../std/vec.kr")),
     ("wire", include_str!("../std/wire.kr")),
@@ -56,7 +61,7 @@ pub fn std_files() -> Vec<bool> {
             let path = Path::new(file);
             let stem = path.file_stem().map(|s| s.to_string_lossy());
             let bundled = STD.iter().find(|(name, _)| stem.as_deref() == Some(name));
-            path.starts_with(BUNDLED) || is_crate(path) || bundled.is_some_and(|(_, src)| std::fs::read_to_string(path).is_ok_and(|text| text == *src))
+            path.starts_with(BUNDLED) || is_crate(path) || bundled.is_some_and(|(_, src)| crate::watch::read_to_string(path).is_ok_and(|text| text == *src))
         })
         .collect()
 }
@@ -84,6 +89,7 @@ pub mod seen {
     /// Call this before reading the file or testing for it, so that a change
     /// in between is noticed.
     pub fn note(path: &Path) {
+        crate::watch::note(path);
         SEEN.with(|s| {
             if let Some(seen) = s.borrow_mut().as_mut() {
                 if !path.starts_with(super::BUNDLED) && !seen.iter().any(|(p, _)| p == path) {
@@ -100,7 +106,7 @@ pub mod seen {
     /// Whether the file exists, which the result of a check may depend on.
     pub fn exists(path: &Path) -> bool {
         note(path);
-        path.exists()
+        crate::watch::exists(path)
     }
 }
 
@@ -112,7 +118,7 @@ pub fn read_module(path: &Path) -> std::io::Result<String> {
             .find(|(name, _)| rest == Path::new(&format!("{}.kr", name)))
             .map(|(_, text)| text.to_string())
             .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
-        Err(_) => std::fs::read_to_string(path),
+        Err(_) => crate::watch::read_to_string(path),
     }
 }
 
@@ -163,7 +169,9 @@ impl Crates {
     fn new(root: &Path, cwd: &Path) -> Crates {
         let project = crate::packages::root(root).unwrap_or_default();
         let dir = project.strip_prefix(cwd).unwrap_or(&project).join(CRATES);
-        let manifest = std::fs::read_to_string(project.join("interop/rust/Cargo.toml")).unwrap_or_default();
+        let cargo = project.join("interop/rust/Cargo.toml");
+        seen::note(&cargo);
+        let manifest = crate::watch::read_to_string(&cargo).unwrap_or_default();
         Crates { dir, manifest, top: None, known: HashMap::new(), wanted: Vec::new() }
     }
 
@@ -186,7 +194,7 @@ impl Crates {
                     break;
                 }
                 let top = *self.top.get_or_insert_with(|| {
-                    units.push(Unit { prefix: RUST_PREFIX.to_string(), path: self.dir.clone(), program: Program::default(), parent: None, children: Vec::new() });
+                    units.push(Unit { prefix: RUST_PREFIX.to_string(), path: self.dir.clone(), program: Rc::default(), parent: None, children: Vec::new() });
                     units.len() - 1
                 });
                 let parent = if n == 1 { top } else { self.known[&path[..n - 1]] };
@@ -204,7 +212,7 @@ impl Crates {
 struct Unit {
     prefix: String,
     path: PathBuf,
-    program: Program,
+    program: Rc<Program>,
     /// The module around this one; `None` at the top of the program, a package or `std`.
     parent: Option<usize>,
     /// What each `mod name;` leads to.
@@ -218,6 +226,32 @@ struct Wanted {
     parent: Option<usize>,
     /// Index into `Graph::packages`: whose dependencies the file can name.
     package: usize,
+}
+
+/// One file before names are resolved. Foreign bodies depend on the resolved path and file id.
+#[derive(Clone)]
+pub(crate) struct ParsedFile {
+    pub(crate) program: Rc<Program>,
+    crate_paths: Vec<(Vec<String>, Span)>,
+    body_errors: Vec<LoadError>,
+}
+
+pub(crate) fn parse_file(file: &str, src: &str, id: u32, target: &Path) -> Result<ParsedFile, Vec<LoadError>> {
+    let error = |span: Span, msg| LoadError { file: file.to_string(), line: span.line, col: span.col, msg };
+    let mut tokens = lexer::lex(src).map_err(|es| es.into_iter().map(|e| error(e.span, e.msg)).collect::<Vec<_>>())?;
+    if id != 0 {
+        tokens.iter_mut().for_each(|t| t.span.file = id);
+    }
+    let mut parser = Parser::new(tokens);
+    let mut program = parser.parse_program().map_err(|es| es.into_iter().map(|e| error(e.span, e.msg)).collect::<Vec<_>>())?;
+    let crate_paths = if program.items.iter().any(|i| matches!(i, Item::Mod { name, .. } if name == RUST_PREFIX)) {
+        Vec::new()
+    } else {
+        crate_paths(parser.tokens(), &program)
+    };
+    let mut body_errors = Vec::new();
+    give_bodies(&mut program, file, id, target, &mut body_errors);
+    Ok(ParsedFile { program: Rc::new(program), crate_paths, body_errors })
 }
 
 /// The name of the tree with the standard library in it, which the checker knows.
@@ -261,40 +295,16 @@ pub fn load(root: &Path, source: Option<&str>, graph: &Graph, overlay: Option<(&
                 continue;
             }
         };
-        let toks = match lexer::lex(&src) {
-            Ok(mut t) => {
-                if !is_root {
-                    let file = file_id(&file_str);
-                    t.iter_mut().for_each(|t| t.span.file = file);
-                }
-                t
-            }
-            Err(es) => {
-                for e in es {
-                    errors.push(LoadError { file: file_str.clone(), line: e.span.line, col: e.span.col, msg: e.msg });
-                }
-                continue;
-            }
-        };
-        let mut parser = Parser::new(toks);
-        let mut program = match parser.parse_program() {
-            Ok(p) => p,
-            Err(es) => {
-                for e in es {
-                    errors.push(LoadError { file: file_str.clone(), line: e.span.line, col: e.span.col, msg: e.msg });
-                }
-                continue;
-            }
-        };
-
         let id = if is_root { 0 } else { file_id(&file_str) };
-        give_bodies(&mut program, &file_str, id, &canonical, &mut errors);
+        let ParsedFile { program, crate_paths, mut body_errors } = match crate::watch::parse(&file_str, &canonical, src, id) {
+            Ok(parsed) => parsed,
+            Err(es) => { errors.extend(es); continue; }
+        };
+        errors.append(&mut body_errors);
         if is_root {
             tops.root_names(&program);
         }
-        if !program.items.iter().any(|i| matches!(i, Item::Mod { name, .. } if name == RUST_PREFIX)) {
-            crates.wanted.extend(crate_paths(parser.tokens(), &program).into_iter().map(|(path, span)| (path, span, file_str.clone())));
-        }
+        crates.wanted.extend(crate_paths.into_iter().map(|(path, span)| (path, span, file_str.clone())));
         let at = units.len();
         let mut children = Vec::new();
         for item in &program.items {
@@ -494,7 +504,7 @@ fn object_call(lang: Lang, mut way: Vec<String>, method: bool, args: Vec<Expr>, 
 }
 
 fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    crate::watch::canonical(path)
 }
 
 /// Where a `mod` leads.
@@ -634,6 +644,7 @@ fn in_krait_path(name: &str) -> Option<PathBuf> {
     std::env::var("KRAIT_PATH").ok().and_then(|v| v.split(':').find_map(|d| in_dir(Path::new(d), name)))
 }
 
+#[derive(Clone, PartialEq)]
 struct ModuleInfo {
     prefix: String,
     file: String,
@@ -650,7 +661,8 @@ struct ModuleInfo {
 }
 
 /// The modules of a program, and what a path in one of them leads to.
-struct Modules {
+#[derive(Clone, PartialEq)]
+pub(crate) struct Modules {
     all: Vec<ModuleInfo>,
     std: Option<usize>,
     /// The tree with the crates.
@@ -660,6 +672,11 @@ struct Modules {
 }
 
 impl Modules {
+    /// The synthetic root of generated Rust modules has no source file of its own.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &str> {
+        self.all.iter().enumerate().filter(move |(i, m)| Some(*i) != self.rust || !Path::new(&m.file).ends_with(CRATES)).map(|(_, m)| m.file.as_str())
+    }
+
     /// The module at the top of the tree that `at` is in.
     fn top(&self, mut at: usize) -> usize {
         while let Some(parent) = self.all[at].parent {
@@ -875,18 +892,29 @@ fn resolve(units: Vec<Unit>, by_file: &HashMap<PathBuf, usize>) -> Result<Progra
         }
         defaults = known;
     }
+    let reuse = crate::watch::resolve_with(&modules, &defaults);
     let mut out = Program::default();
     for (at, unit) in units.iter().enumerate() {
         let info = &modules.all[at];
-        let mut r = Rewriter::new(at, &modules, &defaults, &units);
-        let mut program = unit.program.clone();
-        r.rewrite_program(&mut program);
-        // `prune` knows whether the program gets to such a function of the library.
-        out.foreign |= (r.foreign || program.foreign) && !unit.path.starts_with(BUNDLED);
+        let saved = if reuse { crate::watch::qualified(&info.file, &unit.program) } else { None };
+        let mut program = match saved {
+            Some(program) => program,
+            None => {
+                let mut r = Rewriter::new(at, &modules, &defaults, &units);
+                let mut program = (*unit.program).clone();
+                r.rewrite_program(&mut program);
+                program.foreign |= r.foreign;
+                if reuse && r.errors.is_empty() && !r.suppressed {
+                    crate::watch::remember_qualified(&info.file, &unit.program, &program);
+                }
+                for (span, msg) in r.errors {
+                    errors.push(LoadError { file: info.file.clone(), line: span.line, col: span.col, msg });
+                }
+                program
+            }
+        };
+        out.foreign |= program.foreign && !unit.path.starts_with(BUNDLED);
         out.guests.append(&mut program.guests);
-        for e in r.errors {
-            errors.push(LoadError { file: info.file.clone(), line: e.0.line, col: e.0.col, msg: e.1 });
-        }
         for mut item in program.items {
             let (name, names) = match &mut item {
                 Item::Mod { .. } | Item::Use { .. } | Item::Foreign { .. } => continue,
@@ -976,7 +1004,7 @@ fn no_path(units: &[Unit], modules: &Modules, at: usize, path: &str) -> String {
 
 /// Of each generic type with defaults, by its full name: how many type parameters it has,
 /// and the types for the last of them.
-type Defaults = HashMap<String, (usize, Vec<Type>)>;
+pub(crate) type Defaults = HashMap<String, (usize, Vec<Type>)>;
 
 struct Rewriter<'a> {
     /// The module that is rewritten, as an index into `modules`.
@@ -986,6 +1014,8 @@ struct Rewriter<'a> {
     units: &'a [Unit],
     locals: Vec<HashSet<String>>,
     errors: Vec<(Span, String)>,
+    /// Even a suppressed diagnostic may have consulted signatures for suggestions.
+    suppressed: bool,
     /// The item or statement that is being rewritten. Types have no place of their own.
     place: Span,
     /// Whether anything of another language came up.
@@ -994,7 +1024,7 @@ struct Rewriter<'a> {
 
 impl<'a> Rewriter<'a> {
     fn new(at: usize, modules: &'a Modules, defaults: &'a Defaults, units: &'a [Unit]) -> Self {
-        Rewriter { at, modules, defaults, units, locals: Vec::new(), errors: Vec::new(), place: Span::default(), foreign: false }
+        Rewriter { at, modules, defaults, units, locals: Vec::new(), errors: Vec::new(), suppressed: false, place: Span::default(), foreign: false }
     }
 
     /// Writes a name or path that leads into another language as what it means there:
@@ -1226,6 +1256,7 @@ impl<'a> Rewriter<'a> {
         self.rewrite_type(&mut f.ret);
         if f.is_async && self.errors.get(before).is_some_and(|(_, msg)| msg.contains(TASK)) {
             self.errors.remove(before);
+            self.suppressed = true;
         }
     }
 
@@ -1466,11 +1497,16 @@ pub fn prune(program: &mut Program) {
                 e.variants.iter().flat_map(|(_, p)| p).for_each(|t| uses_type(t, &mut names));
                 &e.name
             }
+            Item::Trait(t) if library(t.span) => {
+                trait_uses(t, &mut names);
+                &t.name
+            }
             _ => continue,
         };
-        inside.insert(name, names);
+        inside.entry(name).or_default().extend(names);
     }
-    // Everything the program itself has counts as used, and so do implementations of traits.
+    // A trait impl supplies the entire vtable once its concrete type becomes reachable.
+    let mut vtables: HashMap<String, Vec<(&str, &[FnDecl])>> = HashMap::new();
     let mut functions: HashMap<String, Vec<&FnDecl>> = HashMap::new();
     let mut methods: HashMap<(String, String), Vec<&FnDecl>> = HashMap::new();
     let mut open: Vec<&FnDecl> = Vec::new();
@@ -1493,11 +1529,17 @@ pub fn prune(program: &mut Program) {
                     }
                 }
             }
-            Item::Impl { ty, methods, .. } => {
+            Item::Impl { trait_name: Some(tr), ty, methods, span, .. }
+                if library(*span) && inside.contains_key(type_name(ty).as_str()) =>
+            {
+                vtables.entry(type_name(ty)).or_default().push((tr, methods));
+            }
+            Item::Impl { trait_name, ty, methods, .. } => {
                 uses_type(ty, &mut names);
+                names.extend(trait_name.iter().cloned());
                 open.extend(methods);
             }
-            Item::Trait(t) => t.methods.iter().filter_map(|m| m.default.as_ref()).for_each(|b| uses_block(b, &mut names)),
+            Item::Trait(t) if !library(t.span) => trait_uses(t, &mut names),
             Item::Const(c) => uses_expr(&c.value, &mut names),
             Item::Struct(s) if !library(s.span) => s.fields.iter().for_each(|(_, t)| uses_type(t, &mut names)),
             Item::Enum(e) if !library(e.span) => e.variants.iter().flat_map(|(_, p)| p).for_each(|t| uses_type(t, &mut names)),
@@ -1513,6 +1555,7 @@ pub fn prune(program: &mut Program) {
     }
     while !open.is_empty() || !names.is_empty() {
         if let Some(f) = open.pop() {
+            f.type_params.iter().for_each(|(_, bounds)| names.extend(bounds.iter().cloned()));
             f.params.iter().for_each(|(_, t)| uses_type(t, &mut names));
             uses_type(&f.ret, &mut names);
             f.requires.iter().chain(&f.ensures).chain(&f.decreases).for_each(|e| uses_expr(e, &mut names));
@@ -1535,12 +1578,17 @@ pub fn prune(program: &mut Program) {
             for t in [name.as_str(), base] {
                 if let Some(more) = inside.get(t).filter(|_| types.insert(t.to_string())) {
                     names.extend(more.iter().cloned());
+                    for (tr, all) in vtables.remove(t).unwrap_or_default() {
+                        names.push(tr.to_string());
+                        open.extend(all);
+                    }
                     called.iter().for_each(|m| open.extend(methods.remove(&(t.to_string(), m.clone())).unwrap_or_default()));
                 }
             }
         }
     }
     program.foreign = foreign;
+    let unused_vtables: HashSet<String> = vtables.into_keys().collect();
     let unused: HashSet<(String, String)> = methods.into_keys().collect();
     let idle: HashSet<String> = functions.into_keys().collect();
     let simple: HashSet<&String> = program
@@ -1571,6 +1619,8 @@ pub fn prune(program: &mut Program) {
         }
         Item::Struct(s) => !gone.contains(&s.name),
         Item::Enum(e) => !gone.contains(&e.name),
+        Item::Trait(t) => !library(t.span) || types.contains(&t.name),
+        Item::Impl { trait_name: Some(_), ty, span, .. } if library(*span) => !unused_vtables.contains(&type_name(ty)),
         _ => true,
     });
 }
@@ -1599,6 +1649,7 @@ pub fn drop_modules(program: &mut Program) {
         let file = library(at).then_some(at.file);
         let out = mentioned.entry(file).or_default();
         let mut function = |f: &FnDecl| {
+            f.type_params.iter().for_each(|(_, bounds)| out.extend(bounds.iter().cloned()));
             f.params.iter().for_each(|(_, t)| uses_type(t, out));
             uses_type(&f.ret, out);
             f.requires.iter().chain(&f.ensures).chain(&f.decreases).for_each(|e| uses_expr(e, out));
@@ -1609,8 +1660,9 @@ pub fn drop_modules(program: &mut Program) {
                 function(f);
                 &f.name
             }
-            Item::Impl { methods, ty, .. } => {
+            Item::Impl { methods, trait_name, ty, .. } => {
                 methods.iter().for_each(function);
+                out.extend(trait_name.iter().cloned());
                 // Methods of text can be called without a name that leads to them.
                 if file.is_some() && !matches!(ty, Type::Named(_) | Type::App(..)) {
                     mentioned.entry(None).or_default().push(format!(".{}", type_name(ty)));
@@ -1625,6 +1677,10 @@ pub fn drop_modules(program: &mut Program) {
             Item::Enum(e) => {
                 e.variants.iter().flat_map(|(_, p)| p).for_each(|t| uses_type(t, out));
                 &e.name
+            }
+            Item::Trait(t) => {
+                trait_uses(t, out);
+                &t.name
             }
             Item::Const(c) => {
                 uses_expr(&c.value, out);
@@ -1660,7 +1716,7 @@ fn type_name(t: &Type) -> String {
 /// The names in a type.
 fn uses_type(t: &Type, out: &mut Vec<String>) {
     match t {
-        Type::Named(n) => out.push(n.clone()),
+        Type::Named(n) | Type::Dyn(n) => out.push(n.clone()),
         Type::App(n, ts) => {
             out.push(n.clone());
             ts.iter().for_each(|t| uses_type(t, out));
@@ -1669,6 +1725,14 @@ fn uses_type(t: &Type, out: &mut Vec<String>) {
         Type::Ref(t, _) | Type::Array(t, _) => uses_type(t, out),
         Type::Fn(ps, r) => ps.iter().chain([&**r]).for_each(|t| uses_type(t, out)),
         _ => {}
+    }
+}
+
+fn trait_uses(t: &TraitDecl, out: &mut Vec<String>) {
+    for m in &t.methods {
+        m.params.iter().for_each(|(_, ty)| uses_type(ty, out));
+        uses_type(&m.ret, out);
+        if let Some(body) = &m.default { uses_block(body, out); }
     }
 }
 

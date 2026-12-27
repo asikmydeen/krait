@@ -55,7 +55,8 @@ static const char krait_py_help[] =
     "once = _thread.RLock()\n" /* what several threads may want first at the same time */
     "os.environ.pop('PYTHONHOME', None)\n"
     "def begin(write, flush, home, argv, exe, paths, sites):\n"
-    "    import io, site\n"
+    /* Older CPython versions identify the main thread on the first import of threading. */
+    "    import io, site, threading\n"
     "    if home: os.environ['PYTHONHOME'] = home\n"
     "    class Out(io.RawIOBase):\n"
     "        def writable(self): return True\n"

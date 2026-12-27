@@ -1,0 +1,32 @@
+// A 16-bit sensor alternates demand and surplus across a bounded reservoir.
+fn simulate(samples: i64, seed: i64) -> i64 {
+    let mut sensor = seed;
+    let mut stored = 50000;
+    let mut imported = 0;
+    let mut spilled = 0;
+    let mut hour = 0;
+    while hour < samples {
+        sensor = (sensor * 25173 + 13849) % 65536;
+        let available = stored + sensor - 32768;
+        if available < 0 {
+            imported -= available;
+            stored = 0;
+        } else if available > 100000 {
+            spilled += available - 100000;
+            stored = 100000;
+        } else {
+            stored = available;
+        }
+        hour += 1;
+    }
+    imported * 7 + spilled * 3 + stored
+}
+
+fn main() {
+    let samples = str_parse_int(arg(1));
+    let seed = str_parse_int(arg(2));
+    let start = monotonic_ms();
+    let total = simulate(samples, seed);
+    let elapsed = monotonic_ms() - start;
+    println(total, elapsed);
+}

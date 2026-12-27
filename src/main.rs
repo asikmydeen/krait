@@ -27,6 +27,7 @@ mod guide;
 mod lexer;
 mod libc;
 mod loader;
+mod watch;
 mod lsp;
 mod manifest;
 mod mono;
@@ -40,6 +41,8 @@ mod registry;
 mod share;
 mod sugar;
 mod suggest;
+mod timings;
+mod test_cache;
 mod toml;
 mod interp;
 
@@ -48,6 +51,7 @@ use check::ContractStatus;
 use interp::{ErrorKind, Interp, RunOptions, RuntimeError};
 use std::process::ExitCode;
 use std::time::Instant;
+use timings::{Stage, Timings};
 
 const VERSION: &str = concat!("krait ", env!("CARGO_PKG_VERSION"));
 
@@ -61,7 +65,7 @@ usage:
                                           contracts gpu compute
   krait compute FILE --map FN -o OUTPUT   compile a typed map (see compute --help)
   krait laws FILE --require NAME          check named project laws
-  krait agent symbols|symbol|edit FILE    query and edit typed functions
+  krait agent symbols|symbol|edit|api|api-diff    inspect functions, apply edits and compare package APIs
   krait lock [FILE] [--verify]            record or verify offline build inputs
   krait version                           print the version
   krait new <dir>                       create a package (krait.toml + src/main.kr)
@@ -71,6 +75,7 @@ usage:
                     Rust; for a crate also [--features <a,b>] [--no-default-features]
   krait remove <package>... [--offline]      take a package out of krait.toml
   krait update [<package>...] [--offline]    take the newest versions that krait.toml allows
+  krait why <package> [--json]              show a shortest dependency path in the installed project
   krait search [<text>] [--json] [--offline]   list the packages in the registry
   krait publish [--dry-run] [--registry <location>] [--offline]
                     add this package to a registry: a folder or a git repository
@@ -90,9 +95,10 @@ usage:
                     declare the functions of a C header, also of one such as zlib.h
   krait doc <file.kr> [--out <dir>]     render documentation from /// and //! comments
   krait fmt <file.kr> [--write]
-  krait test [<file.kr>] [--json] [--interp]   run every zero-argument `test_*` function
+  krait test [<file.kr>] [--json] [--interp]   run zero-argument `test_*` functions
+                    [--list] [--filter <text>] [--exact] [--reuse]
                     [--link <lib>] [--cc-flags \"<flags>\"]
-  krait check <file.kr> [--json] [--require-proved] [--require-contracts]
+  krait check <file.kr> [--json] [--timings] [--require-proved] [--require-contracts]
                     [--no-traps] [--allow-effects <none|print,files,...>]
                     [--watch] [--max-checks <n>]   (check again after every change)
                     [--lib]   (here and below: the file has no `main`)
@@ -135,7 +141,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     match cmd {
-        "remove" | "update" | "search" | "publish" => return registry::command(cmd, &args[1..]),
+        "remove" | "update" | "search" | "publish" | "why" => return registry::command(cmd, &args[1..]),
         _ => {}
     }
     let line = match flags::read(cmd, &args[1..]) {
@@ -205,6 +211,20 @@ fn main() -> ExitCode {
         };
     }
 
+    if cmd == "check" && line.has("--watch") {
+        let policies = match Policies::read(&line) {
+            Ok(p) => p,
+            Err(e) => { eprintln!("error: {}", e); return ExitCode::from(2); }
+        };
+        let max_checks = match line.value("--max-checks").map(|v| v.parse::<usize>()) {
+            None => None,
+            Some(Ok(n)) if n > 0 => Some(n),
+            Some(_) => { eprintln!("error: --max-checks needs a number above 0"); return ExitCode::from(2); }
+        };
+        return watch_check(line.files.first().map(String::as_str), json, !line.has("--lib"), &policies, max_checks, line.has("--timings"));
+    }
+
+    let mut timings = Timings::new(cmd == "check" && line.has("--timings"));
     // Without a file, fall back to the package manifest in this directory tree. In a
     // package `krait run -- x` has no file either: `x` is for the program.
     let starts_program = matches!(cmd, "run" | "test");
@@ -329,23 +349,11 @@ fn main() -> ExitCode {
     };
     let need_main = cmd != "test" && !line.has("--lib");
     if cmd == "check" {
-        let max_checks = match line.value("--max-checks").map(|v| v.parse::<usize>()) {
-            None => Ok(None),
-            Some(Ok(n)) if n > 0 => Ok(Some(n)),
-            Some(_) => Err(()),
-        };
-        let Ok(max_checks) = max_checks else {
-            eprintln!("error: --max-checks needs a number above 0");
-            return ExitCode::from(2);
-        };
-        if line.has("--watch") {
-            return watch_check(&file, json, need_main, &policies, max_checks);
-        }
-        return if check_once(&file, json, need_main, &policies) { ExitCode::SUCCESS } else { ExitCode::from(1) };
+        return if check_once(&file, json, need_main, &policies, &mut timings) { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
 
     #[allow(unused_mut)]
-    let Compiled { program, mut checked } = match compile_as(&file, json, need_main) {
+    let Compiled { program, mut checked } = match compile_as(&file, json, need_main, &mut timings) {
         Ok(c) => c,
         Err(code) => return code,
     };
@@ -371,6 +379,8 @@ fn main() -> ExitCode {
     }
     match cmd {
         "test" => {
+            let filter = line.value("--filter");
+            let exact = line.has("--exact");
             let names: Vec<String> = program
                 .items
                 .iter()
@@ -384,12 +394,29 @@ fn main() -> ExitCode {
                     }
                     _ => None,
                 })
+                .filter(|name| filter.is_none_or(|text| if exact { name == text } else { name.contains(text) }))
                 .collect();
+            if line.has("--list") {
+                for name in names {
+                    if json {
+                        println!("{{\"test\":{}}}", json_str(&name));
+                    } else {
+                        println!("{}", name);
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
+            if let Some(text) = filter.filter(|_| names.is_empty()) {
+                return refuse(json, &format!("no test matches `{}`; use `--list` to see test names", text));
+            }
             if !line.has("--interp") {
                 if let Some(code) = run_native(&file, &line, &program_args, &program, &mut checked, Some(names.clone())) {
                     return code;
                 }
             }
+            let records = if line.has("--reuse") {
+                test_cache::records(&file, &program, &checked, &names, false)
+            } else { Vec::new() };
             let opts = RunOptions::default();
             let root = file.clone();
             let handle = std::thread::Builder::new()
@@ -399,13 +426,20 @@ fn main() -> ExitCode {
                     let out = Box::new(std::io::BufWriter::new(output::Stdout));
                     let mut it = Interp::new(&program, &checked, opts, out);
                     let mut failed = 0usize;
-                    for name in &names {
+                    for (i, name) in names.iter().enumerate() {
+                        let record = records.get(i).and_then(Option::as_deref);
+                        if record.is_some_and(test_cache::hit) {
+                            if json { println!("{{\"test\":{},\"status\":\"ok\",\"cached\":true}}", json_str(name)); }
+                            else { println!("test {} ... ok (cached)", name); }
+                            continue;
+                        }
                         let r = it.run_named(name);
                         // What the test printed comes before its result.
                         it.flush();
                         let (why, place) = match r {
                             Ok(interp::Value::Bool(false)) => ("returned false".to_string(), None),
                             Ok(_) => {
+                                if let Some(path) = record { test_cache::passed(path); }
                                 if json {
                                     println!("{{\"test\":{},\"status\":\"ok\"}}", json_str(name));
                                 } else {
@@ -604,6 +638,7 @@ fn main() -> ExitCode {
                 library: exports_c,
                 run: None,
                 tests: None,
+                test_records: Vec::new(),
                 gpu: line.value("--gpu").map_or(Vec::new(), |v| v.split(',').map(|n| n.trim().to_string()).collect()),
             };
             let on_gpu = !opts.gpu.is_empty();
@@ -958,6 +993,11 @@ fn run_native(
         check_contracts: !no_check,
         source_name: file.to_string(),
         run: Some(json),
+        test_records: match &tests {
+            Some(names) if line.has("--reuse") && line.value("--cc-flags").is_none() && link_libs(file, line).is_empty()
+                && !program.foreign => test_cache::records(file, program, checked, names, true),
+            _ => Vec::new(),
+        },
         tests,
         ..Default::default()
     };
@@ -1364,14 +1404,20 @@ fn analyze_inner(file: &str, source: Option<&str>, need_main: bool) -> Result<Co
 /// The front end for a program at `file` of which nothing is left out, or what is wrong and
 /// where.
 pub(crate) fn analyze_whole(file: &str, source: &str) -> Result<(ast::Program, check::Checked), Vec<(String, usize, String)>> {
+    range::reset_solver();
     let place = |d: Diag| (d.file, d.line, d.msg);
     let graph = registry::graph::of(std::path::Path::new(file)).map_err(|p| vec![(p.file.display().to_string(), p.line, p.msg)])?;
     let program = loader::load(std::path::Path::new(file), Some(source), &graph, None);
     let program = program.map_err(|errs| errs.into_iter().map(|e| (e.file, e.line, e.msg)).collect::<Vec<_>>())?;
-    finish(file, program).map(|c| (c.program, c.checked)).map_err(|errs| errs.into_iter().map(place).collect())
+    finish(file, program, &mut Timings::default()).map(|c| (c.program, c.checked)).map_err(|errs| errs.into_iter().map(place).collect())
 }
 
 fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: Option<(&std::path::Path, &str)>) -> Result<Compiled, Vec<Diag>> {
+    analyze_timed(file, source, need_main, overlay, &mut Timings::default())
+}
+
+fn analyze_timed(file: &str, source: Option<&str>, need_main: bool, overlay: Option<(&std::path::Path, &str)>, timings: &mut Timings) -> Result<Compiled, Vec<Diag>> {
+    range::reset_solver();
     let mut diags: Vec<Diag> = Vec::new();
 
     // Dependencies come from the nearest krait.toml.
@@ -1416,7 +1462,8 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
     // that the program uses.
     let mut used = program.clone();
     loader::prune(&mut used);
-    finish(file, used).or_else(|errors| {
+    finish(file, used, timings).or_else(|errors| {
+        timings.stage(Some(Stage::LoadResolve));
         // For a program without errors this is a mistake in `prune`, which only takes time.
         if std::env::var_os("KRAIT_DEBUG").is_some() {
             errors.iter().for_each(|e| eprintln!("debug: again with all of the library, {}:{}: {}", e.file, e.line, e.msg));
@@ -1424,12 +1471,13 @@ fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: O
         loader::drop_modules(&mut program);
         // The library has functions that use other languages.
         program.foreign = true;
-        finish(file, program)
+        finish(file, program, timings)
     })
 }
 
 /// The front end after loading: from the names in a program to its types and proofs.
-fn finish(file: &str, mut program: ast::Program) -> Result<Compiled, Vec<Diag>> {
+fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Result<Compiled, Vec<Diag>> {
+    timings.stage(Some(Stage::DesugarMono));
     let mut diags: Vec<Diag> = Vec::new();
     let push = |diags: &mut Vec<Diag>, span: ast::Span, phase: &'static str, msg: String| {
         diags.push(Diag { file: span.file_name(file), line: span.line, col: span.col, phase, msg });
@@ -1455,6 +1503,7 @@ fn finish(file: &str, mut program: ast::Program) -> Result<Compiled, Vec<Diag>> 
     let mut rounds = 0;
     registry.draft = true;
     let (mut program, outcome) = loop {
+        timings.stage(Some(Stage::DesugarMono));
         let mut reg = registry.clone();
         let program = match mono::monomorphize(&source, &mut reg) {
             Ok(p) => p,
@@ -1466,6 +1515,7 @@ fn finish(file: &str, mut program: ast::Program) -> Result<Compiled, Vec<Diag>> 
             }
         };
         let mut program = program;
+        timings.stage(Some(Stage::CheckDraft));
         let mut outcome = check::check(&program, &reg);
         let mut found = reg.found.take();
         if found.is_empty() {
@@ -1499,6 +1549,7 @@ fn finish(file: &str, mut program: ast::Program) -> Result<Compiled, Vec<Diag>> 
         }
     }
     // To prove takes longer than all the rest, so only the last round does.
+    timings.stage(Some(Stage::CheckProve));
     registry.draft = false;
     match check::check(&program, &registry) {
         Ok((checked, _)) => Ok(Compiled { program, checked }),
@@ -1511,8 +1562,10 @@ fn finish(file: &str, mut program: ast::Program) -> Result<Compiled, Vec<Diag>> 
     }
 }
 
-fn compile_as(file: &str, json: bool, need_main: bool) -> Result<Compiled, ExitCode> {
-    match analyze_inner(file, None, need_main) {
+fn compile_as(file: &str, json: bool, need_main: bool, timings: &mut Timings) -> Result<Compiled, ExitCode> {
+    let result = analyze_timed(file, None, need_main, None, timings);
+    timings.stage(None);
+    match result {
         Ok(c) => Ok(c),
         Err(diags) => {
             for d in &diags {
@@ -1525,11 +1578,14 @@ fn compile_as(file: &str, json: bool, need_main: bool) -> Result<Compiled, ExitC
 
 /// `krait check`: reports every error and everything that breaks a policy, then
 /// the summary. This is the only place that decides whether a check passed.
-fn check_once(file: &str, json: bool, need_main: bool, policies: &Policies) -> bool {
-    let Ok(Compiled { program, checked }) = compile_as(file, json, need_main) else { return false };
+fn check_once(file: &str, json: bool, need_main: bool, policies: &Policies, timings: &mut Timings) -> bool {
+    let Ok(Compiled { program, checked }) = compile_as(file, json, need_main, timings) else { return false };
     let mut audited = None;
     if policies.need_audit() {
-        match audit_program(file, &program, &checked) {
+        timings.stage(Some(Stage::Audit));
+        let result = audit_program(file, &program, &checked);
+        timings.stage(None);
+        match result {
             Ok(a) => audited = Some(a),
             Err(e) => {
                 emit(json, file, 0, 0, "codegen", &e);
@@ -1542,20 +1598,42 @@ fn check_once(file: &str, json: bool, need_main: bool, policies: &Policies) -> b
     ok
 }
 
-/// Runs `check_once` again whenever a file changes that the last check looked
-/// at: the program, its modules, places where a module could have been, and
-/// `krait.toml`. Full re-checking is cheap enough that no incremental analysis
-/// is needed.
-fn watch_check(file: &str, json: bool, need_main: bool, policies: &Policies, max_checks: Option<usize>) -> ExitCode {
+/// Resolve the implicit entry inside each watch cycle, so the package can change its
+/// entry, disappear, or acquire a nearer manifest without restarting the process.
+fn check_entry(file: Option<&str>) -> Result<String, ExitCode> {
+    if let Some(file) = file { return Ok(file.to_string()); }
+    let Some(path) = manifest::find(std::path::Path::new(".")) else {
+        eprintln!("error: no input file and no krait.toml found\n\n{}", USAGE);
+        return Err(ExitCode::from(2));
+    };
+    manifest::load(&path).map(|m| m.entry_path().display().to_string()).map_err(|e| {
+        eprintln!("error: {}", e);
+        ExitCode::FAILURE
+    })
+}
+
+/// A content change always runs the full checker and all requested policies.
+fn watch_check(explicit: Option<&str>, json: bool, need_main: bool, policies: &Policies, max_checks: Option<usize>, measure: bool) -> ExitCode {
     let mut checks = 0usize;
     let mut changed: Option<std::time::SystemTime> = None;
     loop {
         let t0 = std::time::Instant::now();
-        // The file itself, also when it cannot be read.
-        loader::seen::start();
-        loader::seen::note(std::path::Path::new(file));
-        let ok = check_once(file, json, need_main, policies);
-        let files = loader::seen::take();
+        let mut timings = Timings::new(measure);
+        ast::reset_source_locations();
+        watch::start();
+        let (file, code) = match check_entry(explicit) {
+            Ok(file) => {
+                let path = std::path::Path::new(&file);
+                watch::note(path);
+                let ok = match (!json).then(|| watch::read_to_string(path)) {
+                    Some(Err(e)) => { eprintln!("error: cannot read {}: {}", file, e); false }
+                    _ => check_once(&file, json, need_main, policies, &mut timings),
+                };
+                (file, if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+            }
+            Err(code) => (String::from("krait.toml"), code),
+        };
+        drop(timings);
         if let Some(d) = changed.and_then(|at| at.elapsed().ok()) {
             eprintln!("[krait watch] edit-to-diagnostic: {:.2} ms", d.as_secs_f64() * 1000.0);
         }
@@ -1563,18 +1641,12 @@ fn watch_check(file: &str, json: bool, need_main: bool, policies: &Policies, max
             "[krait watch] checked {} in {:.2} ms ({})",
             file,
             t0.elapsed().as_secs_f64() * 1000.0,
-            if ok { "ok" } else { "errors" }
+            if code == ExitCode::SUCCESS { "ok" } else { "errors" }
         );
         checks += 1;
         if max_checks.is_some_and(|max| checks >= max) {
-            return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            return code;
         }
-        changed = loop {
-            if let Some((path, _)) = files.iter().find(|(path, stamp)| loader::seen::stamp(path) != *stamp) {
-                // A deleted file has no time of its own.
-                break Some(loader::seen::stamp(path).map_or_else(std::time::SystemTime::now, |s| s.0));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
+        changed = Some(watch::wait_for_change());
     }
 }

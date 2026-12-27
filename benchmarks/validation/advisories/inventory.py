@@ -46,17 +46,23 @@ py = args.dispatch/'app/.krait/python/bin/python'
 installed = json.loads(subprocess.check_output([py,'-c','import importlib.metadata as m,json;print(json.dumps({d.metadata["Name"]:d.version for d in m.distributions()}))']))
 public = {'annotated-types','packaging','pip','pydantic','pydantic-core','setuptools','typing-inspection','typing-extensions'}
 installed = {re.sub(r'[-_.]+','-',n).lower():v for n,v in installed.items()}
-if set(installed) != public:
+# CPython 3.12+ bootstraps pip alone. Older venvs also shipped setuptools.
+if set(installed) not in (public, public - {'setuptools'}):
     raise ValueError('Python venv packages differ from the locally verified public set')
 for name,v in installed.items():
     add('pypi',name,v,'venv bootstrap tools' if name in {'pip','setuptools'} else 'installed Python environment')
-for line in read('app/interop/python/requirements.txt').splitlines():
-    if not line.strip():
-        continue
-    name,v = line.split('==')
-    if installed[name] != v:
-        raise ValueError('Installed Python version differs from the manifest')
-    add('pypi',name,v,'app/interop/python/requirements.txt')
+def check_pins(file):
+    for line in read(file).splitlines():
+        if not line.strip():
+            continue
+        if file == 'app/interop/python/requirements.txt' and line == '-c constraints.txt':
+            check_pins('app/interop/python/constraints.txt')
+            continue
+        name,v = line.split('==')
+        if installed[name] != v:
+            raise ValueError('Installed Python version differs from '+file+': '+name)
+        add('pypi',name,v,file)
+check_pins('app/interop/python/requirements.txt')
 compiler_lock = (args.compiler/'Cargo.lock').read_bytes()
 compiler_packages = tomllib.loads(compiler_lock.decode())['package']
 assert len(compiler_packages) == 1 and compiler_packages[0]['name'] == 'krait' and 'dependencies' not in compiler_packages[0]

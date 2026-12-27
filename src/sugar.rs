@@ -40,22 +40,26 @@ pub fn desugar(program: &mut Program) -> Vec<(Span, String)> {
     errors
 }
 
-struct Sugar {
-    /// Names that are not builtins here.
-    own: HashSet<String>,
+struct Sugar<'a> {
+    /// Both a program function and a binding here can hide a builtin.
+    functions: &'a HashSet<String>,
+    bindings: HashSet<String>,
     unnamed: usize,
 }
 
 fn function(f: &mut FnDecl, own: &HashSet<String>) {
-    let mut s = Sugar { own: own.clone(), unnamed: 0 };
-    s.own.extend(f.params.iter().map(|(n, _)| n.clone()));
+    let mut s = Sugar { functions: own, bindings: f.params.iter().map(|(n, _)| n.clone()).collect(), unnamed: 0 };
     for e in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
         s.expr(e);
     }
     s.block(&mut f.body);
 }
 
-impl Sugar {
+impl Sugar<'_> {
+    fn shadows(&self, name: &str) -> bool {
+        self.functions.contains(name) || self.bindings.contains(name)
+    }
+
     fn block(&mut self, b: &mut Block) {
         for s in &mut b.stmts {
             self.stmt(s);
@@ -78,7 +82,7 @@ impl Sugar {
                     self.unnamed += 1;
                     *name = format!("_{}_", self.unnamed);
                 }
-                self.own.insert(name.clone());
+                self.bindings.insert(name.clone());
             }
             StmtKind::Expr(e) => {
                 self.expr(e);
@@ -104,7 +108,7 @@ impl Sugar {
             StmtKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee);
                 for a in arms {
-                    self.own.extend(a.pattern.binding_names());
+                    self.bindings.extend(a.pattern.binding_names());
                     self.block(&mut a.body);
                 }
             }
@@ -116,7 +120,7 @@ impl Sugar {
     /// `str_push(out, s);` as a statement appends in place: `out = str_push(out, s);`.
     fn append(&mut self, s: &mut Stmt) {
         let StmtKind::Expr(Expr { kind: ExprKind::Call(name, args), .. }) = &mut s.kind else { return };
-        if name != "str_push" || args.len() != 2 || self.own.contains(name) {
+        if name != "str_push" || args.len() != 2 || self.shadows(name) {
             return;
         }
         if let ExprKind::Borrow(place, true) = &args[0].kind {
@@ -133,11 +137,11 @@ impl Sugar {
     fn expr(&mut self, e: &mut Expr) {
         match &mut e.kind {
             ExprKind::Closure(c) => {
-                self.own.extend(c.params.iter().map(|(n, _)| n.clone()));
+                self.bindings.extend(c.params.iter().map(|(n, _)| n.clone()));
                 self.block(&mut c.body);
             }
             ExprKind::Value(b) => self.block(b),
-            ExprKind::Call(name, args) if !self.own.contains(name) => {
+            ExprKind::Call(name, args) if !self.shadows(name) => {
                 for i in reads(name) {
                     let Some(a) = args.get_mut(*i) else { break };
                     if let ExprKind::Borrow(x, _) = &mut a.kind {

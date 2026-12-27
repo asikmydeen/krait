@@ -1,7 +1,7 @@
 # Agent edits, protocol v1
 
-Use `krait agent` to inspect a root file and replace one top-level function
-body. The default is a dry run. All commands emit JSON Lines on stdout,
+Use `krait agent` to inspect symbols, compare package declarations or replace one
+top-level function body. Edits default to a dry run. All commands emit JSON Lines on stdout,
 including when `--json` is omitted. Read through the final record. It has
 `version: 1` and `ok`. Exit status is 0 on success or 1 on rejection.
 Compiler diagnostics can precede the final record and carry the usual
@@ -35,6 +35,45 @@ krait agent edit example.kr twice --revision "$rev" --body '{ x + x }' \
   `runtime-checked`). A parseable file with type errors still yields a
   revision with `checked: false` and diagnostics so an agent can repair it.
   Analysis is null for unchecked files and generic definitions.
+
+## Comparing package APIs
+
+```sh
+krait agent api ./old-package > api-v1.json
+krait agent api-diff api-v1.json ./new-package --deny-breaking
+```
+
+Pass a package directory to inspect its published `src/lib.kr` entry, or pass
+a `.kr` file to select a library root. Each comparison input can also be a
+saved `.json` from `krait agent api`. Source inputs pass the same front end
+as `check --lib`. A rejected input emits a diagnostic and exits 1. A snapshot
+is a portable record of the declarations at capture time. It contains no file
+paths or code to execute. Keep the baseline under version control.
+
+The final diff record has a `breaking` flag and a sorted `changes` array.
+Each change gives the symbol, `added`, `removed` or `changed`, and the
+declarations before and after. Standalone additions pass the gate. A removed
+symbol or changed declaration sets `breaking`. The default command reports
+the changes and exits 0. With `--deny-breaking` it also exits 1 and sets
+`code` to `breaking_api`. The same record contains the full diff.
+
+The surface includes the root and loaded modules under its source directory.
+Krait has no explicit export list, so a helper declared in those modules also
+appears. Signatures include resolved type paths, positional parameter types,
+receivers, generic names and bounds, return types and async declarations.
+The manifest also records constants' types, ordered fields and variants,
+type defaults, trait method signatures and default availability, and impl
+methods. Aliases resolving to the same type, comments, ordinary parameter
+names and body edits do not affect the snapshot. The entry-point `main`,
+`test_*` functions, standard-library modules, dependencies and generated
+Rust bindings are excluded. Snapshot a dependency separately to check its API.
+
+This is a conservative source-declaration comparison. Renaming a type parameter
+or adding a defaulted trait method can trigger the gate. Coverage excludes
+contract and refinement expressions, constant values, function behavior,
+effects, binary layout compatibility and foreign bindings. As with normal
+checking, generic bodies are type-checked on instantiation. A clean diff
+establishes equality only for the declarations in this manifest.
 
 ## Edits
 
