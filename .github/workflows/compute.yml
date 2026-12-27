@@ -30,6 +30,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Use a compiler and linker with the Wasm backend on macOS
+        if: runner.os == 'macOS'
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          curl -fsSL --retry 3 -o sdk.tgz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-arm64-macos.tar.gz
+          echo '257b6c4cf1fa06006418c59e7c53a5ccf7d7020a8f18698ddef5550c17db3109  sdk.tgz' | shasum -a 256 -c -
+          tar xf sdk.tgz
+          echo "KRAIT_WASM_CC=$PWD/wasi-sdk-35.0-arm64-macos/bin/clang" >> "$GITHUB_ENV"
+          echo "KRAIT_WASM_LD=$PWD/wasi-sdk-35.0-arm64-macos/bin/wasm-ld" >> "$GITHUB_ENV"
       - run: cargo build --release --locked
       - run: sh tests/compute/suite.sh target/release/krait
         env:
