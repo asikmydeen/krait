@@ -24,11 +24,32 @@ of that review. [Blood implementation study](BLOOD_COMPARISON.md) ·
 | Language and library boundaries | API snapshots cover named source declarations, generic signatures, fields, variants, traits and methods. Breaking declaration changes can fail CI. | Add explicit export lists, compatibility for contracts and refinement expressions, and resource cleanup rules. Gate each rule on downstream callers that must continue to compile and run. |
 | Native UI, mobile and libraries | The Dispatch web example uses a React frontend and a Krait backend with native ecosystem adapters. Compute kernels can also run in a browser engine. | Exercise a shared Krait core from an Objective-C or JNI host in a simulator. Verify input, text, accessibility and disposal before promising a supported mobile target or an independent widget library. |
 
-The first two proposed compiler/runtime changes are cross-process declaration
-tracking and deterministic task scopes. The former addresses the measured
-unchanged-check gap. The latter lets an application reproduce races and exercise
-cancellation with fake services. Both affect language correctness and need the
-acceptance tests above before they can support release claims.
+## Status of the public release gate
+
+The published versions are Krait 0.2.3 and csv 0.1.4. The public tag for their
+successor is on hold until all twelve adoption areas pass their acceptance tests.
+The preceding table records the feature criteria from the study. The following
+results cover subsequent implementation in the development tree.
+
+| Area | Development result and scope |
+|---|---|
+| Incremental checks | `check --incremental` records stable identities and reuses declaration dependency scans. The checker and proof kernel still run on the final tree. Warm/fresh comparisons cover import retargeting, defaults, contracts, failing and repaired generic bodies, and corrupt cache records. |
+| Services and grants | `[capabilities].requires` declares required native services and `allow` limits effects across calls and package aliases. A three-package regression rejects both a missing declared service and an actual undeclared file read. Package checks also account for callbacks supplied by an application. The existing in-memory provider fixture exercises disk-free substitution. |
+| Structured concurrency | Cooperative jobs support explicit cancellation, virtual time, first failure, race, timeout and ordered finalizers. An independent scheduler matched 512 schedules on each backend. A real-time scope also accepts existing async workers, signals and wakes all pending children before joining them, and runs each finalizer after its join. An interpreter task that blocks until a later child starts still has no suspension point. Guarded callbacks release memory-only captures and shared function references with a surviving owner on failure. Foreign or user destructors, arbitrary frame locals and temporaries still have the limits in [task semantics](SEMANTICS.md). |
+| Model exploration | Named-action safety, deadlock and weakly fair liveness checks report replayable traces. The graph oracle agreed across 16,384 cases; the new fixtures distinguish a witness, complete exploration and a reached budget. |
+| Ownership and lowering | Emitted C annotates proved bounds and arithmetic elisions. The lowering test replays evidence in a separate process, validates both native and interpreted output and checks stable identities after line edits. Checked shared scalar returns may refer to one borrowed parameter or its inline record fields, including forwarding and early exits. Mutable or multiple origins and indexed projections remain unsupported. |
+| Application schemas | An opt-in JSON record schema generates Krait, Python, JavaScript and Rust bindings. The quote example exercises required fields and a string enum against each host JSON library, including the Krait interpreter and native backend. |
+| Performance | Three applications now have output-checked ordinary/PGO builds, separate training and measurement inputs, and interleaved timings. The shared-host smoke run is recorded. Repeat sessions on the reserved Mac will establish per-workload budgets. The shared-host timings do not satisfy that gate. |
+| Packages and workspaces | Workspace list, install, check, test and grant review operate on explicit member roots. A toolchain pin selects an independently installed binary and checks its reported version. Offline fixtures restore removed installs from member locks and exercise different aliases and incompatible requests. |
+| Portable exports | Whole commands build with `--target wasm32-wasip1` and explicit scalar host imports. Wasmtime checked stdin and a directory grant. Chrome ran the same stdin program and invoked a custom host import. |
+| Editors and migrations | The language server previews a multi-file rename for ordinary project functions and constants, checks the virtual edit and compares bindings before returning edits. Fixtures cover unsaved modules, alias references and name capture. |
+| Library boundaries | Explicit package export lists also hide transitive dependency paths. V2 API snapshots cover contracts and refinements. A downstream executable exercises private implementation changes, tightened refinements and tightened preconditions. Resource cleanup on task failure has its own tests and limits. |
+| Mobile hosts | A checked Krait pixel function ran in a UIKit application on an iPhone 18 Pro simulator with iOS 27.2. The fixture dispatched a button action, read the label and accessibility value, and verified disposal with weak references. |
+
+Reproduce the new host and workload checks with the [whole-program WASI fixture](../tests/wasi/commands.py),
+[iOS simulator driver](../tests/mobile/simulator.py), [workspace regressions](../tests/workspace_test.py)
+and [application performance runner](../benchmarks/validation/applications/README.md).
+The [schema guide](SCHEMA.md) describes the generated wire format and compatibility checks.
 
 ## Results on the measured workloads
 
