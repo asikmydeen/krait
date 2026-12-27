@@ -68,4 +68,60 @@ const LIMIT: i64 = 10;
     assert run('api-diff', saved, a, status=1)['code'] == 'snapshot'
     assert run('api-diff', a, b, '--typo', status=1)['code'] == 'usage'
     assert run('api', status=1)['code'] == 'usage'
+
+    # Exercise exactly the routes a downstream program can name.
+    manifest = (a/'krait.toml').read_text()
+    exports = 'exports = ["read", "units::Meter"]\n'
+    (a/'krait.toml').write_text(manifest + exports)
+    library = a/'src/lib.kr'
+    lib = """mod units;
+fn helper(x: i64) -> i64 { x }
+fn read(x: i64 where { x >= 1 }) -> i64 where { result >= 1 }
+    ensures { result == x }
+{ return helper_value(x); }
+fn helper_value(x: i64) -> i64 ensures { result == x } { x }
+"""
+    library.write_text(lib)
+    snap = run('api', a)
+    assert set(snap['symbols']) == {'fn read', 'type units::Meter'}, snap
+    assert [c['kind'] for c in snap['contracts']['fn read']] == ['where parameter 1', 'where result', 'ensures']
+    saved.write_text(json.dumps(snap, sort_keys=True))
+    library.write_text(lib.replace('x', 'arg').replace('return helper_value(arg);', 'return arg;'))
+    assert run('api-diff', saved, a, '--deny-breaking')['changes'] == []
+    caller = work/'caller'
+    (caller/'src').mkdir(parents=True)
+    (caller/'krait.toml').write_text('[package]\nname="caller"\nversion="1.0.0"\n[dependencies]\nmeter="../old"\n')
+    main = caller/'src/main.kr'
+    def downstream(source, *args, status=0):
+        main.write_text(source)
+        proc = subprocess.run([binary, *args, main], capture_output=True, text=True)
+        assert proc.returncode == status, (args, source, proc.stdout, proc.stderr)
+        return proc.stdout + proc.stderr
+    good = 'mod meter; use meter::units as u; fn main() { let v = u::Meter { amount: 1 }; assert(v.amount == 1, "field"); println(meter::read(1)); }'
+    for args in [('run',), ('run', '--interp')]:
+        assert downstream(good, *args).strip() == '1'
+    for bad in ['fn main() { meter::helper(1); }', 'use meter::helper as wrong; fn main() {}',
+                'use meter::units as u; fn main() { let x = u::Count { amount: 1 }; }']:
+        assert 'unresolved' in downstream('mod meter; '+bad, 'check', status=1)
+    # A stricter refinement rejects the unchanged caller. A stricter requires traps for the same input.
+    library.write_text(lib.replace('x >= 1', 'x > 1'))
+    diff = run('api-diff', saved, a, '--deny-breaking', status=1)
+    assert diff['contracts_compared'] and diff['changes'][0]['contracts_after'][0]['expression'] == '$1 > 1', diff
+    downstream(good, 'check', status=1)
+    library.write_text(lib.replace('x: i64 where { x >= 1 }', 'x: i64').replace(' where { result >= 1 }', ' requires { x > 1 }'))
+    for args in [('run',), ('run', '--interp')]:
+        downstream(good.replace('meter::read(1)', 'meter::read(arg_count())'), *args, status=2)
+    library.write_text(lib.replace('fn helper(x: i64) -> i64 { x }', 'fn helper() {}'))
+    assert run('api-diff', saved, a, '--deny-breaking')['changes'] == []
+    legacy = dict(snap, schema='krait.source-api.v1')
+    del legacy['contracts']
+    saved.write_text(json.dumps(legacy))
+    assert run('api-diff', saved, a)['contracts_compared'] is False
+    assert run('api-diff', saved, a, '--deny-breaking', status=1)['code'] == 'contract_coverage_unknown'
+    (a/'krait.toml').write_text(manifest+'exports = ["typo"]\n')
+    assert run('api', a, status=1)['code'] == 'check'
+    (a/'krait.toml').write_text(manifest+'exports = []\n')
+    assert run('api', a)['symbols'] == {}
+    (a/'krait.toml').write_text(manifest)
+    assert 'fn helper' in run('api', a)['symbols']
 print('agent API compatibility checks passed')

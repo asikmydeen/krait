@@ -39,8 +39,8 @@ krait agent edit example.kr twice --revision "$rev" --body '{ x + x }' \
 ## Comparing package APIs
 
 ```sh
-krait agent api ./old-package > api-v1.json
-krait agent api-diff api-v1.json ./new-package --deny-breaking
+krait agent api ./old-package > baseline.json
+krait agent api-diff baseline.json ./new-package --deny-breaking
 ```
 
 Pass a package directory to inspect its published `src/lib.kr` entry, or pass
@@ -57,23 +57,30 @@ symbol or changed declaration sets `breaking`. The default command reports
 the changes and exits 0. With `--deny-breaking` it also exits 1 and sets
 `code` to `breaking_api`. The same record contains the full diff.
 
-The surface includes the root and loaded modules under its source directory.
-Krait has no explicit export list, so a helper declared in those modules also
-appears. Signatures include resolved type paths, positional parameter types,
-receivers, generic names and bounds, return types and async declarations.
-The manifest also records constants' types, ordered fields and variants,
-type defaults, trait method signatures and default availability, and impl
-methods. Aliases resolving to the same type, comments, ordinary parameter
-names and body edits do not affect the snapshot. The entry-point `main`,
-`test_*` functions, standard-library modules, dependencies and generated
-Rust bindings are excluded. Snapshot a dependency separately to check its API.
+When a package declares `exports` in `krait.toml`, the snapshot includes the
+listed functions, constants, types and traits. An exported type includes its
+fields, variants and methods. Without a list, the snapshot covers named
+declarations under the root source directory, excluding the entry-point
+`main`, `test_*` functions, dependencies, standard library and generated Rust
+bindings. Snapshot a dependency separately to check its API.
 
-This is a conservative source-declaration comparison. Renaming a type parameter
-or adding a defaulted trait method can trigger the gate. Coverage excludes
-contract and refinement expressions, constant values, function behavior,
-effects, binary layout compatibility and foreign bindings. As with normal
-checking, generic bodies are type-checked on instantiation. A clean diff
-establishes equality only for the declarations in this manifest.
+Signatures include resolved types, generics, bounds, async declarations, trait
+method signatures and default availability. The v2 snapshot also records each
+public function or method's ordered `requires`, `ensures` and `decreases`
+clauses and its parameter and result refinements. The expression uses `$1`
+for the first parameter, `$2` for the second, and so on. Expressions with
+nested binders retain their names. A fingerprint also covers any abbreviated
+subexpressions. Comments, formatting and ordinary body changes preserve the
+snapshot. A changed clause sets `breaking` and the diff includes
+`contracts_before` and `contracts_after`.
+
+The gate tests declaration equality. A logically equivalent expression, or
+even a weaker precondition, can trigger it. Helper implementations, constant
+values, effects, binary layout, and semantic compatibility need independent
+checks. Generic bodies are checked on instantiation. A v1 snapshot can still
+supply a declaration diff. Its report sets `contracts_compared` to false and
+the strict gate exits 1. Capture the original source with the new compiler to
+upgrade a baseline before enabling the gate.
 
 ## Edits
 
