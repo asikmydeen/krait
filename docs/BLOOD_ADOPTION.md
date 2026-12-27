@@ -24,12 +24,11 @@ of that review. [Blood implementation study](BLOOD_COMPARISON.md) ·
 | Language and library boundaries | API snapshots cover named source declarations, generic signatures, fields, variants, traits and methods. Breaking declaration changes can fail CI. | Add explicit export lists, compatibility for contracts and refinement expressions, and resource cleanup rules. Gate each rule on downstream callers that must continue to compile and run. |
 | Native UI, mobile and libraries | The Dispatch web example uses a React frontend and a Krait backend with native ecosystem adapters. Compute kernels can also run in a browser engine. | Exercise a shared Krait core from an Objective-C or JNI host in a simulator. Verify input, text, accessibility and disposal before promising a supported mobile target or an independent widget library. |
 
-## Status of the public release gate
+## What Krait 0.3.0 has
 
-The published versions are Krait 0.2.3 and csv 0.1.4. The development compiler is versioned 0.3.0. Its
-public tag is on hold until all twelve adoption areas pass their acceptance tests.
-The preceding table records the feature criteria from the study. The following
-results cover subsequent implementation in the development tree.
+Krait 0.3.0 is the first release with this work. The preceding table records the state
+before it and the feature criteria from the study. The following results cover the
+implementation in the release.
 
 | Area | Development result and scope |
 |---|---|
@@ -39,7 +38,7 @@ results cover subsequent implementation in the development tree.
 | Model exploration | Named-action safety, deadlock and weakly fair liveness checks report replayable traces. The graph oracle agreed across 16,384 cases; the new fixtures distinguish a witness, complete exploration and a reached budget. |
 | Ownership and lowering | Emitted C annotates proved bounds and arithmetic elisions. The lowering test replays evidence in a separate process, validates both native and interpreted output and checks stable identities after line edits. Checked shared scalar returns may refer to one borrowed parameter or its inline record fields, including forwarding and early exits. Mutable or multiple origins and indexed projections remain unsupported. |
 | Application schemas | An opt-in JSON record schema generates Krait, Python, JavaScript and Rust bindings. The quote example exercises required fields and a string enum against each host JSON library, including the Krait interpreter and native backend. |
-| Performance | Three applications now have output-checked ordinary/PGO builds, separate training and measurement inputs, and interleaved timings. The shared-host smoke run is recorded. Repeat sessions on the reserved Mac will establish per-workload budgets. The shared-host timings do not satisfy that gate. |
+| Performance | Three applications have output-checked ordinary and profile-guided builds with separate training input. They take as many cycles as with 0.2.3, [within 1 %](#against-krait-023). Profile-guided builds stay something to choose: in the smoke run they helped one application and slowed two. No budgets in milliseconds are set, because no machine was reserved for that. |
 | Packages and workspaces | Workspace list, install, check, test and grant review operate on explicit member roots. A toolchain pin selects an independently installed binary and checks its reported version. Offline fixtures restore removed installs from member locks and exercise different aliases and incompatible requests. |
 | Portable exports | Whole commands build with `--target wasm32-wasip1` and explicit scalar host imports. Wasmtime checked stdin and a directory grant. Chrome ran the same stdin program and invoked a custom host import. |
 | Editors and migrations | The language server previews a multi-file rename for ordinary project functions and constants, checks the virtual edit and compares bindings before returning edits. Fixtures cover unsaved modules, alias references and name capture. |
@@ -52,6 +51,33 @@ and [application performance runner](../benchmarks/validation/applications/READM
 The [schema guide](SCHEMA.md) describes the generated wire format and compatibility checks.
 
 ## Results on the measured workloads
+
+### Against Krait 0.2.3
+
+Three applications of 0.2.3 and 0.3.0 took turns, with a second copy of the 0.2.3 program as a
+control, in 60 rounds in random order, and all of it twice. The machine was an Apple M5 Pro with 18 cores and
+macOS 27.3, which did other work meanwhile, with a load of 8 to 10. That slows all three programs alike, and
+the copy shows how far apart equal programs come out. 0.3.0 compiles 352 of their 353 functions to the same
+instructions. The other one is `main` of the JSON orders, where an error while a file is read now gives up
+its memory. The numbers are ratios to 0.2.3 with an interval of 95 %, of cycles for the applications and of
+time for the commands.
+
+| | 0.2.3 | 0.3.0, first | copy, first | 0.3.0, second | copy, second |
+|---|---:|---:|---:|---:|---:|
+| JSON orders | 72.4 million cycles | 1.008 (0.991 to 1.027) | 0.995 (0.983 to 1.015) | 0.991 (0.979 to 1.010) | 0.996 (0.984 to 1.008) |
+| SQLite rows | 68.7 million cycles | 0.994 (0.985 to 1.010) | 0.999 (0.988 to 1.010) | 0.994 (0.978 to 1.014) | 0.999 (0.983 to 1.016) |
+| Weather stations | 33.5 million cycles | 0.991 (0.979 to 1.002) | 1.001 (0.993 to 1.018) | 0.996 (0.983 to 1.011) | 1.003 (0.993 to 1.014) |
+| `check` of a small program | 27.0 ms | 0.998 (0.964 to 1.043) | 0.979 (0.943 to 1.028) | 1.016 (0.977 to 1.077) | 0.960 (0.923 to 1.020) |
+| `run` of a small program | 32.4 ms | 1.029 (0.994 to 1.052) | 0.981 (0.953 to 1.011) | 1.015 (0.996 to 1.039) | 0.982 (0.963 to 1.014) |
+| `check` of JSON orders | 78.8 ms | 1.026 (1.007 to 1.043) | 1.024 (1.000 to 1.033) | 1.020 (1.005 to 1.044) | 0.993 (0.979 to 1.014) |
+| `check` of 2,082 functions | 142.6 ms | 0.361 (0.350 to 0.368) | 0.999 (0.986 to 1.014) | 0.369 (0.363 to 0.377) | 0.997 (0.983 to 1.019) |
+
+A check of a small program executes 4 % more instructions than with 0.2.3, because `std::task` has grown.
+[Command and method](../benchmarks/validation/applications/README.md#comparing-two-releases) ·
+[First session](../benchmarks/validation/applications/releases/0.2.3-0.3.0-first.json) ·
+[Second session](../benchmarks/validation/applications/releases/0.2.3-0.3.0-second.json)
+
+### Against Blood
 
 Measurements ran on a shared 18-core Apple M5 Pro, 48 GiB, macOS 27.3 arm64,
 with concurrent validation. The compiler numbers are seven-round medians in
@@ -140,8 +166,7 @@ krait agent api-diff old-api.json path/to/new-package --deny-breaking
 ```
 
 The Wasm example builds a pixel kernel and runs the same host checks used by
-the compute suite. The published release binary predates the new flags. Use
-`cargo build --release --locked` and the resulting executable.
+the compute suite. The new flags need Krait 0.3.0 or newer.
 
 ```sh
 target/release/krait compute examples/compute/pixels.kr --map green --emit-wasm --wasm-buffer -o /tmp/green.wasm
@@ -150,6 +175,14 @@ python3 -B benchmarks/comparison/test_reuse.py --krait target/release/krait
 ```
 
 ## Independent checks
+
+The candidate for 0.3.0 (`c3794c6`) had passed every suite when six reviews went through its changes. They
+found defects that no case covered, all of which have one now. Two of them stopped programs that 0.2.3 compiles: a
+closure inside of another one in a program with tasks, when both have a value of the same type, and a trait of a
+package with the name of a new one in `std`. An editor asked an SMT solver again after every key. A size on
+WebAssembly lost its upper half, so that a buffer could be smaller than its length. The pin of a compiler
+in a dependency was held against its users. One defect was older: a server that uses JavaScript never ended on
+macOS when it was told to stop twice.
 
 On macOS arm64, the final required language run at `dadd822` passed **1,820/1,820**
 checks with no reported skips, including the threaded library fixture. The integrated

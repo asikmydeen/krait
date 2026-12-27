@@ -34,4 +34,21 @@ sets a ceiling for each ordinary and PGO workload to the slowest observed sessio
 `python3 budget.py check budget.json candidate.json` recomputes the candidate medians and
 fails for an overrun, a missing sample, or a different environment or workload configuration.
 A ceiling from two collections describes only those two collections; increase independent
-runs to cover the normal variation on that host.
+runs to cover the normal variation on that host. A third session of the same compiler is above the slower one
+of two in one of three cases. If the six numbers vary on their own, an unchanged compiler passes all
+of them less than one time in ten. So this is no test for a release.
+
+## Comparing two releases
+
+`releases.py` needs no reserved machine. It builds the three applications with both compilers, says how many
+of their functions have the same instructions, and lets the programs take turns. A second copy of the
+old program shows how far apart two equal programs come out at that moment. It does the same for
+`check` and `run` of small and large programs.
+
+```sh
+python3 benchmarks/validation/applications/releases.py ~/krait-0.2.3 target/release/krait \
+  --rounds 60 --size 15000 --json report.json
+```
+
+Cycles and instructions are only counted on macOS. The folder `releases/` has two sessions for 0.3.0 against
+0.2.3. [What they say](../../../docs/BLOOD_ADOPTION.md#against-krait-023)
