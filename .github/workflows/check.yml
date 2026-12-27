@@ -2,6 +2,7 @@ name: Check
 
 # What is in the registry is only compiled with the page of the guide about it.
 on:
+  workflow_dispatch:
   pull_request:
     paths-ignore: ["registry/**"]
   push:

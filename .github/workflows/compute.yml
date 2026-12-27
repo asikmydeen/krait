@@ -1,5 +1,6 @@
 name: Compute and agent checks
 on:
+  workflow_dispatch:
   pull_request:
     paths-ignore: ["registry/**"]
   push:
@@ -33,3 +34,29 @@ jobs:
       - run: sh tests/compute/suite.sh target/release/krait
         env:
           KRAIT_REQUIRE_ALL: '1'
+  wasi-command:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked
+      - name: Set up the WASI compiler and independent runtime
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          curl -fsSL --retry 3 -o sdk.tgz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz
+          curl -fsSL --retry 3 -o runtime.txz https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.1/wasmtime-v52.0.1-x86_64-linux.tar.xz
+          echo '92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  sdk.tgz' | sha256sum -c -
+          echo 'd9ba28a44c5eef07c6ca9290264433087895a601aef48ba7ea37d92922fdca9b  runtime.txz' | sha256sum -c -
+          tar xf sdk.tgz
+          tar xf runtime.txz
+          echo "WASI_SDK_PATH=$PWD/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"
+          echo "WASMTIME=$PWD/wasmtime-v52.0.1-x86_64-linux/wasmtime" >> "$GITHUB_ENV"
+      - run: python3 -B tests/wasi/commands.py target/release/krait
+  mobile-host:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked
+      - run: python3 -B tests/mobile/simulator.py target/release/krait

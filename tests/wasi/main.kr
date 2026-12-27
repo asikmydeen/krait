@@ -1,0 +1,5 @@
+mod counter;
+
+fn main() {
+    println(counter::length(stdin_read_all()));
+}

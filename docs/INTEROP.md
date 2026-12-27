@@ -915,6 +915,20 @@ A `Buffer` of `i8`..`i64`, `u8`..`u64`, `f32` or `f64` crosses as a pointer and 
 [examples/csv](../examples/csv/README.md) is a complete library that streams
 files through its caller's memory.
 
+## Objective-C on the iOS simulator
+
+The UIKit integration fixture compiles the checked pixel library and its generated C
+header from `examples/compute/pixels.kr`. A native text field and button send a UIKit
+action to the controller, which calls `pixels_green`. The fixture reads both the visible
+label and its accessibility value, then disposes the controller and label. The same
+Krait source also exports the browser compute kernel.
+
+With Xcode and an installed iOS simulator runtime, run
+`python3 -B tests/mobile/simulator.py target/release/krait`. The driver creates its own
+simulator, installs and launches the app, collects the result and deletes that simulator.
+This exercises one native host on the simulator. Device signing, App Store distribution,
+VoiceOver navigation and a general widget library have separate requirements.
+
 ## What is tested where
 
 | Feature | Test |
