@@ -7,7 +7,7 @@ and [offline locks](LOCK.md) for their flags and examples.
 
 ```
 krait help                              show the usage message
-krait version                           print the version (krait 0.3.0)
+krait version                           print the version (krait 0.3.1)
 krait compute FILE --map NAME -o FILE   compile an independent data-parallel map
 krait compute FILE --map NAME --emit-wasm -o FILE   build a WebAssembly scalar module
       --wasm-buffer                       also export an in-place batch over instance memory
