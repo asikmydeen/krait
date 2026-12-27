@@ -1,0 +1,30 @@
+def _invalid_number(value):
+    raise ValueError(f"invalid JSON number {value}")
+
+
+def _record(name, data, fields):
+    if not isinstance(data, dict):
+        raise ValueError(f"{name}: expected object")
+    result = {}
+    for key, kind in fields.items():
+        if key not in data:
+            raise ValueError(f"{name}.{key}: missing")
+        value = data[key]
+        if kind == "text":
+            valid = isinstance(value, str)
+        elif kind == "bool":
+            valid = type(value) is bool
+        elif kind == "i32":
+            valid = type(value) in (int, float) and -2147483648 <= value <= 2147483647 and value == int(value)
+            if valid:
+                value = int(value)
+        else:
+            try:
+                value = globals()[kind](value)
+                valid = True
+            except (TypeError, ValueError):
+                valid = False
+        if not valid:
+            raise ValueError(f"{name}.{key}: expected {kind}")
+        result[key] = value
+    return result

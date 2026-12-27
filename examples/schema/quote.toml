@@ -1,0 +1,14 @@
+version = 1
+
+[enums]
+Currency = ["Eur", "Usd"]
+
+[records.QuoteRequest]
+sku = "text"
+units = "i32"
+currency = "Currency"
+
+[records.QuoteResponse]
+accepted = "bool"
+total_cents = "i32"
+currency = "Currency"

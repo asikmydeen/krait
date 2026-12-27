@@ -1,0 +1,20 @@
+function record(name, data, fields) {
+    if (data === null || typeof data !== "object" || Array.isArray(data)) {
+        throw new TypeError(name + ": expected object");
+    }
+    const result = {};
+    for (const [key, kind] of Object.entries(fields)) {
+        if (!Object.hasOwn(data, key)) throw new TypeError(name + "." + key + ": missing");
+        const value = data[key];
+        let valid;
+        switch (kind) {
+            case "text": valid = typeof value === "string"; break;
+            case "bool": valid = typeof value === "boolean"; break;
+            case "i32": valid = Number.isInteger(value) && value >= -2147483648 && value <= 2147483647; break;
+            default: valid = enums.get(kind).has(value);
+        }
+        if (!valid) throw new TypeError(name + "." + key + ": expected " + kind);
+        result[key] = value;
+    }
+    return result;
+}
