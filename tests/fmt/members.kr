@@ -21,3 +21,9 @@ enum E {
 fn f() {
     b = 1;
 }
+
+struct Handler { callback: fn(i64) -> i64 }
+
+fn apply(handler: &Handler) -> i64 {
+    ( handler.callback )( 3 )
+}

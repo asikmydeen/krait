@@ -140,7 +140,9 @@ impl Tape {
             draws.lows.push(low);
             draws.highs.push(high);
             x
-        } else { draws.values[i] };
+        } else {
+            draws.values[i]
+        };
         // Publish every completed draw, including those preceding a trapped property.
         self.state.set(draws);
         value
@@ -252,7 +254,9 @@ fn check_tape(seed: i64, trials: i64, budget: i64, property: fn(&mut Tape) -> bo
                             if probe_tape(&draws.values, i, unrank(mid), why, property) {
                                 witness = mid;
                                 draws.values[i] = unrank(mid);
-                            } else { other = mid; }
+                            } else {
+                                other = mid;
+                            }
                         }
                     }
                 }

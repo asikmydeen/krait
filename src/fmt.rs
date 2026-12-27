@@ -1179,7 +1179,11 @@ impl Formatter {
                 (13, text)
             }
             ExprKind::CallValue(callee, args) => {
-                let callee = self.expr(callee, 13);
+                // Calling a function stored in a field needs parentheses. Without
+                // them the parser looks up a method of the receiver instead.
+                let callee = if matches!(callee.kind, ExprKind::Field(..)) {
+                    format!("({})", self.expr(callee, 0))
+                } else { self.expr(callee, 13) };
                 (13, self.list(&format!("{}(", callee), ")", "", e.span, &plain(args)))
             }
             // An argument with a name.
