@@ -135,7 +135,7 @@ pub(super) fn request(params: &Json, docs: &HashMap<String, String>, workspace: 
     let mut targets = before.sites.iter().filter(|s| !s.alias && &s.file == selected && source.token(s) == Some(i))
         .map(|s| s.target.as_str()).collect::<BTreeSet<_>>();
     let target = targets.pop_first().filter(|_| targets.is_empty()).ok_or("cannot resolve this name uniquely")?;
-    let mut decls = before.sites.iter().filter(|s| s.target == target && s.kind == SiteKind::Declaration);
+    let mut decls = before.sites.iter().filter(|s| s.target == target && s.renameable);
     let decl = decls.next().filter(|_| decls.next().is_none()).ok_or("rename supports project functions and constants")?;
     let refs = before.bindings(target)?;
     for ((file, _), alias) in &refs {
@@ -149,6 +149,10 @@ pub(super) fn request(params: &Json, docs: &HashMap<String, String>, workspace: 
         return Err("choose a Krait identifier that is available for a declaration".into());
     }
 
+    let new_target = target.rsplit_once("::").map_or_else(|| new.to_owned(), |(m, _)| format!("{m}::{new}"));
+    if target != new_target && before.sites.iter().any(|s| s.kind == SiteKind::Declaration && s.target == new_target) {
+        return Err("a declaration already has that name".into());
+    }
     let mut edits = BTreeMap::<&Path, Vec<usize>>::new();
     for ((path, i), alias) in &refs {
         if !alias { edits.entry(path).or_default().push(*i); }
@@ -171,7 +175,6 @@ pub(super) fn request(params: &Json, docs: &HashMap<String, String>, workspace: 
         changes.push((uri, Json::Arr(replacements)));
     }
     let after = Snapshot::checked(&entry, &graph, &buffers)?;
-    let new_target = target.rsplit_once("::").map_or_else(|| new.to_owned(), |(m, _)| format!("{m}::{new}"));
     if refs != after.bindings(&new_target)? {
         return Err("rename would change which declaration a reference uses".into());
     }

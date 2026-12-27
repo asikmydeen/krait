@@ -298,6 +298,8 @@ for line, needle in [(4, "return |price"), (7, "|amount("), (7, '🥝 |price'), 
     check("unsupported rename refused " + needle, refused.get("result") is None, refused)
 foreign = rename_at(other_rates, other_text, 1, "fn |raw_amount", "prepareRename")
 check("refuse a foreign declaration with a generated Krait body", foreign.get("result") is None, foreign)
+collision = rename_at(rates, rates_text, 1, "fn |price", "rename", "twice")
+check("refuse an existing declaration", "error" in collision, collision)
 invalid = rename_at(rates, rates_text, 1, "fn |price", "rename", "fn")
 check("invalid declaration name refused", "error" in invalid, invalid)
 send({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
