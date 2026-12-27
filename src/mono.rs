@@ -169,7 +169,7 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
     };
     mono.generic_enums = generic_enums;
 
-    let mut out = Program { foreign: program.foreign, guests: program.guests.clone(), ..Program::default() };
+    let mut out = Program { foreign: program.foreign, guests: program.guests.clone(), file_packages: program.file_packages.clone(), ..Program::default() };
     for item in &program.items {
         match item {
             Item::Fn(f) if f.type_params.is_empty() => {

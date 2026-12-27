@@ -14,6 +14,15 @@ pub struct Manifest {
     pub description: Option<String>,
     pub license: Option<String>,
     pub entry: PathBuf,
+    pub explicit_entry: bool,
+    /// Source declaration paths other packages can name. Missing preserves all names.
+    pub exports: Option<std::collections::BTreeSet<String>>,
+    /// Explicit paths to member packages, relative to this workspace's manifest.
+    pub members: Option<Vec<PathBuf>>,
+    /// Upper bound on reachable native effects for this package, including its callees.
+    pub effects: Option<Vec<String>>,
+    /// Native services a consumer must grant, also if this version does not call them.
+    pub requires: Vec<String>,
     pub deps: Vec<Dependency>,
     /// C libraries to link (`[link] libs = "sqlite3 m"`).
     pub links: Vec<String>,
@@ -157,6 +166,16 @@ pub fn string(table: &Table, key: &str) -> Result<Option<String>, Error> {
     }
 }
 
+/// Read the pin before choosing a compiler that can interpret the rest of the manifest.
+pub fn toolchain(doc: &toml::Document) -> Result<Option<(String, usize)>, Error> {
+    let Some(entry) = doc.root.get("toolchain") else { return Ok(None) };
+    let table = entry.value.table().ok_or_else(|| Error { line: entry.line, msg: "write the compiler version under [toolchain]".into() })?;
+    let Some(pin) = string(table, "version")? else { return Ok(None) };
+    let line = table.get("version").unwrap().line;
+    crate::registry::version::Version::parse(&pin).map_err(|msg| Error { line, msg })?;
+    Ok(Some((pin, line)))
+}
+
 pub fn parse(src: &str, path: &Path) -> Result<Manifest, Error> {
     let doc = toml::parse(src)?;
     let nothing = Table::default();
@@ -165,6 +184,43 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, Error> {
         Some(e) => e.value.table().ok_or_else(|| Error { line: e.line, msg: format!("`{}` is a section; write `[{}]`", name, name) }),
     };
     let package = section("package")?;
+    let exports = package.get("exports").map(|e| {
+        let invalid = || Error { line: e.line, msg: "`exports` takes an array of declaration paths, as in `exports = [\"read\", \"units::Meter\"]`".into() };
+        let Value::List(paths) = &e.value else { return Err(invalid()) };
+        let mut names = std::collections::BTreeSet::new();
+        for value in paths {
+            let path = value.text().filter(|p| p.split("::").all(crate::registry::is_module_name)).ok_or_else(invalid)?;
+            if !names.insert(path.to_owned()) { return Err(Error { line: e.line, msg: format!("duplicate export `{path}`") }); }
+        }
+        Ok(names)
+    }).transpose()?;
+    let capabilities = section("capabilities")?;
+    let names = |key: &str| capabilities.get(key).map(|e| {
+        let Value::List(names) = &e.value else {
+            return Err(Error { line: e.line, msg: format!("`{key}` takes an array of effect names") });
+        };
+        names.iter().map(|v| match v.text() {
+            Some(name) if crate::audit::EFFECTS.contains(&name) => Ok(name.to_owned()),
+            _ => Err(Error { line: e.line, msg: format!("unknown package effect; choose from {}", crate::audit::EFFECTS.join(", ")) }),
+        }).collect::<Result<Vec<_>, _>>()
+    }).transpose();
+    let effects = names("allow")?;
+    let requires = names("requires")?.unwrap_or_default();
+    if let Some((required, at)) = toolchain(&doc)? {
+        if required != env!("CARGO_PKG_VERSION") {
+            return Err(Error { line: at, msg: format!("this project requires Krait {required}, running {}; use `krait toolchain exec` with the project's compiler installed", env!("CARGO_PKG_VERSION")) });
+        }
+    }
+    let members = section("workspace")?.get("members").map(|e| {
+        let invalid = || Error { line: e.line, msg: "`members` takes a nonempty array of relative paths to packages".into() };
+        let Value::List(paths) = &e.value else { return Err(invalid()) };
+        if paths.is_empty() { return Err(invalid()); }
+        paths.iter().map(|v| {
+            let path = Path::new(v.text().ok_or_else(invalid)?);
+            if path.as_os_str().is_empty() || !path.is_relative() { return Err(invalid()); }
+            Ok(path.to_owned())
+        }).collect::<Result<Vec<_>, Error>>()
+    }).transpose()?;
     let mut links: Vec<String> = Vec::new();
     if let Some(entry) = section("link")?.get("libs") {
         let lists = match &entry.value {
@@ -183,7 +239,12 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, Error> {
         version: string(package, "version")?,
         description: string(package, "description")?,
         license: string(package, "license")?,
+        explicit_entry: package.get("entry").is_some(),
         entry: PathBuf::from(string(package, "entry")?.unwrap_or_else(|| "src/main.kr".to_string())),
+        exports,
+        members,
+        effects,
+        requires,
         deps: section("dependencies")?.entries.iter().map(dependency).collect::<Result<_, _>>()?,
         links,
         registry: string(section("registry")?, "url")?,

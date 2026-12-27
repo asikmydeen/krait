@@ -801,6 +801,8 @@ pub struct Program {
     /// Whether it has anything of another language in it: most programs do not.
     pub foreign: bool,
     pub guests: Vec<Guest>,
+    /// Package graph index for each loaded source id, including modules resolved via KRAIT_PATH.
+    pub file_packages: std::collections::BTreeMap<u32, usize>,
 }
 
 /// Names a block uses that it does not declare (parameters count as declared),

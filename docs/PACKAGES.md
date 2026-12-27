@@ -44,6 +44,26 @@ a path such as `app -> web (router) -> json`. Ties follow alias order. Add
 `--json` for a `path` array. An unknown name exits 1. npm, pip and Cargo maintain
 their own dependency graphs.
 
+## Exported source declarations
+
+A library can list the names a consumer may use in Krait source.
+
+```toml
+[package]
+name = "meter"
+version = "1.0.0"
+exports = ["read", "units::Meter"]
+```
+
+Here `mod meter;` makes `meter::read` and `meter::units::Meter` available.
+Library modules can still call their own helpers. A type includes its fields,
+variants and methods. A consumer can work with a value it receives through
+type inference. The list controls named declarations. Native C exports from
+`build --lib` have their own ABI. Leaving out `exports` keeps all existing
+source paths available. An empty list exports no declaration names. The
+compiler checks listed paths when it loads the package library, including
+during `krait agent api`. See [comparing package APIs](AGENT_EDITS.md#comparing-package-apis).
+
 ## What `krait.toml` can say
 
 ```toml
@@ -68,6 +88,54 @@ A string that begins with a digit or one of `^ ~ = < > *` is a version. Any othe
 
 A prerelease such as `2.0.0-rc.1` only fits when you name one of the same version, as in
 `2.0.0-rc.1` or `>=2.0.0-alpha`.
+
+## Workspaces and project compilers
+
+A workspace names its member directories in `krait.toml`. Each member has its own
+manifest and lock. The root may also be a package and can list `"."` as a member.
+
+```toml
+[workspace]
+members = ["app", "reporting"]
+
+[toolchain]
+version = "0.2.3"
+```
+
+From the root or a member directory, `krait workspace install --offline` restores each
+member with the existing package installer. `krait workspace check` and `krait workspace
+test` use each member's entry point. A library can use `src/lib.kr`.
+`krait workspace list --json` writes one package name and absolute directory per line.
+Member locks can select different versions of a package. Within one member the ordinary
+single-version rule applies.
+
+`krait toolchain exec workspace check` runs the command with the nearest ancestor's
+exact toolchain pin. If it matches the running compiler, Krait uses itself. For other
+versions set `KRAIT_TOOLCHAINS` to an absolute directory containing
+`VERSION/bin/krait` (or `krait.exe` on Windows). The launcher checks the executable's
+reported version before passing through the command and its arguments. Provision these
+compilers separately. Ordinary package commands diagnose an incompatible package pin.
+
+## Package effects
+
+Add `[capabilities]` with `allow = ["print", "files"]` to bound the native effects
+of a package. `allow = []` asks for effect-free Krait functions. The compiler checks
+each instantiated function in that package, including operations reached through a
+dependency, and reports the function and effect when a grant is missing. Packages
+without an allowance follow the ordinary effect policy.
+
+A dependency can declare `requires = ["files"]` under `[capabilities]`. Every
+package with an explicit allowance that depends on it, directly or transitively,
+must grant that service. The requirement applies even to a version with an unused
+code path. A package whose consumer supplies a `std::services` provider can exercise
+its logic against a memory store without declaring native file access.
+
+`krait workspace grants --json` lists the allowance and requirements for each package
+resolved by each member. A null allowance means the package declared no ceiling.
+
+Effects describe calls visible to the compiler. Python, JavaScript and external code
+have separate effect names. A grant for a foreign call allows the behavior of that code.
+Use `krait audit` to inspect the program's effects and the functions that reach them.
 
 ## One version of each package
 

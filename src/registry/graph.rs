@@ -16,6 +16,9 @@ pub struct Package {
     /// What `mod NAME;` leads to in this package, as an index into `Graph::packages`.
     pub deps: Vec<(String, usize)>,
     pub links: Vec<String>,
+    pub effects: Option<Vec<String>>,
+    pub requires: Vec<String>,
+    pub exports: Option<std::collections::BTreeSet<String>>,
 }
 
 /// The first is the project itself. Without a `krait.toml` it is the only one.
@@ -56,7 +59,7 @@ pub fn seal(installed: &Path) -> PathBuf {
 /// The packages that the program in `file` can use.
 pub fn of(file: &Path) -> Result<Graph, Problem> {
     let Some(path) = manifest::find(file) else {
-        return Ok(Graph { packages: vec![Package { name: String::new(), dir: PathBuf::new(), deps: Vec::new(), links: Vec::new() }] });
+        return Ok(Graph { packages: vec![Package { name: String::new(), dir: PathBuf::new(), deps: Vec::new(), links: Vec::new(), effects: None, requires: Vec::new(), exports: None }] });
     };
     let root = load(&path)?;
     let project = project(&root.dir).to_path_buf();
@@ -73,6 +76,7 @@ pub fn of(file: &Path) -> Result<Graph, Problem> {
         next += 1;
     }
     walk.one_of_each()?;
+    walk.service_grants()?;
     Ok(Graph { packages: walk.packages })
 }
 
@@ -101,7 +105,8 @@ impl Walk {
     fn add(&mut self, name: String, m: Manifest) -> usize {
         let at = self.packages.len();
         self.by_dir.insert(package_dir(&m.dir), at);
-        self.packages.push(Package { name, dir: m.dir.clone(), deps: Vec::new(), links: m.links.clone() });
+        self.packages.push(Package { name, dir: m.dir.clone(), deps: Vec::new(), links: m.links.clone(), effects: m.effects.clone(),
+            requires: m.requires.clone(), exports: m.exports.clone() });
         self.manifests.push(m);
         at
     }
@@ -164,6 +169,24 @@ impl Walk {
     }
 
     /// A package that is there twice would have two types of each name. A project that has
+    /// Check explicit requirements even for a dependency whose current code never calls the service.
+    fn service_grants(&self) -> Result<(), Problem> {
+        for (at, root) in self.manifests.iter().enumerate() {
+            let Some(allowed) = &root.effects else { continue };
+            let mut seen = HashSet::new();
+            let mut todo = vec![at];
+            while let Some(i) = todo.pop() {
+                if !seen.insert(i) { continue; }
+                if let Some(service) = self.manifests[i].requires.iter().find(|s| !allowed.contains(s)) {
+                    let name = self.packages[i].name.as_str();
+                    return Err(Problem::new(root, 0, format!("package `{name}` requires service `{service}`; grant it in [capabilities].allow or select a dependency without that requirement")));
+                }
+                todo.extend(self.packages[i].deps.iter().map(|(_, j)| *j));
+            }
+        }
+        Ok(())
+    }
+
     /// all its packages in folders decides on their names itself.
     fn one_of_each(&self) -> Result<(), Problem> {
         let installed = |p: &Package| p.dir.parent().is_some_and(|d| d.ends_with(INSTALLED));

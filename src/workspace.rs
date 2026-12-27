@@ -1,0 +1,147 @@
+//! Run the existing package commands in each explicitly named workspace member.
+
+use crate::manifest;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+
+const USAGE: &str = "krait workspace list|grants [--json]\nkrait workspace check|test|install [member options]";
+
+struct Member { name: String, dir: PathBuf, entry: PathBuf, library: bool }
+
+/// A checkout may name a version. Only the user's installation directory supplies executables.
+fn selected_toolchain() -> Result<PathBuf, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    for dir in cwd.ancestors() {
+        let path = dir.join("krait.toml");
+        let source = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        let doc = crate::toml::parse(&source).map_err(manifest::Error::from).map_err(|e| format!("{}: {e}", path.display()))?;
+        let Some((pin, _)) = manifest::toolchain(&doc).map_err(|e| format!("{}: {e}", path.display()))? else { continue };
+        if pin == env!("CARGO_PKG_VERSION") { break; }
+        let root = std::env::var_os("KRAIT_TOOLCHAINS").map(PathBuf::from).filter(|p| p.is_absolute())
+            .ok_or_else(|| format!("this project requires Krait {pin}; set KRAIT_TOOLCHAINS to the absolute directory containing the installed compilers"))?;
+        let exe = root.join(&pin).join("bin").join(format!("krait{}", std::env::consts::EXE_SUFFIX));
+        let version = Command::new(&exe).arg("version").output().map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
+        if !version.status.success() || std::str::from_utf8(&version.stdout).unwrap_or("").trim_end() != format!("krait {pin}") {
+            return Err(format!("{} must report Krait {pin}", exe.display()));
+        }
+        return Ok(exe);
+    }
+    std::env::current_exe().map_err(|e| e.to_string())
+}
+
+pub fn toolchain(args: &[String]) -> ExitCode {
+    const USAGE: &str = "krait toolchain exec <command> [arguments]";
+    if matches!(args, [s] if s == "--help" || s == "-h") { println!("{USAGE}"); return ExitCode::SUCCESS; }
+    let Some((mode, argv)) = args.split_first() else { return crate::refuse(false, USAGE) };
+    if mode != "exec" || argv.is_empty() { return crate::refuse(false, USAGE); }
+    let exe = match selected_toolchain() { Ok(exe) => exe, Err(msg) => return crate::refuse(false, &msg) };
+    let mut child = Command::new(exe);
+    child.args(argv);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        crate::refuse(false, &format!("cannot start selected compiler: {}", child.exec()))
+    }
+    #[cfg(not(unix))]
+    match child.status() {
+        Ok(status) => ExitCode::from(status.code().unwrap_or(1) as u8),
+        Err(e) => crate::refuse(false, &format!("cannot start selected compiler: {e}")),
+    }
+}
+
+fn members() -> Result<Vec<Member>, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    for dir in cwd.ancestors() {
+        let path = dir.join("krait.toml");
+        if !path.is_file() { continue; }
+        let root = manifest::load(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let Some(paths) = root.members else { continue };
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for member in paths {
+            let path = dir.join(&member).join("krait.toml");
+            let file = path.canonicalize().map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+            if !seen.insert(file.clone()) { return Err(format!("duplicate workspace member `{}`", member.display())); }
+            let pkg = manifest::load(&file).map_err(|e| format!("{}: {e}", path.display()))?;
+            let name = pkg.name.clone().unwrap_or_else(|| member.display().to_string());
+            let mut entry = pkg.entry_path();
+            let lib = pkg.dir.join("src/lib.kr");
+            if !pkg.explicit_entry && !entry.exists() && lib.is_file() { entry = lib.clone(); }
+            out.push(Member { name, dir: pkg.dir, library: entry == lib, entry });
+        }
+        return Ok(out);
+    }
+    Err("no workspace found; add `[workspace]` with a `members` list in krait.toml".into())
+}
+
+pub fn run(args: &[String]) -> ExitCode {
+    if matches!(args.first().map(String::as_str), Some("--help" | "-h")) { println!("{USAGE}"); return ExitCode::SUCCESS; }
+    let Some((cmd, options)) = args.split_first() else { return crate::refuse(false, USAGE) };
+    let json = options.iter().any(|v| v == "--json");
+    match cmd.as_str() {
+        "list" | "grants" if options.is_empty() || options == ["--json"] => {}
+        "check" | "test" | "install" => {
+            let line = match crate::flags::read(cmd, options) {
+                Ok(line) => line,
+                Err(msg) => return crate::refuse(json, &msg),
+            };
+            if !line.files.is_empty() || line.before_dashes.is_some() || line.has("--watch") {
+                return crate::refuse(json, "workspace commands use the declared member entries; pass only member options");
+            }
+        }
+        _ => return crate::refuse(json, USAGE),
+    }
+    let members = match members() {
+        Ok(members) => members,
+        Err(msg) => return crate::refuse(json, &msg),
+    };
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => return crate::refuse(json, &e.to_string()),
+    };
+    let mut code = 0;
+    for member in members {
+        if cmd == "grants" {
+            let graph = match crate::registry::graph::of(&member.entry) {
+                Ok(graph) => graph,
+                Err(e) => return crate::refuse(json, &format!("{}: {}", e.file.display(), e.msg)),
+            };
+            for pkg in graph.packages {
+                if json {
+                    let list = |v: &[String]| format!("[{}]", v.iter().map(|s| crate::json_str(s)).collect::<Vec<_>>().join(","));
+                    println!("{{\"member\":{},\"package\":{},\"allow\":{},\"requires\":{}}}",
+                        crate::json_str(&member.name), crate::json_str(&pkg.name),
+                        pkg.effects.as_deref().map_or_else(|| "null".to_owned(), list), list(&pkg.requires));
+                } else {
+                    let join = |v: &[String]| if v.is_empty() { "none".to_owned() } else { v.join(", ") };
+                    println!("{} / {}  allow {}  requires {}", member.name, pkg.name,
+                        pkg.effects.as_deref().map_or_else(|| "unrestricted".to_owned(), join), join(&pkg.requires));
+                }
+            }
+            continue;
+        }
+        if cmd == "list" {
+            if json {
+                println!("{{\"name\":{},\"dir\":{}}}", crate::json_str(&member.name), crate::json_str(&member.dir.to_string_lossy()));
+            } else { println!("{}\t{}", member.name, member.dir.display()); }
+            continue;
+        }
+        let mut child = Command::new(&exe);
+        child.current_dir(&member.dir).arg(cmd).args(options);
+        if cmd != "install" {
+            child.arg(&member.entry);
+            if cmd == "check" && member.library && !options.iter().any(|o| o == "--lib") { child.arg("--lib"); }
+        }
+        match child.status() {
+            Ok(s) if s.success() => {}
+            Ok(s) => code = code.max(s.code().unwrap_or(1).clamp(1, 255) as u8),
+            Err(e) => { eprintln!("error: cannot start Krait in {}: {e}", member.dir.display()); code = code.max(1); }
+        }
+    }
+    ExitCode::from(code)
+}

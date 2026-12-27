@@ -449,6 +449,10 @@ pub fn native_imports(program: &Program, c: &str, roots: &[String]) -> BTreeSet<
 /// `c` is the C generated for `program`, with every check that was not proved
 /// unnecessary; `reports` says which contracts were proved.
 pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
+    audit_from(program, reports, c, None)
+}
+
+pub fn audit_from(program: &Program, reports: &[ContractReport], c: &str, only_roots: Option<&BTreeSet<String>>) -> Audit {
     // The functions declared with `extern fn`: the name in `c`, and that of the symbol.
     let mut externs: HashMap<String, String> = HashMap::new();
     // What `extern rust fn` imports, by the name of its symbol.
@@ -475,7 +479,7 @@ pub fn audit(program: &Program, reports: &[ContractReport], c: &str) -> Audit {
                     requires.insert(c_name(&f.name), f.requires.len());
                     required.extend(f.requires.iter().map(|e| e.span));
                 }
-                if !std.get(f.span.file as usize).copied().unwrap_or(false) {
+                if only_roots.map_or_else(|| !std.get(f.span.file as usize).copied().unwrap_or(false), |r| r.contains(&f.name)) {
                     roots.push(c_name(&f.name));
                 }
             }

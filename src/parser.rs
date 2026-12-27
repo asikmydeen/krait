@@ -135,7 +135,7 @@ impl Parser {
             }
         }
         if self.errors.is_empty() {
-            return Ok(Program { doc: self.module_docs.clone(), items, foreign: false, guests: Vec::new() });
+            return Ok(Program { doc: self.module_docs.clone(), items, ..Program::default() });
         }
         let mut errors = std::mem::take(&mut self.errors);
         for e in errors.iter_mut().filter(|e| !e.msg.contains("; ")) {
