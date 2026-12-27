@@ -1071,6 +1071,12 @@ static void* krait_net_signals(bool children) {
     sigemptyset(&on.sa_mask);
     for (int i = 0; i < (children ? 3 : 2); i++) {
         sigaction(krait_net_signs[i], NULL, &krait_net_before[i]);
+#ifdef __APPLE__
+        /* The handler of Node.js sends the signal again to end the process, which works because it is
+           for one signal only. macOS does not say so here, and put back without that it would do
+           nothing else for ever. One that JavaScript gave has SA_RESTART. */
+        if (krait_loop_get()->hosted && !(krait_net_before[i].sa_flags & SA_RESTART)) krait_net_before[i].sa_flags |= SA_RESETHAND;
+#endif
         /* Who started this in the background wants it to go on. */
         if (krait_net_before[i].sa_handler != SIG_IGN || i == 2) sigaction(krait_net_signs[i], &on, NULL);
     }

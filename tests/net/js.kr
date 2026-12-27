@@ -15,6 +15,10 @@ extern js fn join(a: str, b: str) -> String { return [a, b].join('+'); }
 extern js fn later(ms: i64, value: i64) -> Js { return new Promise(done => setTimeout(() => done(value), ms)); }
 extern js fn refuse(why: str) -> Result<String, String> { throw new Error(why); }
 extern js fn broken(why: str) -> String { throw new Error(why); }
+/// Node.js needs so long for its end.
+extern js fn end_slowly(ms: i64) {
+    process.on('exit', () => { const end = Date.now() + ms; while (Date.now() < end); });
+}
 
 extern js fn ask(port: str) -> Js {
     return new Promise((done, failed) => {
@@ -78,6 +82,7 @@ fn main() -> Result<(), String> {
     if option("workers").len() > 0 { server.workers(option("workers").to_int()); }
     if option("stop_ms").len() > 0 { server.stop_timeout(option("stop_ms").to_int()); }
     if option("early").len() > 0 { join("started", "early"); }
+    if option("end_ms").len() > 0 { end_slowly(option("end_ms").to_int()); }
     println("port", server.open()?);
     server.run()?;
     println("ended");

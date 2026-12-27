@@ -1683,6 +1683,13 @@ def part_js():
         print("js: skipped, there is no `node`")
         return
     with_language("tests/net/js.kr", "Error: no")
+    # Krait 0.2.3 gives back the handler of Node.js in a way that never ends on macOS.
+    for sign in (signal.SIGTERM, signal.SIGINT):
+        with App("end_ms=1500", path="tests/net/js.kr", keeps=True) as app:
+            app.process.send_signal(sign)
+            said = app.process.stdout.readline()
+            status, took = app.stop(sign, within=5)
+            check("js: a second signal ends it at once", said == "ended\n" and status == -sign and took < 1, (said, status, took))
     r = subprocess.run([build("tests/net/js.kr"), "workers=2"], capture_output=True, text=True, timeout=20)
     check("js: workers are refused", r.returncode == 1 and "Node.js cannot be copied; leave out `workers`" in r.stderr, r)
 
