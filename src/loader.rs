@@ -725,9 +725,19 @@ impl Modules {
         self.std.filter(|_| top != 0 || self.declares_std)
     }
 
-    /// The module that `segs` leads to from `from` itself.
-    fn below(&self, from: usize, segs: &[String]) -> Option<usize> {
-        segs.iter().try_fold(from, |m, s| self.all[m].children.get(s).copied())
+    /// A package with an export list cannot re-export a dependency through its internal
+    /// `mod` edges. Its own modules retain their ordinary access to dependencies.
+    fn can_descend(&self, from: usize, module: usize, child: usize) -> bool {
+        let top = self.top(module);
+        self.all[top].exports.is_none() || self.top(from) == top || self.top(child) == top
+    }
+
+    /// Where `segs` leads from `module` when named by `from`.
+    fn below(&self, from: usize, module: usize, segs: &[String]) -> Option<usize> {
+        segs.iter().try_fold(module, |m, s| {
+            let child = *self.all[m].children.get(s)?;
+            self.can_descend(from, m, child).then_some(child)
+        })
     }
 
     /// Tries `look` with a module and the path from there: first in `from`, then in the
@@ -758,7 +768,7 @@ impl Modules {
     }
 
     fn module(&self, from: usize, segs: &[String]) -> Option<usize> {
-        self.outwards(from, segs, |m, segs| self.below(m, segs))
+        self.outwards(from, segs, |m, segs| self.below(from, m, segs))
     }
 
     /// Where a path like `python::math::pi` leads that is no module of the program: the
@@ -790,7 +800,7 @@ impl Modules {
         let (last, path) = segs.split_last()?;
         let here = |m: usize, segs: &[String]| {
             let (last, path) = segs.split_last()?;
-            let owner = self.below(m, path)?;
+            let owner = self.below(from, m, path)?;
             names(&self.all[owner]).get(last).filter(|q| self.allows(from, owner, q)).cloned()
         };
         if let Some(found) = self.outwards(from, segs, here) {
@@ -812,7 +822,7 @@ impl Modules {
             if found.contains_key(&m) {
                 continue;
             }
-            let mut children: Vec<(&String, &usize)> = self.all[m].children.iter().collect();
+            let mut children: Vec<(&String, &usize)> = self.all[m].children.iter().filter(|(_, child)| self.can_descend(from, m, **child)).collect();
             children.sort();
             queue.extend(children.into_iter().map(|(name, child)| (*child, qualify(&path, name))));
             found.insert(m, path);

@@ -56,7 +56,8 @@ exports = ["read", "units::Meter"]
 ```
 
 Here `mod meter;` makes `meter::read` and `meter::units::Meter` available.
-Library modules can still call their own helpers. A type includes its fields,
+Library modules can still call their own helpers. An internal `mod` of a dependency
+provides no implicit re-export through a library with an export list. A type includes its fields,
 variants and methods. A consumer can work with a value it receives through
 type inference. The list controls named declarations. Native C exports from
 `build --lib` have their own ABI. Leaving out `exports` keeps all existing

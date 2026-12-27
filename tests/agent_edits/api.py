@@ -103,6 +103,14 @@ fn helper_value(x: i64) -> i64 ensures { result == x } { x }
     for bad in ['fn main() { meter::helper(1); }', 'use meter::helper as wrong; fn main() {}',
                 'use meter::units as u; fn main() { let x = u::Count { amount: 1 }; }']:
         assert 'unresolved' in downstream('mod meter; '+bad, 'check', status=1)
+    # Internal mod edges are not implicit re-exports, including when aliased before lookup.
+    package(work/'inside', 'fn secret() -> i64 { 7 }')
+    (work/'inside/krait.toml').write_text('[package]\nname="inside"\nversion="1.0.0"\n')
+    (a/'krait.toml').write_text(manifest+exports+'[dependencies]\ninside="../inside"\n')
+    library.write_text('mod inside;\n'+lib+'fn from_inside() -> i64 { inside::secret() }')
+    for hidden in ['fn main() { meter::inside::secret(); }', 'use meter::inside as hidden; fn main() { hidden::secret(); }']:
+        assert 'unresolved' in downstream('mod meter; '+hidden, 'check', status=1)
+    (a/'krait.toml').write_text(manifest+exports)
     # A stricter refinement rejects the unchanged caller. A stricter requires traps for the same input.
     library.write_text(lib.replace('x >= 1', 'x > 1'))
     diff = run('api-diff', saved, a, '--deny-breaking', status=1)
