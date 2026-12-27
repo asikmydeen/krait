@@ -623,13 +623,29 @@ returns `TimedOut` after cleanup. Either operation signals the token when
 cancelling pending children. A poll waiting for a message can use
 `channel.try_receive()` and return `Poll::Sleep(ms)` while the queue is empty.
 
+On a real scope, `scope.add_task(start, wake, cleanup)` registers an existing async
+function through a starter of type `fn(CancelToken) -> Task<Result<(), String>>`.
+The starter runs under the scope's error handler on its first turn. Its worker
+can return `Err` or raise a runtime error. The first observed failure stops
+new polls. Each async worker receives a private cancellation token at startup.
+On cancellation the scope signals it and calls every pending child's `wake()`
+before joining the first worker. Use a wake hook such as `|| { gate.close(); }`
+for a worker blocked on that channel. Then each worker joins before its own
+cleanup and before the scope returns. An unstarted worker never calls its
+starter. Wake hooks must return promptly and permit their workers to finish.
+A worker waiting in an uninterruptible host call can delay the join.
+The interpreter runs each async function to completion when started. Use
+poll jobs and virtual time to test waits that require a later child to wake them.
+
 Each poll must return to the scope to allow cancellation or another child to run.
 Use the poll time and `Poll::Sleep` for a replayable timer. A poll that uses
 ordinary `sleep_ms`, launches detached work, or calls a host library inherits
 that operation's normal scheduling and cleanup behavior. The scope owns the
 registered callbacks. It cannot interrupt a blocked foreign call or impose a
-schedule on arbitrary stackful `async` tasks. Runtime errors in callbacks have
-the same abandoned-frame allocation limits as `attempt`.
+schedule on arbitrary stackful `async` tasks. When a poll or cleanup traps, the
+runtime releases its active copies of captured Krait memory, such as a captured
+`Shared<i64>` or `String`. Unrelated owning locals and captures requiring
+foreign destructors retain the abandoned-frame limits of [`attempt`](SEMANTICS.md).
 
 ```krait
 mod std;

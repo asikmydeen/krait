@@ -200,6 +200,7 @@ impl CancelToken {
 
 struct ScopedJob {
     poll: fn(i64) -> Poll,
+    cancel: fn(),
     cleanup: fn(&Exit),
 }
 
@@ -220,7 +221,51 @@ impl Scope {
 
     fn add(&mut self, poll: fn(i64) -> Poll, cleanup: fn(&Exit)) -> i64 {
         let id = self.jobs.len();
-        self.jobs.push(ScopedJob { poll: poll, cleanup: cleanup });
+        self.jobs.push(ScopedJob { poll: poll, cancel: || {}, cleanup: cleanup });
+        id
+    }
+
+    /// Start the existing async function on its first scope turn. A worker
+    /// checks its private token between waits and returns Ok or Err. On scope
+    /// exit, signal it and join it before running the user's finalizer.
+    fn add_task(&mut self, start: fn(CancelToken) -> Task<Result<(), String>>, wake: fn(), cleanup: fn(&Exit)) -> i64
+        requires { self.start_ms < 0 }
+    {
+        let signal = cancel_token();
+        let send = signal.clone();
+        let live = Shared::new(Maybe::No<Task<Result<(), String>>>());
+        let pending = live.clone();
+        let poll = |now: i64| -> Poll {
+            if let Maybe::No = live.get() {
+                live.set(Maybe::Yes(start(send.clone())));
+            }
+            match live.get() {
+                Maybe::Yes(task) => {
+                    if !task.is_done() { return Poll::Sleep(1); }
+                    live.set(Maybe::No);
+                    let failed = {
+                        let handle = &task.handle;
+                        task_attempt(|| { krait_task_check(handle); })
+                    };
+                    if failed.len() != 0 { return Poll::Fail(failed); }
+                    match task.await { Result::Ok(_) => Poll::Done, Result::Err(error) => Poll::Fail(error) }
+                }
+                Maybe::No => Poll::Fail(str_from("scoped async task did not start")),
+            }
+        };
+        let cancel = || { signal.cancel(); wake(); };
+        let finish = |why: &Exit| {
+            if let Maybe::Yes(task) = pending.get() {
+                pending.set(Maybe::No);
+                // Awaiting a cancelled sibling may also report a trapped task.
+                // It cannot displace the scope's first failure or skip cleanup.
+                let handle = &task.handle;
+                krait_task_join(handle, -1);
+            }
+            cleanup(why);
+        };
+        let id = self.jobs.len();
+        self.jobs.push(ScopedJob { poll: poll, cancel: cancel, cleanup: finish });
         id
     }
 
@@ -315,15 +360,27 @@ impl Scope {
             }
             if self.start_ms < 0 { pause(); }
         }
+        // Wake every suspended sibling before joining the first. A blocked
+        // worker may depend on another sibling observing cancellation.
         for i in 0..n {
             if buffer_get(ready, i) >= 0 {
                 token.cancel();
+                let job = self.jobs[i];
+                signal_scoped(&job);
+            }
+        }
+        for i in 0..n {
+            if buffer_get(ready, i) >= 0 {
                 let job = self.jobs[i];
                 finish_scoped(&job, Exit::Cancelled);
             }
         }
         outcome
     }
+}
+
+fn signal_scoped(job: &ScopedJob) {
+    task_attempt(|| { (job.cancel)(); });
 }
 
 fn poll_scoped(job: &ScopedJob, now: i64) -> Poll {

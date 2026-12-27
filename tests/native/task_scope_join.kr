@@ -1,0 +1,35 @@
+mod std;
+use std::result::Result;
+use std::task::{Scope, ScopeOutcome, Task, Exit, Poll, Channel, CancelToken, Shared, cancel_token};
+
+async fn waiting(token: CancelToken, gate: Channel<i64>, closing: Channel<i64>, count: Shared<i64>) -> Result<(), String> {
+    gate.receive();
+    assert(token.is_cancelled(), "token signalled before waking channel");
+    closing.receive();
+    count.set(count.get() + 1);
+    Result::Ok(())
+}
+
+fn main() {
+    let n = Shared::new(0);
+    let shared: Channel<i64> = Channel::new(1);
+    let mut group = Scope::real();
+    for id in 0..2 {
+        let gate: Channel<i64> = Channel::new(1);
+        let wake_gate = gate.clone();
+        let finish_gate = shared.clone();
+        let rendezvous = shared.clone();
+        let count = n.clone();
+        let joined = n.clone();
+        group.add_task(|t: CancelToken| -> Task<Result<(), String>> { waiting(t, gate.clone(), rendezvous.clone(), count.clone()) },
+            || { wake_gate.close(); if id == 1 { finish_gate.close(); } },
+            |why: &Exit| { assert(joined.get() >= 1, "child returned before finalization"); });
+    }
+    group.add(|now: i64| -> Poll { Poll::Fail(str_from("stop")) }, |why: &Exit| {});
+    match group.run(&cancel_token()) {
+        ScopeOutcome::Failed(id, why) => assert(id == 2 && why == "stop", "first cause retained"),
+        _ => assert(false, "expected first failure"),
+    }
+    assert(n.get() == 2, "every suspended sibling joined");
+    println("scoped async channel waits joined");
+}

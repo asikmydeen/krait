@@ -1,0 +1,41 @@
+mod std;
+use std::task::{Scope, ScopeOutcome, Task, Exit, CancelToken, Shared, cancel_token};
+use std::result::Result;
+
+async fn work(token: CancelToken, count: Shared<i64>) -> Result<(), String> {
+    assert(!token.is_cancelled(), "fresh child token");
+    count.set(count.get() + 1);
+    Result::Ok(())
+}
+
+async fn fails(token: CancelToken) -> Result<(), String> {
+    Result::Err(str_from("worker error"))
+}
+
+async fn trapped(token: CancelToken) -> Result<(), String> {
+    sleep_ms(1);
+    assert(false, "async child trapped");
+    Result::Ok(())
+}
+
+fn main() {
+    let n = Shared::new(0);
+    let count = n.clone();
+    let finished = n.clone();
+    let mut group = Scope::real();
+    group.add_task(|t: CancelToken| -> Task<Result<(), String>> { work(t, count.clone()) },
+        || {}, |why: &Exit| { finished.set(finished.get() + 2); });
+    group.add_task(fails, || {}, |why: &Exit| {});
+    match group.run(&cancel_token()) {
+        ScopeOutcome::Failed(id, message) => assert(id == 1 && message == "worker error", "first worker failure"),
+        _ => assert(false, "expected failed scope"),
+    }
+    assert(n.get() == 3, "successful worker joined and finalized");
+    let mut broken = Scope::real();
+    broken.add_task(trapped, || {}, |why: &Exit| {});
+    match broken.run(&cancel_token()) {
+        ScopeOutcome::Failed(id, why) => assert(id == 0 && why.contains("async child trapped"), "guarded async worker"),
+        _ => assert(false, "expected async child trap"),
+    }
+    println("scoped async functions");
+}
