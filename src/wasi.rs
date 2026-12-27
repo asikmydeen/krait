@@ -34,18 +34,20 @@ pub fn build(line: &Line, source: &str, output: &str, c: &str) -> Result<(), Str
     let scratch = crate::Scratch::beside(out, "wasi")?;
     let input = scratch.0.join("app.c");
     let module = scratch.0.join("app.wasm");
-    let src = fs::canonicalize(source).map_err(|e| e.to_string())?;
+    let mut sources = std::collections::HashSet::new();
+    sources.insert(fs::canonicalize(source).map_err(|e| e.to_string())?);
+    sources.extend(crate::ast::module_files().iter().filter_map(|p| fs::canonicalize(p).ok()));
     let resolved = |p: &Path| -> Result<PathBuf, String> {
         if p.exists() { return fs::canonicalize(p).map_err(|e| e.to_string()); }
         let parent = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
         Ok(fs::canonicalize(parent).map_err(|e| e.to_string())?.join(p.file_name().ok_or("missing output filename")?))
     };
     let dest = resolved(out)?;
-    if dest == src { return Err("output would replace the source file".into()); }
+    if sources.contains(&dest) { return Err("output would replace the source file of a loaded module".into()); }
     if let Some(path) = line.value("--emit-c") {
         let path = Path::new(path);
         let file = resolved(path)?;
-        if file == src || file == dest { return Err("use distinct paths for the source, generated C and Wasm output".into()); }
+        if sources.contains(&file) || file == dest { return Err("use distinct paths for the source, generated C and Wasm output".into()); }
         fs::write(path, c).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     }
     fs::write(&input, c).map_err(|e| e.to_string())?;

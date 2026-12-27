@@ -57,6 +57,15 @@ with tempfile.TemporaryDirectory(prefix="krait wasi ") as folder:
     original = source.read_bytes()
     assert "replace the source" in build(source, source, "--wasm-imports", "adjust", ok=False)
     assert source.read_bytes() == original
+    project = tmp / "module preservation"
+    project.mkdir()
+    for name in ["main.kr", "counter.kr"]:
+        shutil.copy(here / name, project / name)
+    dependency = project / "counter.kr"
+    original = dependency.read_bytes()
+    assert "source file" in build(project / "main.kr", dependency, ok=False)
+    assert "distinct paths" in build(project / "main.kr", imported, "--emit-c", dependency, ok=False)
+    assert dependency.read_bytes() == original and imported.read_bytes() == saved
     app, host = [json.dumps(base64.b64encode(p.read_bytes()).decode()) for p in [module, imported]]
     page = tmp / "index.html"
     page.write_text('<!doctype html><pre id="out"></pre><script>\n' + (here / "browser.js").read_text() + f"""
