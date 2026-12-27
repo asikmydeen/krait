@@ -399,8 +399,7 @@ while the failure stays the same: the message may only have other numbers in it,
 value. It finds a local boundary for nonmonotonic
 properties. Use a property whose outcome depends only on its input. Time, I/O and
 mutable external state can change the result on replay. Each trial runs as a task and joins
-before the next trial. If a property traps, owning locals in its abandoned frames can retain
-memory, as with `std::task::attempt`.
+before the next trial.
 
 Use `check_tape(seed, trials, budget, property)` when one trial needs several
 integers or a later input depends on an earlier one. The callback receives
@@ -569,6 +568,7 @@ bounds in `main`: index 2 out of bounds for array of length 2 (tasks.kr:33)
 | `t.await_for(ms: i64) -> Maybe<T>` | the value, or `Maybe::No` if it takes longer. The task goes on then |
 | `t.is_done() -> bool` | whether it has ended |
 | `attempt(work: fn() -> T) -> Result<T, String>` | runs `work`, and gives a run-time error in it as `Result::Err`. The text has the kind, the function, the message and the place |
+| `finally(work: fn() -> T, cleanup: fn()) -> T` | runs `work` and then `cleanup`, also after a run-time error that an `attempt` further out catches. The error goes on then |
 | `pause()` | lets the other tasks go on first, for long computations |
 | `Shared::new(value: T) -> Shared<T>` | one value that tasks and closures share. `clone` gives the same one |
 | `s.get() -> T`, `s.set(value: T)` | reads and replaces it |
@@ -583,8 +583,16 @@ bounds in `main`: index 2 out of bounds for array of length 2 (tasks.kr:33)
   files do not: they stop the whole thread.
 - A task has a stack of 1 MB, of which only what it uses takes memory. Recursion that is deeper ends the
   program, also in an `attempt`.
-- What `work` had in use when it failed stays in memory, so `attempt` is for errors that are rare. A
-  `Result` is for those that are expected.
+- An error in `work` gives back what it had in use, such as memory and connections, and stops the tasks
+  that use its variables ([SEMANTICS.md](SEMANTICS.md#3-traps)).
+- An `attempt` that goes well costs about 75 ns, and an error microseconds: on an Apple M5 Pro 14, and 81
+  through ten functions with a text each; in a Linux virtual machine on it 1.5 and 6.4. For errors that are
+  expected, use a `Result`.
+- Values give back memory, connections and handles by themselves. What they do not know of needs a `finally`: a
+  value that goes back to a pool, or a transaction on a connection that others use as well. Its cleanup can
+  wait. After an error in both, the first one counts. An error that ends the program runs no cleanup, and
+  neither does one in a [C library](INTEROP.md).
+- When every task waits for another one, the `attempt` that began last has the error.
 - Tasks, `Shared` and `Channel` stay on their thread. Nothing here goes from one thread to another.
 - An ordinary `Task<T>` runs until it ends. Use a channel to combine results from several tasks.
 - The interpreter runs each task to its end where it starts. It stops with an error where a task waits for one that
@@ -644,12 +652,11 @@ Use the poll time and `Poll::Sleep` for a replayable timer. A poll that uses
 ordinary `sleep_ms`, launches detached work, or calls a host library inherits
 that operation's normal scheduling and cleanup behavior. The scope owns the
 registered callbacks. It cannot interrupt a blocked foreign call or impose a
-schedule on arbitrary stackful `async` tasks. When a poll or cleanup traps, the
-runtime releases its active copies of captured Krait memory, such as a captured
-`Shared<i64>` or `String`. Unrelated owning locals and captures requiring
-foreign destructors retain the abandoned-frame limits of [`attempt`](SEMANTICS.md).
-The same holds for a scope that runs in a task which an error elsewhere stops, because that task
-lends variables of the function that failed: it runs no more cleanups, and does not signal its workers.
+schedule on arbitrary stackful `async` tasks. A poll or cleanup that traps gives
+back what it had in use, as in an [`attempt`](SEMANTICS.md#3-traps).
+When an error elsewhere stops the task that a scope runs in, because that task uses
+variables of the function that failed, the scope ends as if it had been cancelled:
+it signals its workers and runs the cleanups of all jobs that are not done.
 
 ```krait
 mod std;

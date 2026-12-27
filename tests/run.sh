@@ -1123,7 +1123,7 @@ if command -v cc >/dev/null 2>&1; then
     done
     for f in tests/runtime_fail/*.kr; do
         # Only the interpreter knows which call used up the stack.
-        [ "$(basename "$f")" = stack_overflow.kr ] && continue
+        case "$f" in */stack_overflow*) continue ;; esac
         for j in "" --json; do
             check "$f $j" "$("$BIN" run --interp $j "$f" 2>&1; echo $?)" "$("$BIN" run $j "$f" 2>&1; echo $?)"
         done
@@ -1244,6 +1244,8 @@ if command -v python3 >/dev/null 2>&1; then
     check "audit lists every runtime error" 0 "$(python3 tests/audit_check.py >"$TMP/note" 2>&1; echo $?)"
     check "CommonMark 0.31.2 renderer" 0 "$("$BIN" build examples/commonmark/main.kr -o "$TMP/krait-mark" >"$TMP/note" 2>&1 &&
         python3 -B examples/commonmark/check.py "$TMP/krait-mark" >>"$TMP/note" 2>&1; echo $?)"
+    check "nothing left behind by errors" 0 "$(python3 tests/fault_test.py "$BIN" --few --seconds 1 >"$TMP/note" 2>&1; echo $?)"
+    grep -q '^skip' "$TMP/note" && skipped+=("what errors leave behind (a C compiler with AddressSanitizer)")
     check "real programs" 0 "$(python3 tests/real_test.py >"$TMP/note" 2>&1; echo $?)"
     check "C library as in the headers" 0 "$(python3 tests/libc_check.py >"$TMP/note" 2>&1; echo $?)"
     check "f32 has the bits Python gets" 0 "$(python3 tests/f32_model.py --runs 12 >"$TMP/note" 2>&1; echo $?)"
@@ -1275,6 +1277,21 @@ if command -v python3 >/dev/null 2>&1; then
             check "parallel recursion ($name, $threads threads)" same "$(KRAIT_THREADS=$threads "$TMP/recursion" 2>&1 | cmp -s - "$TMP/want" && echo same || echo different)"
         done
     done
+    # In an `attempt` a loop uses other threads only if no error can come up in it.
+    cat >"$TMP/sure.kr" <<'KR'
+mod std;
+fn scale(a: &mut [f64; 1000], by: f64) { let mut i = 0; while i < 1000 { a[i] = sqrt(i as f64) * by; i = i + 1; } }
+fn count(n: i64) -> i64 { let mut s = 0; let mut i = 0; while i < 1000 { s = s + i * n; i = i + 1; } s }
+fn main() {
+    let mut a = [0.0; 1000];
+    { let r = &mut a; println(std::task::attempt(|| { scale(r, 2.0); }).is_ok()); }
+    println(a[4], std::task::attempt(|| -> i64 { count(9000000000000000) }).is_err());
+}
+KR
+    check "threads inside of an attempt" "1 1
+true
+4.000000 true" "$("$BIN" build "$TMP/sure.kr" --parallel -o "$TMP/sure" --emit-c "$TMP/sure.c" >"$TMP/note" 2>&1
+        echo "$(grep -c '= krait_threads(true);' "$TMP/sure.c") $(grep -c '= krait_thread_count();' "$TMP/sure.c")"; KRAIT_THREADS=8 "$TMP/sure" 2>&1)"
     # `metal` falls back to the normal version where there is no GPU.
     for job in programs:trees,span,even,walk,ack,ways,chain,swing,lent,low,high,deep threads:fib stops:grow; do
         name=${job%%:*}

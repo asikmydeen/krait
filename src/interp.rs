@@ -2141,6 +2141,15 @@ impl<'a> Interp<'a> {
                 let text = error.map(|e| format!("{} in `{}`: {} ({}:{})", e.kind.text(), e.fn_name, e.msg, e.span.file_name(&self.opts.file), e.span.line));
                 Ok(Value::OwnedStr(Rc::new(text.unwrap_or_default())))
             }
+            ("task_finally", [work @ Value::Closure(_), cleanup @ Value::Closure(_)]) => {
+                // An error that ends the program runs nothing more.
+                let error = if self.attempts > 0 { self.attempt(work, span)? } else { self.invoke_closure(work.clone(), &[], &mut Env::new(), span).map(|_| None)? };
+                match error {
+                    // It counts, and one that `cleanup` has as well is forgotten.
+                    Some(e) => self.attempt(cleanup, span).and(Err(e)),
+                    None => self.invoke_closure(cleanup.clone(), &[], &mut Env::new(), span).map(|_| Value::Unit),
+                }
+            }
             ("null_ptr", []) => Ok(Value::Ptr(0)),
             ("ptr_offset", _) | ("ptr_read_i64", _) | ("ptr_read_ptr", _) | ("ptr_read_str", _) | ("buffer_ptr", _) => {
                 Err(self.err(

@@ -753,7 +753,7 @@ fn main() -> ExitCode {
                 }
                 cmd.arg("-fobjc-arc").arg(&metal_path).args(["-framework", "Metal", "-framework", "Foundation"]);
             }
-            cmd.args(cc::unused_sections(linux, opt_level, extra.split_whitespace())).args(cc::stack_guard(linux));
+            cmd.args(cc::unused_sections(linux, opt_level, extra.split_whitespace())).args(cc::stack_guard(linux)).args(cc::unwinding(&c_src));
             for f in extra.split_whitespace() {
                 cmd.arg(f);
             }

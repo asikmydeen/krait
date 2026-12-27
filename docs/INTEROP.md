@@ -334,6 +334,7 @@ error: RuntimeError: a price is below 0
 - An `Err` is raised there as an exception, which `except` and `catch` can handle.
 - A run-time error, such as an index that is out of bounds, ends the program. With `std::task::attempt` around
   the call it runs `finally` in the other language first, and arrives at the `attempt` even if something caught it.
+  When JavaScript calls the function later, from a timer or after an `await`, the error is only the exception there.
 - The other language can keep the function, and what it captured stays as long. So it cannot capture a
   reference to a local variable.
 - Python can call it only on the thread that made it.
@@ -742,7 +743,9 @@ fn main() -> Result<(), String> {
 
 A panic is a run-time error, `E_RUNTIME_RUST`, with the text and the place of the panic. `std::task::attempt` catches it
 like others. An `Err` that a function of Krait returns to a crate which has no error type for it goes past the crate, to
-the `Result` of the call. An error of Krait in such a function ends the program at its own place.
+the `Result` of the call. A run-time error of Krait in such a function ends the program at its own place. With
+`std::task::attempt` around the call it is a panic first, so that the crate drops what it has, and arrives at the `attempt`
+even if the crate caught the panic.
 
 ### Building
 

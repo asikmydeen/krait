@@ -1,0 +1,27 @@
+unlocked
+20 false
+unlocked
+in the lock bounds in `index`: index 3 out of bounds for array of length 3
+unlocked
+again ok
+split
+3
+after 7
+after 0
+14 true
+level 0
+level 1
+level 2
+level 3
+deep bounds in `index`: index 5 out of bounds for array of length 3
+half
+both bounds in `index`: index 6 out of bounds for array of length 3
+the last bounds in `index`: index 8 out of bounds for array of length 3
+s
+written bounds in `index`: index 9 out of bounds for array of length 3
+1
+cleaned
+caught ok
+the task
+task bounds in `index`: index 3 out of bounds for array of length 3
+end

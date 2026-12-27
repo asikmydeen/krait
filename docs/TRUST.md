@@ -71,7 +71,11 @@ than a machine-checked proof, and it is the honest description.
   their own. `krait audit` lists the functions that are used, with the effect `extern`.
 - **Tasks switch stacks** with a few lines of assembly for each kind of processor, in `runtime/task.c`. No
   task runs between two waits of another, and a value that a task borrows cannot end before it,
-  which rests on the borrow checker. `std::task::attempt` leaves work behind with what it had in use.
+  which rests on the borrow checker.
+- **Errors that `std::task::attempt` catches** go up the stack with the unwinder of the C compiler, which
+  calls the cleanup of each variable that owns something. That a value is in such a variable whenever
+  an error can come up rests on `codegen_c.rs`. `tests/fault_test.py` lets the checks, calls and
+  waits of the test programs fail one at a time, and looks for what is left or given back twice.
 - **Handles of C** (`extern type`) are freed once by the function that the program names. That this is
   the right one, and that C keeps no copy of the pointer, is up to the declaration.
 - **Threads**: `spawn(f: fn()) -> Thread` and `join(t)` are pthreads in the C backend, and

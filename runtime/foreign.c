@@ -3,6 +3,7 @@
 
 /* What went wrong in an expression that has a `Result`. */
 typedef struct { char* text; } krait_failure;
+static void krait_failure_drop(krait_failure* f) { free(f->text); f->text = NULL; }
 /* Whether the program ends when that is nobody's to have. */
 static bool krait_is_last(const krait_failure* failure) {
 #ifdef KRAIT_LIBRARY
@@ -14,29 +15,40 @@ static bool krait_is_last(const krait_failure* failure) {
     return !failure;
 }
 
+#ifdef KRAIT_TASKS
+#define KRAIT_ON_THREAD(f, x) krait_task_on_thread(f, x)
+#else
+#define KRAIT_ON_THREAD(f, x) f(x)
+#endif
+
 /* An error of Krait in a function that another language calls, where it does not end the
    program. It cannot jump over what that language has on the stack, so it is an exception
    there, and the error that it was again after the operation that led to it, whatever became
    of the exception. */
-static _Thread_local struct { bool on; const char *kind, *fn; char* text; int at; } krait_stopped;
-static void krait_stop(const char* kind, const char* fn, char* text, int at, bool on) {
-    free(krait_stopped.text);
-    krait_stopped.kind = kind;
-    krait_stopped.fn = fn;
-    krait_stopped.text = text;
-    krait_stopped.at = at;
-    krait_stopped.on = on;
+typedef struct { const char *kind, *fn; char* text; int at; } krait_stopped;
+/* That of the operation which this thread does, if there is one. While it waits in such a
+   function, other tasks have operations of their own. */
+static _Thread_local krait_stopped* krait_doing;
+static void krait_do(krait_stopped* stopped, void (*job)(void*), void* arg) {
+    krait_stopped* outer = krait_doing;
+    krait_doing = stopped;
+    KRAIT_ON_THREAD(job, arg);
+    krait_doing = outer;
 }
-static void krait_stop_again(void) {
-    if (__builtin_expect(!krait_stopped.on, 1)) return;
-    krait_stopped.on = false;
+static void krait_stop(krait_stopped it) {
+    if (!krait_doing) { free(it.text); return; }
+    free(krait_doing->text);
+    *krait_doing = it;
+}
+static void krait_stop_again(krait_stopped* it) {
 #ifdef KRAIT_LIBRARY
-    snprintf(krait_error_text, sizeof krait_error_text, "%s", krait_stopped.text);
+    snprintf(krait_error_text, sizeof krait_error_text, "%s", it->text);
+    free(it->text);
     krait_failed = 1;
     KRAIT_SETTLE();
     _longjmp(*krait_catch, 1);
 #else
-    krait_fail(krait_stopped.kind, krait_stopped.fn, krait_stopped.text, krait_stopped.at);
+    krait_fail_with(it->kind, it->fn, it->text, it->at);
 #endif
 }
 

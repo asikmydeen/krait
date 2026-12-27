@@ -34,7 +34,7 @@ implementation in the release.
 |---|---|
 | Incremental checks | `check --incremental` records stable identities and reuses declaration dependency scans. The checker and proof kernel still run on the final tree. Warm/fresh comparisons cover import retargeting, defaults, contracts, failing and repaired generic bodies, and corrupt cache records. |
 | Services and grants | `[capabilities].requires` declares required native services and `allow` limits effects across calls and package aliases. A three-package regression rejects both a missing declared service and an actual undeclared file read. Package checks also account for callbacks supplied by an application. The existing in-memory provider fixture exercises disk-free substitution. |
-| Structured concurrency | Cooperative jobs support explicit cancellation, virtual time, first failure, race, timeout and ordered finalizers. An independent scheduler matched 512 schedules on each backend. A real-time scope also accepts existing async workers, signals and wakes all pending children before joining them, and runs each finalizer after its join. An interpreter task that blocks until a later child starts still has no suspension point. Guarded callbacks release memory-only captures and shared function references with a surviving owner on failure. Foreign or user destructors, arbitrary frame locals and temporaries still have the limits in [task semantics](SEMANTICS.md). |
+| Structured concurrency | Cooperative jobs support explicit cancellation, virtual time, first failure, race, timeout and ordered finalizers. An independent scheduler matched 512 schedules on each backend. A real-time scope also accepts existing async workers, signals and wakes all pending children before joining them, and runs each finalizer after its join. An interpreter task that blocks until a later child starts still has no suspension point. Guarded callbacks release memory-only captures and shared function references with a surviving owner on failure. Other variables of a function that fails stay in memory, up to the [work after 0.3.1](#after-031-an-error-gives-back-what-it-leaves). |
 | Model exploration | Named-action safety, deadlock and weakly fair liveness checks report replayable traces. The graph oracle agreed across 16,384 cases; the new fixtures distinguish a witness, complete exploration and a reached budget. |
 | Ownership and lowering | Emitted C annotates proved bounds and arithmetic elisions. The lowering test replays evidence in a separate process, validates both native and interpreted output and checks stable identities after line edits. Checked shared scalar returns may refer to one borrowed parameter or its inline record fields, including forwarding and early exits. Mutable or multiple origins and indexed projections remain unsupported. |
 | Application schemas | An opt-in JSON record schema generates Krait, Python, JavaScript and Rust bindings. The quote example exercises required fields and a string enum against each host JSON library, including the Krait interpreter and native backend. |
@@ -49,6 +49,64 @@ Reproduce the new host and workload checks with the [whole-program WASI fixture]
 [iOS simulator driver](../tests/mobile/simulator.py), [workspace regressions](../tests/workspace_test.py)
 and [application performance runner](../benchmarks/validation/applications/README.md).
 The [schema guide](SCHEMA.md) describes the generated wire format and compatibility checks.
+
+## After 0.3.1: an error gives back what it leaves
+
+Up to 0.3.1 an error that `std::task::attempt` catches left behind what the functions between them
+had. `std::http` has an `attempt` around each request, so a server lost something with every request
+that failed, and one index out of bounds in a transaction locked its database for all others.
+Now the error leaves one function after the other, and each gives back what it has
+([rules](SEMANTICS.md#3-traps)). The probes ran natively on an Apple M5 Pro with macOS 27.3, once each.
+
+| Probe | 0.3.1 | Now |
+|---|---|---|
+| Memory after 50,000 errors in an `attempt`, with 100 texts each | 363 MB | 1.9 MB |
+| Memory of a web server after 6,000 requests that failed, with 100 texts each | 45.4 MB | 2.2 MB |
+| Connections to another server that 300 failed requests leave open | 248, as many as the limit allows | none |
+| SQLite with a connection for each request, after an error in a transaction | later ones get "database is locked" | works |
+| SQLite with one connection for all requests, after an error in a transaction | later ones get "cannot start a transaction within a transaction" | works with `std::task::finally` around it |
+| A thread that reads variables of the function that failed | reads what is there now | is joined first |
+| Tasks that all wait, inside of an `attempt` | end the program | an error that is caught |
+| An error in work that `--parallel` gives to another thread | ends the program | an error that is caught |
+| An error in a function that Python or JavaScript calls, while another task uses that language | can come up in the other task | comes up where it belongs |
+| The second wait for a Promise that never settles | ends the program with status 0 | an error, as the first |
+
+[`tests/fault_test.py`](../tests/fault_test.py) has the checks, calls and waits of the test programs fail one
+at a time, and compares memory, files and objects of other languages with what was there before.
+After 33,000 such errors in 214 programs, on macOS and on Linux with GCC and Clang, nothing is left behind.
+Of 165 programs without tasks and `attempt` 163 have the same machine code as with 0.3.1. One differs in
+one instruction, and one calls function values that it has just made, which were never given back before.
+The [API server](REAL_TASKS.md) takes as many instructions for a request as before, within 0.2 %.
+
+`std::task::finally(work, cleanup)` is new. It is for what values do not know of, such as that transaction
+or a value from a pool, and also runs its cleanup when an error passes. A `Scope` uses it, so its jobs are
+cancelled and cleaned up when an error elsewhere stops the task that it runs in. The package
+`sqlite` 0.1.2 does not use it yet, so [the program has to](WEB.md#errors-in-handlers). A version that does can
+come out once a release of Krait has `finally`.
+
+What stays as it was:
+
+- A task that nobody can wake any more keeps what it has until the program ends.
+- Stack exhaustion and a lack of memory end the program, also in an `attempt`.
+- A C library (`--lib`) gives back the memory of a call that failed, but no handles of C and no objects of
+  Python.
+
+## What is left
+
+- **Tasks in the interpreter.** It runs each task to its end where it starts. A program with a task that
+  waits for a later one needs native code, and the two backends cannot be compared there.
+- **Cancellation.** The jobs of a `Scope` can be cancelled. An ordinary `Task` runs until it ends.
+- **Incremental checks.** `check --incremental` saves little and costs more: 40 ms instead of 31 for a small
+  program, and 131 instead of 113 for the API server. The checker and the proofs would have to
+  reuse results as well.
+- **Performance budgets.** They need a machine that does nothing else. The slowest result so far is
+  the order route of Dispatch, with [355 requests/s against 1,645 in Python](#dispatch-http-throughput). It reads
+  its database by way of Python.
+- **Borrows.** A function can return a shared borrow of one parameter. Mutable ones, several origins and
+  elements such as `&v[i]` are refused.
+- **Schemas** describe JSON records, and no HTTP routes or database rows.
+- **Editors** rename functions and constants, but no types, fields or methods, and there are no migrations.
+- **Android** has not been tried. iOS ran in the simulator.
 
 ## Results on the measured workloads
 

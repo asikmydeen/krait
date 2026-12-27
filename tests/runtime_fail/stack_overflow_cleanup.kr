@@ -1,0 +1,10 @@
+// Running out of stack ends the program, also in a cleanup after an error that would be caught.
+mod std;
+use std::task::{attempt, finally};
+
+fn down(n: i64) -> i64 { if n < 0 { 0 } else { 1 + down(n + 1) } }
+
+fn main() {
+    let none = [0];
+    println(attempt(|| -> i64 { finally(|| -> i64 { 1 / none[0] }, || { println(down(1)); }) }).is_err());
+}

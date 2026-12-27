@@ -384,6 +384,15 @@ Notable rewrites:
 - Temporaries: `hoist_named` / `borrowed_expr` / `borrowed_str_expr` plus the
 `hoist_stack` frames; `serial_while` creates and drops condition temporaries per
 iteration.
+- Errors that `attempt` catches: a program without one has none of this (`catches`). With one, each
+  variable that owns something ends with what `owner` gives, a `cleanup` of C, and `krait_task_stop`
+  leaves the functions with `_Unwind_ForcedUnwind`, which calls those on the way. `handed` takes the
+  value out of such a variable and leaves zeros, and `parameters` puts what comes in into some. The
+  difficult part is what is in no variable yet, such as the first argument of a call while
+  the second one is computed: where one part of an expression may stop (`may_stop`) and another one is
+  owned, `hold` gives them names. A new expression that takes owned values from several parts needs that
+  too. No error leaves functions of Python, JavaScript or Rust that way: `krait_task_visit` ends it before
+  them, and it comes up again after the operation.
 - Aggregates: `eq_fn` (structural equality), `render_fn` / `print_stmt`
 (printing), `buffer_helpers` (per-element-type buffer functions), `spawn_helper`
 (threads), `dyn_method_call` (virtual dispatch).
@@ -702,6 +711,10 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   identical output and exit status from both backends.
 - **`tests/state_fuzz.py`**: random loops, borrows, casts and narrow integers. The
   interpreter, which keeps every check, against native code under ASan + UBSan.
+- **`tests/fault_test.py`**: the test programs and random ones, where one check, call or wait after
+  the other fails although nothing is wrong. After each error the bytes in use, the open files and the
+  objects of Python or JavaScript have to be what they were. `--keep DIR` keeps the C, with the questions
+  in it. `tests/run.sh` tries few places in few programs, CI all programs.
 - **`tests/assign_fuzz.py`**: facts that the prover carries across assignments. What is
   called proved is evaluated in Python for every run.
 - **`tests/literal_fuzz.py`**: random integer literals in tuples, arrays, branches and
@@ -769,8 +782,8 @@ compiles and runs them inside a Debian container, for the machine Docker runs on
 - **`tests/sanitize_check.sh`**: builds every `tests/pass` program with the C
   backend under `-fsanitize=address,undefined`, runs it, and requires the
 output to match the recorded `.out` with no sanitizer report.
-`heap_free.kr`
-  (an RSS threshold) is skipped because sanitizer overhead makes it meaningless.
+`heap_free.kr` and `heap_free_errors.kr`
+  (an RSS threshold) are skipped because sanitizer overhead makes it meaningless.
   The same for the programs of `tests/native` with tasks, C, Python, Rust and, on Linux,
   JavaScript. Those run with `detect_stack_use_after_return=1`: Node.js goes on while a
   function that it called waits, so what still points into the stack of that call is the
@@ -793,7 +806,8 @@ output to match the recorded `.out` with no sanitizer report.
 - `error[E_CODEGEN]` - the C backend found an unsupported construct.
 - ``error: `cc` failed`` - it generated invalid C, or a library is missing.
 Emit the C with `--emit-c /tmp/out.c`, inspect it, and compile with
-`cc -std=c11 -O0 -g /tmp/out.c -lm -o /tmp/out` to get precise line numbers.
+`cc -std=c11 -O0 -g /tmp/out.c -lm -o /tmp/out` to get precise line numbers, with `-fexceptions` if the program uses
+`attempt`.
 - Backends disagree - run the failing program with both
   `./target/release/krait run --interp x.kr` and `./target/release/krait build x.kr -o /tmp/x && /tmp/x`
   (`krait run` without `--interp` is native code as well).

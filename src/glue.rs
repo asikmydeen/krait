@@ -66,7 +66,8 @@ pub fn generate(main: &str, program: &Program, checked: &Checked, serde: bool, w
         };
         theirs.insert(name.as_str(), (*span, rust.as_str()));
     }
-    let mut g = Gen { main, program, checked, extern_structs, theirs, made: HashSet::new(), types: String::new(), files: Vec::new(), name: String::new(), serde };
+    let catches = crate::codegen_c::catches(program);
+    let mut g = Gen { main, program, checked, extern_structs, theirs, made: HashSet::new(), types: String::new(), files: Vec::new(), name: String::new(), serde, catches };
     let mut drops = String::new();
     let mut places = Vec::new();
     for item in &program.items {
@@ -160,6 +161,8 @@ struct Gen<'a> {
     /// The function that is being written, as a text of C in Rust.
     name: String,
     serde: bool,
+    /// Whether an error of Krait can go on after it has left what Rust has on the stack.
+    catches: bool,
 }
 
 /// How long Rust has what a parameter lends.
@@ -189,7 +192,6 @@ struct Given {
     layout: String,
     before: String,
     value: String,
-    after: String,
 }
 
 fn word(name: &str) -> String {
@@ -506,7 +508,6 @@ impl Gen<'_> {
                     layout: format!("*const krait::Handle<{full}>"),
                     before: format!("let h{i} = krait::Shown::<{full}>::new({}, {p} as {cast} as *mut std::ffi::c_void, {mutable}); ", self.name),
                     value: format!("h{i}.handle()"),
-                    after: String::new(),
                 }
             }
             Type::Ref(x, _) => {
@@ -520,9 +521,8 @@ impl Gen<'_> {
                 Given {
                     ty: format!("&{ty}"),
                     layout: format!("*const {layout}"),
-                    before: format!("let mut k{i}: {layout} = {p}.{copy}(); "),
-                    value: format!("&k{i}"),
-                    after: format!("extern \"C\" {{ fn {end}(x: *mut std::ffi::c_void); }} {end}(&mut k{i} as *mut {layout} as *mut std::ffi::c_void); "),
+                    before: format!("let k{i} = {{ extern \"C\" {{ fn {end}(x: *mut std::ffi::c_void); }} krait::Copied::<{layout}>::new({p}.{copy}(), {end}) }}; "),
+                    value: format!("k{i}.at()"),
                 }
             }
             t => Given { ty: self.rust(t), layout: self.layout(t, false), value: format!("{p}.give()"), ..Given::default() },
@@ -542,13 +542,20 @@ impl Gen<'_> {
             let end = result_end(ret);
             format!("extern \"C\" {{ fn {end}(x: *mut std::ffi::c_void); }} let x = {take}; {end}(&mut r as *mut {layout} as *mut std::ffi::c_void); x")
         };
+        let types = each(&|g| format!(", {}", g.layout));
+        let mut call = format!("code(f.env(){})", each(&|g| format!(", {}", g.value)));
+        let mut abi = "C";
+        if self.catches {
+            // What goes to C is computed before, and is nothing but numbers and addresses.
+            let values: String = all.iter().enumerate().map(|(i, g)| format!("let g{i} = std::mem::ManuallyDrop::new({}); let g{i}: *const {} = &*g{i}; ", g.value, g.layout)).collect();
+            let read: String = (0..all.len()).map(|i| format!(", std::ptr::read(g{i})")).collect();
+            call = format!("{{ {values}let env = f.env(); krait::called(|| code(env{read})) }}");
+            abi = "C-unwind";
+        }
         format!(
-            "{{ let f = (*{a}).keep(); move |{}| -> {rust} {{ let code: unsafe extern \"C\" fn(*mut std::ffi::c_void{}) -> {layout} = std::mem::transmute(f.code()); {}let mut r = code(f.env(){}); {}{result} }} }}",
+            "{{ let f = (*{a}).keep(); move |{}| -> {rust} {{ let code: unsafe extern \"{abi}\" fn(*mut std::ffi::c_void{types}) -> {layout} = std::mem::transmute(f.code()); {}let mut r = {call}; {result} }} }}",
             head.join(", "),
-            each(&|g| format!(", {}", g.layout)),
             each(&|g| g.before.clone()),
-            each(&|g| format!(", {}", g.value)),
-            each(&|g| g.after.clone()),
         )
     }
 

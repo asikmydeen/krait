@@ -274,6 +274,10 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
             });
         } else if member {
             node.indirect |= called;
+        } else if let (true, true, Tok::Id(drop)) = (called, name == "KRAIT_OWNER", &t[i + 2]) {
+            // An error that is caught calls it on the way.
+            node.calls.push((drop.clone(), None));
+            i += 3;
         } else if called {
             let end = closing(t, i + 1);
             let place = match (&t[end - 3], &t[end - 1]) {

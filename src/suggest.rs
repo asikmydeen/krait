@@ -129,6 +129,8 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("fn", &["cmp::max"], "write `max(a, b)`"),
     ("fn", &["cmp::min"], "write `min(a, b)`"),
     ("fn", &["panic", "unreachable", "todo", "unimplemented"], "write `assert(false, \"message\")`"),
+    ("fn", &["catch_unwind", "panic::catch_unwind"], "write `std::task::attempt(|| { ... })`, which is an `Err` after a run-time error"),
+    ("fn", &["defer", "scopeguard::guard"], "write `std::task::finally(|| { ... }, || { cleanup })`"),
     ("fn", &["assert_eq"], "write `assert(a == b, \"message\")`"),
     ("fn", &["eprintln", "eprint"], "write `println(...)`; only an `Err` that `main` returns goes to stderr"),
     ("fn", &["to_string", "itoa"], "write `int_to_str(n)` or `float_to_str(x)`"),

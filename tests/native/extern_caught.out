@@ -1,0 +1,42 @@
+free 3
+free 2
+free 1
+fine ok 16
+alive 0
+free 6
+free 5
+free 4
+three bounds in `index`: index 3 out of bounds for array of length 3
+alive 0
+free 7
+free 8
+struct bounds in `index`: index 3 out of bounds for array of length 3
+alive 0
+free 9
+moved bounds in `index`: index 3 out of bounds for array of length 3
+alive 0
+saw 10
+saw 11
+free 10
+free 11
+free 12
+free 13
+list bounds in `index`: index 3 out of bounds for array of length 3
+alive 0
+free 14
+match division by zero in `main`: integer division by zero
+alive 0
+last owner of 16
+shared bounds in `index`: index 5 out of bounds for array of length 3
+alive 1
+free 18
+true 17 2
+free 17
+nested bounds in `index`: index 7 out of bounds for array of length 3
+alive 1
+free 20
+free 19
+task bounds in `index`: index 8 out of bounds for array of length 3
+alive 1
+end
+last owner of 15

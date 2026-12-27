@@ -1,0 +1,47 @@
+// When no task can go on, the `attempt` that began last ends with an error. What waits for it
+// goes on, and so may the others.
+mod std;
+use std::result::{Maybe, Result};
+use std::task::{attempt, Channel};
+use std::vec::Vec;
+
+fn one(c: &Channel<i64>) -> i64 { match c.receive() { Maybe::Yes(n) => n, Maybe::No => -1 } }
+
+fn show(what: str, r: Result<i64, String>) {
+    match r { Result::Ok(n) => println(what, "ok", n), Result::Err(e) => println(what, e) }
+}
+
+fn main() {
+    // The task that would send fails before, and nobody waits for it.
+    show("sender", attempt(|| -> i64 {
+        let c: Channel<i64> = Channel::new(1);
+        let to = c.clone();
+        let reader = async { one(&c) };
+        async { sleep_ms(5); let v: Vec<i64> = Vec::new(); to.send(v[0]); };
+        reader.await
+    }));
+    // The inner one has the error, and the outer one its own channel.
+    let c: Channel<i64> = Channel::new(1);
+    show("outer", attempt(|| -> i64 {
+        let own = c.clone();
+        show("inner", attempt(|| -> i64 { one(&own) }));
+        c.send(5);
+        one(&c)
+    }));
+    // Each waits for the other. The end of the second one is no help for the first.
+    let a: Channel<i64> = Channel::new(1);
+    let b: Channel<i64> = Channel::new(1);
+    let (a2, b2) = (a.clone(), b.clone());
+    let first = async { attempt(|| -> i64 { let n = one(&a); b.send(1); n }) };
+    let second = async { attempt(|| -> i64 { let n = one(&b2); a2.send(2); n }) };
+    show("second", second.await);
+    show("first", first.await);
+    // Here it is: the first one waits for a task, which goes on.
+    let d: Channel<i64> = Channel::new(1);
+    let to = d.clone();
+    let third = async { attempt(|| -> i64 { one(&d) }) };
+    let fourth = async { let r = attempt(|| -> i64 { let e: Channel<i64> = Channel::new(1); one(&e) }); to.send(7); r };
+    show("fourth", fourth.await);
+    show("third", third.await);
+    println("end");
+}

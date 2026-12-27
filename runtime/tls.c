@@ -338,7 +338,7 @@ static int64_t krait_tls_again(krait_tls* t, int result, bool writes) {
     int error = errno, why = krait_ssl.SSL_get_error(t->s, result);
     if (why == KRAIT_SSL_WANT_READ || why == KRAIT_SSL_WANT_WRITE) {
         bool out = why == KRAIT_SSL_WANT_WRITE;
-        if (out != writes && t->under->watch.waiting[out].first) { krait_task_nap(1); return krait_here->now->doomed ? KRAIT_NET_LATE : 0; }
+        if (out != writes && t->under->watch.waiting[out].first) { krait_task_nap(1); return krait_here->now->doomed && !krait_here->now->ending ? KRAIT_NET_LATE : 0; }
         return krait_net_wait(t->under, out);
     }
     if (why == KRAIT_SSL_ENDED) return 1;

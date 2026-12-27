@@ -20,6 +20,18 @@ pub fn stack_guard(linux: bool) -> &'static [&'static str] {
     if linux { &["-fstack-protector"] } else { &[] }
 }
 
+/// What a program that catches run-time errors has in its C: `KRAIT_OWNER(drop)` at a variable
+/// has `drop` called when an error leaves the function.
+pub const UNWINDS: &str = "#define KRAIT_UNWINDS 1\n#define KRAIT_OWNER(drop) __attribute__((cleanup(drop)))\n";
+/// The same in others, whose errors end the program.
+pub const ENDS: &str = "#define KRAIT_OWNER(drop)\n";
+
+/// C compilers only make the tables that this takes when they are asked to. Nothing else in the
+/// program gets slower because of them.
+pub fn unwinding(c: &str) -> &'static [&'static str] {
+    if c.contains(UNWINDS) { &["-fexceptions"] } else { &[] }
+}
+
 /// The libraries of the system that the C in `c` needs. They come after everything that
 /// may need them: on Linux the order counts.
 pub fn system_libraries(linux: bool, c: &str) -> &'static [&'static str] {

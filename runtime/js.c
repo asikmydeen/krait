@@ -453,6 +453,7 @@ typedef struct krait_js_job {
     char* error;
     krait_task* task;               /* that waits for the Promise */
     struct krait_js_job **in, *next;
+    krait_stopped stopped;
 } krait_js_job;
 
 static void* krait_js_result(krait_js_job* j) {
@@ -530,9 +531,9 @@ static void krait_js_job_wake(krait_js_job* j) {
 
 /* Whether the operation can go on; what went wrong goes to `failure` if there is one. */
 static bool krait_js_went(krait_js_job* j, krait_failure* failure) {
-    if (__builtin_expect(krait_stopped.on, 0)) { free(j->error); krait_stop_again(); }
+    if (__builtin_expect(j->stopped.text != NULL, 0)) { free(j->error); krait_stop_again(&j->stopped); }
     if (__builtin_expect(j->error == NULL, 1)) return true;
-    if (!failure) krait_fail("javascript", j->site->fn, j->error, j->site->at);
+    if (!failure) krait_fail_with("javascript", j->site->fn, j->error, j->site->at);
     failure->text = j->error;
     return false;
 }
@@ -541,24 +542,23 @@ static bool krait_js_ready(krait_js_site* site, krait_failure* failure) {
     if (!pthread_equal(js.home, pthread_self())) krait_fail("javascript", site->fn, "only the thread that `main` runs on can use JavaScript", site->at);
     if (site->made || !site->source) return true;
     krait_js_job j = { site, NULL, 0, &site->made, krait_js_to_made, krait_is_last(failure), false, NULL, NULL, NULL, NULL };
-    krait_task_on_thread(krait_js_make_run, &j);
+    krait_do(&j.stopped, krait_js_make_run, &j);
     if (!j.done) krait_js_park(&j);
     return krait_js_went(&j, failure);
 }
 static void krait_js_run(krait_js_site* site, const krait_operand* args, int n, void* out, bool (*to)(void*, void*), krait_failure* failure) {
     if (__builtin_expect(!krait_js_ready(site, failure), 0)) return;
     krait_js_job j = { site, args, n, out, to, krait_is_last(failure), false, NULL, NULL, NULL, NULL };
-    krait_task_on_thread(krait_js_job_run, &j);
+    krait_do(&j.stopped, krait_js_job_run, &j);
     krait_js_went(&j, failure);
 }
 /* `x.await`, where the site gives the Promise. */
 static void krait_js_await(krait_js_site* site, const krait_operand* args, int n, void* out, bool (*to)(void*, void*), krait_failure* failure) {
     if (!krait_js_ready(site, failure)) return;
     krait_js_job j = { site, args, n, out, to, krait_is_last(failure), false, NULL, NULL, NULL, NULL };
-    krait_task_on_thread(krait_js_wait_run, &j);
+    krait_do(&j.stopped, krait_js_wait_run, &j);
     if (!j.done) krait_js_park(&j);
-    krait_task_mind(js.loop);
-    krait_js_went(&j, failure);
+    if (krait_js_went(&j, failure)) krait_task_mind(js.loop);
 }
 
 /* ---- Turns. The loop of Node goes around ours: when no task can go on, control goes back
@@ -652,12 +652,17 @@ static void* krait_js_written(void* env, void* info) {
 static void* krait_js_idle(void* env, void* info) {
     (void)env; (void)info;
     if (js.ended) return krait_js_unit();
-    if (!js.waits) krait_fail("deadlock", "async", "every task waits for another one, so none can go on", 0);
+    if (!js.waits) krait_task_all_wait(js.loop);
     while (js.waits) {
         js.waits->error = strdup("the Promise never settles: JavaScript has nothing left to do");
         krait_js_job_wake(js.waits);
     }
     krait_js_pump();
+    /* What goes on now may wait in vain as well. Node only asks again after another turn. */
+    if (!js.ended && !js.armed) {
+        uv_timer_start(js.timer, krait_js_tick, 0, 0);
+        js.armed = 1;
+    }
     return krait_js_unit();
 }
 
@@ -738,11 +743,10 @@ static void* krait_js_called(void* env, void* info) {
         return NULL;
     }
     c->owners++;
-    bool inside = js.loop->host != &js.loop->main;
     krait_task* t = krait_task_new(krait_js_visit_run, v, krait_js_visit_drop, false, c->guarded);
     if (t->error) {
         napi_throw(js.env, krait_js_stopped(t->error));
-        krait_stop(t->kind, t->fn, t->error, t->at, inside);
+        krait_stop((krait_stopped){ t->kind, t->fn, t->error, t->at });
         t->error = NULL;
         krait_task_free(t);
         krait_callable_free(c);
@@ -808,6 +812,14 @@ static void krait_js_loop_end(krait_js* v) {
     krait_operand a = { v, krait_js_into_object, NULL };
     if (v->kind == KRAIT_JS_OBJECT) krait_js_run(&s, &a, 1, NULL, krait_js_to_nothing, NULL);
 }
+#ifdef KRAIT_UNWINDS
+/* The same when an error leaves the loop. */
+static void krait_js_loop_last(void* v, void* none) { (void)none; krait_js_loop_end((krait_js*)v); }
+static void krait_js_loop_undo(krait_js* v) {
+    if (v->kind == KRAIT_JS_OBJECT) krait_task_undo(krait_js_loop_last, v, NULL);
+    krait_js_drop(v);
+}
+#endif
 /* As part of a struct that is printed or compared. */
 static void krait_js_put(krait_js v) {
     static krait_js_site s = { NULL, NULL, "println", 0, NULL };

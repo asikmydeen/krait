@@ -1,0 +1,69 @@
+// Errors that `attempt` catches when they come from Rust, or cross it: Rust drops what it has,
+// and gets back what it has lent.
+mod std;
+use std::result::{Maybe, Result};
+use std::task::attempt;
+use std::vec::Vec;
+
+extern rust {
+    pub struct Noisy(pub i64);
+    impl Drop for Noisy { fn drop(&mut self) { println!("drop {}", self.0); } }
+    pub struct View<'a>(&'a Noisy);
+}
+extern rust type Noise = Noisy;
+extern rust type Seen = View<'static>;
+
+extern rust fn look(n: &Noise) -> i64 { n.0 }
+extern rust fn seen(n: &Noise) -> Seen { View(n) }
+extern rust fn number(n: &Seen) -> i64 { n.0.0 }
+extern rust fn twice(f: fn(i64) -> i64) -> i64 { let _own = Noisy(1); f(0) + f(1) }
+extern rust fn show(f: fn(&Noise, &String, &String) -> String) -> String { let own = Noisy(2); f(&own, "two", "words") }
+extern rust fn give(f: fn(Noise) -> i64) -> i64 { f(Noisy(3)) }
+extern rust fn worse(n: i64) -> i64 { let _own = Noisy(n); panic!("worse {n}") }
+extern rust fn change(v: &mut Vec<i64>, f: fn(i64) -> i64) { for x in v.iter_mut() { *x = f(*x); } }
+extern rust fn rename(v: &mut Vec<String>, f: fn(str) -> String) { for x in v.iter_mut() { *x = f(x); } }
+extern rust fn fine(n: i64) -> i64 { n + 1 }
+// Goes on after an error as if there was none.
+extern rust fn again(f: fn(i64) -> i64) -> i64 {
+    let first = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(0)));
+    println!("{} {}", first.is_err(), f(1));
+    7
+}
+
+fn told<T>(r: Result<T, String>) {
+    match r { Result::Ok(_) => println("no error"), Result::Err(e) => println(e) }
+}
+
+fn main() {
+    let some = [0, 5];
+    told(attempt(|| -> i64 { twice(|i: i64| -> i64 { 10 / some[i] }) }));
+    told(attempt(|| -> i64 { twice(|i: i64| -> i64 { worse(20 + i) }) }));
+    told(attempt(|| -> i64 {
+        show(|n: &Noise, a: &String, b: &String| -> String {
+            let s = seen(n);
+            let parts: Vec<String> = format("{} {} {}", [a.clone(), b.clone(), int_to_str(number(&s))]).split(" ");
+            parts[look(n) + a.len()]
+        }).len()
+    }));
+    told(attempt(|| -> i64 { give(|n: Noise| -> i64 { 10 / some[look(&n) - 3] }) }));
+
+    // Numbers are written where they are, and other values come back only if all went well.
+    let mut v: Vec<i64> = Vec::new();
+    for x in [5, 1, 0] { v.push(x); }
+    let mut names: Vec<String> = Vec::new();
+    for x in ["ann", "bob"] { names.push(x.to_string()); }
+    {
+        let r = &mut v;
+        let n = &mut names;
+        told(attempt(|| -> i64 { change(r, |x: i64| -> i64 { 10 / x }); 0 }));
+        told(attempt(|| -> i64 { rename(n, |x: str| -> String { if x == "bob" { worse(30); } x.upper() }); 0 }));
+    }
+    println(v[0], v[1], v[2], names[0], names[1]);
+
+    // The error waits until Rust is done. Another task that uses Rust meanwhile has nothing to do with it.
+    let slow = async { attempt(|| -> i64 { again(|i: i64| -> i64 { if i == 1 { sleep_ms(30); } 10 / some[i] }) }) };
+    let other = async { sleep_ms(10); fine(1) };
+    println(other.await);
+    told(slow.await);
+    println("end");
+}

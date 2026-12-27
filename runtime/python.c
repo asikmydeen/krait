@@ -461,8 +461,8 @@ static void krait_py_again(void);
 #ifdef KRAIT_LIBRARY
 static _Thread_local int krait_py_depth;
 #endif
-/* False when an error stopped it, which is in `krait_stopped` then. */
-static bool krait_py_visit(krait_callable* c, void* frame) {
+/* False when an error stopped it, which is in `why` then. */
+static bool krait_py_visit(krait_callable* c, void* frame, krait_stopped* why) {
 #ifdef KRAIT_LIBRARY
     jmp_buf here;
     jmp_buf* outer = krait_catch;
@@ -475,26 +475,15 @@ static bool krait_py_visit(krait_callable* c, void* frame) {
     }
     krait_catch = outer;
     krait_py_depth = depth;
-    krait_stop(NULL, NULL, strdup(krait_error_text), 0, outer != NULL);
+    *why = (krait_stopped){ NULL, NULL, strdup(krait_error_text), 0 };
     return false;
 #else
+    (void)why;
 #ifdef KRAIT_TASKS
     krait_task* t = krait_here ? krait_here->now : NULL;
     if (t && t->guarded) {
-        jmp_buf here;
-        jmp_buf* outer = t->rescue;
-        krait_capture* outer_captures = t->rescue_captures;
-        if (_setjmp(here) == 0) {
-            t->rescue = &here;
-            t->rescue_captures = t->captures;
-            c->kind->run(c->of, frame);
-            t->rescue = outer;
-            t->rescue_captures = outer_captures;
-            return true;
-        }
-        t->rescue = outer;
-        t->rescue_captures = outer_captures;
-        krait_stop(t->kind, t->fn, t->error, t->at, true);
+        if (krait_task_visit(t, c->kind->run, c->of, frame)) return true;
+        *why = (krait_stopped){ t->kind, t->fn, t->error, t->at };
         t->error = NULL;
         return false;
     }
@@ -529,10 +518,15 @@ static void* krait_py_called(void* capsule, void* const* args, intptr_t n) {
     if (!frame) krait_no_memory();
     void* r = NULL;
     if (c->kind->take(frame, args)) {
-        bool went = krait_py_visit(c, frame);
+        krait_stopped why;
+        bool went = krait_py_visit(c, frame, &why);
         krait_py_again();
-        if (went) r = krait_callable_give(c, frame);
-        else py.PyErr_SetString(py.PyExc_RuntimeError, krait_stopped.text ? krait_stopped.text : "");
+        if (went) {
+            r = krait_callable_give(c, frame);
+        } else {
+            py.PyErr_SetString(py.PyExc_RuntimeError, why.text ? why.text : "");
+            krait_stop(why);
+        }
     }
     if (frame != few) free(frame);
     if (r) return r;
@@ -789,6 +783,7 @@ typedef struct krait_py_job {
     bool last;
     char* error;
     void* waiter;
+    krait_stopped stopped;
 } krait_py_job;
 
 /* A module, or something in one. Modules, functions and types stay what they are, so they
@@ -907,12 +902,6 @@ static void krait_py_job_run(void* p) {
     if (a - 1 != few) free(a - 1);
 }
 
-#ifdef KRAIT_TASKS
-#define KRAIT_ON_THREAD(f, x) krait_task_on_thread(f, x)
-#else
-#define KRAIT_ON_THREAD(f, x) f(x)
-#endif
-
 #if defined(KRAIT_ATOMIC_RC) && !defined(KRAIT_LIBRARY)
 /* Before the first other thread starts. Python takes the thread that it starts on for the
    main one, whose state has to stay until the end of the process. */
@@ -922,18 +911,11 @@ static void krait_py_begin_first(void* p) { (void)p; pthread_once(&krait_py_once
 #endif
 
 static void krait_py_job_do(krait_py_job* j, krait_failure* failure) {
-    KRAIT_ON_THREAD(krait_py_job_run, j);
-    if (__builtin_expect(krait_stopped.on, 0)) { free(j->error); krait_stop_again(); }
+    krait_do(&j->stopped, krait_py_job_run, j);
+    if (__builtin_expect(j->stopped.text != NULL, 0)) { free(j->error); krait_stop_again(&j->stopped); }
     if (__builtin_expect(j->error != NULL, 0)) {
         if (failure) { failure->text = j->error; return; }
-#ifdef KRAIT_LIBRARY
-        /* Nobody comes back to free the text. */
-        char text[sizeof krait_error_text];
-        snprintf(text, sizeof text, "%s", j->error);
-        free(j->error);
-        j->error = text;
-#endif
-        krait_fail("python", j->site->fn, j->error, j->site->at);
+        krait_fail_with("python", j->site->fn, j->error, j->site->at);
     }
 }
 static void krait_py_run(krait_py_site* site, const krait_operand* args, int n, void* out, bool (*to)(void*, void*), krait_failure* failure) {
@@ -980,7 +962,7 @@ static void* krait_py_into_object(const void* v) { void* o = ((const krait_py*)v
 static void krait_py_drop(krait_py* v);
 static void krait_py_await(krait_py_site* site, const krait_operand* args, int n, void* out, bool (*to)(void*, void*), krait_failure* failure) {
     if (failure && failure->text) return;
-    krait_py future = { NULL };
+    krait_py future KRAIT_OWNER(krait_py_drop) = { NULL };
     krait_py_job j = { krait_py_wait_begin, site, args, n, &future, krait_py_to_object, krait_is_last(failure), NULL, NULL };
 #ifdef KRAIT_TASKS
     krait_loop* l = krait_loop_get();
@@ -998,7 +980,7 @@ static void krait_py_await(krait_py_site* site, const krait_operand* args, int n
     krait_py_job_do(&k, failure);
     krait_py_drop(&future);
 #ifdef KRAIT_TASKS
-    krait_task_mind(l);
+    if (!failure || !failure->text) krait_task_mind(l);
 #endif
 }
 

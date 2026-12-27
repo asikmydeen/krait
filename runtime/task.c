@@ -16,6 +16,9 @@
 #if defined(KRAIT_NO_STACK_GUARD)
 #include <sanitizer/asan_interface.h>
 #endif
+#ifdef KRAIT_UNWINDS
+#include <unwind.h>
+#endif
 
 #undef KRAIT_THREAD_END
 #define KRAIT_THREAD_END() krait_loop_end()
@@ -28,13 +31,10 @@
 #define KRAIT_TASK_SPARE 256
 
 typedef struct { struct krait_task *first, *last; } krait_queue;
-/* A capture owned by a live closure invocation. Its C local can be reassigned, so record its
-   address. The compiler registers only destructors that cannot call a guest or wait. */
-typedef struct krait_capture {
-    struct krait_capture* previous;
-    void* slot;
-    void (*release)(void*);
-} krait_capture;
+/* A thread that uses variables of the function that started it. */
+typedef struct krait_lent { struct krait_lent* next; pthread_t thread; } krait_lent;
+/* A run-time error on its way up the stack: see `krait_task_stop`. */
+typedef struct krait_leaving krait_leaving;
 
 typedef struct krait_task {
     int64_t owners;                 /* handles, and one more until it ends */
@@ -54,14 +54,19 @@ typedef struct krait_task {
     const char *kind, *fn;          /* and these say which one it was, if `error` is not NULL */
     char* error;
     int at;
-    krait_capture *captures, *rescue_captures;
+    krait_leaving* leaving;         /* the last one that is not where it goes yet */
     jmp_buf* rescue;                /* where such an error goes that cannot end this stack */
+    const char* floor;              /* it leaves what is below this on the stack, */
+    krait_lent *threads, *kept;     /* and these threads use that, down to `kept` */
     void (*failed)(struct krait_task* t); /* to be told of it before the task ends */
     struct krait_task *lender;      /* whose variables it may use, */
     struct krait_task *kids;        /* those that may use its own, linked through: */
     struct krait_task *older, *younger;
     bool ending;                    /* it failed, and waits for these to stop */
     bool doomed;                    /* its lender failed */
+    bool stuck;                     /* no task can go on, and it is the one to say so */
+    bool called;                    /* it has left a line because it is its turn */
+    struct krait_task *inner, *outer; /* among the attempts that run: those that began later and before */
     bool away;                      /* something else works for it, and knows its stack */
     unsigned char* bell;            /* the future of Rust that it waits for: see `krait_rust_rest` */
     size_t size;                    /* of the stack, after its guard */
@@ -89,6 +94,7 @@ typedef struct krait_loop {
     krait_task* host;
     krait_task* now;
     krait_queue ready;              /* those that can go on */
+    krait_task* attempts;           /* the last one that has begun and not ended */
     krait_task* ended;              /* its stack is free as soon as another one is in use */
     krait_task** timers;            /* a heap: the first one ends first */
     int64_t timer_count, timer_room;
@@ -358,6 +364,19 @@ static void krait_poll_ask(krait_loop* l, int64_t wait) {
     }
 }
 
+#define KRAIT_STUCK "deadlock", "async", "every task waits for another one, so none can go on", 0
+/* The last attempt gets the error, and those that wait for it may go on. */
+static void krait_task_all_wait(krait_loop* l) {
+    krait_task* t = l->attempts;
+    while (t && (t->stuck || t->ending)) t = t->outer;
+    if (!t) {
+        l->now->guarded = false;
+        krait_fail(KRAIT_STUCK);
+    }
+    t->stuck = true;
+    krait_task_wake(l, t);
+}
+
 static void krait_poll(krait_loop* l, bool block) {
     int64_t wait = 0;
     if (block) {
@@ -366,7 +385,8 @@ static void krait_poll(krait_loop* l, bool block) {
             wait = l->timers[0]->until - krait_task_now();
             if (wait < 0) wait = 0;
         } else if (!l->watching && !l->calling) {
-            krait_fail("deadlock", "async", "every task waits for another one, so none can go on", 0);
+            krait_task_all_wait(l);
+            return;
         }
     }
     if (l->poll >= 0) {
@@ -389,6 +409,11 @@ static void krait_task_free(krait_task* t) {
     if (--t->owners) return;
     free(t->error);
     free(t);
+}
+/* The same for the handle in a variable. */
+static void krait_task_given(krait_task** t) {
+    if (*t) krait_task_free(*t);
+    *t = NULL;
 }
 
 /* After an ended task has left its stack. */
@@ -508,6 +533,8 @@ static void krait_task_end(krait_loop* l, krait_task* t) {
         krait_task_lent(k, from);
     }
     if (from && from->ending) krait_task_wake(l, from);
+    if (t->inner) t->inner->outer = t->outer; else if (l->attempts == t) l->attempts = t->outer;
+    if (t->outer) t->outer->inner = t->inner;
     t->done = true;
     krait_task_wake_all(l, &t->awaiting);
     krait_task* to = krait_task_other(l);
@@ -522,6 +549,18 @@ static void krait_task_leave(krait_task* t) {
     if (env && KRAIT_RC_DEC((krait_hdr*)env)) t->drop(env);
 }
 
+/* A run-time error in `run` leaves everything that this function calls. */
+__attribute__((noinline)) static void krait_task_below(krait_task* t, void (*run)(void*, void*), void* of, void* frame) {
+    t->floor = (const char*)__builtin_frame_address(0);
+    run(of, frame);
+    __asm__ volatile("" : : : "memory"); /* The call is no jump, which would leave no frame. */
+}
+static void krait_task_work(void* of, void* frame) {
+    krait_task* t = (krait_task*)of;
+    (void)frame;
+    t->run(t->env);
+}
+
 static void krait_task_entry(void) {
     krait_loop* l = krait_here;
     krait_task* t = l->now;
@@ -529,7 +568,7 @@ static void krait_task_entry(void) {
     __sanitizer_finish_switch_fiber(NULL, l->main.bottom ? NULL : &l->main.bottom, l->main.bottom ? NULL : &l->main.size);
 #endif
     krait_task_tidy(l);
-    t->run(t->env);
+    krait_task_below(t, krait_task_work, t, NULL);
     krait_task_leave(t);
     krait_task_end(l, t);
 }
@@ -547,45 +586,91 @@ static bool krait_task_within_reach(krait_loop* l, krait_task* k) {
     return true;
 }
 
-/* A function environment can own arbitrary foreign destructors. Relinquish our reference only
-   while another owner keeps it alive. The compare-and-exchange includes both the check and drop. */
-static inline void krait_task_unshare_callback(krait_hdr* env) {
-    if (!env) return;
-#ifdef KRAIT_ATOMIC_RC
-    int64_t rc = KRAIT_RC_READ(env);
-    while ((int32_t)rc > 1 &&
-           !__atomic_compare_exchange_n(&env->rc, &rc, rc - 1, true, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
-#else
-    if (KRAIT_RC_SHARED(env)) --env->rc;
+/* Whether an error that comes up now ends only the task. */
+static bool krait_task_guarded(void) { return krait_here && krait_here->now->guarded; }
+
+/* A thread uses variables of the function that is running, until it is joined. */
+static void krait_task_lend_thread(pthread_t thread) {
+    if (!krait_task_guarded()) return;
+    krait_lent* x = (krait_lent*)malloc(sizeof *x);
+    if (!x) krait_no_memory();
+    x->thread = thread;
+    x->next = krait_here->now->threads;
+    krait_here->now->threads = x;
+}
+static void krait_task_thread_back(pthread_t thread) {
+    if (!krait_task_guarded()) return;
+    for (krait_lent** at = &krait_here->now->threads; *at; at = &(*at)->next) {
+        krait_lent* x = *at;
+        if (!pthread_equal(x->thread, thread)) continue;
+        *at = x->next;
+        free(x);
+        return;
+    }
+}
+
+struct krait_leaving {
+#ifdef KRAIT_UNWINDS
+    struct _Unwind_Exception exception;
 #endif
-}
+    krait_task* task;
+    krait_leaving* outer;           /* one that waits until what caught this one goes on */
+    const char *kind, *fn, *floor;
+    char* error;
+    int at;
+    bool ending;                    /* what that was before */
+};
 
-static inline void krait_task_guard_capture(krait_capture* frame, void* slot, void (*release)(void*)) {
-    krait_task* t = krait_here ? krait_here->now : NULL;
-    if (!t || !t->guarded) { frame->slot = NULL; return; }
-    frame->previous = t->captures;
-    frame->release = release;
-    frame->slot = slot;
-    t->captures = frame;
+/* The error has left everything that it had to leave. */
+__attribute__((noreturn)) static void krait_task_left(krait_leaving* e) {
+    krait_task* t = e->task;
+    bool ending = e->ending;
+    free(t->error);
+    t->kind = e->kind;
+    t->fn = e->fn;
+    t->error = e->error;
+    t->at = e->at;
+    t->leaving = e->outer;
+    free(e);
+    if (t->rescue) {
+        t->ending = ending;
+        _longjmp(*t->rescue, 1);
+    }
+    if (t->failed) t->failed(t);
+    krait_task_leave(t);
+    krait_task_end(krait_here, t);
+    __builtin_unreachable();
 }
-
-/* Normal returns use the compiler's ordinary drops. On a trap the frame is still live here.
-   A guest rescue abandons only the invocations that started inside its boundary. */
-static inline void krait_task_unguard_capture(krait_capture* frame) {
-    if (frame->slot) krait_here->now->captures = frame->previous;
+#ifdef KRAIT_UNWINDS
+/* Asked before each function whose variables are given back. */
+static _Unwind_Reason_Code krait_task_leaves(int version, _Unwind_Action what, _Unwind_Exception_Class kind, struct _Unwind_Exception* exception, struct _Unwind_Context* where, void* of) {
+    krait_leaving* e = (krait_leaving*)of;
+    (void)version; (void)kind; (void)exception;
+    if (!(what & _UA_END_OF_STACK) && (uintptr_t)_Unwind_GetCFA(where) <= (uintptr_t)e->floor) return _URC_NO_REASON;
+    krait_task_left(e);
 }
+#endif
 
-/* Ends a guarded task with an error. Tasks that use its variables have to stop before: each
-   does where it waits next. What it still had in use stays where it is, because nobody goes
-   back to give it up. */
+/* Ends a guarded task with an error. Tasks and threads that use its variables have to stop
+   before: a task does where it waits next. Then the functions on its stack are left one after
+   the other, the last one first, and what a `KRAIT_OWNER` has is given back on the way. */
 static void krait_task_stop(krait_loop* l, const char* kind, const char* fn, const char* msg, int at) {
     krait_task* t = l->now;
-    if (!t->error) {
-        t->kind = kind;
-        t->fn = fn;
-        t->error = strdup(msg);
-        t->at = at;
-        if (!t->error) krait_no_memory();
+    krait_leaving* e = t->leaving;
+    /* One in what gives something back is forgotten for the first one: see `krait_task_undo`. */
+    if (!e || e->floor != t->floor) {
+        e = (krait_leaving*)calloc(1, sizeof *e);
+        if (!e) krait_no_memory();
+        e->task = t;
+        e->outer = t->leaving;
+        e->kind = kind;
+        e->fn = fn;
+        e->floor = t->floor;
+        e->error = strdup(msg);
+        e->at = at;
+        e->ending = t->ending;
+        if (!e->error) krait_no_memory();
+        t->leaving = e;
     }
     t->ending = true;
     while (t->kids) {
@@ -601,31 +686,70 @@ static void krait_task_stop(krait_loop* l, const char* kind, const char* fn, con
         krait_task* next = krait_task_first(l);
         if (!next) {
             char text[600];
-            snprintf(text, sizeof text, "%.400s; `attempt` cannot catch this while a task that uses variables of the function waits for JavaScript", t->error);
+            snprintf(text, sizeof text, "%.400s; `attempt` cannot catch this while a task that uses variables of the function waits for JavaScript", e->error);
             t->guarded = false;
-            krait_fail(t->kind, t->fn, text, t->at);
+            krait_fail(e->kind, e->fn, text, e->at);
         }
         krait_queue_put_first(&l->ready, t);
         krait_task_go(l, next);
     }
-    while (t->captures != t->rescue_captures) {
-        krait_capture* frame = t->captures;
-        t->captures = frame->previous;
-        frame->release(frame->slot);
+    while (t->threads != t->kept) {
+        krait_lent* x = t->threads;
+        t->threads = x->next;
+        pthread_join(x->thread, NULL);
+        free(x);
     }
-    if (t->rescue) {
-        t->ending = false;
-        _longjmp(*t->rescue, 1);
-    }
-    if (t->failed) t->failed(t);
-    krait_task_leave(t);
-    krait_task_end(l, t);
+#ifdef KRAIT_UNWINDS
+    memset(&e->exception, 0, sizeof e->exception);
+#ifdef KRAIT_NO_STACK_GUARD
+    /* What is left does not return, so nothing else would take back its marks. */
+    __asan_handle_no_return();
+#endif
+    _Unwind_ForcedUnwind(&e->exception, krait_task_leaves, e);
+#endif
+    /* Only here if the system does not find its way up. Then the rest stays as it is. */
+    krait_task_left(e);
 }
 
-/* Goes no further with a task whose lender failed. Whoever waited calls this, as soon as
-   nothing is left half done. */
+/* Runs `run(of, frame)` in a function that another language calls. A run-time error must not
+   jump over what that has on the stack: then this gives false, and `t->error` says why. */
+static bool krait_task_visit(krait_task* t, void (*run)(void*, void*), void* of, void* frame) {
+    jmp_buf here, *rescue = t->rescue;
+    const char* floor = t->floor;
+    krait_lent* kept = t->kept;
+    if (_setjmp(here) == 0) {
+        t->rescue = &here;
+        t->kept = t->threads;
+        krait_task_below(t, run, of, frame);
+        t->rescue = rescue;
+        t->floor = floor;
+        t->kept = kept;
+        return true;
+    }
+    t->rescue = rescue;
+    t->floor = floor;
+    t->kept = kept;
+    return false;
+}
+
+/* Does something while an error leaves this task. Another one ends only that: what a C
+   compiler calls on the way up must not be left by an error, clang ends the program then. */
+static void krait_task_undo(void (*run)(void*, void*), void* of, void* with) {
+    krait_task* t = krait_here->now;
+    if (krait_task_visit(t, run, of, with)) return;
+    free(t->error);
+    t->error = NULL;
+}
+
+/* Goes no further with a task whose lender failed, or that nothing will ever wake. Whoever
+   waited calls this, as soon as nothing is left half done. */
 static void krait_task_mind(krait_loop* l) {
-    if (l->now->doomed && !l->now->ending) krait_task_stop(l, "task", NULL, "the task whose variables it uses failed", 0);
+    if (l->now->ending) return;
+    if (l->now->doomed) krait_task_stop(l, "task", NULL, "the task whose variables it uses failed", 0);
+    if (l->now->stuck) {
+        l->now->stuck = false;
+        krait_task_stop(l, KRAIT_STUCK);
+    }
 }
 static void krait_task_fail(const char* kind, const char* fn, const char* msg, int at) {
     krait_loop* l = krait_here;
@@ -634,10 +758,11 @@ static void krait_task_fail(const char* kind, const char* fn, const char* msg, i
     krait_task_stop(l, kind, fn, msg, at);
 }
 
-/* Runs `run(env)` until it waits for the first time or ends, and gives a handle. A task that
+/* Runs `run(env)` until it waits for the first time or ends, and gives a handle. With `guard`
+   it is an attempt: a run-time error ends only this task and those that it starts. One that
    `lends` uses variables of its starter, so the last handle does not go before it ends. No other
    task may keep its starter: that can be a job on the thread's own stack, as in `krait_task_go`,
-   which is gone as soon as it returns. With `guard` a run-time error ends only this task. */
+   which is gone as soon as it returns. */
 static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void* env, void (*drop)(void*), bool lends, bool guard) {
     krait_loop* l = krait_loop_get();
     krait_task* t = (krait_task*)calloc(1, sizeof *t);
@@ -652,8 +777,12 @@ static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void
         flags |= MAP_STACK;
 #endif
         stack = (char*)mmap(NULL, KRAIT_TASK_GUARD + size, PROT_READ | PROT_WRITE, flags, -1, 0);
-        if (stack == MAP_FAILED || mprotect(stack, KRAIT_TASK_GUARD, PROT_NONE) != 0)
+        if (stack == MAP_FAILED || mprotect(stack, KRAIT_TASK_GUARD, PROT_NONE) != 0) {
+            if (stack != MAP_FAILED) munmap(stack, KRAIT_TASK_GUARD + size);
+            free(t);
+            if (env && KRAIT_RC_DEC((krait_hdr*)env)) drop(env);
             krait_fail("unsupported", "async", "the system gives no more memory for the stacks of tasks", 0);
+        }
     }
     t->owners = 2;
     t->stack = stack;
@@ -669,6 +798,11 @@ static krait_task* krait_task_new_on(size_t size, krait_unit (*run)(void*), void
     t->bottom = stack + KRAIT_TASK_GUARD;
 #endif
     if (lends) krait_task_lent(t, l->now);
+    if (guard) {
+        t->outer = l->attempts;
+        if (t->outer) t->outer->inner = t;
+        l->attempts = t;
+    }
     /* The starter is the first to go on. */
     krait_queue_put_first(&l->ready, l->now);
     krait_task_go(l, t);
@@ -714,7 +848,7 @@ static void krait_task_check(void* task) {
 
 /* Runs something to its end, and gives the run-time error that stopped it, or no text. */
 static krait_string krait_task_attempt(krait_unit (*run)(void*), void* env, void (*drop)(void*)) {
-    krait_task* t = krait_task_new(run, env, drop, true, true);
+    krait_task* t KRAIT_OWNER(krait_task_given) = krait_task_new(run, env, drop, true, true);
     krait_task_join(t, -1);
     krait_string text = krait_string_new();
     if (t->error) {
@@ -725,7 +859,7 @@ static krait_string krait_task_attempt(krait_unit (*run)(void*), void* env, void
         text.len = snprintf(text.ptr, (size_t)room, form, t->kind, fn, t->error);
         if (t->at) text.len += snprintf(text.ptr + text.len, (size_t)(room - text.len), " (%s:%d)", file, site.line);
     }
-    krait_task_free(t);
+    krait_task_given(&t);
     return text;
 }
 
@@ -765,11 +899,20 @@ static void* krait_task_line_new(void) {
 }
 static void krait_task_line_share(void* line) { ((krait_line*)line)->owners++; }
 static void krait_task_line_free(void* line) { if (--((krait_line*)line)->owners == 0) free(line); }
-/* Waits until it is this task's turn. */
+static void krait_task_line_next(krait_loop* l, krait_line* q) {
+    krait_task* t = q->waiting.first;
+    if (!t) return;
+    t->called = true;
+    krait_task_wake(l, t);
+}
+/* Waits until it is this task's turn. One that has to stop leaves its turn to the next. */
 static void krait_task_line_wait(void* line) {
     krait_loop* l = krait_loop_get();
-    krait_queue_put(&((krait_line*)line)->waiting, l->now);
+    krait_task* me = l->now;
+    me->called = false;
+    krait_queue_put(&((krait_line*)line)->waiting, me);
     krait_task_park(l);
+    if (me->called && me->doomed && !me->ending) krait_task_line_next(l, (krait_line*)line);
     krait_task_mind(l);
 }
 /* Calls the first one in the line, or everybody. */
@@ -777,7 +920,7 @@ static void krait_task_line_call(void* line, bool all) {
     krait_line* q = (krait_line*)line;
     krait_loop* l = krait_loop_get();
     if (all) krait_task_wake_all(l, &q->waiting);
-    else if (q->waiting.first) krait_task_wake(l, q->waiting.first);
+    else krait_task_line_next(l, q);
 }
 
 /* ---- Descriptors. They have to be non-blocking. */
@@ -807,7 +950,8 @@ static bool krait_watch_wait(krait_watch* w, bool write, int64_t until) {
     }
     krait_task* me = l->now;
     while (!(w->ready & bit)) {
-        if (me->doomed) return false;
+        /* What runs while an error leaves the task may wait. */
+        if (me->doomed && !me->ending) return false;
         if (w->waiting[write].first) krait_fail("unsupported", "async", write ? "two tasks write to one connection" : "two tasks read from one connection", 0);
         me->late = false;
         krait_queue_put(&w->waiting[write], me);

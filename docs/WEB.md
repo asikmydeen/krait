@@ -354,9 +354,20 @@ to stderr with its place. The server goes on:
 error: GET /items/9: bounds in `item`: index 9 out of bounds for Vec of length 3 (src/main.kr:14)
 ```
 
-Tasks that the handler had started and that use its variables stop as well. What it had in use can stay
-in memory, mostly less than 1 KB, so fix such errors rather than live with them. Running out of stack or
-memory ends the process; with several workers, another one takes its place.
+Tasks that the handler had started and that use its variables stop as well, and what it had in use is
+given back, such as memory and connections. Running out of stack or memory ends the process; with several
+workers, another one takes its place.
+
+What only your program knows of needs a cleanup. If all requests share one connection to a database, an
+error in a transaction leaves that open, and every later one fails. `std::task::finally` runs its second function
+whatever became of the first:
+
+```krait fragment
+fn in_transaction<T>(db: &sqlite::Database, work: fn() -> Result<T, String>) -> Result<T, String> {
+    // After a commit there is nothing to undo, and this changes nothing.
+    finally(|| -> Result<T, String> { db.transaction(work) }, || { db.run("rollback"); })
+}
+```
 
 ## Python and JavaScript in handlers
 

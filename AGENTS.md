@@ -83,7 +83,11 @@ Program + Checked
    `emit_all_drops`, `emit_loop_exit_drops`). Only what `main` has at its end stays, if it is
    nothing but memory (`last_drop`). Storage moves only if it is `KRAIT_RC_ALONE`: an array of
    JavaScript can show that of a `Vec` without being an owner. That of a text has its room above
-   the count (`krait_string_block`), so only `krait_string_drop` lets go of it.
+   the count (`krait_string_block`), so only `krait_string_drop` lets go of it. In a program with
+   `attempt` an error can leave at every check, call and wait, without these drops. So a variable
+   that owns something is declared with `owner` and gives its value away with `handed`, and `hold`
+   names what waits for another part of an expression. `runtime/` holds nothing there, or has it in
+   a `KRAIT_OWNER`.
 8. **Any call can let another task run.** Tasks of a thread switch in `krait_task_*` and
    `krait_watch_wait`, and in what calls them. C code keeps nothing across such a call in a
    variable that is static or of the thread. Work on another thread comes back with
@@ -264,8 +268,8 @@ cargo test --release --locked    # 27 unit tests: intervals, linear prover, kern
 ```
 
 - CI runs all three on Linux and macOS, and also `tests/sanitize_check.sh` (Linux),
-  `tests/leak_check.sh` (macOS), `formal/` and 15 random tests with new seeds. Windows gets a
-  `cargo check --target x86_64-pc-windows-msvc`, which works on every system.
+  `tests/leak_check.sh` (macOS), `formal/`, `tests/fault_test.py` and 15 random tests with new
+  seeds. Windows gets a `cargo check --target x86_64-pc-windows-msvc`, which works on every system.
 - `tests/run.sh` has no filter. It prints `FAIL (...)` lines, then what this machine cannot test,
   then `N/M tests passed`. Work with single cases, and run it once at the end. Start it as
   `tests/run.sh`: `bash tests/run.sh` in the built-in shell of an agent tool can report a false
@@ -309,7 +313,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `range.rs`, `evidence.rs` | `cargo test --release`; `tests/prove_fuzz.py`, `tests/assign_fuzz.py`, `tests/assert_fuzz.py $K` |
 | `proof.rs`, `logic.rs` | the same, and `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `formal/check.py`, `formal/test_guards.py` |
 | `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/state_fuzz.py`, `tests/literal_fuzz.py`, `tests/tree_model.py`, `tests/u64_model.py`, `tests/f32_model.py`, `tests/float_model.py`; `tests/sanitize_check.sh` (1 min) |
-| ownership, `std/`, `runtime/blocks.c` | `tests/vec_model.py`, `tests/map_model.py`, `tests/text_model.py`; `tests/leak_check.sh` (macOS, 2.5 min) |
+| ownership, `std/`, `runtime/blocks.c` | `tests/vec_model.py`, `tests/map_model.py`, `tests/text_model.py`; `tests/fault_test.py $K` (3 min, with `--few` 15 s); `tests/leak_check.sh` (macOS, 2.5 min) |
 | `runtime/floats.c`, `runtime/positions.c` | `tests/float_model.py --runs 100000`; `tests/pass/text_positions.kr` |
 | `runtime/files.c`, and `read_part` in `interp.rs`, which does the same | `tests/pass/file_parts.kr` |
 | `share.rs`, `fork.rs`, `--parallel` | `tests/race_fuzz.py`, `tests/recursion/fuzz.py $K` |
@@ -320,8 +324,8 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
-| `runtime/task.c`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/native/task_order.kr`, `tests/native_fail/`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after |
-| `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |
+| `runtime/task.c`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/native/task_*.kr`, `tests/native_fail/`; `tests/fault_test.py $K`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after |
+| `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/fault_test.py $K` with them; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |
 | `src/glue.rs`, `runtime/glue.rs`, `runtime/rust.c` | the cases with `rust_` in `native`, `native_fail` and `fail`; `tests/rust_packages.py`; `tests/sanitize_check.sh`; `benchmarks/foreign/rust.kr` before and after |
 | `src/packages/` | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py`; for `crates.rs` also real crates: `KRAIT_DEBUG=1 krait install rust regex` says what rustc refuses |
 | `loader.rs`, `manifest.rs`, `toml.rs`, `src/registry/`, `src/packages/needs.rs` | `cargo test --release`; `tests/registry_test.py $K` (90 s, needs `git`, no network; without npm, Cargo and venv it leaves out `needs`) |

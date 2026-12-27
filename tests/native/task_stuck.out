@@ -1,0 +1,8 @@
+sender deadlock in `async`: every task waits for another one, so none can go on
+inner deadlock in `async`: every task waits for another one, so none can go on
+outer ok 5
+second deadlock in `async`: every task waits for another one, so none can go on
+first deadlock in `async`: every task waits for another one, so none can go on
+fourth deadlock in `async`: every task waits for another one, so none can go on
+third ok 7
+end

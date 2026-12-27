@@ -1,0 +1,28 @@
+// A task that has to stop leaves its turn to the next one that waits.
+mod std;
+
+use std::result::{Maybe, Result};
+use std::task::{attempt, Channel};
+use std::vec::Vec;
+
+fn main() {
+    let line: Channel<i64> = Channel::new(4);
+    let (first, second) = (line.clone(), line.clone());
+    let a = async {
+        attempt(|| -> i64 {
+            let own = [1, 2, 3];
+            let r = &own;
+            let c = &first;
+            let kid = async { match c.receive() { Maybe::Yes(n) => n + r[0], Maybe::No => 0 } };
+            sleep_ms(20);
+            // The kid is the first in the line, and this ends it before it runs.
+            first.send(7);
+            let i = first.len() + 4;
+            own[i]
+        })
+    };
+    sleep_ms(5);
+    let b = async { match second.receive() { Maybe::Yes(n) => n, Maybe::No => 0 } };
+    match a.await { Result::Ok(n) => println("no error", n), Result::Err(e) => println(e) }
+    println(b.await);
+}

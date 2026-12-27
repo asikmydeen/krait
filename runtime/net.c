@@ -283,6 +283,8 @@ static void krait_net_begin(krait_net* s) {
         krait_loop* l = krait_loop_get();
         krait_queue_put(&s->writers, l->now);
         krait_task_park(l);
+        /* A task that has to stop lets the next one have its turn. */
+        if (!s->writing && l->now->doomed && s->writers.first) krait_task_wake(l, s->writers.first);
         krait_task_mind(l);
     }
     s->writing = true;

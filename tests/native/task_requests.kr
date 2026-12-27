@@ -1,0 +1,83 @@
+// A server and its clients in one program. Requests that fail leave nothing: not the connection
+// that they had, nor the lock of a file or the memory of what they made.
+mod std;
+
+use std::http::{Request, Response, Server};
+use std::net::Stream;
+use std::result::{Maybe, Result};
+use std::task::{attempt, Channel};
+use std::vec::Vec;
+
+fn field(text: &String, i: i64) -> String {
+    let parts: Vec<String> = text.split(",");
+    parts[i]
+}
+
+fn answer(r: &Request, other: str) -> Response {
+    if r.path() == "/fine" {
+        return Response::text(field(&str_from("one,two"), 1));
+    }
+    // This one has a connection of its own when it fails.
+    let up = std::net::connect(other).unwrap();
+    up.write("hello").unwrap();
+    let heard = up.read(10).unwrap();
+    Response::text(field(&heard, 3))
+}
+
+/// Says back what it hears, and tells when the other side has gone.
+fn echo(s: &Stream, gone: &Channel<i64>) {
+    loop {
+        match s.read(100) {
+            Result::Ok(text) => {
+                if text.len() == 0 { break; }
+                if s.write(text).is_err() { break; }
+            }
+            Result::Err(_) => { break; }
+        }
+    }
+    gone.send(1);
+}
+
+fn main() -> Result<(), String> {
+    let door = std::net::listen("127.0.0.1:0")?;
+    let other = format("127.0.0.1:{}", [int_to_str(door.port())]);
+    let gone: Channel<i64> = Channel::new(8);
+    let (tell, open) = (gone.clone(), door.clone());
+    let echoes = async {
+        loop {
+            match open.accept() {
+                Result::Ok(s) => { let tell = tell.clone(); async { echo(&s, &tell); }; }
+                Result::Err(_) => { break; }
+            }
+        }
+    };
+    let mut server = { let other = other.clone(); Server::new("127.0.0.1:0", |r: &Request| -> Response { answer(r, other) }) };
+    let port = server.open()?;
+    let stop = server.clone();
+    let running = async { server.run() };
+
+    for path in ["/fine", "/bad", "/bad", "/fine"] {
+        let got = std::http::get(format("http://127.0.0.1:{}{}", [int_to_str(port), str_from(path)]))?;
+        println(path, got.status(), got.body());
+        if path == "/bad" {
+            // Its connection ends with it, although nobody closed that.
+            if let Maybe::Yes(_) = gone.receive() { println("the connection is gone"); }
+        }
+    }
+    // The same without a server around it.
+    for i in 0..2 {
+        let other = other.clone();
+        let r = attempt(|| -> i64 {
+            let s = std::net::connect(other).unwrap();
+            s.write("a,b").unwrap();
+            field(&s.read(10).unwrap(), i * 2).len()
+        });
+        if let Maybe::Yes(_) = gone.receive() { println(r.is_ok(), "and gone"); }
+    }
+    stop.stop();
+    running.await?;
+    door.close();
+    echoes.await;
+    println("end");
+    Result::Ok(())
+}

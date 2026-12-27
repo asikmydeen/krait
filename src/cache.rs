@@ -115,6 +115,7 @@ pub fn executable(b: &Build) -> Result<PathBuf, String> {
         .arg("-pthread")
         .args(crate::cc::unused_sections(cfg!(target_os = "linux"), "2", b.cc_flags.iter().map(String::as_str)))
         .args(crate::cc::stack_guard(cfg!(target_os = "linux")))
+        .args(crate::cc::unwinding(b.c))
         .args(&b.cc_flags)
         .args(&b.packages.flags)
         .args(b.links.iter().map(|l| format!("-l{}", l)))

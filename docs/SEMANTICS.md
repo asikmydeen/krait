@@ -74,15 +74,23 @@ These are the only ways a checked program can fail at run time (exit status 2):
 - a wait while every other task waits as well (deadlock);
 - an unsupported operation (e.g. a pointer builtin in the interpreter).
 
-`std::task::attempt` catches runtime errors other than stack exhaustion. A guarded
-native closure releases its active copies of captured Krait memory, including strings,
-buffers and records that hold only such values. It does so after tasks borrowing the
-frame stop. A captured callback releases its environment reference when another
-owner still holds it. A sole-owner callback environment stays alive because its
-destructor may call user code. A Python callback releases captures only in the
-frames it leaves. Other owning locals, temporaries and captures whose cleanup can
-run foreign or user code can survive the abandoned frame. A run-time error in a task propagates to the program
-unless something attempts it, whether or not the task is awaited.
+`std::task::attempt` catches all of these but stack exhaustion, which ends the program, as does a lack
+of memory. The error leaves the functions that run inside of the `attempt`, the innermost first. First the
+tasks and threads that use variables of these functions come to their end: a task stops where it waits
+next, and a thread is joined. Then each function gives back what its variables and temporaries own, the
+last one first, as at a `return`: memory, connections, handles of C and values of other languages.
+A `std::task::finally` on the way runs its cleanup, and an error in that is forgotten.
+Code of another language on the way sees an exception or a panic, so its own cleanup runs, and the
+error goes on after the operation, whatever that code made of the exception.
+
+What nobody can reach any more is not given back. A task that waits for something that never comes keeps
+what it has until the program ends, also when an `attempt` started it.
+
+A run-time error in a task propagates to the program unless something attempts it, whether or not
+the task is awaited. In a deadlock the `attempt` that began last has the error, and the other tasks go
+on. Inside of an `attempt`, what `--parallel` would spread over threads runs on one, because nobody
+could catch an error on another. A loop uses them all the same if every check in it is proved and it
+calls no function of the program.
 
 In fast mode (`krait build --no-check`) contract and overflow checks and the
 bounds checks of arrays are removed, and signed overflow wraps (`-fwrapv`).

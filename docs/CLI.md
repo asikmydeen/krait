@@ -586,6 +586,9 @@ punctuation become `_<hex>_`). User types are `krait_s_<mangled>`; enums are a
 tag enum `krait_tag_<mangled>` plus a tagged union struct; `dyn Trait` is a
 closed-world tagged union `krait_dyn_<mangled>`.
 
+If the program uses `std::task::attempt`, compile this file with `-fexceptions`, as `krait build` does.
+Without it an error that is caught leaves behind what the functions on its way had in use.
+
 ## Exit status of `krait` itself with `--json`
 
 Diagnostics go to stdout (JSON lines) while `krait check`/`build`/`run` still

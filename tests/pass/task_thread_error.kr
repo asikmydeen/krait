@@ -1,0 +1,47 @@
+// A thread that looks at variables of a function ends before an error takes them away.
+mod std;
+use std::result::{Maybe, Result};
+use std::task::attempt;
+use std::vec::Vec;
+
+fn sum(v: &Vec<i64>) -> i64 {
+    let mut s = 0;
+    for i in 0..v.len() { s += v[i]; }
+    s
+}
+
+fn watch(v: &Vec<i64>, name: str) {
+    for i in 0..10 {
+        if sum(v) != 1000 { println(name, "read something else"); return; }
+        sleep_ms(1);
+    }
+    println(name, "is done");
+}
+
+fn work(n: i64) -> i64 {
+    let mut data: Vec<i64> = Vec::new();
+    for i in 0..1000 { data.push(1); }
+    let lent = &data;
+    let first = spawn(|| { watch(lent, "first"); });
+    join(first);
+    let second = spawn(|| { watch(lent, "second"); });
+    let bad = data[n];
+    join(second);
+    bad
+}
+
+/// Without the file, whose name depends on where this runs.
+fn show(r: Result<i64, String>) {
+    match r { Result::Ok(n) => println("ok", n), Result::Err(e) => println(str_slice(e, 0, str_find(e, " ("))) }
+}
+
+fn main() {
+    show(attempt(|| -> i64 { work(999) }));
+    for i in 0..3 {
+        show(attempt(|| -> i64 { work(1000 + i) }));
+        // What comes where the data was.
+        let mut other: Vec<i64> = Vec::new();
+        for k in 0..1000 { other.push(7); }
+        println(sum(&other));
+    }
+}

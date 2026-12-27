@@ -539,7 +539,8 @@ fn main() -> Result<(), String> {
 - Dropping a `Task` does not end it. It goes on until it is done or `main` returns.
 - A run-time error in a task ends the program, unless `std::task::attempt` is around the
   code that started it or the task calls it itself.
-- When every task of the program waits for another one, it stops with `E_RUNTIME_DEADLOCK`.
+- When every task of the program waits for another one, it stops with `E_RUNTIME_DEADLOCK`. With an
+  `attempt` in progress only that ends, the last one that began.
 - A `Task`, and the `Shared` and `Channel` of `std::task`, stay on the thread that made them (`E_THREAD`).
 - `async` needs `mod std;`. The functions are in [STDLIB.md](STDLIB.md#stdtask).
 
@@ -1397,6 +1398,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   temporaries, including temporaries on the right-hand side of `&&` / `||`
   (compiled into a helper so they are created and dropped only when that
   operand is evaluated); there are no user-defined destructors.
+  `std::task::finally` runs a function after some work, also after an error.
 - **Concurrency**: tasks run on one thread. There are no channels or locks between
   threads, no way to cancel a task, and no `select` for the first of several.
   The interpreter runs spawned closures and tasks immediately.

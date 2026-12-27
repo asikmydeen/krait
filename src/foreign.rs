@@ -158,13 +158,13 @@ impl<'a> CGen<'a> {
         self.failure = outer;
         let value = value?;
         let (ct, gt, name) = (self.reg.ctype(t), self.reg.ctype(good), mangle(&t.to_string()));
-        let mut code = format!("({{ krait_failure {failure} = {{0}}; {ct} __r; {gt} __v = {{0}};");
-        for (ct, name, _) in &frame.decls {
-            let _ = write!(code, " {ct} {name} = {{0}};");
+        let mut code = format!("({{ krait_failure {failure} KRAIT_OWNER(krait_failure_drop) = {{0}}; {ct} __r; {gt} __v{} = {{0}};", self.owner(good)?);
+        for t in &frame.decls {
+            let _ = write!(code, " {} {}{} = {{0}};", t.ctype, t.name, t.owner);
         }
-        for ((_, name, init), held) in frame.decls.iter().zip(frame.held.iter().map(Vec::as_slice).chain(std::iter::repeat(&[][..]))) {
-            let _ = write!(code, "\n            {name} = {init};");
-            if init.contains(&failure) {
+        for (t, held) in frame.decls.iter().zip(frame.held.iter().map(Vec::as_slice).chain(std::iter::repeat(&[][..]))) {
+            let _ = write!(code, "\n            {} = {};", t.name, t.init);
+            if t.init.contains(&failure) {
                 let _ = write!(code, " if ({failure}.text) {{ {}goto __end_{id}; }}", held.iter().map(|d| format!("{d} ")).collect::<String>());
             }
         }
@@ -174,7 +174,8 @@ impl<'a> CGen<'a> {
         }
         let _ = write!(
             code,
-            "\n            if ({failure}.text) {{ __r = ({ct}){{ .tag = krait_tag_{name}_Err, .u.Err = {{ .f0 = krait_string_from({failure}.text, (int64_t)strlen({failure}.text)) }} }}; free({failure}.text); }}\n            else __r = ({ct}){{ .tag = krait_tag_{name}_Ok, .u.Ok = {{ .f0 = __v }} }};\n            __r; }})"
+            "\n            if ({failure}.text) {{ __r = ({ct}){{ .tag = krait_tag_{name}_Err, .u.Err = {{ .f0 = krait_string_from({failure}.text, (int64_t)strlen({failure}.text)) }} }}; krait_failure_drop(&{failure}); }}\n            else __r = ({ct}){{ .tag = krait_tag_{name}_Ok, .u.Ok = {{ .f0 = {} }} }};\n            __r; }})",
+            self.handed(good, "__v")
         );
         Ok(code)
     }
@@ -223,7 +224,9 @@ impl<'a> CGen<'a> {
             _ => format!("{{ KRAIT_PY_{}, {word}, {at}, NULL, NULL, NULL }}", what.to_uppercase()),
         };
         let run = if what == "await" { "await" } else { "run" };
-        Ok(format!("({{ static {p}_site __s = {site}; {ct} __o = {{0}}; {p}_{run}(&__s, {list}, {n}, &__o, {to}, {failure}); __o; }})"))
+        // The program can stop between the operation and the end of the wait for it.
+        let (owner, result) = (self.owner(t)?, self.handed(t, "__o"));
+        Ok(format!("({{ static {p}_site __s = {site}; {ct} __o{owner} = {{0}}; {p}_{run}(&__s, {list}, {n}, &__o, {to}, {failure}); {result}; }})"))
     }
 
     /// `order` has marked `from` to be computed when it comes up, which means `to` in it.
@@ -260,7 +263,9 @@ impl<'a> CGen<'a> {
         let n = operands.len();
         let list = if n == 0 { "NULL".to_string() } else { format!("(const krait_operand[]){{ {} }}", operands.join(", ")) };
         let site = format!("{{ {source}, {modules}, \"{}\", {}, NULL }}", self.cur_fn, e.span.code());
-        Ok(format!("({{ static krait_js_site __s = {site}; {ct} __o = {{0}}; krait_js_{run}(&__s, {list}, {n}, &__o, {to}, {failure}); __o; }})"))
+        // The program can stop between the operation and the end of the wait for it.
+        let (owner, result) = (self.owner(t)?, self.handed(t, "__o"));
+        Ok(format!("({{ static krait_js_site __s = {site}; {ct} __o{owner} = {{0}}; krait_js_{run}(&__s, {list}, {n}, &__o, {to}, {failure}); {result}; }})"))
     }
 
     /// The expression that does `what`.
@@ -745,7 +750,7 @@ impl CGen<'_> {
             let args: Vec<String> = f.params.iter().map(|(n, _)| format!("v_{n}")).collect();
             let types = if types.is_empty() { "void".to_string() } else { types.join(", ") };
             let _ = writeln!(self.protos, "extern {ct} {symbol}({types});");
-            return Ok(format!("{symbol}({})", args.join(", ")));
+            return Ok(format!("({{ {ct} __o = {symbol}({}); KRAIT_RUST_WENT(); __o; }})", args.join(", ")));
         }
         let (mut args, mut before, mut after) = (String::new(), String::new(), String::new());
         for (i, (n, t)) in f.params.iter().enumerate() {
@@ -782,7 +787,7 @@ impl CGen<'_> {
         if let Some(index) = self.index_maps(&f.ret)? {
             let _ = write!(after, "{index}(&__o); ");
         }
-        Ok(format!("({{ {ct} __o; {before}{symbol}({args}&__o); {after}__o; }})"))
+        Ok(format!("({{ {ct} __o; {before}{symbol}({args}&__o); KRAIT_RUST_WENT(); {after}__o; }})"))
     }
 
     /// What Rust calls when it has what a function of Krait returned, a `t`, or when that

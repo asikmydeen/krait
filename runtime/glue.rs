@@ -26,12 +26,13 @@ extern "C" {
     fn krait_rust_own(owners: *mut c_void);
     fn krait_rust_print(text: *const u8, len: usize);
     fn krait_rust_disown(owners: *mut c_void, value: *mut c_void, drop: unsafe fn(*mut c_void));
-    fn krait_rust_fail(name: *const u8, text: *const u8, len: i64) -> !;
+    fn krait_rust_failed(name: *const u8, text: *const u8, len: i64);
     fn krait_rust_stop(name: *const u8, text: *const u8, len: i64) -> !;
     fn krait_rust_here(task: *mut *mut c_void) -> bool;
     fn krait_rust_ring(task: *const *mut c_void);
     fn krait_rust_rest(state: *mut u8) -> bool;
     fn krait_rust_stopped();
+    fn krait_rust_visit(run: unsafe extern "C-unwind" fn(*mut c_void), frame: *mut c_void) -> bool;
 }
 
 pub trait Take<K>: Sized {
@@ -51,7 +52,8 @@ impl<E: Display> From<E> for Error {
     }
 }
 
-// ---- Calls. A panic says what it was here, and ends as a run-time error of Krait.
+// ---- Calls. A panic says what it was here, and is a run-time error of Krait once the function
+// has returned: an error of Krait must not jump over what Rust has on the stack.
 thread_local!(static LAST: RefCell<String> = const { RefCell::new(String::new()) });
 
 #[no_mangle]
@@ -67,36 +69,77 @@ pub extern "C" fn krait_rust_begin() {
 }
 
 /// # Safety
-/// `name` ends with a zero.
+/// `name` ends with a zero, and zeros are a `K`: it is that after a panic, but nobody looks at it.
 pub unsafe fn value<K>(name: &'static [u8], f: impl FnOnce() -> K) -> K {
-    catching(name, f, None)
-}
-/// `bad` makes the result of an error that has escaped, if there is one.
-unsafe fn catching<K>(name: &'static [u8], f: impl FnOnce() -> K, bad: Option<fn(String) -> K>) -> K {
-    let what = match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(k) => return k,
-        Err(what) => what,
-    };
-    if what.is::<Stopped>() {
-        krait_rust_stopped();
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(k) => k,
+        Err(what) => {
+            wrong(name, what, false);
+            MaybeUninit::zeroed().assume_init()
+        }
     }
-    let text = match (what.downcast::<Escaped>(), bad) {
-        (Ok(e), Some(bad)) => return bad(e.0),
-        (Ok(e), None) => e.0,
-        (Err(_), _) => LAST.with(|last| std::mem::take(&mut *last.borrow_mut())),
-    };
-    let text = ManuallyDrop::new(text);
-    krait_rust_fail(name.as_ptr(), text.as_ptr(), text.len() as i64)
 }
 /// # Safety
 /// As `value`, and there is room for the result at `out`.
 pub unsafe fn run<K>(name: &'static [u8], out: *mut K, f: impl FnOnce() -> K) {
-    out.write(value(name, f))
+    if let Err(what) = catch_unwind(AssertUnwindSafe(|| out.write(f()))) {
+        wrong(name, what, false);
+    }
 }
 /// # Safety
 /// As `run`.
 pub unsafe fn try_run<K>(name: &'static [u8], out: *mut Outcome<K>, f: impl FnOnce() -> Outcome<K>) {
-    out.write(catching(name, f, Some(|text| Outcome { tag: 1, value: Either { bad: ManuallyDrop::new(text.give()) } })))
+    if let Err(what) = catch_unwind(AssertUnwindSafe(|| out.write(f()))) {
+        if let Some(text) = wrong(name, what, true) {
+            out.write(Outcome { tag: 1, value: Either { bad: ManuallyDrop::new(text.give()) } })
+        }
+    }
+}
+/// Tells C why a function has no result. Where the result can say so, that is the text of an
+/// error that has escaped, and C hears nothing of it.
+#[cold]
+unsafe fn wrong(name: &'static [u8], what: Box<dyn Any + Send>, says: bool) -> Option<String> {
+    if what.is::<Failed>() {
+        return None;
+    }
+    if what.is::<Stopped>() {
+        krait_rust_stopped();
+        return None;
+    }
+    let text = match what.downcast::<Escaped>() {
+        Ok(e) if says => return Some(e.0),
+        Ok(e) => e.0,
+        Err(_) => LAST.with(|last| std::mem::take(&mut *last.borrow_mut())),
+    };
+    // This need not come back, and then nothing is dropped.
+    let text = ManuallyDrop::new(text);
+    krait_rust_failed(name.as_ptr(), text.as_ptr(), text.len() as i64);
+    drop(ManuallyDrop::into_inner(text));
+    None
+}
+
+/// A function of Krait that Rust called has failed, and C knows how.
+struct Failed;
+
+/// Calls a function of Krait in a program that catches run-time errors. One of those is a panic
+/// for the crate that called, and the error again when Rust has left the stack.
+///
+/// # Safety
+/// `call` is a call of C and nothing else: it can end without a return, and nothing is dropped then.
+pub unsafe fn called<R, F: FnOnce() -> R + Copy>(call: F) -> R {
+    struct Frame<R, F> {
+        call: F,
+        result: MaybeUninit<R>,
+    }
+    unsafe extern "C-unwind" fn run<R, F: FnOnce() -> R + Copy>(frame: *mut c_void) {
+        let frame = frame as *mut Frame<R, F>;
+        (*frame).result.write(((*frame).call)());
+    }
+    let mut frame = Frame { call, result: MaybeUninit::uninit() };
+    if !krait_rust_visit(run::<R, F>, &mut frame as *mut Frame<R, F> as *mut c_void) {
+        std::panic::resume_unwind(Box::new(Failed))
+    }
+    frame.result.assume_init()
 }
 
 /// Where `print!` and `println!` in the program go, so that what Krait prints is in order.
@@ -887,6 +930,26 @@ impl<T> Drop for Shown<T> {
             }
             krait_rust_disown(self.handle.owners, self.handle.value as *mut c_void, drop_value::<T>);
         }
+    }
+}
+/// A copy for a function of Krait, which can look at it until it returns.
+pub struct Copied<K> {
+    value: K,
+    end: unsafe extern "C" fn(*mut c_void),
+}
+impl<K> Copied<K> {
+    /// # Safety
+    /// `end` gives back what a `K` has.
+    pub unsafe fn new(value: K, end: unsafe extern "C" fn(*mut c_void)) -> Copied<K> {
+        Copied { value, end }
+    }
+    pub fn at(&self) -> *const K {
+        &self.value
+    }
+}
+impl<K> Drop for Copied<K> {
+    fn drop(&mut self) {
+        unsafe { (self.end)(&mut self.value as *mut K as *mut c_void) }
     }
 }
 struct Loan {

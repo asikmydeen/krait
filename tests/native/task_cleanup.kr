@@ -1,0 +1,73 @@
+// A task that has to stop because of an error elsewhere runs its cleanups first. They can wait,
+// and what they use is still there.
+mod std;
+use std::result::{Maybe, Result};
+use std::task::{attempt, cancel_token, finally, pause, CancelToken, Channel, Exit, Poll, Scope, Task};
+use std::vec::Vec;
+
+fn show(r: Result<i64, String>) {
+    match r { Result::Ok(n) => println("ok", n), Result::Err(e) => println(e) }
+}
+
+/// Takes one from a pool, and gives it back whatever happens.
+fn with_one(pool: &Channel<i64>, work: fn(i64) -> i64) -> i64 {
+    match pool.receive() {
+        Maybe::Yes(n) => finally(|| -> i64 { work(n) }, || { sleep_ms(1); pool.send(n); println("back", n); }),
+        Maybe::No => 0,
+    }
+}
+
+fn name(why: &Exit) -> str { match why { Exit::Succeeded => "succeeded", Exit::Failed => "failed", Exit::Cancelled => "cancelled" } }
+
+// It ends without the signal as well, because `tests/fault_test.py` has that fail too.
+async fn worker(stop: CancelToken) -> Result<(), String> {
+    let mut i = 0;
+    while i < 2000 && !stop.is_cancelled() { sleep_ms(1); i += 1; }
+    println("the worker stops");
+    Result::Ok(())
+}
+
+fn main() {
+    let pool: Channel<i64> = Channel::new(2);
+    pool.send(7);
+    pool.send(8);
+    let none = [0, 0];
+    let never: Channel<i64> = Channel::new(1);
+    for i in 0..3 {
+        let p = &pool;
+        let nobody = &never;
+        show(attempt(|| -> i64 {
+            let own = [1, 2, 3];
+            let r = &own;
+            // This one waits while the function fails, and uses its variables to the end.
+            let kid = async {
+                finally(|| -> i64 { with_one(p, |n: i64| -> i64 { nobody.receive(); n }) }, || {
+                    println("cleaning", r[1]);
+                    pause();
+                    sleep_ms(2);
+                    println("cleaned", r[2]);
+                })
+            };
+            sleep_ms(1);
+            with_one(p, |n: i64| -> i64 { n / none[i % 2] })
+        }));
+        println(pool.len());
+    }
+
+    // The same for a scope: its jobs end as if it had been cancelled.
+    show(attempt(|| -> i64 {
+        let own = [4];
+        let r = &own;
+        let jobs = async {
+            let mut scope = Scope::real();
+            scope.add(|now: i64| -> Poll { Poll::Done }, |why: &Exit| { println("quick", name(why)); });
+            scope.add(|now: i64| -> Poll { Poll::Sleep(500) }, |why: &Exit| { println("slow", name(why)); });
+            scope.add_task(worker, || {}, |why: &Exit| { println("worker", name(why)); });
+            scope.run(&cancel_token());
+            r[0]
+        };
+        sleep_ms(20);
+        r[pool.len() + 1]
+    }));
+    println("end");
+}

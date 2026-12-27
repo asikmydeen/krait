@@ -130,6 +130,8 @@ FOLLOWED = {
     "fn cmp::max": "println(max(1, 2));",
     "fn cmp::min": "println(min(1, 2));",
     "fn panic": 'assert(false, "message");',
+    "fn catch_unwind": "println(std::task::attempt(|| { println(1); }).is_err());",
+    "fn defer": "std::task::finally(|| { println(1); }, || { println(2); });",
     "fn assert_eq": 'assert(1 == 1, "message");',
     "fn eprintln": 'println("a");',
     "fn to_string": "println(int_to_str(1), float_to_str(1.5));",

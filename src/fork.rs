@@ -279,10 +279,10 @@ impl<'a> CGen<'a> {
             *slot = var(name, slot.span);
         }
         let value = self.owned_alone(Box::leak(Box::new(rest)), ty)?;
-        let _ = writeln!(code, "        {} __all = {};", self.reg.ctype(ty), value);
+        let _ = writeln!(code, "        {} __all{} = {};", self.reg.ctype(ty), self.owner(ty)?, value);
         self.emit_scope_end(&mut code, "        ")?;
         self.pop_scope();
-        code.push_str("        __all; })");
+        let _ = write!(code, "        {}; }})", self.handed(ty, "__all"));
         Ok(code)
     }
 
@@ -294,14 +294,14 @@ impl<'a> CGen<'a> {
         let frame = self.hoist_stack.pop().unwrap();
         let value = value?;
         let mut code = String::from("({ ");
-        for (ct, name, init) in &frame.decls {
-            let _ = write!(code, "{} {} = {}; ", ct, name, init);
+        for t in &frame.decls {
+            let _ = write!(code, "{} ", t.declared());
         }
-        let _ = write!(code, "{} __r = {}; ", self.reg.ctype(ty), value);
+        let _ = write!(code, "{} __r{} = {}; ", self.reg.ctype(ty), self.owner(ty)?, value);
         for end in frame.drops.iter().rev() {
             let _ = write!(code, "{} ", end);
         }
-        code.push_str("__r; })");
+        let _ = write!(code, "{}; }})", self.handed(ty, "__r"));
         Ok(code)
     }
 
@@ -345,19 +345,27 @@ impl<'a> CGen<'a> {
             for (n, t, _) in &vars {
                 let _ = write!(w, " {t} v_{n};");
             }
-            let _ = writeln!(w, " {ct} result; }} {job}_t;");
+            // An error of one job leaves the results of those before it here.
+            let owner = self.owner(&ty)?;
+            let kept = if owner.is_empty() { "" } else { "*" };
+            let _ = writeln!(w, " {ct} {kept}result; }} {job}_t;");
             let _ = writeln!(w, "static void {job}(kr_scope* krait_s, int krait_d, void* arg) {{\n    {job}_t* t = ({job}_t*)arg;\n    (void)krait_s; (void)krait_d;");
             for (n, t, _) in &vars {
                 let _ = writeln!(w, "    {t} v_{n} = t->v_{n};");
             }
-            let _ = writeln!(w, "    t->result = {code};\n}}\n");
+            let _ = writeln!(w, "    {kept}t->result = {code};\n}}\n");
             self.workers.push_str(&w);
             let mut fields: Vec<String> = vars.iter().map(|(n, _, v)| format!(".v_{n} = {v}")).collect();
+            if kept.is_empty() {
+                let _ = writeln!(after, "        {ct} v_{name} = a{name}.result;");
+            } else {
+                let _ = writeln!(out, "        {ct} v_{name}{owner} = {{0}};");
+                fields.push(format!(".result = &v_{name}"));
+            }
             if fields.is_empty() {
                 fields.push("0".to_string());
             }
             let _ = writeln!(out, "        {job}_t a{name} = {{ {} }};", fields.join(", "));
-            let _ = writeln!(after, "        {ct} v_{name} = a{name}.result;");
             jobs.push(job);
             names.push((name, ty));
         }
@@ -405,8 +413,8 @@ impl<'a> CGen<'a> {
     }
 
     /// The start of a parallel version: small or deep calls are serial.
-    pub(super) fn fork_guard(&self, f: &FnDecl) -> String {
-        let args: Vec<String> = f.params.iter().map(|(n, _)| format!("v_{n}")).collect();
+    pub(super) fn fork_guard(&mut self, f: &FnDecl) -> String {
+        let args: Vec<String> = f.params.iter().map(|(n, t)| self.handed(t, &format!("v_{n}"))).collect();
         format!(
             "    if (krait_d >= (krait_s ? {} : {}) || (!krait_s && kr_pool_inside)) return {}({});\n",
             SPLIT.0,

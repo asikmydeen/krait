@@ -1,0 +1,10 @@
+finally
+inside division by zero in `main`: integer division by zero (tests/native/python_caught.kr:24)
+Python has integer division by zero
+root 4.0
+first division by zero in `main`: integer division by zero (tests/native/python_caught.kr:27)
+Python has integer division by zero
+Python has integer division by zero
+finally
+nested ok 21
+end

@@ -1,0 +1,13 @@
+/fine 200 two
+error: GET /bad: bounds in `field`: index 3 out of bounds for Vec of length 1 (tests/native/task_requests.kr:13)
+/bad 500 500 Internal Server Error
+
+the connection is gone
+error: GET /bad: bounds in `field`: index 3 out of bounds for Vec of length 1 (tests/native/task_requests.kr:13)
+/bad 500 500 Internal Server Error
+
+the connection is gone
+/fine 200 two
+true and gone
+false and gone
+end

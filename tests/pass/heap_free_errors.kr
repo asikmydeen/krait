@@ -1,0 +1,55 @@
+// What an error leaves behind is given back when `attempt` catches it, wherever the program had
+// it: 120 errors with 400 KB each would keep 48 MB. The same for a function that is made and
+// called at once, without an error.
+mod std;
+use std::map::Map;
+use std::result::{Maybe, Result};
+use std::task::{attempt, Shared};
+use std::vec::Vec;
+
+fn rss_kb() -> i64 {
+    let out = exec(format("ps -o rss= -p {}", [int_to_str(process_id())]));
+    str_trim(out).to_int()
+}
+
+struct Page { title: String, body: String }
+enum Part { Text(String), Break }
+
+fn large(n: i64) -> String { str_from("0123456789").repeat(20000 + n) }
+
+fn second(v: &Vec<String>, n: i64) -> i64 { v[n].len() }
+fn both(a: String, b: String, n: i64) -> i64 { if n > 0 { a.byte(b.len() * n * 100) as i64 } else { 0 } }
+fn page(n: i64) -> Page { Page { title: large(n), body: large(n).slice(0, 300000) } }
+fn count(p: Part, n: i64) -> i64 { match p { Part::Text(t) => 100 / (t.len() - t.len() * n), Part::Break => 0 } }
+fn adder(s: String) -> fn(i64) -> i64 { |i: i64| -> i64 { s.byte(i) as i64 } }
+
+fn fails(kind: i64) -> i64 {
+    let a = large(1);
+    if kind == 0 { let mut v: Vec<String> = Vec::new(); v.push(large(2)); return second(&v, 1); }
+    if kind == 1 { return both(large(2), large(3), 1); }
+    if kind == 2 { return page(2).title.len(); }
+    if kind == 3 { return count(Part::Text(large(2)), 1); }
+    if kind == 4 { return adder(large(2))(a.len() * 2); }
+    if kind == 5 {
+        let mut m: Map<String, String> = Map::new();
+        m.insert(large(2), a.clone());
+        return m.get("another").len();
+    }
+    if kind == 6 { let t = async { let b = large(2); b.byte(b.len()) as i64 }; return t.await; }
+    if kind == 7 { let s = Shared::new(large(2)); s.set(large(3)); return s.get().byte(300000) as i64; }
+    if kind == 8 { for s in [large(2), a.clone()] { if s.byte(s.len()) == 0 as u8 { return 1; } } }
+    let made = format("{}{}", [large(2), int_to_str(100 / (a.len() - 200010))]);
+    made.len()
+}
+
+fn main() {
+    // The first ones, and what they make for good.
+    for kind in 0..10 { if attempt(|| -> i64 { fails(kind) }).is_ok() { println("no error", kind); } }
+    let base = rss_kb();
+    let mut failed = 0;
+    for i in 0..120 { if attempt(|| -> i64 { fails(i % 10) }).is_err() { failed += 1; } }
+    println(failed, rss_kb() - base < 20000);
+    let mut sum = 0;
+    for i in 0..120 { sum += adder(large(i))(i); }
+    println(sum, rss_kb() - base < 20000);
+}

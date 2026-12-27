@@ -63,8 +63,8 @@ impl<T> Task<T> {
 
 /// Runs `work` as a task and waits for it. A run-time error in it, such as an index that is
 /// out of bounds, stops only this work, and `Result::Err` says what it was. Tasks that use its
-/// variables stop with it, each where it waits next. What the work had in use then stays in
-/// memory, so this is for errors that are rare.
+/// variables stop with it, each where it waits next, and what the work had in use is given
+/// back.
 fn attempt<T>(work: fn() -> T) -> Result<T, String> {
     let place = Shared::new(Maybe::No<T>());
     let filled = place.clone();
@@ -72,6 +72,19 @@ fn attempt<T>(work: fn() -> T) -> Result<T, String> {
     match place.get() {
         Maybe::Yes(x) => Result::Ok(x),
         Maybe::No => Result::Err(error),
+    }
+}
+
+/// Runs `work` and then `cleanup`, and gives the value of `work`. After a run-time error that
+/// an `attempt` further out catches `cleanup` runs as well, and then the error goes on. One that
+/// ends the program runs nothing more.
+fn finally<T>(work: fn() -> T, cleanup: fn()) -> T {
+    let place = Shared::new(Maybe::No<T>());
+    let filled = place.clone();
+    task_finally(|| { filled.set(Maybe::Yes(work())); }, cleanup);
+    match place.get() {
+        Maybe::Yes(x) => x,
+        Maybe::No => no_entry(0),
     }
 }
 
@@ -291,92 +304,99 @@ impl Scope {
     fn drive(self, token: &CancelToken, race: bool, limit: i64) -> ScopeOutcome {
         let n = self.jobs.len();
         let start = if self.start_ms < 0 { monotonic_ms() } else { self.start_ms };
-        let mut now = start;
         // A terminal job has ready=-1. Scanning in enqueue order breaks deadline ties.
-        let ready = buffer_filled(n, now);
+        let times = buffer_filled(n, start);
         let order = buffer_filled(n, 0);
         for i in 0..n { buffer_set(order, i, i); }
-        let mut outcome = ScopeOutcome::Completed;
-        loop {
-            if token.is_cancelled() { outcome = ScopeOutcome::Cancelled; break; }
-            let mut chosen = -1;
-            let mut position = -1;
-            for p in 0..n {
-                let i = buffer_get(order, p);
-                let due = buffer_get(ready, i);
-                if due >= 0 && (chosen < 0 || due < buffer_get(ready, chosen)) {
-                    chosen = i;
-                    position = p;
+        let jobs = &self.jobs;
+        let ready = &times;
+        let real = self.start_ms < 0;
+        finally(|| -> ScopeOutcome {
+            let mut now = start;
+            let mut outcome = ScopeOutcome::Completed;
+            loop {
+                if token.is_cancelled() { outcome = ScopeOutcome::Cancelled; break; }
+                let mut chosen = -1;
+                let mut position = -1;
+                for p in 0..n {
+                    let i = buffer_get(order, p);
+                    let due = buffer_get(ready, i);
+                    if due >= 0 && (chosen < 0 || due < buffer_get(ready, chosen)) {
+                        chosen = i;
+                        position = p;
+                    }
                 }
-            }
-            if chosen < 0 { break; }
-            let mut due = buffer_get(ready, chosen);
-            if limit >= 0 && due - start >= limit { due = start + limit; }
-            if self.start_ms >= 0 {
-                now = due;
-            } else {
-                now = monotonic_ms();
-                if due > now {
-                    // A token can be signalled by another native task while this scope waits.
-                    sleep_ms(min(due - now, 10));
-                    continue;
+                if chosen < 0 { break; }
+                let mut due = buffer_get(ready, chosen);
+                if limit >= 0 && due - start >= limit { due = start + limit; }
+                if !real {
+                    now = due;
+                } else {
+                    now = monotonic_ms();
+                    if due > now {
+                        // A token can be signalled by another native task while this scope waits.
+                        sleep_ms(min(due - now, 10));
+                        continue;
+                    }
                 }
-            }
-            if limit >= 0 && now - start >= limit { outcome = ScopeOutcome::TimedOut; break; }
-            let job = self.jobs[chosen];
-            let result = poll_scoped(&job, now);
-            match result {
-                Poll::Done => {
-                    buffer_set(ready, chosen, -1);
-                    let error = finish_scoped(&job, Exit::Succeeded);
-                    if error.len() > 0 { token.cancel(); outcome = ScopeOutcome::Failed(chosen, error); break; }
-                    if race { outcome = ScopeOutcome::Won(chosen); break; }
-                }
-                Poll::Fail(why) => {
-                    buffer_set(ready, chosen, -1);
-                    token.cancel();
-                    finish_scoped(&job, Exit::Failed);
-                    outcome = ScopeOutcome::Failed(chosen, why);
-                    break;
-                }
-                Poll::Yield => {}
-                Poll::Sleep(delay) => {
-                    if delay < 0 || delay > 9223372036854775807 - now {
+                if limit >= 0 && now - start >= limit { outcome = ScopeOutcome::TimedOut; break; }
+                let job = jobs[chosen];
+                let result = poll_scoped(&job, now);
+                match result {
+                    Poll::Done => {
+                        buffer_set(ready, chosen, -1);
+                        let error = finish_scoped(&job, Exit::Succeeded);
+                        if error.len() > 0 { token.cancel(); outcome = ScopeOutcome::Failed(chosen, error); break; }
+                        if race { outcome = ScopeOutcome::Won(chosen); break; }
+                    }
+                    Poll::Fail(why) => {
                         buffer_set(ready, chosen, -1);
                         token.cancel();
                         finish_scoped(&job, Exit::Failed);
-                        outcome = ScopeOutcome::Failed(chosen, str_from("scoped task timer is out of range"));
+                        outcome = ScopeOutcome::Failed(chosen, why);
                         break;
                     }
-                    now += delay;
+                    Poll::Yield => {}
+                    Poll::Sleep(delay) => {
+                        if delay < 0 || delay > 9223372036854775807 - now {
+                            buffer_set(ready, chosen, -1);
+                            token.cancel();
+                            finish_scoped(&job, Exit::Failed);
+                            outcome = ScopeOutcome::Failed(chosen, str_from("scoped task timer is out of range"));
+                            break;
+                        }
+                        now += delay;
+                    }
+                }
+                if buffer_get(ready, chosen) >= 0 {
+                    buffer_set(ready, chosen, now);
+                    while position < n - 1 {
+                        buffer_set(order, position, buffer_get(order, position + 1));
+                        position += 1;
+                    }
+                    buffer_set(order, position, chosen);
+                }
+                if real { pause(); }
+            }
+            outcome
+        }, || {
+            // This runs as well when an error elsewhere stops the task of the scope.
+            // Wake every suspended sibling before joining the first. A blocked
+            // worker may depend on another sibling observing cancellation.
+            for i in 0..n {
+                if buffer_get(ready, i) >= 0 {
+                    token.cancel();
+                    let job = jobs[i];
+                    signal_scoped(&job);
                 }
             }
-            if buffer_get(ready, chosen) >= 0 {
-                buffer_set(ready, chosen, now);
-                while position < n - 1 {
-                    buffer_set(order, position, buffer_get(order, position + 1));
-                    position += 1;
+            for i in 0..n {
+                if buffer_get(ready, i) >= 0 {
+                    let job = jobs[i];
+                    finish_scoped(&job, Exit::Cancelled);
                 }
-                buffer_set(order, position, chosen);
             }
-            if self.start_ms < 0 { pause(); }
-        }
-        // Wake every suspended sibling before joining the first. A blocked
-        // worker may depend on another sibling observing cancellation.
-        for i in 0..n {
-            if buffer_get(ready, i) >= 0 {
-                token.cancel();
-                let job = self.jobs[i];
-                signal_scoped(&job);
-            }
-        }
-        for i in 0..n {
-            if buffer_get(ready, i) >= 0 {
-                let job = self.jobs[i];
-                finish_scoped(&job, Exit::Cancelled);
-            }
-        }
-        outcome
+        })
     }
 }
 

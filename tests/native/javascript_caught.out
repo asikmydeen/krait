@@ -1,0 +1,10 @@
+stuck deadlock in `async`: every task waits for another one, so none can go on
+never javascript in `never`: the Promise never settles: JavaScript has nothing left to do (tests/native/javascript_caught.kr:7)
+never again javascript in `never`: the Promise never settles: JavaScript has nothing left to do (tests/native/javascript_caught.kr:7)
+swallowed division by zero in `main`: integer division by zero (tests/native/javascript_caught.kr:27)
+refused javascript in `refuses`: Error: not 4 (tests/native/javascript_caught.kr:9)
+root 4
+5
+again division by zero in `main`: integer division by zero (tests/native/javascript_caught.kr:30)
+fine ok 2
+end

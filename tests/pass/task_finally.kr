@@ -1,0 +1,62 @@
+// `finally` runs its cleanup after the work, whatever became of that.
+mod std;
+use std::result::{Maybe, Result};
+use std::task::{attempt, finally, Shared};
+use std::vec::Vec;
+
+/// Without the file, whose name depends on where this runs.
+fn show<T>(what: str, r: Result<T, String>) {
+    match r { Result::Ok(_) => println(what, "ok"), Result::Err(e) => println(what, str_slice(e, 0, str_find(e, " ("))) }
+}
+
+fn index(n: i64) -> i64 { [10, 20, 30][n] }
+
+/// A lock that a failing request must not keep.
+fn locked<T>(lock: &Shared<bool>, work: fn() -> T) -> T {
+    assert(!lock.get(), "locked");
+    lock.set(true);
+    finally(work, || { lock.set(false); println("unlocked"); })
+}
+
+fn early(n: i64) -> Result<i64, String> {
+    finally(|| -> Result<i64, String> {
+        if n == 0 { return Result::Err(str_from("nothing")); }
+        Result::Ok(100 / n)
+    }, || { println("after", n); })
+}
+
+fn deep(n: i64) -> i64 {
+    finally(|| -> i64 { if n == 0 { index(5) } else { deep(n - 1) } }, || { println("level", n); })
+}
+
+fn main() {
+    let lock = Shared::new(false);
+    println(locked(&lock, || -> i64 { index(1) }), lock.get());
+    {
+        let l = &lock;
+        show("in the lock", attempt(|| -> i64 { locked(l, || -> i64 { index(3) }) }));
+        show("again", attempt(|| -> i64 { locked(l, || -> i64 { index(2) }) }));
+    }
+    // A value that owns memory goes through, and an `Err` is a value.
+    let words: Vec<String> = finally(|| -> Vec<String> { str_from("a b c").split(" ") }, || { println("split"); });
+    println(words.len());
+    println(early(7).unwrap(), early(0).is_err());
+    // From the inside to the outside.
+    show("deep", attempt(|| -> i64 { deep(3) }));
+    // The first error counts, and the second one ends its cleanup.
+    show("both", attempt(|| -> i64 { finally(|| -> i64 { index(6) }, || { println("half"); index(7); println("never"); }) }));
+    show("the last", attempt(|| -> i64 { finally(|| -> i64 { index(0) }, || { index(8); }) }));
+    // What was written until then is there, and what is caught inside is no error outside.
+    let mut seen = 0;
+    {
+        let s = &mut seen;
+        show("written", attempt(|| { s = 1; finally(|| { index(9); }, || { println("s"); }); }));
+    }
+    println(seen);
+    show("caught", attempt(|| -> i64 {
+        finally(|| -> i64 { match attempt(|| -> i64 { index(4) }) { Result::Ok(n) => n, Result::Err(_) => -1 } }, || { println("cleaned"); })
+    }));
+    // In a task.
+    show("task", attempt(|| -> i64 { let t = async { finally(|| -> i64 { index(3) }, || { println("the task"); }) }; t.await }));
+    println("end");
+}

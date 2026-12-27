@@ -1,0 +1,35 @@
+// An error in a part of the work that `--parallel` would give to another thread reaches the
+// `attempt` around it, as without the flag.
+mod std;
+use std::result::Result;
+use std::task::attempt;
+
+fn leaf(n: i64, bad: i64) -> i64 {
+    let t = [1, 2, 3];
+    let mut s = n;
+    for i in 0..30 { s = (s * 31 + i) % 1000003; }
+    s % 3 + t[if n == bad { 3 } else { 0 }]
+}
+
+fn tree(n: i64, depth: i64, bad: i64) -> i64 {
+    if depth == 0 { leaf(n, bad) } else { tree(2 * n, depth - 1, bad) + tree(2 * n + 1, depth - 1, bad) }
+}
+
+fn fill(bad: i64) -> i64 {
+    let mut v = [0; 20000];
+    let table = [1, 2, 3, 4];
+    for i in 0..20000 { v[i] = table[(i + bad) % 5]; }
+    v[19999]
+}
+
+/// Without the file, whose name depends on where this runs.
+fn show(r: Result<i64, String>) {
+    match r { Result::Ok(n) => println("ok", n), Result::Err(e) => println(str_slice(e, 0, str_find(e, " ("))) }
+}
+
+fn main() {
+    for i in 0..4 { show(attempt(|| -> i64 { tree(1, 14, 16384 + 4096 * i + 5) })); }
+    show(attempt(|| -> i64 { tree(1, 14, 0) }));
+    show(attempt(|| -> i64 { fill(1) }));
+    println(tree(1, 14, 0));
+}

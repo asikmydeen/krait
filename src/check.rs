@@ -371,6 +371,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("str_upper", "(s: str) -> String"),
     ("str_valid_up_to", "(s: str) -> i64"),
     ("task_attempt", "(work: fn()) -> String"),
+    ("task_finally", "(work: fn(), cleanup: fn())"),
     ("task_start", "(work: fn(), lends: bool) -> Ptr"),
 ];
 
@@ -2224,6 +2225,10 @@ impl<'a> FnCtx<'a> {
             "join" => return self.string_builtin(name, args, span, &[Type::Thread], Type::Unit),
             // For `std::task`, which has the functions to use.
             "task_attempt" => return self.string_builtin(name, args, span, &[Type::Fn(Vec::new(), Box::new(Type::Unit))], Type::String),
+            "task_finally" => {
+                let f = Type::Fn(Vec::new(), Box::new(Type::Unit));
+                return self.string_builtin(name, args, span, &[f.clone(), f], Type::Unit);
+            }
             "task_start" => return self.string_builtin(name, args, span, &[Type::Fn(Vec::new(), Box::new(Type::Unit)), Type::Bool], Type::Ptr),
             "process_id" => return self.string_builtin(name, args, span, &[], Type::I64),
             "stdin_read_all" => return self.string_builtin(name, args, span, &[], Type::String),

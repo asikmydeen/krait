@@ -1,0 +1,80 @@
+// Handles of a C library go when an error leaves the functions that have them, the last one
+// first, and all of them before `attempt` gives the error.
+// cc-flags: tests/native/extern_type.c
+mod std;
+use std::map::Map;
+use std::result::{Maybe, Result};
+use std::task::{attempt, Shared};
+use std::vec::Vec;
+
+extern type Box { drop: box_free }
+extern type Counted { clone: shared_add, drop: shared_drop }
+
+extern fn box_new() -> Box;
+extern fn box_id(b: &Box) -> i64;
+extern fn shared_new() -> Counted;
+extern fn things_alive() -> i64;
+
+struct Session { name: String, handle: Box, spare: Maybe<Box> }
+
+fn index(n: i64) -> i64 { [10, 20, 30][n] }
+
+/// One that is given, one that is lent, and one of its own.
+fn three(a: Box, b: &Box, n: i64) -> i64 {
+    let c = box_new();
+    box_id(&a) + box_id(b) + box_id(&c) + index(n)
+}
+
+fn session(n: i64) -> Session { Session { name: int_to_str(index(n)), handle: box_new(), spare: Maybe::Yes(box_new()) } }
+fn late(b: Box, n: i64) -> Session { Session { handle: b, spare: Maybe::No, name: int_to_str(index(n)) } }
+
+fn show(what: str, r: Result<i64, String>) {
+    match r {
+        Result::Ok(n) => println(what, "ok", n),
+        Result::Err(e) => println(what, str_slice(e, 0, str_find(e, " ("))),
+    }
+    println("alive", things_alive());
+}
+
+fn main() {
+    show("fine", attempt(|| -> i64 { let b = box_new(); three(box_new(), &b, 0) }));
+    show("three", attempt(|| -> i64 { let b = box_new(); three(box_new(), &b, 3) }));
+    // The error comes before the struct is there, and has been moved into it.
+    show("struct", attempt(|| -> i64 { let s = session(0); let t = session(3); s.name.len() + t.name.len() }));
+    show("moved", attempt(|| -> i64 { late(box_new(), 3).name.len() }));
+    show("list", attempt(|| -> i64 {
+        let mut v: Vec<Box> = Vec::new();
+        for i in 0..4 { v.push(box_new()); }
+        let mut seen = 0;
+        for b in v { seen += 1; index(seen); println("saw", box_id(&b)); }
+        seen
+    }));
+    show("match", attempt(|| -> i64 {
+        let m = Maybe::Yes(box_new());
+        match m { Maybe::Yes(b) => box_id(&b) / (index(0) - 10), Maybe::No => 0 }
+    }));
+    // What another owner has stays.
+    let kept = shared_new();
+    let second = kept.clone();
+    show("shared", attempt(|| -> i64 {
+        let own = shared_new();
+        let both = [own.clone(), second.clone()];
+        len(both) + index(5)
+    }));
+    // The inner one goes on, and the outer one still has its own.
+    show("nested", attempt(|| -> i64 {
+        let a = box_new();
+        let r = attempt(|| -> i64 { let b = box_new(); box_id(&b) + index(6) });
+        println(r.is_err(), box_id(&a), things_alive());
+        index(7)
+    }));
+    // A task that uses what the function has stops before that goes.
+    show("task", attempt(|| -> i64 {
+        let b = box_new();
+        let lent = &b;
+        let t = async { let c = box_new(); sleep_ms(1000); box_id(lent) + box_id(&c) };
+        sleep_ms(1);
+        index(8) + t.await
+    }));
+    println("end");
+}

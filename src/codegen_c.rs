@@ -83,11 +83,25 @@ struct TypeRegistry {
     langs: Vec<Lang>,
 }
 
+/// A temporary: `ctype name owner = init;`, where `owner` is what `CGen::owner` says.
+#[derive(Clone)]
+struct Temporary {
+    ctype: String,
+    name: String,
+    owner: String,
+    init: String,
+}
+
+impl Temporary {
+    fn declared(&self) -> String {
+        format!("{} {}{} = {};", self.ctype, self.name, self.owner, self.init)
+    }
+}
+
 /// Temporaries hoisted out of one statement.
 #[derive(Default, Clone)]
 struct HoistFrame {
-    /// (ctype, name, initializer)
-    decls: Vec<(String, String, String)>,
+    decls: Vec<Temporary>,
     /// Drop calls, run after the statement body.
     drops: Vec<String>,
     /// Drop calls for values already computed but not yet handed to the
@@ -384,6 +398,12 @@ pub struct CGen<'a> {
     gpu_family: HashSet<String>,
     /// Whether the program has tasks, so that what waits lets others go on.
     has_tasks: bool,
+    /// Whether the program catches run-time errors. Such an error leaves functions without
+    /// their drops, so all that own something say what to do then: see `owner`.
+    unwinds: bool,
+    /// Parts of an expression, by address, that need a name because another part may stop
+    /// with an error while nothing has them yet: see `hold`.
+    held: HashSet<usize>,
     /// Where an operation of another language says that it failed, in an expression that
     /// has a `Result`.
     failure: Option<String>,
@@ -531,6 +551,8 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
                 Item::Struct(s) => s.opaque.as_ref().is_some_and(|c| in_runtime(&c.drop)),
                 _ => false,
             }),
+        unwinds: catches(program),
+        held: HashSet::new(),
         failure: None,
         guests: &program.guests,
         used_guests: Vec::new(),
@@ -693,7 +715,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     let handed = program.items.iter().any(|i| matches!(i, Item::Fn(f) if f.is_extern && f.params.iter().any(|(_, t)| matches!(t, Type::Fn(..)))));
     let blocks = !threads && gen.reg.langs.is_empty() && gen.opts.library.is_none() && !handed;
     let sole = blocks && externs(program).all(in_runtime);
-    out.push_str(&prelude(&gen.opts, threads, tasks, &gen.reg.langs, blocks, sole));
+    out.push_str(&prelude(&gen.opts, threads, tasks, gen.unwinds, &gen.reg.langs, blocks, sole));
     out.push('\n');
     if threads {
         let _ = writeln!(out, "#define KRAIT_RUN_STACK ((size_t)256 << 20)\n#define KRAIT_THREAD_STACK {}", if own_stack { "KRAIT_RUN_STACK" } else { "krait_main_stack()" });
@@ -907,6 +929,11 @@ fn called(program: &Program) -> HashSet<String> {
     names.into_iter().collect()
 }
 
+/// Whether the program catches run-time errors. All that do so end up here.
+pub fn catches(program: &Program) -> bool {
+    called(program).contains("task_attempt")
+}
+
 /// The C functions that the program declares.
 fn externs(program: &Program) -> impl Iterator<Item = &str> {
     program.items.iter().filter_map(|i| match i {
@@ -916,7 +943,7 @@ fn externs(program: &Program) -> impl Iterator<Item = &str> {
 }
 
 /// `blocks` says that all values stay on one thread, and `sole` that nobody else prints.
-fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: bool, sole: bool) -> String {
+fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[Lang], blocks: bool, sole: bool) -> String {
     let src = c_string(&opts.source_name);
     let mut s = String::new();
     // POSIX functions (popen, strdup, opendir, clock_gettime, ...) are hidden
@@ -930,6 +957,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
     if sole {
         s.push_str("#define KRAIT_SOLE 1\n");
     }
+    s.push_str(if unwinds { crate::cc::UNWINDS } else { crate::cc::ENDS });
     // Declares a C function under another name.
     s.push_str("#define KRAIT_TEXT_OF(x) #x\n#define KRAIT_TEXT(x) KRAIT_TEXT_OF(x)\n#define KRAIT_SYMBOL(name) __asm__(KRAIT_TEXT(__USER_LABEL_PREFIX__) name)\n");
     if threads {
@@ -953,10 +981,14 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
     s.push_str(if langs.contains(&Lang::Python) { "static void krait_py_rest(void);\n#define KRAIT_WAITS() krait_py_rest()\n" } else { "#define KRAIT_WAITS() ((void)0)\n" });
     s.push_str(if langs.contains(&Lang::Js) { "static void krait_js_exit(int code);\n#define KRAIT_EXIT(code) krait_js_exit(code)\n" } else { "#define KRAIT_EXIT(code) ((void)0)\n" });
     // Tasks report errors in serial order, and do not start threads of their own.
-    s.push_str(if tasks {
-        "static void kr_settle(void);\nstatic _Thread_local int kr_pool_inside;\n#define KRAIT_IN_ORDER() kr_settle()\n#define KRAIT_ALONE kr_pool_inside\n"
-    } else {
-        "#define KRAIT_IN_ORDER() ((void)0)\n#define KRAIT_ALONE 0\n"
+    s.push_str(if tasks { "static void kr_settle(void);\nstatic _Thread_local int kr_pool_inside;\n#define KRAIT_IN_ORDER() kr_settle()\n" } else { "#define KRAIT_IN_ORDER() ((void)0)\n" });
+    // Nor does what an error can end alone, unless it is `sure` that none comes up: nobody could
+    // catch it on another thread.
+    s.push_str(match (tasks, unwinds) {
+        (true, true) => "static bool krait_task_guarded(void);\n#define KRAIT_ALONE(sure) (kr_pool_inside || (!(sure) && krait_task_guarded()))\n",
+        (false, true) => "static bool krait_task_guarded(void);\n#define KRAIT_ALONE(sure) (!(sure) && krait_task_guarded())\n",
+        (true, false) => "#define KRAIT_ALONE(sure) kr_pool_inside\n",
+        (false, false) => "#define KRAIT_ALONE(sure) 0\n",
     });
     s.push_str("typedef struct { int file, line, col; } krait_site;\nstatic const krait_site krait_sites[] = { {0, 0, 0}");
     for site in sites() {
@@ -1129,6 +1161,32 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
          \x20   KRAIT_EXIT(KRAIT_ERROR_EXIT);\n\
          \x20   exit(KRAIT_ERROR_EXIT);\n\
          }\n\
+         /* The same with a text from `malloc`, which nobody else gives back. */\n\
+         static void krait_text_free(char** text) { free(*text); *text = NULL; }\n\
+         __attribute__((noreturn)) static void krait_fail_with(const char* kind, const char* fn, char* made, int line) {\n\
+         #ifdef KRAIT_LIBRARY\n\
+         \x20   /* A jump leaves this. */\n\
+         \x20   char text[sizeof krait_error_text];\n\
+         \x20   snprintf(text, sizeof text, \"%s\", made);\n\
+         \x20   free(made);\n\
+         #else\n\
+         \x20   char* text KRAIT_OWNER(krait_text_free) = made;\n\
+         #endif\n\
+         \x20   krait_fail(kind, fn, text, line);\n\
+         }\n\
+         /* What comes after some work, also if an error leaves that. */\n\
+         typedef struct { krait_unit (*run)(void*); void* env; } krait_last;\n\
+         #ifdef KRAIT_UNWINDS\n\
+         static void krait_task_undo(void (*run)(void*, void*), void* of, void* with);\n\
+         static void krait_last_run(void* run, void* env) { ((krait_unit (*)(void*))run)(env); }\n\
+         static void krait_last_undo(krait_last* last) { if (last->run) krait_task_undo(krait_last_run, (void*)last->run, last->env); }\n\
+         #endif\n\
+         static krait_unit krait_finally(krait_unit (*work)(void*), void* env, krait_unit (*cleanup)(void*), void* with) {\n\
+         \x20   krait_last last KRAIT_OWNER(krait_last_undo) = { cleanup, with };\n\
+         \x20   work(env);\n\
+         \x20   last.run = NULL;\n\
+         \x20   return cleanup(with);\n\
+         }\n\
          __attribute__((noreturn)) static void krait_no_memory(void) {\n\
          #ifdef KRAIT_LIBRARY\n\
          \x20   if (krait_catch) {\n\
@@ -1200,9 +1258,10 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
     if opts.parallel {
         s.push_str(
             "#define KRAIT_MAX_THREADS 64\n\
-             static int64_t krait_thread_count(void) {\n\
+             static int64_t krait_threads(bool sure) {\n\
              \x20   static _Thread_local int64_t cached = 0;\n\
-             \x20   if (KRAIT_ALONE) return 1;\n\
+             \x20   (void)sure;\n\
+             \x20   if (KRAIT_ALONE(sure)) return 1;\n\
              \x20   if (cached > 0) return cached;\n\
              \x20   int64_t n = 1;\n\
              \x20   const char* e = getenv(\"KRAIT_THREADS\");\n\
@@ -1211,7 +1270,8 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
              \x20   if (n > KRAIT_MAX_THREADS) n = KRAIT_MAX_THREADS;\n\
              \x20   cached = n;\n\
              \x20   return n;\n\
-             }\n\n",
+             }\n\
+             static int64_t krait_thread_count(void) { return krait_threads(false); }\n\n",
         );
     }
     s.push_str(
@@ -1575,6 +1635,15 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   return (int)n;\n\
          }\n\
          static krait_string krait_string_from_f64(double x, int decimals) { char buf[512]; int k = krait_f64_text(buf, sizeof buf, x, decimals); return krait_string_from(buf, k); }\n\
+         #ifdef KRAIT_UNWINDS\n\
+         __attribute__((noreturn, noinline, cold)) static void krait_no_format(krait_string out, krait_string* args, int64_t n, const char* msg, const char* fn, int line) {\n\
+         \x20   krait_string_drop(out);\n\
+         \x20   for (int64_t i = 0; i < n; i++) krait_string_drop(args[i]);\n\
+         \x20   krait_fail(\"type\", fn, msg, line);\n\
+         }\n\
+         #else\n\
+         #define krait_no_format(out, args, n, msg, fn, line) krait_fail(\"type\", fn, msg, line)\n\
+         #endif\n\
          static krait_string krait_format(krait_str tmpl, krait_string* args, int64_t n, const char* fn, int line) {\n\
          \x20   int64_t room = tmpl.len, ai = 0, from = 0;\n\
          \x20   for (int64_t i = 0; i < n; i++) room += args[i].len;\n\
@@ -1587,11 +1656,11 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20       out = krait_string_push(out, tmpl.ptr + from, i + twice - from);\n\
          \x20       from = ++i + 1;\n\
          \x20       if (twice) continue;\n\
-         \x20       if (ai >= n) krait_fail(\"type\", fn, \"format: not enough arguments\", line);\n\
+         \x20       if (ai >= n) krait_no_format(out, args, 0, \"format: not enough arguments\", fn, line);\n\
          \x20       out = krait_string_push(out, args[ai].ptr, args[ai].len);\n\
          \x20       krait_string_drop(args[ai++]);\n\
          \x20   }\n\
-         \x20   if (ai != n) krait_fail(\"type\", fn, \"format: too many arguments\", line);\n\
+         \x20   if (ai != n) krait_no_format(out, args + ai, n - ai, \"format: too many arguments\", fn, line);\n\
          \x20   return krait_string_push(out, tmpl.ptr + from, tmpl.len - from);\n\
          }\n\
          static krait_str krait_ptr_read_str(void* p) {\n\
@@ -2577,7 +2646,7 @@ fn is_effectful_builtin(name: &str) -> bool {
         name,
         "print" | "println" | "file_read" | "file_write" | "read_line" | "arg" | "arg_count" | "env" | "stdin_read_all"
             | "file_exists" | "file_size" | "is_file" | "is_dir" | "remove_file" | "create_dir" | "list_dir" | "file_append"
-            | "exec" | "exec_status" | "spawn" | "join" | "task_start" | "task_attempt"
+            | "exec" | "exec_status" | "spawn" | "join" | "task_start" | "task_attempt" | "task_finally"
     )
 }
 
@@ -3057,11 +3126,7 @@ impl<'a> CGen<'a> {
         }
 
         let ret_c = self.reg.ctype(&f.ret);
-        let mut params = Vec::new();
-        for (pname, pty) in &f.params {
-            let ct = self.reg.ctype(pty);
-            params.push(format!("{} v_{}", ct, pname));
-        }
+        let (mut params, entry) = self.parameters(&f.params)?;
         let params_str = params.join(", ");
         let memo = self.memoizable(f);
         let mut impl_name = if memo { format!("{}_impl", self.fn_c(&f.name)) } else { self.fn_c(&f.name) };
@@ -3083,7 +3148,7 @@ impl<'a> CGen<'a> {
             body.push_str(&self.memo_wrapper(f, &ret_c, &params_str));
         }
         let head = body.len();
-        body.push_str(&format!("static {} {}({}) {{\n", ret_c, impl_name, params_str));
+        body.push_str(&format!("static {} {}({}) {{\n{}", ret_c, impl_name, params_str, entry));
         if self.forking {
             body.push_str(&self.fork_guard(f));
         }
@@ -3193,8 +3258,8 @@ impl<'a> CGen<'a> {
             return Ok(value);
         }
         let mut code = String::from("({ ");
-        for (ct, name, init) in &frame.decls {
-            let _ = write!(code, "{} {} = {}; ", ct, name, init);
+        for t in &frame.decls {
+            let _ = write!(code, "{} ", t.declared());
         }
         let _ = write!(code, "{} __r = {}; ", self.reg.ctype(ty), value);
         for end in frame.drops.iter().rev() {
@@ -3270,8 +3335,8 @@ impl<'a> CGen<'a> {
         self.takes = takes;
         let frame = self.hoist_stack.pop().unwrap();
         result?;
-        for (ct, name, init) in &frame.decls {
-            let _ = writeln!(out, "            {} {} = {};", ct, name, init);
+        for t in &frame.decls {
+            let _ = writeln!(out, "            {}", t.declared());
         }
         out.push_str(&body);
         for drop in frame.drops.iter().rev() {
@@ -3318,10 +3383,11 @@ impl<'a> CGen<'a> {
                                 }
                                 self.tmp_counter += 1;
                                 let hidden = format!("__dyn_{}", self.tmp_counter);
+                                let owner = self.owner(inner)?;
                                 let _ = writeln!(
                                     out,
-                                    "        {} v_{} = ({}){{ .tag = {}, .u.f{} = {} }};",
-                                    dyn_ct, hidden, dyn_ct, idx, idx, val
+                                    "        {} v_{}{} = ({}){{ .tag = {}, .u.f{} = {} }};",
+                                    dyn_ct, hidden, owner, dyn_ct, idx, idx, val
                                 );
                                 let ref_ct = self.reg.ctype(&final_ty);
                                 let _ = writeln!(out, "        {} v_{} = &v_{};", ref_ct, name, hidden);
@@ -3364,7 +3430,8 @@ impl<'a> CGen<'a> {
                         code
                     };
                     self.hide(name, out);
-                    let _ = writeln!(out, "        {} v_{} = {};", ct, name, code);
+                    let owner = if self.unwinds && !loop_end(name, &final_ty).is_empty() { " KRAIT_OWNER(krait_js_loop_undo)".to_string() } else { self.owner(&final_ty)? };
+                    let _ = writeln!(out, "        {} v_{}{} = {};", ct, name, owner, code);
                     self.declare_local(name, final_ty);
                 }
             }
@@ -3392,15 +3459,16 @@ impl<'a> CGen<'a> {
                     let given = std::mem::replace(&mut self.given, outer);
                     let place = self.lvalue(target)?;
                     let drop = self.drop_fn(&tt)?.unwrap();
+                    let own = self.handed(&tt, &format!("__own_{}", n));
                     let _ = writeln!(out, "        {{");
-                    let _ = writeln!(out, "            {} __own_{} = {};", ct, n, rhs);
+                    let _ = writeln!(out, "            {} __own_{}{} = {};", ct, n, self.owner(&tt)?, rhs);
                     let _ = writeln!(out, "            {}* __ownp_{} = &({});", ct, n, place);
                     // Nothing is left of what the call was given: `s = f(s)`.
                     let gone = matches!(&value.kind, ExprKind::Call(_, args) if args.iter().any(|a| given.contains(&(a as *const Expr as usize)) && crate::check::expr_source(a) == crate::check::expr_source(target)));
                     if !gone {
                         let _ = writeln!(out, "            {}(__ownp_{});", drop, n);
                     }
-                    let _ = writeln!(out, "            *__ownp_{} = __own_{};", n, n);
+                    let _ = writeln!(out, "            *__ownp_{} = {};", n, own);
                     let _ = writeln!(out, "        }}");
                 } else {
                     let vt = self.type_of(value);
@@ -3432,7 +3500,7 @@ impl<'a> CGen<'a> {
                     _ => None,
                 };
                 let code = match (v, self.gone.clone()) {
-                    (_, Some(n)) => format!("v_{}", n),
+                    (_, Some(n)) => self.handed(&ret, &format!("v_{}", n)),
                     (Some(e), None) => self.owned_expr(e, &ret)?,
                     (None, None) => "0".to_string(),
                 };
@@ -3450,7 +3518,8 @@ impl<'a> CGen<'a> {
                     // Without a variable C compilers write a struct to where the caller wants it.
                     let _ = writeln!(out, "        return {};", code);
                 } else {
-                    let _ = writeln!(out, "        {{\n            {} __kresult = {};\n{}            return __kresult;\n        }}", ct, code, rest);
+                    let (owner, result) = (self.owner(&ret)?, self.handed(&ret, "__kresult"));
+                    let _ = writeln!(out, "        {{\n            {} __kresult{} = {};\n{}            return {};\n        }}", ct, owner, code, rest, result);
                 }
             }
             StmtKind::If { cond, then_block, else_block } => {
@@ -3489,8 +3558,8 @@ impl<'a> CGen<'a> {
                         // of it, and there may be nothing left to give back.
                         let unnamed = scrut.strip_prefix("__t_").is_some_and(|n| n.bytes().all(|c| c.is_ascii_digit()));
                         if unnamed && self.takes_all(&enum_name, &variants, arms) {
-                            if let (Some(drop), Some(f)) = (self.drop_fn(&st)?, self.hoist_stack.last_mut()) {
-                                f.drops.retain(|d| *d != format!("{}(&{});", drop, scrut));
+                            if let (Some(drop), Some(f)) = (self.drop_of(&st, &scrut)?, self.hoist_stack.last_mut()) {
+                                f.drops.retain(|d| *d != drop);
                             }
                         }
                         let _ = writeln!(out, "        {} {} = {};", ct, tmp, scrut);
@@ -3527,14 +3596,15 @@ impl<'a> CGen<'a> {
                                             let pt = payload.get(j).cloned().unwrap_or(Type::Never);
                                             let pct = self.reg.ctype(&pt);
                                             let field = self.payload_at(&format!("({})", tmp), &enum_name, variant, j, &pt);
+                                            let owner = self.owner(&pt)?;
                                             self.hide(b, out);
                                             match self.clone_fn(&pt)? {
                                                 Some(_) if unnamed && !self.is_boxed(&enum_name, variant, j) => {
                                                     let from = format!("({}).u.{}.f{}", scrut, mangle(variant), j);
-                                                    let _ = writeln!(out, "            {} v_{} = {}; {} = ({}){{0}};", pct, b, from, from, pct);
+                                                    let _ = writeln!(out, "            {} v_{}{} = {}; {} = ({}){{0}};", pct, b, owner, from, from, pct);
                                                 }
                                                 Some(cl) => {
-                                                    let _ = writeln!(out, "            {} v_{} = {}({});", pct, b, cl, field);
+                                                    let _ = writeln!(out, "            {} v_{}{} = {}({});", pct, b, owner, cl, field);
                                                 }
                                                 None => {
                                                     let _ = writeln!(out, "            {} v_{} = {};", pct, b, field);
@@ -4007,6 +4077,107 @@ impl<'a> CGen<'a> {
         }
     }
 
+    /// Whether evaluating `e` can stop with an error. In doubt it can.
+    fn may_stop(&self, e: &Expr) -> bool {
+        let key = e as *const Expr as usize;
+        let here = match &e.kind {
+            ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) | ExprKind::Closure(_) => return false,
+            ExprKind::Field(..) | ExprKind::Borrow(..) | ExprKind::TupleLit(_) | ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat(..) | ExprKind::StructLit(..) | ExprKind::Unary(UnOp::Not, _) => false,
+            ExprKind::Unary(UnOp::Neg, x) => !matches!(x.kind, ExprKind::Int(_)) && !self.type_of(x).is_float(),
+            ExprKind::Binary(op, l, r) => {
+                matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Shl | BinOp::Shr)
+                    && !self.checked.proved_arith.contains(&key)
+                    && !(self.type_of(l).is_float() || self.type_of(r).is_float())
+            }
+            ExprKind::Check(..) => !self.checked.proved_arith.contains(&key),
+            ExprKind::Index(..) => !self.checked.proved_bounds.contains(&key),
+            ExprKind::Cast(x, t) => matches!(t, Type::Foreign(_)) || matches!(self.type_of(x), Type::Foreign(_)),
+            ExprKind::Call(name, _) if self.variants.contains_key(name) => false,
+            ExprKind::Call(name, args) => {
+                self.checked.fns.contains_key(name)
+                    || self.local_ty(name).is_some()
+                    || !match name.as_str() {
+                        "str_from" | "str_new" | "str_push" | "str_concat" | "str_trim" | "str_upper" | "str_lower" | "str_len" | "str_find" | "str_contains" | "str_eq" | "str_bytes" => true,
+                        "len" | "buffer_len" | "buffer_empty" | "int_to_str" | "float_shortest" | "hash" | "clock_ms" | "monotonic_ms" | "arg_count" | "env" => true,
+                        "sqrt" | "floor" | "sin" | "cos" | "pow" | "min" | "max" => true,
+                        "float_to_str" => args.len() == 1,
+                        "buffer_get" | "buffer_filled" => self.checked.proved_bounds.contains(&key),
+                        _ => false,
+                    }
+            }
+            _ => true,
+        };
+        here || e.children().into_iter().any(|x| self.may_stop(x))
+    }
+
+    /// The same for the statements of `b`.
+    fn block_may_stop(&self, b: &Block) -> bool {
+        let mut stops = false;
+        crate::range::for_each_stmt(b, &mut |s| stops |= crate::range::stmt_exprs(s).iter().any(|e| self.may_stop(e)));
+        stops
+    }
+
+    /// What a part of `e` owns belongs to nobody while it is on its way into the whole. So no
+    /// other part may stop with an error then: those that can come first and get a name, as
+    /// does what is owned before one of them.
+    fn hold(&mut self, e: &Expr, parts: &[&Expr]) {
+        if !self.unwinds || !self.hoist_enabled || self.hoist_stack.is_empty() {
+            return;
+        }
+        // What a function takes of them; a literal takes all.
+        let params = match &e.kind {
+            ExprKind::Call(name, _) => match self.local_ty(name) {
+                Some(Type::Fn(params, _)) => Some(params),
+                _ => self.checked.fns.get(name).map(|f| f.params.clone()),
+            },
+            ExprKind::CallValue(f, _) => match self.type_of(f) {
+                Type::Fn(params, _) => Some(std::iter::once(Type::Unit).chain(params).collect()),
+                _ => None,
+            },
+            ExprKind::MethodCall(base, name, _) => {
+                let of = if let Type::Named(n) = self.type_of(base) { n } else { "String".to_string() };
+                self.checked.fns.get(&format!("{of}::{name}")).map(|f| f.params.clone())
+            }
+            _ => None,
+        };
+        let taken = |i: usize| match params.as_ref().and_then(|p| p.get(i)) {
+            // A temporary goes to a wrapper that lends it.
+            Some(Type::Ref(..)) if i > 0 || !matches!(e.kind, ExprKind::MethodCall(..)) => false,
+            Some(Type::Ref(..)) => self.owns(&self.type_of(parts[i])) && !self.is_place_read(parts[i]),
+            Some(t) => self.owns(t),
+            None => self.owns(&self.type_of(parts[i])),
+        };
+        let stops: Vec<bool> = parts.iter().map(|p| self.may_stop(p)).collect();
+        let (checked, stopping) = (self.checks_length(e), stops.iter().filter(|s| **s).count());
+        if !(0..parts.len()).any(|i| (checked || stopping > stops[i] as usize) && taken(i)) {
+            return;
+        }
+        let last = if checked { parts.len() } else { stops.iter().rposition(|s| *s).unwrap_or(0) };
+        for (i, part) in parts.iter().enumerate() {
+            if stops[i] {
+                self.keep(part);
+            }
+            if i < last {
+                self.held.insert(*part as *const Expr as usize);
+            }
+        }
+    }
+
+    /// Whether `e` makes a buffer whose length is looked at once all parts are there.
+    fn checks_length(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Call(name, _) if name == "buffer_filled" => !self.checked.proved_bounds.contains(&(e as *const Expr as usize)),
+            ExprKind::Call(name, _) => name == "buffer_grow",
+            _ => false,
+        }
+    }
+
+    /// C for the length `n` of a new buffer of `e`, looked at.
+    fn room(&mut self, e: &Expr, n: String) -> Result<String, String> {
+        let code = format!("krait_room({}, \"{}\", {})", n, self.cur_fn, e.span.code());
+        if self.unwinds && !self.hoist_stack.is_empty() { self.hoist_named(&Type::I64, code) } else { Ok(code) }
+    }
+
     fn order_parts(&mut self, e: &'a Expr) {
         self.mark_lent_copies(e);
         match &e.kind {
@@ -4018,18 +4189,26 @@ impl<'a> CGen<'a> {
                 let decl = self.checked.structs.get(name).cloned().unwrap_or_default();
                 let parts: Vec<&Expr> =
                     decl.iter().filter_map(|(f, _)| fields.iter().find(|(k, _)| k == f).map(|(_, x)| x)).collect();
+                self.hold(e, &parts);
                 self.order(&parts);
             }
             // The place is read last.
             ExprKind::Index(base, _) if root_var(base).is_some() => self.order(&place_indexes(e)),
             ExprKind::Call(name, args) => {
                 let parts: Vec<&Expr> = args.iter().collect();
+                self.hold(e, &parts);
                 self.order(&parts);
                 if matches!(name.as_str(), "print" | "println") {
                     self.keep_all(&parts);
                 }
             }
-            _ => self.order(&e.children()),
+            kind => {
+                let parts = e.children();
+                if matches!(kind, ExprKind::TupleLit(_) | ExprKind::ArrayLit(_) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) {
+                    self.hold(e, &parts);
+                }
+                self.order(&parts);
+            }
         }
     }
 
@@ -4083,9 +4262,9 @@ impl<'a> CGen<'a> {
         let mut code = self.expr_code(e, expected)?;
         if self.copy_back.len() > returned {
             let back = self.copy_back.split_off(returned).join(" ");
-            let ct = self.type_of(e);
-            let ct = self.reg.ctype(&ct);
-            code = format!("({{ {} __r = {}; {} __r; }})", ct, code, back);
+            let t = self.type_of(e);
+            let ct = self.reg.ctype(&t);
+            code = format!("({{ {} __r{} = {}; {} {}; }})", ct, self.owner(&t)?, code, back, self.handed(&t, "__r"));
         }
         // This expression has taken what its parts left.
         if let Some(f) = self.hoist_stack.last_mut() {
@@ -4105,6 +4284,7 @@ impl<'a> CGen<'a> {
         let slot = format!("__v_{}", self.tmp_counter);
         let ct = self.reg.ctype(&ty);
         let zero = self.zero_value(&ty);
+        let (owner, value) = (self.owner(&ty)?, self.handed(&ty, &slot));
         self.value_slots.push((slot.clone(), ty));
         let failure = self.failure.take();
         let mut code = String::new();
@@ -4112,7 +4292,7 @@ impl<'a> CGen<'a> {
         self.failure = failure;
         self.value_slots.pop();
         done?;
-        Ok(format!("({{ {} {} = {};\n{}        {}; }})", ct, slot, zero, code, slot))
+        Ok(format!("({{ {} {}{} = {};\n{}        {}; }})", ct, slot, owner, zero, code, value))
     }
 
     fn expr_code(&mut self, e: &'a Expr, expected: Option<&Type>) -> Result<String, String> {
@@ -4188,7 +4368,8 @@ impl<'a> CGen<'a> {
             ExprKind::Closure(cl) => self.closure_expr(cl, false)?,
             ExprKind::CallValue(callee, args) => {
                 let ft = self.type_of(callee);
-                let callee_c = self.expr(callee, Some(&ft))?;
+                // The call only borrows it: in `pick(true)(4)` somebody has to give it back.
+                let callee_c = self.borrowed_expr(callee, Some(&ft))?;
                 self.indirect_call(callee_c, &ft, args, e.span)?
             }
             ExprKind::MethodCall(base, method, args) => {
@@ -4228,23 +4409,24 @@ impl<'a> CGen<'a> {
                             // by-value wrapper that evaluates it exactly once.
                             let helper = format!("krait_tmp_{}", mangle(&fn_name));
                             if self.emitted_call_helpers.insert(helper.clone()) {
-                                let mut wparams = vec![format!("{} recv", self.reg.ctype(&bt))];
+                                let (recv, entry) = self.parameter(&bt, "recv")?;
+                                let mut wparams = vec![recv];
                                 let mut wargs = vec!["&recv".to_string()];
                                 for (i, t) in sig.params.iter().enumerate().skip(1) {
                                     wparams.push(format!("{} a{}", self.reg.ctype(t), i));
                                     wargs.push(format!("a{}", i));
                                 }
                                 let ret_c = self.reg.ctype(&sig.ret);
-                                let mut code = format!("static {} {}({}) {{\n", ret_c, helper, wparams.join(", "));
-                                code.push_str(&format!("    {} __r = {}{});\n", ret_c, self.callee_alone(&fn_name), wargs.join(", ")));
+                                let mut code = format!("static {} {}({}) {{\n{}", ret_c, helper, wparams.join(", "), entry);
+                                code.push_str(&format!("    {} __r{} = {}{});\n", ret_c, self.owner(&sig.ret)?, self.callee_alone(&fn_name), wargs.join(", ")));
                                 // The wrapper owns `recv` (a temporary), so it drops it.
-                                if let Some(d) = self.drop_fn(&bt)? {
-                                    code.push_str(&format!("    {}(&recv);\n", d));
+                                if let Some(d) = self.drop_of(&bt, "recv")? {
+                                    code.push_str(&format!("    {}\n", d));
                                 }
-                                code.push_str("    return __r;\n}\n");
+                                code.push_str(&format!("    return {};\n}}\n", self.handed(&sig.ret, "__r")));
                                 self.closures.push_str(&code);
                             }
-                            let receiver = self.expr(base, Some(&bt))?;
+                            let receiver = self.owned_expr(base, &bt)?;
                             // The wrapper takes the receiver first.
                             let mut call_parts = vec![receiver];
                             call_parts.extend(parts.clone());
@@ -4721,7 +4903,7 @@ impl<'a> CGen<'a> {
                 }
                 let seed = self.owned_expr(&args[1], &elem)?;
                 let m = self.buffer_helpers(&elem);
-                let n = if inside { self.elided(e as *const Expr as usize, "bounds", n) } else { format!("krait_room({}, \"{}\", {})", n, self.cur_fn, span.code()) };
+                let n = if inside { self.elided(e as *const Expr as usize, "bounds", n) } else { self.room(e, n)? };
                 Ok(format!("krait_buf_filled_{}({}, {})", m, n, seed))
             }
             "buffer_grow" => {
@@ -4730,12 +4912,11 @@ impl<'a> CGen<'a> {
                 let m = self.buffer_helpers(&elem);
                 let b = self.owned_expr(&args[0], &bt)?;
                 let n = self.expr(&args[1], Some(&Type::I64))?;
-                let n = format!("krait_room({}, \"{}\", {})", n, self.cur_fn, span.code());
                 if self.checked.vacant.contains_key(&(e as *const Expr as usize)) {
-                    return Ok(format!("krait_buf_grown_{}({}, {})", m, b, n));
+                    return Ok(format!("krait_buf_grown_{}({}, {})", m, b, self.room(e, n)?));
                 }
                 let x = self.owned_expr(&args[2], &elem)?;
-                Ok(format!("krait_buf_grown_with_{}({}, {}, {})", m, b, n, x))
+                Ok(format!("krait_buf_grown_with_{}({}, {}, {})", m, b, self.room(e, n)?, x))
             }
             "buffer_len" => {
                 let bt = self.type_of(&args[0]);
@@ -4811,6 +4992,13 @@ impl<'a> CGen<'a> {
                 let ct = self.reg.ctype(&ft);
                 Ok(format!("({{ {ct} __f = {work}; krait_task_attempt(__f.f, __f.env, __f.drop); }})"))
             }
+            "task_finally" => {
+                let ft = Type::Fn(Vec::new(), Box::new(Type::Unit));
+                let work = self.borrowed_expr(&args[0], Some(&ft))?;
+                let cleanup = self.borrowed_expr(&args[1], Some(&ft))?;
+                let ct = self.reg.ctype(&ft);
+                Ok(format!("({{ {ct} __w = {work}, __c = {cleanup}; krait_finally(__w.f, __w.env, __c.f, __c.env); }})"))
+            }
             "null_ptr" => Ok("((void*)0)".to_string()),
             "buffer_ptr" => {
                 let code = match &args[0].kind {
@@ -4861,7 +5049,7 @@ impl<'a> CGen<'a> {
                 if frame.decls.is_empty() {
                     return Ok(format!("(({}) || ({}, 0))", c, fail));
                 }
-                let first: String = frame.decls.iter().map(|(ct, name, init)| format!("{} {} = {}; ", ct, name, init)).collect();
+                let first: String = frame.decls.iter().map(|t| t.declared() + " ").collect();
                 Ok(format!("(({}) || ({{ {}{}; 0; }}))", c, first, fail))
             }
             "process_id" => Ok("((int64_t)getpid())".to_string()),
@@ -5245,7 +5433,9 @@ impl<'a> CGen<'a> {
             None => code.push_str("    b->data[i] = v;\n}\n"),
         }
         let _ = writeln!(code, "static inline void krait_buf_set_{}({}* b, int64_t i, {} v, const char* fn, int line) {{", m, bt, ec);
-        code.push_str("    if (!krait_in(i, b->len)) krait_outside(\"index %lld out of bounds for buffer of length %lld\", i, b->len, fn, line);\n");
+        // Nobody else would give `v` back.
+        let undo = drop.as_ref().filter(|_| self.unwinds).map_or(String::new(), |d| format!("{ec} x = v; {d}(&x); "));
+        let _ = writeln!(code, "    if (!krait_in(i, b->len)) {{ {undo}krait_outside(\"index %lld out of bounds for buffer of length %lld\", i, b->len, fn, line); }}");
         let _ = writeln!(code, "    krait_buf_write_{}(b, i, v);\n}}", m);
         self.closures.push_str(&code);
         m
@@ -5430,7 +5620,8 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
         let wrap = format!("{}_v", helper);
         if self.emitted_vcalls.insert(wrap.clone()) {
             let ret_c = self.reg.ctype(&sig.ret);
-            let mut wparams = vec![format!("{} self", dyn_c)];
+            let (own, entry) = self.parameter(bt, "self")?;
+            let mut wparams = vec![own];
             for (i, t) in sig.params.iter().enumerate() {
                 wparams.push(format!("{} a{}", self.reg.ctype(t), i));
             }
@@ -5440,15 +5631,15 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
             } else {
                 format!(", {}", arg_names.join(", "))
             };
-            let mut code = format!("static {} {}({}) {{\n", ret_c, wrap, wparams.join(", "));
-            let _ = writeln!(code, "    {} __r = {}(&self{});", ret_c, helper, extra);
-            if let Some(d) = self.drop_fn(bt)? {
-                let _ = writeln!(code, "    {}(&self);", d);
+            let mut code = format!("static {} {}({}) {{\n{}", ret_c, wrap, wparams.join(", "), entry);
+            let _ = writeln!(code, "    {} __r{} = {}(&self{});", ret_c, self.owner(&sig.ret)?, helper, extra);
+            if let Some(d) = self.drop_of(bt, "self")? {
+                let _ = writeln!(code, "    {}", d);
             }
-            code.push_str("    return __r;\n}\n");
+            let _ = writeln!(code, "    return {};\n}}", self.handed(&sig.ret, "__r"));
             self.closures.push_str(&code);
         }
-        let receiver = self.expr(base, Some(bt))?;
+        let receiver = self.owned_expr(base, bt)?;
         let mut tail = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let pt = sig.params.get(i).cloned().unwrap_or(Type::Never);
@@ -5551,7 +5742,12 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
     /// The address of a place, for the duration of a call.
     fn lend(&mut self, place: &'a Expr, mutable: bool) -> Result<String, String> {
         if !self.lent_copies.contains(&(place as *const Expr as usize)) {
-            return Ok(format!("(&{})", self.lvalue(place)?));
+            let code = format!("(&{})", self.lvalue(place)?);
+            if self.unwinds && self.spilled(place) && self.may_stop(place) {
+                // Its index is looked at before anything is on its way: see `hold`.
+                return self.hoist_named(&Type::Ref(Box::new(self.type_of(place)), mutable), code);
+            }
+            return Ok(code);
         }
         if mutable {
             self.fix_indexes(place)?;
@@ -5754,6 +5950,9 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         {undo}krait_free(b);
         krait_fail("unsupported", "spawn", "cannot start thread", 0);
     }}
+#ifdef KRAIT_UNWINDS
+    if (lends) krait_task_lend_thread(th);
+#endif
     return (krait_thread)(uintptr_t)th;
 }}
 "#
@@ -5761,7 +5960,7 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             code.push_str("static void krait_thread_join(krait_thread t) {\n");
             code.push_str("#ifdef KRAIT_LIBRARY\n    if (t & 1) { krait_spawned_join((krait_spawned*)(t - 1)); return; }\n#endif\n");
             code.push_str("    pthread_t th = (pthread_t)t;\n");
-            code.push_str("    KRAIT_WAITS();\n    pthread_join(th, NULL);\n}\n");
+            code.push_str("    KRAIT_WAITS();\n    pthread_join(th, NULL);\n#ifdef KRAIT_UNWINDS\n    krait_task_thread_back(th);\n#endif\n}\n");
             self.closures.push_str(&code);
         }
         Ok(name)
@@ -6048,14 +6247,14 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
 
         // The closure function itself.
         let ret_c = self.reg.ctype(&cl.ret);
-        let params_c: Vec<String> =
-            cl.params.iter().map(|(n, t)| format!("{} v_{}", self.reg.ctype(t), n)).collect();
+        let (params_c, entry) = self.parameters(&cl.params)?;
         let mut sig = format!("static {} krait_clo_{}(void* env_", ret_c, id);
         for p in &params_c {
             sig.push_str(", ");
             sig.push_str(p);
         }
         sig.push_str(") {\n");
+        sig.push_str(&entry);
 
         let saved_locals = std::mem::replace(&mut self.locals, vec![Vec::new()]);
         let saved_hidden = std::mem::take(&mut self.hidden);
@@ -6080,46 +6279,23 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
         let mut body = sig;
         let _ = writeln!(body, "    {}* env = ({}*)env_;", env_name, env_name);
         for (n, t) in &caps {
-            let ct = self.reg.ctype(t);
+            let (ct, owner) = (self.reg.ctype(t), self.owner(t)?);
             // The local must own its own reference: the drop at return decrements it.
             match self.clone_fn(t)? {
                 Some(_) if thread => {
-                    let _ = writeln!(body, "    {ct} v_{n} = env->c_{n}; memset(&env->c_{n}, 0, sizeof env->c_{n});");
+                    let _ = writeln!(body, "    {ct} v_{n}{owner} = env->c_{n}; memset(&env->c_{n}, 0, sizeof env->c_{n});");
                 }
                 Some(cl) => {
-                    let _ = writeln!(body, "    {} v_{} = {}(env->c_{});", ct, n, cl, n);
+                    let _ = writeln!(body, "    {} v_{}{} = {}(env->c_{});", ct, n, owner, cl, n);
                 }
                 None => {
                     let _ = writeln!(body, "    {} v_{} = env->c_{};", ct, n, n);
                 }
             }
         }
-        // A failing attempt discards the closure's stack. Register its capture slots while
-        // those slots own values. A memory-only drop can run here, before that stack goes.
-        if self.has_tasks && !thread {
-            for (n, t) in &caps {
-                let calls_out = |t: &Type| matches!(t, Type::Foreign(_) | Type::Fn(..) | Type::Dyn(_) | Type::Thread)
-                    || matches!(t, Type::Named(name) if self.checked.opaque.contains_key(name));
-                let callback = matches!(t, Type::Fn(..));
-                if !callback && crate::check::type_contains(t, &self.checked.structs, &self.checked.enums, &calls_out) { continue; }
-                let Some(drop) = self.drop_fn(t)? else { continue };
-                let release = format!("krait_release_capture_{}", mangle(&t.to_string()));
-                if self.emitted_call_helpers.insert(release.clone()) {
-                    let cleanup = if callback {
-                        format!("krait_task_unshare_callback((({}*)slot)->env)", self.reg.ctype(t))
-                    } else { format!("{drop}(slot)") };
-                    // A closure inside of this one comes before it in C, and may need the same.
-                    writeln!(self.protos, "static void {release}(void* slot);").unwrap();
-                    writeln!(pre, "static void {release}(void* slot) {{ {cleanup}; }}").unwrap();
-                }
-                writeln!(body, "    krait_capture guard_{n}; krait_task_guard_capture(&guard_{n}, &v_{n}, {release});").unwrap();
-                self.finalizers[0].push(format!("krait_task_unguard_capture(&guard_{n});"));
-            }
-        }
         let gen = self.block_into(&cl.body, &mut body);
         // Fall-through epilogue (unit closures may reach the end).
         if cl.ret == Type::Unit {
-            for fin in self.finalizers[0].iter().rev() { writeln!(body, "    {fin}").unwrap(); }
             let scope = self.locals.first().cloned().unwrap_or_default();
             self.emit_drops(&mut body, "    ", &scope)?;
             body.push_str("    return 0;\n");
@@ -6611,24 +6787,25 @@ impl<'a> CGen<'a> {
         let loop_id = self.tmp_counter;
         self.loop_stack.push((self.locals.len(), self.hoist_stack.len(), loop_id));
         let result = (|| -> Result<(), String> {
+            // A `goto` must not jump over the declaration of a variable that has a cleanup.
             if frame.decls.is_empty() {
-                let _ = writeln!(out, "        while ({}) {{", c);
+                let _ = writeln!(out, "        while ({}) {{ {{", c);
                 self.block_into_inline(body, out)?;
-                let _ = writeln!(out, "            __krait_continue_{}: ;", loop_id);
+                let _ = writeln!(out, "            }} __krait_continue_{}: ;", loop_id);
                 out.push_str("        }\n");
                 return Ok(());
             }
             out.push_str("        while (1) {\n");
-            for (ct, name, init) in &frame.decls {
-                let _ = writeln!(out, "            {} {} = {};", ct, name, init);
+            for t in &frame.decls {
+                let _ = writeln!(out, "            {}", t.declared());
             }
             let _ = writeln!(out, "            bool __c = {};", c);
             for end in frame.drops.iter().rev() {
                 let _ = writeln!(out, "            {}", end);
             }
-            out.push_str("            if (!__c) break;\n");
+            out.push_str("            if (!__c) break; {\n");
             self.block_into_inline(body, out)?;
-            let _ = writeln!(out, "            __krait_continue_{}: ;", loop_id);
+            let _ = writeln!(out, "            }} __krait_continue_{}: ;", loop_id);
             out.push_str("        }\n");
             Ok(())
         })();
@@ -7086,7 +7263,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             "            if (__end_{0} > __start_{0} && __span_{0} >= 64 && __span_{0} <= (UINT64_C(1) << 40)) {{\n",
             k
         ));
-        out.push_str(&format!("                __t_{0} = krait_thread_count();\n", k));
+        let _ = writeln!(out, "                __t_{k} = {};", if self.block_may_stop(plan.body) { "krait_thread_count()" } else { "krait_threads(true)" });
         for name in &plan.written {
             // Reads elsewhere in the loop could reach the same storage.
             let Some(Type::Ref(t, _)) = self.local_ty(name) else { continue };
@@ -7680,8 +7857,7 @@ impl<'a> CGen<'a> {
         if last && self.owns(&t) {
             // Its only read, so it moves.
             self.given.insert(e as *const Expr as usize);
-            let ct = self.reg.ctype(&t);
-            code = format!("({{ {ct} __m = {code}; {code} = ({ct}){{0}}; __m; }})");
+            code = moved(&self.reg.ctype(&t), &code);
         } else if self.owns(&t) && self.is_place_read(e) {
             // Clone the source value (if it owns memory) before coercing,
             // so wrapping a concrete value into `dyn Trait` keeps its own ref.
@@ -7692,7 +7868,66 @@ impl<'a> CGen<'a> {
                 code = self.hoist_moved(&t, code)?;
             }
         }
+        if self.held.contains(&(e as *const Expr as usize)) && self.owns(&t) && (last || !self.spilled(e)) && !self.hoist_stack.is_empty() {
+            // `buffer_empty()` alone does not say of what.
+            let of = if matches!(&t, Type::App(_, ts) if ts.contains(&Type::Never)) { expected } else { &t };
+            code = self.hoist_moved(of, code)?;
+        }
         Ok(self.coerce(code, &t, expected))
+    }
+
+    /// What the declaration of a C variable that owns a `t` ends with. An error that the
+    /// program catches leaves the function where it is, without the drops at its ends. The C
+    /// compiler knows what every call would leave, and has that dropped on the way: see
+    /// `krait_task_stop`. So a value that something owns is in such a variable whenever an
+    /// error can come up, and a variable that gave its value away has only zeros.
+    fn owner(&mut self, t: &Type) -> Result<String, String> {
+        if !self.unwinds {
+            return Ok(String::new());
+        }
+        let Some(drop) = self.drop_fn(t)? else { return Ok(String::new()) };
+        let Some(look) = self.quick_look(t) else { return Ok(format!(" KRAIT_OWNER({drop})")) };
+        let name = drop.replacen("krait_drop_", "krait_undo_", 1);
+        if self.emitted_drop.insert(name.clone()) {
+            // Where a function ends as it should the C compiler knows that nothing is left.
+            let ct = self.reg.ctype(t);
+            let _ = writeln!(self.protos, "static inline void {name}({ct}* v) {{ if ({look}) {drop}(v); }}");
+        }
+        Ok(format!(" KRAIT_OWNER({name})"))
+    }
+
+    /// `holds_some`, if it is short.
+    fn quick_look(&self, t: &Type) -> Option<String> {
+        self.holds_some(t, "(*v)").filter(|look| look.len() < 500)
+    }
+
+    /// C for the value in the variable `name`, which somebody else owns from here on.
+    fn handed(&mut self, t: &Type, name: &str) -> String {
+        if self.unwinds && self.owns(t) { moved(&self.reg.ctype(t), name) } else { name.to_string() }
+    }
+
+    /// The statements that drop what the variable `name` has.
+    fn drop_of(&mut self, t: &Type, name: &str) -> Result<Option<String>, String> {
+        let Some(drop) = self.drop_fn(t)? else { return Ok(None) };
+        Ok(Some(format!("{drop}(&{name});{}", self.emptied(t, name, false))))
+    }
+
+    /// After a drop of the variable `name`, or instead of it at the `end` of the program: says
+    /// that nothing is left in it.
+    fn emptied(&mut self, t: &Type, name: &str, end: bool) -> String {
+        if self.unwinds && (end || self.quick_look(t).is_some()) { format!(" {name} = ({}){{0}};", self.reg.ctype(t)) } else { String::new() }
+    }
+
+    /// A parameter as C has it, and what the function begins with: C knows no cleanup for
+    /// parameters.
+    fn parameter(&mut self, t: &Type, name: &str) -> Result<(String, String), String> {
+        let (ct, owner) = (self.reg.ctype(t), self.owner(t)?);
+        Ok(if owner.is_empty() { (format!("{ct} {name}"), String::new()) } else { (format!("{ct} given_{name}"), format!("    {ct} {name}{owner} = given_{name};\n")) })
+    }
+
+    fn parameters(&mut self, params: &[(String, Type)]) -> Result<(Vec<String>, String), String> {
+        let all = params.iter().map(|(n, t)| self.parameter(t, &format!("v_{n}"))).collect::<Result<Vec<_>, _>>()?;
+        Ok((all.iter().map(|(param, _)| param.clone()).collect(), all.into_iter().map(|(_, entry)| entry).collect()))
     }
 
     /// Like `hoist`, for a value the surrounding expression is going to take.
@@ -7703,7 +7938,7 @@ impl<'a> CGen<'a> {
                 f.pending.extend(f.drops.pop());
             }
         }
-        Ok(name)
+        Ok(self.handed(t, &name))
     }
 
     /// Binds an owning expression to a hidden temporary of the current
@@ -7721,17 +7956,11 @@ impl<'a> CGen<'a> {
         }
         self.tmp_counter += 1;
         let name = format!("__t_{}", self.tmp_counter);
-        let ct = self.reg.ctype(t);
-        let drop = match self.drop_fn(t)? {
-            Some(d) => format!("{}(&{});", d, name),
-            None => String::new(),
-        };
+        let (ctype, owner, drop) = (self.reg.ctype(t), self.owner(t)?, self.drop_of(t, &name)?);
         let frame = self.hoist_stack.last_mut().unwrap();
-        frame.decls.push((ct, name.clone(), init));
+        frame.decls.push(Temporary { ctype, name: name.clone(), owner, init });
         frame.held.push(frame.pending.clone());
-        if !drop.is_empty() {
-            frame.drops.push(drop);
-        }
+        frame.drops.extend(drop);
         Ok(name)
     }
 
@@ -7840,24 +8069,24 @@ impl<'a> CGen<'a> {
     fn emit_drops(&mut self, out: &mut String, indent: &str, scope: &[(String, Type)]) -> Result<(), String> {
         for (name, ty) in scope.iter().rev() {
             if let Some(d) = self.drop_fn(ty)? {
-                let _ = writeln!(out, "{}{}{}", indent, loop_end(name, ty), self.last_drop(ty, format!("{}(&v_{})", d, name)));
+                let _ = writeln!(out, "{}{}{}", indent, loop_end(name, ty), self.last_drop(ty, &d, &format!("v_{}", name)));
             }
         }
         Ok(())
     }
 
-    /// The statement for `drop`, which gives back a value of type `ty`. When the program is
-    /// about to end, that is left out for what only has memory.
-    fn last_drop(&self, ty: &Type, drop: String) -> String {
+    /// The statement that gives back what the variable `name` has, a value of type `ty`, with
+    /// `drop`. When the program is about to end, that is left out for what only has memory.
+    fn last_drop(&mut self, ty: &Type, drop: &str, name: &str) -> String {
         let more = |t: &Type| match t {
             Type::Fn(..) | Type::Dyn(_) | Type::Foreign(_) => true,
             Type::Named(n) => self.checked.opaque.contains_key(n),
             _ => false,
         };
         if self.ending && !crate::check::type_contains(ty, &self.checked.structs, &self.checked.enums, &more) {
-            format!("KRAIT_AT_END({});", drop)
+            format!("KRAIT_AT_END({drop}(&{name}));{}", self.emptied(ty, name, true))
         } else {
-            drop + ";"
+            format!("{drop}(&{name});{}", self.emptied(ty, name, false))
         }
     }
 
@@ -7901,12 +8130,17 @@ impl<'a> CGen<'a> {
                     continue;
                 }
                 if let Some(d) = self.drop_fn(ty)? {
-                    let _ = writeln!(out, "            {}{}", loop_end(name, ty), self.last_drop(ty, format!("{}(&v_{})", d, name)));
+                    let _ = writeln!(out, "            {}{}", loop_end(name, ty), self.last_drop(ty, &d, &format!("v_{}", name)));
                 }
             }
         }
         Ok(())
     }
+}
+
+/// C that takes the value out of `place` and leaves zeros, which own nothing.
+fn moved(ct: &str, place: &str) -> String {
+    format!("({{ {ct} __m = {place}; {place} = ({ct}){{0}}; __m; }})")
 }
 
 /// Whether a value may be large: the threads of a loop get its address, so that the caller,

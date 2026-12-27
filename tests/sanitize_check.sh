@@ -26,12 +26,9 @@ fail=0
 total=0
 for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/native/python_*.kr tests/native/rust_*.kr; do
     n=$(basename "$f" .kr)
-    # heap_free.kr asserts the RSS stays under a limit; sanitizer shadow
+    # heap_free*.kr assert that the RSS stays under a limit; sanitizer shadow
     # memory and redzones make that threshold meaningless.
-    if [ "$n" = "heap_free" ]; then
-        continue
-    fi
-    case "$n" in *javascript*) continue ;; esac
+    case "$n" in heap_free* | *javascript*) continue ;; esac
     has_languages "$n" || continue
     total=$((total + 1))
     if ! "$BIN" build "$f" -o "$OUT_DIR/$n" --cc-flags "$(cc_flags_of "$f")$SAN_FLAGS" >"$OUT_DIR/$n.build.log" 2>&1; then
