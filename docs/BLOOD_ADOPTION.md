@@ -26,8 +26,8 @@ of that review. [Blood implementation study](BLOOD_COMPARISON.md) ·
 
 ## Status of the public release gate
 
-The published versions are Krait 0.2.3 and csv 0.1.4. The public tag for their
-successor is on hold until all twelve adoption areas pass their acceptance tests.
+The published versions are Krait 0.2.3 and csv 0.1.4. The development compiler is versioned 0.3.0. Its
+public tag is on hold until all twelve adoption areas pass their acceptance tests.
 The preceding table records the feature criteria from the study. The following
 results cover subsequent implementation in the development tree.
 

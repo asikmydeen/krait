@@ -100,7 +100,7 @@ manifest and lock. The root may also be a package and can list `"."` as a member
 members = ["app", "reporting"]
 
 [toolchain]
-version = "0.2.3"
+version = "0.3.0"
 ```
 
 From the root or a member directory, `krait workspace install --offline` restores each
