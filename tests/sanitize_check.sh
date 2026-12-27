@@ -40,7 +40,7 @@ for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/n
         continue
     fi
     leak=0
-    if [ "$n" = task_scope_errors ] && [ "$(uname)" = Linux ]; then leak=1; fi
+    case "$n" in task_scope_errors|task_scope_async) [ "$(uname)" = Linux ] && leak=1 ;; esac
     out=$(ASAN_OPTIONS=detect_leaks=$leak "$OUT_DIR/$n" 2>&1)
     code=$?
     if [ "$code" -ne 0 ] || [ "$out" != "$(cat "${f%.kr}.out")" ]; then

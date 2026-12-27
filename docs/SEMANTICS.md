@@ -77,9 +77,11 @@ These are the only ways a checked program can fail at run time (exit status 2):
 `std::task::attempt` catches runtime errors other than stack exhaustion. A guarded
 native closure releases its active copies of captured Krait memory, including strings,
 buffers and records that hold only such values. It does so after tasks borrowing the
-frame stop. A Python callback releases only captures in the frames it leaves. Other
-owning locals, temporaries and captures whose cleanup can run foreign or user code
-can survive the abandoned frame. A run-time error in a task propagates to the program
+frame stop. A captured callback releases its environment reference when another
+owner still holds it. A sole-owner callback environment stays alive because its
+destructor may call user code. A Python callback releases captures only in the
+frames it leaves. Other owning locals, temporaries and captures whose cleanup can
+run foreign or user code can survive the abandoned frame. A run-time error in a task propagates to the program
 unless something attempts it, whether or not the task is awaited.
 
 In fast mode (`krait build --no-check`) contract and overflow checks and the

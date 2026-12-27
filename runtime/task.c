@@ -547,6 +547,19 @@ static bool krait_task_within_reach(krait_loop* l, krait_task* k) {
     return true;
 }
 
+/* A function environment can own arbitrary foreign destructors. Relinquish our reference only
+   while another owner keeps it alive. The compare-and-exchange includes both the check and drop. */
+static inline void krait_task_unshare_callback(krait_hdr* env) {
+    if (!env) return;
+#ifdef KRAIT_ATOMIC_RC
+    int64_t rc = KRAIT_RC_READ(env);
+    while ((int32_t)rc > 1 &&
+           !__atomic_compare_exchange_n(&env->rc, &rc, rc - 1, true, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
+#else
+    if (KRAIT_RC_SHARED(env)) --env->rc;
+#endif
+}
+
 static inline void krait_task_guard_capture(krait_capture* frame, void* slot, void (*release)(void*)) {
     krait_task* t = krait_here ? krait_here->now : NULL;
     if (!t || !t->guarded) { frame->slot = NULL; return; }

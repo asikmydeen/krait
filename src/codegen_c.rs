@@ -6053,11 +6053,15 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
             for (n, t) in &caps {
                 let calls_out = |t: &Type| matches!(t, Type::Foreign(_) | Type::Fn(..) | Type::Dyn(_) | Type::Thread)
                     || matches!(t, Type::Named(name) if self.checked.opaque.contains_key(name));
-                if crate::check::type_contains(t, &self.checked.structs, &self.checked.enums, &calls_out) { continue; }
+                let callback = matches!(t, Type::Fn(..));
+                if !callback && crate::check::type_contains(t, &self.checked.structs, &self.checked.enums, &calls_out) { continue; }
                 let Some(drop) = self.drop_fn(t)? else { continue };
                 let release = format!("krait_release_capture_{}", mangle(&t.to_string()));
                 if self.emitted_call_helpers.insert(release.clone()) {
-                    writeln!(pre, "static void {release}(void* slot) {{ {drop}(slot); }}").unwrap();
+                    let cleanup = if callback {
+                        format!("krait_task_unshare_callback((({}*)slot)->env)", self.reg.ctype(t))
+                    } else { format!("{drop}(slot)") };
+                    writeln!(pre, "static void {release}(void* slot) {{ {cleanup}; }}").unwrap();
                 }
                 writeln!(body, "    krait_capture guard_{n}; krait_task_guard_capture(&guard_{n}, &v_{n}, {release});").unwrap();
                 self.finalizers[0].push(format!("krait_task_unguard_capture(&guard_{n});"));
