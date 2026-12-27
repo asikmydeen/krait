@@ -496,7 +496,21 @@ pub fn audit_from(program: &Program, reports: &[ContractReport], c: &str, only_r
 
     // A call through a value may reach every function whose address the running
     // part of the program takes, which in turn decides what runs.
-    let (live, next) = reachable(&ids, &names, &nodes, &roots);
+    let (live, next) = if only_roots.is_some() {
+        // A caller in another package can supply a function, closure or trait object. Its
+        // address is taken in that caller, outside the audited roots. Only an indirect call
+        // can add these targets; direct-only functions keep their own reachable subgraph.
+        let all = (0..nodes.len()).collect();
+        let next = edges(&ids, &names, &nodes, &all);
+        let mut live = BTreeSet::new();
+        let mut todo: Vec<_> = roots.iter().filter_map(|name| ids.get(name)).copied().collect();
+        // Rust invokes the generated release functions for owning values it receives.
+        todo.extend(ids.iter().filter(|(n, _)| n.starts_with(crate::glue::RESULT_END)).map(|(_, id)| *id));
+        while let Some(n) = todo.pop() {
+            if live.insert(n) { todo.extend(&next[n]); }
+        }
+        (live, next)
+    } else { reachable(&ids, &names, &nodes, &roots) };
     let written = |n: usize| is_written(&names[n]);
     // The helpers a call of `n` runs before it gets to a written function.
     let helpers = |n: usize| {

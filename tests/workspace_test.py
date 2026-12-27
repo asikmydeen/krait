@@ -83,6 +83,29 @@ with tempfile.TemporaryDirectory(prefix="krait members ") as tmp:
     (root / "krait.toml").write_text('[workspace]\nmembers = ["app", "absent"]\n')
     assert "absent" in run(root, "workspace", "list", status=1)
 
+with tempfile.TemporaryDirectory(prefix="krait package callbacks ") as tmp:
+    root = Path(tmp)
+    app, helper = root / "app", root / "helper"
+    for p in (app, helper): (p / "src").mkdir(parents=True)
+    (app / "krait.toml").write_text('[package]\nname = "app"\n[dependencies]\nutil = "../helper"\n')
+    (helper / "krait.toml").write_text('[package]\nname = "helper"\n[capabilities]\nallow = []\n')
+    (helper / "src/lib.kr").write_text("fn invoke(callback: fn(i64) -> i64) -> i64 { callback(7) }")
+    entry = app / "src/main.kr"
+    prefix = 'mod util;\nfn read_size(n: i64) -> i64 { file_size("sample.txt") }\nfn identity(n: i64) -> i64 { n }\n'
+    entry.write_text(prefix + "fn main() { println(util::invoke(identity)); }")
+    run(app, "install", "--offline")
+    run(app, "check")
+    entry.write_text(prefix + "fn main() { println(util::invoke(read_size)); }")
+    for cmd in [("check",), ("test", "--interp"), ("build",)]:
+        error = run(app, *cmd, "--json", status=1)
+        diagnostic = json.loads(error.splitlines()[0])
+        assert diagnostic["code"] == "E_EFFECT" and diagnostic["line"] == 2 and Path(diagnostic["file"]).samefile(entry), error
+        assert "package `helper` reaches `files`" in diagnostic["message"] and "read_size" in diagnostic["message"], error
+    entry.write_text(prefix + 'fn main() { println(util::invoke(|n: i64| -> i64 { file_size("ordinary.txt") })); }')
+    assert "package `helper` reaches `files`" in run(app, "check", status=1)
+    (helper / "krait.toml").write_text('[package]\nname = "helper"\n[capabilities]\nallow = ["files"]\n')
+    run(app, "check")
+
 with tempfile.TemporaryDirectory(prefix="krait locked workspace ") as tmp:
     root = Path(tmp)
     registry = root / "registry"

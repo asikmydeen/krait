@@ -122,7 +122,10 @@ Add `[capabilities]` with `allow = ["print", "files"]` to bound the native effec
 of a package. `allow = []` asks for effect-free Krait functions. The compiler checks
 each instantiated function in that package, including operations reached through a
 dependency, and reports the function and effect when a grant is missing. Packages
-without an allowance follow the ordinary effect policy.
+without an allowance follow the ordinary effect policy. An indirect call can use a callback
+supplied by another package. Its possible targets conservatively include functions whose
+addresses the application takes, so an indirect call can require an allowance even when
+a particular run chooses a different callback.
 
 A dependency can declare `requires = ["files"]` under `[capabilities]`. Every
 package with an explicit allowance that depends on it, directly or transitively,
