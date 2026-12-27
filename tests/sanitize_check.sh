@@ -39,7 +39,9 @@ for f in tests/pass/*.kr tests/native/task_*.kr tests/native/extern_*.kr tests/n
         fail=$((fail + 1))
         continue
     fi
-    out=$(ASAN_OPTIONS=detect_leaks=0 "$OUT_DIR/$n" 2>&1)
+    leak=0
+    if [ "$n" = task_scope_errors ] && [ "$(uname)" = Linux ]; then leak=1; fi
+    out=$(ASAN_OPTIONS=detect_leaks=$leak "$OUT_DIR/$n" 2>&1)
     code=$?
     if [ "$code" -ne 0 ] || [ "$out" != "$(cat "${f%.kr}.out")" ]; then
         echo "FAIL (sanitizer): $f (exit $code)"

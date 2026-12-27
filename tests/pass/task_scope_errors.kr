@@ -6,13 +6,23 @@ fn main() {
         let ended = Shared::new(0);
         let token = cancel_token();
         let mut scope = Scope::virtual_time(0);
-        scope.add(|now: i64| -> Poll { assert(during_cleanup, "poll failure"); Poll::Done },
-            |why: &Exit| { assert(!during_cleanup, "cleanup failure"); });
+        let first_poll = ended.clone();
+        let first_cleanup = ended.clone();
+        scope.add(|now: i64| -> Poll {
+            first_poll.set(first_poll.get() + 1);
+            assert(during_cleanup, "poll failure");
+            Poll::Done
+        }, |why: &Exit| {
+            first_cleanup.set(first_cleanup.get() + 1);
+            assert(!during_cleanup, "cleanup failure");
+        });
+        let sibling_cleanup = ended.clone();
         scope.add(|now: i64| -> Poll { assert(false, "sibling ran"); Poll::Done }, |why: &Exit| {
             match why {
                 Exit::Cancelled => println("cancelled sibling finalizer"),
                 _ => assert(false, "sibling finalizer reason"),
             }
+            sibling_cleanup.set(sibling_cleanup.get() + 1);
             assert(false, "sibling finalizer failed");
         });
         let last = ended.clone();
@@ -24,7 +34,7 @@ fn main() {
             }
             _ => assert(false, "expected child error"),
         }
-        assert(ended.get() == 1 && token.is_cancelled(), "next sibling finalized exactly once");
+        assert(ended.get() == 4 && token.is_cancelled(), "next sibling finalized exactly once");
     }
     println("scoped errors and finalizers");
 }

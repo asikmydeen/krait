@@ -483,13 +483,17 @@ static bool krait_py_visit(krait_callable* c, void* frame) {
     if (t && t->guarded) {
         jmp_buf here;
         jmp_buf* outer = t->rescue;
+        krait_capture* outer_captures = t->rescue_captures;
         if (_setjmp(here) == 0) {
             t->rescue = &here;
+            t->rescue_captures = t->captures;
             c->kind->run(c->of, frame);
             t->rescue = outer;
+            t->rescue_captures = outer_captures;
             return true;
         }
         t->rescue = outer;
+        t->rescue_captures = outer_captures;
         krait_stop(t->kind, t->fn, t->error, t->at, true);
         t->error = NULL;
         return false;

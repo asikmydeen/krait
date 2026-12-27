@@ -6047,9 +6047,26 @@ fn const_c_expr(&self, ty: &Type, cv: &ConstValue) -> String {
                 }
             }
         }
+        // A failing attempt discards the closure's stack. Register its capture slots while
+        // those slots own values. A memory-only drop can run here, before that stack goes.
+        if self.has_tasks && !thread {
+            for (n, t) in &caps {
+                let calls_out = |t: &Type| matches!(t, Type::Foreign(_) | Type::Fn(..) | Type::Dyn(_) | Type::Thread)
+                    || matches!(t, Type::Named(name) if self.checked.opaque.contains_key(name));
+                if crate::check::type_contains(t, &self.checked.structs, &self.checked.enums, &calls_out) { continue; }
+                let Some(drop) = self.drop_fn(t)? else { continue };
+                let release = format!("krait_release_capture_{}", mangle(&t.to_string()));
+                if self.emitted_call_helpers.insert(release.clone()) {
+                    writeln!(pre, "static void {release}(void* slot) {{ {drop}(slot); }}").unwrap();
+                }
+                writeln!(body, "    krait_capture guard_{n}; krait_task_guard_capture(&guard_{n}, &v_{n}, {release});").unwrap();
+                self.finalizers[0].push(format!("krait_task_unguard_capture(&guard_{n});"));
+            }
+        }
         let gen = self.block_into(&cl.body, &mut body);
         // Fall-through epilogue (unit closures may reach the end).
         if cl.ret == Type::Unit {
+            for fin in self.finalizers[0].iter().rev() { writeln!(body, "    {fin}").unwrap(); }
             let scope = self.locals.first().cloned().unwrap_or_default();
             self.emit_drops(&mut body, "    ", &scope)?;
             body.push_str("    return 0;\n");

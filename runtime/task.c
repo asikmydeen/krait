@@ -28,6 +28,14 @@
 #define KRAIT_TASK_SPARE 256
 
 typedef struct { struct krait_task *first, *last; } krait_queue;
+/* A capture owned by a live closure invocation. Its C local can be reassigned, so record its
+   address. The compiler registers only destructors that cannot call a guest or wait. */
+typedef struct krait_capture {
+    struct krait_capture* previous;
+    void* slot;
+    void (*release)(void*);
+} krait_capture;
+
 typedef struct krait_task {
     int64_t owners;                 /* handles, and one more until it ends */
     void* sp;                       /* where it goes on */
@@ -46,6 +54,7 @@ typedef struct krait_task {
     const char *kind, *fn;          /* and these say which one it was, if `error` is not NULL */
     char* error;
     int at;
+    krait_capture *captures, *rescue_captures;
     jmp_buf* rescue;                /* where such an error goes that cannot end this stack */
     void (*failed)(struct krait_task* t); /* to be told of it before the task ends */
     struct krait_task *lender;      /* whose variables it may use, */
@@ -538,6 +547,21 @@ static bool krait_task_within_reach(krait_loop* l, krait_task* k) {
     return true;
 }
 
+static inline void krait_task_guard_capture(krait_capture* frame, void* slot, void (*release)(void*)) {
+    krait_task* t = krait_here ? krait_here->now : NULL;
+    if (!t || !t->guarded) { frame->slot = NULL; return; }
+    frame->previous = t->captures;
+    frame->release = release;
+    frame->slot = slot;
+    t->captures = frame;
+}
+
+/* Normal returns use the compiler's ordinary drops. On a trap the frame is still live here.
+   A guest rescue abandons only the invocations that started inside its boundary. */
+static inline void krait_task_unguard_capture(krait_capture* frame) {
+    if (frame->slot) krait_here->now->captures = frame->previous;
+}
+
 /* Ends a guarded task with an error. Tasks that use its variables have to stop before: each
    does where it waits next. What it still had in use stays where it is, because nobody goes
    back to give it up. */
@@ -570,6 +594,11 @@ static void krait_task_stop(krait_loop* l, const char* kind, const char* fn, con
         }
         krait_queue_put_first(&l->ready, t);
         krait_task_go(l, next);
+    }
+    while (t->captures != t->rescue_captures) {
+        krait_capture* frame = t->captures;
+        t->captures = frame->previous;
+        frame->release(frame->slot);
     }
     if (t->rescue) {
         t->ending = false;
