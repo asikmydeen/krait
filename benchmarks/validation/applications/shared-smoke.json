@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "environment": "Shared developer Mac, concurrent validation, smoke only",
+  "platform": "macOS-27.3-arm64-arm-64bit",
+  "cpu": "arm",
+  "cores": 18,
+  "size": 600,
+  "rounds": 3,
+  "compiler": "krait 0.2.3",
+  "compiler_sha256": "9a42958b6f92e8f4e66a92d20432699e146e3ae164c19119944445d567d7640f",
+  "cc": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "workloads": {
+    "orders": {
+      "samples_ms": {
+        "ordinary": [
+          13.729417,
+          14.056875,
+          14.214083
+        ],
+        "pgo": [
+          15.154375,
+          13.713417,
+          15.162459
+        ]
+      },
+      "median_ms": {
+        "ordinary": 14.056875,
+        "pgo": 15.154375
+      },
+      "image_bytes": {
+        "ordinary": 132952,
+        "pgo": 139752
+      }
+    },
+    "sqlite": {
+      "samples_ms": {
+        "ordinary": [
+          17.39725,
+          16.409292,
+          16.215625
+        ],
+        "pgo": [
+          19.707708,
+          20.561625,
+          16.843833
+        ]
+      },
+      "median_ms": {
+        "ordinary": 16.409292,
+        "pgo": 19.707708
+      },
+      "image_bytes": {
+        "ordinary": 72456,
+        "pgo": 78952
+      }
+    },
+    "stations": {
+      "samples_ms": {
+        "ordinary": [
+          14.5075,
+          22.642625,
+          41.790709
+        ],
+        "pgo": [
+          24.796375,
+          18.67975,
+          14.854625
+        ]
+      },
+      "median_ms": {
+        "ordinary": 22.642625,
+        "pgo": 18.67975
+      },
+      "image_bytes": {
+        "ordinary": 73192,
+        "pgo": 74408
+      }
+    }
+  }
+}
