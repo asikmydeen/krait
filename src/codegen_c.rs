@@ -39,6 +39,8 @@ pub struct COptions {
     pub test_records: Vec<Option<String>>,
     /// Functions whose calls may run on the GPU.
     pub gpu: Vec<String>,
+    /// Selected scalar C declarations that must be imports from the WebAssembly host.
+    pub wasm_imports: Vec<String>,
     pub guard_ids: Option<HashMap<(usize, &'static str), String>>,
 }
 
@@ -55,6 +57,7 @@ impl Default for COptions {
             tests: None,
             test_records: Vec::new(),
             gpu: Vec::new(),
+            wasm_imports: Vec::new(),
             guard_ids: None,
         }
     }
@@ -697,6 +700,9 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push('\n');
     }
     let mentions = |name: &str| [&gen.protos, &gen.closures, &gen.workers, &gen.bodies].iter().any(|c| c.contains(name));
+    if mentions("krait_exec(") || mentions("krait_exec_status(") {
+        out.push_str(include_str!("../runtime/process.c"));
+    }
     if mentions("krait_file_part(") || mentions("krait_remove_file(") {
         out.push_str(FILES);
         out.push('\n');
@@ -884,7 +890,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, langs: &[Lang], blocks: 
     // them by default and hides _SC_NPROCESSORS_ONLN if we define this.
     s.push_str("#if !defined(__APPLE__)\n#define _DEFAULT_SOURCE 1\n#define _POSIX_C_SOURCE 200809L\n#endif\n");
     s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <errno.h>\n");
-    s.push_str("#include <signal.h>\n#include <fcntl.h>\n#include <sys/mman.h>\n#include <sys/resource.h>\n#include <sys/wait.h>\n#include <sys/stat.h>\n#include <dirent.h>\n");
+    s.push_str("#ifndef __wasi__\n#include <signal.h>\n#include <sys/mman.h>\n#include <sys/resource.h>\n#include <sys/wait.h>\n#endif\n#include <fcntl.h>\n#include <sys/stat.h>\n#include <dirent.h>\n");
     s.push_str("#include <sys/time.h>\n#include <time.h>\n#include <unistd.h>\n");
     s.push_str(CHECK_MEMORY);
     if sole {
@@ -1548,34 +1554,6 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   krait_str s = { c, c ? (int64_t)strlen(c) : 0 };\n\
          \x20   return s;\n\
          }\n\
-         static char* krait_cmd(krait_str cmd) {\n\
-         \x20   char* p = (char*)krait_malloc((size_t)cmd.len + 1);\n\
-         \x20   if (!p) krait_no_memory();\n\
-         \x20   krait_copy(p, cmd.ptr, (size_t)cmd.len);\n\
-         \x20   p[cmd.len] = 0;\n\
-         \x20   return p;\n\
-         }\n\
-         static krait_string krait_exec(krait_str cmd) {\n\
-         \x20   char* p = krait_cmd(cmd);\n\
-         \x20   KRAIT_WAITS();\n\
-         \x20   FILE* f = popen(p, \"r\");\n\
-         \x20   krait_free(p);\n\
-         \x20   if (!f) return krait_string_new();\n\
-         \x20   krait_string s = krait_string_new();\n\
-         \x20   char buf[65536];\n\
-         \x20   size_t n;\n\
-         \x20   while ((n = fread(buf, 1, sizeof buf, f)) > 0) s = krait_string_push(s, buf, (int64_t)n);\n\
-         \x20   pclose(f);\n\
-         \x20   return s;\n\
-         }\n\
-         static int64_t krait_exec_status(krait_str cmd) {\n\
-         \x20   char* p = krait_cmd(cmd);\n\
-         \x20   KRAIT_WAITS();\n\
-         \x20   int rc = system(p);\n\
-         \x20   krait_free(p);\n\
-         \x20   if (rc == -1) return -1;\n\
-         \x20   return (int64_t)WEXITSTATUS(rc);\n\
-         }\n\
          /* A file is as large as the system says, and one byte more shows that it ends there. */\n\
          static krait_string krait_read_all(FILE* f) {\n\
          \x20   struct stat st;\n\
@@ -2163,7 +2141,7 @@ const STACK_GUARD: &str = r#"
 #define KRAIT_NO_STACK_GUARD 1
 #endif
 #endif
-#if defined(__SANITIZE_ADDRESS__)
+#if defined(__SANITIZE_ADDRESS__) || defined(__wasi__)
 #define KRAIT_NO_STACK_GUARD 1
 #endif
 #ifndef KRAIT_NO_STACK_GUARD
@@ -2998,6 +2976,14 @@ impl<'a> CGen<'a> {
             let params: Vec<String> =
                 f.params.iter().map(|(n, t)| abi_param(&pointers(t, self.checked), &format!("v_{}", n))).collect();
             let params = params.join(", ");
+            if self.opts.wasm_imports.contains(symbol) {
+                let scalar = |t: &Type| t.is_integer() || matches!(t, Type::Bool | Type::F32 | Type::F64);
+                if !(f.ret == Type::Unit || scalar(&f.ret)) || !f.params.iter().all(|(_, t)| scalar(t)) {
+                    return Err(format!("Wasm host import `{symbol}` takes and returns only scalar numbers, bool or a unit result"));
+                }
+                let _ = writeln!(self.protos, "extern {ret} {name}({params}) __attribute__((import_module(\"krait_host\"), import_name(\"{symbol}\")));");
+                return Ok(());
+            }
             let decl = crate::libc::wrapper(f, symbol, name, &ret, &params)
                 .unwrap_or_else(|| format!("extern {} {}({}) KRAIT_SYMBOL(\"{}\");", ret, name, params, symbol));
             let _ = writeln!(self.protos, "{}", decl);

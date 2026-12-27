@@ -15,6 +15,7 @@ mod bind;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod cache;
 mod cc;
+mod wasi;
 mod check;
 mod decreases;
 mod codegen_c;
@@ -28,6 +29,7 @@ mod lexer;
 mod libc;
 mod loader;
 mod watch;
+mod workspace;
 mod lsp;
 mod manifest;
 mod mono;
@@ -38,6 +40,7 @@ mod packages;
 mod proof;
 mod range;
 mod registry;
+mod schema;
 mod share;
 mod sugar;
 mod suggest;
@@ -45,6 +48,7 @@ mod timings;
 mod test_cache;
 mod toml;
 mod interp;
+mod incremental;
 
 
 use check::ContractStatus;
@@ -66,6 +70,7 @@ usage:
   krait compute FILE --map FN -o OUTPUT   compile a typed map (see compute --help)
   krait laws FILE --require NAME          check named project laws
   krait agent symbols|symbol|edit|api|api-diff    inspect functions, apply edits and compare package APIs
+  krait schema generate|check             derive JSON record bindings or check wire compatibility
   krait lock [FILE] [--verify]            record or verify offline build inputs
   krait version                           print the version
   krait new <dir>                       create a package (krait.toml + src/main.kr)
@@ -76,6 +81,8 @@ usage:
   krait remove <package>... [--offline]      take a package out of krait.toml
   krait update [<package>...] [--offline]    take the newest versions that krait.toml allows
   krait why <package> [--json]              show a shortest dependency path in the installed project
+  krait workspace list|grants|check|test|install   operate on explicit workspace members
+  krait toolchain exec <command> [arguments]   run with the installed project compiler
   krait search [<text>] [--json] [--offline]   list the packages in the registry
   krait publish [--dry-run] [--registry <location>] [--offline]
                     add this package to a registry: a folder or a git repository
@@ -87,7 +94,7 @@ usage:
                     [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>]
                     [--lib]   (shared library with a C header and a Python module)
                     [--strict-exports]   (with --lib: every function must be exported)
-                    [--target <triple>] [--static] [--json]
+                    [--target <triple>] [--wasm-imports <name,name>] [--static] [--json]
                     [--require-proved] [--require-contracts] [--no-traps]
                     [--allow-effects <none|print,files,...>]
   krait lsp [--stdio]                   start the language server on stdio
@@ -98,7 +105,7 @@ usage:
   krait test [<file.kr>] [--json] [--interp]   run zero-argument `test_*` functions
                     [--list] [--filter <text>] [--exact] [--reuse]
                     [--link <lib>] [--cc-flags \"<flags>\"]
-  krait check <file.kr> [--json] [--timings] [--require-proved] [--require-contracts]
+  krait check <file.kr> [--json] [--timings] [--incremental] [--require-proved] [--require-contracts]
                     [--no-traps] [--allow-effects <none|print,files,...>]
                     [--watch] [--max-checks <n>]   (check again after every change)
                     [--lib]   (here and below: the file has no `main`)
@@ -120,6 +127,9 @@ fn main() -> ExitCode {
         c => c,
     };
     match cmd {
+        "schema" => return schema::run(&args[1..]),
+        "workspace" => return workspace::run(&args[1..]),
+        "toolchain" => return workspace::toolchain(&args[1..]),
         "compute" => return compute::run(&args[1..]),
         "agent" => return agent::run(&args[1..]),
         "laws" => return laws::run(&args[1..]),
@@ -211,6 +221,7 @@ fn main() -> ExitCode {
         };
     }
 
+    if cmd == "check" && line.has("--incremental") { incremental::enable(); }
     if cmd == "check" && line.has("--watch") {
         let policies = match Policies::read(&line) {
             Ok(p) => p,
@@ -578,6 +589,16 @@ fn main() -> ExitCode {
         "build" => {
             let no_check = line.has("--no-check");
             let library = line.has("--lib");
+            let wasi = line.value("--target") == Some("wasm32-wasip1");
+            if !wasi && line.has("--wasm-imports") {
+                return refuse(json, "`--wasm-imports` needs `--target wasm32-wasip1`");
+            }
+            let wasm_imports = if wasi {
+                match wasi::imports(&program, &line) {
+                    Ok(names) => names,
+                    Err(msg) => return refuse(json, &msg),
+                }
+            } else { Vec::new() };
             let apple = line.value("--target").map_or(cfg!(target_os = "macos"), |t| t.contains("apple"));
             if apple && line.has("--static") {
                 return refuse(json, "`--static` is for Linux targets; leave it out for macOS");
@@ -586,6 +607,7 @@ fn main() -> ExitCode {
             let stem = || std::path::Path::new(&file).file_stem().map(|s| s.to_string_lossy().to_string());
             let mut out_path =
                 line.value("-o").map(str::to_string).or_else(own_name).or_else(stem).unwrap_or_else(|| "a.out".to_string());
+            if wasi && !line.has("-o") { out_path.push_str(".wasm"); }
             let mut side_files: Vec<(std::path::PathBuf, String)> = Vec::new();
             let mut exports_c = None;
             let mut roots = vec!["krait_main".to_string()];
@@ -639,6 +661,7 @@ fn main() -> ExitCode {
                 run: None,
                 tests: None,
                 test_records: Vec::new(),
+                wasm_imports,
                 guard_ids: (emit_c_path.is_some() && !no_check).then(|| evidence::lowering_ids(&program, &checked)),
                 gpu: line.value("--gpu").map_or(Vec::new(), |v| v.split(',').map(|n| n.trim().to_string()).collect()),
             };
@@ -650,6 +673,12 @@ fn main() -> ExitCode {
                     return ExitCode::from(1);
                 }
             };
+            if wasi {
+                return match wasi::build(&line, &file, &out_path, &c_src) {
+                    Ok(()) => { println!("built {out_path}"); ExitCode::SUCCESS }
+                    Err(msg) => refuse(json, &msg),
+                };
+            }
             let packages = match packages::native(&file, &program, &checked, &c_src, &roots, line.value("--target"), line.has("--static")) {
                 Ok(p) => p,
                 Err(e) => { emit(json, &file, 0, 0, "codegen", &e); return ExitCode::FAILURE; }
@@ -1129,6 +1158,11 @@ fn is_entry(f: &ast::FnDecl) -> bool {
 }
 
 fn audit_program(file: &str, program: &ast::Program, checked: &check::Checked) -> Result<audit::Audit, String> {
+    let c = audit_source(file, program, checked)?;
+    Ok(audit::audit(program, &checked.reports, &c))
+}
+
+fn audit_source(file: &str, program: &ast::Program, checked: &check::Checked) -> Result<String, String> {
     let has_main = own_fns(program).any(|f| f.name == "main");
     let opts = codegen_c::COptions {
         source_name: file.to_string(),
@@ -1137,7 +1171,7 @@ fn audit_program(file: &str, program: &ast::Program, checked: &check::Checked) -
         library: (!has_main).then(String::new),
         ..Default::default()
     };
-    Ok(audit::audit(program, &checked.reports, &codegen_c::generate(program, checked, opts)?))
+    codegen_c::generate(program, checked, opts)
 }
 
 /// The last thing `check` and `audit` print: what was found, and how much of
@@ -1430,7 +1464,7 @@ fn analyze_timed(file: &str, source: Option<&str>, need_main: bool, overlay: Opt
             return Err(diags);
         }
     };
-    let mut program = match loader::load(std::path::Path::new(file), source, &graph, overlay) {
+    let program = match loader::load(std::path::Path::new(file), source, &graph, overlay) {
         Ok(p) => p,
         Err(errs) => {
             for e in errs {
@@ -1439,6 +1473,10 @@ fn analyze_timed(file: &str, source: Option<&str>, need_main: bool, overlay: Opt
             return Err(diags);
         }
     };
+    check_loaded(file, program, need_main, &graph, timings)
+}
+
+fn check_loaded(file: &str, mut program: ast::Program, need_main: bool, graph: &registry::graph::Graph, timings: &mut Timings) -> Result<Compiled, Vec<Diag>> {
     if !need_main && !program.items.iter().any(|i| matches!(i, ast::Item::Fn(f) if f.name == "main")) {
         program.items.push(ast::Item::Fn(ast::FnDecl {
             name: "main".to_string(),
@@ -1462,8 +1500,8 @@ fn analyze_timed(file: &str, source: Option<&str>, need_main: bool, overlay: Opt
     // Messages mention what the library has, so an error is looked for in all of the modules
     // that the program uses.
     let mut used = program.clone();
-    loader::prune(&mut used);
-    finish(file, used, timings).or_else(|errors| {
+    loader::prune(&mut used, file);
+    let compiled = finish(file, used, timings).or_else(|errors| {
         timings.stage(Some(Stage::LoadResolve));
         // For a program without errors this is a mistake in `prune`, which only takes time.
         if std::env::var_os("KRAIT_DEBUG").is_some() {
@@ -1473,7 +1511,40 @@ fn analyze_timed(file: &str, source: Option<&str>, need_main: bool, overlay: Opt
         // The library has functions that use other languages.
         program.foreign = true;
         finish(file, program, timings)
-    })
+    })?;
+    if graph.packages.iter().any(|p| p.effects.is_some()) {
+        timings.stage(Some(Stage::Audit));
+        package_effects(file, graph, &compiled)?;
+    }
+    Ok(compiled)
+}
+
+/// A package's ceiling follows actual calls across imports and generated helpers.
+/// Roots are all instantiated functions of that package, including its library entry.
+fn package_effects(file: &str, graph: &registry::graph::Graph, compiled: &Compiled) -> Result<(), Vec<Diag>> {
+    use std::collections::BTreeSet;
+    let c = audit_source(file, &compiled.program, &compiled.checked).map_err(|msg|
+        vec![Diag { file: file.to_owned(), line: 0, col: 0, phase: "codegen", msg }])?;
+    let mut roots: Vec<BTreeSet<String>> = vec![BTreeSet::new(); graph.packages.len()];
+    for f in own_fns(&compiled.program) {
+        let Some(index) = compiled.program.file_packages.get(&f.span.file) else {
+            return Err(vec![Diag { file: f.span.file_name(file), line: f.span.line, col: f.span.col,
+                phase: "verify", msg: format!("cannot determine the package of `{}` for the effect audit", f.name) }]);
+        };
+        roots[*index].insert(f.name.clone());
+    }
+    let mut errors = Vec::new();
+    for (pkg, names) in graph.packages.iter().zip(roots) {
+        let Some(allowed) = &pkg.effects else { continue };
+        if names.is_empty() { continue; }
+        let found = audit::audit_from(&compiled.program, &compiled.checked.reports, &c, Some(&names));
+        for e in found.effects.iter().filter(|e| !allowed.iter().any(|n| n == e.effect)) {
+            let pkg_name = if pkg.name.is_empty() { "project" } else { &pkg.name };
+            errors.push(Diag { file: e.span.file_name(file), line: e.span.line, col: e.span.col, phase: "verify",
+                msg: format!("effect not allowed: package `{pkg_name}` reaches `{}` in `{}` through `{}`", e.effect, e.fn_name, e.through) });
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors) }
 }
 
 /// The front end after loading: from the names in a program to its types and proofs.

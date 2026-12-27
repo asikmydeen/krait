@@ -334,11 +334,34 @@ if ! python3 tests/watch_test.py "$BIN" >"$TMP/w.log" 2>&1; then
     fail=$((fail + 1))
 fi
 
+total=$((total + 1))
+if ! python3 -B tests/incremental_test.py "$BIN" >"$TMP/w.log" 2>&1; then
+    echo "FAIL (incremental and fresh declaration checks)"
+    sed 's/^/    /' "$TMP/w.log"
+    fail=$((fail + 1))
+fi
+
 # Unknown flags, missing values, arguments of the program, and what `run` says when
 # it interprets.
 total=$((total + 1))
 if ! python3 -B tests/cli_test.py "$BIN" >"$TMP/w.log" 2>&1; then
     echo "FAIL (command line)"
+    sed 's/^/    /' "$TMP/w.log"
+    fail=$((fail + 1))
+fi
+
+# Workspace member operations, toolchain constraints and package effect ceilings.
+total=$((total + 1))
+if ! python3 -B tests/workspace_test.py "$BIN" >"$TMP/w.log" 2>&1; then
+    echo "FAIL (workspace packages and effects)"
+    sed 's/^/    /' "$TMP/w.log"
+    fail=$((fail + 1))
+fi
+
+# Compare certificates with the exact guard identities in emitted C.
+total=$((total + 1))
+if ! python3 -B tests/lowering_test.py "$BIN" >"$TMP/w.log" 2>&1; then
+    echo "FAIL (lowered guard evidence)"
     sed 's/^/    /' "$TMP/w.log"
     fail=$((fail + 1))
 fi

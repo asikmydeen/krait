@@ -14,9 +14,15 @@ krait compute FILE --map NAME --emit-wasm -o FILE   build a WebAssembly scalar m
 krait laws LAWS.kr --require NAME       verify project claims
 krait agent symbols FILE                inspect editable symbols
 krait agent api-diff OLD NEW --deny-breaking   compare checked source declarations
+krait schema generate SCHEMA.toml --out models.kr|models.py|models.mjs|models.rs
+krait schema check OLD.toml NEW.toml    check JSON wire compatibility
 krait lock [FILE] [--verify]            generate or verify an offline input manifest
 
 krait new <dir>                       create a package (krait.toml + src/main.kr)
+krait workspace list [--json]         list the members of the enclosing workspace
+krait workspace grants [--json]       report each member's dependency grants and requirements
+krait workspace check|test|install    run the command and its options in each member
+krait toolchain exec <command> [args] run a command with the project's installed compiler
 krait install [<package>...] [--offline]   install the packages of krait.toml, or add some to it
 krait install npm|pypi|rust [<package>] [--features <a,b>] [--no-default-features] [--offline]
                                         only packages of JavaScript, Python or Rust
@@ -30,8 +36,8 @@ krait run [<file.kr>] [--no-check] [--json] [--interp] [--stats] [--link <lib>] 
 krait build [<file.kr>] [-o <output>] [--no-check] [--emit-c <path>]
                   [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"]
                   [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>]
-                  [--target <triple>] [--static] [--require-proved]
-krait check [<file.kr>] [--json] [--timings] [--require-proved] [--require-contracts] [--no-traps] [--allow-effects <list>]
+                  [--target <triple>] [--wasm-imports <name,name>] [--static] [--require-proved]
+krait check [<file.kr>] [--json] [--timings] [--incremental] [--require-proved] [--require-contracts] [--no-traps] [--allow-effects <list>]
                   [--watch] [--max-checks <n>] [--lib]
 krait audit [<file.kr>] [--json] [--lib]
 krait contracts [<file.kr>] [--json] [--lib]
@@ -44,6 +50,8 @@ krait test [<file.kr>] [--json] [--interp] [--list] [--filter <text>] [--exact] 
                  [--link <lib>] [--cc-flags "<flags>"]
 krait lsp [--stdio]                   start the language server on stdio
 ```
+
+See [application JSON schemas](SCHEMA.md) for the wire types, host dependencies and compatibility rules.
 
 ## Choosing the file
 
@@ -232,10 +240,19 @@ in `krait.toml`, or that of the file if one is given.
 The generated C defines `_DEFAULT_SOURCE` and `_POSIX_C_SOURCE` on non-Apple
 platforms.
 
-### `krait check [<file.kr>] [--json] [--timings]`
+### `krait check [<file.kr>] [--json] [--timings] [--incremental]`
 
 Parses, resolves modules, monomorphizes and type/borrow/contract-checks the
 program. Prints `<file>: ok` on success.
+
+`--incremental` keeps declaration read sets for library reachability under `KRAIT_CACHE`.
+Each index belongs to one project entry, compiler release and index format. The keys
+are qualified function names and implementation member names. The compiler checks
+the current resolved body and the declarations each lookup can read, including
+method candidates and generic defaults. An unavailable index or invalid record falls
+back to the normal scan. Every invocation still parses and resolves the sources and runs
+type, borrow and proof checking. With `KRAIT_DEBUG=1`, stderr reports the number of
+read sets reused. The option can be combined with `--watch`.
 
 `--timings` writes one JSON object on stderr for each check, including failed checks
 and each `--watch` cycle. The record has `event` set to `timings`, `unit` set to `ms`,
@@ -479,6 +496,15 @@ by name, file and source order and limited to 200. Hidden directories, node_modu
 and symbolic links in a workspace are skipped. Adding or removing workspace folders, renaming
 files and closing unsaved buffers take effect on the next search.
 
+Use the editor's Rename Symbol command on a Krait free function or constant, its import,
+or a reference to it. The server returns a previewable workspace edit. It checks the
+entry and reachable modules with their current editor buffers, then checks the proposed
+edits and resolves the references again. Explicit import aliases keep their spelling.
+Renaming refuses captures, invalid programs, and changes outside the project source tree.
+Locals, methods, types, foreign declarations, async functions and `main` have no rename
+provider. The scope is one manifest entry (or the selected standalone file) and its
+modules. Other applications that depend on the project are outside this scope.
+
 ## Environment variables
 
 | Variable | Used by | Meaning |
@@ -496,7 +522,35 @@ files and closing unsaved buffers take effect on the next search.
 | `KRAIT_OPENSSL` | programs that use `std::tls` or `https://` | folder with `libssl` and `libcrypto` to use instead of those that are found, see [WEB.md](WEB.md#https) |
 | `KRAIT_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked`. It is asked about claims that are open without it, for up to 3 seconds each |
 
+## WASI applications
+
+`krait build src/main.kr --target wasm32-wasip1 -o app.wasm` builds a command with
+a WASI Preview 1 entry point (`_start`) and exported linear memory. Install a WASI SDK
+and set `WASI_SDK_PATH` to its root, or put `wasm32-wasi-clang` on the path.
+Run the result with `wasmtime app.wasm`. Stdin, stdout, arguments and directory grants
+come from the host. A directory must be supplied explicitly to Wasmtime, for example
+`wasmtime run --dir . app.wasm`.
+
+For an application-specific host service declare a scalar `extern fn` in Krait and list
+its C symbol with `--wasm-imports adjust`. The host supplies that function under
+`krait_host.adjust`. The normal compiler checks its signature. WASI and browser hosts
+must supply the module's actual imports to instantiate it. The browser acceptance fixture
+implements the descriptors for its input and output. Embedded Python, Node, native
+threads and OS process services require facilities outside this command target. Ordinary
+Krait strings, control flow, contracts and source modules use the usual compiler.
+
 ## The generated C file
+
+In checked builds, `--emit-c` marks proof-based bounds and arithmetic elisions with
+the corresponding stable obligation IDs. Use `krait proofs FILE -o evidence.json` and
+`python3 -B tools/check_lowering.py app.c evidence.json` to replay their arithmetic and
+compare each lowering with the proof's operation kind. A generated inventory records
+the byte offset, obligation ID and digest of each annotated C expression. The checker
+finds removed, moved or edited annotations and verifies the generated operator or helper
+for arithmetic and indexing. A narrowing check may lower to its operand alone.
+An ID depends on the qualified function, claim, kind and occurrence among identical claims.
+Moving the source down a line preserves it. This checks recorded elisions. Deriving every
+required guard from arbitrary C and validating the native compiler are outside its scope.
 
 `krait build --emit-c out.c` writes the generated C11. It is portable C11 with
 POSIX calls guarded by `_POSIX_C_SOURCE` on non-Apple platforms. It includes

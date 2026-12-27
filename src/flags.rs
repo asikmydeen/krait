@@ -32,13 +32,13 @@ const COMMANDS: &[Command] = &[
         ],
         values: &[
             ("-o", "<output>"), ("--emit-c", "<path>"), ("--opt-level", "<0|1|2|3|s>"), CC_FLAGS, ("--gpu", "<fn,fn>"), LINK,
-            ("--target", "<triple>"), EFFECTS,
+            ("--target", "<triple>"), ("--wasm-imports", "<name,name>"), EFFECTS,
         ],
         files: 1,
     },
     Command {
         name: "check",
-        flags: &["--json", "--lib", "--watch", "--timings", "--require-proved", "--require-contracts", "--no-traps"],
+        flags: &["--json", "--lib", "--watch", "--timings", "--incremental", "--require-proved", "--require-contracts", "--no-traps"],
         values: &[EFFECTS, ("--max-checks", "<n>")],
         files: 1,
     },
@@ -68,7 +68,7 @@ const COMMANDS: &[Command] = &[
 ];
 
 /// Commands that read their own arguments, with `unknown_in` for what they do not know.
-const OTHERS: [&str; 4] = ["compute", "laws", "agent", "lock"];
+const OTHERS: [&str; 7] = ["schema", "compute", "laws", "agent", "lock", "workspace", "toolchain"];
 
 /// Flags that would do nothing without another one.
 const NEEDS: &[(&str, &str, &str)] = &[

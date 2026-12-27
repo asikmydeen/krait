@@ -348,7 +348,7 @@ def main():
     for command, flags in {
         "run": ["--link", "--cc-flags"],
         "test": ["--link", "--cc-flags", "--filter"],
-        "build": ["-o", "--emit-c", "--opt-level", "--cc-flags", "--gpu", "--link", "--target", "--allow-effects"],
+        "build": ["-o", "--emit-c", "--opt-level", "--cc-flags", "--gpu", "--link", "--target", "--wasm-imports", "--allow-effects"],
         "check": ["--allow-effects", "--max-checks"],
         "proofs": ["-o", "--verify"],
         "doc": ["--out"],
