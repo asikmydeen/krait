@@ -4184,14 +4184,6 @@ impl<'a> CGen<'a> {
             ExprKind::Binary(BinOp::And | BinOp::Or, ..) => {}
             // Its message comes after it, if at all.
             ExprKind::Call(name, _) if name == "assert" => {}
-            // Fields are evaluated in the order the struct declares them.
-            ExprKind::StructLit(name, _, fields) => {
-                let decl = self.checked.structs.get(name).cloned().unwrap_or_default();
-                let parts: Vec<&Expr> =
-                    decl.iter().filter_map(|(f, _)| fields.iter().find(|(k, _)| k == f).map(|(_, x)| x)).collect();
-                self.hold(e, &parts);
-                self.order(&parts);
-            }
             // The place is read last.
             ExprKind::Index(base, _) if root_var(base).is_some() => self.order(&place_indexes(e)),
             ExprKind::Call(name, args) => {
@@ -4204,7 +4196,7 @@ impl<'a> CGen<'a> {
             }
             kind => {
                 let parts = e.children();
-                if matches!(kind, ExprKind::TupleLit(_) | ExprKind::ArrayLit(_) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) {
+                if matches!(kind, ExprKind::StructLit(..) | ExprKind::TupleLit(_) | ExprKind::ArrayLit(_) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) {
                     self.hold(e, &parts);
                 }
                 self.order(&parts);
@@ -4503,15 +4495,10 @@ impl<'a> CGen<'a> {
                 let decl = self.checked.structs.get(name).cloned().ok_or_else(|| format!("unknown struct {}", name))?;
                 let mut parts = Vec::new();
                 let raw = self.extern_structs.contains(name);
-                for (fname, fty) in &decl {
-                    let fe = fields.iter().find(|(k, _)| k == fname);
-                    match fe {
-                        Some((_, ex)) => {
-                            let c = self.owned_expr(ex, fty)?;
-                            parts.push(format!(".{}{} = {}", if raw { "" } else { "v_" }, fname, c));
-                        }
-                        None => return Err(format!("missing field {} at line {}", fname, e.span.line)),
-                    }
+                for (field, x) in fields {
+                    let ty = decl.iter().find(|(n, _)| n == field).map(|(_, t)| t);
+                    let c = self.owned_expr(x, ty.ok_or_else(|| format!("unknown field {} at line {}", field, e.span.line))?)?;
+                    parts.push(format!(".{}{} = {}", if raw { "" } else { "v_" }, field, c));
                 }
                 format!("(krait_s_{}){{ {} }}", mangle(name), parts.join(", "))
             }

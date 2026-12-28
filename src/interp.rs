@@ -1778,27 +1778,23 @@ impl<'a> Interp<'a> {
                     .get(name)
                     .cloned()
                     .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("unknown struct `{}`", name)))?;
-                let mut vals = Vec::with_capacity(decl.len());
-                for (fname, fty) in &decl {
-                    let fe = fields.iter().find(|(k, _)| k == fname);
-                    let raw = match fe {
-                        Some((_, ex)) => {
-                            if let (ExprKind::Borrow(place, m), Type::Ref(..)) = (&ex.kind, fty) {
-                                let v = self.eval(place, env)?;
-                                let cell = Rc::new(RefCell::new(v));
-                                if *m {
-                                    env.pending.push((env.depth, place.as_ref(), cell.clone()));
-                                }
-                                Value::Ref(cell)
-                            } else {
-                                self.eval(ex, env)?
-                            }
-                        }
-                        None => {
-                            return Err(self.err(e.span, ErrorKind::Type, format!("missing field `{}`", fname)));
-                        }
+                let mut vals: Vec<_> = decl.iter().map(|(n, _)| (n.clone(), Value::Unit)).collect();
+                for (field, init) in fields {
+                    let Some(at) = decl.iter().position(|(n, _)| n == field) else {
+                        return Err(self.err(e.span, ErrorKind::Type, format!("no field `{}`", field)));
                     };
-                    vals.push((fname.clone(), self.coerce(raw, fty, e.span)?));
+                    let ty = &decl[at].1;
+                    let v = if let (ExprKind::Borrow(place, m), Type::Ref(..)) = (&init.kind, ty) {
+                        let v = self.eval(place, env)?;
+                        let cell = Rc::new(RefCell::new(v));
+                        if *m {
+                            env.pending.push((env.depth, place.as_ref(), cell.clone()));
+                        }
+                        Value::Ref(cell)
+                    } else {
+                        self.eval(init, env)?
+                    };
+                    vals[at].1 = self.coerce(v, ty, e.span)?;
                 }
                 Ok(Value::Struct(Box::new(StructData { name: name.clone(), fields: vals })))
             }

@@ -1,0 +1,50 @@
+// The fields of a struct are evaluated as they are written, whatever the order is in which it
+// declares them. The checker goes in that order too, so what one field takes is still there for
+// those before it.
+mod std;
+use std::vec::Vec;
+
+struct Text { first: String, size: i64 }
+struct Pair { a: i64, b: i64 }
+struct Lists { last: Vec<i64>, all: i64, name: String }
+struct Nested { inner: Pair, before: i64 }
+struct Both<T> { left: T, right: T }
+
+fn say(n: i64) -> i64 { println("say", n); n }
+fn add(r: &mut i64) -> i64 { r += 1; r }
+fn first_of(s: String) -> String { s.slice(0, 1) }
+
+fn main() {
+    let p = Pair { b: say(1), a: say(2) };
+    println(p.a, p.b);
+
+    // What another field takes.
+    let s = str_from("hello");
+    let t = Text { size: s.len(), first: { let u = s; u.slice(0, 1) } };
+    println(t.first, t.size);
+    let s2 = str_from("world!");
+    let t2 = Text { size: s2.len(), first: first_of(s2) };
+    println(t2.first, t2.size);
+    let mut v: Vec<i64> = Vec::new();
+    v.push(4);
+    v.push(5);
+    let l = Lists { name: format("{} of {}", [int_to_str(v[1]), int_to_str(v.len())]), all: v.len(), last: { let w = v; w } };
+    println(l.name, l.all, l.last[0], l.last.len());
+
+    // What another field changes.
+    let mut n = 1;
+    let q = Pair { b: add(&mut n), a: n };
+    println(q.a, q.b, n);
+    let r = Pair { b: { n = 7; n }, a: { n += 1; n } };
+    println(r.a, r.b, n);
+    let d = Nested { before: say(n), inner: Pair { b: { n = 9; say(n) }, a: say(n + 1) } };
+    println(d.before, d.inner.a, d.inner.b);
+    let g = Both { right: format("{}", [int_to_str(say(3))]), left: format("{}", [int_to_str(say(4))]) };
+    println(g.left, g.right);
+
+    // An index is looked at when its turn comes.
+    let xs = [1, 2, 3];
+    let mut i = 5;
+    let e = Pair { b: { i = 2; 0 }, a: xs[i] };
+    println(e.a, e.b);
+}

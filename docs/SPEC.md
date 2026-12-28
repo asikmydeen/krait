@@ -628,11 +628,11 @@ or the same with `Maybe::Yes(v)` and `Maybe::No`.
 - Like `match`, it moves the variable it is applied to.
 - Contracts and loop invariants cannot contain it.
 
-Operands, arguments and elements are evaluated left to right, and the fields of
-a struct literal in the order the struct declares them. An assignment evaluates
-its value first, then the indexes in its target. A call borrows a variable from
-the moment it reaches that argument (a method call, its receiver first), so no
-later argument may change that variable.
+Operands, arguments, elements and the fields of a struct literal are evaluated in
+the order in which they are written. An assignment evaluates its value first, then
+the indexes in its target. A call borrows a variable from the moment it reaches
+that argument (a method call, its receiver first), so no later argument may change
+that variable.
 
 `if let` and `while let` are desugared by the parser into `match`:
 
