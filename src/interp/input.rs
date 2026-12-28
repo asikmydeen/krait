@@ -2,7 +2,9 @@
 //! `runtime/input.c` for the interpreter, and has to do the same.
 
 use super::tasks::Queue;
+use super::{os_text, telling};
 use std::cell::RefCell;
+use std::fs::File;
 use std::io::{ErrorKind, Read, Result};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender};
@@ -22,6 +24,9 @@ pub enum Ask {
 
 pub enum Source {
     Here(Box<dyn Read + Send>),
+    /// A file that no other program shares, and whether a `read` of it says that nothing is there yet
+    /// instead of waiting for it.
+    Own(File, bool),
     /// The thread with this number has it. It reads the next piece when it is told to, and says
     /// that it begins: see `Doors` in `tasks.rs`.
     Away(usize, Sender<()>, Receiver<()>),
@@ -31,7 +36,7 @@ pub enum Source {
 pub type Shared = Rc<RefCell<Input>>;
 
 pub struct Input {
-    name: String,
+    name: Vec<u8>,
     /// Where more comes from, until the end or an error.
     pub source: Option<Source>,
     /// It is no file on a disk, and may have to wait for more.
@@ -59,38 +64,41 @@ impl PartialEq for Input {
 
 impl std::fmt::Debug for Input {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(&self.name)
+        f.write_str(&String::from_utf8_lossy(&self.name))
     }
 }
 
 impl Input {
-    fn new(name: &str, source: Option<Source>, slow: bool, bytes: Vec<u8>) -> Input {
-        Input { name: name.to_string(), source, slow, late: false, why: None, bytes, at: 0, begun: Vec::new(), whole: false, busy: false, turns: Queue::default() }
+    fn new(name: &[u8], source: Option<Source>, slow: bool, bytes: Vec<u8>) -> Input {
+        Input { name: name.to_vec(), source, slow, late: false, why: None, bytes, at: 0, begun: Vec::new(), whole: false, busy: false, turns: Queue::default() }
     }
 
-    pub fn open(path: &str) -> Input {
-        let opened = std::fs::File::open(path).and_then(|f| {
+    pub fn open(path: &[u8]) -> Input {
+        let opened = File::open(os_text(path)).and_then(|f| {
             let of = f.metadata()?;
             // Unix opens a folder, and refuses to read it.
             if of.is_dir() { Err(std::io::Error::from_raw_os_error(21)) } else { Ok((f, !of.is_file())) }
         });
         match opened {
-            Ok((f, slow)) => Input::new(path, Some(Source::Here(Box::new(f))), slow, Vec::new()),
+            Ok((f, slow)) => {
+                let source = if slow && !is_shared(path) { Source::Own(f, false) } else { Source::Here(Box::new(f)) };
+                Input::new(path, Some(source), slow, Vec::new())
+            }
             Err(e) => Input { why: Some(e.to_string()), ..Input::new(path, None, false, Vec::new()) },
         }
     }
 
     pub fn stdin() -> Input {
-        Input::new("stdin", Some(Source::Here(Box::new(std::io::stdin()))), !stdin_is_file(), Vec::new())
+        Input::new(b"stdin", Some(Source::Here(Box::new(std::io::stdin()))), !stdin_is_file(), Vec::new())
     }
 
-    pub fn text(text: &str) -> Input {
-        Input::new("text", None, false, text.as_bytes().to_vec())
+    pub fn text(text: &[u8]) -> Input {
+        Input::new(b"text", None, false, text.to_vec())
     }
 
     /// What went wrong.
-    pub fn why(&self) -> Option<String> {
-        self.why.as_ref().map(|why| format!("cannot read {}: {}", self.name, why))
+    pub fn why(&self) -> Option<Vec<u8>> {
+        self.why.as_ref().map(|why| telling("cannot read ", &self.name, &format!(": {}", why)))
     }
 
     /// Adds the next `n` bytes to what somebody reads.
@@ -154,12 +162,32 @@ impl Input {
 
     /// Reads the next piece, and says whether there was one.
     pub fn more(&mut self) -> bool {
-        match &mut self.source {
-            Some(Source::Here(from)) => {
-                let piece = piece(from);
-                self.arrived(piece)
-            }
-            _ => false,
+        let piece = match &mut self.source {
+            Some(Source::Here(from)) => piece(from),
+            Some(Source::Own(from, _)) => piece(from),
+            _ => return false,
+        };
+        self.arrived(piece)
+    }
+
+    /// Whether `there` can say what is there. A program without tasks never asks, and waits in `read`.
+    pub fn looks(&mut self) -> bool {
+        self.source = match self.source.take() {
+            Some(Source::Own(file, false)) => Some(match without_waiting(file) {
+                (file, true) => Source::Own(file, true),
+                (file, false) => Source::Here(Box::new(file)),
+            }),
+            source => source,
+        };
+        matches!(self.source, Some(Source::Own(..)))
+    }
+
+    /// Reads the next piece if it is there, and says whether there was one: `None` if it is too early for that.
+    pub fn there(&mut self) -> Option<bool> {
+        let Some(Source::Own(from, true)) = &mut self.source else { return Some(false) };
+        match next(from) {
+            Err(e) if e.kind() == ErrorKind::WouldBlock => None,
+            piece => Some(self.arrived(piece)),
         }
     }
 
@@ -193,18 +221,48 @@ fn stdin_is_file() -> bool {
     false
 }
 
+/// Whether a file with this name is one that somebody has open already. On a Mac `/dev/stdin` and
+/// `/dev/fd/3` are, and what the system is told about such a file counts for all who have it.
+fn is_shared(path: &[u8]) -> bool {
+    std::fs::canonicalize(os_text(path)).is_ok_and(|p| p.starts_with("/dev/fd"))
+}
+
+/// Makes a `read` of `file` say when it would have to wait, and tells whether that is possible. The
+/// standard library has this for sockets, but asks the system for it in the way that is for all files.
+#[cfg(unix)]
+fn without_waiting(file: File) -> (File, bool) {
+    use std::os::{fd::OwnedFd, unix::net::UnixStream};
+    let file = UnixStream::from(OwnedFd::from(file));
+    let done = file.set_nonblocking(true).is_ok();
+    (File::from(OwnedFd::from(file)), done)
+}
+
+#[cfg(not(unix))]
+fn without_waiting(file: File) -> (File, bool) {
+    (file, false)
+}
+
 /// The next bytes from `from`, none at the end.
-pub fn piece(from: &mut Box<dyn Read + Send>) -> Result<Vec<u8>> {
+fn next(from: &mut dyn Read) -> Result<Vec<u8>> {
     let mut bytes = vec![0; ROOM];
     loop {
         match from.read(&mut bytes) {
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            // Another program that has the same stdin may have made it one that does not wait.
-            Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(1)),
             read => {
                 bytes.truncate(read?);
                 return Ok(bytes);
             }
+        }
+    }
+}
+
+/// The same, however long that takes.
+pub fn piece(from: &mut dyn Read) -> Result<Vec<u8>> {
+    loop {
+        match next(from) {
+            // Another program that has the same stdin may have made it one that does not wait.
+            Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_millis(1)),
+            piece => return piece,
         }
     }
 }

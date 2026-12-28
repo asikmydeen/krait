@@ -89,11 +89,12 @@ impl Drop for Handle {
     }
 }
 
-/// Whether there is a handle in `v`.
+/// Whether there is something in `v` that others notice when it is gone: a task, which somebody may have
+/// to wait for, or an input, whose file is closed.
 pub fn holds(v: &Value) -> bool {
-    let any = |vs: &[Value]| !matches!(vs.first(), Some(Value::Int(_) | Value::Float(_) | Value::Bool(_))) && vs.iter().any(holds);
+    let any = |vs: &[Value]| !matches!(vs.first(), Some(Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Str(_) | Value::OwnedStr(_))) && vs.iter().any(holds);
     match v {
-        Value::Task(_) => true,
+        Value::Task(_) | Value::Input(_) => true,
         Value::Struct(s) => s.fields.iter().any(|(_, v)| holds(v)),
         Value::Enum(e) => any(&e.payload),
         Value::Array(vs) | Value::Tuple(vs) => any(vs),
@@ -123,7 +124,7 @@ pub fn seen(v: Value) -> Value {
 }
 
 /// Takes out of `v`, which has no name, what `p` has bound.
-fn take_bound(v: &mut Value, p: &Pattern) {
+pub fn take_bound(v: &mut Value, p: &Pattern) {
     match (v, p) {
         (Value::Enum(e), Pattern::Variant { variant, bindings, .. }) if e.variant == *variant => {
             let bound = Rc::make_mut(e).payload.iter_mut().zip(bindings).filter(|(_, name)| *name != "_");
@@ -140,8 +141,10 @@ fn take_bound(v: &mut Value, p: &Pattern) {
 pub struct Waits {
     marks: HashSet<usize, FnvBuild>,
     /// Variables that hand over what they have, by address of the expression. In native code the
-    /// last handle of a task is gone with that. Those of closures keep it, as there.
+    /// last handle of a task or an input is gone with that. Those of closures keep it, as there.
     moves: HashSet<usize, FnvBuild>,
+    /// The same for a `match` of a value without a name, which hands its parts to variables.
+    parts: HashSet<usize, FnvBuild>,
 }
 
 impl Waits {
@@ -149,17 +152,31 @@ impl Waits {
         self.marks.contains(&address(node))
     }
 
+    /// Whether the variable `e` hands over `v`, and others would notice if it kept that.
     #[inline]
-    pub fn moves(&self, e: &Expr) -> bool {
-        !self.moves.is_empty() && self.moves.contains(&address(e))
+    pub fn moves(&self, e: &Expr, v: &Value) -> bool {
+        !self.moves.is_empty() && !matches!(v, Value::Int(_) | Value::Float(_) | Value::Bool(_)) && self.moves.contains(&address(e)) && holds(v)
+    }
+
+    /// Whether others would notice if the value that `s` matches kept what it hands to variables.
+    #[inline]
+    pub fn parts(&self, s: &Stmt) -> bool {
+        !self.parts.is_empty() && self.parts.contains(&address(s))
     }
 
     pub fn of(program: &Program, checked: &Checked) -> Waits {
         let fns = || program.items.iter().filter_map(|item| if let Item::Fn(f) = item { Some(f) } else { None });
         let is = |f: &FnDecl, what: &dyn Fn(&str) -> bool| f.is_extern && f.c_symbol.as_deref().is_some_and(what);
         let of_tasks = |f: &FnDecl| is(f, &|s| s.starts_with("krait_task_"));
-        if !fns().any(|f| of_tasks(f) || f.name.starts_with(TASK_START)) {
+        let tasks = fns().any(|f| of_tasks(f) || f.name.starts_with(TASK_START));
+        if !tasks && !fns().any(|f| is(f, &|s| s.starts_with("krait_input_"))) {
             return Waits::default();
+        }
+        let mut takes = Takes { checked, types: None, keepers: HashSet::new(), kept: HashSet::new(), inside: false, found: Waits::default() };
+        fns().for_each(|f| takes.body(f));
+        let mut waits = takes.found;
+        if !tasks {
+            return waits;
         }
         let switches = |f: &FnDecl| of_tasks(f) || is(f, &|s| matches!(s, "krait_input_line" | "krait_input_chunk"));
         let mut finder = Finder {
@@ -187,36 +204,108 @@ impl Waits {
                 break;
             }
         }
-        let mut waits = Waits { marks: finder.marks, moves: HashSet::default() };
-        for f in fns().filter(|f| finder.waiting.contains(f.name.as_str())) {
-            let kept: HashSet<String> = f.ensures.iter().flat_map(crate::range::clause_names).collect();
-            waits.moves_of(&f.body, checked, &kept);
-        }
+        waits.marks = finder.marks;
         waits
     }
+}
 
-    /// The same ones as `takes_of` of the C backend has.
-    fn moves_of(&mut self, b: &Block, checked: &Checked, kept: &HashSet<String>) {
+/// Gives `f` each variable that a pattern binds, and its type if that is known.
+fn each_bound<'a>(arm: &'a MatchArm, p: &'a Pattern, types: Option<&LocalTypes>, f: &mut dyn FnMut(&'a str, Option<&Type>)) {
+    match p {
+        Pattern::Variant { bindings, .. } => bindings.iter().for_each(|name| f(name, types.and_then(|t| t.arms.get(&(address(arm), name.clone()))))),
+        Pattern::Or(alts) => alts.iter().for_each(|p| each_bound(arm, p, types, f)),
+        _ => {}
+    }
+}
+
+/// Finds the variables that hand over what they have, the same ones as `takes_of` of the C backend. Only
+/// those count that can have something in them that `holds` looks for.
+struct Takes<'a> {
+    checked: &'a Checked,
+    /// The types of the variables of the function.
+    types: Option<&'a LocalTypes>,
+    /// Those that count among the ones that have been declared, or more.
+    keepers: HashSet<&'a str>,
+    /// Those that an `ensures` reads at the end.
+    kept: HashSet<String>,
+    /// This is in a closure, whose variables keep what they have.
+    inside: bool,
+    found: Waits,
+}
+
+impl<'a> Takes<'a> {
+    /// Says whether `name` counts.
+    fn declare(&mut self, name: &'a str, t: Option<&Type>) -> bool {
+        let can = |t: &Type| crate::check::type_contains(t, &self.checked.structs, &self.checked.enums, &|t| match t {
+            // Their types do not say what is in them.
+            Type::Fn(..) | Type::Dyn(_) => true,
+            Type::Named(n) => self.checked.opaque.contains_key(n),
+            _ => false,
+        });
+        let counts = t.map_or(true, can);
+        if counts {
+            self.keepers.insert(name);
+        }
+        counts
+    }
+
+    fn body(&mut self, f: &'a FnDecl) {
+        self.types = self.checked.analysis.get(&f.name).map(|known| &known.0);
+        self.keepers.clear();
+        self.kept = f.ensures.iter().flat_map(crate::range::clause_names).collect();
+        for (name, t) in &f.params {
+            self.declare(name, Some(t));
+        }
+        self.block(&f.body);
+    }
+
+    fn block(&mut self, b: &'a Block) {
         for s in &b.stmts {
-            if let Some(e) = s.taking() {
+            if let Some(e) = s.taking().filter(|_| !self.inside && !self.keepers.is_empty()) {
                 let parts = Parts::of(e);
                 // These two only look at the variable.
                 let looks = matches!((&s.kind, &e.kind), (StmtKind::Match { .. } | StmtKind::Expr(_), ExprKind::Var(_)));
-                let gives = |e: &&&Expr| matches!(&e.kind, ExprKind::Var(n) if checked.moves.contains(&address(**e)) && !kept.contains(n) && parts.once(n));
-                self.moves.extend(parts.all.iter().filter(gives).filter(|_| !looks).map(|e| address(*e)));
+                let gives = |e: &&&Expr| matches!(&e.kind, ExprKind::Var(n) if self.keepers.contains(n.as_str()) && self.checked.moves.contains(&address(**e)) && !self.kept.contains(n) && parts.once(n));
+                self.found.moves.extend(parts.all.iter().filter(gives).filter(|_| !looks).map(|e| address(*e)));
             }
-            for e in crate::range::stmt_exprs(s) {
-                e.values().into_iter().for_each(|b| self.moves_of(b, checked, kept));
-            }
+            crate::range::stmt_exprs(s).into_iter().for_each(|e| self.expr(e));
             match &s.kind {
-                StmtKind::If { then_block, else_block, .. } => {
-                    self.moves_of(then_block, checked, kept);
-                    else_block.iter().for_each(|b| self.moves_of(b, checked, kept));
+                StmtKind::Let { name, .. } => {
+                    self.declare(name, self.types.and_then(|t| t.lets.get(&address(s))));
                 }
-                StmtKind::While { body: b, .. } | StmtKind::Block(b) => self.moves_of(b, checked, kept),
-                StmtKind::Match { arms, .. } => arms.iter().for_each(|a| self.moves_of(&a.body, checked, kept)),
+                StmtKind::If { then_block, else_block, .. } => {
+                    self.block(then_block);
+                    else_block.iter().for_each(|b| self.block(b));
+                }
+                StmtKind::While { body: b, .. } | StmtKind::Block(b) => self.block(b),
+                StmtKind::Match { scrutinee, arms } => {
+                    let mut counts = false;
+                    for arm in arms {
+                        each_bound(arm, &arm.pattern, self.types, &mut |n, t| counts |= self.declare(n, t));
+                        self.block(&arm.body);
+                    }
+                    if counts && root_name(scrutinee).is_none() {
+                        self.found.parts.insert(address(s));
+                    }
+                }
                 _ => {}
             }
+        }
+    }
+
+    fn expr(&mut self, e: &'a Expr) {
+        e.children().into_iter().for_each(|x| self.expr(x));
+        match &e.kind {
+            ExprKind::Value(b) => self.block(b),
+            ExprKind::Closure(cl) => {
+                let inside = std::mem::replace(&mut self.inside, true);
+                for (name, t) in &cl.params {
+                    self.declare(name, Some(t));
+                }
+                self.block(&cl.body);
+                self.inside = inside;
+            }
+            _ => {}
         }
     }
 }
@@ -304,25 +393,13 @@ impl<'a> Finder<'a> {
             StmtKind::While { body: b, .. } | StmtKind::Block(b) => waits |= self.block(b),
             StmtKind::Match { arms, .. } => {
                 for arm in arms {
-                    self.bind(arm, &arm.pattern);
+                    each_bound(arm, &arm.pattern, self.types, &mut |n, t| self.declare(n, t));
                     waits |= self.block(&arm.body);
                 }
             }
             _ => {}
         }
         self.mark(s, waits)
-    }
-
-    fn bind(&mut self, arm: &'a MatchArm, p: &'a Pattern) {
-        match p {
-            Pattern::Variant { bindings, .. } => {
-                for name in bindings {
-                    self.declare(name, self.types.and_then(|t| t.arms.get(&(address(arm), name.clone()))));
-                }
-            }
-            Pattern::Or(alts) => alts.iter().for_each(|p| self.bind(arm, p)),
-            _ => {}
-        }
     }
 
     fn expr(&mut self, e: &'a Expr) -> bool {
@@ -374,9 +451,13 @@ type Piece = (usize, std::io::Result<Vec<u8>>, bool);
 const AT_ONCE: Duration = Duration::from_micros(100);
 /// So long nobody else has a turn, once a thread has begun to read.
 const MOMENT: Duration = Duration::from_millis(1);
+/// How long a task waits before it looks again whether an input has more. That gets longer.
+const NAPS: (Duration, Duration) = (Duration::from_micros(5), Duration::from_millis(20));
 
 /// The interpreter is on one thread, and what reads from a pipe stops that. So another one reads
-/// for a task, when it is asked for the next piece, and the others go on.
+/// for a task, when it is asked for the next piece, and the others go on. Nothing can end that
+/// before something comes, so this is only for an input that nobody can ask what is there
+/// (`Input::looks`), such as stdin. That one is never closed, natively as here.
 pub struct Doors {
     tell: Sender<Piece>,
     heard: Receiver<Piece>,
@@ -416,7 +497,7 @@ impl Doors {
                 (id, ask, begins)
             }
             Some(Source::Away(id, ask, begins)) => (id, ask, begins),
-            None => return,
+            source => return of.borrow_mut().source = source,
         };
         // It ends after an error or the end, and with its input. It may take a while to begin, which
         // says nothing about what is there.
@@ -489,7 +570,7 @@ fn lend(t: &Rc<Task>, to: &Rc<Task>) {
 
 /// An error that belongs to no place in the program.
 fn placeless(kind: ErrorKind, msg: &str) -> RuntimeError {
-    RuntimeError { span: Span::default(), fn_name: "async".to_string(), kind, msg: msg.to_string(), elsewhere: false }
+    RuntimeError { span: Span::default(), fn_name: "async".to_string(), kind, msg: msg.into(), elsewhere: false }
 }
 
 fn all_wait() -> RuntimeError {
@@ -831,6 +912,9 @@ impl<'a> Walk<'_, '_, 'a> {
         if !from.borrow().slow {
             return Ok(from.borrow_mut().more());
         }
+        if from.borrow_mut().looks() {
+            return self.look(from).await;
+        }
         self.turns.doors.ask(from);
         if self.turns.doors.reads(from) {
             self.with(|it| it.flush());
@@ -852,6 +936,23 @@ impl<'a> Walk<'_, '_, 'a> {
         }
         let more = from.borrow().source.is_some();
         Ok(more)
+    }
+
+    /// The same for a file that says at once when there is nothing yet. Then this task looks again a
+    /// little later. So only the readers have the file, and it is closed with the last of them.
+    async fn look(&self, from: &Shared) -> Result<bool, RuntimeError> {
+        let mut nap = NAPS.0;
+        loop {
+            let there = from.borrow_mut().there();
+            if let Some(more) = there {
+                return Ok(more);
+            }
+            self.with(|it| it.flush());
+            self.turns.set_timer(&self.me, self.turns.clock.now() + nap.as_nanos() as i64);
+            self.park().await;
+            self.mind()?;
+            nap = (2 * nap).min(NAPS.1);
+        }
     }
 
     /// Waits for the tasks whose last handle this one has given up.
@@ -964,7 +1065,7 @@ impl<'a> Walk<'_, '_, 'a> {
                 let t = self.start(args.swap_remove(0), e.span, true, true).await;
                 self.join(&t, -1).await?;
                 let error = t.error.take();
-                Ok(text(error.map_or(String::new(), |e| self.with(|it| it.told(&e)))))
+                Ok(text(error.map_or(Vec::new(), |e| self.with(|it| it.told(&e)))))
             }
             ("task_finally", [work, cleanup]) => {
                 let here = self.with(|it| it.own.mark());
@@ -1018,7 +1119,7 @@ impl<'a> Walk<'_, '_, 'a> {
         if self.waits.at(b) { self.block(b, env).await } else { self.with(|it| it.exec_block(b, env)) }
     }
 
-    /// The variables from number `from` on give up the tasks that they have, the last one first.
+    /// The variables from number `from` on give up the tasks and inputs that they have, the last one first.
     /// That is before anything goes back to what a `&mut` is of: a task may still change it.
     async fn let_go(&self, from: usize, env: &mut Env<'a>) -> Result<(), RuntimeError> {
         for i in (from..env.slots.len()).rev() {
@@ -1106,7 +1207,7 @@ impl<'a> Walk<'_, '_, 'a> {
                 let mut value = self.value(scrutinee, env).await?;
                 for arm in arms {
                     let Some(bindings) = self.with(|it| it.match_pattern(&arm.pattern, &value, env))? else { continue };
-                    if root_name(scrutinee).is_none() && holds(&value) {
+                    if self.waits.parts(s) {
                         take_bound(&mut value, &arm.pattern);
                     }
                     let mark = env.mark();
@@ -1118,7 +1219,7 @@ impl<'a> Walk<'_, '_, 'a> {
                     env.rewind(mark);
                     return Ok(flow);
                 }
-                return Err(self.with(|it| it.no_arm(scrutinee, &value)));
+                return Err(self.with(|it| it.no_arm(scrutinee)));
             }
             StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => return self.with(|it| it.exec_stmt(s, env)),
         }

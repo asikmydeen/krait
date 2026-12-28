@@ -1197,6 +1197,18 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
          #endif\n\
          \x20   krait_fail(kind, fn, text, line);\n\
          }\n\
+         /* A message for `krait_fail_with` with all of a text of the program in it, which ends before its\n\
+         \x20  first NUL, like all that C prints. */\n\
+         static char* krait_message(const char* before, krait_str s, const char* after) {\n\
+         \x20   const char* nul = s.len ? (const char*)memchr(s.ptr, 0, (size_t)s.len) : NULL;\n\
+         \x20   size_t from = strlen(before), n = nul ? (size_t)(nul - s.ptr) : (size_t)s.len, rest = strlen(after) + 1;\n\
+         \x20   char* made = (char*)malloc(from + n + rest);\n\
+         \x20   if (!made) krait_no_memory();\n\
+         \x20   memcpy(made, before, from);\n\
+         \x20   krait_copy(made + from, s.ptr, n);\n\
+         \x20   memcpy(made + from + n, after, rest);\n\
+         \x20   return made;\n\
+         }\n\
          /* What comes after some work, also if an error leaves that. */\n\
          typedef struct { krait_unit (*run)(void*); void* env; } krait_last;\n\
          #ifdef KRAIT_UNWINDS\n\
@@ -1225,9 +1237,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
          \x20   exit(2);\n\
          }\n\
          __attribute__((noreturn)) static void krait_assert_fail(const char* fn, krait_str msg, int line) {\n\
-         \x20   char text[1024];\n\
-         \x20   snprintf(text, sizeof text, \"assertion failed: %.*s\", (int)(msg.len > 1000 ? 1000 : msg.len), msg.ptr);\n\
-         \x20   krait_fail(\"contract\", fn, text, line);\n\
+         \x20   krait_fail_with(\"contract\", fn, krait_message(\"assertion failed: \", msg, \"\"), line);\n\
          }\n\
          /* What a check does when it fails stays out of the function that has the check, which\n\
          \x20  is then small enough to be inlined. `form` prints the index and the length. */\n\
@@ -1613,7 +1623,7 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          /* How much of a text an error has room for. */\n\
          static int krait_shown(krait_str s) {\n\
          \x20   int n = (int)(s.len > 200 ? 200 : s.len);\n\
-         \x20   while (n < s.len && (s.ptr[n] & 0xC0) == 0x80) n--;\n\
+         \x20   while (n > 0 && krait_splits(s, n)) n--;\n\
          \x20   return n;\n\
          }\n\
          __attribute__((noreturn)) static void krait_no_number(krait_str s, const char* what, const char* fn, int line) {\n\
@@ -1734,9 +1744,9 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   return p;\n\
          }\n\
          __attribute__((noreturn)) static void krait_file_fail(krait_str path, const char* fn, int line) {\n\
-         \x20   char msg[512];\n\
-         \x20   snprintf(msg, sizeof msg, \"cannot read %.*s: %s (os error %d)\", (int)(path.len > 400 ? 400 : path.len), path.ptr, strerror(errno), errno);\n\
-         \x20   krait_fail(\"unsupported\", fn, msg, line);\n\
+         \x20   char why[256];\n\
+         \x20   snprintf(why, sizeof why, \": %s (os error %d)\", strerror(errno), errno);\n\
+         \x20   krait_fail_with(\"unsupported\", fn, krait_message(\"cannot read \", path, why), line);\n\
          }\n\
          static krait_string krait_file_read(krait_str path, const char* fn, int line) {\n\
          \x20   char* p = krait_cstr(path);\n\
@@ -1952,7 +1962,18 @@ static void krait_json(const char* s) {
         else if (c == '\t') fputs("\\t", stdout);
         else if (c == '\r') fputs("\\r", stdout);
         else if (c < 0x20) printf("\\u%04x", c);
-        else putchar(c);
+        else if (c < 0x80) putchar(c);
+        else {
+            /* JSON has to be UTF-8, and a text of the program need not be. One sign stands for as many
+               bytes as could begin a character. */
+            const unsigned char* p = (const unsigned char*)s;
+            int all = c < 0xC2 || c > 0xF4 ? 0 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2, n = 1;
+            int low = c == 0xE0 ? 0xA0 : c == 0xF0 ? 0x90 : 0x80, high = c == 0xED ? 0x9F : c == 0xF4 ? 0x8F : 0xBF;
+            for (; n < all && p[n] >= low && p[n] <= high; n++) { low = 0x80; high = 0xBF; }
+            if (n == all) fwrite(s, 1, (size_t)n, stdout);
+            else fputs("\xEF\xBF\xBD", stdout);
+            s += n - 1;
+        }
     }
 }
 #endif

@@ -1,0 +1,4 @@
+// Bytes that are no UTF-8 are in the message as they are. In JSON, which has to be UTF-8, a sign stands for them.
+fn main() {
+    str_parse_int(exec("printf 'A\\377B\\200\\342\\202x\\303\\303\\251\\355\\240\\200\\360\\237\\230\\200\\364\\220\\300\\257\\360\\237'"));
+}

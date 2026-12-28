@@ -1,0 +1,228 @@
+== A\377B
+line 65 255 66 
+chunks 1 1 1  true
+chunks 2 1  true
+chunks 3  true
+chunks 3  true
+chunks 3  true
+whole true true
+parts 1 1 1  true
+AÿB 3 1 65 255 66 
+AÿB <AÿB> -1 false 3
+1077162360319978454 true false 9
+7 false
+false
+type in `use_it`: cannot parse `AÿB` as an integer type in `use_it`: cannot parse `AÿB` as a number
+contract in `use_it`: assertion failed: AÿB unsupported in `use_it`: cannot read AÿB: No such file or directory (os error 2)
+no error no error cannot read AÿB: No such file or directory (os error 2)
+== a\200b
+line 97 128 98 
+chunks 1 1 1  true
+chunks 2 1  true
+chunks 3  true
+chunks 3  true
+chunks 3  true
+whole true true
+parts 2 1  true
+a€b 3 1 97 128 98 
+A€B <a€b> 2 true 3
+-8773505630989761539 true false 9
+7 false
+false
+type in `use_it`: cannot parse `a€b` as an integer type in `use_it`: cannot parse `a€b` as a number
+contract in `use_it`: assertion failed: a€b unsupported in `use_it`: cannot read a€b: No such file or directory (os error 2)
+bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read a€b: No such file or directory (os error 2)
+== \200
+line 128 
+chunks 1  true
+chunks 1  true
+chunks 1  true
+chunks 1  true
+chunks 1  true
+whole true true
+parts 1  true
+€ 1 0 128 
+€ <€> -1 false 1
+3468593899138793547 false false 3
+7 false
+false
+type in `use_it`: cannot parse `€` as an integer type in `use_it`: cannot parse `€` as a number
+contract in `use_it`: assertion failed: € unsupported in `use_it`: cannot read €: No such file or directory (os error 2)
+bounds in `use_it`: slice 1..2 out of range for string of length 1 bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read €: No such file or directory (os error 2)
+== caf\351 b
+line 99 97 102 233 32 98 
+chunks 1 1 1 2 1  true
+chunks 2 1 2 1  true
+chunks 3 3  true
+chunks 3 3  true
+chunks 6  true
+whole true true
+parts 1 1 1 1 1 1  true
+café b 6 3 99 97 102 233 32 98 
+CAFé B <café b> 5 true 6
+8616479327815224824 false false 18
+7 false
+false
+type in `use_it`: cannot parse `café b` as an integer type in `use_it`: cannot parse `café b` as a number
+contract in `use_it`: assertion failed: café b unsupported in `use_it`: cannot read café b: No such file or directory (os error 2)
+no error no error cannot read café b: No such file or directory (os error 2)
+== \303
+line 195 
+chunks 1  true
+chunks 1  true
+chunks 1  true
+chunks 1  true
+chunks 1  true
+whole true true
+parts 1  true
+Ã 1 0 195 
+Ã <Ã> -1 false 1
+-7359005819901064949 false false 3
+7 false
+false
+type in `use_it`: cannot parse `Ã` as an integer type in `use_it`: cannot parse `Ã` as a number
+contract in `use_it`: assertion failed: Ã unsupported in `use_it`: cannot read Ã: No such file or directory (os error 2)
+bounds in `use_it`: slice 1..2 out of range for string of length 1 no error cannot read Ã: No such file or directory (os error 2)
+== \303b
+line 195 98 
+chunks 2  true
+chunks 2  true
+chunks 2  true
+chunks 2  true
+chunks 2  true
+whole true true
+parts 1 1  true
+Ãb 2 0 195 98 
+ÃB <Ãb> 1 true 2
+-1448234981712044034 false false 6
+7 false
+false
+type in `use_it`: cannot parse `Ãb` as an integer type in `use_it`: cannot parse `Ãb` as a number
+contract in `use_it`: assertion failed: Ãb unsupported in `use_it`: cannot read Ãb: No such file or directory (os error 2)
+no error no error cannot read Ãb: No such file or directory (os error 2)
+== \342\202
+line 226 130 
+chunks 2  true
+chunks 2  true
+chunks 2  true
+chunks 2  true
+chunks 2  true
+whole true true
+parts 2  true
+â‚ 2 0 226 130 
+â‚ <â‚> -1 false 2
+285352495737917782 false false 6
+7 false
+false
+type in `use_it`: cannot parse `â‚` as an integer type in `use_it`: cannot parse `â‚` as a number
+contract in `use_it`: assertion failed: â‚ unsupported in `use_it`: cannot read â‚: No such file or directory (os error 2)
+bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read â‚: No such file or directory (os error 2)
+== \342\202b
+line 226 130 98 
+chunks 3  true
+chunks 3  true
+chunks 3  true
+chunks 3  true
+chunks 3  true
+whole true true
+parts 2 1  true
+â‚b 3 0 226 130 98 
+â‚B <â‚b> 2 true 3
+-5686141405635480290 false false 9
+7 false
+false
+type in `use_it`: cannot parse `â‚b` as an integer type in `use_it`: cannot parse `â‚b` as a number
+contract in `use_it`: assertion failed: â‚b unsupported in `use_it`: cannot read â‚b: No such file or directory (os error 2)
+bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read â‚b: No such file or directory (os error 2)
+== \360\237\230
+line 240 159 152 
+chunks 3  true
+chunks 3  true
+chunks 3  true
+chunks 3  true
+chunks 3  true
+whole true true
+parts 3  true
+ğŸ˜ 3 0 240 159 152 
+ğŸ˜ <ğŸ˜> -1 false 3
+5504892282639314317 false false 9
+7 false
+false
+type in `use_it`: cannot parse `ğŸ˜` as an integer type in `use_it`: cannot parse `ğŸ˜` as a number
+contract in `use_it`: assertion failed: ğŸ˜ unsupported in `use_it`: cannot read ğŸ˜: No such file or directory (os error 2)
+bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read ğŸ˜: No such file or directory (os error 2)
+== \300\257
+line 192 175 
+chunks 2  true
+chunks 2  true
+chunks 2  true
+chunks 2  true
+chunks 2  true
+whole true true
+parts 2  true
+À¯ 2 0 192 175 
+À¯ <À¯> -1 false 2
+-4688959901512209578 false false 6
+7 false
+false
+type in `use_it`: cannot parse `À¯` as an integer type in `use_it`: cannot parse `À¯` as a number
+contract in `use_it`: assertion failed: À¯ unsupported in `use_it`: cannot read À¯: No such file or directory (os error 2)
+bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read À¯: No such file or directory (os error 2)
+== \355\240\200
+line 237 160 128 
+chunks 3  true
+chunks 3  true
+chunks 3  true
+chunks 3  true
+chunks 3  true
+whole true true
+parts 3  true
+í € 3 0 237 160 128 
+í € <í €> -1 false 3
+4680897983440265687 false false 9
+7 false
+false
+type in `use_it`: cannot parse `í €` as an integer type in `use_it`: cannot parse `í €` as a number
+contract in `use_it`: assertion failed: í € unsupported in `use_it`: cannot read í €: No such file or directory (os error 2)
+bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read í €: No such file or directory (os error 2)
+== \364\220\200\200
+line 244 144 128 128 
+chunks 4  true
+chunks 4  true
+chunks 4  true
+chunks 4  true
+chunks 4  true
+whole true true
+parts 4  true
+ô€€ 4 0 244 144 128 128 
+ô€€ <ô€€> -1 false 4
+-881049349086099429 false false 12
+7 false
+false
+type in `use_it`: cannot parse `ô€€` as an integer type in `use_it`: cannot parse `ô€€` as a number
+contract in `use_it`: assertion failed: ô€€ unsupported in `use_it`: cannot read ô€€: No such file or directory (os error 2)
+bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read ô€€: No such file or directory (os error 2)
+== \302\265b
+line 194 181 98 
+chunks 2 1  true
+chunks 2 1  true
+chunks 3  true
+chunks 3  true
+chunks 3  true
+whole true true
+parts 2 1  true
+Âµb 3 3 194 181 98 
+ÂµB <Âµb> 2 true 3
+-664414567701675537 false false 9
+7 false
+true
+type in `use_it`: cannot parse `Âµb` as an integer type in `use_it`: cannot parse `Âµb` as a number
+contract in `use_it`: assertion failed: Âµb unsupported in `use_it`: cannot read Âµb: No such file or directory (os error 2)
+bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read Âµb: No such file or directory (os error 2)
+type in `main`: cannot parse `` as an integer
+type in `main`: cannot parse `` as an integer
+type in `main`: cannot parse `xy` as an integer
+3 97 0 98  3 false 2
+type in `main`: cannot parse `a` as an integer contract in `main`: assertion failed: a
+true cannot read /tmp/krait_missing: No such file or directory (os error 2)
+unsupported in `main`: cannot read /tmp/krait_missing: No such file or directory (os error 2)

@@ -345,6 +345,9 @@ Fourier-Motzkin linear prover over the rationals described in
 - `Value`: `Int`, `Big` (a `u64` above `i64::MAX`), `Float`, `Bool`, `Str` (`str`),
 `OwnedStr` (`String`), `CStr`, `Ptr`, `Array`, `Buffer`, `Struct`, `Enum`,
 `Ref(Rc<RefCell<Value>>)`, `Closure(Rc<ClosureData>)`, `Tuple`, `Thread`, `Task`, `Line`, `Input`, `Unit`.
+- `Text`, which `Str` and `OwnedStr` have, is bytes, and so is the message of a `RuntimeError`: what comes from
+  outside need not be UTF-8, and has to stay as it is. `telling` puts such a text into a message, `os_text` gives
+  it to the system. Only JSON makes it UTF-8 (`from_utf8_lossy`, and `krait_json` in C, which has to do the same).
 - `Env` is a flat slot vector with `Cow` keys (names borrowed from the AST when
 possible) plus `pending` write-backs for `&mut` locals.
 - `Interp::run_main()` runs `main` and returns its value (the CLI turns an
@@ -375,6 +378,9 @@ arguments as `str` at the `str` parameter positions.
   do, and all code that may give up the last `Handle` of a task. If that uses variables of
   others, whoever had it waits for the end of the task (`settle`). In a program without
   tasks nothing waits, and only `Interp` runs.
+- A value in a variable stays there until its block ends, also after the variable has handed it over. Nobody
+  notices, except for a task and for an open file (`holds`). `Takes` finds the variables that hand over one of
+  those, the same ones as `takes_of` of the C backend, and they give it up.
 - With `KRAIT_TEST_CLOCK=1` time passes only while every task waits. `tests/test_clock.h` does
   that for native code, so timers end in the same order every time.
 
@@ -387,9 +393,14 @@ arguments as `str` at the `str` parameter positions.
 - One reads at a time (`busy`, `turns`, and a lock for the stdin of several threads). When a run-time error
   stops it, what it had goes back into the buffer (`krait_input_left`, `give_back`).
 - Only what is no file on a disk can keep a program waiting (`slow`). Natively a task then waits for the
-  descriptor, as in `net.c`. The interpreter has another thread read (`Doors` in `tasks.rs`). It cannot ask
-  whether something is there, so it gives that thread a millisecond. What came later than it was asked for
-  gives the other tasks a turn, or input that is always a little late would keep them out.
+  descriptor, as in `net.c`. In the interpreter it asks the file, which says at once when nothing is there
+  (`Input::there`), and asks again a little later (`Walk::look`). So only the readers have the file, and it is
+  closed with the last of them, whatever a task waits for.
+- Nobody may change how stdin behaves, because other programs have it too. The same goes for `/dev/fd/3` on a
+  Mac, and Windows has no way to ask. There another thread reads (`Doors` in `tasks.rs`), which nothing can stop
+  before something comes: a pipe stays open until then, and what comes first is lost to other programs. That
+  thread gets a millisecond. What came later than it was asked for gives the other tasks a turn, or input that
+  is always a little late would keep them out.
 - `krait_input_gave` says how the last call went. Nothing may come between the two.
 
 ### `src/codegen_c.rs`
@@ -798,8 +809,9 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   requests against a second reader in Python, and the program in `examples/web`. `--short` is
   what `tests/run.sh` runs.
 - **`tests/stream_test.py`**: random texts, read by random calls of `Reader`, `read_line` and
-  `stdin_read_all` from a file, from stdin and from a slow pipe, against a model in Python. Then what goes on
-  while a program waits for input, and who gets which line when several tasks or threads read. At last the
+  `stdin_read_all` from a file, from stdin and from a slow pipe, against a model in Python. Half of them are
+  not all UTF-8. Then what goes on while a program waits for input, who gets which line when several tasks or
+  threads read, and when a file is closed, which the test finds out by writing to it. At last the
   date tool of `benchmarks/packages` with a small and a large log: the same output as with the whole file in
   memory, in no more memory for the large one, and not much slower.
 - **`tests/order_fuzz.py`**: random statements in which several parts fail, each in a way of its own, or

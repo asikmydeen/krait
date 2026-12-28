@@ -36,6 +36,10 @@ pub struct EnumData {
     pub payload: Vec<Value>,
 }
 
+/// The bytes of a text. What comes from outside need not be UTF-8, and stays as it is. They are
+/// shared, so that to pass a long text costs no more than to pass a number.
+pub type Text = Rc<Vec<u8>>;
+
 #[derive(Debug, PartialEq)]
 pub enum Value {
     Int(i64),
@@ -43,10 +47,9 @@ pub enum Value {
     Big(u64),
     Float(f64),
     Bool(bool),
-    /// Text is shared, so that to pass a long one costs no more than to pass a number.
-    Str(Rc<String>),
+    Str(Text),
     /// Heap-allocated, growable string (the `String` type).
-    OwnedStr(Rc<String>),
+    OwnedStr(Text),
     Array(Vec<Value>),
     Struct(Box<StructData>),
     /// A reference to a caller's storage, shared for the duration of a call.
@@ -58,7 +61,7 @@ pub enum Value {
     /// Heap array: a handle to shared storage.
     Buffer(Rc<RefCell<Vec<Value>>>),
     /// NUL-terminated C string.
-    CStr(String),
+    CStr(Vec<u8>),
     /// Opaque C pointer.
     Ptr(usize),
     Tuple(Vec<Value>),
@@ -202,46 +205,47 @@ impl Value {
         }
     }
 
-    pub fn render(&self) -> String {
-        match self {
+    /// Adds what `print` writes for it to `out`.
+    pub fn render(&self, out: &mut Vec<u8>) {
+        let all = |out: &mut Vec<u8>, before: &str, vs: &[Value], after: &str| {
+            out.extend_from_slice(before.as_bytes());
+            for (i, v) in vs.iter().enumerate() {
+                if i > 0 {
+                    out.extend_from_slice(b", ");
+                }
+                v.render(out);
+            }
+            out.extend_from_slice(after.as_bytes());
+        };
+        let text = match self {
+            Value::Str(s) | Value::OwnedStr(s) => return out.extend_from_slice(s),
+            Value::CStr(s) => return out.extend_from_slice(s),
+            Value::Ref(cell) => return cell.borrow().render(out),
+            Value::Array(items) => return all(out, "[", items, "]"),
+            Value::Tuple(items) => return all(out, "(", items, ")"),
+            Value::Buffer(items) => return all(out, "Buffer[", &items.borrow(), "]"),
+            Value::Enum(ed) if !ed.payload.is_empty() => return all(out, &format!("{}::{}(", ed.name, ed.variant), &ed.payload, ")"),
+            Value::Struct(sd) => {
+                out.extend_from_slice(format!("{} {{ ", sd.name).as_bytes());
+                for (i, (k, v)) in sd.fields.iter().enumerate() {
+                    out.extend_from_slice(format!("{}{}: ", if i > 0 { ", " } else { "" }, k).as_bytes());
+                    v.render(out);
+                }
+                return out.extend_from_slice(b" }");
+            }
             Value::Int(n) => n.to_string(),
             Value::Big(n) => n.to_string(),
             Value::Float(x) => float_text(*x, 6),
             Value::Bool(b) => b.to_string(),
-            Value::Str(s) | Value::OwnedStr(s) => String::clone(s),
-            Value::Array(items) => {
-                let items: Vec<String> = items.iter().map(|v| v.render()).collect();
-                format!("[{}]", items.join(", "))
-            }
-            Value::Struct(sd) => {
-                let fields: Vec<String> = sd.fields.iter().map(|(k, v)| format!("{}: {}", k, v.render())).collect();
-                format!("{} {{ {} }}", sd.name, fields.join(", "))
-            }
-            Value::Ref(cell) => cell.borrow().render(),
-            Value::Enum(ed) => {
-                let payload: Vec<String> = ed.payload.iter().map(|p| p.render()).collect();
-                if payload.is_empty() {
-                    format!("{}::{}", ed.name, ed.variant)
-                } else {
-                    format!("{}::{}({})", ed.name, ed.variant, payload.join(", "))
-                }
-            }
+            Value::Enum(ed) => format!("{}::{}", ed.name, ed.variant),
             Value::Closure(_) => "<closure>".to_string(),
-            Value::CStr(s) => s.clone(),
             Value::Ptr(p) => format!("0x{:x}", p),
-            Value::Tuple(items) => {
-                let items: Vec<String> = items.iter().map(|v| v.render()).collect();
-                format!("({})", items.join(", "))
-            }
-            Value::Buffer(items) => {
-                let items: Vec<String> = items.borrow().iter().map(|v| v.render()).collect();
-                format!("Buffer[{}]", items.join(", "))
-            }
             Value::Thread(n) => format!("<thread {}>", n),
             Value::Task(_) | Value::Line(_) => "<task>".to_string(),
             Value::Input(_) => "<input>".to_string(),
             Value::Unit => "()".to_string(),
-        }
+        };
+        out.extend_from_slice(text.as_bytes());
     }
 }
 
@@ -271,7 +275,8 @@ pub struct RuntimeError {
     pub span: Span,
     pub fn_name: String,
     pub kind: ErrorKind,
-    pub msg: String,
+    /// Bytes, as it may have a text of the program in it.
+    pub msg: Vec<u8>,
     /// It came up in another thread.
     pub elsewhere: bool,
 }
@@ -435,6 +440,14 @@ impl<'a> Env<'a> {
     fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
         self.slots.iter_mut().rev().find(|(k, _)| name_eq(k.as_ref(), name)).map(|(_, v)| v)
     }
+
+    /// Takes away the value of a variable that has handed it over. What a reference is of stays.
+    #[cold]
+    fn vacate(&mut self, name: &str) {
+        if let Some(v) = self.get_mut(name).filter(|v| !matches!(v, Value::Ref(_))) {
+            *v = Value::Unit;
+        }
+    }
 }
 
 /// `x` with that many decimals, as `krait_f64_text` of the C backend writes it.
@@ -490,55 +503,69 @@ fn shortest_text(x: f64) -> String {
 }
 
 /// The number in a text such as `-1.5e3`, with white space around it or not.
-fn parse_float(s: &str) -> Option<f64> {
-    let s = s.trim_matches(|c: char| c.is_ascii_whitespace());
+fn parse_float(s: &[u8]) -> Option<f64> {
+    let s = s.trim_ascii();
     // Rust also takes `inf` and `nan`.
-    let plain = s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E'));
-    if plain { s.parse().ok() } else { None }
+    let plain = s.iter().all(|b| matches!(b, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E'));
+    if plain { std::str::from_utf8(s).ok()?.parse().ok() } else { None }
+}
+
+/// What C sees of a text, which ends there before the first NUL.
+fn c_text(s: &[u8]) -> &[u8] {
+    s.split(|b| *b == 0).next().unwrap_or_default()
+}
+
+/// What the system calls a file, a variable or a command.
+#[cfg(unix)]
+fn os_text(s: &[u8]) -> &std::ffi::OsStr {
+    std::os::unix::ffi::OsStrExt::from_bytes(c_text(s))
+}
+
+#[cfg(not(unix))]
+fn os_text(s: &[u8]) -> std::ffi::OsString {
+    String::from_utf8_lossy(c_text(s)).into_owned().into()
+}
+
+/// Whether byte `i` continues a character, so that no part of the text begins there.
+fn splits(s: &[u8], i: usize) -> bool {
+    s.get(i).is_some_and(|b| b & 0xC0 == 0x80)
 }
 
 /// A text for an error, as far as native code has room for it.
-fn shown(s: &str) -> &str {
-    let mut n = s.find('\0').unwrap_or(s.len()).min(200);
-    while !s.is_char_boundary(n) {
+fn shown(s: &[u8]) -> &[u8] {
+    let mut n = s.len().min(200);
+    while n > 0 && splits(s, n) {
         n -= 1;
     }
     &s[..n]
 }
 
-fn no_number(s: &str, what: &str) -> String {
-    format!("cannot parse `{}` as {}", shown(s), what)
+/// The message of an error with a text of the program in it.
+fn telling(before: &str, s: &[u8], after: &str) -> Vec<u8> {
+    [before.as_bytes(), c_text(s), after.as_bytes()].concat()
+}
+
+fn no_number(s: &[u8], what: &str) -> Vec<u8> {
+    telling("cannot parse `", shown(s), &format!("` as {}", what))
 }
 
 /// `{}` placeholders, with `{{` and `}}` escaping literal braces.
-pub fn render_format(tmpl: &str, args: &[String]) -> Result<String, String> {
-    let chars: Vec<char> = tmpl.chars().collect();
-    let mut out = String::new();
-    let mut ai = 0;
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '{' && i + 1 < chars.len() && chars[i + 1] == '{' {
-            out.push('{');
-            i += 2;
-        } else if chars[i] == '}' && i + 1 < chars.len() && chars[i + 1] == '}' {
-            out.push('}');
-            i += 2;
-        } else if chars[i] == '{' && i + 1 < chars.len() && chars[i + 1] == '}' {
-            match args.get(ai) {
-                Some(a) => out.push_str(a),
-                None => return Err("format: not enough arguments".to_string()),
+fn render_format(tmpl: &[u8], args: &[&[u8]]) -> Result<Vec<u8>, &'static str> {
+    let mut out = Vec::with_capacity(tmpl.len());
+    let (mut rest, mut args) = (tmpl, args.iter());
+    while let [b, after @ ..] = rest {
+        rest = after;
+        match (b, after.first()) {
+            (b'{', Some(b'{')) | (b'}', Some(b'}')) => out.push(*b),
+            (b'{', Some(b'}')) => out.extend_from_slice(args.next().ok_or("format: not enough arguments")?),
+            _ => {
+                out.push(*b);
+                continue;
             }
-            ai += 1;
-            i += 2;
-        } else {
-            out.push(chars[i]);
-            i += 1;
         }
+        rest = &rest[1..];
     }
-    if ai != args.len() {
-        return Err("format: too many arguments".to_string());
-    }
-    Ok(out)
+    if args.next().is_some() { Err("format: too many arguments") } else { Ok(out) }
 }
 
 /// The interpreter can stand in for a subset of libc math so FFI programs
@@ -578,7 +605,10 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Value> {
         "fmin" => a?.min(b?),
         "fmax" => a?.max(b?),
         "atoi" => match args.first() {
-            Some(Value::CStr(s)) => return Some(Value::Int(s.trim().parse::<i32>().unwrap_or(0) as i64)),
+            Some(Value::CStr(s)) => {
+                let n = std::str::from_utf8(s).ok().and_then(|s| s.trim().parse::<i32>().ok());
+                return Some(Value::Int(n.unwrap_or(0).into()));
+            }
             _ => return None,
         },
         _ => return None,
@@ -610,32 +640,23 @@ fn coerce_str_args(name: &str, vals: &mut [Value]) {
 
 /// Where `part` is in `s` from byte `from` on, or -1.
 fn find_from(s: &[u8], part: &[u8], from: usize) -> i64 {
-    let Some(rest) = s.get(from..) else { return -1 };
-    let at = if part.is_empty() { Some(0) } else { rest.windows(part.len()).position(|w| w == part) };
-    at.map_or(-1, |i| (from + i) as i64)
+    let Some(mut rest) = s.get(from..) else { return -1 };
+    let Some((first, more)) = part.split_first() else { return from as i64 };
+    while let Some(i) = rest.iter().position(|b| b == first) {
+        rest = &rest[i + 1..];
+        if rest.starts_with(more) {
+            return (s.len() - rest.len() - 1) as i64;
+        }
+    }
+    -1
 }
 
 /// A file that was read up to `next`, and not to its end. The next piece comes from the same file,
 /// even if its name belongs to another one by then: see `runtime/files.c`.
 struct OpenFile {
-    path: String,
+    path: Vec<u8>,
     next: u64,
     file: std::fs::File,
-}
-
-/// Text with a `?` for each byte that is no UTF-8. It is as long as the bytes were, so that
-/// who counts them knows where the next part begins.
-fn same_length_text(mut bytes: Vec<u8>) -> String {
-    loop {
-        match String::from_utf8(bytes) {
-            Ok(s) => return s,
-            Err(e) => {
-                let at = e.utf8_error().valid_up_to();
-                bytes = e.into_bytes();
-                bytes[at] = b'?';
-            }
-        }
-    }
 }
 
 /// The value of a type that has one without anything in it: see `check::has_empty`.
@@ -643,8 +664,8 @@ fn empty_value(t: &Type, checked: &Checked) -> Value {
     let all = |ts: &[Type]| ts.iter().map(|t| empty_value(t, checked)).collect::<Vec<_>>();
     match t {
         Type::Bool => Value::Bool(false),
-        Type::Str => Value::Str(Rc::new(String::new())),
-        Type::String => text(String::new()),
+        Type::Str => Value::Str(Text::default()),
+        Type::String => Value::OwnedStr(Text::default()),
         Type::Ptr => Value::Ptr(0),
         Type::Unit => Value::Unit,
         t if t.is_float() => Value::Float(0.0),
@@ -727,18 +748,22 @@ fn deref_value(v: Value) -> Value {
 }
 
 /// A new `String`.
-fn text(s: String) -> Value {
-    Value::OwnedStr(Rc::new(s))
+fn text(s: impl Into<Vec<u8>>) -> Value {
+    Value::OwnedStr(Rc::new(s.into()))
 }
 
 /// A line without any `\r` at its end, for `read_line`.
 fn trim_returns(line: Value) -> Value {
-    text(str_of(&line).unwrap_or_default().trim_end_matches('\r').to_string())
+    let mut s = str_of(&line).unwrap_or_default();
+    while let [rest @ .., b'\r'] = s {
+        s = rest;
+    }
+    text(s)
 }
 
-fn str_of(v: &Value) -> Option<&str> {
+fn str_of(v: &Value) -> Option<&[u8]> {
     match v {
-        Value::Str(s) | Value::OwnedStr(s) => Some(s.as_str()),
+        Value::Str(s) | Value::OwnedStr(s) => Some(s),
         _ => None,
     }
 }
@@ -776,8 +801,8 @@ fn mix(h: u64, word: u64) -> u64 {
 }
 
 /// `krait_hash_text` of the C backend: eight bytes at a time, then the rest and the length.
-pub fn hash_text(h: u64, s: &str) -> u64 {
-    let (mut h, mut rest) = (h, s.as_bytes());
+fn hash_text(h: u64, s: &[u8]) -> u64 {
+    let (mut h, mut rest) = (h, s);
     while let Some((word, after)) = rest.split_first_chunk::<8>() {
         h = mix(h, u64::from_le_bytes(*word));
         rest = after;
@@ -796,7 +821,7 @@ fn hash_value(h: u64, v: &Value) -> u64 {
         Value::Str(s) | Value::OwnedStr(s) => hash_text(h, s),
         Value::Array(vs) | Value::Tuple(vs) => vs.iter().fold(h, hash_value),
         Value::Struct(s) => s.fields.iter().fold(h, |h, (_, v)| hash_value(h, v)),
-        Value::Enum(e) => e.payload.iter().fold(hash_text(h, &e.variant), hash_value),
+        Value::Enum(e) => e.payload.iter().fold(hash_text(h, e.variant.as_bytes()), hash_value),
         Value::Ref(cell) => hash_value(h, &cell.borrow()),
         _ => h,
     }
@@ -920,7 +945,7 @@ fn reach<'v>(e: &Expr, env: &'v Env) -> Option<&'v Value> {
 
 /// Appends to the string at `place`, a variable or field of one, whose variable
 /// holds `root`; false when there is no string.
-fn append(root: &mut Value, place: &Expr, more: &str) -> bool {
+fn append(root: &mut Value, place: &Expr, more: &[u8]) -> bool {
     fn at(v: &mut Value, place: &Expr, then: &mut dyn FnMut(&mut Value) -> bool) -> bool {
         match &place.kind {
             ExprKind::Field(base, field) => at(v, base, &mut |v| match v {
@@ -939,7 +964,7 @@ fn append(root: &mut Value, place: &Expr, more: &str) -> bool {
     }
     at(root, place, &mut |v| match v {
         Value::OwnedStr(s) => {
-            Rc::make_mut(s).push_str(more);
+            Rc::make_mut(s).extend_from_slice(more);
             true
         }
         _ => false,
@@ -1052,7 +1077,7 @@ impl<'a> Interp<'a> {
                 crate::ast::ConstValue::Int(n) => Value::int(*n),
                 crate::ast::ConstValue::Float(x) => Value::Float(*x),
                 crate::ast::ConstValue::Bool(b) => Value::Bool(*b),
-                crate::ast::ConstValue::Str(s) => Value::Str(Rc::new(s.clone())),
+                crate::ast::ConstValue::Str(s) => Value::Str(Rc::new(s.as_bytes().to_vec())),
             };
             consts.insert(name.clone(), v);
         }
@@ -1119,7 +1144,7 @@ impl<'a> Interp<'a> {
         let _ = self.out.flush();
     }
 
-    fn err(&self, span: Span, kind: ErrorKind, msg: impl Into<String>) -> RuntimeError {
+    fn err(&self, span: Span, kind: ErrorKind, msg: impl Into<Vec<u8>>) -> RuntimeError {
         RuntimeError {
             span,
             fn_name: self.own.fn_stack.last().map(|s| s.to_string()).unwrap_or_else(|| "<top>".to_string()),
@@ -1473,9 +1498,12 @@ impl<'a> Interp<'a> {
             StmtKind::Continue => Ok(Flow::Continue),
             StmtKind::Block(b) => self.exec_block(b, env),
             StmtKind::Match { scrutinee, arms } => {
-                let value = self.eval(scrutinee, env)?;
+                let mut value = self.eval(scrutinee, env)?;
                 for arm in arms {
                     if let Some(bindings) = self.match_pattern(&arm.pattern, &value, env)? {
+                        if self.waits.parts(s) {
+                            tasks::take_bound(&mut value, &arm.pattern);
+                        }
                         let mark = env.mark();
                         for (b, v) in bindings {
                             env.insert(b, v);
@@ -1485,14 +1513,14 @@ impl<'a> Interp<'a> {
                         return flow;
                     }
                 }
-                Err(self.no_arm(scrutinee, &value))
+                Err(self.no_arm(scrutinee))
             }
         }
     }
 
     #[cold]
-    fn no_arm(&self, scrutinee: &Expr, value: &Value) -> RuntimeError {
-        self.err(scrutinee.span, ErrorKind::Type, format!("no match arm matched {}", value.render()))
+    fn no_arm(&self, scrutinee: &Expr) -> RuntimeError {
+        self.err(scrutinee.span, ErrorKind::Type, "no match arm matched")
     }
 
     /// The value of an index: the one `freeze` kept, if it did.
@@ -1629,7 +1657,7 @@ impl<'a> Interp<'a> {
             ExprKind::Big(n) => Ok(Value::Big(*n)),
             ExprKind::Float(x) => Ok(Value::Float(*x)),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
-            ExprKind::Str(s) => Ok(Value::Str(Rc::new(s.clone()))),
+            ExprKind::Str(s) => Ok(Value::Str(Rc::new(s.as_bytes().to_vec()))),
             ExprKind::Var(name) => self.eval_var(name, e.span, env),
             _ => self.eval(e, env),
         }
@@ -1645,15 +1673,14 @@ impl<'a> Interp<'a> {
             ExprKind::Int(n) => Ok(Value::Int(*n)),
             ExprKind::Big(n) => Ok(Value::Big(*n)),
             ExprKind::Float(x) => Ok(Value::Float(*x)),
-            ExprKind::Str(s) => Ok(Value::Str(Rc::new(s.clone()))),
+            ExprKind::Str(s) => Ok(Value::Str(Rc::new(s.as_bytes().to_vec()))),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Var(name) => {
-                if self.waits.moves(e) {
-                    if let Some(v) = env.get_mut(name).filter(|v| tasks::holds(v)) {
-                        return Ok(std::mem::replace(v, Value::Unit));
-                    }
+                let v = self.eval_var(name, e.span, env)?;
+                if self.waits.moves(e, &v) {
+                    env.vacate(name);
                 }
-                self.eval_var(name, e.span, env)
+                Ok(v)
             }
             ExprKind::Value(b) => {
                 let flow = self.exec_block(b, env)?;
@@ -2153,9 +2180,9 @@ impl<'a> Interp<'a> {
 
     /// The error of a check in `e`. Native code leaves out checks that are proved;
     /// here they all run, so a proof that is wrong shows.
-    fn missed(&self, e: &Expr, kind: ErrorKind, msg: String) -> RuntimeError {
-        let proved = self.proved.contains(&(e as *const Expr as usize));
-        self.err(e.span, kind, if proved { format!("wrong proof: {}", msg) } else { msg })
+    fn missed(&self, e: &Expr, kind: ErrorKind, msg: impl Into<Vec<u8>>) -> RuntimeError {
+        let (proved, msg) = (self.proved.contains(&(e as *const Expr as usize)), msg.into());
+        self.err(e.span, kind, if proved { [b"wrong proof: ", &msg[..]].concat() } else { msg })
     }
 
     /// What `e`, a `Check` for `ty`, makes of `v`.
@@ -2216,7 +2243,7 @@ impl<'a> Interp<'a> {
     }
 
     /// Takes out the file with this name whose next piece begins at `next`, or any with this name.
-    fn take_file(&mut self, path: &str, next: Option<u64>) -> Option<OpenFile> {
+    fn take_file(&mut self, path: &[u8], next: Option<u64>) -> Option<OpenFile> {
         for i in 0..self.open_files.len() {
             match self.open_files[i].take() {
                 Some(f) if f.path == path && next.map_or(true, |n| f.next == n) => return Some(f),
@@ -2229,13 +2256,13 @@ impl<'a> Interp<'a> {
 
     /// The bytes of a file from `from` on: `size` of them, and then those up to the next `end`. If
     /// that is empty, up to the end of the character.
-    fn read_part(&mut self, path: &str, from: u64, size: u64, end: &[u8]) -> std::io::Result<Vec<u8>> {
+    fn read_part(&mut self, path: &[u8], from: u64, size: u64, end: &[u8]) -> std::io::Result<Vec<u8>> {
         use std::io::{Read, Seek, SeekFrom};
         let f = if from > 0 { self.take_file(path, Some(from)) } else { None };
         let (mut stays, file) = match f {
             Some(f) => (true, f.file),
             None => {
-                let file = std::fs::File::open(path)?;
+                let file = std::fs::File::open(os_text(path))?;
                 (file.metadata()?.is_file(), file)
             }
         };
@@ -2250,7 +2277,7 @@ impl<'a> Interp<'a> {
                 break;
             }
             let stop = match end {
-                [] => (at..bytes.len() as u64).find(|i| bytes[*i as usize] & 0xC0 != 0x80).map(|i| i as i64),
+                [] => (at..bytes.len() as u64).find(|i| !splits(&bytes, *i as usize)).map(|i| i as i64),
                 _ => Some(find_from(&bytes, end, at as usize)).filter(|i| *i >= 0),
             };
             if let Some(stop) = stop {
@@ -2264,7 +2291,7 @@ impl<'a> Interp<'a> {
             // Another file of that name, which was read before, no longer counts.
             let next = from + bytes.len() as u64;
             self.take_file(path, Some(next));
-            self.keep_file(OpenFile { path: path.to_string(), next, file });
+            self.keep_file(OpenFile { path: path.to_vec(), next, file });
         }
         Ok(bytes)
     }
@@ -2303,7 +2330,7 @@ impl<'a> Interp<'a> {
     fn has_read(&mut self, from: &input::Shared, ask: &Ask) -> Value {
         let given = from.borrow_mut().give(ask);
         self.went = given.as_ref().map_or(-1, |text| text.is_some().into());
-        text(given.ok().flatten().map_or(String::new(), |bytes| String::from_utf8_lossy(&bytes).to_string()))
+        text(given.ok().flatten().unwrap_or_default())
     }
 
     /// `read_line` and `stdin_read_all` stop the program when stdin cannot be read.
@@ -2338,18 +2365,18 @@ impl<'a> Interp<'a> {
             return self.call_decl(decl, args, span);
         }
         match (name, args.as_slice()) {
-            ("print", vs) => {
-                let text: Vec<String> = vs.iter().map(|v| v.render()).collect();
-                write!(self.out, "{}", text.join(" ")).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
-                Ok(Value::Unit)
-            }
-            ("println", []) => {
-                writeln!(self.out).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
-                Ok(Value::Unit)
-            }
-            ("println", vs) => {
-                let text: Vec<String> = vs.iter().map(|v| v.render()).collect();
-                writeln!(self.out, "{}", text.join(" ")).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
+            ("print" | "println", vs) => {
+                let mut line = Vec::with_capacity(80);
+                for (i, v) in vs.iter().enumerate() {
+                    if i > 0 {
+                        line.push(b' ');
+                    }
+                    v.render(&mut line);
+                }
+                if name == "println" {
+                    line.push(b'\n');
+                }
+                self.out.write_all(&line).map_err(|e| self.err(span, ErrorKind::Unsupported, e.to_string()))?;
                 Ok(Value::Unit)
             }
             ("len", [Value::Array(items)]) => Ok(Value::Int(items.len() as i64)),
@@ -2378,9 +2405,10 @@ impl<'a> Interp<'a> {
             ("hash", [v]) => Ok(Value::Int(hash_value(0, v) as i64)),
             ("no_entry", [key]) => {
                 let msg = match key {
-                    Value::Str(s) | Value::OwnedStr(s) => format!("there is no key `{}`", shown(s)),
-                    Value::Int(_) | Value::Big(_) => format!("there is no key `{}`", key.render()),
-                    _ => "there is no such key".to_string(),
+                    Value::Str(s) | Value::OwnedStr(s) => telling("there is no key `", shown(s), "`"),
+                    Value::Int(n) => format!("there is no key `{}`", n).into(),
+                    Value::Big(n) => format!("there is no key `{}`", n).into(),
+                    _ => "there is no such key".into(),
                 };
                 Err(self.err(span, ErrorKind::Bounds, msg))
             }
@@ -2433,15 +2461,15 @@ impl<'a> Interp<'a> {
                 }
                 None => Err(self.err(span, ErrorKind::Type, "buffer_set expects a Buffer".to_string())),
             },
-            ("cstr_from", [Value::Str(s)]) => Ok(Value::CStr(String::clone(s))),
-            ("cstr_from_string", [Value::OwnedStr(s)]) => Ok(Value::CStr(String::clone(s))),
+            ("cstr_from", [Value::Str(s)]) => Ok(Value::CStr(s.to_vec())),
+            ("cstr_from_string", [Value::OwnedStr(s)]) => Ok(Value::CStr(s.to_vec())),
             ("join", [Value::Thread(_)]) => Ok(Value::Unit),
             // These two are here for work that never waits. `tasks.rs` has all others.
             ("task_attempt", [f]) => {
                 self.own.attempts += 1;
                 let error = self.attempt(f, span);
                 self.own.attempts -= 1;
-                Ok(text(error?.map_or(String::new(), |e| self.told(&e))))
+                Ok(text(error?.map_or(Vec::new(), |e| self.told(&e))))
             }
             ("task_finally", [work, cleanup]) => {
                 // An error that ends the program runs nothing more.
@@ -2461,14 +2489,11 @@ impl<'a> Interp<'a> {
                 ))
             }
             ("ptr_is_null", [Value::Ptr(p)]) => Ok(Value::Bool(*p == 0)),
-            ("str_new", []) => Ok(text(String::new())),
+            ("str_new", []) => Ok(text("")),
             ("str_from", [Value::Str(s)]) => Ok(Value::OwnedStr(s.clone())),
-            ("str_push", [Value::OwnedStr(a), Value::Str(b)]) => {
-                let mut out = String::clone(a);
-                out.push_str(b);
-                Ok(text(out))
+            ("str_push", [Value::OwnedStr(a), Value::Str(b)]) | ("str_concat", [Value::OwnedStr(a), Value::OwnedStr(b)]) => {
+                Ok(text([&a[..], b].concat()))
             }
-            ("str_concat", [Value::OwnedStr(a), Value::OwnedStr(b)]) => Ok(text(format!("{}{}", a, b))),
             ("str_len", [a]) => match str_of(a) {
                 Some(s) => Ok(Value::Int(s.len() as i64)),
                 None => Err(self.err(span, ErrorKind::Type, "str_len expects a string".to_string())),
@@ -2477,7 +2502,7 @@ impl<'a> Interp<'a> {
                 let Some(s) = str_of(a) else {
                     return Err(self.err(span, ErrorKind::Type, "str_byte expects a string".to_string()));
                 };
-                match usize::try_from(*i).ok().and_then(|i| s.as_bytes().get(i)) {
+                match usize::try_from(*i).ok().and_then(|i| s.get(i)) {
                     Some(b) => Ok(Value::Int(*b as i64)),
                     None => Err(self.err(span, ErrorKind::Bounds, format!("byte {} out of range for string of length {}", i, s.len()))),
                 }
@@ -2486,20 +2511,19 @@ impl<'a> Interp<'a> {
                 let Some(s) = str_of(a) else {
                     return Err(self.err(span, ErrorKind::Type, "str_bytes expects a string".to_string()));
                 };
-                Ok(Value::Buffer(Rc::new(RefCell::new(s.bytes().map(|b| Value::Int(b as i64)).collect()))))
+                Ok(Value::Buffer(Rc::new(RefCell::new(s.iter().map(|b| Value::Int((*b).into())).collect()))))
             }
             ("str_positions", [a, b, Value::Int(from), Value::Int(to)]) => {
                 let (Some(s), Some(bytes)) = (str_of(a), str_of(b)) else {
                     return Err(self.err(span, ErrorKind::Type, "str_positions expects strings".to_string()));
                 };
                 let (from, to) = ((*from).max(0) as usize, (*to).clamp(0, s.len() as i64) as usize);
-                let part = s.as_bytes().get(from..to).unwrap_or_default();
-                let found = part.iter().enumerate().filter(|(_, b)| bytes.as_bytes().contains(b));
+                let part = s.get(from..to).unwrap_or_default();
+                let found = part.iter().enumerate().filter(|(_, b)| bytes.contains(b));
                 Ok(Value::Buffer(Rc::new(RefCell::new(found.map(|(i, _)| Value::Int((from + i) as i64)).collect()))))
             }
-            // All text is UTF-8 here.
             ("str_valid_up_to", [a]) => match str_of(a) {
-                Some(s) => Ok(Value::Int(s.len() as i64)),
+                Some(s) => Ok(Value::Int(std::str::from_utf8(s).map_or_else(|e| e.valid_up_to(), str::len) as i64)),
                 None => Err(self.err(span, ErrorKind::Type, "str_valid_up_to expects a string".to_string())),
             },
             ("str_from_bytes", [b, Value::Int(n)]) => {
@@ -2510,8 +2534,8 @@ impl<'a> Interp<'a> {
                 let Some(part) = usize::try_from(*n).ok().and_then(|n| all.get(..n)) else {
                     return Err(self.err(span, ErrorKind::Bounds, format!("length {} out of range for buffer of length {}", n, all.len())));
                 };
-                let bytes = part.iter().map(|v| if let Value::Int(b) = v { *b as u8 } else { 0 }).collect();
-                Ok(text(String::from_utf8(bytes).unwrap_or_default()))
+                let bytes: Vec<u8> = part.iter().map(|v| if let Value::Int(b) = v { *b as u8 } else { 0 }).collect();
+                Ok(text(if std::str::from_utf8(&bytes).is_ok() { bytes } else { Vec::new() }))
             }
             ("str_slice", [a, Value::Int(start), Value::Int(end)]) => {
                 let (start, end) = (*start, *end);
@@ -2526,24 +2550,21 @@ impl<'a> Interp<'a> {
                         format!("slice {}..{} out of range for string of length {}", start, end, a.len()),
                     ));
                 }
-                match a.get(start as usize..end as usize) {
-                    Some(s) => Ok(text(s.to_string())),
-                    None => Err(self.err(
-                        span,
-                        ErrorKind::Bounds,
-                        format!("slice {}..{} splits a UTF-8 character", start, end),
-                    )),
+                let (from, to) = (start as usize, end as usize);
+                if splits(a, from) || splits(a, to) {
+                    return Err(self.err(span, ErrorKind::Bounds, format!("slice {}..{} splits a UTF-8 character", start, end)));
                 }
+                Ok(text(&a[from..to]))
             }
             ("str_find", [a, b, more @ ..]) => match (str_of(a), str_of(b), more) {
                 (Some(x), Some(y), [] | [Value::Int(_)]) => {
                     let from = if let [Value::Int(n)] = more { (*n).max(0) as usize } else { 0 };
-                    Ok(Value::Int(find_from(x.as_bytes(), y.as_bytes(), from)))
+                    Ok(Value::Int(find_from(x, y, from)))
                 }
                 _ => Err(self.err(span, ErrorKind::Type, "str_find expects strings".to_string())),
             },
             ("str_contains", [a, b]) => match (str_of(a), str_of(b)) {
-                (Some(x), Some(y)) => Ok(Value::Bool(x.contains(y))),
+                (Some(x), Some(y)) => Ok(Value::Bool(find_from(x, y, 0) >= 0)),
                 _ => Err(self.err(span, ErrorKind::Type, "str_contains expects strings".to_string())),
             },
             ("str_eq", [a, b]) => match (str_of(a), str_of(b)) {
@@ -2559,13 +2580,13 @@ impl<'a> Interp<'a> {
                 None => Err(self.err(span, ErrorKind::Type, "str_lower expects a string".to_string())),
             },
             ("str_trim", [a]) => match str_of(a) {
-                Some(s) => Ok(text(s.trim_matches(|c: char| c.is_ascii_whitespace()).to_string())),
+                Some(s) => Ok(text(s.trim_ascii())),
                 None => Err(self.err(span, ErrorKind::Type, "str_trim expects a string".to_string())),
             },
             ("str_parse_int", [a]) => match str_of(a) {
-                Some(s) => match s.trim_matches(|c: char| c.is_ascii_whitespace()).parse::<i64>() {
-                    Ok(n) => Ok(Value::Int(n)),
-                    Err(_) => Err(self.err(span, ErrorKind::Type, no_number(s, "an integer"))),
+                Some(s) => match std::str::from_utf8(s.trim_ascii()).ok().and_then(|s| s.parse::<i64>().ok()) {
+                    Some(n) => Ok(Value::Int(n)),
+                    None => Err(self.err(span, ErrorKind::Type, no_number(s, "an integer"))),
                 },
                 None => Err(self.err(span, ErrorKind::Type, "str_parse_int expects a string".to_string())),
             },
@@ -2584,10 +2605,10 @@ impl<'a> Interp<'a> {
             }
             ("float_shortest", [x]) if x.as_num().is_some() => Ok(text(shortest_text(x.as_num().unwrap_or(0.0)))),
             ("format", [Value::Str(tmpl), Value::Array(args)]) => {
-                let mut rendered = Vec::new();
+                let mut rendered: Vec<&[u8]> = Vec::with_capacity(args.len());
                 for a in args {
                     match a {
-                        Value::OwnedStr(x) | Value::Str(x) => rendered.push(String::clone(x)),
+                        Value::OwnedStr(x) | Value::Str(x) => rendered.push(x),
                         other => {
                             return Err(self.err(
                                 span,
@@ -2602,7 +2623,7 @@ impl<'a> Interp<'a> {
                     Err(msg) => Err(self.err(span, ErrorKind::Type, msg)),
                 }
             }
-            ("env", [Value::Str(n)]) => Ok(text(std::env::var(n.as_str()).unwrap_or_default())),
+            ("env", [Value::Str(n)]) => Ok(text(std::env::var_os(os_text(n)).unwrap_or_default().into_encoded_bytes())),
             ("process_id", []) => Ok(Value::Int(std::process::id() as i64)),
             ("clock_ms", []) => {
                 let d = std::time::SystemTime::now()
@@ -2634,11 +2655,11 @@ impl<'a> Interp<'a> {
                 let span = (hi - lo) as u64;
                 Ok(Value::Int(lo + (r % span) as i64))
             }
-            ("exec", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(cmd.as_str()).output() {
-                Ok(out) => Ok(text(String::from_utf8_lossy(&out.stdout).to_string())),
-                Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot run `{}`: {}", cmd, e))),
+            ("exec", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(os_text(cmd)).output() {
+                Ok(out) => Ok(text(out.stdout)),
+                Err(e) => Err(self.err(span, ErrorKind::Unsupported, telling("cannot run `", cmd, &format!("`: {}", e)))),
             },
-            ("exec_status", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(cmd.as_str()).status() {
+            ("exec_status", [Value::Str(cmd)]) => match std::process::Command::new("sh").arg("-c").arg(os_text(cmd)).status() {
                 Ok(st) => Ok(Value::Int(st.code().unwrap_or(-1) as i64)),
                 Err(_) => Ok(Value::Int(-1)),
             },
@@ -2647,11 +2668,9 @@ impl<'a> Interp<'a> {
                 self.stdin_text(all, span)
             }
             ("assert", [Value::Bool(true), _]) => Ok(Value::Unit),
-            ("assert", [Value::Bool(false), Value::Str(msg)]) => Err(self.err(
-                span,
-                ErrorKind::Contract,
-                format!("assertion failed: {}", msg),
-            )),
+            ("assert", [Value::Bool(false), Value::Str(msg)]) => {
+                Err(self.err(span, ErrorKind::Contract, telling("assertion failed: ", msg, "")))
+            }
             ("arg_count", []) => Ok(Value::Int(ARGS.with(|a| a.borrow().len() as i64))),
             ("arg", [Value::Int(i)]) => {
                 let i = *i;
@@ -2662,59 +2681,57 @@ impl<'a> Interp<'a> {
                             span,
                             fn_name: "<builtin>".to_string(),
                             kind: ErrorKind::Bounds,
-                            msg: format!("argument {} out of range ({} arguments)", i, a.len()),
+                            msg: format!("argument {} out of range ({} arguments)", i, a.len()).into(),
                             elsewhere: false,
                         })
                     } else {
-                        Ok(Value::Str(Rc::new(a[i as usize].clone())))
+                        Ok(Value::Str(Rc::new(a[i as usize].as_bytes().to_vec())))
                     }
                 })
             }
-            ("file_read", [Value::Str(path)]) => match std::fs::read(path.as_str()) {
-                Ok(bytes) => Ok(text(String::from_utf8_lossy(&bytes).to_string())),
-                Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read {}: {}", path, e))),
-            },
-            ("file_read", [Value::Str(path), Value::Int(from), more @ ..]) => {
-                let size = if let [Value::Int(n), ..] = more { (*n).max(1) as u64 } else { u64::MAX };
-                let end = if let [_, Value::Str(end)] = more { end.as_bytes() } else { b"\n" };
-                match self.read_part(path, (*from).max(0) as u64, size, end) {
-                    Ok(bytes) => Ok(text(same_length_text(bytes))),
-                    Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read {}: {}", path, e))),
-                }
+            ("file_read", [Value::Str(path), more @ ..]) => {
+                let read = match more {
+                    [Value::Int(from), more @ ..] => {
+                        let size = if let [Value::Int(n), ..] = more { (*n).max(1) as u64 } else { u64::MAX };
+                        let end = if let [_, Value::Str(end)] = more { &end[..] } else { b"\n" };
+                        self.read_part(path, (*from).max(0) as u64, size, end)
+                    }
+                    _ => std::fs::read(os_text(path)),
+                };
+                read.map(text).map_err(|e| self.err(span, ErrorKind::Unsupported, telling("cannot read ", path, &format!(": {}", e))))
             }
             ("file_write", [Value::Str(path), Value::Str(contents) | Value::OwnedStr(contents)]) => {
-                Ok(Value::Bool(std::fs::write(path.as_str(), contents.as_bytes()).is_ok()))
+                Ok(Value::Bool(std::fs::write(os_text(path), &contents[..]).is_ok()))
             }
-            ("file_exists", [Value::Str(path)]) => Ok(Value::Bool(std::path::Path::new(path.as_str()).exists())),
+            ("file_exists", [Value::Str(path)]) => Ok(Value::Bool(std::path::Path::new(&os_text(path)).exists())),
             ("list_dir", [Value::Str(path)]) => {
-                let mut names: Vec<String> = match std::fs::read_dir(path.as_str()) {
-                    Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect(),
+                let mut names: Vec<Vec<u8>> = match std::fs::read_dir(os_text(path)) {
+                    Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.file_name().into_encoded_bytes()).collect(),
                     Err(_) => Vec::new(),
                 };
                 names.sort();
-                Ok(text(names.join("\n")))
+                Ok(text(names.join(&b'\n')))
             }
             ("remove_file", [Value::Str(path)]) => {
                 while self.take_file(path, None).is_some() {}
-                Ok(Value::Bool(std::fs::remove_file(path.as_str()).is_ok()))
+                Ok(Value::Bool(std::fs::remove_file(os_text(path)).is_ok()))
             }
             ("file_size", [Value::Str(path)]) => Ok(Value::Int(
-                std::fs::metadata(path.as_str()).map(|m| m.len() as i64).unwrap_or(-1),
+                std::fs::metadata(os_text(path)).map(|m| m.len() as i64).unwrap_or(-1),
             )),
             ("is_file", [Value::Str(path)]) => Ok(Value::Bool(
-                std::fs::metadata(path.as_str()).map(|m| m.is_file()).unwrap_or(false),
+                std::fs::metadata(os_text(path)).map(|m| m.is_file()).unwrap_or(false),
             )),
             ("is_dir", [Value::Str(path)]) => Ok(Value::Bool(
-                std::fs::metadata(path.as_str()).map(|m| m.is_dir()).unwrap_or(false),
+                std::fs::metadata(os_text(path)).map(|m| m.is_dir()).unwrap_or(false),
             )),
-            ("create_dir", [Value::Str(path)]) => Ok(Value::Bool(std::fs::create_dir(path.as_str()).is_ok())),
+            ("create_dir", [Value::Str(path)]) => Ok(Value::Bool(std::fs::create_dir(os_text(path)).is_ok())),
             ("file_append", [Value::Str(path), Value::Str(contents) | Value::OwnedStr(contents)]) => {
-                use std::io::Write as _;
                 let ok = std::fs::OpenOptions::new()
                     .append(true)
                     .create(true)
-                    .open(path.as_str())
-                    .and_then(|mut f| f.write_all(contents.as_bytes()))
+                    .open(os_text(path))
+                    .and_then(|mut f| f.write_all(contents))
                     .is_ok();
                 Ok(Value::Bool(ok))
             }
@@ -2795,7 +2812,7 @@ impl<'a> Interp<'a> {
                     .checked_add(*y)
                     .map(Int)
                     .ok_or_else(|| self.err(span, ErrorKind::Overflow, format!("integer overflow: {} + {}", x, y))),
-                (Str(x), Str(y)) => Ok(Str(Rc::new(format!("{}{}", x, y)))),
+                (Str(x), Str(y)) => Ok(Str(Rc::new([&x[..], y].concat()))),
                 _ => self.float_op(op, &a, &b, span),
             },
             BinOp::Sub => match (&a, &b) {
@@ -2980,9 +2997,9 @@ impl<'a> Interp<'a> {
     }
 
     /// What `std::task::attempt` says about an error.
-    fn told(&self, e: &RuntimeError) -> String {
+    fn told(&self, e: &RuntimeError) -> Vec<u8> {
         let at = if e.span.line == 0 { String::new() } else { format!(" ({}:{})", e.span.file_name(&self.opts.file), e.span.line) };
-        format!("{} in `{}`: {}{}", e.kind.text(), e.fn_name, e.msg, at)
+        telling(&format!("{} in `{}`: ", e.kind.text(), e.fn_name), &e.msg, &at)
     }
 
     /// Runs `f`, the value of `work`, as another thread would. The interpreter is

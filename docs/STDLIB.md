@@ -503,9 +503,14 @@ fn main() -> Result<(), String> {
   shown before, such as a question. A run-time error that stops a task there loses nothing: the next one
   that reads gets what the task had of its line.
 - A `Reader` stays on the thread that made it (`E_THREAD`). A thread makes its own.
-- The file is closed with its last `Reader`. While it is open it stays the same file, also when it is
-  renamed or removed. A FIFO only opens when somebody writes to it, and until then all tasks wait.
-- What is not UTF-8 comes as it is, as with `file_read`. `valid_up_to()` finds it.
+- The file is closed with its last `Reader`, also when a task was in the middle of a line and had to stop:
+  whoever writes to a FIFO finds out with the next write. It stays open longer in two places. A variable of a
+  closure or a task keeps a `Reader` that it has given away until its block ends. And a `Vec` or a `Map` can
+  keep its first one after another has taken its place, until it goes itself.
+- While the file is open it stays the same one, also when it is renamed or removed. A FIFO only opens when
+  somebody writes to it, and until then all tasks wait.
+- What is not UTF-8 comes as it is, as with `file_read`. `valid_up_to()` finds it. A run-time error shows such
+  a text as it is, too, but with `--json` a `U+FFFD` stands for each part that is not UTF-8.
 - C functions that read stdin by themselves, such as `getchar`, miss what a `Reader` or `read_line` has
   read ahead.
 

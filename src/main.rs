@@ -448,7 +448,7 @@ fn main() -> ExitCode {
                         // What the test printed comes before its result.
                         it.flush();
                         let (why, place) = match r {
-                            Ok(interp::Value::Bool(false)) => ("returned false".to_string(), None),
+                            Ok(interp::Value::Bool(false)) => (b"returned false".to_vec(), None),
                             Ok(_) => {
                                 if let Some(path) = record { test_cache::passed(path); }
                                 if json {
@@ -458,7 +458,7 @@ fn main() -> ExitCode {
                                 }
                                 continue;
                             }
-                            Err(e) => (format!("{}: {}", e.fn_name, e.msg), Some((runtime_code(&e.kind), e.span))),
+                            Err(e) => ([e.fn_name.as_bytes(), b": ", &e.msg].concat(), Some((runtime_code(&e.kind), e.span))),
                         };
                         failed += 1;
                         let at = place.map(|(code, span)| (code, span.file_name(&root), span.line, span.col));
@@ -466,9 +466,9 @@ fn main() -> ExitCode {
                             let at = at
                                 .map(|(code, f, l, c)| format!(",\"code\":\"{}\",\"file\":{},\"line\":{},\"col\":{}", code, json_str(&f), l, c))
                                 .unwrap_or_default();
-                            println!("{{\"test\":{},\"status\":\"failed\",\"message\":{}{}}}", json_str(name), json_str(&why), at);
+                            println!("{{\"test\":{},\"status\":\"failed\",\"message\":{}{}}}", json_str(name), json_str(&String::from_utf8_lossy(&why)), at);
                         } else {
-                            println!("test {} ... FAILED ({})", name, why);
+                            output::print_parts(&[format!("test {} ... FAILED (", name).as_bytes(), &why, b")\n"]);
                             if let Some((_, f, l, c)) = at.filter(|at| at.2 > 0) {
                                 println!("  --> {}:{}:{}", f, l, c);
                             }
@@ -845,7 +845,9 @@ fn main() -> ExitCode {
                         // `main` returned a `Result`.
                         Ok(interp::Value::Enum(r)) if main_fails => match (r.variant.as_str(), &r.payload[0]) {
                             ("Err", e) => {
-                                eprintln!("error: {}", e.render());
+                                let mut why = Vec::new();
+                                e.render(&mut why);
+                                output::eprint_parts(&[b"error: ", &why, b"\n"]);
                                 1
                             }
                             (_, interp::Value::Int(n)) => (*n & 0xFF) as u8,
@@ -873,7 +875,8 @@ fn main() -> ExitCode {
                 }
                 Ok((Err(e), _)) => {
                     if json {
-                        emit_as(runtime_code(&e.kind), true, &e.span.file_name(&file), e.span.line, e.span.col, "runtime", &format!("{}: {}", e.fn_name, e.msg));
+                        let msg = format!("{}: {}", e.fn_name, String::from_utf8_lossy(&e.msg));
+                        emit_as(runtime_code(&e.kind), true, &e.span.file_name(&file), e.span.line, e.span.col, "runtime", &msg);
                     } else {
                         print_runtime_error(&file, &e);
                     }
@@ -1405,7 +1408,7 @@ fn print_runtime_error(file: &str, e: &RuntimeError) {
     let file = &e.span.file_name(file);
     let kind = e.kind.text();
     let code = runtime_code(&e.kind);
-    eprintln!("runtime error[{}] ({}) in `{}`: {}", code, kind, e.fn_name, e.msg);
+    output::eprint_parts(&[format!("runtime error[{}] ({}) in `{}`: ", code, kind, e.fn_name).as_bytes(), &e.msg, b"\n"]);
     if e.span.line == 0 {
         return;
     }

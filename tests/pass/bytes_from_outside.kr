@@ -1,0 +1,100 @@
+// What comes from outside need not be UTF-8. It stays as it is, wherever it goes: into other text, to
+// the output, and into what an error says.
+mod std;
+use std::io::Reader;
+use std::map::Map;
+use std::result::{Maybe, Result};
+use std::task::attempt;
+use std::vec::Vec;
+
+/// What `printf` makes of `how`, from another program.
+fn made(how: str) -> String { exec(format("printf '{}'", [str_from(how)])) }
+
+fn bytes_of(s: str) -> String {
+    let mut out = str_new();
+    for b in s.bytes() { str_push(out, format("{} ", [int_to_str(b as i64)])); }
+    out
+}
+
+fn why<T>(r: Result<T, String>) -> String {
+    match r { Result::Ok(x) => str_from("no error"), Result::Err(e) => e }
+}
+
+/// The same for what `attempt` gives, without the place at the end.
+fn stopped<T>(r: Result<T, String>) -> String {
+    let told = why(r);
+    let mut end = told.len();
+    let mut at = told.find(" (");
+    while at >= 0 {
+        end = at;
+        at = told.find(" (", at + 1);
+    }
+    told.slice(0, end)
+}
+
+/// The same bytes, by each way in.
+fn read_in_all_ways(path: str, all: str) -> Result<(), String> {
+    println("line", bytes_of(Reader::open(path)?.line()?.unwrap()));
+    for most in [1, 2, 3, 4, 100] {
+        let input = Reader::open(path)?;
+        let mut sizes = str_new();
+        let mut text = str_new();
+        while let Maybe::Yes(chunk) = input.chunk(most)? {
+            str_push(sizes, format("{} ", [int_to_str(chunk.len())]));
+            str_push(text, chunk);
+        }
+        println("chunks", sizes, text == all);
+    }
+    println("whole", file_read(path) == all, exec(format("cat {}", [str_from(path)])) == all);
+    let mut parts = str_new();
+    let mut from = 0;
+    loop {
+        let part = file_read(path, from, 1, "");
+        if part == "" { break; }
+        from += part.len();
+        str_push(parts, format("{} ", [int_to_str(part.len())]));
+    }
+    println("parts", parts, Reader::text(all).chunk(100)?.unwrap() == all);
+    Result::Ok(())
+}
+
+fn use_it(odd: str) {
+    println(odd, odd.len(), odd.valid_up_to(), bytes_of(odd));
+    println(odd.to_upper(), format("<{}>", [str_from(odd)]), odd.find("b"), odd.contains("b"), odd.trim().len());
+    println(hash(odd), odd < "b", odd == "b", odd.repeat(3).len());
+    let mut m: Map<String, i64> = Map::new();
+    m.insert(odd, 7);
+    println(m.get(odd), m.contains("b"));
+    println(std::str::from_bytes(&odd.bytes()).is_yes());
+    println(stopped(attempt(|| { str_parse_int(odd); })), stopped(attempt(|| { str_parse_float(odd); })));
+    println(stopped(attempt(|| { assert(odd == "", odd); })), stopped(attempt(|| { file_read(odd); })));
+    println(stopped(attempt(|| { odd.slice(1, 2); })), stopped(attempt(|| { odd.slice(0, 1); })), why(Reader::open(odd)));
+}
+
+fn main() -> Result<(), String> {
+    let path = "/tmp/krait_bytes_from_outside.txt";
+    for how in ["A\\377B", "a\\200b", "\\200", "caf\\351 b", "\\303", "\\303b", "\\342\\202", "\\342\\202b", "\\360\\237\\230", "\\300\\257", "\\355\\240\\200", "\\364\\220\\200\\200", "\\302\\265b"] {
+        println("==", how);
+        exec_status(format("printf '{}' > {}", [str_from(how), str_from(path)]));
+        let odd = made(how);
+        read_in_all_ways(path, odd)?;
+        use_it(odd);
+    }
+    remove_file(path);
+
+    // An error has room for 200 bytes of a text, and cuts no character. Of these none ends one.
+    for start in ["", "x", "xyz"] {
+        let long = format("{}{}", [str_from(start), made("\\200").repeat(250)]);
+        let text = &long;
+        println(stopped(attempt(|| { str_parse_int(text); })));
+    }
+
+    // C sees the end of a text in a NUL, and so do files and errors.
+    let parts = made("a\\000b");
+    let two = &parts;
+    println(two.len(), bytes_of(two), two.valid_up_to(), two == "a", two.find("b"));
+    println(stopped(attempt(|| { str_parse_int(two); })), stopped(attempt(|| { assert(two == "", two); })));
+    println(file_exists(made("/tmp\\000b")), why(Reader::open(made("/tmp/krait_missing\\000b"))));
+    println(stopped(attempt(|| { file_read(made("/tmp/krait_missing\\000b")); })));
+    Result::Ok(())
+}

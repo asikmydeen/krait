@@ -185,6 +185,8 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
   `krait guide | head -1`. What writes to stdout in another way takes `output::Stdout`.
 - Messages: lower case, no full stop, names in backticks, the fix after `; ` (it becomes `hint` in
   JSON): ``format!("`{}` cannot be used as a value; call it", name)``.
+- Text of a program is bytes in the interpreter (`Text`), and so is the message of a run-time error. It need
+  not be UTF-8, so make no `String` of it but for JSON.
 - Comments: `//!` for a file, `///` for what holds and why. Nothing that repeats the code.
 
 **Generated C**

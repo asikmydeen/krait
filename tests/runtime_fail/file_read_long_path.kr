@@ -1,0 +1,6 @@
+// All of the path is in the message, also its last part.
+mod std;
+
+fn main() {
+    println(file_read(format("/tmp/krait_missing/{}/{}/{}/name.txt", ["a".repeat(200), "b".repeat(200), "c".repeat(100)])));
+}

@@ -2,8 +2,10 @@
 """Input piece by piece: `std::io::Reader`, `read_line` and `stdin_read_all`, in both backends.
 
 Random contents are read with random calls, from a file, from stdin and from a pipe that is slow
-now and then, and have to be what Python finds in them. Then what a program does while it waits:
-the user sees the question, other tasks go on, and two that read take turns. At last the tool of
+now and then, and have to be what Python finds in them. Half of them are not all UTF-8. Then what a
+program does while it waits: the user sees the question, other tasks go on, and two that read take
+turns. A file is closed with its last reader, also when a task that waits for more has to stop: who
+writes to it finds that out. At last the tool of
 `benchmarks/packages/dates_log.kr` reads a small log and a large one, from a file and from a pipe.
 It has to print what the same tool prints that has all of the file in memory, and what Python says,
 in the same memory for both logs.
@@ -15,6 +17,7 @@ import argparse
 import os
 import random
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -33,9 +36,7 @@ CALLS = r"""mod std;
 use std::io::Reader;
 use std::result::{Maybe, Result};
 
-fn say(what: str, text: str) {
-    println(what, text.len(), text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r"));
-}
+fn say(what: str, text: str) { println(what, text.len(), text.valid_up_to(), text); }
 
 fn main() -> Result<(), String> {
     let input = if arg(1) == "-" { Reader::stdin() } else { Reader::open(arg(1))? };
@@ -197,6 +198,95 @@ fn main() -> Result<(), String> {
 }
 """
 
+# The second argument says who has the file that the first one names, and how it goes. At each `look` the
+# one who writes finds out whether it is still open.
+GIVES = r"""mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+struct Log { from: Reader, lines: i64 }
+
+fn take(input: Reader) { input.chunk(1); }
+fn take_log(log: Log) { log.from.chunk(1); }
+
+fn look() { println("look"); read_line(); }
+
+fn main() -> Result<(), String> {
+    let path = arg(1);
+    let none = [0];
+    match arg(2) {
+        "given away" => { let input = Reader::open(path)?; take(input); look(); }
+        "in a struct" => { let input = Reader::open(path)?; let log = Log { from: input, lines: 0 }; take_log(log); look(); }
+        "in a block" => { let input = Reader::open(path)?; { let other = input; } look(); }
+        "in an arm" => { match Reader::open(path) { Result::Ok(input) => { take(input); look(); } Result::Err(e) => println(e) } }
+        "in a list" => { let mut all = Vec::new(); all.push(Reader::open(path)?); take(all.pop()); look(); }
+        "replaced" => { let mut input = Reader::open(path)?; input = Reader::text("text"); look(); println(input.line()?.unwrap()); }
+        "two have it" => { let input = Reader::open(path)?; let copy = input.clone(); take(input); look(); take(copy); look(); }
+        _ => {}
+    }
+    Result::Ok(())
+}
+"""
+GIVEN = {
+    "given away": ["gone"],
+    "in a struct": ["gone"],
+    "in a block": ["gone"],
+    "in an arm": ["gone"],
+    "in a list": ["gone"],
+    "replaced": ["gone", "text"],
+    "two have it": ["open", "gone"],
+}
+
+# The same with a task that has to stop while it waits for more.
+STOPS = GIVES.replace("use std::vec::Vec;", "use std::task::attempt;\nuse std::vec::Vec;").replace("fn main()", r"""fn stop(input: &Reader, chunk: bool, ms: i64) {
+    let none = [0];
+    let stopped = attempt(|| -> i64 {
+        let t = async { println(if chunk { input.chunk(100).is_ok() } else { input.line().is_ok() }); };
+        sleep_ms(ms);
+        1 / none[0]
+    });
+    assert(stopped.is_err(), "it was stopped");
+}
+
+fn main()""").replace("        _ => {}\n", r"""        "a line" => { { let input = Reader::open(path)?; stop(&input, false, 20); } look(); }
+        "a chunk" => { { let input = Reader::open(path)?; stop(&input, true, 20); } look(); }
+        "twice" => { { let input = Reader::open(path)?; stop(&input, true, 5); stop(&input, false, 5); } look(); }
+        "in what fails" => {
+            println(attempt(|| -> i64 { let input = Reader::open(path).unwrap(); stop(&input, false, 20); 1 / none[0] }).is_err());
+            look();
+        }
+        "a copy stays" => {
+            let copy = { let input = Reader::open(path)?; stop(&input, false, 20); input.clone() };
+            look();
+            println(copy.chunk(4)?.unwrap());
+            take(copy);
+            look();
+        }
+        "a task has it" => {
+            println(attempt(|| -> i64 { let input = Reader::open(path).unwrap(); let t = async { input.line().is_ok() }; 1 / none[0] }).is_err());
+            look();
+        }
+        "in an arm of a task" => {
+            let t = async { match Reader::open(path) { Result::Ok(input) => { take(input); look(); } Result::Err(e) => println(e) } };
+            t.await;
+        }
+        "many" => { for i in 0..300 { let input = Reader::open(path)?; stop(&input, i % 2 == 0, 0); } println("300 times"); }
+        _ => {}
+""")
+STOPPED = {
+    "a line": ["gone"],
+    "a chunk": ["gone"],
+    "twice": ["gone"],
+    "in what fails": ["true", "gone"],
+    "a copy stays": ["open", "half", "gone"],
+    # That uses no variable of the function that failed, so it goes on and waits for its line.
+    "a task has it": ["true", "open"],
+    # A variable of a task or another closure keeps what it gives away until its block ends.
+    "in an arm of a task": ["open"],
+    **GIVEN,
+}
+
 THREADS = r"""mod std;
 use std::io::Reader;
 use std::result::{Maybe, Result};
@@ -257,8 +347,31 @@ fn main() -> Result<(), String> {
 }
 """
 
+# On a Mac the file with this name is the one that other programs have as their stdin.
+NAMED = r"""mod std;
+use std::io::Reader;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let other = async { sleep_ms(1); 1 };
+    println(Reader::open("/dev/stdin")?.line()?.unwrap(), other.await);
+    Result::Ok(())
+}
+"""
+
 ALL = 'fn main() { println(stdin_read_all().len()); }\n'
 ONE = 'fn main() { println(read_line().len()); }\n'
+
+# What is no UTF-8 elsewhere: the name of a file, a variable, and what `main` fails with.
+NAMES = r"""mod std;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let folder = env("KRAIT_FOLDER");
+    for name in list_dir(folder).lines() { println(name, name.len(), file_size(format("{}/{}", [folder.clone(), name.clone()]))); }
+    Result::Err(format("{} {}", [env("KRAIT_ODD"), stdin_read_all()]))
+}
+"""
 
 # What `benchmarks/packages/dates_log.kr` was, with all of the file in memory.
 WHOLE = """mod std;
@@ -317,6 +430,24 @@ def check(what, ok, more=""):
 # ---------------------------------------------------------------- what the calls have to give
 
 
+def valid(text):
+    """How many bytes come before the first that are no UTF-8."""
+    try:
+        text.decode()
+        return len(text)
+    except UnicodeDecodeError as e:
+        return e.start
+
+
+def unfinished(text):
+    """How many of the last bytes begin a character that goes on after them."""
+    for k, byte in enumerate(reversed(text[-3:]), 1):
+        if byte & 0xC0 != 0x80:
+            size = next((n for first, n in ((0xF8, 1), (0xF0, 4), (0xE0, 3), (0xC0, 2)) if byte >= first), 1)
+            return k if size > k else 0
+    return 0
+
+
 class Model:
     def __init__(self, data):
         self.data = data
@@ -334,20 +465,20 @@ class Model:
     def chunk(self, most):
         if self.at == len(self.data):
             return None
-        # Where characters begin, for the text that is left.
-        text = self.data[self.at : self.at + max(most, 1) + 4].decode("utf-8", "ignore")
-        size = 0
-        for c in text:
-            if size and size + len(c.encode()) > most:
-                break
-            size += len(c.encode())
-        part = self.data[self.at : self.at + size]
-        self.at += size
+        most = max(most, 1)
+        part = self.data[self.at : self.at + most]
+        # One character that is longer than that: all of it.
+        while len(part) == most and unfinished(part) == most:
+            most += 1
+            part = self.data[self.at : self.at + most]
+        if len(part) == most:
+            part = part[: most - unfinished(part)]
+        self.at += len(part)
         return part
 
     def run(self, calls):
         out = []
-        shown = lambda what, b: out.append(b"%s %d %s\n" % (what, len(b), b.replace(b"\\", b"\\\\").replace(b"\n", b"\\n").replace(b"\r", b"\\r")))
+        shown = lambda what, b: out.append(b"%s %d %d %s\n" % (what, len(b), valid(b), b))
         while True:
             for call in calls:
                 if call == "a":
@@ -362,23 +493,29 @@ class Model:
                 shown(b"text", re.sub(rb"\r?\n\Z", b"", got) if call == "l" else got)
 
 
+# What is no UTF-8: bytes that begin nothing, characters that are cut off, and some that are none.
+ODD = [b"\xff", b"\x80", b"\xbf\xbf", b"\xc3", b"\xe2\x82", b"\xf0\x9f\x98", b"\xc0\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"\xf8\x88\x80\x80\x80"]
+
+
 def content(r):
     """Text with all that makes a difference, and pieces around the size of the buffer."""
     kind = r.random()
     if kind < 0.05:
         return b""
+    odd = ODD if r.random() < 0.5 else []
+    letters = [c.encode() for c in "ab cé茶😀\0"] + odd
     parts = []
     for _ in range(r.randrange(1, 60)):
         x = r.random()
         if x < 0.35:
-            parts.append(r.choice(["\n", "\n", "\n\n", "\r\n", "\r", "\r\r\n"]))
+            parts.append(r.choice([b"\n", b"\n", b"\n\n", b"\r\n", b"\r", b"\r\r\n"]))
         elif x < 0.6:
-            parts.append("".join(r.choice("ab cé茶😀\\") for _ in range(r.randrange(1, 12))))
+            parts += r.choices(letters, k=r.randrange(1, 12))
         elif x < 0.97 or kind > 0.3:
-            parts.append("x" * r.randrange(0, 200))
+            parts.append(b"x" * r.randrange(0, 200))
         else:
-            parts.append(r.choice("yé茶😀") * (r.choice([65535, 65536, 65537, 131072, 21845, 16384]) + r.randrange(-3, 4)))
-    return "".join(parts).encode()
+            parts.append(r.choice(letters) * (r.choice([65535, 65536, 65537, 131072, 21845, 16384]) + r.randrange(-3, 4)))
+    return b"".join(parts)
 
 
 def calls(r, stdin):
@@ -608,6 +745,78 @@ def inputs(name, command, tmp):
     check(f"two inputs, {name}", (p.returncode, seen, end) == (0, want, ""), f"{p.returncode} {seen} {end!r} {err!r}")
 
 
+def left(name, command):
+    """Another program goes on with the same stdin, and has to wait there as it did before."""
+    p = subprocess.Popen(["/bin/sh", "-c", '"$@"; exec cat', "sh", *map(str, command)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    late = threading.Timer(30, p.kill)
+    late.start()
+    seen = []
+    try:
+        for line in b"one\n", b"two\n":
+            time.sleep(0.1)
+            p.stdin.write(line)
+            p.stdin.flush()
+            seen.append(p.stdout.readline())
+        p.stdin.close()
+    except BrokenPipeError:
+        pass
+    err = p.stderr.read()
+    p.wait()
+    late.cancel()
+    check(f"what is left on stdin, {name}", seen == [b"one 1\n", b"two\n"], f"{seen} {err[:300]!r}")
+
+
+def gone(name, command, ways, tmp):
+    """The file is closed with its last reader. Then whoever writes to the pipe cannot."""
+    for way, want in ways.items():
+        fifo = Path(tmp) / f"{name}, {way}"
+        os.mkfifo(fifo)
+        p = subprocess.Popen([*command, fifo, way], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        late = threading.Timer(30, p.kill)
+        late.start()
+        to, seen = None, []
+        while to is None and p.poll() is None:
+            try:
+                to = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:
+                # Nobody reads yet.
+                time.sleep(0.002)
+
+        def write(text):
+            try:
+                os.write(to, text)
+                return "open"
+            except BrokenPipeError:
+                return "gone"
+
+        if to is not None:
+            write(b"half")
+            for line in p.stdout:
+                if line == b"look\n":
+                    seen.append(write(b" a line"))
+                    p.stdin.write(b"\n")
+                    p.stdin.flush()
+                else:
+                    seen.append(line.decode().strip())
+            os.close(to)
+        _, err = p.communicate()
+        late.cancel()
+        check(f"when a file goes, {way}, {name}", (p.returncode, seen) == (0, want), f"{p.returncode} {seen} {err[:300]!r}")
+
+
+def many(name, command, tmp):
+    """A program may not have as many files open as this one opens, and nobody ever writes a line."""
+    fifo = Path(tmp) / f"{name}, many"
+    os.mkfifo(fifo)
+    both = os.open(fifo, os.O_RDWR)
+    try:
+        p = subprocess.run([*command, fifo, "many"], capture_output=True, timeout=60, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64)))
+        check(f"300 files that go while a task reads, {name}", (p.returncode, p.stdout) == (0, b"300 times\n"), f"{p.returncode} {p.stdout!r} {p.stderr[:300]!r}")
+    except subprocess.TimeoutExpired:
+        check(f"300 files that go while a task reads, {name}", False, "it does not end")
+    os.close(both)
+
+
 def shared(name, command, seed):
     lines = [str(i).rjust(5000) for i in range(300)]
     data = ("\n".join(lines) + "\n").encode()
@@ -652,6 +861,24 @@ def threads(name, command, readers, tmp):
         return check(what, False, "it does not end")
     found = [tuple(map(int, f.read_text().split())) for f in files] if p.returncode == 0 else []
     check(what, tuple(map(sum, zip(*found))) == (n, n * (n - 1) // 2), f"{p.returncode} {found} {p.stderr[:300]!r}")
+
+
+def names(name, command, tmp):
+    folder = Path(tmp) / f"{name}, names"
+    folder.mkdir()
+    odd = b"caf\xe9 \x80"
+    listed = b"plain 5 5\n"
+    (folder / "plain").write_bytes(b"bytes")
+    try:
+        with open(os.path.join(os.fsencode(folder), odd), "wb") as f:
+            f.write(b"four")
+        listed = odd + b" 6 4\n" + listed
+    except OSError:
+        # A Mac has no such names.
+        pass
+    said = b"\xe2\x82 \xf0\x9f\x98\x80"
+    p = subprocess.run(command, input=said, capture_output=True, timeout=60, env={**os.environb, b"KRAIT_FOLDER": os.fsencode(folder), b"KRAIT_ODD": odd})
+    check(f"names and errors that are no UTF-8, {name}", (p.returncode, p.stdout, p.stderr) == (1, listed, b"error: " + odd + b" " + said + b"\n"), p)
 
 
 def without_input(backends):
@@ -743,7 +970,8 @@ def logs(krait, large, tmp):
                     cat.wait()
             check(f"{size} MB, {way}: status", all(t[0] == 0 for t in tries), tries)
             seen[way], best[way] = out.read_bytes(), min(t[1] for t in tries)
-            memory[size, way] = max(t[2] for t in tries)
+            # Linux may give a program 2 MB at once for a page of it, now and then.
+            memory[size, way] = min(t[2] for t in tries)
         check(f"{size} MB: the same as with the whole file", len(set(seen.values())) == 1)
         if size == 1:
             check("1 MB: the same as Python", seen["file"].decode() == log_in_python(log))
@@ -769,7 +997,7 @@ def main():
     krait = os.path.abspath(args.krait)
     with tempfile.TemporaryDirectory() as tmp:
         backends = {}
-        programs = {"calls": CALLS, "waits": WAITS, "steady": STEADY, "there": THERE, "shared": SHARED, "inputs": INPUTS, "threads": THREADS, "task_threads": TASK_THREADS, "asks": ASKS, "task_asks": TASK_ASKS, "file": FILE, "all": ALL, "one": ONE}
+        programs = {"calls": CALLS, "waits": WAITS, "steady": STEADY, "there": THERE, "shared": SHARED, "inputs": INPUTS, "named": NAMED, "gives": GIVES, "stops": STOPS, "threads": THREADS, "task_threads": TASK_THREADS, "asks": ASKS, "task_asks": TASK_ASKS, "file": FILE, "all": ALL, "one": ONE, "names": NAMES}
         for name, source in programs.items():
             file = Path(tmp) / f"{name}.kr"
             file.write_text(source)
@@ -793,10 +1021,19 @@ def main():
             shared(name, command, args.seed)
         for name, command in backends["inputs"]:
             inputs(name, command, tmp)
+        for name, command in backends["named"]:
+            left(name, command)
+        for name, command in backends["gives"]:
+            gone(name, command, GIVEN, tmp)
+        for name, command in backends["stops"]:
+            gone(f"{name}, with tasks", command, STOPPED, tmp)
+            many(name, command, tmp)
         for name, command in backends["threads"]:
             threads(name, command, 3, tmp)
         for name, command in backends["task_threads"]:
             threads(name, command, 6, tmp)
+        for name, command in backends["names"]:
+            names(name, command, tmp)
         without_input(backends)
         if not args.cc_flags:
             logs(krait, args.large, tmp)

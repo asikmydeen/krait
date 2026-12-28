@@ -326,9 +326,10 @@ static void krait_input_free(void* input) {
 static krait_string krait_input_why(void* input) {
     krait_input* in = (krait_input*)input;
     if (!in->why) return krait_string_new();
-    char msg[512];
-    int n = snprintf(msg, sizeof msg, "cannot read %.400s: %s (os error %d)", in->name, strerror(in->why), in->why);
-    return krait_string_from(msg, n < (int)sizeof msg ? n : (int)sizeof msg - 1);
+    char why[256];
+    int n = snprintf(why, sizeof why, ": %s (os error %d)", strerror(in->why), in->why);
+    krait_string said = krait_string_push(krait_string_from("cannot read ", 12), in->name, (int64_t)strlen(in->name));
+    return krait_string_push(said, why, krait_min_i(n, (int64_t)sizeof why - 1));
 }
 
 /* ---- `read_line` and `stdin_read_all`, which stop the program when stdin cannot be read. */

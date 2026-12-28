@@ -293,7 +293,7 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
                 },
                 _ => None,
             };
-            if name == "krait_fail" {
+            if name == "krait_fail" || name == "krait_fail_with" {
                 let kind = match &t[i + 2] {
                     Tok::Str(k) => k.clone(),
                     _ => "error".to_string(),
