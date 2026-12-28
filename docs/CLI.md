@@ -119,7 +119,9 @@ With `--json` that is an object like any other diagnostic, with `phase` `usage`,
 
 Everything after `--` is no flag. `krait run` and `krait test` hand it to the program,
 together with the other arguments after the file: `krait run f.kr one -5 -- --json two`
-gives it `one`, `-5`, `--json` and `two`. `--help` after a command prints the usage message.
+gives it `one`, `-5`, `--json` and `two`. They reach it byte for byte, also when they are not
+UTF-8. What is for `krait` itself, such as the name of a file, has to be UTF-8, and is refused
+otherwise. `--help` after a command prints the usage message.
 
 ## Exit codes
 

@@ -2,6 +2,7 @@
 //! typo in `--no-traps` must not look like a check that passed.
 
 use crate::suggest::closest;
+use std::ffi::{OsStr, OsString};
 
 struct Command {
     name: &'static str,
@@ -82,10 +83,13 @@ const NEEDS: &[(&str, &str, &str)] = &[
 #[derive(Default)]
 pub struct Line {
     given: Vec<(String, String)>,
-    /// What is no flag, and everything after `--`.
+    /// What is no flag, and everything after `--`. Of `run` and `test` only the file, and only if it
+    /// comes before `--`.
     pub files: Vec<String>,
-    /// How many of those come before the `--`, if there is one.
-    pub before_dashes: Option<usize>,
+    /// All the others of `run` and `test`: they are for the program, and can be any bytes.
+    pub program: Vec<OsString>,
+    /// Whether there is a `--`.
+    pub dashes: bool,
 }
 
 impl Line {
@@ -108,8 +112,18 @@ fn is_flag(a: &str) -> bool {
     a.len() > 1 && a.starts_with('-') && !a[1..].starts_with(|c: char| c.is_ascii_digit() || c == '.')
 }
 
+/// An argument for `krait` itself, which has to be text.
+pub fn text(a: &OsStr) -> Result<&str, String> {
+    a.to_str().ok_or_else(|| format!("`{}` is not UTF-8", a.to_string_lossy()))
+}
+
+/// The arguments of a command that reads them itself.
+pub fn texts(args: &[OsString]) -> Result<Vec<String>, String> {
+    args.iter().map(|a| text(a).map(str::to_string)).collect()
+}
+
 /// What comes before `--`: only that is for `krait` itself.
-pub fn own(args: &[String]) -> &[String] {
+pub fn own(args: &[OsString]) -> &[OsString] {
     &args[..args.iter().position(|a| a == "--").unwrap_or(args.len())]
 }
 
@@ -124,22 +138,34 @@ pub fn command(name: &str) -> Result<(), Option<&'static str>> {
 
 /// Takes the arguments of a command apart. The error says what is wrong with
 /// them and how to write it.
-pub fn read(name: &str, args: &[String]) -> Result<Line, String> {
+pub fn read<A: AsRef<OsStr>>(name: &str, args: &[A]) -> Result<Line, String> {
     let Some(takes) = COMMANDS.iter().find(|c| c.name == name) else { return Ok(Line::default()) };
+    let starts_program = takes.files == PROGRAM;
     let mut line = Line::default();
-    let mut it = args.iter();
+    let mut it = args.iter().map(AsRef::<OsStr>::as_ref);
     while let Some(a) = it.next() {
         if a == "--" {
-            line.before_dashes = Some(line.files.len());
-            line.files.extend(it.by_ref().cloned());
-        } else if !is_flag(a) {
-            line.files.push(a.clone());
-        } else if takes.flags.contains(&a.as_str()) {
-            line.given.push((a.clone(), String::new()));
-        } else if let Some((flag, value)) = takes.values.iter().find(|(f, _)| f == a) {
+            line.dashes = true;
+            if starts_program {
+                line.program.extend(it.map(OsStr::to_os_string));
+            } else {
+                line.files.extend(it.map(|f| text(f).map(str::to_string)).collect::<Result<Vec<_>, _>>()?);
+            }
+            break;
+        }
+        if starts_program && !line.files.is_empty() && !is_flag(&a.to_string_lossy()) {
+            line.program.push(a.to_os_string());
+            continue;
+        }
+        let a = text(a).map_err(|e| e + if starts_program { "; arguments for the program go after `--`" } else { "" })?;
+        if !is_flag(a) {
+            line.files.push(a.to_string());
+        } else if takes.flags.contains(&a) {
+            line.given.push((a.to_string(), String::new()));
+        } else if let Some((flag, value)) = takes.values.iter().find(|(f, _)| *f == a) {
             // Flags for the C compiler begin with `-` themselves.
-            match it.next().filter(|v| *flag == CC_FLAGS.0 || !is_flag(v)) {
-                Some(v) => line.given.push((a.clone(), v.clone())),
+            match it.next().map(text).transpose()?.filter(|v| *flag == CC_FLAGS.0 || !is_flag(v)) {
+                Some(v) => line.given.push((a.to_string(), v.to_string())),
                 None => return Err(format!("`{}` needs a value; write `{} {}`", flag, flag, value)),
             }
         } else {

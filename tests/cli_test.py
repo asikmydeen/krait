@@ -247,6 +247,57 @@ def package():
     os.chdir("..")
 
 
+def arguments_in_bytes():
+    """Arguments of a program need not be UTF-8, and reach it as they are. What is for `krait` itself has to be."""
+    odd = [b"A\xffB", b"\xa3", "é".encode(), b"\xe2\x82", b"-\xff", b""]
+    words = [a for a in odd if not a.startswith(b"-")]
+
+    def run(*args, program=KRAIT):
+        r = subprocess.run([program, *args], capture_output=True, timeout=60)
+        return r.returncode, r.stdout, r.stderr
+
+    def printed(args):
+        return b"".join(a + b"\n" for a in args)
+
+    with open("shows.kr", "w") as out:
+        out.write("fn test_shows() { for i in 1..arg_count() { println(arg(i)); } }\n")
+    expect("krait new, for bytes", 0, krait("new", "bytes")[0])
+    with open("bytes/src/main.kr", "w") as out:
+        out.write(ARGS)
+    expect("krait build, for bytes", 0, krait("build", "args.kr", "-o", "shows")[0])
+    expect("bytes for a program that was built", (3, printed(odd), b""), run(*odd, program="./shows"))
+    for mode in ([], ["--interp"]):
+        for what, want, args in (
+            ("after --", odd, ["run", *mode, "args.kr", "--", *odd]),
+            ("before --", words, ["run", *mode, "args.kr", *words]),
+            ("and the file after --", odd, ["run", *mode, "--", "args.kr", *odd]),
+            ("through the toolchain", odd, ["toolchain", "exec", "run", *mode, "args.kr", "--", *odd]),
+        ):
+            expect(f"bytes {what} {mode}", (3, printed(want), b""), run(*args))
+        os.chdir("bytes")
+        expect(f"bytes in a package {mode}", (3, printed(odd), b""), run("run", *mode, "--", *odd))
+        os.chdir("..")
+        status, out, _ = run("test", *mode, "shows.kr", "--", *odd)
+        expect(f"bytes for a test {mode}", (0, True), (status, out.startswith(printed(odd))))
+        status, out, err = run("run", *mode, "args.kr", b"-\xff")
+        want = "error: `-\ufffd` is not UTF-8; arguments for the program go after `--`\n"
+        expect(f"a flag in bytes without -- {mode}", (1, b"", want), (status, out, err.decode()))
+
+    name = b"A\xffB"
+    refusal = "`A\ufffdB` is not UTF-8"
+    for args in (
+        *([c] for c in ("run", "test", "build", "check", "audit", "contracts", "proofs", "fmt", "doc", "bind", "new", "install", "remove", "update",
+                        "why", "search", "publish", "guide", "lsp", "version", "schema", "compute", "laws", "agent", "lock", "workspace")),
+        ["check", "--"], ["run", "--"], ["build", "args.kr", "-o"], ["run", "--link"], ["install", "npm"],
+    ):
+        status, out, err = run(*args, name)
+        expect(f"krait {' '.join(args)} and a name in bytes", (1, b"", "error: " + refusal), (status, out, err.decode().split(";")[0].rstrip()))
+    status, out, _ = run("check", "--json", name)
+    expect("krait check --json and a name in bytes", (1, "E_USAGE", refusal), (status, *(json.loads(out)[k] for k in ("code", "message"))))
+    status, out, err = run(name)
+    expect("a command in bytes", (2, b"", True), (status, out, err.decode().startswith("error: unknown command `A\ufffdB`\n")))
+
+
 def main():
     f, other = "f.kr", "g.kr"
     for name, text in ((f, DIVIDES), (other, DIVIDES), ("args.kr", ARGS), ("h.h", "int one(void);\n")):
@@ -434,6 +485,7 @@ def main():
     test_reuse()
     dependency_path()
     package()
+    arguments_in_bytes()
     status, _, err = krait("build", f, "-o", "x", env={"CC": "cc -O1"})
     expect("krait build with flags in CC", (1, "error: `CC` names one program, and there is none called `cc -O1`; flags go in --cc-flags\n"), (status, err))
     # Without a C compiler every command that needs one says how to get it.

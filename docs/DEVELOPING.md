@@ -799,8 +799,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/watch_test.py`**: `check --watch` prints what `check` prints, for every policy
   and kind of change.
 - **`tests/cli_test.py`**: every command refuses flags it does not know and values that are
-  missing, the usage text lists the flags there are, arguments reach the program, and
-  `krait run` says why it interprets.
+  missing, the usage text lists the flags there are, arguments reach the program byte for byte,
+  names that are not UTF-8 are refused, and `krait run` says why it interprets.
 - **`tests/names_test.py`**: the signatures of the builtins hold, a wrong name gets the
   closest ones, names and syntax of other languages get advice that compiles (`ELSEWHERE`
   and `syntax` in `suggest.rs`), and a collection whose uses disagree gets both places.

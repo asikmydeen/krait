@@ -6,6 +6,8 @@
 //! comparing that one file decides whether the entry still fits.
 
 use std::collections::hash_map::DefaultHasher;
+#[cfg(unix)]
+use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -179,7 +181,7 @@ fn prune(root: &Path) {
 
 /// Replaces this process with the program; returns only when that failed.
 #[cfg(unix)]
-pub fn exec(exe: &Path, args: &[String]) -> std::io::Error {
+pub fn exec(exe: &Path, args: &[OsString]) -> std::io::Error {
     use std::os::unix::process::CommandExt;
     let mut cmd = Command::new(exe);
     if let Some((name, rest)) = args.split_first() {

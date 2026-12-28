@@ -10,6 +10,7 @@ use crate::check::Checked;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::rc::Rc;
 use std::io::Write;
 
@@ -20,7 +21,7 @@ use input::{Ask, Input};
 
 thread_local! {
     /// Command line arguments, set by the CLI before running.
-    pub static ARGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    pub static ARGS: RefCell<Vec<OsString>> = const { RefCell::new(Vec::new()) };
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2685,7 +2686,7 @@ impl<'a> Interp<'a> {
                             elsewhere: false,
                         })
                     } else {
-                        Ok(Value::Str(Rc::new(a[i as usize].as_bytes().to_vec())))
+                        Ok(Value::Str(Rc::new(a[i as usize].as_encoded_bytes().to_vec())))
                     }
                 })
             }

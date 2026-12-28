@@ -53,6 +53,7 @@ mod incremental;
 
 use check::ContractStatus;
 use interp::{ErrorKind, Interp, RunOptions, RuntimeError};
+use std::ffi::OsString;
 use std::process::ExitCode;
 use std::time::Instant;
 use timings::{Stage, Timings};
@@ -116,32 +117,42 @@ usage:
 ";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() {
+    // Those for a program can be any bytes. `flags.rs` refuses the others if they are no text.
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let Some((cmd, args)) = args.split_first() else {
         print!("{}", USAGE);
         return ExitCode::from(2);
-    }
-    let cmd = match args[0].as_str() {
+    };
+    let cmd = cmd.to_string_lossy();
+    let cmd = match &*cmd {
         "--help" | "-h" => "help",
         "--version" | "-V" => "version",
         c => c,
     };
-    match cmd {
-        "schema" => return schema::run(&args[1..]),
-        "workspace" => return workspace::run(&args[1..]),
-        "toolchain" => return workspace::toolchain(&args[1..]),
-        "compute" => return compute::run(&args[1..]),
-        "agent" => return agent::run(&args[1..]),
-        "laws" => return laws::run(&args[1..]),
-        "lock" => return lock::run(&args[1..]),
-        _ => {}
+    let own = flags::own(args);
+    let asks_json = || own.iter().any(|a| a == "--json");
+    let reads_its_own: Option<fn(&[String]) -> ExitCode> = match cmd {
+        "schema" => Some(schema::run),
+        "workspace" => Some(workspace::run),
+        "compute" => Some(compute::run),
+        "agent" => Some(agent::run),
+        "laws" => Some(laws::run),
+        "lock" => Some(lock::run),
+        // For another `krait`, which may start a program.
+        "toolchain" => return workspace::toolchain(args),
+        _ => None,
+    };
+    if let Some(run) = reads_its_own {
+        return match flags::texts(args) {
+            Ok(args) => run(&args),
+            Err(e) => refuse(asks_json(), &e),
+        };
     }
     if let Err(close) = flags::command(cmd) {
         let fix = close.map(|c| format!("; did you mean `{}`?", c)).unwrap_or_default();
         eprintln!("error: unknown command `{}`{}\n\n{}", cmd, fix, USAGE);
         return ExitCode::from(2);
     }
-    let own = flags::own(&args[1..]);
     if cmd == "help" || own.iter().any(|a| a == "--help" || a == "-h") {
         if cmd == "install" || cmd == "help" && own == ["install"] {
             println!("{}", packages::HELP);
@@ -151,12 +162,12 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     match cmd {
-        "remove" | "update" | "search" | "publish" | "why" => return registry::command(cmd, &args[1..]),
+        "remove" | "update" | "search" | "publish" | "why" => return registry::command(cmd, args),
         _ => {}
     }
-    let line = match flags::read(cmd, &args[1..]) {
+    let line = match flags::read(cmd, args) {
         Ok(l) => l,
-        Err(e) => return refuse(own.iter().any(|a| a == "--json"), &e),
+        Err(e) => return refuse(asks_json(), &e),
     };
     let json = line.has("--json");
     if cmd == "version" {
@@ -213,7 +224,7 @@ fn main() -> ExitCode {
     }
     if cmd == "install" {
         if !line.files.first().is_some_and(|a| packages::is_source(a)) {
-            return registry::command(cmd, &args[1..]);
+            return registry::command(cmd, args);
         }
         return match packages::install(&line, registry::is_offline(&line)) {
             Ok(()) => ExitCode::SUCCESS,
@@ -240,8 +251,7 @@ fn main() -> ExitCode {
     // package `krait run -- x` has no file either: `x` is for the program.
     let starts_program = matches!(cmd, "run" | "test");
     let here = || manifest::find(std::path::Path::new("."));
-    let has_no_file = line.files.is_empty() || starts_program && line.before_dashes == Some(0);
-    let package = match has_no_file.then(here).flatten().map(|p| manifest::load_own(&p)) {
+    let package = match line.files.is_empty().then(here).flatten().map(|p| manifest::load_own(&p)) {
         Some(Err(e)) => {
             eprintln!("error: {}", e);
             return ExitCode::from(1);
@@ -249,14 +259,22 @@ fn main() -> ExitCode {
         Some(Ok(m)) => Some(m),
         None => None,
     };
+    let mut for_program = line.program.iter();
     let file = match (&package, line.files.first()) {
         (Some(m), _) => m.entry_path().display().to_string(),
         (None, Some(f)) => f.clone(),
-        (None, None) => {
-            eprintln!("error: no input file and no krait.toml found\n\n{}", USAGE);
-            return ExitCode::from(2);
-        }
+        // As in `krait run -- f.kr x`.
+        (None, None) => match for_program.next().map(|f| flags::text(f)) {
+            Some(Ok(f)) => f.to_string(),
+            Some(Err(e)) => return refuse(json, &e),
+            None => {
+                eprintln!("error: no input file and no krait.toml found\n\n{}", USAGE);
+                return ExitCode::from(2);
+            }
+        },
     };
+    // The name of the script comes first, as that of a native program does.
+    let program_args: Vec<OsString> = [OsString::from(&file)].into_iter().chain(for_program.cloned()).collect();
 
     let src = match std::fs::read_to_string(&file) {
         Ok(s) => s,
@@ -383,11 +401,6 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
 
-    // Program arguments: the script name first, like a native argv.
-    let mut program_args = line.files.clone();
-    if package.is_some() {
-        program_args.insert(0, file.clone());
-    }
     match cmd {
         "test" => {
             let filter = line.value("--filter");
@@ -993,7 +1006,7 @@ fn note_interpreter(json: bool, why: &str) {
 fn run_native(
     _: &str,
     line: &flags::Line,
-    _: &[String],
+    _: &[OsString],
     _: &ast::Program,
     _: &mut check::Checked,
     _: Option<Vec<String>>,
@@ -1010,7 +1023,7 @@ fn run_native(
 fn run_native(
     file: &str,
     line: &flags::Line,
-    program_args: &[String],
+    program_args: &[OsString],
     program: &ast::Program,
     checked: &mut check::Checked,
     tests: Option<Vec<String>>,

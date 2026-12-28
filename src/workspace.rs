@@ -35,7 +35,7 @@ fn selected_toolchain() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
 
-pub fn toolchain(args: &[String]) -> ExitCode {
+pub fn toolchain(args: &[OsString]) -> ExitCode {
     const USAGE: &str = "krait toolchain exec <command> [arguments]";
     if matches!(args, [s] if s == "--help" || s == "-h") { println!("{USAGE}"); return ExitCode::SUCCESS; }
     let Some((mode, argv)) = args.split_first() else { return crate::refuse(false, USAGE) };
@@ -104,7 +104,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 Ok(line) => line,
                 Err(msg) => return crate::refuse(json, &msg),
             };
-            if !line.files.is_empty() || line.before_dashes.is_some() || line.has("--watch") {
+            if !line.files.is_empty() || line.dashes || line.has("--watch") {
                 return crate::refuse(json, "workspace commands use the declared member entries; pass only member options");
             }
             if !line.has("--list") { filter = line.value("--filter").map(str::to_owned); }

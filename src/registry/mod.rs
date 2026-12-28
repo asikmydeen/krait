@@ -20,6 +20,7 @@ pub use git::is_url;
 pub use graph::installed;
 
 use crate::flags;
+use std::ffi::OsString;
 use std::process::ExitCode;
 
 /// Names that no package can have: they are the language's own, or begin the path to
@@ -54,7 +55,7 @@ pub fn is_offline(line: &flags::Line) -> bool {
 }
 
 /// Runs one of the commands in this file.
-pub fn command(name: &str, args: &[String]) -> ExitCode {
+pub fn command(name: &str, args: &[OsString]) -> ExitCode {
     let line = match flags::read(name, args) {
         Ok(line) => line,
         Err(e) => return crate::refuse(false, &e),
