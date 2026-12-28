@@ -5,7 +5,7 @@ use super::tasks::Queue;
 use std::cell::RefCell;
 use std::io::{ErrorKind, Read, Result};
 use std::rc::Rc;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, Sender};
 
 /// How much comes at once.
 const ROOM: usize = 65536;
@@ -22,9 +22,9 @@ pub enum Ask {
 
 pub enum Source {
     Here(Box<dyn Read + Send>),
-    /// The thread with this number has it, and reads the next piece when it is told to: see
-    /// `Doors` in `tasks.rs`.
-    Away(usize, Sender<()>),
+    /// The thread with this number has it. It reads the next piece when it is told to, and says
+    /// that it begins: see `Doors` in `tasks.rs`.
+    Away(usize, Sender<()>, Receiver<()>),
 }
 
 /// All copies of a reader have the same one.
@@ -36,6 +36,8 @@ pub struct Input {
     pub source: Option<Source>,
     /// It is no file on a disk, and may have to wait for more.
     pub slow: bool,
+    /// The last piece from a thread was not there yet when that began to read.
+    pub late: bool,
     why: Option<String>,
     /// Those from `at` on were read and not given yet.
     bytes: Vec<u8>,
@@ -63,7 +65,7 @@ impl std::fmt::Debug for Input {
 
 impl Input {
     fn new(name: &str, source: Option<Source>, slow: bool, bytes: Vec<u8>) -> Input {
-        Input { name: name.to_string(), source, slow, why: None, bytes, at: 0, begun: Vec::new(), whole: false, busy: false, turns: Queue::default() }
+        Input { name: name.to_string(), source, slow, late: false, why: None, bytes, at: 0, begun: Vec::new(), whole: false, busy: false, turns: Queue::default() }
     }
 
     pub fn open(path: &str) -> Input {

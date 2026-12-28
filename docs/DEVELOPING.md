@@ -386,7 +386,9 @@ arguments as `str` at the `str` parameter positions.
 - One reads at a time (`busy`, `turns`, and a lock for the stdin of several threads). When a run-time error
   stops it, what it had goes back into the buffer (`krait_input_left`, `give_back`).
 - Only what is no file on a disk can keep a program waiting (`slow`). Natively a task then waits for the
-  descriptor, as in `net.c`. The interpreter has another thread read (`Doors` in `tasks.rs`).
+  descriptor, as in `net.c`. The interpreter has another thread read (`Doors` in `tasks.rs`). It cannot ask
+  whether something is there, so it gives that thread a millisecond. What came later than it was asked for
+  gives the other tasks a turn, or input that is always a little late would keep them out.
 - `krait_input_gave` says how the last call went. Nothing may come between the two.
 
 ### `src/codegen_c.rs`

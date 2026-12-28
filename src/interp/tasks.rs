@@ -19,7 +19,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Tasks that wait for the same, the first one first. A `Line` of `std::task` is one too.
 pub type Queue = Rc<RefCell<VecDeque<Rc<Task>>>>;
@@ -367,8 +367,13 @@ pub enum Work<'a> {
     Closure(Value, Span),
 }
 
-/// What a thread has read for the input with this number.
-type Piece = (usize, std::io::Result<Vec<u8>>);
+/// What a thread has read for the input with this number, and whether it was late.
+type Piece = (usize, std::io::Result<Vec<u8>>, bool);
+
+/// To read what is there already takes less, and what takes longer was late.
+const AT_ONCE: Duration = Duration::from_micros(100);
+/// So long nobody else has a turn, once a thread has begun to read.
+const MOMENT: Duration = Duration::from_millis(1);
 
 /// The interpreter is on one thread, and what reads from a pipe stops that. So another one reads
 /// for a task, when it is asked for the next piece, and the others go on.
@@ -394,20 +399,31 @@ impl Doors {
             return;
         }
         let source = of.borrow_mut().source.take();
-        let (id, ask) = match source {
+        let (id, ask, begins) = match source {
             Some(Source::Here(mut from)) => {
                 let id = self.count.replace(self.count.get() + 1);
-                let (ask, asked) = channel::<()>();
+                let ((ask, asked), (begin, begins)) = (channel(), channel());
                 let tell = self.tell.clone();
-                std::thread::spawn(move || while asked.recv().is_ok() && tell.send((id, piece(&mut from))).is_ok() {});
-                (id, ask)
+                std::thread::spawn(move || {
+                    while asked.recv().is_ok() && begin.send(()).is_ok() {
+                        let since = Instant::now();
+                        let piece = piece(&mut from);
+                        if tell.send((id, piece, since.elapsed() > AT_ONCE)).is_err() {
+                            break;
+                        }
+                    }
+                });
+                (id, ask, begins)
             }
-            Some(Source::Away(id, ask)) => (id, ask),
+            Some(Source::Away(id, ask, begins)) => (id, ask, begins),
             None => return,
         };
-        // It ends after an error or the end, and with its input.
-        let _ = ask.send(());
-        of.borrow_mut().source = Some(Source::Away(id, ask));
+        // It ends after an error or the end, and with its input. It may take a while to begin, which
+        // says nothing about what is there.
+        if ask.send(()).is_ok() {
+            let _ = begins.recv();
+        }
+        of.borrow_mut().source = Some(Source::Away(id, ask, begins));
         self.asked.borrow_mut().push((id, of.clone()));
     }
 
@@ -423,11 +439,13 @@ impl Doors {
             None => self.heard.recv().ok(),
         };
         let came = first.is_some();
-        for (id, piece) in first.into_iter().chain(self.heard.try_iter()) {
+        for (id, piece, late) in first.into_iter().chain(self.heard.try_iter()) {
             let at = self.asked.borrow().iter().position(|(n, _)| *n == id);
             if let Some(at) = at {
                 let (_, of) = self.asked.borrow_mut().remove(at);
-                of.borrow_mut().arrived(piece);
+                let mut of = of.borrow_mut();
+                of.late = late;
+                of.arrived(piece);
             }
         }
         came
@@ -814,10 +832,17 @@ impl<'a> Walk<'_, '_, 'a> {
             return Ok(from.borrow_mut().more());
         }
         self.turns.doors.ask(from);
-        // What is there already comes at once. Then nobody else has a turn, as natively.
         if self.turns.doors.reads(from) {
             self.with(|it| it.flush());
-            self.turns.listen(Some(Duration::from_millis(50)));
+            // What is there already comes at once. Then nobody else has a turn, as natively.
+            let until = Instant::now() + MOMENT;
+            while self.turns.doors.reads(from) && self.turns.listen(Some(until.saturating_duration_since(Instant::now()))) {}
+            // This one has waited, if not for long. Without a turn for the others now, input that
+            // always comes a little later would keep them out for good.
+            if !self.turns.doors.reads(from) && from.borrow().late {
+                self.turns.ring();
+                self.sleep(0).await?;
+            }
         }
         while self.turns.doors.reads(from) {
             self.turns.outside.borrow_mut().push((from.clone(), self.me.clone()));
