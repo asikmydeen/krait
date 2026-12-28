@@ -116,6 +116,7 @@ Program + Checked
 | What can be done with an object of Python or JavaScript, or a conversion | `check/foreign.rs`, `foreign.rs`, `runtime/python.c`, and `runtime/js.c` with `js_help.js`; syntax also in `raw.rs`, `loader.rs` and `fmt.rs`; SPEC "Python and JavaScript", INTEROP |
 | What can cross to Rust | `fits_rust` in `check/foreign.rs`, `src/glue.rs`, and `Take` and `Give` in `runtime/glue.rs`; what crates get of it in `packages/crates.rs`; SPEC "Rust", INTEROP |
 | What waits | `runtime/task.c` and `interp/tasks.rs`, or a `krait_watch_wait` in `runtime/net.c`, which the interpreter refuses; STDLIB |
+| How input is read | `runtime/input.c` and `interp/input.rs`, which do the same; `std/io.kr`; STDLIB, and the first example of AGENT and of its topic `io` |
 | Effect | `EFFECTS` and `effect_of` in `audit.rs`, by the start of the name in C (`krait_net_`, `krait_tls_`, `krait_py_`, `krait_js_`, `krait_rust_`); CLI |
 | Kind of run-time error | The table with `E_RUNTIME_` in `codegen_c.rs`, `audit.rs`; SPEC section 22, `errors.md` |
 | Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`, and `ON_DEMAND` there if no other module uses it, or every command gets slower; STDLIB |
@@ -320,6 +321,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | ownership, `std/`, `runtime/blocks.c` | `tests/vec_model.py`, `tests/map_model.py`, `tests/text_model.py`; `tests/fault_test.py $K` (3 min, with `--few` 15 s); `tests/leak_check.sh` (macOS, 2.5 min) |
 | `runtime/floats.c`, `runtime/positions.c` | `tests/float_model.py --runs 100000`; `tests/pass/text_positions.kr` |
 | `runtime/files.c`, and `read_part` in `interp.rs`, which does the same | `tests/pass/file_parts.kr` |
+| `runtime/input.c`, `interp/input.rs`, `std/io.kr` | `tests/pass/io_reader.kr`; `tests/stream_test.py $K --runs 1000 --large 100` |
 | `share.rs`, `fork.rs`, `--parallel` | `tests/race_fuzz.py`, `tests/recursion/fuzz.py $K` |
 | `gpu.rs`, `runtime/gpu/` | `tests/gpu/fuzz.py $K`; `sh tests/gpu/float.sh $K` |
 | `src/compute/`, `runtime/`, laws, locks, agent edits | `sh tests/compute/suite.sh $K`, with `--metal` on a Mac |

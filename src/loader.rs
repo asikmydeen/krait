@@ -33,6 +33,7 @@ const STD: &[(&str, &str)] = &[
     ("mod", include_str!("../std/mod.kr")),
     ("fs", include_str!("../std/fs.kr")),
     ("http", include_str!("../std/http.kr")),
+    ("io", include_str!("../std/io.kr")),
     ("json", include_str!("../std/json.kr")),
     ("map", include_str!("../std/map.kr")),
     ("model", include_str!("../std/model.kr")),
@@ -260,7 +261,8 @@ const STD_PREFIX: &str = "std";
 /// Modules of the library in the compiler that no other module of it uses, and the words by which a
 /// file asks for them: their names, and those of their traits, which need no path. They load when a
 /// file of the program or of a package has one, or every program would wait until they are read.
-const ON_DEMAND: [(&str, &[&str]); 3] = [("model", &["model"]), ("services", &["services", "Clock", "TextFiles"]), ("testing", &["testing"])];
+const ON_DEMAND: [(&str, &[&str]); 4] =
+    [("io", &["std::io", "Reader"]), ("model", &["model"]), ("services", &["services", "Clock", "TextFiles"]), ("testing", &["testing"])];
 /// That of the tree with the crates in it.
 const RUST_PREFIX: &str = "rust";
 
@@ -1096,7 +1098,7 @@ fn no_path(units: &[Unit], modules: &Modules, at: usize, path: &str) -> String {
     let first_file = if top == 0 { "the file with `main`".to_string() } else { format!("`{}`", modules.all[top].file) };
     let (of, own) = path.rsplit_once("::").unwrap_or(("", path));
     // `Vec::new` without an import of `Vec`.
-    let std_type = ["vec::Vec", "map::Map", "set::Set", "result::Maybe", "result::Result", "task::Channel", "task::Shared"].into_iter().find(|t| t.ends_with(&format!("::{}", of)));
+    let std_type = ["vec::Vec", "map::Map", "set::Set", "result::Maybe", "result::Result", "io::Reader", "task::Channel", "task::Shared"].into_iter().find(|t| t.ends_with(&format!("::{}", of)));
     let import = known.iter().map(|(n, _)| n.as_str()).find(|n| n.ends_with(&format!("::{}", of)));
     match (import, std_type) {
         (Some(full), _) => return format!("; add `use {};`", full),

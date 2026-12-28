@@ -32,6 +32,7 @@ krait/
     share.rs            what a thread or parallel loop only reads
     interp.rs           tree-walking interpreter (reference semantics)
     interp/tasks.rs     tasks in it, and what may have to wait for one
+    interp/input.rs     files and stdin piece by piece, as `runtime/input.c` has them
     codegen_c.rs        C11 backend, runtime, optimizations (memoize, parallel)
     foreign.rs          objects of other languages in C, and conversions from and to them
     raw.rs              where code of another language in a `.kr` file ends
@@ -60,13 +61,14 @@ krait/
     manifest.rs         what is in krait.toml
     registry/           packages: `krait install`, `remove`, `update`, `search`, `publish`
   std/                  the standard library, in Krait itself (mod.kr imports the rest)
-    vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr json.kr task.kr py.kr node.kr
+    vec.kr str.kr map.kr set.kr result.kr path.kr fs.kr io.kr json.kr task.kr py.kr node.kr
     net.kr tls.kr http.kr, and wire.kr, which reads HTTP and is proved
   runtime/              C, Metal and CUDA sources that go into the programs built
     blocks.c            memory for small values, where all values stay on one thread
     floats.c            floats as text and text as floats
     positions.c         `str_positions`: which of many bytes are in a set
     files.c             `file_read` in pieces, from files that stay open, and `remove_file`
+    input.c             `std::io::Reader`, `read_line` and `stdin_read_all`: one buffer for each input
     task.c              tasks: stacks, who is next, timers and descriptors
     net.c tls.c         sockets, files to send, signals; TLS with the OpenSSL of the system
     foreign.c           what Python and JavaScript have in common
@@ -113,6 +115,7 @@ krait/
     cli_test.py         flags, arguments of the program, and notes about the interpreter
     names_test.py       what wrong names and uses that disagree are answered with
     net_test.py net/    sockets, TLS, web server and clients against those of Python
+    stream_test.py      files, stdin and pipes piece by piece, and the memory for a large log
     audit_check.py      every run-time error the tests hit must be listed by `krait audit`
     linux_check.sh      compiles and runs the generated C on Linux (docker)
     leak_check.sh       runs every pass program under macOS leaks --atExit
@@ -341,7 +344,7 @@ Fourier-Motzkin linear prover over the rationals described in
 ### `src/interp.rs`
 - `Value`: `Int`, `Big` (a `u64` above `i64::MAX`), `Float`, `Bool`, `Str` (`str`),
 `OwnedStr` (`String`), `CStr`, `Ptr`, `Array`, `Buffer`, `Struct`, `Enum`,
-`Ref(Rc<RefCell<Value>>)`, `Closure(Rc<ClosureData>)`, `Tuple`, `Thread`, `Task`, `Line`, `Unit`.
+`Ref(Rc<RefCell<Value>>)`, `Closure(Rc<ClosureData>)`, `Tuple`, `Thread`, `Task`, `Line`, `Input`, `Unit`.
 - `Env` is a flat slot vector with `Cow` keys (names borrowed from the AST when
 possible) plus `pending` write-backs for `&mut` locals.
 - `Interp::run_main()` runs `main` and returns its value (the CLI turns an
@@ -373,6 +376,18 @@ arguments as `str` at the `str` parameter positions.
   tasks nothing waits, and only `Interp` runs.
 - With `KRAIT_TEST_CLOCK=1` time passes only while every task waits. `tests/test_clock.h` does
   that for native code, so timers end in the same order every time.
+
+### `src/interp/input.rs` and `runtime/input.c`
+- An `Input` is what a `std::io::Reader` holds: where more comes from, a buffer, and what is left in it.
+  `read_line` and `stdin_read_all` are made of the same functions, because all who read stdin share one
+  `Input`. Both files have to do the same.
+- A call takes what the buffer has, and asks for more until it has all of a line or a chunk. So a long line
+  grows in the text that the program gets, and the buffer does not.
+- One reads at a time (`busy`, `turns`, and a lock for the stdin of several threads). When a run-time error
+  stops it, what it had goes back into the buffer (`krait_input_left`, `give_back`).
+- Only what is no file on a disk can keep a program waiting (`slow`). Natively a task then waits for the
+  descriptor, as in `net.c`. The interpreter has another thread read (`Doors` in `tasks.rs`).
+- `krait_input_gave` says how the last call went. Nothing may come between the two.
 
 ### `src/codegen_c.rs`
 - `generate(program, checked, COptions) -> Result<String, String>`: emits the
@@ -774,6 +789,11 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   Python on 127.0.0.1: every limit and every rule for requests, workers and signals, broken
   requests against a second reader in Python, and the program in `examples/web`. `--short` is
   what `tests/run.sh` runs.
+- **`tests/stream_test.py`**: random texts, read by random calls of `Reader`, `read_line` and
+  `stdin_read_all` from a file, from stdin and from a slow pipe, against a model in Python. Then what goes on
+  while a program waits for input, and who gets which line when several tasks or threads read. At last the
+  date tool of `benchmarks/packages` with a small and a large log: the same output as with the whole file in
+  memory, in the same time, and in no more memory for the large one.
 - **`tests/u64_model.py`**: random arithmetic of `u64` with every kind of integer, against
   Python's exact numbers: the same values and the same traps from both backends, and no
   proof about a check that fails.

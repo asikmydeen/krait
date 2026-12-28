@@ -1,0 +1,83 @@
+// Input piece by piece: a file, what comes in on stdin, or a text. However much it is, only the
+// line or the chunk that the program works on is in memory.
+//
+//   let input = Reader::open("access.log")?;       // or `Reader::stdin()`
+//   while let Maybe::Yes(line) = input.line()? {
+//       println(line.len());
+//   }
+//
+// Each call gives one of three: a text as `Maybe::Yes(text)`, the end as `Maybe::No`, or what went
+// wrong as an `Err`, which `?` hands on. So a blank line is not the end, and an error is not
+// either. While a `Reader` waits for more, other tasks go on.
+
+use std::result::{Maybe, Result};
+
+extern type Input { clone: krait_input_share, drop: krait_input_free }
+
+extern fn krait_input_open(path: str) -> Input;
+extern fn krait_input_stdin() -> Input;
+extern fn krait_input_text(text: str) -> Input;
+extern fn krait_input_line(input: &Input) -> String;
+extern fn krait_input_chunk(input: &Input, most: i64) -> String;
+extern fn krait_input_gave() -> i64;
+extern fn krait_input_why(input: &Input) -> String;
+
+/// Reads from one place to the next. A copy made with `clone` is the same reader, and the last
+/// one that goes closes the file.
+struct Reader {
+    input: Input,
+}
+
+impl Reader {
+    /// The bytes of a file, from its start. What cannot be opened is an error here, and so is
+    /// a folder.
+    fn open(path: str) -> Result<Reader, String> {
+        let input = krait_input_open(path);
+        let why = krait_input_why(&input);
+        if why != "" {
+            return Result::Err(why);
+        }
+        Result::Ok(Reader { input: input })
+    }
+
+    /// What the program gets on stdin. There is one stdin: all of its readers, `read_line` and
+    /// `stdin_read_all` go on where the last one of them stopped.
+    fn stdin() -> Reader {
+        Reader { input: krait_input_stdin() }
+    }
+
+    /// The same from a text, for tests.
+    fn text(text: str) -> Reader {
+        Reader { input: krait_input_text(text) }
+    }
+
+    fn clone(&self) -> Reader {
+        Reader { input: self.input }
+    }
+
+    /// The next line without its end, which is `\n` or `\r\n`. The last line needs none. A line
+    /// has to fit into memory: for what may not, there is `chunk`.
+    fn line(&self) -> Result<Maybe<String>, String> {
+        let text = krait_input_line(&self.input);
+        gave(text, &self.input)
+    }
+
+    /// The next `most` bytes as they are, with the ends of lines. It is less at the end, and up to
+    /// 3 bytes less where a character would be cut. One that is longer than `most` comes alone.
+    fn chunk(&self, most: i64) -> Result<Maybe<String>, String> {
+        let text = krait_input_chunk(&self.input, most);
+        gave(text, &self.input)
+    }
+}
+
+/// `text` if the last call read one, and otherwise why not.
+fn gave(text: String, input: &Input) -> Result<Maybe<String>, String> {
+    let gave = krait_input_gave();
+    if gave > 0 {
+        return Result::Ok(Maybe::Yes(text));
+    }
+    if gave < 0 {
+        return Result::Err(krait_input_why(input));
+    }
+    Result::Ok(Maybe::No)
+}

@@ -190,7 +190,7 @@ Flags:
   on stderr. Only the interpreter counts, so this implies `--interp`.
 - `--json` - report run-time errors as a JSON object instead of text.
 
-Reads input for `read_line()` and `stdin_read_all()` from stdin, and passes
+Reads input for `Reader::stdin()`, `read_line()` and `stdin_read_all()` from stdin, and passes
 the arguments after the file to the program (`arg(0)` is the script path under
 `krait run` and the executable path in a native build; `arg(1)` is the first
 user argument in both). Arguments that look like flags go after `--`.

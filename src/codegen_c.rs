@@ -547,8 +547,8 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         has_tasks: called.contains("task_start")
             || called.contains("task_attempt")
             || program.items.iter().any(|i| match i {
-                Item::Fn(f) => f.c_symbol.as_deref().is_some_and(in_runtime) && called.contains(f.name.as_str()),
-                Item::Struct(s) => s.opaque.as_ref().is_some_and(|c| in_runtime(&c.drop)),
+                Item::Fn(f) => f.c_symbol.as_deref().is_some_and(on_tasks) && called.contains(f.name.as_str()),
+                Item::Struct(s) => s.opaque.as_ref().is_some_and(|c| on_tasks(&c.drop)),
                 _ => false,
             }),
         unwinds: catches(program),
@@ -732,6 +732,10 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     }
     if mentions("krait_file_part(") || mentions("krait_remove_file(") {
         out.push_str(FILES);
+        out.push('\n');
+    }
+    if mentions("krait_input_") || mentions("krait_read_line(") || mentions("krait_stdin_read_all(") {
+        out.push_str(INPUT);
         out.push('\n');
     }
     if mentions("krait_positions(") {
@@ -1682,10 +1686,6 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20       if (s.len == cap) s.ptr = krait_string_moved(s.ptr, s.len, cap = krait_string_cap(2 * cap));\n\
          \x20   }\n\
          }\n\
-         static krait_string krait_stdin_read_all(void) {\n\
-         \x20   KRAIT_WAITS();\n\
-         \x20   return krait_read_all(stdin);\n\
-         }\n\
          static krait_string krait_env_var(krait_str name) {\n\
          \x20   char* p = (char*)krait_malloc((size_t)name.len + 1);\n\
          \x20   if (!p) krait_no_memory();\n\
@@ -1820,16 +1820,6 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   bool ok = krait_write(contents.ptr, 1, (size_t)contents.len, f) == (size_t)contents.len;\n\
          \x20   fclose(f);\n\
          \x20   return ok;\n\
-         }\n\
-         static krait_string krait_read_line(void) {\n\
-         \x20   KRAIT_WAITS();\n\
-         \x20   char* text = NULL;\n\
-         \x20   size_t room = 0;\n\
-         \x20   ssize_t n = getline(&text, &room, stdin);\n\
-         \x20   while (n > 0 && (text[n - 1] == '\\n' || text[n - 1] == '\\r')) n--;\n\
-         \x20   krait_string s = n > 0 ? krait_string_from(text, (int64_t)n) : krait_string_new();\n\
-         \x20   free(text);\n\
-         \x20   return s;\n\
          }\n\n",
     );
     s
@@ -2778,6 +2768,7 @@ fn abi_ctype(t: &Type) -> String {
 const BLOCKS: &str = include_str!("../runtime/blocks.c");
 const FLOATS: &str = include_str!("../runtime/floats.c");
 const FILES: &str = include_str!("../runtime/files.c");
+const INPUT: &str = include_str!("../runtime/input.c");
 const POSITIONS: &str = include_str!("../runtime/positions.c");
 const TASKS: &str = include_str!("../runtime/task.c");
 const NET: &str = include_str!("../runtime/net.c");
@@ -2785,12 +2776,17 @@ const TLS: &str = include_str!("../runtime/tls.c");
 
 /// `c` without the parts of the runtime of which `audit` knows what they do.
 pub fn without_runtimes(c: &str) -> String {
-    [TASKS, NET, TLS, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
+    [TASKS, INPUT, NET, TLS, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
 }
 
 /// Whether a C function comes with the runtime, in the file that calls it. Such a function
 /// can also take a `str` or a `&mut String`, and return a `String`.
 pub fn in_runtime(symbol: &str) -> bool {
+    symbol.starts_with("krait_input_") || on_tasks(symbol)
+}
+
+/// Whether it needs `task.c`, too.
+fn on_tasks(symbol: &str) -> bool {
     ["krait_task_", "krait_net_", "krait_tls_"].iter().any(|p| symbol.starts_with(p))
 }
 
@@ -5015,7 +5011,7 @@ impl<'a> CGen<'a> {
                 let c = self.expr(&args[0], Some(&Type::Ptr))?;
                 Ok(format!("(({}) == NULL)", c))
             }
-            "stdin_read_all" => Ok("krait_stdin_read_all()".to_string()),
+            "stdin_read_all" => Ok(format!("krait_stdin_read_all(\"{}\", {})", self.cur_fn, span.code())),
             "exec" => {
                 let c = self.borrowed_str_expr(&args[0])?;
                 Ok(format!("krait_exec({})", c))
@@ -5241,7 +5237,7 @@ impl<'a> CGen<'a> {
                 let a = self.borrowed_expr(&args[0], Some(&Type::Str))?;
                 Ok(format!("krait_file_exists({})", a))
             }
-            "read_line" => Ok("krait_read_line()".to_string()),
+            "read_line" => Ok(format!("krait_read_line(\"{}\", {})", self.cur_fn, span.code())),
             "sqrt" | "floor" | "sin" | "cos" => {
                 let c = self.expr(&args[0], Some(&Type::F64))?;
                 let at = self.type_of(&args[0]);

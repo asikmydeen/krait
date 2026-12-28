@@ -100,7 +100,10 @@ impl FnCtx<'_> {
             t if t.is_numeric() => return "number",
             _ => return "",
         };
-        let known = [("std::vec::Vec", "Vec"), ("std::map::Map", "Map"), ("std::set::Set", "Set"), ("std::result::Maybe", "Maybe"), ("std::result::Result", "Result"), ("std::task::Channel", "Channel"), ("std::task::Task", "Task")];
+        let known = [
+            ("std::vec::Vec", "Vec"), ("std::map::Map", "Map"), ("std::set::Set", "Set"), ("std::result::Maybe", "Maybe"), ("std::result::Result", "Result"),
+            ("std::task::Channel", "Channel"), ("std::task::Task", "Task"), ("std::io::Reader", "Reader"),
+        ];
         known.into_iter().find(|(path, _)| base.ends_with(path)).map_or("", |(_, kind)| kind)
     }
 
@@ -112,10 +115,11 @@ impl FnCtx<'_> {
     pub(super) fn how_to_visit(&self, t: &Type, value: &Expr) -> Option<String> {
         let m = match &value.kind {
             // What a loop keeps it in.
-            ExprKind::Var(n) if n.starts_with("__") => "m".to_string(),
+            ExprKind::Var(n) if n.starts_with("__") => if self.kind(t) == "Reader" { "input" } else { "m" }.to_string(),
             _ => expr_source(value),
         };
         match self.kind(t) {
+            "Reader" => Some(format!("write `while let std::result::Maybe::Yes(line) = {}.line()? {{ ... }}`", m)),
             "Map" => Some(format!("write `for i in 0..{0}.len() {{ ... {0}.key_at(i) ... {0}.value_at(i) ... }}`", m)),
             "Set" => Some(format!("write `for i in 0..{0}.len() {{ ... {0}.key_at(i) ... }}`", m)),
             _ => None,

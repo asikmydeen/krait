@@ -48,9 +48,9 @@ fn main() -> Result<(), String> {
 - An `async fn` has no `&` parameters: give it a `String`, or a `clone()`.
 - `c.send(x) -> bool` waits while the channel is full. `c.receive() -> Maybe<T>` waits for a value,
   and is `No` after `c.close()`.
-- An error in a task stops the program, unless it is in an `attempt`.
+- An error in a task stops the program, unless in an `attempt`.
   `std::task::finally(work, cleanup)` cleans up even then.
 - `every task waits for another one` is a deadlock: a `receive` without a `send` or `close`.
 - `std::http::serve("127.0.0.1:8000", |r: &Request| -> Response { .. })` is a web server, with a
-  task for each connection. `std::http::get(url)` waits too.
-- `--interp` has tasks, but no `std::http`, `std::net` and `std::tls`.
+  task for each connection. `std::http::get(url)` and `Reader`s wait too.
+- `--interp` has tasks, but no `std::http`, `std::net`, `std::tls`.

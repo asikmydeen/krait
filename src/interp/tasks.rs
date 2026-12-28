@@ -12,11 +12,14 @@
 use super::*;
 use crate::ast::{Parts, TASK_HANDLE, TASK_START};
 use crate::range::LocalTypes;
+use input::{piece, Shared, Source};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 /// Tasks that wait for the same, the first one first. A `Line` of `std::task` is one too.
 pub type Queue = Rc<RefCell<VecDeque<Rc<Task>>>>;
@@ -153,10 +156,12 @@ impl Waits {
 
     pub fn of(program: &Program, checked: &Checked) -> Waits {
         let fns = || program.items.iter().filter_map(|item| if let Item::Fn(f) = item { Some(f) } else { None });
-        let switches = |f: &FnDecl| f.is_extern && f.c_symbol.as_ref().is_some_and(|s| s.starts_with("krait_task_"));
-        if !fns().any(|f| switches(f) || f.name.starts_with(TASK_START)) {
+        let is = |f: &FnDecl, what: &dyn Fn(&str) -> bool| f.is_extern && f.c_symbol.as_deref().is_some_and(what);
+        let of_tasks = |f: &FnDecl| is(f, &|s| s.starts_with("krait_task_"));
+        if !fns().any(|f| of_tasks(f) || f.name.starts_with(TASK_START)) {
             return Waits::default();
         }
+        let switches = |f: &FnDecl| of_tasks(f) || is(f, &|s| matches!(s, "krait_input_line" | "krait_input_chunk"));
         let mut finder = Finder {
             checked,
             fns: fns().map(|f| f.name.as_str()).collect(),
@@ -343,7 +348,7 @@ impl<'a> Finder<'a> {
             ExprKind::Call(name, _) => match name.as_str() {
                 n if self.locals.contains(n) && self.closures => true,
                 n if self.fns.contains(n) => self.waiting.contains(n),
-                "sleep_ms" | "task_start" => true,
+                "sleep_ms" | "task_start" | "read_line" | "stdin_read_all" => true,
                 "task_attempt" | "task_finally" => self.closures,
                 _ => false,
             },
@@ -362,9 +367,79 @@ pub enum Work<'a> {
     Closure(Value, Span),
 }
 
+/// What a thread has read for the input with this number.
+type Piece = (usize, std::io::Result<Vec<u8>>);
+
+/// The interpreter is on one thread, and what reads from a pipe stops that. So another one reads
+/// for a task, when it is asked for the next piece, and the others go on.
+pub struct Doors {
+    tell: Sender<Piece>,
+    heard: Receiver<Piece>,
+    count: Cell<usize>,
+    /// The inputs for which one reads now.
+    asked: RefCell<Vec<(usize, Shared)>>,
+}
+
+impl Default for Doors {
+    fn default() -> Doors {
+        let (tell, heard) = channel();
+        Doors { tell, heard, count: Cell::default(), asked: RefCell::default() }
+    }
+}
+
+impl Doors {
+    /// Has the next piece of `of` read, unless somebody is at it.
+    fn ask(&self, of: &Shared) {
+        if self.reads(of) {
+            return;
+        }
+        let source = of.borrow_mut().source.take();
+        let (id, ask) = match source {
+            Some(Source::Here(mut from)) => {
+                let id = self.count.replace(self.count.get() + 1);
+                let (ask, asked) = channel::<()>();
+                let tell = self.tell.clone();
+                std::thread::spawn(move || while asked.recv().is_ok() && tell.send((id, piece(&mut from))).is_ok() {});
+                (id, ask)
+            }
+            Some(Source::Away(id, ask)) => (id, ask),
+            None => return,
+        };
+        // It ends after an error or the end, and with its input.
+        let _ = ask.send(());
+        of.borrow_mut().source = Some(Source::Away(id, ask));
+        self.asked.borrow_mut().push((id, of.clone()));
+    }
+
+    fn reads(&self, of: &Shared) -> bool {
+        self.asked.borrow().iter().any(|(_, i)| Rc::ptr_eq(i, of))
+    }
+
+    /// Hands out the pieces that come, the first one within `wait`, or whenever that is. False if
+    /// there was none.
+    fn listen(&self, wait: Option<Duration>) -> bool {
+        let first = match wait {
+            Some(wait) => self.heard.recv_timeout(wait).ok(),
+            None => self.heard.recv().ok(),
+        };
+        let came = first.is_some();
+        for (id, piece) in first.into_iter().chain(self.heard.try_iter()) {
+            let at = self.asked.borrow().iter().position(|(n, _)| *n == id);
+            if let Some(at) = at {
+                let (_, of) = self.asked.borrow_mut().remove(at);
+                of.borrow_mut().arrived(piece);
+            }
+        }
+        came
+    }
+}
+
 /// The tasks of a thread.
 struct Turns<'a> {
     clock: Rc<Clock>,
+    doors: Rc<Doors>,
+    /// Those that wait for input.
+    outside: RefCell<Vec<(Shared, Rc<Task>)>>,
     /// Those that can go on.
     ready: Queue,
     timers: RefCell<BTreeMap<Alarm, Rc<Task>>>,
@@ -405,9 +480,11 @@ fn all_wait() -> RuntimeError {
 
 impl<'a> Turns<'a> {
     /// `work` is what the first task does.
-    fn new(clock: Rc<Clock>, first: Rc<Task>, work: Work<'a>) -> Turns<'a> {
+    fn new(clock: Rc<Clock>, doors: Rc<Doors>, first: Rc<Task>, work: Work<'a>) -> Turns<'a> {
         Turns {
             clock,
+            doors,
+            outside: RefCell::default(),
             ready: Queue::default(),
             timers: RefCell::default(),
             timer_count: Cell::new(0),
@@ -469,15 +546,28 @@ impl<'a> Turns<'a> {
         }
     }
 
+    /// `Doors::listen`, and wakes those whose input has come.
+    fn listen(&self, wait: Option<Duration>) -> bool {
+        let came = self.doors.listen(wait);
+        let (wait, come): (Vec<_>, Vec<_>) = self.outside.take().into_iter().partition(|(of, _)| self.doors.reads(of));
+        self.outside.replace(wait);
+        come.iter().for_each(|(_, t)| self.wake(t));
+        came
+    }
+
     /// Who goes on next. `pause` is for what has to be done before a time in which nobody can.
     fn next(&self, pause: impl Fn()) -> Result<Rc<Task>, RuntimeError> {
         loop {
-            // Now and then the timers are asked as well, so that tasks which never wait for one
-            // do not keep them out.
+            let outside = !self.outside.borrow().is_empty();
+            // Now and then input and timers are asked as well, so that tasks which never wait for
+            // them do not keep them out.
             self.count.set(self.count.get() + 1);
             if self.count.get() >= 61 {
                 self.count.set(0);
                 if first(&self.ready).is_some() {
+                    if outside {
+                        self.listen(Some(Duration::ZERO));
+                    }
                     self.ring();
                 }
             }
@@ -488,6 +578,14 @@ impl<'a> Turns<'a> {
             }
             let until = self.timers.borrow().keys().next().map(|alarm| alarm.0);
             match until {
+                _ if outside => {
+                    pause();
+                    let wait = until.map(|until| Duration::from_nanos((until - self.clock.now()).max(0) as u64));
+                    if !self.listen(wait) {
+                        until.iter().for_each(|until| self.clock.rest(*until));
+                    }
+                    self.ring();
+                }
                 Some(until) => {
                     pause();
                     self.clock.rest(until);
@@ -547,7 +645,7 @@ impl<'a> Interp<'a> {
     pub(super) fn take_turns(&mut self, work: Work<'a>) -> Result<Value, RuntimeError> {
         let waits = self.waits.clone();
         let main = Rc::new(Task::default());
-        let turns = Turns::new(self.clock.clone(), main.clone(), work);
+        let turns = Turns::new(self.clock.clone(), self.doors.clone(), main.clone(), work);
         let it = RefCell::new(self);
         let mut seats: Vec<Option<Seat<'_, 'a>>> = Vec::new();
         let mut free: Vec<usize> = Vec::new();
@@ -690,6 +788,47 @@ impl<'a> Walk<'_, '_, 'a> {
         self.mind()
     }
 
+    /// `Interp::read`, while other tasks go on. One reads at a time, so that each has all of a line.
+    async fn read(&self, from: &Shared, ask: Ask) -> Result<Value, RuntimeError> {
+        let line = from.borrow().turns.clone();
+        while from.borrow().busy {
+            self.wait_in(&line).await?;
+        }
+        from.borrow_mut().busy = true;
+        let mut done = Ok(true);
+        while matches!(done, Ok(true)) && !from.borrow_mut().take(&ask) {
+            done = self.more(from).await;
+        }
+        from.borrow_mut().busy = false;
+        self.turns.call(&line);
+        if let Err(e) = done {
+            from.borrow_mut().give_back();
+            return Err(e);
+        }
+        Ok(self.with(|it| it.has_read(from, &ask)))
+    }
+
+    /// Has the next piece read, and says whether there was one.
+    async fn more(&self, from: &Shared) -> Result<bool, RuntimeError> {
+        if !from.borrow().slow {
+            return Ok(from.borrow_mut().more());
+        }
+        self.turns.doors.ask(from);
+        // What is there already comes at once. Then nobody else has a turn, as natively.
+        if self.turns.doors.reads(from) {
+            self.with(|it| it.flush());
+            self.turns.listen(Some(Duration::from_millis(50)));
+        }
+        while self.turns.doors.reads(from) {
+            self.turns.outside.borrow_mut().push((from.clone(), self.me.clone()));
+            self.park().await;
+            self.turns.outside.borrow_mut().retain(|(_, t)| !Rc::ptr_eq(t, &self.me));
+            self.mind()?;
+        }
+        let more = from.borrow().source.is_some();
+        Ok(more)
+    }
+
     /// Waits for the tasks whose last handle this one has given up.
     async fn settle(&self) -> Result<(), RuntimeError> {
         loop {
@@ -772,6 +911,8 @@ impl<'a> Walk<'_, '_, 'a> {
                 if *all { self.turns.wake_all(line) } else { self.turns.call(line) }
                 Value::Unit
             }
+            ("krait_input_line", [Value::Input(from)]) => self.read(from, Ask::Line).await?,
+            ("krait_input_chunk", [Value::Input(from), Value::Int(most)]) => self.read(from, Ask::Chunk((*most).max(1) as usize)).await?,
             _ => return self.with(|it| it.call_decl(decl, args, at)),
         })
     }
@@ -782,6 +923,11 @@ impl<'a> Walk<'_, '_, 'a> {
             ("sleep_ms", [Value::Int(ms)]) => {
                 self.sleep(*ms).await?;
                 Ok(Value::Unit)
+            }
+            ("read_line" | "stdin_read_all", []) => {
+                let stdin = self.with(|it| it.stdin.clone());
+                let read = if name == "read_line" { trim_returns(self.read(&stdin, Ask::Line).await?) } else { self.read(&stdin, Ask::Rest).await? };
+                self.with(|it| it.stdin_text(read, e.span))
             }
             // The task gets the closure, and nobody else keeps what is in it.
             ("task_start", [_, lends]) => {

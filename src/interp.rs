@@ -13,7 +13,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::io::Write;
 
+mod input;
 mod tasks;
+
+use input::{Ask, Input};
 
 thread_local! {
     /// Command line arguments, set by the CLI before running.
@@ -64,6 +67,8 @@ pub enum Value {
     /// The `Handle` and the `Line` of `std::task`.
     Task(Rc<tasks::Handle>),
     Line(tasks::Queue),
+    /// The `Input` of `std::io`.
+    Input(input::Shared),
     Unit,
 }
 
@@ -139,6 +144,7 @@ impl Clone for Value {
             Value::Thread(id) => Value::Thread(*id),
             Value::Task(t) => Value::Task(t.clone()),
             Value::Line(l) => Value::Line(l.clone()),
+            Value::Input(i) => Value::Input(i.clone()),
             Value::Unit => Value::Unit,
         }
     }
@@ -159,7 +165,7 @@ impl Value {
             Value::Closure(_) => "closure",
             Value::Buffer(_) => "Buffer",
             Value::CStr(_) => "CStr",
-            Value::Ptr(_) | Value::Task(_) | Value::Line(_) => "Ptr",
+            Value::Ptr(_) | Value::Task(_) | Value::Line(_) | Value::Input(_) => "Ptr",
             Value::Tuple(_) => "tuple",
             Value::Thread(_) => "Thread",
             Value::Unit => "()",
@@ -233,6 +239,7 @@ impl Value {
             }
             Value::Thread(n) => format!("<thread {}>", n),
             Value::Task(_) | Value::Line(_) => "<task>".to_string(),
+            Value::Input(_) => "<input>".to_string(),
             Value::Unit => "()".to_string(),
         }
     }
@@ -537,12 +544,13 @@ pub fn render_format(tmpl: &str, args: &[String]) -> Result<String, String> {
 /// The interpreter can stand in for a subset of libc math so FFI programs
 /// stay testable without a C toolchain. Anything else is native-only.
 #[cfg(unix)]
-/// Whether `call_extern` has an implementation of this C function.
+/// Whether `call_extern` or `Interp::input` has an implementation of this C function.
 pub fn knows_extern(symbol: &str) -> bool {
-    matches!(
-        symbol,
-        "atan2" | "hypot" | "cbrt" | "exp" | "log" | "log10" | "ceil" | "round" | "trunc" | "fmod" | "copysign" | "fmin" | "fmax" | "atoi"
-    )
+    symbol.starts_with("krait_input_")
+        || matches!(
+            symbol,
+            "atan2" | "hypot" | "cbrt" | "exp" | "log" | "log10" | "ceil" | "round" | "trunc" | "fmod" | "copysign" | "fmin" | "fmax" | "atoi"
+        )
 }
 
 fn call_extern(symbol: &str, args: &[Value]) -> Option<Value> {
@@ -721,6 +729,11 @@ fn deref_value(v: Value) -> Value {
 /// A new `String`.
 fn text(s: String) -> Value {
     Value::OwnedStr(Rc::new(s))
+}
+
+/// A line without any `\r` at its end, for `read_line`.
+fn trim_returns(line: Value) -> Value {
+    text(str_of(&line).unwrap_or_default().trim_end_matches('\r').to_string())
 }
 
 fn str_of(v: &Value) -> Option<&str> {
@@ -989,6 +1002,10 @@ pub struct Interp<'a> {
     next_thread: i64,
     clock: Rc<Clock>,
     waits: Rc<tasks::Waits>,
+    stdin: input::Shared,
+    doors: Rc<tasks::Doors>,
+    /// How the last call that read went: 1 for a text, 0 for the end, -1 for an error.
+    went: i64,
     /// Expressions whose checks native code leaves out.
     proved: std::collections::HashSet<usize>,
     /// See `Checked::thread_reads`.
@@ -1060,6 +1077,9 @@ impl<'a> Interp<'a> {
             next_thread: 0,
             clock: Rc::new(Clock::new()),
             waits: Rc::new(tasks::Waits::of(program, checked)),
+            stdin: Rc::new(RefCell::new(Input::stdin())),
+            doors: Rc::default(),
+            went: 0,
             proved,
             thread_reads: checked.thread_reads.clone(),
             vacant: checked.vacant.iter().map(|(at, t)| (*at, empty_value(t, checked))).collect(),
@@ -1127,7 +1147,7 @@ impl<'a> Interp<'a> {
     fn call_decl(&mut self, decl: &'a FnDecl, args: Vec<Value>, call_span: Span) -> Result<Value, RuntimeError> {
         if decl.is_extern {
             let symbol = decl.c_symbol.as_ref().unwrap_or(&decl.name);
-            return call_extern(symbol, &args).ok_or_else(|| {
+            return self.input(symbol, &args).or_else(|| call_extern(symbol, &args)).ok_or_else(|| {
                 self.err(call_span, ErrorKind::NativeOnly, format!("extern function `{}` is not available in the interpreter", symbol))
             });
         }
@@ -2235,6 +2255,52 @@ impl<'a> Interp<'a> {
         Ok(bytes)
     }
 
+    /// The functions of `std::io` that native code has from `runtime/input.c`.
+    fn input(&mut self, symbol: &str, args: &[Value]) -> Option<Value> {
+        let what = symbol.strip_prefix("krait_input_")?;
+        let args: Vec<Value> = args.iter().cloned().map(deref_value).collect();
+        let new = |i: Input| Value::Input(Rc::new(RefCell::new(i)));
+        Some(match (what, args.as_slice()) {
+            ("open", [path]) => new(Input::open(str_of(path)?)),
+            ("text", [from]) => new(Input::text(str_of(from)?)),
+            ("stdin", []) => Value::Input(self.stdin.clone()),
+            ("line", [Value::Input(i)]) => self.read(i, &Ask::Line),
+            ("chunk", [Value::Input(i), Value::Int(most)]) => self.read(i, &Ask::Chunk((*most).max(1) as usize)),
+            ("gave", []) => Value::Int(self.went),
+            ("why", [Value::Input(i)]) => text(i.borrow().why().unwrap_or_default()),
+            _ => return None,
+        })
+    }
+
+    fn read(&mut self, from: &input::Shared, ask: &Ask) -> Value {
+        while !from.borrow_mut().take(ask) {
+            if from.borrow().slow {
+                // Whoever looks at the output sees all of it meanwhile, such as a question.
+                self.flush();
+            }
+            if !from.borrow_mut().more() {
+                break;
+            }
+        }
+        self.has_read(from, ask)
+    }
+
+    /// The text that was read, or an empty one, and in `went` why.
+    fn has_read(&mut self, from: &input::Shared, ask: &Ask) -> Value {
+        let given = from.borrow_mut().give(ask);
+        self.went = given.as_ref().map_or(-1, |text| text.is_some().into());
+        text(given.ok().flatten().map_or(String::new(), |bytes| String::from_utf8_lossy(&bytes).to_string()))
+    }
+
+    /// `read_line` and `stdin_read_all` stop the program when stdin cannot be read.
+    fn stdin_text(&mut self, v: Value, span: Span) -> Result<Value, RuntimeError> {
+        if self.went >= 0 {
+            return Ok(v);
+        }
+        let why = self.stdin.borrow().why().unwrap_or_default();
+        Err(self.err(span, ErrorKind::Unsupported, why))
+    }
+
     /// The builtin function or enum variant `name`, called at `e`.
     fn builtin(&mut self, name: &str, mut vals: Vec<Value>, e: &Expr) -> Result<Value, RuntimeError> {
         coerce_str_args(name, &mut vals);
@@ -2563,11 +2629,8 @@ impl<'a> Interp<'a> {
                 Err(_) => Ok(Value::Int(-1)),
             },
             ("stdin_read_all", []) => {
-                let mut buf = String::new();
-                match std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf) {
-                    Ok(_) => Ok(text(buf)),
-                    Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read stdin: {}", e))),
-                }
+                let all = self.read(&self.stdin.clone(), &Ask::Rest);
+                self.stdin_text(all, span)
             }
             ("assert", [Value::Bool(true), _]) => Ok(Value::Unit),
             ("assert", [Value::Bool(false), Value::Str(msg)]) => Err(self.err(
@@ -2642,16 +2705,8 @@ impl<'a> Interp<'a> {
                 Ok(Value::Bool(ok))
             }
             ("read_line", []) => {
-                let mut line = String::new();
-                match std::io::stdin().read_line(&mut line) {
-                    Ok(_) => {
-                        while line.ends_with('\n') || line.ends_with('\r') {
-                            line.pop();
-                        }
-                        Ok(text(line))
-                    }
-                    Err(e) => Err(self.err(span, ErrorKind::Unsupported, format!("cannot read stdin: {}", e))),
-                }
+                let line = self.read(&self.stdin.clone(), &Ask::Line);
+                self.stdin_text(trim_returns(line), span)
             }
             ("max", [a, b]) => Ok(Value::Float(match (a.as_num().unwrap_or(f64::NAN), b.as_num().unwrap_or(f64::NAN)) {
                 (a, b) if a >= b => a,

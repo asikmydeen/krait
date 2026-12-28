@@ -75,7 +75,9 @@ const MATCH_MAYBE: &str = "write `match m { std::result::Maybe::Yes(x) => ..., s
 const MATCH_RESULT: &str = "write `match r { std::result::Result::Ok(x) => ..., std::result::Result::Err(e) => ... }`";
 const MAP: &str = "write `std::map::new()`, a `Map` from `std::map`";
 const SET: &str = "write `std::set::new()`, a `Set` from `std::set`";
-const INPUT: &str = "write `read_line()` for one line, or `stdin_read_all()` for all of them";
+const INPUT: &str = "write `let input = std::io::Reader::stdin();`, and `input.line()?` for the next line, which is `Maybe::No` at the end";
+const READER: &str = "write `let input = std::io::Reader::open(path)?;`, and `input.line()?` for the next line, which is `Maybe::No` at the end";
+const LINES: &str = "write `while let std::result::Maybe::Yes(line) = input.line()? { ... }`, which ends with the input";
 const TO_INT: &str = "write `str_parse_int(s)` for a text, or `x as i64` for a number";
 const TO_FLOAT: &str = "write `str_parse_float(s)` for a text, or `x as f64` for a number";
 const START: &str = "write `let t = async { ... };` to start it, and `t.await` for its value";
@@ -107,8 +109,12 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("fn", &["process::exit", "exit"], "write `fn main() -> i64` and return the status from it"),
     ("fn", &["fs::read_to_string", "fs::read", "read_file"], "write `file_read(path)`"),
     ("fn", &["fs::write", "write_file"], "write `file_write(path, text)`"),
+    ("fn", &["File::create", "BufWriter::new"], "write `file_write(path, text)`, and `file_append(path, text)` for what comes behind it"),
+    ("fn", &["io::stdout", "stdout"], "write `print(text)`, which has a buffer already"),
     ("fn", &["fs::read_dir"], "write `list_dir(path)`, with one name on each line"),
-    ("fn", &["io::stdin", "stdin", "input", "readline", "read_int", "gets"], INPUT),
+    ("fn", &["io::stdin", "stdin"], INPUT),
+    ("fn", &["File::open", "OpenOptions::new", "BufReader::new", "io::open", "fs::open", "open", "fopen", "fs::createReadStream"], READER),
+    ("fn", &["input", "readline", "read_int", "gets"], "write `read_line()` for one line, or `std::io::Reader::stdin()` for all of them"),
     ("fn", &["io::read_to_string"], "write `stdin_read_all()`"),
     ("fn", &["thread::spawn"], "write `let t = spawn(|| { ... }); join(t);`"),
     ("fn", &["thread::sleep", "sleep", "asyncio::sleep", "time::sleep", "task::sleep", "setTimeout"], "write `sleep_ms(ms)`"),
@@ -182,6 +188,10 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("Result", &["and_then", "or_else", "unwrap_or_else", "unwrap_err"], MATCH_RESULT),
     ("Channel", &["recv", "try_recv", "get", "pop", "shift", "next"], "write `receive()`, which is `Maybe::No` when the channel is closed"),
     ("Channel", &["put", "push", "try_send"], "write `send(x)`"),
+    ("Reader", &["lines", "readlines", "iter", "next", "next_line", "read_line", "readline", "readLine", "eof", "is_eof", "at_end", "has_next"], LINES),
+    ("Reader", &["read", "read_exact", "read_bytes", "chunks"], "write `input.chunk(65536)?` for the next bytes, which is `Maybe::No` at the end"),
+    ("Reader", &["read_to_string", "read_to_end", "read_all"], "write `file_read(path)` or `stdin_read_all()`, which have all of it in memory"),
+    ("Reader", &["close"], "leave it out: the file is closed with its last `Reader`"),
     ("Task", &["join", "result", "wait", "get", "then"], "write `t.await`"),
     ("Task", &["done", "is_finished"], "write `is_done()`"),
     ("number", &["to_string"], "write `int_to_str(n)`, or `float_to_str(x)` for a float"),
@@ -190,6 +200,8 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("number", &["wrapping_mul", "wrapping_add"], "a result that does not fit is an error; keep it small with a mask, as in `(h * 31) & 0xFFFFFFFF`"),
     ("use", &["collections::HashMap", "collections::BTreeMap"], "write `use std::map::Map;`"),
     ("use", &["collections::HashSet", "collections::BTreeSet"], "write `use std::set::Set;`"),
+    ("use", &["fs::File", "fs::OpenOptions", "io::BufReader", "io::BufRead", "io::Read", "io::stdin"], "write `use std::io::Reader;`"),
+    ("use", &["io::Write", "io::BufWriter", "io::stdout"], "leave it out: `print` has a buffer already, and `file_append(path, text)` writes to a file"),
     ("use", &["sync::mpsc", "mpsc::channel", "mpsc::Sender"], "write `use std::task::Channel;`"),
     ("use", &["sync::Mutex", "sync::Arc", "rc::Rc", "cell::RefCell", "cell::Cell"], "write `use std::task::Shared;`"),
     ("macro", &["println", "print", "eprintln"], "write `println(a, b)` without the `!`, or `println(format(\"{} is {}\", [a, b]))` for `String`s in a text"),

@@ -1,0 +1,13 @@
+it waits
+still
+line 'one'
+a 'two'
+b waits for a line, and c for b
+b 'three'
+c 'four'
+rest ' five'
+true
+true
+true
+'some some some more'
+the end the end

@@ -1,0 +1,130 @@
+// Files and texts line by line and in chunks: what is a line, where a chunk ends, and that the end
+// and an error are neither.
+mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+use std::vec::Vec;
+
+/// All lines, each in brackets.
+fn lines_of(input: &Reader) -> Result<String, String> {
+    let mut out = str_new();
+    while let Maybe::Yes(line) = input.line()? { str_push(out, format("[{}]", [line.replace("\r", "~")])); }
+    Result::Ok(out)
+}
+
+fn chunks_of(input: &Reader, most: i64) -> Result<String, String> {
+    let mut out = str_new();
+    while let Maybe::Yes(chunk) = input.chunk(most)? { str_push(out, format("[{}]", [chunk.replace("\n", "|")])); }
+    Result::Ok(out)
+}
+
+fn told(r: Result<Maybe<String>, String>) -> String {
+    match r {
+        Result::Ok(m) => match m { Maybe::Yes(text) => format("text '{}'", [text]), Maybe::No => str_from("the end") },
+        Result::Err(e) => e,
+    }
+}
+
+fn opened(path: str) -> String {
+    match Reader::open(path) { Result::Ok(r) => str_from("opened"), Result::Err(e) => e }
+}
+
+struct Source { name: String, from: Reader, count: i64 }
+
+impl Source {
+    fn next(&mut self) -> Result<Maybe<String>, String> {
+        self.count += 1;
+        self.from.line()
+    }
+}
+
+fn skip(input: &mut Reader, n: i64) -> Result<(), String> {
+    for i in 0..n { input.line()?; }
+    Result::Ok(())
+}
+
+fn main() -> Result<(), String> {
+    for text in ["", "\n", "a", "a\n", "a\nb", "\n\na\n\n", "a\r\nb\r\n", "\r\n", "a\r\r\nb\r", "é\n茶\r\n"] {
+        println(lines_of(&Reader::text(text))?);
+    }
+    let input = Reader::text("one\n\ntwo");
+    for i in 0..5 { println(told(input.line())); }
+
+    // No character is cut, and what is not UTF-8 is not lost.
+    let wide = "aé茶😀z\n!";
+    for most in [1, 2, 3, 4, 5, 6, 7, 8, 100, 0, -3] { println(most, chunks_of(&Reader::text(wide), most)?); }
+    println(told(Reader::text("").chunk(10)));
+
+    // Both go on at the same place, and so does a copy.
+    let both = Reader::text("head: 5\nab\ncdefg\nlast\n");
+    println(told(both.line()), told(both.chunk(4)), told(both.line()));
+    let copy = both.clone();
+    println(told(copy.line()), told(both.line()), told(copy.chunk(1)));
+
+    // Lines and chunks that begin in one piece of a file and end in another.
+    let path = "/tmp/krait_io_reader_test.txt";
+    for before in [65530, 65534, 65535, 65536, 65537, 131071, 131072] {
+        file_write(path, format("{}\r\nnext 茶\n{}", ["-".repeat(before), "+".repeat(70000)]));
+        let r = Reader::open(path)?;
+        let mut sizes = str_new();
+        while let Maybe::Yes(line) = r.line()? { str_push(sizes, format("{} ", [int_to_str(line.len())])); }
+        println(before, sizes);
+        file_write(path, format("{}{}", ["-".repeat(before), "茶😀".repeat(100)]));
+        for most in [before - 1, before + 1, before + 2, 65536, 200000] {
+            let r = Reader::open(path)?;
+            let mut all = str_new();
+            while let Maybe::Yes(chunk) = r.chunk(most)? {
+                assert(chunk.len() <= most && chunk.valid_up_to() == chunk.len(), "whole characters, and no more than asked for");
+                str_push(all, chunk);
+            }
+            assert(all == file_read(path), "nothing is lost");
+        }
+    }
+
+    // The same lines as those of the whole file.
+    let mut text = str_new();
+    let mut x = 1;
+    for i in 0..30000 {
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF;
+        str_push(text, "x".repeat(x / 65536 % 12));
+        str_push(text, "\n");
+    }
+    file_write(path, text);
+    let whole = text.lines();
+    let same = Reader::open(path)?;
+    let mut n = 0;
+    while let Maybe::Yes(line) = same.line()? {
+        assert(line == whole[n], "the same line");
+        n += 1;
+    }
+    println(n, whole.len());
+
+    // In other values. Each file is closed with its last reader: there are more of them than a
+    // program may have open.
+    file_write(path, "1\n2\n3\n4\n");
+    let mut s = Source { name: str_from("s"), from: Reader::open(path)?, count: 0 };
+    println(told(s.next()), told(s.next()), s.count);
+    let mut mine = Reader::open(path)?;
+    skip(&mut mine, 3)?;
+    println(told(mine.line()), told(mine.line()));
+    let mut many: Vec<Reader> = Vec::new();
+    for i in 0..3 {
+        many.push(Reader::open(path)?);
+        for k in 0..i { many[i].line()?; }
+    }
+    println(told(many[0].line()), told(many[1].line()), told(many[2].line()), told(many[0].line()));
+    let mut sum = 0;
+    for i in 0..3000 {
+        let r = Reader::open(path)?;
+        if let Maybe::Yes(line) = r.line()? { sum += str_parse_int(line); }
+    }
+    println(sum);
+
+    // A file stays the same one when its name is gone.
+    let last = Reader::open(path)?;
+    println(told(last.line()), remove_file(path), told(last.line()));
+    println(opened("/nonexistent/krait"));
+    println(opened("/tmp"));
+    println(opened(path));
+    Result::Ok(())
+}

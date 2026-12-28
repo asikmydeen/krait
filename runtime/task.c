@@ -103,6 +103,7 @@ typedef struct krait_loop {
     int turns;
     int64_t watching;               /* tasks that wait for a descriptor */
     int64_t calling;                /* tasks that wait for another thread */
+    int64_t asking;                 /* tasks that wait for input: see `krait_input_rest` */
     int poll, bell;
     void (*job)(void*);             /* to do on the thread's own stack, for the task `for_task` */
     void* job_arg;
@@ -498,6 +499,8 @@ static krait_task* krait_task_next(krait_loop* l) {
 static krait_task* krait_task_other(krait_loop* l) {
     krait_task* t;
     while (!(t = krait_task_next(l))) {
+        /* Whoever gives the input may want to see first what the others have printed. */
+        if (l->asking) fflush(stdout);
         if (l->hosted) {
             /* The other event loop has its turn. It may be in the queue as a starter. */
             if (l->host->in) krait_queue_take(l->host);

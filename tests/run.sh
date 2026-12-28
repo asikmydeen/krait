@@ -516,8 +516,8 @@ for f in tests/pass/*.kr examples/*.kr; do
         fail=$((fail + 1))
         continue
     fi
-    before=$("$BIN" run --interp "$f" 2>&1)
-    after=$("$BIN" run --interp "$TMP/fmt_a.kr" 2>&1)
+    before=$("$BIN" run --interp "$f" 2>&1 </dev/null)
+    after=$("$BIN" run --interp "$TMP/fmt_a.kr" 2>&1 </dev/null)
     if [ "$before" != "$after" ]; then
         echo "FAIL (fmt changed behaviour): $f"
         diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed 's/^/    /'
@@ -1230,6 +1230,7 @@ policy() { # file, flags...: codes with line and function, then the exit code
 check "no traps: division" "E_UNPROVED_TRAP 1 E_UNPROVED_TRAP 1 1" "$(policy divides.kr --no-traps)"
 check "no traps: proved" "0" "$(policy total.kr --no-traps --require-proved --require-contracts --allow-effects print)"
 check "no traps: negative numbers" "0" "$(policy negative.kr --no-traps)"
+check "no traps: input piece by piece" "0" "$(policy lines.kr --no-traps --allow-effects input,files,print)"
 check "missing contracts" "E_MISSING_CONTRACT 3 E_MISSING_CONTRACT 7 1" "$(policy effects.kr --require-contracts)"
 check "effects" "E_EFFECT 11 E_EFFECT 3 1" "$(policy effects.kr --allow-effects print)"
 check "effects allowed" "0" "$(policy effects.kr --allow-effects print,files,env)"
@@ -1246,6 +1247,7 @@ if command -v python3 >/dev/null 2>&1; then
         python3 -B examples/commonmark/check.py "$TMP/krait-mark" >>"$TMP/note" 2>&1; echo $?)"
     check "nothing left behind by errors" 0 "$(python3 tests/fault_test.py "$BIN" --few --seconds 1 >"$TMP/note" 2>&1; echo $?)"
     grep -q '^skip' "$TMP/note" && skipped+=("what errors leave behind (a C compiler with AddressSanitizer)")
+    check "files, stdin and pipes piece by piece" 0 "$(python3 -B tests/stream_test.py "$BIN" >"$TMP/note" 2>&1; echo $?)"
     check "real programs" 0 "$(python3 tests/real_test.py >"$TMP/note" 2>&1; echo $?)"
     check "C library as in the headers" 0 "$(python3 tests/libc_check.py >"$TMP/note" 2>&1; echo $?)"
     check "f32 has the bits Python gets" 0 "$(python3 tests/f32_model.py --runs 12 >"$TMP/note" 2>&1; echo $?)"

@@ -530,8 +530,8 @@ fn main() -> Result<(), String> {
 - `t.await` waits for the task and is its value. It consumes `t`. Any function can use it, and
   can wait in other ways: `async` says what the caller need not wait for.
 - The tasks of a thread take turns. One gives way only where it waits: at `.await`, in `sleep_ms`,
-  in the network functions of `std`, in `Channel::send` and `Channel::receive`, and in `pause`. Between
-  these no other task of the thread runs.
+  in the network functions of `std`, in `Channel::send` and `Channel::receive`, in `pause`, and where stdin
+  or a pipe has nothing yet to read. Between these no other task of the thread runs.
 - `return` and `?` in the block leave the task, with its value.
 - The block captures as a closure does: what it uses moves into it, and to change a variable from outside
   it needs a `&mut` made before. A task that borrows a variable has to be awaited, or its block has
@@ -1254,7 +1254,7 @@ growable, heap-allocated string with move semantics.
 | `int_to_str(n)` `float_to_str(x[, decimals])` `float_shortest(x)` | `String` |
 | `arg_count()` `arg(i)` | `i64`, `str` |
 | `env(name)` | `String` (empty when unset) |
-| `stdin_read_all()` | `String` - everything left on stdin |
+| `stdin_read_all()` | `String` - everything left on stdin; runtime error if it cannot be read |
 | `assert(cond, msg)` | `()` - runtime error with `msg` when `cond` is false; `msg` is evaluated only then |
 | `exec(cmd)` `exec_status(cmd)` | `String` (stdout) / `i64` (exit status) - runs `cmd` with `sh -c` |
 | `clock_ms()` `monotonic_ms()` `sleep_ms(ms)` | wall-clock milliseconds, monotonic milliseconds, sleep |
@@ -1299,7 +1299,7 @@ runs to completion (its runtime bookkeeping is freed by the thread itself).
 | `list_dir(path)` | `String` - entries sorted, one per line (empty when the directory cannot be read) |
 | `file_size(path)` | `i64` bytes, or `-1` when the path does not exist |
 | `is_file(path)` `is_dir(path)` | `bool` |
-| `read_line()` | `String` (no trailing newline) |
+| `read_line()` | `String` - the next line of stdin without its end, empty also at the end of stdin; runtime error if it cannot be read. `Reader` of `std::io` has a result for each: [STDLIB.md](STDLIB.md#stdio) |
 | `ptr_offset(p, bytes)` `ptr_read_i64(p)` `ptr_read_ptr(p)` `ptr_read_str(p)` | unsafe reads through a `Ptr` |
 | `buffer_ptr(b)` | `Ptr` to a `Buffer`'s first element |
 | `format(template, args)` | `String` - `{}` is replaced in order from an array of `String`; `{{` and `}}` are literal braces |

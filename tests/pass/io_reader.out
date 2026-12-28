@@ -1,0 +1,46 @@
+
+[]
+[a]
+[a]
+[a][b]
+[][][a][]
+[a][b]
+[]
+[a~][b~]
+[é][茶]
+text 'one'
+text ''
+text 'two'
+the end
+the end
+1 [a][é][茶][😀][z][|][!]
+2 [a][é][茶][😀][z|][!]
+3 [aé][茶][😀][z|!]
+4 [aé][茶][😀][z|!]
+5 [aé][茶][😀z][|!]
+6 [aé茶][😀z|][!]
+7 [aé茶][😀z|!]
+8 [aé茶][😀z|!]
+100 [aé茶😀z|!]
+0 [a][é][茶][😀][z][|][!]
+-3 [a][é][茶][😀][z][|][!]
+the end
+text 'head: 5' text 'ab
+c' text 'defg'
+text 'last' the end the end
+65530 65530 8 70000 
+65534 65534 8 70000 
+65535 65535 8 70000 
+65536 65536 8 70000 
+65537 65537 8 70000 
+131071 131071 8 70000 
+131072 131072 8 70000 
+30000 30000
+text '1' text '2' 2
+text '4' the end
+text '1' text '2' text '3' text '2'
+3000
+text '1' true text '2'
+cannot read /nonexistent/krait: No such file or directory (os error 2)
+cannot read /tmp: Is a directory (os error 21)
+cannot read /tmp/krait_io_reader_test.txt: No such file or directory (os error 2)

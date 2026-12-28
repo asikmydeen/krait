@@ -1,0 +1,731 @@
+#!/usr/bin/env python3
+"""Input piece by piece: `std::io::Reader`, `read_line` and `stdin_read_all`, in both backends.
+
+Random contents are read with random calls, from a file, from stdin and from a pipe that is slow
+now and then, and have to be what Python finds in them. Then what a program does while it waits:
+the user sees the question, other tasks go on, and two that read take turns. At last the tool of
+`benchmarks/packages/dates_log.kr` reads a small log and a large one, from a file and from a pipe.
+It has to print what the same tool prints that has all of the file in memory, and what Python says,
+in the same memory for both logs.
+
+usage: python3 tests/stream_test.py KRAIT [--runs N] [--seed S] [--large MB] [--cc-flags FLAGS]
+With flags for the C compiler, such as `-fsanitize=address,undefined`, it leaves out the logs.
+"""
+import argparse
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# The first argument is a path, or `-` for stdin. The others say what to read, over and over: `l` is a
+# line, a number a chunk, `r` is `read_line()` and `a` `stdin_read_all()`.
+CALLS = r"""mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+
+fn say(what: str, text: str) {
+    println(what, text.len(), text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r"));
+}
+
+fn main() -> Result<(), String> {
+    let input = if arg(1) == "-" { Reader::stdin() } else { Reader::open(arg(1))? };
+    let mut i = 2;
+    loop {
+        let what = arg(i);
+        i = if i + 1 < arg_count() { i + 1 } else { 2 };
+        if what == "r" { say("line", read_line()); continue; }
+        if what == "a" { say("rest", stdin_read_all()); return Result::Ok(()); }
+        match if what == "l" { input.line()? } else { input.chunk(str_parse_int(what))? } {
+            Maybe::Yes(text) => say("text", text),
+            Maybe::No => { println("end"); return Result::Ok(()); }
+        }
+    }
+}
+"""
+
+# Answers each line before it asks for the next one, and counts meanwhile.
+WAITS = r"""mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+use std::task::Shared;
+
+fn main() -> Result<(), String> {
+    let ticks = Shared::new(0);
+    let own = ticks.clone();
+    async { loop { sleep_ms(5); own.set(own.get() + 1); } };
+    println("ready");
+    let input = Reader::stdin();
+    while let Maybe::Yes(line) = input.line()? {
+        println(line, ticks.get() > 3);
+        ticks.set(0);
+    }
+    println("read_line", read_line() == "", stdin_read_all() == "");
+    Result::Ok(())
+}
+"""
+
+# Ten tasks take lines from one stdin, after others that have to stop in the middle of the first one.
+SHARED = r"""mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+use std::task::{attempt, pause, Shared};
+use std::vec::Vec;
+
+// All lines have 5,000 bytes. A task that does something else in between may want to read when a part of
+// the input has just come for another one.
+fn sum(all: &Shared<i64>, count: &Shared<i64>, chunks: bool, pauses: i64) -> Result<(), String> {
+    let input = Reader::stdin();
+    while let Maybe::Yes(text) = if chunks { input.chunk(5001)? } else { input.line()? } {
+        assert(text.len() == if chunks { 5001 } else { 5000 }, "all of a line");
+        all.set(all.get() + str_parse_int(text.trim()));
+        count.set(count.get() + 1);
+        for i in 0..pauses { pause(); }
+    }
+    Result::Ok(())
+}
+
+fn main() {
+    let all = Shared::new(0);
+    let count = Shared::new(0);
+    let none = [0];
+    for i in 0..4 {
+        let failed = attempt(|| -> i64 {
+            let v = [i];
+            let r = &v;
+            let t = async {
+                let input = Reader::stdin();
+                match r[0] {
+                    0 => println(input.line().is_ok()),
+                    1 => println(input.chunk(4000).is_ok()),
+                    2 => println(read_line()),
+                    _ => println(stdin_read_all()),
+                }
+            };
+            sleep_ms(1);
+            1 / none[0]
+        });
+        println(failed.is_ok());
+    }
+    let mut tasks = Vec::new();
+    for i in 0..10 {
+        let all = all.clone();
+        let count = count.clone();
+        tasks.push(async { sum(&all, &count, i % 2 == 1, 1 + 9 * i).is_ok() });
+    }
+    for t in tasks { print(t.await, ""); }
+    println(count.get(), all.get());
+}
+"""
+
+# Reads stdin and the pipe that the argument names. A line that nobody has got yet stays whole: when who
+# reads it has to stop, and when somebody else wants a chunk.
+INPUTS = r"""mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+use std::task::attempt;
+
+fn main() -> Result<(), String> {
+    let other = Reader::open(arg(1))?;
+    let none = [0];
+    let failed = attempt(|| -> i64 {
+        let v = [1];
+        let r = &v;
+        let t = async { println(Reader::stdin().line().is_ok(), r[0]); };
+        sleep_ms(20);
+        1 / none[0]
+    });
+    println("stopped", failed.is_err());
+    println("other", other.line()?.unwrap());
+    println("stdin", Reader::stdin().line()?.unwrap());
+    let x = async { println("line", Reader::stdin().line().unwrap().unwrap()); };
+    let y = async {
+        while let Maybe::Yes(line) = other.line().unwrap() {
+            println("other", line);
+            // As much as the other task has of its line.
+            if line == "two" { println("chunk", Reader::stdin().chunk(12).unwrap().unwrap()); }
+        }
+    };
+    x.await;
+    y.await;
+    Result::Ok(())
+}
+"""
+
+THREADS = r"""mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+
+fn work(file: str) -> Result<(), String> {
+    let input = Reader::stdin();
+    let mut sum = 0;
+    let mut n = 0;
+    while let Maybe::Yes(line) = input.line()? { sum += str_parse_int(line); n += 1; }
+    file_write(file, format("{} {}", [int_to_str(n), int_to_str(sum)]));
+    Result::Ok(())
+}
+
+fn main() {
+    let a = spawn(|| { work(arg(1)); });
+    let b = spawn(|| { work(arg(2)); });
+    let c = spawn(|| { work(arg(3)); });
+    join(a); join(b); join(c);
+}
+"""
+
+ASKS = r"""mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+
+fn main() -> Result<(), String> {
+    print("name? ");
+    let first = read_line();
+    print("and yours? ");
+    let second = Reader::stdin().line()?.unwrap();
+    // This one is also there when stdin is something else.
+    let terminal = Reader::open("/dev/tty")?;
+    print("really? ");
+    let third = terminal.line()?.unwrap();
+    println(format("hello {} and {}: {}", [first, second, third]));
+    Result::Ok(())
+}
+"""
+
+# Both with other tasks, so that waiting is what the runtime of tasks does.
+TASK_ASKS = ASKS.replace("mod std;", "mod std;\nuse std::task::Shared;").replace(
+    '    print("name? ");',
+    "    let ticks = Shared::new(0);\n    let own = ticks.clone();\n    async { loop { sleep_ms(1); own.set(own.get() + 1); } };\n"
+    '    print("name? ");',
+).replace("    println(format(", "    if ticks.get() < 60 { println(\"other tasks have waited as well\", ticks.get()); }\n    println(format(")
+TASK_THREADS = re.sub(r"\{ work\(arg\((\d)\)\); \}", r"{ let t = async { work(arg(\1 + 3)); }; work(arg(\1)); t.await; }", THREADS)
+
+# Where there is no stdin, a file that is opened must not become it.
+FILE = r"""mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+
+fn main() -> Result<(), String> {
+    let file = Reader::open(arg(1))?;
+    println(Reader::stdin().line()?.is_no(), file.line()?.unwrap(), read_line() == "");
+    Result::Ok(())
+}
+"""
+
+ALL = 'fn main() { println(stdin_read_all().len()); }\n'
+ONE = 'fn main() { println(read_line().len()); }\n'
+
+# What `benchmarks/packages/dates_log.kr` was, with all of the file in memory.
+WHOLE = """mod std;
+mod dates;
+use std::result::Result;
+
+fn main() -> Result<(), String> {
+    let mut sundays = 0;
+    for line in file_read(arg(1)).lines() {
+        let t = dates::parse_time(line)?.add_ms(90 * dates::MINUTE);
+        if t.date.weekday() == 7 { sundays += 1; }
+        println(t.format("%d.%m.%Y %H:%M:%S"));
+    }
+    println(sundays);
+    Result::Ok(())
+}
+"""
+
+# Linux counts for a new process what the one had that starts it. So this small one does, and writes
+# down the status, the nanoseconds and the most memory of the program.
+STARTER = r"""
+#define _DEFAULT_SOURCE
+#include <stdio.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+int main(int argc, char** argv) {
+    struct timespec a, b;
+    struct rusage used;
+    int status = 1;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    pid_t pid = fork();
+    if (pid == 0) { execv(argv[2], argv + 2); _exit(127); }
+    wait4(pid, &status, 0, &used);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    FILE* f = argc > 2 ? fopen(argv[1], "w") : NULL;
+    if (!f) return 1;
+    fprintf(f, "%d %lld %ld", status, (b.tv_sec - a.tv_sec) * 1000000000LL + b.tv_nsec - a.tv_nsec, used.ru_maxrss);
+    return fclose(f) != 0;
+}
+"""
+
+bad = 0
+count = 0
+
+
+def check(what, ok, more=""):
+    global bad, count
+    count += 1
+    if not ok:
+        bad += 1
+        print(f"FAIL ({what})" + (f": {more}" if more else ""))
+
+
+# ---------------------------------------------------------------- what the calls have to give
+
+
+class Model:
+    def __init__(self, data):
+        self.data = data
+        self.at = 0
+
+    def line(self):
+        """The next line and its end."""
+        if self.at == len(self.data):
+            return None
+        end = self.data.find(b"\n", self.at)
+        end = len(self.data) if end < 0 else end + 1
+        line, self.at = self.data[self.at : end], end
+        return line
+
+    def chunk(self, most):
+        if self.at == len(self.data):
+            return None
+        # Where characters begin, for the text that is left.
+        text = self.data[self.at : self.at + max(most, 1) + 4].decode("utf-8", "ignore")
+        size = 0
+        for c in text:
+            if size and size + len(c.encode()) > most:
+                break
+            size += len(c.encode())
+        part = self.data[self.at : self.at + size]
+        self.at += size
+        return part
+
+    def run(self, calls):
+        out = []
+        shown = lambda what, b: out.append(b"%s %d %s\n" % (what, len(b), b.replace(b"\\", b"\\\\").replace(b"\n", b"\\n").replace(b"\r", b"\\r")))
+        while True:
+            for call in calls:
+                if call == "a":
+                    shown(b"rest", self.data[self.at :])
+                    return b"".join(out)
+                if call == "r":
+                    shown(b"line", (self.line() or b"").rstrip(b"\n").rstrip(b"\r"))
+                    continue
+                got = self.line() if call == "l" else self.chunk(int(call))
+                if got is None:
+                    return b"".join(out) + b"end\n"
+                shown(b"text", re.sub(rb"\r?\n\Z", b"", got) if call == "l" else got)
+
+
+def content(r):
+    """Text with all that makes a difference, and pieces around the size of the buffer."""
+    kind = r.random()
+    if kind < 0.05:
+        return b""
+    parts = []
+    for _ in range(r.randrange(1, 60)):
+        x = r.random()
+        if x < 0.35:
+            parts.append(r.choice(["\n", "\n", "\n\n", "\r\n", "\r", "\r\r\n"]))
+        elif x < 0.6:
+            parts.append("".join(r.choice("ab cé茶😀\\") for _ in range(r.randrange(1, 12))))
+        elif x < 0.97 or kind > 0.3:
+            parts.append("x" * r.randrange(0, 200))
+        else:
+            parts.append(r.choice("yé茶😀") * (r.choice([65535, 65536, 65537, 131072, 21845, 16384]) + r.randrange(-3, 4)))
+    return "".join(parts).encode()
+
+
+def calls(r, stdin):
+    kinds = ["l", "l", "l", lambda: str(r.randrange(0, 9)), lambda: str(r.choice([100, 1000, 65535, 65536, 65537, 100000]))]
+    if stdin:
+        kinds.append("r")
+    all = [k if isinstance(k, str) else k() for k in r.choices(kinds, k=r.randrange(1, 6))]
+    # Only these see the end.
+    if all.count("r") == len(all):
+        all.append("l")
+    # Few calls for much.
+    if all.count("l") + all.count("r") == 0:
+        all.append("70000")
+    if stdin and r.random() < 0.3:
+        all += ["l"] * r.randrange(3) + ["a"]
+    return all
+
+
+def feed(pipe, data, r):
+    """Writes in pieces of any size, some of them late."""
+    at = 0
+    try:
+        while at < len(data):
+            n = r.choice([1, 2, 7, 100, 4096, 65536, 100000])
+            pipe.write(data[at : at + n])
+            pipe.flush()
+            at += n
+            if r.random() < 0.02 or n < 100 and at < 500 and r.random() < 0.3:
+                time.sleep(0.002)
+        pipe.close()
+    except BrokenPipeError:
+        pass
+
+
+# In the last one of these a `read` does not wait, but says that there is nothing.
+WAYS = ["file", "stdin", "pipe", "fifo", "hasty pipe"]
+
+
+def run_calls(command, data, way, asked, r, tmp):
+    path = Path(tmp) / f"in{threading.get_ident()}.{way}"
+    if way in ("file", "stdin"):
+        path.write_bytes(data)
+        with open(path if way == "stdin" else os.devnull, "rb") as f:
+            return subprocess.run([*command, "-" if way == "stdin" else path, *asked], capture_output=True, stdin=f, timeout=120)
+    if way == "fifo":
+        if not path.exists():
+            os.mkfifo(path)
+        p = subprocess.Popen([*command, path, *asked], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        write = lambda: feed(open(path, "wb", buffering=0), data, r)
+    else:
+        away, home = os.pipe()
+        os.set_blocking(away, way == "pipe")
+        p = subprocess.Popen([*command, "-", *asked], stdin=away, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        os.close(away)
+        write = lambda: feed(open(home, "wb", buffering=0), data, r)
+    t = threading.Thread(target=write, daemon=True)
+    t.start()
+    late = threading.Timer(120, p.kill)
+    late.start()
+    out, err = p.stdout.read(), p.stderr.read()
+    p.wait()
+    late.cancel()
+    t.join(10)
+    return subprocess.CompletedProcess(command, p.returncode, out, err)
+
+
+def random_calls(backends, runs, seed, tmp):
+    def one(k):
+        r = random.Random(seed + k)
+        way = WAYS[k % 5]
+        name, command = backends["calls"][k // 5 % 2]
+        data, asked = content(r), calls(r, way not in ("file", "fifo"))
+        p = run_calls(command, data, way, asked, r, tmp)
+        want = Model(data).run(asked)
+        if (p.returncode, p.stdout) == (0, want):
+            return None
+        kept = Path(tempfile.gettempdir()) / f"krait_stream_{seed + k}.txt"
+        kept.write_bytes(data)
+        at = next((i for i, (a, b) in enumerate(zip(p.stdout, want)) if a != b), min(len(p.stdout), len(want)))
+        return f"{name}, {way}, calls {' '.join(asked)}, input {kept}: status {p.returncode}, at byte {at} of the output {p.stdout[max(0, at - 60) : at + 60]!r} and not {want[max(0, at - 60) : at + 60]!r} {p.stderr[:200]!r}"
+
+    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+        found = [x for x in pool.map(one, range(runs)) if x]
+    for x in found[:3]:
+        print("  " + x)
+    check(f"{runs} random inputs", not found, f"{len(found)} differ")
+
+
+# ---------------------------------------------------------------- while it waits
+
+
+def talk(name, command):
+    """The program answers each line before the next one is there."""
+    p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    late = threading.Timer(30, p.kill)
+    late.start()
+    answers = [p.stdout.readline().decode()]
+    try:
+        for line in ("one", "", "two\r", "three"):
+            time.sleep(0.25)
+            p.stdin.write(line.encode() + b"\n")
+            p.stdin.flush()
+            answers.append(p.stdout.readline().decode())
+        p.stdin.write(b"last")
+        p.stdin.close()
+    except BrokenPipeError:
+        pass
+    answers.append(p.stdout.read().decode())
+    p.wait()
+    late.cancel()
+    # The last one comes at once.
+    want = ["ready\n", "one true\n", " true\n", "two true\n", "three true\n"]
+    check(f"other tasks go on, {name}", answers[:5] == want and re.fullmatch(r"last (true|false)\nread_line true true\n", answers[5]), answers)
+
+
+def ask(name, command):
+    """At a terminal the question is there before the answer."""
+    try:
+        import fcntl
+        import pty
+        import termios
+    except ImportError:
+        return
+    home, away = pty.openpty()
+    mode = termios.tcgetattr(away)
+    mode[3] &= ~termios.ECHO
+    termios.tcsetattr(away, termios.TCSANOW, mode)
+    # The terminal is also that of `/dev/tty`.
+    p = subprocess.Popen(command, stdin=away, stdout=away, close_fds=True, start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+    os.close(away)
+    late = threading.Timer(30, p.kill)
+    late.start()
+    seen = b""
+
+    def until(what):
+        nonlocal seen
+        part = b"."
+        while part and what not in seen:
+            part = os.read(home, 1000)
+            seen += part
+
+    try:
+        for question, answer in (b"name? ", b"Ada"), (b"and yours? ", b"Krait"), (b"really? ", b"yes"):
+            until(question)
+            time.sleep(0.1)
+            os.write(home, answer + b"\n")
+        until(b"yes\r\n")
+    except OSError:
+        # The program has ended.
+        pass
+    p.wait()
+    late.cancel()
+    os.close(home)
+    check(f"a question at a terminal, {name}", seen == b"name? and yours? really? hello Ada and Krait: yes\r\n", seen)
+
+
+def inputs(name, command, tmp):
+    fifo = Path(tmp) / f"{name}.fifo"
+    os.mkfifo(fifo)
+    p = subprocess.Popen([*command, fifo], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    late = threading.Timer(30, p.kill)
+    late.start()
+    p.stdin.write(b"half ")
+    p.stdin.flush()
+    seen = []
+
+    def say(to, text, answers=1):
+        to.write(text)
+        to.flush()
+        seen.extend(p.stdout.readline().decode() for _ in range(answers))
+
+    try:
+        # An end that also reads does not wait for the program, which may have stopped.
+        with open(os.open(fifo, os.O_RDWR), "wb", buffering=0) as other:
+            say(other, b"")
+            say(p.stdin, b"of it\nand half ", 0)
+            time.sleep(0.05)
+            say(other, b"one\n", 2)
+            time.sleep(0.05)
+            say(p.stdin, b"of ", 0)
+            time.sleep(0.05)
+            say(other, b"two\nthr")
+            say(p.stdin, b"another\nrest of all.", 2)
+            say(other, b"ee\n")
+        p.stdin.close()
+    except BrokenPipeError:
+        pass
+    end, err = p.stdout.read().decode(), p.stderr.read().decode()
+    p.wait()
+    late.cancel()
+    want = ["stopped true\n", "other one\n", "stdin half of it\n", "other two\n", "line and half of another\n", "chunk rest of all.\n", "other three\n"]
+    check(f"two inputs, {name}", (p.returncode, seen, end) == (0, want, ""), f"{p.returncode} {seen} {end!r} {err!r}")
+
+
+def shared(name, command, seed):
+    lines = [str(i).rjust(5000) for i in range(300)]
+    data = ("\n".join(lines) + "\n").encode()
+    r = random.Random(seed)
+    away, home = os.pipe()
+    # Half of a line, which has to be there for those who read after the one that had it.
+    os.write(home, data[:3000])
+    p = subprocess.Popen(command, stdin=away, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    os.close(away)
+    late = threading.Timer(60, p.kill)
+    late.start()
+    stopped = [p.stdout.readline().decode() for _ in range(4)]
+
+    def slow():
+        with open(home, "wb", buffering=0) as f:
+            for at in range(3000, len(data), 20011):
+                try:
+                    f.write(data[at : at + 20011])
+                except BrokenPipeError:
+                    return
+                if r.random() < 0.3:
+                    time.sleep(0.003)
+
+    t = threading.Thread(target=slow)
+    t.start()
+    out, err = p.stdout.read().decode(), p.stderr.read().decode()
+    p.wait()
+    late.cancel()
+    t.join()
+    want = "true " * 10 + f"{len(lines)} {sum(range(len(lines)))}\n"
+    check(f"tasks that share stdin, {name}", (p.returncode, stopped, out) == (0, ["false\n"] * 4, want), f"{p.returncode} {stopped} {out!r} {err!r}")
+
+
+def threads(name, command, readers, tmp):
+    n = 200_000
+    data = "".join(f"{i}\n" for i in range(n)).encode()
+    files = [Path(tmp) / f"reader{i}" for i in range(readers)]
+    what = f"{readers} readers in threads that share stdin, {name}"
+    try:
+        p = subprocess.run([*command, *files], input=data, capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return check(what, False, "it does not end")
+    found = [tuple(map(int, f.read_text().split())) for f in files] if p.returncode == 0 else []
+    check(what, tuple(map(sum, zip(*found))) == (n, n * (n - 1) // 2), f"{p.returncode} {found} {p.stderr[:300]!r}")
+
+
+def without_input(backends):
+    """A folder is an error, and a program without stdin gets nothing."""
+    for what in ("all", "one", "calls"):
+        seen = []
+        for name, command in backends[what]:
+            more = ["-", "l"] if what == "calls" else []
+            with subprocess.Popen(["/bin/sh", "-c", 'exec "$@" < /', "sh", *map(str, command), *more], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+                out, err = p.communicate(timeout=60)
+            closed = subprocess.run(["/bin/sh", "-c", 'exec "$@" <&-', "sh", *map(str, command), *more], capture_output=True, timeout=60)
+            seen.append((p.returncode, out, b"cannot read stdin: Is a directory" in err, closed.returncode, closed.stdout))
+        want = (1, b"", True, 0, b"end\n") if what == "calls" else (2, b"", True, 0, b"0\n")
+        check(f"stdin that is none, {what}", seen == [want, want], seen)
+    for name, command in backends["file"]:
+        p = subprocess.run(["/bin/sh", "-c", 'exec "$@" <&-', "sh", *map(str, command), __file__], capture_output=True, timeout=60)
+        check(f"a file without a stdin, {name}", (p.returncode, p.stdout) == (0, b"true #!/usr/bin/env python3 true\n"), p)
+
+
+# ---------------------------------------------------------------- a log
+
+
+def write_log(path, size):
+    r = random.Random(5)
+    n = 0
+    with open(path, "w") as f:
+        while n < size:
+            part = "".join(
+                f"{r.randrange(1990, 2060)}-{r.randrange(1, 13):02}-{r.randrange(1, 29):02}T{r.randrange(24):02}:{r.randrange(60):02}:{r.randrange(60):02}{r.choice(['Z', '+01:00', '-05:30', '+09:00'])}\n"
+                for _ in range(1000)
+            )
+            f.write(part)
+            n += len(part)
+
+
+def log_in_python(path):
+    out, sundays = [], 0
+    with open(path) as f:
+        for line in f:
+            t = datetime.fromisoformat(line.rstrip("\n").replace("Z", "+00:00")).astimezone(timezone.utc) + timedelta(minutes=90)
+            sundays += t.isoweekday() == 7
+            out.append(t.strftime("%d.%m.%Y %H:%M:%S\n"))
+    return "".join(out) + f"{sundays}\n"
+
+
+def measured(starter, command, stdin, out):
+    """The status, the seconds and the most memory in MB, with what it prints in `out`."""
+    noted = out.with_suffix(".use")
+    with open(out, "wb") as f:
+        subprocess.run([starter, noted, *command], stdin=stdin, stdout=f, check=True)
+    status, took, most = map(int, noted.read_text().split())
+    return os.waitstatus_to_exitcode(status), took / 1e9, most / (1e6 if sys.platform == "darwin" else 1e3)
+
+
+def logs(krait, large, tmp):
+    folder = Path(tmp) / "log"
+    folder.mkdir()
+    dates = ROOT / "registry/dates/0.1.2"
+    (folder / "krait.toml").write_text(f'[dependencies]\ndates = "{dates}"\n')
+    shutil.copy(ROOT / "benchmarks/packages/dates_log.kr", folder / "reader.kr")
+    (folder / "whole.kr").write_text(WHOLE)
+    (folder / "starter.c").write_text(STARTER)
+    starter = folder / "starter"
+    subprocess.run([os.environ.get("CC") or "cc", "-O2", "-o", starter, starter.with_suffix(".c")], check=True)
+    subprocess.run([krait, "install"], cwd=folder, check=True, capture_output=True)
+    for name in ("reader", "whole"):
+        built = subprocess.run([krait, "build", f"{name}.kr", "-o", name], cwd=folder, capture_output=True, text=True)
+        if built.returncode:
+            return check("the tool for logs", False, built.stderr)
+    memory = {}
+    for size in (1, large):
+        log, seen, best = folder / f"{size}.log", {}, {}
+        write_log(log, size << 20)
+        for way in ("whole", "file", "stdin", "pipe"):
+            out, tries = folder / f"{way}.out", []
+            for _ in range(3):
+                command, stdin, cat = [folder / "reader"], None, None
+                if way in ("whole", "file"):
+                    command = [folder / ("whole" if way == "whole" else "reader"), log]
+                elif way == "stdin":
+                    stdin = open(log, "rb")
+                else:
+                    cat = subprocess.Popen(["cat", log], stdout=subprocess.PIPE)
+                    stdin = cat.stdout
+                tries.append(measured(starter, command, stdin, out))
+                if stdin:
+                    stdin.close()
+                if cat:
+                    cat.wait()
+            check(f"{size} MB, {way}: status", all(t[0] == 0 for t in tries), tries)
+            seen[way], best[way] = out.read_bytes(), min(t[1] for t in tries)
+            memory[size, way] = max(t[2] for t in tries)
+        check(f"{size} MB: the same as with the whole file", len(set(seen.values())) == 1)
+        if size == 1:
+            check("1 MB: the same as Python", seen["file"].decode() == log_in_python(log))
+        print(f"  {size:4} MB  " + "   ".join(f"{way} {best[way] * 1000:.0f} ms, {memory[size, way]:.1f} MB" for way in seen))
+        slowest = max(best[w] for w in ("file", "stdin", "pipe"))
+        # A half is what a busy machine takes. The small one is mostly the start of a process.
+        if size > 1:
+            check(f"{size} MB: as fast as with the whole file", slowest < 1.5 * best["whole"] + 0.05, best)
+    for way in ("file", "stdin", "pipe"):
+        check(f"the same memory for {large} MB as for 1 MB, {way}", memory[large, way] < memory[1, way] + 1, memory)
+    check(f"{large} MB are more than that", memory[large, "whole"] > large, memory)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("krait")
+    ap.add_argument("--runs", type=int, default=150)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--large", type=int, default=16, help="the size of the large log")
+    ap.add_argument("--cc-flags", default="", help="more flags for the C compiler")
+    args = ap.parse_args()
+    krait = os.path.abspath(args.krait)
+    with tempfile.TemporaryDirectory() as tmp:
+        backends = {}
+        programs = {"calls": CALLS, "waits": WAITS, "shared": SHARED, "inputs": INPUTS, "threads": THREADS, "task_threads": TASK_THREADS, "asks": ASKS, "task_asks": TASK_ASKS, "file": FILE, "all": ALL, "one": ONE}
+        for name, source in programs.items():
+            file = Path(tmp) / f"{name}.kr"
+            file.write_text(source)
+            flags = ["--cc-flags", args.cc_flags] if args.cc_flags else []
+            built = subprocess.run([krait, "build", file, "-o", file.with_suffix(""), *flags], capture_output=True, text=True)
+            if built.returncode:
+                sys.exit(f"FAIL ({name} does not compile): {built.stderr}")
+            backends[name] = [("native", [file.with_suffix("")]), ("interpreted", [krait, "run", "--interp", file, "--"])]
+        random_calls(backends, args.runs, args.seed, tmp)
+        for name, command in backends["waits"]:
+            talk(name, command)
+        for name, command in backends["asks"]:
+            ask(name, command)
+        for name, command in backends["task_asks"]:
+            ask(f"{name}, with a task", command)
+        for name, command in backends["shared"]:
+            shared(name, command, args.seed)
+        for name, command in backends["inputs"]:
+            inputs(name, command, tmp)
+        for name, command in backends["threads"]:
+            threads(name, command, 3, tmp)
+        for name, command in backends["task_threads"]:
+            threads(name, command, 6, tmp)
+        without_input(backends)
+        if not args.cc_flags:
+            logs(krait, args.large, tmp)
+    print(f"streams: {count - bad} of {count} checks passed")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

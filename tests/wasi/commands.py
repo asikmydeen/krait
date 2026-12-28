@@ -51,6 +51,28 @@ fn main() {
     build(source, library)
     assert subprocess.check_output([runtime, library], text=True) == subprocess.check_output([krait, "run", "--interp", source], text=True)
 
+    # Piece by piece: from stdin, and from a file in a folder that the host grants.
+    source = tmp / "lines.kr"
+    source.write_text('''mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+fn main() -> Result<(), String> {
+    println(read_line());
+    for input in [Reader::stdin(), Reader::open("lines.txt")?] {
+        let mut n = 0;
+        while let Maybe::Yes(line) = input.line()? { n += line.len(); }
+        println(n);
+    }
+    println(Reader::open("no.txt").is_err());
+    Result::Ok(())
+}
+''')
+    (tmp / "lines.txt").write_text("é\r\n\nlast")
+    lines = tmp / "lines.wasm"
+    build(source, lines)
+    long = "first\n" + "x\n" * 100000
+    assert subprocess.check_output([runtime, "run", "--dir", ".", lines], input=long, cwd=tmp, text=True) == "first\n100000\n6\ntrue\n"
+
     # An address has 32 bits. A size that has more stops the program, and does not lose them.
     stops = {
         "a buffer": "let b: Buffer<i64> = buffer_filled(str_parse_int(\"536870913\"), 0);\n    println(buffer_len(b));",

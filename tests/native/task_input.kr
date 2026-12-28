@@ -1,0 +1,78 @@
+// A FIFO that the program fills itself: who waits for input lets the others go on, two that read
+// take turns, and one that has to stop gives back what it had of its line.
+mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+use std::task::attempt;
+
+extern type File { drop: fclose }
+extern fn mkfifo(path: CStr, mode: i32) -> i32;
+extern fn fopen(path: CStr, mode: CStr) -> File;
+extern fn fputs(text: CStr, to: &File) -> i32;
+extern fn fflush(to: &File) -> i32;
+
+const PIPE: str = "/tmp/krait_task_input_test";
+
+fn say(to: &File, text: str) {
+    fputs(cstr_from(text), to);
+    fflush(to);
+}
+
+fn told(r: Result<Maybe<String>, String>) -> String {
+    match r {
+        Result::Ok(m) => match m { Maybe::Yes(text) => format("'{}'", [text]), Maybe::No => str_from("the end") },
+        Result::Err(e) => e,
+    }
+}
+
+fn main() -> Result<(), String> {
+    mkfifo(cstr_from(PIPE), 384);
+    // One end that also reads does not wait for the other one.
+    let to = fopen(cstr_from(PIPE), cstr_from("r+"));
+    let input = Reader::open(PIPE)?;
+    {
+        let from = &input;
+        let t = async { println("line", told(from.line())); };
+        println("it waits");
+        say(&to, "on");
+        sleep_ms(30);
+        println("still");
+        say(&to, "e\ntwo\nthr");
+        t.await;
+    }
+    {
+        let from = &input;
+        let a = async { println("a", told(from.line())); };
+        let b = async { println("b", told(from.line())); };
+        let c = async { println("c", told(from.chunk(4))); };
+        println("b waits for a line, and c for b");
+        say(&to, "ee\nfour five\n");
+        a.await;
+        b.await;
+        c.await;
+        println("rest", told(from.line()));
+    }
+    // What a task had of a line is there for the next one, and so is what comes after that.
+    let size = 100000;
+    for how in 0..3 {
+        let failed = {
+            let from = &input;
+            let end = &to;
+            attempt(|| -> i64 {
+                let one = [how];
+                let r = &one;
+                let t = async { println("never", if r[0] == 1 { told(from.chunk(size)) } else { told(from.line()) }); };
+                say(end, "some ");
+                sleep_ms(30);
+                r[1 + how]
+            })
+        };
+        println(failed.is_err());
+    }
+    say(&to, "more\n");
+    println(told(input.line()));
+    { let gone = to; }
+    println(told(input.line()), told(input.chunk(1)));
+    remove_file(PIPE);
+    Result::Ok(())
+}

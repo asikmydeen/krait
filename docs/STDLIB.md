@@ -112,7 +112,7 @@ Methods on `Vec<String>`:
 | `starts_with(prefix: str) -> bool` / `ends_with(suffix: str) -> bool` | prefix/suffix test |
 | `repeat(n: i64) -> String` | concatenate `n` copies |
 | `pad_left(width: i64, fill: str) -> String` | left-pad with `fill` to `width` bytes (no-op if already wider) |
-| `lines() -> Vec<String>` | the lines, without their `\n`; one at the end starts no further line. `for line in s.lines()` takes one after the other and makes no list |
+| `lines() -> Vec<String>` | the lines, without their `\n`; one at the end starts no further line. A `\r` before it stays, unlike with a [`Reader`](#stdio). `for line in s.lines()` takes one after the other and makes no list |
 | `positions(bytes: str, from: i64, to: i64) -> Vec<i64>` | where from `from` up to `to` one of these bytes is, in order. In a long text this finds commas and line breaks much faster than a loop with `byte` |
 | `bytes() -> Vec<u8>` | a copy of its bytes |
 | `valid_up_to() -> i64` | how many bytes come before the first that is not UTF-8, so `len()` if all of it is. Only a text from outside, such as a file, can have others |
@@ -460,11 +460,74 @@ Paths are a `str`:
 | `dirname(p) -> String` | everything before the last `/` (`.` when none) |
 | `extension(p) -> String` | text after the last `.` after the last `/`, or empty |
 
+## `std::io`
+
+A `Reader` goes through a file or stdin from its start to its end. The program has the line or the chunk
+that it works on in memory, and a buffer of 64 KB, however much there is to read.
+
+```krait
+mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+
+// The lines with a word in them and their numbers, from a file or from stdin.
+fn main() -> Result<(), String> {
+    let input = if arg_count() > 2 { Reader::open(arg(2))? } else { Reader::stdin() };
+    let mut n = 0;
+    while let Maybe::Yes(line) = input.line()? {
+        n += 1;
+        if line.contains(arg(1)) { println(n, line); }
+    }
+    Result::Ok(())
+}
+```
+
+| Function | Meaning |
+|---|---|
+| `Reader::open(path: str) -> Result<Reader, String>` | a file, from its start. What cannot be opened is an `Err`, and so is a folder |
+| `Reader::stdin() -> Reader` | what the program gets on stdin |
+| `Reader::text(text: str) -> Reader` | a text, to test a function that takes a `&Reader` |
+| `r.line() -> Result<Maybe<String>, String>` | the next line without its end, which is `\n` or `\r\n`. The last line needs none |
+| `r.chunk(most: i64) -> Result<Maybe<String>, String>` | the next `most` bytes as they are, with the ends of lines. It is less at the end, and up to 3 bytes less where a character would be cut, but never an empty text |
+| `r.clone() -> Reader` | the same reader: what one of them reads, the other does not get |
+
+- Each call gives one of three. `Ok(Maybe::Yes(text))` is a line or a chunk, `Ok(Maybe::No)` the end, and
+  `Err(why)` says what went wrong, as in `cannot read access.log: Input/output error (os error 5)`. So a
+  blank line is not the end, and what an error cuts off is no line. `input.line()?` hands on the error.
+- An error is a value here and never stops the program, so [`--no-traps`](CLI.md) accepts these calls.
+  `read_line`, `stdin_read_all` and `file_read` do stop it.
+- A line has to fit into memory. Where it may not, such as in a file of 5 GB with one line, use `chunk`.
+- There is one stdin. All readers of it, `read_line` and `stdin_read_all` go on where the last one stopped,
+  in every task and thread. Whoever is in the middle of a line gets the rest of it before others read.
+- While stdin or a pipe has nothing yet, other [tasks](#stdtask) go on. What the program has printed is
+  shown before, such as a question. A run-time error that stops a task there loses nothing: the next one
+  that reads gets what the task had of its line.
+- A `Reader` stays on the thread that made it (`E_THREAD`). A thread makes its own.
+- The file is closed with its last `Reader`. While it is open it stays the same file, also when it is
+  renamed or removed. A FIFO only opens when somebody writes to it, and until then all tasks wait.
+- What is not UTF-8 comes as it is, as with `file_read`. `valid_up_to()` finds it.
+- C functions that read stdin by themselves, such as `getchar`, miss what a `Reader` or `read_line` has
+  read ahead.
+
+`file_read` and `stdin_read_all` have all of it in memory. That is right for a document that the program
+needs as a whole. `file_read(path, from, size)` goes back and forth in a file.
+
+`benchmarks/packages/dates_log.kr` reads times, and writes each of them in another form. This is how long it
+takes, and the most memory that it has, with a log of each size
+(`python3 tests/stream_test.py target/release/krait --large 100`, best of 3 runs, Apple M5 Pro):
+
+| | 1 MB | 100 MB |
+|---|---:|---:|
+| `file_read(path).lines()` | 14 ms, 2.8 MB | 622 ms, 106.7 MB |
+| `Reader::open(path)` | 14 ms, 1.9 MB | 628 ms, 1.9 MB |
+| `Reader::stdin()`, a file | 13 ms, 1.9 MB | 651 ms, 1.9 MB |
+| `Reader::stdin()`, a pipe | 13 ms, 1.9 MB | 617 ms, 1.9 MB |
+
 ## `std::fs`
 
 | Function | Meaning |
 |---|---|
-| `read_lines(path: str) -> Vec<String>` | the lines of a file, as `lines()` gives them |
+| `read_lines(path: str) -> Vec<String>` | all lines of a file at once, as `lines()` gives them |
 | `write_lines(path: str, lines: &Vec<String>) -> bool` | write the lines, each with `\n` after it |
 
 ## `std::json`
@@ -578,8 +641,9 @@ bounds in `main`: index 2 out of bounds for array of length 2 (tasks.kr:33)
 | `c.try_receive() -> Maybe<T>` | takes a queued value immediately. An empty channel gives `Maybe::No` |
 | `c.close()`, `c.is_closed() -> bool`, `c.len() -> i64` | nothing more can be sent; whether that is so; how many values are in it |
 
-- `sleep_ms`, the connections of `std::net`, `std::tls` and `std::http`, and `.await` on
-  [Python and JavaScript](INTEROP.md#waiting) let other tasks go on. `join`, `exec`, `read_line` and reading
+- `sleep_ms`, the connections of `std::net`, `std::tls` and `std::http`, input that is not there yet
+  ([`Reader`](#stdio), `read_line`, `stdin_read_all`), and `.await` on
+  [Python and JavaScript](INTEROP.md#waiting) let other tasks go on. `join`, `exec` and reading
   files do not: they stop the whole thread.
 - A task has a stack of 1 MB, of which only what it uses takes memory. Recursion that is deeper ends the
   program, also in an `attempt`.
@@ -721,6 +785,9 @@ Printing formats: integers in decimal, floats with six fractional digits
 `Enum::Variant(payload)` and `dyn Trait` values as their concrete value.
 Integers print as signed or unsigned according to their type.
 
+A native program writes in large pieces to a file or a pipe. All that it has printed is there when it ends,
+and while it waits for input.
+
 ### Numeric and logic
 
 | Function | Meaning |
@@ -783,9 +850,9 @@ The texts of floats do not depend on the locale. Reading takes a number such as 
 | `process_id() -> i64` | process id |
 | `exec(cmd: str) -> String` | run `sh -c cmd`, return stdout |
 | `exec_status(cmd: str) -> i64` | run `sh -c cmd`, return exit status, or -1 if a signal ended it |
-| `read_line() -> String` | one line from stdin without the newline |
-| `stdin_read_all() -> String` | everything left on stdin |
-| `file_read(path: str) -> String` | file contents; run-time error when unreadable |
+| `read_line() -> String` | one line from stdin without `\n` and any `\r` before it, for an answer to a question. `""` for a blank line and at the end: a [`Reader`](#stdio) says which. Run-time error when stdin cannot be read |
+| `stdin_read_all() -> String` | everything left on stdin at once; run-time error when it cannot be read |
+| `file_read(path: str) -> String` | file contents at once; run-time error when unreadable. For one line after the other there is [`Reader`](#stdio) |
 | `file_read(path: str, from: i64, size: i64) -> String` | a piece of it, for a file of any size: from byte `from` on at least `size` bytes, and then up to the end of the line. `""` at the end of the file, and without `size` all that is left. The next piece begins at `from + piece.len()`, and comes from the same file, even if its name belongs to another one by then |
 | `file_read(path: str, from: i64, size: i64, end: str) -> String` | the same up to the next `end`, for example `";"`. With `""` it is `size` bytes, and what the last character needs |
 | `file_write(path: str, contents) -> bool` | write (create/truncate) a file |

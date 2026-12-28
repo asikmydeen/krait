@@ -186,6 +186,9 @@ fn effect_of(name: &str) -> Option<&'static str> {
         | "void" | "__typeof__"
         | "defined" | "exit" | "_exit" | "_setjmp" | "_longjmp" | "raise" | "signal" => return None,
         n if n.starts_with("krait_rust_") => "extern",
+        "krait_input_stdin" | "krait_read_line" | "krait_stdin_read_all" => "input",
+        "krait_input_open" => "files",
+        n if n.starts_with("krait_input_") => return None,
         "krait_task_sleep" | "krait_task_join_for" => "time",
         "krait_task_errand" => "threads",
         n if n.starts_with("krait_py_") => "python",
@@ -223,6 +226,7 @@ fn fails_as(symbol: &str) -> &'static [&'static str] {
         "krait_task_join" | "krait_task_join_for" => &["deadlock"],
         "krait_task_line_wait" => &["deadlock"],
         "krait_task_check" => &["task"],
+        "krait_read_line" | "krait_stdin_read_all" => &["unsupported"],
         // Two tasks that wait for the same thing at one connection.
         "krait_net_accept" | "krait_net_crowd_accept" | "krait_net_crowd_idle" | "krait_net_read" | "krait_net_take" | "krait_net_write" | "krait_net_send_file"
         | "krait_tls_start" => &["unsupported"],
@@ -307,7 +311,7 @@ fn read_node(t: &[Tok], from: usize, to: usize, defined: &HashMap<String, usize>
                 if let (true, Some("python" | "javascript")) = (t[end - 1] == Tok::Id("NULL".to_string()), effect_of(name)) {
                     node.fails.extend(effect_of(name).map(|kind| (kind.to_string(), operation.take())));
                 }
-                node.fails.extend(fails_as(name).iter().map(|kind| (kind.to_string(), None)));
+                node.fails.extend(fails_as(name).iter().map(|kind| (kind.to_string(), place.clone())));
                 node.outside.insert(name.clone());
             } else {
                 node.calls.push((name.clone(), place));
@@ -360,7 +364,10 @@ fn read_nodes(t: &[Tok], externs: &HashMap<String, String>) -> (HashMap<String, 
     // A function that Python calls cannot wait where Node.js has the thread.
     let has = |table: &str| t.iter().any(|x| matches!(x, Tok::Id(n) if n == table));
     if has("krait_py_guests") && has("krait_js_guests") {
-        let waits = ["krait_task_join", "krait_task_join_for", "krait_task_line_wait", "krait_task_pause", "krait_task_sleep", "krait_task_errand", "krait_py_await", "krait_js_await", "krait_js_run"];
+        let waits = [
+            "krait_task_join", "krait_task_join_for", "krait_task_line_wait", "krait_task_pause", "krait_task_sleep", "krait_task_errand", "krait_py_await", "krait_js_await", "krait_js_run",
+            "krait_input_line", "krait_input_chunk", "krait_read_line", "krait_stdin_read_all",
+        ];
         for n in &mut nodes {
             if n.outside.iter().any(|name| waits.contains(&externs.get(name).unwrap_or(name).as_str())) {
                 n.fails.extend([("unsupported".to_string(), None)]);

@@ -1,11 +1,14 @@
-// Reads times with their offsets, moves each by 90 minutes, and writes them in another form.
+// Reads times with their offsets, moves each by 90 minutes, and writes them in another form. They
+// come from a file, or from stdin, and one line at a time is in memory.
 mod std;
 mod dates;
-use std::result::Result;
+use std::io::Reader;
+use std::result::{Maybe, Result};
 
 fn main() -> Result<(), String> {
+    let input = if arg_count() > 1 { Reader::open(arg(1))? } else { Reader::stdin() };
     let mut sundays = 0;
-    for line in file_read(arg(1)).lines() {
+    while let Maybe::Yes(line) = input.line()? {
         let t = dates::parse_time(line)?.add_ms(90 * dates::MINUTE);
         if t.date.weekday() == 7 { sundays += 1; }
         println(t.format("%d.%m.%Y %H:%M:%S"));

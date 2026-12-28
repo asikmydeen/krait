@@ -105,6 +105,8 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
   ([docs/PACKAGES.md](docs/PACKAGES.md)), and bring what they need of the others.
 - **Packages of its own**: `json`, `csv`, `args`, `dates` and `sqlite`, which are as fast as the crates
   for the same or faster ([registry](registry/README.md)).
+- **Files and pipes of any size**: a `Reader` goes through a file or stdin line by line or in chunks. A tool
+  that reads a log needs 2 MB of memory for 1 MB of it and for 100 MB ([docs/STDLIB.md](docs/STDLIB.md#stdio)).
 - **Tasks and the network**: `async`, `.await`, channels, and web servers and clients with HTTPS
   and WebSockets ([docs/WEB.md](docs/WEB.md)).
 - **Targets**: macOS and Linux, on ARM and x86-64. The tests run on macOS on ARM and on

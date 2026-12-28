@@ -453,6 +453,8 @@ because its RSS threshold is invalid under sanitizers).
   `match`), plus a fix so `break`/`continue` inside a `match` inside a loop
   target the loop and drop loop-body locals - tests/pass/if_let.kr,
   tests/pass/break_continue_match.kr; new fuzzer template.
+- `std::io::Reader`: files and stdin line by line or in chunks, in the same memory for any size, with a
+  result each for data, the end and an error (`tests/pass/io_reader.kr`, `tests/stream_test.py`).
 - Or-patterns in `match`: `A(x) | B(x) => ...`, `1 | 3 | 5 => ...`,
   `"yes" | "true" => ...` (the checker requires identical binding names and
   types across alternatives; both backends agree) - tests/pass/or_patterns.kr.

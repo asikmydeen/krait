@@ -688,6 +688,7 @@ file argument.
 | `std::py` | run Python code in a child process: run, run_with_input, run_file |
 | `std::node` | run Node.js code in a child process: run, run_with_input, run_file |
 | `std::path` | join, basename, dirname, extension |
+| `std::io` | `Reader`: `open`, `stdin` or `text`, and methods line, chunk |
 | `std::fs` | read_lines, write_lines |
 
 ```krait
@@ -717,6 +718,31 @@ fn main() {
 
 ## IO
 
+A `Reader` goes through a file or stdin one line after the other. It has only that line in memory, so the
+file can have any size:
+
+```krait
+mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+
+fn main() -> Result<(), String> {
+    let input = if arg_count() > 1 { Reader::open(arg(1))? } else { Reader::stdin() };
+    let mut blank = 0;
+    while let Maybe::Yes(line) = input.line()? {
+        if line == "" { blank += 1; }
+    }
+    println("blank lines:", blank);
+    Result::Ok(())
+}
+```
+
+`line()` has three results. A line is `Maybe::Yes`, also a blank one, the end is `Maybe::No`, and what
+cannot be read is an `Err`, which the `?` hands on. For lines that may be too long for the memory there is
+`chunk(most)`, which gives the next bytes ([STDLIB.md](STDLIB.md#stdio)).
+
+`file_read` has the whole text at once, for programs that need all of it:
+
 ```krait
 fn main() {
     println(arg_count());
@@ -728,8 +754,8 @@ fn main() {
         file_append("/tmp/copy.txt", str_from("\n"));
         println(list_dir("/tmp"));
     }
-    let line = read_line();
-    println(line);
+    print("name? ");
+    println("hello", read_line());
     println(env("HOME"));
     println(exec("echo hi"));
 }

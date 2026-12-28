@@ -1,0 +1,15 @@
+// What cannot be read is a value here, so nothing stops the program.
+mod std;
+use std::io::Reader;
+use std::result::{Maybe, Result};
+
+fn copy(input: &Reader) -> Result<(), String> {
+    while let Maybe::Yes(line) = input.line()? { println(line); }
+    while let Maybe::Yes(chunk) = input.chunk(1000)? { print(chunk); }
+    Result::Ok(())
+}
+
+fn main() -> Result<(), String> {
+    copy(&Reader::stdin())?;
+    copy(&Reader::open("/no/such/file")?)
+}

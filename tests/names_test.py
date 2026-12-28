@@ -102,8 +102,12 @@ ON = {
     "Result": ('let r: std::result::Result<i64, str> = std::result::Result::Ok(1); ', "r."),
     "Channel": ("let c: std::task::Channel<i64> = std::task::Channel::new(1); ", "c."),
     "Task": ("let t = async { 1 }; ", "t."),
+    "Reader": ("let input = std::io::Reader::stdin(); ", "input."),
     "number": ("let n = 3; ", "n."),
 }
+# A `main` that reads as the advice says.
+READS = """use std::result::Maybe; fn main() -> std::result::Result<(), String> {{ let input = {};
+while let Maybe::Yes(line) = input.line()? {{ println(line); }} std::result::Result::Ok(()) }}"""
 # The advice for the first name of each row of ELSEWHERE, followed.
 FOLLOWED = {
     "fn Some": "let x = std::result::Maybe::Yes(1);",
@@ -121,8 +125,12 @@ FOLLOWED = {
     "fn process::exit": "fn main() -> i64 { return 3; }",
     "fn fs::read_to_string": 'println(file_read("x"));',
     "fn fs::write": 'file_write("x", "text");',
+    "fn File::create": 'file_write("x", "text"); file_append("x", "more");',
+    "fn io::stdout": 'print("text");',
     "fn fs::read_dir": 'for name in list_dir(".").lines() { println(name); }',
-    "fn io::stdin": "println(read_line(), stdin_read_all());",
+    "fn io::stdin": READS.format("std::io::Reader::stdin()"),
+    "fn File::open": READS.format('std::io::Reader::open("x")?'),
+    "fn input": "println(read_line()); let input = std::io::Reader::stdin();",
     "fn io::read_to_string": "println(stdin_read_all());",
     "fn thread::spawn": 'let t = spawn(|| { println("a"); }); join(t);',
     "fn thread::sleep": "sleep_ms(1);",
@@ -196,6 +204,10 @@ FOLLOWED = {
     "Result and_then": "match r { std::result::Result::Ok(x) => println(x), std::result::Result::Err(e) => println(e) }",
     "Channel recv": "match c.receive() { std::result::Maybe::Yes(x) => println(x), std::result::Maybe::No => println(0) }",
     "Channel put": "c.send(1);",
+    "Reader lines": "while let std::result::Maybe::Yes(line) = input.line().unwrap() { println(line); }",
+    "Reader read": "println(input.chunk(65536).unwrap() == std::result::Maybe::No);",
+    "Reader read_to_string": 'println(file_read("x"), stdin_read_all());',
+    "Reader close": "println(input.line().is_ok());",
     "Task join": "println(t.await);",
     "Task done": "println(t.is_done());",
     "number to_string": "println(int_to_str(n), float_to_str(1.5));",
@@ -204,6 +216,8 @@ FOLLOWED = {
     "number wrapping_mul": "let h = 5; println((h * 31) & 0xFFFFFFFF);",
     "use collections::HashMap": "use std::map::Map; fn main() { let m = Map::new(); println(m.len()); }",
     "use collections::HashSet": "use std::set::Set; fn main() { let s = Set::new(); println(s.len()); }",
+    "use fs::File": "use std::io::Reader; fn main() { println(Reader::stdin().line().is_ok()); }",
+    "use io::Write": 'fn main() { print("text"); file_append("x", "text"); }',
     "use sync::mpsc": "use std::task::Channel; fn main() { let c = Channel::new(1); c.send(1); }",
     "use sync::Mutex": "use std::task::Shared; fn main() { println(Shared::new(1).get()); }",
     "macro println": 'println(1, 2); println(format("{} is {}", [str_from("a"), str_from("b")]));',
@@ -250,7 +264,7 @@ def other_languages():
                 inside.append((f"let x = std::{name}(1);", f"unresolved path `std::{name}`; {hint}"))
             else:
                 start, of = ON[on]
-                kinds = {"String": "String", "Vec": "std::vec::Vec<i64>", "array": "[i64; 2]", "Map": "std::map::Map<String, i64>", "Set": "std::set::Set<String>",
+                kinds = {"String": "String", "Vec": "std::vec::Vec<i64>", "array": "[i64; 2]", "Map": "std::map::Map<String, i64>", "Set": "std::set::Set<String>", "Reader": "std::io::Reader",
                          "Channel": "std::task::Channel<i64>", "Task": "std::task::Task<i64>", "Maybe": "std::result::Maybe<i64>", "Result": "std::result::Result<i64, str>", "number": "i64"}
                 message = f"unknown function `{name}`" if on == "fn" else None
                 plain.append((f"{start}let x = {of}{name}(1);", message, name, kinds.get(on), hint))
