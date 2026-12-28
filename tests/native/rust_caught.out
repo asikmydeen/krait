@@ -13,5 +13,5 @@ rust in `worse`: worse 30 (tests/native/rust_caught.kr:22)
 2 10 0 ann bob
 2
 true 2
-division by zero in `main`: integer division by zero (tests/native/rust_caught.kr:64)
+division by zero in `main`: integer division by zero (tests/native/rust_caught.kr:66)
 end
