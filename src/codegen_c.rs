@@ -1558,11 +1558,30 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
          \x20   else snprintf(msg, sizeof msg, \"slice %lld..%lld splits a UTF-8 character\", (long long)a, (long long)b);\n\
          \x20   krait_fail(\"bounds\", fn, msg, line);\n\
          }\n\
-         /* Whether byte `i` continues a character, so that no part of the text begins there. */\n\
-         static inline bool krait_splits(krait_str s, int64_t i) { return i < s.len && (s.ptr[i] & 0xC0) == 0x80; }\n\
-         static inline krait_str krait_str_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
-         \x20   if (__builtin_expect(a < 0 || b > s.len || a > b || krait_splits(s, a) || krait_splits(s, b), 0)) krait_no_slice(s, a, b, fn, line);\n\
+         /* Whether byte `i` looks like one inside a character. */\n\
+         static inline bool krait_continues(krait_str s, int64_t i) { return i < s.len && (s.ptr[i] & 0xC0) == 0x80; }\n\
+         static int64_t krait_utf8_end(const uint8_t* p, int64_t n);\n\
+         /* Whether it is inside one: a text that is no UTF-8 has bytes that only look like it. */\n\
+         __attribute__((noinline, cold)) static bool krait_inside(krait_str s, int64_t i) {\n\
+         \x20   int64_t a = i;\n\
+         \x20   while (a > 0 && a > i - 3 && krait_continues(s, a)) a--;\n\
+         \x20   return krait_utf8_end((const uint8_t*)s.ptr + a, krait_min_i(s.len - a, 4)) > i - a;\n\
+         }\n\
+         static inline bool krait_splits(krait_str s, int64_t i) { return krait_continues(s, i) && krait_inside(s, i); }\n\
+         /* A part, which may begin and end inside a character. */\n\
+         static inline krait_str krait_str_raw_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   if (__builtin_expect(a < 0 || b > s.len || a > b, 0)) krait_no_slice(s, a, b, fn, line);\n\
          \x20   return (krait_str){ a ? s.ptr + a : s.ptr, b - a };\n\
+         }\n\
+         /* The same if it does not. */\n\
+         static inline krait_str krait_str_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   krait_str part = krait_str_raw_slice(s, a, b, fn, line);\n\
+         \x20   if (__builtin_expect(krait_splits(s, a) || krait_splits(s, b), 0)) krait_no_slice(s, a, b, fn, line);\n\
+         \x20   return part;\n\
+         }\n\
+         static krait_string krait_string_raw_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
+         \x20   s = krait_str_raw_slice(s, a, b, fn, line);\n\
+         \x20   return krait_string_from(s.ptr, s.len);\n\
          }\n\
          static krait_string krait_string_slice(krait_str s, int64_t a, int64_t b, const char* fn, int line) {\n\
          \x20   s = krait_str_slice(s, a, b, fn, line);\n\
@@ -2636,6 +2655,7 @@ fn is_pure_builtin(name: &str) -> bool {
             | "str_push"
             | "str_concat"
             | "str_slice"
+            | "str_raw_slice"
             | "str_byte"
             | "str_bytes"
             | "str_from_bytes"
@@ -2967,7 +2987,7 @@ impl<'a> CGen<'a> {
                 "sqrt" | "floor" | "sin" | "cos" | "pow" | "str_parse_float" => Type::F64,
                 "str_bytes" => crate::check::bytes_type(),
                 "str_positions" => crate::check::positions_type(),
-                "str_new" | "str_from" | "str_from_bytes" | "str_push" | "str_concat" | "str_slice" | "str_upper" | "str_lower"
+                "str_new" | "str_from" | "str_from_bytes" | "str_push" | "str_concat" | "str_slice" | "str_raw_slice" | "str_upper" | "str_lower"
                 | "str_trim" | "int_to_str" | "float_to_str" | "float_shortest" => Type::String,
                 "cstr_from" | "cstr_from_string" => Type::CStr,
                 "null_ptr" | "ptr_offset" | "ptr_read_ptr" | "buffer_ptr" => Type::Ptr,
@@ -5256,12 +5276,12 @@ impl<'a> CGen<'a> {
                 let a = self.read_text(args, 0)?;
                 Ok(format!("((int64_t)({}).len)", a))
             }
-            "str_slice" => {
+            "str_slice" | "str_raw_slice" => {
                 let a = self.read_text(args, 0)?;
                 let b = self.expr(&args[1], Some(&Type::I64))?;
                 let c = self.expr(&args[2], Some(&Type::I64))?;
-                let part = if self.views.contains(&(e as *const Expr as usize)) { "krait_str_slice" } else { "krait_string_slice" };
-                Ok(format!("{}({}, {}, {}, \"{}\", {})", part, a, b, c, self.cur_fn, span.code()))
+                let of = if self.views.contains(&(e as *const Expr as usize)) { "krait_str" } else { "krait_string" };
+                Ok(format!("{}{}({}, {}, {}, \"{}\", {})", of, &name["str".len()..], a, b, c, self.cur_fn, span.code()))
             }
             "str_byte" => {
                 let a = self.read_text(args, 0)?;
@@ -7940,7 +7960,7 @@ impl<'a> CGen<'a> {
     fn is_view(&self, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Call(name, args) if self.hoist_enabled && !self.hoist_stack.is_empty() && !self.checked.fns.contains_key(name) => match name.as_str() {
-                "str_slice" | "str_trim" => args.first().is_some_and(|text| self.rests(text)),
+                "str_slice" | "str_raw_slice" | "str_trim" => args.first().is_some_and(|text| self.rests(text)),
                 "int_to_str" => true,
                 _ => false,
             },

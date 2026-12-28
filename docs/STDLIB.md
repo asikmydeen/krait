@@ -119,6 +119,10 @@ Methods on `Vec<String>`:
 
 `std::str::from_bytes(bytes: &Vec<u8>) -> Maybe<String>` is the way back: `Maybe::No` when the bytes are not UTF-8.
 
+Text from outside can have bytes that are not UTF-8, such as a `£` in a file in Latin-1. No method stops at
+them: `split`, `replace`, `lines` and the others keep them as they are, and a `slice` can begin or end at each.
+Only inside a character do `slice` and `char_at` stop.
+
 ## `std::map`
 
 `Map<K, V>`, from keys to values. `Map` alone is a `Map<String, i64>`. Keys keep insertion

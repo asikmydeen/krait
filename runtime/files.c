@@ -74,7 +74,8 @@ static krait_string krait_file_part(krait_str path, int64_t from, int64_t size, 
         s.len += n;
         if (end.len) stop = krait_string_find(krait_text(&s), end, at);
         else {
-            while (at < s.len && krait_splits(krait_text(&s), at)) at++;
+            /* The rest of a character may not be here yet. */
+            while (at < s.len && krait_continues(krait_text(&s), at)) at++;
             if (at < s.len) stop = at;
         }
         if (stop >= 0) { s.len = stop + end.len; break; }

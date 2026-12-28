@@ -15,6 +15,8 @@ false
 type in `use_it`: cannot parse `AÿB` as an integer type in `use_it`: cannot parse `AÿB` as a number
 contract in `use_it`: assertion failed: AÿB unsupported in `use_it`: cannot read AÿB: No such file or directory (os error 2)
 no error no error cannot read AÿB: No such file or directory (os error 2)
+1 [65 255 66] 1 [65 255 66] 2 [][] 65 255 66 
+2 [65 255 66][65 255 66] 65 255 66 
 == a\200b
 line 97 128 98 
 chunks 1 1 1  true
@@ -31,7 +33,9 @@ A€B <a€b> 2 true 3
 false
 type in `use_it`: cannot parse `a€b` as an integer type in `use_it`: cannot parse `a€b` as a number
 contract in `use_it`: assertion failed: a€b unsupported in `use_it`: cannot read a€b: No such file or directory (os error 2)
-bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read a€b: No such file or directory (os error 2)
+no error no error cannot read a€b: No such file or directory (os error 2)
+2 [97 128][] 1 [97 128 98] 2 [][] 97 128 45 
+2 [97 128 98][97 128 98] 97 128 98 
 == \200
 line 128 
 chunks 1  true
@@ -48,7 +52,9 @@ parts 1  true
 false
 type in `use_it`: cannot parse `€` as an integer type in `use_it`: cannot parse `€` as a number
 contract in `use_it`: assertion failed: € unsupported in `use_it`: cannot read €: No such file or directory (os error 2)
-bounds in `use_it`: slice 1..2 out of range for string of length 1 bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read €: No such file or directory (os error 2)
+bounds in `use_it`: slice 1..2 out of range for string of length 1 no error cannot read €: No such file or directory (os error 2)
+1 [128] 1 [128] 2 [][] 128 
+2 [128][128] 128 
 == caf\351 b
 line 99 97 102 233 32 98 
 chunks 1 1 1 2 1  true
@@ -66,6 +72,8 @@ false
 type in `use_it`: cannot parse `café b` as an integer type in `use_it`: cannot parse `café b` as a number
 contract in `use_it`: assertion failed: café b unsupported in `use_it`: cannot read café b: No such file or directory (os error 2)
 no error no error cannot read café b: No such file or directory (os error 2)
+2 [99 97 102 233 32][] 1 [99 97 102 233 32 98] 2 [][] 99 97 102 233 32 45 
+2 [99 97 102 233 32 98][99 97 102 233 32 98] 99 97 102 233 32 98 
 == \303
 line 195 
 chunks 1  true
@@ -83,6 +91,8 @@ false
 type in `use_it`: cannot parse `Ã` as an integer type in `use_it`: cannot parse `Ã` as a number
 contract in `use_it`: assertion failed: Ã unsupported in `use_it`: cannot read Ã: No such file or directory (os error 2)
 bounds in `use_it`: slice 1..2 out of range for string of length 1 no error cannot read Ã: No such file or directory (os error 2)
+1 [195] 1 [195] 2 [][] 195 
+2 [195][195] 195 
 == \303b
 line 195 98 
 chunks 2  true
@@ -100,6 +110,8 @@ false
 type in `use_it`: cannot parse `Ãb` as an integer type in `use_it`: cannot parse `Ãb` as a number
 contract in `use_it`: assertion failed: Ãb unsupported in `use_it`: cannot read Ãb: No such file or directory (os error 2)
 no error no error cannot read Ãb: No such file or directory (os error 2)
+2 [195][] 1 [195 98] 2 [][] 195 45 
+2 [195 98][195 98] 195 98 
 == \342\202
 line 226 130 
 chunks 2  true
@@ -116,7 +128,9 @@ parts 2  true
 false
 type in `use_it`: cannot parse `â‚` as an integer type in `use_it`: cannot parse `â‚` as a number
 contract in `use_it`: assertion failed: â‚ unsupported in `use_it`: cannot read â‚: No such file or directory (os error 2)
-bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read â‚: No such file or directory (os error 2)
+no error no error cannot read â‚: No such file or directory (os error 2)
+1 [226 130] 1 [226 130] 2 [][] 226 130 
+2 [226 130][226 130] 226 130 
 == \342\202b
 line 226 130 98 
 chunks 3  true
@@ -133,7 +147,9 @@ parts 2 1  true
 false
 type in `use_it`: cannot parse `â‚b` as an integer type in `use_it`: cannot parse `â‚b` as a number
 contract in `use_it`: assertion failed: â‚b unsupported in `use_it`: cannot read â‚b: No such file or directory (os error 2)
-bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read â‚b: No such file or directory (os error 2)
+no error no error cannot read â‚b: No such file or directory (os error 2)
+2 [226 130][] 1 [226 130 98] 2 [][] 226 130 45 
+2 [226 130 98][226 130 98] 226 130 98 
 == \360\237\230
 line 240 159 152 
 chunks 3  true
@@ -150,7 +166,9 @@ parts 3  true
 false
 type in `use_it`: cannot parse `ğŸ˜` as an integer type in `use_it`: cannot parse `ğŸ˜` as a number
 contract in `use_it`: assertion failed: ğŸ˜ unsupported in `use_it`: cannot read ğŸ˜: No such file or directory (os error 2)
-bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read ğŸ˜: No such file or directory (os error 2)
+no error no error cannot read ğŸ˜: No such file or directory (os error 2)
+1 [240 159 152] 1 [240 159 152] 2 [][] 240 159 152 
+2 [240 159 152][240 159 152] 240 159 152 
 == \300\257
 line 192 175 
 chunks 2  true
@@ -167,7 +185,9 @@ parts 2  true
 false
 type in `use_it`: cannot parse `À¯` as an integer type in `use_it`: cannot parse `À¯` as a number
 contract in `use_it`: assertion failed: À¯ unsupported in `use_it`: cannot read À¯: No such file or directory (os error 2)
-bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read À¯: No such file or directory (os error 2)
+no error no error cannot read À¯: No such file or directory (os error 2)
+1 [192 175] 1 [192 175] 2 [][] 192 175 
+2 [192 175][192 175] 192 175 
 == \355\240\200
 line 237 160 128 
 chunks 3  true
@@ -184,7 +204,9 @@ parts 3  true
 false
 type in `use_it`: cannot parse `í €` as an integer type in `use_it`: cannot parse `í €` as a number
 contract in `use_it`: assertion failed: í € unsupported in `use_it`: cannot read í €: No such file or directory (os error 2)
-bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read í €: No such file or directory (os error 2)
+no error no error cannot read í €: No such file or directory (os error 2)
+1 [237 160 128] 1 [237 160 128] 2 [][] 237 160 128 
+2 [237 160 128][237 160 128] 237 160 128 
 == \364\220\200\200
 line 244 144 128 128 
 chunks 4  true
@@ -201,7 +223,9 @@ parts 4  true
 false
 type in `use_it`: cannot parse `ô€€` as an integer type in `use_it`: cannot parse `ô€€` as a number
 contract in `use_it`: assertion failed: ô€€ unsupported in `use_it`: cannot read ô€€: No such file or directory (os error 2)
-bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read ô€€: No such file or directory (os error 2)
+no error no error cannot read ô€€: No such file or directory (os error 2)
+1 [244 144 128 128] 1 [244 144 128 128] 2 [][] 244 144 128 128 
+2 [244 144 128 128][244 144 128 128] 244 144 128 128 
 == \302\265b
 line 194 181 98 
 chunks 2 1  true
@@ -219,9 +243,21 @@ true
 type in `use_it`: cannot parse `Âµb` as an integer type in `use_it`: cannot parse `Âµb` as a number
 contract in `use_it`: assertion failed: Âµb unsupported in `use_it`: cannot read Âµb: No such file or directory (os error 2)
 bounds in `use_it`: slice 1..2 splits a UTF-8 character bounds in `use_it`: slice 0..1 splits a UTF-8 character cannot read Âµb: No such file or directory (os error 2)
-type in `main`: cannot parse `` as an integer
-type in `main`: cannot parse `` as an integer
-type in `main`: cannot parse `xy` as an integer
+2 [194 181][] 1 [194 181 98] 2 [][] 194 181 45 
+2 [194 181 98][194 181 98] 194 181 98 
+split 2 [32 32 163 32 53][163 54 47 163 55 10 163 61 163 10] 3 [32 32 163 32 53 44 163 54 47 163 55][163 61 163][] 1 [32 32 163 32 53 44 163 54 47 163 55 10 163 61 163 10]
+lines 2 [32 32 163 32 53 44 163 54 47 163 55][163 61 163]
+line 32 32 163 32 53 44 163 54 47 163 55  163 32 53 44 163 54 47 163 55  32 32 163 32 53 44 163 54 47 163 55 
+line 163 61 163  163 61 163  163 
+replace 32 32 163 32 53 59 163 54 47 163 55 10 163 61 163 10  32 32 71 66 80 32 32 53 44 71 66 80 32 54 47 71 66 80 32 55 10 71 66 80 32 61 71 66 80 32 10 
+path 163 55 10 163 61 163 10  32 32 163 32 53 44 163 54 
+split 2 [81 85 65 76 73 84 201][58 32 53] true 81 85 65 76 73 84 201 32 58 32 53 
+split 2 [81 85 65 76 73 84][160 58 32 53] bounds in `cut_latin1`: slice 0..7 splits a UTF-8 character
+raw 84 201  160  true
+bounds in `cut_latin1`: slice 7..12 out of range for string of length 11 bounds in `cut_latin1`: slice 2..1 out of range for string of length 11 bounds in `cut_latin1`: slice -1..1 out of range for string of length 11
+type in `main`: cannot parse `€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€` as an integer
+type in `main`: cannot parse `x€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€` as an integer
+type in `main`: cannot parse `xyz€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€` as an integer
 3 97 0 98  3 false 2
 type in `main`: cannot parse `a` as an integer contract in `main`: assertion failed: a
 true cannot read /tmp/krait_missing: No such file or directory (os error 2)

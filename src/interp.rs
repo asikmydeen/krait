@@ -527,9 +527,20 @@ fn os_text(s: &[u8]) -> std::ffi::OsString {
     String::from_utf8_lossy(c_text(s)).into_owned().into()
 }
 
-/// Whether byte `i` continues a character, so that no part of the text begins there.
-fn splits(s: &[u8], i: usize) -> bool {
+/// Whether byte `i` looks like one inside a character.
+fn continues(s: &[u8], i: usize) -> bool {
     s.get(i).is_some_and(|b| b & 0xC0 == 0x80)
+}
+
+/// Whether it is inside one: a text that is no UTF-8 has bytes that only look like it.
+fn splits(s: &[u8], i: usize) -> bool {
+    let start = || (i.saturating_sub(3)..i).rev().find(|a| !continues(s, *a));
+    continues(s, i) && start().is_some_and(|a| a + utf8_end(&s[a..s.len().min(a + 4)]) > i)
+}
+
+/// How many of these bytes are UTF-8 before the first that are not.
+fn utf8_end(s: &[u8]) -> usize {
+    std::str::from_utf8(s).map_or_else(|e| e.valid_up_to(), str::len)
 }
 
 /// A text for an error, as far as native code has room for it.
@@ -2278,7 +2289,8 @@ impl<'a> Interp<'a> {
                 break;
             }
             let stop = match end {
-                [] => (at..bytes.len() as u64).find(|i| !splits(&bytes, *i as usize)).map(|i| i as i64),
+                // The rest of a character may not be here yet.
+                [] => (at..bytes.len() as u64).find(|i| !continues(&bytes, *i as usize)).map(|i| i as i64),
                 _ => Some(find_from(&bytes, end, at as usize)).filter(|i| *i >= 0),
             };
             if let Some(stop) = stop {
@@ -2524,7 +2536,7 @@ impl<'a> Interp<'a> {
                 Ok(Value::Buffer(Rc::new(RefCell::new(found.map(|(i, _)| Value::Int((from + i) as i64)).collect()))))
             }
             ("str_valid_up_to", [a]) => match str_of(a) {
-                Some(s) => Ok(Value::Int(std::str::from_utf8(s).map_or_else(|e| e.valid_up_to(), str::len) as i64)),
+                Some(s) => Ok(Value::Int(utf8_end(s) as i64)),
                 None => Err(self.err(span, ErrorKind::Type, "str_valid_up_to expects a string".to_string())),
             },
             ("str_from_bytes", [b, Value::Int(n)]) => {
@@ -2538,11 +2550,11 @@ impl<'a> Interp<'a> {
                 let bytes: Vec<u8> = part.iter().map(|v| if let Value::Int(b) = v { *b as u8 } else { 0 }).collect();
                 Ok(text(if std::str::from_utf8(&bytes).is_ok() { bytes } else { Vec::new() }))
             }
-            ("str_slice", [a, Value::Int(start), Value::Int(end)]) => {
+            ("str_slice" | "str_raw_slice", [a, Value::Int(start), Value::Int(end)]) => {
                 let (start, end) = (*start, *end);
                 let a = match str_of(a) {
                     Some(s) => s,
-                    None => return Err(self.err(span, ErrorKind::Type, "str_slice expects a string".to_string())),
+                    None => return Err(self.err(span, ErrorKind::Type, format!("{} expects a string", name))),
                 };
                 if start < 0 || end > a.len() as i64 || start > end {
                     return Err(self.err(
@@ -2552,7 +2564,7 @@ impl<'a> Interp<'a> {
                     ));
                 }
                 let (from, to) = (start as usize, end as usize);
-                if splits(a, from) || splits(a, to) {
+                if name == "str_slice" && (splits(a, from) || splits(a, to)) {
                     return Err(self.err(span, ErrorKind::Bounds, format!("slice {}..{} splits a UTF-8 character", start, end)));
                 }
                 Ok(text(&a[from..to]))

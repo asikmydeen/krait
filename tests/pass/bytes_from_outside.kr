@@ -16,6 +16,12 @@ fn bytes_of(s: str) -> String {
     out
 }
 
+fn all_of(parts: Vec<String>) -> String {
+    let mut out = format("{} ", [int_to_str(parts.len())]);
+    for p in parts { str_push(out, format("[{}]", [bytes_of(p).trim()])); }
+    out
+}
+
 fn why<T>(r: Result<T, String>) -> String {
     match r { Result::Ok(x) => str_from("no error"), Result::Err(e) => e }
 }
@@ -69,6 +75,32 @@ fn use_it(odd: str) {
     println(stopped(attempt(|| { str_parse_int(odd); })), stopped(attempt(|| { str_parse_float(odd); })));
     println(stopped(attempt(|| { assert(odd == "", odd); })), stopped(attempt(|| { file_read(odd); })));
     println(stopped(attempt(|| { odd.slice(1, 2); })), stopped(attempt(|| { odd.slice(0, 1); })), why(Reader::open(odd)));
+    println(all_of(odd.split("b")), all_of(odd.split("")), all_of(odd.split(odd)), bytes_of(odd.replace("b", "-")));
+    println(all_of(format("{}\n{}", [str_from(odd), str_from(odd)]).lines()), bytes_of(format(" {}", [str_from(odd)]).trim_start()));
+}
+
+/// In Latin-1 a `£` is the byte 163, which UTF-8 has only inside of characters.
+fn cut_latin1() {
+    let log = made("  \\243 5,\\2436/\\2437\\n\\243=\\243\\n");
+    let text = &log;
+    println("split", all_of(text.split(",")), all_of(text.split("\n")), all_of(text.split("x")));
+    println("lines", all_of(text.lines()));
+    for line in text.lines() {
+        println("line", bytes_of(line), bytes_of(line.trim_start()), bytes_of(line.slice(line.find("=") + 1, line.len())));
+    }
+    println("replace", bytes_of(text.replace(",", ";")), bytes_of(text.replace(made("\\243"), "GBP ")));
+    println("path", bytes_of(std::path::basename(text)), bytes_of(std::path::dirname(text)));
+
+    // 201 and 160 are an `É` and the space before a colon in French. In UTF-8 they are one character,
+    // which `slice` does not cut. A text from outside can.
+    let title = made("QUALIT\\311\\240: 5");
+    let space = made("\\240");
+    let t = &title;
+    let s = &space;
+    println("split", all_of(t.split(s)), t.split(s).join(s) == t, bytes_of(t.replace(s, " ")));
+    println("split", all_of(t.split(made("\\311"))), stopped(attempt(|| { t.slice(0, t.find(s)); })));
+    println("raw", bytes_of(str_raw_slice(t, 5, 7)), bytes_of(str_raw_slice(t, 7, 8)), str_raw_slice(t, 11, 11) == "");
+    println(stopped(attempt(|| { str_raw_slice(t, 7, 12); })), stopped(attempt(|| { str_raw_slice(t, 2, 1); })), stopped(attempt(|| { str_raw_slice(t, -1, 1); })));
 }
 
 fn main() -> Result<(), String> {
@@ -81,8 +113,9 @@ fn main() -> Result<(), String> {
         use_it(odd);
     }
     remove_file(path);
+    cut_latin1();
 
-    // An error has room for 200 bytes of a text, and cuts no character. Of these none ends one.
+    // An error has room for 200 bytes of a text, and cuts no character. These are none.
     for start in ["", "x", "xyz"] {
         let long = format("{}{}", [str_from(start), made("\\200").repeat(250)]);
         let text = &long;

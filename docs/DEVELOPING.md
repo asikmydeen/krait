@@ -348,6 +348,9 @@ Fourier-Motzkin linear prover over the rationals described in
 - `Text`, which `Str` and `OwnedStr` have, is bytes, and so is the message of a `RuntimeError`: what comes from
   outside need not be UTF-8, and has to stay as it is. `telling` puts such a text into a message, `os_text` gives
   it to the system. Only JSON makes it UTF-8 (`from_utf8_lossy`, and `krait_json` in C, which has to do the same).
+  `splits` (`krait_splits` in C) says whether a place is inside a character, where a slice stops. A byte from 128
+  to 191 may also be in none: `continues` only says that it looks like it. `str_raw_slice` cuts anywhere, for `split`
+  and `replace`.
 - `Env` is a flat slot vector with `Cow` keys (names borrowed from the AST when
 possible) plus `pending` write-backs for `&mut` locals.
 - `Interp::run_main()` runs `main` and returns its value (the CLI turns an
@@ -788,7 +791,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   packages, the lock and the cache, publishing, two runs at once, and registries that try to
   get out of their folder.
 - **`tests/text_model.py`**: the methods of `String`, `std::path` and `std::json` against
-  Python, on texts with characters of one to four bytes, and the time for a long text.
+  Python, on texts with characters of one to four bytes, and the time for a long text. The methods
+  also on bytes that are not all UTF-8, and where a slice of those stops.
 - **`tests/data_fuzz.py`**: random functions over trees, and random code with claims about
   them. What is not proved is taken out, the rest has to hold in the interpreter.
 - **`tests/proof_fuzz.py`**: random functions whose proved checks still run in the

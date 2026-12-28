@@ -366,6 +366,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("str_parse_int", "(s: str) -> i64"),
     ("str_positions", "(s: str, bytes: str, from: i64, to: i64) -> Buffer<i64>"),
     ("str_push", "(s: String, part: str) -> String"),
+    ("str_raw_slice", "(s: str, start: i64, end: i64) -> String"),
     ("str_slice", "(s: str, start: i64, end: i64) -> String"),
     ("str_trim", "(s: str) -> String"),
     ("str_upper", "(s: str) -> String"),
@@ -2107,7 +2108,7 @@ impl<'a> FnCtx<'a> {
             "str_from" => return self.string_builtin(name, args, span, &[Type::Str], Type::String),
             "str_push" => return self.string_builtin(name, args, span, &[Type::String, Type::Str], Type::String),
             "str_concat" => return self.string_builtin(name, args, span, &[Type::String, Type::String], Type::String),
-            "str_slice" => return self.string_builtin(name, args, span, &[Type::Str, Type::I64, Type::I64], Type::String),
+            "str_slice" | "str_raw_slice" => return self.string_builtin(name, args, span, &[Type::Str, Type::I64, Type::I64], Type::String),
             "str_upper" | "str_lower" | "str_trim" => {
                 return self.string_builtin(name, args, span, &[Type::Str], Type::String)
             }

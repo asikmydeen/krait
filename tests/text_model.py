@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Compares the text functions of std with Python, on texts with characters of one to
 four bytes: none may stop at the middle of one, and none may take time in proportion
-to the square of the length. text_model.py [RUNS] [SEED]"""
+to the square of the length. Then on bytes that need not be UTF-8, which the program
+gets as arguments: there only `slice` may stop, and only inside a character.
+text_model.py [RUNS] [SEED]"""
 import json
 import random
 import subprocess
@@ -12,19 +14,47 @@ from pathlib import Path
 
 BIN = Path(__file__).resolve().parent.parent / "target/release/krait"
 PARTS = ["é", "日", "🐍", "a", "b", "ab", " ", "\n", "\t", "\r", ",", ",,", "/", ".", "-", '"', "\\", "x1", "0"]
+# Parts of characters, some that only look like one, and letters of Latin-1.
+BYTES = [b"\xa3", b"\xa9", b"\x80", b"\xbf", b"\xa0", b"\xc3", b"\xc9", b"\xe9", b"\xff", b"\xc3\xa9", b"\xc9\xa0", b"\xe2\x82", b"\xe2\x82\xac",
+         b"\xf0\x9f\x90", b"\xf0\x9f\x90\x8d", b"\xc0\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"a", b",", b" ", b"\n", b"\t", b"/", b"."]
 SPACE = " \t\n\r"
 SHOW = """mod std;
 fn show(s: str) { for i in 0..str_len(s) { print(str_byte(s, i)); print(","); } println(); }
 fn show_all(v: &std::vec::Vec<String>) { print(v.len(), ""); for i in 0..v.len() { for k in 0..str_len(v[i]) { print(str_byte(v[i], k)); print(","); } print("|"); } println(); }
 """
+ON_BYTES = SHOW + """use std::task::attempt;
+fn stops(s: str, from: i64, to: i64) -> str {
+    if attempt(|| -> i64 { s.slice(from, to).len() }).is_ok() { "." } else { "x" }
+}
+fn main() {
+    let mut i = 1;
+    while i < arg_count() {
+        let s = arg(i);
+        let t = arg(i + 1);
+        println("#");
+        show_all(&s.split(t));
+        show(s.replace(t, arg(i + 2)));
+        show_all(&s.lines());
+        for line in s.lines() { show(line); }
+        println(s.starts_with(t), s.ends_with(t), s.contains(t), s.find(t), s.valid_up_to());
+        show(s.trim_start()); show(s.trim_end()); show(s.trim());
+        show(std::path::basename(s)); show(std::path::dirname(s)); show(std::path::extension(s));
+        for at in 0..s.len() + 1 { print(stops(s, 0, at)); }
+        println();
+        for at in 0..s.len() + 1 { print(stops(s, at, s.len())); }
+        println();
+        i += 3;
+    }
+}
+"""
 
 
-def shown(s):
-    return "".join(f"{b}," for b in s.encode())
+def shown(s, code="utf-8"):
+    return "".join(f"{b}," for b in s.encode(code))
 
 
-def parts(items):
-    return f"{len(items)} " + "".join(shown(i) + "|" for i in items)
+def parts(items, code="utf-8"):
+    return f"{len(items)} " + "".join(shown(i, code) + "|" for i in items)
 
 
 def lines(s):
@@ -79,6 +109,36 @@ def case(r):
     return out
 
 
+def inside(s):
+    """The places in the middle of a character. A byte that is no part of one counts as its own."""
+    at, found = 0, set()
+    for c in s.decode(errors="surrogateescape"):
+        size = len(c.encode(errors="surrogateescape"))
+        found.update(range(at + 1, at + size))
+        at += size
+    return found
+
+
+def case_of_bytes(r):
+    """Three arguments, and what `ON_BYTES` prints for them."""
+    args = [b"".join(r.choice(BYTES) for _ in range(r.randrange(most))) for most in (9, 3, 3)]
+    # Python does here with characters what Krait does with bytes.
+    s, t, u = (a.decode("latin-1") for a in args)
+    show = lambda x: shown(x, "latin-1")
+    show_all = lambda x: parts(x, "latin-1")
+    try:
+        valid = len(args[0].decode().encode())
+    except UnicodeDecodeError as e:
+        valid = e.start
+    hidden = inside(args[0])
+    stops = "".join("x" if at in hidden else "." for at in range(len(s) + 1))
+    return args, "\n".join([
+        "#", show_all(s.split(t) if t else [s]), show(s.replace(t, u) if t else s), show_all(lines(s)), *map(show, lines(s)),
+        " ".join([*(flag(x) for x in (s.startswith(t), s.endswith(t), t in s)), str(s.find(t)), str(valid)]),
+        *map(show, (s.lstrip(SPACE), s.rstrip(SPACE), s.strip(SPACE), base(s), folder(s), base(s).rsplit(".", 1)[1] if "." in base(s) else "")),
+        stops, stops, ""])
+
+
 def run(path, how, **more):
     return subprocess.run([str(BIN), "run", str(path), *how], capture_output=True, text=True, timeout=120, **more)
 
@@ -102,6 +162,17 @@ def main():
                     bad = next((i for i, w in enumerate(want) if i >= len(got) or got[i] != w), 0)
                     print(f"FAIL (text model) {how or 'native'}: {some[bad][0]}\nwanted {want[bad]!r}\ngot {(got + [''] * len(want))[bad]!r}\n{r.stderr[:400]}")
                     return 1
+        path.write_text(ON_BYTES)
+        of_bytes = [case_of_bytes(random.Random(seed + i)) for i in range(4 * runs)]
+        for first in range(0, len(of_bytes), size):
+            some = of_bytes[first:first + size]
+            for how in ([], ["--interp"]):
+                r = run(path, [*how, "--", *(a for args, _ in some for a in args)])
+                if (r.returncode, r.stdout) != (0, "".join(want for _, want in some)):
+                    got = ["#" + g for g in r.stdout.split("#")[1:]]
+                    args, want = next((c for i, c in enumerate(some) if i >= len(got) or got[i] != c[1]), some[0])
+                    print(f"FAIL (text model) {how or 'native'}: {args}\nwanted {want!r}\ngot {(got + [''] * len(some))[some.index((args, want))]!r}\n{r.stderr[:400]}")
+                    return 1
         # Ten times the text takes ten times as long, not a hundred times.
         path.write_text(SHOW + 'fn main() { let t = stdin_read_all(); let s = t.lines(); println(s.len(), t.split(",").len(), t.replace("e", "é").len()); }')
         for how, few in ([], 40000), (["--interp"], 8000):
@@ -119,7 +190,7 @@ def main():
             if times[1] > 5 and times[1] > 30 * times[0]:
                 print(f"FAIL (text model) {how or 'native'}: {times[0]:.2f} s for {few} lines, {times[1]:.2f} s for ten times as many")
                 return 1
-    print(f"text model: {len(cases)} calls behaved like Python")
+    print(f"text model: {len(cases)} calls and {len(of_bytes)} texts in bytes behaved like Python")
     return 0
 
 

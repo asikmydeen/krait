@@ -162,6 +162,8 @@ impl String {
         return std::result::Maybe::Yes(str_parse_float(self));
     }
 
+    // This and `replace` stop at no text: a `sep` that is no UTF-8 can also be inside a character,
+    // where `str_slice` would stop.
     fn split(&self, sep: str) -> std::vec::Vec<String> {
         let mut out = std::vec::empty();
         let n = str_len(self);
@@ -173,14 +175,14 @@ impl String {
         let mut i = 0;
         while i <= last {
             if str_byte(self, i) == first && is_at(self, sep, i) {
-                out.push(str_slice(self, start, i));
+                out.push(str_raw_slice(self, start, i));
                 i += m;
                 start = i;
             } else {
                 i += 1;
             }
         }
-        out.push(str_slice(self, start, n));
+        out.push(str_raw_slice(self, start, n));
         return out;
     }
 
@@ -194,7 +196,7 @@ impl String {
         let mut i = 0;
         while i <= last {
             if str_byte(self, i) == first && is_at(self, from, i) {
-                str_push(out, str_slice(self, start, i));
+                str_push(out, str_raw_slice(self, start, i));
                 str_push(out, to);
                 i += m;
                 start = i;
@@ -202,7 +204,7 @@ impl String {
                 i += 1;
             }
         }
-        str_push(out, str_slice(self, start, n));
+        str_push(out, str_raw_slice(self, start, n));
         return out;
     }
 
