@@ -324,6 +324,49 @@ def closest():
            errors("mod std;\nuse std::result::*;\nfn main() { }\n").get(2))
 
 
+def counts():
+    """A call with too few or too many arguments is answered with the signature."""
+    cases = [
+        ('println(str_from("abc").slice(1));', "`slice` expects 2 argument(s), found 1; it is `slice(start: i64, end: i64) -> String`"),
+        ('println("abc".slice(1).trim());', "`slice` expects 2 argument(s), found 1; it is `slice(start: i64, end: i64) -> String`"),
+        ('println(str_slice("abc", 1));', "`str_slice` expects 3 argument(s), found 2; it is `str_slice(s: str, start: i64, end: i64) -> String`"),
+        ('println("a,b".split().len());', "`String::split` expects 1 argument(s), found 0; it is `split(sep: str) -> std::vec::Vec<String>`"),
+        (VEC + "println(v.slice(1).len());", "`std::vec::Vec<i64>::slice` expects 2 argument(s), found 1; it is `slice(start: i64, end: i64) -> std::vec::Vec<i64>`"),
+        ("point().moved();", "`Point::moved` expects 1 argument(s), found 0; it is `moved(by: i64) -> Point`"),
+        ("compute_total(1);", "`compute_total` expects 2 argument(s), found 1; it is `compute_total(n: i64, scale: f64) -> i64`"),
+        ('std::path::join("a");', "`std::path::join` expects 2 argument(s), found 1; it is `join(a: str, b: str) -> String`"),
+        ("std::io::Reader::stdin().chunk();",
+         "`std::io::Reader::chunk` expects 1 argument(s), found 0; it is `chunk(most: i64) -> std::result::Result<std::result::Maybe<String>, String>`"),
+    ]
+    together("counts", *zip(*cases), items=ITEMS)
+
+
+def inside():
+    """What is wanted is in a `Maybe` or a `Result`, or comes one after the other."""
+    m = 'let m = std::result::Maybe::Yes(str_from("a")); '
+    taken = "write `if let std::result::Maybe::Yes(x) = m { ... }`"
+    cases = [
+        ("let input = std::io::Reader::stdin(); while let std::result::Maybe::Yes(line) = input.line() { println(line); }",
+         "pattern for enum `std::result::Maybe` used on a value of `std::result::Result<std::result::Maybe<String>, String>`; write `input.line()?`, or `input.line().unwrap()`, for the one in it"),
+        ("match std::result::Maybe::Yes(1) { std::result::Result::Ok(x) => println(x), _ => println(0) }",
+         "pattern for enum `std::result::Result` used on a value of `std::result::Maybe<i64>`"),
+        (m + "println(m.len());", "type `std::result::Maybe<String>` has no method `len`; the `String` in it has: " + taken + ", or `unwrap()`, to take it out"),
+        ('std::io::Reader::open("x").line();',
+         'type `std::result::Result<std::io::Reader, String>` has no method `line`; the `std::io::Reader` in it has: write `if let std::result::Result::Ok(x) = std::io::Reader::open("x") { ... }`, or `unwrap()`, to take it out'),
+        (m + 'println(m == "a");', "cannot compare `std::result::Maybe<String>` with `str`; " + taken + ", and compare `x`, the `String` in it"),
+        (m + "let n = 1; println(n != m);", "cannot compare `i64` with `std::result::Maybe<String>`"),
+        ("for line in std::io::Reader::stdin() { println(line); }",
+         "len expects an array, Vec or str, found `std::io::Reader`; write `while let std::result::Maybe::Yes(line) = input.line()? { ... }`"),
+        ("let mut m = std::map::new(); m.insert(1, 1); for x in m { println(x); }",
+         "len expects an array, Vec or str, found `std::map::Map<i64, i64>`; write `for i in 0..m.len() { ... m.key_at(i) ... m.value_at(i) ... }`"),
+    ]
+    together("inside", *zip(*cases))
+    expect("`?` in `main`", ["`?` on a `Result` leaves the function with it: expected a function that returns a `Result`, found `()`; write `fn main() -> std::result::Result<(), String>`, and `std::result::Result::Ok(())` at its end"],
+           errors("mod std;\nfn main() {\nstd::io::Reader::stdin().line()?; }\n").get(3))
+    expect("`Reader` without its name", ["unresolved path `Reader::stdin`; add `use std::io::Reader;`, and `mod std;` to the file with `main`"],
+           errors("fn main() {\nlet input = Reader::stdin(); }\n").get(2))
+
+
 def places():
     """Uses of one collection that disagree: the message has both places."""
     v = "let mut v = std::vec::empty();"
@@ -630,7 +673,7 @@ def paths():
 
 
 def main():
-    for check in (signatures, other_languages, closest, places, templates, syntax, messages, paths):
+    for check in (signatures, other_languages, closest, counts, inside, places, templates, syntax, messages, paths):
         check()
 
 

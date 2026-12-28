@@ -38,7 +38,7 @@ fn main() {
 ```
 
     len() -> i64                    byte(i: i64) -> u8
-    slice(from: i64, to: i64) -> String    without `to`
+    slice(from: i64, to: i64) -> String    `to` is not in it
     trim() trim_start() trim_end() upper() lower() clone() -> String
     split(by: str) -> Vec<String>   "a,,b" gives 3 parts, "" gives 1
     lines() -> Vec<String>          without the "\n", and nothing after the last
@@ -47,7 +47,7 @@ fn main() {
     replace(from: str, to: str) -> String    all of them
     repeat(n: i64) -> String        pad_left(width: i64, fill: str) -> String
     to_int() -> i64                 to_float() -> f64, or an error
-    try_to_int() -> Maybe<i64>      `-` and digits, no spaces
+    try_to_int() -> Maybe<i64>      `-` and digits, within i64
     try_to_float() -> Maybe<f64>    "-1.5", "2", ".5", "1e-3"
 
     str_new() -> String             str_from(s: str) -> String
@@ -58,6 +58,6 @@ fn main() {
 
 - Lengths and positions count bytes. A `slice` through the middle of a character such as
   `é`, or out of range, stops the program.
-- `s + t` does not exist: `str_push`, `format` or `join`. Appending in a loop is fast.
+- There is no `s + t`: `str_push`, `format` or `join`. Appending in a loop is fast.
 - A letter from its number: `str_slice("abcdefghijklmnopqrstuvwxyz", i, i + 1)`.
 - `format` has no widths: use `pad_left` and `float_to_str`.

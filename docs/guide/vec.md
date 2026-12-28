@@ -44,7 +44,7 @@ For every `T`:
     len() -> i64      is_empty() -> bool      push(x: T)      pop() -> T
     remove(i: i64) -> T       first() -> T    last() -> T     clear()
     try_get(i: i64) -> Maybe<T>               try_pop() -> Maybe<T>
-    slice(from: i64, to: i64) -> Vec<T>       a copy, without `to`
+    slice(from: i64, to: i64) -> Vec<T>       a copy, `to` not in it
     extend(other: &Vec<T>)
 
 Only `Vec<i64>` and `Vec<String>`:

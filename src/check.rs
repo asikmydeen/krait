@@ -906,10 +906,14 @@ impl<'a> FnCtx<'a> {
                 e.span,
                 format!("`?` on a `Maybe` returns its `No`: expected a function that returns a `Maybe`, found `{}`; give the `No` an error with `std::result::ok_or`", self.ret),
             ),
-            _ => self.err(
-                e.span,
-                format!("`?` on a `{}` leaves the function with it: expected a function that returns a `{}`, found `{}`", name, name, self.ret),
-            ),
+            _ => {
+                let main = self.fn_name == "main" && name == "Result" && self.ret == Type::Unit;
+                let hint = if main { "; write `fn main() -> std::result::Result<(), String>`, and `std::result::Result::Ok(())` at its end" } else { "" };
+                self.err(
+                    e.span,
+                    format!("`?` on a `{}` leaves the function with it: expected a function that returns a `{}`, found `{}`{}", name, name, self.ret, hint),
+                )
+            }
         }
         fill(&targs[0], &HashMap::new(), self.registry)
     }
@@ -1222,6 +1226,8 @@ impl<'a> FnCtx<'a> {
                         elem
                     }
                     None if bt == Type::Never => Type::Never,
+                    // `length` has said so, for a loop over it.
+                    None if matches!(&base.kind, ExprKind::Var(n) if n == foreign::LOOP) && self.how_to_visit(&bt, base).is_some() => Type::Never,
                     None => {
                         let (of, at) = (expr_source(base), expr_source(idx));
                         let hint = match &bt {
@@ -1377,7 +1383,8 @@ impl<'a> FnCtx<'a> {
                     // two numbers, or two strings.
                     if matches!(op, BinOp::Eq | BinOp::Ne) {
                         if !lends(&lt, &rt) && !lends(&rt, &lt) {
-                            self.err(e.span, format!("cannot compare `{}` with `{}`", lt, rt));
+                            let hint = self.compare_inside((l, &lt), (r, &rt));
+                            self.err(e.span, format!("cannot compare `{}` with `{}`{}", lt, rt, hint));
                         } else if let (Type::Tuple(_), Type::Tuple(_)) = (&lt, &rt) {
                             // Two numbers compare as they are, tuples of one type.
                             let both = pinned(&join(&lt, &rt));
@@ -2266,10 +2273,7 @@ impl<'a> FnCtx<'a> {
             }
             Some(sig) => {
                 if sig.params.len() != args.len() {
-                    self.err(
-                        span,
-                        format!("`{}` expects {} argument(s), found {}", name, sig.params.len(), args.len()),
-                    );
+                    self.err(span, self.wrong_count_for(name, sig.params.len(), args.len()));
                 }
                 self.call_args(name, &sig.params, &sig.ret, args);
                 sig.ret
@@ -2375,7 +2379,7 @@ impl<'a> FnCtx<'a> {
     fn string_builtin(&mut self, name: &str, args: &[Expr], span: Span, params: &[Type], ret: Type) -> Type {
         self.builtin = Some((params.to_vec(), ret.clone()));
         if args.len() != params.len() {
-            self.err(span, format!("{} expects {} argument(s), found {}", name, params.len(), args.len()));
+            self.err(span, self.wrong_count_for(name, params.len(), args.len()));
         }
         let consumes: &[usize] = match name {
             "str_push" | "join" => &[0],
@@ -2404,6 +2408,7 @@ impl<'a> FnCtx<'a> {
         pat: &Pattern,
         enum_name: &Option<String>,
         variants: &[(String, Vec<Type>)],
+        scrutinee: &Expr,
         scrutinee_ty: &Type,
         covered: &mut Vec<String>,
         seen_literals: &mut Vec<String>,
@@ -2442,9 +2447,15 @@ impl<'a> FnCtx<'a> {
                 // A generic enum's variants are patterns on its
                 // specialization: Maybe::Yes on Maybe<i64>.
                 let en = enum_name.clone().unwrap_or_default();
-                let base_matches = en == *penum || en.starts_with(&format!("{}<", penum));
-                if !en.is_empty() && !base_matches {
-                    self.err(arm_span, format!("pattern for enum `{}` used on a value of `{}`", penum, en));
+                let is_of = |en: &str| en == *penum || en.starts_with(&format!("{}<", penum));
+                if !en.is_empty() && !is_of(&en) {
+                    let of = expr_source(scrutinee);
+                    let inside = self.inside(scrutinee_ty).is_some_and(|(inner, _)| is_of(&inner.to_string()));
+                    let hint = if inside { format!("; write `{}?`, or `{}.unwrap()`, for the one in it", of, of) } else { String::new() };
+                    self.err(arm_span, format!("pattern for enum `{}` used on a value of `{}`{}", penum, en, hint));
+                    // Nothing more can be said about this `match`.
+                    *has_wildcard = true;
+                    return bindings.iter().filter(|b| *b != "_").map(|b| (b.clone(), Type::Never)).collect();
                 }
                 let mut out = Vec::new();
                 match variants.iter().find(|(v, _)| v == variant) {
@@ -2480,6 +2491,7 @@ impl<'a> FnCtx<'a> {
                         alt,
                         enum_name,
                         variants,
+                        scrutinee,
                         scrutinee_ty,
                         covered,
                         seen_literals,
@@ -2599,9 +2611,6 @@ impl<'a> FnCtx<'a> {
                     if name == "str_find" && args.len() == 2 {
                         params.push(Type::I64);
                     }
-                    if args.len() != params.len() {
-                        self.err(span, format!("`{}` expects {} argument(s), found {}", method, params.len(), args.len()));
-                    }
                     for (i, a) in args.iter().enumerate() {
                         let a = params.get(i).map_or(a, |p| self.lent_text(a, p));
                         let t = self.place_expr(a);
@@ -2609,7 +2618,12 @@ impl<'a> FnCtx<'a> {
                             self.unify_arg(&t, p, a.span, &format!("argument {} of `{}`", i + 1, method));
                         }
                     }
-                    self.registry.string_methods.borrow_mut().insert(base as *const Expr as usize, name);
+                    if args.len() == params.len() {
+                        self.registry.string_methods.borrow_mut().insert(base as *const Expr as usize, name);
+                    } else {
+                        // It stays a method, so that the error is the same when others have changed.
+                        self.err(span, self.wrong_count_of(&bt, method, method, params.len(), args.len()));
+                    }
                     return ret;
                 }
                 if let Some(t) = self.generic_method(e, &bt, method, &[], args) {
@@ -2662,10 +2676,7 @@ impl<'a> FnCtx<'a> {
             _ => self.give_receiver(base),
         }
         if sig.params.len() != args.len() + 1 {
-            self.err(
-                span,
-                format!("`{}` expects {} argument(s), found {}", fn_name, sig.params.len() - 1, args.len()),
-            );
+            self.err(span, self.wrong_count_of(&bt, method, &fn_name, sig.params.len() - 1, args.len()));
         }
         // An element of a `Vec` cannot be lent for that long: another handle may lead to it.
         if fn_name == "String::lines" && self.looped == e as *const Expr as usize && (base.path().is_some() || !is_place_expr(base)) {
@@ -3278,6 +3289,7 @@ impl<'a> FnCtx<'a> {
                         &arm.pattern,
                         &enum_name,
                         &variants,
+                        scrutinee,
                         &st,
                         &mut covered,
                         &mut seen_literals,

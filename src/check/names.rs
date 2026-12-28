@@ -111,7 +111,43 @@ impl FnCtx<'_> {
         self.kind(t) == "Map"
     }
 
-    /// How to go through a map or a set.
+    /// What is in a `Maybe`, or in a `Result` without an error, with the pattern that takes it out.
+    pub(super) fn inside(&self, t: &Type) -> Option<(Type, &'static str)> {
+        let Type::App(of, ts) = unnamed(t, self.registry) else { return None };
+        let taken = [("Maybe", "std::result::Maybe::Yes(x)"), ("Result", "std::result::Result::Ok(x)")];
+        let (_, pattern) = taken.into_iter().find(|(name, _)| is_std_enum(&of, name))?;
+        Some((ts.first()?.clone(), pattern))
+    }
+
+    /// The end of the message about `a == b`, where one is in a `Maybe` or a `Result`.
+    pub(super) fn compare_inside(&self, (a, at): (&Expr, &Type), (b, bt): (&Expr, &Type)) -> String {
+        let of = |x: &Expr, t: &Type, other: &Type| {
+            let (inner, pattern) = self.inside(t).filter(|(inner, _)| lends(inner, other) || lends(other, inner))?;
+            Some(format!("; write `if let {} = {} {{ ... }}`, and compare `x`, the `{}` in it", pattern, expr_source(x), inner))
+        };
+        of(a, at, bt).or_else(|| of(b, bt, at)).unwrap_or_default()
+    }
+
+    /// The message about a call of `name` with `found` arguments. `takes` is its signature.
+    fn wrong_count(name: &str, wants: usize, found: usize, takes: Option<String>) -> String {
+        let hint = takes.map_or(String::new(), |takes| format!("; it is `{}`", takes));
+        format!("`{}` expects {} argument(s), found {}{}", name, wants, found, hint)
+    }
+
+    /// That for a function.
+    pub(super) fn wrong_count_for(&self, name: &str, wants: usize, found: usize) -> String {
+        let builtin = || BUILTINS.iter().find(|(n, _)| *n == name).map(|(n, takes)| format!("{}{}", n, takes));
+        let takes = self.decls.get(name).map(|f| signature(last(name), &[], &f.params, &f.ret)).or_else(builtin);
+        Self::wrong_count(name, wants, found, takes)
+    }
+
+    /// That for a method, which messages call `name`.
+    pub(super) fn wrong_count_of(&self, t: &Type, method: &str, name: &str, wants: usize, found: usize) -> String {
+        let takes = self.methods(t).into_iter().find(|(n, _)| n == method).map(|(_, takes)| takes);
+        Self::wrong_count(name, wants, found, takes)
+    }
+
+    /// How to go through a map, a set or what comes in.
     pub(super) fn how_to_visit(&self, t: &Type, value: &Expr) -> Option<String> {
         let m = match &value.kind {
             // What a loop keeps it in.
@@ -227,6 +263,9 @@ impl FnCtx<'_> {
         }
         if matches!(method, "unwrap" | "expect") {
             return format!("; leave out the `{}`: the value is `{}` already", method, t);
+        }
+        if let Some((inner, pattern)) = self.inside(t).filter(|(inner, _)| self.methods(inner).iter().any(|(n, _)| n == method)) {
+            return format!("; the `{}` in it has: write `if let {} = {} {{ ... }}`, or `unwrap()`, to take it out", inner, pattern, expr_source(base));
         }
         // `sort` of a `Vec<f64>`, when only two other kinds have it.
         if let Some((base, _)) = t.to_string().split_once('<') {
