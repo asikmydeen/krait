@@ -1112,8 +1112,11 @@ check() { # name, expected, actual
     if [ "$2" != "$3" ]; then
         echo "FAIL (cached run: $1)"
         diff <(printf '%s\n' "$2") <(printf '%s\n' "$3") | head -10 | sed 's/^/    /'
+        # What a command has said of which `actual` has only the status.
+        [ -s "$TMP/note" ] && tail -n 10 "$TMP/note" | cut -c1-600 | sed 's/^/    | /'
         fail=$((fail + 1))
     fi
+    mv -f "$TMP/note" "$TMP/said" 2>/dev/null
 }
 entries() { find "$KRAIT_CACHE" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' '; }
 if command -v cc >/dev/null 2>&1; then
@@ -1246,7 +1249,7 @@ if command -v python3 >/dev/null 2>&1; then
     check "CommonMark 0.31.2 renderer" 0 "$("$BIN" build examples/commonmark/main.kr -o "$TMP/krait-mark" >"$TMP/note" 2>&1 &&
         python3 -B examples/commonmark/check.py "$TMP/krait-mark" >>"$TMP/note" 2>&1; echo $?)"
     check "nothing left behind by errors" 0 "$(python3 tests/fault_test.py "$BIN" --few --seconds 1 >"$TMP/note" 2>&1; echo $?)"
-    grep -q '^skip' "$TMP/note" && skipped+=("what errors leave behind (a C compiler with AddressSanitizer)")
+    grep -q '^skip' "$TMP/said" && skipped+=("what errors leave behind (a C compiler with AddressSanitizer)")
     check "files, stdin and pipes piece by piece" 0 "$(python3 -B tests/stream_test.py "$BIN" >"$TMP/note" 2>&1; echo $?)"
     check "real programs" 0 "$(python3 tests/real_test.py >"$TMP/note" 2>&1; echo $?)"
     check "C library as in the headers" 0 "$(python3 tests/libc_check.py >"$TMP/note" 2>&1; echo $?)"
