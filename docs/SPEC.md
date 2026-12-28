@@ -633,6 +633,15 @@ the indexes in its target. A call borrows a variable from the moment it reaches
 that argument (a method call, its receiver first), so no later argument may change
 that variable.
 
+In a place inside of a variable, such as `m[i][f()].x`, all indexes come first, from
+left to right. Then the elements are looked up, from the outside in, so `f` also runs
+when there is no `m[i]`. What a call gives is there before its index, and is looked up
+before the next one.
+
+Where several parts of a statement fail, the program stops with the error of the first
+one: `v[8] + v[9]` says that 8 is out of bounds. Native code does the same, whatever the
+C compiler evaluates first.
+
 `if let` and `while let` are desugared by the parser into `match`:
 
 - `if let P = e { A } else { B }` is `match e { P => A, _ => B }` (the

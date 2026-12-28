@@ -421,7 +421,8 @@ because its RSS threshold is invalid under sanitizers).
   (or-patterns, Vec indexing/compound assignment).
 - `if`, `if let`, `match` and blocks as values (`tests/pass/if_values.kr`), with
   `return`/`break`/`continue` in branches; native code evaluates operands and
-  arguments in the interpreter's order (`tests/pass/evaluation_order.kr`).
+  arguments in the interpreter's order (`tests/pass/evaluation_order.kr`), and of
+  several errors in a statement the first one counts (`tests/pass/first_error.kr`).
 - `?` on `Result` and `Maybe` (`tests/pass/try_operator.kr`), expanded into a
   `match` value by monomorphization; `std::result::ok_or` and `map_err`.
 - `skills/krait`, an Agent Skill whose examples are compiled by

@@ -1243,6 +1243,7 @@ impl<'a> Walk<'_, '_, 'a> {
             if !self.waits.at(place) || root_name(place).is_none() {
                 return self.with(|it| it.freeze(place, all, env));
             }
+            let all = all || order_shows(place);
             match &place.kind {
                 ExprKind::Field(base, _) => self.freeze(base, all, env).await,
                 ExprKind::Index(base, idx) => {

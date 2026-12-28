@@ -354,7 +354,8 @@ the body, and `leave()`, which checks `ensures` when `check_contracts` is on and
 - `eval()` / `exec_block()` / `exec_stmt()` walk the tree. What is left of an expression once
 its parts are evaluated is a function of its own (`binary`, `element`, `part`, `builtin`),
 because `tasks.rs` needs it as well.
-- `freeze()` evaluates the indexes in a place ahead of the place, once and from left to right.
+- `freeze()` evaluates the indexes in a place ahead of the place, once and from left to right. For a read it
+  only does that where the order shows (`order_shows`), because it is slower.
 - `assign()` writes variables, struct fields, tuple fields, array elements, and
 `Ref` cells; `lvalue()` / `path_steps()` / `apply_steps()` handle nested places;
 `flush_pending_for()` makes `&mut` write-backs visible as soon as the referent is
@@ -555,9 +556,14 @@ evaluated) - that operand becomes a statement expression with its own frame.
 A value waiting for the expression that takes it is `pending`: dropped only when
 a later part of the statement leaves (`return` inside an `if` value).
    **Order.** C does not order operands or arguments, and hoisted temporaries
-   run first. `order()` finds parts whose order could show (`acts`, `still`) and
-   `expr()` puts the earlier ones into temporaries. A new expression with several
-   parts must go through `order_parts`.
+   run first. `order()` finds parts whose order could show: one of them `acts` and
+   another one is not `still`, or two of them `may_stop` with an error. `expr()`
+   puts the earlier ones into temporaries. If nothing acts, a place that is lent or
+   that owns something can stay where it is, and only its indexes are looked at in
+   time (`settle`, `look`): `inside` has the C of those, which are not looked at
+   again. A new expression with several parts must go through `order_parts`, and
+   one with a check inside of an argument, such as how far to shift, has to say so
+   (`own`).
 4. **Purity is conservative by default.** A call to a name that is neither a
    known Krait function nor listed in `is_pure_builtin` is an effect: it blocks
 parallelization and memoization. New effectful builtins go in
@@ -795,7 +801,11 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   `stdin_read_all` from a file, from stdin and from a slow pipe, against a model in Python. Then what goes on
   while a program waits for input, and who gets which line when several tasks or threads read. At last the
   date tool of `benchmarks/packages` with a small and a large log: the same output as with the whole file in
-  memory, in the same time, and in no more memory for the large one.
+  memory, in no more memory for the large one, and not much slower.
+- **`tests/order_fuzz.py`**: random statements in which several parts fail, each in a way of its own, or
+  print something. Both backends have to stop with the same error at the same place, one statement for each
+  run of a program and all of them inside of `attempt`. On a Mac it finds less than on Linux with x86-64,
+  where GCC begins with the last argument of a call.
 - **`tests/u64_model.py`**: random arithmetic of `u64` with every kind of integer, against
   Python's exact numbers: the same values and the same traps from both backends, and no
   proof about a check that fails.

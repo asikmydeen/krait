@@ -98,6 +98,18 @@ impl Temporary {
     }
 }
 
+/// An index on the way to a place, see `CGen::look`.
+struct Step<'a> {
+    at: &'a Expr,
+    idx: &'a Expr,
+    /// Nobody has proved that it is inside.
+    open: bool,
+    /// It shows when the index is computed.
+    shows: bool,
+    /// C could look at it before it looks at those on the way there.
+    apart: bool,
+}
+
 /// Temporaries hoisted out of one statement.
 #[derive(Default, Clone)]
 struct HoistFrame {
@@ -340,6 +352,11 @@ pub struct CGen<'a> {
     /// Expressions (by address) to compute into a temporary right where they
     /// come up, because C would not keep them in order. See `order`.
     spill: HashSet<usize>,
+    /// Places (by address) whose indexes are looked at right where they come up. What is there
+    /// can be read later. See `settle`.
+    settled: HashSet<usize>,
+    /// The C of indexes that are inside for sure by now, by address of the `Index`. See `look`.
+    inside: HashMap<usize, String>,
     /// What the call being lowered does once it returns: copy `&mut dyn`
     /// arguments back to where they came from.
     copy_back: Vec<String>,
@@ -515,6 +532,8 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         hoist_stack: Vec::new(),
         hoist_enabled: true,
         spill: HashSet::new(),
+        settled: HashSet::new(),
+        inside: HashMap::new(),
         copy_back: Vec::new(),
         lent_copies: HashSet::new(),
         fixed: HashMap::new(),
@@ -3390,7 +3409,8 @@ impl<'a> CGen<'a> {
                                 if *want_mut {
                                     // Copy the (possibly mutated) union member back into the
                                     // place when the scope ends, before the temporary is dropped.
-                                    let place_code = self.lvalue(place)?;
+                                    // The indexes are looked at then: see `store_back`.
+                                    let place_code = self.place_code(place)?;
                                     self.unfix_indexes(place);
                                     let zero = self.zero_value(&place_ty);
                                     let mut fin = String::new();
@@ -3432,7 +3452,7 @@ impl<'a> CGen<'a> {
                 }
             }
             StmtKind::Assign { target, value } => {
-                self.order(&[value, target]);
+                self.order(&[value, target], None);
                 let tt = self.type_of(target);
                 if let Some(part) = self.appended(target, value) {
                     self.order_parts(value);
@@ -3776,6 +3796,108 @@ impl<'a> CGen<'a> {
     }
 
     fn lvalue(&mut self, e: &'a Expr) -> Result<String, String> {
+        let known = self.look(e)?;
+        let code = self.place_code(e);
+        for key in known {
+            self.inside.remove(&key);
+            self.fixed.remove(&key);
+        }
+        code
+    }
+
+    /// Before the place `e` is read, written or lent: computes and looks at the indexes in it that
+    /// C would not keep in order, and gives the addresses that `place_code` knows about then. In a
+    /// variable all indexes come first, from left to right, and then the first look at one of them.
+    /// In what a call gives, one comes after the other.
+    fn look(&mut self, e: &'a Expr) -> Result<Vec<usize>, String> {
+        let (mut steps, mut root) = (Vec::new(), e);
+        while let ExprKind::Index(base, _) | ExprKind::Field(base, _) = &root.kind {
+            if let ExprKind::Index(_, idx) = &root.kind {
+                steps.push(Step { at: root, idx, open: !self.checked.proved_bounds.contains(&(root as *const Expr as usize)), shows: false, apart: false });
+            }
+            root = base;
+        }
+        let settled = self.settled.contains(&(e as *const Expr as usize));
+        if steps.is_empty() || steps.len() == 1 && !settled || !self.hoist_enabled || self.hoist_stack.is_empty() {
+            return Ok(Vec::new());
+        }
+        steps.reverse();
+        for s in &mut steps {
+            s.shows = self.may_stop(s.idx) || self.acts(s.idx);
+            s.apart = s.open && (matches!(&s.at.kind, ExprKind::Index(base, _) if matches!(self.type_of(base), Type::Array(..))) || self.type_of(s.idx) == Type::U64);
+        }
+        self.order(&steps.iter().map(|s| s.idx).collect::<Vec<_>>(), None);
+        for (i, s) in steps.iter().enumerate() {
+            if s.shows && steps.iter().enumerate().any(|(j, other)| other.open && i != j) {
+                self.keep(s.idx);
+            }
+        }
+        // The looks before this step come now.
+        let named = matches!(root.kind, ExprKind::Var(_));
+        let now = if settled { steps.len() } else { steps.iter().rposition(|s| s.apart || !named && s.shows).unwrap_or(0) };
+        if !steps[..now].iter().any(|s| s.open) {
+            return Ok(Vec::new());
+        }
+        let mut known = Vec::new();
+        if named {
+            for s in &steps {
+                known.extend(self.fix_index(s.idx)?);
+            }
+        } else {
+            let value = self.place_code(root)?;
+            self.fixed.insert(root as *const Expr as usize, value);
+            known.push(root as *const Expr as usize);
+        }
+        for (i, s) in steps.iter().enumerate() {
+            known.extend(self.fix_index(s.idx)?);
+            if s.open && i < now {
+                let code = self.look_code(s.at)?;
+                let name = self.hoist_named(&Type::I64, code)?;
+                self.inside.insert(s.at as *const Expr as usize, name);
+                known.push(s.at as *const Expr as usize);
+            }
+        }
+        Ok(known)
+    }
+
+    /// Computes an index now, because the place that it is in is written down more than once.
+    fn fix_index(&mut self, idx: &'a Expr) -> Result<Option<usize>, String> {
+        let key = idx as *const Expr as usize;
+        if self.fixed.contains_key(&key) {
+            return Ok(None);
+        }
+        if !matches!(idx.kind, ExprKind::Int(_) | ExprKind::Var(_)) {
+            self.keep(idx);
+        }
+        let code = self.expr(idx, Some(&Type::I64))?;
+        self.fixed.insert(key, code);
+        Ok(Some(key))
+    }
+
+    /// C for the index of `e`, an `Index`, that stops the program when it is outside.
+    fn look_code(&mut self, e: &'a Expr) -> Result<String, String> {
+        let ExprKind::Index(base, idx) = &e.kind else { return Err("internal: no index to look at".to_string()) };
+        let bt = self.type_of(base);
+        let i = self.index_code(idx, e.span)?;
+        let place = format!("\"{}\", {}", self.cur_fn, e.span.code());
+        if let Type::Array(_, n) = bt {
+            return Ok(format!("krait_idx((int64_t)({i}), {n}, {place})"));
+        }
+        let helper = self.vec_helper(&bt, e.span)?;
+        let base = self.place_code(base)?;
+        Ok(format!("krait_in{helper}(&({base}), (int64_t)({i}), {place})"))
+    }
+
+    /// C for the number in `idx`.
+    fn index_code(&mut self, idx: &'a Expr, span: Span) -> Result<String, String> {
+        let code = self.expr(idx, Some(&Type::I64))?;
+        if self.type_of(idx) != Type::U64 {
+            return Ok(code);
+        }
+        Ok(format!("krait_index_u({}, \"{}\", {})", code, self.cur_fn, span.code()))
+    }
+
+    fn place_code(&mut self, e: &'a Expr) -> Result<String, String> {
         match &e.kind {
             ExprKind::Var(n) => match self.local_ty(n) {
                 Some(Type::Ref(..)) => Ok(format!("(*v_{})", n)),
@@ -3805,28 +3927,22 @@ impl<'a> CGen<'a> {
             },
             ExprKind::Index(base, idx) => {
                 let bt = self.type_of(base);
-                let n = match &bt {
-                    Type::Array(_, n) => *n,
-                    // The slot in the storage of a `Vec`.
-                    _ if self.indexable_elem_of(&bt).is_some() => {
-                        self.order(&place_indexes(e));
-                        return self.vec_slot(base, idx, e.span);
-                    }
-                    _ => return Err(format!("indexing non-array at line {}", e.span.line)),
-                };
-                self.order(&place_indexes(e));
-                let base_code = self.lvalue(base)?;
-                let mut it = self.expr(idx, Some(&Type::I64))?;
+                let array = matches!(bt, Type::Array(..));
+                if !array && self.indexable_elem_of(&bt).is_none() {
+                    return Err(format!("indexing non-array at line {}", e.span.line));
+                }
+                if let Some(i) = self.inside.get(&(e as *const Expr as usize)).cloned() {
+                    return Ok(format!("({}){}.data[{}]", self.place_code(base)?, if array { "" } else { ".v_buf" }, i));
+                }
+                if !array {
+                    return self.vec_slot(base, idx, e.span);
+                }
+                let base_code = self.place_code(base)?;
                 if self.checked.proved_bounds.contains(&(e as *const Expr as usize)) {
+                    let it = self.expr(idx, Some(&Type::I64))?;
                     return Ok(self.elided(e as *const Expr as usize, "bounds", format!("({}).data[(int64_t)({})]", base_code, it)));
                 }
-                if self.type_of(idx) == Type::U64 {
-                    it = format!("krait_index_u({}, \"{}\", {})", it, self.cur_fn, e.span.code());
-                }
-                Ok(format!(
-                    "({}).data[krait_idx((int64_t)({}), {}, \"{}\", {})]",
-                    base_code, it, n, self.cur_fn, e.span.code()
-                ))
+                Ok(format!("({}).data[{}]", base_code, self.look_code(e)?))
             }
             ExprKind::Field(base, field) => {
                 let bt = self.type_of(base);
@@ -3842,7 +3958,7 @@ impl<'a> CGen<'a> {
                         .unwrap_or(false),
                     _ => false,
                 };
-                let base_code = self.lvalue(base)?;
+                let base_code = self.place_code(base)?;
                 let place = match bt {
                     Type::Tuple(_) => format!("({}).f{}", base_code, field),
                     Type::Named(n) if self.extern_structs.contains(&n) => {
@@ -3858,6 +3974,9 @@ impl<'a> CGen<'a> {
             }
             // `f().x`: the value needs somewhere to be.
             _ if self.hoist_enabled && !self.hoist_stack.is_empty() => {
+                if let Some(name) = self.fixed.get(&(e as *const Expr as usize)) {
+                    return Ok(name.clone());
+                }
                 let t = self.type_of(e);
                 let code = self.expr_now(e, Some(&t))?;
                 self.hoist_named(&t, code)
@@ -4014,30 +4133,55 @@ impl<'a> CGen<'a> {
     /// The parts of an expression or statement are evaluated left to right, but
     /// C picks its own order for operands and arguments, and temporaries of a
     /// later part come before all of an earlier one. Where that could show,
-    /// the earlier part goes into a temporary of its own.
-    fn order(&mut self, parts: &[&Expr]) {
+    /// the earlier part goes into a temporary of its own. It shows when one of them
+    /// acts, and when two may stop with an error, because the first error counts.
+    /// `own` is the part in whose C the operation itself looks at something, which
+    /// comes after all parts.
+    fn order(&mut self, parts: &[&Expr], own: Option<usize>) {
         if parts.len() < 2 || !self.hoist_enabled || self.hoist_stack.is_empty() {
             return;
         }
         let acts: Vec<bool> = parts.iter().map(|e| self.acts(e)).collect();
-        if !acts.contains(&true) {
+        let stops: Vec<bool> = parts.iter().map(|e| self.may_stop(e)).collect();
+        let act = acts.contains(&true);
+        if !act && stops.iter().filter(|s| **s).count() + (own.is_some() as usize) < 2 {
             return;
         }
         let writes: Vec<Vec<String>> = parts
             .iter()
             .map(|e| {
                 let mut w = Vec::new();
-                self.checked.writes(e, &mut w);
+                if act {
+                    self.checked.writes(e, &mut w);
+                }
                 w
             })
             .collect();
         for i in 0..parts.len() {
-            let clash = (i + 1..parts.len()).any(|j| {
-                (acts[j] && !self.still(parts[i], &writes[j])) || (acts[i] && !self.still(parts[j], &writes[i]))
-            });
+            let last = own.is_some_and(|at| at != i);
+            let clash = acts[i] && last
+                || act && (i + 1..parts.len()).any(|j| {
+                    (acts[j] && !self.still(parts[i], &writes[j])) || (acts[i] && !self.still(parts[j], &writes[i]))
+                });
             if clash {
                 self.keep(parts[i]);
+            } else if stops[i] && (last || stops[i + 1..].contains(&true)) {
+                self.settle(parts[i]);
             }
+        }
+    }
+
+    /// Marks an expression whose errors have to come when it comes up, while nothing acts before it
+    /// is needed. What is in a place can stay there then: only the indexes are looked at.
+    fn settle(&mut self, e: &Expr) {
+        let place = if let ExprKind::Borrow(x, _) = &e.kind { x } else { e };
+        let t = self.type_of(e);
+        if !matches!(place.kind, ExprKind::Index(..) | ExprKind::Field(..)) || root_var(place).is_none() {
+            self.keep(e);
+        } else if t.is_integer() || t.is_float() || t == Type::Bool {
+            self.spill.insert(e as *const Expr as usize);
+        } else {
+            self.settled.insert(place as *const Expr as usize);
         }
     }
 
@@ -4046,7 +4190,11 @@ impl<'a> CGen<'a> {
     fn keep(&mut self, e: &Expr) {
         self.spill.insert(e as *const Expr as usize);
         match &e.kind {
-            ExprKind::Borrow(x, _) => self.keep(x),
+            ExprKind::Borrow(x, _) => {
+                self.keep(x);
+                // Nothing can change its size while it is lent.
+                self.settled.insert(&**x as *const Expr as usize);
+            }
             ExprKind::Index(..) | ExprKind::Field(..) => {
                 for i in place_indexes(e) {
                     if !matches!(i.kind, ExprKind::Int(_)) {
@@ -4065,9 +4213,12 @@ impl<'a> CGen<'a> {
             return;
         }
         if parts.iter().skip(1).any(|e| !self.still(e, &[])) {
+            let act = parts.iter().any(|e| self.acts(e));
             for e in parts {
-                if !self.still(e, &[]) {
+                if act && !self.still(e, &[]) {
                     self.keep(e);
+                } else if self.may_stop(e) {
+                    self.settle(e);
                 }
             }
         }
@@ -4151,7 +4302,7 @@ impl<'a> CGen<'a> {
         let last = if checked { parts.len() } else { stops.iter().rposition(|s| *s).unwrap_or(0) };
         for (i, part) in parts.iter().enumerate() {
             if stops[i] {
-                self.keep(part);
+                self.settle(part);
             }
             if i < last {
                 self.held.insert(*part as *const Expr as usize);
@@ -4180,12 +4331,26 @@ impl<'a> CGen<'a> {
             ExprKind::Binary(BinOp::And | BinOp::Or, ..) => {}
             // Its message comes after it, if at all.
             ExprKind::Call(name, _) if name == "assert" => {}
-            // The place is read last.
-            ExprKind::Index(base, _) if root_var(base).is_some() => self.order(&place_indexes(e)),
+            // See `look`.
+            ExprKind::Index(..) => {}
+            // How far to shift is looked at where it stands.
+            ExprKind::Binary(BinOp::Shl | BinOp::Shr, l, r) => {
+                let open = !self.checked.proved_arith.contains(&(e as *const Expr as usize));
+                self.order(&[l, r], open.then_some(1));
+            }
+            // What is computed here are the operands: see `unsigned`.
+            ExprKind::Check(inner, Type::U64) if matches!(inner.kind, ExprKind::Binary(..)) => self.order_parts(inner),
             ExprKind::Call(name, args) => {
                 let parts: Vec<&Expr> = args.iter().collect();
                 self.hold(e, &parts);
-                self.order(&parts);
+                // The length of a new buffer, and how many decimals there are.
+                let own = match name.as_str() {
+                    "buffer_filled" if self.checks_length(e) => Some(0),
+                    "buffer_grow" => Some(1),
+                    "float_to_str" if args.len() > 1 => Some(1),
+                    _ => None,
+                };
+                self.order(&parts, own.filter(|_| !self.checked.fns.contains_key(name)));
                 if matches!(name.as_str(), "print" | "println") {
                     self.keep_all(&parts);
                 }
@@ -4195,7 +4360,7 @@ impl<'a> CGen<'a> {
                 if matches!(kind, ExprKind::StructLit(..) | ExprKind::TupleLit(_) | ExprKind::ArrayLit(_) | ExprKind::MethodCall(..) | ExprKind::CallValue(..)) {
                     self.hold(e, &parts);
                 }
-                self.order(&parts);
+                self.order(&parts, None);
             }
         }
     }
@@ -4472,11 +4637,11 @@ impl<'a> CGen<'a> {
             ExprKind::GenericCall(name, _, _) | ExprKind::GenericMethod(_, name, _, _) => {
                 return Err(format!("generic call `{}` reached codegen unexpanded (line {})", name, e.span.line))
             }
-            ExprKind::Index(base, idx) => {
+            ExprKind::Index(base, _) => {
                 let bt = self.type_of(base);
                 if !matches!(bt, Type::Array(..)) {
                     if let Some(elem) = self.indexable_elem_of(&bt) {
-                        let slot = self.vec_slot(base, idx, e.span)?;
+                        let slot = self.lvalue(e)?;
                         return Ok(match self.clone_fn(&elem)? {
                             Some(clone) => format!("{}({})", clone, slot),
                             None if packed(&elem).is_some() => format!("((int64_t){})", slot),
@@ -4862,7 +5027,7 @@ impl<'a> CGen<'a> {
             "len" => {
                 let at = self.type_of(&args[0]);
                 match &at {
-                    Type::Array(_, n) if self.acts(&args[0]) => {
+                    Type::Array(_, n) if self.acts(&args[0]) || self.may_stop(&args[0]) => {
                         let c = self.borrowed_expr(&args[0], Some(&at))?;
                         Ok(format!("((void)({}), INT64_C({}))", c, n))
                     }
@@ -5317,30 +5482,33 @@ impl<'a> CGen<'a> {
         }
     }
 
-    /// Per-element-type heap buffer helpers, emitted once.
+    /// The end of the names of the functions that look at an index of a `bt`, a `Vec`. `krait_at`
+    /// gives the element, and `krait_in` the index.
+    fn vec_helper(&mut self, bt: &Type, span: Span) -> Result<String, String> {
+        let elem = self.indexable_elem_of(bt).ok_or_else(|| format!("cannot index `{}` (line {})", bt, span.line))?;
+        let (vc, ec) = (self.reg.ctype(bt), self.reg.stored_ctype(&elem));
+        let helper = format!("_{}", mangle(&bt.to_string()));
+        if self.emitted_call_helpers.insert(format!("krait_at{helper}")) {
+            let has_len = matches!(&bt, Type::Named(n) if self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(f, t)| f == "len" && t.is_integer())));
+            let len = if has_len { "v->v_len < v->v_buf.len ? v->v_len : v->v_buf.len" } else { "v->v_buf.len" };
+            let _ = writeln!(self.closures, "static inline int64_t krait_in{helper}(const {vc}* v, int64_t i, const char* fn, int line) {{");
+            let _ = writeln!(self.closures, "    int64_t n = {len};");
+            self.closures.push_str("    if (!krait_in(i, n)) krait_outside(\"index %lld out of bounds for Vec of length %lld\", i, n, fn, line);\n    return i;\n}\n");
+            let _ = writeln!(self.closures, "static inline {ec}* krait_at{helper}(const {vc}* v, int64_t i, const char* fn, int line) {{ return &v->v_buf.data[krait_in{helper}(v, i, fn, line)]; }}");
+        }
+        Ok(helper)
+    }
+
     /// The element `base[idx]` of a `Vec`, as a C place. Only the elements up to
     /// its length exist; the rest of the buffer holds fillers.
     fn vec_slot(&mut self, base: &'a Expr, idx: &'a Expr, span: Span) -> Result<String, String> {
-        let bt = self.type_of(base);
-        let elem = self.indexable_elem_of(&bt).ok_or_else(|| format!("cannot index `{}` (line {})", bt, span.line))?;
-        let (vc, ec) = (self.reg.ctype(&bt), self.reg.stored_ctype(&elem));
-        let helper = format!("krait_at_{}", mangle(&bt.to_string()));
-        if self.emitted_call_helpers.insert(helper.clone()) {
-            let has_len = matches!(&bt, Type::Named(n) if self.checked.structs.get(n).is_some_and(|fs| fs.iter().any(|(f, t)| f == "len" && t.is_integer())));
-            let len = if has_len { "v->v_len < v->v_buf.len ? v->v_len : v->v_buf.len" } else { "v->v_buf.len" };
-            let _ = writeln!(self.closures, "static inline {ec}* {helper}(const {vc}* v, int64_t i, const char* fn, int line) {{");
-            let _ = writeln!(self.closures, "    int64_t n = {len};");
-            self.closures.push_str("    if (!krait_in(i, n)) krait_outside(\"index %lld out of bounds for Vec of length %lld\", i, n, fn, line);\n");
-            self.closures.push_str("    return &v->v_buf.data[i];\n}\n");
-        }
-        let base_code = self.lvalue(base)?;
-        let mut it = self.expr(idx, Some(&Type::I64))?;
-        if self.type_of(idx) == Type::U64 {
-            it = format!("krait_index_u({}, \"{}\", {})", it, self.cur_fn, span.code());
-        }
-        Ok(format!("(*{}(&({}), (int64_t)({}), \"{}\", {}))", helper, base_code, it, self.cur_fn, span.code()))
+        let helper = self.vec_helper(&self.type_of(base), span)?;
+        let base_code = self.place_code(base)?;
+        let it = self.index_code(idx, span)?;
+        Ok(format!("(*krait_at{}(&({}), (int64_t)({}), \"{}\", {}))", helper, base_code, it, self.cur_fn, span.code()))
     }
 
+    /// Per-element-type heap buffer helpers, emitted once.
     fn buffer_helpers(&mut self, elem: &Type) -> String {
         let m = mangle(&elem.to_string());
         if !self.emitted_buffer_helpers.insert(m.clone()) {
@@ -5725,9 +5893,13 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
     /// The address of a place, for the duration of a call.
     fn lend(&mut self, place: &'a Expr, mutable: bool) -> Result<String, String> {
         if !self.lent_copies.contains(&(place as *const Expr as usize)) {
+            if self.spilled(place) {
+                // Nothing can change its size while it is lent, whatever the other parts do.
+                self.settled.insert(place as *const Expr as usize);
+            }
             let code = format!("(&{})", self.lvalue(place)?);
-            if self.unwinds && self.spilled(place) && self.may_stop(place) {
-                // Its index is looked at before anything is on its way: see `hold`.
+            if self.spilled(place) && root_var(place).is_none() && self.may_stop(place) {
+                // A part of what a call gives, which stays where it is until the statement ends.
                 return self.hoist_named(&Type::Ref(Box::new(self.type_of(place)), mutable), code);
             }
             return Ok(code);
@@ -5766,9 +5938,9 @@ let closure_code = self.borrowed_expr(a, Some(&ft))?;
     }
 
     /// After the call, moves the value in the C variable `from` to `place`,
-    /// whose indexes were fixed.
+    /// whose indexes were fixed. They are looked at again: `look` would do that before the call.
     fn store_back(&mut self, place: &'a Expr, t: &Type, from: &str) -> Result<(), String> {
-        let to = self.lvalue(place)?;
+        let to = self.place_code(place)?;
         self.unfix_indexes(place);
         let code = match self.drop_fn(t)? {
             Some(drop) => {

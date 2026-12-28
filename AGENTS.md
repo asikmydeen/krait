@@ -79,6 +79,7 @@ Program + Checked
 6. **C does not order operands.** An expression with several parts goes through `order_parts`.
    Never hoist a temporary out of the right side of `&&` or `||`. Nor does it order the arguments
    of a call: in `f(g(&x), x)`, GCC on x86-64 reads `x` first, and the compilers on a Mac do not.
+   It also shows when two parts only fail: the first error counts.
 7. **Every owning variable in C holds one reference.** `owned_expr` gives a value away,
    `borrowed_expr` reads it, and every way out of a scope emits its drops (`emit_scope_end`,
    `emit_all_drops`, `emit_loop_exit_drops`). Only what `main` has at its end stays, if it is
@@ -317,7 +318,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `check.rs` | cases in `fail` and `pass`; `tests/state_fuzz.py`, `tests/literal_fuzz.py` |
 | `range.rs`, `evidence.rs` | `cargo test --release`; `tests/prove_fuzz.py`, `tests/assign_fuzz.py`, `tests/assert_fuzz.py $K` |
 | `proof.rs`, `logic.rs` | the same, and `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `formal/check.py`, `formal/test_guards.py` |
-| `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/state_fuzz.py`, `tests/literal_fuzz.py`, `tests/tree_model.py`, `tests/u64_model.py`, `tests/f32_model.py`, `tests/float_model.py`; `tests/sanitize_check.sh` (1 min) |
+| `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/order_fuzz.py $K`, `tests/state_fuzz.py`, `tests/literal_fuzz.py`, `tests/tree_model.py`, `tests/u64_model.py`, `tests/f32_model.py`, `tests/float_model.py`; `tests/sanitize_check.sh` (1 min) |
 | ownership, `std/`, `runtime/blocks.c` | `tests/vec_model.py`, `tests/map_model.py`, `tests/text_model.py`; `tests/fault_test.py $K` (3 min, with `--few` 15 s); `tests/leak_check.sh` (macOS, 2.5 min) |
 | `runtime/floats.c`, `runtime/positions.c` | `tests/float_model.py --runs 100000`; `tests/pass/text_positions.kr` |
 | `runtime/files.c`, and `read_part` in `interp.rs`, which does the same | `tests/pass/file_parts.kr` |

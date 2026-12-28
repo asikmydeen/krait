@@ -1,0 +1,10 @@
+// Both operands fail. The program stops with the error of the left one, also where the C compiler
+// begins with the right one, as GCC does on x86-64.
+fn at(v: [i64; 3], i: i64) -> i64 {
+    v[i]
+}
+
+fn main() {
+    let n = arg_count();
+    println(at([1, 2, 3], n + 2) + at([1, 2, 3], n + 3));
+}

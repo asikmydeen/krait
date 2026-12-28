@@ -28,6 +28,10 @@ statement or iteration.
 
 Evaluation is strict, left to right, and short-circuiting for `&&` and `||`. The fields of a struct
 literal are evaluated as they are written, not as they are declared.
+An operation has checks of its own, such as that a sum fits, after all of its parts, so the first part that
+fails gives the error. In `x[a].f[b]`, where `x` is a variable, `a` and `b` are the parts, and the lookups of
+`a` and then of `b` come after both. Where a call or another expression gives the value, `e[a][b]` is an
+operation on `e[a]`.
 `assert(c, m)` evaluates `m` only when `c` is false, for the error that follows.
 Statements execute in order inside blocks with lexical scope. `return`
 transfers control to the caller with the returned value (or unit). `if` and

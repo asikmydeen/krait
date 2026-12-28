@@ -1507,16 +1507,20 @@ impl<'a> Interp<'a> {
 
     /// Evaluates the indexes inside the place of a variable now, left to right, and once: the
     /// place is read, and maybe written, later. Without `all`, only indexes
-    /// that run code. The caller truncates `frozen` when done. A part of what a call gives is
-    /// no place: what comes first there is the call.
+    /// that run code, unless the order of all of them shows. The caller truncates `frozen` when
+    /// done. A part of what a call gives is no place: what comes first there is the call.
     fn freeze(&mut self, place: &'a Expr, all: bool, env: &mut Env<'a>) -> Result<(), RuntimeError> {
         if root_name(place).is_none() {
             return Ok(());
         }
+        self.freeze_each(place, all || order_shows(place), env)
+    }
+
+    fn freeze_each(&mut self, place: &'a Expr, all: bool, env: &mut Env<'a>) -> Result<(), RuntimeError> {
         match &place.kind {
-            ExprKind::Field(base, _) => self.freeze(base, all, env),
+            ExprKind::Field(base, _) => self.freeze_each(base, all, env),
             ExprKind::Index(base, idx) => {
-                self.freeze(base, all, env)?;
+                self.freeze_each(base, all, env)?;
                 if self.freezes(idx, all) {
                     let v = self.eval(idx, env)?;
                     self.own.frozen.push((address(&**idx), v));
@@ -1533,8 +1537,8 @@ impl<'a> Interp<'a> {
         !matches!(idx.kind, ExprKind::Int(_)) && (all || crate::range::contains_call(idx)) && !self.own.frozen.iter().any(|(k, _)| *k == key)
     }
 
-    /// Before a part of something that `base` leads to is read: when more than one index on the
-    /// way runs code, the first one comes first. Gives how many were frozen before.
+    /// Before a part of something that `base` leads to is read: the first index on the way comes
+    /// first. Gives how many were frozen before.
     #[inline]
     fn in_order(&mut self, e: &'a Expr, base: &Expr, env: &mut Env<'a>) -> Result<usize, RuntimeError> {
         let frozen = self.own.frozen.len();
@@ -1553,8 +1557,8 @@ impl<'a> Interp<'a> {
             }
             ExprKind::Index(base, idx) => {
                 let idx_val = self.index_value(idx, env)?;
-                let i = self.index_int(&idx_val, idx, e)?;
                 let base_val = self.lvalue(base, env)?;
+                let i = self.index_int(&idx_val, idx, e)?;
                 match base_val {
                     Value::Array(items) => {
                         let len = items.len();
@@ -1769,9 +1773,16 @@ impl<'a> Interp<'a> {
                     self.own.frozen.truncate(frozen);
                     return Ok(v);
                 }
-                let computed = if self.is_place(base, env) { None } else { Some(self.eval(base, env)?) };
-                let i = self.index_value(idx, env)?;
-                let i = self.index_int(&i, idx, e)?;
+                // Inside of a variable all indexes come before the first look at one of them. What
+                // a call gives is there before its index.
+                let place = self.is_place(base, env);
+                let (computed, i) = if place || root_name(base).is_some() {
+                    let i = self.index_value(idx, env)?;
+                    (if place { None } else { Some(self.eval(base, env)?) }, i)
+                } else {
+                    let b = self.eval(base, env)?;
+                    (Some(b), self.index_value(idx, env)?)
+                };
                 // Fast path: `arr[i]` where `arr` is a plain local array.
                 // Avoids the root_is_ref + lvalue lookups of the general path.
                 if let ExprKind::Var(name) = &base.kind {
@@ -1779,6 +1790,7 @@ impl<'a> Interp<'a> {
                         self.flush_pending_for(name, env)?;
                     }
                     if let Some(Value::Array(items)) = env.get(name) {
+                        let i = self.index_int(&i, idx, e)?;
                         let len = items.len();
                         if i < 0 || (i as usize) >= len {
                             return Err(self.missed(e, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, len),
@@ -1788,8 +1800,9 @@ impl<'a> Interp<'a> {
                     }
                 }
                 // Read through a place: clone the element, never the container.
-                if self.is_place(base, env) && !self.root_is_ref(base, env) {
+                if place && !self.root_is_ref(base, env) {
                     let container = self.lvalue(base, env)?;
+                    let i = self.index_int(&i, idx, e)?;
                     if let Some((buf, len)) = vec_storage(container) {
                         let items = buf.borrow();
                         if i < 0 || (i as usize) >= len {
@@ -1817,6 +1830,7 @@ impl<'a> Interp<'a> {
                     Some(b) => b,
                     None => self.eval(base, env)?,
                 };
+                let i = self.index_int(&i, idx, e)?;
                 self.element(b, i, e)
             }
             ExprKind::Field(base, field) => {
@@ -3096,7 +3110,6 @@ impl<'a> Interp<'a> {
             }
             ExprKind::Index(base, idx) => {
                 let i = self.index_value(idx, env)?;
-                let i = self.index_int(&i, idx, e)?;
                 let mut steps = self.path_steps(base, env)?;
                 steps.push(Step::Index(i, e.span));
                 Ok(steps)
@@ -3233,7 +3246,8 @@ impl<'a> Interp<'a> {
                     format!("cannot access field `{}` on {}", f, other.type_name()),
                 )),
             },
-            Some(Step::Index(i, at)) if vec_storage(cur).is_some() => {
+            Some(Step::Index(Value::Big(n), at)) => Err(self.err(*at, ErrorKind::Bounds, format!("index {} out of bounds", n))),
+            Some(Step::Index(Value::Int(i), at)) if vec_storage(cur).is_some() => {
                 let (storage, len) = vec_storage(cur).unwrap();
                 let mut items = storage.borrow_mut();
                 match usize::try_from(*i).ok().and_then(|i| items[..len].get_mut(i)) {
@@ -3245,8 +3259,8 @@ impl<'a> Interp<'a> {
                     )),
                 }
             }
-            Some(Step::Index(i, at)) => match cur {
-                Value::Array(items) => match usize::try_from(*i).ok().and_then(|i| items.get_mut(i)) {
+            Some(Step::Index(i, at)) => match (cur, i) {
+                (Value::Array(items), Value::Int(i)) => match usize::try_from(*i).ok().and_then(|i| items.get_mut(i)) {
                     Some(v) => self.apply_steps(v, &steps[1..], value, span),
                     None => Err(self.err(
                         *at,
@@ -3254,7 +3268,7 @@ impl<'a> Interp<'a> {
                         format!("index {} out of bounds for array of length {}", i, items.len()),
                     )),
                 },
-                other => Err(self.err(span, ErrorKind::Type, format!("cannot index {}", other.type_name()))),
+                (other, _) => Err(self.err(span, ErrorKind::Type, format!("cannot index {}", other.type_name()))),
             },
         }
     }
@@ -3263,7 +3277,7 @@ impl<'a> Interp<'a> {
 #[derive(Clone)]
 enum Step {
     Field(String),
-    Index(i64, Span),
+    Index(Value, Span),
 }
 
 fn root_name(e: &Expr) -> Option<&str> {
@@ -3272,4 +3286,23 @@ fn root_name(e: &Expr) -> Option<&str> {
         ExprKind::Index(b, _) | ExprKind::Field(b, _) => root_name(b),
         _ => None,
     }
+}
+
+/// Whether it can show in which order the indexes inside of `place` are evaluated: two of them may
+/// stop with an error, or one runs code, which may change what another one reads.
+fn order_shows(place: &Expr) -> bool {
+    let (mut all, mut stop, mut runs) = (0, 0, false);
+    let mut at = place;
+    while let ExprKind::Index(base, _) | ExprKind::Field(base, _) = &at.kind {
+        if let ExprKind::Index(_, idx) = &at.kind {
+            let known = matches!(idx.kind, ExprKind::Int(_));
+            all += !known as u32;
+            if !known && !matches!(idx.kind, ExprKind::Var(_)) {
+                stop += 1;
+                runs |= crate::range::contains_call(idx);
+            }
+        }
+        at = base;
+    }
+    stop > 1 || runs && all > 1
 }

@@ -1,0 +1,140 @@
+// Several parts of a statement fail, each in a way of its own. The first one from the left counts,
+// whatever the C compiler evaluates first. `tests/order_fuzz.py` tries many more.
+mod std;
+use std::result::Result;
+use std::task::attempt;
+use std::vec::Vec;
+
+struct P { x: i64, a: [i64; 3], s: String }
+struct R { a: i64, b: i64, c: i64 }
+struct Lent { r: &i64, k: i64 }
+enum Kind { Two(i64, i64), Text(String, i64) }
+trait Adds { fn adds(&self, k: i64, l: i64) -> i64; }
+impl Adds for P { fn adds(&self, k: i64, l: i64) -> i64 { self.x + k + l } }
+impl P {
+    fn sum(&self, k: i64, l: i64) -> i64 { self.x + k + l }
+    fn put(&mut self, i: i64, k: i64) { self.a[i] = k; }
+}
+
+fn two(k: i64, l: i64) -> i64 { k - l }
+fn say(k: i64) -> i64 { println("say", k); k }
+fn read(r: &i64, k: i64) -> i64 { r + k }
+fn write(r: &mut i64, k: i64) { r = k; }
+fn hands(l: Lent) -> i64 { l.r + l.k }
+fn word(s: str, k: i64) -> String { format("{}{}", [str_from(s), int_to_str(k)]) }
+fn both(s: String, t: String) -> String { str_concat(s, t) }
+fn make(k: i64, l: i64) -> P { P { x: k, a: [k, l, 0], s: int_to_str(l) } }
+fn row(k: i64) -> [i64; 3] { [k, k + 1, k + 2] }
+fn rows() -> [[i64; 3]; 2] { println("rows"); [row(1), row(4)] }
+fn numbers() -> Vec<i64> { let mut v = Vec::new(); v.push(3); v.push(4); v }
+fn first(e: Kind) -> i64 { match e { Kind::Two(a, b) => a + b, Kind::Text(s, a) => s.len() + a } }
+fn bump(i: &mut i64) -> i64 { i += 1; i }
+
+/// `n` is 0 and `big` the largest number there is.
+fn run(at: i64, n: i64, big: i64, t: str) {
+    let a = row(1);
+    let m = [row(1), row(4)];
+    let v = numbers();
+    let mut w = Vec::new();
+    w.push(numbers());
+    let names = [word("a", 1), word("b", 2)];
+    let p = make(1, 2);
+    let mut ps = Vec::new();
+    ps.push(make(1, 2));
+    let d: dyn Adds = make(1, 2);
+    let h = |x: i64, y: i64| -> i64 { x - y };
+    let mut xa = row(1);
+    let mut xm = [row(1), row(4)];
+    let mut xp = Vec::new();
+    xp.push(make(1, 2));
+    let mut xs = [word("a", 1), word("b", 2)];
+    match at {
+        // Operators.
+        0 => println((big + 1) + (big + 2)),
+        1 => println(a[n + 3] * a[n + 4]),
+        2 => println(1 / n - 2 % n),
+        3 => println((big + 1) < (big + 2), (big + 3) == (big + 4)),
+        4 => println((big + 1) << (n + 64)),
+        5 => println(a[n + 5] & (1 << (n + 65))),
+        6 => println(((n as u64) - 1) + ((n as u64) - 2)),
+        7 => println((v[n + 2] as f64) / (v[n + 3] as f64)),
+        8 => println(names[n + 2] == names[n + 3], names[n + 4] < names[n + 5]),
+        9 => println([big + 1, 2] == [big + 2, 2]),
+        10 => println(n == 0 && a[n + 3] < a[n + 4]),
+        // Calls.
+        11 => println(two(big + 1, big + 2)),
+        12 => println(two(two(big, n - 1), a[n + 3])),
+        13 => println(max(v[n + 2], v[n + 3]), abs(n - big - 2)),
+        14 => println(h(a[n + 3], big + 1), d.adds(big + 2, a[n + 4])),
+        15 => println(p.sum(big + 1, a[n + 3])),
+        16 => println(ps[n + 1].sum(big + 1, n)),
+        17 => println(make(big, n + 1).sum(a[n + 3], big + 2)),
+        18 => println(read(&a[n + 3], big + 1), read(&m[n + 2][n], big + 2)),
+        19 => println(read(&ps[n + 1].a[n + 3], big + 1)),
+        20 => write(&mut xa[n + 3], big + 1),
+        21 => xp[n + 1].put(n + 3, big + 1),
+        22 => xp[n + 1].put(say(3), say(4)),
+        23 => println(both(word("x", big + 1), names[n + 2])),
+        24 => println(format("{} {}", [names[n + 2], int_to_str(big + 1)])),
+        25 => println(names[n + 2].slice(big + 1, n), t.byte(n + 9)),
+        26 => println(float_to_str((big + 1) as f64, n + 99)),
+        27 => println(float_to_str(1.5 + (a[n + 3] as f64), n + 99)),
+        // Literals, and what is in them.
+        28 => println((big + 1, big + 2)),
+        29 => println([a[n + 3], big + 1]),
+        30 => println(R { c: big + 1, a: big + 2, b: a[n + 3] }.b),
+        31 => println(first(Kind::Two(a[n + 3], big + 1)), first(Kind::Text(names[n + 2], big + 1))),
+        32 => println(hands(Lent { k: big + 1, r: &a[n + 3] })),
+        33 => println(len([big + 1, a[n + 3]])),
+        // First all indexes of a place, and then what is there.
+        34 => println(m[n + 2][n + 3]),
+        35 => println(m[n + 2][1 / n]),
+        36 => println(m[big + 1][big + 2]),
+        37 => println(m[n + 2][say(3)]),
+        38 => println(w[n + 1][1 / n], w[n + 1][n + 2]),
+        39 => println(ps[n + 1].a[v[n + 2]]),
+        40 => println(m[big + 1][n] + m[n][big + 2]),
+        // What a call gives comes before its index.
+        41 => println(rows()[n + 2][1 / n]),
+        42 => println(rows()[1 / n][n + 3]),
+        // The value, the indexes, and then the place.
+        43 => { xa[n + 3] = big + 1; }
+        44 => { xm[n + 2][1 / n] = big + 1; }
+        45 => { xm[n + 2][1 / n] = 5; }
+        46 => { xm[n + 2][n + 3] = 5; }
+        47 => { xp[n + 1].a[n + 3] = a[n + 4]; }
+        48 => { xs[n + 2] = word("x", big + 1); }
+        49 => { xs[n + 2] = names[n + 3]; }
+        50 => { xa[n + 3] += big + 1; }
+        51 => { xa[say(4)] = say(5); }
+        // Values with statements in them.
+        52 => println(a[n + 3] + { let y = big + 1; y - a[n + 4] }),
+        53 => println((if a[n + 3] > 0 { big + 1 } else { n }) - a[n + 4]),
+        54 => println(match a[n + 3] - (big + 1) { 0 => 1, _ => 2 }),
+        _ => println("no such case"),
+    }
+    println(xa[0], xm[0][0], xp[0].x, xs[0]);
+}
+
+fn main() {
+    let n = arg_count() - 1;
+    for at in 0..55 {
+        match attempt(|| -> i64 { run(at, n, 9223372036854775807 - n, "abc"); 0 }) {
+            Result::Ok(_) => println(at, "no error"),
+            Result::Err(e) => println(at, e.replace(e.slice(e.find(" ("), e.len()), "")),
+        }
+    }
+    // An index that changes a variable shows in those after it, and not in those before it.
+    let m = [row(1), row(4), row(7)];
+    let mut i = 0;
+    println(m[i][bump(&mut i)], m[bump(&mut i)][i], i);
+    let mut xm = m;
+    i = 0;
+    xm[i][bump(&mut i)] = 77;
+    println(xm);
+    let mut ps = Vec::new();
+    ps.push(make(1, 2));
+    ps.push(make(3, 4));
+    i = 0;
+    println(ps[i].a[bump(&mut i)], ps[i].a[i]);
+}
