@@ -2,7 +2,7 @@
 // and gets back what it has lent.
 mod std;
 use std::result::{Maybe, Result};
-use std::task::{attempt, Channel};
+use std::task::{attempt, Shared};
 use std::vec::Vec;
 
 extern rust {
@@ -28,6 +28,12 @@ extern rust fn again(f: fn(i64) -> i64) -> i64 {
     let first = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(0)));
     println!("{} {}", first.is_err(), f(1));
     7
+}
+
+/// Until somebody opens it, or for two seconds: `tests/fault_test.py` has that fail as well.
+fn wait(gate: &Shared<bool>) {
+    let mut i = 0;
+    while i < 2000 && !gate.get() { sleep_ms(1); i += 1; }
 }
 
 fn told<T>(r: Result<T, String>) {
@@ -61,11 +67,11 @@ fn main() {
     println(v[0], v[1], v[2], names[0], names[1]);
 
     // The error waits until Rust is done. Another task that uses Rust meanwhile has nothing to do with it.
-    let gate: Channel<i64> = Channel::new(1);
+    let gate = Shared::new(false);
     let open = gate.clone();
-    let slow = async { attempt(|| -> i64 { again(|i: i64| -> i64 { if i == 1 { gate.receive(); } 10 / some[i] }) }) };
+    let slow = async { attempt(|| -> i64 { again(|i: i64| -> i64 { if i == 1 { wait(&gate); } 10 / some[i] }) }) };
     println(async { fine(1) }.await);
-    open.send(1);
+    open.set(true);
     told(slow.await);
     println("end");
 }

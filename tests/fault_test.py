@@ -142,6 +142,13 @@ static void krait_fault_blocks(void* to) {
 /* What is in use: bytes, files, and objects of another language. */
 static void krait_fault_things(long now[3]) {
     long objects = 0;
+#if KRAIT_FAULT_FILES
+    /* Those that `file_read` keeps for the next piece are no more than after another run. */
+    for (int i = 0; i < KRAIT_OPEN_FILES; i++) {
+        if (krait_open_files[i]) krait_file_end(krait_open_files[i]);
+        krait_open_files[i] = NULL;
+    }
+#endif
 #if KRAIT_FAULT_JS
     /* Node.js gives up what nothing refers to in one of the next turns. A program need not have
        expected that a function of Krait fails. */
@@ -261,6 +268,8 @@ def with_faults(c):
     """The C of a program, with a question at each place where it can stop."""
     python, javascript = "static void krait_py_run(" in c, "static void krait_js_run(" in c
     c = once(c, "#define KRAIT_TEXT_OF(x) #x\n", HEAD + "#define KRAIT_TEXT_OF(x) #x\n")
+    files = "static krait_open_file* krait_open_files[" in c
+    c = f"#define KRAIT_FAULT_FILES {files:d}\n" + c
     c = f"#define KRAIT_FAULT_PY {python:d}\n#define KRAIT_FAULT_JS {javascript:d}\n#define KRAIT_FAULT_SANE {not javascript:d}\n" + c
     # A field with that name is not the function.
     c = re.sub(r"(\w+(?:->\w+)*->free)\(", r"(\1)(", c)

@@ -1,17 +1,17 @@
 drop 1
-division by zero in `main`: integer division by zero (tests/native/rust_caught.kr:39)
+division by zero in `main`: integer division by zero (tests/native/rust_caught.kr:45)
 drop 20
 drop 1
 rust in `worse`: worse 20 (tests/native/rust_caught.kr:22)
 drop 2
-bounds in `main`: index 5 out of bounds for Vec of length 3 (tests/native/rust_caught.kr:45)
+bounds in `main`: index 5 out of bounds for Vec of length 3 (tests/native/rust_caught.kr:51)
 drop 3
-division by zero in `main`: integer division by zero (tests/native/rust_caught.kr:48)
-division by zero in `main`: integer division by zero (tests/native/rust_caught.kr:58)
+division by zero in `main`: integer division by zero (tests/native/rust_caught.kr:54)
+division by zero in `main`: integer division by zero (tests/native/rust_caught.kr:64)
 drop 30
 rust in `worse`: worse 30 (tests/native/rust_caught.kr:22)
 2 10 0 ann bob
 2
 true 2
-division by zero in `main`: integer division by zero (tests/native/rust_caught.kr:66)
+division by zero in `main`: integer division by zero (tests/native/rust_caught.kr:72)
 end
