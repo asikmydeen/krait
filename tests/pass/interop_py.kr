@@ -7,5 +7,8 @@ fn main() {
     println(str_trim(quoted));
     let echoed = std::py::run_with_input("import sys; print(sys.stdin.read().upper())", str_from("hello from krait"));
     println(str_trim(echoed));
+    // The code need not be ASCII, and the input not even UTF-8.
+    println(str_trim(std::py::run("print(ascii('é日'), 'it\\'s')")));
+    println(str_trim(std::py::run_with_input("import sys; print(list(sys.stdin.buffer.read()))", exec("printf \"\\243'é\""))));
     println(exec_status("python3 -c 'import sys; sys.exit(3)'"));
 }

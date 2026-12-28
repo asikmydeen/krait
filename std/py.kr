@@ -7,20 +7,7 @@ use std::result::Result;
 
 /// Quotes a string for a POSIX shell (single-quote escaping).
 fn shell_quote(s: str) -> String {
-    let mut out = str_from("'");
-    let mut i = 0;
-    let n = len(s);
-    while i < n {
-        let c = str_slice(s, i, i + 1);
-        if str_eq(c, "'") {
-            out = str_concat(out, str_from("'\\''"));
-        } else {
-            out = str_concat(out, c);
-        }
-        i = i + 1;
-    }
-    out = str_concat(out, str_from("'"));
-    return out;
+    return format("'{}'", [s.replace("'", "'\\''")]);
 }
 
 /// Runs Python code (`python3 -c`) and returns its stdout.
