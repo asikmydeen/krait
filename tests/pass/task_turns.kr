@@ -23,6 +23,6 @@ fn main() {
     };
     sleep_ms(5);
     let b = async { match second.receive() { Maybe::Yes(n) => n, Maybe::No => 0 } };
-    match a.await { Result::Ok(n) => println("no error", n), Result::Err(e) => println(e) }
+    match a.await { Result::Ok(n) => println("no error", n), Result::Err(e) => println(str_slice(e, 0, str_find(e, " ("))) }
     println(b.await);
 }

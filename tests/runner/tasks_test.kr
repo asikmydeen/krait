@@ -1,0 +1,30 @@
+mod std;
+use std::result::Maybe;
+use std::task::{pause, Channel, Shared, Task};
+
+fn test_order() -> bool {
+    let c: Channel<i64> = Channel::new(1);
+    let from = c.clone();
+    let got = async { let mut sum = 0; while let Maybe::Yes(n) = from.receive() { sum += n; } sum };
+    for i in 1..5 { c.send(i); }
+    c.close();
+    got.await == 10
+}
+
+fn test_forgotten() -> bool {
+    let n = Shared::new(0);
+    let m = n.clone();
+    async { sleep_ms(2); m.set(1); };
+    sleep_ms(5);
+    n.get() == 1
+}
+
+fn test_stuck() {
+    let c: Channel<i64> = Channel::new(1);
+    c.receive();
+}
+
+fn test_after() -> bool {
+    let t = async { pause(); 4 };
+    t.await == 4
+}

@@ -1,0 +1,149 @@
+// A task that uses variables of others is waited for where the last one goes that has it: a
+// variable at the end of its block, a parameter at the end of the call, a value without a name at
+// the end of the statement. What is printed says when that was.
+mod std;
+use std::result::{Maybe, Result};
+use std::task::{attempt, finally, pause, Task};
+use std::vec::Vec;
+
+struct Two { a: Task<i64>, b: Task<i64>, name: String }
+enum Kind { One(Task<i64>, i64), Both(Task<i64>, Task<i64>), None }
+
+fn eat(t: Task<i64>) { println("eating"); }
+fn eat_two(t: Two) { println("eating", t.name); }
+fn pass_on(t: Task<i64>) { println("passing"); eat(t); println("passed"); }
+fn give(t: Task<i64>) -> i64 { println("giving"); t.await }
+fn done(t: &Task<i64>) -> bool { t.is_done() }
+fn mixed(a: Task<i64>, n: i64, b: Task<i64>) -> i64 { println("mixed", n); n }
+fn say(b: bool) -> bool { println("say", b); b }
+fn open(m: Maybe<Task<i64>>) {
+    match m { Maybe::Yes(t) => println("some"), Maybe::No => println("none") }
+    println("opened");
+}
+
+trait Named { fn name_of(&self) -> String; }
+impl Named for Two { fn name_of(&self) -> String { self.name.clone() } }
+fn ask(f: fn() -> bool) -> bool { println("asking"); let b = f(); println("told"); b }
+fn add(v: &mut Vec<Task<i64>>, n: i64) { v.push(async { pause(); println("  in a list", n); n }); }
+fn add_two(v: &mut Vec<Task<i64>>) { add(v, 1); add(v, 2); }
+
+fn main() {
+    let own = [1, 2, 3];
+    let r = &own;
+
+    // Variables, the last one first, also in structs and tuples.
+    {
+        let t = async { pause(); println("  one", r[0]); 1 };
+        println("end of a block");
+    }
+    {
+        let p = (async { pause(); println("  two a", r[0]); 1 }, async { pause(); println("  two b", r[1]); 1 });
+        let s = Two { a: async { pause(); println("  two c", r[0]); 1 }, b: async { pause(); println("  two d", r[1]); 1 }, name: str_from("s") };
+        println("end of a block");
+    }
+
+    // Given away.
+    {
+        let t = async { pause(); println("  three", r[1]); 2 };
+        eat(t);
+        println("given");
+        let u = async { pause(); println("  four", r[1]); 2 };
+        pass_on(u);
+        println("given");
+        let v = async { pause(); println("  five", r[1]); 2 };
+        { let w = v; println("moved"); }
+        println("given", give(async { pause(); println("  six", r[1]); 2 }));
+    }
+    eat_two(Two { a: async { pause(); println("  seven a", r[0]); 1 }, b: async { pause(); println("  seven b", r[1]); 1 }, name: str_from("two") });
+    println(mixed(async { pause(); println("  eight a", r[0]); 1 }, { println("between"); 7 }, async { pause(); println("  eight b", r[0]); 1 }));
+
+    // Without a name.
+    async { pause(); println("  nine", r[2]); 3 };
+    println("lent", done(&async { pause(); println("  ten", r[0]); 1 }));
+    println("asked", (async { pause(); println("  eleven", r[0]); 1 }).is_done());
+    if say(done(&async { pause(); println("  twelve", r[0]); 1 })) { println("yes"); } else { println("no"); }
+    let mut n = 0;
+    while n < 2 && !done(&async { pause(); println("  thirteen", n, r[0]); 1 }) { println("round", n); n += 1; }
+    match done(&async { pause(); println("  fourteen", r[0]); 1 }) { true => println("yes"), false => println("no") }
+
+    // Out of an enum.
+    match Kind::One(async { pause(); println("  fifteen", r[0]); 1 }, 5) {
+        Kind::One(t, n) => { println("one", n); eat(t); println("end of the arm"); }
+        Kind::Both(a, b) => println("both"),
+        Kind::None => println("none"),
+    }
+    match Kind::Both(async { pause(); println("  sixteen a", r[0]); 1 }, async { pause(); println("  sixteen b", r[0]); 1 }) {
+        Kind::Both(a, _) => { println("both"); eat(a); println("end of the arm"); }
+        Kind::One(t, n) => println("one"),
+        Kind::None => println("none"),
+    }
+    open(Maybe::Yes(async { pause(); println("  seventeen", r[0]); 1 }));
+
+    // A borrow that is over does not count, and neither does a closure that is gone.
+    {
+        let t = async { pause(); println("  eighteen", r[0]); 1 };
+        let x = &t;
+        println(x.is_done());
+        eat(t);
+        println("given");
+        let u = async { pause(); println("  nineteen", r[0]); 1 };
+        { let f = || { println("asked", u.is_done()); }; f(); println("end of the closure"); }
+        println("end of a block");
+    }
+
+    // Blocks that are values, closures, and loops that are left in several ways.
+    println({ let t = async { pause(); println("  twenty", r[0]); 4 }; println("value"); 5 });
+    let f = |k: i64| -> i64 { let t = async { pause(); println("  twenty-one", k); r[0] }; println("closure"); k + 1 };
+    println(f(f(1)));
+    let mut i = 0;
+    while i < 4 {
+        let t = async { pause(); println("  loop", i, r[0]); 4 };
+        i += 1;
+        if i == 2 { continue; }
+        if i == 3 { let u = async { pause(); println("  inner", r[0]); 4 }; break; }
+        println("round", i);
+    }
+
+    // Where nothing else waits, in closures, behind a trait, and next to what is used of a value.
+    let t22 = async { pause(); println("  twenty-two", r[0]); 1 };
+    if r[0] == 1 { { let u = t22; println("moved"); } println("after the block"); }
+    let t23 = async { pause(); println("  twenty-three", r[0]); 1 };
+    if r[0] == 1 { { let g = || -> bool { t23.is_done() }; println("asked", g()); } println("after the closure"); }
+    let t24 = async { pause(); println("  twenty-four", r[0]); 1 };
+    if r[0] == 1 { println("asked", ask(|| -> bool { done(&t24) })); println("after the call"); }
+    let t25 = Two { a: async { pause(); println("  twenty-five a", r[0]); 1 }, b: async { pause(); println("  twenty-five b", r[0]); 1 }, name: str_from("two") };
+    if r[0] == 1 { { let d: dyn Named = t25; println(d.name_of()); } println("after the trait"); }
+    println(Two { a: async { pause(); println("  twenty-six a", r[0]); 1 }, b: async { pause(); println("  twenty-six b", r[0]); 1 }, name: str_from("part") }.name, say(true));
+    println([async { pause(); println("  twenty-seven a", r[0]); 1 }, async { pause(); println("  twenty-seven b", r[0]); 1 }][1].is_done(), say(false));
+    if r[0] == 1 && !done(&async { pause(); println("  twenty-eight a", r[0]); 1 }) { println("after `&&`"); }
+    if done(&async { pause(); println("  twenty-eight b", r[0]); 1 }) || r[0] == 1 { println("before `||`"); }
+    let mut v = std::vec::empty<Task<i64>>();
+    add_two(&mut v);
+    println("listed", v.len());
+    for t in v { println(t.await); }
+    let plus = |n: i64| -> i64 { n + 1 };
+    join(spawn(|| { println("a thread", plus(1)); }));
+
+    // What it changes is there afterwards.
+    let mut x = 5;
+    let mut y = [1, 2];
+    {
+        let a = &mut x;
+        let b = &mut y;
+        let t = async { pause(); a += 1; b[1] = 9; pause(); a += 1; };
+        println("changing");
+    }
+    println(x, y[1]);
+
+    // After an error they stop, and use the variables to the end.
+    let none = [0];
+    match attempt(|| -> i64 {
+        let own = [7, 8];
+        let q = &own;
+        let t = async { finally(|| -> i64 { sleep_ms(50); println("not reached"); 1 }, || { println("  stopped", q[1]); }) };
+        let u = async { pause(); println("  between", q[0]); };
+        pause();
+        1 / none[0]
+    }) { Result::Ok(n) => println("ok"), Result::Err(e) => println(e.slice(0, 30)) }
+    println("end");
+}

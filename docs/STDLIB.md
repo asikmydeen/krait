@@ -595,8 +595,8 @@ bounds in `main`: index 2 out of bounds for array of length 2 (tasks.kr:33)
 - When every task waits for another one, the `attempt` that began last has the error.
 - Tasks, `Shared` and `Channel` stay on their thread. Nothing here goes from one thread to another.
 - An ordinary `Task<T>` runs until it ends. Use a channel to combine results from several tasks.
-- The interpreter runs each task to its end where it starts. It stops with an error where a task waits for one that
-  starts later, as the workers above do. Tasks of native code need macOS or Linux.
+- Tasks are the same in the interpreter, also on Windows. It has no sockets, and no Python or JavaScript to
+  wait for.
 
 The rules of the language are in [SPEC.md](SPEC.md#tasks).
 
@@ -644,8 +644,6 @@ for a worker blocked on that channel. Then each worker joins before its own
 cleanup and before the scope returns. An unstarted worker never calls its
 starter. Wake hooks must return promptly and permit their workers to finish.
 A worker waiting in an uninterruptible host call can delay the join.
-The interpreter runs each async function to completion when started. Use
-poll jobs and virtual time to test waits that require a later child to wake them.
 
 Each poll must return to the scope to allow cancellation or another child to run.
 Use the poll time and `Poll::Sleep` for a replayable timer. A poll that uses

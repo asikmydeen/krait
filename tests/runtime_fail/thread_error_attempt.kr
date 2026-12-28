@@ -1,0 +1,9 @@
+// An `attempt` catches no error of another thread, not even of one that is joined inside.
+mod std;
+
+fn main() {
+    let v = [1, 2, 3];
+    println("before");
+    let r = std::task::attempt(|| -> i64 { let t = spawn(|| { println(v[arg_count() + 2]); }); join(t); 1 });
+    println("not reached", r.is_ok());
+}

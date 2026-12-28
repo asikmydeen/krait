@@ -1,0 +1,114 @@
+end of a block
+  one 1
+end of a block
+  two a 1
+  two b 2
+  two c 1
+  two d 2
+eating
+  three 2
+given
+passing
+eating
+  four 2
+passed
+given
+moved
+  five 2
+giving
+  six 2
+given 2
+eating two
+  seven a 1
+  seven b 2
+between
+mixed 7
+  eight a 1
+  eight b 1
+7
+  nine 3
+lent false
+  ten 1
+  eleven 1
+asked false
+say false
+no
+  twelve 1
+  thirteen 0 1
+round 0
+  thirteen 1 1
+round 1
+no
+  fourteen 1
+one 5
+eating
+  fifteen 1
+end of the arm
+both
+eating
+  sixteen a 1
+  sixteen b 1
+end of the arm
+some
+opened
+  seventeen 1
+false
+eating
+  eighteen 1
+given
+asked false
+end of the closure
+end of a block
+  nineteen 1
+value
+  twenty 1
+5
+closure
+  twenty-one 1
+closure
+  twenty-one 2
+3
+round 1
+  loop 0 1
+  loop 1 1
+  loop 2 1
+  inner 1
+moved
+  twenty-two 1
+after the block
+asked false
+after the closure
+asking
+told
+asked false
+after the call
+two
+  twenty-three 1
+  twenty-four 1
+  twenty-five a 1
+  twenty-five b 1
+after the trait
+say true
+part true
+  twenty-six a 1
+  twenty-six b 1
+say false
+false false
+  twenty-seven a 1
+  twenty-seven b 1
+  twenty-eight a 1
+after `&&`
+before `||`
+  twenty-eight b 1
+listed 2
+  in a list 1
+  in a list 2
+1
+2
+a thread 2
+changing
+7 9
+  between 7
+  stopped 8
+division by zero in `main`: in
+end

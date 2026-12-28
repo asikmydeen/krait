@@ -31,6 +31,7 @@ krait/
     logic.rs            which functions its proofs may unfold
     share.rs            what a thread or parallel loop only reads
     interp.rs           tree-walking interpreter (reference semantics)
+    interp/tasks.rs     tasks in it, and what may have to wait for one
     codegen_c.rs        C11 backend, runtime, optimizations (memoize, parallel)
     foreign.rs          objects of other languages in C, and conversions from and to them
     raw.rs              where code of another language in a `.kr` file ends
@@ -103,6 +104,7 @@ krait/
     proofs_open.kr      claims that must never be called proved
     proofs_must_trap.kr programs that must stop with an error
     fuzz.py *_fuzz.py *_model.py   random programs, see "What each harness checks"
+    test_clock.h        time that passes only while every task waits, for task_fuzz.py
     guide_check.py      compiles the code blocks in the runnable docs, and measures the guide
     guide/              the C library that the topic `ffi` calls
     lsp_test.py         scripted LSP session
@@ -339,21 +341,38 @@ Fourier-Motzkin linear prover over the rationals described in
 ### `src/interp.rs`
 - `Value`: `Int`, `Big` (a `u64` above `i64::MAX`), `Float`, `Bool`, `Str` (`str`),
 `OwnedStr` (`String`), `CStr`, `Ptr`, `Array`, `Buffer`, `Struct`, `Enum`,
-`Ref(Rc<RefCell<Value>>)`, `Closure(Rc<ClosureData>)`, `Tuple`, `Thread`, `Unit`.
+`Ref(Rc<RefCell<Value>>)`, `Closure(Rc<ClosureData>)`, `Tuple`, `Thread`, `Task`, `Line`, `Unit`.
 - `Env` is a flat slot vector with `Cow` keys (names borrowed from the AST when
 possible) plus `pending` write-backs for `&mut` locals.
 - `Interp::run_main()` runs `main` and returns its value (the CLI turns an
   integer into the exit code); `run_named(name)` runs a test function.
-- `call()` binds parameters (with `coerce`), checks `requires`, runs the body,
-checks `ensures` when `check_contracts` is on, and returns the value.
-- `eval()` / `exec_block()` / `exec_stmt()` are generic over the AST lifetime so
-closure bodies (owned clones) can execute.
+- `call_decl()` is `enter()`, which binds parameters (with `coerce`) and checks `requires`,
+the body, and `leave()`, which checks `ensures` when `check_contracts` is on and gives the value.
+- `eval()` / `exec_block()` / `exec_stmt()` walk the tree. What is left of an expression once
+its parts are evaluated is a function of its own (`binary`, `element`, `part`, `builtin`),
+because `tasks.rs` needs it as well.
+- `freeze()` evaluates the indexes in a place ahead of the place, once and from left to right.
 - `assign()` writes variables, struct fields, tuple fields, array elements, and
 `Ref` cells; `lvalue()` / `path_steps()` / `apply_steps()` handle nested places;
 `flush_pending_for()` makes `&mut` write-backs visible as soon as the referent is
 next accessed (needed for NLL).
 - `call_or_builtin()` implements the builtins; `coerce_str_args()` views `String`
 arguments as `str` at the `str` parameter positions.
+- `Own` is what each task has for itself, such as the functions it is in.
+
+### `src/interp/tasks.rs`
+- A task is a future, and `take_turns()` polls them one after the other, on one thread.
+  `Turns` decides who goes on. It has the functions of `runtime/task.c`, and has to do the
+  same: a change in one of them needs one in the other.
+- `Walk` evaluates what may have to wait, and calls `Interp` for everything else. An expression
+  that has parts needs an arm in `Walk::expr`: what waits below `Interp::eval` ends the program
+  with "extern function `krait_task_...` is not available".
+- `Waits` finds what may wait before the program runs: calls of functions and closures that
+  do, and all code that may give up the last `Handle` of a task. If that uses variables of
+  others, whoever had it waits for the end of the task (`settle`). In a program without
+  tasks nothing waits, and only `Interp` runs.
+- With `KRAIT_TEST_CLOCK=1` time passes only while every task waits. `tests/test_clock.h` does
+  that for native code, so timers end in the same order every time.
 
 ### `src/codegen_c.rs`
 - `generate(program, checked, COptions) -> Result<String, String>`: emits the
@@ -589,7 +608,8 @@ assignment target), `method_call`/`stmt`, `always_returns`, `may_leave`, `breaks
 `collect_writes_expr`/`collect_writes_stmt`, `collect_declared_block`, `replace_result`.
 7. `src/proof.rs`: `eval_in` / `stmt`, and `written` and `aliased_in` if it can write to a
    variable; `src/share.rs`: `expr` / `stmt`. Both files are trusted.
-8. `src/interp.rs`: `eval` / `exec_stmt`, `assign`/`lvalue` if applicable.
+8. `src/interp.rs`: `eval` / `exec_stmt`, `assign`/`lvalue` if applicable, and
+`src/interp/tasks.rs`: `Walk::expr` / `Walk::stmt` if it has parts.
 9. `src/codegen_c.rs`: `type_of`, `expr`/`stmt_into_inner`, `order_parts` if it has
 several parts, the walkers (`collect_calls_expr`, `expr_mentions`,
 `uses_root_outside_len`, `count_reads`, `acts`, `still`) and `free_vars` in `ast.rs`.
@@ -773,6 +793,9 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   print what the serial one prints, and stop at the same error.
 - **`tests/race_fuzz.py`**: random programs with threads or `--parallel` loops over
   shared storage, against the interpreter and under ThreadSanitizer.
+- **`tests/task_fuzz.py`**: random programs whose tasks start others, wait for them, for
+  channels and for timers, use variables of others, give tasks to each other, fail and clean
+  up. Both backends have to print the same and end with the same error.
 - **`tests/prove_fuzz.py`**: generates random functions with contracts, reads
 which clauses the compiler reports as `proved`, then runs the compiled program
 on random inputs and fails if any proved clause is violated.

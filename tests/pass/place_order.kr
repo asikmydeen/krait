@@ -1,0 +1,63 @@
+// What runs on the way to a place runs from left to right: indexes, and the call that gives the
+// value in which the place is. A reference in a struct stays where it was made.
+mod std;
+use std::vec::Vec;
+
+struct Cell { n: i64, w: [i64; 3] }
+struct Row { cells: [Cell; 2], n: i64 }
+struct Hold { r: &mut i64 }
+
+impl Cell {
+    fn get(&self, i: i64) -> i64 { println("get"); self.w[i] }
+    fn put(&mut self, i: i64) { println("put"); self.w[i] = 99; }
+}
+
+fn say(n: i64) -> i64 { println("say", n); n }
+fn cell(n: i64) -> Cell { Cell { n: n, w: [n, n + 1, n + 2] } }
+fn row() -> Row { println("row"); Row { cells: [cell(10), cell(20)], n: 5 } }
+fn rows() -> [Row; 2] { println("rows"); [row(), row()] }
+fn see(a: &i64, b: i64) -> i64 { println("see"); a * 100 + b }
+fn change(h: Hold) { h.r += 5; }
+
+fn main() {
+    // Fields and elements of a variable.
+    let mut rs = [row(), row()];
+    println("1", rs[say(1)].cells[say(0)].n);
+    println("2", rs[say(1)].cells[say(0)].w[say(2)]);
+    println("3", rs[say(0)].cells[say(1)].get(say(2)));
+    rs[say(0)].cells[say(1)].put(say(2));
+    println("4", rs[0].cells[1].w[2]);
+    rs[say(1)].cells[say(0)].w[say(1)] = say(7);
+    println("5", rs[1].cells[0].w[1]);
+    println("6", see(&rs[say(1)].cells[say(1)].w[say(0)], say(3)));
+    // The same in what a call gives.
+    println("7", row().cells[say(1)].n);
+    println("8", rows()[say(1)].cells[say(1)].w[say(0)]);
+    println("9", row().cells[say(0)].get(say(1)));
+    // And in a `Vec`, whose elements are somewhere else.
+    let mut v: Vec<Row> = std::vec::new(2, row());
+    v.push(row());
+    println("10", v[say(0)].cells[say(1)].w[say(2)]);
+    v[say(0)].cells[say(1)].w[say(2)] = say(4);
+    println("11", v[0].cells[1].w[2], v[say(0)].cells[say(1)].n);
+
+    let mut a = [1, 2, 3];
+    let mut i = 0;
+    {
+        let h = Hold { r: &mut a[i] };
+        i = 2;
+        h.r = 9;
+    }
+    println("12", a[0], a[1], a[2]);
+    {
+        change(Hold { r: &mut a[i] });
+        i = 0;
+    }
+    println("13", a[0], a[1], a[2]);
+    for k in 0..2 {
+        let h = Hold { r: &mut a[k + i] };
+        i += 1;
+        h.r = say(k);
+    }
+    println("14", a[0], a[1], a[2]);
+}

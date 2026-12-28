@@ -1,0 +1,24 @@
+back 7
+cleaning 2
+cleaned 3
+back 8
+division by zero in `main`: integer division by zero
+2
+back 7
+cleaning 2
+cleaned 3
+back 8
+division by zero in `main`: integer division by zero
+2
+back 7
+cleaning 2
+cleaned 3
+back 8
+division by zero in `main`: integer division by zero
+2
+quick succeeded
+slow cancelled
+the worker stops
+worker cancelled
+bounds in `main`: index 3 out of bounds for array of length 1
+end

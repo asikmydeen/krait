@@ -241,7 +241,7 @@ impl std::fmt::Display for Type {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UnOp {
     Neg,
     Not,
@@ -507,6 +507,59 @@ impl Expr {
         }
         for x in self.children() {
             x.collect_values(out);
+        }
+    }
+}
+
+/// What an expression consists of.
+pub struct Parts<'e> {
+    /// The expression itself, then its parts in the order in which they are evaluated, but
+    /// nothing that is in a value or a closure.
+    pub all: Vec<&'e Expr>,
+    /// The places that those mention.
+    inside: Vec<String>,
+    /// The other places, each as a whole.
+    places: Vec<String>,
+}
+
+impl<'e> Parts<'e> {
+    pub fn of(e: &'e Expr) -> Parts<'e> {
+        let (mut all, mut inside) = (Vec::new(), Vec::new());
+        parts_of(e, &mut all, &mut inside);
+        let bases: std::collections::HashSet<usize> = all.iter().filter_map(|e| if let ExprKind::Field(x, _) = &e.kind { Some(&**x as *const Expr as usize) } else { None }).collect();
+        let places = all.iter().filter(|e| !bases.contains(&(**e as *const Expr as usize))).filter_map(|e| e.path()).collect();
+        Parts { all, inside, places }
+    }
+
+    /// Whether only one part uses the place `p`, or something in it.
+    pub fn once(&self, p: &str) -> bool {
+        self.places.iter().filter(|q| overlap(p, q)).count() == 1 && !self.inside.iter().any(|q| overlap(p, q))
+    }
+}
+
+/// `e` and what it consists of. For what a value or a closure has inside there are only
+/// the places that it mentions, in `inside`.
+pub fn parts_of<'e>(e: &'e Expr, all: &mut Vec<&'e Expr>, inside: &mut Vec<String>) {
+    all.push(e);
+    match &e.kind {
+        ExprKind::Value(b) => inside.extend(free_places(b, &[])),
+        ExprKind::Closure(cl) => inside.extend(free_vars(&cl.body, &cl.params)),
+        _ => e.children().into_iter().for_each(|x| parts_of(x, all, inside)),
+    }
+}
+
+impl Stmt {
+    /// The expression whose parts can hand over what a variable has when this runs.
+    pub fn taking(&self) -> Option<&Expr> {
+        match &self.kind {
+            StmtKind::Assign { value: e, .. }
+            | StmtKind::Let { init: e, .. }
+            | StmtKind::Return(Some(e))
+            | StmtKind::Expr(e)
+            | StmtKind::Give(e)
+            | StmtKind::If { cond: e, .. }
+            | StmtKind::Match { scrutinee: e, .. } => Some(e),
+            _ => None,
         }
     }
 }

@@ -195,4 +195,4 @@ Only with `--require-proved`, `--no-traps`, `--require-contracts` and
 | E_RUNTIME_PYTHON, E_RUNTIME_JAVASCRIPT | an exception, or a value that does not fit the type it should become. `?`, or a `Result<T, String>` as its type, catches it |
 | E_RUNTIME_RUST | a panic in Rust, with its place, or the use of a value of Rust that was given away before. `std::task::attempt` catches it |
 | E_RUNTIME_DEADLOCK | every task waits for another one, such as a `receive` from a channel that nobody closes |
-| E_RUNTIME_UNSUPPORTED | `--interp` cannot do this: C, Python, JavaScript, Rust, sockets, or a task that waits for one that starts later |
+| E_RUNTIME_UNSUPPORTED | `--interp` cannot do this: C, Python, JavaScript, Rust or sockets |

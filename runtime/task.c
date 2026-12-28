@@ -131,6 +131,12 @@ static int64_t krait_task_now(void) {
     return (int64_t)ts.tv_sec * 1000000000 + (int64_t)ts.tv_nsec;
 }
 
+/* In `ms` from now, or in 285 years if that is earlier. */
+static int64_t krait_task_after(int64_t ms) {
+    const int64_t most = INT64_C(9000000000000);
+    return krait_task_now() + (ms < most ? ms : most) * 1000000;
+}
+
 /* ---- One stack to another. What a function may expect to find again after a call is kept
    on the stack that is left. */
 #define KRAIT_SWITCH KRAIT_TEXT(__USER_LABEL_PREFIX__) "krait_task_switch"
@@ -823,7 +829,7 @@ static bool krait_task_join(void* task, int64_t ms) {
     krait_task* t = (krait_task*)task;
     krait_loop* l = krait_loop_get();
     krait_task* me = l->now;
-    int64_t until = ms < 0 || t->done ? 0 : krait_task_now() + ms * 1000000;
+    int64_t until = ms < 0 || t->done ? 0 : krait_task_after(ms);
     while (!t->done) {
         krait_queue_put(&t->awaiting, me);
         me->late = false;
@@ -879,8 +885,7 @@ static void krait_task_pause(void) {
 
 static void krait_task_nap(int64_t ms) {
     krait_loop* l = krait_loop_get();
-    int64_t until = krait_task_now() + (ms > INT64_C(9000000000000) ? INT64_C(9000000000000) : ms) * 1000000;
-    krait_timer_add(l, l->now, until);
+    krait_timer_add(l, l->now, krait_task_after(ms));
     krait_task_park(l);
 }
 static void krait_task_sleep(int64_t ms) {

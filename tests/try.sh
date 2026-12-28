@@ -87,14 +87,19 @@ esac
 
 cat > src/turns.kr <<'EOF'
 mod std;
+use std::result::Maybe;
+use std::task::Channel;
 
 fn main() {
-    let slow = async { std::task::pause(); 40 };
-    let quick = async { 2 };
-    println(slow.await + quick.await);
+    let c: Channel<i64> = Channel::new(1);
+    let from = c.clone();
+    let first = async { match from.receive() { Maybe::Yes(n) => n, Maybe::No => 0 } };
+    let second = async { sleep_ms(1); c.send(40); 2 };
+    println(first.await + second.await);
 }
 EOF
 same "tasks" "42" "$("$krait" run src/turns.kr)"
+same "tasks in the interpreter" "42" "$("$krait" run --interp src/turns.kr)"
 
 # A registry can be a folder, which needs no network.
 mkdir ../registry

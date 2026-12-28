@@ -29,7 +29,7 @@ behaves exactly like the interpreter.
   |                  proof.rs, logic.rs      accept or refuse them (trusted)
   v
 Program + Checked
-  |- interp.rs     `run --interp`: the reference semantics
+  |- interp.rs     `run --interp`: the reference semantics; interp/tasks.rs: what may have to wait
   |- codegen_c.rs  C11 for `build`, `run` and `test`, then the C compiler
   |                  fork.rs: --parallel recursion, gpu.rs: --gpu, export.rs: --lib, cache.rs: `run`
   |                  foreign.rs: objects of Python and JavaScript, and conversions
@@ -56,9 +56,10 @@ Program + Checked
 
 ### Invariants
 
-1. **Both backends change together.** Output, exit status, evaluation order and the text of
-   run-time errors are the same in `interp.rs` and in native code. `tests/run.sh` compares them,
-   with and without `--json`.
+1. **Both backends change together.** Output, exit status, evaluation order, the turns of tasks and the
+   text of run-time errors are the same in `interp.rs` and in native code. `tests/run.sh` compares them,
+   with and without `--json`. `interp/tasks.rs` decides who goes on as `runtime/task.c` does, function by
+   function.
 2. **Nothing rebuilds the tree after the last `check::check`.** A cloned or moved `Expr` has
    another address: its facts are lost or land on the wrong node.
 3. **`proof.rs` and `logic.rs` are the trusted kernel.** A proof they accept removes a bounds or
@@ -92,7 +93,9 @@ Program + Checked
    `krait_watch_wait`, and in what calls them. C code keeps nothing across such a call in a
    variable that is static or of the thread. Work on another thread comes back with
    `krait_task_call`, the only function of `task.c` for other threads. Only a task that `lends`
-   may point to the one that started it: what JavaScript calls returns while its task waits.
+   may point to the one that started it: what JavaScript calls returns while its task waits. In the
+   interpreter `Waits` has to find all code that can wait, and that is also what gives up the last handle of
+   a task that `lends`.
 9. **An object of another language is touched only where that is allowed**: one of Python with its
    lock (`krait_py_run`), one of JavaScript on the stack that Node.js called (the start of `js.c`).
    An error must not jump over their frames: it goes through as an exception.
@@ -104,7 +107,7 @@ Program + Checked
 | Change | Places |
 |---|---|
 | Builtin function | `check.rs` (`BUILTINS` with its signature, for several types also `BUILTINS_OF_ANY_TYPE`, and `call`), `sugar.rs` (`reads`), `interp.rs` (`call_or_builtin`, `coerce_str_args`), `codegen_c.rs` (`type_of`, `call`, `prelude`, `is_pure_builtin` or `is_effectful_builtin`), `audit.rs` (`effect_of`); SPEC, STDLIB, AGENT |
-| Kind of expression or statement | Rust finds only the exhaustive matches. These end in `_ =>` and need a look: `always_returns`, `may_leave`, `breaks` (`check.rs`), `collect_writes_expr` (`range.rs`), `written`, `aliased_in` (`proof.rs`), `stmt` (`share.rs`), `acts`, `expr_mentions`, `uses_root_outside_len` (`codegen_c.rs`). `Expr::children` gives nothing for `Closure` and `Value` |
+| Kind of expression or statement | Rust finds only the exhaustive matches. These end in `_ =>` and need a look: `always_returns`, `may_leave`, `breaks` (`check.rs`), `collect_writes_expr` (`range.rs`), `written`, `aliased_in` (`proof.rs`), `stmt` (`share.rs`), `acts`, `expr_mentions`, `uses_root_outside_len` (`codegen_c.rs`), `expr` (`Walk` in `interp/tasks.rs`, which needs all that has parts). `Expr::children` gives nothing for `Closure` and `Value` |
 | Function of the C library | Its header and types in `libc.rs`, where a `long` and a size have letters of their own for WebAssembly; `tests/libc_check.py` compares them with the headers, on macOS and on Linux |
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
@@ -112,7 +115,7 @@ Program + Checked
 | Advice on names and syntax of other languages | `ELSEWHERE` and `syntax` in `suggest.rs`, with an example in `tests/names_test.py` |
 | What can be done with an object of Python or JavaScript, or a conversion | `check/foreign.rs`, `foreign.rs`, `runtime/python.c`, and `runtime/js.c` with `js_help.js`; syntax also in `raw.rs`, `loader.rs` and `fmt.rs`; SPEC "Python and JavaScript", INTEROP |
 | What can cross to Rust | `fits_rust` in `check/foreign.rs`, `src/glue.rs`, and `Take` and `Give` in `runtime/glue.rs`; what crates get of it in `packages/crates.rs`; SPEC "Rust", INTEROP |
-| What waits | `runtime/task.c` or a `krait_watch_wait` in `runtime/net.c`; `interp.rs` runs a task where it starts, and has to refuse what cannot end there; STDLIB |
+| What waits | `runtime/task.c` and `interp/tasks.rs`, or a `krait_watch_wait` in `runtime/net.c`, which the interpreter refuses; STDLIB |
 | Effect | `EFFECTS` and `effect_of` in `audit.rs`, by the start of the name in C (`krait_net_`, `krait_tls_`, `krait_py_`, `krait_js_`, `krait_rust_`); CLI |
 | Kind of run-time error | The table with `E_RUNTIME_` in `codegen_c.rs`, `audit.rs`; SPEC section 22, `errors.md` |
 | Module of `std` | `std/NAME.kr`, `std/mod.kr`, the table `STD` in `loader.rs`, and `ON_DEMAND` there if no other module uses it, or every command gets slower; STDLIB |
@@ -171,7 +174,7 @@ Exit status: 0 fine, 1 did not compile, 2 run-time error. There is no lint step.
 - No dependencies and no `unsafe`. JSON, TOML, SHA-256 and LSP are written by hand.
 - State: one struct per phase with `&mut self` methods (`Parser`, `Rewriter`, `Mono`, `FnCtx`,
   `Analyzer`, `Kernel`, `Interp`, `CGen`). Globals are rare: the tables of files and places in
-  `ast.rs`. The compiler has no async code.
+  `ast.rs`. Async code is only in `interp/tasks.rs`, where a task of the program is a future.
 - Injection happens in one place: `Evidence` has the implementations `Finder` (search), `Recorder`
   and `Replay` (evidence files).
 - Errors: a phase collects `{ span, msg }` values and returns them all. Code generation returns
@@ -255,6 +258,7 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 | `KRAIT_LIBPYTHON` | in built programs: the library of Python to open |
 | `KRAIT_OPENSSL` | in built programs: the folder with `libssl` and `libcrypto` for `std::tls` |
 | `KRAIT_WILD_GUESSES` | a seed: offers the kernel wrong facts, to test it |
+| `KRAIT_TEST_CLOCK=1` | in the interpreter time passes only while every task waits, as with `tests/test_clock.h` in native code |
 | `KRAIT_REQUIRE_ALL=1` | `tests/run.sh` fails for what it cannot test, as in CI |
 
 ## Testing & QA
@@ -268,7 +272,7 @@ cargo test --release --locked    # 27 unit tests: intervals, linear prover, kern
 ```
 
 - CI runs all three on Linux and macOS, and also `tests/sanitize_check.sh` (Linux),
-  `tests/leak_check.sh` (macOS), `formal/`, `tests/fault_test.py` and 15 random tests with new
+  `tests/leak_check.sh` (macOS), `formal/`, `tests/fault_test.py` and 16 random tests with new
   seeds. Windows gets a `cargo check --target x86_64-pc-windows-msvc`, which works on every system.
 - `tests/run.sh` has no filter. It prints `FAIL (...)` lines, then what this machine cannot test,
   then `N/M tests passed`. Work with single cases, and run it once at the end. Start it as
@@ -324,7 +328,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
 | `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
 | `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
-| `runtime/task.c`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/native/task_*.kr`, `tests/native_fail/`; `tests/fault_test.py $K`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after |
+| `runtime/task.c`, `interp/tasks.rs`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/runtime_fail/{deadlock,task,thread}_*.kr`; `tests/task_fuzz.py --runs 1000` (1 min); `tests/fault_test.py $K`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after |
 | `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/fault_test.py $K` with them; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |
 | `src/glue.rs`, `runtime/glue.rs`, `runtime/rust.c` | the cases with `rust_` in `native`, `native_fail` and `fail`; `tests/rust_packages.py`; `tests/sanitize_check.sh`; `benchmarks/foreign/rust.kr` before and after |
 | `src/packages/` | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py`; for `crates.rs` also real crates: `KRAIT_DEBUG=1 krait install rust regex` says what rustc refuses |

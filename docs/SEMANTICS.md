@@ -53,7 +53,7 @@ are not evaluated, nor are their arguments.
 `async { B }` starts a task that evaluates `B`. The evaluation of `B` and of what follows
 the expression are interleaved: `B` runs first, until a wait or its end, and control goes from one task of a
 thread to another only at a wait. Which of several tasks that can go on is next is not
-specified by the language; native code takes the one that has been ready the longest. `t.await` evaluates to the value of
+specified by the language; both backends take the one that has been ready the longest. `t.await` evaluates to the value of
 `B` once it has ended.
 
 ## 3. Traps
@@ -76,7 +76,8 @@ These are the only ways a checked program can fail at run time (exit status 2):
 - an unsupported operation (e.g. a pointer builtin in the interpreter).
 
 `std::task::attempt` catches all of these but stack exhaustion, which ends the program, as does a lack
-of memory. The error leaves the functions that run inside of the `attempt`, the innermost first. First the
+of memory. An error on a thread that was started with `spawn` ends the program too, unless an `attempt` on that
+thread catches it. The error leaves the functions that run inside of the `attempt`, the innermost first. First the
 tasks and threads that use variables of these functions come to their end: a task stops where it waits
 next, and a thread is joined. Then each function gives back what its variables and temporaries own, the
 last one first, as at a `return`: memory, connections, handles of C and values of other languages.
@@ -191,9 +192,9 @@ Two implementations, required to agree:
   for heap values, and `_POSIX_C_SOURCE`-guarded POSIX calls.
 
 They agree on programs that the interpreter can run. It has no Python, no JavaScript, no Rust and no C but a few
-functions of libm, and stops there. It runs each task to its end where it starts, which is one
-of the allowed orders; a program that prints in several tasks between waits can print in another order
-natively, and a wait for a task that starts later stops the interpreter.
+functions of libm, and stops there. It has no sockets either. Tasks take the same turns in both, and timers
+end in the order of their times; what a program prints can only differ where it depends on how long
+something takes.
 
 `tests/run.sh` builds every test program with both backends and requires
 byte-identical output; `tests/fuzz.py` does the same for randomly generated

@@ -34,7 +34,7 @@ implementation in the release.
 |---|---|
 | Incremental checks | `check --incremental` records stable identities and reuses declaration dependency scans. The checker and proof kernel still run on the final tree. Warm/fresh comparisons cover import retargeting, defaults, contracts, failing and repaired generic bodies, and corrupt cache records. |
 | Services and grants | `[capabilities].requires` declares required native services and `allow` limits effects across calls and package aliases. A three-package regression rejects both a missing declared service and an actual undeclared file read. Package checks also account for callbacks supplied by an application. The existing in-memory provider fixture exercises disk-free substitution. |
-| Structured concurrency | Cooperative jobs support explicit cancellation, virtual time, first failure, race, timeout and ordered finalizers. An independent scheduler matched 512 schedules on each backend. A real-time scope also accepts existing async workers, signals and wakes all pending children before joining them, and runs each finalizer after its join. An interpreter task that blocks until a later child starts still has no suspension point. Guarded callbacks release memory-only captures and shared function references with a surviving owner on failure. Other variables of a function that fails stay in memory, up to the [work after 0.3.1](#after-031-an-error-gives-back-what-it-leaves). |
+| Structured concurrency | Cooperative jobs support explicit cancellation, virtual time, first failure, race, timeout and ordered finalizers. An independent scheduler matched 512 schedules on each backend. A real-time scope also accepts existing async workers, signals and wakes all pending children before joining them, and runs each finalizer after its join. In 0.3.x an interpreter task that blocks until a later child starts has no suspension point, up to the [work after 0.3.1](#after-031-tasks-in-the-interpreter). Guarded callbacks release memory-only captures and shared function references with a surviving owner on failure. Other variables of a function that fails stay in memory, up to the [work after 0.3.1](#after-031-an-error-gives-back-what-it-leaves). |
 | Model exploration | Named-action safety, deadlock and weakly fair liveness checks report replayable traces. The graph oracle agreed across 16,384 cases; the new fixtures distinguish a witness, complete exploration and a reached budget. |
 | Ownership and lowering | Emitted C annotates proved bounds and arithmetic elisions. The lowering test replays evidence in a separate process, validates both native and interpreted output and checks stable identities after line edits. Checked shared scalar returns may refer to one borrowed parameter or its inline record fields, including forwarding and early exits. Mutable or multiple origins and indexed projections remain unsupported. |
 | Application schemas | An opt-in JSON record schema generates Krait, Python, JavaScript and Rust bindings. The quote example exercises required fields and a string enum against each host JSON library, including the Krait interpreter and native backend. |
@@ -91,10 +91,45 @@ What stays as it was:
 - A C library (`--lib`) gives back the memory of a call that failed, but no handles of C and no objects of
   Python.
 
+## After 0.3.1: tasks in the interpreter
+
+Up to 0.3.1 the interpreter ran each task to its end where it started, and stopped where one had to wait for a
+later one. So on Windows, where nothing else runs programs, most of `std::task` did not work, and on other
+systems no test could compare what tasks do in the two backends. Now a task waits there as in native code, and
+whoever is ready the longest goes on. The scheduler is a second one, in
+[`src/interp/tasks.rs`](../src/interp/tasks.rs), next to that in [`runtime/task.c`](../runtime/task.c).
+
+[`tests/task_fuzz.py`](../tests/task_fuzz.py) writes random programs in which tasks start tasks, wait for each
+other, for channels and for timers, use variables of others, fail and clean up. Both backends have to print the
+same and end with the same error. Of the last 8,000 programs one differed, and that is fixed.
+Ten cases that only native code could run are for both now.
+
+What came out on the way, in 0.3.1 and before:
+
+| | 0.3.1 | Now |
+|---|---|---|
+| Interpreter: `v[a()].cells[b()].n` | called `b` first | `a`, as native code |
+| Interpreter: `row().cells[i()].n` | called `i` first | `row`, as native code |
+| Interpreter: a struct with `r: &mut v[i]`, if `i` changes while it is there | wrote to the element of the new `i` | writes where the reference was made |
+| Interpreter: an error in a `spawn` inside of an `attempt` | was caught | ends the program, as natively |
+| Interpreter: recursion that is deep and has long expressions around the calls | could crash with a full stack | ends with `E_RUNTIME_STACK` |
+| Native code: `t.await_for(ms)` with more than 292 years | gave up at once, or never woke up | waits |
+| Native code: `P { size: s.len(), first: { let t = s; .. } }`, where `P` declares `first` before `size` | a length of 0, and a crash with a task instead of a text | the length |
+
+The last one changes the language. Both backends evaluated the fields of a struct literal in the order in which the
+struct declares them, but what the fields move and borrow was checked in the order in which they are written. Now
+they are [evaluated as they are written](SPEC.md#12-statements), as in Rust. That matters only for a literal in
+another order than the declaration, whose fields have effects on each other.
+
+A program without tasks runs as fast in the interpreter as before. To start a task and await it takes 6 µs
+there, a switch 1.4 µs and a number through a channel 9 µs, on an Apple M5 Pro
+(`benchmarks/tasks.kr` with 50,000 rounds, best of five). In a program with tasks a call of a closure takes about
+twice as long as before, because it could wait.
+
+The interpreter still has no sockets, no C, and no other languages, and runs what `spawn` starts at once.
+
 ## What is left
 
-- **Tasks in the interpreter.** It runs each task to its end where it starts. A program with a task that
-  waits for a later one needs native code, and the two backends cannot be compared there.
 - **Cancellation.** The jobs of a `Scope` can be cancelled. An ordinary `Task` runs until it ends.
 - **Incremental checks.** `check --incremental` saves little and costs more: 40 ms instead of 31 for a small
   program, and 131 instead of 113 for the API server. The checker and the proofs would have to

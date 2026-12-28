@@ -41,8 +41,8 @@ fn main() -> Result<(), String> {
   Any function can use `.await` and `sleep_ms`; `main` too.
 - Tasks take turns on one thread, and change only where one waits, so shared data needs no lock.
   For work that computes, use `spawn(|| { .. })`, and `join(t)`.
-- A detached task ends with `main`. A `std::task::Scope` can cancel its jobs;
-  `Scope::virtual_time(0)` also runs under `--interp`.
+- A detached task ends with `main`. A `std::task::Scope` can cancel its jobs, and
+  `Scope::virtual_time(0)` runs them without waiting for a clock.
 - It takes what it uses, like a closure. To change a variable, use `std::task::Shared`:
   `let n = Shared::new(0); let m = n.clone();`, `m.set(m.get() + 1)`.
 - An `async fn` has no `&` parameters: give it a `String`, or a `clone()`.
@@ -53,4 +53,4 @@ fn main() -> Result<(), String> {
 - `every task waits for another one` is a deadlock: a `receive` without a `send` or `close`.
 - `std::http::serve("127.0.0.1:8000", |r: &Request| -> Response { .. })` is a web server, with a
   task for each connection. `std::http::get(url)` waits too.
-- Only native code has all of it: `--interp` runs each task to its end when it starts.
+- `--interp` has tasks, but no `std::http`, `std::net` and `std::tls`.

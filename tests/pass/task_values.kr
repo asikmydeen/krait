@@ -1,5 +1,5 @@
-// Tasks that never have to wait run from start to end where they start, so the interpreter
-// and native code agree on every line. What a task gives, owns and captures.
+// What a task gives, owns and captures. None of these has to wait, so each runs from start to
+// end where it starts.
 mod std;
 use std::map::Map;
 use std::result::Maybe;

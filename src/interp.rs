@@ -2,7 +2,8 @@
 //!
 //! This is the semantic reference for the language: it defines what a program
 //! means. Contracts are checked here at every call boundary, and array
-//! indexing is always bounds-checked.
+//! indexing is always bounds-checked. `tasks.rs` runs what may have to wait for
+//! another task, and has everything else done here.
 
 use crate::ast::*;
 use crate::check::Checked;
@@ -11,6 +12,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::io::Write;
+
+mod tasks;
 
 thread_local! {
     /// Command line arguments, set by the CLI before running.
@@ -58,17 +61,31 @@ pub enum Value {
     Tuple(Vec<Value>),
     /// Handle returned by `spawn`.
     Thread(i64),
+    /// The `Handle` and the `Line` of `std::task`.
+    Task(Rc<tasks::Handle>),
+    Line(tasks::Queue),
     Unit,
 }
 
 #[derive(Clone, Debug)]
 pub struct ClosureData {
     id: usize,
-    /// The function that it is written in.
-    home: String,
-    params: Vec<(String, Type)>,
-    body: Block,
+    /// Its place in `Interp::codes`.
+    code: usize,
     captured: Vec<(String, Value)>,
+}
+
+/// A closure as it is written in the program.
+struct Code<'a> {
+    cl: &'a ClosureExpr,
+    /// The function that it is in.
+    home: &'a str,
+    /// The names that it takes from outside.
+    frees: Vec<String>,
+    /// Which parameters are references.
+    refs: Vec<bool>,
+    /// Whether it may have to wait: see `tasks.rs`.
+    waits: bool,
 }
 
 // Closures compare by identity: two closures with the same code and captured
@@ -120,6 +137,8 @@ impl Clone for Value {
             Value::Ptr(p) => Value::Ptr(*p),
             Value::Tuple(items) => Value::Tuple(items.clone()),
             Value::Thread(id) => Value::Thread(*id),
+            Value::Task(t) => Value::Task(t.clone()),
+            Value::Line(l) => Value::Line(l.clone()),
             Value::Unit => Value::Unit,
         }
     }
@@ -140,7 +159,7 @@ impl Value {
             Value::Closure(_) => "closure",
             Value::Buffer(_) => "Buffer",
             Value::CStr(_) => "CStr",
-            Value::Ptr(_) => "Ptr",
+            Value::Ptr(_) | Value::Task(_) | Value::Line(_) => "Ptr",
             Value::Tuple(_) => "tuple",
             Value::Thread(_) => "Thread",
             Value::Unit => "()",
@@ -213,6 +232,7 @@ impl Value {
                 format!("Buffer[{}]", items.join(", "))
             }
             Value::Thread(n) => format!("<thread {}>", n),
+            Value::Task(_) | Value::Line(_) => "<task>".to_string(),
             Value::Unit => "()".to_string(),
         }
     }
@@ -226,6 +246,10 @@ pub enum ErrorKind {
     Overflow,
     Contract,
     StackOverflow,
+    /// Every task waits for another one.
+    Deadlock,
+    /// Not an error of its own: the task stops because of one in another task.
+    Stopped,
     Unsupported,
     /// What native code may be able to do.
     NativeOnly,
@@ -236,10 +260,31 @@ pub enum ErrorKind {
 
 #[derive(Clone, Debug)]
 pub struct RuntimeError {
+    /// Line 0 for an error that belongs to no place.
     pub span: Span,
     pub fn_name: String,
     pub kind: ErrorKind,
     pub msg: String,
+    /// It came up in another thread.
+    pub elsewhere: bool,
+}
+
+impl RuntimeError {
+    /// Whether no `attempt` can catch it. Native code cannot go on after an overflow of the
+    /// stack, and may be able to do what the interpreter does not support.
+    fn ends_program(&self) -> bool {
+        self.elsewhere || matches!(self.kind, ErrorKind::StackOverflow | ErrorKind::NativeOnly)
+    }
+}
+
+/// The stack that the thread of an interpreter has to have. It recurses on calls of the program.
+pub const STACK: usize = 512 << 20;
+
+/// Somewhere near the end of the stack that is in use.
+#[inline(always)]
+fn stack_here() -> usize {
+    let here = 0u8;
+    &here as *const u8 as usize
 }
 
 pub struct RunOptions {
@@ -258,6 +303,8 @@ impl ErrorKind {
             ErrorKind::Overflow => "overflow",
             ErrorKind::Contract => "contract",
             ErrorKind::StackOverflow => "stack",
+            ErrorKind::Deadlock => "deadlock",
+            ErrorKind::Stopped => "task",
             ErrorKind::Unsupported | ErrorKind::NativeOnly | ErrorKind::Jump => "unsupported",
         }
     }
@@ -315,11 +362,46 @@ fn name_eq(a: &str, b: &str) -> bool {
 #[derive(Default)]
 struct Env<'a> {
     slots: Vec<(Cow<'a, str>, Value)>,
-    /// `&mut` locals awaiting write-back when their scope ends:
-    /// (scope depth, place to write back to, shared cell).
-    pending: Vec<(usize, &'a Expr, Rc<RefCell<Value>>)>,
+    /// `&mut` locals awaiting write-back when their scope ends.
+    pending: Vec<Pending<'a>>,
     /// Nesting depth of interpreter blocks.
     depth: usize,
+}
+
+/// What has to go back to a place that a variable or a struct holds as `&mut`.
+struct Pending<'a> {
+    /// The block at whose end that is.
+    depth: usize,
+    place: &'a Expr,
+    cell: Rc<RefCell<Value>>,
+    /// The indexes in the place as they were at the beginning: see `freeze`.
+    frozen: Vec<(usize, Value)>,
+}
+
+/// The arguments of a call, and what has to go back to a place after it.
+#[derive(Default)]
+struct Given<'a> {
+    vals: Vec<Value>,
+    back: Vec<(&'a Expr, Rc<RefCell<Value>>)>,
+}
+
+impl<'a> Given<'a> {
+    /// `&place` or, if `m`, `&mut place`, which has the value `v` now.
+    fn lend(&mut self, place: &'a Expr, m: bool, v: Value) {
+        let cell = Rc::new(RefCell::new(v));
+        if m {
+            self.back.push((place, cell.clone()));
+        }
+        self.vals.push(Value::Ref(cell));
+    }
+}
+
+/// How things were where a block began.
+struct Open {
+    /// The number of variables.
+    mark: usize,
+    depth: usize,
+    frozen: usize,
 }
 
 impl<'a> Env<'a> {
@@ -463,7 +545,7 @@ pub fn knows_extern(symbol: &str) -> bool {
     )
 }
 
-fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
+fn call_extern(symbol: &str, args: &[Value]) -> Option<Value> {
     let num = |i: usize| -> Option<f64> {
         match args.get(i) {
             Some(Value::Int(n)) => Some(*n as f64),
@@ -474,10 +556,6 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
     };
     let (a, b) = (num(0), num(1));
     let r: f64 = match symbol {
-        "krait_task_join" | "krait_task_join_for" | "krait_task_done" => return Some(Ok(Value::Bool(true))),
-        "krait_task_pause" | "krait_task_line_call" => return Some(Ok(Value::Unit)),
-        "krait_task_line_new" => return Some(Ok(Value::Ptr(1))),
-        "krait_task_line_wait" => return Some(Err("this waits for a task that starts later; the interpreter runs each task when it starts, so use native code".to_string())),
         "atan2" => a?.atan2(b?),
         "hypot" => a?.hypot(b?),
         "cbrt" => a?.cbrt(),
@@ -492,12 +570,12 @@ fn call_extern(symbol: &str, args: &[Value]) -> Option<Result<Value, String>> {
         "fmin" => a?.min(b?),
         "fmax" => a?.max(b?),
         "atoi" => match args.first() {
-            Some(Value::CStr(s)) => return Some(Ok(Value::Int(s.trim().parse::<i32>().unwrap_or(0) as i64))),
+            Some(Value::CStr(s)) => return Some(Value::Int(s.trim().parse::<i32>().unwrap_or(0) as i64)),
             _ => return None,
         },
         _ => return None,
     };
-    Some(Ok(Value::Float(r)))
+    Some(Value::Float(r))
 }
 
 /// A `String` passed where a `str` is expected is viewed as a `str`.
@@ -579,9 +657,57 @@ fn empty_value(t: &Type, checked: &Checked) -> Value {
     }
 }
 
-fn monotonic_ms() -> i64 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as i64
+/// The fields of a struct before they get their values.
+fn vacant_fields(decl: &[(String, Type)]) -> Vec<(String, Value)> {
+    decl.iter().map(|(n, _)| (n.clone(), Value::Unit)).collect()
+}
+
+/// What `monotonic_ms` tells and `sleep_ms` waits for.
+struct Clock {
+    began: std::time::Instant,
+    /// With `KRAIT_TEST_CLOCK`.
+    test: Option<std::cell::Cell<TestTime>>,
+}
+
+/// Time that passes only while everybody waits: `tests/test_clock.h` is the same for native code,
+/// and says why.
+#[derive(Clone, Copy, Default)]
+struct TestTime {
+    ms: i64,
+    asked: i64,
+    rested: bool,
+}
+
+impl Clock {
+    fn new() -> Clock {
+        let test = std::env::var_os("KRAIT_TEST_CLOCK").map(|_| Default::default());
+        Clock { began: std::time::Instant::now(), test }
+    }
+
+    /// In ns.
+    fn now(&self) -> i64 {
+        let Some(test) = &self.test else { return self.began.elapsed().as_nanos() as i64 };
+        let mut t = test.get();
+        let within = if t.rested { 999_999 } else { t.asked + 1 };
+        t.asked += i64::from(!t.rested);
+        t.rested = false;
+        test.set(t);
+        t.ms * 1_000_000 + within
+    }
+
+    /// The time in `ms` from now, or in 285 years if that is earlier.
+    fn after(&self, ms: i64) -> i64 {
+        self.now() + ms.min(9_000_000_000_000) * 1_000_000
+    }
+
+    fn rest(&self, until: i64) {
+        let ns = until - self.now();
+        match &self.test {
+            _ if ns <= 0 => {}
+            Some(t) => t.set(TestTime { ms: until / 1_000_000, rested: true, ..t.get() }),
+            None => std::thread::sleep(std::time::Duration::from_nanos(ns as u64)),
+        }
+    }
 }
 
 /// Reading a field that holds a reference yields the referent.
@@ -739,6 +865,12 @@ impl std::hash::Hasher for Fnv {
             self.0 = self.0.wrapping_mul(0x100000001b3);
         }
     }
+
+    /// For addresses, whose lowest bits are all the same.
+    fn write_usize(&mut self, n: usize) {
+        let mixed = (self.0 ^ n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.0 = mixed ^ (mixed >> 32);
+    }
 }
 
 impl std::hash::BuildHasher for FnvBuild {
@@ -750,6 +882,11 @@ impl std::hash::BuildHasher for FnvBuild {
 }
 
 type FnvMap<K, V> = HashMap<K, V, FnvBuild>;
+
+/// What the tables about the program call an expression, a statement, a block or a function.
+fn address<T>(node: &T) -> usize {
+    node as *const T as usize
+}
 
 /// The value at `e`, or any element of the same array: enough to know its type.
 fn reach<'v>(e: &Expr, env: &'v Env) -> Option<&'v Value> {
@@ -805,24 +942,53 @@ fn same_place(a: &Expr, b: &Expr) -> bool {
     }
 }
 
-pub struct Interp<'a> {
-    fns: FnvMap<String, &'a FnDecl>,
-    variants: FnvMap<String, String>,
-    structs: HashMap<String, Vec<(String, Type)>>,
-    opts: RunOptions,
+/// What each task has for itself.
+#[derive(Default)]
+struct Own<'a> {
     depth: usize,
     fn_stack: Vec<&'a str>,
-    stats: RunStats,
-    next_closure: usize,
     /// Set while an `ErrorKind::Jump` is on its way.
     jump: Option<Flow>,
     /// Indexes evaluated ahead of the place they belong to, by the address of
     /// the expression. See `freeze`.
     frozen: Vec<(usize, Value)>,
-    next_thread: i64,
-    /// How many `attempt`s are around what runs now, and the errors of the tasks in them.
+    /// How many `attempt`s are around what runs now.
     attempts: usize,
-    failed_tasks: Vec<RuntimeError>,
+    /// Values that no variable has, and that stay until the statement ends: see `tasks.rs`.
+    temps: Vec<Value>,
+}
+
+impl Own<'_> {
+    /// How deep this is, for `back_to`.
+    fn mark(&self) -> (usize, usize, usize) {
+        (self.depth, self.fn_stack.len(), self.temps.len())
+    }
+
+    /// Leaves the functions that an error came out of.
+    fn back_to(&mut self, (depth, calls, temps): (usize, usize, usize)) {
+        self.depth = depth;
+        self.fn_stack.truncate(calls);
+        self.temps.truncate(temps);
+    }
+}
+
+pub struct Interp<'a> {
+    fns: FnvMap<String, &'a FnDecl>,
+    variants: FnvMap<String, String>,
+    structs: HashMap<String, Rc<Vec<(String, Type)>>>,
+    opts: RunOptions,
+    /// `stack_here` when the program began.
+    stack: usize,
+    /// Of the task whose turn it is.
+    own: Own<'a>,
+    stats: RunStats,
+    next_closure: usize,
+    /// The closures that there was a value of, and where in this list each is, by address.
+    codes: Vec<Rc<Code<'a>>>,
+    code_at: FnvMap<usize, usize>,
+    next_thread: i64,
+    clock: Rc<Clock>,
+    waits: Rc<tasks::Waits>,
     /// Expressions whose checks native code leaves out.
     proved: std::collections::HashSet<usize>,
     /// See `Checked::thread_reads`.
@@ -883,17 +1049,17 @@ impl<'a> Interp<'a> {
             fns,
             variants,
             consts,
-            structs: checked.structs.clone(),
+            structs: checked.structs.iter().map(|(n, fields)| (n.clone(), Rc::new(fields.clone()))).collect(),
             opts,
-            depth: 0,
-            fn_stack: Vec::new(),
+            stack: 0,
+            own: Own::default(),
             stats: RunStats { contract_checks: 0, function_calls: 0 },
             next_closure: 0,
-            jump: None,
-            frozen: Vec::new(),
+            codes: Vec::new(),
+            code_at: FnvMap::default(),
             next_thread: 0,
-            attempts: 0,
-            failed_tasks: Vec::new(),
+            clock: Rc::new(Clock::new()),
+            waits: Rc::new(tasks::Waits::of(program, checked)),
             proved,
             thread_reads: checked.thread_reads.clone(),
             vacant: checked.vacant.iter().map(|(at, t)| (*at, empty_value(t, checked))).collect(),
@@ -908,27 +1074,21 @@ impl<'a> Interp<'a> {
     /// Runs a zero-argument function by name (used by `krait test`).
     pub fn run_named(&mut self, name: &str) -> Result<Value, RuntimeError> {
         // An earlier call may have ended in the middle.
-        self.depth = 0;
-        self.fn_stack.clear();
-        let decl = match self.fns.get(name) {
-            Some(d) => *d,
-            None => {
-                return Err(RuntimeError {
-                    span: Span::default(),
-                    fn_name: name.to_string(),
-                    kind: ErrorKind::Unsupported,
-                    msg: format!("unknown function `{}`", name),
-                })
-            }
-        };
-        let span = decl.span;
-        self.call_decl(decl, Vec::new(), span)
+        self.own = Own::default();
+        match self.fns.get(name).copied() {
+            Some(decl) => self.run(decl),
+            None => Err(self.err(Span::default(), ErrorKind::Unsupported, format!("unknown function `{}`", name))),
+        }
     }
 
     pub fn run_main(&mut self) -> Result<Value, RuntimeError> {
         let main = self.fns.get("main").copied().expect("checker guarantees main exists");
-        let span = main.span;
-        self.call_decl(main, Vec::new(), span)
+        self.run(main)
+    }
+
+    fn run(&mut self, decl: &'a FnDecl) -> Result<Value, RuntimeError> {
+        self.stack = stack_here();
+        if self.waits.at(decl) { self.take_turns(tasks::Work::Fn(decl)) } else { self.call_decl(decl, Vec::new(), decl.span) }
     }
 
     pub fn stats(&self) -> &RunStats {
@@ -942,9 +1102,10 @@ impl<'a> Interp<'a> {
     fn err(&self, span: Span, kind: ErrorKind, msg: impl Into<String>) -> RuntimeError {
         RuntimeError {
             span,
-            fn_name: self.fn_stack.last().map(|s| s.to_string()).unwrap_or_else(|| "<top>".to_string()),
+            fn_name: self.own.fn_stack.last().map(|s| s.to_string()).unwrap_or_else(|| "<top>".to_string()),
             kind,
             msg: msg.into(),
+            elsewhere: false,
         }
     }
 
@@ -964,36 +1125,35 @@ impl<'a> Interp<'a> {
     }
 
     fn call_decl(&mut self, decl: &'a FnDecl, args: Vec<Value>, call_span: Span) -> Result<Value, RuntimeError> {
+        if decl.is_extern {
+            let symbol = decl.c_symbol.as_ref().unwrap_or(&decl.name);
+            return call_extern(symbol, &args).ok_or_else(|| {
+                self.err(call_span, ErrorKind::NativeOnly, format!("extern function `{}` is not available in the interpreter", symbol))
+            });
+        }
+        let mut env = self.enter(decl, args, call_span)?;
+        // The same expression in this call is another evaluation.
+        let frozen = std::mem::take(&mut self.own.frozen);
+        let flow = self.exec_block(&decl.body, &mut env)?;
+        self.own.frozen = frozen;
+        let result = self.leave(decl, flow, &mut env, call_span)?;
+        self.recycle(env);
+        Ok(result)
+    }
+
+    /// Begins a call: binds the parameters and checks each `requires`.
+    fn enter(&mut self, decl: &'a FnDecl, args: Vec<Value>, call_span: Span) -> Result<Env<'a>, RuntimeError> {
         let name = decl.name.as_str();
-        if self.depth >= self.opts.max_depth {
+        if self.is_too_deep() {
             return Err(self.err(
                 call_span,
                 ErrorKind::StackOverflow,
-                format!("call depth limit ({}) reached while calling `{}`", self.opts.max_depth, name),
+                format!("call depth limit ({}) reached while calling `{}`", self.own.depth, name),
             ));
         }
-        if decl.is_extern {
-            let symbol = decl.c_symbol.clone().unwrap_or_else(|| decl.name.clone());
-            if symbol == "krait_task_check" {
-                let failed = match args.first().cloned().map(deref_value) {
-                    Some(Value::Ptr(task)) => task.checked_sub(2).map(|i| self.failed_tasks[i].clone()),
-                    _ => None,
-                };
-                return failed.map_or(Ok(Value::Unit), Err);
-            }
-            return match call_extern(&symbol, &args) {
-                Some(Ok(v)) => Ok(v),
-                Some(Err(msg)) => Err(self.err(call_span, ErrorKind::NativeOnly, msg)),
-                None => Err(self.err(
-                    call_span,
-                    ErrorKind::NativeOnly,
-                    format!("extern function `{}` is not available in the interpreter", symbol),
-                )),
-            };
-        }
         self.stats.function_calls += 1;
-        self.depth += 1;
-        self.fn_stack.push(decl.name.as_str());
+        self.own.depth += 1;
+        self.own.fn_stack.push(name);
 
         let mut env: Env<'a> = self.env_pool.pop().unwrap_or_else(Env::new);
         let mut args = args.into_iter();
@@ -1007,13 +1167,12 @@ impl<'a> Interp<'a> {
             env.insert(pname.as_str(), coerced);
         }
 
-        // `requires` on entry.
         if self.opts.check_contracts {
             for c in &decl.requires {
                 self.stats.contract_checks += 1;
                 let v = self.eval(c, &mut env)?;
                 if v.truthy() != Some(true) {
-                    self.depth -= 1;
+                    self.own.depth -= 1;
                     let e = self.err(
                         c.span,
                         ErrorKind::Contract,
@@ -1023,16 +1182,23 @@ impl<'a> Interp<'a> {
                             crate::check::expr_source(c)
                         ),
                     );
-                    self.fn_stack.pop();
+                    self.own.fn_stack.pop();
                     return Err(e);
                 }
             }
         }
+        Ok(env)
+    }
 
-        // The same expression in this call is another evaluation.
-        let frozen = std::mem::take(&mut self.frozen);
-        let flow = self.exec_block(&decl.body, &mut env)?;
-        self.frozen = frozen;
+    /// Whether there is no room for another call. How much one takes depends on what is around
+    /// it, so the stack can be full before the limit of the calls is reached.
+    #[inline]
+    fn is_too_deep(&self) -> bool {
+        self.own.depth >= self.opts.max_depth || self.stack.saturating_sub(stack_here()) > STACK - (32 << 20)
+    }
+
+    /// Ends a call, whose body has run: checks each `ensures`, and gives the result.
+    fn leave(&mut self, decl: &'a FnDecl, flow: Flow, env: &mut Env<'a>, call_span: Span) -> Result<Value, RuntimeError> {
         let mut result = match flow {
             Flow::Return(v) => v,
             _ => Value::Unit,
@@ -1041,37 +1207,40 @@ impl<'a> Interp<'a> {
             result = self.coerce(result, &decl.ret, call_span)?;
         }
 
-        // `ensures` on exit.
         if self.opts.check_contracts {
             for c in &decl.ensures {
                 self.stats.contract_checks += 1;
                 let mark = env.mark();
                 env.insert("result", result.clone());
-                let v = self.eval(c, &mut env)?;
+                let v = self.eval(c, env)?;
                 env.rewind(mark);
                 if v.truthy() != Some(true) {
-                    self.depth -= 1;
+                    self.own.depth -= 1;
                     let e = self.err(
                         c.span,
                         ErrorKind::Contract,
                         format!(
                             "postcondition violated in `{}`: ensures {{ {} }}",
-                            name,
+                            decl.name,
                             crate::check::expr_source(c)
                         ),
                     );
-                    self.fn_stack.pop();
+                    self.own.fn_stack.pop();
                     return Err(e);
                 }
             }
         }
 
-        self.depth -= 1;
-        self.fn_stack.pop();
+        self.own.depth -= 1;
+        self.own.fn_stack.pop();
+        Ok(result)
+    }
+
+    /// Keeps the room that `env` has for the next call.
+    fn recycle(&mut self, mut env: Env<'a>) {
         env.slots.clear();
         env.pending.clear();
         self.env_pool.push(env);
-        Ok(result)
     }
 
     #[inline]
@@ -1092,11 +1261,8 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn exec_block<'x>(&mut self, b: &'x Block, env: &mut Env<'x>) -> Result<Flow, RuntimeError> {
-        let mark = env.mark();
-        env.depth += 1;
-        let depth = env.depth;
-        let frozen = self.frozen.len();
+    fn exec_block(&mut self, b: &'a Block, env: &mut Env<'a>) -> Result<Flow, RuntimeError> {
+        let open = self.open(env);
         let mut result = Flow::Normal;
         for s in &b.stmts {
             match self.exec_stmt(s, env) {
@@ -1106,87 +1272,132 @@ impl<'a> Interp<'a> {
                     break;
                 }
                 Err(e) if e.kind == ErrorKind::Jump => {
-                    result = self.jump.take().unwrap_or(Flow::Normal);
+                    result = self.own.jump.take().unwrap_or(Flow::Normal);
                     break;
                 }
                 Err(e) => return Err(e),
             }
         }
+        self.close(open, env)?;
+        Ok(result)
+    }
+
+    fn open(&self, env: &mut Env) -> Open {
+        env.depth += 1;
+        Open { mark: env.mark(), depth: env.depth, frozen: self.own.frozen.len() }
+    }
+
+    fn close(&mut self, open: Open, env: &mut Env<'a>) -> Result<(), RuntimeError> {
         // `&mut` locals write back when their scope ends, which is also when
         // the borrow checker stops considering the borrow active. Entries
         // already flushed early are gone.
         let mut i = env.pending.len();
         while i > 0 {
             i -= 1;
-            if env.pending[i].0 >= depth {
-                let (_, place, cell) = env.pending.remove(i);
-                let v = cell.borrow().clone();
-                self.assign(place, v, env)?;
+            if env.pending[i].depth >= open.depth {
+                let p = env.pending.remove(i);
+                self.give_back(p, env)?;
             }
         }
-        self.frozen.truncate(frozen);
+        self.own.frozen.truncate(open.frozen);
         env.depth -= 1;
-        env.rewind(mark);
-        Ok(result)
+        env.rewind(open.mark);
+        Ok(())
     }
 
-    fn exec_stmt<'x>(&mut self, s: &'x Stmt, env: &mut Env<'x>) -> Result<Flow, RuntimeError> {
+    /// Writes what became of a `&mut` to the place that it is of.
+    fn give_back(&mut self, p: Pending<'a>, env: &mut Env<'a>) -> Result<(), RuntimeError> {
+        let v = p.cell.borrow().clone();
+        let frozen = self.own.frozen.len();
+        self.own.frozen.extend(p.frozen);
+        self.assign(p.place, v, env)?;
+        self.own.frozen.truncate(frozen);
+        Ok(())
+    }
+
+    /// `&place` or, if `m`, `&mut place`, for more than a call. It has the value `v`, and its
+    /// indexes are those from number `frozen` on.
+    fn lent(&mut self, place: &'a Expr, m: bool, v: Value, frozen: usize, env: &mut Env<'a>) -> Value {
+        let frozen = self.own.frozen.split_off(frozen);
+        let cell = Rc::new(RefCell::new(if m { v } else { tasks::seen(v) }));
+        if m {
+            env.pending.push(Pending { depth: env.depth, place, cell: cell.clone(), frozen });
+        }
+        Value::Ref(cell)
+    }
+
+    /// What `target = value` appends to the text at `target`, if that is all that it does.
+    fn grows(&self, target: &Expr, value: &'a Expr, env: &Env) -> Option<&'a Expr> {
+        match &value.kind {
+            ExprKind::Call(name, args) if name == "str_push" && args.len() == 2 && same_place(target, &args[0]) => {
+                Some(&args[1]).filter(|_| !self.fns.contains_key(name) && env.get(name).is_none())
+            }
+            _ => None,
+        }
+    }
+
+    fn grow(&mut self, target: &'a Expr, more: &Value, span: Span, env: &mut Env<'a>) -> Result<(), RuntimeError> {
+        let root = root_name(target).unwrap_or_default();
+        self.flush_pending_for(root, env)?;
+        if let (Some(v), Some(more)) = (env.get_mut(root), str_of(more)) {
+            if append(v, target, more) {
+                return Ok(());
+            }
+        }
+        Err(self.err(span, ErrorKind::Type, "str_push expects strings".to_string()))
+    }
+
+    /// `target = v`.
+    fn set(&mut self, target: &'a Expr, v: Value, env: &mut Env<'a>) -> Result<(), RuntimeError> {
+        // Fast path for plain variables: one slot lookup instead of
+        // root_name + lookup + lvalue + lookup.
+        if let ExprKind::Var(name) = &target.kind {
+            if !env.pending.is_empty() {
+                self.flush_pending_for(name, env)?;
+            }
+            match env.get_mut(name) {
+                Some(Value::Ref(cell)) => {
+                    let cell = cell.clone();
+                    *cell.borrow_mut() = v;
+                    return Ok(());
+                }
+                Some(slot) => {
+                    *slot = v;
+                    return Ok(());
+                }
+                None => {}
+            }
+        }
+        self.assign(target, v, env)
+    }
+
+    fn exec_stmt(&mut self, s: &'a Stmt, env: &mut Env<'a>) -> Result<Flow, RuntimeError> {
         match &s.kind {
             StmtKind::Let { name, ty, init, .. } => {
-                if let ExprKind::Borrow(place, m) = &init.kind {
-                    // The indexes keep their values until the write-back.
+                let v = if let ExprKind::Borrow(place, m) = &init.kind {
+                    let frozen = self.own.frozen.len();
                     self.freeze(place, *m, env)?;
                     let v = self.eval(place, env)?;
-                    let cell = Rc::new(RefCell::new(v));
-                    if *m {
-                        env.pending.push((env.depth, place.as_ref(), cell.clone()));
+                    self.lent(place, *m, v, frozen, env)
+                } else {
+                    let v = self.eval(init, env)?;
+                    match ty {
+                        Some(t) => self.coerce(v, t, init.span)?,
+                        None => v,
                     }
-                    env.insert(name.clone(), Value::Ref(cell));
-                    return Ok(Flow::Normal);
-                }
-                let mut v = self.eval(init, env)?;
-                if let Some(t) = ty {
-                    v = self.coerce(v, t, init.span)?;
-                }
+                };
                 env.insert(name.as_str(), v);
                 Ok(Flow::Normal)
             }
             StmtKind::Assign { target, value } => {
                 // `s = str_push(s, t)` grows `s` where it is.
-                if let ExprKind::Call(name, args) = &value.kind {
-                    if name == "str_push" && args.len() == 2 && same_place(target, &args[0]) && !self.fns.contains_key(name) && env.get(name).is_none() {
-                        let more = self.eval(&args[1], env)?;
-                        let root = root_name(target).unwrap_or_default();
-                        self.flush_pending_for(root, env)?;
-                        if let (Some(v), Some(more)) = (env.get_mut(root), str_of(&more)) {
-                            if append(v, target, more) {
-                                return Ok(Flow::Normal);
-                            }
-                        }
-                        return Err(self.err(value.span, ErrorKind::Type, "str_push expects strings".to_string()));
-                    }
+                if let Some(more) = self.grows(target, value, env) {
+                    let more = self.eval(more, env)?;
+                    self.grow(target, &more, value.span, env)?;
+                    return Ok(Flow::Normal);
                 }
                 let v = self.eval(value, env)?;
-                // Fast path for plain variables: one slot lookup instead of
-                // root_name + lookup + lvalue + lookup.
-                if let ExprKind::Var(name) = &target.kind {
-                    if !env.pending.is_empty() {
-                        self.flush_pending_for(name, env)?;
-                    }
-                    match env.get_mut(name) {
-                        Some(Value::Ref(cell)) => {
-                            let cell = cell.clone();
-                            *cell.borrow_mut() = v;
-                            return Ok(Flow::Normal);
-                        }
-                        Some(slot) => {
-                            *slot = v;
-                            return Ok(Flow::Normal);
-                        }
-                        None => {}
-                    }
-                }
-                self.assign(target, v, env)?;
+                self.set(target, v, env)?;
                 Ok(Flow::Normal)
             }
             StmtKind::Expr(e) => {
@@ -1254,38 +1465,41 @@ impl<'a> Interp<'a> {
                         return flow;
                     }
                 }
-                Err(self.err(
-                    scrutinee.span,
-                    ErrorKind::Type,
-                    format!("no match arm matched {}", value.render()),
-                ))
+                Err(self.no_arm(scrutinee, &value))
             }
         }
     }
 
+    #[cold]
+    fn no_arm(&self, scrutinee: &Expr, value: &Value) -> RuntimeError {
+        self.err(scrutinee.span, ErrorKind::Type, format!("no match arm matched {}", value.render()))
+    }
+
     /// The value of an index: the one `freeze` kept, if it did.
     #[inline]
-    fn index_value<'x>(&mut self, idx: &'x Expr, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
-        let key = idx as *const Expr as usize;
-        match self.frozen.iter().rev().find(|(k, _)| *k == key) {
+    fn index_value(&mut self, idx: &'a Expr, env: &mut Env<'a>) -> Result<Value, RuntimeError> {
+        let key = address(idx);
+        match self.own.frozen.iter().rev().find(|(k, _)| *k == key) {
             Some((_, v)) => Ok(v.clone()),
             None => self.eval_quick(idx, env),
         }
     }
 
-    /// Evaluates the indexes inside a place now, left to right, and once: the
+    /// Evaluates the indexes inside the place of a variable now, left to right, and once: the
     /// place is read, and maybe written, later. Without `all`, only indexes
-    /// that run code. The caller truncates `frozen` when done.
-    fn freeze<'x>(&mut self, place: &'x Expr, all: bool, env: &mut Env<'x>) -> Result<(), RuntimeError> {
+    /// that run code. The caller truncates `frozen` when done. A part of what a call gives is
+    /// no place: what comes first there is the call.
+    fn freeze(&mut self, place: &'a Expr, all: bool, env: &mut Env<'a>) -> Result<(), RuntimeError> {
+        if root_name(place).is_none() {
+            return Ok(());
+        }
         match &place.kind {
             ExprKind::Field(base, _) => self.freeze(base, all, env),
             ExprKind::Index(base, idx) => {
                 self.freeze(base, all, env)?;
-                let key = &**idx as *const Expr as usize;
-                let known = self.frozen.iter().any(|(k, _)| *k == key);
-                if !known && !matches!(idx.kind, ExprKind::Int(_)) && (all || crate::range::contains_call(idx)) {
+                if self.freezes(idx, all) {
                     let v = self.eval(idx, env)?;
-                    self.frozen.push((key, v));
+                    self.own.frozen.push((address(&**idx), v));
                 }
                 Ok(())
             }
@@ -1293,7 +1507,24 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn lvalue<'b, 'x>(&mut self, e: &'x Expr, env: &'b mut Env<'x>) -> Result<&'b mut Value, RuntimeError> {
+    /// Whether `freeze` has to evaluate this index.
+    fn freezes(&self, idx: &Expr, all: bool) -> bool {
+        let key = address(idx);
+        !matches!(idx.kind, ExprKind::Int(_)) && (all || crate::range::contains_call(idx)) && !self.own.frozen.iter().any(|(k, _)| *k == key)
+    }
+
+    /// Before a part of something that `base` leads to is read: when more than one index on the
+    /// way runs code, the first one comes first. Gives how many were frozen before.
+    #[inline]
+    fn in_order(&mut self, e: &'a Expr, base: &Expr, env: &mut Env<'a>) -> Result<usize, RuntimeError> {
+        let frozen = self.own.frozen.len();
+        if matches!(base.kind, ExprKind::Index(..) | ExprKind::Field(..)) {
+            self.freeze(e, false, env)?;
+        }
+        Ok(frozen)
+    }
+
+    fn lvalue<'b>(&mut self, e: &'a Expr, env: &'b mut Env<'a>) -> Result<&'b mut Value, RuntimeError> {
         match &e.kind {
             ExprKind::Var(name) => {
                 self.flush_pending_for(name, env)?;
@@ -1340,7 +1571,7 @@ impl<'a> Interp<'a> {
 
     /// Evaluates a variable reference: enum variant, pending `&mut` write-back, slot lookup, constant.
     #[inline]
-    fn eval_var<'x>(&mut self, name: &'x str, span: Span, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
+    fn eval_var(&mut self, name: &'a str, span: Span, env: &mut Env<'a>) -> Result<Value, RuntimeError> {
         // Variant names are always qualified (`Enum::Variant`), so a plain
         // variable name never needs a hash lookup.
         if !self.variants.is_empty() && name.contains("::") {
@@ -1368,7 +1599,7 @@ impl<'a> Interp<'a> {
     /// Evaluates an operand: literals and variables are handled inline so
     /// binary/unary operators and conditions avoid a recursive `eval` call.
     #[inline(always)]
-    fn eval_quick<'x>(&mut self, e: &'x Expr, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
+    fn eval_quick(&mut self, e: &'a Expr, env: &mut Env<'a>) -> Result<Value, RuntimeError> {
         match &e.kind {
             ExprKind::Int(n) => Ok(Value::Int(*n)),
             ExprKind::Big(n) => Ok(Value::Big(*n)),
@@ -1380,7 +1611,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn eval<'x>(&mut self, e: &'x Expr, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
+    fn eval(&mut self, e: &'a Expr, env: &mut Env<'a>) -> Result<Value, RuntimeError> {
         match &e.kind {
             // Monomorphization expands generic calls before execution.
             ExprKind::Try(_) => Err(self.err(e.span, ErrorKind::Type, "internal: `?` was not expanded".to_string())),
@@ -1392,29 +1623,21 @@ impl<'a> Interp<'a> {
             ExprKind::Float(x) => Ok(Value::Float(*x)),
             ExprKind::Str(s) => Ok(Value::Str(Rc::new(s.clone()))),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
-            ExprKind::Var(name) => self.eval_var(name, e.span, env),
-            ExprKind::Value(b) => match self.exec_block(b, env)? {
-                Flow::Give(v) => Ok(v),
-                flow => {
-                    self.jump = Some(flow);
-                    Err(self.err(e.span, ErrorKind::Jump, String::new()))
+            ExprKind::Var(name) => {
+                if self.waits.moves(e) {
+                    if let Some(v) = env.get_mut(name).filter(|v| tasks::holds(v)) {
+                        return Ok(std::mem::replace(v, Value::Unit));
+                    }
                 }
-            },
+                self.eval_var(name, e.span, env)
+            }
+            ExprKind::Value(b) => {
+                let flow = self.exec_block(b, env)?;
+                self.given(flow, e)
+            }
             ExprKind::Unary(op, inner) => {
                 let v = self.eval_quick(inner, env)?;
-                match (op, v) {
-                    (UnOp::Neg, Value::Int(n)) => n
-                        .checked_neg()
-                        .map(Value::Int)
-                        .ok_or_else(|| self.err(e.span, ErrorKind::Overflow, format!("integer overflow: 0 - {}", n))),
-                    (UnOp::Neg, Value::Float(x)) => Ok(Value::Float(-x)),
-                    (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
-                    (op, v) => Err(self.err(
-                        e.span,
-                        ErrorKind::Type,
-                        format!("cannot apply `{:?}` to {}", op, v.type_name()),
-                    )),
-                }
+                self.unary(*op, v, e)
             }
             ExprKind::Binary(op, l, r) => {
                 // Short-circuit logic.
@@ -1436,57 +1659,7 @@ impl<'a> Interp<'a> {
                 }
                 let a = self.eval_quick(l, env)?;
                 let b = self.eval_quick(r, env)?;
-                // Fast path for numbers: avoids the generic binop dispatch.
-                // Overflow, division by zero and mixed types fall through to
-                // binop, which reports the exact error.
-                match (&a, &b) {
-                    (Value::Int(x), Value::Int(y)) => {
-                        let (x, y) = (*x, *y);
-                        let fast = match op {
-                            BinOp::Add => x.checked_add(y).map(Value::Int),
-                            BinOp::Sub => x.checked_sub(y).map(Value::Int),
-                            BinOp::Mul => x.checked_mul(y).map(Value::Int),
-                            BinOp::Div => x.checked_div(y).map(Value::Int),
-                            BinOp::Rem => x.checked_rem(y).map(Value::Int),
-                            BinOp::Lt => Some(Value::Bool(x < y)),
-                            BinOp::Le => Some(Value::Bool(x <= y)),
-                            BinOp::Gt => Some(Value::Bool(x > y)),
-                            BinOp::Ge => Some(Value::Bool(x >= y)),
-                            BinOp::Eq => Some(Value::Bool(x == y)),
-                            BinOp::Ne => Some(Value::Bool(x != y)),
-                            _ if op.is_bitwise() => op.bitwise(x, y).map(Value::Int),
-                            _ => None,
-                        };
-                        if let Some(v) = fast {
-                            return Ok(v);
-                        }
-                    }
-                    (Value::Float(x), Value::Float(y)) => {
-                        let (x, y) = (*x, *y);
-                        let fast = match op {
-                            BinOp::Add => Some(Value::Float(x + y)),
-                            BinOp::Sub => Some(Value::Float(x - y)),
-                            BinOp::Mul => Some(Value::Float(x * y)),
-                            BinOp::Div => Some(Value::Float(x / y)),
-                            BinOp::Rem => Some(Value::Float(x % y)),
-                            BinOp::Lt => Some(Value::Bool(x < y)),
-                            BinOp::Le => Some(Value::Bool(x <= y)),
-                            BinOp::Gt => Some(Value::Bool(x > y)),
-                            BinOp::Ge => Some(Value::Bool(x >= y)),
-                            BinOp::Eq => Some(Value::Bool(x == y)),
-                            BinOp::Ne => Some(Value::Bool(x != y)),
-                            _ => None,
-                        };
-                        if let Some(v) = fast {
-                            return Ok(v);
-                        }
-                    }
-                    _ => {}
-                }
-                self.binop(*op, a, b, e.span).map_err(|x| match x.kind {
-                    ErrorKind::Type => x,
-                    kind => self.missed(e, kind, x.msg),
-                })
+                self.binary(*op, a, b, e)
             }
             ExprKind::Call(name, args) => {
                 if let Some(v) = env.get(name) {
@@ -1496,147 +1669,69 @@ impl<'a> Interp<'a> {
                     }
                 }
                 if name == "spawn" {
-                    // The interpreter is single-threaded: the closure runs now,
-                    // which is observationally the same as a thread that is
-                    // joined before anything else is observed.
-                    let mut f = self.eval(&args[0], env)?;
-                    if let (Value::Closure(c), ExprKind::Closure(_)) = (&f, &args[0].kind) {
-                        // The thread gets storage that no other handle leads to.
-                        let mut c = (**c).clone();
-                        for (name, v) in &mut c.captured {
-                            *v = match &*v {
-                                Value::Ref(cell) if !self.thread_reads.contains(&(&args[0] as *const Expr as usize, name.clone())) => {
-                                    let own = cell.borrow().with_own_storage();
-                                    *cell.borrow_mut() = own;
-                                    continue;
-                                }
-                                Value::Ref(cell) => Value::Ref(Rc::new(RefCell::new(cell.borrow().with_own_storage()))),
-                                v => v.with_own_storage(),
-                            };
-                        }
-                        f = Value::Closure(Rc::new(c));
-                    }
-                    self.invoke_closure(f, &[], env, e.span)?;
-                    self.next_thread += 1;
-                    return Ok(Value::Thread(self.next_thread));
+                    let f = self.eval(&args[0], env)?;
+                    return self.spawn(f, &args[0], e.span);
                 }
-                let frozen = self.frozen.len();
+                let frozen = self.own.frozen.len();
                 match (name.as_str(), args.as_slice()) {
                     // The message is only made when it is needed.
                     ("assert", [ok, message]) if !self.fns.contains_key(name.as_str()) => {
                         let mut vals = vec![self.eval(ok, env)?, Value::Unit];
                         if vals[0] != Value::Bool(true) {
                             vals[1] = self.eval(message, env)?;
-                            coerce_str_args(name, &mut vals);
                         }
-                        self.frozen.truncate(frozen);
-                        return self.call_or_builtin(name, vals, e.span);
+                        self.own.frozen.truncate(frozen);
+                        return self.builtin(name, vals, e);
                     }
                     ("buffer_grow", [b, n, x]) if !self.fns.contains_key(name.as_str()) => {
                         let (b, n) = (self.eval(b, env)?, self.eval(n, env)?);
-                        let x = match self.vacant.get(&(e as *const Expr as usize)) {
+                        let x = match self.vacant.get(&address(e)) {
                             Some(x) => x.clone(),
                             None => self.eval(x, env)?,
                         };
-                        self.frozen.truncate(frozen);
-                        return self.call_or_builtin(name, vec![b, n, x], e.span);
+                        self.own.frozen.truncate(frozen);
+                        return self.builtin(name, vec![b, n, x], e);
                     }
                     _ => {}
                 }
                 let refs = if self.ref_params.is_empty() { None } else { self.ref_params.get(name.as_str()).cloned() };
-                let (mut vals, writeback) = self.eval_args(args, env, refs.as_ref().map(|r| r.as_slice()))?;
+                let mut given = Given { vals: Vec::with_capacity(args.len()), back: Vec::new() };
+                self.eval_args(args, refs.as_ref().map(|r| r.as_slice()), env, &mut given)?;
                 // User functions are dispatched directly: no builtin-name
                 // matching and no str-argument coercion (call_decl coerces
                 // parameters itself).
                 let result = match self.fns.get(name).copied() {
-                    Some(decl) => self.call_decl(decl, vals, e.span)?,
-                    None => {
-                        coerce_str_args(name, &mut vals);
-                        self.call_or_builtin(name, vals, e.span).map_err(|err| match err.kind {
-                            // Of the builtin itself, not of what it runs.
-                            ErrorKind::Bounds if err.span == e.span => self.missed(e, ErrorKind::Bounds, err.msg),
-                            _ => err,
-                        })?
-                    }
+                    Some(decl) => self.call_decl(decl, given.vals, e.span)?,
+                    None => self.builtin(name, given.vals, e)?,
                 };
-                if !writeback.is_empty() {
-                    self.write_back(writeback, env)?;
-                }
-                self.frozen.truncate(frozen);
+                self.write_back(given.back, env)?;
+                self.own.frozen.truncate(frozen);
                 Ok(result)
             }
             ExprKind::MethodCall(base, method, args) => {
-                // Dispatch on the receiver's runtime type: methods live as
-                // plain functions named `Type::method`.
-                let frozen = self.frozen.len();
+                let frozen = self.own.frozen.len();
                 self.freeze(base, true, env)?;
-                let base_val = self.eval(base, env)?;
-                let type_name = match &base_val {
-                    Value::Struct(sd) => sd.name.clone(),
-                    Value::Enum(ed) => ed.name.clone(),
-                    Value::OwnedStr(_) | Value::Str(_) => "String".to_string(),
-                    Value::Buffer(_) => "Buffer".to_string(),
-                    other => {
-                        return Err(self.err(
-                            e.span,
-                            ErrorKind::Type,
-                            format!("type `{}` has no methods", other.type_name()),
-                        ))
-                    }
-                };
-                let fn_name = format!("{}::{}", type_name, method);
-                let self_ty = match self.fns.get(fn_name.as_str()) {
-                    Some(d) => d.params.first().map(|(_, t)| t.clone()),
-                    None => {
-                        return Err(self.err(e.span, ErrorKind::Type, format!("type `{}` has no method `{}`", type_name, method)));
-                    }
-                };
-                let flags = self.ref_params.get(&fn_name).cloned();
-                let (rest, writeback) = self.eval_args(args, env, flags.as_ref().and_then(|f| f.get(1..)))?;
-                let mut vals = Vec::with_capacity(rest.len() + 1);
-                match self_ty {
-                    Some(Type::Ref(_, want_mut)) => {
-                        let cell = Rc::new(RefCell::new(base_val));
-                        vals.push(Value::Ref(cell.clone()));
-                        vals.extend(rest);
-                        let r = self.call(&fn_name, vals, e.span)?;
-                        if want_mut {
-                            let v = cell.borrow().clone();
-                            self.assign(base, v, env)?;
-                        }
-                        self.write_back(writeback, env)?;
-                        self.frozen.truncate(frozen);
-                        Ok(r)
-                    }
-                    _ => {
-                        vals.push(base_val);
-                        vals.extend(rest);
-                        let r = self.call(&fn_name, vals, e.span)?;
-                        self.write_back(writeback, env)?;
-                        self.frozen.truncate(frozen);
-                        Ok(r)
-                    }
+                let v = self.eval(base, env)?;
+                let decl = self.method_of(&v, method, e)?;
+                let refs = self.ref_params.get(&decl.name).cloned();
+                let mut given = Given { vals: Vec::with_capacity(args.len() + 1), back: Vec::new() };
+                match decl.params.first() {
+                    Some((_, Type::Ref(_, m))) => given.lend(base, *m, v),
+                    _ => given.vals.push(v),
                 }
+                self.eval_args(args, refs.as_ref().and_then(|r| r.get(1..)), env, &mut given)?;
+                let result = self.call_decl(decl, given.vals, e.span)?;
+                self.write_back(given.back, env)?;
+                self.own.frozen.truncate(frozen);
+                Ok(result)
             }
             ExprKind::Closure(cl) => {
-                let frees = crate::ast::free_vars(&cl.body, &cl.params);
-                let mut captured = Vec::new();
-                for name in frees {
-                    match env.get(&name) {
-                        Some(v) => captured.push((name.clone(), v.clone())),
-                        // A constant, function or enum variant: nothing to capture.
-                        None => {}
-                    }
-                }
+                let code = self.code_of(cl);
+                // Another name is a constant, function or enum variant: nothing to capture.
+                let captured = self.codes[code].frees.iter().filter_map(|n| env.get(n).map(|v| (n.clone(), v.clone()))).collect();
                 let id = self.next_closure;
                 self.next_closure += 1;
-                Ok(Value::Closure(Rc::new(ClosureData {
-                    id,
-                    home: self.fn_stack.last().map_or(String::new(), |s| s.to_string()),
-                    params: cl.params.clone(),
-                    body: cl.body.clone(),
-                    captured,
-                })))
+                Ok(Value::Closure(Rc::new(ClosureData { id, code, captured })))
             }
             ExprKind::CallValue(callee, args) => {
                 let f = self.eval(callee, env)?;
@@ -1648,14 +1743,11 @@ impl<'a> Interp<'a> {
                 "a borrow can only be passed directly as a function argument".to_string(),
             )),
             ExprKind::Index(base, idx) => {
-                if matches!(base.kind, ExprKind::Index(..) | ExprKind::Field(..)) {
-                    let frozen = self.frozen.len();
-                    self.freeze(e, false, env)?;
-                    if self.frozen.len() > frozen {
-                        let v = self.eval(e, env)?;
-                        self.frozen.truncate(frozen);
-                        return Ok(v);
-                    }
+                let frozen = self.in_order(e, base, env)?;
+                if self.own.frozen.len() > frozen {
+                    let v = self.eval(e, env)?;
+                    self.own.frozen.truncate(frozen);
+                    return Ok(v);
                 }
                 let computed = if self.is_place(base, env) { None } else { Some(self.eval(base, env)?) };
                 let i = self.index_value(idx, env)?;
@@ -1705,29 +1797,15 @@ impl<'a> Interp<'a> {
                     Some(b) => b,
                     None => self.eval(base, env)?,
                 };
-                if let Some((buf, len)) = vec_storage(&b) {
-                    let items = buf.borrow();
-                    if i < 0 || (i as usize) >= len {
-                        return Err(self.err(
-                            e.span,
-                            ErrorKind::Bounds,
-                            format!("index {} out of bounds for Vec of length {}", i, len),
-                        ));
-                    }
-                    return Ok(items[i as usize].clone());
-                }
-                match b {
-                    Value::Array(items) => {
-                        if i < 0 || (i as usize) >= items.len() {
-                            return Err(self.missed(e, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, items.len()),
-                            ));
-                        }
-                        Ok(items[i as usize].clone())
-                    }
-                    other => Err(self.err(e.span, ErrorKind::Type, format!("cannot index {}", other.type_name()))),
-                }
+                self.element(b, i, e)
             }
             ExprKind::Field(base, field) => {
+                let frozen = self.in_order(e, base, env)?;
+                if self.own.frozen.len() > frozen {
+                    let v = self.eval(e, env)?;
+                    self.own.frozen.truncate(frozen);
+                    return Ok(v);
+                }
                 // Same rule as indexing: reading a field borrows the struct,
                 // unless the root is a reference (then read through the cell).
                 if self.is_place(base, env) && !self.root_is_ref(base, env) {
@@ -1753,46 +1831,22 @@ impl<'a> Interp<'a> {
                     };
                 }
                 let b = self.eval(base, env)?;
-                match b {
-                    Value::Tuple(items) => field
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|i| items.into_iter().nth(i))
-                        .ok_or_else(|| self.err(e.span, ErrorKind::Bounds, format!("tuple has no field `{}`", field))),
-                    Value::Struct(sd) => sd
-                        .fields
-                        .into_iter()
-                        .find(|(k, _)| k == field)
-                        .map(|(_, v)| deref_value(v))
-                        .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field))),
-                    other => Err(self.err(
-                        e.span,
-                        ErrorKind::Type,
-                        format!("cannot access field `{}` on {}", field, other.type_name()),
-                    )),
-                }
+                self.part(b, field, e)
             }
             ExprKind::StructLit(name, _, fields) => {
-                let decl = self
-                    .structs
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("unknown struct `{}`", name)))?;
-                let mut vals: Vec<_> = decl.iter().map(|(n, _)| (n.clone(), Value::Unit)).collect();
-                for (field, init) in fields {
-                    let Some(at) = decl.iter().position(|(n, _)| n == field) else {
-                        return Err(self.err(e.span, ErrorKind::Type, format!("no field `{}`", field)));
-                    };
+                let decl = self.fields_of(name, e)?;
+                let mut vals = vacant_fields(&decl);
+                for (i, (field, init)) in fields.iter().enumerate() {
+                    let at = self.field_at(&decl, i, field, e)?;
                     let ty = &decl[at].1;
-                    let v = if let (ExprKind::Borrow(place, m), Type::Ref(..)) = (&init.kind, ty) {
-                        let v = self.eval(place, env)?;
-                        let cell = Rc::new(RefCell::new(v));
-                        if *m {
-                            env.pending.push((env.depth, place.as_ref(), cell.clone()));
+                    let v = match (&init.kind, ty) {
+                        (ExprKind::Borrow(place, m), Type::Ref(..)) => {
+                            let frozen = self.own.frozen.len();
+                            self.freeze(place, *m, env)?;
+                            let v = self.eval(place, env)?;
+                            self.lent(place, *m, v, frozen, env)
                         }
-                        Value::Ref(cell)
-                    } else {
-                        self.eval(init, env)?
+                        _ => self.eval(init, env)?,
                     };
                     vals[at].1 = self.coerce(v, ty, e.span)?;
                 }
@@ -1805,7 +1859,7 @@ impl<'a> Interp<'a> {
             ExprKind::Check(inner, Type::U64) => self.eval_unsigned(e, inner, env),
             ExprKind::Check(inner, ty) => {
                 let v = self.eval(inner, env)?;
-                self.fit(v, ty, e.span).map_err(|x| self.missed(e, x.kind, x.msg))
+                self.fits(v, ty, e)
             }
             ExprKind::Cast(inner, ty) => {
                 let v = self.eval(inner, env)?;
@@ -1829,18 +1883,184 @@ impl<'a> Interp<'a> {
         }
     }
 
+    /// The value of an `ExprKind::Value` whose block ended with `flow`.
+    #[inline]
+    fn given(&mut self, flow: Flow, e: &Expr) -> Result<Value, RuntimeError> {
+        match flow {
+            Flow::Give(v) => Ok(v),
+            flow => {
+                self.own.jump = Some(flow);
+                Err(self.err(e.span, ErrorKind::Jump, String::new()))
+            }
+        }
+    }
+
+    /// What the unary operation `e` makes of `v`. This and the functions after it do what is left
+    /// of an expression once its parts are evaluated.
+    #[inline(always)]
+    fn unary(&self, op: UnOp, v: Value, e: &Expr) -> Result<Value, RuntimeError> {
+        match (op, v) {
+            (UnOp::Neg, Value::Int(n)) => n
+                .checked_neg()
+                .map(Value::Int)
+                .ok_or_else(|| self.err(e.span, ErrorKind::Overflow, format!("integer overflow: 0 - {}", n))),
+            (UnOp::Neg, Value::Float(x)) => Ok(Value::Float(-x)),
+            (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
+            (op, v) => Err(self.err(
+                e.span,
+                ErrorKind::Type,
+                format!("cannot apply `{:?}` to {}", op, v.type_name()),
+            )),
+        }
+    }
+
+    #[inline(always)]
+    fn binary(&self, op: BinOp, a: Value, b: Value, e: &Expr) -> Result<Value, RuntimeError> {
+        // Fast path for numbers: avoids the generic binop dispatch.
+        // Overflow, division by zero and mixed types fall through to
+        // binop, which reports the exact error.
+        match (&a, &b) {
+            (Value::Int(x), Value::Int(y)) => {
+                let (x, y) = (*x, *y);
+                let fast = match op {
+                    BinOp::Add => x.checked_add(y).map(Value::Int),
+                    BinOp::Sub => x.checked_sub(y).map(Value::Int),
+                    BinOp::Mul => x.checked_mul(y).map(Value::Int),
+                    BinOp::Div => x.checked_div(y).map(Value::Int),
+                    BinOp::Rem => x.checked_rem(y).map(Value::Int),
+                    BinOp::Lt => Some(Value::Bool(x < y)),
+                    BinOp::Le => Some(Value::Bool(x <= y)),
+                    BinOp::Gt => Some(Value::Bool(x > y)),
+                    BinOp::Ge => Some(Value::Bool(x >= y)),
+                    BinOp::Eq => Some(Value::Bool(x == y)),
+                    BinOp::Ne => Some(Value::Bool(x != y)),
+                    _ if op.is_bitwise() => op.bitwise(x, y).map(Value::Int),
+                    _ => None,
+                };
+                if let Some(v) = fast {
+                    return Ok(v);
+                }
+            }
+            (Value::Float(x), Value::Float(y)) => {
+                let (x, y) = (*x, *y);
+                let fast = match op {
+                    BinOp::Add => Some(Value::Float(x + y)),
+                    BinOp::Sub => Some(Value::Float(x - y)),
+                    BinOp::Mul => Some(Value::Float(x * y)),
+                    BinOp::Div => Some(Value::Float(x / y)),
+                    BinOp::Rem => Some(Value::Float(x % y)),
+                    BinOp::Lt => Some(Value::Bool(x < y)),
+                    BinOp::Le => Some(Value::Bool(x <= y)),
+                    BinOp::Gt => Some(Value::Bool(x > y)),
+                    BinOp::Ge => Some(Value::Bool(x >= y)),
+                    BinOp::Eq => Some(Value::Bool(x == y)),
+                    BinOp::Ne => Some(Value::Bool(x != y)),
+                    _ => None,
+                };
+                if let Some(v) = fast {
+                    return Ok(v);
+                }
+            }
+            _ => {}
+        }
+        self.binop(op, a, b, e.span).map_err(|x| match x.kind {
+            ErrorKind::Type => x,
+            kind => self.missed(e, kind, x.msg),
+        })
+    }
+
+    /// `b[i]` for a value that is not read where it is.
+    fn element(&self, b: Value, i: i64, e: &Expr) -> Result<Value, RuntimeError> {
+        if let Some((buf, len)) = vec_storage(&b) {
+            let items = buf.borrow();
+            if i < 0 || (i as usize) >= len {
+                return Err(self.err(
+                    e.span,
+                    ErrorKind::Bounds,
+                    format!("index {} out of bounds for Vec of length {}", i, len),
+                ));
+            }
+            return Ok(items[i as usize].clone());
+        }
+        match b {
+            Value::Array(items) => {
+                if i < 0 || (i as usize) >= items.len() {
+                    return Err(self.missed(e, ErrorKind::Bounds, format!("index {} out of bounds for array of length {}", i, items.len()),
+                    ));
+                }
+                Ok(items[i as usize].clone())
+            }
+            other => Err(self.err(e.span, ErrorKind::Type, format!("cannot index {}", other.type_name()))),
+        }
+    }
+
+    /// `b.field` for a value that is not read where it is.
+    fn part(&self, b: Value, field: &str, e: &Expr) -> Result<Value, RuntimeError> {
+        match b {
+            Value::Tuple(items) => field
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| items.into_iter().nth(i))
+                .ok_or_else(|| self.err(e.span, ErrorKind::Bounds, format!("tuple has no field `{}`", field))),
+            Value::Struct(sd) => sd
+                .fields
+                .into_iter()
+                .find(|(k, _)| k == field)
+                .map(|(_, v)| deref_value(v))
+                .ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field))),
+            other => Err(self.err(
+                e.span,
+                ErrorKind::Type,
+                format!("cannot access field `{}` on {}", field, other.type_name()),
+            )),
+        }
+    }
+
+    fn fields_of(&self, name: &str, e: &Expr) -> Result<Rc<Vec<(String, Type)>>, RuntimeError> {
+        self.structs.get(name).cloned().ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("unknown struct `{}`", name)))
+    }
+
+    /// The place of `field`, which `e` has as number `i`, among those that the struct declares.
+    #[inline]
+    fn field_at(&self, decl: &[(String, Type)], i: usize, field: &str, e: &Expr) -> Result<usize, RuntimeError> {
+        if decl.get(i).is_some_and(|(n, _)| n == field) {
+            return Ok(i);
+        }
+        let found = decl.iter().position(|(n, _)| n == field);
+        found.ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("no field `{}`", field)))
+    }
+
+    /// The method `name` of the type that `v` has when the program runs. Methods live as
+    /// plain functions named `Type::method`.
+    fn method_of(&self, v: &Value, name: &str, e: &Expr) -> Result<&'a FnDecl, RuntimeError> {
+        let of = match v {
+            Value::Struct(sd) => sd.name.as_str(),
+            Value::Enum(ed) => ed.name.as_str(),
+            Value::OwnedStr(_) | Value::Str(_) => "String",
+            Value::Buffer(_) => "Buffer",
+            other => return Err(self.err(e.span, ErrorKind::Type, format!("type `{}` has no methods", other.type_name()))),
+        };
+        let found = self.fns.get(format!("{}::{}", of, name).as_str()).copied();
+        found.ok_or_else(|| self.err(e.span, ErrorKind::Type, format!("type `{}` has no method `{}`", of, name)))
+    }
+
     /// `Check(inner, u64)`: what `inner` computes is a `u64` from the start.
     // Out of line: the frames of `eval` nest as deeply as the program does.
     #[inline(never)]
-    fn eval_unsigned<'x>(&mut self, e: &'x Expr, inner: &'x Expr, env: &mut Env<'x>) -> Result<Value, RuntimeError> {
+    fn eval_unsigned(&mut self, e: &'a Expr, inner: &'a Expr, env: &mut Env<'a>) -> Result<Value, RuntimeError> {
         let (op, a, b) = match &inner.kind {
             ExprKind::Binary(op, l, r) => (*op, self.eval_quick(l, env)?, self.eval_quick(r, env)?),
             ExprKind::Unary(UnOp::Neg, x) => (BinOp::Sub, Value::Int(0), self.eval_quick(x, env)?),
             _ => {
                 let v = self.eval(inner, env)?;
-                return self.fit(v, &Type::U64, e.span).map_err(|x| self.missed(e, x.kind, x.msg));
+                return self.fits(v, &Type::U64, e);
             }
         };
+        self.unsigned(op, a, b, inner, e)
+    }
+
+    /// The same once the operands of `inner` are evaluated.
+    fn unsigned(&self, op: BinOp, a: Value, b: Value, inner: &Expr, e: &Expr) -> Result<Value, RuntimeError> {
         let (Some(a), Some(b)) = (a.wide(), b.wide()) else {
             return Err(self.err(e.span, ErrorKind::Type, "a `u64` is computed from integers".to_string()));
         };
@@ -1904,6 +2124,11 @@ impl<'a> Interp<'a> {
         self.err(e.span, kind, if proved { format!("wrong proof: {}", msg) } else { msg })
     }
 
+    /// What `e`, a `Check` for `ty`, makes of `v`.
+    fn fits(&self, v: Value, ty: &Type, e: &Expr) -> Result<Value, RuntimeError> {
+        self.fit(v, ty, e.span).map_err(|x| self.missed(e, x.kind, x.msg))
+    }
+
     /// Traps when an integer is outside `ty`'s range.
     #[inline(never)]
     fn fit(&self, v: Value, ty: &Type, span: Span) -> Result<Value, RuntimeError> {
@@ -1940,7 +2165,7 @@ impl<'a> Interp<'a> {
                 other => Err(self.err(span, ErrorKind::Type, format!("cannot cast {} to {}", other.type_name(), t))),
             },
             // To or from an `extern type`.
-            _ if matches!(v, Value::Ptr(_) | Value::Closure(_)) => Ok(v),
+            _ if matches!(v, Value::Ptr(_) | Value::Closure(_) | Value::Task(_)) => Ok(v),
             t => Err(self.err(span, ErrorKind::NativeOnly, format!("casts to `{}` are not supported yet", t))),
         }
     }
@@ -2008,6 +2233,16 @@ impl<'a> Interp<'a> {
             self.keep_file(OpenFile { path: path.to_string(), next, file });
         }
         Ok(bytes)
+    }
+
+    /// The builtin function or enum variant `name`, called at `e`.
+    fn builtin(&mut self, name: &str, mut vals: Vec<Value>, e: &Expr) -> Result<Value, RuntimeError> {
+        coerce_str_args(name, &mut vals);
+        self.call_or_builtin(name, vals, e.span).map_err(|err| match err.kind {
+            // Of the builtin itself, not of what it runs.
+            ErrorKind::Bounds if err.span == e.span => self.missed(e, ErrorKind::Bounds, err.msg),
+            _ => err,
+        })
     }
 
     fn call_or_builtin(&mut self, name: &str, args: Vec<Value>, span: Span) -> Result<Value, RuntimeError> {
@@ -2121,25 +2356,16 @@ impl<'a> Interp<'a> {
             ("cstr_from", [Value::Str(s)]) => Ok(Value::CStr(String::clone(s))),
             ("cstr_from_string", [Value::OwnedStr(s)]) => Ok(Value::CStr(String::clone(s))),
             ("join", [Value::Thread(_)]) => Ok(Value::Unit),
-            // A task runs when it starts, as it would if it never had to wait. What waits
-            // for another task finds it done.
-            ("task_start", [f @ Value::Closure(_), Value::Bool(_)]) => {
-                // In an `attempt`, an error ends only the task.
-                let error = if self.attempts > 0 { self.attempt(f, span)? } else { self.invoke_closure(f.clone(), &[], &mut Env::new(), span).map(|_| None)? };
-                self.failed_tasks.extend(error.clone());
-                Ok(Value::Ptr(if error.is_some() { 1 + self.failed_tasks.len() } else { 1 }))
-            }
-            ("task_attempt", [f @ Value::Closure(_)]) => {
-                self.attempts += 1;
+            // These two are here for work that never waits. `tasks.rs` has all others.
+            ("task_attempt", [f]) => {
+                self.own.attempts += 1;
                 let error = self.attempt(f, span);
-                self.attempts -= 1;
-                let error = error?;
-                let text = error.map(|e| format!("{} in `{}`: {} ({}:{})", e.kind.text(), e.fn_name, e.msg, e.span.file_name(&self.opts.file), e.span.line));
-                Ok(Value::OwnedStr(Rc::new(text.unwrap_or_default())))
+                self.own.attempts -= 1;
+                Ok(text(error?.map_or(String::new(), |e| self.told(&e))))
             }
-            ("task_finally", [work @ Value::Closure(_), cleanup @ Value::Closure(_)]) => {
+            ("task_finally", [work, cleanup]) => {
                 // An error that ends the program runs nothing more.
-                let error = if self.attempts > 0 { self.attempt(work, span)? } else { self.invoke_closure(work.clone(), &[], &mut Env::new(), span).map(|_| None)? };
+                let error = if self.own.attempts > 0 { self.attempt(work, span)? } else { self.invoke_closure(work.clone(), &[], &mut Env::new(), span).map(|_| None)? };
                 match error {
                     // It counts, and one that `cleanup` has as well is forgotten.
                     Some(e) => self.attempt(cleanup, span).and(Err(e)),
@@ -2305,10 +2531,12 @@ impl<'a> Interp<'a> {
                     .unwrap_or(0);
                 Ok(Value::Int(d))
             }
-            ("monotonic_ms", []) => Ok(Value::Int(monotonic_ms())),
+            ("monotonic_ms", []) => Ok(Value::Int(self.clock.now() / 1_000_000)),
             ("sleep_ms", [Value::Int(ms)]) => {
                 if *ms > 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(*ms as u64));
+                    // Who looks at the output sees all of it meanwhile.
+                    self.flush();
+                    self.clock.rest(self.clock.after(*ms));
                 }
                 Ok(Value::Unit)
             }
@@ -2358,6 +2586,7 @@ impl<'a> Interp<'a> {
                             fn_name: "<builtin>".to_string(),
                             kind: ErrorKind::Bounds,
                             msg: format!("argument {} out of range ({} arguments)", i, a.len()),
+                            elsewhere: false,
                         })
                     } else {
                         Ok(Value::Str(Rc::new(a[i as usize].clone())))
@@ -2567,47 +2796,43 @@ impl<'a> Interp<'a> {
     /// Evaluates call arguments: `&place` becomes a shared cell, `&mut place`
     /// a cell written back after the call, and reference variables are
     /// forwarded as references.
-    fn eval_args<'x>(
+    fn eval_args(
         &mut self,
-        args: &'x [Expr],
-        env: &mut Env<'x>,
+        args: &'a [Expr],
         // Which parameters are references.
         ref_flags: Option<&[bool]>,
-    ) -> Result<(Vec<Value>, Vec<(&'x Expr, Rc<RefCell<Value>>)>), RuntimeError> {
-        let mut vals = Vec::with_capacity(args.len());
-        let mut writeback: Vec<(&'x Expr, Rc<RefCell<Value>>)> = Vec::new();
-        for (arg_i, a) in args.iter().enumerate() {
-            let wants_ref = ref_flags.and_then(|p| p.get(arg_i)).copied().unwrap_or(false);
-            if wants_ref {
-                if let ExprKind::Var(n) = &a.kind {
-                    if let Some(v @ Value::Ref(_)) = env.get(n) {
-                        vals.push(v.clone());
-                        continue;
-                    }
-                }
-            }
-            match &a.kind {
-                ExprKind::Borrow(place, m) => {
-                    self.freeze(place, *m, env)?;
-                    let v = self.eval(place, env)?;
-                    let cell = Rc::new(RefCell::new(v));
-                    if *m {
-                        writeback.push((place.as_ref(), cell.clone()));
-                    }
-                    vals.push(Value::Ref(cell));
-                }
-                _ => vals.push(self.eval(a, env)?),
-            }
+        env: &mut Env<'a>,
+        given: &mut Given<'a>,
+    ) -> Result<(), RuntimeError> {
+        for (i, a) in args.iter().enumerate() {
+            self.eval_arg(a, ref_flags.is_some_and(|p| p.get(i) == Some(&true)), env, given)?;
         }
-        Ok((vals, writeback))
+        Ok(())
     }
 
-    fn write_back<'x>(
-        &mut self,
-        writeback: Vec<(&'x Expr, Rc<RefCell<Value>>)>,
-        env: &mut Env<'x>,
-    ) -> Result<(), RuntimeError> {
-        for (place, cell) in writeback {
+    #[inline]
+    fn eval_arg(&mut self, a: &'a Expr, wants_ref: bool, env: &mut Env<'a>, given: &mut Given<'a>) -> Result<(), RuntimeError> {
+        if wants_ref {
+            if let ExprKind::Var(n) = &a.kind {
+                if let Some(v @ Value::Ref(_)) = env.get(n) {
+                    given.vals.push(v.clone());
+                    return Ok(());
+                }
+            }
+        }
+        match &a.kind {
+            ExprKind::Borrow(place, m) => {
+                self.freeze(place, *m, env)?;
+                let v = self.eval(place, env)?;
+                given.lend(place, *m, v);
+            }
+            _ => given.vals.push(self.eval(a, env)?),
+        }
+        Ok(())
+    }
+
+    fn write_back(&mut self, back: Vec<(&'a Expr, Rc<RefCell<Value>>)>, env: &mut Env<'a>) -> Result<(), RuntimeError> {
+        for (place, cell) in back {
             let v = cell.borrow().clone();
             self.assign(place, v, env)?;
         }
@@ -2616,12 +2841,12 @@ impl<'a> Interp<'a> {
 
     /// Tries to match `pattern` against `value`.
     /// Returns the bindings on success.
-    fn match_pattern<'x>(
+    fn match_pattern(
         &mut self,
-        pattern: &'x Pattern,
+        pattern: &'a Pattern,
         value: &Value,
-        env: &mut Env<'x>,
-    ) -> Result<Option<Vec<(&'x str, Value)>>, RuntimeError> {
+        env: &mut Env<'a>,
+    ) -> Result<Option<Vec<(&'a str, Value)>>, RuntimeError> {
         match pattern {
             Pattern::Wildcard => Ok(Some(Vec::new())),
             Pattern::Lit(pat) => {
@@ -2651,21 +2876,20 @@ impl<'a> Interp<'a> {
 
     /// Writes back any pending `&mut` borrows that target `name`, so a read
     /// after the reference's last use sees the mutations (as C pointers would).
-    fn flush_pending_for<'x>(&mut self, name: &str, env: &mut Env<'x>) -> Result<(), RuntimeError> {
+    fn flush_pending_for(&mut self, name: &str, env: &mut Env<'a>) -> Result<(), RuntimeError> {
         if env.pending.is_empty() {
             return Ok(());
         }
         let mut i = 0;
         while i < env.pending.len() {
-            if root_name(env.pending[i].1) == Some(name) {
-                let (_, place, cell) = env.pending.remove(i);
-                let v = cell.borrow().clone();
-                if matches!(place.kind, ExprKind::Var(_)) {
+            if root_name(env.pending[i].place) == Some(name) {
+                let p = env.pending.remove(i);
+                if matches!(p.place.kind, ExprKind::Var(_)) {
                     if let Some(slot) = env.get_mut(name) {
-                        *slot = v;
+                        *slot = p.cell.borrow().clone();
                     }
                 } else {
-                    self.assign(place, v, env)?;
+                    self.give_back(p, env)?;
                 }
             } else {
                 i += 1;
@@ -2674,62 +2898,122 @@ impl<'a> Interp<'a> {
         Ok(())
     }
 
-    /// Runs `f`, and gives the error that stopped it. Native code cannot go on after an
-    /// overflow of the stack, and may be able to do what the interpreter does not support.
+    /// Runs `f`, and gives the error that stopped it.
     fn attempt(&mut self, f: &Value, span: Span) -> Result<Option<RuntimeError>, RuntimeError> {
-        let (depth, calls) = (self.depth, self.fn_stack.len());
-        let frozen = std::mem::take(&mut self.frozen);
+        let here = self.own.mark();
         let result = self.invoke_closure(f.clone(), &[], &mut Env::new(), span);
-        self.frozen = frozen;
-        self.depth = depth;
-        self.fn_stack.truncate(calls);
+        self.own.back_to(here);
         match result {
             Ok(_) => Ok(None),
-            Err(e) if matches!(e.kind, ErrorKind::StackOverflow | ErrorKind::NativeOnly) => Err(e),
+            Err(e) if e.ends_program() => Err(e),
             Err(e) => Ok(Some(e)),
         }
     }
 
-    fn invoke_closure<'x>(
-        &mut self,
-        f: Value,
-        args: &'x [Expr],
-        env: &mut Env<'x>,
-        span: Span,
-    ) -> Result<Value, RuntimeError> {
-        match f {
-            Value::Closure(data) => {
-                let outer = self.frozen.len();
-                let refs: Vec<bool> = data.params.iter().map(|(_, t)| matches!(t, Type::Ref(..))).collect();
-                let (vals, writeback) = self.eval_args(args, env, Some(&refs))?;
-                if self.depth >= self.opts.max_depth {
-                    return Err(self.err(span, ErrorKind::StackOverflow, "call depth limit reached".to_string()));
-                }
-                self.depth += 1;
-                self.fn_stack.extend(self.fns.get(&data.home).map(|f| f.name.as_str()));
-                let mut cenv: Env = Env::new();
-                for (n, v) in &data.captured {
-                    cenv.insert(n.clone(), v.clone());
-                }
-                for (i, (pname, _)) in data.params.iter().enumerate() {
-                    cenv.insert(pname.clone(), vals.get(i).cloned().unwrap_or(Value::Unit));
-                }
-                let frozen = std::mem::take(&mut self.frozen);
-                let flow = self.exec_block(&data.body, &mut cenv);
-                self.frozen = frozen;
-                self.depth -= 1;
-                let flow = flow?;
-                self.fn_stack.pop();
-                let result = match flow {
-                    Flow::Return(v) => v,
-                    _ => Value::Unit,
+    /// What `std::task::attempt` says about an error.
+    fn told(&self, e: &RuntimeError) -> String {
+        let at = if e.span.line == 0 { String::new() } else { format!(" ({}:{})", e.span.file_name(&self.opts.file), e.span.line) };
+        format!("{} in `{}`: {}{}", e.kind.text(), e.fn_name, e.msg, at)
+    }
+
+    /// Runs `f`, the value of `work`, as another thread would. The interpreter is
+    /// single-threaded: it runs now, which is observationally the same as a thread that is
+    /// joined before anything else is observed.
+    fn spawn(&mut self, mut f: Value, work: &Expr, span: Span) -> Result<Value, RuntimeError> {
+        if let (Value::Closure(c), ExprKind::Closure(_)) = (&f, &work.kind) {
+            // The thread gets storage that no other handle leads to.
+            let mut c = (**c).clone();
+            for (name, v) in &mut c.captured {
+                *v = match &*v {
+                    Value::Ref(cell) if !self.thread_reads.contains(&(address(work), name.clone())) => {
+                        let own = cell.borrow().with_own_storage();
+                        *cell.borrow_mut() = own;
+                        continue;
+                    }
+                    Value::Ref(cell) => Value::Ref(Rc::new(RefCell::new(cell.borrow().with_own_storage()))),
+                    v => v.with_own_storage(),
                 };
-                self.write_back(writeback, env)?;
-                self.frozen.truncate(outer);
-                Ok(result)
             }
+            f = Value::Closure(Rc::new(c));
+        }
+        let (data, code) = self.closure(&f, span)?;
+        let attempts = std::mem::take(&mut self.own.attempts);
+        let result = if code.waits { self.take_turns(tasks::Work::Closure(f, span)) } else { self.run_closure(&data, &code, Vec::new(), span) };
+        self.own.attempts = attempts;
+        // An `attempt` around it is on this thread, and an error there ends the program.
+        result.map_err(|e| RuntimeError { elsewhere: true, ..e })?;
+        self.next_thread += 1;
+        Ok(Value::Thread(self.next_thread))
+    }
+
+    /// The number of `cl` in `codes`.
+    fn code_of(&mut self, cl: &'a ClosureExpr) -> usize {
+        if let Some(at) = self.code_at.get(&address(cl)) {
+            return *at;
+        }
+        let code = Code {
+            cl,
+            home: self.own.fn_stack.last().copied().unwrap_or("<top>"),
+            frees: crate::ast::free_vars(&cl.body, &cl.params),
+            refs: cl.params.iter().map(|(_, t)| matches!(t, Type::Ref(..))).collect(),
+            waits: self.waits.at(&cl.body),
+        };
+        self.codes.push(Rc::new(code));
+        self.code_at.insert(address(cl), self.codes.len() - 1);
+        self.codes.len() - 1
+    }
+
+    fn closure(&self, f: &Value, span: Span) -> Result<(Rc<ClosureData>, Rc<Code<'a>>), RuntimeError> {
+        match f {
+            Value::Closure(data) => Ok((data.clone(), self.codes[data.code].clone())),
             other => Err(self.err(span, ErrorKind::Type, format!("cannot call {}", other.type_name()))),
         }
+    }
+
+    fn invoke_closure(&mut self, f: Value, args: &'a [Expr], env: &mut Env<'a>, span: Span) -> Result<Value, RuntimeError> {
+        let (data, code) = self.closure(&f, span)?;
+        let frozen = self.own.frozen.len();
+        let mut given = Given::default();
+        self.eval_args(args, Some(&code.refs), env, &mut given)?;
+        let result = self.run_closure(&data, &code, given.vals, span)?;
+        self.write_back(given.back, env)?;
+        self.own.frozen.truncate(frozen);
+        Ok(result)
+    }
+
+    fn run_closure(&mut self, data: &ClosureData, code: &Code<'a>, args: Vec<Value>, span: Span) -> Result<Value, RuntimeError> {
+        let mut env = self.enter_closure(data, code, args, span)?;
+        let frozen = std::mem::take(&mut self.own.frozen);
+        let flow = self.exec_block(&code.cl.body, &mut env);
+        self.own.frozen = frozen;
+        self.leave_closure(flow)
+    }
+
+    /// Begins a call of a closure: what it has taken from outside is there, and its parameters.
+    fn enter_closure(&mut self, data: &ClosureData, code: &Code<'a>, args: Vec<Value>, span: Span) -> Result<Env<'a>, RuntimeError> {
+        if self.is_too_deep() {
+            return Err(self.err(span, ErrorKind::StackOverflow, "call depth limit reached".to_string()));
+        }
+        self.own.depth += 1;
+        self.own.fn_stack.push(code.home);
+        let mut env = Env::new();
+        for (n, v) in &data.captured {
+            env.insert(n.clone(), v.clone());
+        }
+        for ((name, _), v) in code.cl.params.iter().zip(args) {
+            env.insert(name.as_str(), v);
+        }
+        Ok(env)
+    }
+
+    fn leave_closure(&mut self, flow: Result<Flow, RuntimeError>) -> Result<Value, RuntimeError> {
+        self.own.depth -= 1;
+        let flow = flow?;
+        self.own.fn_stack.pop();
+        Ok(match flow {
+            Flow::Return(v) => v,
+            _ => Value::Unit,
+        })
     }
 
     /// Whether `e` is a variable, or a part of one that `lvalue` can reach. The
@@ -2747,7 +3031,7 @@ impl<'a> Interp<'a> {
 
     /// Collects the path from a variable to a nested place, evaluating index
     /// expressions in the current environment.
-    fn path_steps<'x>(&mut self, e: &'x Expr, env: &mut Env<'x>) -> Result<Vec<Step>, RuntimeError> {
+    fn path_steps(&mut self, e: &'a Expr, env: &mut Env<'a>) -> Result<Vec<Step>, RuntimeError> {
         match &e.kind {
             ExprKind::Var(_) => Ok(Vec::new()),
             ExprKind::Field(base, f) => {
@@ -2767,15 +3051,15 @@ impl<'a> Interp<'a> {
     }
 
     /// Assignment that writes through a reference when the root is one.
-    fn assign<'x>(&mut self, target: &'x Expr, value: Value, env: &mut Env<'x>) -> Result<(), RuntimeError> {
-        let frozen = self.frozen.len();
+    fn assign(&mut self, target: &'a Expr, value: Value, env: &mut Env<'a>) -> Result<(), RuntimeError> {
+        let frozen = self.own.frozen.len();
         self.freeze(target, false, env)?;
         self.assign_frozen(target, value, env)?;
-        self.frozen.truncate(frozen);
+        self.own.frozen.truncate(frozen);
         Ok(())
     }
 
-    fn assign_frozen<'x>(&mut self, target: &'x Expr, value: Value, env: &mut Env<'x>) -> Result<(), RuntimeError> {
+    fn assign_frozen(&mut self, target: &'a Expr, value: Value, env: &mut Env<'a>) -> Result<(), RuntimeError> {
         // `v[i] = x` where v is a Vec-like struct: the elements live in a
         // shared Buffer, so the write goes through the buffer's cell.
         if let ExprKind::Index(base, idx) = &target.kind {

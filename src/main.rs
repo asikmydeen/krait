@@ -431,7 +431,7 @@ fn main() -> ExitCode {
             let opts = RunOptions::default();
             let root = file.clone();
             let handle = std::thread::Builder::new()
-                .stack_size(512 * 1024 * 1024)
+                .stack_size(interp::STACK)
                 .spawn(move || {
                     interp::ARGS.with(|a| *a.borrow_mut() = program_args);
                     let out = Box::new(std::io::BufWriter::new(output::Stdout));
@@ -469,7 +469,7 @@ fn main() -> ExitCode {
                             println!("{{\"test\":{},\"status\":\"failed\",\"message\":{}{}}}", json_str(name), json_str(&why), at);
                         } else {
                             println!("test {} ... FAILED ({})", name, why);
-                            if let Some((_, f, l, c)) = at {
+                            if let Some((_, f, l, c)) = at.filter(|at| at.2 > 0) {
                                 println!("  --> {}:{}:{}", f, l, c);
                             }
                         }
@@ -829,9 +829,8 @@ fn main() -> ExitCode {
                 }
             }
             let main_fails = checked.main_fails;
-            // Big stack: the tree-walking interpreter recurses on Krait calls.
             let handle = std::thread::Builder::new()
-                .stack_size(512 * 1024 * 1024)
+                .stack_size(interp::STACK)
                 .spawn(move || {
                     interp::ARGS.with(|a| *a.borrow_mut() = program_args);
                     let out = Box::new(std::io::BufWriter::new(output::Stdout));
@@ -1397,7 +1396,8 @@ fn runtime_code(kind: &ErrorKind) -> &'static str {
         ErrorKind::Overflow => "E_RUNTIME_OVERFLOW",
         ErrorKind::Contract => "E_RUNTIME_CONTRACT",
         ErrorKind::StackOverflow => "E_RUNTIME_STACK",
-        ErrorKind::Unsupported | ErrorKind::NativeOnly | ErrorKind::Jump => "E_RUNTIME_UNSUPPORTED",
+        ErrorKind::Deadlock => "E_RUNTIME_DEADLOCK",
+        ErrorKind::Stopped | ErrorKind::Unsupported | ErrorKind::NativeOnly | ErrorKind::Jump => "E_RUNTIME_UNSUPPORTED",
     }
 }
 
@@ -1405,10 +1405,11 @@ fn print_runtime_error(file: &str, e: &RuntimeError) {
     let file = &e.span.file_name(file);
     let kind = e.kind.text();
     let code = runtime_code(&e.kind);
-    eprintln!(
-        "runtime error[{}] ({}) in `{}`: {}\n  --> {}:{}:{}",
-        code, kind, e.fn_name, e.msg, file, e.span.line, e.span.col
-    );
+    eprintln!("runtime error[{}] ({}) in `{}`: {}", code, kind, e.fn_name, e.msg);
+    if e.span.line == 0 {
+        return;
+    }
+    eprintln!("  --> {}:{}:{}", file, e.span.line, e.span.col);
     if let Some(snippet) = source_snippet(file, e.span.line, e.span.col) {
         eprintln!("{}", snippet);
     }

@@ -1,5 +1,4 @@
-// Channels and shared values, used so that nobody has to wait for a task that comes later:
-// the interpreter runs each task when it starts.
+// Channels and shared values, used so that nobody has to wait for a task that comes later.
 mod std;
 use std::result::Maybe;
 use std::task::Channel;

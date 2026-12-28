@@ -297,8 +297,8 @@ for f in tests/native/*.kr; do
     fi
 done
 
-# Programs that native code stops with an error that the interpreter has not: a deadlock, or
-# an exception of another language. The messages of JavaScript have whole paths.
+# Programs that native code stops with an error that the interpreter has not, such as an
+# exception of another language. The messages of JavaScript have whole paths.
 for f in tests/native_fail/*.kr; do
     has_languages "$(basename "$f")" || continue
     total=$((total + 1))
@@ -1270,6 +1270,7 @@ if command -v python3 >/dev/null 2>&1; then
         check "programs that must stop do ($how)" "0 same" "$(grep -cE 'wrong proof|\.\.\. ok' "$TMP/note") $(sed -n 's/^\([0-9]*\) test(s), \([0-9]*\) failed$/\1 \2/p' "$TMP/note" | awk '{ print ($1 == $2 && $1 > 20) ? "same" : "different" }')"
     done
     check "threads and shared storage" 0 "$(python3 tests/race_fuzz.py --plain --runs 40 >"$TMP/note" 2>&1; echo $?)"
+    check "tasks take the same turns in both backends" 0 "$(python3 tests/task_fuzz.py --runs 80 >"$TMP/note" 2>&1; echo $?)"
     for name in values serial family; do
         "$BIN" run --interp "tests/recursion/$name.kr" >"$TMP/want" 2>&1
         "$BIN" build "tests/recursion/$name.kr" --parallel -o "$TMP/recursion" >"$TMP/note" 2>&1

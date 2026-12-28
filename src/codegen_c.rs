@@ -6689,17 +6689,6 @@ fn uses_root_outside_len(e: &Expr, root: &str) -> bool {
     }
 }
 
-/// `e` and what it consists of. For what a value or a closure has inside there are only
-/// the places that it mentions, in `inside`.
-fn parts_of<'e>(e: &'e Expr, all: &mut Vec<&'e Expr>, inside: &mut Vec<String>) {
-    all.push(e);
-    match &e.kind {
-        ExprKind::Value(b) => inside.extend(crate::ast::free_places(b, &[])),
-        ExprKind::Closure(cl) => inside.extend(crate::ast::free_vars(&cl.body, &cl.params)),
-        _ => e.children().into_iter().for_each(|x| parts_of(x, all, inside)),
-    }
-}
-
 /// Flattens `Or` patterns into their alternatives.
 fn pattern_alts(pat: &Pattern) -> Vec<&Pattern> {
     let mut out = Vec::new();
@@ -7702,34 +7691,27 @@ impl<'a> CGen<'a> {
     /// Which values a statement can hand over. A string that two values share is
     /// copied when one of them grows, so `out = str_push(out, s)` must not share.
     fn takes_of(&self, s: &Stmt) -> HashSet<usize> {
-        let (target, value) = match &s.kind {
-            StmtKind::Assign { target, value } => (Some(target), value),
-            StmtKind::Let { init: e, .. } | StmtKind::Return(Some(e)) | StmtKind::Expr(e) | StmtKind::Give(e) => (None, e),
-            StmtKind::If { cond: e, .. } | StmtKind::Match { scrutinee: e, .. } => (None, e),
-            _ => return HashSet::new(),
-        };
+        let Some(value) = s.taking() else { return HashSet::new() };
         if self.in_closure || self.in_parallel_body {
             return HashSet::new();
         }
         let address = |e: &Expr| e as *const Expr as usize;
         // What a value or closure in the statement reads, or writes, stays where it is.
-        let (mut all, mut inside) = (Vec::new(), Vec::new());
-        parts_of(value, &mut all, &mut inside);
-        let bases: HashSet<usize> = all.iter().filter_map(|e| if let ExprKind::Field(x, _) = &e.kind { Some(address(x)) } else { None }).collect();
-        let places: Vec<String> = all.iter().filter(|e| !bases.contains(&address(e))).filter_map(|e| e.path()).collect();
-        let once = |p: &str| places.iter().filter(|q| crate::ast::overlap(p, q)).count() == 1 && !inside.iter().any(|q| crate::ast::overlap(p, q));
-        let place = target.and_then(Expr::path).filter(|p| {
+        let parts = Parts::of(value);
+        let target = if let StmtKind::Assign { target, .. } = &s.kind { target.path() } else { None };
+        let place = target.filter(|p| {
             let root = p.split('.').next().unwrap_or(p);
-            self.local_ty(root).is_some_and(|t| self.opts.library.is_none() || !matches!(t, Type::Ref(..))) && once(p)
+            self.local_ty(root).is_some_and(|t| self.opts.library.is_none() || !matches!(t, Type::Ref(..))) && parts.once(p)
         });
         // A call takes what it is given when all of it is there. But what a part of it takes is
         // gone when the next part leaves the statement, and a place has to keep its value then.
         let leaves = value.values().into_iter().any(|b| b.stmts.iter().any(crate::check::may_leave));
         let last = |e: &Expr| matches!(&value.kind, ExprKind::Call(_, args) if args.iter().any(|a| address(a) == address(e)));
-        all.iter()
+        parts.all.iter()
             .filter(|e| match &e.kind {
+                // `Waits::moves` of the interpreter has the same ones.
                 ExprKind::Var(n) if self.checked.moves.contains(&address(e)) => {
-                    self.local_ty(n).is_some_and(|t| self.owns(&t)) && once(n) && !self.kept.contains(n)
+                    self.local_ty(n).is_some_and(|t| self.owns(&t)) && parts.once(n) && !self.kept.contains(n)
                 }
                 _ => false,
             } || matches!(e.kind, ExprKind::Var(_) | ExprKind::Field(..))

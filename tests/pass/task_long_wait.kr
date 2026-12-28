@@ -1,0 +1,12 @@
+// A wait can be as long as a number says, also when that is longer than any clock runs.
+mod std;
+use std::result::Maybe;
+
+fn main() {
+    for ms in [9223372036854775807, 9223372036854, 10000000000000, 9000000000000] {
+        let t = async { sleep_ms(1); ms % 10 };
+        match t.await_for(ms) { Maybe::Yes(n) => println("yes", n), Maybe::No => println("no") }
+    }
+    async { sleep_ms(9223372036854775807); println("never"); };
+    println("end");
+}

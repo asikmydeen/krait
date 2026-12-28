@@ -535,7 +535,8 @@ fn main() -> Result<(), String> {
 - `return` and `?` in the block leave the task, with its value.
 - The block captures as a closure does: what it uses moves into it, and to change a variable from outside
   it needs a `&mut` made before. A task that borrows a variable has to be awaited, or its block has
-  to end, before others use the variable. It cannot be returned (`E_BORROW`).
+  to end, before others use the variable. It cannot be returned (`E_BORROW`). When the last variable or
+  value goes that has such a task, at the end of a block, a call or a statement, that waits for its end.
 - Dropping a `Task` does not end it. It goes on until it is done or `main` returns.
 - A run-time error in a task ends the program, unless `std::task::attempt` is around the
   code that started it or the task calls it itself.
@@ -544,9 +545,7 @@ fn main() -> Result<(), String> {
 - A `Task`, and the `Shared` and `Channel` of `std::task`, stay on the thread that made them (`E_THREAD`).
 - `async` needs `mod std;`. The functions are in [STDLIB.md](STDLIB.md#stdtask).
 
-The interpreter runs each task from start to end where it starts. The output is the same for a program
-whose tasks print nothing between their waits, or never wait. One that waits for a task that starts later
-stops with `E_RUNTIME_UNSUPPORTED` there.
+The interpreter and native code let tasks go on in the same order.
 
 ## 11. Expressions
 
@@ -1401,7 +1400,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   `std::task::finally` runs a function after some work, also after an error.
 - **Concurrency**: tasks run on one thread. There are no channels or locks between
   threads, no way to cancel a task, and no `select` for the first of several.
-  The interpreter runs spawned closures and tasks immediately.
+  The interpreter runs a spawned closure to its end where it is spawned.
 - **Python and JavaScript**: no type stubs, no subclasses in Krait of their classes, and
   no JavaScript in a library or on a second thread.
 - **Packages**: one version of each in a program; no optional packages and none

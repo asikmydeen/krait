@@ -6,7 +6,7 @@ use std::task::{attempt, cancel_token, finally, pause, CancelToken, Channel, Exi
 use std::vec::Vec;
 
 fn show(r: Result<i64, String>) {
-    match r { Result::Ok(n) => println("ok", n), Result::Err(e) => println(e) }
+    match r { Result::Ok(n) => println("ok", n), Result::Err(e) => println(str_slice(e, 0, str_find(e, " ("))) }
 }
 
 /// Takes one from a pool, and gives it back whatever happens.

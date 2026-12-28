@@ -356,7 +356,7 @@ Progress:
   evaluating only when needed.
 
 - Tasks: `async`, `.await`, channels, time limits and run-time errors as values (`std::task`), with stacks
-  that are switched in one thread; tests/pass/task_*.kr, tests/native/task_order.kr.
+  that are switched in one thread; tests/pass/task_*.kr.
 - Handles of C that Krait frees (`extern type`); tests/native/extern_type.kr.
 - Python and JavaScript in the process: modules, objects, functions both ways, exceptions, coroutines and
   promises, and arrays that are lent without a copy; tests/native/python_*.kr and

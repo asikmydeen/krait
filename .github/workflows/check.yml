@@ -59,6 +59,7 @@ jobs:
           - python3 tests/data_fuzz.py --runs 600 --seed ${{ github.run_number }}0000
           - python3 tests/proof_fuzz.py --runs 3000 --seed ${{ github.run_number }}0000
           - python3 tests/race_fuzz.py --runs 300 --seed ${{ github.run_number }}000
+          - python3 tests/task_fuzz.py --runs 1000 --seed ${{ github.run_number }}000
           - python3 tests/assert_fuzz.py target/release/krait 3000 ${{ github.run_number }}
           - python3 tests/recursion/fuzz.py target/release/krait 150 ${{ github.run_number }}
           - python3 tests/gpu/fuzz.py target/release/krait 300 ${{ github.run_number }}

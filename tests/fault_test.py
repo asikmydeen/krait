@@ -357,10 +357,10 @@ def try_program(krait, name, source, flags, seconds, seed, keep):
 
 
 def programs_of(names):
-    """Those that this machine can run."""
+    """Those that this machine can run. A task of `task_long_wait` sleeps for ever, and keeps what it has."""
     here = {"python": shutil.which("python3"), "rust": shutil.which("rustc"), "javascript": shutil.which(os.environ.get("KRAIT_NODE", "node"))}
     files = [f for n in names for f in sorted(glob.glob(os.path.join(ROOT, "tests", n + ".kr")))]
-    return [f for f in files if all(here[x] for x in here if x in os.path.basename(f))]
+    return [f for f in files if all(here[x] for x in here if x in os.path.basename(f)) and "task_long_wait" not in f]
 
 
 def main():

@@ -1,0 +1,63 @@
+row
+row
+say 1
+say 0
+1 10
+say 1
+say 0
+say 2
+2 12
+say 0
+say 1
+say 2
+get
+3 22
+say 0
+say 1
+say 2
+put
+4 99
+say 7
+say 1
+say 0
+say 1
+5 7
+say 1
+say 1
+say 0
+say 3
+see
+6 2003
+row
+say 1
+7 20
+rows
+row
+row
+say 1
+say 1
+say 0
+8 20
+row
+say 0
+say 1
+get
+9 11
+row
+row
+say 0
+say 1
+say 2
+10 22
+say 4
+say 0
+say 1
+say 2
+say 0
+say 1
+11 4 20
+12 9 2 3
+13 9 2 8
+say 0
+say 1
+14 0 2 1

@@ -1,5 +1,4 @@
-// Tasks that wait take turns. The interpreter runs each task to its end when it starts, so
-// it refuses this program at the first `receive` of something that is sent later.
+// Tasks that wait take turns, in the same order in both backends.
 mod std;
 use std::result::Maybe;
 use std::task::Channel;
@@ -81,10 +80,13 @@ fn main() {
     println(length, monotonic_ms() - begun < 1000);
 
     // `await_for` gives up, and the task goes on.
-    let late = slow(60, str_from("late"));
+    let door: Channel<i64> = Channel::new(1);
+    let opens = door.clone();
+    let late = async { door.receive(); str_from("late") };
     match late.await_for(5) { Maybe::Yes(s) => println(s), Maybe::No => println("not yet") }
     match late.await_for(0) { Maybe::Yes(s) => println(s), Maybe::No => println("still not") }
     println(late.is_done());
+    opens.send(1);
     match late.await_for(5000) { Maybe::Yes(s) => println(s), Maybe::No => println("never") }
     println(late.is_done(), late.await);
 
