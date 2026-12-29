@@ -44,6 +44,7 @@ mod p {
     pub const TEXT_ALIGN: i64 = 67; pub const LINES: i64 = 68; pub const FAMILY: i64 = 69; pub const ELLIPSIS: i64 = 70;
     pub const CURSOR: i64 = 71; pub const INVISIBLE: i64 = 72;
     pub const NO_POINTER: i64 = 73; pub const SELECT: i64 = 74;
+    pub const BACKGROUND_BLEND: i64 = 89; pub const BLEND: i64 = 91; pub const ISOLATES: i64 = 92;
     pub const BACKGROUND: i64 = 80; pub const BORDER_COLOR: i64 = 81; pub const RADIUS: i64 = 85;
     pub const OPACITY: i64 = 90;
     pub const OUTLINE: i64 = 93; pub const OUTLINE_COLOR: i64 = 94; pub const OUTLINE_OFFSET: i64 = 95;
@@ -63,17 +64,44 @@ mod p {
     pub const FRAMES: i64 = 134; pub const FRAMES_TIME: i64 = 135; pub const FRAMES_EASE: i64 = 136; pub const FRAMES_DELAY: i64 = 137;
     pub const FRAMES_COUNT: i64 = 138; pub const FRAMES_WAY: i64 = 139; pub const FRAMES_FILL: i64 = 140; pub const FRAMES_PAUSED: i64 = 141;
     pub const ITEM: i64 = 145; pub const EASE: i64 = 146; pub const EASE_MORE: i64 = 147; pub const POINT: i64 = 148;
+    /// Two more numbers of the last `MOVE`, in 1/1000000000, where the kind says which is the first.
+    pub const MOVE_MORE: i64 = 150; pub const ORIGIN_DEPTH: i64 = 151;
+    /// One gradient of the list that `GRADIENT` starts, and the place of its last `STOP`, or of a hint after that.
+    pub const GRADIENT_OF: i64 = 152; pub const STOP_AT: i64 = 153; pub const HINT: i64 = 154;
+    /// The last `STOP` in OKLab, times 1,000,000, when it was said as light: what no screen has can still be on the way.
+    pub const STOP_LIGHT: i64 = 155;
     /// Only here: whether the line of a border (of four) or outline is `none`, whatever its width.
     pub const NO_BORDER: i64 = 200; pub const NO_OUTLINE: i64 = 204;
 }
 
 // Kinds of moves, as in `std/ui/style.kr`.
 const MOVE_BY: i64 = 1;
-const SCALE_X: i64 = 2;
-const TURN_X: i64 = 5;
-const SKEW_X: i64 = 8;
+const SCALE_BY: i64 = 2;
+const TURN_X: i64 = 3;
+const TURN: i64 = 6;
+const SKEW_X: i64 = 7;
+const SKEW: i64 = 9;
 const DEPTH: i64 = 10;
+const MATRIX: i64 = 11;
+const DEEP_MATRIX: i64 = 12;
 const DROP_SHADOW: i64 = 10;
+
+// What `GRADIENT_OF` is, and the bits of its last number, as in `std/ui/style.kr`.
+const LINEAR: i64 = 0;
+const RADIAL: i64 = 1;
+const CONIC: i64 = 2;
+const REPEATS: i64 = 1;
+const CIRCLE: i64 = 2;
+/// Times one of `SPACES`.
+const SPACE: i64 = 4;
+const SPACES: [&str; 4] = ["srgb", "oklab", "oklch", "hsl"];
+/// Times one of `HUES`: which way round a hue goes.
+const HUE: i64 = 16;
+/// Of `mix-blend-mode`, as in `std/ui/style.kr`.
+const BLENDS: [&str; 17] = [
+    "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter",
+];
+const HUES: [&str; 4] = ["shorter", "longer", "increasing", "decreasing"];
 
 /// What `@keyframes` come to for an element: a `var()` in there has the value that the element gives it.
 #[derive(Clone, Debug, PartialEq)]
@@ -289,7 +317,7 @@ pub fn is_property(name: &str) -> bool {
 }
 
 /// Those that `computed` does not have.
-const PROPERTIES: [&str; 83] = [
+const PROPERTIES: [&str; 86] = [
     "display", "flex-direction", "flex-wrap", "flex-flow", "flex", "aspect-ratio", "align-items", "align-self", "align-content", "justify-content",
     "justify-items", "justify-self", "place-items", "place-self", "place-content", "grid-template-columns", "grid-template-rows", "grid-auto-columns",
     "grid-auto-rows", "grid-auto-flow", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end", "position",
@@ -300,7 +328,7 @@ const PROPERTIES: [&str; 83] = [
     "perspective-origin", "backface-visibility", "filter", "backdrop-filter", "transition", "transition-property", "transition-duration",
     "transition-timing-function", "transition-delay", "transition-behavior", "animation", "animation-name", "animation-duration",
     "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode",
-    "animation-play-state", "pointer-events", "user-select", "object-fit", "object-position",
+    "animation-play-state", "pointer-events", "user-select", "object-fit", "object-position", "mix-blend-mode", "isolation", "background-blend-mode",
 ];
 
 /// The numbers of what changes with a property that `transition-property` names. None for one that never
@@ -886,76 +914,88 @@ impl<'s> Row<'s> {
         }
     }
 
-    /// `linear-gradient(to right, red, blue 50%)`, `radial-gradient(circle at top, red, blue)`.
-    fn gradient(&mut self, t: &[Token]) -> Value<()> {
-        let [Token::Function(f), inside @ .., Token::Close(_)] = t else {
-            return match t {
-                [Token::Ident(w)] if w == "none" => {
-                    self.number(p::GRADIENT, 0);
-                    Ok(())
+    /// `none`, or gradients with commas between them. The first is above the others.
+    fn gradients(&mut self, t: &[Token]) -> Value<()> {
+        let mut out = vec![[p::GRADIENT, 0, 0, 0]];
+        if !is_none(t) {
+            for one in split(t, ',') {
+                if !is_none(&one) {
+                    out.extend(self.gradient(&one)?);
                 }
-                _ => Err(format!("`{}` is not supported", text_of(t))),
-            };
-        };
-        if f != "linear-gradient" && f != "radial-gradient" {
-            return Err(format!("`{}()` is not supported; there are `linear-gradient()` and `radial-gradient()`", f));
-        }
-        let mut parts = split(inside, ',');
-        if f == "radial-gradient" {
-            let first = parts.first().cloned().unwrap_or_default();
-            let is_shape = match first.first() {
-                Some(Token::Ident(w)) => matches!(w.as_str(), "circle" | "ellipse" | "at" | "in" | "closest-side" | "closest-corner" | "farthest-side" | "farthest-corner"),
-                Some(Token::Function(f)) => matches!(f.as_str(), "calc" | "min" | "max" | "clamp"),
-                Some(Token::Length(..) | Token::Percent(_) | Token::Number(_)) => true,
-                _ => false,
-            };
-            let mut out = self.radial(if is_shape { &first } else { &[] })?;
-            // Tailwind gives it only a shape until there are colors.
-            if parts.len() > usize::from(is_shape) {
-                self.stops(&parts[usize::from(is_shape)..], &mut out)?;
-            }
-            self.values.insert(p::GRADIENT, out);
-            return Ok(());
-        }
-        let mut angle = 180.0;
-        let first = parts.first().cloned().unwrap_or_default();
-        let way: Vec<Token> = first.iter().take_while(|t| !matches!(t, Token::Ident(w) if w == "in")).cloned().collect();
-        let names: Vec<&str> = way.iter().filter_map(|t| if let Token::Ident(w) = t { Some(w.as_str()) } else { None }).collect();
-        let is_way = matches!(first.first(), Some(Token::Ident(w)) if w == "to" || w == "in") || matches!(first.first(), Some(Token::Length(_, u)) if u == "deg" || u == "turn" || u == "rad");
-        if is_way {
-            parts.remove(0);
-            match (names.as_slice(), first.first()) {
-                (["to", rest @ ..], _) => {
-                    let (x, y) = (rest.contains(&"right") as i32 - rest.contains(&"left") as i32, rest.contains(&"bottom") as i32 - rest.contains(&"top") as i32);
-                    // Into a corner it depends on the size of the box: `std/ui/style.kr` knows 1,000 and more as that.
-                    angle = match (x, y) {
-                        (0, -1) => 0.0,
-                        (1, 0) => 90.0,
-                        (0, 1) => 180.0,
-                        (-1, 0) => 270.0,
-                        (1, -1) => 1045.0,
-                        (1, 1) => 1135.0,
-                        (-1, 1) => 1225.0,
-                        (-1, -1) => 1315.0,
-                        _ => return Err("this direction is not supported".to_string()),
-                    };
-                }
-                (_, Some(Token::Length(n, u))) => angle = degrees(*n, u).unwrap_or(180.0),
-                _ => {}
             }
         }
-        let mut out = vec![[p::GRADIENT, 0, (angle * 64.0f64).round() as i64, 0]];
-        self.stops(&parts, &mut out)?;
         self.values.insert(p::GRADIENT, out);
         Ok(())
     }
 
-    /// `circle closest-side at 50% 20% in oklab`. Colors are mixed as the screen has them, whatever `in` says.
-    fn radial(&self, t: &[Token]) -> Value<Vec<Entry>> {
-        let all = words(t);
-        let is = |w: &[Token], name: &str| matches!(w, [Token::Ident(n)] if n == name);
-        let end = all.iter().position(|w| is(w, "in")).unwrap_or(all.len());
-        let at = all[..end].iter().position(|w| is(w, "at")).unwrap_or(end);
+    /// Gradients, and a color behind them. What is not said is none, whatever other rules say.
+    fn background(&mut self, t: &[Token]) -> Value<()> {
+        let mut out = vec![[p::GRADIENT, 0, 0, 0]];
+        let mut paint = (0, 0);
+        let layers = split(t, ',');
+        for (i, layer) in layers.iter().enumerate() {
+            let mut has_picture = false;
+            for w in words(layer) {
+                if is_none(&w) {
+                    continue;
+                }
+                if matches!(w.first(), Some(Token::Function(f)) if f.ends_with("gradient") || f == "url") {
+                    if has_picture {
+                        return Err("a comma is missing between two gradients".to_string());
+                    }
+                    has_picture = true;
+                    out.extend(self.gradient(&w)?);
+                } else if i + 1 == layers.len() {
+                    paint = color(&w)?;
+                } else {
+                    return Err(format!("`{}` is not supported; there are gradients, and after the last one a color", text_of(&w)));
+                }
+            }
+        }
+        self.values.insert(p::GRADIENT, out);
+        self.put(p::BACKGROUND, paint.0, paint.1, 0);
+        Ok(())
+    }
+
+    /// `linear-gradient(to right, red, blue 50%)`, `repeating-conic-gradient(from 45deg at 20% top, red 0 10deg, blue 0 20deg)`.
+    fn gradient(&self, t: &[Token]) -> Value<Vec<Entry>> {
+        let [Token::Function(f), inside @ .., Token::Close(_)] = t else { return Err(format!("`{}` is not supported; there are gradients", text_of(t))) };
+        let (kind, repeats) = match f.as_str() {
+            "linear-gradient" => (LINEAR, 0),
+            "radial-gradient" => (RADIAL, 0),
+            "conic-gradient" => (CONIC, 0),
+            "repeating-linear-gradient" => (LINEAR, REPEATS),
+            "repeating-radial-gradient" => (RADIAL, REPEATS),
+            "repeating-conic-gradient" => (CONIC, REPEATS),
+            _ => return Err(format!("`{}()` is not supported; there are `linear-gradient()`, `radial-gradient()` and `conic-gradient()`, and the same with `repeating-`", f)),
+        };
+        let parts = split(inside, ',');
+        let first = parts.first().map(|p| words(p)).unwrap_or_default();
+        // What comes before the colors: no color begins with a number, and none has these names.
+        let has_head = match first.first().and_then(|w| w.first()) {
+            Some(Token::Ident(w)) => matches!(w.as_str(), "to" | "from" | "at" | "in" | "circle" | "ellipse" | "closest-side" | "closest-corner" | "farthest-side" | "farthest-corner"),
+            Some(Token::Function(f)) => matches!(f.as_str(), "calc" | "min" | "max" | "clamp"),
+            Some(Token::Length(..) | Token::Percent(_) | Token::Number(_)) => !first.iter().any(|w| color(w).is_ok()),
+            _ => false,
+        };
+        let head = if has_head { first } else { Vec::new() };
+        let (space, head) = space_of(&head)?;
+        let mut out = match kind {
+            LINEAR => vec![[p::GRADIENT_OF, LINEAR, (way_of(&head)? * 64.0).round() as i64, 0]],
+            RADIAL => self.radial(&head)?,
+            _ => self.conic(&head)?,
+        };
+        out[0][3] += repeats;
+        // Tailwind gives it only a shape until there are colors.
+        let has_new = self.stops(&parts[usize::from(has_head)..], kind == CONIC, &mut out)?;
+        // Without a word about it, colors that are not of a screen are mixed as light.
+        out[0][3] += space.unwrap_or(if has_new { SPACE } else { 0 });
+        Ok(out)
+    }
+
+    /// `circle closest-side at 50% 20%`.
+    fn radial(&self, all: &[Vec<Token>]) -> Value<Vec<Entry>> {
+        let at = all.iter().position(|w| is_word(w, "at")).unwrap_or(all.len());
         let (mut extent, mut is_circle, mut sizes) = (0, None, Vec::new());
         for w in &all[..at] {
             match w.as_slice() {
@@ -981,34 +1021,74 @@ impl<'s> Row<'s> {
         } else if !matches!(sizes.len(), 0 | 2) || sizes.len() == 2 && is_circle == Some(true) {
             return Err("a circle has one radius, and an ellipse has two".to_string());
         }
-        let mut out = vec![[p::GRADIENT, 1, extent, i64::from(is_circle == Some(true))]];
-        if at < end {
-            let place = self.position(&all[at + 1..end])?;
-            out.extend((0..2).map(|i| [p::GRADIENT_AT + i as i64, place[i][0], place[i][1], place[i][2]]));
-        }
+        let mut out = vec![[p::GRADIENT_OF, RADIAL, extent, if is_circle == Some(true) { CIRCLE } else { 0 }]];
+        self.middle(&all[at..], &mut out)?;
         out.extend(sizes.iter().enumerate().map(|(i, s)| [p::GRADIENT_SIZE + i as i64, s[0], s[1].max(0), s[2].max(0)]));
         Ok(out)
     }
 
-    fn stops(&self, parts: &[Vec<Token>], out: &mut Vec<Entry>) -> Value<()> {
-        for s in parts {
-            let w = words(s);
-            let is_color = |t: &[Token]| !matches!(t, [Token::Percent(_) | Token::Length(..) | Token::Number(_)]);
-            let Some(c) = w.iter().find(|t| is_color(t)) else { return Err("a hint between two colors is not supported".to_string()) };
-            let (kind, c) = color(c)?;
-            let places: Vec<&Vec<Token>> = w.iter().filter(|t| !is_color(t)).collect();
-            if places.is_empty() {
-                out.push([p::STOP, kind, c, -1]);
-            }
-            for place in places {
-                let s = self.length(&sum(place)?)?;
-                if s[0] != PART && s[1] != 0 {
-                    return Err("colors of a gradient have their place in percent".to_string());
-                }
-                out.push([p::STOP, kind, c, s[2]]);
-            }
+    /// `from 45deg at 50% 20%`.
+    fn conic(&self, all: &[Vec<Token>]) -> Value<Vec<Entry>> {
+        let at = all.iter().position(|w| is_word(w, "at")).unwrap_or(all.len());
+        let angle = match &all[..at] {
+            [] => 0.0,
+            [from, a] if is_word(from, "from") => turn(a)?,
+            other => return Err(format!("`{}` is not supported; before the colors of a `conic-gradient()` there can be `from 45deg at 50% 20%`", text_of(&other.join(&Token::Space)))),
+        };
+        let mut out = vec![[p::GRADIENT_OF, CONIC, (angle * 64.0).round() as i64, 0]];
+        self.middle(&all[at..], &mut out)?;
+        Ok(out)
+    }
+
+    /// `at 50% 20%`, or nothing.
+    fn middle(&self, at: &[Vec<Token>], out: &mut Vec<Entry>) -> Value<()> {
+        if !at.is_empty() {
+            let place = self.position(&at[1..])?;
+            out.extend((0..2).map(|i| [p::GRADIENT_AT + i as i64, place[i][0], place[i][1], place[i][2]]));
         }
         Ok(())
+    }
+
+    /// Returns whether one of the colors is not of a screen, such as `oklch()`.
+    fn stops(&self, parts: &[Vec<Token>], is_conic: bool, out: &mut Vec<Entry>) -> Value<bool> {
+        let place = |t: &[Token]| -> Value<[i64; 3]> {
+            let s = sum(t)?;
+            let own = Sum { degrees: 0.0, percent: s.percent + if is_conic { s.degrees / 3.6 } else { 0.0 }, ..s };
+            if is_conic && (Sum { percent: 0.0, ..own }) != Sum::default() {
+                return Err(format!("`{}` is no place in a `conic-gradient()`; there are angles and percentages", text_of(t)));
+            }
+            self.length(&if is_conic { own } else { s })
+        };
+        let mut has_new = false;
+        let mut was_hint = true;
+        for (i, s) in parts.iter().enumerate() {
+            let w = words(s);
+            let is_color = |t: &[Token]| !matches!(t, [Token::Percent(_) | Token::Length(..) | Token::Number(_)]) && !matches!(t, [Token::Function(f), ..] if matches!(f.as_str(), "calc" | "min" | "max" | "clamp"));
+            let places: Vec<[i64; 3]> = w.iter().filter(|t| !is_color(t)).map(|t| place(t)).collect::<Value<_>>()?;
+            let Some(c) = w.iter().find(|t| is_color(t)) else {
+                // Where the colors before and after it are half and half.
+                let [at] = places.as_slice() else { return Err("a color of a gradient is missing".to_string()) };
+                if was_hint || i + 1 == parts.len() {
+                    return Err(format!("`{}` has to be between two colors, or after one", text_of(s)));
+                }
+                was_hint = true;
+                out.push([p::HINT, at[0], at[1], at[2]]);
+                continue;
+            };
+            was_hint = false;
+            if places.len() > 2 || w.iter().filter(|t| is_color(t)).count() > 1 {
+                return Err(format!("`{}` is not supported; a color of a gradient can have two places, and a comma goes before the next one", text_of(s)));
+            }
+            let light = if let Ok(Err(c)) = plain_color(c) { Some([p::STOP_LIGHT, millionths(c.l), millionths(c.a), millionths(c.b)]) } else { None };
+            has_new |= light.is_some();
+            let (kind, c) = color(c)?;
+            for i in 0..places.len().max(1) {
+                out.push([p::STOP, kind, c, 0]);
+                out.extend(light);
+                out.extend(places.get(i).map(|at| [p::STOP_AT, at[0], at[1], at[2]]));
+            }
+        }
+        Ok(has_new)
     }
 
     /// Two lengths for x and y, of which each can be a word: `top`, `left 20px`, `center`.
@@ -1074,14 +1154,13 @@ impl<'s> Row<'s> {
                 [Token::Ident(n)] => ["x", "y", "z"].iter().position(|a| n.eq_ignore_ascii_case(a)).map(|i| TURN_X + i as i64),
                 _ => None,
             };
-            let (kind, angle) = match v.as_slice() {
-                [a] => (TURN_X + 2, turn(a)?),
-                [a, b] if axis(a).is_some() => (axis(a).unwrap_or(TURN_X), turn(b)?),
-                [a, b] if axis(b).is_some() => (axis(b).unwrap_or(TURN_X), turn(a)?),
-                [x, y, z, a] => around([x, y, z], a)?,
-                _ => return Err("it takes an angle such as `45deg`, and `x`, `y` or `z` before it".to_string()),
-            };
-            out.push([p::MOVE, kind, millionths(angle), 0]);
+            match v.as_slice() {
+                [a] => out.push([p::MOVE, TURN_X + 2, millionths(turn(a)?), 0]),
+                [a, b] if axis(a).is_some() => out.push([p::MOVE, axis(a).unwrap_or(TURN_X), millionths(turn(b)?), 0]),
+                [a, b] if axis(b).is_some() => out.push([p::MOVE, axis(b).unwrap_or(TURN_X), millionths(turn(a)?), 0]),
+                [x, y, z, a] | [a, x, y, z] if turn(a).is_ok() && factor(x).is_ok() => out.extend(around([x, y, z], a)?),
+                _ => return Err("it takes an angle such as `45deg`, and before it `x`, `y`, `z` or the three numbers of an axis".to_string()),
+            }
         }
         self.values.insert(p::ROTATE, out);
         Ok(())
@@ -1092,12 +1171,9 @@ impl<'s> Row<'s> {
         if !is_none(t) {
             let v: Vec<f64> = words(t).iter().map(|w| factor(w)).collect::<Value<_>>()?;
             match v.as_slice() {
-                [a] => out.extend(scale_by(*a, *a)),
-                [a, b] => out.extend(scale_by(*a, *b)),
-                [a, b, c] => {
-                    out.extend(scale_by(*a, *b));
-                    out.push([p::MOVE, SCALE_X + 2, millionths(*c), 0]);
-                }
+                [a] => out.extend(scale_by(*a, *a, 1.0)),
+                [a, b] => out.extend(scale_by(*a, *b, 1.0)),
+                [a, b, c] => out.extend(scale_by(*a, *b, *c)),
                 _ => return Err("it takes one to three numbers".to_string()),
             }
         }
@@ -1118,37 +1194,34 @@ impl<'s> Row<'s> {
                 ("translatey", [y]) => out.extend(self.move_by(&zero, y, 0.0)?),
                 ("translatez", [z]) => out.extend(self.move_by(&zero, &zero, self.depth(z)?)?),
                 ("translate3d", [x, y, z]) => out.extend(self.move_by(x, y, self.depth(z)?)?),
-                ("scale", [x]) => out.extend(scale_by(factor(x)?, factor(x)?)),
-                ("scale", [x, y]) => out.extend(scale_by(factor(x)?, factor(y)?)),
-                ("scalex", [x]) => out.extend(scale_by(factor(x)?, 1.0)),
-                ("scaley", [y]) => out.extend(scale_by(1.0, factor(y)?)),
-                ("scalez", [z]) => out.push(one(SCALE_X + 2, factor(z)?)),
-                ("scale3d", [x, y, z]) => {
-                    out.extend(scale_by(factor(x)?, factor(y)?));
-                    out.push(one(SCALE_X + 2, factor(z)?));
-                }
+                ("scale", [x]) => out.extend(scale_by(factor(x)?, factor(x)?, 1.0)),
+                ("scale", [x, y]) => out.extend(scale_by(factor(x)?, factor(y)?, 1.0)),
+                ("scalex", [x]) => out.extend(scale_by(factor(x)?, 1.0, 1.0)),
+                ("scaley", [y]) => out.extend(scale_by(1.0, factor(y)?, 1.0)),
+                ("scalez", [z]) => out.extend(scale_by(1.0, 1.0, factor(z)?)),
+                ("scale3d", [x, y, z]) => out.extend(scale_by(factor(x)?, factor(y)?, factor(z)?)),
                 ("rotate" | "rotatez", [a]) => out.push(one(TURN_X + 2, turn(a)?)),
                 ("rotatex", [a]) => out.push(one(TURN_X, turn(a)?)),
                 ("rotatey", [a]) => out.push(one(TURN_X + 1, turn(a)?)),
-                ("rotate3d", [x, y, z, a]) => {
-                    let (kind, a) = around([x, y, z], a)?;
-                    out.push(one(kind, a));
-                }
-                ("skew" | "skewx", [x]) => out.push(one(SKEW_X, turn(x)?)),
+                ("rotate3d", [x, y, z, a]) => out.extend(around([x, y, z], a)?),
+                ("skewx", [x]) => out.push(one(SKEW_X, turn(x)?)),
                 ("skewy", [y]) => out.push(one(SKEW_X + 1, turn(y)?)),
-                // Both at once is not one after the other. These three together are the same.
-                ("skew", [x, y]) => {
-                    let (x, y) = (turn(x)?, turn(y)?);
-                    out.push(one(SKEW_X + 1, y));
-                    if x != 0.0 && y != 0.0 {
-                        out.extend(scale_by(1.0, 1.0 - x.to_radians().tan() * y.to_radians().tan()));
-                    }
-                    out.push(one(SKEW_X, x));
-                }
+                ("skew", [x]) => out.push(one(SKEW, turn(x)?)),
+                ("skew", [x, y]) => out.push([p::MOVE, SKEW, millionths(turn(x)?), millionths(turn(y)?)]),
                 ("perspective", [d]) if matches!(d.as_slice(), [Token::Ident(n)] if n == "none") => out.push(one(DEPTH, 0.0)),
                 // As in browsers, nobody is nearer than a pixel.
                 ("perspective", [d]) => out.push(one(DEPTH, self.depth(d)?.max(1.0))),
-                ("matrix" | "matrix3d", _) => return Err(format!("`{}()` is not supported; write it with `translate()`, `rotate()`, `scale()` and `skew()`", f)),
+                ("matrix", [_, _, _, _, _, _]) => {
+                    let v: Vec<f64> = args.iter().map(|x| factor(x)).collect::<Value<_>>()?;
+                    out.extend(matrix(MATRIX, [v[0], v[2], 0.0, v[4], v[1], v[3], 0.0, v[5], 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]));
+                }
+                // CSS has them column by column.
+                ("matrix3d", v) if v.len() == 16 => {
+                    let v: Vec<f64> = v.iter().map(|x| factor(x)).collect::<Value<_>>()?;
+                    out.extend(matrix(DEEP_MATRIX, std::array::from_fn(|i| v[i % 4 * 4 + i / 4])));
+                }
+                ("matrix", _) => return Err("`matrix()` takes six numbers".to_string()),
+                ("matrix3d", _) => return Err("`matrix3d()` takes sixteen numbers".to_string()),
                 ("translate" | "translatex" | "translatey" | "translatez" | "translate3d" | "scale" | "scalex" | "scaley" | "scalez" | "scale3d" | "rotate" | "rotatex" | "rotatey" | "rotatez"
                     | "rotate3d" | "skew" | "skewx" | "skewy" | "perspective", _) => return Err(format!("`{}()` takes another number of values", f)),
                 _ => return Err(format!("`{}()` is not supported in `transform`", f)),
@@ -1542,10 +1615,8 @@ impl<'s> Row<'s> {
                 self.number(p::FAMILY, kind.ok_or("it needs `sans-serif`, `serif` or `monospace` in it; other fonts are not supported yet")?);
             }
             "background-color" => self.set_color(p::BACKGROUND, t)?,
-            "background-image" => self.gradient(t)?,
-            "background" => {
-                if matches!(t.first(), Some(Token::Function(f)) if f.ends_with("gradient")) { self.gradient(t)? } else { self.set_color(p::BACKGROUND, t)? }
-            }
+            "background-image" => self.gradients(t)?,
+            "background" => self.background(t)?,
             "border-radius" => {
                 if t.contains(&Token::Delim('/')) {
                     return Err("corners are round, not oval; there can be no `/`".to_string());
@@ -1591,10 +1662,11 @@ impl<'s> Row<'s> {
             "transform" => self.transform(t)?,
             "transform-origin" => {
                 let v = words(t);
-                if v.len() == 3 && self.fixed(&v[2])? != 0 {
-                    return Err("its third length has to be 0".to_string());
+                let (place, depth) = if v.len() == 3 { (&v[..2], self.fixed(&v[2])?) } else { (&v[..], 0) };
+                self.set_position(p::ORIGIN, place)?;
+                if depth != 0 {
+                    self.values.entry(p::ORIGIN).or_default().push([p::ORIGIN_DEPTH, 0, depth, 0]);
                 }
-                self.set_position(p::ORIGIN, &v[..v.len().min(if v.len() == 3 { 2 } else { v.len() })])?;
             }
             "perspective" => {
                 let x = if word == "none" { 0 } else { self.fixed(t)?.max(64) };
@@ -1631,6 +1703,14 @@ impl<'s> Row<'s> {
             "animation-play-state" => self.set_list(p::FRAMES_PAUSED, t, play_state)?,
             "pointer-events" => self.number(p::NO_POINTER, match word.as_str() { "none" => 1, "auto" => 0, _ => return not("`auto` and `none`") }),
             "user-select" | "-webkit-user-select" => self.number(p::SELECT, match word.as_str() { "auto" => 0, "text" => 1, "all" => 2, "none" => 3, _ => return not("`auto`, `text`, `all` and `none`") }),
+            "mix-blend-mode" => self.number(p::BLEND, one_of(t, &BLENDS)?),
+            "isolation" => self.number(p::ISOLATES, one_of(t, &["auto", "isolate"])?),
+            "background-blend-mode" => {
+                let modes = split(t, ',').iter().map(|m| one_of(m, &BLENDS[..16])).collect::<Value<Vec<_>>>()?;
+                // Nothing but `normal` is none.
+                let modes = if modes.iter().all(|m| *m == 0) { &[0][..] } else { &modes };
+                self.values.insert(p::BACKGROUND_BLEND, modes.iter().enumerate().map(|(i, m)| [p::BACKGROUND_BLEND, 0, *m, i as i64]).collect());
+            }
             // Tailwind writes these next to others. They change nothing here.
             "transition-behavior" | "will-change" => {}
             "-webkit-box-orient" | "-webkit-font-smoothing" | "-moz-osx-font-smoothing" | "--tw" => {}
@@ -1728,6 +1808,46 @@ fn side_of(name: &str) -> (String, Vec<usize>) {
     (name.to_string(), Vec::new())
 }
 
+fn is_word(t: &[Token], name: &str) -> bool {
+    matches!(t, [Token::Ident(n)] if n.eq_ignore_ascii_case(name))
+}
+
+/// In what the colors of a gradient are mixed, as bits of `GRADIENT_OF`, if it says that, and what else it says.
+fn space_of(head: &[Vec<Token>]) -> Value<(Option<i64>, Vec<Vec<Token>>)> {
+    let Some(at) = head.iter().position(|w| is_word(w, "in")) else { return Ok((None, head.to_vec())) };
+    let space = head.get(at + 1).ok_or("the name of a color space is missing after `in`")?;
+    let number = one_of(space, &SPACES)?;
+    let (mut end, mut hue) = (at + 2, 0);
+    if number > 1 && head.get(at + 3).is_some_and(|w| is_word(w, "hue")) {
+        hue = one_of(&head[at + 2], &HUES)?;
+        end = at + 4;
+    }
+    Ok((Some(number * SPACE + hue * HUE), [&head[..at], &head[end..]].concat()))
+}
+
+/// The angle of a `linear-gradient()`.
+fn way_of(head: &[Vec<Token>]) -> Value<f64> {
+    if head.is_empty() {
+        return Ok(180.0);
+    }
+    if let [a] = head {
+        return turn(a);
+    }
+    let has = |name: &str| head.iter().any(|w| is_word(w, name)) as i32;
+    // Into a corner it depends on the size of the box: `std/ui/style.kr` knows 1,000 and more as that.
+    Ok(match (head.len(), has("to"), has("right") - has("left"), has("bottom") - has("top")) {
+        (2, 1, 0, -1) => 0.0,
+        (2, 1, 1, 0) => 90.0,
+        (2, 1, 0, 1) => 180.0,
+        (2, 1, -1, 0) => 270.0,
+        (3, 1, 1, -1) => 1045.0,
+        (3, 1, 1, 1) => 1135.0,
+        (3, 1, -1, 1) => 1225.0,
+        (3, 1, -1, -1) => 1315.0,
+        _ => return Err(format!("`{}` is no direction of a gradient, such as `45deg` or `to right`", text_of(&head.join(&Token::Space)))),
+    })
+}
+
 /// What a list of functions is without any. Tailwind can leave a place for each, and nothing in them.
 fn is_none(t: &[Token]) -> bool {
     t.is_empty() || matches!(t, [Token::Ident(w)] if w == "none")
@@ -1746,8 +1866,23 @@ fn factor(t: &[Token]) -> Value<f64> {
     Ok(s.number + s.percent / 100.0)
 }
 
-fn scale_by(x: f64, y: f64) -> [Entry; 2] {
-    [[p::MOVE, SCALE_X, millionths(x), 0], [p::MOVE, SCALE_X + 1, millionths(y), 0]]
+fn billionths(x: f64) -> i64 {
+    (x.clamp(-9e9, 9e9) * 1e9).round() as i64
+}
+
+fn scale_by(x: f64, y: f64, z: f64) -> Vec<Entry> {
+    let mut out = vec![[p::MOVE, SCALE_BY, millionths(x), millionths(y)]];
+    if z != 1.0 {
+        out.push([p::MOVE_MORE, 2, billionths(z), 0]);
+    }
+    out
+}
+
+/// Its numbers row by row.
+fn matrix(kind: i64, v: [f64; 16]) -> Vec<Entry> {
+    let mut out = vec![[p::MOVE, kind, 0, 0]];
+    out.extend((0..8).map(|i| [p::MOVE_MORE, i as i64 * 2, billionths(v[i * 2]), billionths(v[i * 2 + 1])]));
+    out
 }
 
 /// An angle in degrees.
@@ -1759,14 +1894,20 @@ fn turn(t: &[Token]) -> Value<f64> {
     Ok(s.degrees)
 }
 
-/// The kind of a turn around one of the axes, and its angle.
-fn around(axis: [&Vec<Token>; 3], angle: &[Token]) -> Value<(i64, f64)> {
+/// A turn around an axis of any length. Around one without a length nothing turns.
+fn around(axis: [&Vec<Token>; 3], angle: &[Token]) -> Value<Vec<Entry>> {
     let v: Vec<f64> = axis.iter().map(|x| factor(x)).collect::<Value<_>>()?;
-    let mut other = v.iter().enumerate().filter(|(_, x)| **x != 0.0);
-    match (other.next(), other.next()) {
-        (Some((i, x)), None) => Ok((TURN_X + i as i64, turn(angle)? * x.signum())),
-        _ => Err("it turns around x, y or z only, such as `1 0 0`".to_string()),
-    }
+    let angle = turn(angle)?;
+    let mut parts = v.iter().enumerate().filter(|(_, x)| **x != 0.0);
+    Ok(match (parts.next(), parts.next()) {
+        (None, _) => vec![[p::MOVE, TURN_X + 2, 0, 0]],
+        (Some((i, x)), None) if *x > 0.0 => vec![[p::MOVE, TURN_X + i as i64, millionths(angle), 0]],
+        _ => {
+            // Only its direction counts, so no axis is too short for the numbers of the table.
+            let long = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            vec![[p::MOVE, TURN, millionths(angle), 0], [p::MOVE_MORE, 0, billionths(v[0] / long), billionths(v[1] / long)], [p::MOVE_MORE, 2, billionths(v[2] / long), 0]]
+        }
+    })
 }
 
 fn is_time(t: &[Token]) -> bool {
@@ -2365,14 +2506,26 @@ mod tests {
     #[test]
     fn moves_of_a_transform() {
         assert_eq!(one("translate", "10px 50%").unwrap(), [[110, 1, 0, 0], [114, 1, 0, 0], [115, 1, 640, 0], [116, 5, 0, 50000000]]);
-        assert_eq!(one("rotate", "calc(12deg * -1)").unwrap(), [[111, 1, 0, 0], [114, 7, -12000000, 0]]);
-        assert_eq!(one("rotate", "0 0 -2 0.5turn").unwrap(), [[111, 1, 0, 0], [114, 7, -180000000, 0]]);
-        assert_eq!(one("scale", "50%").unwrap(), [[112, 1, 0, 0], [114, 2, 500000, 0], [114, 3, 500000, 0]]);
-        assert_eq!(one("transform", "rotateX(1rad) perspective(0)").unwrap(), [[113, 1, 0, 0], [114, 5, 57295780, 0], [114, 10, 1000000, 0]]);
+        assert_eq!(one("rotate", "calc(12deg * -1)").unwrap(), [[111, 1, 0, 0], [114, 5, -12000000, 0]]);
+        assert_eq!(one("rotate", "0 0 2 0.5turn").unwrap(), [[111, 1, 0, 0], [114, 5, 180000000, 0]]);
+        assert_eq!(one("rotate", "0 0 -2 0.5turn").unwrap(), [[111, 1, 0, 0], [114, 6, 180000000, 0], [150, 0, 0, 0], [150, 2, -1000000000, 0]]);
+        assert_eq!(one("rotate", "3 0 4 9deg").unwrap(), one("rotate", "9deg 3 0 4").unwrap());
+        assert_eq!(one("rotate", "9deg 1 0 0").unwrap(), [[111, 1, 0, 0], [114, 3, 9000000, 0]]);
+        assert_eq!(one("transform", "rotate3d(3, 0, 4, 9deg)").unwrap(), [[113, 1, 0, 0], [114, 6, 9000000, 0], [150, 0, 600000000, 0], [150, 2, 800000000, 0]]);
+        assert_eq!(one("transform", "rotate3d(0, 0, 0, 9deg)").unwrap(), [[113, 1, 0, 0], [114, 5, 0, 0]]);
+        assert_eq!(one("scale", "50%").unwrap(), [[112, 1, 0, 0], [114, 2, 500000, 500000]]);
+        assert_eq!(one("scale", "1 2 3").unwrap(), [[112, 1, 0, 0], [114, 2, 1000000, 2000000], [150, 2, 3000000000, 0]]);
+        assert_eq!(one("transform", "rotateX(1rad) perspective(0)").unwrap(), [[113, 1, 0, 0], [114, 3, 57295780, 0], [114, 10, 1000000, 0]]);
+        let m = |v: [i64; 16]| (0..8).map(|i| [150, i * 2, v[i as usize * 2] * 1000000000, v[i as usize * 2 + 1] * 1000000000]).collect::<Vec<_>>();
+        let head = |kind| vec![[113, 1, 0, 0], [114, kind, 0, 0]];
+        assert_eq!(one("transform", "matrix(1, 2, 3, 4, 5, 6)").unwrap(), [head(11), m([1, 3, 0, 5, 2, 4, 0, 6, 0, 0, 1, 0, 0, 0, 0, 1])].concat());
+        assert_eq!(one("transform", "matrix3d(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)").unwrap(), [head(12), m([1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15, 4, 8, 12, 16])].concat());
         assert_eq!(one("transform", "none").unwrap(), [[113, 1, 0, 0]]);
         assert_eq!(one("transform-origin", "top right").unwrap(), [[117, 5, 0, 100000000], [118, 5, 0, 0]]);
+        assert_eq!(one("transform-origin", "top right 3px").unwrap(), [[117, 5, 0, 100000000], [118, 5, 0, 0], [151, 0, 192, 0]]);
         for (name, value, says) in [
-            ("transform", "matrix(1, 0, 0, 1, 0, 0)", "`matrix()` is not supported"), ("transform", "rotate3d(1, 1, 0, 9deg)", "x, y or z only"), ("transform", "rotate(3)", "`3` is no angle"),
+            ("transform", "matrix(1, 0, 0, 1, 0)", "`matrix()` takes six numbers"), ("transform", "matrix3d(1, 0)", "takes sixteen numbers"), ("transform", "matrix(1, 0, 0, 1, 3px, 0)", "a number or a percentage"),
+            ("transform-origin", "1px 2px 3%", "only fixed lengths"), ("rotate", "1 1 9deg", "the three numbers of an axis"), ("transform", "rotate(3)", "`3` is no angle"),
             ("transform", "scale(1px)", "a number or a percentage"), ("rotate", "3px", "no angle"), ("translate", "3deg", "no length"), ("transform", "translateX()", "a number is missing"),
             ("transform", "translateX(1px, 2px)", "another number of values"), ("transform-origin", "left right", "`left`"), ("filter", "blur(-1px)", "less than 0"), ("filter", "url(#a)", "`url()` is not supported"),
             ("perspective", "50%", "fixed lengths"), ("filter", "brightness(1px)", "a number or a percentage"),
@@ -2380,6 +2533,38 @@ mod tests {
             let e = one(name, value).unwrap_err();
             assert!(e.contains(says), "{}: {}: {}", name, value, e);
         }
+    }
+
+    #[test]
+    fn gradients_and_their_stops() {
+        let of = |t: &str| one("background-image", t).unwrap()[1..].to_vec();
+        assert_eq!(of("linear-gradient(red, lime 10px 50%)"), [[152, 0, 11520, 0], [101, 0, 0xff0000ff, 0], [101, 0, 0x00ff00ff, 0], [153, 1, 640, 0], [101, 0, 0x00ff00ff, 0], [153, 5, 0, 50000000]]);
+        assert_eq!(of("repeating-conic-gradient(from 0.25turn at left, red 0 10deg, 20deg, currentcolor 90deg)"),
+            [[152, 2, 5760, 1], [102, 5, 0, 0], [103, 5, 0, 50000000], [101, 0, 0xff0000ff, 0], [153, 1, 0, 0], [101, 0, 0xff0000ff, 0], [153, 5, 0, 2777778], [154, 5, 0, 5555556], [101, 1, 255, 0], [153, 5, 0, 25000000]]);
+        // Which space the colors are mixed in: as CSS says, or by what they are.
+        let bits = |t: &str| of(t)[0][3];
+        assert_eq!(bits("linear-gradient(in oklch longer hue to right, red, blue)"), 2 * 4 + 16);
+        assert_eq!(bits("repeating-radial-gradient(circle in hsl, red, blue)"), 1 + 2 + 3 * 4);
+        assert_eq!((bits("conic-gradient(red, blue)"), bits("conic-gradient(red, oklch(0.5 0.1 20))"), bits("conic-gradient(in srgb, red, oklch(0.5 0.1 20))")), (0, 4, 0));
+        assert_eq!(of("none, linear-gradient(red, blue), none, radial-gradient(red, blue)").iter().filter(|e| e[0] == 152).map(|e| e[1]).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(of("linear-gradient(oklch(0.5 0.1 0) 10%, red)")[1..4], [[101, 0, 0x904961ff, 0], [155, 500000, 100000, 0], [153, 5, 0, 10000000]]);
+        assert_eq!(one("background-blend-mode", "normal, screen").unwrap(), [[89, 0, 0, 0], [89, 0, 2, 1]]);
+        assert_eq!(one("background-blend-mode", "normal, normal").unwrap(), [[89, 0, 0, 0]]);
+        assert_eq!((one("mix-blend-mode", "plus-lighter").unwrap(), one("isolation", "isolate").unwrap()), (vec![[91, 0, 16, 0]], vec![[92, 0, 1, 0]]));
+        assert!(one("mix-blend-mode", "plus-darker").unwrap_err().contains("`plus-darker` is not supported"));
+        // `background` says all of it.
+        let css = ".a { background-image: linear-gradient(red, blue); background-color: red } .b { background: none } .c { background: linear-gradient(red, blue), linear-gradient(red, blue) lime }";
+        assert_eq!(first(css, "a b"), [[80, 0, 0, 0], [100, 0, 0, 0]]);
+        assert_eq!(first(css, "a c")[0], [80, 0, 0x00ff00ff, 0]);
+        for (value, says) in [
+            ("conic-gradient(red 3px, blue)", "no place in a `conic-gradient()`"), ("linear-gradient(red, 10%)", "between two colors"), ("linear-gradient(10%, red, blue)", "no angle"), ("linear-gradient(red, 10%, 20%, blue)", "between two colors"),
+            ("linear-gradient(in lab, red, blue)", "`lab` is not supported"), ("linear-gradient(to up, red, blue)", "no direction"), ("conic-gradient(45deg, red, blue)", "there can be `from 45deg"), ("linear-gradient(red blue)", "a comma goes before"),
+            ("url(x.png)", "`url()` is not supported"), ("radial-gradient(circle 1px 2px, red, blue)", "one radius"),
+        ] {
+            let e = one("background-image", value).unwrap_err();
+            assert!(e.contains(says), "{}: {}", value, e);
+        }
+        assert!(one("background", "red, linear-gradient(red, blue)").unwrap_err().contains("after the last one a color"));
     }
 
     #[test]
@@ -2413,11 +2598,11 @@ mod tests {
         let l = look(&s, "a").unwrap();
         assert_eq!(l.rows[0][..2], [[134, 0, 0, 0], [145, 0, 0, 0]]);
         let steps = &l.frames[0].steps;
-        let turn = |x: i64| [[111, 1, 0, 0], [114, 7, x, 0]];
+        let turn = |x: i64| [[111, 1, 0, 0], [114, 5, x, 0]];
         assert_eq!(steps.iter().map(|s| (s.at, s.ease.is_some())).collect::<Vec<_>>(), [(0, true), (50000000, true), (100000000, false)]);
         assert_eq!(steps[0].entries, turn(1000000));
         assert_eq!(steps[1].entries, [vec![[64, 0, 0xff0000ff, 0]], turn(1000000).to_vec()].concat());
-        assert_eq!(steps[2].entries, [[112, 1, 0, 0], [114, 2, 2000000, 0], [114, 3, 2000000, 0]]);
+        assert_eq!(steps[2].entries, [[112, 1, 0, 0], [114, 2, 2000000, 2000000]]);
         // A `var()` in there is that of the element, so these are others.
         let mut t = Table::new();
         for class in ["a", "a b", "b a"] {

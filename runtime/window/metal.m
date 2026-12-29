@@ -23,6 +23,26 @@ static float edge(float2 p, float2 half_size, float4 r) {\n\
 static float cover(float d) { return saturate(0.5 - d); }\n\
 static float4 above(float4 a, float4 b) { return a + b * (1 - a.a); }\n\
 static float4 ready(float4 c) { return float4(c.rgb * c.a, c.a); }\n\
+/* A mixed color of a gradient: 1 is OKLab, 2 OKLCH and 3 HSL. */\n\
+static float4 shown_as(float4 g, float hue, int space) {\n\
+  if (g.a <= 0) return 0; float3 c = g.rgb / g.a, x;\n\
+  if (space == 3) { float3 k = fract((float3(0, 8, 4) + hue / 30) / 12) * 12; x = c.y - c.x * min(c.y, 1 - c.y) * clamp(min(k - 3, 9 - k), -1.0, 1.0); }\n\
+  else {\n\
+    if (space == 2) c = float3(c.x, c.y * cos(hue * M_PI_F / 180), c.y * sin(hue * M_PI_F / 180));\n\
+    float3 l = float3(dot(c, float3(1, 0.3963377774, 0.2158037573)), dot(c, float3(1, -0.1055613458, -0.0638541728)), dot(c, float3(1, -0.0894841775, -1.2914855480))); l = l * l * l;\n\
+    x = float3(dot(l, float3(4.0767416621, -3.3077115913, 0.2309699292)), dot(l, float3(-1.2684380046, 2.6097574011, -0.3413193965)), dot(l, float3(-0.0041960863, -0.7034186147, 1.7076147010)));\n\
+    x = select(1.055 * pow(max(x, 0.0), float3(1 / 2.4)) - 0.055, 12.92 * x, x <= 0.0031308); }\n\
+  return float4(saturate(x) * g.a, g.a); }\n\
+/* What `kw_has_rare` in shared.h is about. */\n\
+constant bool has_rare [[function_constant(0)]];\n\
+static float4 rare_gradient(constant Shape& s, constant Stop* stops, float2 q) {\n\
+  int kind = int(s.more.x); float4 w = s.widths;\n\
+  if (any(w > 0)) { float2 size = max(s.box.zw - float2(w.w + w.y, w.x + w.z), 1e-3); q -= size * floor((q - float2(w.w - w.y, w.x - w.z) / 2) / size + 0.5); }\n\
+  float t = kind == 5 ? dot(q, s.uv.xy) + s.uv.z : kind == 6 ? length((q - s.uv.xy) / s.uv.zw) : fract(atan2(q.x - s.uv.x, s.uv.y - q.y) / (2 * M_PI_F) - s.uv.z);\n\
+  int n = int(s.more.w), space = int(s.from.z); constant Stop* c = stops + int(s.from.x); float4 g = ready(c[0].color); float hue = c[0].place.y;\n\
+  if (s.from.y > 0) { float a = c[0].place.x, by = c[n - 1].place.x - a; t = a + fract((t - a) / by) * by; }\n\
+  for (int k = 1; k < n; k++) { float a = c[k - 1].place.x, b = c[k].place.x, f = t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t); g = mix(g, ready(c[k].color), f); hue = mix(hue, c[k].place.y, f); }\n\
+  return space > 0 ? shown_as(g, hue, space) : g; }\n\
 static float ramp(float x) { float t = 1 / (1 + 0.3275911 * abs(x)); float e = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-x * x); return x < 0 ? -e : e; }\n\
 static float blurred(float2 p, float2 h, float4 r, float sigma) {\n\
   if (sigma < 0.25) return cover(edge(p, h, r));\n\
@@ -48,12 +68,14 @@ fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer
   else if (kind == 2) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * (1 - blurred(p - c, max(h - s.uv.z, 0.0), max(s.radius - s.uv.z, 0.0), s.more.z)) * cover(edge(p, h, s.radius)); }\n\
   else {\n\
     float whole = cover(edge(p, h, s.radius)); float4 fill = ready(s.color);\n\
-    if (kind >= 5) {\n\
-      float a = s.more.z; float2 dir = float2(sin(a), -cos(a)); float len = abs(s.box.z * dir.x) + abs(s.box.w * dir.y); float t = kind == 6 ? length((p + h - s.uv.xy) / s.uv.zw) : dot(p, dir) / max(len, 1e-4) + 0.5;\n\
-      int n = int(s.more.w); constant Stop* c = stops + int(s.from.x); float4 g = ready(c[0].color);\n\
-      for (int k = 1; k < n; k++) { float a = c[k - 1].place.x, b = c[k].place.x; g = mix(g, ready(c[k].color), t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t)); }\n\
-      fill = above(g, fill); }\n\
     float4 w = s.widths;\n\
+    if (kind >= 5) {\n\
+      float4 g;\n\
+      if (has_rare) g = rare_gradient(s, stops, p);\n\
+      else {\n\
+        float t = kind == 5 ? dot(p, s.uv.xy) + s.uv.z : length((p - s.uv.xy) / s.uv.zw); int n = int(s.more.w); constant Stop* c = stops + int(s.from.x); g = ready(c[0].color);\n\
+        for (int k = 1; k < n; k++) { float a = c[k - 1].place.x, b = c[k].place.x; g = mix(g, ready(c[k].color), t >= b ? 1.0 : saturate((t - a) / max(b - a, 1e-5)) * step(a, t)); } }\n\
+      fill = above(g, fill); }\n\
     if (any(w > 0)) {\n\
       float2 lo = -h + w.wx, hi = h - w.yz; float2 c = (lo + hi) / 2;\n\
       float4 r = max(s.radius - float4(max(w.x, w.w), max(w.x, w.y), max(w.z, w.y), max(w.z, w.w)), 0.0);\n\
@@ -64,7 +86,7 @@ fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer
     out = fill * whole; }\n\
   return out * shown; }\n\
 struct Filter { float4 what, color; };\n\
-struct Put { float4x4 matrix; float4 box, uv, view, clip, clip_radius, more, radius, last; Filter filters[8]; };\n\
+struct Put { float4x4 matrix; float4 box, uv, view, clip, clip_radius, more, radius, last; Filter filters[8]; float4 cuts[8]; };\n\
 struct PutOut { float4 at [[position]]; float2 q; float2 uv; };\n\
 struct Mixed { float4 color [[color(0), index(0)]]; float4 cover [[color(0), index(1)]]; };\n\
 static float4 filtered(float4 c, constant Filter* f, int n) {\n\
@@ -93,14 +115,69 @@ vertex PutOut kw_put_vertex(uint v [[vertex_id]], constant Put& s [[buffer(0)]])
   o.at = float4(t.x * 2 - r.w, r.w - t.y * 2, 0, r.w); return o; }\n\
 static float clipped(constant Put& s, float2 p) {\n\
   float2 mid = (s.clip.xy + s.clip.zw) / 2, h = (s.clip.zw - s.clip.xy) / 2; if (any(s.clip_radius > 0)) return cover(edge(p - mid, h, s.clip_radius)); return all(abs(p - mid) <= h) ? 1 : 0; }\n\
+/* How much is left of a plane in 3D that others cut. The part that is behind is drawn first, and has just as much at the line that both\n\
+   together are what the plane is without a cut, where `a` is how much of it covers what is behind it. */\n\
+static float left(constant Put& s, float2 q, float a) {\n\
+  float all = 1;\n\
+  for (int k = 0; k < 8 && s.cuts[k].w != 0; k++) {\n\
+    float d = dot(s.cuts[k].xy, q) + s.cuts[k].z, c = saturate(d / max(length(float2(dfdx(d), dfdy(d))), 1e-9) + 0.5);\n\
+    all *= s.cuts[k].w > 0 ? c : (1 - c) / max(1 - c * a, 1e-4); }\n\
+  return all; }\n\
+fragment float4 kw_cut_fragment(PutOut in [[stage_in]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]]) {\n\
+  constexpr sampler soft(filter::linear, address::clamp_to_edge);\n\
+  float4 c = filtered(t.sample(soft, in.uv), s.filters, int(s.more.y)) * s.more.x * clipped(s, in.at.xy + s.view.xy); return c * left(s, in.q, c.a); }\n\
 /* A layer: `more` is its opacity and how many filters there are. */\n\
 fragment float4 kw_put_fragment(PutOut in [[stage_in]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]]) {\n\
   constexpr sampler soft(filter::linear, address::clamp_to_edge);\n\
   return filtered(t.sample(soft, in.uv), s.filters, int(s.more.y)) * s.more.x * clipped(s, in.at.xy + s.view.xy); }\n\
+/* What `mix-blend-mode` makes of a layer and what is behind it, by the numbers of `blend_name`. */\n\
+static float3 with_light(float3 c, float l) {\n\
+  c += l - dot(c, float3(0.3, 0.59, 0.11)); float least = min(c.r, min(c.g, c.b)), most = max(c.r, max(c.g, c.b));\n\
+  if (least < 0) c = l + (c - l) * l / max(l - least, 1e-6);\n\
+  if (most > 1) c = l + (c - l) * (1 - l) / max(most - l, 1e-6);\n\
+  return c; }\n\
+static float3 as_colorful(float3 c, float3 from) {\n\
+  float least = min(c.r, min(c.g, c.b)), most = max(c.r, max(c.g, c.b)), s = max(from.r, max(from.g, from.b)) - min(from.r, min(from.g, from.b));\n\
+  return most > least ? (c - least) * s / (most - least) : float3(0); }\n\
+static float blended_one(int mode, float b, float s) {\n\
+  switch (mode) {\n\
+  case 6: return b <= 0 ? 0.0 : s >= 1 ? 1.0 : min(1.0, b / (1 - s));\n\
+  case 7: return b >= 1 ? 1.0 : s <= 0 ? 0.0 : 1 - min(1.0, (1 - b) / s);\n\
+  case 8: return s <= 0.5 ? 2 * b * s : 1 - 2 * (1 - b) * (1 - s);\n\
+  case 9: return s <= 0.5 ? b - (1 - 2 * s) * b * (1 - b) : b + (2 * s - 1) * ((b <= 0.25 ? ((16 * b - 12) * b + 4) * b : sqrt(b)) - b);\n\
+  } return s; }\n\
+static float4 blended(int mode, float4 over, float4 behind) {\n\
+  if (mode == 16) return min(over + behind, float4(1));\n\
+  float3 s = over.a > 0 ? min(over.rgb / over.a, float3(1)) : float3(0), b = behind.a > 0 ? min(behind.rgb / behind.a, float3(1)) : float3(0), c = s; const float3 grays = float3(0.3, 0.59, 0.11);\n\
+  switch (mode) {\n\
+  case 1: c = b * s; break;\n\
+  case 2: c = b + s - b * s; break;\n\
+  case 3: c = float3(blended_one(8, s.r, b.r), blended_one(8, s.g, b.g), blended_one(8, s.b, b.b)); break;\n\
+  case 4: c = min(b, s); break;\n\
+  case 5: c = max(b, s); break;\n\
+  case 6: case 7: case 8: case 9: c = float3(blended_one(mode, b.r, s.r), blended_one(mode, b.g, s.g), blended_one(mode, b.b, s.b)); break;\n\
+  case 10: c = abs(b - s); break;\n\
+  case 11: c = b + s - 2 * b * s; break;\n\
+  case 12: c = with_light(as_colorful(s, b), dot(b, grays)); break;\n\
+  case 13: c = with_light(as_colorful(b, s), dot(b, grays)); break;\n\
+  case 14: c = with_light(s, dot(b, grays)); break;\n\
+  case 15: c = with_light(b, dot(s, grays)); break;\n\
+  }\n\
+  return float4(over.rgb * (1 - behind.a) + behind.rgb * (1 - over.a) + over.a * behind.a * c, over.a + behind.a * (1 - over.a)); }\n\
+/* Where the shader sees what is there, or gets a copy of it. */\n\
+#ifdef KW_FETCH\n\
+fragment float4 kw_blend_fragment(PutOut in [[stage_in]], float4 behind [[color(0)]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]]) {\n\
+  constexpr sampler soft(filter::linear, address::clamp_to_edge);\n\
+#else\n\
+fragment float4 kw_blend_fragment(PutOut in [[stage_in]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]], texture2d<float> copy [[texture(1)]]) {\n\
+  constexpr sampler soft(filter::linear, address::clamp_to_edge); float4 behind = copy.sample(soft, (in.at.xy + s.view.xy - s.last.xy) * s.last.zw);\n\
+#endif\n\
+  float4 c = filtered(t.sample(soft, in.uv), s.filters, int(s.more.y)) * s.more.x * clipped(s, in.at.xy + s.view.xy);\n\
+  return blended(int(s.more.z), c * left(s, in.q, c.a), behind); }\n\
 /* Glass: what is behind it, bent at the edge as by a thick pane with a round rim, which also catches some light. */\n\
 fragment Mixed kw_glass_fragment(PutOut in [[stage_in]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]]) {\n\
   constexpr sampler soft(filter::linear, address::clamp_to_edge);\n\
-  float2 mid = (s.box.xy + s.box.zw) / 2, h = (s.box.zw - s.box.xy) / 2, p = in.q - mid; float d = edge(p, h, s.radius), whole = cover(d) * clipped(s, in.at.xy + s.view.xy);\n\
+  float2 mid = (s.box.xy + s.box.zw) / 2, h = (s.box.zw - s.box.xy) / 2, p = in.q - mid; float d = edge(p, h, s.radius), whole = cover(d) * clipped(s, in.at.xy + s.view.xy) * left(s, in.q, 1);\n\
   float2 per = s.uv.zw, uv = (in.at.xy + s.view.xy - s.uv.xy) * per; float4 c; float bend = s.more.z;\n\
   if (bend > 0) {\n\
     float wide = min(bend, min(h.x, h.y)); float k = saturate(1 + d / wide);\n\
@@ -134,7 +211,9 @@ static id<MTLCommandQueue> mt_queue;
 static CAMetalLayer* mt_layer;                  /* its size is of the main thread */
 static id<CAMetalDrawable> mt_waiting;          /* with the lock: drawn for a window that is being resized */
 /* Only for the program: */
-static id<MTLRenderPipelineState> mt_shapes, mt_layers, mt_glass, mt_passes, mt_fine_passes;
+static id<MTLRenderPipelineState> mt_shapes, mt_rare_shapes, mt_layers, mt_glass, mt_passes, mt_fine_passes, mt_blends, mt_cuts;
+static id<MTLLibrary> mt_library;
+static bool mt_can_fetch;                       /* whether a shader sees what is in the pass by now: on GPUs of Apple */
 static dispatch_semaphore_t mt_free;            /* how many frames can begin before one is done */
 static id<MTLBuffer> mt_shape_buffers[3], mt_stop_buffers[3];
 static int mt_turn;                             /* which of these the frame has */
@@ -177,14 +256,25 @@ static void mt_show_waiting(void) {
     [d present];
 }
 
+static id<MTLFunction> mt_shape_function(bool has_rare) {
+    MTLFunctionConstantValues* with = [MTLFunctionConstantValues new];
+    [with setConstantValue:&has_rare type:MTLDataTypeBool atIndex:0];
+    NSError* why = nil;
+    id<MTLFunction> f = [mt_library newFunctionWithName:@"kw_fragment" constantValues:with error:&why];
+    if (!f) { fprintf(stderr, "error: the window cannot draw: %s\n", why.localizedDescription.UTF8String); exit(2); }
+    return f;
+}
 /* On the thread of the program, before it draws. */
 static void mt_prepare(void) {
     NSError* why = nil;
-    id<MTLLibrary> lib = [mt_device newLibraryWithSource:mt_shader options:nil error:&why];
+    MTLCompileOptions* how = [MTLCompileOptions new];
+    mt_can_fetch = [mt_device supportsFamily:MTLGPUFamilyApple1];
+    if (mt_can_fetch) how.preprocessorMacros = @{ @"KW_FETCH": @1 };
+    id<MTLLibrary> lib = mt_library = [mt_device newLibraryWithSource:mt_shader options:how error:&why];
     if (!lib) { fprintf(stderr, "error: the window cannot draw: %s\n", why.localizedDescription.UTF8String); exit(2); }
     MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction = [lib newFunctionWithName:@"kw_vertex"];
-    d.fragmentFunction = [lib newFunctionWithName:@"kw_fragment"];
+    d.fragmentFunction = mt_shape_function(false);
     d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
     d.colorAttachments[0].blendingEnabled = YES;
     d.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
@@ -207,6 +297,25 @@ static void mt_prepare(void) {
     if (!mt_fine_passes) { fprintf(stderr, "error: the window cannot draw: %s\n", why.localizedDescription.UTF8String); exit(2); }
     mt_free = dispatch_semaphore_create(3);
 }
+/* For shapes with rare gradients, for a layer with a `mix-blend-mode`, where the shader does all of the blending, and for one that is cut.
+   Made when it is needed for the first time. */
+enum { MT_RARE, MT_BLEND, MT_CUT };
+static id<MTLRenderPipelineState> mt_special(int kind) {
+    id<MTLRenderPipelineState> __strong* to = kind == MT_RARE ? &mt_rare_shapes : kind == MT_BLEND ? &mt_blends : &mt_cuts;
+    if (*to) return *to;
+    NSError* why = nil;
+    bool blends = kind == MT_BLEND;
+    MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
+    d.vertexFunction = [mt_library newFunctionWithName:kind == MT_RARE ? @"kw_vertex" : @"kw_put_vertex"];
+    d.fragmentFunction = kind == MT_RARE ? mt_shape_function(true) : [mt_library newFunctionWithName:blends ? @"kw_blend_fragment" : @"kw_cut_fragment"];
+    d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    d.colorAttachments[0].blendingEnabled = !blends;
+    d.colorAttachments[0].destinationRGBBlendFactor = d.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    *to = [mt_device newRenderPipelineStateWithDescriptor:d error:&why];
+    if (!*to) { fprintf(stderr, "error: the window cannot draw: %s\n", why.localizedDescription.UTF8String); exit(2); }
+    return *to;
+}
+static bool gpu_sees_behind(int mode, bool is_cut) { return mt_can_fetch; }
 
 /* ---- Textures. */
 static gpu_texture* gpu_texture_new(int w, int h, int format, int use) {
@@ -301,7 +410,7 @@ static void gpu_pass(gpu_texture* target, int w, int h, const kw_v4* clear) {
 static void gpu_shapes(size_t first, size_t count, const kw_v4* view, gpu_texture* gray, gpu_texture* colors, gpu_texture* photo) {
     @autoreleasepool {
         if (!mt_has_shapes || memcmp(&mt_view, view, sizeof mt_view)) {
-            [mt_encoder setRenderPipelineState:mt_shapes];
+            [mt_encoder setRenderPipelineState:kw_has_rare ? mt_special(MT_RARE) : mt_shapes];
             [mt_encoder setVertexBuffer:mt_shape_buffers[mt_turn] offset:0 atIndex:0];
             [mt_encoder setVertexBytes:view length:sizeof *view atIndex:1];
             [mt_encoder setFragmentBuffer:mt_shape_buffers[mt_turn] offset:0 atIndex:0];
@@ -320,11 +429,11 @@ static void gpu_shapes(size_t first, size_t count, const kw_v4* view, gpu_textur
 }
 static void gpu_put(int how, const kw_put* s, gpu_texture* from, gpu_texture* shade) {
     @autoreleasepool {
-        [mt_encoder setRenderPipelineState:how == PUT_LAYER ? mt_layers : how == PUT_GLASS ? mt_glass : mt_format == GPU_FINE ? mt_fine_passes : mt_passes];
+        [mt_encoder setRenderPipelineState:how == PUT_LAYER ? (s->more.z > 0 || s->cuts[0].w != 0 ? mt_special(s->more.z > 0 ? MT_BLEND : MT_CUT) : mt_layers) : how == PUT_GLASS ? mt_glass : mt_format == GPU_FINE ? mt_fine_passes : mt_passes];
         [mt_encoder setVertexBytes:s length:sizeof *s atIndex:0];
         [mt_encoder setFragmentBytes:s length:sizeof *s atIndex:0];
         [mt_encoder setFragmentTexture:from->t atIndex:0];
-        if (how == PUT_PASS) [mt_encoder setFragmentTexture:(shade ? shade : from)->t atIndex:1];
+        if (how == PUT_PASS || shade) [mt_encoder setFragmentTexture:(shade ? shade : from)->t atIndex:1];
         [mt_encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
         mt_has_shapes = false;
     }

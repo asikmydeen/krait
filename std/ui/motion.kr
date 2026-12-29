@@ -1,12 +1,11 @@
 //! What is between two looks, and where an animation is. Nothing here knows a clock or a window.
 //!
 //! Lengths, numbers and colors go over step by step, as CSS says. What has nothing in between goes over in
-//! the middle: gradients, lists of filters of different kinds, `perspective` from or to none. Between
-//! different moves, such as a turn and a skew, the first go away while the others come. A browser takes
-//! their matrices apart there, which looks a little different on the way.
+//! the middle: gradients, lists of filters of different kinds, `perspective` from or to none. Different moves,
+//! such as a turn and a skew, become matrices, which `matrix.kr` takes apart.
 
 use std::ui::layout::{Size, Style};
-use std::ui::style::{Animation, Ease, Filter, Keyframes, Look, Move, Shadow, Step, Table};
+use std::ui::style::{Animation, Ease, Filter, Gradient, Keyframes, Look, Move, Shadow, Step, Table};
 use std::vec::Vec;
 
 /// How far a property is, after easing. `what` is its number, or 0 for all that have no part.
@@ -17,7 +16,7 @@ fn drawn() -> [i64; 25] { [80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 93, 94, 95, 9
 
 fn whole(x: f64) -> i64 { floor(min(max(x, -1000000000000000.0), 1000000000000000.0) + 0.5) as i64 }
 
-fn mix(a: f64, b: f64, t: f64) -> f64 { if t == 1.0 { b } else { a + std::ui::matrix::by(b - a, t) } }
+fn mix(a: f64, b: f64, t: f64) -> f64 { if t == 1.0 { b } else { a + (b - a) * t } }
 
 fn mix_whole(a: i64, b: i64, t: f64) -> i64 { if a == b { a } else { whole(mix(a as f64, b as f64, t)) } }
 
@@ -43,7 +42,7 @@ fn eased(e: &Ease, t: f64) -> f64 {
 fn curve(a: f64, b: f64, k: f64) -> f64 {
     let rest = 1.0 - k;
     // Three products, each rounded before the sum.
-    std::ui::matrix::by(3.0 * rest * rest * k, a) + std::ui::matrix::by(3.0 * rest * k * k, b) + std::ui::matrix::by(k * k, k)
+    3.0 * rest * rest * k * a + 3.0 * rest * k * k * b + k * k * k
 }
 
 fn stepped(count: f64, jump: i64, t: f64) -> f64 {
@@ -102,53 +101,98 @@ fn mix_pair(a: &[Size; 2], b: &[Size; 2], t: f64) -> [Size; 2] { [mix_size(&a[0]
 
 fn is_same_pair(a: &[Size; 2], b: &[Size; 2]) -> bool { is_same_size(&a[0], &b[0]) && is_same_size(&a[1], &b[1]) }
 
-/// A move of this kind that moves nothing.
-fn still(kind: i64) -> Move {
-    let is_factor = kind >= std::ui::style::SCALE_X && kind <= std::ui::style::SCALE_Z;
-    Move { kind: kind, x: std::ui::layout::length(0), y: std::ui::layout::length(0), amount: if is_factor { 1.0 } else { 0.0 } }
-}
+/// Whether two moves are of functions that go over into each other number by number.
+fn are_alike(a: i64, b: i64) -> bool { a == b || a >= std::ui::style::TURN_X && a <= std::ui::style::TURN && b >= std::ui::style::TURN_X && b <= std::ui::style::TURN }
 
-/// Without moves that move nothing, such as the `translateZ(0)` that makes browsers use the GPU.
-fn moving(all: &Vec<Move>) -> Vec<Move> {
-    let mut out: Vec<Move> = Vec::new();
-    for m in all { if !is_same_move(&m, &still(m.kind)) { out.push(m); } }
-    out
-}
-
-fn have_same_kinds(a: &Vec<Move>, b: &Vec<Move>) -> bool {
-    for i in 0..min(a.len(), b.len()) { if a[i].kind != b[i].kind { return false; } }
-    true
-}
-
+/// Functions of the same kind go over one by one, as long as there are any at the same place in both lists. What
+/// only one list has comes from, or goes to, no move. From the first two on that are of different kinds,
+/// it is the matrices of the rest. If one of these makes everything flat, all of the list changes in the middle.
 fn mix_moves(a: &Vec<Move>, b: &Vec<Move>, t: f64) -> Vec<Move> {
-    if have_same_kinds(a, b) { return mix_pairs(a, b, t); }
-    let from = moving(a);
-    let to = moving(b);
-    if have_same_kinds(&from, &to) { return mix_pairs(&from, &to, t); }
-    let mut out = mix_pairs(&from, &Vec::new(), t);
-    out.extend(&mix_pairs(&Vec::new(), &to, t));
+    let shared = min(a.len(), b.len());
+    let mut alike = 0;
+    while alike < shared && are_alike(a[alike].kind, b[alike].kind) { alike += 1; }
+    let mut out: Vec<Move> = Vec::new();
+    for i in 0..(if alike == shared { max(a.len(), b.len()) } else { alike }) {
+        // As long as nothing else says what kind of move it is.
+        let from = if i < a.len() { a[i].clone() } else { std::ui::style::plain_move(b[i].kind) };
+        let to = if i < b.len() { b[i].clone() } else { std::ui::style::plain_move(a[i].kind) };
+        out.push(mix_move(&from, &to, t));
+    }
+    if alike < shared {
+        let from = a.slice(alike, a.len());
+        let to = b.slice(alike, b.len());
+        if t == 0.0 { out.extend(&from); } else if t == 1.0 { out.extend(&to); } else { out.push(between(&from, &to, t)); }
+    }
+    for m in &out { if m.kind == std::ui::style::BETWEEN && !std::ui::matrix::has_way(&m) { return if t < 0.5 { a.clone() } else { b.clone() }; } }
     out
 }
 
-/// Moves of the same kinds one by one. Those that only one list has come from, or go to, no move.
-fn mix_pairs(a: &Vec<Move>, b: &Vec<Move>, t: f64) -> Vec<Move> {
+fn between(from: &Vec<Move>, to: &Vec<Move>, t: f64) -> Move {
+    let mut m = std::ui::style::plain_move(std::ui::style::BETWEEN);
+    m.amount = t;
+    m.v[0] = from.len() as f64;
+    m.parts.extend(from);
+    m.parts.extend(to);
+    m
+}
+
+fn axis_of(m: &Move) -> [f64; 3] {
+    if m.kind == std::ui::style::TURN { return m.v.clone(); }
+    let mut out = [0.0; 3];
+    out[m.kind - std::ui::style::TURN_X] = 1.0;
+    out
+}
+
+/// Whether both turn around the same axis, and in the same direction.
+fn have_same_axis(a: &Move, b: &Move) -> bool {
+    if a.kind == b.kind && a.kind != std::ui::style::TURN { return true; }
+    let x = axis_of(a);
+    let y = axis_of(b);
+    let close = std::ui::matrix::dot(&x, &y);
+    close > 0.0 && abs(1.0 - close * close / (std::ui::matrix::dot(&x, &x) * std::ui::matrix::dot(&y, &y))) < 0.0001
+}
+
+fn only(m: &Move) -> Vec<Move> {
     let mut out: Vec<Move> = Vec::new();
-    for i in 0..max(a.len(), b.len()) {
-        let from = if i < a.len() { a[i].clone() } else { still(b[i].kind) };
-        let to = if i < b.len() { b[i].clone() } else { still(a[i].kind) };
-        let mut amount = mix(from.amount, to.amount, t);
-        // `perspective()` is 1 by its distance in a matrix, and 0 is none.
-        if from.kind == std::ui::style::DEPTH {
-            let near = |d: f64| -> f64 { if d > 0.0 { 1.0 / d } else { 0.0 } };
-            let k = mix(near(from.amount), near(to.amount), t);
-            amount = if k > 0.0 { 1.0 / k } else { 0.0 };
-        }
-        out.push(Move { kind: from.kind, x: mix_size(&from.x, &to.x, t), y: mix_size(&from.y, &to.y, t), amount: amount });
+    out.push(m.clone());
+    out
+}
+
+/// Between two moves that are alike. One without numbers of its own is none.
+fn mix_move(from: &Move, to: &Move, t: f64) -> Move {
+    let kind = from.kind;
+    if kind >= std::ui::style::MATRIX {
+        if t == 0.0 && (from.numbers.len() > 0 || from.parts.len() > 0) { return from.clone(); }
+        if t == 1.0 && (to.numbers.len() > 0 || to.parts.len() > 0) { return to.clone(); }
+        let none: Vec<Move> = Vec::new();
+        return between(&(if from.numbers.len() > 0 || from.parts.len() > 0 { only(from) } else { none.clone() }), &(if to.numbers.len() > 0 || to.parts.len() > 0 { only(to) } else { none }), t);
+    }
+    // Which of them has the axis, if they turn.
+    let mut out = if from.amount == 0.0 { to.clone() } else { from.clone() };
+    if kind >= std::ui::style::TURN_X && kind <= std::ui::style::TURN {
+        if from.amount != 0.0 && to.amount != 0.0 && !have_same_axis(from, to) { return if t == 0.0 { from.clone() } else if t == 1.0 { to.clone() } else { between(&only(from), &only(to), t) }; }
+        out.amount = mix(from.amount, to.amount, t);
+        return out;
+    }
+    out.x = mix_size(&from.x, &to.x, t);
+    out.y = mix_size(&from.y, &to.y, t);
+    out.amount = mix(from.amount, to.amount, t);
+    for i in 0..3 { out.v[i] = mix(from.v[i], to.v[i], t); }
+    // `perspective()` is 1 by its distance in a matrix, and 0 is none.
+    if kind == std::ui::style::DEPTH {
+        let near = |d: f64| -> f64 { if d > 0.0 { 1.0 / d } else { 0.0 } };
+        let k = mix(near(from.amount), near(to.amount), t);
+        out.amount = if k > 0.0 { 1.0 / k } else { 0.0 };
     }
     out
 }
 
-fn is_same_move(a: &Move, b: &Move) -> bool { a.kind == b.kind && a.amount == b.amount && is_same_size(&a.x, &b.x) && is_same_size(&a.y, &b.y) }
+fn is_same_move(a: &Move, b: &Move) -> bool {
+    if a.kind != b.kind || a.amount != b.amount || a.v[0] != b.v[0] || a.v[1] != b.v[1] || a.v[2] != b.v[2] || !is_same_size(&a.x, &b.x) || !is_same_size(&a.y, &b.y) { return false; }
+    if a.numbers.len() != b.numbers.len() { return false; }
+    for i in 0..a.numbers.len() { if a.numbers[i] != b.numbers[i] { return false; } }
+    are_same_moves(&a.parts, &b.parts)
+}
 
 fn are_same_moves(a: &Vec<Move>, b: &Vec<Move>) -> bool {
     if a.len() != b.len() { return false; }
@@ -214,13 +258,16 @@ fn are_same_shadows(a: &Vec<Shadow>, b: &Vec<Shadow>) -> bool {
     true
 }
 
-fn is_same_gradient(a: &Look, b: &Look) -> bool {
-    if a.stops.len() != b.stops.len() { return false; }
-    if a.stops.len() == 0 { return true; }
-    for i in 0..a.stops.len() { if a.stops[i].color != b.stops[i].color || a.stops[i].place != b.stops[i].place { return false; } }
-    if a.gradient_kind != b.gradient_kind { return false; }
-    if a.gradient_kind == 0 { return a.angle == b.angle; }
-    a.gradient_extent == b.gradient_extent && a.gradient_is_circle == b.gradient_is_circle && is_same_pair(&a.gradient_at, &b.gradient_at) && is_same_pair(&a.gradient_size, &b.gradient_size)
+fn is_same_gradient(a: &Gradient, b: &Gradient) -> bool {
+    if a.kind != b.kind || a.how != b.how || a.angle != b.angle || a.extent != b.extent || a.stops.len() != b.stops.len() { return false; }
+    for i in 0..a.stops.len() { if a.stops[i].color != b.stops[i].color || a.stops[i].is_hint != b.stops[i].is_hint || !is_same_size(&a.stops[i].at, &b.stops[i].at) { return false; } }
+    is_same_pair(&a.at, &b.at) && is_same_pair(&a.size, &b.size)
+}
+
+fn are_same_gradients(a: &Vec<Gradient>, b: &Vec<Gradient>) -> bool {
+    if a.len() != b.len() { return false; }
+    for i in 0..a.len() { if !is_same_gradient(&a[i], &b[i]) { return false; } }
+    true
 }
 
 // --- looks -------------------------------------------------------------------
@@ -240,9 +287,9 @@ fn differs(a: &Look, b: &Look, what: i64) -> bool {
         94 => a.outline_color != b.outline_color,
         95 => a.outline_offset != b.outline_offset,
         96 => !are_same_shadows(&a.shadows, &b.shadows),
-        100 => !is_same_gradient(a, b),
+        100 => !are_same_gradients(&a.gradients, &b.gradients),
         110 | 111 | 112 | 113 => !are_same_moves(&a.moves_of(what - 110), &b.moves_of(what - 110)),
-        117 => !is_same_pair(&a.origin, &b.origin),
+        117 => !is_same_pair(&a.origin, &b.origin) || a.origin_depth != b.origin_depth,
         119 => a.perspective != b.perspective,
         120 => !is_same_pair(&a.perspective_origin, &b.perspective_origin),
         124 => !are_same_filters(&a.filters, &b.filters),
@@ -258,23 +305,17 @@ fn put(out: &mut Look, a: &Look, b: &Look, what: i64, t: f64) {
         80 => { out.background = mixed_color(a.background, b.background, t); }
         81 | 82 | 83 | 84 => { out.border_color[what - 81] = mixed_color(a.border_color[what - 81], b.border_color[what - 81], t); }
         85 | 86 | 87 | 88 => { out.radius[what - 85] = not_less(mix_size(&a.radius[what - 85], &b.radius[what - 85], t)); }
+        89 => { out.background_blend = if t < 0.5 { a.background_blend.clone() } else { b.background_blend.clone() }; }
+        91 => { out.blend = if t < 0.5 { a.blend } else { b.blend }; }
+        92 => { out.is_isolated = if t < 0.5 { a.is_isolated } else { b.is_isolated }; }
         90 => { out.opacity = min(max(mix_whole(a.opacity, b.opacity, t), 0), 1000); }
         93 => { out.outline = max(mix_whole(a.outline, b.outline, t), 0); }
         94 => { out.outline_color = mixed_color(a.outline_color, b.outline_color, t); }
         95 => { out.outline_offset = mix_whole(a.outline_offset, b.outline_offset, t); }
         96 => { out.shadows = mix_shadows(&a.shadows, &b.shadows, t); }
-        100 => {
-            let from = if t < 0.5 { a } else { b };
-            out.angle = from.angle;
-            out.stops = from.stops.clone();
-            out.gradient_kind = from.gradient_kind;
-            out.gradient_at = from.gradient_at.clone();
-            out.gradient_extent = from.gradient_extent;
-            out.gradient_is_circle = from.gradient_is_circle;
-            out.gradient_size = from.gradient_size.clone();
-        }
+        100 => { out.gradients = if t < 0.5 { a.gradients.clone() } else { b.gradients.clone() }; }
         110 | 111 | 112 | 113 => out.set_moves(what - 110, &mix_moves(&a.moves_of(what - 110), &b.moves_of(what - 110), t)),
-        117 => { out.origin = mix_pair(&a.origin, &b.origin, t); }
+        117 => { out.origin = mix_pair(&a.origin, &b.origin, t); out.origin_depth = mix_whole(a.origin_depth, b.origin_depth, t); }
         119 => {
             let has_both = a.perspective > 0 && b.perspective > 0;
             out.perspective = if has_both { max(mix_whole(a.perspective, b.perspective, t), 64) } else if t < 0.5 { a.perspective } else { b.perspective };

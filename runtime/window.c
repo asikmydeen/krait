@@ -6,7 +6,7 @@ extern bool kw_await(void (*call)(void));
 extern void kw_call(void);
 extern int64_t kw_next(void), kw_event_x(void), kw_event_y(void), kw_event_key(void), kw_event_mods(void), kw_event_clicks(void), kw_width(void), kw_height(void);
 extern const char *kw_event_text(void), *kw_paste(void);
-extern void kw_radius(int64_t a, int64_t b, int64_t c, int64_t d), kw_border(int64_t i, int64_t width, int64_t color), kw_stop(int64_t color, double place);
+extern void kw_radius(int64_t a, int64_t b, int64_t c, int64_t d), kw_border(int64_t i, int64_t width, int64_t color), kw_stop(int64_t color, double part, int64_t px, int64_t how);
 extern void kw_fill(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color, double angle);
 extern void kw_shadow(int64_t x, int64_t y, int64_t w, int64_t h, int64_t dx, int64_t dy, int64_t blur, int64_t spread, int64_t color, bool is_inside);
 extern void kw_ring(int64_t x, int64_t y, int64_t w, int64_t h, int64_t width, int64_t offset, int64_t color);
@@ -17,15 +17,17 @@ extern int64_t kw_caret_at(const char* p, int64_t n, int64_t byte), kw_byte_at(c
 extern void kw_text(const char* p, int64_t n, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t under, int64_t most, bool has_ellipsis);
 extern void kw_caret_is(int64_t x, int64_t y, int64_t w, int64_t h), kw_cursor(int64_t c), kw_copy(const char* p, int64_t n);
 extern bool kw_is_read(void), kw_leans(void);
-extern void kw_filter_by(int64_t kind, double amount, int64_t x, int64_t y, int64_t color), kw_matrix(int64_t i, double x), kw_layer_begin(double opacity, double scale), kw_layer_end(void), kw_glass(int64_t x, int64_t y, int64_t w, int64_t h, int64_t bend);
+extern void kw_filter_by(int64_t kind, double amount, int64_t x, int64_t y, int64_t color), kw_matrix(int64_t i, double x), kw_blend_as(int64_t mode), kw_layer_begin(double opacity, double scale), kw_layer_end(void), kw_space(int64_t what), kw_glass(int64_t x, int64_t y, int64_t w, int64_t h, int64_t bend);
 extern int64_t kw_now_is(void);
 extern void kw_drag(void), kw_options(int64_t least_w, int64_t least_h, int64_t glass, bool has_bar), kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int64_t lengths[4]);
-extern void kw_tick(bool on), kw_radial(int64_t x, int64_t y, int64_t wide, int64_t high);
+extern void kw_tick(bool on), kw_stop_light(int64_t l, int64_t a, int64_t b), kw_gradient(int64_t how, int64_t x, int64_t y, int64_t wide, int64_t high);
 extern void kw_blink(bool on), kw_can(int64_t what);
 extern int64_t kw_place_in(const char* p, int64_t n, int64_t byte, int64_t room, bool leans), kw_place_line(void), kw_byte_in(const char* p, int64_t n, int64_t line, int64_t x, int64_t room);
 extern void kw_select(const char* p, int64_t n, int64_t from, int64_t to, bool goes_on, bool is_mark, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color);
 extern void kw_item_is(int64_t node, int64_t id, int64_t around, int64_t kind, int64_t state), kw_item_place(int64_t x, int64_t y, int64_t w, int64_t h);
-extern void kw_item_text(int which, const char* p, int64_t n), kw_items_end(int64_t from, int64_t to);
+extern void kw_item_text(int which, const char* p, int64_t n), kw_items_end(int64_t anchor, int64_t caret);
+extern void kw_item_row(int64_t row, int64_t rows), kw_item_marks(int64_t anchor, int64_t caret), kw_where(bool is_known, int64_t a, int64_t b, int64_t c, int64_t d), kw_note(bool on);
+extern int64_t kw_noted(int64_t i);
 extern void kw_icons(const char* p, int64_t n), kw_icon(int64_t icon, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color);
 extern int64_t kw_picture_size(const char* p, int64_t n, int64_t id);
 extern void kw_picture(const char* p, int64_t n, int64_t id, int64_t x, int64_t y, int64_t w, int64_t h, int64_t left, int64_t top, int64_t wide, int64_t high);
@@ -79,7 +81,7 @@ static int64_t krait_win_width(void) { return kw_width(); }
 static int64_t krait_win_height(void) { return kw_height(); }
 static void krait_win_radius(int64_t a, int64_t b, int64_t c, int64_t d) { kw_radius(a, b, c, d); }
 static void krait_win_border(int64_t i, int64_t width, int64_t color) { kw_border(i, width, color); }
-static void krait_win_stop(int64_t color, double place) { kw_stop(color, place); }
+static void krait_win_stop(int64_t color, double part, int64_t px, int64_t how) { kw_stop(color, part, px, how); }
 static void krait_win_fill(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color, double angle) { kw_fill(x, y, w, h, color, angle); }
 static void krait_win_shadow(int64_t x, int64_t y, int64_t w, int64_t h, int64_t dx, int64_t dy, int64_t blur, int64_t spread, int64_t color, bool is_inside) { kw_shadow(x, y, w, h, dx, dy, blur, spread, color, is_inside); }
 static void krait_win_ring(int64_t x, int64_t y, int64_t w, int64_t h, int64_t width, int64_t offset, int64_t color) { kw_ring(x, y, w, h, width, offset, color); }
@@ -96,7 +98,9 @@ static void krait_win_cursor(int64_t c) { kw_cursor(c); }
 static void krait_win_copy(krait_str t) { kw_copy(t.ptr, t.len); }
 static void krait_win_filter(int64_t kind, double amount, int64_t x, int64_t y, int64_t color) { kw_filter_by(kind, amount, x, y, color); }
 static void krait_win_matrix(int64_t i, double x) { kw_matrix(i, x); }
+static void krait_win_blend(int64_t mode) { kw_blend_as(mode); }
 static void krait_win_layer(double opacity, double scale) { kw_layer_begin(opacity, scale); }
+static void krait_win_space(int64_t what) { kw_space(what); }
 static void krait_win_layer_end(void) { kw_layer_end(); }
 static void krait_win_glass(int64_t x, int64_t y, int64_t w, int64_t h, int64_t bend) { kw_glass(x, y, w, h, bend); }
 static void krait_win_drag(void) { kw_drag(); }
@@ -130,7 +134,8 @@ static void krait_win_primary(krait_str t) { kw_primary(t.ptr, t.len); }
 static krait_string krait_win_primary_text(void) { return krait_win_text_of(kw_primary_text()); }
 static int64_t krait_win_now(void) { return kw_now_is(); }
 static void krait_win_tick(bool on) { kw_tick(on); }
-static void krait_win_radial(int64_t x, int64_t y, int64_t wide, int64_t high) { kw_radial(x, y, wide, high); }
+static void krait_win_stop_light(int64_t l, int64_t a, int64_t b) { kw_stop_light(l, a, b); }
+static void krait_win_gradient(int64_t how, int64_t x, int64_t y, int64_t wide, int64_t high) { kw_gradient(how, x, y, wide, high); }
 static void krait_win_blink(bool on) { kw_blink(on); }
 static void krait_win_can(int64_t what) { kw_can(what); }
 static int64_t krait_win_place_in(krait_str t, int64_t byte, int64_t room, bool leans) { return kw_place_in(t.ptr, t.len, byte, room, leans); }
@@ -146,7 +151,12 @@ static void krait_win_item_texts(krait_str name, krait_str value, krait_str plac
     kw_item_text(1, value.ptr, value.len);
     kw_item_text(2, placeholder.ptr, placeholder.len);
 }
-static void krait_win_items_end(int64_t from, int64_t to) { kw_items_end(from, to); }
+static void krait_win_item_row(int64_t row, int64_t rows) { kw_item_row(row, rows); }
+static void krait_win_item_marks(int64_t anchor, int64_t caret) { kw_item_marks(anchor, caret); }
+static void krait_win_items_end(int64_t anchor, int64_t caret) { kw_items_end(anchor, caret); }
+static void krait_win_where(bool is_known, int64_t a, int64_t b, int64_t c, int64_t d) { kw_where(is_known, a, b, c, d); }
+static void krait_win_note(bool on) { kw_note(on); }
+static int64_t krait_win_noted(int64_t i) { return kw_noted(i); }
 static void krait_win_icons(krait_str shapes) { kw_icons(shapes.ptr, shapes.len); }
 static void krait_win_icon(int64_t icon, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) { kw_icon(icon, x, y, w, h, color); }
 static int64_t krait_win_picture_size(krait_str source, int64_t id) { return kw_picture_size(source.ptr, source.len, id); }

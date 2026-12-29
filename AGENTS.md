@@ -263,6 +263,7 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 | `KRAIT_PATH` | more directories with modules, separated by `:` |
 | `KRAIT_SMT` | the solver to use |
 | `KRAIT_UI_PLAY`, `KRAIT_UI_KEYS=linux`, `KRAIT_UI_TIMES=1` | in programs with a window: events to play, as in `tests/ui/window/events.txt`, and these with the keys of Linux; how long frames took |
+| `KRAIT_UI_SYSTEM`, `KRAIT_UI_FONT`, `KRAIT_VULKAN_DEVICE` | in the same on Linux: `wayland` or `x11`; the font; a part of the name of the device |
 | `KRAIT_THREADS`, `KRAIT_GPU` | in built programs: number of threads; `off`, `host` or `metal` |
 | `KRAIT_PYTHON`, `KRAIT_NODE` | the `python3` and `node` to build with; `KRAIT_NODE` also in built programs |
 | `KRAIT_LIBPYTHON` | in built programs: the library of Python to open |
@@ -345,11 +346,13 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `src/ui/svg.rs`, `src/ui/icons.rs`, `std/ui/pictures.kr` | `cargo test --release svg`; `tests/pass/ui_icon.kr`, `ui_image.kr`; `tests/ui/css_compare.py --pictures`; on a Mac `tests/ui/window/pictures/`, and look at the picture |
 | `std/ui/menu.kr` | `tests/pass/ui_menu.kr`, `ui_menu_icon.kr`, `tests/fail/ui_menu.kr`; on a Mac `tests/ui/window/menu.kr`, and open the menus by hand: a test shows none |
 | `std/ui/reader.kr` | `tests/pass/ui_spoken.kr`; on a Mac `tests/ui/window/reader.kr` |
-| `std/ui/{matrix,motion,space,moving}.kr` | `tests/pass/ui_looks.kr`, `tests/pass/ui_moving.kr`; on a Mac `tests/ui/window/looks.kr`, and look at its pictures |
+| `std/ui/{matrix,motion,space,moving}.kr` | `tests/pass/ui_looks.kr`, `tests/pass/ui_moving.kr`; on a Mac `tests/ui/window/looks.kr` and `graphics.kr`, and look at their pictures; `tests/ui/class_compare.py --moves` |
 | `dialog`, `Options` and questions of the system | `tests/pass/ui_dialog.kr`; on a Mac `tests/ui/window/dialog.kr` |
 | `std/ui/edit.kr` | `tests/pass/ui_edit.kr`, `ui_menu_icon.kr`; on a Mac `tests/ui/window/edit.kr`, and `select.kr` with `select_linux.txt` |
 | `std/ui/select.kr` | `tests/pass/ui_select.kr`; on a Mac `tests/ui/window/select.kr`, and look at its pictures |
-| `runtime/window.{m,c}`, `std/ui/window.kr` | on a Mac the programs of `tests/ui/window/` as `tests/run.sh` plays them, and look at the picture; `examples/ui/tasks`; `KRAIT_UI_TIMES=1` before and after. A new function is in `window.m`, `window.c` and `window.kr` |
+| `runtime/window/{draw,planes,film}.c`, `metal.m`, `vulkan.c`, `shaders/` | `tests/ui/picture_compare.py` and `film_compare.py` (need Chrome); `tests/ui/window/graphics.kr` on macOS and Linux, whose pictures are the same; `KRAIT_UI_TIMES=1` before and after. The shaders are in `metal.m` and in `shaders/`, which `make.py` compiles |
+| `runtime/window.{m,c}`, `std/ui/window.kr` | on a Mac the programs of `tests/ui/window/` as `tests/run.sh` plays them, and look at the picture; `examples/ui/tasks`; `KRAIT_UI_TIMES=1` before and after. A new function is in `window.m`, `desktop.c` or `pango.c`, `window.c` and `window.kr` |
+| `runtime/window/{desktop,input,wayland,x11,pango,atspi}.c` | the same programs on Linux: they run without a screen where there is none, and `KRAIT_UI_SYSTEM` with a desktop such as `sway` or `openbox`. gcc and clang give no warnings. `runtime/window/check_vulkan.py` |
 | `std/ui/mod.kr`, `src/ui.rs` | `tests/pass/ui_*.kr`; `tests/ui_fuzz.py`; `benchmarks/ui/bench.kr`, whose counts are in `bench.out`, and with `time` before and after |
 | `src/ui/css.rs`, `src/ui/style.rs`, `std/ui/{style,matrix,motion}.kr` | `cargo test --release style`; `tests/pass/ui_looks.kr`; `tests/ui/class_compare.py --runs 3000` (2 min, needs Chrome), and with `--page`; `tests/ui/app`; `tests/ui_fuzz.py`; `benchmarks/ui/styles` before and after |
 | `src/ui.rs`, `src/effects.rs`, `std/ui/` | `tests/pass/ui_*.kr`, `tests/fail/ui_*.kr`; `tests/names_test.py $K`; `tests/ui_fuzz.py --runs 400` |

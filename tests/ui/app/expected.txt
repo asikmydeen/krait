@@ -50,6 +50,6 @@ text "ping" transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1) 0.1s; animati
 text "near" animation: 0.4s cubic-bezier(0, 0, 0.58, 1) 0s 1 normal both running @1
 text "far" scale: 0.5 0.5; animation: 0.4s cubic-bezier(0, 0, 0.58, 1) 0s 1 normal both running @2
 border-radius: 4px; box-shadow: 0px 2px 4px 0px #ff0000; translate: 0px -2px; transition: translate 0.2s cubic-bezier(0, 0, 0.58, 1) 0s, box-shadow 0.2s cubic-bezier(0.25, 0.1, 0.25, 1) 0s
-#000000 border-color: #0f172a; opacity: 0.315; transform: scaleX(1.685094) scaleY(1.685094); transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1) 0.1s; animation: 1s cubic-bezier(0, 0, 0.2, 1) 0s infinite normal none running @0
+#000000 border-color: #0f172a; opacity: 0.315; transform: scale(1.685094, 1.685094); transition: opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1) 0.1s; animation: 1s cubic-bezier(0, 0, 0.2, 1) 0s infinite normal none running @0
 #af0000 border-color: #0f172a; opacity: 0.685; translate: 0px 6.21875px; animation: 0.4s cubic-bezier(0, 0, 0.58, 1) 0s 1 normal both running @1
 #af0000 border-color: #0f172a; opacity: 0.685; translate: 0px 24.875px; scale: 0.5 0.5; animation: 0.4s cubic-bezier(0, 0, 0.58, 1) 0s 1 normal both running @2

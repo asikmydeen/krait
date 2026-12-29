@@ -1058,93 +1058,77 @@ if command -v cc >/dev/null 2>&1; then
 fi
 
 case "$BIN" in /*) FULL="$BIN" ;; *) FULL="$PWD/$BIN" ;; esac
-# A window on the screen, with events as from a user. The picture has to be there, too.
-if [ "$(uname)" = Darwin ]; then
+# Windows with events as from a user, on macOS on the screen and on Linux without one, where Vulkan
+# may draw on the CPU. `window TITLE PROGRAM PLAY [ARGUMENT]` plays PLAY.txt and compares what the
+# program says with PLAY_expected.txt, or on Linux with PLAY_expected.linux.txt if that is there.
+window() {
+    local want="$W/$3_expected.txt"
+    [ "$SYSTEM" = Linux ] && [ -f "${want%.txt}.linux.txt" ] && want="${want%.txt}.linux.txt"
     total=$((total + 1))
-    if ! "$BIN" build tests/ui/window/main.kr -o "$TMP/window" >/dev/null 2>&1 ||
-        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/window.png#" tests/ui/window/events.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/expected.txt ||
-        ! [ -s "$TMP/window.png" ]; then
-        echo "FAIL (window)"
-        fail=$((fail + 1))
-    fi
-    # Typing in several lines, undo, the Edit menu, and the bars at the side.
+    "$BIN" build "$W/$2.kr" -o "$TMP/window" >"$TMP/note" 2>&1 &&
+        KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/shot#" "$W/$3.txt" | tr '\n' ';')" "$TMP/window" ${4:+"$4"} >"$TMP/said" 2>&1
+    sed "s#$TMP/##" "$TMP/said" | cmp -s - "$want" && return
+    echo "FAIL ($1)"
+    fail=$((fail + 1))
+}
+seen() { # what, a command
+    local what="$1"
+    shift
     total=$((total + 1))
-    if ! "$BIN" build tests/ui/window/edit.kr -o "$TMP/window" >/dev/null 2>&1 ||
-        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/edit.png#" tests/ui/window/edit.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/edit_expected.txt; then
-        echo "FAIL (editing in a window)"
-        fail=$((fail + 1))
-    fi
-    # Glass, 3D and what is on its way: where the pointer finds things, and that there are pictures.
-    total=$((total + 1))
-    if ! "$BIN" build tests/ui/window/looks.kr -o "$TMP/window" >/dev/null 2>&1 ||
-        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/looks#" tests/ui/window/looks.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/looks_expected.txt ||
-        ! [ -s "$TMP/looks3.png" ]; then
-        echo "FAIL (looks of a window)"
-        fail=$((fail + 1))
-    fi
-    # A dialog, a window on glass without a title, and questions of the system.
-    total=$((total + 1))
-    if ! "$BIN" build tests/ui/window/dialog.kr -o "$TMP/window" >/dev/null 2>&1 ||
-        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/dialog.png#" tests/ui/window/dialog.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/dialog_expected.txt; then
-        echo "FAIL (dialog in a window)"
-        fail=$((fail + 1))
-    fi
-    # The menu bar, context menus, dropdowns and shortcuts. No menu is shown, only what would be in it.
-    total=$((total + 1))
-    if ! "$BIN" build tests/ui/window/menu.kr -o "$TMP/window" >/dev/null 2>&1 ||
-        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/menu#" tests/ui/window/menu.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/menu_expected.txt; then
-        echo "FAIL (menus of a window)"
-        fail=$((fail + 1))
-    fi
-    # Selecting texts with the mouse, the menus of texts, and icons in menus; and the keys of Linux, which a test can have here.
-    total=$((total + 2))
-    if ! "$BIN" build tests/ui/window/select.kr -o "$TMP/window" >/dev/null 2>&1 ||
-        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/select#" tests/ui/window/select.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/select_expected.txt; then
-        echo "FAIL (selecting texts in a window)"
-        fail=$((fail + 1))
-    fi
-    if ! KRAIT_UI_KEYS=linux KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/select_linux.txt)" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/select_linux_expected.txt; then
-        echo "FAIL (keys of Linux in a window)"
-        fail=$((fail + 1))
-    fi
-    total=$((total + 1))
-    if ! "$BIN" build tests/ui/window/tasks.kr -o "$TMP/window" >/dev/null 2>&1 ||
-        ! KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/tasks.txt)" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/tasks_expected.txt; then
-        echo "FAIL (window with tasks)"
-        fail=$((fail + 1))
-    fi
-    # Icons and images: the script writes them, and looks at what the window made of them.
-    total=$((total + 1))
-    mkdir -p "$TMP/pictures"
-    if ! python3 -B tests/ui/window/pictures/pictures.py make "$TMP/pictures" ||
-        ! "$BIN" build tests/ui/window/pictures/main.kr -o "$TMP/window" >/dev/null 2>&1 ||
-        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/pictures.png#" tests/ui/window/pictures/events.txt | tr '\n' ';')" "$TMP/window" "$TMP/pictures" 2>&1 | sed "s#$TMP/##" | cmp -s - tests/ui/window/pictures/expected.txt ||
-        ! python3 -B tests/ui/window/pictures/pictures.py check "$TMP/pictures.png"; then
-        echo "FAIL (window with icons and images)"
-        fail=$((fail + 1))
-    fi
-    # What VoiceOver finds in a window, asked for as another program would.
-    total=$((total + 1))
-    "$BIN" build tests/ui/window/reader.kr -o "$TMP/window" >/dev/null 2>&1 &&
-        KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/reader.txt)" "$TMP/window" > "$TMP/reader.txt" 2>&1
-    if grep -qs '^read: another Space' "$TMP/reader.txt"; then
-        total=$((total - 1))
-        skipped+=("a window for a screen reader (another program is in full screen)")
-    elif ! cmp -s "$TMP/reader.txt" tests/ui/window/reader_expected.txt; then
-        echo "FAIL (window for a screen reader)"
-        fail=$((fail + 1))
-    fi
-    total=$((total + 1))
-    if ! (cd examples/ui/tasks && "$FULL" test) >/dev/null 2>&1; then
-        echo "FAIL (example with a window)"
-        fail=$((fail + 1))
-    fi
-    total=$((total + 1))
-    if ! (cd examples/ui/covers && "$FULL" test) >/dev/null 2>&1; then
-        echo "FAIL (example with covers)"
-        fail=$((fail + 1))
-    fi
+    "$@" >"$TMP/note" 2>&1 && return
+    echo "FAIL ($what)"
+    sed 's/^/    | /' "$TMP/note"
+    fail=$((fail + 1))
+}
+W=tests/ui/window
+SYSTEM=$(uname)
+windows=no
+if [ "$SYSTEM" = Darwin ]; then
+    windows=yes
+elif [ "$SYSTEM" = Linux ] && command -v cc >/dev/null 2>&1; then
+    # A font that is the same everywhere, and the keys that the plays have.
+    unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY
+    export KRAIT_UI_FONT="DejaVu Sans" KRAIT_UI_MONO="DejaVu Sans Mono" KRAIT_UI_KEYS=mac
+    "$BIN" build "$W/main.kr" -o "$TMP/window" >"$TMP/note" 2>&1
+    if KRAIT_UI_PLAY=quit "$TMP/window" >/dev/null 2>"$TMP/note"; then windows=yes; else skipped+=("windows ($(head -1 "$TMP/note"))"); fi
 fi
+if [ "$windows" = yes ]; then
+    window "window" main events
+    seen "picture of a window" [ -s "$TMP/shot" ]
+    # Typing in several lines, undo, the Edit menu, and the bars at the side.
+    window "editing in a window" edit edit
+    # Glass, 3D and what is on its way: where the pointer finds things, and that there are pictures.
+    window "looks of a window" looks looks
+    seen "pictures of looks" [ -s "$TMP/shot3.png" ]
+    # A dialog, a window on glass without a title, and questions of the system.
+    window "dialog in a window" dialog dialog
+    # The menu bar, context menus, dropdowns and shortcuts. No menu is shown, only what would be in it.
+    window "menus of a window" menu menu
+    # Words that are selected, and the menu of a field. Then with the keys of Linux.
+    window "selecting in a window" select select
+    KRAIT_UI_KEYS=linux window "selecting with the keys of Linux" select select_linux
+    window "window with tasks" tasks tasks
+    # Icons and images: the script writes them, and looks at what the window made of them.
+    mkdir -p "$TMP/pictures"
+    python3 -B "$W/pictures/pictures.py" make "$TMP/pictures"
+    window "window with icons and images" pictures/main pictures/events "$TMP/pictures"
+    seen "pictures of icons and images" python3 -B "$W/pictures/pictures.py" check "$TMP/shot"
+    # Matrices, gradients, blend modes, pictures that move, and planes that go through each other.
+    python3 -B "$W/graphics.py" make "$TMP/pictures"
+    window "graphics of a window" graphics graphics "$TMP/pictures"
+    seen "pictures of graphics" python3 -B "$W/graphics.py" check "$TMP/shot1.png" "$TMP/shot2.png" "$TMP/shot3.png" "$TMP/shot4.png"
+    # What a screen reader finds in a window, asked for as another program would. On Linux that needs no
+    # bus: the program has one of its own for this.
+    "$BIN" build "$W/reader.kr" -o "$TMP/window" >"$TMP/note" 2>&1
+    if [ "$SYSTEM" = Darwin ] && KRAIT_UI_PLAY="read;quit" "$TMP/window" 2>/dev/null | grep -q '^read: another Space'; then
+        skipped+=("a window for a screen reader (another program is in full screen)")
+    else
+        window "window for a screen reader" reader reader
+    fi
+    seen "example with a window" sh -c "cd examples/ui/tasks && '$FULL' test"
+    seen "example with covers" sh -c "cd examples/ui/covers && '$FULL' test"
+fi
+unset KRAIT_UI_FONT KRAIT_UI_MONO KRAIT_UI_KEYS
 
 # A window with CSS of Tailwind, and the messages about classes that cannot be used.
 total=$((total + 2))

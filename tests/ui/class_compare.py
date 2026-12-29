@@ -8,10 +8,12 @@ compared without transforms. `font.py` has the font. In some trees
 is a button that the pointer is on, that is pressed, that has the focus or that is disabled. In the
 browser classes such as `is-hover` stand for these states, since a page cannot be given them.
 
+With `--moves` it is random pairs of values of `transform`, and what is between them.
+
 With `--page` it is the page in `page.py` instead, in windows of several sizes. There is no
 random part in it, and nothing may differ.
 
-usage: python3 tests/ui/class_compare.py [--page] [--runs N] [--seed S] [--css FILE] [--krait FILE] [--browser FILE] [--show N]
+usage: python3 tests/ui/class_compare.py [--page | --moves] [--runs N] [--seed S] [--css FILE] [--krait FILE] [--browser FILE] [--show N]
 """
 
 import argparse
@@ -43,12 +45,12 @@ def names(css):
 
 BOX = r"(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y)-|-m|(w|h|min-w|min-h|max-w|max-h|size)-|(grow|shrink)|flex-(1|auto|none|wrap|nowrap|row|col)|(items|self|justify|content|place)-|(grid|col|row|auto-rows|auto-cols)-?|(flex|hidden|absolute)$|(top|left|right|bottom|inset)-|overflow-"
 INHERITED = r"text-|leading-|tracking-|font-|italic|not-italic"
-DRAWN = r"bg-|border|rounded|shadow|ring|opacity-|outline|inset-shadow|from-|to-|via-"
+DRAWN = r"bg-|mix-blend-|isolat|border|rounded|shadow|ring|opacity-|outline|inset-shadow|from-|to-|via-"
 MOVED = r"-?(translate|rotate|scale|skew|origin|perspective|backface|transform|hue-rotate|backdrop)-?|(blur|brightness|contrast|drop-shadow|grayscale|invert|saturate|sepia|filter)(-|$)"
 TIMED = r"(transition|duration|delay|ease|animate|will-change|pointer-events|select)(-|$)"
 TEXT = r"underline|overline|line-through|no-underline|truncate|line-clamp-|whitespace-"
 # What `std/ui/layout.kr` does in its own way (docs/UI_DESIGN.md), and gradients, which are not compared.
-NOT = r"baseline|aspect-|(^|:)(block|sticky)$|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|radial|none)|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
+NOT = r"baseline|aspect-|(^|:)(block|sticky)$|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|radial|conic|none|\[(repeating|conic|linear))|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
 
 
 def pick(r, all, pattern, most):
@@ -153,6 +155,7 @@ fn moves(f: &std::ui::Frame<i64>, level: Vec<i64>) {
             let mut only = now.clone();
             for i in 0..3 { only.set_moves(i, &Vec::new()); }
             only.origin = [std::ui::layout::length(0), std::ui::layout::length(0)];
+            only.origin_depth = 0;
             if is_on { print("", numbers(&std::ui::matrix::of(&only, e[2] - e[0], e[3] - e[1])), now.opacity); }
         }
         println("");
@@ -200,7 +203,7 @@ function shadows(v){ if(v=="none")return []; const out=[];let depth=0,one="";for
 const rows=m=>[m.m11,m.m21,m.m31,m.m41,m.m12,m.m22,m.m32,m.m42,m.m13,m.m23,m.m33,m.m43,m.m14,m.m24,m.m34,m.m44]
 function pieces(v){ const out=[];let depth=0,one="";for(const ch of v+" "){ if(ch=="(")depth++; if(ch==")")depth--; if(ch==" "&&!depth){out.push(one);one=""}else one+=ch } return out }
 function filters(v){ return v=="none"?[]:pieces(v).map(p=>{ const m=/^([a-z-]+)\\((.*)\\)$/.exec(p); if(m[1]!="drop-shadow")return [m[1],parseFloat(m[2])]; const w=pieces(m[2]); return [m[1],...w.slice(1).map(parseFloat),rgba(w[0])] }) }
-const around=(m,o)=>{ const [x,y]=o.split(" ").map(parseFloat); return new DOMMatrix().translate(x,y).multiply(m).translate(-x,-y) }
+const around=(m,o)=>{ const [x,y,z=0]=o.split(" ").map(parseFloat); return new DOMMatrix().translate(x,y,z).multiply(m).translate(-x,-y,-z) }
 // `translate`, `rotate` and `scale` as functions, so that the browser says what they come to together.
 function single(c){ let out=""
  if(c.translate!="none"){ const w=pieces(c.translate); out+="translate3d("+w[0]+","+(w[1]??"0px")+","+(w[2]??"0px")+") " }
@@ -218,7 +221,7 @@ d.fonts.load("16px T").then(()=>{
   timed.set(e,t) }
  every.forEach(e=>important(e,{transition:"none",animation:"none"}))
  for(const e of every){ const c=f.contentWindow.getComputedStyle(e); if(!e.checkVisibility())continue
-  const m={filter:filters(c.filter),"backdrop-filter":filters(c.backdropFilter),"transform-style":c.transformStyle,"backface-visibility":c.backfaceVisibility,"pointer-events":c.pointerEvents,"is-plain":c.transform=="none"}
+  const m={filter:filters(c.filter),"backdrop-filter":filters(c.backdropFilter),"transform-style":c.transformStyle,"backface-visibility":c.backfaceVisibility,"pointer-events":c.pointerEvents,"mix-blend-mode":c.mixBlendMode,isolation:c.isolation,"background-blend-mode":c.backgroundBlendMode,"user-select":c.userSelect}
   m.depth=rows(c.perspective=="none"?new DOMMatrix():around(new DOMMatrix("perspective("+c.perspective+")"),c.perspectiveOrigin))
   important(e,{transform:single(c)||"none",translate:"none",rotate:"none",scale:"none"})
   m.matrix=rows(around(new DOMMatrix(c.transform),c.transformOrigin)); moved.set(e,m) }
@@ -383,9 +386,8 @@ def same_numbers(a, b):
 
 
 def same_now(ours, want):
-    """Between lists of different moves a browser goes by their matrices, and `std/ui/motion.kr` does not."""
     theirs = want.get("now", [])
-    return len(ours) == len(theirs) and (not ours or near(ours[-1], theirs[-1], 0.6) and (not want["is-plain"] or same_numbers(ours[:-1], theirs[:-1])))
+    return len(ours) == len(theirs) and (not ours or near(ours[-1], theirs[-1], 0.6) and same_numbers(ours[:-1], theirs[:-1]))
 
 
 def differs(ours, theirs):
@@ -412,7 +414,8 @@ def differs(ours, theirs):
             ("matrix", same_numbers(look["matrix"], want["matrix"])), ("depth", same_numbers(look["depth"], want["depth"])),
             ("filter", same_filters(look["filter"], want["filter"])), ("backdrop-filter", same_filters(look["backdrop-filter"], want["backdrop-filter"])),
             ("transform-style", at("transform-style", "flat") == want["transform-style"]), ("backface-visibility", at("backface-visibility", "visible") == want["backface-visibility"]),
-            ("pointer-events", at("pointer-events", "auto") == want["pointer-events"]), ("user-select", at("user-select", "auto") == want["user-select"]), ("transition", look["transition"] == transitions(want["transition"])),
+            ("pointer-events", at("pointer-events", "auto") == want["pointer-events"]), ("mix-blend-mode", at("mix-blend-mode", "normal") == want["mix-blend-mode"]),
+            ("isolation", at("isolation", "auto") == want["isolation"]), ("background-blend-mode", at("background-blend-mode", "normal") == want["background-blend-mode"]), ("user-select", at("user-select", "auto") == want["user-select"]), ("transition", look["transition"] == transitions(want["transition"])),
             ("animation", at("animation", None) == animation(want["animation"])), ("now", same_now(look["now"], want)),
             ("text-overflow", at("ellipsis", False) == want["ellipsis"]),
         ]
@@ -420,6 +423,112 @@ def differs(ours, theirs):
             if not ok:
                 return "`%s` of element %d is %s, and should be %s" % (name, i, look.get(name, look.get("shadows") if name == "box-shadow" else None), want.get(name, want["shadows"] if name == "box-shadow" else None))
     return None
+
+
+def move(r):
+    """One function of `transform`, now and then one that moves nothing or makes everything flat."""
+    n = lambda most: r.choice([0, 0, 1, -1]) if r.random() < 0.2 else round(r.uniform(-most, most), 3)
+    angle = lambda: "%sdeg" % (r.choice([0, 90, 180, -90, 270, 360, 45]) if r.random() < 0.4 else round(r.uniform(-400, 400), 2))
+    axis = lambda: ", ".join(str(r.choice([0, 0, 1, -1, 0.5, 2])) for _ in range(3))
+    # Krait has lengths in 1/64 of a pixel.
+    px = lambda most: round(n(most) * 64) / 64
+    length = lambda: r.choice(["%spx" % px(80), "%s%%" % n(90)])
+    flat = lambda: "matrix(%s)" % ", ".join(str(n(2)) for _ in range(6))
+    def deep():
+        v = [n(2) for _ in range(16)]
+        kind = r.randrange(3)
+        for i in (3, 7, 11):
+            v[i] = 0 if kind == 0 else round(v[i] / 300, 6)
+        v[15] = 1 if kind < 2 else round(r.uniform(0.3, 2), 3)
+        return "matrix3d(%s)" % ", ".join(map(str, v))
+    return r.choice([
+        lambda: "translate(%s, %s)" % (length(), length()), lambda: "translateX(%s)" % length(), lambda: "translate3d(%s, %s, %spx)" % (length(), length(), px(50)), lambda: "translateZ(%spx)" % px(40),
+        lambda: "scale(%s)" % n(3), lambda: "scale(%s, %s)" % (n(3), n(3)), lambda: "scaleY(%s)" % n(2), lambda: "scaleZ(%s)" % n(2), lambda: "scale3d(%s, %s, %s)" % (n(2), n(2), n(2)),
+        lambda: "rotate(%s)" % angle(), lambda: "rotate(%s)" % angle(), lambda: "rotateX(%s)" % angle(), lambda: "rotateY(%s)" % angle(), lambda: "rotate3d(%s, %s)" % (axis(), angle()),
+        lambda: "skew(%sdeg, %sdeg)" % (n(60), n(60)), lambda: "skewX(%sdeg)" % n(60), lambda: "skewY(%sdeg)" % n(60), lambda: "perspective(%dpx)" % r.randrange(100, 900), flat, flat, deep, deep])()
+
+
+BETWEEN = """<!doctype html><body><div id=e style="width:200px;height:100px"></div><script>
+const all=%s, e=document.getElementById("e"), out=[]
+for(const [a,b,t] of all){ const x=e.animate([{transform:a},{transform:b}],{duration:1000,fill:"both"}); x.pause(); x.currentTime=t*1000; out.push(getComputedStyle(e).transform); x.cancel() }
+document.body.textContent="PLACES"+JSON.stringify(out)+"END"
+</script>"""
+
+
+def compare_moves(args):
+    r = random.Random(args.seed)
+    def pair():
+        a = [move(r) for _ in range(r.choice([0, 1, 1, 2, 2, 3]))]
+        # Often the same functions, or those of the other list with one more in between.
+        b = [move(r) for _ in range(r.choice([0, 1, 1, 2, 2, 3]))]
+        if a and r.random() < 0.4:
+            names = [x.split("(")[0] for x in a]
+            b = []
+            for name in names:
+                x = move(r)
+                for _ in range(200):
+                    if x.split("(")[0] == name:
+                        break
+                    x = move(r)
+                b.append(x)
+            if r.random() < 0.3:
+                b.insert(r.randrange(len(b) + 1), move(r))
+        return " ".join(a) or "none", " ".join(b) or "none", r.choice([0, 0.25, 0.5, 0.75, 1, round(r.random(), 3)])
+    pairs = [pair() for _ in range(args.runs)]
+    lines = "".join("        column(transform = %s, width = 200, height = 100) {}\n" % json.dumps(x) for a, b, _ in pairs for x in (a, b))
+    source = """mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+fn view(m: &i64) -> Ui<i64> {
+    ui {
+%s    }
+}
+fn main() {
+    let w = std::ui::test::open(0, |m: &mut i64, n: i64| {}, view);
+    let mut times: Vec<f64> = Vec::new();
+    for t in str_from(arg(2)).split(" ") { times.push(str_parse_float(t)); }
+    for i in 0..times.len() {
+        let a = w.frame.looks[w.frame.look_of[2 * i]].clone();
+        let b = w.frame.looks[w.frame.look_of[2 * i + 1]].clone();
+        let mut out = b.clone();
+        std::ui::motion::put(&mut out, &a, &b, 113, times[i]);
+        let mut only = out.clone();
+        only.origin = [std::ui::layout::length(0), std::ui::layout::length(0)];
+        let m = std::ui::matrix::of(&only, 200 * 64, 100 * 64);
+        for k in 0..16 { print(float_to_str(m[k], 9), ""); }
+        println("");
+    }
+}
+""" % lines
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "main.kr"), "w") as f:
+            f.write(source)
+        if args.std:
+            os.symlink(args.std, os.path.join(tmp, "std"))
+        exe = os.path.join(tmp, "main")
+        built = subprocess.run([args.krait, "build", "main.kr", "-o", exe], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if built.returncode:
+            sys.exit(built.stdout.decode()[:4000])
+        ours = [[float(x) for x in line.split()] for line in subprocess.run([exe, "-", " ".join(str(t) for _, _, t in pairs)], stdout=subprocess.PIPE, check=True).stdout.decode().splitlines()]
+        page = os.path.join(tmp, "p.html")
+        with open(page, "w") as f:
+            f.write(BETWEEN % json.dumps(pairs))
+        said = subprocess.run([args.browser, "--headless", "--disable-gpu", "--no-sandbox", "--user-data-dir=" + os.path.join(tmp, "v"), "--virtual-time-budget=100000", "--dump-dom", "file://" + page], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300).stdout.decode()
+        theirs = json.loads(html.unescape(re.search(r"PLACES(\[.*?)END", said, re.S).group(1)))
+    bad = 0
+    for (a, b, t), have, want in zip(pairs, ours, theirs):
+        v = [float(x) for x in want[want.index("(") + 1:-1].split(",")] if want != "none" else [1, 0, 0, 1, 0, 0]
+        want = [v[0], v[2], 0, v[4], v[1], v[3], 0, v[5], 0, 0, 1, 0, 0, 0, 0, 1] if len(v) == 6 else [v[c * 4 + r] for r in range(4) for c in range(4)]
+        # A matrix can be any times as large, and a browser says six digits. On the way lengths are in 1/64 of a pixel here.
+        have, want = ([x / v[15] if v[15] else x for x in v] for v in (have, want))
+        most = max(1, max(map(abs, want)))
+        if len(have) != 16 or any(abs(x - y) > (2e-4 if i % 4 < 3 else 0.02) * most for i, (x, y) in enumerate(zip(have, want))):
+            bad += 1
+            if bad <= args.show:
+                print("FAIL %s\n  to %s at %s\n  is        %s\n  should be %s" % (a, b, t, [round(x, 4) for x in have], want))
+    print("%d of %d moves are as in %s" % (len(pairs) - bad, len(pairs), os.path.basename(args.browser)))
+    # From one turn to its opposite both ways are as long, and the last digit decides.
+    return 1 if bad * 100 > len(pairs) else 0
 
 
 def compare_page(args):
@@ -443,6 +552,7 @@ def compare_page(args):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--page", action="store_true")
+    p.add_argument("--moves", action="store_true")
     p.add_argument("--runs", type=int, default=600)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--show", type=int, default=6)
@@ -455,6 +565,8 @@ def main():
         sys.exit("no Chrome or Chromium; name one with --browser")
     if args.page:
         return compare_page(args)
+    if args.moves:
+        return compare_moves(args)
     classes = [c for c in names(args.css) if not re.search(NOT, c)]
     css = open(args.css, encoding="utf-8").read()
 

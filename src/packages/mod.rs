@@ -261,9 +261,9 @@ pub fn native(file: &str, program: &Program, checked: &Checked, c: &str, roots: 
         native.defines.push_str(&node::defines(&root)?);
     }
     if c.contains(crate::codegen_c::WINDOW) {
-        let object = window::build(target)?;
+        let (object, flags) = window::build(target, static_link)?;
         native.flags.push(object.display().to_string());
-        native.flags.extend(window::FRAMEWORKS.iter().flat_map(|f| ["-framework".to_string(), f.to_string()]));
+        native.flags.extend(flags);
         native.inputs.push(object);
     }
     let cargo = root.join(CARGO).is_file();

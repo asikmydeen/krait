@@ -20,4 +20,20 @@ read show Row 23
 read press Row 31
 read press Row 0
 read
+read lines abcdefghij klmnopqrst uvwxyz
+read place abcdefghij klmnopqrst uvwxyz=0+3
+read place abcdefghij klmnopqrst uvwxyz=22+1
+read lines Note
+read place Note=11+1
+read place Note=0+21
+read place Note=27+1
+read place Note=22+3
+read select abcdefghij klmnopqrst uvwxyz=11+10
+key 0 8 c
+copied
+read select Note=22+3
+read select Note=36+0
+read select abcdefghij klmnopqrst uvwxyz=0+5
+read
+read select abcdefghij klmnopqrst uvwxyz=0+0
 quit

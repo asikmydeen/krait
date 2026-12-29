@@ -6,24 +6,29 @@ AXButton Description=Never disabled at 0 100 100 40
 AXCheckBox Description=On Value=0 AXPress at 0 140 40 40
 AXButton Description=More AXPress at 0 180 100 40
 AXList Description=Rows at 0 240 400 80
-  AXButton Description=Row 0 AXPress at 0 240 400 40
-  AXButton Description=Row 1 AXPress at 0 280 400 40
-  AXButton Description=Row 2 AXPress at 0 320 400 40
-  AXButton Description=Row 3 AXPress at 0 360 400 40
-  AXButton Description=Row 4 AXPress at 0 400 400 40
-  AXButton Description=Row 5 AXPress at 0 440 400 40
-  AXButton Description=Row 6 AXPress at 0 480 400 40
-  AXButton Description=Row 7 AXPress at 0 520 400 40
-  AXButton Description=Row 8 AXPress at 0 560 400 40
-  AXButton Description=Row 9 AXPress at 0 600 400 40
-  AXButton Description=Row 10 AXPress at 0 640 400 40
-  AXButton Description=Row 11 AXPress at 0 680 400 40
-  AXButton Description=Row 12 AXPress at 0 720 400 40
-  AXButton Description=Row 13 AXPress at 0 760 400 40
-  AXButton Description=Row 14 AXPress at 0 800 400 40
-  AXButton Description=Row 15 AXPress at 0 840 400 40
+  AXButton Description=Row 0 AXPress row 1 of 1000000 at 0 240 400 40
+  AXButton Description=Row 1 AXPress row 2 of 1000000 at 0 280 400 40
+  AXButton Description=Row 2 AXPress row 3 of 1000000 at 0 320 400 40
+  AXButton Description=Row 3 AXPress row 4 of 1000000 at 0 360 400 40
+  AXButton Description=Row 4 AXPress row 5 of 1000000 at 0 400 400 40
+  AXButton Description=Row 5 AXPress row 6 of 1000000 at 0 440 400 40
+  AXButton Description=Row 6 AXPress row 7 of 1000000 at 0 480 400 40
+  AXButton Description=Row 7 AXPress row 8 of 1000000 at 0 520 400 40
+  AXButton Description=Row 8 AXPress row 9 of 1000000 at 0 560 400 40
+  AXButton Description=Row 9 AXPress row 10 of 1000000 at 0 600 400 40
+  AXButton Description=Row 10 AXPress row 11 of 1000000 at 0 640 400 40
+  AXButton Description=Row 11 AXPress row 12 of 1000000 at 0 680 400 40
+  AXButton Description=Row 12 AXPress row 13 of 1000000 at 0 720 400 40
+  AXButton Description=Row 13 AXPress row 14 of 1000000 at 0 760 400 40
+  AXButton Description=Row 14 AXPress row 15 of 1000000 at 0 800 400 40
+  AXButton Description=Row 15 AXPress row 16 of 1000000 at 0 840 400 40
+AXStaticText Value=abcdefghij klmnopqrst uvwxyz at 0 320 100 60
+AXTextArea Description=Note Value=abcdefghij klmnopqrst
+uvw
+
+abcdefghij SelectedTextRange=0+0 at 0 380 100 100
 at Name
-at AXWindow
+at abcdefghij klmnopqrst uvwxyz
 at Row 0
 count 1
 told AXValueChanged Count: 1
@@ -44,22 +49,27 @@ AXCheckBox Description=On Value=1 AXPress at 0 140 40 40
 AXButton Description=More focused AXPress at 0 180 100 40
 AXStaticText Value=There is more at 0 220 400 20
 AXList Description=Rows at 0 260 400 80
-  AXButton Description=Row 0 AXPress at 0 260 400 40
-  AXButton Description=Row 1 AXPress at 0 300 400 40
-  AXButton Description=Row 2 AXPress at 0 340 400 40
-  AXButton Description=Row 3 AXPress at 0 380 400 40
-  AXButton Description=Row 4 AXPress at 0 420 400 40
-  AXButton Description=Row 5 AXPress at 0 460 400 40
-  AXButton Description=Row 6 AXPress at 0 500 400 40
-  AXButton Description=Row 7 AXPress at 0 540 400 40
-  AXButton Description=Row 8 AXPress at 0 580 400 40
-  AXButton Description=Row 9 AXPress at 0 620 400 40
-  AXButton Description=Row 10 AXPress at 0 660 400 40
-  AXButton Description=Row 11 AXPress at 0 700 400 40
-  AXButton Description=Row 12 AXPress at 0 740 400 40
-  AXButton Description=Row 13 AXPress at 0 780 400 40
-  AXButton Description=Row 14 AXPress at 0 820 400 40
-  AXButton Description=Row 15 AXPress at 0 860 400 40
+  AXButton Description=Row 0 AXPress row 1 of 1000000 at 0 260 400 40
+  AXButton Description=Row 1 AXPress row 2 of 1000000 at 0 300 400 40
+  AXButton Description=Row 2 AXPress row 3 of 1000000 at 0 340 400 40
+  AXButton Description=Row 3 AXPress row 4 of 1000000 at 0 380 400 40
+  AXButton Description=Row 4 AXPress row 5 of 1000000 at 0 420 400 40
+  AXButton Description=Row 5 AXPress row 6 of 1000000 at 0 460 400 40
+  AXButton Description=Row 6 AXPress row 7 of 1000000 at 0 500 400 40
+  AXButton Description=Row 7 AXPress row 8 of 1000000 at 0 540 400 40
+  AXButton Description=Row 8 AXPress row 9 of 1000000 at 0 580 400 40
+  AXButton Description=Row 9 AXPress row 10 of 1000000 at 0 620 400 40
+  AXButton Description=Row 10 AXPress row 11 of 1000000 at 0 660 400 40
+  AXButton Description=Row 11 AXPress row 12 of 1000000 at 0 700 400 40
+  AXButton Description=Row 12 AXPress row 13 of 1000000 at 0 740 400 40
+  AXButton Description=Row 13 AXPress row 14 of 1000000 at 0 780 400 40
+  AXButton Description=Row 14 AXPress row 15 of 1000000 at 0 820 400 40
+  AXButton Description=Row 15 AXPress row 16 of 1000000 at 0 860 400 40
+AXStaticText Value=abcdefghij klmnopqrst uvwxyz at 0 340 100 60
+AXTextArea Description=Note Value=abcdefghij klmnopqrst
+uvw
+
+abcdefghij SelectedTextRange=0+0 at 0 400 100 100
 told AXFocusedUIElementChanged On
 told AXLayoutChanged Reader
 row 23
@@ -75,28 +85,92 @@ AXCheckBox Description=On Value=1 focused AXPress at 0 140 40 40
 AXButton Description=More AXPress at 0 180 100 40
 AXStaticText Value=There is more at 0 220 400 20
 AXList Description=Rows at 0 260 400 80
-  AXButton Description=Row 8 AXPress at 0 -300 400 40
-  AXButton Description=Row 9 AXPress at 0 -260 400 40
-  AXButton Description=Row 10 AXPress at 0 -220 400 40
-  AXButton Description=Row 11 AXPress at 0 -180 400 40
-  AXButton Description=Row 12 AXPress at 0 -140 400 40
-  AXButton Description=Row 13 AXPress at 0 -100 400 40
-  AXButton Description=Row 14 AXPress at 0 -60 400 40
-  AXButton Description=Row 15 AXPress at 0 -20 400 40
-  AXButton Description=Row 16 AXPress at 0 20 400 40
-  AXButton Description=Row 17 AXPress at 0 60 400 40
-  AXButton Description=Row 18 AXPress at 0 100 400 40
-  AXButton Description=Row 19 AXPress at 0 140 400 40
-  AXButton Description=Row 20 AXPress at 0 180 400 40
-  AXButton Description=Row 21 AXPress at 0 220 400 40
-  AXButton Description=Row 22 AXPress at 0 260 400 40
-  AXButton Description=Row 23 AXPress at 0 300 400 40
-  AXButton Description=Row 24 AXPress at 0 340 400 40
-  AXButton Description=Row 25 AXPress at 0 380 400 40
-  AXButton Description=Row 26 AXPress at 0 420 400 40
-  AXButton Description=Row 27 AXPress at 0 460 400 40
-  AXButton Description=Row 28 AXPress at 0 500 400 40
-  AXButton Description=Row 29 AXPress at 0 540 400 40
-  AXButton Description=Row 30 AXPress at 0 580 400 40
-  AXButton Description=Row 31 AXPress at 0 620 400 40
+  AXButton Description=Row 8 AXPress row 9 of 1000000 at 0 -300 400 40
+  AXButton Description=Row 9 AXPress row 10 of 1000000 at 0 -260 400 40
+  AXButton Description=Row 10 AXPress row 11 of 1000000 at 0 -220 400 40
+  AXButton Description=Row 11 AXPress row 12 of 1000000 at 0 -180 400 40
+  AXButton Description=Row 12 AXPress row 13 of 1000000 at 0 -140 400 40
+  AXButton Description=Row 13 AXPress row 14 of 1000000 at 0 -100 400 40
+  AXButton Description=Row 14 AXPress row 15 of 1000000 at 0 -60 400 40
+  AXButton Description=Row 15 AXPress row 16 of 1000000 at 0 -20 400 40
+  AXButton Description=Row 16 AXPress row 17 of 1000000 at 0 20 400 40
+  AXButton Description=Row 17 AXPress row 18 of 1000000 at 0 60 400 40
+  AXButton Description=Row 18 AXPress row 19 of 1000000 at 0 100 400 40
+  AXButton Description=Row 19 AXPress row 20 of 1000000 at 0 140 400 40
+  AXButton Description=Row 20 AXPress row 21 of 1000000 at 0 180 400 40
+  AXButton Description=Row 21 AXPress row 22 of 1000000 at 0 220 400 40
+  AXButton Description=Row 22 AXPress row 23 of 1000000 at 0 260 400 40
+  AXButton Description=Row 23 AXPress row 24 of 1000000 at 0 300 400 40
+  AXButton Description=Row 24 AXPress row 25 of 1000000 at 0 340 400 40
+  AXButton Description=Row 25 AXPress row 26 of 1000000 at 0 380 400 40
+  AXButton Description=Row 26 AXPress row 27 of 1000000 at 0 420 400 40
+  AXButton Description=Row 27 AXPress row 28 of 1000000 at 0 460 400 40
+  AXButton Description=Row 28 AXPress row 29 of 1000000 at 0 500 400 40
+  AXButton Description=Row 29 AXPress row 30 of 1000000 at 0 540 400 40
+  AXButton Description=Row 30 AXPress row 31 of 1000000 at 0 580 400 40
+  AXButton Description=Row 31 AXPress row 32 of 1000000 at 0 620 400 40
+AXStaticText Value=abcdefghij klmnopqrst uvwxyz at 0 340 100 60
+AXTextArea Description=Note Value=abcdefghij klmnopqrst
+uvw
+
+abcdefghij SelectedTextRange=0+0 at 0 400 100 100
+line 0+11 abcdefghij 
+line 11+11 klmnopqrst 
+line 22+6 uvwxyz
+place 340 20 wide, has 1
+place 380 20 wide, has 22
+line 0+11 abcdefghij 
+line 11+11 klmnopqrst
+line 22+4 uvw
+line 26+1 
+line 27+10 abcdefghij
+place 420 20 wide, has 11
+place 400 40 wide
+place 480 20 wide, has 27
+place 440 20 wide, has 23
+told AXSelectedTextChanged abcdefghij klmnopqrst uvwxyz
+copied klmnopqrst
+told AXFocusedUIElementChanged Note
+told AXSelectedTextChanged abcdefghij klmnopqrst uvwxyz
+told AXSelectedTextChanged Note
+told AXSelectedTextChanged abcdefghij klmnopqrst uvwxyz
+AXStaticText Value=Count: 1 at 0 0 400 20
+AXGroup Description=Person at 0 20 400 40
+  AXTextField Description=Name Value=Ada 👋é PlaceholderValue=Who? SelectedTextRange=0+0 at 0 20 300 40
+AXButton Description=Up AXPress at 0 60 100 40
+AXButton Description=Never disabled at 0 100 100 40
+AXCheckBox Description=On Value=1 AXPress at 0 140 40 40
+AXButton Description=More AXPress at 0 180 100 40
+AXStaticText Value=There is more at 0 220 400 20
+AXList Description=Rows at 0 260 400 80
+  AXButton Description=Row 8 AXPress row 9 of 1000000 at 0 -300 400 40
+  AXButton Description=Row 9 AXPress row 10 of 1000000 at 0 -260 400 40
+  AXButton Description=Row 10 AXPress row 11 of 1000000 at 0 -220 400 40
+  AXButton Description=Row 11 AXPress row 12 of 1000000 at 0 -180 400 40
+  AXButton Description=Row 12 AXPress row 13 of 1000000 at 0 -140 400 40
+  AXButton Description=Row 13 AXPress row 14 of 1000000 at 0 -100 400 40
+  AXButton Description=Row 14 AXPress row 15 of 1000000 at 0 -60 400 40
+  AXButton Description=Row 15 AXPress row 16 of 1000000 at 0 -20 400 40
+  AXButton Description=Row 16 AXPress row 17 of 1000000 at 0 20 400 40
+  AXButton Description=Row 17 AXPress row 18 of 1000000 at 0 60 400 40
+  AXButton Description=Row 18 AXPress row 19 of 1000000 at 0 100 400 40
+  AXButton Description=Row 19 AXPress row 20 of 1000000 at 0 140 400 40
+  AXButton Description=Row 20 AXPress row 21 of 1000000 at 0 180 400 40
+  AXButton Description=Row 21 AXPress row 22 of 1000000 at 0 220 400 40
+  AXButton Description=Row 22 AXPress row 23 of 1000000 at 0 260 400 40
+  AXButton Description=Row 23 AXPress row 24 of 1000000 at 0 300 400 40
+  AXButton Description=Row 24 AXPress row 25 of 1000000 at 0 340 400 40
+  AXButton Description=Row 25 AXPress row 26 of 1000000 at 0 380 400 40
+  AXButton Description=Row 26 AXPress row 27 of 1000000 at 0 420 400 40
+  AXButton Description=Row 27 AXPress row 28 of 1000000 at 0 460 400 40
+  AXButton Description=Row 28 AXPress row 29 of 1000000 at 0 500 400 40
+  AXButton Description=Row 29 AXPress row 30 of 1000000 at 0 540 400 40
+  AXButton Description=Row 30 AXPress row 31 of 1000000 at 0 580 400 40
+  AXButton Description=Row 31 AXPress row 32 of 1000000 at 0 620 400 40
+AXStaticText Value=abcdefghij klmnopqrst uvwxyz SelectedTextRange=0+5 at 0 340 100 60
+AXTextArea Description=Note Value=abcdefghij klmnopqrst
+uvw
+
+abcdefghij SelectedTextRange=0+0 at 0 400 100 100
+told AXSelectedTextChanged abcdefghij klmnopqrst uvwxyz
 closed

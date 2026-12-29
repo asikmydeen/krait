@@ -3,12 +3,13 @@
 mod std;
 use std::ui::Ui;
 
-struct Model { name: String, count: i64, is_on: bool, has_more: bool }
-enum Msg { Name(String), Up, On(bool), Enter, Row(i64), More }
+struct Model { name: String, note: String, count: i64, is_on: bool, has_more: bool }
+enum Msg { Name(String), Note(String), Up, On(bool), Enter, Row(i64), More }
 
 fn update(m: &mut Model, msg: Msg) {
     match msg {
         Msg::Name(s) => { println("name", s); m.name = s; }
+        Msg::Note(s) => { println("note", std::json::quote(s)); m.note = s; }
         Msg::Up => { m.count += 1; println("count", m.count); }
         Msg::On(b) => { println("on", b); m.is_on = b; }
         Msg::Enter => println("enter"),
@@ -34,11 +35,13 @@ fn view(m: &Model) -> Ui<Msg> {
             list(label = "Rows", row_height = 40, height = 80) {
                 for i in 0..1000000 { button(on_click = Msg::Row(i)) { text(format("Row {}", [int_to_str(i)])) } }
             }
+            text("abcdefghij  klmnopqrst\n uvwxyz", width = 100, line_height = "20px", font_size = 14)
+            textarea(label = "Note", value = m.note, on_input = Msg::Note, width = 100, height = 100, padding = 0, border_width = 0, line_height = "20px", font_size = 14)
         }
     }
 }
 
 fn main() {
-    std::ui::run("Reader", Model { name: str_from(""), count: 0, is_on: false, has_more: false }, update, view);
+    std::ui::run("Reader", Model { name: str_from(""), note: str_from("abcdefghij klmnopqrst\nuvw\n\nabcdefghij"), count: 0, is_on: false, has_more: false }, update, view);
     println("closed");
 }

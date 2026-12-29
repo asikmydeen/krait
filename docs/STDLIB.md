@@ -455,7 +455,7 @@ handler in the CLI and tests.
 
 ## `std::ui`
 
-`Ui<M>` is what a function with a [`ui { }`](SPEC.md#elements-of-a-window) returns. `std::ui::run` shows it, on macOS,
+`Ui<M>` is what a function with a [`ui { }`](SPEC.md#elements-of-a-window) returns. `std::ui::run` shows it, on macOS and Linux,
 and `std::ui::test` opens such a window without a screen.
 
 ```krait
@@ -653,12 +653,13 @@ fn main() {
 - **An image** is as large as its picture has pixels. With one of `width` and `height`, or limits such as `max_width = "100%"`, it keeps its shape. `object_fit` and
   `object_position` say what becomes of a picture that has another shape than its element. A photo is turned as its camera was.
 - In a window a file is read in the background, and until then the image has the size that its properties give it, or none. One that cannot be read shows nothing, and is
-  named once on stderr. When the file changes while it is shown, the new one is shown. All formats of the system work. A GIF does not move.
+  named once on stderr. When the file changes while it is shown, the new one is shown. All formats of the system work. A GIF, APNG or WebP that moves does so from when it is
+  shown for the first time, as often as the file says; if the user wants less motion, only its first picture is shown.
 - `std::ui::picture(bytes: String) -> Picture` is for one that is no file. Make it once and keep it in the model, since it goes through all the bytes.
 - Tests know the size of a PNG, JPEG, GIF or WebP. For others, and for a file that is not there, it is 0.
 
 `std::ui::run(title, model, update, view)` shows the window until the user closes it, and then returns. It works in native code on
-macOS. Screen readers such as VoiceOver find and use what is in it. [What is missing there](UI_DESIGN.md#the-window-on-macos) is in the design. Examples are in [examples/ui/tasks](../examples/ui/tasks/src/main.kr) and, with glass, icons and covers in 3D, in
+macOS and [Linux](INSTALL.md#windows-of-a-program-on-linux). Screen readers such as VoiceOver, and Orca on Linux, find and use what is in it. What is missing [on macOS](UI_DESIGN.md#the-window-on-macos) and [on Linux](UI_DESIGN.md#the-window-on-linux) is in the design. Examples are in [examples/ui/tasks](../examples/ui/tasks/src/main.kr) and, with glass, icons and covers in 3D, in
 [examples/ui/covers](../examples/ui/covers/src/main.kr).
 
 `std::ui::run_as(options, model, inbox, update, view)` shows a window with a size and a look of its own:

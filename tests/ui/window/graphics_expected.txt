@@ -1,0 +1,11 @@
+hit left wing
+hit right wing
+hit floor
+hit right wing
+hit top
+hit front
+hit sheet
+hit left
+go true
+hit top
+closed

@@ -8,7 +8,7 @@ use std::ui::edit::Editing;
 use std::ui::layout::{Size, Style};
 use std::ui::select::Selection;
 use std::ui::space::Space;
-use std::ui::style::{Filter, Font, Look, Shadow};
+use std::ui::style::{Filter, Font, Gradient, Look, Shadow};
 use std::vec::Vec;
 
 extern fn krait_win_open(title: str, w: i64, h: i64);
@@ -31,7 +31,7 @@ extern fn krait_win_begin();
 extern fn krait_win_end(background: i64) -> bool;
 extern fn krait_win_radius(a: i64, b: i64, c: i64, d: i64);
 extern fn krait_win_border(i: i64, width: i64, color: i64);
-extern fn krait_win_stop(color: i64, place: f64);
+extern fn krait_win_stop(color: i64, part: f64, px: i64, how: i64);
 extern fn krait_win_fill(x: i64, y: i64, w: i64, h: i64, color: i64, angle: f64);
 extern fn krait_win_shadow(x: i64, y: i64, w: i64, h: i64, dx: i64, dy: i64, blur: i64, spread: i64, color: i64, is_inside: bool);
 extern fn krait_win_ring(x: i64, y: i64, w: i64, h: i64, width: i64, offset: i64, color: i64);
@@ -50,7 +50,12 @@ extern fn krait_win_is_read() -> bool;
 extern fn krait_win_item(node: i64, id: i64, around: i64, kind: i64, state: i64);
 extern fn krait_win_item_place(x: i64, y: i64, w: i64, h: i64);
 extern fn krait_win_item_texts(name: str, value: str, placeholder: str);
-extern fn krait_win_items_end(from: i64, to: i64);
+extern fn krait_win_item_row(row: i64, rows: i64);
+extern fn krait_win_item_marks(anchor: i64, caret: i64);
+extern fn krait_win_items_end(anchor: i64, caret: i64);
+extern fn krait_win_where(is_known: bool, a: i64, b: i64, c: i64, d: i64);
+extern fn krait_win_note(on: bool);
+extern fn krait_win_noted(i: i64) -> i64;
 extern fn krait_win_entry(node: i64, id: i64, around: i64, kind: i64, state: i64, key: i64, held: i64, title: str);
 extern fn krait_win_entry_icon(icon: i64);
 extern fn krait_win_bar();
@@ -63,11 +68,14 @@ extern fn krait_win_drag();
 extern fn krait_win_options(least_w: i64, least_h: i64, glass: i64, has_bar: bool);
 extern fn krait_win_ask(number: i64, kind: i64, title: str, text: str, yes: str, no: str);
 extern fn krait_win_tick(on: bool);
-extern fn krait_win_radial(x: i64, y: i64, wide: i64, high: i64);
+extern fn krait_win_stop_light(l: i64, a: i64, b: i64);
+extern fn krait_win_gradient(how: i64, x: i64, y: i64, wide: i64, high: i64);
 extern fn krait_win_filter(kind: i64, amount: f64, x: i64, y: i64, color: i64);
 extern fn krait_win_matrix(i: i64, x: f64);
+extern fn krait_win_blend(mode: i64);
 extern fn krait_win_layer(opacity: f64, scale: f64);
 extern fn krait_win_layer_end();
+extern fn krait_win_space(what: i64);
 extern fn krait_win_glass(x: i64, y: i64, w: i64, h: i64, bend: i64);
 extern fn krait_win_can(what: i64);
 extern fn krait_win_place_in(text: str, byte: i64, room: i64, leans: bool) -> i64;
@@ -106,6 +114,7 @@ const BLINK: i64 = 17;
 const TICK: i64 = 18;
 const MENU: i64 = 19;
 const ANSWER: i64 = 20;
+const WHERE: i64 = 22;
 
 /// The Insert key, which `KeyCode` does not have.
 const INSERT: i64 = 14;
@@ -126,6 +135,36 @@ const BAR: i64 = 8 * PIXEL;
 const BAR_GAP: i64 = 2 * PIXEL;
 /// So many texts that had the focus keep what can be undone.
 const KEPT: i64 = 16;
+
+/// A text that is broken into lines, as it is drawn: `start` is its first byte in the whole text, `after` the bytes between it and the next
+/// one, and `lines` how many lines are above it. `x` and `y` are where it begins in the window.
+struct Piece { text: String, start: i64, after: i64, lines: i64, x: i64, y: i64, room: i64, high: i64, align: i64, most: i64, has_ellipsis: bool }
+
+impl Piece {
+    /// Whether anything of what is between two bytes is drawn, and the left, upper, right and lower edge of that.
+    fn letters(&self, from: i64, to: i64) -> (bool, [i64; 4]) {
+        krait_win_note(true);
+        krait_win_select_text(self.text, from, to, self.x, self.y, self.room, self.high, 0, self.align, self.most, self.has_ellipsis);
+        krait_win_note(false);
+        let e = [krait_win_noted(0), krait_win_noted(1), krait_win_noted(2), krait_win_noted(3)];
+        (e[2] > e[0], e)
+    }
+
+    /// The same, but where nothing is drawn it is as narrow as a caret, and stands beside the next letter.
+    fn around(&self, from: i64, to: i64) -> [i64; 4] {
+        if to > from { let (is_there, e) = self.letters(from, to); if is_there { return e; } }
+        let (is_next, e) = self.letters(from, krait_win_step(self.text, from, 1, false));
+        if is_next { return [e[0], e[1], e[0] + PIXEL, e[3]]; }
+        let (is_before, o) = self.letters(krait_win_step(self.text, from, -1, false), from);
+        if is_before && (from == 0 || str_byte(self.text, from - 1) != 10) { return [o[2], o[1], o[2] + PIXEL, o[3]]; }
+        let x = self.x + krait_win_place_in(self.text, from, self.room, false);
+        let y = self.y + krait_win_place_line() * self.high;
+        [x, y, x + PIXEL, y + self.high]
+    }
+}
+
+/// The first byte of a line, whichever way it is read. Behind the last line that is the start of the last one.
+fn start_of_line(p: &Piece, line: i64) -> i64 { min(krait_win_byte_in(p.text, line, -PIXEL, p.room), krait_win_byte_in(p.text, line, 1000000000, p.room)) }
 
 struct App<S, M> {
     model: S,
@@ -353,6 +392,7 @@ impl<S, M> App<S, M> {
             7 => { self.edit.marked = krait_win_event_text(); self.move_caret(); }
             8 => { self.bring(); }
             13 => { self.is_active = krait_win_event_key() == 1; self.move_caret(); }
+            22 => { self.tell_where(krait_win_event_key(), krait_win_event_mods(), krait_win_event_clicks()); }
             20 => { self.take_answer(krait_win_event_key(), krait_win_event_mods() == 1, krait_win_event_text()); }
             18 => { self.arrange(); self.is_dirty = true; if self.is_pulling { self.pull(); } else { self.point(); } }
             17 => { if self.is_typing() { self.is_lit = !self.is_lit; self.is_dirty = true; } }
@@ -408,16 +448,13 @@ impl<S, M> App<S, M> {
         let mut found = me;
         let mut c = self.frame.boxes.first[b];
         if c < 0 { return found; }
-        let depth = if self.frame.has_moves { std::ui::space::depth_in(&self.frame, n, x0, y0) } else { std::ui::space::same() };
         if self.frame.has_moves && std::ui::space::is_deep(&self.frame, n) {
-            let inside = std::ui::space::then(&own, &depth);
-            found = -1;
-            for c in std::ui::space::by_depth(&self.frame, n, x0, y0, &own, &inside) {
-                let m = if c < 0 { me } else { self.inside_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], x, y, &inside) };
-                if m >= 0 { found = m; }
-            }
-            return found;
+            let mut nearest = (-1, 0.0);
+            self.nearest_at(n, left, top, x, y, around, &mut nearest);
+            let (m, z) = nearest;
+            return m;
         }
+        let depth = if self.frame.has_moves { std::ui::space::depth_in(&self.frame, n, x0, y0) } else { std::ui::space::same() };
         let mut level = std::ui::space::next_level(&self.frame, n, -std::ui::space::NO_LEVEL);
         while level < std::ui::space::NO_LEVEL {
             c = self.frame.boxes.first[b];
@@ -431,6 +468,41 @@ impl<S, M> App<S, M> {
             level = std::ui::space::next_level(&self.frame, n, level);
         }
         found
+    }
+
+    /// Of the planes that are in one space with `n`, which is deep, what the one has that is nearest at `x`, `y`, and how near
+    /// that is. Of two that are as near it is the later one. So the pointer finds what `draw.c` shows there, also where planes cut each other.
+    fn nearest_at(&self, n: i64, left: i64, top: i64, x: i64, y: i64, around: &Space, best: &mut (i64, f64)) {
+        let b = n + 1;
+        if self.frame.boxes.is_gone[b] { return; }
+        let x0 = left + self.frame.boxes.x[b];
+        let y0 = top + self.frame.boxes.y[b];
+        let own = std::ui::space::of(&self.frame, n, x0, y0, around);
+        let l = self.frame.shown[n];
+        // As in `paint`, one that shows its back is not there, with all that is in it.
+        if !own.is_same && self.frame.looks[l].hides_back && std::ui::matrix::shows_back(&own.m) { return; }
+        let has_space = std::ui::space::is_deep(&self.frame, n) && self.frame.boxes.first[b] >= 0;
+        let f = self.frame.font_of[n];
+        let (u, v) = if own.is_same { (x, y) } else { std::ui::space::back_in(&own, x, y) };
+        let is_in = u >= x0 && v >= y0 && u < x0 + self.frame.boxes.w[b] && v < y0 + self.frame.boxes.h[b];
+        let m = if !has_space { self.inside_at(n, left, top, x, y, around) } else if is_in && !self.frame.fonts[f].is_invisible && !self.frame.fonts[f].takes_no_pointer { n } else { -1 };
+        if m >= 0 {
+            let mut z = 0.0;
+            if !own.is_same { let (a, b, c) = std::ui::matrix::point(&own.m, std::ui::space::px(u), std::ui::space::px(v)); z = c; }
+            let (was, near) = best;
+            if was < 0 || z >= near - 0.01 { best = (m, z); }
+        }
+        if !has_space { return; }
+        let inside = std::ui::space::then(&own, &std::ui::space::depth_in(&self.frame, n, x0, y0));
+        let mut level = std::ui::space::next_level(&self.frame, n, -std::ui::space::NO_LEVEL);
+        while level < std::ui::space::NO_LEVEL {
+            let mut c = self.frame.boxes.first[b];
+            while c >= 0 {
+                if std::ui::space::level_of(&self.frame, c) == level { self.nearest_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], x, y, &inside, best); }
+                c = self.frame.boxes.next[c];
+            }
+            level = std::ui::space::next_level(&self.frame, n, level);
+        }
     }
 
     /// The button, checkbox or input that `n` is or is in, or -1.
@@ -949,14 +1021,21 @@ impl<S, M> App<S, M> {
     fn hand_out(&mut self) {
         if self.frame.rows_more == 0 { self.frame.rows_more = std::ui::ROWS_AT_ONCE; self.bring(); }
         let all = std::ui::reader::items(&self.frame);
+        let has_picked = self.has_picked();
         for i in 0..all.len() {
             let n = all[i].node;
-            krait_win_item(n, all[i].id, all[i].around, all[i].kind, (if all[i].is_checked { 1 } else { 0 }) + (if all[i].is_disabled { 2 } else { 0 }) + (if all[i].has_focus { 4 } else { 0 }) + (if all[i].has_menu { 8 } else { 0 }));
+            krait_win_item(n, all[i].id, all[i].around, all[i].kind, (if all[i].is_checked { 1 } else { 0 }) + (if all[i].is_disabled { 2 } else { 0 }) + (if all[i].has_focus { 4 } else { 0 }) + (if all[i].has_menu { 8 } else { 0 }) + (if all[i].has_words { 16 } else { 0 }) + (if all[i].can_select { 32 } else { 0 }));
             let e = std::ui::space::seen(&self.frame, n);
             krait_win_item_place(e[0], e[1], e[2] - e[0], e[3] - e[1]);
             krait_win_item_texts(all[i].name, all[i].value, all[i].placeholder);
+            if all[i].rows > 0 { krait_win_item_row(all[i].row, all[i].rows); }
+            if has_picked && all[i].can_select {
+                let (from, end) = self.picked.part(&self.frame, n);
+                let to = min(end, all[i].name.len());
+                if to > from { krait_win_item_marks(if self.picked.is_back() { to } else { from }, if self.picked.is_back() { from } else { to }); }
+            }
         }
-        krait_win_items_end(min(self.edit.anchor, self.edit.caret), max(self.edit.anchor, self.edit.caret));
+        krait_win_items_end(self.edit.anchor, self.edit.caret);
     }
 
     /// Does what one of these wants of an element, if that is still there.
@@ -969,6 +1048,7 @@ impl<S, M> App<S, M> {
             self.open_menu_of(n, false, (e[0] + e[2]) / 2, (e[1] + e[3]) / 2);
             return;
         }
+        if what == 6 && self.frame.kind[n] == std::ui::TEXT { self.pick_words(n, krait_win_event_x(), krait_win_event_y()); return; }
         if self.control(n) != n { return; }
         match what {
             1 => self.activate(n),
@@ -989,6 +1069,103 @@ impl<S, M> App<S, M> {
                 }
             }
         }
+    }
+
+    /// Selects from one byte to another in a text that nobody types in, or nothing any more.
+    fn pick_words(&mut self, n: i64, from: i64, to: i64) {
+        if !std::ui::select::can_select(&self.frame, n) { return; }
+        if self.is_typing() { self.focus(-1, false); }
+        self.picked.learn(&self.frame);
+        let r = self.picked.rank[n];
+        if r < 0 || from == to { self.forget_picked(); return; }
+        self.marks = 1;
+        self.pick(r, from, false);
+        self.pick(r, to, true);
+        self.marks = 0;
+        self.is_dirty = true;
+        self.offer();
+    }
+
+    /// Answers a question about places in the text of `n`: which bytes the line has that one is in, and which line that is (1), or the line with
+    /// a number (4), what is around the letters between two bytes (2), and the byte whose letter is at a place in the window (3). The other
+    /// thread waits for it, and only this one knows where letters are.
+    fn tell_where(&mut self, n: i64, id: i64, what: i64) {
+        let a = krait_win_event_x();
+        let b = krait_win_event_y();
+        if n < 0 || n >= self.frame.kind.len() || self.frame.id_of(n) != id || !self.frame.is_shown(n) || self.frame.kind[n] != std::ui::TEXT && !std::ui::is_typed_in(self.frame.kind[n]) { krait_win_where(false, 0, 0, 0, 0); return; }
+        self.set_font(n);
+        if what == 1 || what == 4 {
+            let p = if what == 1 { self.piece(n, a) } else { self.piece_of_line(n, a) };
+            let mut line = a - p.lines;
+            if what == 1 { let x = krait_win_place_in(p.text, a - p.start, p.room, false); line = krait_win_place_line(); }
+            let from = start_of_line(&p, line);
+            if what == 4 { let x = krait_win_place_in(p.text, from, p.room, false); if krait_win_place_line() != line { krait_win_where(false, 0, 0, 0, 0); return; } }
+            let next = start_of_line(&p, line + 1);
+            // The last line of a paragraph has the sign in it that ends that.
+            krait_win_where(true, p.start + from, if next > from { p.start + next } else { p.start + p.text.len() + p.after }, p.lines + line, 0);
+            return;
+        }
+        if what == 3 {
+            let (x, y) = std::ui::space::back(&self.frame, n, a, b);
+            let byte = self.letter_at(n, x, y);
+            krait_win_where(byte >= 0, byte, 0, 0, 0);
+            return;
+        }
+        let first = self.piece(n, min(a, b));
+        let last = self.piece(n, max(a, b));
+        let mut e = first.around(min(a, b) - first.start, min(max(a, b) - first.start, first.text.len()));
+        if last.start > first.start {
+            let o = last.around(0, max(a, b) - last.start);
+            e = [first.x, e[1], first.x + first.room, o[3]];
+        }
+        let s = std::ui::space::upto(&self.frame, n);
+        if !s.is_same { e = std::ui::space::moved(&s, &e); }
+        krait_win_where(true, e[0], e[1], e[2] - e[0], e[3] - e[1]);
+    }
+
+    /// The part of the text of `n` with this byte that is broken into lines by itself, and how it is drawn: a paragraph of a `textarea`,
+    /// or else all.
+    fn piece(&self, n: i64, byte: i64) -> Piece {
+        let (x, y, w, h) = self.content(n);
+        let f = self.frame.font_of[n];
+        let high = self.frame.fonts[f].line_height();
+        if self.frame.kind[n] == std::ui::AREA {
+            let i = self.frame.paper_of(n);
+            let p = self.frame.papers[i].at(max(byte, 0));
+            let start = self.frame.papers[i].starts[p];
+            let end = self.frame.papers[i].end(p);
+            let row = self.frame.papers[i].rows[p];
+            return Piece { text: str_from(self.frame.papers[i].text.slice(start, end)), start: start, after: if p + 1 < self.frame.papers[i].count() { 1 } else { 0 }, lines: row, x: x, y: y - self.frame.top[n] + row * high, room: self.frame.papers[i].room, high: high, align: 1, most: 0, has_ellipsis: false };
+        }
+        if self.frame.kind[n] == std::ui::INPUT {
+            let left = if self.frame.focused == n { x - self.edit.shift } else { x };
+            return Piece { text: self.frame.text[n].clone(), start: 0, after: 0, lines: 0, x: left, y: y + (h - high) / 2, room: w + 1000000 * PIXEL, high: high, align: 1, most: 1, has_ellipsis: false };
+        }
+        Piece { text: std::ui::select::shown(&self.frame, n), start: 0, after: 0, lines: 0, x: x, y: y, room: w, high: high, align: self.frame.fonts[f].align, most: self.frame.boxes.styles[self.frame.boxes.style[n + 1]].most_lines, has_ellipsis: self.frame.looks[self.frame.shown[n]].has_ellipsis }
+    }
+
+    fn piece_of_line(&self, n: i64, line: i64) -> Piece {
+        if self.frame.kind[n] != std::ui::AREA { return self.piece(n, 0); }
+        let i = self.frame.paper_of(n);
+        self.piece(n, self.frame.papers[i].starts[self.frame.papers[i].of_row(max(line, 0))])
+    }
+
+    /// The byte where the letter begins that is at a place, or -1.
+    fn letter_at(&self, n: i64, x: i64, y: i64) -> i64 {
+        let e = self.frame.edges(n);
+        if x < e[0] || x >= e[2] || y < e[1] || y >= e[3] { return -1; }
+        let whole = self.piece(n, 0);
+        let p = self.piece_of_line(n, (y - whole.y) / max(whole.high, 1));
+        if y < p.y { return -1; }
+        let at = krait_win_byte_under(p.text, (y - p.y) / max(p.high, 1), x - p.x, p.room, p.align, p.most, p.has_ellipsis);
+        // That is the nearest place for a caret, so the letter is on one of its sides.
+        for byte in [at, krait_win_step(p.text, at, -1, false)] {
+            let end = krait_win_step(p.text, byte, 1, false);
+            if end <= byte { continue; }
+            let (is_there, o) = p.letters(byte, end);
+            if is_there && x >= o[0] && x < o[2] && y >= o[1] && y < o[3] { return p.start + byte; }
+        }
+        -1
     }
 
     // The text that has the focus.
@@ -1304,19 +1481,36 @@ impl<S, M> App<S, M> {
         let i = if l == self.frame.look_of[n] { -1 } else { std::ui::moving::mover_of(&self.frame, n) };
         let color = self.frame.fonts[self.frame.font_of[n]].color;
         let paints = if i < 0 { tint } else { (color, self.frame.movers[i].color) };
-        // An element whose parts lie on each other is faded as one, and so is one with filters.
-        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.kind[n] == std::ui::TEXT || self.frame.kind[n] == std::ui::SELECT || std::ui::is_typed_in(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
+        // An element whose parts lie on each other is faded as one, and so is one with filters, one that is mixed with what is behind it, and
+        // one that something in it is mixed with.
+        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || self.frame.has_blends && (self.frame.looks[l].blend > 0 || std::ui::space::is_context(&self.frame, n) && std::ui::space::has_blend_in(&self.frame, n)) || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.looks[l].background_blend.len() > 0 || self.frame.kind[n] == std::ui::TEXT || self.frame.kind[n] == std::ui::SELECT || std::ui::is_typed_in(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
         let is_seen = !self.frame.fonts[self.frame.font_of[n]].is_invisible;
+        let has_space = self.frame.has_moves && self.frame.boxes.first[b] >= 0 && std::ui::space::is_deep(&self.frame, n);
+        // One that is in such a space itself has its planes there too.
+        let begins = has_space && !std::ui::space::is_in_space(&self.frame, n);
+        if begins { krait_win_space(1); }
+        if has_space { krait_win_space(if is_turned { 2 } else { 3 }); }
         if is_seen && (self.frame.looks[l].backdrop.len() > 0 || self.frame.looks[l].refraction > 0) { self.paint_glass(n, x, y, faded * opacity, &own); }
-        if self.frame.has_moves && std::ui::space::is_deep(&self.frame, n) && self.frame.boxes.first[b] >= 0 {
+        if has_space {
             let inside = std::ui::space::then(&own, &std::ui::space::depth_in(&self.frame, n, x, y));
-            for c in std::ui::space::by_depth(&self.frame, n, x, y, &own, &inside) {
-                if c >= 0 { self.paint(c - 1, x - self.frame.left[n], y - self.frame.top[n], -FAR, FAR, faded, &inside, paints); continue; }
-                if is_turned { self.start_layer(n, x, y, &own, faded); }
-                krait_win_fade(if is_turned { 1.0 } else { faded });
-                self.paint_own(n, x, y, is_seen, paints);
-                if is_turned { krait_win_layer_end(); }
+            if is_turned { self.start_layer(n, x, y, &own, faded); }
+            krait_win_fade(if is_turned { 1.0 } else { faded });
+            self.paint_own(n, x, y, is_seen, paints);
+            if is_seen { paint_outline(&self.frame.looks[l], x, y, w, h); }
+            if is_turned { krait_win_layer_end(); }
+            let mut level = std::ui::space::next_level(&self.frame, n, -std::ui::space::NO_LEVEL);
+            while level < std::ui::space::NO_LEVEL {
+                let mut c = self.frame.boxes.first[b];
+                while c >= 0 {
+                    if std::ui::space::level_of(&self.frame, c) == level {
+                        krait_win_space(if std::ui::space::is_flat_in(&self.frame, c - 1, x - self.frame.left[n], y - self.frame.top[n], &inside) { 3 } else { 2 });
+                        self.paint(c - 1, x - self.frame.left[n], y - self.frame.top[n], -FAR, FAR, faded, &inside, paints);
+                    }
+                    c = self.frame.boxes.next[c];
+                }
+                level = std::ui::space::next_level(&self.frame, n, level);
             }
+            if begins { krait_win_space(0); }
             return;
         }
         let shown = if is_group { 1.0 } else { faded * opacity };
@@ -1365,6 +1559,7 @@ impl<S, M> App<S, M> {
             // While it moves, letters are not drawn anew for each size.
             if self.frame.is_moving { scale = if scale > 1.05 { 2.0 } else { 1.0 }; }
         }
+        if self.frame.looks[l].blend > 0 { krait_win_blend(self.frame.looks[l].blend); }
         krait_win_layer(opacity, scale);
     }
 
@@ -1596,38 +1791,77 @@ fn paint_box(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
     // The first shadow is above the others.
     for i in 0..l.shadows.len() { paint_shadow(&l.shadows[l.shadows.len() - 1 - i], false, x, y, w, h); }
     let has_border = z.border_before[0] + z.border_before[1] + z.border_after[0] + z.border_after[1] > 0;
-    if has_border {
-        krait_win_border(0, z.border_before[1], l.border_color[1]);
-        krait_win_border(1, z.border_after[0], l.border_color[2]);
-        krait_win_border(2, z.border_after[1], l.border_color[3]);
-        krait_win_border(3, z.border_before[0], l.border_color[0]);
+    // The last gradient is below the others, with the color behind it, and the first one has the border.
+    let count = l.gradients.len();
+    if count > 0 && l.background_blend.len() > 0 {
+        paint_blended(l, z, x, y, w, h);
+        if has_border { say_border(z, l.border_color.clone()); krait_win_fill(x, y, w, h, 0, 0.0); }
+        paint_insets(l, z, x, y, w, h);
+        return;
     }
-    let count = l.stops.len();
     for i in 0..count {
-        let place = l.stops[i].place;
-        krait_win_stop(l.stops[i].color, if place >= 0 { place as f64 / 100000000.0 } else if count < 2 { 0.0 } else { i as f64 / (count - 1) as f64 });
+        let last = i == count - 1;
+        if has_border { say_border(z, if last { l.border_color.clone() } else { [0; 4] }); }
+        say_gradient(&l.gradients[count - 1 - i], w - z.border_before[0] - z.border_after[0], h - z.border_before[1] - z.border_after[1]);
+        krait_win_fill(x, y, w, h, if i == 0 { l.background } else { 0 }, l.gradients[count - 1 - i].angle as f64 / 64.0);
     }
-    if count > 0 && l.gradient_kind == 1 { say_radial(l, w, h); }
-    if has_border || count > 0 || l.background % 256 > 0 { krait_win_fill(x, y, w, h, l.background, l.angle as f64 / 64.0); }
+    if count == 0 && (has_border || l.background % 256 > 0) {
+        if has_border { say_border(z, l.border_color.clone()); }
+        krait_win_fill(x, y, w, h, l.background, 0.0);
+    }
+    paint_insets(l, z, x, y, w, h);
+}
+
+fn paint_insets(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
     for i in 0..l.shadows.len() { paint_shadow(&l.shadows[l.shadows.len() - 1 - i], true, x + z.border_before[0], y + z.border_before[1], w - z.border_before[0] - z.border_after[0], h - z.border_before[1] - z.border_after[1]); }
+}
+
+/// The background as a picture of its own, in which each gradient is one that is mixed with those below it.
+fn paint_blended(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
+    let count = l.gradients.len();
+    krait_win_layer(1.0, 1.0);
+    if l.background % 256 > 0 { krait_win_fill(x, y, w, h, l.background, 0.0); }
+    for i in 0..count {
+        let k = count - 1 - i;
+        krait_win_blend(l.background_blend[k % l.background_blend.len()]);
+        krait_win_layer(1.0, 1.0);
+        say_border(z, [0; 4]);
+        say_gradient(&l.gradients[k], w - z.border_before[0] - z.border_after[0], h - z.border_before[1] - z.border_after[1]);
+        krait_win_fill(x, y, w, h, 0, l.gradients[k].angle as f64 / 64.0);
+        krait_win_layer_end();
+    }
+    krait_win_layer_end();
 }
 
 fn say_filter(f: &Filter) { krait_win_filter(f.kind, f.amount, f.x, f.y, f.color); }
 
-/// Where the middle of a radial gradient is in its box, and how far it goes, by the rules of CSS.
-fn say_radial(l: &Look, w: i64, h: i64) {
-    let x = std::ui::layout::given(&l.gradient_at[0], w);
-    let y = std::ui::layout::given(&l.gradient_at[1], h);
-    let mut wide = std::ui::layout::given(&l.gradient_size[0], w);
-    let mut high = std::ui::layout::given(&l.gradient_size[1], h);
-    if l.gradient_size[0].kind == std::ui::layout::AUTO {
-        let is_far = l.gradient_extent == std::ui::style::FARTHEST_CORNER || l.gradient_extent == std::ui::style::FARTHEST_SIDE;
-        let has_corner = l.gradient_extent == std::ui::style::FARTHEST_CORNER || l.gradient_extent == std::ui::style::CLOSEST_CORNER;
+fn say_border(z: &Style, colors: [i64; 4]) {
+    krait_win_border(0, z.border_before[1], colors[1]);
+    krait_win_border(1, z.border_after[0], colors[2]);
+    krait_win_border(2, z.border_after[1], colors[3]);
+    krait_win_border(3, z.border_before[0], colors[0]);
+}
+
+/// The colors of the next box, and what `draw.c` cannot know: where the middle of a gradient is within the border,
+/// and how far a radial one goes, by the rules of CSS.
+fn say_gradient(g: &Gradient, w: i64, h: i64) {
+    for i in 0..g.stops.len() {
+        let is_free = g.stops[i].at.kind == std::ui::layout::AUTO;
+        krait_win_stop(g.stops[i].color, g.stops[i].at.part as f64 / 100000000.0, g.stops[i].at.px, if g.stops[i].is_hint { 2 } else if is_free { 0 } else { 1 });
+        if g.stops[i].light[0] > 0 { krait_win_stop_light(g.stops[i].light[0], g.stops[i].light[1], g.stops[i].light[2]); }
+    }
+    let x = std::ui::layout::given(&g.at[0], w);
+    let y = std::ui::layout::given(&g.at[1], h);
+    let mut wide = std::ui::layout::given(&g.size[0], w);
+    let mut high = std::ui::layout::given(&g.size[1], h);
+    if g.kind == std::ui::style::RADIAL && g.size[0].kind == std::ui::layout::AUTO {
+        let is_far = g.extent == std::ui::style::FARTHEST_CORNER || g.extent == std::ui::style::FARTHEST_SIDE;
+        let has_corner = g.extent == std::ui::style::FARTHEST_CORNER || g.extent == std::ui::style::CLOSEST_CORNER;
         wide = if is_far { max(abs(x), abs(w - x)) } else { min(abs(x), abs(w - x)) };
         high = if is_far { max(abs(y), abs(h - y)) } else { min(abs(y), abs(h - y)) };
         let a = wide as f64;
         let b = high as f64;
-        if l.gradient_is_circle {
+        if g.how / std::ui::style::CIRCLE % 2 == 1 {
             wide = if has_corner { sqrt(a * a + b * b) as i64 } else if is_far { max(wide, high) } else { min(wide, high) };
             high = wide;
         } else if has_corner {
@@ -1635,7 +1869,7 @@ fn say_radial(l: &Look, w: i64, h: i64) {
             high = (b * 1.4142135623730951) as i64;
         }
     }
-    krait_win_radial(x, y, max(wide, 1), max(high, 1));
+    krait_win_gradient(g.kind + g.how * 4, x, y, max(wide, 1), max(high, 1));
 }
 
 fn paint_shadow(s: &Shadow, is_inside: bool, x: i64, y: i64, w: i64, h: i64) {

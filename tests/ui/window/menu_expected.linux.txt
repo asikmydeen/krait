@@ -1,0 +1,68 @@
+File
+  New 8+6e
+  Close
+  Close last (disabled) 9+77
+Edit
+  Find 0+f706
+Go
+  Up 4+f700
+Help
+  Copy the version
+opens
+  Tiny (disabled)
+  Medium (checked)
+  Very very large
+size Very very large
+opens
+  Tiny (disabled)
+  Medium
+  Very very large (checked)
+pick: disabled
+opens
+  Tiny (disabled)
+  Medium
+  Very very large (checked)
+opens
+  violet (checked)
+menu: disabled
+new
+new
+close 2.txt
+new
+close 2.txt
+shifted
+key k
+key k
+opens
+  Delete
+  ---
+  New
+delete 1.txt
+new
+File
+  New 8+6e
+  Close
+    1.txt
+  Close last 9+77
+Edit
+  Find 0+f706
+Go
+  Up 4+f700
+Help
+  Copy the version
+delete 1.txt
+new
+shifted
+shifted
+shifted
+name ab
+shifted
+shifted
+new
+shifted
+opens
+  Tiny (disabled)
+  Medium
+  Very very large (checked)
+size Medium
+closed

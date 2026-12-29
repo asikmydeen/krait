@@ -20,46 +20,66 @@ struct Item {
     is_disabled: bool,
     has_focus: bool,
     has_menu: bool,
+    /// Which row of the `list` around it this is in, from 1 on, and how many that has in all. Else both are 0.
+    row: i64,
+    rows: i64,
+    /// Whether `name` is the text itself as it is shown, so that places in it can be asked for, and whether that can be selected.
+    has_words: bool,
+    can_select: bool,
 }
 
 fn items<M>(f: &Frame<M>) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
     let m = f.modal();
-    if m >= 0 { find(f, m, -1, &mut out); } else { for n in f.roots() { find(f, n, -1, &mut out); } }
+    if m >= 0 { find(f, m, -1, 0, 0, false, &mut out); } else { find_all(f, &f.roots(), -1, 0, 0, &mut out); }
     out
 }
 
-fn find<M>(f: &Frame<M>, n: i64, around: i64, out: &mut Vec<Item>) {
+/// What is in `all`, which are next to each other, in this row of a `list`.
+fn find_all<M>(f: &Frame<M>, all: &Vec<i64>, around: i64, row: i64, rows: i64, out: &mut Vec<Item>) {
+    let mut named: Vec<i64> = Vec::new();
+    for n in all { if has_name(f, n) && f.is_shown(n) { named.push(n); } }
+    for i in 0..all.len() {
+        let n = all[i];
+        // A text next to a checkbox, a `select` or an input that has it as its name would be read twice.
+        if f.kind[n] == std::ui::TEXT && is_said(f, &named, f.text[n]) { continue; }
+        if f.kind[n] != std::ui::DIALOG { find(f, n, around, row, rows, f.kind[n] == std::ui::TEXT && std::ui::select::is_name(f, all, i), out); }
+    }
+}
+
+fn find<M>(f: &Frame<M>, n: i64, around: i64, row: i64, rows: i64, is_name: bool, out: &mut Vec<Item>) {
     if !f.is_shown(n) { return; }
     let kind = f.kind[n];
+    let has_words = kind == std::ui::TEXT && f.label[n] == "";
     let is_control = std::ui::is_control(kind);
     let scrolls = !is_control && f.can_scroll(n);
-    let name = if kind == std::ui::BUTTON { std::ui::test::name_of(f, n) } else if kind == std::ui::TEXT && f.label[n] == "" { f.text[n].clone() } else { f.label[n].clone() };
+    let name = if kind == std::ui::BUTTON { std::ui::test::name_of(f, n) } else if has_words { std::ui::select::shown(f, n) } else { f.label[n].clone() };
     let mut inner = around;
+    let mut inner_row = row;
+    let mut inner_rows = rows;
     // With `visibility: hidden` it is not there, but what is in it may be.
     if (is_control || scrolls || name.trim() != "") && !f.fonts[f.font_of[n]].is_invisible {
         inner = out.len();
+        inner_row = 0;
+        inner_rows = 0;
         out.push(Item {
             node: n, id: f.id_of(n), around: around, kind: if is_control || kind == std::ui::ROLL || kind == std::ui::TEXT { kind } else if scrolls { std::ui::SCROLL } else if kind == std::ui::ICON || kind == std::ui::IMAGE { std::ui::IMAGE } else { std::ui::COLUMN }, name: name,
             value: if std::ui::is_typed_in(kind) || kind == std::ui::SELECT { f.text[n].clone() } else { str_from("") }, placeholder: f.placeholder[n].clone(),
             is_checked: f.is_checked[n], is_disabled: f.is_disabled[n], has_focus: f.focused == n, has_menu: f.has_menus && std::ui::menu::context(f, n).len() > 0,
+            row: row, rows: rows, has_words: has_words, can_select: has_words && std::ui::select::allows(f, n) && (!is_name || f.fonts[f.font_of[n]].select != std::ui::select::AUTO),
         });
     }
     // What is in a button is its name.
     if is_control { return; }
-    let all = f.inside(n);
-    for i in 0..all.len() {
-        // A text next to a checkbox, a `select` or an input that has it as its name would be read twice.
-        if f.kind[all[i]] == std::ui::TEXT && is_said(f, &all, f.text[all[i]]) { continue; }
-        if f.kind[all[i]] != std::ui::DIALOG { find(f, all[i], inner, out); }
-    }
+    if kind != std::ui::ROLL { find_all(f, &f.inside(n), inner, inner_row, inner_rows, out); return; }
+    if f.first[n] < 0 { return; }
+    for i in 0..f.row_count(n) { find_all(f, &f.row_at(n, i), inner, f.row_from[n] + i + 1, f.total[n], out); }
 }
 
-fn is_said<M>(f: &Frame<M>, all: &Vec<i64>, name: str) -> bool {
-    for i in 0..all.len() {
-        let kind = f.kind[all[i]];
-        if (kind == std::ui::CHECKBOX || kind == std::ui::SELECT || std::ui::is_typed_in(kind)) && f.label[all[i]] == name && f.is_shown(all[i]) { return true; }
-    }
+fn has_name<M>(f: &Frame<M>, n: i64) -> bool { let kind = f.kind[n]; kind == std::ui::CHECKBOX || kind == std::ui::SELECT || std::ui::is_typed_in(kind) }
+
+fn is_said<M>(f: &Frame<M>, named: &Vec<i64>, name: str) -> bool {
+    for n in named { if f.label[n] == name { return true; } }
     false
 }
 

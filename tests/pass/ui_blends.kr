@@ -1,0 +1,28 @@
+// `mix-blend-mode`, `isolation` and `background-blend-mode`: what they say, that `@keyframes` change them in the middle,
+// and which elements what is in them is mixed with.
+mod std;
+use std::ui::Ui;
+
+fn view(m: &bool) -> Ui<i64> {
+    ui {
+        column(width = 400) {
+            text("mixed", mix_blend_mode = "color-dodge", background = "red")
+            text("alone", isolation = "isolate", mix_blend_mode = if m { "plus-lighter" } else { "normal" })
+            text("layers", background_image = "linear-gradient(red, blue), linear-gradient(lime, gold)", background_blend_mode = "screen, normal")
+            text("plain", background_blend_mode = "normal, normal")
+            column(label = "around") { column(label = "between") { text("low", mix_blend_mode = "multiply") } }
+            column(label = "closed", opacity = 0.5) { column(label = "inner", z_index = 1) { text("deep", mix_blend_mode = "multiply") } }
+            column(label = "ordered", isolation = "isolate") { text("top", position = "relative", mix_blend_mode = "hue") text("plain one") }
+        }
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(true, |m: &mut bool, x: i64| { m = !m; }, view);
+    for name in ["mixed", "alone", "layers", "plain"] { println(format("{}:", [str_from(name)]), w.look(name)); }
+    println("blends", w.frame.has_blends);
+    for name in ["around", "between", "closed", "inner", "ordered"] {
+        let n = w.find(name);
+        println(name, std::ui::space::is_context(&w.frame, n), std::ui::space::has_blend_in(&w.frame, n));
+    }
+}

@@ -9,6 +9,8 @@
 #define st_mtim st_mtimespec
 #endif
 
+#include "film.c"
+
 static const kw_v4 kw_nothing = { 0, 0, 0, 0 };
 static const kw_m4 kw_identity = { { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } } };
 static float* kw_each(kw_v4* v) { return (float*)v; }
@@ -44,18 +46,27 @@ static int kw_frame_w, kw_frame_h;
 /* A frame is a tree of layers. What needs to be a picture of its own, to be turned, faded or
    filtered as a whole, is drawn into a texture, and then put into the layer around it. */
 enum { OP_DRAW, OP_LAYER, OP_GLASS };
-typedef struct { int kind; size_t at, count; } kw_op;                    /* shapes, a layer, or a glass */
+typedef struct { int kind; size_t at, count, cut; } kw_op;               /* shapes, a layer, or a glass. `cut` is 0, or one of `kw_cuts` counted from 1 */
 typedef struct { kw_op* all; size_t count, room; } kw_ops;
+/* Of a plane in 3D that others go through: only what is on one side of each line `x` `y` `z` is there. With a `w` of 1 that is where
+   `x` times the one place plus `y` times the other plus `z` is more than 0. With -1 it is the other side, which is drawn before that. */
+typedef struct { kw_v4 lines[MOST_CUTS]; int count; } kw_cut_of;
+static kw_cut_of* kw_cuts;
+static size_t kw_cut_count, kw_cut_room;
 typedef struct {
     kw_ops ops;
+    size_t mark;                                                        /* shapes do not join those before this operation */
+    int uses;                                                           /* how often it is put down: a cut one in two parts */
     int around;
     double px;                                                          /* pixels for a point in there */
     float opacity;
+    int blend;                                                          /* how it is mixed with what is behind it: `mix-blend-mode` */
     bool is_moved;                                                      /* whether `matrix` is something */
     kw_m4 matrix;                                                       /* from its pixels to those around */
     kw_filter filters[MOST_FILTERS];
     int filter_count;
     kw_v4 clip, clip_radius, box;                                       /* of what is around, and what is drawn: two corners */
+    kw_v4 drawn;                                                        /* the same without the clear pixel around it */
     size_t clip_count;
     float around_opacity;
     int texture;
@@ -73,9 +84,9 @@ static size_t kw_pane_count, kw_pane_room;
 static void kw_do(int kind, size_t at) {
     kw_ops* o = &kw_layers[kw_in].ops;
     kw_op* last = o->count ? &o->all[o->count - 1] : NULL;
-    if (kind == OP_DRAW && last && last->kind == OP_DRAW && last->at + last->count == at) { last->count++; return; }
+    if (kind == OP_DRAW && last && last->kind == OP_DRAW && last->at + last->count == at && o->count > kw_layers[kw_in].mark) { last->count++; return; }
     o->all = kw_grown(o->all, o->count, &o->room, sizeof *o->all);
-    o->all[o->count++] = (kw_op){ kind, at, 1 };
+    o->all[o->count++] = (kw_op){ kind, at, 1, 0 };
 }
 static int kw_new_layer(void) {
     kw_layers = kw_grown(kw_layers, kw_layer_count, &kw_layer_room, sizeof *kw_layers);
@@ -125,37 +136,184 @@ static int64_t kw_side_color[4], kw_side_width[4];
 void kw_border(int64_t i, int64_t width, int64_t color) { kw_side_width[i] = width; kw_side_color[i] = color; }
 
 static kw_stop_of* kw_stops;
-static size_t kw_stop_count, kw_stop_room, kw_stop_start;      /* all of the frame, and where those for the next box begin */
-static bool kw_is_radial;
-static kw_v4 kw_radial_size;
-void kw_stop(int64_t color, double place) {
-    kw_stops = kw_grown(kw_stops, kw_stop_count, &kw_stop_room, sizeof *kw_stops);
-    kw_stops[kw_stop_count++] = (kw_stop_of){ kw_rgba(color), { (float)place, 0, 0, 0 } };
+static size_t kw_stop_count, kw_stop_room;      /* all of the frame */
+/* Those of the next box as they were said. Where they are is known with the box. */
+enum { STOP_FREE, STOP_AT, STOP_HINT };
+typedef struct { int64_t color, px; double part; int how; bool has_light; kw_v4 light; } kw_said_stop;
+static kw_said_stop* kw_said;
+static size_t kw_said_count, kw_said_room;
+static int64_t kw_gradient_how;                 /* the kind of a `Gradient` in std/ui/style.kr, and 4 times its `how` */
+static kw_v4 kw_gradient_at;
+void kw_stop(int64_t color, double part, int64_t px, int64_t how) {
+    kw_said = kw_grown(kw_said, kw_said_count, &kw_said_room, sizeof *kw_said);
+    kw_said[kw_said_count++] = (kw_said_stop){ .color = color, .px = px, .part = part, .how = (int)how };
 }
-/* These stops go from `x`, `y` in the box to all sides, until `wide` and `high`. */
-void kw_radial(int64_t x, int64_t y, int64_t wide, int64_t high) { kw_is_radial = true; kw_radial_size = (kw_v4){ kw_len(x), kw_len(y), kw_len(wide), kw_len(high) }; }
+/* The last one was said as light, in OKLab times 1,000,000: no screen may have it. */
+void kw_stop_light(int64_t l, int64_t a, int64_t b) {
+    kw_said[kw_said_count - 1].has_light = true;
+    kw_said[kw_said_count - 1].light = (kw_v4){ (float)l / 1e6f, (float)a / 1e6f, (float)b / 1e6f, 0 };
+}
+/* What the next box has these stops for: `x`, `y` is the middle within its border, and `wide` and `high` are where a radial one is at 1. */
+void kw_gradient(int64_t how, int64_t x, int64_t y, int64_t wide, int64_t high) { kw_gradient_how = how; kw_gradient_at = (kw_v4){ kw_len(x), kw_len(y), kw_len(wide), kw_len(high) }; }
+
+enum { IN_SCREEN, IN_LAB, IN_LCH, IN_HSL };
+static float kw_light(float c) { return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f); }
+static float kw_curve(float c) { float x = fabsf(c); return copysignf(x <= 0.0031308f ? 12.92f * x : 1.055f * powf(x, 1 / 2.4f) - 0.055f, c); }
+/* A color as the shaders mix it. A hue is in degrees and apart, or NAN for a gray, which has none. */
+static kw_v4 kw_in_space(const kw_said_stop* s, int space, float* hue) {
+    kw_v4 c = kw_rgba(s->color);
+    *hue = 0;
+    if (s->has_light && (space == IN_SCREEN || space == IN_HSL)) {
+        /* Less than 0 or more than 1 where no screen has it. */
+        float l = s->light.x + 0.3963377774f * s->light.y + 0.2158037573f * s->light.z, m = s->light.x - 0.1055613458f * s->light.y - 0.0638541728f * s->light.z, n = s->light.x - 0.0894841775f * s->light.y - 1.2914855480f * s->light.z;
+        l = l * l * l; m = m * m * m; n = n * n * n;
+        c.x = kw_curve(4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * n);
+        c.y = kw_curve(-1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * n);
+        c.z = kw_curve(-0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * n);
+    }
+    if (space == IN_SCREEN) return c;
+    if (space == IN_HSL) {
+        float most = fmaxf(c.x, fmaxf(c.y, c.z)), least = fminf(c.x, fminf(c.y, c.z)), d = most - least, l = (most + least) / 2;
+        if (d <= 0) { *hue = NAN; return (kw_v4){ 0, l, 0, c.w }; }
+        *hue = 60 * (most == c.x ? (c.y - c.z) / d + (c.y < c.z ? 6 : 0) : most == c.y ? (c.z - c.x) / d + 2 : (c.x - c.y) / d + 4);
+        return (kw_v4){ d / (1 - fabsf(2 * l - 1)), l, 0, c.w };
+    }
+    kw_v4 out = s->light;
+    if (!s->has_light) {
+        float r = kw_light(c.x), g = kw_light(c.y), b = kw_light(c.z);
+        float l = cbrtf(0.4122214708f * r + 0.5363325363f * g + 0.0514459929f * b), m = cbrtf(0.2119034982f * r + 0.6806995451f * g + 0.1073969566f * b), n = cbrtf(0.0883024619f * r + 0.2817188376f * g + 0.6299787005f * b);
+        out = (kw_v4){ 0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * n, 1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * n, 0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * n, 0 };
+    }
+    out.w = c.w;
+    if (space == IN_LAB) return out;
+    float chroma = hypotf(out.y, out.z);
+    *hue = chroma < 1e-4f ? NAN : atan2f(out.z, out.y) * (float)(180 / M_PI);
+    return (kw_v4){ out.x, chroma, 0, c.w };
+}
+/* The hue `to`, or that plus or minus a whole turn, so that the way there from `from` is the one that `way` says. */
+static float kw_hue_after(float from, float to, int way) {
+    float d = fmodf(to - from, 360);
+    if (d < 0) d += 360;
+    if (way == 0 ? d > 180 : way == 1 ? d > 0 && d < 180 : way == 3 && d > 0) d -= 360;
+    if (way == 1 && d == 0) d = 360;
+    return from + d;
+}
+static void kw_put_stop(kw_v4 color, float place, float hue) {
+    kw_stops = kw_grown(kw_stops, kw_stop_count, &kw_stop_room, sizeof *kw_stops);
+    kw_stops[kw_stop_count++] = (kw_stop_of){ color, { place, isnan(hue) ? 0 : hue, 0, 0 } };
+}
+/* Color `t` of the way from `a` to `b`, with what can be seen of each. */
+static kw_v4 kw_mixed_color(kw_v4 a, kw_v4 b, float t) {
+    float x = a.w * (1 - t), y = b.w * t, w = x + y, k = w > 0 ? 1 / w : 0;
+    return (kw_v4){ (a.x * x + b.x * y) * k, (a.y * x + b.y * y) * k, (a.z * x + b.z * y) * k, w };
+}
+/* A hint between two stops makes nine, as in Chrome: many where the color changes fast. */
+static void kw_put_hint(const kw_stop_of* from, float hint, kw_v4 color, float place, float hue) {
+    kw_stop_of a = *from;
+    float left = hint - a.place.x, right = place - hint, whole = place - a.place.x;
+    if (whole <= 0 || fabsf(left - right) < whole * 1e-5f) return;
+    if (left <= 0 || right <= 0) { if (left <= 0) kw_put_stop(color, hint, hue); else kw_put_stop(a.color, hint, a.place.y); return; }
+    float power = logf(0.5f) / logf(left / whole), at[9];
+    if (left > right) {
+        for (int i = 0; i < 7; i++) at[i] = a.place.x + left * (float)(7 + i) / 13;
+        at[7] = hint + right / 3;
+        at[8] = hint + right * 2 / 3;
+    } else {
+        at[0] = a.place.x + left / 3;
+        at[1] = a.place.x + left * 2 / 3;
+        for (int i = 0; i < 7; i++) at[i + 2] = hint + right * (float)i / 13;
+    }
+    for (int i = 0; i < 9; i++) {
+        float t = powf((at[i] - a.place.x) / whole, power);
+        kw_put_stop(kw_mixed_color(a.color, color, t), at[i], a.place.y + (hue - a.place.y) * t);
+    }
+}
+/* Gives each stop that was said its place, by the rules of CSS, and puts it with those of the frame. `length` is how many pixels are 1. */
+static void kw_lay_stops(float length, bool repeats, int space, int way) {
+    size_t n = kw_said_count, first = kw_stop_count;
+    kw_said_stop* all = kw_said;
+    double most = -INFINITY;
+    if (all[n - 1].how == STOP_FREE && n > 1) { all[n - 1].how = STOP_AT; all[n - 1].part = 1; }
+    if (all[0].how == STOP_FREE) { all[0].how = STOP_AT; all[0].part = 0; }
+    for (size_t i = 0; i < n; i++) {
+        if (all[i].how == STOP_FREE) continue;
+        double at = all[i].part;
+        if (all[i].px) at += (double)all[i].px / 64 * kw_px / fmaxf(length, 1e-4f);
+        all[i].part = most = fmax(most, at);
+    }
+    for (size_t i = 1; i < n; i++) {
+        if (all[i].how != STOP_FREE) continue;
+        size_t next = i;
+        while (all[next].how == STOP_FREE) next++;
+        double from = all[i - 1].part, step = (all[next].part - from) / (double)(next - i + 1);
+        for (size_t k = i; k < next; k++) { all[k].part = from + step * (double)(k - i + 1); all[k].how = STOP_AT; }
+    }
+    const kw_said_stop* hint = NULL;
+    float was = NAN;
+    for (size_t i = 0; i < n; i++) {
+        if (all[i].how == STOP_HINT) { hint = &all[i]; continue; }
+        float hue, place = (float)all[i].part;
+        kw_v4 c = kw_in_space(&all[i], space, &hue);
+        if (space >= IN_LCH) {
+            /* A gray has the hue of the color on either side. */
+            bool is_gray = isnan(hue);
+            hue = is_gray ? was : isnan(was) ? hue : kw_hue_after(was, hue, way);
+            if (!is_gray && isnan(was) && kw_stop_count > first) for (size_t k = first; k < kw_stop_count; k++) kw_stops[k].place.y = hue;
+            if (is_gray && i + 1 < n && i > 0 && !isnan(was)) {
+                if (hint) kw_put_hint(&kw_stops[kw_stop_count - 1], (float)hint->part, c, place, hue);
+                hint = NULL;
+                kw_put_stop(c, place, hue);
+                size_t next = i + 1 + (all[i + 1].how == STOP_HINT);
+                float after;
+                kw_in_space(&all[next], space, &after);
+                if (isnan(after)) continue;
+                hue = after;
+            }
+            was = hue;
+        }
+        if (hint) kw_put_hint(&kw_stops[kw_stop_count - 1], (float)hint->part, c, place, hue);
+        hint = NULL;
+        kw_put_stop(c, place, hue);
+    }
+    /* What repeats without any length is one color, that of the last. */
+    if (repeats && !(kw_stops[kw_stop_count - 1].place.x - kw_stops[first].place.x > 1e-6f)) { kw_stops[first].color = kw_stops[kw_stop_count - 1].color; kw_stops[first].place.y = kw_stops[kw_stop_count - 1].place.y; kw_stop_count = first + 1; }
+    kw_said_count = 0;
+}
 
 /* A box with the corners, borders and stops that were said before. */
 void kw_fill(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color, double angle) {
-    size_t stops = kw_stop_count - kw_stop_start;
-    kw_shape* s = kw_add(!stops ? SH_BOX : kw_is_radial ? SH_RADIAL : SH_GRADIENT);
+    kw_shape* s = kw_add(SH_BOX);
     s->box = kw_box(x, y, w, h);
     s->radius = kw_corners(kw_next_radius, s->box);
     s->color = kw_rgba(color);
-    if (angle >= 1000) {
-        /* Into a corner: the line through the middle goes through the other two corners. */
-        double turn = (angle - 1000) * M_PI / 180;
-        angle = atan2(copysign((double)s->box.w, sin(turn)), copysign((double)s->box.z, cos(turn)));
-    } else {
-        angle *= M_PI / 180;
-    }
-    s->more.z = (float)angle;
-    s->more.w = (float)stops;
-    s->from.x = (float)kw_stop_start;
-    if (kw_is_radial) s->uv = kw_radial_size;
-    kw_is_radial = false;
-    kw_stop_start = kw_stop_count;
     for (int i = 0; i < 4; i++) { kw_each(&s->widths)[i] = kw_line(kw_side_width[i]); s->sides[i] = kw_rgba(kw_side_color[i]); kw_side_width[i] = 0; }
+    if (!kw_said_count) return;
+    /* It begins within the border, and goes on under it from the other side. */
+    float wide = fmaxf(s->box.z - s->widths.y - s->widths.w, 1e-3f), high = fmaxf(s->box.w - s->widths.x - s->widths.z, 1e-3f), length = 1;
+    int64_t kind = kw_gradient_how % 4, how = kw_gradient_how / 4;
+    int space = (int)(how / 4 % 4);
+    /* How far the middle of what is in the border is from that of the box. */
+    float right = (s->widths.w - s->widths.y) / 2, down = (s->widths.x - s->widths.z) / 2;
+    kw_has_rare |= kind == 2 || how & 1 || space;
+    for (int i = 0; i < 4; i++) kw_has_rare |= kw_each(&s->widths)[i] > 0 && s->sides[i].w < 1;
+    s->more.x = (float)(kind == 0 ? SH_GRADIENT : kind == 1 ? SH_RADIAL : SH_CONIC);
+    if (kind == 0) {
+        /* Into a corner: the line through the middle goes through the other two corners. */
+        double turn = (angle >= 1000 ? angle - 1000 : angle) * M_PI / 180;
+        if (angle >= 1000) turn = atan2(copysign((double)high, sin(turn)), copysign((double)wide, cos(turn)));
+        float a = (float)sin(turn), b = (float)-cos(turn);
+        length = fmaxf(fabsf(wide * a) + fabsf(high * b), 1e-4f);
+        s->uv = (kw_v4){ a / length, b / length, 0.5f - (right * a + down * b) / length, 0 };
+    } else {
+        /* Seen from the middle of the box. */
+        s->uv = (kw_v4){ kw_gradient_at.x - wide / 2 + right, kw_gradient_at.y - high / 2 + down, kw_gradient_at.z, kw_gradient_at.w };
+        if (kind == 2) s->uv.z = (float)(angle / 360);
+        else length = kw_gradient_at.z;
+    }
+    s->from = (kw_v4){ (float)kw_stop_count, (float)(how & 1), (float)space, 0 };
+    kw_lay_stops(length, how & 1, space, (int)(how / 16));
+    s->more.w = (float)kw_stop_count - s->from.x;
+    if (s->more.w < 2) s->from.y = 0;
 }
 
 void kw_shadow(int64_t x, int64_t y, int64_t w, int64_t h, int64_t dx, int64_t dy, int64_t blur, int64_t spread, int64_t color, bool is_inside) {
@@ -229,6 +387,9 @@ void kw_filter_by(int64_t kind, double amount, int64_t x, int64_t y, int64_t col
     kw_next_filters[kw_next_count++] = (kw_filter){ { (float)kind, (float)amount, (float)((double)x / 64), (float)((double)y / 64) }, kw_rgba(color) };
     kw_opacity = opacity;
 }
+static int kw_next_blend;
+/* The next layer is mixed with what is in the one around it by now. */
+void kw_blend_as(int64_t mode) { kw_next_blend = (int)mode; }
 static kw_m4 kw_next_matrix;
 static bool kw_has_matrix;
 /* The next layer is moved by this matrix, row by row, in points of what is around it. */
@@ -264,6 +425,8 @@ void kw_layer_begin(double opacity, double scale) {
     kw_layer_of* l = &kw_layers[i];
     l->around = around;
     l->opacity = (float)opacity;
+    l->blend = kw_next_blend;
+    kw_next_blend = 0;
     l->px = kw_px * scale;
     l->is_moved = kw_has_matrix;
     if (kw_has_matrix) l->matrix = kw_between(l->px, kw_px);
@@ -293,11 +456,11 @@ static kw_v4 kw_within(kw_v4 a, kw_v4 b) { return (kw_v4){ fmaxf(a.x, b.x), fmax
 /* Larger by `more` on all sides, and whole pixels. */
 static kw_v4 kw_wider(kw_v4 a, float more) { return (kw_v4){ floorf(a.x - more), floorf(a.y - more), ceilf(a.z + more), ceilf(a.w + more) }; }
 
-void kw_layer_end(void) {
-    kw_layer_of* l = &kw_layers[kw_in];
+/* Around all that these draw. */
+static kw_v4 kw_drawn_box(const kw_ops* ops) {
     kw_v4 box = kw_nothing;
-    for (size_t k = 0; k < l->ops.count; k++) {
-        kw_op o = l->ops.all[k];
+    for (size_t k = 0; k < ops->count; k++) {
+        kw_op o = ops->all[k];
         if (o.kind == OP_DRAW) {
             for (size_t i = o.at; i < o.at + o.count; i++) {
                 kw_shape* s = &kw_shapes[i];
@@ -311,8 +474,14 @@ void kw_layer_end(void) {
             if (c->box.x < c->box.z) box = kw_joined(box, kw_within(kw_corners_of(&c->matrix, c->box), c->clip));
         }
     }
+    return box;
+}
+
+void kw_layer_end(void) {
+    kw_layer_of* l = &kw_layers[kw_in];
+    kw_v4 box = kw_drawn_box(&l->ops);
     /* A filter draws around it, and the edge of something that is turned needs a clear pixel. */
-    float more = l->is_moved ? 1 : 0;
+    float more = 0;
     for (int i = 0; i < l->filter_count; i++) {
         kw_v4 f = l->filters[i].what;
         if (f.x == 1) more += ceilf(f.y * 3 * (float)l->px);
@@ -320,7 +489,10 @@ void kw_layer_end(void) {
     }
     if (!kw_is_empty(box)) box = kw_wider(box, more);
     if (!l->is_moved) box = kw_within(box, kw_wider(l->clip, more));
+    l->drawn = box;
+    if (l->is_moved && !kw_is_empty(box)) box = kw_wider(box, 1);
     l->box = box;
+    l->uses = 1;
     int me = kw_in;
     kw_in = l->around;
     kw_px = kw_layers[kw_in].px;
@@ -330,6 +502,8 @@ void kw_layer_end(void) {
     kw_opacity = l->around_opacity;
     if (!kw_is_empty(box)) kw_do(OP_LAYER, (size_t)me);
 }
+
+#include "planes.c"
 
 /* A pane of glass with the corners and filters that were said before. What was drawn until now is
    seen through it. `bend` is how wide its round rim is. */
@@ -480,7 +654,19 @@ static void kw_forget_targets(void) {
 
 /* ---- Pictures. Each file is read and decoded by a few threads, as large as it is shown, and its texture
    stays until others need the room. Where a comment says so, `kw_lock` is for what is below it. */
+/* One that moves (film.c) has a clock of its own, which begins when it is shown for the first time. */
 enum { PICTURES_KEPT = 128 << 20, PICTURES_KNOWN = 20000, PAINTERS = 4 };
+/* Of one that moves, a few cuts are decoded ahead, or all stay if they are small. */
+enum { CUTS_AHEAD = 3, CUTS_KEPT = 16 << 20 };
+typedef struct {
+    film_of* film;                      /* only for the thread that has `is_busy` of its picture, but for what never changes */
+    /* With the lock: */
+    gpu_texture** cuts;                 /* one for each, or NULL. The first one is `texture` of the picture, and stays */
+    bool keeps_all;
+    size_t wanted, shown;               /* which should be shown, and which is */
+    double start;                       /* when the first one was shown, or less than 0 */
+    size_t bytes;                       /* of all of this in memory */
+} kw_moving;
 typedef struct {
     char* name;                         /* the path, or for bytes and icons what tells one from the other */
     size_t name_length;
@@ -495,11 +681,12 @@ typedef struct {
     off_t length;
     double looked, look_at;             /* when somebody asked for that, and when to do it again */
     bool is_busy, is_bad, is_watched;
+    kw_moving* moving;                  /* NULL for one that stands still */
 } kw_picture_of;
 static kw_picture_of** kw_pictures;     /* a table by name, of which at least half is free */
 static size_t kw_picture_count, kw_picture_room;
 static int64_t kw_picture_frame;
-typedef struct { gpu_texture* texture; size_t shape; } kw_photo_of;
+typedef struct { gpu_texture* texture; size_t shape; int layer; double change; } kw_photo_of;     /* in which layer, and when it is another one */
 static kw_photo_of* kw_photos;          /* what this frame shows, in the order of the shapes */
 static size_t kw_photo_count, kw_photo_room;
 /* With the lock: */
@@ -507,13 +694,15 @@ static size_t kw_picture_bytes, kw_picture_most;
 static int kw_picture_jobs;
 static gpu_texture** kw_gone;           /* replaced, but the frame that is made now can show them */
 static size_t kw_gone_count, kw_gone_room;
-typedef struct { kw_picture_of* of; void* bytes; size_t count; int64_t side; } kw_job;
+typedef struct { kw_picture_of* of; void* bytes; size_t count; int64_t side; bool goes_on; } kw_job;        /* or decodes the next cuts of one that moves */
 static kw_job* kw_jobs;                 /* those from `kw_job_first` on wait */
 static size_t kw_job_first, kw_job_count, kw_job_room;
 static kw_picture_of** kw_watched;
 static size_t kw_watched_count, kw_watched_room;
 static pthread_cond_t kw_work = PTHREAD_COND_INITIALIZER;
-static int kw_painters, kw_idle;
+static int kw_painters, kw_idle, kw_working;     /* one more than PAINTERS is there for what has its time */
+static double kw_change_at = INFINITY;          /* when a picture that can be seen is another one */
+static double kw_frame_time;                    /* only for the program: all pictures of a frame are of the same moment */
 static double kw_wakes = INFINITY;      /* when one of them looks at files again by itself */
 
 static bool kw_is_settled(void) {
@@ -526,12 +715,15 @@ static void kw_say_pictures(void) {
     if (kw_picture_count) fprintf(stderr, "%zu pictures, their textures: %.2f MB, most %.2f MB\n", kw_picture_count, (double)kw_picture_bytes / 1048576, (double)kw_picture_most / 1048576);
 }
 
+/* With the lock: nobody needs it any more but maybe the frame that is made now. */
+static void kw_let_go(gpu_texture* t) {
+    if (!t) return;
+    kw_gone = kw_grown(kw_gone, kw_gone_count, &kw_gone_room, sizeof *kw_gone);
+    kw_gone[kw_gone_count++] = t;
+}
 /* With the lock: `e` has this texture from now on. */
 static void kw_has_texture(kw_picture_of* e, gpu_texture* t, int64_t side) {
-    if (e->texture) {
-        kw_gone = kw_grown(kw_gone, kw_gone_count, &kw_gone_room, sizeof *kw_gone);
-        kw_gone[kw_gone_count++] = e->texture;
-    }
+    kw_let_go(e->texture);
     kw_picture_bytes -= e->size;
     e->texture = t;
     e->size = gpu_texture_bytes(t);
@@ -547,20 +739,151 @@ static gpu_texture* kw_texture_of(const void* pixels, int w, int h) {
     return t;
 }
 
+/* With the lock: how much memory it has now. */
+static void kw_moving_has(kw_moving* m, size_t bytes) {
+    kw_picture_bytes += bytes - m->bytes;
+    m->bytes = bytes;
+    if (kw_picture_bytes > kw_picture_most) kw_picture_most = kw_picture_bytes;
+}
+static size_t kw_canvas_bytes(const film_of* f) { return f->size + (size_t)f->w * (size_t)f->h * 4 * (f->kept ? 2 : 1); }
+/* With the lock, and only when it is not busy. */
+static void kw_moving_end(kw_picture_of* e) {
+    kw_moving* m = e->moving;
+    if (!m) return;
+    e->moving = NULL;
+    kw_moving_has(m, 0);
+    for (size_t i = 1; i < m->film->count; i++) kw_let_go(m->cuts[i]);
+    film_free(m->film);
+    free(m->cuts);
+    free(m);
+}
+/* The texture of a cut, once it is decoded. NULL when there is no memory for it. */
+static gpu_texture* kw_cut_texture(film_of* f, size_t i, int64_t side) {
+    int w, h;
+    film_go_to(f, i);
+    uint8_t* pixels = film_shot(f, side, &w, &h);
+    gpu_texture* t = pixels ? kw_texture_of(pixels, w, h) : NULL;
+    free(pixels);
+    return t;
+}
+/* With the lock: the next cut that has to be decoded, or -1. */
+static int64_t kw_cut_missing(const kw_moving* m) {
+    const film_of* f = m->film;
+    for (size_t k = 0; k <= CUTS_AHEAD && k < f->count; k++) {
+        size_t i = (m->wanted + k) % f->count;
+        if (i && !m->cuts[i]) return (int64_t)i;
+    }
+    return -1;
+}
+/* Decodes what comes next in a picture that moves. */
+static void kw_go_ahead(kw_picture_of* e) {
+    kw_moving* m = e->moving;
+    film_of* f = m->film;
+    pthread_mutex_lock(&kw_lock);
+    for (int64_t i; (i = kw_cut_missing(m)) >= 0;) {
+        int64_t side = e->side;
+        pthread_mutex_unlock(&kw_lock);
+        gpu_texture* t = kw_cut_texture(f, (size_t)i, side);
+        if (!t) { fprintf(stderr, "error: the window has no memory for a picture of %d x %d that moves\n", f->w, f->h); exit(2); }
+        pthread_mutex_lock(&kw_lock);
+        m->cuts[i] = t;
+        size_t bytes = kw_canvas_bytes(f);
+        for (size_t k = 1; k < f->count; k++) {
+            /* Those that were shown go, but for the one that is shown now. */
+            if (m->cuts[k] && !m->keeps_all && k != m->shown && (k + f->count - m->wanted) % f->count > CUTS_AHEAD) { kw_let_go(m->cuts[k]); m->cuts[k] = NULL; }
+            if (m->cuts[k]) bytes += gpu_texture_bytes(m->cuts[k]);
+        }
+        kw_moving_has(m, bytes);
+        bool is_late = (size_t)i == m->wanted && m->shown != m->wanted;
+        pthread_cond_broadcast(&kw_drawn);
+        if (is_late) {
+            pthread_mutex_unlock(&kw_lock);
+            if (!kw_has_event(EV_AGAIN)) kw_push((kw_event){ .kind = EV_AGAIN });
+            pthread_mutex_lock(&kw_lock);
+        }
+    }
+    e->is_busy = false;
+    kw_picture_jobs--;
+    pthread_cond_broadcast(&kw_drawn);
+    pthread_mutex_unlock(&kw_lock);
+}
+
+/* All of a file that can be one that moves, or NULL. Of a PNG the start says it, but only behind what else is there. */
+static uint8_t* kw_read_film(int file, off_t length, size_t* count) {
+    uint8_t start[4096];
+    ssize_t n = pread(file, start, sizeof start, 0);
+    if (n < 0 || !film_begins(start, (size_t)n) || length > 1 << 30) return NULL;
+    uint8_t* all = malloc((size_t)length);
+    size_t has = 0;
+    while (all && has < (size_t)length && (n = pread(file, all + has, (size_t)length - has, (off_t)has)) > 0) has += (size_t)n;
+    *count = has;
+    return all;
+}
+
+static void kw_loaded(void) {
+    /* One event is enough for many. */
+    if (!kw_has_event(EV_PICTURE)) kw_push((kw_event){ .kind = EV_PICTURE });
+    /* The event is there before it counts as done, for `kw_is_settled`. */
+    pthread_mutex_lock(&kw_lock);
+    kw_picture_jobs--;
+    pthread_mutex_unlock(&kw_lock);
+}
+/* The end of `kw_load` for one that moves. When it is only larger than before, it goes on from where it is. */
+static void kw_load_moving(kw_job job, film_of* film, const struct stat* s) {
+    kw_picture_of* e = job.of;
+    kw_moving* m = calloc(1, sizeof *m);
+    gpu_texture* first = kw_cut_texture(film, 0, job.side);
+    if (!m || !first || !(m->cuts = calloc(film->count, sizeof *m->cuts))) { fprintf(stderr, "error: the window has no memory for a picture of %d x %d that moves\n", film->w, film->h); exit(2); }
+    /* The rest may be good, but then somebody has to know why the picture is empty. */
+    if (film->why && !e->moving) fprintf(stderr, "cannot show the picture %s: %s\n", e->is_file ? e->name : "of a program", film->why);
+    m->film = film;
+    m->start = -1;
+    m->keeps_all = gpu_texture_bytes(first) * film->count <= CUTS_KEPT;
+    pthread_mutex_lock(&kw_lock);
+    kw_moving* old = e->moving;
+    bool is_same = old && old->film->count == film->count && (!e->is_file || (e->time.tv_sec == s->st_mtim.tv_sec && e->time.tv_nsec == s->st_mtim.tv_nsec && e->length == s->st_size));
+    if (is_same) { m->start = old->start; m->wanted = m->shown = old->wanted; }
+    size_t now = m->wanted;
+    pthread_mutex_unlock(&kw_lock);
+    if (now) m->cuts[now] = kw_cut_texture(film, now, job.side);
+    if (!m->cuts[now]) m->shown = 0;
+    pthread_mutex_lock(&kw_lock);
+    kw_moving_end(e);
+    kw_has_texture(e, first, kw_least(job.side, kw_most(film->w, film->h)));
+    e->moving = m;
+    kw_moving_has(m, kw_canvas_bytes(film) + (m->cuts[now] ? gpu_texture_bytes(m->cuts[now]) : 0));
+    e->wide = film->w;
+    e->high = film->h;
+    e->is_bad = e->is_busy = false;
+    e->time = s->st_mtim;
+    e->length = s->st_size;
+    pthread_cond_broadcast(&kw_drawn);
+    pthread_mutex_unlock(&kw_lock);
+    kw_loaded();
+}
+
 /* Puts what is in the file or the bytes into its picture: how large it is, and with a `side` its texture,
    whose longer side is at most that. */
 static void kw_load(kw_job job) {
     kw_picture_of* e = job.of;
     const char* why = NULL;
     struct stat s = { 0 };
+    film_of* film = NULL;
     if (e->is_file) {
         /* Something else than a file could let this wait for ever. */
         int f = open(e->name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (f < 0 || fstat(f, &s)) why = strerror(errno);
         else if (!S_ISREG(s.st_mode)) why = "it is no file";
+        else if (job.side > 0) {
+            size_t count = 0;
+            uint8_t* all = kw_read_film(f, s.st_size, &count);
+            if (all && !(film = film_open(all, count))) free(all);
+        }
         if (f >= 0) close(f);
         if (why) memset(&s, 0, sizeof s);
     }
+    if (!e->is_file && job.side > 0 && (film = film_open(job.bytes, job.count))) job.bytes = NULL;
+    if (film) { kw_load_moving(job, film, &s); return; }
     sys_picture p = { 0 };
     if (!why) why = sys_decode(e->is_file ? e->name : NULL, job.bytes, job.count, kw_least(job.side, MOST_PIXELS), &p);
     free(job.bytes);
@@ -580,7 +903,7 @@ static void kw_load(kw_job job) {
         e->is_bad = false;
         e->wide = p.w;
         e->high = p.h;
-        if (texture) kw_has_texture(e, texture, kw_least(job.side, kw_most(p.w, p.h)));
+        if (texture) { kw_moving_end(e); kw_has_texture(e, texture, kw_least(job.side, kw_most(p.w, p.h))); }
     }
     e->time = s.st_mtim;
     e->length = s.st_size;
@@ -588,9 +911,7 @@ static void kw_load(kw_job job) {
     pthread_mutex_unlock(&kw_lock);
     if (said) fprintf(stderr, "cannot show the picture %s: %s\n", said, why);
     free(said);
-    /* One event is enough for many. */
-    if (is_new && !kw_has_event(EV_PICTURE)) kw_push((kw_event){ .kind = EV_PICTURE });
-    /* The event is there before it counts as done, for `kw_is_settled`. */
+    if (is_new) { kw_loaded(); return; }
     pthread_mutex_lock(&kw_lock);
     kw_picture_jobs--;
     pthread_mutex_unlock(&kw_lock);
@@ -600,7 +921,7 @@ static void kw_load(kw_job job) {
 static void* kw_paint(void* of);
 static void kw_wake(void) {
     if (kw_idle) { pthread_cond_signal(&kw_work); return; }
-    if (kw_painters == PAINTERS) return;
+    if (kw_painters > PAINTERS) return;
     pthread_attr_t how;
     pthread_t t;
     pthread_attr_init(&how);
@@ -613,8 +934,8 @@ static void kw_wake(void) {
     pthread_attr_destroy(&how);
 }
 
-static void kw_start_load(kw_picture_of* e, void* bytes, size_t count, int64_t side) {
-    e->is_busy = true;
+static void kw_start_job(kw_job job) {
+    job.of->is_busy = true;
     kw_picture_jobs++;
     if (kw_job_first && kw_job_count == kw_job_room) {
         kw_job_count -= kw_job_first;
@@ -622,9 +943,10 @@ static void kw_start_load(kw_picture_of* e, void* bytes, size_t count, int64_t s
         kw_job_first = 0;
     }
     kw_jobs = kw_grown(kw_jobs, kw_job_count, &kw_job_room, sizeof *kw_jobs);
-    kw_jobs[kw_job_count++] = (kw_job){ e, bytes, count, side };
+    kw_jobs[kw_job_count++] = job;
     kw_wake();
 }
+static void kw_start_load(kw_picture_of* e, void* bytes, size_t count, int64_t side) { kw_start_job((kw_job){ e, bytes, count, side, false }); }
 
 /* With the lock: whether the file is another one by now is asked some time later, at most four times in
    a second and only while it is shown. */
@@ -654,24 +976,34 @@ static void kw_look_at(kw_picture_of* e) {
 static void* kw_paint(void* of) {
     pthread_mutex_lock(&kw_lock);
     for (;;) {
-        double now = kw_watched_count ? kw_real_clock() : 0, next = INFINITY;
+        double now = kw_watched_count || kw_change_at < INFINITY ? kw_real_clock() : 0, next = INFINITY;
+        if (kw_change_at <= now) {
+            kw_change_at = INFINITY;
+            pthread_mutex_unlock(&kw_lock);
+            if (!kw_has_event(EV_AGAIN)) kw_push((kw_event){ .kind = EV_AGAIN });
+            pthread_mutex_lock(&kw_lock);
+            continue;
+        }
+        next = kw_change_at;
         kw_picture_of* look = NULL;
         for (size_t i = 0; i < kw_watched_count && !look; i++) {
             if (kw_watched[i]->look_at <= now) { look = kw_watched[i]; kw_watched[i] = kw_watched[--kw_watched_count]; }
             else next = fmin(next, kw_watched[i]->look_at);
         }
         kw_job job = { 0 };
-        if (!look && kw_job_first < kw_job_count) {
+        if (!look && kw_job_first < kw_job_count && kw_working < PAINTERS) {
             job = kw_jobs[kw_job_first++];
             if (kw_job_first == kw_job_count) kw_job_first = kw_job_count = 0;
         }
         if (look || job.of) {
             /* Somebody else for the rest. */
-            if (kw_job_first < kw_job_count || (kw_watched_count && kw_wakes == INFINITY)) kw_wake();
-            if (look) { kw_look_at(look); continue; }
+            kw_working++;
+            if (kw_job_first < kw_job_count || ((kw_watched_count || kw_change_at < INFINITY) && kw_wakes == INFINITY)) kw_wake();
+            if (look) { kw_look_at(look); kw_working--; continue; }
             pthread_mutex_unlock(&kw_lock);
-            kw_load(job);
+            if (job.goes_on) kw_go_ahead(job.of); else kw_load(job);
             pthread_mutex_lock(&kw_lock);
+            kw_working--;
             continue;
         }
         kw_idle++;
@@ -755,12 +1087,30 @@ static size_t kw_photo_from(size_t shape) {
     return a;
 }
 
+/* With the lock: what is shown of a picture that moves, and when that is another one. */
+static gpu_texture* kw_moving_now(kw_picture_of* e, double* change) {
+    if (kw_less_motion) { e->moving->start = -1; e->moving->wanted = e->moving->shown = 0; return e->texture; }
+    for (;;) {
+        kw_moving* m = e->moving;
+        if (!m) return e->texture;
+        if (m->start < 0) m->start = kw_frame_time;
+        int64_t next;
+        m->wanted = film_at(m->film, llround(fmax(kw_frame_time - m->start, 0) * 1e6), &next);
+        if (next >= 0) *change = m->start + (double)next / 1e6;
+        if (!e->is_busy && kw_cut_missing(m) >= 0) kw_start_job((kw_job){ .of = e, .goes_on = true });
+        if (!m->wanted || m->cuts[m->wanted]) m->shown = m->wanted;
+        /* In a test the time stands still until it is there. */
+        if (m->shown == m->wanted || kw_stopped_at <= 0 || !e->is_busy) return m->shown ? m->cuts[m->shown] : e->texture;
+        pthread_cond_wait(&kw_drawn, &kw_lock);
+    }
+}
+
 /* Draws `t` into `whole`, but only what is within `room`, whose corners are round. */
-static void kw_photo(gpu_texture* t, kw_v4 whole, kw_v4 room, kw_v4 radius) {
+static void kw_photo(gpu_texture* t, kw_v4 whole, kw_v4 room, kw_v4 radius, double change) {
     float x = fmaxf(whole.x, room.x), y = fmaxf(whole.y, room.y), r = fminf(whole.x + whole.z, room.x + room.z), b = fminf(whole.y + whole.w, room.y + room.w);
     if (r <= x || b <= y) return;
     kw_photos = kw_grown(kw_photos, kw_photo_count, &kw_photo_room, sizeof *kw_photos);
-    kw_photos[kw_photo_count++] = (kw_photo_of){ t, kw_shape_count };
+    kw_photos[kw_photo_count++] = (kw_photo_of){ t, kw_shape_count, kw_in, change };
     kw_shape* s = kw_add(SH_PHOTO);
     s->box = (kw_v4){ x, y, r - x, b - y };
     s->uv = (kw_v4){ (x - whole.x) / whole.z, (y - whole.y) / whole.w, (r - whole.x) / whole.z, (b - whole.y) / whole.w };
@@ -782,11 +1132,12 @@ void kw_picture(const char* p, int64_t n, int64_t ident, int64_t x, int64_t y, i
     bool is_seen = whole.z >= 1 && whole.w >= 1 && room.z >= 1 && room.w >= 1;
     pthread_mutex_lock(&kw_lock);
     kw_watch(e);
-    gpu_texture* t = e->texture;
+    double change = INFINITY;
+    gpu_texture* t = e->moving && is_seen ? kw_moving_now(e, &change) : e->texture;
     bool is_small = e->side < (e->wide ? kw_least(side, kw_most(e->wide, e->high)) : side);
     if (is_seen && is_small && !e->is_busy && !e->is_bad) kw_load_from(e, p, n, side);
     pthread_mutex_unlock(&kw_lock);
-    if (is_seen && t) kw_photo(t, whole, room, kw_next_radius);
+    if (is_seen && t) kw_photo(t, whole, room, kw_next_radius, change);
 }
 
 static int kw_by_use(const void* a, const void* b) { int64_t x = (*(kw_picture_of* const*)a)->used, y = (*(kw_picture_of* const*)b)->used; return x < y ? -1 : x > y; }
@@ -808,6 +1159,7 @@ static void kw_drop_pictures(void) {
         bool is_known_too_long = kw_picture_count > PICTURES_KNOWN;
         if (e->used >= kw_picture_frame - 2 || (kw_picture_bytes <= PICTURES_KEPT && !is_known_too_long)) break;
         if (e->is_busy) continue;
+        kw_moving_end(e);
         if (e->texture) gpu_texture_free(e->texture);
         kw_picture_bytes -= e->size;
         e->size = 0;
@@ -879,7 +1231,7 @@ void kw_icon(int64_t icon, int64_t x, int64_t y, int64_t w, int64_t h, int64_t c
             kw_has_texture(e, t, 0);
             pthread_mutex_unlock(&kw_lock);
         }
-        kw_photo(e->texture, box, box, kw_nothing);
+        kw_photo(e->texture, box, box, kw_nothing, INFINITY);
         return;
     }
     /* An odd number, which is no font. One with colors of its own is another one for each color of the text. */
@@ -990,19 +1342,20 @@ static uint64_t kw_key(int i) {
     for (size_t k = 0; k < l->ops.count; k++) {
         kw_op o = l->ops.all[k];
         if (o.kind == OP_GLASS) return 0;
+        if (o.cut) h = kw_mixed(h, kw_cuts[o.cut - 1].lines, (size_t)kw_cuts[o.cut - 1].count * sizeof(kw_v4));
         if (o.kind == OP_LAYER) {
             kw_layer_of* c = &kw_layers[o.at];
             uint64_t in = kw_key((int)o.at);
             if (!in) return 0;
             h = kw_mixed(kw_mixed(h, &in, sizeof in), &c->matrix, sizeof c->matrix);
             h = kw_mixed(kw_mixed(h, &c->clip, sizeof c->clip), &c->clip_radius, sizeof c->clip_radius);
-            h = kw_mixed(h, &c->opacity, sizeof c->opacity);
+            h = kw_mixed(kw_mixed(h, &c->opacity, sizeof c->opacity), &c->blend, sizeof c->blend);
             continue;
         }
         for (size_t j = o.at; j < o.at + o.count; j++) {
             /* Where the colors of a gradient are in this frame says nothing, but they do. */
             kw_shape s = kw_shapes[j];
-            size_t from = (size_t)s.from.x, count = s.more.x == SH_GRADIENT || s.more.x == SH_RADIAL ? (size_t)s.more.w : 0;
+            size_t from = (size_t)s.from.x, count = (size_t)s.more.w;
             s.from.x = 0;
             h = kw_mixed(h, &s, sizeof s);
             if (count) h = kw_mixed(h, kw_stops + from, count * sizeof *kw_stops);
@@ -1023,6 +1376,25 @@ static void kw_draw_shapes(size_t from, size_t to, const kw_v4* view) {
     }
 }
 
+/* Gives `s` the lines that cut it, for places in there, of which there are `scale` for a pixel around it. */
+static void kw_add_cuts(kw_put* s, size_t cut, double scale) {
+    if (!cut) return;
+    const kw_cut_of* c = &kw_cuts[cut - 1];
+    float by = (float)(1 / scale);
+    for (int i = 0; i < c->count; i++) s->cuts[i] = (kw_v4){ c->lines[i].x * by, c->lines[i].y * by, c->lines[i].z, c->lines[i].w };
+}
+
+/* A copy of what is in `target` by now, as far as it is in `box` of the layer, or none. It is made between two passes. `b` says which part it is. */
+static bool kw_copy_behind(gpu_texture* target, float x, float y, int w, int h, kw_v4 box, kw_v4* b, kw_image* a) {
+    *b = kw_wider(kw_within(box, (kw_v4){ x, y, x + (float)w, y + (float)h }), 0);
+    if (kw_is_empty(*b)) return false;
+    gpu_pass_end();
+    *a = (kw_image){ 0, (int)(b->z - b->x), (int)(b->w - b->y) };
+    a->texture = kw_take(a->w, a->h, false);
+    kw_pass(target, kw_part(target, (kw_v4){ b->x - x, b->y - y, b->z - x, b->w - y }), NULL, *a, kw_nothing, kw_nothing, NULL, 0);
+    return true;
+}
+
 /* Draws layer `i` into `target`, whose first pixel is at `x`, `y` of the layer. */
 static void kw_encode(int i, gpu_texture* target, float x, float y, int w, int h, const kw_v4* clear) {
     kw_layer_of* l = &kw_layers[i];
@@ -1031,6 +1403,7 @@ static void kw_encode(int i, gpu_texture* target, float x, float y, int w, int h
         if (l->ops.all[k].kind != OP_LAYER) continue;
         int in = (int)l->ops.all[k].at;
         kw_layer_of* o = &kw_layers[in];
+        if (o->texture >= 0) continue;
         /* No texture can be larger. What is beyond that is left out. */
         o->box.z = fminf(o->box.z, o->box.x + MOST_PIXELS);
         o->box.w = fminf(o->box.w, o->box.y + MOST_PIXELS);
@@ -1069,7 +1442,22 @@ static void kw_encode(int i, gpu_texture* target, float x, float y, int w, int h
             int count = n->filter_count - n->pending;
             kw_put s = { .matrix = n->matrix, .box = n->box, .uv = n->uv, .view = view, .clip = n->clip, .clip_radius = n->clip_radius, .more = { n->opacity, (float)count, 0, 0 } };
             memcpy(s.filters, n->filters + n->pending, (size_t)count * sizeof *s.filters);
-            gpu_put(PUT_LAYER, &s, kw_texture(n->texture), NULL);
+            kw_image a = { -1, 0, 0 };
+            s.more.z = (float)n->blend;
+            kw_add_cuts(&s, o.cut, n->px / l->px);
+            bool is_seen = true;
+            if (n->blend && !gpu_sees_behind(n->blend, o.cut)) {
+                kw_v4 b;
+                is_seen = kw_copy_behind(target, x, y, w, h, kw_within(kw_corners_of(&n->matrix, n->box), n->clip), &b, &a);
+                if (is_seen) {
+                    gpu_pass(target, w, h, NULL);
+                    kw_v4 all = kw_part_of(a);
+                    s.last = (kw_v4){ b.x, b.y, all.z / (b.z - b.x), all.w / (b.w - b.y) };
+                }
+            }
+            if (is_seen) gpu_put(PUT_LAYER, &s, kw_texture(n->texture), a.texture < 0 ? NULL : kw_texture(a.texture));
+            kw_give_back(a.texture);
+            if (--n->uses > 0) continue;
             kw_give_back(n->texture);
             n->texture = -1;
         } else {
@@ -1077,13 +1465,9 @@ static void kw_encode(int i, gpu_texture* target, float x, float y, int w, int h
             /* What can be seen through it, with as much around it as the blur needs. */
             float more = 2 + g->bend;
             for (int j = 0; j < g->filter_count; j++) if (g->filters[j].what.x == 1) more += ceilf(g->filters[j].what.y * 3 * (float)l->px);
-            kw_v4 b = kw_within((kw_v4){ g->seen.x - more, g->seen.y - more, g->seen.z + more, g->seen.w + more }, (kw_v4){ x, y, x + (float)w, y + (float)h });
-            b = kw_wider(b, 0);
-            if (kw_is_empty(b)) continue;
-            gpu_pass_end();
-            kw_image a = { 0, (int)(b.z - b.x), (int)(b.w - b.y) };
-            a.texture = kw_take(a.w, a.h, false);
-            kw_pass(target, kw_part(target, (kw_v4){ b.x - x, b.y - y, b.z - x, b.w - y }), NULL, a, kw_nothing, kw_nothing, NULL, 0);
+            kw_v4 b;
+            kw_image a;
+            if (!kw_copy_behind(target, x, y, w, h, (kw_v4){ g->seen.x - more, g->seen.y - more, g->seen.z + more, g->seen.w + more }, &b, &a)) continue;
             int pending = 0;
             a = kw_filtered(a, g->filters, g->filter_count, (float)l->px, &pending);
             gpu_pass(target, w, h, NULL);
@@ -1096,6 +1480,7 @@ static void kw_encode(int i, gpu_texture* target, float x, float y, int w, int h
             /* Behind that is what was in the texture before. */
             s.last = (kw_v4){ all.z - 0.5f / (float)gpu_texture_width(t), all.w - 0.5f / (float)gpu_texture_height(t), 0, 0 };
             memcpy(s.filters, g->filters + pending, (size_t)count * sizeof *s.filters);
+            kw_add_cuts(&s, o.cut, 1);
             gpu_put(PUT_GLASS, &s, t, NULL);
             kw_give_back(a.texture);
         }
@@ -1106,8 +1491,12 @@ static void kw_encode(int i, gpu_texture* target, float x, float y, int w, int h
 /* Everything that was drawn, into `target`, which can be read only if it is `readable`. */
 static void kw_encode_all(gpu_texture* target, const kw_v4* clear, bool readable) {
     int w = gpu_texture_width(target), h = gpu_texture_height(target), own = -1;
-    /* What a pane of glass shows has to be read again, so then the frame is made elsewhere. */
-    for (size_t i = 0; i < kw_layers[0].ops.count && !readable && own < 0; i++) if (kw_layers[0].ops.all[i].kind == OP_GLASS) own = kw_take(w, h, false);
+    /* What a pane of glass shows has to be read again, so then the frame is made elsewhere. So has what a layer is mixed with. */
+    for (size_t i = 0; i < kw_layers[0].ops.count && !readable && own < 0; i++) {
+        kw_op o = kw_layers[0].ops.all[i];
+        int blend = o.kind == OP_LAYER ? kw_layers[o.at].blend : 0;
+        if (o.kind == OP_GLASS || (blend && !gpu_sees_behind(blend, o.cut))) own = kw_take(w, h, false);
+    }
     kw_encode(0, own < 0 ? target : kw_texture(own), 0, 0, w, h, clear);
     if (own >= 0) {
         kw_v4 all = { 0, 0, (float)w, (float)h };
@@ -1136,10 +1525,12 @@ static void kw_draw_open(void) {
 /* Nothing is drawn yet, on `w` x `h` pixels. */
 static void kw_start(int w, int h, double px) {
     kw_px = px;
-    kw_shape_count = kw_layer_count = kw_pane_count = kw_stop_count = kw_stop_start = kw_photo_count = 0;
+    kw_shape_count = kw_layer_count = kw_pane_count = kw_stop_count = kw_said_count = kw_photo_count = 0;
+    kw_has_rare = false;
     kw_in = kw_new_layer();
     kw_layers[0].px = px;
-    kw_next_count = 0;
+    kw_next_count = kw_next_blend = 0;
+    kw_cut_count = pl_space_count = pl_start_count = 0;
     kw_has_matrix = false;
     kw_clip = (kw_v4){ 0, 0, (float)w, (float)h };
     kw_clip_radius = kw_next_radius = kw_nothing;
@@ -1163,17 +1554,42 @@ void kw_begin(void) {
     kw_frame_h = (int)round(h * px);
     kw_start(kw_frame_w, kw_frame_h, px);
     kw_picture_frame++;
+    kw_frame_time = kw_clock();
     kw_drop_pictures();
+    if (!kw_shot) sys_under();
+}
+
+/* Whether something of a shape can be seen in the window, wherever its layers are. */
+static bool kw_is_in_sight(const kw_photo_of* p) {
+    const kw_shape* s = &kw_shapes[p->shape];
+    kw_v4 box = kw_within((kw_v4){ s->box.x, s->box.y, s->box.x + s->box.z, s->box.y + s->box.w }, s->clip);
+    for (int i = p->layer; i && !kw_is_empty(box); i = kw_layers[i].around) {
+        if (kw_layers[i].opacity <= 0) return false;
+        box = kw_within(kw_corners_of(&kw_layers[i].matrix, box), kw_layers[i].clip);
+    }
+    return !kw_is_empty(kw_within(box, (kw_v4){ 0, 0, (float)kw_frame_w, (float)kw_frame_h }));
+}
+/* Somebody draws again when the first of the pictures that can be seen is another one. */
+static void kw_wait_for_change(void) {
+    double at = INFINITY;
+    for (size_t i = 0; i < kw_photo_count; i++) if (kw_photos[i].change < at && kw_is_in_sight(&kw_photos[i])) at = kw_photos[i].change;
+    pthread_mutex_lock(&kw_lock);
+    if (kw_stopped_at > 0 || kw_is_hidden) at = INFINITY;
+    kw_change_at = at;
+    if (at < kw_wakes) { if (kw_wakes < INFINITY) pthread_cond_broadcast(&kw_work); else kw_wake(); }
+    pthread_mutex_unlock(&kw_lock);
 }
 
 /* Shows the frame. Returns false when it has to be drawn again, since the letters did not fit
    on their sheets any more. `background` is behind everything. */
 bool kw_end(int64_t background) {
+    if (!kw_shot) sys_over();
     if (kw_is_full) return false;
     pthread_mutex_lock(&kw_lock);
     kw_frames_drawn++;
     pthread_mutex_unlock(&kw_lock);
     bool is_shot = kw_shot;
+    kw_wait_for_change();
     gpu_texture* target = gpu_begin(kw_shapes, kw_shape_count, kw_stops, kw_stop_count, kw_frame_w, kw_frame_h, is_shot);
     kw_v4 clear = kw_nothing;
     if (background & 255) clear = (kw_v4){ (float)(background >> 24 & 255) / 255.0f, (float)(background >> 16 & 255) / 255.0f, (float)(background >> 8 & 255) / 255.0f, 1 };

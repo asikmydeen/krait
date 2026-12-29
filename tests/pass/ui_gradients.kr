@@ -1,0 +1,31 @@
+// Gradients of all kinds as the table has them: several in one background, stops in pixels, percent and angles, two
+// places for one color, hints, what repeats, and in what the colors are mixed.
+mod std;
+use std::ui::Ui;
+
+fn view(m: &bool) -> Ui<i64> {
+    ui {
+        column(width = 400) {
+            button(label = "go", on_click = 0) { text("go") }
+            text("conic", background_image = "conic-gradient(from 0.25turn at 25% top, red, blue 90deg 50%, 60%, lime)")
+            text("stripes", background_image = "repeating-linear-gradient(45deg, red 0 10px, blue calc(10px + 5%) 20px)")
+            text("rings", background_image = "repeating-radial-gradient(circle 20px in hsl, red, currentcolor)", color = "#00ff0080")
+            text("light", background_image = "linear-gradient(to top left, oklch(0.6 0.1 20), oklch(0.7 0.1 200))")
+            text("hue", background_image = "linear-gradient(in oklch longer hue 30deg, red, blue)")
+            text("many", background = "none, linear-gradient(#0008, #0000), radial-gradient(red, blue), gold")
+            text("color", background_image = "linear-gradient(red, blue)", background = "white")
+            text("goes", background_image = if m { "conic-gradient(red, blue)" } else { "linear-gradient(red, blue)" }, transition = "background-image 100ms linear")
+        }
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(false, |m: &mut bool, x: i64| { m = !m; }, view);
+    for name in ["conic", "stripes", "rings", "light", "hue", "many", "color"] { println(format("{}:", [str_from(name)]), w.look(name)); }
+    w.start_clock();
+    w.click("go");
+    for i in 0..3 {
+        println(w.look_now("goes"));
+        w.advance(40);
+    }
+}

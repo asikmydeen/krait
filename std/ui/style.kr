@@ -306,25 +306,72 @@ fn size_of(kind: i64, a: i64, b: i64, w: i64, h: i64) -> Size {
 /// those that nobody can see are left out here: two lists go over into each other by it.
 struct Shadow { is_inside: bool, x: i64, y: i64, blur: i64, spread: i64, color: i64, place: i64 }
 
-/// A color of a gradient, and where it is in 1/100000000 of its way, or -1.
-struct Stop { color: i64, place: i64 }
+/// A color of a gradient, and where it is on its way, or `auto`. A hint has no color: there those before and after it
+/// are half and half. `light` is the color in OKLab, times 1,000,000, if it was said as light, or else three times 0.
+struct Stop { color: i64, at: Size, is_hint: bool, light: [i64; 3] }
+
+// Kinds of a `Gradient`.
+const LINEAR: i64 = 0;
+const RADIAL: i64 = 1;
+const CONIC: i64 = 2;
+// Bits of its `how`. What `draw.c` gets is the kind plus 4 times that.
+const REPEATS: i64 = 1;
+const CIRCLE: i64 = 2;
+/// Times 0 for sRGB, 1 for OKLab, 2 for OKLCH and 3 for HSL: where the colors are mixed.
+const MIXED_IN: i64 = 4;
+/// Times 0 for the shorter way round of a hue, 1 for the longer, 2 for up and 3 for down.
+const HUE_WAY: i64 = 16;
+
+struct Gradient {
+    kind: i64,
+    how: i64,
+    /// Clockwise from above in 1/64 of a degree. For a linear one 1000 degrees more is one into a corner.
+    angle: i64,
+    /// The middle of the others.
+    at: [Size; 2],
+    /// For a radial one: one of the words for its size, and the two radii, or `auto` if it is that word.
+    extent: i64,
+    size: [Size; 2],
+    stops: Vec<Stop>,
+}
 
 // Kinds of a `Move`.
 const MOVE_BY: i64 = 1;
-const SCALE_X: i64 = 2;
-const SCALE_Y: i64 = 3;
-const SCALE_Z: i64 = 4;
-const TURN_X: i64 = 5;
-const TURN_Y: i64 = 6;
-const TURN_Z: i64 = 7;
-const SKEW_X: i64 = 8;
-const SKEW_Y: i64 = 9;
+const GROW: i64 = 2;
+const TURN_X: i64 = 3;
+const TURN_Y: i64 = 4;
+const TURN_Z: i64 = 5;
+const TURN: i64 = 6;
+const SKEW_X: i64 = 7;
+const SKEW_Y: i64 = 8;
+const SKEW: i64 = 9;
 const DEPTH: i64 = 10;
+const MATRIX: i64 = 11;
+/// `matrix3d()`: a list with it and one with `matrix()` are of different kinds.
+const DEEP_MATRIX: i64 = 12;
+const BETWEEN: i64 = 13;
 
-/// One step of `translate`, `rotate`, `scale` and then `transform`, in this order. Only `MOVE_BY` has `x`
-/// and `y`, and its `amount` is z in pixels. That of `SCALE_*` is a factor, that of `TURN_*` and `SKEW_*` is
-/// in degrees, and that of `DEPTH`, which is `perspective()`, in pixels.
-struct Move { kind: i64, x: Size, y: Size, amount: f64 }
+/// One step of `translate`, `rotate`, `scale` and then `transform`, in this order.
+struct Move {
+    kind: i64,
+    /// Only of `MOVE_BY`.
+    x: Size,
+    y: Size,
+    /// For `MOVE_BY` z in pixels, for `TURN*` and `SKEW*` degrees, for `DEPTH`, which is `perspective()`,
+    /// pixels, and for `BETWEEN` how far it is.
+    amount: f64,
+    /// For `GROW` the three factors, for `TURN` the axis, for `SKEW` first the degrees along y, and for `BETWEEN` first how
+    /// many of `parts` are what it comes from. The others are where it goes to.
+    v: [f64; 3],
+    /// Of `MATRIX` and `DEEP_MATRIX`, row by row.
+    numbers: Vec<f64>,
+    parts: Vec<Move>,
+}
+
+fn plain_move(kind: i64) -> Move {
+    let one = if kind == GROW { 1.0 } else { 0.0 };
+    Move { kind: kind, x: std::ui::layout::length(0), y: std::ui::layout::length(0), amount: 0.0, v: [one; 3], numbers: Vec::new(), parts: Vec::new() }
+}
 
 // Kinds of a `Filter`.
 const BLUR: i64 = 1;
@@ -390,8 +437,10 @@ const BACKDROP: i64 = 125;
 const REFRACTION: i64 = 129;
 /// From here on: how things change.
 const TIMING: i64 = 130;
+/// And from here on what goes on with one of the others.
+const MORE: i64 = 150;
 
-// How large a radial gradient is, when it has no `gradient_size`.
+// How large a radial gradient is, when it has no `size`.
 const FARTHEST_CORNER: i64 = 0;
 const CLOSEST_SIDE: i64 = 1;
 const FARTHEST_SIDE: i64 = 2;
@@ -412,20 +461,19 @@ struct Look {
     /// `z-index`, if it has one.
     has_level: bool,
     level: i64,
-    /// Clockwise from above in 1/64 of a degree, or 1000 degrees more for one into a corner.
-    angle: i64,
-    stops: Vec<Stop>,
-    /// 0 is linear, and 1 is radial, which has the others: the middle, one of the words for its size, and
-    /// the two radii, or `auto` if it is one of these words.
-    gradient_kind: i64,
-    gradient_at: [Size; 2],
-    gradient_extent: i64,
-    gradient_is_circle: bool,
-    gradient_size: [Size; 2],
+    /// The first is above the others.
+    gradients: Vec<Gradient>,
+    /// How each of these is mixed with what is below it in the box, by the numbers of `blend_name`. Empty if none is.
+    background_blend: Vec<i64>,
+    /// `mix-blend-mode`, and `isolation`.
+    blend: i64,
+    is_isolated: bool,
     moves: Vec<Move>,
     /// How many of `moves` are of `translate`, `rotate`, `scale` and `transform`.
     move_counts: [i64; 4],
     origin: [Size; 2],
+    /// The third length of `transform-origin`, in 1/64 of a pixel.
+    origin_depth: i64,
     /// 0 for none.
     perspective: i64,
     perspective_origin: [Size; 2],
@@ -459,9 +507,8 @@ fn look(color: i64) -> Look {
     let none = std::ui::layout::length(0);
     Look {
         background: 0, border_color: [color; 4], radius: [none.clone(), none.clone(), none.clone(), none], shadows: Vec::new(), opacity: 1000,
-        outline: 0, outline_color: color, outline_offset: 0, has_ellipsis: false, has_level: false, level: 0, angle: 0, stops: Vec::new(),
-        gradient_kind: 0, gradient_at: middle(), gradient_extent: FARTHEST_CORNER, gradient_is_circle: false, gradient_size: [std::ui::layout::auto(), std::ui::layout::auto()],
-        moves: Vec::new(), move_counts: [0; 4], origin: middle(), perspective: 0, perspective_origin: middle(), keeps_depth: false, hides_back: false,
+        outline: 0, outline_color: color, outline_offset: 0, has_ellipsis: false, has_level: false, level: 0, gradients: Vec::new(), background_blend: Vec::new(), blend: 0, is_isolated: false,
+        moves: Vec::new(), move_counts: [0; 4], origin: middle(), origin_depth: 0, perspective: 0, perspective_origin: middle(), keeps_depth: false, hides_back: false,
         filters: Vec::new(), backdrop: Vec::new(), refraction: 0, transitions: Vec::new(), animations: Vec::new(), timing: Vec::new(),
         fit: std::ui::pictures::FILL, fit_at: middle(),
     }
@@ -484,6 +531,14 @@ impl Look {
                 80 => { self.background = paint; }
                 81 | 82 | 83 | 84 => { self.border_color[id - 81] = paint; }
                 85 | 86 | 87 | 88 => { self.radius[id - 85] = size_of(kind, max(a, 0), max(b, 0), w, h); }
+                89 => {
+                    // One `normal` alone is no list.
+                    if b == 0 { self.background_blend = Vec::new(); }
+                    let goes_on = (i + 1) * 4 < row.len() && row[(i + 1) * 4] == id;
+                    if b > 0 || a > 0 || goes_on { self.background_blend.push(a); }
+                }
+                91 => { self.blend = a; }
+                92 => { self.is_isolated = a == 1; }
                 90 => { self.opacity = min(max(a, 0), 1000); }
                 93 => { self.outline = max(a, 0); }
                 94 => { self.outline_color = paint; }
@@ -496,25 +551,34 @@ impl Look {
                     self.shadows[last].spread = b;
                 }
                 98 => { let last = self.shadows.len() - 1; self.shadows[last].color = paint; }
-                100 => {
-                    self.gradient_kind = kind;
-                    self.stops = Vec::new();
-                    if kind == 0 {
-                        self.angle = a;
+                100 => { self.gradients = Vec::new(); }
+                152 => self.gradients.push(Gradient {
+                    kind: kind, how: b, angle: if kind == RADIAL { 0 } else { a }, at: middle(), extent: if kind == RADIAL { a } else { 0 },
+                    size: [std::ui::layout::auto(), std::ui::layout::auto()], stops: Vec::new(),
+                }),
+                101 | 102 | 103 | 104 | 105 | 153 | 154 | 155 => {
+                    let last = self.gradients.len() - 1;
+                    let z = size_of(kind, a, b, w, h);
+                    if id == 101 {
+                        self.gradients[last].stops.push(Stop { color: paint, at: std::ui::layout::auto(), is_hint: false, light: [0; 3] });
+                    } else if id == 153 {
+                        let stop = self.gradients[last].stops.len() - 1;
+                        self.gradients[last].stops[stop].at = z;
+                    } else if id == 154 {
+                        self.gradients[last].stops.push(Stop { color: 0, at: z, is_hint: true, light: [0; 3] });
+                    } else if id == 155 {
+                        let stop = self.gradients[last].stops.len() - 1;
+                        self.gradients[last].stops[stop].light = [kind, a, b];
+                    } else if id < 104 {
+                        self.gradients[last].at[id - 102] = z;
                     } else {
-                        self.gradient_extent = a;
-                        self.gradient_is_circle = b == 1;
-                        self.gradient_at = middle();
-                        self.gradient_size = [std::ui::layout::auto(), std::ui::layout::auto()];
+                        self.gradients[last].size[id - 104] = z;
                     }
                 }
-                101 => self.stops.push(Stop { color: paint, place: b }),
-                102 | 103 => { self.gradient_at[id - 102] = size_of(kind, a, b, w, h); }
-                104 | 105 => { self.gradient_size[id - 104] = size_of(kind, a, b, w, h); }
                 106 => { self.fit = a; }
                 107 | 108 => { self.fit_at[id - 107] = size_of(kind, a, b, w, h); }
                 _ => {
-                    if id >= TIMING {
+                    if id >= TIMING && id < MORE {
                         // A copy of a look has the same storage.
                         if !has_timing { self.timing = self.timing.slice(0, self.timing.len()); }
                         has_timing = true;
@@ -531,29 +595,42 @@ impl Look {
     /// Returns which list the next entry is about.
     fn apply_moving(&mut self, list: i64, id: i64, kind: i64, a: i64, b: i64, paint: i64, w: i64, h: i64) -> i64 {
         let amount = a as f64 / 1000000.0;
-        let zero = std::ui::layout::length(0);
         match id {
             110 | 111 | 112 | 113 => {
                 self.set_moves(id - TRANSLATE, &Vec::new());
                 // A number that the program computes, in 1/1000.
                 if kind == 0 {
                     let x = a as f64 / 1000.0;
-                    if id == ROTATE {
-                        self.add_move(id - TRANSLATE, Move { kind: TURN_Z, x: zero.clone(), y: zero, amount: x });
-                    } else {
-                        self.add_move(id - TRANSLATE, Move { kind: SCALE_X, x: zero.clone(), y: zero.clone(), amount: x });
-                        self.add_move(id - TRANSLATE, Move { kind: SCALE_Y, x: zero.clone(), y: zero, amount: x });
-                    }
+                    let mut m = plain_move(if id == ROTATE { TURN_Z } else { GROW });
+                    if id == ROTATE { m.amount = x; } else { m.v = [x, x, 1.0]; }
+                    self.add_move(id - TRANSLATE, m);
                 }
                 return id;
             }
-            114 => self.add_move(list - TRANSLATE, Move { kind: kind, x: zero.clone(), y: zero, amount: amount }),
-            115 | 116 => {
+            114 => {
+                let mut m = plain_move(kind);
+                m.amount = amount;
+                if kind == GROW { m.v = [amount, b as f64 / 1000000.0, 1.0]; }
+                if kind == SKEW { m.v[0] = b as f64 / 1000000.0; }
+                if kind == MATRIX || kind == DEEP_MATRIX { for i in 0..16 { m.numbers.push(0.0); } }
+                self.add_move(list - TRANSLATE, m);
+            }
+            115 | 116 | 150 => {
                 let mut last = self.move_counts[0] - 1;
                 for i in 1..list - TRANSLATE + 1 { last += self.move_counts[i]; }
-                if id == 115 { self.moves[last].x = size_of(kind, a, b, w, h); } else { self.moves[last].y = size_of(kind, a, b, w, h); }
+                if id == 150 {
+                    // Two more numbers, the first at `kind`.
+                    let x = a as f64 / 1000000000.0;
+                    let y = b as f64 / 1000000000.0;
+                    if self.moves[last].numbers.len() > 0 { self.moves[last].numbers[kind] = x; self.moves[last].numbers[kind + 1] = y; } else { self.moves[last].v[kind] = x; if kind < 2 { self.moves[last].v[kind + 1] = y; } }
+                } else if id == 115 {
+                    self.moves[last].x = size_of(kind, a, b, w, h);
+                } else {
+                    self.moves[last].y = size_of(kind, a, b, w, h);
+                }
             }
-            117 | 118 => { self.origin[id - 117] = size_of(kind, a, b, w, h); }
+            117 | 118 => { self.origin[id - 117] = size_of(kind, a, b, w, h); self.origin_depth = 0; }
+            151 => { self.origin_depth = a; }
             119 => { self.perspective = max(a, 0); }
             120 | 121 => { self.perspective_origin[id - 120] = size_of(kind, a, b, w, h); }
             122 => { self.keeps_depth = a == 1; }
@@ -692,20 +769,14 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
     let plain = font();
     let mut out: Vec<String> = Vec::new();
     if l.background != 0 { out.push(format("background-color: {}", [color_text(l.background)])); }
-    if l.stops.len() > 0 {
-        let mut stops: Vec<String> = Vec::new();
-        for i in 0..l.stops.len() {
-            let place = if l.stops[i].place < 0 { str_from("") } else { format(" {}%", [std::ui::test::short(l.stops[i].place as f64 / 1000000.0)]) };
-            stops.push(format("{}{}", [color_text(l.stops[i].color), place]));
-        }
-        if l.gradient_kind == 0 {
-            out.push(format("linear-gradient: {}deg, {}", [std::ui::test::pixel_text(l.angle), stops.join(", ")]));
-        } else {
-            let extent = ["farthest-corner", "closest-side", "farthest-side", "closest-corner"][l.gradient_extent];
-            let size = if l.gradient_size[0].kind == std::ui::layout::AUTO { str_from(extent) } else { pair_text(&l.gradient_size) };
-            out.push(format("radial-gradient: {} {} at {}, {}", [str_from(if l.gradient_is_circle { "circle" } else { "ellipse" }), size, pair_text(&l.gradient_at), stops.join(", ")]));
-        }
+    for g in l.gradients { if g.stops.len() > 0 { out.push(gradient_text(&g)); } }
+    if l.background_blend.len() > 0 {
+        let mut names: Vec<String> = Vec::new();
+        for m in l.background_blend { names.push(str_from(blend_name(m))); }
+        out.push(format("background-blend-mode: {}", [names.join(", ")]));
     }
+    if l.blend != 0 { out.push(format("mix-blend-mode: {}", [str_from(blend_name(l.blend))])); }
+    if l.is_isolated { out.push(str_from("isolation: isolate")); }
     if l.border_color[0] != color || l.border_color[1] != color || l.border_color[2] != color || l.border_color[3] != color {
         let is_one = l.border_color[0] == l.border_color[1] && l.border_color[0] == l.border_color[2] && l.border_color[0] == l.border_color[3];
         out.push(format("border-color: {}", [if is_one { color_text(l.border_color[0]) } else { format("{} {} {} {}", [color_text(l.border_color[1]), color_text(l.border_color[2]), color_text(l.border_color[3]), color_text(l.border_color[0])]) }]));
@@ -743,7 +814,57 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
     out.join("; ")
 }
 
+fn gradient_text(g: &Gradient) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let space = g.how / MIXED_IN % 4;
+    let mixed = if space == 0 { str_from("") } else { format(" in {}{}", [str_from(["", "oklab", "oklch", "hsl"][space]), str_from(["", " longer hue", " increasing hue", " decreasing hue"][g.how / HUE_WAY])]) };
+    let extent = ["farthest-corner", "closest-side", "farthest-side", "closest-corner"][g.extent];
+    let name = ["linear", "radial", "conic"][g.kind];
+    let head = match g.kind {
+        0 => format("{}deg", [std::ui::test::pixel_text(g.angle)]),
+        1 => format("{} {} at {}", [str_from(if g.how / CIRCLE % 2 == 1 { "circle" } else { "ellipse" }), if g.size[0].kind == std::ui::layout::AUTO { str_from(extent) } else { pair_text(&g.size) }, pair_text(&g.at)]),
+        _ => format("from {}deg at {}", [std::ui::test::pixel_text(g.angle), pair_text(&g.at)]),
+    };
+    parts.push(format("{}{}", [head, mixed]));
+    for s in g.stops {
+        let at = if s.at.kind == std::ui::layout::AUTO { str_from("") } else { place_text(&s.at) };
+        parts.push(if s.is_hint { at } else if at == "" { color_text(s.color) } else { format("{} {}", [color_text(s.color), at]) });
+    }
+    format("{}{}-gradient: {}", [str_from(if g.how % 2 == REPEATS { "repeating-" } else { "" }), str_from(name), parts.join(", ")])
+}
+
 fn pair_text(p: &[Size; 2]) -> String { format("{} {}", [size_text(&p[0]), size_text(&p[1])]) }
+
+fn numbers_text(v: &[f64; 3], count: i64, gap: str) -> String {
+    let mut all: Vec<String> = Vec::new();
+    for i in 0..count { all.push(std::ui::test::short(v[i])); }
+    all.join(gap)
+}
+
+/// A move as a function of `transform`. `between()` is ours: from what, to what, and how far.
+fn move_text(m: &Move) -> String {
+    let z = std::ui::test::short;
+    match m.kind {
+        1 => format("translate3d({}, {}, {}px)", [size_text(&m.x), size_text(&m.y), z(m.amount)]),
+        2 => if m.v[2] == 1.0 { format("scale({})", [numbers_text(&m.v, 2, ", ")]) } else { format("scale3d({})", [numbers_text(&m.v, 3, ", ")]) },
+        6 => format("rotate3d({}, {}deg)", [numbers_text(&m.v, 3, ", "), z(m.amount)]),
+        9 => format("skew({}deg, {}deg)", [z(m.amount), z(m.v[0])]),
+        11 | 12 => {
+            let mut all: Vec<String> = Vec::new();
+            if m.kind == MATRIX { for i in [0, 4, 1, 5, 3, 7] { all.push(std::ui::test::shorter(m.numbers[i], 6)); } } else { for i in 0..16 { all.push(std::ui::test::shorter(m.numbers[i % 4 * 4 + i / 4], 6)); } }
+            format("{}({})", [str_from(if m.kind == MATRIX { "matrix" } else { "matrix3d" }), all.join(", ")])
+        }
+        13 => {
+            let mut from: Vec<String> = Vec::new();
+            let mut to: Vec<String> = Vec::new();
+            for i in 0..m.parts.len() { if (i as f64) < m.v[0] { from.push(move_text(&m.parts[i])); } else { to.push(move_text(&m.parts[i])); } }
+            if from.len() == 0 { from.push(str_from("none")); }
+            if to.len() == 0 { to.push(str_from("none")); }
+            format("between({}, {}, {})", [from.join(" "), to.join(" "), std::ui::test::shorter(m.amount, 4)])
+        }
+        _ => format("{}({}{})", [str_from(["rotateX", "rotateY", "rotateZ", "", "skewX", "skewY", "", "perspective"][m.kind - TURN_X]), z(m.amount), str_from(if m.kind == DEPTH { "px" } else { "deg" })]),
+    }
+}
 
 /// What moves, what is done with the picture of an element, and what changes with time.
 fn describe_moving(l: &Look, out: &mut Vec<String>) {
@@ -754,28 +875,20 @@ fn describe_moving(l: &Look, out: &mut Vec<String>) {
         out.push(format("translate: {} {}{}", [size_text(&translate[0].x), size_text(&translate[0].y), depth]));
     }
     let rotate = l.moves_of(1);
-    if rotate.len() > 0 { out.push(format("rotate: {}{}deg", [str_from(["x ", "y ", ""][rotate[0].kind - TURN_X]), z(rotate[0].amount)])); }
-    let scale = l.moves_of(2);
-    if scale.len() > 0 {
-        let mut all: Vec<String> = Vec::new();
-        for m in scale { all.push(z(m.amount)); }
-        out.push(format("scale: {}", [all.join(" ")]));
+    if rotate.len() > 0 {
+        let axis = if rotate[0].kind == TURN { format("{} ", [numbers_text(&rotate[0].v, 3, " ")]) } else if rotate[0].kind == TURN_X { str_from("x ") } else if rotate[0].kind == TURN_Y { str_from("y ") } else { str_from("") };
+        out.push(if rotate[0].kind == BETWEEN { format("rotate: {}", [move_text(&rotate[0])]) } else { format("rotate: {}{}deg", [axis, z(rotate[0].amount)]) });
     }
+    let scale = l.moves_of(2);
+    if scale.len() > 0 { out.push(format("scale: {}", [numbers_text(&scale[0].v, if scale[0].v[2] == 1.0 { 2 } else { 3 }, " ")])); }
     let transform = l.moves_of(3);
     if transform.len() > 0 {
         let mut all: Vec<String> = Vec::new();
-        for m in transform {
-            if m.kind == MOVE_BY {
-                all.push(format("translate3d({}, {}, {}px)", [size_text(&m.x), size_text(&m.y), z(m.amount)]));
-            } else {
-                let name = ["scaleX", "scaleY", "scaleZ", "rotateX", "rotateY", "rotateZ", "skewX", "skewY", "perspective"][m.kind - SCALE_X];
-                all.push(format("{}({}{})", [str_from(name), z(m.amount), str_from(if m.kind <= SCALE_Z { "" } else if m.kind == DEPTH { "px" } else { "deg" })]));
-            }
-        }
+        for m in transform { all.push(move_text(&m)); }
         out.push(format("transform: {}", [all.join(" ")]));
     }
     let middle = pair_text(&middle());
-    if pair_text(&l.origin) != middle { out.push(format("transform-origin: {}", [pair_text(&l.origin)])); }
+    if pair_text(&l.origin) != middle || l.origin_depth != 0 { out.push(format("transform-origin: {}{}", [pair_text(&l.origin), if l.origin_depth == 0 { str_from("") } else { format(" {}px", [std::ui::test::pixel_text(l.origin_depth)]) }])); }
     if l.perspective != 0 { out.push(format("perspective: {}px", [std::ui::test::pixel_text(l.perspective)])); }
     if pair_text(&l.perspective_origin) != middle { out.push(format("perspective-origin: {}", [pair_text(&l.perspective_origin)])); }
     if l.keeps_depth { out.push(str_from("transform-style: preserve-3d")); }
@@ -885,6 +998,10 @@ fn property_name(what: i64) -> String {
         129 => "-krait-refraction",
         _ => "?",
     })
+}
+
+fn blend_name(mode: i64) -> str {
+    ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter"][mode]
 }
 
 fn cursor_name(c: i64) -> str {

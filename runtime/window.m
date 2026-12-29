@@ -25,6 +25,8 @@ static KWView* kw_view;
 static void sys_own(kw_event* e) {}
 static void sys_frame(double w, double h, double scale, int64_t size_number) {}
 static void sys_shows(int64_t size_number) {}
+static void sys_under(void) {}
+static void sys_over(void) {}
 static void sys_shown(void) {}
 
 /* A test does not touch what the user has copied. */
@@ -40,16 +42,16 @@ static NSPasteboard* kw_board(void) {
 enum { IT_GROUP = 2, IT_TEXT = 4, IT_BUTTON, IT_INPUT, IT_CHECKBOX, IT_SCROLL = 10, IT_LIST, IT_IMAGE = 13, IT_AREA, IT_SELECT, IT_MENU = 17, IT_ITEM, IT_SEPARATOR };
 static bool kw_is_typed_in(int64_t kind) { return kind == IT_INPUT || kind == IT_AREA; }
 enum { DO_PRESS = 1, DO_FOCUS, DO_LEAVE, DO_SHOW, DO_WRITE, DO_SELECT, DO_MENU };
-@interface KWItem : NSObject { @public int64_t node, ident, around, kind; bool checked, disabled, focused, has_menu; NSRect box; NSString* texts[3]; }
+@interface KWItem : NSObject { @public int64_t node, ident, around, kind; bool checked, disabled, focused, has_menu, has_words, can_select; NSRect box; NSString* texts[3]; int64_t anchor, caret, row, rows; }
 @end
 @implementation KWItem
 @end
-@interface KWElement : NSAccessibilityElement { @public KWItem* item; NSMutableArray<KWElement*>* kids; __weak KWElement* around; }
+@interface KWElement : NSAccessibilityElement { @public KWItem* item; NSMutableArray<KWElement*>* kids; __weak KWElement* around; NSRange selected; NSUInteger caret; }
 @end
 
 /* With the lock: */
 static NSArray<KWItem*>* kw_items;              /* the last ones, until the main thread takes them */
-static int64_t kw_items_from, kw_items_to;      /* what is selected in the input with the focus, in bytes */
+static int64_t kw_items_anchor, kw_items_caret; /* what is selected in the input with the focus, in bytes */
 static int64_t kw_items_frame = -1;             /* how many frames there were then */
 static double kw_asked_at = -1e9;
 static bool kw_is_asked;                        /* the program knows that it has to */
@@ -58,7 +60,6 @@ static bool kw_has_reader;                      /* VoiceOver or Switch Control i
 static NSMutableDictionary<NSNumber*, KWElement*>* kw_elements;
 static NSMutableArray<KWElement*>* kw_outer;
 static KWElement* kw_focused_element;
-static NSRange kw_selected;
 
 static bool kw_is_read_locked(void) { return kw_has_reader || kw_real_clock() - kw_asked_at < 60; }
 bool kw_is_read(void) {
@@ -84,14 +85,14 @@ static int64_t kw_bytes(NSString* s, NSUInteger chars) {
 static void kw_take_items(void) {
     pthread_mutex_lock(&kw_lock);
     NSArray<KWItem*>* items = kw_items;
-    int64_t from = kw_items_from, to = kw_items_to;
+    int64_t anchor = kw_items_anchor, caret = kw_items_caret;
     kw_items = nil;
     pthread_mutex_unlock(&kw_lock);
     if (!items) return;
     NSMutableDictionary<NSNumber*, KWElement*>* old = kw_elements;
     NSMutableDictionary<NSNumber*, KWElement*>* all = [NSMutableDictionary dictionaryWithCapacity:items.count];
     NSMutableArray<KWElement*>* list = [NSMutableArray arrayWithCapacity:items.count];
-    NSMutableArray<KWElement*>* told = [NSMutableArray new];
+    NSMutableArray<KWElement*>* told = [NSMutableArray new], *moved = [NSMutableArray new];
     bool is_new = !old || old.count != items.count;
     kw_outer = [NSMutableArray new];
     KWElement* focused = nil;
@@ -107,17 +108,22 @@ static void kw_take_items(void) {
         [list addObject:e];
         all[key] = e;
         if (i->focused) focused = e;
+        bool is_typed_in = kw_is_typed_in(i->kind);
+        NSRange selected = NSMakeRange(0, 0);
+        NSUInteger at = 0;
+        if (i->anchor != i->caret || (is_typed_in && i->focused)) {
+            NSString* s = i->texts[is_typed_in];
+            NSUInteger a = kw_chars(s, is_typed_in ? anchor : i->anchor);
+            at = kw_chars(s, is_typed_in ? caret : i->caret);
+            selected = NSMakeRange(MIN(a, at), MAX(a, at) - MIN(a, at));
+        }
+        /* Who hears that a text has the focus now asks what is selected there. */
+        if (!NSEqualRanges(selected, e->selected) && (!is_typed_in || (i->focused && e == kw_focused_element))) [moved addObject:e];
+        e->selected = selected;
+        e->caret = at;
     }
     kw_elements = all;
     if (!old) { kw_focused_element = focused; }
-    NSRange selected = NSMakeRange(0, 0);
-    if (focused && kw_is_typed_in(focused->item->kind)) {
-        NSString* s = focused->item->texts[1];
-        NSUInteger a = kw_chars(s, from);
-        selected = NSMakeRange(a, kw_chars(s, to) - a);
-    }
-    bool moved = focused == kw_focused_element && !NSEqualRanges(selected, kw_selected);
-    kw_selected = selected;
     if (!old) return;
     for (NSNumber* key in old) if (!all[key]) NSAccessibilityPostNotification(old[key], NSAccessibilityUIElementDestroyedNotification);
     if (is_new) NSAccessibilityPostNotification(kw_window, NSAccessibilityLayoutChangedNotification);
@@ -126,7 +132,7 @@ static void kw_take_items(void) {
         kw_focused_element = focused;
         NSAccessibilityPostNotification(focused ? (id)focused : (id)kw_view, NSAccessibilityFocusedUIElementChangedNotification);
     }
-    if (moved && focused) NSAccessibilityPostNotification(focused, NSAccessibilitySelectedTextChangedNotification);
+    for (KWElement* e in moved) NSAccessibilityPostNotification(e, NSAccessibilitySelectedTextChangedNotification);
 }
 
 /* Somebody asks. If nobody did for a while, the program first has to say what is there now. */
@@ -153,17 +159,19 @@ void kw_item_is(int64_t node, int64_t ident, int64_t around, int64_t kind, int64
     if (!kw_next_items) kw_next_items = [NSMutableArray new];
     KWItem* i = [KWItem new];
     i->node = node; i->ident = ident; i->around = around; i->kind = kind;
-    i->checked = state & 1; i->disabled = state & 2; i->focused = state & 4; i->has_menu = state & 8;
+    i->checked = state & 1; i->disabled = state & 2; i->focused = state & 4; i->has_menu = state & 8; i->has_words = state & 16; i->can_select = state & 32;
     [kw_next_items addObject:i];
 }
 void kw_item_place(int64_t x, int64_t y, int64_t w, int64_t h) { kw_next_items.lastObject->box = NSMakeRect((double)x / 64, (double)y / 64, (double)w / 64, (double)h / 64); }
 void kw_item_text(int which, const char* p, int64_t n) { kw_next_items.lastObject->texts[which] = n ? [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: @"" : @""; }
-void kw_items_end(int64_t from, int64_t to) {
+void kw_item_row(int64_t row, int64_t rows) { KWItem* i = kw_next_items.lastObject; i->row = row; i->rows = rows; }
+void kw_item_marks(int64_t anchor, int64_t caret) { KWItem* i = kw_next_items.lastObject; i->anchor = anchor; i->caret = caret; }
+void kw_items_end(int64_t anchor, int64_t caret) {
     @autoreleasepool {
         pthread_mutex_lock(&kw_lock);
         kw_items = kw_next_items ?: @[];
-        kw_items_from = from;
-        kw_items_to = to;
+        kw_items_anchor = anchor;
+        kw_items_caret = caret;
         kw_items_frame = kw_frames_drawn;
         kw_is_asked = false;
         pthread_cond_broadcast(&kw_drawn);
@@ -228,64 +236,77 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (BOOL)accessibilityPerformShowMenu { [self want:DO_MENU]; return YES; }
 - (void)setAccessibilityFocused:(BOOL)on { [self want:on ? DO_FOCUS : DO_LEAVE]; }
 - (void)setAccessibilityValue:(id)v { if ([v isKindOfClass:NSString.class]) [self want:DO_WRITE text:v from:0 to:0]; }
-/* Of an input. Without the focus nothing is selected there. */
-- (NSInteger)accessibilityNumberOfCharacters { return (NSInteger)item->texts[1].length; }
-- (NSRange)accessibilitySelectedTextRange { kw_look_again(); return item->focused ? kw_selected : NSMakeRange(0, 0); }
+/* Of an input, and of a text as it is shown. In an input nothing is selected without the focus. */
+- (NSString*)words { return item->texts[item->kind == IT_TEXT ? 0 : 1]; }
+- (NSInteger)accessibilityNumberOfCharacters { return (NSInteger)self.words.length; }
+- (NSRange)accessibilitySelectedTextRange { kw_look_again(); return selected; }
 - (NSString*)accessibilitySelectedText { return [self accessibilityStringForRange:self.accessibilitySelectedTextRange]; }
 - (void)setAccessibilitySelectedTextRange:(NSRange)r {
-    NSString* s = item->texts[1];
+    NSString* s = self.words;
     [self want:DO_SELECT text:nil from:kw_bytes(s, r.location) to:kw_bytes(s, r.location + r.length)];
 }
 - (void)setAccessibilitySelectedText:(NSString*)t {
     NSRange r = self.accessibilitySelectedTextRange;
     [self want:DO_WRITE text:[item->texts[1] stringByReplacingCharactersInRange:r withString:t ?: @""] from:0 to:0];
 }
-- (NSRange)accessibilityVisibleCharacterRange { return NSMakeRange(0, item->texts[1].length); }
-/* A line ends where the text says so. */
-- (NSInteger)accessibilityInsertionPointLineNumber { return [self accessibilityLineForIndex:(NSInteger)self.accessibilitySelectedTextRange.location]; }
+- (NSRange)accessibilityVisibleCharacterRange { return NSMakeRange(0, self.words.length); }
+/* Lines and places are known to the program, and only if it is asked. */
+- (bool)where:(int)what of:(int64_t)a and:(int64_t)b is:(int64_t[4])out { return kw_ask_where(item->node, item->ident, what, a, b, out); }
+- (NSRange)chars:(const int64_t[4])w { NSUInteger from = kw_chars(self.words, w[0]); return NSMakeRange(from, kw_chars(self.words, w[1]) - from); }
+- (NSInteger)accessibilityInsertionPointLineNumber { kw_look_again(); return [self accessibilityLineForIndex:(NSInteger)caret]; }
 - (NSInteger)accessibilityLineForIndex:(NSInteger)i {
-    NSString* s = item->texts[1];
-    NSInteger n = 0;
-    for (NSUInteger k = 0; k < s.length && (NSInteger)k < i; k++) n += [s characterAtIndex:k] == '\n';
-    return n;
+    int64_t w[4];
+    return [self where:WHERE_LINE of:kw_bytes(self.words, (NSUInteger)MAX(i, 0)) and:0 is:w] ? w[2] : 0;
 }
 - (NSRange)accessibilityRangeForLine:(NSInteger)i {
-    NSString* s = item->texts[1];
-    NSUInteger from = 0;
-    for (; i > 0 && from < s.length; from++) i -= [s characterAtIndex:from] == '\n';
-    if (i) return NSMakeRange(s.length, 0);
-    NSUInteger to = from;
-    while (to < s.length && [s characterAtIndex:to] != '\n') to++;
-    return NSMakeRange(from, to - from);
+    int64_t w[4];
+    return i >= 0 && [self where:WHERE_LINE_NUMBER of:i and:0 is:w] ? [self chars:w] : NSMakeRange(self.words.length, 0);
+}
+/* The letter at a place on the screen. */
+- (NSRange)accessibilityRangeForPosition:(NSPoint)p {
+    int64_t w[4];
+    NSPoint q = [(NSView*)kw_view convertPoint:[kw_window convertPointFromScreen:p] fromView:nil];
+    return [self where:WHERE_LETTER of:llround(q.x * 64) and:llround(q.y * 64) is:w] ? [self accessibilityRangeForIndex:(NSInteger)kw_chars(self.words, w[0])] : NSMakeRange(NSNotFound, 0);
 }
 - (NSRange)accessibilityRangeForIndex:(NSInteger)i {
-    NSString* s = item->texts[1];
+    NSString* s = self.words;
     return i >= 0 && (NSUInteger)i < s.length ? [s rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)i] : NSMakeRange(0, 0);
 }
 - (NSString*)accessibilityStringForRange:(NSRange)r {
-    NSString* s = item->texts[1];
+    NSString* s = self.words;
     return r.location > s.length ? nil : [s substringWithRange:NSMakeRange(r.location, MIN(r.length, s.length - r.location))];
 }
 - (NSAttributedString*)accessibilityAttributedStringForRange:(NSRange)r { NSString* s = [self accessibilityStringForRange:r]; return s ? [[NSAttributedString alloc] initWithString:s] : nil; }
 - (NSRect)accessibilityFrameForRange:(NSRange)r {
-    pthread_mutex_lock(&kw_lock);
-    NSRect c = kw_caret;
-    pthread_mutex_unlock(&kw_lock);
-    return kw_on_screen(item->focused && !r.length ? c : item->box);
+    int64_t w[4];
+    bool is_known = r.location <= self.words.length && [self where:WHERE_BOX of:kw_bytes(self.words, r.location) and:kw_bytes(self.words, NSMaxRange(r)) is:w];
+    return kw_on_screen(is_known ? NSMakeRect((double)w[0] / 64, (double)w[1] / 64, (double)w[2] / 64, (double)w[3] / 64) : item->box);
+}
+/* Which row of a list it is in. There is no method for that, but these are what Safari has for it. */
+- (NSArray*)accessibilityAttributeNames {
+    NSArray* all = [super accessibilityAttributeNames];
+    return item->rows ? [all arrayByAddingObjectsFromArray:@[ @"AXARIAPosInSet", @"AXARIASetSize" ]] : all;
+}
+- (id)accessibilityAttributeValue:(NSString*)a {
+    if (item->rows && [a isEqualToString:@"AXARIAPosInSet"]) { kw_look_again(); return @(item->row); }
+    if (item->rows && [a isEqualToString:@"AXARIASetSize"]) { kw_look_again(); return @(item->rows); }
+    return [super accessibilityAttributeValue:a];
 }
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)s {
     bool is_input = kw_is_typed_in(item->kind);
     if (s == @selector(accessibilityPerformPress)) return !item->disabled && (item->kind == IT_BUTTON || item->kind == IT_CHECKBOX || item->kind == IT_SELECT);
     if (s == @selector(accessibilityPerformShowMenu)) return item->has_menu;
     if (s == @selector(setAccessibilityFocused:)) return !item->disabled && [self controls];
-    if (s == @selector(setAccessibilityValue:) || s == @selector(setAccessibilitySelectedTextRange:) || s == @selector(setAccessibilitySelectedText:)) return is_input && !item->disabled;
+    if (s == @selector(setAccessibilitySelectedTextRange:)) return is_input ? !item->disabled : item->can_select;
+    if (s == @selector(setAccessibilityValue:) || s == @selector(setAccessibilitySelectedText:)) return is_input && !item->disabled;
+    if (s == @selector(accessibilityPlaceholderValue)) return is_input;
     if (s == @selector(accessibilityValue)) return is_input || item->kind == IT_TEXT || item->kind == IT_CHECKBOX || item->kind == IT_SELECT;
     if (s == @selector(accessibilityLabel)) return item->kind != IT_TEXT;
     if (s == @selector(accessibilityEnabled) || s == @selector(isAccessibilityEnabled) || s == @selector(isAccessibilityFocused)) return [self controls];
-    static NSSet<NSString*>* of_inputs;
-    if (!of_inputs) of_inputs = [NSSet setWithArray:@[ @"accessibilityPlaceholderValue", @"accessibilityNumberOfCharacters", @"accessibilitySelectedTextRange", @"accessibilitySelectedText", @"accessibilityVisibleCharacterRange",
-        @"accessibilityInsertionPointLineNumber", @"accessibilityLineForIndex:", @"accessibilityRangeForLine:", @"accessibilityRangeForIndex:", @"accessibilityStringForRange:", @"accessibilityAttributedStringForRange:", @"accessibilityFrameForRange:" ]];
-    if ([of_inputs containsObject:NSStringFromSelector(s)]) return is_input;
+    static NSSet<NSString*>* of_words;
+    if (!of_words) of_words = [NSSet setWithArray:@[ @"accessibilityNumberOfCharacters", @"accessibilitySelectedTextRange", @"accessibilitySelectedText", @"accessibilityVisibleCharacterRange",
+        @"accessibilityInsertionPointLineNumber", @"accessibilityLineForIndex:", @"accessibilityRangeForLine:", @"accessibilityRangeForIndex:", @"accessibilityStringForRange:", @"accessibilityAttributedStringForRange:", @"accessibilityFrameForRange:", @"accessibilityRangeForPosition:" ]];
+    if ([of_words containsObject:NSStringFromSelector(s)]) return is_input || item->has_words;
     return [super isAccessibilitySelectorAllowed:s];
 }
 /* What has no method of its own: a screen reader has this done before it reads what is out of sight. */
@@ -504,6 +525,15 @@ static NSEvent* kw_last_down;
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)a { kw_push((kw_event){ .kind = EV_CLOSE }); return NSTerminateCancel; }
 - (void)windowDidBecomeKey:(NSNotification*)n { kw_push((kw_event){ .kind = EV_FOCUS, .key = 1 }); }
 - (void)windowDidResignKey:(NSNotification*)n { kw_push((kw_event){ .kind = EV_FOCUS }); }
+- (void)windowDidChangeOcclusionState:(NSNotification*)n {
+    /* In a test, pictures move all the same. */
+    bool is_hidden = !(kw_window.occlusionState & NSWindowOcclusionStateVisible) && !getenv("KRAIT_UI_PLAY");
+    pthread_mutex_lock(&kw_lock);
+    bool is_new = is_hidden != kw_is_hidden;
+    kw_is_hidden = is_hidden;
+    pthread_mutex_unlock(&kw_lock);
+    if (is_new && !is_hidden) kw_push((kw_event){ .kind = EV_AGAIN });
+}
 - (void)observeValueForKeyPath:(NSString*)path ofObject:(id)o change:(NSDictionary*)c context:(void*)x {
     NSWorkspace* s = NSWorkspace.sharedWorkspace;
     bool is_on = s.voiceOverEnabled || s.switchControlEnabled;
@@ -726,7 +756,11 @@ static void kw_read_out(AXUIElementRef e, int depth, NSMutableString* out) {
             id v = kw_read(e, what);
             CFRange r;
             if (!v || [v isEqual:@""]) continue;
-            if (CFGetTypeID((__bridge CFTypeRef)v) == AXValueGetTypeID()) { AXValueGetValue((__bridge AXValueRef)v, kAXValueTypeCFRange, &r); v = [NSString stringWithFormat:@"%ld+%ld", r.location, r.length]; }
+            if (CFGetTypeID((__bridge CFTypeRef)v) == AXValueGetTypeID()) {
+                AXValueGetValue((__bridge AXValueRef)v, kAXValueTypeCFRange, &r);
+                if (!r.length && [role isEqual:@"AXStaticText"]) continue;
+                v = [NSString stringWithFormat:@"%ld+%ld", r.location, r.length];
+            }
             [out appendFormat:@" %@=%@", [what substringFromIndex:2], v];
         }
         if ([kw_read(e, @"AXEnabled") isEqual:@NO]) [out appendString:@" disabled"];
@@ -735,44 +769,80 @@ static void kw_read_out(AXUIElementRef e, int depth, NSMutableString* out) {
         AXUIElementCopyActionNames(e, &actions);
         for (NSString* a in (__bridge NSArray*)actions) if (![a isEqualToString:@"AXScrollToVisible"]) [out appendFormat:@" %@", a];
         if (actions) CFRelease(actions);
+        id row = kw_read(e, @"AXARIAPosInSet"), rows = kw_read(e, @"AXARIASetSize");
+        if (row && rows) [out appendFormat:@" row %@ of %@", row, rows];
         CGPoint p = { 0 };
         CGSize s = { 0 };
         id at = kw_read(e, @"AXPosition"), size = kw_read(e, @"AXSize");
         if (at) AXValueGetValue((__bridge AXValueRef)at, kAXValueTypeCGPoint, &p);
         if (size) AXValueGetValue((__bridge AXValueRef)size, kAXValueTypeCGSize, &s);
-        __block NSRect v;
-        dispatch_sync(dispatch_get_main_queue(), ^{ v = [kw_window convertRectToScreen:[(NSView*)kw_view convertRect:((NSView*)kw_view).bounds toView:nil]]; v.origin.y = NSMaxY(NSScreen.screens[0].frame) - NSMaxY(v); });
+        NSRect v = kw_on_screen(((NSView*)kw_view).bounds);
+        v.origin.y = NSMaxY(NSScreen.screens[0].frame) - NSMaxY(v);
         /* That is the title of the window. */
         if (p.y < v.origin.y && depth == 1) { [out setString:[out substringToIndex:start]]; return; }
         [out appendFormat:@" at %g %g %g %g\n", p.x - v.origin.x, p.y - v.origin.y, s.width, s.height];
     }
     for (id c in kw_read(e, @"AXChildren")) if (depth || !kw_read((__bridge AXUIElementRef)c, @"AXSubrole")) kw_read_out((__bridge AXUIElementRef)c, depth + 1, out);
 }
-/* The first element with this name, or this text. */
-static id kw_read_find(AXUIElementRef e, NSString* name) {
+/* The first element with this name, or this text, but none of the title bar. */
+static id kw_read_find(AXUIElementRef e, int depth, NSString* name) {
     for (id c in kw_read(e, @"AXChildren")) {
         AXUIElementRef x = (__bridge AXUIElementRef)c;
+        if (!depth && kw_read(x, @"AXSubrole")) continue;
         if ([kw_read(x, @"AXDescription") isEqual:name] || ([kw_read(x, @"AXRole") isEqual:@"AXStaticText"] && [kw_read(x, @"AXValue") isEqual:name])) return c;
-        id found = kw_read_find(x, name);
+        id found = kw_read_find(x, depth + 1, name);
         if (found) return found;
     }
     return nil;
 }
 static void kw_play_told(AXObserverRef o, AXUIElementRef e, CFStringRef what, void* of) {
-    id name = kw_read(e, @"AXDescription");
-    printf("told %s %s\n", ((__bridge NSString*)what).UTF8String, [(name ?: kw_read(e, @"AXTitle") ?: kw_read(e, @"AXValue") ?: @"") description].UTF8String);
+    NSString* name = [(kw_read(e, @"AXDescription") ?: kw_read(e, @"AXTitle") ?: kw_read(e, @"AXValue") ?: @"") description];
+    /* Without a name it is the window, when nothing has the focus any more. */
+    if (name.length) printf("told %s %s\n", ((__bridge NSString*)what).UTF8String, name.UTF8String);
 }
-/* `read`, `read at 20 30`, `read watch` for what is told from then on, or `read press Add`, `read focus Name`, `read show Row`, `read write Name=text`, `read select Name=1+2`. */
+static id kw_read_with(AXUIElementRef e, NSString* what, id with) {
+    CFTypeRef v = NULL;
+    AXUIElementCopyParameterizedAttributeValue(e, (__bridge CFStringRef)what, (__bridge CFTypeRef)with, &v);
+    return CFBridgingRelease(v);
+}
+static id kw_range_value(CFRange r) { return CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange, &r)); }
+/* How a text is broken into lines. */
+static void kw_read_lines(AXUIElementRef x) {
+    long last = [kw_read_with(x, @"AXLineForIndex", kw_read(x, @"AXNumberOfCharacters")) longValue];
+    for (long i = 0; i <= last; i++) {
+        id r = kw_read_with(x, @"AXRangeForLine", @(i));
+        CFRange range = { 0, 0 };
+        if (r) AXValueGetValue((__bridge AXValueRef)r, kAXValueTypeCFRange, &range);
+        NSString* s = r ? kw_read_with(x, @"AXStringForRange", r) : nil;
+        printf("line %ld+%ld %s\n", range.location, range.length, [s stringByReplacingOccurrencesOfString:@"\n" withString:@""].UTF8String);
+    }
+}
+/* Where a part of a text is, and which letter is in its middle. */
+static void kw_read_place(AXUIElementRef x, CFRange r) {
+    CGRect box = CGRectZero;
+    CFRange letter = { -1, 0 };
+    id v = kw_read_with(x, @"AXBoundsForRange", kw_range_value(r));
+    if (v) AXValueGetValue((__bridge AXValueRef)v, kAXValueTypeCGRect, &box);
+    CGPoint middle = { CGRectGetMidX(box), CGRectGetMidY(box) };
+    id l = kw_read_with(x, @"AXRangeForPosition", CFBridgingRelease(AXValueCreate(kAXValueTypeCGPoint, &middle)));
+    if (l) AXValueGetValue((__bridge AXValueRef)l, kAXValueTypeCFRange, &letter);
+    double top = NSMaxY(NSScreen.screens[0].frame) - NSMaxY(kw_on_screen(((NSView*)kw_view).bounds));
+    printf("place %g %g %s", box.origin.y - top, box.size.height, box.size.width > 0 ? "wide" : "empty");
+    /* In a longer one that depends on the font. */
+    if (r.length <= 3) printf(", has %ld", letter.location == NSNotFound ? -1 : letter.location);
+    printf("\n");
+}
+/* `read`, `read at 20 30`, `read watch` for what is told from then on, or `read press Add`, `read focus Name`, `read show Row`, `read write Name=text`, `read select Name=1+2`,
+   `read lines Name`, `read place Name=1+2`. */
 static void kw_play_reader(NSArray<NSString*>* w, void (^then)(void)) {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    /* On the main thread, where the questions of other programs come too: the system answers those of a program to itself on the thread that asks. */
+    dispatch_async(dispatch_get_main_queue(), ^{
         id app = CFBridgingRelease(AXUIElementCreateApplication(getpid()));
         id window = [kw_read((__bridge AXUIElementRef)app, @"AXWindows") firstObject];
         AXUIElementRef root = (__bridge AXUIElementRef)window;
         AXError e = window ? kAXErrorSuccess : kAXErrorCannotComplete;
         /* The system tells of no window while another Space is in front, as that of a program in full screen. */
-        __block bool is_here;
-        dispatch_sync(dispatch_get_main_queue(), ^{ is_here = kw_window.onActiveSpace; });
-        if (!is_here) printf("read: another Space is in front\n");
+        if (!kw_window.onActiveSpace) printf("read: another Space is in front\n");
         if (w.count < 2) {
             NSMutableString* out = [NSMutableString new];
             if (root) kw_read_out(root, 0, out);
@@ -781,27 +851,25 @@ static void kw_play_reader(NSArray<NSString*>* w, void (^then)(void)) {
             AXObserverRef o = NULL;
             e = AXObserverCreate(getpid(), kw_play_told, &o);
             for (NSString* what in @[ @"AXFocusedUIElementChanged", @"AXValueChanged", @"AXSelectedTextChanged", @"AXLayoutChanged" ]) if (!e) e = AXObserverAddNotification(o, (__bridge AXUIElementRef)app, (__bridge CFStringRef)what, NULL);
-            static CFRunLoopRef loop;
-            dispatch_semaphore_t begun = dispatch_semaphore_create(0);
-            /* A thread of its own, since it asks the main one. */
-            [NSThread detachNewThreadWithBlock:^{ loop = CFRunLoopGetCurrent(); CFRunLoopAddSource(loop, AXObserverGetRunLoopSource(o), kCFRunLoopDefaultMode); dispatch_semaphore_signal(begun); CFRunLoopRun(); }];
-            dispatch_semaphore_wait(begun, DISPATCH_TIME_FOREVER);
+            if (o) CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), kCFRunLoopCommonModes);
         } else if (root && [w[1] isEqualToString:@"at"]) {
-            __block NSRect r;
-            dispatch_sync(dispatch_get_main_queue(), ^{ r = kw_on_screen(NSMakeRect(w[2].doubleValue, w[3].doubleValue, 0, 0)); r.origin.y = NSMaxY(NSScreen.screens[0].frame) - r.origin.y; });
+            NSRect r = kw_on_screen(NSMakeRect(w[2].doubleValue, w[3].doubleValue, 0, 0));
+            r.origin.y = NSMaxY(NSScreen.screens[0].frame) - r.origin.y;
             AXUIElementRef x = NULL;
             e = AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)app, (float)r.origin.x, (float)r.origin.y, &x);
             if (x) printf("at %s\n", [(kw_read(x, @"AXDescription") ?: kw_read(x, @"AXValue") ?: kw_read(x, @"AXRole")) description].UTF8String);
             if (x) CFRelease(x);
         } else if (root) {
             NSArray<NSString*>* rest = [[[w subarrayWithRange:NSMakeRange(2, w.count - 2)] componentsJoinedByString:@" "] componentsSeparatedByString:@"="];
-            id found = kw_read_find(root, rest[0]);
+            id found = kw_read_find(root, 0, rest[0]);
             AXUIElementRef x = (__bridge AXUIElementRef)found;
             if (!x) e = kAXErrorNoValue;
             else if ([w[1] isEqualToString:@"press"]) e = AXUIElementPerformAction(x, kAXPressAction);
             else if ([w[1] isEqualToString:@"show"]) e = AXUIElementPerformAction(x, CFSTR("AXScrollToVisible"));
             else if ([w[1] isEqualToString:@"focus"]) e = AXUIElementSetAttributeValue(x, kAXFocusedAttribute, kCFBooleanTrue);
             else if ([w[1] isEqualToString:@"write"]) e = AXUIElementSetAttributeValue(x, kAXValueAttribute, (__bridge CFTypeRef)rest[1]);
+            else if ([w[1] isEqualToString:@"lines"]) kw_read_lines(x);
+            else if ([w[1] isEqualToString:@"place"]) kw_read_place(x, CFRangeMake([rest[1] integerValue], [[rest[1] componentsSeparatedByString:@"+"][1] integerValue]));
             else if ([w[1] isEqualToString:@"select"]) {
                 CFRange r = { [rest[1] integerValue], [[rest[1] componentsSeparatedByString:@"+"][1] integerValue] };
                 AXValueRef v = AXValueCreate(kAXValueTypeCFRange, &r);
@@ -810,7 +878,7 @@ static void kw_play_reader(NSArray<NSString*>* w, void (^then)(void)) {
             }
         }
         if (e) printf("read %s: error %d\n", w.count > 1 ? w[1].UTF8String : "", (int)e);
-        dispatch_async(dispatch_get_main_queue(), then);
+        then();
     });
 }
 
@@ -863,6 +931,12 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     } else if ([what isEqualToString:@"size"]) { [kw_window setContentSize:NSMakeSize(w[1].doubleValue, w[2].doubleValue)];
     } else if ([what isEqualToString:@"dark"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     } else if ([what isEqualToString:@"light"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    } else if ([what isEqualToString:@"calm"]) {
+        /* Less motion from here on. */
+        pthread_mutex_lock(&kw_lock);
+        kw_less_motion = true;
+        pthread_mutex_unlock(&kw_lock);
+        kw_push((kw_event){ .kind = EV_LOOK });
     } else if ([what isEqualToString:@"read"]) {
         kw_play_reader(w, ^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20), dispatch_get_main_queue(), ^{ kw_play(steps, i + 1); }); });
         return;
@@ -1295,8 +1369,10 @@ void kw_select_text(const char* p, int64_t n, int64_t from, int64_t to, int64_t 
                 left = MAX(left, 0);
                 right = MIN(right, d.wide);
                 if (right <= left) return;
+                int64_t at = x + (int64_t)llround((d.left + left) * 64), wide = (int64_t)llround((right - left) * 64);
+                if (kw_notes) { kw_note_box(at, top, wide, line_height); return; }
                 kw_radius(0, 0, 0, 0);
-                kw_fill(x + (int64_t)llround((d.left + left) * 64), top, (int64_t)llround((right - left) * 64), line_height, color, 0);
+                kw_fill(at, top, wide, line_height, color, 0);
             };
             if (d.is_cut) {
                 /* Where `all` begins in what is drawn, and between which edges that shows it. */

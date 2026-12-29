@@ -84,7 +84,8 @@ fn change<M>(f: &mut Frame<M>, n: i64, old: &Snap, is_new: bool) {
     if is_new { return; }
 
     let slot = f.movers[i].style;
-    let shown = Snap { look: f.looks[f.movers[i].look].clone(), color: f.movers[i].color, style: if slot < 0 { old.style.clone() } else { f.boxes.styles[slot].clone() } };
+    let mut shown = Snap { look: f.looks[f.movers[i].look].clone(), color: f.movers[i].color, style: if slot < 0 { old.style.clone() } else { f.boxes.styles[slot].clone() } };
+    std::ui::matrix::settle(&mut shown.look, f.boxes.w[n + 1], f.boxes.h[n + 1]);
     let snap = f.movers[i].snaps.len();
     let mut is_used = false;
     let mut all: Vec<i64> = Vec::new();
@@ -164,6 +165,7 @@ fn step<M>(f: &mut Frame<M>, i: i64, passed: i64) {
         }
     }
     let slot = f.movers[i].look;
+    if look.blend > 0 { f.has_blends = true; }
     f.looks[slot] = look;
     f.shown[n] = slot;
     f.movers[i].color = color;

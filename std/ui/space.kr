@@ -3,7 +3,6 @@
 
 use std::result::Maybe;
 use std::ui::Frame;
-use std::vec::Vec;
 
 /// From places in the window, in pixels, to where they are seen. `is_same` when that is there.
 struct Space { is_same: bool, m: [f64; 16] }
@@ -26,7 +25,7 @@ fn of<M>(f: &Frame<M>, n: i64, x: i64, y: i64, around: &Space) -> Space {
 /// Whether what is in `n` is in the same depth as `n` itself, and not painted on it.
 fn is_deep<M>(f: &Frame<M>, n: i64) -> bool {
     let l = f.shown[n];
-    f.looks[l].keeps_depth && f.looks[l].opacity == 1000 && f.looks[l].filters.len() == 0 && !f.boxes.styles[f.boxes.style[n + 1]].clips
+    f.looks[l].keeps_depth && f.looks[l].opacity == 1000 && f.looks[l].filters.len() == 0 && f.looks[l].blend == 0 && !f.looks[l].is_isolated && !f.boxes.styles[f.boxes.style[n + 1]].clips
 }
 
 /// For what is in `n`, without where `n` is: the depth that its `perspective` gives.
@@ -40,10 +39,34 @@ fn then(a: &Space, b: &Space) -> Space {
     if a.is_same { b.clone() } else if b.is_same { a.clone() } else { Space { is_same: false, m: std::ui::matrix::times(&a.m, &b.m) } }
 }
 
-/// How near the middle of the box of `n` is.
-fn nearness<M>(f: &Frame<M>, n: i64, x: i64, y: i64, s: &Space) -> f64 {
-    let (a, b, z) = std::ui::matrix::point(&s.m, px(x + f.boxes.w[n + 1] / 2), px(y + f.boxes.h[n + 1] / 2));
-    z
+/// Whether `n` is drawn without a matrix of its own, in the element at `left`, `top` whose depth is `around`: as if it had no moves, or only somewhere else.
+fn is_flat_in<M>(f: &Frame<M>, n: i64, left: i64, top: i64, around: &Space) -> bool {
+    let own = of(f, n, left + f.boxes.x[n + 1], top + f.boxes.y[n + 1], around);
+    own.is_same || std::ui::matrix::is_only_moved(&own.m)
+}
+
+/// Whether `n` is a plane in the space of the element around it.
+fn is_in_space<M>(f: &Frame<M>, n: i64) -> bool {
+    if f.kind[n] == std::ui::DIALOG { return false; }
+    let up = f.around(n);
+    up >= 0 && is_deep(f, up)
+}
+
+/// Whether what is in `n` is ordered, and mixed with what is behind it, only within `n`: a stacking context of CSS.
+fn is_context<M>(f: &Frame<M>, n: i64) -> bool {
+    let l = f.shown[n];
+    if f.looks[l].has_level || f.looks[l].opacity < 1000 || f.looks[l].blend > 0 || f.looks[l].is_isolated || f.kind[n] == std::ui::DIALOG { return true; }
+    f.looks[l].moves.len() > 0 || f.looks[l].filters.len() > 0 || f.looks[l].backdrop.len() > 0 || f.looks[l].refraction > 0 || f.looks[l].perspective > 0 || f.looks[l].keeps_depth
+}
+
+/// Whether something in `n` has a `mix-blend-mode` that is about what is in `n`, and not only about what is in one that is in there.
+fn has_blend_in<M>(f: &Frame<M>, n: i64) -> bool {
+    let mut c = f.boxes.first[n + 1];
+    while c >= 0 {
+        if !f.boxes.is_gone[c] && (f.looks[f.shown[c - 1]].blend > 0 || !is_context(f, c - 1) && has_blend_in(f, c - 1)) { return true; }
+        c = f.boxes.next[c];
+    }
+    false
 }
 
 /// Of the boxes in one element those with a smaller number are drawn first: with a `z-index` below 0,
@@ -53,9 +76,8 @@ fn level_of<M>(f: &Frame<M>, c: i64) -> i64 {
     let l = f.shown[c - 1];
     if f.looks[l].has_level && f.looks[l].level != 0 { return if f.looks[l].level < 0 { f.looks[l].level } else { f.looks[l].level + 1 }; }
     let s = f.boxes.style[c];
-    if f.looks[l].has_level || f.boxes.styles[s].is_absolute || f.boxes.styles[s].is_relative || f.looks[l].opacity < 1000 { return 1; }
-    if f.looks[l].moves.len() > 0 || f.looks[l].filters.len() > 0 || f.looks[l].backdrop.len() > 0 || f.looks[l].perspective > 0 || f.looks[l].keeps_depth { return 1; }
-    0
+    if f.boxes.styles[s].is_absolute || f.boxes.styles[s].is_relative { return 1; }
+    if is_context(f, c - 1) { 1 } else { 0 }
 }
 
 const NO_LEVEL: i64 = 1000000000;
@@ -70,39 +92,6 @@ fn next_level<M>(f: &Frame<M>, n: i64, past: i64) -> i64 {
         c = f.boxes.next[c];
     }
     least
-}
-
-/// The boxes in `n`, which is deep, from the farthest to the nearest, and -1 for `n` itself. The
-/// middle of each counts: two that go through each other are not cut.
-fn by_depth<M>(f: &Frame<M>, n: i64, x: i64, y: i64, own: &Space, inside: &Space) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec::new();
-    let mut far: Vec<f64> = Vec::new();
-    out.push(-1);
-    far.push(nearness(f, n, x, y, own));
-    let mut level = next_level(f, n, -NO_LEVEL);
-    while level < NO_LEVEL {
-        let mut c = f.boxes.first[n + 1];
-        while c >= 0 {
-            if !f.boxes.is_gone[c] && level_of(f, c) == level {
-                let cx = x - f.left[n] + f.boxes.x[c];
-                let cy = y - f.top[n] + f.boxes.y[c];
-                let z = nearness(f, c - 1, cx, cy, &of(f, c - 1, cx, cy, inside));
-                let mut at = out.len();
-                out.push(c);
-                far.push(z);
-                while at > 0 && far[at - 1] > z + 0.0001 {
-                    out[at] = out[at - 1];
-                    far[at] = far[at - 1];
-                    at -= 1;
-                }
-                out[at] = c;
-                far[at] = z;
-            }
-            c = f.boxes.next[c];
-        }
-        level = next_level(f, n, level);
-    }
-    out
 }
 
 /// From the place of `n` in the window to where it is seen.
@@ -144,7 +133,11 @@ fn whole(x: f64) -> i64 { floor(min(max(x, -1000000000.0), 1000000000.0) * 64.0 
 fn seen<M>(f: &Frame<M>, n: i64) -> [i64; 4] {
     let e = f.edges(n);
     let s = upto(f, n);
-    if s.is_same { return e; }
+    if s.is_same { e } else { moved(&s, &e) }
+}
+
+/// The same of a box with these edges, which is in that place.
+fn moved(s: &Space, e: &[i64; 4]) -> [i64; 4] {
     let mut out = [0; 4];
     for i in 0..4 {
         let (x, y, z) = std::ui::matrix::point(&s.m, px(e[i % 2 * 2]), px(e[i / 2 * 2 + 1]));

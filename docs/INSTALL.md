@@ -15,6 +15,20 @@ What you get depends on the machine:
   work, because the C code it makes needs Unix. For native programs use WSL, and install
   Krait there as on Linux.
 
+### Windows of a program on Linux
+
+A program with a [window](STDLIB.md#stdui) opens these libraries when it runs. A desktop has most of them. On Ubuntu and
+Debian all come with
+
+```sh
+sudo apt install mesa-vulkan-drivers libvulkan1 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 webp-pixbuf-loader \
+    libwayland-client0 libwayland-cursor0 libxkbcommon0 libx11-6 libxi6 xdg-desktop-portal
+```
+
+`webp-pixbuf-loader` is only for WebP pictures, `libx11-6` and `libxi6` only for desktops without Wayland, and the portal only for
+dialogs that ask for a file. With a graphics card of NVIDIA its own driver has Vulkan. To build such a program takes nothing but
+the C compiler, and a program with `--static` cannot have a window.
+
 ## Quick install
 
 ### Linux and macOS

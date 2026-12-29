@@ -568,7 +568,7 @@ element  := path args? ("{" node* "}")? | name
 for      := "for" name "in" (expr | range) ("key" expr)? "{" node* "}"
 ```
 
-This is a part of [the design](UI_DESIGN.md). `std::ui::run` shows a window on macOS. Everywhere programs can
+This is a part of [the design](UI_DESIGN.md). `std::ui::run` shows a window on macOS and Linux. Everywhere programs can
 open one in a [test](STDLIB.md#stdui).
 
 - `ui { }` is the result of a function or closure that returns a `std::ui::Ui<M>`, where `M` is the type of its messages.
@@ -1503,7 +1503,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   The interpreter runs a spawned closure to its end where it is spawned.
 - **Python and JavaScript**: no type stubs, no subclasses in Krait of their classes, and
   no JavaScript in a library or on a second thread.
-- **Windows**: `std::ui::run` works on macOS only. What a function in a
+- **Windows**: `std::ui::run` works on macOS and Linux only. What a function in a
   field of the model does in a `view` is not checked ([UI_DESIGN.md](UI_DESIGN.md)).
 - **Packages**: one version of each in a program; no optional packages and none
   only for tests; no signatures ([PACKAGES.md](PACKAGES.md)).

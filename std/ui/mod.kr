@@ -349,6 +349,8 @@ struct Frame<M> {
     is_moving: bool,
     /// Whether there was ever something with a `transform` or a `perspective`.
     has_moves: bool,
+    /// Whether anything has a `mix-blend-mode`.
+    has_blends: bool,
     style_ids: Map<(i64, i64, i64, i64, i64, i64, i64, i64, i64), i64>,
     /// Whether an element with a style of `boxes` is there: it is not with `display: none`.
     is_there: Vec<bool>,
@@ -416,7 +418,7 @@ fn frame<M>() -> Frame<M> {
         changed: Vec::new(), made: -1, was_made: false,
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
-        shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false,
+        shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false, has_blends: false,
         style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
     }
@@ -1124,6 +1126,7 @@ impl<M> Frame<M> {
             let more = self.own_rows(n, 2);
             for i in 0..more.len() { l.apply(&more[i], color, width, self.height * std::ui::layout::PIXEL); }
             if l.moves.len() > 0 || l.perspective > 0 || l.animations.len() > 0 { self.has_moves = true; }
+            if l.blend > 0 { self.has_blends = true; }
             look = self.looks.len();
             self.looks.push(l);
             self.look_ids.insert(look_key, look);

@@ -1,0 +1,58 @@
+// `matrix()`, `matrix3d()`, turns around any axis, a `transform-origin` with a depth, and what is on the way
+// from one list of moves to another that has other functions. The numbers are those of a browser.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+fn update(m: &mut bool, msg: i64) { m = !m; }
+
+fn view(m: &bool) -> Ui<i64> {
+    ui {
+        column(width = 400, height = 400) {
+            button(label = "go", on_click = 0) { text("go") }
+            row(label = "flat", width = 200, height = 100, transform = "translateX(80px) matrix(1, 0.2, 0.5, 1.4, 10, 0)") {}
+            row(label = "deep", width = 200, height = 100, transform = "matrix3d(1, 0, 0.2, 0.001, 0, 1, 0, 0, -0.2, 0, 1, 0, 5, 6, 7, 1)", transform_origin = "10px 20px 30px") {}
+            row(label = "axis", width = 200, height = 100, rotate = "1 1 0 90deg", scale = "1 2 3") {}
+            row(label = "way", width = 200, height = 100, transform = if m { "matrix(-1, 0.3, -0.2, 2, 5, 5)" } else { "translateX(50%) rotate(30deg)" }, transition = "transform 100ms linear") {}
+            row(label = "turn", width = 200, height = 100, transform = if m { "rotate3d(1, -1, 0.5, 170deg) skew(10deg, 20deg)" } else { "rotate3d(1, 1, 0, 170deg) skew(20deg, 40deg)" }, transition = "transform 100ms linear") {}
+            row(label = "none", width = 200, height = 100, transform = if m { "scale(0) rotate(90deg)" } else { "scale(1) skewX(10deg)" }, transition = "transform 100ms linear") {}
+            row(label = "lens", width = 200, height = 100, transform = if m { "perspective(100px)" } else { "none" }, transition = "transform 100ms linear") {}
+        }
+    }
+}
+
+fn say(w: &std::ui::test::Window<bool, i64>, name: str) {
+    let n = w.find(name);
+    let m = std::ui::matrix::of(&w.frame.looks[w.frame.shown[n]], w.frame.boxes.w[n + 1], w.frame.boxes.h[n + 1]);
+    print(format("{}:", [str_from(name)]), "");
+    for i in 0..16 { print(std::ui::test::shorter(m[i], 4), ""); }
+    println("");
+}
+
+fn main() {
+    let mut w = std::ui::test::open(false, update, view);
+    for name in ["flat", "deep", "axis"] {
+        println(w.look(name));
+        say(&w, name);
+    }
+    // A point that the depth of the origin moves, and where it is found again.
+    let s = std::ui::space::upto(&w.frame, w.find("deep"));
+    let e = w.frame.edges(w.find("deep"));
+    let (x, y, z) = std::ui::matrix::point(&s.m, std::ui::space::px(e[0] + 40 * 64), std::ui::space::px(e[1] + 50 * 64));
+    let (u, v) = std::ui::space::back_in(&s, std::ui::space::whole(x), std::ui::space::whole(y));
+    println((u - e[0] + 32) / 64, (v - e[1] + 32) / 64);
+
+    w.start_clock();
+    w.click("go");
+    w.advance(30);
+    println(w.look_now("way"));
+    for name in ["way", "turn", "none", "lens"] { say(&w, name); }
+    w.advance(20);
+    for name in ["way", "turn", "none", "lens"] { say(&w, name); }
+    // Back from where it is: that is one matrix by now, also after many times.
+    for i in 0..20 { w.click("go"); w.advance(3); }
+    println(w.look_now("way").len() < 400, w.frame.is_moving);
+    w.advance(200);
+    println(w.look_now("way"));
+    println(w.frame.is_moving);
+}

@@ -57,13 +57,17 @@ def classes():
     out += with_all("cursor", "pointer default text not-allowed move wait grab")
     out += "bg-linear-to-r bg-linear-to-b bg-linear-to-tr bg-linear-45 from-red-500 via-green-500 to-blue-500 from-10% to-90% bg-none".split()
     out += "bg-radial bg-radial-[at_50%_75%] bg-radial-[circle_at_25%_25%]".split()
+    out += "bg-conic bg-conic-180 bg-conic/decreasing bg-conic-[from_45deg_at_25%_25%] bg-linear-to-r/oklch bg-linear-45/srgb bg-linear-to-r/longer bg-radial/hsl bg-linear-[25deg,red_5%,yellow_60%,lime_90%,teal]".split()
+    out += "bg-[repeating-linear-gradient(45deg,red_0_10px,blue_10px_20px)] bg-[conic-gradient(red,blue)] bg-[linear-gradient(#0008,#0000),repeating-radial-gradient(circle,red,blue_20px)]".split()
+    out += with_all("mix-blend", "normal multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity plus-lighter")
+    out += "isolate isolation-auto bg-blend-normal bg-blend-multiply bg-blend-luminosity".split()
     for name in ("translate", "translate-x", "translate-y"):
         out += with_all(name, "0 px 2 4 1/2 full") + ["-%s-%s" % (name, s) for s in ("1", "4", "1/2", "full")]
     out += "translate-z-4 -translate-z-px translate-3d translate-none translate-x-[13px] translate-y-[10%]".split()
     out += with_all("rotate", "0 1 3 6 12 45 90 180 none [17deg] [0.2turn]") + "-rotate-6 -rotate-90 rotate-x-45 -rotate-x-30 rotate-y-60 rotate-y-180 rotate-z-12".split()
     out += with_all("scale", "0 50 95 105 150 none 3d [1.7] [1.2_0.8]") + "scale-x-50 -scale-x-100 scale-y-75 scale-y-125 scale-z-50".split()
-    out += "skew-x-12 -skew-y-6 skew-3 skew-x-[7deg] transform transform-gpu transform-cpu transform-none transform-3d transform-flat transform-[rotate(10deg)_skewX(5deg)] transform-[skew(10deg,20deg)_translateX(5px)]".split()
-    out += with_all("origin", "center top top-right right bottom-right bottom bottom-left left top-left [33%_75%] [5px_1rem]")
+    out += "skew-x-12 -skew-y-6 skew-3 skew-x-[7deg] transform transform-gpu transform-cpu transform-none transform-3d transform-flat transform-[rotate(10deg)_skewX(5deg)] transform-[skew(10deg,20deg)_translateX(5px)] transform-[matrix(1,0.2,-0.3,0.9,10,-5)] transform-[matrix3d(1,0,0.2,0.001,0,1,0,0,-0.2,0,1,0,5,6,7,1)] transform-[rotate3d(1,2,-1,40deg)] rotate-[1_1_0_50deg]".split()
+    out += with_all("origin", "center top top-right right bottom-right bottom bottom-left left top-left [33%_75%] [5px_1rem] [10px_20%_30px]")
     out += with_all("perspective", "dramatic near normal midrange distant none [750px]") + with_all("perspective-origin", "center top bottom-right left [30%_40px]")
     out += "backface-hidden backface-visible".split()
     for before in ("", "backdrop-"):

@@ -94,6 +94,56 @@ static struct timespec kw_until(double seconds) {
     t.tv_nsec = (long)(n % 1000000000);
     return t;
 }
+
+/* ---- Places in texts for screen readers. Nothing of this is known before somebody asks, and then only for what is asked. */
+static int64_t kw_where_asked, kw_where_told;   /* how many questions there were, and answers: with the lock, as the next one */
+static struct { bool is_known; int64_t is[4]; } kw_where_is;
+static bool kw_ask_where(int64_t node, int64_t ident, int what, int64_t a, int64_t b, int64_t out[4]) {
+    pthread_mutex_lock(&kw_lock);
+    /* Who did not answer the last question in time is not waited for again. */
+    bool is_slow = kw_where_told < kw_where_asked;
+    int64_t mine = is_slow ? 0 : ++kw_where_asked;
+    pthread_mutex_unlock(&kw_lock);
+    if (is_slow) return false;
+    kw_push((kw_event){ .kind = EV_WHERE, .key = node, .mods = ident, .clicks = what, .x = (double)a / 64, .y = (double)b / 64 });
+    struct timespec until = kw_until(0.2);
+    pthread_mutex_lock(&kw_lock);
+    while (kw_where_told < mine) if (pthread_cond_timedwait(&kw_drawn, &kw_lock, &until)) break;
+    bool is_known = kw_where_told >= mine && kw_where_is.is_known;
+    if (is_known) memcpy(out, kw_where_is.is, sizeof kw_where_is.is);
+    pthread_mutex_unlock(&kw_lock);
+    return is_known;
+}
+void kw_where(bool is_known, int64_t a, int64_t b, int64_t c, int64_t d) {
+    pthread_mutex_lock(&kw_lock);
+    kw_where_is.is_known = is_known;
+    memcpy(kw_where_is.is, (int64_t[4]){ a, b, c, d }, sizeof kw_where_is.is);
+    kw_where_told++;
+    pthread_cond_broadcast(&kw_drawn);
+    pthread_mutex_unlock(&kw_lock);
+}
+/* Only for the program: what `kw_select_text` would fill, all of it together. */
+static int64_t kw_noted_is[4];
+static void kw_note_box(int64_t x, int64_t y, int64_t w, int64_t h) {
+    if (w <= 0 || h <= 0) return;
+    int64_t *e = kw_noted_is, all[4] = { x, y, x + w, y + h };
+    bool is_first = e[2] <= e[0];
+    for (int i = 0; i < 4; i++) if (is_first || (i < 2 ? all[i] < e[i] : all[i] > e[i])) e[i] = all[i];
+}
+void kw_note(bool on) {
+    static double px;
+    static kw_v4 clip;
+    kw_notes = on;
+    if (!on) { kw_px = px; kw_clip = clip; return; }
+    px = kw_px;
+    clip = kw_clip;
+    /* Also what cannot be seen. */
+    kw_px = 1;
+    kw_clip = (kw_v4){ -1e9f, -1e9f, 1e9f, 1e9f };
+    memset(kw_noted_is, 0, sizeof kw_noted_is);
+}
+int64_t kw_noted(int64_t i) { return kw_noted_is[i & 3]; }
+
 /* In microseconds, for what moves. */
 int64_t kw_now_is(void) { return (int64_t)(kw_clock() * 1e6); }
 

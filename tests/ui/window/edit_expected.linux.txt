@@ -1,0 +1,31 @@
+note "The first line"
+note "The first line\n"
+note "The first line\nand a second one that is too long for its room, so it goes on"
+note "The first line\nand a second one that is Xtoo long for its room, so it goes on"
+note "The first line\nand a second one that is too long for its room, so it goes on"
+note "The first lineY\nand a second one that is too long for its room, so it goes on"
+note "The first lineY\nand a second one that is too long for its room, so it goes on!"
+note "The first lineY\nand a second one that is too long for its room, so it goes on"
+note "The first line\nand a second one that is too long for its room, so it goes on"
+note "The first lineY\nand a second one that is too long for its room, so it goes on"
+note "The first lineY\nand a second one that is too long for its room, so it goes on!"
+send
+note " first lineY\nand a second one that is too long for its room, so it goes on!"
+note "The first lineY\nand a second one that is too long for its room, so it goes on!"
+note "The first lineYand a second one that is too long for its room, so it goes on!"
+menu: disabled
+name "The first lineYand a second one that is too long for its room, so it goes on!"
+note "The first lineY\nand a second one that is too long for its room, so it goes on!"
+click 6
+click 6
+click 49
+click 108
+click 149
+note "The first lineY\nand a second one that is too long for its room, so it goes on!\n"
+note "The first lineY\nand a second one that is too long for its room, so it goes on!\nmore"
+note "The first lineY\nand a second one that is too long for its room, so it goes on!\nmore\n"
+note "The first lineY\nand a second one that is too long for its room, so it goes on!\nmore\nand more"
+note "The first lineY\nand a second one that is too long for its room, so it goes on!\nmore\nand more\n"
+note "The first lineY\nand a second one that is too long for its room, so it goes on!\nmore\nand more\nand more"
+note "The first lineY\nand a second one that is too long for its room, so it goes on!\nmore\nand more"
+closed

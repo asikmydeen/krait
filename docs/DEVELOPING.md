@@ -276,7 +276,7 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
   gives a row for each combination of states and widths, and `lower` puts the table into
   `std::ui::style::table_text`. An error of the checker about a computed property is named by its
   place (`names`), since `set_pixels` is for many of them.
-- The window: `std/ui/window.kr` has the loop and draws, `runtime/window.m` is the system. A program that mentions `krait_win_`
+- The window: `std/ui/window.kr` has the loop and draws, `runtime/window.m` is the system on macOS and `runtime/window/linux.c` on Linux. `runtime/window/shared.h` says which part does what. A program that mentions `krait_win_`
   gets `window.c`, starts through `kw_main`, and is linked with the object that `src/packages/window.rs` keeps in the cache.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless

@@ -1,0 +1,10 @@
+mixed: background-color: #ff0000; mix-blend-mode: color-dodge
+alone: mix-blend-mode: plus-lighter; isolation: isolate
+layers: linear-gradient: 180deg, #ff0000, #0000ff; linear-gradient: 180deg, #00ff00, #ffd700; background-blend-mode: screen, normal
+plain: 
+blends true
+around false true
+between false true
+closed true false
+inner true true
+ordered true true

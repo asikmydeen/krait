@@ -1,0 +1,10 @@
+conic: conic-gradient: from 90deg at 25% 0%, #ff0000, #0000ff 25%, #0000ff 50%, 60%, #00ff00
+stripes: repeating-linear-gradient: 45deg, #ff0000 0px, #ff0000 10px, #0000ff calc(5% + 10px), #0000ff 20px
+rings: repeating-radial-gradient: circle 20px 20px at 50% 50% in hsl, #ff0000, #00ff0080; color: #00ff0080
+light: linear-gradient: 1315deg in oklab, #b46767, #40b1b7
+hue: linear-gradient: 30deg in oklch longer hue, #ff0000, #0000ff
+many: background-color: #ffd700; linear-gradient: 180deg, #00000088, #00000000; radial-gradient: ellipse farthest-corner at 50% 50%, #ff0000, #0000ff
+color: background-color: #ffffff
+linear-gradient: 180deg, #ff0000, #0000ff; transition: background-image 0.1s cubic-bezier(0, 0, 1, 1) 0s
+linear-gradient: 180deg, #ff0000, #0000ff; transition: background-image 0.1s cubic-bezier(0, 0, 1, 1) 0s
+conic-gradient: from 0deg at 50% 50%, #ff0000, #0000ff; transition: background-image 0.1s cubic-bezier(0, 0, 1, 1) 0s

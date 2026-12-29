@@ -1,0 +1,215 @@
+cursor 2
+cursor 0
+cursor 2
+menu: disabled
+menu: disabled
+copied text
+copied h that is too long for its line, so that it goes on in the next one
+copied A paragraph that is too long for its line, so that it goes on in the next one and then in another one below that.
+copied  first text, which one can select
+A paragraph that is too long for its line, so that it goes on in the next one and then in another one below that.
+in the middle
+at the right
+This one is much to
+copied m שלום ע
+copied all	of it	as i
+copied urned in space
+and its 
+new
+copied  1	cell
+row 2	cell
+row 3	cell
+row 4	cell
+row 5	cell
+row 6	cell
+row 7	cell
+row 8	cell
+row 9	cell
+row 10	cell
+row 11	cell
+row 12	cell
+row 13	cell
+row 14	cell
+row 15	cell
+row 16	cell
+row 17	cell
+row 18	cell
+row 19	cell
+row 20	cell
+row 21	cell
+row 22	cell
+row 23	cell
+row 24	cell
+row 25
+opens
+  Show (icon 1)
+  ---
+  Copy
+copied  1	cell
+row 2	cell
+row 3	cell
+row 4	cell
+row 5	cell
+row 6	cell
+row 7	cell
+row 8	cell
+row 9	cell
+row 10	cell
+row 11	cell
+row 12	cell
+row 13	cell
+row 14	cell
+row 15	cell
+row 16	cell
+row 17	cell
+row 18	cell
+row 19	cell
+row 20	cell
+row 21	cell
+row 22	cell
+row 23	cell
+row 24	cell
+row 25
+opens
+  Show (icon 1)
+row 0
+copied The first text, which one can select
+A paragraph that is too long for its line, so that it goes on in the next one and then in another one below that.
+in the middle
+at the right
+This one is much too long for the room that it has here, and ends with dots
+Two lines of this are to be seen, and what comes after them is only there for who copies it from here, as in a browser, down to the last word
+many spaces and lines
+Shalom שלום עולם and مرحبا
+all	of it	changed
+row 0	cell
+row 1	cell
+row 2	cell
+row 3	cell
+row 4	cell
+row 5	cell
+row 6	cell
+row 7	cell
+row 8	cell
+row 9	cell
+row 10	cell
+row 11	cell
+row 12	cell
+row 13	cell
+row 14	cell
+row 15	cell
+row 16	cell
+row 17	cell
+row 18	cell
+row 19	cell
+row 20	cell
+row 21	cell
+row 22	cell
+row 23	cell
+row 24	cell
+row 25	cell
+row 26	cell
+row 27	cell
+row 28	cell
+row 29	cell
+row 30	cell
+row 31	cell
+row 32	cell
+row 33	cell
+row 34	cell
+row 35	cell
+row 36	cell
+row 37	cell
+row 38	cell
+row 39	cell
+Turned in space
+and its second line
+menu: disabled
+line "hello there you"
+opens
+  Undo
+  Redo (disabled)
+  ---
+  Cut
+  Copy
+  Paste
+  ---
+  Select All
+copied you
+opens
+  Undo
+  Redo (disabled)
+  ---
+  Cut (disabled)
+  Copy (disabled)
+  Paste
+  ---
+  Select All
+pick: disabled
+opens
+  Undo
+  Redo (disabled)
+  ---
+  Cut
+  Copy
+  Paste
+  ---
+  Select All
+line ""
+opens
+  Undo
+  Redo (disabled)
+  ---
+  Cut (disabled)
+  Copy (disabled)
+  Paste
+  ---
+  Select All
+line "hello there you"
+opens
+  Undo
+  Redo
+  ---
+  Cut
+  Copy
+  Paste
+  ---
+  Select All
+line "hello there you"
+note "one"
+note "one\n"
+note "one\ntwo"
+opens
+  Undo
+  Redo (disabled)
+  ---
+  Cut (disabled)
+  Copy (disabled)
+  Paste
+  ---
+  Select All
+opens
+  Undo
+  Redo (disabled)
+  ---
+  Cut
+  Copy
+  Paste
+  ---
+  Select All
+note ""
+note "one\ntwo"
+opens
+  Up (icon 2)
+  Down (checked) (icon 3)
+  None
+new
+File
+  Save (icon 0) 8+73
+  Find 2+66
+Edit
+new
+copied changed
+copied all	of it
+menu: disabled
+closed

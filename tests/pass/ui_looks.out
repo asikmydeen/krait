@@ -1,5 +1,5 @@
-text "moved" translate: 10px 50% 3px; rotate: -90deg; scale: 1.5 0.5; transform: translate3d(calc(100% - 4px), 0px, 0px) skewY(20deg) scaleX(1) scaleY(0.935822) skewX(10deg) perspective(500px)
-text "axis" rotate: y -30deg; transform: rotateX(57.29578deg) scaleZ(2); transform-origin: 100% 5px; perspective-origin: 50% 0%
+text "moved" translate: 10px 50% 3px; rotate: -90deg; scale: 1.5 0.5; transform: translate3d(calc(100% - 4px), 0px, 0px) skew(10deg, 20deg) perspective(500px)
+text "axis" rotate: 0 -1 0 30deg; transform: rotateX(57.29578deg) scale3d(1, 1, 2); transform-origin: 100% 5px; perspective-origin: 50% 0%
 text "flat"
 text "depth" transform-style: preserve-3d; backface-visibility: hidden; pointer-events: none
 text "drawn" filter: blur(4px) brightness(1.2) hue-rotate(90deg) drop-shadow(0px 1px 2px #ff0000); backdrop-filter: blur(16px) saturate(1.8) invert(1); -krait-refraction: 24px
@@ -37,7 +37,7 @@ ease 0 0.6 0.8 0.9 1
 -0.2 box-shadow: 0px -0.203125px 0px 0px #00000000; opacity: 0; transform: translate3d(-10%, -2px, 0px) rotateZ(-18deg); filter: blur(9.6px)
 opacity background-color: #0000ff; border-radius: 10px 0px 0px 0px; box-shadow: 0px 1px 2px 0px #00000080; opacity: 0.5; transform: translate3d(50%, 10px, 0px) rotateZ(90deg); -krait-refraction: 20px
 differs true false true false
-other moves transform: rotateX(30deg) scaleX(1.25)
+other moves transform: between(rotateX(40deg), translate3d(0px, 0px, 0px) scale(2, 2), 0.25)
 colors #ff000080 #800080 true true false
 style 5 4800 25000000 640 -160 32 true
 style differs true false true true false

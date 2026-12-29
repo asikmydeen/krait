@@ -1,0 +1,26 @@
+stop
+settle
+light
+wait 200
+shot SHOT1.png
+pass 150
+shot SHOT2.png
+pass 110
+shot SHOT3.png
+click 400 330
+click 480 330
+click 440 360
+click 440 300
+click 670 330
+click 690 390
+click 682 293
+click 640 360
+click 60 50
+pass 100
+shot SHOT5.png
+pass 9640
+shot SHOT4.png
+click 670 330
+calm
+shot SHOT6.png
+quit

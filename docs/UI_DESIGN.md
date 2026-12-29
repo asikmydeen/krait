@@ -15,7 +15,7 @@ finished program.
 | 2 | Updates that touch only what changed, and the benchmarks for them | yes |
 | 3 | macOS: Metal, text, keyboard and input methods, accessibility | [what works](#the-window-on-macos), and what is missing |
 | 4 | Animation, glass and 3D, icons and images, dropdowns, Tailwind but for the classes [below](#tailwind) | [yes](#the-window-on-macos) |
-| 5 | Linux: Vulkan, Wayland | no |
+| 5 | Linux: Vulkan, Wayland and X11, AT-SPI | [what works](#the-window-on-linux), and what is missing |
 | 6 | Menus and dialogs | yes; `krait bundle`, no |
 
 After step 2 a program can be tested completely: a test opens it without a screen, clicks, types, and
@@ -465,8 +465,8 @@ A row is three: what layout needs, what texts inherit, and what is only drawn. S
 | Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |
 | Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative` and `absolute`, `inset`, `z-index` (among the elements in one), `overflow` | `float`, `inline-*`, `table`, `sticky`, `fixed` |
 | Text | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration-line`, `text-overflow`, `white-space` (`normal`, `nowrap`, `pre-wrap`), `line-clamp` | `columns`, `writing-mode` |
-| Drawing | `background-color`, `linear-gradient`, `radial-gradient`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `object-fit`, `object-position`, `pointer-events` (`auto`, `none`), `user-select` (`auto`, `text`, `all`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | images in the background, `conic-gradient`, `url()` in a filter, `clip-path`, `mask` |
-| Transforms | `translate`, `rotate`, `scale`, `transform`, `transform-origin`, `transform-style`, `perspective`, `perspective-origin`, `backface-visibility` | `matrix()`, `matrix3d()`, turns around an axis that is not x, y or z, a third length of `transform-origin` |
+| Drawing | `background-color`, `background-image` and `background` with any number of `linear-gradient`, `radial-gradient` and `conic-gradient`, also `repeating-`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `mix-blend-mode`, `isolation`, `background-blend-mode`, `object-fit`, `object-position`, `pointer-events` (`auto`, `none`), `user-select` (`auto`, `text`, `all`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | images in the background and its size, place and repetition, `url()` in a filter, `clip-path`, `mask` |
+| Transforms | `translate`, `rotate`, `scale`, `transform`, `transform-origin`, `transform-style`, `perspective`, `perspective-origin`, `backface-visibility` | |
 | Time | `transition` and `animation` with all their parts, `@keyframes`, `cubic-bezier()`, `steps()`, `linear()` | in `@keyframes`: what is for layout, a text but its `color`, custom properties; `@keyframes` in an `@media`; `animation-composition`, timelines |
 
 **What is not supported is an error where a program uses the class**, `E_UI_STYLE`, with the class, the property and the place in the CSS.
@@ -478,6 +478,10 @@ In `ui { }` it is `refraction = 24`.
 A name in `transition-property` that nothing here has, or that never changes step by step (`fill`, `--tw-gradient-from`, `font-size`), is
 left out without an error. The times of the others stay those of their place in the list. A property can take part when it is
 drawn, or is a length or a factor of layout.
+
+The colors of a gradient have their places in `px`, `%` and, for a conic one, angles; a color can have two, and there can be hints. They are mixed in sRGB or, if one of them is said as light
+(`oklch()`, as all of Tailwind are), in OKLab. `in srgb`, `in oklab`, `in oklch` and `in hsl` with a way for the hue say it otherwise; other spaces are an error.
+A gray has no hue, so on the way from it to another color only that one's counts, as CSS Color 4 has it; Chrome takes one for it that rounding left.
 
 Colors are stored in sRGB with 8 bits. A color outside of sRGB is moved into it by lowering its chroma. Wider colors
 wait for step 3.
@@ -492,9 +496,9 @@ The rules are those of CSS, with these differences:
 - Colors go over as `rgb()` does in browsers, with what can be seen of each. Browsers mix those that were written as `oklch()` in
   OKLab, which is a little different on the way.
 - Lists of moves with the same functions go over one by one, and the shorter one goes on with moves that move nothing. Between different
-  ones, such as `rotateX()` and `skewX()`, the first go away while the others come. Browsers take the matrices apart.
-- Lists of filters with other functions, gradients, turns around another axis in `rotate`, and `perspective` from or to `none` have nothing in
-  between. They change in the middle, but `rotate` goes over as different moves do.
+  ones, such as `rotateX()` and `skewX()`, or two matrices, it is what CSS Transforms 2 says: both are taken apart into a place, a turn (a quaternion), a shear,
+  a scale and a perspective. If one of them makes everything flat, such as `scale(0)`, the whole list changes in the middle.
+- Lists of filters with other functions, gradients, and `perspective` from or to `none` have nothing in between. They change in the middle.
 - There is nothing between `auto` and a length. The size changes at once.
 - A `var()` in `@keyframes` has the value of the element that has the animation, as in browsers. So one `@keyframes` can be in the table
   more than once.
@@ -504,7 +508,9 @@ The rules are those of CSS, with these differences:
 `tests/ui/class_compare.py` makes random elements with random classes out of 1,925 that Tailwind 4.3.5 wrote, some in a window that is
 dark, some with a button that the pointer is on, that is pressed, has the focus or is disabled. Krait and Chrome then have to agree about places, colors,
 borders, corners, shadows, outlines, opacity, filters, transitions, animations and all of the text but its glyphs. Transforms and `perspective` have to
-come to the same matrix, also those that `@keyframes` make after 0.3 of their time. In 3,000 trees they did (Chrome 159). Not compared are gradients, the cursor and
+come to the same matrix, also those that `@keyframes` make after 0.3 of their time. In 3,000 trees they did (Chrome 159).
+With `--moves` it is random pairs of lists of moves, and what is between them: 2,992 of 3,000 are the same. In four of the others both ways from one turn to the other are as long,
+in three Chrome keeps what goes before a flat matrix on its way, where CSS lets all of the list change in the middle, and in one the numbers have 16 digits. Not compared are gradients, of which there are [pictures](#compared-with-chrome), the cursor and
 [what layout does in its own way](#layout).
 
 Three things are different on purpose. An element is laid out as a `column` or a `row`, whatever `display: flex` would make of it.
@@ -538,7 +544,7 @@ Rules of the layer `base` with selectors for HTML elements are left out: the ele
 properties of `theme` count.
 
 These common classes do not work in steps 1 and 2: `space-x-*` and `space-y-*` (use `gap-*`), `group-*` and `peer-*`, `first:`, `last:`,
-`odd:`, `sticky`, `inline-flex`, `bg-conic-*`, `mask-*`, `transform-[matrix(...)]`, and `translate-[10px_20px]` with two values, which is no CSS either:
+`odd:`, `sticky`, `inline-flex`, `mask-*`, and `translate-[10px_20px]` with two values, which is no CSS either:
 write `translate-x-[10px] translate-y-[20px]`.
 
 ## The window on macOS
@@ -555,8 +561,13 @@ keeps it in its cache. Nothing of a browser is in there.
   around it. All layers are drawn before the window, so the GPU does not go back and forth. A layer that is the same as in the frame before, only turned or
   faded otherwise, is not drawn again: seven covers in 3D with blurred lights behind them take 1.4 ms on the GPU, not 5.5 (Apple M5 Pro, median of 388 frames). Glass (`backdrop-filter`) copies and blurs what is
   behind it at that moment, so each pane costs a pass. A wide blur is done at half the size, again and again, until it is small.
-- **3D**: with `transform-style: preserve-3d` the elements in an element are planes in one space, drawn from the farthest to the nearest by their middles. Two planes
-  that go through each other are not cut. `std/ui/space.kr` has the matrices, for drawing, for the pointer and for screen readers.
+- **Blend modes**: an element with a `mix-blend-mode` is a layer that a shader mixes with what is there already, by the formulas of CSS. A GPU of Apple lets the shader see that in the middle of a
+  pass; others get a copy of it first, but for `screen` and `plus-lighter`, which every GPU can do by itself. It is mixed only with what is in its stacking context, so that is a layer of its own then.
+  With `background-blend-mode` each gradient is such a layer. What an element with a `backdrop-filter` shows of what is behind it is not mixed with that, only the rest of the element is.
+- **3D**: with `transform-style: preserve-3d` the elements in an element are planes in one space, together with those of elements in there that say the same. They are drawn from the
+  farthest to the nearest. Where two go through each other, one of them is cut along that line and drawn in two parts (`runtime/window/planes.c`, a BSP tree). Which planes come first in
+  the tree is chosen so that nothing is cut that needs no cut. The pointer finds what is nearest where it is, so it agrees. `std/ui/space.kr` has the matrices, for drawing, for the
+  pointer and for screen readers.
 - **What is on its way** (`std/ui/moving.kr`) has a look of its own, made anew for each frame that the screen shows, without a run of `view`. A size that changes is laid out
   again each time. The display says when a frame is due, and is not asked once everything has arrived.
 - **A `dialog`** is laid out and drawn as if it were the last thing in the window, but stays where the view has it: it inherits from there, and keys go from it to
@@ -566,13 +577,21 @@ keeps it in its cache. Nothing of a browser is in there.
   every size, and it is copied like a letter then. One of more than 512 pixels has a texture of its own.
 - **Images** are read and decoded by ImageIO on other threads, first how large they are, and then as large as they are shown, in steps of 2, so a photo of 24 million pixels that is
   shown small takes little memory. When the textures have more than 128 MB together, those go that were not shown for the longest time. For each image a frame has one more draw call.
+- **Pictures that move** (GIF, APNG, WebP) are taken apart by `runtime/window/film.c`, which gives the system each cut as a still picture and puts it where it belongs, so all systems show the same.
+  Three cuts are decoded ahead, and all stay only if together they have less than 16 MB. A new frame of the window is drawn when a picture that can be seen has its next cut, and not otherwise. A delay below 20 ms is 100 ms, as in browsers.
+  With less motion only the first cut is shown.
 - **Without events nothing runs.** Everything that came is handled before the next frame.
 - **Tasks go on** while the window waits, and get a turn after each frame. For the scheduler of `runtime/task.c` the window is one more
   thing that a task waits for: AppKit calls it from the other thread as an errand does. What a task found out is a message in the `Inbox`.
 - **VoiceOver, Voice Control and Switch Control** find the texts, buttons, inputs, checkboxes, scrolls and lists, with their names and states, and
   can press, focus, scroll to and write what they find. `std/ui/reader.kr` says what is there, and the system gets that after each frame, but only
   while such a program runs, or for a minute after another one has asked. An element keeps its identity as long as it is there, also when
-  rows move. A `list` has at least 8 more rows on each side then, and gets new ones when one of these is scrolled to.
+  rows move. A `list` has at least 8 more rows on each side then, and gets new ones when one of these is scrolled to. Each row says its number and how many there are.
+- **Texts for a screen reader**: what is selected in a `text`, `input` or `textarea` can be read and set, with the end where the caret is. Where a letter is, which letter is at a point and where the lines
+  break is known only where the letters are drawn, so nothing about it is kept for each frame. A reader that asks waits for the thread of the program, for at most 0.2 s, and the lines of the text it asked about are remembered until something changes.
+- **Orca on Linux** gets the same through AT-SPI (`runtime/window/atspi.c`), with the buttons of the title bar where the window draws them. The libraries for it are loaded and the bus is joined only when the desktop says that
+  there is a reader. Wayland shows a key only to the window, so the window asks the reader first about each key, while one listens: `Insert+t` says the time and types nothing. A reader that hangs
+  delays each key by up to a second, and none is lost.
 - **Texts that are typed** are in `std/ui/edit.kr`: the caret, what is selected, and what can be undone, which is a change for each word. A `textarea` is measured
   paragraph by paragraph, so after a letter only one of them is measured again. Nothing blinks or redraws while the window has no focus.
 - **Menus** are those of the system, so keys, search by letters and VoiceOver work in them as everywhere. `menu`, `item` and `separator` are nodes of the `Frame` as other elements
@@ -602,15 +621,46 @@ more than 8 of 255. The rest is the edges of letters.
 
 Missing in this step:
 
-- For VoiceOver: headings and links, how many rows a `list` has in all, and saying something by itself, as `aria-live` does. The tests
-  ask the system what another program would find (`tests/ui/window/reader.txt`). Nobody who uses VoiceOver every day has tried it yet.
-- Selecting a `text` with the keyboard or by VoiceOver, and dragging what is selected to somewhere else.
+- For VoiceOver and Orca: headings and links, and saying something by itself, as `aria-live` does. The tests
+  ask the system what another program would find (`tests/ui/window/reader.txt`). Nobody who uses one of them every day has tried it yet.
+- Selecting a `text` with the keyboard, and dragging what is selected to somewhere else.
 - With a keyboard that needs Shift for a digit, `cmd+shift+1` works in the menu bar, but not in a context menu.
 
 ### Compared with Chrome
 
+`tests/ui/picture_compare.py` draws boxes in a window and in Chrome, and compares the pixels. Of 29 gradients 0.01% of the pixels differ by more than 2 of 255, under a border that one can look through
+0.06%, and of those of Tailwind none. When they are turned, 1.3% differ by more than 8: the edges between two colors, and the round corners.
+Of all blend modes on all colors 0.2% differ by more than 8, where a dark color with little of it makes a hue, and of blends in groups 0.02%. Of planes that go through each other it is 0.6%, all at
+edges, which are smoother here.
+
+`tests/ui/film_compare.py` makes random GIF, APNG and WebP files, and compares each cut with what the decoder of Chrome gives: 3,600 of 3,600 are the same, with their times and how often they run.
+
 One window with frosted glass, a card in perspective, faded groups, all kinds of filters, radial gradients, turned and skewed boxes looks as in Chrome 159: 0.07% of
 the pixels differ by more than 8 of 255, all at edges that are not straight. `-krait-refraction` has nothing to be compared with.
+
+## The window on Linux
+
+The same programs, pictures and tests as on macOS. `runtime/window/shared.h` says who does what: `events.c`, `draw.c`,
+`planes.c` and `film.c` are the same on both systems, `vulkan.c` draws, `pango.c` has the letters, icons and pictures,
+`desktop.c` and `input.c` what all desktops have in common, and `wayland.c` and `x11.c` the window itself. `krait build` compiles them
+once with the C compiler that is there. No headers of a library are needed, since each library is opened when the window opens; if
+one is missing, the program ends with status 2 and says what installs it. [INSTALL](INSTALL.md#windows-of-a-program-on-linux)
+has the list.
+
+- **Which desktop**: Wayland if there is one, else X11. `KRAIT_UI_SYSTEM=wayland` or `x11` says which.
+- **Title bar**: that of the desktop where it gives one, else, as on GNOME, one of our own with the buttons where the desktop has them.
+- **Menus** are drawn by the window, in the look of GNOME, with the menu bar under the title. Files are asked for by the portal
+  of the desktop (`xdg-desktop-portal`), else by `zenity` or `kdialog`.
+- **Letters**: the font that the desktop is set to. `KRAIT_UI_FONT` and `KRAIT_UI_MONO` name others.
+- **Drawing** needs Vulkan 1.0. `KRAIT_VULKAN_DEVICE` is a part of the name of the device to use. Against Metal, 0.0005 % of the
+  pixels of `tests/ui/window/graphics.kr` differ by more than 2 of 255.
+
+It was made and tested on Ubuntu 24.04 on ARM without a graphics card: Vulkan ran on the CPU, under sway, labwc, mutter, weston,
+openbox and xfwm4 without a screen. So these are not tested: real graphics cards and how fast they are, a whole GNOME or KDE,
+the dialogs for files of a real desktop, blur behind the window, and touch.
+
+Missing are: files dropped on the window, an icon of the window on X11, color profiles in pictures, and headings and links for
+screen readers. The keys of Orca itself were only tried on sway.
 
 ## Tests
 
@@ -689,6 +739,7 @@ built, because each skip is something that can be wrong. **It takes 0.10 ms, so 
 | the same with `derive`, copies of `Vec`s that share elements, and tasks | derived values that were wrongly skipped |
 | `KRAIT_WILD_GUESSES`, which then leaves out writes on purpose | that the two tests above would notice |
 | `tests/ui/css_compare.py`: random trees, with the test font, laid out by Krait and by a browser | layout: each edge within 1/64 of a pixel for each level of nesting |
+| `tests/ui/picture_compare.py`, `film_compare.py`: what a window shows and what a browser shows | gradients, blend modes, 3D and pictures that move |
 | `tests/fail/ui_*.kr` | each error in this design, with a message in words of the program |
 | `tests/sanitize_check.sh`, `tests/leak_check.sh`, `tests/fault_test.py` on a program with a window | nodes and blocks that are used after they are gone, or never go |
 

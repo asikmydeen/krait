@@ -1,0 +1,31 @@
+File
+  Save (icon 0) 8+73
+  Find 8+66
+Edit
+line "one two three"
+line "one Xtwo three"
+line "Aone Xtwo three"
+line "Aone Xtwo threeB"
+line "Aone Xtwo "
+line "Aone Xtwo threeB"
+line "Aone Xtwo "
+copied  
+line "Aone Xtwo "
+line "Aone "
+key command e
+key alt left
+key command page up
+note "first line"
+note "first line\n"
+note "first line\nsecond one"
+note ">first line\nsecond one"
+note ">first line\nsecond one<"
+note ">first line\n-second one<"
+send
+copied text
+line "Aone text"
+note ">first line\n-second one<aragraph that "
+line "Aone text-second one<aragraph that "
+new
+send
+closed

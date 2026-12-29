@@ -173,6 +173,9 @@ impl Selection {
     /// Whether there is one, or a place where one can begin with the Shift key.
     fn is_begun(&self) -> bool { self.is_all || self.spots.len() > 0 }
 
+    /// Whether it goes back from where it began.
+    fn is_back(&self) -> bool { !self.is_all && self.low > 0 }
+
     /// Finds out where all texts are now, and what of them is still selected. Until the view runs again
     /// that stays so.
     fn learn<M>(&mut self, f: &Frame<M>) {
