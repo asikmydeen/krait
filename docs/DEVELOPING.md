@@ -804,7 +804,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   the trees that are right for `tests/run.sh`, which needs no browser.
 - **`tests/ui/class_compare.py`**: random elements with random classes of `tests/ui/tailwind.css`, as a
   program and as a page in Chrome or Chromium: places, colors, borders, corners, shadows and texts,
-  also in states such as `:hover`. `tailwind_classes.py` says how that file was made.
+  also in states such as `:hover`. `tailwind_classes.py` says how that file was made. With `--page` it
+  compares the page in `page.py`, whose `page.css` comes from `krait ui css`.
 - **`tests/fault_test.py`**: the test programs and random ones, where one check, call or wait after
   the other fails although nothing is wrong. After each error the bytes in use, the open files and the
   objects of Python or JavaScript have to be what they were. `--keep DIR` keeps the C, with the questions

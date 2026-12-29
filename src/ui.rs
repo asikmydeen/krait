@@ -148,8 +148,9 @@ pub struct Problem {
 
 /// The CSS of each package, once something asks for it, and what its classes come to.
 struct Looks {
-    /// By package: its files, and where `krait.toml` names them.
-    packages: Vec<(Vec<PathBuf>, String, usize)>,
+    /// By package: its files with their lines in `krait.toml`, that file, and whether the first
+    /// is what `krait ui css` writes.
+    packages: Vec<(Vec<(PathBuf, usize)>, String, bool)>,
     /// The package of each source file.
     of_file: BTreeMap<u32, usize>,
     sheets: HashMap<usize, css::Sheet>,
@@ -168,12 +169,19 @@ impl Looks {
         }
         // Whatever is wrong with it is said once.
         self.sheets.insert(package, css::Sheet::default());
-        let (files, manifest, line) = self.packages.get(package).cloned().unwrap_or_default();
+        let (files, manifest, has_tailwind) = self.packages.get(package).cloned().unwrap_or_default();
         let mut sheet = css::Sheet::default();
-        for f in files {
+        for (i, (f, line)) in files.into_iter().enumerate() {
             let name = f.display().to_string();
             crate::loader::seen::note(&f);
-            let text = crate::watch::read_to_string(&f).map_err(|e| Problem { at: At::File(manifest.clone(), line), msg: format!("cannot read {}: {}", name, e), is_style: true })?;
+            let text = crate::watch::read_to_string(&f).map_err(|e| {
+                let msg = if i == 0 && has_tailwind && e.kind() == std::io::ErrorKind::NotFound {
+                    format!("there is no {}; write it with `krait ui css`", name)
+                } else {
+                    format!("cannot read {}: {}", name, e)
+                };
+                Problem { at: At::File(manifest.clone(), line), msg, is_style: true }
+            })?;
             // As `krait.toml` has it.
             let folder = std::path::Path::new(&manifest).parent().unwrap_or(std::path::Path::new(""));
             self.files.push(f.strip_prefix(folder).map_or(name.clone(), |p| p.display().to_string()));
@@ -197,6 +205,9 @@ impl Looks {
             let mut msg = e.message;
             if let Some(s) = e.spot {
                 msg = format!("{} ({}:{})", msg, self.files[s.file], s.line);
+            } else if self.packages.get(package).is_some_and(|p| p.2) {
+                let (what, near) = msg.split_once("; ").map_or((&*msg, String::new()), |(what, near)| (what, format!(", or {}", near)));
+                msg = format!("{}; run `krait ui css` if Tailwind has it{}", what, near);
             } else if self.packages.get(package).is_none_or(|p| p.0.is_empty()) {
                 msg = format!("{}; name the file that has it in `krait.toml`: `[ui]`, `styles = [\"src/app.css\"]`", msg);
             }
@@ -219,6 +230,33 @@ impl Looks {
     }
 }
 
+/// Where a class is in the CSS of the package of a source file, and what it does.
+pub struct Found {
+    pub file: String,
+    pub line: usize,
+    pub text: String,
+}
+
+/// For an editor: the first rule for `class` says where, and all say what.
+pub fn rule_of(source: &str, class: &str) -> Option<Found> {
+    let path = crate::manifest::find(std::path::Path::new(source))?;
+    let package = crate::manifest::load(&path).ok()?;
+    let mut sheet = css::Sheet::default();
+    let mut files = Vec::new();
+    for (f, _) in &package.styles {
+        let f = package.dir.join(f);
+        let text = std::fs::read_to_string(&f).ok()?;
+        sheet.read(&text, files.len()).ok()?;
+        files.push((f.display().to_string(), text));
+    }
+    let spots: Vec<css::Spot> = sheet.rules.iter().filter(|r| r.class.as_deref() == Some(class)).flat_map(|r| &r.declarations).map(|d| d.spot).collect();
+    let first = spots.first()?;
+    let mut lines: Vec<&str> = spots.iter().filter_map(|s| files[s.file].1.lines().nth(s.line - 1)).map(str::trim).filter(|l| l.len() < 300).collect();
+    lines.dedup();
+    let text = format!(".{} {{\n{}}}", class, lines.iter().map(|l| format!("  {}\n", l)).collect::<String>());
+    Some(Found { file: files[first.file].0.clone(), line: first.line, text })
+}
+
 /// What one `{ }` of elements has: how many nodes and slots, and the statements that make
 /// what never changes.
 #[derive(Default)]
@@ -236,7 +274,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         return Ok(Vec::new());
     }
     let looks = Looks {
-        packages: graph.packages.iter().map(|p| (p.styles.clone(), p.dir.join("krait.toml").display().to_string(), p.styles_line)).collect(),
+        packages: graph.packages.iter().map(|p| (p.styles.clone(), p.dir.join("krait.toml").display().to_string(), p.has_tailwind)).collect(),
         of_file: program.file_packages.clone(),
         sheets: HashMap::new(),
         files: Vec::new(),

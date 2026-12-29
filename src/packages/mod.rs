@@ -6,6 +6,7 @@ pub mod needs;
 mod node;
 mod python;
 mod rust;
+pub mod tailwind;
 
 use crate::{ast::{Item, Program}, audit, check::Checked, manifest};
 use std::fs;

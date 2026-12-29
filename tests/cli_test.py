@@ -44,6 +44,66 @@ def refused(args, message, code="E_USAGE"):
         expect(name + " (as JSON)", (1, want, ""), (status, got, err))
 
 
+def classes_of_tailwind():
+    """`krait ui css` starts the Tailwind of the project in its folder. Here a script stands for it."""
+    refused(["ui"], "`krait ui` needs to know what to do; write `krait ui css`")
+    refused(["ui", "json"], "`krait ui` needs to know what to do; write `krait ui css`")
+    at = Path("with css")
+    (at / "src/deep").mkdir(parents=True)
+    node = Path("own node").resolve() / "node"
+    node.parent.mkdir()
+    node.write_text("")
+
+    def css(*args, where=at, node=node):
+        r = subprocess.run([KRAIT, "ui", "css", *args], cwd=where, capture_output=True, text=True, timeout=60, env={**os.environ, "KRAIT_NODE": str(node)})
+        return r.returncode, r.stdout, r.stderr
+
+    def failed(what, message, got):
+        expect("krait ui css " + what, (1, "", True), (*got[:2], message in got[2]))
+
+    def check():
+        return json.loads(krait("check", str(at / "src/main.kr"), "--json")[1].splitlines()[0]).get("message")
+
+    failed("outside of a package", "there is no `krait.toml` here", css())
+    (at / "krait.toml").write_text('[package]\nname = "a"\n')
+    failed("without `tailwind`", 'names no CSS for Tailwind; add `[ui]`, `tailwind = "src/app.css"`', css())
+    (at / "krait.toml").write_text('[package]\nname = "a"\n\n[ui]\ntailwind = "app.scss"\n')
+    failed("with another file", "krait.toml:5: `tailwind` takes the CSS file that Tailwind reads", css())
+    (at / "krait.toml").write_text('[package]\nname = "a"\n\n[ui]\ntailwind = "src/app.css"\nstyles = ["src/own.css"]\n')
+    failed("without its source", 'there is no src/app.css; write `@import "tailwindcss";` into it', css())
+    (at / "src/app.css").write_text('@import "tailwindcss";\n')
+    (at / "src/own.css").write_text(".own { order: 1 }\n")
+    failed("without Tailwind", "run `krait install npm tailwindcss` and `krait install npm @tailwindcss/cli`", css())
+    program = 'mod std;\nuse std::ui::Ui;\nfn view() -> Ui<i64> { ui { text("a", class = "p-4 own") } }\nfn main() {}\n'
+    (at / "src/main.kr").write_text(program)
+    expect("a file of Tailwind that is not there", f"there is no {at.resolve()}/src/app.tailwind.css; write it with `krait ui css`", check())
+    for folder, path in [("node_modules/.bin", ""), ("interop/npm/node_modules/.bin", str(at.resolve() / "interop/npm/node_modules"))]:
+        cli = at / folder / "tailwindcss"
+        cli.parent.mkdir(parents=True)
+        cli.write_text('#!/bin/sh\necho "$@" "|$NODE_PATH|" "${PATH%%:*}" > said\necho hello\n[ ! -e breaks ] || { echo "no class" >&2; exit 3; }\nprintf ".p-4 {\\n  padding: 16px;\\n}\\n" > "$4"\n')
+        cli.chmod(0o755)
+        for where, shown in [(at, "src/app.tailwind.css"), (at / "src/deep", str(at.resolve() / "src/app.tailwind.css"))]:
+            expect(f"krait ui css with {folder} in {where}", (0, f"wrote {shown}\n", ""), css(where=where))
+            expect("what Tailwind gets", f"-i src/app.css -o src/app.tailwind.css |{path}| {node.parent}\n", (at / "said").read_text())
+        failed("without Node.js", "there is no `node` on the PATH, and Tailwind needs it", krait_in(at, {"KRAIT_NODE": "", "PATH": "/nonexistent"}))
+        (at / "breaks").write_text("")
+        failed("when Tailwind fails", "exit status: 3\nhello\nno class", css())
+        (at / "breaks").unlink()
+        expect("krait ui css --watch", (0, "hello\n", ""), css("--watch"))
+        expect("krait ui css --watch", True, (at / "said").read_text().startswith("-i src/app.css -o src/app.tailwind.css --watch"))
+        cli.unlink()
+    expect("classes of both files", 0, krait("check", str(at / "src/main.kr"))[0])
+    (at / "src/main.kr").write_text(program.replace("p-4", "p-5"))
+    expect("a class that is new", "no CSS has a class `p-5`; run `krait ui css` if Tailwind has it, or did you mean `p-4`?", check())
+    (at / "src/main.kr").write_text(program.replace("p-4", "underline"))
+    expect("another one", "no CSS has a class `underline`; run `krait ui css` if Tailwind has it", check())
+
+
+def krait_in(where, env):
+    r = subprocess.run([KRAIT, "ui", "css"], cwd=where, capture_output=True, text=True, timeout=60, env={**os.environ, **env})
+    return r.returncode, r.stdout, r.stderr
+
+
 def nobody_reads():
     """When the reader of its output goes away, `krait` ends as a program it built does:
     without a word, and with the status of SIGPIPE in a shell."""
@@ -486,6 +546,7 @@ def main():
     dependency_path()
     package()
     arguments_in_bytes()
+    classes_of_tailwind()
     status, _, err = krait("build", f, "-o", "x", env={"CC": "cc -O1"})
     expect("krait build with flags in CC", (1, "error: `CC` names one program, and there is none called `cc -O1`; flags go in --cc-flags\n"), (status, err))
     # Without a C compiler every command that needs one says how to get it.

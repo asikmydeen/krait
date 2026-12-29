@@ -47,14 +47,25 @@ pub fn defines(root: &Path) -> Result<String, String> {
     Ok(code)
 }
 
+/// A program of Node.js, which finds the one that `KRAIT_NODE` names first.
+pub fn with_own_node(program: &Path) -> Result<Command, String> {
+    let mut c = Command::new(program);
+    if let Some(own) = beside_node() {
+        let path = env::var_os("PATH").unwrap_or_default();
+        c.env("PATH", env::join_paths(std::iter::once(own).chain(env::split_paths(&path))).map_err(|e| e.to_string())?);
+    }
+    Ok(c)
+}
+
+pub fn is_there() -> bool {
+    let name = if cfg!(windows) { "node.exe" } else { "node" };
+    beside_node().is_some_and(|dir| dir.join(name).is_file()) || super::on_path(Path::new(name)).is_some()
+}
+
 /// npm for the packages in `dir`. `KRAIT_NODE` comes with its own npm, so that packages with
 /// native code are for the same one.
 fn npm(dir: &Path, command: &str, offline: bool) -> Result<Command, String> {
-    let mut npm = Command::new(NPM);
-    if let Some(own) = beside_node() {
-        let path = env::var_os("PATH").unwrap_or_default();
-        npm.env("PATH", env::join_paths(std::iter::once(own).chain(env::split_paths(&path))).map_err(|e| e.to_string())?);
-    }
+    let mut npm = with_own_node(Path::new(NPM))?;
     if offline {
         npm.env("npm_config_offline", "true");
     }

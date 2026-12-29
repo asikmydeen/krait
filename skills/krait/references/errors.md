@@ -166,6 +166,7 @@ fn main() {}
 
 A class or a property of CSS in a `ui { }` cannot be used: no CSS file has the class, or it needs something that is not
 supported. The message has the place in the CSS. Classes come from the files that `krait.toml` names: `[ui]`, `styles = ["src/app.css"]`.
+With `tailwind = "src/app.css"` there, `krait ui css` writes those of Tailwind; run it again after using a new class.
 
 ```krait error E_UI_STYLE
 mod std;

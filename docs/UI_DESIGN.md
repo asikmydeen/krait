@@ -493,7 +493,7 @@ tailwind = "src/app.css"      # with `@import "tailwindcss";`
 ```
 
 `krait ui css` runs the project's `@tailwindcss/cli`. It finds the classes in `.kr` files as they are, and writes
-`src/app.tailwind.css`. That file is committed, so `krait check`, `build` and `run` need no Node.js and no network.
+`src/app.tailwind.css`, which comes before the files in `styles`. That file is committed, so `krait check`, `build` and `run` need no Node.js and no network.
 A class that is in the program and not in the file is an error that names this command.
 
 Rules of the layer `base` with selectors for HTML elements are left out: the elements of Krait have their own start. All custom
@@ -587,7 +587,7 @@ built, because each skip is something that can be wrong.
 | 1.2 | `view` without effects, `on_key`, two rows with one key, random whole programs | done: `tests/ui_fuzz.py`, `tests/fail/ui_*` |
 | 1.3 | Layout | done: `css_compare.py` finds fewer than 1 in 1,000 trees that differ from Chrome, see [Layout](#layout) |
 | 1.4 | Properties, CSS, tables of styles | done: `class_compare.py`, random classes of Tailwind in random states, finds fewer than 1 in 200 trees that differ from Chrome |
-| 1.5 | `krait ui css`, editor, docs | a page with Tailwind has the places it has in a browser |
+| 1.5 | `krait ui css`, editor, docs | done: `class_compare.py --page`, a page of 62 elements, looks as in Chrome in 80 of 80 windows: 8 widths, light and dark, 5 states |
 | 2.1 | The benchmark and its counts, with comparing everywhere | a decision about blocks, from numbers |
 | 2.2 | `derive`, `krait ui`, the random tests | wrong masks made on purpose are found |
 | 2.3 | `list`, blocks used again, memory | all limits in the table hold |

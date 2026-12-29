@@ -476,6 +476,24 @@ with tempfile.TemporaryDirectory(prefix="krait-roots-") as d:
                                    {**asking("hover", main_uri, 1, 34), "id":2}], cwd=where)
     check("the library in the compiler is no place", published[main_uri] == [] and "is_at" in json.dumps(answers[2]) and answers[1]["result"] is None, (answers, published))
 
+    # What a class does, and where its CSS is.
+    where = d / "classes"
+    view = 'mod std;\nuse std::ui::Ui;\nfn view() -> Ui<i64> { ui { text("é a", class = "p-4 hover:bg-red") } }\nfn main() {}\n'
+    sheet = "/* one\n   two */\n.p-4 {\n  padding: 16px;\n  margin: 0;\n}\n.hover\\:bg-red:hover { background: red }\n"
+    write_files(where, {"krait.toml":'[package]\nname = "p"\n[ui]\nstyles = ["src/a.css"]\n', "src/a.css":sheet, "src/main.kr":view})
+    view_uri = (where / "src/main.kr").as_uri()
+    line = view.splitlines()[2]
+    at = {name: utf16(line[:line.index(name)]) for name in ("p-4", "hover:", "é", "class")}
+    answers, published = talk({}, [opening(view_uri, view), asking("hover", view_uri, 2, at["p-4"] + 1), {**asking("definition", view_uri, 2, at["p-4"]), "id":2},
+                                   {**asking("hover", view_uri, 2, at["hover:"] + 11), "id":3}, {**asking("hover", view_uri, 2, at["é"]), "id":4},
+                                   {**asking("hover", view_uri, 2, at["class"]), "id":5}, {**asking("hover", view_uri, 2, at["p-4"] + 3), "id":6}])
+    text = lambda i: answers[i]["result"] and answers[i]["result"]["contents"]["value"]
+    check("hover shows the CSS of a class", published[view_uri] == [] and text(1) == "```css\n.p-4 {\n  padding: 16px;\n  margin: 0;\n}\n```", (published, answers))
+    got = answers[2]["result"]
+    check("the definition of a class", got and got["uri"] == (where / "src/a.css").as_uri() and got["range"]["start"]["line"] == 3, got)
+    check("hover on a class with a state", "background: red" in (text(3) or ""), answers[3])
+    check("no class at other places", [text(i) for i in (4, 5, 6)] == [None] * 3, answers)
+
     # Values that are too deep are no messages. The next one is answered.
     deep = b'{"a":' + b"[" * 200000
     fine = b'{"jsonrpc":"2.0","id":5,"method":"shutdown","params":' + b"[" * 100 + b"]" * 100 + b"}"

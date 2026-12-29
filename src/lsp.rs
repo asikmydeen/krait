@@ -624,12 +624,20 @@ fn hover_or_definition(params: &Json, docs: &HashMap<String, String>, want_defin
     };
     let line = pos.get("line").and_then(|l| l.as_usize()).unwrap_or(0);
     let character = pos.get("character").and_then(|c| c.as_usize()).unwrap_or(0);
+    let path = path_from_uri(&uri);
+    if let Some(rule) = class_at(text, line, character).and_then(|c| crate::ui::rule_of(&path, &c)) {
+        return if want_definition {
+            let Some((uri, text)) = opened(&rule.file, docs) else { return Json::Null };
+            let start = Span { line: rule.line, col: 1, ..Span::default() };
+            Json::obj(vec![("uri", Json::str(uri)), ("range", Lines::new(&text).range(start, 1))])
+        } else {
+            Json::obj(vec![("contents", Json::obj(vec![("kind", Json::str("markdown")), ("value", Json::str(format!("```css\n{}\n```", rule.text)))]))])
+        };
+    }
     let word = match word_at(text, line, character) {
         Some(w) => w,
         None => return Json::Null,
     };
-
-    let path = path_from_uri(&uri);
     let compiled = match analyze(&path, Some(text)) {
         Ok(c) => c,
         Err(_) => return Json::Null,
@@ -709,6 +717,31 @@ fn symbol(program: &Program, _checked: &Checked, word: &str) -> Option<(String, 
         }
     }
     None
+}
+
+/// The word between spaces at this place, if it is in a text of one line.
+fn class_at(text: &str, line0: usize, ch0: usize) -> Option<String> {
+    let line = text.lines().nth(line0)?;
+    let mut word = String::new();
+    let (mut in_text, mut is_escaped, mut has_cursor, mut units) = (false, false, false, 0);
+    for c in line.chars() {
+        let ends = !in_text || c == '"' && !is_escaped || c.is_whitespace();
+        if ends && has_cursor {
+            break;
+        }
+        if ends {
+            word.clear();
+        } else {
+            word.push(c);
+        }
+        if c == '"' && !is_escaped {
+            in_text = !in_text;
+        }
+        is_escaped = in_text && c == '\\' && !is_escaped;
+        has_cursor |= !ends && (units..units + c.len_utf16()).contains(&ch0);
+        units += c.len_utf16();
+    }
+    (has_cursor && !word.is_empty()).then_some(word)
 }
 
 fn word_at(text: &str, line0: usize, ch0: usize) -> Option<String> {

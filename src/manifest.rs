@@ -28,9 +28,11 @@ pub struct Manifest {
     pub links: Vec<String>,
     /// `[registry] url`: where the packages of this project are, as it is written.
     pub registry: Option<String>,
-    /// The CSS files with the classes of `ui { }`, and the line that names them.
-    pub styles: Vec<String>,
-    pub styles_line: usize,
+    /// The CSS files with the classes of `ui { }`, each with the line that names it. What
+    /// Tailwind writes is the first.
+    pub styles: Vec<(String, usize)>,
+    /// `[ui] tailwind`: what `krait ui css` gives to Tailwind.
+    pub tailwind: Option<String>,
 }
 
 /// One line of `[dependencies]`.
@@ -232,16 +234,24 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, Error> {
         let names = lists.into_iter().flat_map(|l| l.split(|c: char| c == ',' || c.is_whitespace()));
         links.extend(names.filter(|l| !l.is_empty()).map(str::to_string));
     }
-    let styles = section("ui")?.get("styles");
-    let styles_line = styles.map_or(0, |e| e.line);
-    let styles = styles.map(|e| {
+    let is_inside = |f: &&str| Path::new(f).is_relative() && !f.is_empty();
+    let tailwind = section("ui")?.get("tailwind");
+    let tailwind_line = tailwind.map_or(0, |e| e.line);
+    let tailwind = tailwind.map(|e| {
+        let source = e.value.text().filter(is_inside).filter(|f| f.ends_with(".css") && !f.ends_with(".tailwind.css"));
+        source.map(str::to_string).ok_or_else(|| Error { line: e.line, msg: "`tailwind` takes the CSS file that Tailwind reads, as in `tailwind = \"src/app.css\"`".into() })
+    }).transpose()?;
+    let mut styles: Vec<(String, usize)> = section("ui")?.get("styles").map(|e| {
         let invalid = || Error { line: e.line, msg: "`styles` takes an array of CSS files in this folder, as in `styles = [\"src/app.css\"]`".into() };
         let Value::List(files) = &e.value else { return Err(invalid()) };
-        files.iter().map(|v| v.text().filter(|f| Path::new(f).is_relative() && !f.is_empty()).map(str::to_string).ok_or_else(invalid)).collect::<Result<Vec<_>, _>>()
+        files.iter().map(|v| v.text().filter(is_inside).map(|f| (f.to_string(), e.line)).ok_or_else(invalid)).collect::<Result<Vec<_>, _>>()
     }).transpose()?.unwrap_or_default();
+    if let Some(source) = &tailwind {
+        styles.insert(0, (crate::packages::tailwind::output(source), tailwind_line));
+    }
     Ok(Manifest {
         styles,
-        styles_line,
+        tailwind,
         dir: path.parent().unwrap_or(Path::new(".")).to_path_buf(),
         name: string(package, "name")?,
         version: string(package, "version")?,
@@ -384,9 +394,13 @@ mod tests {
 
     #[test]
     fn styles_of_a_package() {
-        let of = |text: &str| parse(&format!("[package]\nname = \"p\"\n[ui]\n{}", text), Path::new("p/krait.toml")).map(|m| (m.styles, m.styles_line)).map_err(|e| e.to_string());
-        assert_eq!(of("styles = [\"src/a.css\", \"src/b.css\"]"), Ok((vec!["src/a.css".to_string(), "src/b.css".to_string()], 4)));
-        assert_eq!(of(""), Ok((Vec::new(), 0)));
+        let of = |text: &str| parse(&format!("[package]\nname = \"p\"\n[ui]\n{}", text), Path::new("p/krait.toml")).map(|m| m.styles).map_err(|e| e.to_string());
+        assert_eq!(of("styles = [\"src/a.css\", \"src/b.css\"]"), Ok(vec![("src/a.css".to_string(), 4), ("src/b.css".to_string(), 4)]));
+        assert_eq!(of("styles = [\"src/b.css\"]\ntailwind = \"src/app.css\""), Ok(vec![("src/app.tailwind.css".to_string(), 5), ("src/b.css".to_string(), 4)]));
+        for wrong in ["tailwind = [\"a.css\"]", "tailwind = \"a.scss\"", "tailwind = \"/a.css\"", "tailwind = \"a.tailwind.css\""] {
+            assert!(of(wrong).unwrap_err().starts_with("krait.toml:4: `tailwind` takes the CSS file"), "{}", wrong);
+        }
+        assert_eq!(of(""), Ok(Vec::new()));
         for wrong in ["styles = \"src/a.css\"", "styles = [\"/a.css\"]", "styles = [\"\"]"] {
             assert!(of(wrong).unwrap_err().starts_with("krait.toml:4: `styles` takes an array of CSS files"), "{}", wrong);
         }

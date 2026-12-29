@@ -92,11 +92,15 @@ A prerelease such as `2.0.0-rc.1` only fits when you name one of the same versio
 
 ```toml
 [ui]
-styles = ["src/app.css"]
+tailwind = "src/app.css"
+styles = ["src/own.css"]
 ```
 
 `styles` names the CSS files with the classes of a [`ui { }`](SPEC.md#classes-and-properties-of-css), in this order. They count
 for the modules of this package only. Put them into `src`, or `krait publish` leaves them out.
+
+`tailwind` is the CSS file that Tailwind reads. [`krait ui css`](CLI.md#krait-ui-css---watch) writes `src/app.tailwind.css` from it,
+which comes before those in `styles`. Commit both.
 
 ## Workspaces and project compilers
 

@@ -6,7 +6,10 @@ to have the same colors, borders, corners, shadows and texts. `font.py` has the 
 is a button that the pointer is on, that is pressed, that has the focus or that is disabled. In the
 browser classes such as `is-hover` stand for these states, since a page cannot be given them.
 
-usage: python3 tests/ui/class_compare.py [--runs N] [--seed S] [--css FILE] [--krait FILE] [--browser FILE] [--show N]
+With `--page` it is the page in `page.py` instead, in windows of several sizes. There is no
+random part in it, and nothing may differ.
+
+usage: python3 tests/ui/class_compare.py [--page] [--runs N] [--seed S] [--css FILE] [--krait FILE] [--browser FILE] [--show N]
 """
 
 import argparse
@@ -174,8 +177,8 @@ d.fonts.load("16px T").then(()=>{
 
 def in_browser(trees, css, size, dark, args, tmp, number):
     css = re.sub(r"(?<!\\):(hover|active|focus-visible|focus-within|focus|disabled|enabled)\b(?=[^;{}]*\{)", r".is-\1", css)
-    if dark:
-        css = css.replace("prefers-color-scheme: dark", "min-width: 0px")
+    # The browser would go by the system it runs on.
+    css = css.replace("prefers-color-scheme: dark", "min-width: %dpx" % (0 if dark else 1000000))
     page = os.path.join(tmp, "c%d.html" % number)
     with open(page, "w", encoding="utf-8") as f:
         script = lambda x: json.dumps(x).replace("</", "<\\/")
@@ -296,8 +299,27 @@ def differs(ours, theirs):
     return None
 
 
+def compare_page(args):
+    from page import PAGE_CSS, page
+    css, bad, sizes = open(PAGE_CSS, encoding="utf-8").read(), 0, [360, 500, 640, 767, 768, 1024, 1280, 1920]
+    count = len(list(page(None).all()))
+    trees = [page(state) for state in (None, "hover", "active", "focus", "disabled")]
+    with tempfile.TemporaryDirectory() as tmp:
+        for number, (width, dark) in enumerate((w, d) for w in sizes for d in (False, True)):
+            size = (width, 800)
+            ours, theirs = in_krait(trees, css, size, dark, args, tmp, number), in_browser(trees, css, size, dark, args, tmp, number)
+            for t, a, b in zip(trees, ours, theirs):
+                msg = differs(a, b)
+                if msg:
+                    bad += 1
+                    print("FAIL (window %d%s, %s) %s" % (width, ", dark" if dark else "", next((n.state for n in t.all() if n.state), "no state"), msg))
+    print("%d of %d windows with %d elements look as in %s" % (len(sizes) * 2 * len(trees) - bad, len(sizes) * 2 * len(trees), count, os.path.basename(args.browser)))
+    return 1 if bad else 0
+
+
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--page", action="store_true")
     p.add_argument("--runs", type=int, default=600)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--show", type=int, default=6)
@@ -308,6 +330,8 @@ def main():
     args = p.parse_args()
     if not args.browser:
         sys.exit("no Chrome or Chromium; name one with --browser")
+    if args.page:
+        return compare_page(args)
     classes = [c for c in names(args.css) if not re.search(NOT, c)]
     css = open(args.css, encoding="utf-8").read()
 

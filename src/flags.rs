@@ -61,6 +61,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "why", flags: &["--json"], values: &[], files: 1 },
     Command { name: "search", flags: &["--json", "--offline"], values: &[], files: MANY },
     Command { name: "publish", flags: &["--dry-run", "--offline"], values: &[("--registry", "<location>")], files: 0 },
+    Command { name: "ui", flags: &["--watch"], values: &[], files: 1 },
     Command { name: "guide", flags: &[], values: &[], files: crate::guide::COUNT },
     // Editors name the way they talk to a server; there is only this one.
     Command { name: "lsp", flags: &["--stdio"], values: &[], files: 0 },

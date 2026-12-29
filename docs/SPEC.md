@@ -609,7 +609,7 @@ fn card<M>(title: str, look: std::ui::Style, inside: Ui<M>) -> Ui<M> {
 ```
 
 - `class` takes a text with classes, or an `if` or `match` that gives such texts. The classes are in the CSS files that
-  [`krait.toml`](PACKAGES.md#what-kraittoml-can-say) names. The compiler reads them, and nothing of them is left when the program runs.
+  [`krait.toml`](PACKAGES.md#what-kraittoml-can-say) names. The compiler reads them, and nothing of them is left when the program runs. [`krait ui css`](CLI.md#krait-ui-css---watch) has Tailwind write such a file.
 - `std::ui::style("p-4")` is a value of the type `std::ui::Style`, which a component can take. An element takes one as `style`.
 - Other properties have the names of CSS with `_` for `-`: `max_width`, `margin_left`, `box_shadow`. Their value is a text as in
   CSS, also in an `if`, or a number: an `i64` of pixels for lengths, an `f64` for `opacity`, `flex_grow` and `flex_shrink`, and

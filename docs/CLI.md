@@ -48,6 +48,7 @@ krait doc <file.kr> [--out <dir>]
 krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags "<flags>"]
 krait test [<file.kr>] [--json] [--interp] [--list] [--filter <text>] [--exact] [--reuse]
                  [--link <lib>] [--cc-flags "<flags>"]
+krait ui css [--watch]                let Tailwind write the classes in the .kr files as CSS
 krait lsp [--stdio]                   start the language server on stdio
 ```
 
@@ -480,6 +481,30 @@ test test_assert ... ok
 Exits 1 if anything failed. With `--json`, one object per test plus a summary
 `{"tests": N, "failed": M}`. A failed test also has `code`, `file`, `line` and
 `col` when a run-time error stopped it.
+
+### `krait ui css [--watch]`
+
+Runs the Tailwind of the project, which finds the classes in the `.kr` files and writes them as CSS for [`ui { }`](SPEC.md#classes-and-properties-of-css).
+To begin, install it, and write one line into `src/app.css`:
+
+```sh
+krait install npm tailwindcss
+krait install npm @tailwindcss/cli
+echo '@import "tailwindcss";' > src/app.css
+```
+
+```toml
+[ui]
+tailwind = "src/app.css"
+```
+
+Then `krait ui css` writes `src/app.tailwind.css`. Commit that file: `krait check`, `run` and `build` read it, and need neither
+Node.js nor the network. Run the command again when the program has new classes; the error about a missing one says so. With
+`--watch` it runs after every change until you stop it.
+
+It takes the `tailwindcss` in `node_modules` of the package, in `interop/npm`, where `krait install npm` puts it, or in
+`node_modules` of a folder further up. It is made for Tailwind 4, and tested with 4.3.5. Which classes do not work yet is in the
+[design](UI_DESIGN.md#tailwind).
 
 ### `krait lsp`
 

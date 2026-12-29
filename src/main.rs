@@ -100,6 +100,7 @@ usage:
                     [--target <triple>] [--wasm-imports <name,name>] [--static] [--json]
                     [--require-proved] [--require-contracts] [--no-traps]
                     [--allow-effects <none|print,files,...>]
+  krait ui css [--watch]                let Tailwind write the classes in the .kr files as CSS
   krait lsp [--stdio]                   start the language server on stdio
   krait bind <header.h> [--only a,b] [--out file.kr] [--cc-flags \"<flags>\"]
                     declare the functions of a C header, also of one such as zlib.h
@@ -183,6 +184,21 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(msg) => refuse(json, &msg),
+        };
+    }
+    if cmd == "ui" {
+        if line.files.first().map(String::as_str) != Some("css") {
+            return refuse(json, "`krait ui` needs to know what to do; write `krait ui css`");
+        }
+        return match packages::tailwind::run(line.has("--watch")) {
+            Ok(done) => {
+                if !done.is_empty() { println!("{}", done); }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {}", e);
+                ExitCode::from(1)
+            }
         };
     }
     if cmd == "lsp" {
