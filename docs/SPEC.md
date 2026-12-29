@@ -572,7 +572,7 @@ open one in a [test](STDLIB.md#stdui).
 
 - `ui { }` is the result of a function or closure that returns a `std::ui::Ui<M>`, where `M` is the type of its messages.
   In the header of an `if`, `while`, `for` or `match`, `ui` is a variable.
-- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `text`, `button`, `input`, `textarea` and `checkbox`. A function of the program with such a name
+- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `text`, `button`, `input`, `textarea` and `checkbox`. A function of the program with such a name
   comes first. Properties are `name = value`, behind what has no name. There is no `;` between elements.
 - A function that returns a `Ui<M>` is a component. It can stand between elements and take a block, which goes to its last
   parameter of the type `Ui<M>`. Its arguments can have names, and one of the type `Maybe<T>` can be left out.

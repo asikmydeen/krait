@@ -109,6 +109,7 @@ impl<S, M> Window<S, M> {
 
     fn enabled(&self, n: i64, name: str) {
         assert(!self.frame.is_disabled[n], format("`{}` is disabled", [str_from(name)]));
+        assert(self.frame.is_usable(n), format("`{}` is behind the `dialog` that is open", [str_from(name)]));
     }
 
     fn send(&mut self, n: i64, event: i64, typed: str, checked: bool) {
@@ -124,6 +125,35 @@ impl<S, M> Window<S, M> {
             self.frame.answer = Maybe::No;
             (self.update)(&mut self.model, message, &self.inbox);
         }
+        self.receive();
+        self.refresh();
+    }
+
+    /// Closes the `dialog` with this name as the Escape key does.
+    fn close(&mut self, name: str) {
+        let mut i = self.frame.dialogs.len() - 1;
+        while i >= 0 && self.frame.label[self.frame.dialogs[i]] != name { i -= 1; }
+        assert(i >= 0, format("no `dialog` is called `{}`", [str_from(name)]));
+        self.enabled(self.frame.dialogs[i], name);
+        self.send(self.frame.dialogs[i], std::ui::CLOSE, "", false);
+    }
+
+    /// What the system asks the user now, from `inbox.confirm` or `inbox.open_file`, or `""`.
+    fn question(&self) -> String { let all = self.inbox.questions.get(); if all.len() == 0 { str_from("") } else { all[0].title.clone() } }
+
+    /// The user says yes or no to it.
+    fn answer(&mut self, is_yes: bool) { self.reply(is_yes, ""); }
+
+    /// The user chooses this file or folder.
+    fn answer_with(&mut self, path: str) { self.reply(true, path); }
+
+    fn reply(&mut self, is_yes: bool, path: str) {
+        let mut all = self.inbox.take_questions();
+        assert(all.len() > 0, "nobody asks anything");
+        let q = all.remove(0);
+        self.inbox.questions.set(all);
+        self.frame.changed.clear();
+        (self.update)(&mut self.model, (q.then)(is_yes, str_from(path)), &self.inbox);
         self.receive();
         self.refresh();
     }
@@ -560,6 +590,7 @@ fn kind_name(kind: i64) -> str {
         10 => "scroll",
         11 => "list",
         14 => "textarea",
+        20 => "dialog",
         _ => "?",
     }
 }

@@ -1,0 +1,21 @@
+wait 200
+click 100 60
+type Ada
+click 60 110
+wait 50
+click 60 110
+click 100 60
+type B
+shot SHOT
+key 2
+key 1
+type C
+key 2
+key 2
+click 100 160
+answer /tmp/a.png
+answer yes
+click 100 160
+answer
+answer
+quit

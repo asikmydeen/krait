@@ -23,7 +23,8 @@ struct Item {
 
 fn items<M>(f: &Frame<M>) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
-    for n in f.roots() { find(f, n, -1, &mut out); }
+    let m = f.modal();
+    if m >= 0 { find(f, m, -1, &mut out); } else { for n in f.roots() { find(f, n, -1, &mut out); } }
     out
 }
 
@@ -49,7 +50,7 @@ fn find<M>(f: &Frame<M>, n: i64, around: i64, out: &mut Vec<Item>) {
     for i in 0..all.len() {
         // A text next to a checkbox or an input that has it as its name would be read twice.
         if f.kind[all[i]] == std::ui::TEXT && is_said(f, &all, f.text[all[i]]) { continue; }
-        find(f, all[i], inner, out);
+        if f.kind[all[i]] != std::ui::DIALOG { find(f, all[i], inner, out); }
     }
 }
 

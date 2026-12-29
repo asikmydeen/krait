@@ -1,0 +1,19 @@
+open
+name Ada
+close
+behind
+open
+name B
+close
+open
+name C
+close
+asks Which one?
+file /tmp/a.png
+asks Sure?
+sure true
+asks Which one?
+no file
+asks Sure?
+sure false
+closed

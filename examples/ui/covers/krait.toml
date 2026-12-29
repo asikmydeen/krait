@@ -1,0 +1,6 @@
+[package]
+name = "covers"
+description = "A window with a list of covers, styled with Tailwind"
+
+[ui]
+tailwind = "src/app.css"

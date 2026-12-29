@@ -1,0 +1,52 @@
+// A `dialog` in a window without a title, on the glass of the system, and a question of the system, with the
+// events of `dialog.txt`. Prints what the program is told, and what has the focus.
+mod std;
+use std::result::Maybe;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Model { name: String, is_open: bool }
+enum Msg { Open, Close, Name(String), Behind, File, Got(Maybe<String>), Sure(bool) }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Open => { println("open"); m.is_open = true; }
+        Msg::Close => { println("close"); m.is_open = false; }
+        Msg::Name(t) => { println("name", t); m.name = t; }
+        Msg::Behind => println("behind"),
+        Msg::File => inbox.open_file("Which one?", "png", |p: Maybe<String>| -> Msg { Msg::Got(p) }),
+        Msg::Got(p) => {
+            match p { Maybe::Yes(path) => println("file", path), Maybe::No => println("no file") }
+            inbox.confirm("Sure?", "", "Yes", "No", |yes: bool| -> Msg { Msg::Sure(yes) });
+        }
+        Msg::Sure(yes) => println("sure", yes),
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(padding = 40, gap = 10, align_items = "flex-start") {
+            button(on_click = Msg::Open, width = 200, height = 40) { text("Open") }
+            button(on_click = Msg::Behind, width = 200, height = 40) { text("Behind") }
+            button(on_click = Msg::File, width = 200, height = 40) { text("File") }
+            if m.is_open {
+                dialog(label = "Rename", on_close = Msg::Close) {
+                    column(width = 300, height = 160, padding = 20, gap = 10, background = "white", border_radius = 16, box_shadow = "0 20px 40px rgb(0 0 0 / 0.4)", color = "#0f172a") {
+                        text("Rename", font_size = 20, font_weight = 700)
+                        input(label = "Name", value = m.name, on_input = Msg::Name, background = "white", border = "1px solid #cbd5e1")
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn main() {
+    let mut o = std::ui::options("Dialogs");
+    o.width = 500;
+    o.height = 400;
+    o.glass = std::ui::Glass::Frosted;
+    o.has_title_bar = false;
+    std::ui::run_as(o, Model { name: str_from(""), is_open: false }, Inbox::new<Msg>(), update, view);
+    println("closed");
+}

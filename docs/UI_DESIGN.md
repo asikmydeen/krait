@@ -455,7 +455,7 @@ A row is three: what layout needs, what texts inherit, and what is only drawn. S
 | Conditions | `width` of the window, `prefers-color-scheme`, `prefers-reduced-motion`, `hover`; `@supports` is decided by the compiler | `@container`, others |
 | Structure | nesting, `@layer`, `@property`, custom properties on `:root` and in a class | `@import` of an address, `@font-face` |
 | Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |
-| Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative` and `absolute`, `inset`, `overflow` | `float`, `inline-*`, `table`, `sticky`, `fixed` |
+| Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative` and `absolute`, `inset`, `z-index` (among the elements in one), `overflow` | `float`, `inline-*`, `table`, `sticky`, `fixed` |
 | Text | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration-line`, `text-overflow`, `white-space` (`normal`, `nowrap`, `pre-wrap`), `line-clamp` | `columns`, `writing-mode` |
 | Drawing | `background-color`, `linear-gradient`, `radial-gradient`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `pointer-events` (`auto`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | images, `conic-gradient`, `url()` in a filter, `clip-path`, `mask` |
 | Transforms | `translate`, `rotate`, `scale`, `transform`, `transform-origin`, `transform-style`, `perspective`, `perspective-origin`, `backface-visibility` | `matrix()`, `matrix3d()`, turns around an axis that is not x, y or z, a third length of `transform-origin` |
@@ -550,6 +550,9 @@ keeps it in its cache. Nothing of a browser is in there.
   that go through each other are not cut. `std/ui/space.kr` has the matrices, for drawing, for the pointer and for screen readers.
 - **What is on its way** (`std/ui/moving.kr`) has a look of its own, made anew for each frame that the screen shows, without a run of `view`. A size that changes is laid out
   again each time. The display says when a frame is due, and is not asked once everything has arrived.
+- **A `dialog`** is laid out and drawn as if it were the last thing in the window, but stays where the view has it: it inherits from there, and keys go from it to
+  what is around it. While one is open, the pointer, the Tab key and screen readers find nothing else.
+- **Glass behind the window** is a view of the system (`NSVisualEffectView`, or `NSGlassEffectView` from macOS 26 on) under ours, which is clear where nothing is drawn.
 - **Without events nothing runs.** Everything that came is handled before the next frame.
 - **Tasks go on** while the window waits, and get a turn after each frame. For the scheduler of `runtime/task.c` the window is one more
   thing that a task waits for: AppKit calls it from the other thread as an errand does. What a task found out is a message in the `Inbox`.
@@ -679,7 +682,7 @@ over 33,002 nodes, 3,000 rows as in the table at the top, takes 105 µs on the s
 
 ## Not in steps 1 and 2
 
-- Several windows, menus, dialogs, dragging, images, icons, text with several styles, right-to-left text.
+- Several windows, menus, dragging, images, icons, text with several styles, right-to-left text.
 - State that belongs to a component, such as whether a menu is open. Until step 4 it is in the model.
 - Rows of different heights in a `list`.
 - Themes that a user chooses while the program runs, other than light and dark.

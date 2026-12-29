@@ -48,6 +48,7 @@ mod p {
     pub const OPACITY: i64 = 90;
     pub const OUTLINE: i64 = 93; pub const OUTLINE_COLOR: i64 = 94; pub const OUTLINE_OFFSET: i64 = 95;
     pub const SHADOW: i64 = 96; pub const SHADOW_BLUR: i64 = 97; pub const SHADOW_COLOR: i64 = 98; pub const NO_SHADOWS: i64 = 99;
+    pub const LEVEL: i64 = 109;
     pub const GRADIENT: i64 = 100; pub const STOP: i64 = 101; pub const GRADIENT_AT: i64 = 102; pub const GRADIENT_SIZE: i64 = 104;
     // Lists: one entry for the property, whose kind is 1, and then those for each move or filter.
     pub const TRANSLATE: i64 = 110; pub const ROTATE: i64 = 111; pub const SCALE: i64 = 112; pub const TRANSFORM: i64 = 113;
@@ -255,6 +256,7 @@ pub fn computed(name: &str) -> Option<(&'static [i64], Computed)> {
         "flex-shrink" => (&[p::SHRINK], Number),
         "opacity" => (&[p::OPACITY], Number),
         "order" => (&[p::ORDER], Whole),
+        "z-index" => (&[p::LEVEL], Whole),
         "font-weight" => (&[p::WEIGHT], Whole),
         "line-clamp" => (&[p::CLAMP], Whole),
         "color" => (&[p::COLOR], Color),
@@ -1421,6 +1423,7 @@ impl<'s> Row<'s> {
                 self.number(p::SHRINK, shrink);
                 self.put(p::BASIS, basis[0], basis[1], basis[2]);
             }
+            "z-index" => if word == "auto" { self.put(p::LEVEL, 1, 0, 0) } else { self.number(p::LEVEL, (sum(t)?.number as i64).clamp(-1_000_000, 1_000_000)) },
             "order" => self.number(p::ORDER, sum(t)?.number as i64),
             "width" | "inline-size" => self.set_size(p::SIZE, t)?,
             "height" | "block-size" => self.set_size(p::SIZE + 1, t)?,

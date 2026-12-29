@@ -759,15 +759,15 @@ static float4 ready(float4 c) { return float4(c.rgb * c.a, c.a); }\n\
 static float ramp(float x) { float t = 1 / (1 + 0.3275911 * abs(x)); float e = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-x * x); return x < 0 ? -e : e; }\n\
 static float blurred(float2 p, float2 h, float4 r, float sigma) {\n\
   if (sigma < 0.25) return cover(edge(p, h, r));\n\
-  float sum = 0, all = 0; const int N = 12;\n\
+  /* Along y only where the box is, so that no line begins or ends there with a step. */\n\
+  float a = clamp(-3 * sigma, p.y - h.y, p.y + h.y), b = clamp(3 * sigma, p.y - h.y, p.y + h.y); const int N = 12; float each = (b - a) / N, sum = 0;\n\
   for (int k = 0; k < N; k++) {\n\
-    float t = (k + 0.5) / N * 6 - 3; float y = p.y + t * sigma; float g = exp(-0.5 * t * t); all += g;\n\
-    if (abs(y) > h.y) continue;\n\
+    float t = a + (k + 0.5) * each, y = p.y - t; float g = exp(-0.5 * t * t / (sigma * sigma)) * each / (sigma * 2.50662827);\n\
     float kl = y < 0 ? r.x : r.w, kr = y < 0 ? r.y : r.z;\n\
     float dl = max(abs(y) - (h.y - kl), 0.0), dr = max(abs(y) - (h.y - kr), 0.0);\n\
     float left = -h.x + (kl - sqrt(max(kl * kl - dl * dl, 0.0))), right = h.x - (kr - sqrt(max(kr * kr - dr * dr, 0.0)));\n\
     sum += g * 0.5 * (ramp((right - p.x) / (sigma * 1.41421356)) - ramp((left - p.x) / (sigma * 1.41421356)));\n\
-  } return sum / all; }\n\
+  } return sum; }\n\
 fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer(0)]], constant Stop* stops [[buffer(1)]], texture2d<float> gray [[texture(0)]], texture2d<float> picture [[texture(1)]]) {\n\
   constant Shape& s = shapes[in.i]; constexpr sampler near(filter::nearest);\n\
   int kind = int(s.more.x); float2 p = in.p - s.box.xy - s.box.zw / 2, h = s.box.zw / 2;\n\
@@ -2240,6 +2240,8 @@ int kw_main(int (*run)(void), size_t stack) {
             Class clear = NSClassFromString(@"NSGlassEffectView");
             if (kw_how.glass == 2 && clear) {
                 glass = [[clear alloc] initWithFrame:r];
+                /* 1 is the clear one of its two styles. An older SDK does not know the class. */
+                if ([glass respondsToSelector:NSSelectorFromString(@"setStyle:")]) [glass setValue:@1 forKey:@"style"];
             } else {
                 NSVisualEffectView* v = [[NSVisualEffectView alloc] initWithFrame:r];
                 v.material = NSVisualEffectMaterialUnderWindowBackground;

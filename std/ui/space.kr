@@ -46,6 +46,32 @@ fn nearness<M>(f: &Frame<M>, n: i64, x: i64, y: i64, s: &Space) -> f64 {
     z
 }
 
+/// Of the boxes in one element those with a smaller number are drawn first: with a `z-index` below 0,
+/// then what is only laid out (0), then what CSS calls positioned and what is a layer (1), and then
+/// those with a `z-index` above 0. Only the boxes of one element are compared.
+fn level_of<M>(f: &Frame<M>, c: i64) -> i64 {
+    let l = f.shown[c - 1];
+    if f.looks[l].has_level && f.looks[l].level != 0 { return if f.looks[l].level < 0 { f.looks[l].level } else { f.looks[l].level + 1 }; }
+    let s = f.boxes.style[c];
+    if f.looks[l].has_level || f.boxes.styles[s].is_absolute || f.boxes.styles[s].is_relative || f.looks[l].opacity < 1000 { return 1; }
+    if f.looks[l].moves.len() > 0 || f.looks[l].filters.len() > 0 || f.looks[l].backdrop.len() > 0 || f.looks[l].perspective > 0 || f.looks[l].keeps_depth { return 1; }
+    0
+}
+
+const NO_LEVEL: i64 = 1000000000;
+
+/// The smallest number above `past` that something in `n` has, or `NO_LEVEL`.
+fn next_level<M>(f: &Frame<M>, n: i64, past: i64) -> i64 {
+    let mut least = NO_LEVEL;
+    let mut c = f.boxes.first[n + 1];
+    while c >= 0 {
+        let k = level_of(f, c);
+        if k > past && k < least { least = k; }
+        c = f.boxes.next[c];
+    }
+    least
+}
+
 /// The boxes in `n`, which is deep, from the farthest to the nearest, and -1 for `n` itself. The
 /// middle of each counts: two that go through each other are not cut.
 fn by_depth<M>(f: &Frame<M>, n: i64, x: i64, y: i64, own: &Space, inside: &Space) -> Vec<i64> {
@@ -53,10 +79,11 @@ fn by_depth<M>(f: &Frame<M>, n: i64, x: i64, y: i64, own: &Space, inside: &Space
     let mut far: Vec<f64> = Vec::new();
     out.push(-1);
     far.push(nearness(f, n, x, y, own));
-    for is_apart in [false, true] {
+    let mut level = next_level(f, n, -NO_LEVEL);
+    while level < NO_LEVEL {
         let mut c = f.boxes.first[n + 1];
         while c >= 0 {
-            if f.boxes.styles[f.boxes.style[c]].is_absolute == is_apart && !f.boxes.is_gone[c] {
+            if !f.boxes.is_gone[c] && level_of(f, c) == level {
                 let cx = x - f.left[n] + f.boxes.x[c];
                 let cy = y - f.top[n] + f.boxes.y[c];
                 let z = nearness(f, c - 1, cx, cy, &of(f, c - 1, cx, cy, inside));
@@ -73,6 +100,7 @@ fn by_depth<M>(f: &Frame<M>, n: i64, x: i64, y: i64, own: &Space, inside: &Space
             }
             c = f.boxes.next[c];
         }
+        level = next_level(f, n, level);
     }
     out
 }
@@ -81,7 +109,7 @@ fn by_depth<M>(f: &Frame<M>, n: i64, x: i64, y: i64, own: &Space, inside: &Space
 fn upto<M>(f: &Frame<M>, n: i64) -> Space {
     if !f.has_moves { return same(); }
     let e = f.edges(n);
-    let up = f.around(n);
+    let up = if f.kind[n] == std::ui::DIALOG { -1 } else { f.around(n) };
     if up < 0 { return of(f, n, e[0], e[1], &same()); }
     let own = upto(f, up);
     let o = f.edges(up);

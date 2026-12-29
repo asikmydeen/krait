@@ -343,6 +343,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `std/ui/layout.kr` | `tests/ui/css_compare.py --runs 10000` (3 min, needs Chrome), then with `--runs 400 --save` if places changed on purpose; `tests/ui_fuzz.py`; `benchmarks/ui/layout.kr` before and after |
 | `std/ui/reader.kr` | `tests/pass/ui_spoken.kr`; on a Mac `tests/ui/window/reader.kr` |
 | `std/ui/{matrix,motion,space,moving}.kr` | `tests/pass/ui_looks.kr`, `tests/pass/ui_moving.kr`; on a Mac `tests/ui/window/looks.kr`, and look at its pictures |
+| `dialog`, `Options` and questions of the system | `tests/pass/ui_dialog.kr`; on a Mac `tests/ui/window/dialog.kr` |
 | `std/ui/edit.kr` | `tests/pass/ui_edit.kr`; on a Mac `tests/ui/window/edit.kr` |
 | `runtime/window.{m,c}`, `std/ui/window.kr` | on a Mac the programs of `tests/ui/window/` as `tests/run.sh` plays them, and look at the picture; `examples/ui/tasks`; `KRAIT_UI_TIMES=1` before and after. A new function is in `window.m`, `window.c` and `window.kr` |
 | `std/ui/mod.kr`, `src/ui.rs` | `tests/pass/ui_*.kr`; `tests/ui_fuzz.py`; `benchmarks/ui/bench.kr`, whose counts are in `bench.out`, and with `time` before and after |

@@ -48,6 +48,7 @@ const ELEMENTS: &[Element] = &[
     Element { name: "stack", kind: "STACK", first: None, properties: &["padding"], events: &[], has_children: true },
     Element { name: "scroll", kind: "SCROLL", first: None, properties: &["horizontal", "gap", "padding"], events: &[], has_children: true },
     Element { name: "list", kind: "ROLL", first: None, properties: &["row_height", "padding"], events: &[], has_children: true },
+    Element { name: "dialog", kind: "DIALOG", first: None, properties: &["gap", "padding"], events: &[("on_close", "CLOSE")], has_children: true },
     Element { name: "text", kind: "TEXT", first: Some("text"), properties: &["text"], events: &[], has_children: false },
     Element { name: "button", kind: "BUTTON", first: None, properties: &["disabled"], events: &[("on_click", "CLICK")], has_children: true },
     Element { name: "input", kind: "INPUT", first: None, properties: &["value", "placeholder", "disabled"], events: &[("on_input", "INPUT_TEXT"), ("on_submit", "SUBMIT")], has_children: false },
@@ -1062,7 +1063,7 @@ impl Lower {
             self.error(span, format!("`{}` needs its {}; write `{}(...)`", el.name, first, el.name));
         }
         let needs_name = match el.name {
-            "input" | "textarea" | "checkbox" => !is_named,
+            "input" | "textarea" | "checkbox" | "dialog" => !is_named,
             "button" => !is_named && !inside.as_ref().is_some_and(has_text),
             _ => false,
         };

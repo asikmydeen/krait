@@ -406,6 +406,9 @@ struct Look {
     outline_color: i64,
     outline_offset: i64,
     has_ellipsis: bool,
+    /// `z-index`, if it has one.
+    has_level: bool,
+    level: i64,
     /// Clockwise from above in 1/64 of a degree, or 1000 degrees more for one into a corner.
     angle: i64,
     stops: Vec<Stop>,
@@ -449,7 +452,7 @@ fn look(color: i64) -> Look {
     let none = std::ui::layout::length(0);
     Look {
         background: 0, border_color: [color; 4], radius: [none.clone(), none.clone(), none.clone(), none], shadows: Vec::new(), opacity: 1000,
-        outline: 0, outline_color: color, outline_offset: 0, has_ellipsis: false, angle: 0, stops: Vec::new(),
+        outline: 0, outline_color: color, outline_offset: 0, has_ellipsis: false, has_level: false, level: 0, angle: 0, stops: Vec::new(),
         gradient_kind: 0, gradient_at: middle(), gradient_extent: FARTHEST_CORNER, gradient_is_circle: false, gradient_size: [std::ui::layout::auto(), std::ui::layout::auto()],
         moves: Vec::new(), move_counts: [0; 4], origin: middle(), perspective: 0, perspective_origin: middle(), keeps_depth: false, hides_back: false,
         filters: Vec::new(), backdrop: Vec::new(), refraction: 0, transitions: Vec::new(), animations: Vec::new(), timing: Vec::new(),
@@ -469,6 +472,7 @@ impl Look {
             let paint = if kind == 0 { a } else { faded(color, a) };
             match id {
                 70 => { self.has_ellipsis = a == 1; }
+                109 => { self.has_level = kind == 0; self.level = a; }
                 80 => { self.background = paint; }
                 81 | 82 | 83 | 84 => { self.border_color[id - 81] = paint; }
                 85 | 86 | 87 | 88 => { self.radius[id - 85] = size_of(kind, max(a, 0), max(b, 0), w, h); }
@@ -691,6 +695,7 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
     if l.outline > 0 { out.push(format("outline: {}px {}", [std::ui::test::pixel_text(l.outline), color_text(l.outline_color)])); }
     if l.outline_offset != 0 { out.push(format("outline-offset: {}px", [std::ui::test::pixel_text(l.outline_offset)])); }
     describe_moving(l, &mut out);
+    if l.has_level { out.push(format("z-index: {}", [int_to_str(l.level)])); }
     if l.has_ellipsis { out.push(str_from("text-overflow: ellipsis")); }
     if f.color != plain.color { out.push(format("color: {}", [color_text(f.color)])); }
     if f.size != plain.size { out.push(format("font-size: {}px", [std::ui::test::pixel_text(f.size)])); }

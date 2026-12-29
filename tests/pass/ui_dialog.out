@@ -1,0 +1,27 @@
+""
+Which file?
+true ""
+true Really?
+true
+scroll "files" 0 0 200 100
+  button 0 0 200 32
+    text "Add" 88 4 24 24
+  text "/tmp/a.txt" 0 32 200 24
+  button 0 56 200 32
+    text "Delete all" 60 60 80 24
+  dialog "Delete?" 0 0 800 600
+    column 250 252 300 96
+      text "All files are gone then." 270 272 260 24
+      button 270 296 260 32
+        text "Delete" 376 300 48 24
+text "yes" 0 100 800 24
+group "Delete?"
+  text "All files are gone then."
+  button "Delete"
+2 false true
+1 true false
+0 false
+scroll "files"
+  button "Add"
+  button "Delete all"
+text "yes"

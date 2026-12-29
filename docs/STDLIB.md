@@ -502,6 +502,7 @@ text "saved 1 times"
 | `stack` | | `padding`; what is in it lies one over the other |
 | `scroll` | | `horizontal`, `gap`, `padding`; may be smaller than what is in it, which keeps its size. With `horizontal = true` things are next to each other, as in a `row` |
 | `list` | | `row_height`, `padding`; one `for` with rows of that height in pixels, which can be a million, see below |
+| `dialog` | | `gap`, `padding`, `on_close`; needs a `label`. It lies over the whole window, wherever the view has it, with what is in it in the middle, and nothing else can be used until it goes. See below |
 | `text` | the text | |
 | `button` | | `disabled`, `on_click`; needs a `text` in it or a `label` |
 | `input` | | `value`, `placeholder`, `disabled`, `on_input`, `on_submit`; needs a `label` |
@@ -519,6 +520,10 @@ gets smaller first, unless it has `flex_shrink = 0.0`.
 
 In an `input` and a `textarea` the keys, the Edit menu, the mouse and input methods work as the system does it. What was typed can be undone, also after
 another one had the focus, until the program itself changes the text.
+
+A `dialog` is there as long as the view has it: `if m.is_asking { dialog(label = "Rename", on_close = Msg::Close) { .. } }`. The Escape key and a click beside
+its content send `on_close`. It takes the focus, and gives it back when it goes. Without classes the window behind it is darker; with
+`class` that is up to them, as in `"bg-black/30 backdrop-blur-sm"`.
 
 Of a `list` only the rows exist that can be seen, and up to seven more on each side. It has to be limited in height, by its own
 `height` or by `flex_grow = 1.0` in something with a height, or be in a `scroll`. What is in a row fills it. Its width does not
@@ -542,6 +547,27 @@ fn main() {}
 
 `std::ui::run(title, model, update, view)` shows the window until the user closes it, and then returns. It works in native code on
 macOS. Screen readers such as VoiceOver find and use what is in it. [What is missing there](UI_DESIGN.md#the-window-on-macos) is in the design. An example is in [examples/ui/tasks](../examples/ui/tasks/src/main.kr).
+
+`std::ui::run_as(options, model, inbox, update, view)` shows a window with a size and a look of its own:
+
+```krait
+mod std;
+use std::ui::{Glass, Inbox, Ui};
+
+fn view(m: &i64) -> Ui<i64> { ui { text("See-through") } }
+
+fn main() {
+    let mut o = std::ui::options("Notes");
+    o.width = 480;                  // and `height`, `least_width`, `least_height`
+    o.glass = Glass::Frosted;       // or `Clear`: one sees what is behind the window, blurred by the system
+    o.has_title_bar = false;        // the view goes up to the edge
+    std::ui::run_as(o, 0, Inbox::new<i64>(), |m: &mut i64, x: i64, inbox: &Inbox<i64>| { m = x; }, view);
+}
+```
+
+The `Inbox`, which the next part is about, also asks the user in the words of the system. The answer is a message:
+`inbox.open_file(title, "png, jpg", |p: Maybe<String>| -> Msg { Msg::Opened(p) })`, `inbox.open_folder(title, ..)`,
+`inbox.save_file(title, name, ..)` and `inbox.confirm(title, text, "Delete", "Cancel", |yes: bool| -> Msg { .. })`.
 
 Work that takes time, such as asking a server, belongs into a [task](#stdtask). `std::ui::run_with(title, model, inbox, update, view)` gives
 `update` a third parameter, an `Inbox` for messages that no element sends. The window can be used while a task runs:
@@ -616,6 +642,8 @@ model, give it to the task, and compare it with that in the message.
 | `w.hover(name)`, `w.hold(name)`, `w.focus(name)` | moves the pointer over a button, checkbox or input, presses it without letting go, or gives it the focus; `""` ends that. `view` does not run |
 | `w.set_system(is_dark, has_less_motion)` | what the system says that its user wants, both `false` at first |
 | `w.start_clock()`, `w.advance(ms)`, `w.look_now(name)` | from then on `transition` and `animation` take their time, which passes only with `advance`; and how something looks on its way. Without a clock everything is at once as it is in the end |
+| `w.close(label)` | closes a `dialog` as the Escape key does |
+| `w.question()`, `w.answer(yes)`, `w.answer_with(path)` | what the system would ask now, or `""`, and what the user says |
 | `w.seen(name)` | where one sees it, after `transform` and `perspective`; `w.place(name)` is where layout put it |
 | `w.scroll(label, y)`, `w.scroll_aside(label, x)` | scrolls a `scroll`, a `list` or another element that can be scrolled to `y` pixels from its start, or as far as it goes. Rows of a `list` that cannot be seen are not found by the other functions |
 | `w.changes() -> i64` | how many elements the last event made or changed |

@@ -56,6 +56,8 @@ const SCROLL: i64 = 10;
 const ROLL: i64 = 11;
 /// `textarea`.
 const AREA: i64 = 14;
+/// `dialog`: it lies over the whole window, and nothing else can be used while it is there.
+const DIALOG: i64 = 20;
 
 /// Rows of a `list` come and go this many at a time, so that not each step of scrolling needs
 /// a run of the view.
@@ -67,6 +69,7 @@ const INPUT_TEXT: i64 = 2;
 const SUBMIT: i64 = 3;
 const CHANGE: i64 = 4;
 const KEY: i64 = 5;
+const CLOSE: i64 = 6;
 
 enum KeyCode {
     /// What the key writes, with Shift if that is pressed: `a`, `A`, `?`.
@@ -93,6 +96,42 @@ struct Key { code: KeyCode, shift: bool, control: bool, alt: bool, command: bool
 /// This key alone.
 fn key(code: KeyCode) -> Key { Key { code: code, shift: false, control: false, alt: false, command: false } }
 
+/// What one sees through the window where nothing is drawn: a color, the frosted glass of the system,
+/// or its clear glass, which it has from macOS 26 on.
+enum Glass { None, Frosted, Clear }
+
+/// How a window is, for `run_as`: `let mut o = std::ui::options("Notes"); o.width = 600;`.
+struct Options {
+    title: String,
+    /// In pixels, without the bar with the title.
+    width: i64,
+    height: i64,
+    least_width: i64,
+    least_height: i64,
+    glass: Glass,
+    /// Without it the view goes up to the edge, under the three buttons of the system.
+    has_title_bar: bool,
+}
+
+fn options(title: str) -> Options {
+    Options { title: str_from(title), width: 900, height: 640, least_width: 200, least_height: 120, glass: Glass::None, has_title_bar: true }
+}
+
+/// The same as `run_with`, for a window with a size and a look of its own.
+fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) {
+    std::ui::window::run_as(options, model, inbox, update, view);
+}
+
+// Kinds of a `Question`.
+const OPEN_FILE: i64 = 1;
+const OPEN_FOLDER: i64 = 2;
+const SAVE_FILE: i64 = 3;
+const CONFIRM: i64 = 4;
+
+/// Something that the system asks the user, and what the answer says to `update`: whether it is
+/// yes, and a path.
+struct Question<M> { kind: i64, title: String, text: String, yes: String, no: String, then: fn(bool, String) -> M }
+
 /// Where messages come in that no element of the window sends: from tasks, such as one that
 /// loads something. `update` gets it as its third parameter. A copy made with `clone` is the
 /// same one.
@@ -102,14 +141,15 @@ struct Inbox<M> {
     bell: Channel<bool>,
     /// Tells the window on the screen.
     call: Shared<fn()>,
+    questions: Shared<Vec<Question<M>>>,
 }
 
 impl<M> Inbox<M> {
     fn new() -> Inbox<M> {
-        Inbox<M> { messages: Shared::new(std::vec::empty<M>()), bell: Channel::new(1), call: Shared::new(|| {}) }
+        Inbox<M> { messages: Shared::new(std::vec::empty<M>()), bell: Channel::new(1), call: Shared::new(|| {}), questions: Shared::new(std::vec::empty<Question<M>>()) }
     }
 
-    fn clone(&self) -> Inbox<M> { Inbox<M> { messages: self.messages.clone(), bell: self.bell.clone(), call: self.call.clone() } }
+    fn clone(&self) -> Inbox<M> { Inbox<M> { messages: self.messages.clone(), bell: self.bell.clone(), call: self.call.clone(), questions: self.questions.clone() } }
 
     /// `update` gets this message, after those that are here already.
     fn send(&self, message: M) {
@@ -125,6 +165,38 @@ impl<M> Inbox<M> {
     fn send_later(&self, task: Task<M>) {
         let inbox = self.clone();
         async { inbox.send(task.await); };
+    }
+
+    /// The user chooses a file. `endings` are those that it may have, such as `"png, jpg"`, or `""` for
+    /// all. `then` gets its path, or `Maybe::No` when the user does not want to.
+    fn open_file(&self, title: str, endings: str, then: fn(Maybe<String>) -> M) { self.ask_path(OPEN_FILE, title, "", endings, then); }
+
+    fn open_folder(&self, title: str, then: fn(Maybe<String>) -> M) { self.ask_path(OPEN_FOLDER, title, "", "", then); }
+
+    /// The user says where something is written. The file may be there already: the system has asked then.
+    fn save_file(&self, title: str, name: str, then: fn(Maybe<String>) -> M) { self.ask_path(SAVE_FILE, title, name, "", then); }
+
+    /// Asks something that has two answers, each the name of a button: `inbox.confirm("Delete it?", "", "Delete", "Cancel", ..)`.
+    /// With `""` for `no` there is only one, and the user is just told.
+    fn confirm(&self, title: str, text: str, yes: str, no: str, then: fn(bool) -> M) {
+        self.ask(Question<M> { kind: CONFIRM, title: str_from(title), text: str_from(text), yes: str_from(yes), no: str_from(no), then: |is_yes: bool, path: String| -> M { then(is_yes) } });
+    }
+
+    fn ask_path(&self, kind: i64, title: str, name: str, endings: str, then: fn(Maybe<String>) -> M) {
+        self.ask(Question<M> { kind: kind, title: str_from(title), text: str_from(name), yes: str_from(endings), no: str_from(""), then: |is_yes: bool, path: String| -> M { then(if is_yes { Maybe::Yes(path) } else { Maybe::No }) } });
+    }
+
+    fn ask(&self, question: Question<M>) {
+        let mut all = self.take_questions();
+        all.push(question);
+        self.questions.set(all);
+        self.call.get()();
+    }
+
+    fn take_questions(&self) -> Vec<Question<M>> {
+        let all = self.questions.get();
+        self.questions.set(std::vec::empty());
+        all
     }
 
     /// The messages that are here, and leaves none.
@@ -262,6 +334,8 @@ struct Frame<M> {
     is_linked: Vec<bool>,
     /// The `list`s that are there.
     rolls: Vec<i64>,
+    /// The `dialog`s, the last one above the others.
+    dialogs: Vec<i64>,
     /// Those that are scrolled, and those that were.
     scrolled: Vec<i64>,
     /// The elements that one can scroll, and how far in each direction.
@@ -305,7 +379,7 @@ fn frame<M>() -> Frame<M> {
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false,
-        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, wants_rows: false,
+        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, wants_rows: false,
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
     }
 }
@@ -400,6 +474,7 @@ impl<M> Frame<M> {
         self.kind[n] = kind;
         self.parent[n] = parent;
         if kind == ROLL { self.rolls.push(n); }
+        if kind == DIALOG { self.dialogs.push(n); self.relinked.push(-1); }
         if kind == AREA { self.columns[n] = 3; self.areas.push(n); self.papers.push(std::ui::edit::paper()); }
         self.changed.push(n);
         self.relinked.push(n);
@@ -456,6 +531,7 @@ impl<M> Frame<M> {
                 self.areas.remove(i);
                 self.papers.remove(i);
             }
+            if self.kind[n] == DIALOG { self.dialogs.remove(self.dialogs.index_of(n)); self.relinked.push(-1); }
             if self.kind[n] == ROLL {
                 self.rolls.remove(self.rolls.index_of(n));
                 self.total[n] = 0;
@@ -522,7 +598,7 @@ impl<M> Frame<M> {
             let mut at = self.around(n);
             let mut above = 0;
             let mut below = self.height * std::ui::layout::PIXEL;
-            while at >= 0 {
+            while at >= 0 && self.kind[at] != DIALOG {
                 if self.can_scroll(at) {
                     let o = self.edges(at);
                     above = max(above, o[1]);
@@ -1115,7 +1191,7 @@ impl<M> Frame<M> {
 
     /// Puts the boxes of what is in `n` behind each other, or those of the outermost elements.
     fn relink(&mut self, n: i64) {
-        let all = if n < 0 { self.roots() } else { self.inside(n) };
+        let all = if n < 0 { self.on_top() } else { self.without_dialogs(self.inside(n)) };
         let b = n + 1;
         let mut before = -1;
         for i in 0..all.len() {
@@ -1172,6 +1248,33 @@ impl<M> Frame<M> {
         let mut all: Vec<i64> = Vec::new();
         if self.first[n] >= 0 { self.walk_level(self.first[n], &mut all); }
         all
+    }
+
+    /// What is directly in the window: a `dialog` is that, wherever the program has it.
+    fn on_top(&self) -> Vec<i64> {
+        let mut all = self.without_dialogs(self.roots());
+        all.extend(&self.dialogs);
+        all
+    }
+
+    fn without_dialogs(&self, all: Vec<i64>) -> Vec<i64> {
+        if self.dialogs.len() == 0 { return all; }
+        all.filter(|n: i64| -> bool { self.kind[n] != DIALOG })
+    }
+
+    /// The `dialog` that has to be closed before anything else can be used, or -1.
+    fn modal(&self) -> i64 {
+        let mut i = self.dialogs.len() - 1;
+        while i >= 0 { if self.is_shown(self.dialogs[i]) { return self.dialogs[i]; } i -= 1; }
+        -1
+    }
+
+    /// Whether `n` can be used: it is in the `dialog` that is open.
+    fn is_usable(&self, n: i64) -> bool {
+        let m = self.modal();
+        let mut at = n;
+        while at >= 0 && at != m { at = self.around(at); }
+        at == m
     }
 
     /// The outermost elements.
@@ -1246,6 +1349,13 @@ fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Sty
             if columns == 2 { s.flow = std::ui::layout::ROW; s.over = [2, 1]; } else { s.over = [1, 2]; }
         }
         11 => { s.clips = true; s.over = [1, 2]; }
+        20 => {
+            s.is_absolute = true;
+            s.inset_before = [px(0), px(0)];
+            s.inset_after = [px(0), px(0)];
+            s.align_items = std::ui::layout::CENTER;
+            s.justify_content = std::ui::layout::CENTER;
+        }
         _ => {}
     }
     s
@@ -1261,6 +1371,7 @@ fn base_state(kind: i64, states: i64) -> i64 {
 /// How buttons, inputs and checkboxes look without classes.
 fn base_look(kind: i64, states: i64, color: i64) -> Look {
     let mut l = std::ui::style::look(color);
+    if kind == DIALOG { l.background = 0x00000066; }
     if !is_control(kind) { return l; }
     let has = |bit: i64| -> bool { states / bit % 2 == 1 };
     let dark = has(std::ui::style::DARK);

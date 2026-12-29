@@ -1082,6 +1082,13 @@ if [ "$(uname)" = Darwin ]; then
         echo "FAIL (looks of a window)"
         fail=$((fail + 1))
     fi
+    # A dialog, a window on glass without a title, and questions of the system.
+    total=$((total + 1))
+    if ! "$BIN" build tests/ui/window/dialog.kr -o "$TMP/window" >/dev/null 2>&1 ||
+        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/dialog.png#" tests/ui/window/dialog.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/dialog_expected.txt; then
+        echo "FAIL (dialog in a window)"
+        fail=$((fail + 1))
+    fi
     total=$((total + 1))
     if ! "$BIN" build tests/ui/window/tasks.kr -o "$TMP/window" >/dev/null 2>&1 ||
         ! KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/tasks.txt)" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/tasks_expected.txt; then

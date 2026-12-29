@@ -1,0 +1,73 @@
+// `dialog`: it lies over everything, wherever it is in the view, and only what is in it can be used.
+// And what the system asks the user.
+mod std;
+use std::result::Maybe;
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Model { files: Vec<String>, is_asking: bool, is_sure: bool, said: String }
+enum Msg { Ask, No, Delete, Sure, Add, Added(Maybe<String>), Confirmed(bool) }
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Ask => { m.is_asking = true; }
+        Msg::No => { if m.is_sure { m.is_sure = false; } else { m.is_asking = false; } }
+        Msg::Sure => { m.is_sure = true; }
+        Msg::Delete => { m.files.clear(); m.is_asking = false; m.is_sure = false; }
+        Msg::Add => inbox.open_file("Which file?", "txt, md", |p: Maybe<String>| -> Msg { Msg::Added(p) }),
+        Msg::Added(p) => {
+            if let Maybe::Yes(path) = p {
+                m.files.push(path);
+                inbox.confirm("Really?", "It is large.", "Yes", "No", |yes: bool| -> Msg { Msg::Confirmed(yes) });
+            } else {
+                m.said = str_from("nothing");
+            }
+        }
+        Msg::Confirmed(yes) => { m.said = str_from(if yes { "yes" } else { "no" }); }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        scroll(label = "files", height = 100, width = 200) {
+            button(on_click = Msg::Add) { text("Add") }
+            for f in m.files { text(f) }
+            button(on_click = Msg::Ask) { text("Delete all") }
+            if m.is_asking {
+                dialog(label = "Delete?", on_close = Msg::No) {
+                    column(width = 300, padding = 20, background = "white") {
+                        text("All files are gone then.")
+                        button(on_click = Msg::Sure) { text("Delete") }
+                        if m.is_sure { dialog(label = "Sure?", on_close = Msg::No) { button(on_click = Msg::Delete) { text("Yes, all") } } }
+                    }
+                }
+            }
+        }
+        text(m.said)
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open_with(Model { files: Vec::new(), is_asking: false, is_sure: false, said: str_from("") }, Inbox::new<Msg>(), update, view);
+    println(std::json::quote(w.question()));
+    w.click("Add");
+    println(w.question());
+    w.answer(false);
+    println(w.has_text("nothing"), std::json::quote(w.question()));
+    w.click("Add");
+    w.answer_with("/tmp/a.txt");
+    println(w.has_text("/tmp/a.txt"), w.question());
+    w.answer(true);
+    println(w.has_text("yes"));
+    w.click("Delete all");
+    print(w.places());
+    print(w.spoken());
+    w.click("Delete");
+    println(w.frame.dialogs.len(), w.frame.is_usable(w.find("Delete")), w.frame.is_usable(w.find("Yes, all")));
+    w.close("Sure?");
+    println(w.frame.dialogs.len(), w.frame.is_usable(w.find("Delete")), w.frame.is_usable(w.find("Add")));
+    w.click("Delete");
+    w.click("Yes, all");
+    println(w.frame.dialogs.len(), w.has_text("/tmp/a.txt"));
+    print(w.spoken());
+}
