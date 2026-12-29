@@ -702,8 +702,8 @@ void kw_pop(int64_t checked, int64_t x, int64_t y, int64_t w, int64_t size, bool
             if (is_select) {
                 m.font = [NSFont menuFontOfSize:MIN(MAX((double)size / 64, 11), 24)];
                 m.minimumWidth = (double)w / 64;
-                /* The title of an item is this far inside, and an item higher than its letters. */
-                at.x -= 24;
+                /* The title of an item is this far inside, as measured on macOS 27, and an item higher than its letters. */
+                at.x -= 18 + 0.875 * m.font.pointSize;
                 at.y -= over ? ceil(m.font.ascender - m.font.descender + m.font.leading + 6) / 2 : 0;
             }
             [m popUpMenuPositioningItem:over ?: (is_select ? m.itemArray.firstObject : nil) atLocation:at inView:kw_view];
