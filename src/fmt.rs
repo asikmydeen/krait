@@ -1120,7 +1120,7 @@ impl Formatter {
             ExprKind::Int(n) => (13, self.spelling(e.span, &Tok::Int(*n as i128)).unwrap_or_else(|| n.to_string())),
             ExprKind::Big(n) => (13, self.spelling(e.span, &Tok::Int(*n as i128)).unwrap_or_else(|| n.to_string())),
             ExprKind::Float(x) => (13, self.spelling(e.span, &Tok::Float(*x)).unwrap_or_else(|| format!("{:?}", x))),
-            ExprKind::Str(s) => (13, self.raw_spelling(e.span, s).unwrap_or_else(|| format!("{:?}", s))),
+            ExprKind::Str(s) => (13, self.raw_spelling(e.span, s).unwrap_or_else(|| quoted(s))),
             ExprKind::Bool(b) => (13, b.to_string()),
             ExprKind::Var(n) => (13, n.clone()),
             ExprKind::Unary(op, inner) => {
@@ -1335,6 +1335,24 @@ fn put_back(e: &mut Expr, name: &str, with: &Expr) {
             put_back(c, name, with);
         }
     }
+}
+
+/// A text with the escapes that the lexer knows. Any other character stays as it is.
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\0"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 #[allow(dead_code)]

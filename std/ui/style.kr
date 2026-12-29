@@ -496,7 +496,9 @@ impl Look {
                 100 => {
                     self.gradient_kind = kind;
                     self.stops = Vec::new();
-                    if kind == 0 { self.angle = a; } else {
+                    if kind == 0 {
+                        self.angle = a;
+                    } else {
                         self.gradient_extent = a;
                         self.gradient_is_circle = b == 1;
                         self.gradient_at = middle();
@@ -514,7 +516,9 @@ impl Look {
                         if !has_timing { self.timing = self.timing.slice(0, self.timing.len()); }
                         has_timing = true;
                         for x in [id, kind, a, b] { self.timing.push(x); }
-                    } else if id >= TRANSLATE { list = self.apply_moving(list, id, kind, a, b, paint, w, h); }
+                    } else if id >= TRANSLATE {
+                        list = self.apply_moving(list, id, kind, a, b, paint, w, h);
+                    }
                 }
             }
         }
@@ -531,7 +535,9 @@ impl Look {
                 // A number that the program computes, in 1/1000.
                 if kind == 0 {
                     let x = a as f64 / 1000.0;
-                    if id == ROTATE { self.add_move(id - TRANSLATE, Move { kind: TURN_Z, x: zero.clone(), y: zero, amount: x }); } else {
+                    if id == ROTATE {
+                        self.add_move(id - TRANSLATE, Move { kind: TURN_Z, x: zero.clone(), y: zero, amount: x });
+                    } else {
                         self.add_move(id - TRANSLATE, Move { kind: SCALE_X, x: zero.clone(), y: zero.clone(), amount: x });
                         self.add_move(id - TRANSLATE, Move { kind: SCALE_Y, x: zero.clone(), y: zero, amount: x });
                     }
@@ -689,7 +695,9 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
             let place = if l.stops[i].place < 0 { str_from("") } else { format(" {}%", [std::ui::test::short(l.stops[i].place as f64 / 1000000.0)]) };
             stops.push(format("{}{}", [color_text(l.stops[i].color), place]));
         }
-        if l.gradient_kind == 0 { out.push(format("linear-gradient: {}deg, {}", [std::ui::test::pixel_text(l.angle), stops.join(", ")])); } else {
+        if l.gradient_kind == 0 {
+            out.push(format("linear-gradient: {}deg, {}", [std::ui::test::pixel_text(l.angle), stops.join(", ")]));
+        } else {
             let extent = ["farthest-corner", "closest-side", "farthest-side", "closest-corner"][l.gradient_extent];
             let size = if l.gradient_size[0].kind == std::ui::layout::AUTO { str_from(extent) } else { pair_text(&l.gradient_size) };
             out.push(format("radial-gradient: {} {} at {}, {}", [str_from(if l.gradient_is_circle { "circle" } else { "ellipse" }), size, pair_text(&l.gradient_at), stops.join(", ")]));
@@ -753,7 +761,9 @@ fn describe_moving(l: &Look, out: &mut Vec<String>) {
     if transform.len() > 0 {
         let mut all: Vec<String> = Vec::new();
         for m in transform {
-            if m.kind == MOVE_BY { all.push(format("translate3d({}, {}, {}px)", [size_text(&m.x), size_text(&m.y), z(m.amount)])); } else {
+            if m.kind == MOVE_BY {
+                all.push(format("translate3d({}, {}, {}px)", [size_text(&m.x), size_text(&m.y), z(m.amount)]));
+            } else {
                 let name = ["scaleX", "scaleY", "scaleZ", "rotateX", "rotateY", "rotateZ", "skewX", "skewY", "perspective"][m.kind - SCALE_X];
                 all.push(format("{}({}{})", [str_from(name), z(m.amount), str_from(if m.kind <= SCALE_Z { "" } else if m.kind == DEPTH { "px" } else { "deg" })]));
             }
@@ -779,7 +789,9 @@ fn describe_moving(l: &Look, out: &mut Vec<String>) {
             if all[all.len() - 1] != all[0] { is_one = false; }
         }
         // Mostly many properties change in the same way.
-        if is_one { out.push(format("transition: {} {}", [names.join(" "), all[0].clone()])); } else {
+        if is_one {
+            out.push(format("transition: {} {}", [names.join(" "), all[0].clone()]));
+        } else {
             for i in 0..all.len() { all[i] = format("{} {}", [names[i].clone(), all[i].clone()]); }
             out.push(format("transition: {}", [all.join(", ")]));
         }
@@ -814,7 +826,9 @@ fn filters_text(all: &Vec<Filter>) -> String {
     let mut out: Vec<String> = Vec::new();
     for f in all {
         let name = ["blur", "brightness", "contrast", "grayscale", "hue-rotate", "invert", "saturate", "sepia", "opacity", "drop-shadow"][f.kind - BLUR];
-        if f.kind == DROP_SHADOW { out.push(format("drop-shadow({}px {}px {}px {})", [std::ui::test::pixel_text(f.x), std::ui::test::pixel_text(f.y), z(f.amount), color_text(f.color)])); } else {
+        if f.kind == DROP_SHADOW {
+            out.push(format("drop-shadow({}px {}px {}px {})", [std::ui::test::pixel_text(f.x), std::ui::test::pixel_text(f.y), z(f.amount), color_text(f.color)]));
+        } else {
             out.push(format("{}({}{})", [str_from(name), z(f.amount), str_from(if f.kind == BLUR { "px" } else if f.kind == HUE { "deg" } else { "" })]));
         }
     }

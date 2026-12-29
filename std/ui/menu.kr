@@ -37,7 +37,9 @@ fn note<M>(f: &mut Frame<M>, n: i64) {
     let mut at = n;
     if is_part(f.kind[n]) { f.boxes.is_gone[n + 1] = true; }
     while at >= 0 && is_part(f.kind[at]) { at = f.around(at); }
-    if at < 0 { f.has_new_menus = true; } else if f.kind[at] == std::ui::SELECT {
+    if at < 0 {
+        f.has_new_menus = true;
+    } else if f.kind[at] == std::ui::SELECT {
         let count = f.new_selects.len();
         if count == 0 || f.new_selects[count - 1] != at { f.new_selects.push(at); }
     }
