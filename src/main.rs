@@ -1523,8 +1523,8 @@ fn analyze_timed(file: &str, source: Option<&str>, need_main: bool, overlay: Opt
 /// Goes on with `program` after `ui { }` is gone from it, and says what is wrong in its words.
 fn lowered<T>(file: &str, mut program: ast::Program, graph: &registry::graph::Graph, then: impl FnOnce(ast::Program) -> Result<T, Vec<Diag>>) -> Result<T, Vec<Diag>> {
     let has_ui = program.ui;
-    let names = match ui::lower(&mut program, graph) {
-        Ok(names) => names,
+    let said = match ui::lower(&mut program, graph) {
+        Ok(said) => said,
         Err(errors) => {
             return Err(errors.into_iter().map(|e| {
                 let (file, line, col) = match e.at {
@@ -1538,8 +1538,7 @@ fn lowered<T>(file: &str, mut program: ast::Program, graph: &registry::graph::Gr
     then(program).map_err(|mut errors| {
         if has_ui {
             errors.iter_mut().for_each(|e| {
-                let property = names.iter().find(|(span, _)| span.line == e.line && span.col == e.col && span.file_name(file) == e.file);
-                e.msg = ui::plain(&e.msg, property.map(|p| p.1.as_str()));
+                e.msg = ui::plain(&e.msg, &said, |span| span.line == e.line && span.col == e.col && span.file_name(file) == e.file);
             });
         }
         errors

@@ -5,6 +5,7 @@ use crate::range::LocalTypes;
 use std::collections::{HashMap, HashSet};
 
 mod foreign;
+mod keeps;
 mod names;
 mod open;
 mod origin;
@@ -1090,7 +1091,8 @@ impl<'a> FnCtx<'a> {
 
     /// Rules every call has to follow so that nothing it borrows outlives it.
     /// `args` includes a method's receiver.
-    fn check_escapes(&mut self, what: &str, params: &[Type], ret: &Type, args: &[&Expr], types: &[Type]) {
+    /// `f` is the function, if that is known.
+    fn check_escapes(&mut self, what: &str, f: Option<&FnDecl>, params: &[Type], ret: &Type, args: &[&Expr], types: &[Type]) {
         let views = |t: &Type, this: &Self| {
             type_contains(t, &this.checked.structs, &this.checked.enums, &|t| {
                 matches!(t, Type::Str | Type::Fn(..) | Type::Dyn(_))
@@ -1101,12 +1103,16 @@ impl<'a> FnCtx<'a> {
             _ => None,
         };
         let leaks_view = views(ret, self) || params.iter().filter_map(out_param).any(|t| views(&t, self));
+        // Only a closure in `f` can bring a text into a function.
+        let texts = |t: &Type| type_contains(t, &self.checked.structs, &self.checked.enums, &|t| matches!(t, Type::Str | Type::Dyn(_)));
+        let shows_text = texts(ret) || params.iter().filter_map(out_param).any(|t| texts(&t));
         let stores = params.iter().filter_map(out_param).any(|t| self.may_borrow(&t));
         let hides = |t: &Type| type_contains(t, &self.checked.structs, &self.checked.enums, &|t| self.keeps_function(t));
         let hidden = hides(ret) || params.iter().filter_map(out_param).any(|t| hides(&t));
         for (i, a) in args.iter().enumerate() {
             let (Some(p), Some(t)) = (params.get(i), types.get(i)) else { continue };
-            if leaks_view && *p == Type::Str && *t == Type::String {
+            let kept = || shows_text || f.is_none_or(|f| keeps::keeps_text(f, i, self.decls, self.checked));
+            if leaks_view && *p == Type::Str && *t == Type::String && kept() {
                 self.err(
                     a.span,
                     format!(
@@ -1756,7 +1762,7 @@ impl<'a> FnCtx<'a> {
                                 format!("function expects {} argument(s), found {}", params.len(), args.len()),
                             );
                         }
-                        self.call_args("this function value", &params, &ret, args);
+                        self.call_args("this function value", None, &params, &ret, args);
                         *ret
                     }
                     Type::Foreign(lang) => self.object_call(e, lang, None, args),
@@ -1823,7 +1829,7 @@ impl<'a> FnCtx<'a> {
     }
 
     /// Checks the arguments of a call to a function or a function value.
-    fn call_args(&mut self, name: &str, params: &[Type], ret: &Type, args: &[Expr]) {
+    fn call_args(&mut self, name: &str, f: Option<&FnDecl>, params: &[Type], ret: &Type, args: &[Expr]) {
         // Aliasing: a mutable borrow may not overlap another argument.
         let mut lent: Vec<(usize, String)> = Vec::new();
         for (i, a) in args.iter().enumerate() {
@@ -1908,7 +1914,7 @@ impl<'a> FnCtx<'a> {
             }
         }
         args.iter().for_each(|a| self.explain(before, a, a));
-        self.check_escapes(name, params, ret, &args.iter().collect::<Vec<_>>(), &types);
+        self.check_escapes(name, f, params, ret, &args.iter().collect::<Vec<_>>(), &types);
     }
 
     /// Reports that the argument `a` of `name`, a variable of type `is` if it is one, is not
@@ -2027,7 +2033,7 @@ impl<'a> FnCtx<'a> {
             if params.len() != args.len() {
                 self.err(span, format!("function expects {} argument(s), found {}", params.len(), args.len()));
             }
-            self.call_args(name, &params, &ret, args);
+            self.call_args(name, None, &params, &ret, args);
             return *ret;
         }
         // Builtins first.
@@ -2281,7 +2287,7 @@ impl<'a> FnCtx<'a> {
                 if sig.params.len() != args.len() {
                     self.err(span, self.wrong_count_for(name, sig.params.len(), args.len()));
                 }
-                self.call_args(name, &sig.params, &sig.ret, args);
+                self.call_args(name, self.decls.get(name).copied(), &sig.params, &sig.ret, args);
                 sig.ret
             }
         }
@@ -2565,7 +2571,7 @@ impl<'a> FnCtx<'a> {
             if sig.self_mut == Some(true) {
                 params.push(Type::Ref(Box::new(bt.clone()), true));
             }
-            self.check_escapes(method, &params, &sig.ret, &args.iter().collect::<Vec<_>>(), &types);
+            self.check_escapes(method, None, &params, &sig.ret, &args.iter().collect::<Vec<_>>(), &types);
             return sig.ret.clone();
         }
         if method == "clone" && !matches!(bt, Type::String | Type::Str | Type::Never) && !self.checked.fns.contains_key(&format!("{}::clone", bt)) {
@@ -2697,7 +2703,7 @@ impl<'a> FnCtx<'a> {
         let by_mut = matches!(sig.params.first(), Some(Type::Ref(_, true)));
         types.extend(self.method_args(&fn_name, base, by_mut, sig.params.get(1..).unwrap_or(&[]), args));
         let all: Vec<&Expr> = std::iter::once(base).chain(args).collect();
-        self.check_escapes(&fn_name, &sig.params, &sig.ret, &all, &types);
+        self.check_escapes(&fn_name, self.decls.get(&fn_name).copied(), &sig.params, &sig.ret, &all, &types);
         sig.ret
     }
 

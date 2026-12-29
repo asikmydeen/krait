@@ -161,6 +161,7 @@ const ELSEWHERE: &[(&str, &[&str], &str)] = &[
     ("Vec", &["iter", "iter_mut", "into_iter"], LOOP),
     ("array", &["iter", "iter_mut", "into_iter"], LOOP),
     ("array", &["push", "append", "pop", "insert", "remove"], "an array keeps its length; use a `Vec`, from `std::vec::empty()`"),
+    ("array", &["join"], "a `Vec<String>` has `join`: `push` the texts to one, from `std::vec::empty()`; or write `format(\"{} {}\", [a, b])`"),
     ("Vec", &["append", "add", "push_back"], "write `push(x)`, or `extend(&other)` for the elements of another `Vec`"),
     ("Vec", &["length", "size", "count"], "write `len()`"),
     ("Vec", &["swap"], "write `let x = v[i]; v[i] = v[j]; v[j] = x;`"),

@@ -1,0 +1,30 @@
+// Messages about the arguments of a component count them as the program does, and name what
+// a `for` goes through as it does.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Part { name: String }
+struct Task { name: String, parts: Vec<Part> }
+struct Model { tasks: Vec<Task> }
+enum Msg { Go }
+
+fn row(t: &Task, n: i64) -> Ui<Msg> { ui { text(t.name) } }
+fn small(p: &Part) -> Ui<Msg> { ui { text(p.name) } }
+fn card<M>(t: &Task, inside: Ui<M>) -> Ui<M> { ui { inside } }
+fn each(t: &Task, how: fn(&Task, i64) -> Ui<Msg>) -> Ui<Msg> { ui { how(t, "a") } }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        for t in m.tasks {
+            row(t, 1)
+            row(&t, "a")
+            card(t) { text("a") }
+            for p in t.parts { small(p) }
+        }
+    }
+}
+
+fn update(m: &mut Model, msg: Msg) {}
+
+fn main() { let w = std::ui::test::open(Model { tasks: Vec::new() }, update, view); }

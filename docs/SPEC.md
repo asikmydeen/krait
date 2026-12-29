@@ -864,7 +864,9 @@ Values of struct and array type have move semantics:
 
 References (`&T`, `&mut T`) borrow instead of moving: see §5.
 A `String`
-passed to a `str` parameter is a borrowed view and is not moved either.
+passed to a `str` parameter is a borrowed view and is not moved either. A function whose result, or
+whose `&mut` parameter, could still have that view afterwards takes none: `E_BORROW`. If only a function that is kept
+there could have it, that is an error only when the text can reach a closure, in what is called or in what that calls.
 A method that may change its receiver cannot be given a view of the receiver's own
 text: write `d.add(d.text.clone())`.
 Shared scalar views follow the single-origin rule in §5. Krait infers their

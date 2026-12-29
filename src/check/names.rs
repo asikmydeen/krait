@@ -277,7 +277,7 @@ impl FnCtx<'_> {
             }
         }
         // `x.abs()` for `abs(x)`.
-        if is_builtin(method) && !method.starts_with("print") {
+        if is_builtin(method) && !method.starts_with("print") && method != "join" {
             let all: Vec<String> = std::iter::once(base).chain(args).map(expr_source).collect();
             return format!("; write `{}({})`", method, all.join(", "));
         }

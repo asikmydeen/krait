@@ -348,6 +348,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `src/glue.rs`, `runtime/glue.rs`, `runtime/rust.c` | the cases with `rust_` in `native`, `native_fail` and `fail`; `tests/rust_packages.py`; `tests/sanitize_check.sh`; `benchmarks/foreign/rust.kr` before and after |
 | `src/packages/` | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py`; for `crates.rs` also real crates: `KRAIT_DEBUG=1 krait install rust regex` says what rustc refuses |
 | `loader.rs`, `manifest.rs`, `toml.rs`, `src/registry/`, `src/packages/needs.rs` | `cargo test --release`; `tests/registry_test.py $K` (90 s, needs `git`, no network; without npm, Cargo and venv it leaves out `needs`) |
+| `check/keeps.rs` | `tests/fail/text_kept.kr`, `tests/pass/text_lent_kept.kr`; `tests/state_fuzz.py` |
 | `suggest.rs`, `check/names.rs`, `check/open.rs`, `BUILTINS` | `tests/names_test.py $K` |
 | `lsp.rs`, `check --watch` | `tests/lsp_test.py`; `tests/watch_test.py $K` |
 | README, `skills/`, `docs/guide/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks, follows the topics `ffi` and `lib`, and checks how long the guide is. SPEC and the docs not in its list `DOCS` are not checked |

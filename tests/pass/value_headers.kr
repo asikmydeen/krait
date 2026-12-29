@@ -1,0 +1,22 @@
+// An `if` or a `match` that is a value before a block: `krait fmt` keeps the two apart.
+fn main() {
+    let a = true;
+    for i in 0..(if a { 1 } else { 2 }) {
+        println(i);
+        // A comment in the body.
+        println(i + 1);
+    }
+    for i in 0..if !a { 1 } else if a { 3 } else { 2 } {
+        print(i, "");
+    }
+    let mut n = 0;
+    while n < if a { 2 } else { 3 } {
+        n += 1;
+    }
+    if (match n { 2 => true, _ => false }) {
+        println("two");
+    } else if (if a { false } else { true }) {
+        println("other");
+    }
+    for i in 0..(if a { 1 } else { 2 }) { println(i); }
+}

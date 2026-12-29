@@ -27,6 +27,7 @@ krait/
     check.rs            type checker, ownership/move checker, borrow checker, contracts
     check/              open.rs: type arguments that a later use decides;
                         names.rs: what to say about names that do not exist;
+                        keeps.rs: whether a closure in a function can keep a text it was lent;
                         foreign.rs: objects of Python and JavaScript, as calls of operations
     range.rs            interval analysis + linear prover: finds facts and contract proofs
     evidence.rs         finds proofs for the checker; reads, writes and prints evidence

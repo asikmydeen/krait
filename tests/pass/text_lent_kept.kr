@@ -1,0 +1,56 @@
+// A function that changes something with a function in it can be lent a `String`, if it only
+// reads that, or keeps a copy.
+mod std;
+use std::map::Map;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Router { found: fn(i64) -> i64, paths: Vec<String>, routes: Map<String, fn(i64) -> i64>, hits: i64 }
+
+impl Router {
+    fn add(&mut self, path: str, what: fn(i64) -> i64) {
+        self.paths.push(str_from(path));
+        self.routes.insert(str_from(path), what);
+    }
+    fn call(&mut self, path: str, n: i64) -> i64 {
+        let parts = if path == "" { "/" } else { path };
+        self.note(parts);
+        if self.routes.contains(parts) { (self.routes.get(parts))(n) } else { (self.found)(n) }
+    }
+    fn note(&mut self, path: str) {
+        let long = |n: i64| -> bool { n > 2 };
+        if long(len(path)) { self.hits += 1; }
+        if self.hits > 100 { self.note(path); }
+    }
+}
+
+struct Model { picked: Vec<i64> }
+enum Msg { Pick(i64) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg { Msg::Pick(i) => m.picked.push(i) }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        for i in 0..3 {
+            button(on_click = Msg::Pick(i)) { text(format("Row {}", [int_to_str(i)])) }
+        }
+    }
+}
+
+fn main() {
+    let mut r = Router { found: |n: i64| -> i64 { 0 - n }, paths: Vec::new(), routes: Map::new(), hits: 0 };
+    for i in 0..3 {
+        let path = format("/{}", [int_to_str(i * 5)]);
+        r.add(path, |n: i64| -> i64 { n * i });
+        println(path, r.call(path, 7));
+    }
+    println(r.call(format("/{}", [str_from("no")]), 7), r.hits, r.paths.join(" "));
+
+    let mut w = std::ui::test::open(Model { picked: Vec::new() }, update, view);
+    for i in 0..3 { w.click(format("Row {}", [int_to_str(2 - i)])); }
+    for i in m_order(&w.model) { println(i); }
+}
+
+fn m_order(m: &Model) -> Vec<i64> { m.picked.clone() }

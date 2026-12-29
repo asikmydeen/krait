@@ -129,9 +129,19 @@ struct Lower {
     errors: Vec<Problem>,
     sites: i64,
     loops: usize,
-    /// Which property a value is for, by where it is: messages of the checker name it.
-    names: Vec<(Span, String)>,
+    said: Said,
     looks: Looks,
+}
+
+/// What the program says for what it became, for the messages of the checker.
+#[derive(Default)]
+pub struct Said {
+    /// Which property a value is for, by where it is.
+    pub properties: Vec<(Span, String)>,
+    /// Where the arguments of components are, which get two more before them.
+    pub arguments: Vec<Span>,
+    /// `m.tasks[__i1]`, and the `t` of `for t in m.tasks`.
+    pub elements: Vec<(String, String)>,
 }
 
 /// Where something is wrong.
@@ -269,10 +279,10 @@ struct Site {
 
 /// Rewrites every `ui { }` and every function that has to do with a `Ui`, and returns what is
 /// wrong with them.
-pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Result<Vec<(Span, String)>, Vec<Problem>> {
+pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Result<Said, Vec<Problem>> {
     let is_loaded = program.items.iter().any(|i| matches!(i, Item::Struct(s) if s.name == FRAME));
     if !is_loaded && !program.ui {
-        return Ok(Vec::new());
+        return Ok(Said::default());
     }
     let looks = Looks {
         packages: graph.packages.iter().map(|p| (p.styles.clone(), p.dir.join("krait.toml").display().to_string(), p.has_tailwind)).collect(),
@@ -287,7 +297,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. }) => Some(name.clone()),
         _ => None,
     });
-    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, names: Vec::new(), looks };
+    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks };
     for item in &program.items {
         match item {
             Item::Fn(f) if message_of(&f.ret).is_some() => {
@@ -337,7 +347,9 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
             }
         }
     }
-    Ok(l.names)
+    // What is in an element is longer, and comes first.
+    l.said.elements.sort_by_key(|(long, _)| std::cmp::Reverse(long.len()));
+    Ok(l.said)
 }
 
 /// `f` without its body.
@@ -347,9 +359,19 @@ fn signature(f: &FnDecl) -> FnDecl {
 
 /// A message of the checker in the words of the program: with the elements it has, not the
 /// calls that they became.
-/// `property` is what a value at that place is for, if that is a property.
-pub fn plain(msg: &str, property: Option<&str>) -> String {
+/// `is_there` says whether the message is about the place that it gets.
+pub fn plain(msg: &str, said: &Said, is_there: impl Fn(&Span) -> bool) -> String {
     let mut out = msg.to_string();
+    let property = said.properties.iter().find(|(span, _)| is_there(span)).map(|(_, p)| p.as_str());
+    for (long, name) in &said.elements {
+        out = out.replace(long, name);
+    }
+    // The program does not see the first two arguments of a component.
+    if let Some((n, rest)) = out.strip_prefix("argument ").and_then(|t| t.split_once(' ')) {
+        if let Some(n) = n.parse::<usize>().ok().filter(|n| *n > 2 && said.arguments.iter().any(&is_there)) {
+            out = format!("argument {} {}", n - 2, rest);
+        }
+    }
     // "argument 2 of `std::ui::Frame<Msg>::set_text`" is about a property.
     while let Some(at) = out.find("::set_") {
         let Some(from) = out[..at].rfind('`').filter(|from| out[*from..at].contains(FRAME)) else { break };
@@ -740,6 +762,7 @@ impl Lower {
                 out.push(run(at(ExprKind::Call(n.clone(), lead(slot).into()), span)));
             }
             ExprKind::Call(n, args) if place.scope.get(n) == Some(&Known::Component) => {
+                self.said.arguments.extend(args.iter().map(|a| a.span));
                 args.iter_mut().for_each(|a| self.expr(a, place));
                 args.splice(0..0, lead(slot));
                 out.push(run(e));
@@ -760,6 +783,7 @@ impl Lower {
             // A function in a field: the checker knows what it gives.
             ExprKind::CallValue(callee, args) => {
                 self.expr(callee, place);
+                self.said.arguments.extend(args.iter().map(|a| a.span));
                 args.iter_mut().for_each(|a| self.expr(a, place));
                 args.splice(0..0, lead(slot));
                 out.push(run(e));
@@ -811,6 +835,7 @@ impl Lower {
             out.push(match (value, message_of(ty)) {
                 (Some(v), Some(_)) => self.lent(v, place),
                 (Some(mut v), None) => {
+                    self.said.arguments.push(v.span);
                     self.expr(&mut v, place);
                     v
                 }
@@ -1006,7 +1031,7 @@ impl Lower {
                         let value = at(kind, here);
                         let value = if is_place(&value) { at(ExprKind::Borrow(Box::new(value), false), here) } else { value };
                         let method = if matches!(value.kind, ExprKind::Borrow(..)) { "set_style_of" } else { "take_style" };
-                        self.names.push((here, "style".to_string()));
+                        self.said.properties.push((here, "style".to_string()));
                         out.push(run(ask(method, vec![plus("__n", own, here), value], here)));
                     }
                 }
@@ -1196,7 +1221,7 @@ impl Lower {
             self.error(here, format!("`{}` takes a color: `rgb(0x1e293b)`, `rgba(0x1e293b80)`, or a text such as `\"white\"`", property));
             return;
         }
-        self.names.push((value.span, property.to_string()));
+        self.said.properties.push((value.span, property.to_string()));
         self.expr(&mut value, place);
         let id = |i: usize| int(ids.get(i).copied().unwrap_or(0), here);
         out.push(run(ask(method, vec![plus("__n", node, here), id(0), id(1), id(2), id(3), value], here)));
@@ -1302,6 +1327,7 @@ impl Lower {
                     over = var(&kept, span);
                 }
                 let element = at(ExprKind::Index(Box::new(over.clone()), Box::new(var(&index, span))), span);
+                self.said.elements.push((crate::check::expr_source(&element), name.clone()));
                 let mut swap = Swap { name: &name, with: &element, inside: Vec::new(), clashes: Vec::new() };
                 roots(&element, &mut swap.inside);
                 if let Some(k) = &mut key {

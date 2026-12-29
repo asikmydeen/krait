@@ -305,10 +305,15 @@ impl Formatter {
         0
     }
 
-    /// The first `{` from token `from` on that is not in parentheses.
+    /// The first `{` from token `from` on that is not in parentheses, and not of an `if` or a
+    /// `match` that is a value there.
     fn opening(&self, from: usize) -> usize {
         let mut i = from;
         while i + 1 < self.tokens.len() && self.tokens[i].tok != Tok::LBrace {
+            if i > from && self.tokens[i - 1].tok != Tok::Else && matches!(self.tokens[i].tok, Tok::If | Tok::Match) {
+                i = self.last_brace(i) + 1;
+                continue;
+            }
             i = if matches!(self.tokens[i].tok, Tok::LParen | Tok::LBracket) { self.matching(i) + 1 } else { i + 1 };
         }
         i.min(self.tokens.len() - 1)
@@ -332,11 +337,16 @@ impl Formatter {
 
     /// Whether what starts at `span` and has blocks is on one line, with every `else`.
     fn is_on_one_line(&self, span: Span) -> bool {
-        let mut end = self.matching(self.opening(self.token_at(span)));
+        self.tokens[self.last_brace(self.token_at(span))].span.line == span.line
+    }
+
+    /// The `}` at the end of what starts at token `from` and has blocks, after every `else`.
+    fn last_brace(&self, from: usize) -> usize {
+        let mut end = self.matching(self.opening(from));
         while self.tokens.get(end + 1).is_some_and(|t| t.tok == Tok::Else) {
             end = self.matching(self.opening(end));
         }
-        self.tokens[end].span.line == span.line
+        end
     }
 
     /// Puts what was written since `from` on one line.
@@ -989,19 +999,19 @@ impl Formatter {
     /// An expression before a `{`, where a struct literal or a block has to be
     /// in parentheses.
     fn header(&mut self, e: &Expr) -> String {
-        fn braces(f: &Formatter, e: &Expr) -> bool {
+        fn braces(e: &Expr) -> bool {
             // What is in brackets cannot be taken for the body.
             let outside = match &e.kind {
                 ExprKind::StructLit(..) => return true,
-                ExprKind::Value(_) if f.written(e.span, "{") => return true,
                 ExprKind::Call(..) | ExprKind::GenericCall(..) | ExprKind::TupleLit(_) | ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat(..) => return false,
                 ExprKind::MethodCall(x, ..) | ExprKind::GenericMethod(x, ..) | ExprKind::CallValue(x, _) | ExprKind::Index(x, _) => vec![&**x],
                 _ => e.children(),
             };
-            outside.into_iter().any(|x| braces(f, x))
+            outside.into_iter().any(braces)
         }
         let text = self.expr(e, 0);
-        if braces(self, e) { format!("({})", text) } else { text }
+        // One that is an operand is in parentheses already.
+        if matches!(e.kind, ExprKind::Value(_)) || braces(e) { format!("({})", text) } else { text }
     }
 
     /// `if c { a } else { b }`, when the source has it on one line.

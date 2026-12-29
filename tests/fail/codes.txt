@@ -172,6 +172,7 @@ str_mut_method E_BORROW
 str_outlives_string E_TYPE_MISMATCH
 stray_tail E_SYNTAX
 struct_contains_itself E_CHECK
+text_kept E_BORROW
 text_key_type E_TYPE_MISMATCH
 thread_hidden_storage E_THREAD
 thread_joined_twice E_MOVED_VALUE
@@ -188,6 +189,7 @@ type_default_order E_SYNTAX
 type_default_unknown E_CHECK
 u64_literal E_SYNTAX
 u64_mixed_bits E_CHECK
+ui_component_types E_TYPE_MISMATCH
 ui_effects E_UI
 ui_list E_UI
 ui_look E_UI E_UI_STYLE

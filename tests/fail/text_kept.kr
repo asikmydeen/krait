@@ -1,0 +1,68 @@
+// A text that is only lent must not get into a function that is kept: neither directly nor
+// through what a function calls, a list, a loop, a structure or a function value.
+mod std;
+use std::vec::Vec;
+
+struct Shop { greet: fn() -> i64, count: i64 }
+struct Holder { text: str }
+
+impl Shop {
+    fn direct(&mut self, name: str) { self.greet = || -> i64 { len(name) }; }
+    fn through(&mut self, name: str) { self.direct(name); }
+    fn listed(&mut self, name: str) {
+        let mut all: Vec<str> = std::vec::empty();
+        all.push(name);
+        let first = all[0];
+        self.greet = || -> i64 { len(first) };
+    }
+    fn looped(&mut self, name: str) {
+        let mut last = "";
+        for i in 0..2 {
+            self.greet = || -> i64 { len(last) };
+            last = name;
+        }
+    }
+    fn held(&mut self, name: str) {
+        let h = Holder { text: name };
+        self.greet = || -> i64 { len(h.text) };
+    }
+    fn handed(&mut self, name: str, how: fn(&mut Shop, str)) { how(self, name); }
+    fn given(&mut self, name: str) { self.greet = made(1, name); }
+    fn chosen(&mut self, name: str) {
+        let t = if self.count > 0 { name } else { "none" };
+        self.greet = || -> i64 { len(t) };
+    }
+    fn hidden(&mut self, name: str) {
+        let direct = |s: &mut Shop, t: str| { s.greet = || -> i64 { len(t) }; };
+        direct(self, name);
+    }
+    fn round(&mut self, name: str, n: i64) {
+        if n == 0 { self.direct(name); } else { self.round(name, n - 1); }
+    }
+    fn filled(&mut self, name: str) {
+        let mut all: Vec<str> = std::vec::empty();
+        fill(&mut all, name);
+        self.greet = || -> i64 { len(all[0]) };
+    }
+}
+
+fn fill(all: &mut Vec<str>, name: str) { all.push(name); }
+fn made(n: i64, name: str) -> fn() -> i64 { || -> i64 { len(name) + n } }
+
+fn main() {
+    let mut s = Shop { greet: || -> i64 { 0 }, count: 0 };
+    let name = str_from("name");
+    s.direct(name);
+    s.through(name);
+    s.listed(name);
+    s.looped(name);
+    s.held(name);
+    s.handed(name, |s: &mut Shop, t: str| { s.direct(t); });
+    s.given(name);
+    s.chosen(name);
+    s.hidden(name);
+    s.round(name, 2);
+    s.filled(name);
+    let f = made(1, name);
+    println((s.greet)() + f());
+}
