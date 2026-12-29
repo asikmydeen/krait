@@ -1,0 +1,85 @@
+// What is on its way: `transition` with the time that a test gives it, on the way back too, sizes
+// that change, and where things are seen and clicked that are turned.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { is_on: bool, has_more: bool, order: Vec<i64> }
+
+fn update(m: &mut Model, msg: i64) {
+    if msg == 0 { m.is_on = !m.is_on; } else { m.has_more = !m.has_more; }
+}
+
+fn view(m: &Model) -> Ui<i64> {
+    ui {
+        column(width = 400) {
+            button(label = "turn", on_click = 0) { text("turn") }
+            button(label = "more", on_click = 1) { text("more") }
+            row(label = "box", height = 20, width = if m.is_on { 200 } else { 100 }, opacity = if m.is_on { 0.0 } else { 1.0 }, transition = "opacity 100ms linear, width 200ms linear 50ms") {}
+            text("words", color = if m.is_on { "#ff0000" } else { "#0000ff" }, transform = if m.is_on { "translateX(100px) rotate(90deg)" } else { "none" }, transition = "color 100ms linear, transform 100ms linear", width = 40, height = 20)
+            if m.has_more { text("new", opacity = if m.is_on { 0.5 } else { 1.0 }, transition = "opacity 1s") }
+            text("at once", background = if m.is_on { "#ffffff" } else { "#000000" })
+        }
+    }
+}
+
+fn deep(m: &i64) -> Ui<i64> {
+    ui {
+        column(width = 400, height = 400, perspective = 500) {
+            column(label = "card", width = 100, height = 100, transform_style = "preserve-3d", transform = "rotateY(180deg)") {
+                button(label = "front", on_click = 1, position = "absolute", inset = 0, backface_visibility = "hidden") {}
+                button(label = "back", on_click = 2, position = "absolute", inset = 0, backface_visibility = "hidden", transform = "rotateY(180deg)") {}
+            }
+            column(label = "scaled", width = 100, height = 50, transform = "scale(2)", transform_origin = "left top") { column(label = "inside", width = 10, height = 10, margin_left = 20) {} }
+        }
+    }
+}
+
+fn say(w: &std::ui::test::Window<Model, i64>) {
+    println("box:", w.look_now("box"), "width", w.place("box").width);
+    println("words:", w.look_now("words"));
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { is_on: false, has_more: false, order: Vec::new() }, update, view);
+    // Without a clock everything is there at once.
+    w.click("turn");
+    say(&w);
+    w.click("turn");
+    w.start_clock();
+    w.click("turn");
+    say(&w);
+    w.advance(50);
+    say(&w);
+    println("at once:", w.look_now("at once"));
+    w.click("more");
+    println("new:", w.look_now("new"));
+    w.advance(100);
+    say(&w);
+    println(w.frame.is_moving);
+    // On the way back it takes only as long as it was on its way.
+    w.click("turn");
+    w.advance(25);
+    say(&w);
+    w.advance(75);
+    println(w.place("box").width);
+    w.advance(200);
+    say(&w);
+    println(w.frame.is_moving, w.frame.movers.len());
+    // One that goes while it moves takes nothing with it.
+    w.click("turn");
+    w.click("more");
+    w.advance(1000);
+    println(w.frame.is_moving, w.frame.movers.len(), w.frame.spare_looks.len() >= 1);
+    let s = w.seen("words");
+    println(s.x, s.y - w.place("words").y, s.width, s.height);
+
+    let d = std::ui::test::open(0, |m: &mut i64, x: i64| {}, deep);
+    let c = d.seen("scaled");
+    println(c.x, c.y, c.width, c.height);
+    let i = d.seen("inside");
+    println(i.x, i.y, i.width, i.height);
+    let card = std::ui::space::upto(&d.frame, d.find("front"));
+    let back = std::ui::space::upto(&d.frame, d.find("back"));
+    println(std::ui::matrix::shows_back(&card.m), std::ui::matrix::shows_back(&back.m));
+}

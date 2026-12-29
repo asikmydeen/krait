@@ -543,6 +543,13 @@ keeps it in its cache. Nothing of a browser is in there.
   When its size changes, the system waits for the new frame, for at most 0.2 s, and shows both together.
 - **A frame** is one draw call: each box, shadow and letter is an instance of the same rectangle, and the shader rounds corners, blurs
   shadows and draws borders and gradients. Letters are drawn once by Core Text for each quarter of a pixel, and then copied.
+- **A frame is a tree of layers.** What is faded, filtered or turned as a whole is drawn into a texture of its own first, and that is put into what is
+  around it. All layers are drawn before the window, so the GPU does not go back and forth. Glass (`backdrop-filter`) copies and blurs what is
+  behind it at that moment, so each pane costs a pass. A wide blur is done at half the size, again and again, until it is small.
+- **3D**: with `transform-style: preserve-3d` the elements in an element are planes in one space, drawn from the farthest to the nearest by their middles. Two planes
+  that go through each other are not cut. `std/ui/space.kr` has the matrices, for drawing, for the pointer and for screen readers.
+- **What is on its way** (`std/ui/moving.kr`) has a look of its own, made anew for each frame that the screen shows, without a run of `view`. A size that changes is laid out
+  again each time. The display says when a frame is due, and is not asked once everything has arrived.
 - **Without events nothing runs.** Everything that came is handled before the next frame.
 - **Tasks go on** while the window waits, and get a turn after each frame. For the scheduler of `runtime/task.c` the window is one more
   thing that a task waits for: AppKit calls it from the other thread as an errand does. What a task found out is a message in the `Inbox`.
@@ -567,8 +574,12 @@ Missing in this step:
 
 - For VoiceOver: headings and links, how many rows a `list` has in all, and saying something by itself, as `aria-live` does. The tests
   ask the system what another program would find (`tests/ui/window/reader.txt`). Nobody who uses VoiceOver every day has tried it yet.
-- `opacity` counts for each box in an element, not for all together, so what is below another one shows through.
 - Selecting a `text`.
+
+### Compared with Chrome
+
+One window with frosted glass, a card in perspective, faded groups, all kinds of filters, radial gradients, turned and skewed boxes looks as in Chrome 159: 0.07% of
+the pixels differ by more than 8 of 255, all at edges that are not straight. `-krait-refraction` has nothing to be compared with.
 
 ## Tests
 

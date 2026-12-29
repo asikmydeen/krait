@@ -1,0 +1,204 @@
+//! Elements that are on their way from one look to another, by `transition`, or go through
+//! `@keyframes`, by `animation`. Each has a look of its own, and a style of its own when its size
+//! changes, which are made anew for each frame. `motion.kr` knows what is between two of them.
+
+use std::ui::Frame;
+use std::ui::layout::Style;
+use std::ui::motion::Part;
+use std::ui::style::{Animation, Ease, Look, Transition};
+use std::vec::Vec;
+
+/// How an element looked when something began to change.
+struct Snap { look: Look, color: i64, style: Style }
+
+/// A property on its way: from which of `snaps`, and from when on, in microseconds.
+struct Going { what: i64, from: i64, start: i64, time: i64, ease: Ease }
+
+struct Mover {
+    node: i64,
+    /// Its place in `looks` of the frame, and the one in `styles` of the boxes, or -1.
+    look: i64,
+    style: i64,
+    /// The color of its text now.
+    color: i64,
+    snaps: Vec<Snap>,
+    parts: Vec<Going>,
+    animations: Vec<Animation>,
+    starts: Vec<i64>,
+    /// The style that it has in the end.
+    goal: i64,
+    /// Whether the next frame can be another one.
+    is_going: bool,
+}
+
+/// The last that is for `what`, or else the one for all.
+fn transition_for(all: &Vec<Transition>, what: i64) -> i64 {
+    let mut found = -1;
+    for i in 0..all.len() { if all[i].what == what || all[i].what == 0 && (found < 0 || all[found].what == 0) { found = i; } }
+    found
+}
+
+fn is_same_animation(a: &Animation, b: &Animation) -> bool {
+    a.frames == b.frames && a.time == b.time && a.delay == b.delay && a.count == b.count && a.direction == b.direction && a.fill == b.fill
+}
+
+/// Whether `what` is another one in `a` than in `b`.
+fn differs(a: &Snap, b: &Snap, what: i64) -> bool {
+    if what == std::ui::style::COLOR { return a.color != b.color; }
+    if what < std::ui::style::COLOR { std::ui::motion::style_differs(&a.style, &b.style, what) } else { std::ui::motion::differs(&a.look, &b.look, what) }
+}
+
+fn mover_of<M>(f: &Frame<M>, n: i64) -> i64 {
+    for i in 0..f.movers.len() { if f.movers[i].node == n { return i; } }
+    -1
+}
+
+/// How `n` is in the end, when nothing moves any more.
+fn goal_of<M>(f: &Frame<M>, n: i64) -> Snap {
+    Snap { look: f.looks[f.look_of[n]].clone(), color: f.fonts[f.font_of[n]].color, style: f.boxes.styles[f.boxes.style[n + 1]].clone() }
+}
+
+/// `n` has got another look or style. `old` is how it would have been in the end before that. For one
+/// that is new, only an animation begins.
+fn change<M>(f: &mut Frame<M>, n: i64, old: &Snap, is_new: bool) {
+    let new = goal_of(f, n);
+    let mut i = mover_of(f, n);
+    if i < 0 {
+        if new.look.animations.len() == 0 && (is_new || new.look.transitions.len() == 0) { return; }
+        i = f.movers.len();
+        let look = if f.spare_looks.len() > 0 { f.spare_looks.pop() } else { f.looks.push(new.look.clone()); f.looks.len() - 1 };
+        f.looks[look] = if is_new { new.look.clone() } else { old.look.clone() };
+        f.movers.push(Mover { node: n, look: look, style: -1, color: if is_new { new.color } else { old.color }, snaps: Vec::new(), parts: Vec::new(), animations: Vec::new(), starts: Vec::new(), goal: f.boxes.style[n + 1], is_going: true });
+    }
+    f.movers[i].goal = f.boxes.style[n + 1];
+    f.movers[i].is_going = true;
+    // One that was there already goes on.
+    let mut starts: Vec<i64> = Vec::new();
+    for k in 0..new.look.animations.len() {
+        let mut start = f.now;
+        for j in 0..f.movers[i].animations.len() { if is_same_animation(&f.movers[i].animations[j], &new.look.animations[k]) { start = f.movers[i].starts[j]; } }
+        starts.push(start);
+    }
+    f.movers[i].animations = new.look.animations.clone();
+    f.movers[i].starts = starts;
+    if is_new { return; }
+
+    let slot = f.movers[i].style;
+    let shown = Snap { look: f.looks[f.movers[i].look].clone(), color: f.movers[i].color, style: if slot < 0 { old.style.clone() } else { f.boxes.styles[slot].clone() } };
+    let snap = f.movers[i].snaps.len();
+    let mut is_used = false;
+    let mut all: Vec<i64> = Vec::new();
+    all.push(std::ui::style::COLOR);
+    for what in std::ui::motion::drawn() { all.push(what); }
+    for what in std::ui::motion::laid() { all.push(what); }
+    for what in all {
+        if !differs(old, &new, what) { continue; }
+        let mut k = f.movers[i].parts.len() - 1;
+        while k >= 0 && f.movers[i].parts[k].what != what { k -= 1; }
+        let t = transition_for(&new.look.transitions, what);
+        let mut time = if t < 0 { 0 } else { new.look.transitions[t].time };
+        if k >= 0 {
+            // On the way back it takes only as long as it was on its way.
+            let p = f.movers[i].parts[k].clone();
+            if !differs(&f.movers[i].snaps[p.from], &new, what) { time = (time as f64 * min(max((f.now - p.start) as f64 / p.time as f64, 0.0), 1.0)) as i64; }
+            f.movers[i].parts.remove(k);
+        }
+        if t < 0 || time <= 0 && new.look.transitions[t].delay <= 0 || !differs(&shown, &new, what) { continue; }
+        is_used = true;
+        f.movers[i].parts.push(Going { what: what, from: snap, start: f.now + new.look.transitions[t].delay, time: max(time, 1), ease: new.look.transitions[t].ease.clone() });
+    }
+    if is_used { f.movers[i].snaps.push(shown); }
+}
+
+/// Gives everything that moves the look for `now`. What has arrived is as all others.
+fn advance<M>(f: &mut Frame<M>, passed: i64) {
+    let mut i = f.movers.len() - 1;
+    f.is_moving = false;
+    while i >= 0 {
+        step(f, i, passed);
+        if f.movers[i].is_going { f.is_moving = true; }
+        if f.movers[i].parts.len() == 0 && f.movers[i].animations.len() == 0 { drop(f, i); }
+        i -= 1;
+    }
+}
+
+fn step<M>(f: &mut Frame<M>, i: i64, passed: i64) {
+    let n = f.movers[i].node;
+    let b = n + 1;
+    let mut look = f.looks[f.look_of[n]].clone();
+    let mut color = f.fonts[f.font_of[n]].color;
+    let mut style = f.boxes.styles[f.movers[i].goal].clone();
+    let mut has_style = false;
+    let mut is_going = false;
+    let goal = look.clone();
+    let mut k = 0;
+    while k < f.movers[i].parts.len() {
+        let p = f.movers[i].parts[k].clone();
+        let t = max((f.now - p.start) as f64 / p.time as f64, 0.0);
+        if t >= 1.0 { f.movers[i].parts.remove(k); continue; }
+        k += 1;
+        is_going = true;
+        let e = std::ui::motion::eased(&p.ease, t);
+        if p.what == std::ui::style::COLOR {
+            color = std::ui::motion::mixed_color(f.movers[i].snaps[p.from].color, color, e);
+        } else if p.what < std::ui::style::COLOR {
+            has_style = true;
+            let mut one: Vec<Part> = Vec::new();
+            one.push(Part { what: p.what, t: e });
+            style = std::ui::motion::mixed_style(&f.movers[i].snaps[p.from].style, &style, &one);
+        } else {
+            std::ui::motion::put(&mut look, &f.movers[i].snaps[p.from].look, &goal, p.what, e);
+        }
+    }
+    if !is_going { f.movers[i].snaps = Vec::new(); }
+    for j in 0..f.movers[i].animations.len() {
+        let a = f.movers[i].animations[j].clone();
+        if a.is_paused { f.movers[i].starts[j] += passed; }
+        let since = f.now - f.movers[i].starts[j];
+        let (has_effect, t) = std::ui::motion::phase(&a, since);
+        if !a.is_paused && !std::ui::motion::is_over(&a, since) { is_going = true; }
+        if has_effect {
+            let (l, c) = std::ui::motion::at_frame(&look, color, &f.table, &a, t, f.width * std::ui::layout::PIXEL, f.height * std::ui::layout::PIXEL);
+            look = l;
+            color = c;
+        }
+    }
+    let slot = f.movers[i].look;
+    f.looks[slot] = look;
+    f.shown[n] = slot;
+    f.movers[i].color = color;
+    f.movers[i].is_going = is_going;
+    if has_style {
+        if f.movers[i].style < 0 {
+            if f.spare_styles.len() > 0 {
+                f.movers[i].style = f.spare_styles.pop();
+            } else {
+                f.movers[i].style = f.boxes.styles.len();
+                f.boxes.styles.push(style.clone());
+                f.is_there.push(true);
+            }
+        }
+        f.boxes.styles[f.movers[i].style] = style;
+        f.is_there[f.movers[i].style] = f.is_there[f.movers[i].goal];
+        f.boxes.style[b] = f.movers[i].style;
+        f.boxes.touch(b);
+    } else if f.movers[i].style >= 0 {
+        f.boxes.style[b] = f.movers[i].goal;
+        f.boxes.touch(b);
+        f.spare_styles.push(f.movers[i].style);
+        f.movers[i].style = -1;
+    }
+}
+
+/// Mover `i` is as it wants to be, or its element is gone.
+fn drop<M>(f: &mut Frame<M>, i: i64) {
+    let n = f.movers[i].node;
+    f.shown[n] = f.look_of[n];
+    f.spare_looks.push(f.movers[i].look);
+    if f.movers[i].style >= 0 {
+        f.boxes.style[n + 1] = f.movers[i].goal;
+        f.boxes.touch(n + 1);
+        f.spare_styles.push(f.movers[i].style);
+    }
+    f.movers.remove(i);
+}

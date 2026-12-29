@@ -230,6 +230,8 @@ impl<S, M> Window<S, M> {
             if self.frame.focused == nodes[i] { again.focus_on(others[i], true); }
         }
         again.arrange(self.width, self.height);
+        // What is on its way is where no new window has it.
+        if self.frame.movers.len() > 0 { return; }
         let places = placed(&self.frame);
         let wanted_places = placed(&again);
         assert(places == wanted_places, format("wrong ui: this is a bug in Krait. The window has these places\n{}but a new one has\n{}", [places, wanted_places]));
@@ -354,6 +356,30 @@ impl<S, M> Window<S, M> {
         all.extend(&self.named(name, false));
         assert(all.len() == 1, format("{} buttons, checkboxes and inputs are called `{}`; there are: {}, {}", [int_to_str(all.len()), str_from(name), self.names(true), self.names(false)]));
         all[0]
+    }
+
+    /// From now on time passes, but only with `advance`: `transition` and `animation` take as long as
+    /// they say. Without this everything is at once as it is in the end.
+    fn start_clock(&mut self) { self.frame.is_timed = true; }
+
+    fn advance(&mut self, ms: i64) {
+        self.frame.now += ms * 1000;
+        self.settle();
+    }
+
+    /// The same as `look`, but how it is at this time, on its way.
+    fn look_now(&self, name: str) -> String {
+        let n = self.find(name);
+        let i = std::ui::moving::mover_of(&self.frame, n);
+        let mut font = self.frame.fonts[self.frame.font_of[n]].clone();
+        if i >= 0 { font.color = self.frame.movers[i].color; }
+        std::ui::style::describe(&font, &self.frame.looks[self.frame.shown[n]], font.color)
+    }
+
+    /// Where one sees the element with this name: the smallest box around it when it is turned.
+    fn seen(&self, name: str) -> Place {
+        let e = std::ui::space::seen(&self.frame, self.find(name));
+        Place { x: pixels(e[0]), y: pixels(e[1]), width: pixels(e[2] - e[0]), height: pixels(e[3] - e[1]) }
     }
 
     /// How the element or text with this name looks: the properties that it has in the end, as

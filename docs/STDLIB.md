@@ -615,6 +615,8 @@ model, give it to the task, and compare it with that in the message.
 | `w.looks() -> String` | a line for each element that is not hidden, with its look |
 | `w.hover(name)`, `w.hold(name)`, `w.focus(name)` | moves the pointer over a button, checkbox or input, presses it without letting go, or gives it the focus; `""` ends that. `view` does not run |
 | `w.set_system(is_dark, has_less_motion)` | what the system says that its user wants, both `false` at first |
+| `w.start_clock()`, `w.advance(ms)`, `w.look_now(name)` | from then on `transition` and `animation` take their time, which passes only with `advance`; and how something looks on its way. Without a clock everything is at once as it is in the end |
+| `w.seen(name)` | where one sees it, after `transform` and `perspective`; `w.place(name)` is where layout put it |
 | `w.scroll(label, y)`, `w.scroll_aside(label, x)` | scrolls a `scroll`, a `list` or another element that can be scrolled to `y` pixels from its start, or as far as it goes. Rows of a `list` that cannot be seen are not found by the other functions |
 | `w.changes() -> i64` | how many elements the last event made or changed |
 | `w.model`, `w.refresh()` | the model; brings the window up to date after a change of it from outside |

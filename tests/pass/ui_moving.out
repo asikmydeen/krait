@@ -1,0 +1,22 @@
+box: opacity: 0; transition: opacity 0.1s cubic-bezier(0, 0, 1, 1) 0s, width 0.2s cubic-bezier(0, 0, 1, 1) 0.05s width 200.000000
+words: transform: translate3d(100px, 0px, 0px) rotateZ(90deg); transition: color transform 0.1s cubic-bezier(0, 0, 1, 1) 0s; color: #ff0000
+box: transition: opacity 0.1s cubic-bezier(0, 0, 1, 1) 0s, width 0.2s cubic-bezier(0, 0, 1, 1) 0.05s width 100.000000
+words: border-color: #ff0000; transform: translate3d(0px, 0px, 0px) rotateZ(0deg); transition: color transform 0.1s cubic-bezier(0, 0, 1, 1) 0s; color: #0000ff
+box: opacity: 0.5; transition: opacity 0.1s cubic-bezier(0, 0, 1, 1) 0s, width 0.2s cubic-bezier(0, 0, 1, 1) 0.05s width 100.000000
+words: border-color: #ff0000; transform: translate3d(50px, 0px, 0px) rotateZ(45deg); transition: color transform 0.1s cubic-bezier(0, 0, 1, 1) 0s; color: #800080
+at once: background-color: #ffffff
+new: opacity: 0.5; transition: opacity 1s cubic-bezier(0.25, 0.1, 0.25, 1) 0s
+box: opacity: 0; transition: opacity 0.1s cubic-bezier(0, 0, 1, 1) 0s, width 0.2s cubic-bezier(0, 0, 1, 1) 0.05s width 150.000000
+words: transform: translate3d(100px, 0px, 0px) rotateZ(90deg); transition: color transform 0.1s cubic-bezier(0, 0, 1, 1) 0s; color: #ff0000
+true
+box: opacity: 0.25; transition: opacity 0.1s cubic-bezier(0, 0, 1, 1) 0s, width 0.2s cubic-bezier(0, 0, 1, 1) 0.05s width 150.000000
+words: border-color: #0000ff; transform: translate3d(75px, 0px, 0px) rotateZ(67.5deg); transition: color transform 0.1s cubic-bezier(0, 0, 1, 1) 0s; color: #bf0040
+125.000000
+box: transition: opacity 0.1s cubic-bezier(0, 0, 1, 1) 0s, width 0.2s cubic-bezier(0, 0, 1, 1) 0.05s width 100.000000
+words: transition: color transform 0.1s cubic-bezier(0, 0, 1, 1) 0s; color: #0000ff
+true 1
+false 0 true
+110.000000 -10.000000 20.000000 40.000000
+0.000000 100.000000 200.000000 100.000000
+40.000000 100.000000 20.000000 20.000000
+true false

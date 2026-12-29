@@ -1,0 +1,140 @@
+//! Where elements are on the screen that `transform` and `perspective` have moved or turned. Layout
+//! knows nothing of that: it gives each a place in the window, and a matrix says where that is seen.
+
+use std::result::Maybe;
+use std::ui::Frame;
+use std::vec::Vec;
+
+/// From places in the window, in pixels, to where they are seen. `is_same` when that is there.
+struct Space { is_same: bool, m: [f64; 16] }
+
+fn same() -> Space { Space { is_same: true, m: std::ui::matrix::same() } }
+
+fn px(x: i64) -> f64 { x as f64 / 64.0 }
+
+/// `m` for a box whose corner is at `x`, `y`, in 1/64 of a pixel.
+fn placed(m: &[f64; 16], x: i64, y: i64) -> [f64; 16] { std::ui::matrix::around(m, px(x), px(y)) }
+
+/// Of the box of `n`, whose corner is at `x`, `y`: that of what is around it, and its own moves.
+fn of<M>(f: &Frame<M>, n: i64, x: i64, y: i64, around: &Space) -> Space {
+    let l = f.shown[n];
+    if f.looks[l].moves.len() == 0 { return around.clone(); }
+    let m = placed(&std::ui::matrix::of(&f.looks[l], f.boxes.w[n + 1], f.boxes.h[n + 1]), x, y);
+    Space { is_same: false, m: if around.is_same { m } else { std::ui::matrix::times(&around.m, &m) } }
+}
+
+/// Whether what is in `n` is in the same depth as `n` itself, and not painted on it.
+fn is_deep<M>(f: &Frame<M>, n: i64) -> bool {
+    let l = f.shown[n];
+    f.looks[l].keeps_depth && f.looks[l].opacity == 1000 && f.looks[l].filters.len() == 0 && !f.boxes.styles[f.boxes.style[n + 1]].clips
+}
+
+/// For what is in `n`, without where `n` is: the depth that its `perspective` gives.
+fn depth_in<M>(f: &Frame<M>, n: i64, x: i64, y: i64) -> Space {
+    let l = f.shown[n];
+    if f.looks[l].perspective <= 0 { return same(); }
+    Space { is_same: false, m: placed(&std::ui::matrix::depth_of(&f.looks[l], f.boxes.w[n + 1], f.boxes.h[n + 1]), x, y) }
+}
+
+fn then(a: &Space, b: &Space) -> Space {
+    if a.is_same { b.clone() } else if b.is_same { a.clone() } else { Space { is_same: false, m: std::ui::matrix::times(&a.m, &b.m) } }
+}
+
+/// How near the middle of the box of `n` is.
+fn nearness<M>(f: &Frame<M>, n: i64, x: i64, y: i64, s: &Space) -> f64 {
+    let (a, b, z) = std::ui::matrix::point(&s.m, px(x + f.boxes.w[n + 1] / 2), px(y + f.boxes.h[n + 1] / 2));
+    z
+}
+
+/// The boxes in `n`, which is deep, from the farthest to the nearest, and -1 for `n` itself. The
+/// middle of each counts: two that go through each other are not cut.
+fn by_depth<M>(f: &Frame<M>, n: i64, x: i64, y: i64, own: &Space, inside: &Space) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    let mut far: Vec<f64> = Vec::new();
+    out.push(-1);
+    far.push(nearness(f, n, x, y, own));
+    for is_apart in [false, true] {
+        let mut c = f.boxes.first[n + 1];
+        while c >= 0 {
+            if f.boxes.styles[f.boxes.style[c]].is_absolute == is_apart && !f.boxes.is_gone[c] {
+                let cx = x - f.left[n] + f.boxes.x[c];
+                let cy = y - f.top[n] + f.boxes.y[c];
+                let z = nearness(f, c - 1, cx, cy, &of(f, c - 1, cx, cy, inside));
+                let mut at = out.len();
+                out.push(c);
+                far.push(z);
+                while at > 0 && far[at - 1] > z + 0.0001 {
+                    out[at] = out[at - 1];
+                    far[at] = far[at - 1];
+                    at -= 1;
+                }
+                out[at] = c;
+                far[at] = z;
+            }
+            c = f.boxes.next[c];
+        }
+    }
+    out
+}
+
+/// From the place of `n` in the window to where it is seen.
+fn upto<M>(f: &Frame<M>, n: i64) -> Space {
+    if !f.has_moves { return same(); }
+    let e = f.edges(n);
+    let up = f.around(n);
+    if up < 0 { return of(f, n, e[0], e[1], &same()); }
+    let own = upto(f, up);
+    let o = f.edges(up);
+    let depth = depth_in(f, up, o[0], o[1]);
+    if is_deep(f, up) { return of(f, n, e[0], e[1], &then(&own, &depth)); }
+    let mut s = of(f, n, e[0], e[1], &depth);
+    if own.is_same { return s; }
+    // What is in there is painted on it, so it has no depth of its own any more.
+    if !s.is_same { for i in 8..12 { s.m[i] = 0.0; } }
+    then(&own, &s)
+}
+
+/// Where a point of the window is in the place that layout gave `n`, or far away.
+fn back<M>(f: &Frame<M>, n: i64, x: i64, y: i64) -> (i64, i64) {
+    let s = upto(f, n);
+    if s.is_same { return (x, y); }
+    back_in(&s, x, y)
+}
+
+fn back_in(s: &Space, x: i64, y: i64) -> (i64, i64) {
+    match std::ui::matrix::back(&s.m, px(x), px(y)) {
+        Maybe::Yes(at) => { let (u, v) = at; (whole(u), whole(v)) }
+        Maybe::No => (FAR, FAR),
+    }
+}
+
+const FAR: i64 = -100000000000;
+
+fn whole(x: f64) -> i64 { floor(min(max(x, -1000000000.0), 1000000000.0) * 64.0 + 0.5) as i64 }
+
+/// The left, upper, right and lower edge of what one sees of `n`.
+fn seen<M>(f: &Frame<M>, n: i64) -> [i64; 4] {
+    let e = f.edges(n);
+    let s = upto(f, n);
+    if s.is_same { return e; }
+    let mut out = [0; 4];
+    for i in 0..4 {
+        let (x, y, z) = std::ui::matrix::point(&s.m, px(e[i % 2 * 2]), px(e[i / 2 * 2 + 1]));
+        let at = [whole(x), whole(y)];
+        for a in 0..2 {
+            out[a] = if i == 0 { at[a] } else { min(out[a], at[a]) };
+            out[a + 2] = if i == 0 { at[a] } else { max(out[a + 2], at[a]) };
+        }
+    }
+    out
+}
+
+/// How much larger a pixel in the middle of a box gets, for as many as it needs.
+fn growth(m: &[f64; 16], x: f64, y: f64) -> f64 {
+    let (x0, y0, z0) = std::ui::matrix::point(m, x, y);
+    let (x1, y1, z1) = std::ui::matrix::point(m, x + 1.0, y);
+    let (x2, y2, z2) = std::ui::matrix::point(m, x, y + 1.0);
+    let a = sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+    let b = sqrt((x2 - x0) * (x2 - x0) + (y2 - y0) * (y2 - y0));
+    min(max(max(a, b), 0.25), 4.0)
+}

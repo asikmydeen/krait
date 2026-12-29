@@ -1,0 +1,20 @@
+wait 200
+stop
+shot SHOT.png
+click 240 300
+click 205 265
+click 680 370
+click 90 420
+click 680 130
+pass 200
+shot SHOT2.png
+click 150 420
+pass 300
+click 290 420
+pass 600
+shot SHOT3.png
+click 90 420
+click 490 420
+click 680 130
+pass 100
+quit

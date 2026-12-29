@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const SOURCE: &str = include_str!("../../runtime/window.m");
-pub const FRAMEWORKS: [&str; 5] = ["AppKit", "CoreText", "Metal", "QuartzCore", "CoreGraphics"];
+pub const FRAMEWORKS: [&str; 6] = ["AppKit", "CoreText", "Metal", "QuartzCore", "CoreGraphics", "UniformTypeIdentifiers"];
 
 /// The object file.
 pub fn build(target: Option<&str>) -> Result<PathBuf, String> {

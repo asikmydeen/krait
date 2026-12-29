@@ -1,0 +1,9 @@
+click 1
+click 3
+click 2
+turn true
+click 2
+click 2
+click 2
+turn false
+closed

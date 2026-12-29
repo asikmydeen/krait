@@ -6,7 +6,8 @@ use std::result::Maybe;
 use std::ui::{Frame, Inbox, Key, KeyCode, Ui};
 use std::ui::edit::Editing;
 use std::ui::layout::{Size, Style};
-use std::ui::style::{Font, Look, Shadow};
+use std::ui::space::Space;
+use std::ui::style::{Filter, Font, Look, Shadow};
 use std::vec::Vec;
 
 extern fn krait_win_open(title: str, w: i64, h: i64);
@@ -51,6 +52,14 @@ extern fn krait_win_item_texts(name: str, value: str, placeholder: str);
 extern fn krait_win_items_end(from: i64, to: i64);
 extern fn krait_win_paste() -> String;
 extern fn krait_win_blink(on: bool);
+extern fn krait_win_now() -> i64;
+extern fn krait_win_tick(on: bool);
+extern fn krait_win_radial(x: i64, y: i64, wide: i64, high: i64);
+extern fn krait_win_filter(kind: i64, amount: f64, x: i64, y: i64, color: i64);
+extern fn krait_win_matrix(i: i64, x: f64);
+extern fn krait_win_layer(opacity: f64, scale: f64);
+extern fn krait_win_layer_end();
+extern fn krait_win_glass(x: i64, y: i64, w: i64, h: i64, bend: i64);
 extern fn krait_win_can(what: i64);
 extern fn krait_win_place_in(text: str, byte: i64, room: i64, leans: bool) -> i64;
 extern fn krait_win_place_line() -> i64;
@@ -74,6 +83,7 @@ const FOCUS: i64 = 13;
 const READ: i64 = 14;
 const DO: i64 = 15;
 const BLINK: i64 = 17;
+const TICK: i64 = 18;
 
 const PIXEL: i64 = 64;
 
@@ -83,6 +93,7 @@ struct Bar { node: i64, id: i64, axis: i64, grab: i64 }
 
 fn no_bar() -> Bar { Bar { node: -1, id: -1, axis: 0, grab: 0 } }
 
+const FAR: i64 = 1000000000000;
 /// How wide the bar at the side is with the pointer on it, and how far from the edge.
 const BAR: i64 = 8 * PIXEL;
 const BAR_GAP: i64 = 2 * PIXEL;
@@ -128,6 +139,9 @@ fn run_with<S, M>(title: str, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &
         x: -1, y: -1, held: -1, is_selecting: false, is_dirty: true,
     };
     a.frame.boxes.is_measured = true;
+    a.frame.is_timed = true;
+    a.frame.now = krait_win_now();
+    a.frame.then = a.frame.now;
     a.frame.set_settings(system());
     a.bring();
     a.draw();
@@ -137,8 +151,10 @@ fn run_with<S, M>(title: str, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &
         let kind = krait_win_next();
         if kind == CLOSE { return; }
         if kind != 0 {
+            a.frame.now = krait_win_now();
             a.handle(kind);
         } else {
+            a.frame.now = krait_win_now();
             a.receive();
             if a.is_dirty { a.draw(); krait_win_pause(); } else { krait_win_wait(); }
         }
@@ -226,6 +242,7 @@ impl<S, M> App<S, M> {
             7 => { self.edit.marked = krait_win_event_text(); self.move_caret(); }
             8 => { self.bring(); }
             13 => { self.is_active = krait_win_event_key() == 1; self.move_caret(); }
+            18 => { self.arrange(); self.is_dirty = true; self.point(); }
             17 => { if self.is_typing() { self.is_lit = !self.is_lit; self.is_dirty = true; } }
             9 => { self.frame.set_settings(system()); self.arrange(); self.is_dirty = true; }
             14 => { self.hand_out(); }
@@ -252,34 +269,47 @@ impl<S, M> App<S, M> {
     /// The innermost element at a place, or -1. Of several the one that is drawn last.
     fn at(&self, x: i64, y: i64) -> i64 {
         let mut found = -1;
-        for n in self.frame.roots() { let m = self.inside_at(n, 0, 0, x, y); if m >= 0 { found = m; } }
+        for n in self.frame.roots() { let m = self.inside_at(n, 0, 0, x, y, &std::ui::space::same()); if m >= 0 { found = m; } }
         found
     }
 
-    fn inside_at(&self, n: i64, left: i64, top: i64, x: i64, y: i64) -> i64 {
+    /// The same in `n`, whose place is from `left` and `top` on. `around` says where that is seen, and
+    /// `x` and `y` are there.
+    fn inside_at(&self, n: i64, left: i64, top: i64, x: i64, y: i64, around: &Space) -> i64 {
         let b = n + 1;
         if self.frame.boxes.is_gone[b] { return -1; }
         let x0 = left + self.frame.boxes.x[b];
         let y0 = top + self.frame.boxes.y[b];
-        let is_in = x >= x0 && y >= y0 && x < x0 + self.frame.boxes.w[b] && y < y0 + self.frame.boxes.h[b];
+        let own = if self.frame.has_moves { std::ui::space::of(&self.frame, n, x0, y0, around) } else { std::ui::space::same() };
+        let l = self.frame.shown[n];
+        if !own.is_same && self.frame.looks[l].hides_back && std::ui::matrix::shows_back(&own.m) { return -1; }
+        let (u, v) = if own.is_same { (x, y) } else { std::ui::space::back_in(&own, x, y) };
+        let is_in = u >= x0 && v >= y0 && u < x0 + self.frame.boxes.w[b] && v < y0 + self.frame.boxes.h[b];
         if !is_in && self.frame.boxes.styles[self.frame.boxes.style[b]].clips { return -1; }
-        let mut found = if is_in && !self.frame.fonts[self.frame.font_of[n]].is_invisible { n } else { -1 };
+        let f = self.frame.font_of[n];
+        let me = if is_in && !self.frame.fonts[f].is_invisible && !self.frame.fonts[f].takes_no_pointer { n } else { -1 };
+        let mut found = me;
         let mut c = self.frame.boxes.first[b];
-        let mut has_apart = false;
-        while c >= 0 {
-            if self.frame.boxes.styles[self.frame.boxes.style[c]].is_absolute {
-                has_apart = true;
-            } else {
-                let m = self.inside_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], x, y);
+        if c < 0 { return found; }
+        let depth = if self.frame.has_moves { std::ui::space::depth_in(&self.frame, n, x0, y0) } else { std::ui::space::same() };
+        if self.frame.has_moves && std::ui::space::is_deep(&self.frame, n) {
+            let inside = std::ui::space::then(&own, &depth);
+            found = -1;
+            for c in std::ui::space::by_depth(&self.frame, n, x0, y0, &own, &inside) {
+                let m = if c < 0 { me } else { self.inside_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], x, y, &inside) };
                 if m >= 0 { found = m; }
             }
-            c = self.frame.boxes.next[c];
+            return found;
         }
-        if has_apart {
+        let mut has_apart = false;
+        for pass in 0..2 {
+            if pass == 1 && !has_apart { break; }
             c = self.frame.boxes.first[b];
             while c >= 0 {
-                if self.frame.boxes.styles[self.frame.boxes.style[c]].is_absolute {
-                    let m = self.inside_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], x, y);
+                let is_apart = self.frame.boxes.styles[self.frame.boxes.style[c]].is_absolute;
+                if is_apart { has_apart = true; }
+                if is_apart == (pass == 1) {
+                    let m = self.inside_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], u, v, &depth);
                     if m >= 0 { found = m; }
                 }
                 c = self.frame.boxes.next[c];
@@ -439,11 +469,12 @@ impl<S, M> App<S, M> {
         while n >= 0 {
             if self.frame.can_scroll(n) {
                 let e = self.frame.edges(n);
+                let (px, py) = std::ui::space::back(&self.frame, n, self.x, self.y);
                 for axis in 0..2 {
                     let t = self.thumb(n, axis, e);
-                    let is_beside = if axis == 0 { self.y >= t[1] && self.y < t[1] + BAR + BAR_GAP } else { self.x >= t[0] && self.x < t[0] + BAR + BAR_GAP };
+                    let is_beside = if axis == 0 { py >= t[1] && py < t[1] + BAR + BAR_GAP } else { px >= t[0] && px < t[0] + BAR + BAR_GAP };
                     if t[2] > 0 && is_beside {
-                        let at = if axis == 0 { self.x - t[0] } else { self.y - t[1] };
+                        let at = if axis == 0 { px - t[0] } else { py - t[1] };
                         let size = if axis == 0 { t[2] } else { t[3] };
                         // Beside it, the bar comes to the pointer.
                         return Bar { node: n, id: self.frame.id_of(n), axis: axis, grab: if at >= 0 && at < size { at } else { size / 2 } };
@@ -470,7 +501,8 @@ impl<S, M> App<S, M> {
         let room = length - self.frame.boxes.styles[s].border_before[axis] - self.frame.boxes.styles[s].border_after[axis] - 2 * BAR_GAP - corner - size;
         if size == 0 || room <= 0 { return; }
         let start = e[axis] + self.frame.boxes.styles[s].border_before[axis] + BAR_GAP;
-        let to = in_between((if axis == 0 { self.x } else { self.y }) - self.bar.grab - start, 0, room) * most / room;
+        let (px, py) = std::ui::space::back(&self.frame, n, self.x, self.y);
+        let to = in_between((if axis == 0 { px } else { py }) - self.bar.grab - start, 0, room) * most / room;
         if self.scroll_by(n, axis, to - was) { self.after_scroll(); }
     }
 
@@ -543,7 +575,7 @@ impl<S, M> App<S, M> {
         for i in 0..all.len() {
             let n = all[i].node;
             krait_win_item(n, all[i].id, all[i].around, all[i].kind, (if all[i].is_checked { 1 } else { 0 }) + (if all[i].is_disabled { 2 } else { 0 }) + (if all[i].has_focus { 4 } else { 0 }));
-            let e = self.frame.edges(n);
+            let e = std::ui::space::seen(&self.frame, n);
             krait_win_item_place(e[0], e[1], e[2] - e[0], e[3] - e[1]);
             krait_win_item_texts(all[i].name, all[i].value, all[i].placeholder);
         }
@@ -762,23 +794,26 @@ impl<S, M> App<S, M> {
     fn byte_under(&mut self) -> i64 {
         let n = self.frame.focused;
         self.set_font(n);
+        let (px, py) = std::ui::space::back(&self.frame, n, self.x, self.y);
         let (left, top, w, h) = self.content(n);
         if self.is_area() {
             let i = self.frame.paper_of(n);
-            let row = in_between((self.y - top + self.frame.top[n]) / max(self.frame.fonts[self.frame.font_of[n]].line_height(), 1), 0, self.frame.papers[i].lines() - 1);
-            return self.byte_in(row, self.x - left);
+            let row = in_between((py - top + self.frame.top[n]) / max(self.frame.fonts[self.frame.font_of[n]].line_height(), 1), 0, self.frame.papers[i].lines() - 1);
+            return self.byte_in(row, px - left);
         }
-        krait_win_byte_at(self.frame.text[n], self.x - left + self.edit.shift)
+        krait_win_byte_at(self.frame.text[n], px - left + self.edit.shift)
     }
 
     /// Where what is in `n` is in the window, without its border and padding.
     fn content(&self, n: i64) -> (i64, i64, i64, i64) {
         let e = self.frame.edges(n);
+        self.content_at(n, e[0], e[1])
+    }
+
+    fn content_at(&self, n: i64, left: i64, top: i64) -> (i64, i64, i64, i64) {
         let b = n + 1;
         let whole = self.whole(n);
-        let x = e[0] + self.frame.boxes.edge(b, 0, whole);
-        let y = e[1] + self.frame.boxes.edge(b, 1, whole);
-        (x, y, max(e[2] - e[0] - self.frame.boxes.edges(b, 0, whole), 0), max(e[3] - e[1] - self.frame.boxes.edges(b, 1, whole), 0))
+        (left + self.frame.boxes.edge(b, 0, whole), top + self.frame.boxes.edge(b, 1, whole), max(self.frame.boxes.w[b] - self.frame.boxes.edges(b, 0, whole), 0), max(self.frame.boxes.h[b] - self.frame.boxes.edges(b, 1, whole), 0))
     }
 
     /// What percentages of its padding are of.
@@ -803,9 +838,10 @@ impl<S, M> App<S, M> {
         for i in 0..2 {
             krait_win_begin();
             let high = krait_win_height() * PIXEL;
-            for n in self.frame.roots() { self.paint(n, 0, 0, 0, high, 1.0); }
+            for n in self.frame.roots() { self.paint(n, 0, 0, 0, high, 1.0, &std::ui::space::same(), (-1, 0)); }
             if krait_win_end(if krait_win_dark() { 0x0f172aff } else { 0xffffffff }) { break; }
         }
+        krait_win_tick(self.frame.is_moving);
         if krait_win_is_read() { self.hand_out(); }
     }
 
@@ -826,53 +862,81 @@ impl<S, M> App<S, M> {
             let high = self.frame.fonts[self.frame.font_of[n]].line_height();
             let (left, row) = self.place();
             if self.has_moved { self.frame.scroll_to(n, self.frame.top[n] + into_sight(row * high, (row + 1) * high, self.frame.top[n], self.frame.top[n] + h)); }
-            krait_win_caret_is(x + left, y + row * high - self.frame.top[n], PIXEL, high);
+            self.tell_caret(n, x + left, y + row * high - self.frame.top[n], high);
             return;
         }
         let at = krait_win_caret_at(self.frame.text[n], self.edit.caret);
         let end = krait_win_caret_at(self.frame.text[n], self.frame.text[n].len());
         self.edit.shift = max(min(min(self.edit.shift, at), end - w + PIXEL), max(at - w + PIXEL, 0));
-        krait_win_caret_is(x + at - self.edit.shift, y, PIXEL, h);
+        self.tell_caret(n, x + at - self.edit.shift, y, h);
     }
 
-    /// Draws `n` and all in it. `above` and `below` are the edges of what can be seen.
-    fn paint(&self, n: i64, left: i64, top: i64, above: i64, below: i64, faded: f64) {
+    /// Input methods show their choices below the caret.
+    fn tell_caret(&self, n: i64, x: i64, y: i64, h: i64) {
+        let s = std::ui::space::upto(&self.frame, n);
+        if s.is_same { krait_win_caret_is(x, y, PIXEL, h); return; }
+        let (u, v, z) = std::ui::matrix::point(&s.m, std::ui::space::px(x), std::ui::space::px(y));
+        krait_win_caret_is(std::ui::space::whole(u), std::ui::space::whole(v), PIXEL, h);
+    }
+
+    /// Draws `n` and all in it. `above` and `below` are the edges of what can be seen. `around` says
+    /// where all that is seen, when something around it gives it depth. Of `tint`, the first is a color
+    /// of texts that is the second for now.
+    fn paint(&self, n: i64, left: i64, top: i64, above: i64, below: i64, faded: f64, around: &Space, tint: (i64, i64)) {
         let b = n + 1;
         if self.frame.boxes.is_gone[b] { return; }
-        let x = left + self.frame.boxes.x[b];
-        let y = top + self.frame.boxes.y[b];
+        let mut x = left + self.frame.boxes.x[b];
+        let mut y = top + self.frame.boxes.y[b];
         let w = self.frame.boxes.w[b];
         let h = self.frame.boxes.h[b];
+        let l = self.frame.shown[n];
+        let mut own = if self.frame.has_moves { std::ui::space::of(&self.frame, n, x, y, around) } else { std::ui::space::same() };
+        if !own.is_same && std::ui::matrix::is_only_moved(&own.m) {
+            x += std::ui::space::whole(own.m[3]);
+            y += std::ui::space::whole(own.m[7]);
+            own = std::ui::space::same();
+        }
+        let is_turned = !own.is_same;
         // What is far away cannot be seen, with its shadow either.
-        if y > below + 200 * PIXEL || y + h < above - 200 * PIXEL { return; }
-        let s = self.frame.boxes.style[b];
-        let l = self.frame.look_of[n];
+        if !is_turned && (y > below + 200 * PIXEL || y + h < above - 200 * PIXEL) { return; }
+        let opacity = self.frame.looks[l].opacity as f64 / 1000.0;
+        if opacity <= 0.0 || is_turned && self.frame.looks[l].hides_back && std::ui::matrix::shows_back(&own.m) { return; }
+        let i = if l == self.frame.look_of[n] { -1 } else { std::ui::moving::mover_of(&self.frame, n) };
+        let color = self.frame.fonts[self.frame.font_of[n]].color;
+        let paints = if i < 0 { tint } else { (color, self.frame.movers[i].color) };
+        // An element whose parts lie on each other is faded as one, and so is one with filters.
+        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.kind[n] == std::ui::TEXT || std::ui::is_typed_in(self.frame.kind[n]));
         let is_seen = !self.frame.fonts[self.frame.font_of[n]].is_invisible;
-        let opacity = faded * self.frame.looks[l].opacity as f64 / 1000.0;
-        if opacity <= 0.0 { return; }
-        krait_win_fade(opacity);
-        if is_seen { paint_box(&self.frame.looks[l], &self.frame.boxes.styles[s], x, y, w, h); }
-        let kind = self.frame.kind[n];
-        if kind == std::ui::TEXT {
-            if is_seen { self.paint_text(n, x, y, w, self.frame.looks[l].has_ellipsis); }
-        } else if kind == std::ui::INPUT {
-            if is_seen { self.paint_input(n); }
-        } else if kind == std::ui::AREA {
-            if is_seen { self.paint_area(n, above, below); self.paint_bars(n, x, y, w, h); }
-        } else if kind == std::ui::CHECKBOX {
-            if is_seen && self.frame.is_checked[n] {
-                krait_win_font(h * 3 / 4, 800, 0, 0, 0, 1);
-                krait_win_text("✓", x, y, w, h, if self.frame.looks[l].background % 256 > 127 { 0xffffffff } else { self.frame.fonts[self.frame.font_of[n]].color }, 2, 0, 0, false);
+        if is_seen && (self.frame.looks[l].backdrop.len() > 0 || self.frame.looks[l].refraction > 0) { self.paint_glass(n, x, y, faded * opacity, &own); }
+        if self.frame.has_moves && std::ui::space::is_deep(&self.frame, n) && self.frame.boxes.first[b] >= 0 {
+            let inside = std::ui::space::then(&own, &std::ui::space::depth_in(&self.frame, n, x, y));
+            for c in std::ui::space::by_depth(&self.frame, n, x, y, &own, &inside) {
+                if c >= 0 { self.paint(c - 1, x - self.frame.left[n], y - self.frame.top[n], -FAR, FAR, faded, &inside, paints); continue; }
+                if is_turned { self.start_layer(n, x, y, &own, faded); }
+                krait_win_fade(if is_turned { 1.0 } else { faded });
+                self.paint_own(n, x, y, is_seen, paints);
+                if is_turned { krait_win_layer_end(); }
             }
-        } else {
-            let clips = self.frame.boxes.styles[s].clips;
-            let mut from = above;
-            let mut to = below;
+            return;
+        }
+        let shown = if is_group { 1.0 } else { faded * opacity };
+        if is_group { self.start_layer(n, x, y, &own, faded * opacity); }
+        krait_win_fade(shown);
+        self.paint_own(n, x, y, is_seen, paints);
+        let s = self.frame.boxes.style[b];
+        let clips = self.frame.boxes.styles[s].clips;
+        let mut from = if is_turned { -FAR } else { above };
+        let mut to = if is_turned { FAR } else { below };
+        if self.frame.kind[n] == std::ui::AREA {
+            if is_seen { self.paint_area(n, x, y, from, to, paints); self.paint_bars(n, x, y, w, h); }
+        } else if self.frame.boxes.first[b] >= 0 {
             if clips {
                 let (y0, high) = clip_box(&self.frame.looks[l], &self.frame.boxes.styles[s], x, y, w, h);
                 from = max(from, y0);
                 to = min(to, y0 + high);
             }
+            let depth = if self.frame.has_moves { std::ui::space::depth_in(&self.frame, n, x, y) } else { std::ui::space::same() };
+            if !depth.is_same { from = -FAR; to = FAR; }
             // What is `absolute` is above the rest.
             let mut has_apart = false;
             for pass in 0..2 {
@@ -881,29 +945,79 @@ impl<S, M> App<S, M> {
                 while c >= 0 {
                     let is_apart = self.frame.boxes.styles[self.frame.boxes.style[c]].is_absolute;
                     if is_apart { has_apart = true; }
-                    if is_apart == (pass == 1) { self.paint(c - 1, x - self.frame.left[n], y - self.frame.top[n], from, to, opacity); }
+                    if is_apart == (pass == 1) { self.paint(c - 1, x - self.frame.left[n], y - self.frame.top[n], from, to, shown, &depth, paints); }
                     c = self.frame.boxes.next[c];
                 }
             }
-            krait_win_fade(opacity);
+            krait_win_fade(shown);
             if self.frame.can_scroll(n) { self.paint_bars(n, x, y, w, h); }
             if clips { krait_win_unclip(); }
         }
         if is_seen { paint_outline(&self.frame.looks[l], x, y, w, h); }
+        if is_group { krait_win_layer_end(); }
     }
 
-    fn paint_text(&self, n: i64, x: i64, y: i64, w: i64, has_ellipsis: bool) {
+    /// `n` is drawn into a picture of its own, with its filters, as it is turned.
+    fn start_layer(&self, n: i64, x: i64, y: i64, own: &Space, opacity: f64) {
+        let l = self.frame.shown[n];
+        for i in 0..self.frame.looks[l].filters.len() { say_filter(&self.frame.looks[l].filters[i]); }
+        let mut scale = 1.0;
+        if !own.is_same {
+            for i in 0..16 { krait_win_matrix(i, own.m[i]); }
+            scale = std::ui::space::growth(&own.m, std::ui::space::px(x + self.frame.boxes.w[n + 1] / 2), std::ui::space::px(y + self.frame.boxes.h[n + 1] / 2));
+            // While it moves, letters are not drawn anew for each size.
+            if self.frame.is_moving { scale = if scale > 1.05 { 2.0 } else { 1.0 }; }
+        }
+        krait_win_layer(opacity, scale);
+    }
+
+    /// What is behind `n`, as one sees it through it.
+    fn paint_glass(&self, n: i64, x: i64, y: i64, opacity: f64, own: &Space) {
+        let l = self.frame.shown[n];
+        let w = self.frame.boxes.w[n + 1];
+        if !own.is_same { for i in 0..16 { krait_win_matrix(i, own.m[i]); } }
+        for i in 0..self.frame.looks[l].backdrop.len() { say_filter(&self.frame.looks[l].backdrop[i]); }
+        if opacity < 1.0 { krait_win_filter(std::ui::style::SEE_THROUGH, opacity, 0, 0, 0); }
+        set_corners(&self.frame.looks[l], w, 0, 0, 0, 0);
+        krait_win_glass(x, y, w, self.frame.boxes.h[n + 1], self.frame.looks[l].refraction);
+    }
+
+    /// The box of `n`, and its text if it has one.
+    fn paint_own(&self, n: i64, x: i64, y: i64, is_seen: bool, tint: (i64, i64)) {
+        if !is_seen { return; }
+        let b = n + 1;
+        let w = self.frame.boxes.w[b];
+        let h = self.frame.boxes.h[b];
+        let l = self.frame.shown[n];
+        paint_box(&self.frame.looks[l], &self.frame.boxes.styles[self.frame.boxes.style[b]], x, y, w, h);
+        let kind = self.frame.kind[n];
+        if kind == std::ui::TEXT { self.paint_text(n, x, y, w, self.frame.looks[l].has_ellipsis, tint); }
+        if kind == std::ui::INPUT { self.paint_input(n, x, y, tint); }
+        if kind == std::ui::CHECKBOX && self.frame.is_checked[n] {
+            krait_win_font(h * 3 / 4, 800, 0, 0, 0, 1);
+            krait_win_text("✓", x, y, w, h, if self.frame.looks[l].background % 256 > 127 { 0xffffffff } else { self.color_of(n, tint) }, 2, 0, 0, false);
+        }
+    }
+
+    /// The color of the text in `n` for now.
+    fn color_of(&self, n: i64, tint: (i64, i64)) -> i64 {
+        let color = self.frame.fonts[self.frame.font_of[n]].color;
+        let (from, to) = tint;
+        if color == from { to } else { color }
+    }
+
+    fn paint_text(&self, n: i64, x: i64, y: i64, w: i64, has_ellipsis: bool, tint: (i64, i64)) {
         let b = n + 1;
         let whole = self.whole(n);
         self.set_font(n);
-        write(self.frame.text[n], &self.frame.fonts[self.frame.font_of[n]], x + self.frame.boxes.edge(b, 0, whole), y + self.frame.boxes.edge(b, 1, whole),
+        write(self.frame.text[n], &self.frame.fonts[self.frame.font_of[n]], self.color_of(n, tint), x + self.frame.boxes.edge(b, 0, whole), y + self.frame.boxes.edge(b, 1, whole),
             max(w - self.frame.boxes.edges(b, 0, whole), 0), self.frame.boxes.styles[self.frame.boxes.style[b]].most_lines, has_ellipsis);
     }
 
-    fn paint_input(&self, n: i64) {
-        let color = self.frame.fonts[self.frame.font_of[n]].color;
+    fn paint_input(&self, n: i64, left: i64, top: i64, tint: (i64, i64)) {
+        let color = self.color_of(n, tint);
         let high = self.frame.fonts[self.frame.font_of[n]].line_height();
-        let (x, y0, w, h) = self.content(n);
+        let (x, y0, w, h) = self.content_at(n, left, top);
         let y = y0 + (h - high) / 2;
         let text = self.frame.text[n].clone();
         let has_focus = self.frame.focused == n;
@@ -939,12 +1053,12 @@ impl<S, M> App<S, M> {
     fn shows_caret(&self) -> bool { self.is_lit && self.is_active && !self.edit.has_selection() }
 
     /// The lines of a `textarea` between `above` and `below`.
-    fn paint_area(&self, n: i64, above: i64, below: i64) {
+    fn paint_area(&self, n: i64, left: i64, top: i64, above: i64, below: i64, tint: (i64, i64)) {
         let i = self.frame.paper_of(n);
         let f = self.frame.font_of[n];
-        let color = self.frame.fonts[f].color;
+        let color = self.color_of(n, tint);
         let high = self.frame.fonts[f].line_height();
-        let (x, y0, w, h) = self.content(n);
+        let (x, y0, w, h) = self.content_at(n, left, top);
         let has_focus = self.frame.focused == n;
         let has_mark = has_focus && self.edit.marked != "";
         krait_win_radius(0, 0, 0, 0);
@@ -999,7 +1113,7 @@ fn one_line(text: String) -> String { text.replace("\r", "").replace("\n", " ") 
 
 fn use_font(f: &Font, white_space: i64) { krait_win_font(f.size, f.weight, if f.is_italic { 1 } else { 0 }, f.family, f.letter_spacing(), white_space); }
 
-fn write(text: str, f: &Font, x: i64, y: i64, w: i64, most: i64, has_ellipsis: bool) { krait_win_text(text, x, y, w, f.line_height(), f.color, f.align, f.lines, most, has_ellipsis); }
+fn write(text: str, f: &Font, color: i64, x: i64, y: i64, w: i64, most: i64, has_ellipsis: bool) { krait_win_text(text, x, y, w, f.line_height(), color, f.align, f.lines, most, has_ellipsis); }
 
 fn paint_caret(x: i64, y: i64, high: i64, color: i64) { krait_win_fill(x, y + 2 * PIXEL, PIXEL, max(high - 4 * PIXEL, PIXEL), color, 0.0); }
 
@@ -1020,8 +1134,35 @@ fn paint_box(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
         let place = l.stops[i].place;
         krait_win_stop(l.stops[i].color, if place >= 0 { place as f64 / 100000000.0 } else if count < 2 { 0.0 } else { i as f64 / (count - 1) as f64 });
     }
+    if count > 0 && l.gradient_kind == 1 { say_radial(l, w, h); }
     if has_border || count > 0 || l.background % 256 > 0 { krait_win_fill(x, y, w, h, l.background, l.angle as f64 / 64.0); }
     for i in 0..l.shadows.len() { paint_shadow(&l.shadows[l.shadows.len() - 1 - i], true, x + z.border_before[0], y + z.border_before[1], w - z.border_before[0] - z.border_after[0], h - z.border_before[1] - z.border_after[1]); }
+}
+
+fn say_filter(f: &Filter) { krait_win_filter(f.kind, f.amount, f.x, f.y, f.color); }
+
+/// Where the middle of a radial gradient is in its box, and how far it goes, by the rules of CSS.
+fn say_radial(l: &Look, w: i64, h: i64) {
+    let x = std::ui::layout::given(&l.gradient_at[0], w);
+    let y = std::ui::layout::given(&l.gradient_at[1], h);
+    let mut wide = std::ui::layout::given(&l.gradient_size[0], w);
+    let mut high = std::ui::layout::given(&l.gradient_size[1], h);
+    if l.gradient_size[0].kind == std::ui::layout::AUTO {
+        let is_far = l.gradient_extent == std::ui::style::FARTHEST_CORNER || l.gradient_extent == std::ui::style::FARTHEST_SIDE;
+        let has_corner = l.gradient_extent == std::ui::style::FARTHEST_CORNER || l.gradient_extent == std::ui::style::CLOSEST_CORNER;
+        wide = if is_far { max(abs(x), abs(w - x)) } else { min(abs(x), abs(w - x)) };
+        high = if is_far { max(abs(y), abs(h - y)) } else { min(abs(y), abs(h - y)) };
+        let a = wide as f64;
+        let b = high as f64;
+        if l.gradient_is_circle {
+            wide = if has_corner { sqrt(a * a + b * b) as i64 } else if is_far { max(wide, high) } else { min(wide, high) };
+            high = wide;
+        } else if has_corner {
+            wide = (a * 1.4142135623730951) as i64;
+            high = (b * 1.4142135623730951) as i64;
+        }
+    }
+    krait_win_radial(x, y, max(wide, 1), max(high, 1));
 }
 
 fn paint_shadow(s: &Shadow, is_inside: bool, x: i64, y: i64, w: i64, h: i64) {

@@ -18,6 +18,9 @@ extern void kw_text(const char* p, int64_t n, int64_t x, int64_t y, int64_t w, i
 extern void kw_caret_is(int64_t x, int64_t y, int64_t w, int64_t h), kw_cursor(int64_t c), kw_copy(const char* p, int64_t n);
 extern bool kw_is_read(void), kw_leans(void);
 extern void kw_filter_by(int64_t kind, double amount, int64_t x, int64_t y, int64_t color), kw_matrix(int64_t i, double x), kw_layer_begin(double opacity, double scale), kw_layer_end(void), kw_glass(int64_t x, int64_t y, int64_t w, int64_t h, int64_t bend);
+extern int64_t kw_now_is(void);
+extern void kw_drag(void), kw_options(int64_t least_w, int64_t least_h, int64_t glass, bool has_bar), kw_ask(int64_t number, int64_t kind, const char* const parts[4], const int64_t lengths[4]);
+extern void kw_tick(bool on), kw_radial(int64_t x, int64_t y, int64_t wide, int64_t high);
 extern void kw_blink(bool on), kw_can(int64_t what);
 extern int64_t kw_place_in(const char* p, int64_t n, int64_t byte, int64_t room, bool leans), kw_place_line(void), kw_byte_in(const char* p, int64_t n, int64_t line, int64_t x, int64_t room);
 extern void kw_select(const char* p, int64_t n, int64_t from, int64_t to, bool goes_on, bool is_mark, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color);
@@ -93,6 +96,16 @@ static void krait_win_matrix(int64_t i, double x) { kw_matrix(i, x); }
 static void krait_win_layer(double opacity, double scale) { kw_layer_begin(opacity, scale); }
 static void krait_win_layer_end(void) { kw_layer_end(); }
 static void krait_win_glass(int64_t x, int64_t y, int64_t w, int64_t h, int64_t bend) { kw_glass(x, y, w, h, bend); }
+static void krait_win_drag(void) { kw_drag(); }
+static void krait_win_options(int64_t least_w, int64_t least_h, int64_t glass, bool has_bar) { kw_options(least_w, least_h, glass, has_bar); }
+static void krait_win_ask(int64_t number, int64_t kind, krait_str title, krait_str text, krait_str yes, krait_str no) {
+    const char* parts[4] = { title.ptr, text.ptr, yes.ptr, no.ptr };
+    int64_t lengths[4] = { title.len, text.len, yes.len, no.len };
+    kw_ask(number, kind, parts, lengths);
+}
+static int64_t krait_win_now(void) { return kw_now_is(); }
+static void krait_win_tick(bool on) { kw_tick(on); }
+static void krait_win_radial(int64_t x, int64_t y, int64_t wide, int64_t high) { kw_radial(x, y, wide, high); }
 static void krait_win_blink(bool on) { kw_blink(on); }
 static void krait_win_can(int64_t what) { kw_can(what); }
 static int64_t krait_win_place_in(krait_str t, int64_t byte, int64_t room, bool leans) { return kw_place_in(t.ptr, t.len, byte, room, leans); }

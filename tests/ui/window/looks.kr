@@ -1,0 +1,55 @@
+// Glass, 3D, filters, fading, gradients, and what is on its way, in a window with the events of
+// `looks.txt`. The pictures are for people; what is printed says what the pointer finds.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { is_open: bool, clicks: i64 }
+enum Msg { Turn, Click(i64) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Turn => { m.is_open = !m.is_open; println("turn", m.is_open); }
+        Msg::Click(i) => { m.clicks += 1; println("click", i); }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        stack(height = "100%", background_image = "linear-gradient(135deg, #4f46e5, #ec4899 50%, #f59e0b)") {
+            column(position = "absolute", left = 40, top = 30, gap = 4) {
+                for i in 0..14 { text("The quick brown fox jumps over the lazy dog, again and again.", color = "white", font_size = 18, font_weight = 600) }
+            }
+            column(position = "absolute", left = 60, top = 60, width = 220, height = 150, padding = 16, border_radius = 28, backdrop_filter = "blur(12px) saturate(1.6)", background = "rgb(255 255 255 / 0.18)", border = "1px solid rgb(255 255 255 / 0.4)", box_shadow = "0 10px 30px rgb(0 0 0 / 0.3)") {
+                text("Frosted", color = "white", font_size = 24, font_weight = 700)
+            }
+            column(position = "absolute", left = 310, top = 60, width = 220, height = 150, padding = 16, border_radius = 40, backdrop_filter = "blur(1px)", refraction = 30, box_shadow = "0 10px 30px rgb(0 0 0 / 0.3)") {
+                text("Liquid", color = "white", font_size = 24, font_weight = 700)
+            }
+            column(position = "absolute", left = 560, top = 50, width = 240, height = 170, perspective = 600) {
+                button(label = "card", on_click = Msg::Turn, width = "100%", height = "100%", transform_style = "preserve-3d", transition = "transform 400ms ease", transform = if m.is_open { "rotateY(180deg)" } else { "rotateY(30deg)" }, background = "transparent") {
+                    column(position = "absolute", inset = 0, border_radius = 20, background = "#0f172a", padding = 20, backface_visibility = "hidden") { text("Front", color = "white", font_size = 28) }
+                    column(position = "absolute", inset = 0, border_radius = 20, background = "#f8fafc", padding = 20, backface_visibility = "hidden", transform = "rotateY(180deg)") { text("Back", color = "#0f172a", font_size = 28) }
+                }
+            }
+            row(position = "absolute", left = 60, top = 260, gap = 20) {
+                row(opacity = 0.5) {
+                    column(width = 80, height = 80, background = "#22c55e", border_radius = 12) {}
+                    column(width = 80, height = 80, background = "#ef4444", border_radius = 12, margin_left = "-40px") {}
+                }
+                button(on_click = Msg::Click(1), width = 80, height = 80, transform = "rotate(45deg) scale(0.9)", background = "#0ea5e9") { text("45°", color = "white") }
+                column(width = 80, height = 80, background = "#a855f7", filter = "blur(6px)") {}
+                column(width = 80, height = 80, background = "white", border_radius = 40, filter = "drop-shadow(0 8px 6px rgb(0 0 0 / 0.6))") {}
+                column(width = 80, height = 80, background = "#f97316", filter = "hue-rotate(120deg) brightness(1.2)") {}
+                column(width = 80, height = 80, border_radius = 12, background_image = "radial-gradient(circle at 30% 30%, white, #1d4ed8 60%, black)") {}
+            }
+            button(on_click = Msg::Click(2), label = "slides", position = "absolute", left = 60, top = 400, width = 60, height = 40, background = "#111827", transition = "transform 1s linear, opacity 1s linear", transform = if m.is_open { "translateX(400px)" } else { "none" }, opacity = if m.is_open { 0.5 } else { 1.0 }) {}
+            button(on_click = Msg::Click(3), label = "scaled", position = "absolute", left = 640, top = 330, width = 100, height = 40, background = "white", transform = "scale(1.8)") { text("sharp", color = "#0f172a") }
+        }
+    }
+}
+
+fn main() {
+    std::ui::run("Looks", Model { is_open: false, clicks: 0 }, update, view);
+    println("closed");
+}

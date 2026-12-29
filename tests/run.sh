@@ -1074,6 +1074,14 @@ if [ "$(uname)" = Darwin ]; then
         echo "FAIL (editing in a window)"
         fail=$((fail + 1))
     fi
+    # Glass, 3D and what is on its way: where the pointer finds things, and that there are pictures.
+    total=$((total + 1))
+    if ! "$BIN" build tests/ui/window/looks.kr -o "$TMP/window" >/dev/null 2>&1 ||
+        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/looks#" tests/ui/window/looks.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/looks_expected.txt ||
+        ! [ -s "$TMP/looks3.png" ]; then
+        echo "FAIL (looks of a window)"
+        fail=$((fail + 1))
+    fi
     total=$((total + 1))
     if ! "$BIN" build tests/ui/window/tasks.kr -o "$TMP/window" >/dev/null 2>&1 ||
         ! KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/tasks.txt)" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/tasks_expected.txt; then
