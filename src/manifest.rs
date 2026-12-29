@@ -33,6 +33,8 @@ pub struct Manifest {
     pub styles: Vec<(String, usize)>,
     /// `[ui] tailwind`: what `krait ui css` gives to Tailwind.
     pub tailwind: Option<String>,
+    /// `[ui] icons`: the folder with the SVG files for `icon`, and the line that names it.
+    pub icons: Option<(String, usize)>,
 }
 
 /// One line of `[dependencies]`.
@@ -249,8 +251,13 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, Error> {
     if let Some(source) = &tailwind {
         styles.insert(0, (crate::packages::tailwind::output(source), tailwind_line));
     }
+    let icons = section("ui")?.get("icons").map(|e| {
+        let folder = e.value.text().filter(is_inside).map(|f| (f.to_string(), e.line));
+        folder.ok_or_else(|| Error { line: e.line, msg: "`icons` takes a folder in this one with SVG files, as in `icons = \"src/icons\"`".into() })
+    }).transpose()?;
     Ok(Manifest {
         styles,
+        icons,
         tailwind,
         dir: path.parent().unwrap_or(Path::new(".")).to_path_buf(),
         name: string(package, "name")?,
@@ -399,6 +406,11 @@ mod tests {
         assert_eq!(of("styles = [\"src/b.css\"]\ntailwind = \"src/app.css\""), Ok(vec![("src/app.tailwind.css".to_string(), 5), ("src/b.css".to_string(), 4)]));
         for wrong in ["tailwind = [\"a.css\"]", "tailwind = \"a.scss\"", "tailwind = \"/a.css\"", "tailwind = \"a.tailwind.css\""] {
             assert!(of(wrong).unwrap_err().starts_with("krait.toml:4: `tailwind` takes the CSS file"), "{}", wrong);
+        }
+        let icons = |text: &str| parse(&format!("[ui]\n{}", text), Path::new("p/krait.toml")).map(|m| m.icons).map_err(|e| e.to_string());
+        assert_eq!(icons("icons = \"src/icons\""), Ok(Some(("src/icons".to_string(), 2))));
+        for wrong in ["icons = [\"a\"]", "icons = \"/a\"", "icons = \"\""] {
+            assert!(icons(wrong).unwrap_err().starts_with("krait.toml:2: `icons` takes a folder"), "{}", wrong);
         }
         assert_eq!(of(""), Ok(Vec::new()));
         for wrong in ["styles = \"src/a.css\"", "styles = [\"/a.css\"]", "styles = [\"\"]"] {

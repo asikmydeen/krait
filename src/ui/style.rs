@@ -50,6 +50,7 @@ mod p {
     pub const SHADOW: i64 = 96; pub const SHADOW_BLUR: i64 = 97; pub const SHADOW_COLOR: i64 = 98; pub const NO_SHADOWS: i64 = 99;
     pub const LEVEL: i64 = 109;
     pub const GRADIENT: i64 = 100; pub const STOP: i64 = 101; pub const GRADIENT_AT: i64 = 102; pub const GRADIENT_SIZE: i64 = 104;
+    pub const FIT: i64 = 106; pub const FIT_AT: i64 = 107;
     // Lists: one entry for the property, whose kind is 1, and then those for each move or filter.
     pub const TRANSLATE: i64 = 110; pub const ROTATE: i64 = 111; pub const SCALE: i64 = 112; pub const TRANSFORM: i64 = 113;
     pub const MOVE: i64 = 114; pub const MOVE_TO: i64 = 115; pub const ORIGIN: i64 = 117; pub const PERSPECTIVE: i64 = 119;
@@ -288,7 +289,7 @@ pub fn is_property(name: &str) -> bool {
 }
 
 /// Those that `computed` does not have.
-const PROPERTIES: [&str; 80] = [
+const PROPERTIES: [&str; 82] = [
     "display", "flex-direction", "flex-wrap", "flex-flow", "flex", "aspect-ratio", "align-items", "align-self", "align-content", "justify-content",
     "justify-items", "justify-self", "place-items", "place-self", "place-content", "grid-template-columns", "grid-template-rows", "grid-auto-columns",
     "grid-auto-rows", "grid-auto-flow", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end", "position",
@@ -299,7 +300,7 @@ const PROPERTIES: [&str; 80] = [
     "perspective-origin", "backface-visibility", "filter", "backdrop-filter", "transition", "transition-property", "transition-duration",
     "transition-timing-function", "transition-delay", "transition-behavior", "animation", "animation-name", "animation-duration",
     "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode",
-    "animation-play-state", "pointer-events",
+    "animation-play-state", "pointer-events", "object-fit", "object-position",
 ];
 
 /// The numbers of what changes with a property that `transition-property` names. None for one that never
@@ -1566,6 +1567,8 @@ impl<'s> Row<'s> {
                 "ew-resize" | "col-resize" => 8, "ns-resize" | "row-resize" => 9, "crosshair" => 10, "help" => 11, "none" => 12,
                 _ => return not("`pointer`, `text` and other common ones"),
             }),
+            "object-fit" => self.number(p::FIT, match word.as_str() { "fill" => 0, "contain" => 1, "cover" => 2, "none" => 3, "scale-down" => 4, _ => return not("`fill`, `contain`, `cover`, `none` and `scale-down`") }),
+            "object-position" => self.place(p::FIT_AT, t)?,
             "outline-width" => self.set_border_width(p::OUTLINE, t)?,
             "outline-color" => self.set_color(p::OUTLINE_COLOR, t)?,
             "outline-offset" => {
@@ -1644,6 +1647,56 @@ impl<'s> Row<'s> {
             return Err(format!("`{}` is not supported; there is `visible`, `hidden`, `auto` and `scroll`", text_of(t)));
         }
         self.number(id, how);
+        Ok(())
+    }
+
+    /// `center`, `right top`, `25% 10px`, `right 10px bottom 5px`: how far something is from the
+    /// left and the upper edge, where a percentage is one of the room that is left.
+    fn place(&mut self, id: i64, t: &[Token]) -> Value<()> {
+        // Which way it goes, and the edge that it is about.
+        let edge = |w: &[Token]| match w {
+            [Token::Ident(w)] => match w.as_str() {
+                "left" => Some((Some(0), 0)),
+                "right" => Some((Some(0), WHOLE as i64)),
+                "top" => Some((Some(1), 0)),
+                "bottom" => Some((Some(1), WHOLE as i64)),
+                "center" => Some((None, WHOLE as i64 / 2)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let bad = || format!("`{}` is no place that is supported", text_of(t));
+        let w = words(t);
+        let mut found: [Option<[i64; 3]>; 2] = [None, None];
+        if let [a, x, b, y] = w.as_slice() {
+            for (e, by) in [(a, x), (b, y)] {
+                let (Some((Some(axis), far)), None) = (edge(e), edge(by)) else { return Err(bad()) };
+                let s = self.length(&sum(by)?)?;
+                found[axis] = Some(if far == 0 { [PART, s[1], s[2]] } else { [PART, -s[1], far - s[2]] });
+            }
+        } else {
+            if w.is_empty() || w.len() > 2 {
+                return Err(bad());
+            }
+            // `top left` is `left top`.
+            let is_turned = w.len() == 2 && (edge(&w[0]).is_some_and(|e| e.0 == Some(1)) || edge(&w[1]).is_some_and(|e| e.0 == Some(0)));
+            for (i, one) in w.iter().enumerate() {
+                let axis = if is_turned { 1 - i } else { i };
+                match edge(one) {
+                    Some((own, part)) if own.is_none_or(|o| o == axis || w.len() == 1) => found[own.unwrap_or(axis)] = Some([PART, 0, part]),
+                    Some(_) => return Err(bad()),
+                    None if is_turned => return Err(bad()),
+                    None => {
+                        let s = self.length(&sum(one)?)?;
+                        found[axis] = Some(if s[0] == LENGTH { [PART, s[1], 0] } else { s });
+                    }
+                }
+            }
+        }
+        for (axis, s) in found.into_iter().enumerate() {
+            let s = s.unwrap_or([PART, 0, WHOLE as i64 / 2]);
+            self.put(id + axis as i64, s[0], s[1], s[2]);
+        }
         Ok(())
     }
 
@@ -2049,6 +2102,13 @@ fn color(t: &[Token]) -> Value<(i64, i64)> {
     }))
 }
 
+/// The color in `text`, as in an icon: whether it is that of the text, and then how much of it up to
+/// 255, or else `0xRRGGBBAA`.
+pub fn paint(text: &str) -> Result<(bool, i64), String> {
+    let (kind, c) = color(&css::value(text)?)?;
+    Ok((kind == CURRENT, c))
+}
+
 /// Colors that are numbers of a screen stay exactly those; others are in OKLab.
 fn plain_color(t: &[Token]) -> Value<Result<i64, Color>> {
     let bad = || format!("`{}` is no color that is supported", text_of(t));
@@ -2413,6 +2473,24 @@ mod tests {
         assert_eq!(of("oklch(70.4% 0.04 256.788)"), 0x90a1b9ff);
         assert_eq!(of("color-mix(in oklab, #fff 50%, transparent)"), 0xffffff80);
         assert_eq!(of("color-mix(in oklab, oklch(62.3% 0.214 259.815) 25%, transparent)"), 0x2b7fff40);
+    }
+
+    #[test]
+    fn where_a_picture_goes() {
+        let of = |t: &str| own(&Sheet::default(), &[("object-position".to_string(), t.to_string())]).map(|l| {
+            let r = &l.rows[0];
+            assert_eq!((r[0][0], r[1][0], r[0][1], r[1][1]), (107, 108, PART, PART));
+            [r[0][2] / 64, r[0][3] / 1000000, r[1][2] / 64, r[1][3] / 1000000]
+        }).ok();
+        for (t, want) in [
+            ("center", [0, 50, 0, 50]), ("left", [0, 0, 0, 50]), ("bottom", [0, 50, 0, 100]), ("right top", [0, 100, 0, 0]), ("top right", [0, 100, 0, 0]), ("center left", [0, 0, 0, 50]),
+            ("25%", [0, 25, 0, 50]), ("10px 75%", [10, 0, 0, 75]), ("0 0", [0, 0, 0, 0]), ("left 5px", [0, 0, 5, 0]), ("right 10px bottom 5px", [-10, 100, -5, 100]), ("top 5px left 20%", [0, 20, 5, 0]),
+        ] {
+            assert_eq!(of(t), Some(want), "{}", t);
+        }
+        for wrong in ["", "left right", "top bottom", "5px left", "left 1px 2px", "1px 2px 3px 4px", "middle"] {
+            assert_eq!(of(wrong), None, "{}", wrong);
+        }
     }
 
     #[test]

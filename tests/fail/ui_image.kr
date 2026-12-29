@@ -1,0 +1,14 @@
+// What an image shows is a path or a picture.
+mod std;
+use std::ui::Ui;
+
+struct Model { name: String, n: i64 }
+
+fn view(m: &Model) -> Ui<i64> {
+    ui {
+        image(m.name, label = "fine")
+        image(m.n, label = "a number")
+    }
+}
+
+fn main() { let mut w = std::ui::test::open(Model { name: str_from("a"), n: 1 }, |m: &mut Model, i: i64| {}, view); }

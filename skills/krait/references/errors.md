@@ -139,6 +139,7 @@ fn main() {
 
 `ui { }` has something in it that cannot be there, or stands where it cannot. Or the function around it does
 more than compute, such as printing or reading the clock: do that in `update`, and keep the result in the model.
+An `icon` that is in no folder of `krait.toml` and not in the compiler is this error as well, and so is a file with SVG that cannot be drawn.
 
 ```krait error E_UI
 mod std;

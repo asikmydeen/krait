@@ -1,0 +1,138 @@
+//! Icons and images: which icons the program has, how large an image is by what its file begins
+//! with, and where it goes in its element.
+
+use std::ui::Picture;
+use std::ui::layout::Size;
+
+/// The compiler puts the names of the icons here, with a space between them. An icon is a place in
+/// this list.
+fn icon_names() -> str { "" }
+
+/// The same with their shapes, as `src/ui/svg.rs` describes them. Only a window needs these.
+fn icon_shapes() -> str { "0" }
+
+fn icon_name(i: i64) -> String { icon_names().split(" ")[i].clone() }
+
+/// What an `image` can show: the path of a file, or a `Picture`.
+trait Source {
+    /// 0 for a path. Others are different for other bytes.
+    fn number(&self) -> i64;
+    fn is_path(&self, path: str) -> bool;
+    fn content(&self) -> String;
+}
+
+impl Source for String {
+    fn number(&self) -> i64 { 0 }
+
+    fn is_path(&self, path: str) -> bool { self == path }
+
+    fn content(&self) -> String { self.clone() }
+}
+
+impl Source for Picture {
+    fn number(&self) -> i64 { self.id }
+
+    fn is_path(&self, path: str) -> bool { false }
+
+    fn content(&self) -> String { self.bytes.clone() }
+}
+
+/// How wide and high the picture in a file is, or 0 when there is none.
+fn size_in_file(path: str) -> (i64, i64) {
+    if !is_file(path) { return (0, 0); }
+    // In a photo, what the camera says about it comes before its size, often with a small picture.
+    for most in [65536, 16777216] {
+        let found = size_of(file_read(path, 0, most, ""));
+        if found.0 > 0 || file_size(path) <= most { return found; }
+    }
+    (0, 0)
+}
+
+/// The same for the bytes that a file begins with: PNG, JPEG, GIF or WebP.
+fn size_of(b: str) -> (i64, i64) {
+    if b.len() < 26 { return (0, 0); }
+    if byte(b, 0) == 0x89 && is_at(b, 1, "PNG") && is_at(b, 12, "IHDR") { return (large(b, 16, 4), large(b, 20, 4)); }
+    if is_at(b, 0, "GIF8") { return (small(b, 6, 2), small(b, 8, 2)); }
+    if is_at(b, 0, "RIFF") && is_at(b, 8, "WEBP") && b.len() >= 30 {
+        if is_at(b, 12, "VP8 ") { return (small(b, 26, 2) % 16384, small(b, 28, 2) % 16384); }
+        if is_at(b, 12, "VP8L") { return (small(b, 21, 4) % 16384 + 1, small(b, 21, 4) / 16384 % 16384 + 1); }
+        if is_at(b, 12, "VP8X") { return (small(b, 24, 3) + 1, small(b, 27, 3) + 1); }
+    }
+    if byte(b, 0) == 0xff && byte(b, 1) == 0xd8 { return size_of_jpeg(b); }
+    (0, 0)
+}
+
+fn size_of_jpeg(b: str) -> (i64, i64) {
+    let mut at = 2;
+    let mut is_turned = false;
+    while at + 9 <= b.len() && byte(b, at) == 0xff {
+        let kind = byte(b, at + 1);
+        if kind == 0xff { at += 1; continue; }
+        // Those that start the picture, but not the tables that have a number in between.
+        if kind >= 0xc0 && kind <= 0xcf && kind != 0xc4 && kind != 0xc8 && kind != 0xcc {
+            let (w, h) = (large(b, at + 7, 2), large(b, at + 5, 2));
+            return if is_turned { (h, w) } else { (w, h) };
+        }
+        if kind == 0xda || kind == 0xd9 { return (0, 0); }
+        if kind == 0xe1 && is_at(b, at + 4, "Exif") { is_turned = is_turned || turns(b, at + 10); }
+        at += 2 + max(large(b, at + 2, 2), 2);
+    }
+    (0, 0)
+}
+
+/// Whether a camera was held upright, so that width and height change places: tag 0x112 of Exif.
+/// `at` is where its numbers count from.
+fn turns(b: str, at: i64) -> bool {
+    if at + 8 > b.len() { return false; }
+    let is_large = is_at(b, at, "MM");
+    let number = |i: i64, count: i64| -> i64 { if i + count > b.len() { 0 } else if is_large { large(b, i, count) } else { small(b, i, count) } };
+    let list = at + number(at + 4, 4);
+    for i in 0..number(list, 2) {
+        let one = list + 2 + i * 12;
+        if one + 12 > b.len() { return false; }
+        if number(one, 2) == 0x112 { return number(one + 8, 2) >= 5 && number(one + 8, 2) <= 8; }
+    }
+    false
+}
+
+fn byte(b: str, i: i64) -> i64 { str_byte(b, i) as i64 }
+
+fn is_at(b: str, i: i64, what: str) -> bool { i + what.len() <= b.len() && b.slice(i, i + what.len()) == what }
+
+/// The number in `count` bytes with the largest part first.
+fn large(b: str, i: i64, count: i64) -> i64 {
+    let mut n = 0;
+    for j in i..i + count { n = n * 256 + byte(b, j); }
+    n
+}
+
+/// The same with the smallest part first.
+fn small(b: str, i: i64, count: i64) -> i64 {
+    let mut n = 0;
+    for j in 0..count { n = n * 256 + byte(b, i + count - 1 - j); }
+    n
+}
+
+// `object-fit`.
+const FILL: i64 = 0;
+const CONTAIN: i64 = 1;
+const COVER: i64 = 2;
+const NONE: i64 = 3;
+const SCALE_DOWN: i64 = 4;
+
+/// Where a picture of the size `own` goes in a room: left, upper edge, width and height. It can be
+/// larger than the room, of which it shows only that part then.
+fn fitted(fit: i64, at: &[Size; 2], room: [i64; 2], own: [i64; 2]) -> [i64; 4] {
+    if fit == FILL || own[0] <= 0 || own[1] <= 0 { return [0, 0, room[0], room[1]]; }
+    let mut size = own;
+    let is_larger = own[0] > room[0] || own[1] > room[1];
+    if fit == CONTAIN || fit == COVER || fit == SCALE_DOWN && is_larger {
+        // Whether the width decides, and the height comes from that.
+        let by_width = (room[0] * own[1] < room[1] * own[0]) != (fit == COVER);
+        size = if by_width { [room[0], (room[0] * own[1] + own[0] / 2) / own[0]] } else { [(room[1] * own[0] + own[1] / 2) / own[1], room[1]] };
+    }
+    [placed(&at[0], room[0] - size[0]), placed(&at[1], room[1] - size[1]), size[0], size[1]]
+}
+
+/// A part of what is left, which is less than 0 for what is larger than the room.
+fn placed(s: &Size, left: i64) -> i64 { s.px + left * (s.part / 100) / (std::ui::layout::WHOLE / 100) }

@@ -268,6 +268,10 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
 - `tests/pass/ui_blocks.kr` changes a window 400 times at random. `std::ui::test` compares it with
   a new one each time.
 - Closures that `ui.rs` makes, and handlers, have `lends`: what they capture does not count as moved.
+- Icons: `Icons` in `ui.rs` finds the file or one of `ui/icons.rs`, `ui/svg.rs` makes numbers of it, and `lower` puts them into `std::ui::pictures`. Those of
+  `ui/icons.rs` were drawn for Krait. A new one is the `d` of a path on 24 x 24, and a unit test sees that it stays inside.
+- Images: `std/ui/pictures.kr` reads their size for tests. A window asks `runtime/window.m`, which tells it with an event when it knows. Who has the `Frame` gives it the size
+  (`set_natural`), since the frame itself must read no files.
 - Classes: `Looks` in `ui.rs` reads the CSS of a package when a class of it comes up. `style::look`
   gives a row for each combination of states and widths, and `lower` puts the table into
   `std::ui::style::table_text`. An error of the checker about a computed property is named by its

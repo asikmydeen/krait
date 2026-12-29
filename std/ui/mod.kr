@@ -15,6 +15,7 @@ mod layout;
 mod matrix;
 mod motion;
 mod moving;
+mod pictures;
 mod reader;
 mod space;
 mod style;
@@ -40,6 +41,16 @@ struct Style { id: i64 }
 /// What the compiler makes of `style`, with the number of what the classes come to.
 fn styled(id: i64) -> Style { Style { id: id } }
 
+/// A picture that is no file: `image(&m.photo, label = "...")`. The bytes are those of a file, such as
+/// one that a server sent.
+struct Picture { bytes: String, id: i64 }
+
+/// It is known by a number that goes by the bytes, so make it once and keep it in the model.
+fn picture(bytes: String) -> Picture {
+    let id = hash(bytes);
+    Picture { bytes: bytes, id: if id == 0 { 1 } else { id } }
+}
+
 // Kinds of nodes. The first two are places among the elements where something can change.
 const HOLE: i64 = 0;
 const LIST: i64 = 1;
@@ -58,6 +69,8 @@ const ROLL: i64 = 11;
 const AREA: i64 = 14;
 /// `dialog`: it lies over the whole window, and nothing else can be used while it is there.
 const DIALOG: i64 = 20;
+const ICON: i64 = 12;
+const IMAGE: i64 = 13;
 
 /// Rows of a `list` come and go this many at a time, so that not each step of scrolling needs
 /// a run of the view.
@@ -234,6 +247,7 @@ struct Frame<M> {
     block_of: Vec<i64>,
     /// Of a `HOLE` or a `LIST`.
     hole_slot: Vec<i64>,
+    /// What a `text` shows, what is in an `input`, and the path or the bytes of an `image`.
     text: Vec<String>,
     label: Vec<String>,
     placeholder: Vec<String>,
@@ -261,6 +275,11 @@ struct Frame<M> {
     is_checked: Vec<bool>,
     is_disabled: Vec<bool>,
     is_hidden: Vec<bool>,
+    /// Which icon it is, or the `id` of the `Picture` in an image. An image from a file has 0.
+    drawing: Vec<i64>,
+    /// How wide and high the picture of an image is by itself, or 0 as long as nobody knows. Who has
+    /// the window says it with `set_natural` before the elements get their places.
+    natural: Vec<[i64; 2]>,
 
     // Blocks: the place in the program, the nodes and the slots.
     site: Vec<i64>,
@@ -351,6 +370,8 @@ struct Frame<M> {
     rows_more: i64,
     /// Whether a `list` has to have other rows, so that the view has to run again.
     wants_rows: bool,
+    /// Whether there ever was an image.
+    has_images: bool,
 
     // The event that the view is asked about, and what it says.
     asked: i64,
@@ -371,7 +392,7 @@ fn frame<M>() -> Frame<M> {
     Frame<M> {
         kind: Vec::new(), first: Vec::new(), last: Vec::new(), next: Vec::new(), parent: Vec::new(), block_of: Vec::new(), hole_slot: Vec::new(),
         text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(), columns: Vec::new(), row_height: Vec::new(), total: Vec::new(), row_from: Vec::new(), row_to: Vec::new(), top: Vec::new(), left: Vec::new(), class: Vec::new(), style: Vec::new(), look: Vec::new(), own: Vec::new(), states: Vec::new(),
-        is_checked: Vec::new(), is_disabled: Vec::new(), is_hidden: Vec::new(),
+        is_checked: Vec::new(), is_disabled: Vec::new(), is_hidden: Vec::new(), drawing: Vec::new(), natural: Vec::new(),
         site: Vec::new(), base: Vec::new(), count: Vec::new(), slots: Vec::new(), home: Vec::new(), born: Vec::new(), births: 1, tail: Vec::new(),
         spare: Vec::new(),
         held: held, holder: holder, lists: Vec::new(), spare_lists: Vec::new(),
@@ -379,7 +400,7 @@ fn frame<M>() -> Frame<M> {
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false,
-        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, wants_rows: false,
+        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, wants_rows: false, has_images: false,
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
     }
 }
@@ -452,6 +473,8 @@ impl<M> Frame<M> {
             self.is_checked.push(false);
             self.is_disabled.push(false);
             self.is_hidden.push(false);
+            self.drawing.push(0);
+            self.natural.push([0, 0]);
         }
         for s in 0..slots { self.new_slot(); }
         b
@@ -476,6 +499,7 @@ impl<M> Frame<M> {
         if kind == ROLL { self.rolls.push(n); }
         if kind == DIALOG { self.dialogs.push(n); self.relinked.push(-1); }
         if kind == AREA { self.columns[n] = 3; self.areas.push(n); self.papers.push(std::ui::edit::paper()); }
+        if kind == IMAGE { self.has_images = true; }
         self.changed.push(n);
         self.relinked.push(n);
         let before = if parent < 0 { self.tail[self.made] } else { self.last[parent] };
@@ -536,6 +560,8 @@ impl<M> Frame<M> {
                 self.rolls.remove(self.rolls.index_of(n));
                 self.total[n] = 0;
             }
+            // Bytes do not wait for the next one from here.
+            if self.kind[n] == IMAGE && self.drawing[n] != 0 { self.drawing[n] = 0; self.text[n] = str_from(""); }
             if self.kind[n] == HOLE { self.clear(self.hole_slot[n]); }
             if self.kind[n] == LIST { self.drop_list(self.hole_slot[n]); }
         }
@@ -776,6 +802,17 @@ impl<M> Frame<M> {
 
     fn set_label(&mut self, n: i64, text: str) {
         if self.label[n] != text { self.label[n] = str_from(text); self.changed.push(n); }
+    }
+
+    fn set_icon(&mut self, n: i64, icon: i64) { if self.drawing[n] != icon { self.drawing[n] = icon; self.changed.push(n); } }
+
+    /// The path or the `Picture` of an image. Bytes are compared by their number only.
+    fn set_src<T: std::ui::pictures::Source>(&mut self, n: i64, source: Lent<T>) {
+        let id = source.number();
+        if self.drawing[n] == id && (id != 0 || source.is_path(self.text[n])) { return; }
+        self.drawing[n] = id;
+        self.text[n] = source.content();
+        self.changed.push(n);
     }
 
     fn set_placeholder(&mut self, n: i64, text: str) {
@@ -1060,12 +1097,17 @@ impl<M> Frame<M> {
         self.look_of[n] = look;
         self.shown[n] = look;
 
-        let has_font = kind == TEXT || is_typed_in(kind);
-        let key = (kind * 2 + (if has_class { 1 } else { 0 }), self.gap[n], self.padding[n], self.columns[n], rows[0], rows[3], rows[6], own, if has_font { font } else { 0 });
+        let has_font = kind == TEXT || is_typed_in(kind) || kind == ICON;
+        let key = (kind * 2 + (if has_class { 1 } else { 0 }), self.gap[n], self.padding[n], if kind == IMAGE { self.natural[n][0] * 2 * MOST_WIDE + self.natural[n][1] } else { self.columns[n] }, rows[0], rows[3], rows[6], own, if has_font { font } else { 0 });
         let mut s = self.style_ids.get_or(key, -1);
         if s < 0 {
             let h = self.height * std::ui::layout::PIXEL;
             let mut z = start_style(kind, self.columns[n], has_class);
+            if kind == ICON {
+                let em = self.fonts[font].size;
+                z.size = [std::ui::layout::length(em), std::ui::layout::length(em)];
+                z.content = [em, em];
+            }
             let mut there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[0]], width, h, true);
             there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[3]], width, h, there);
             there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[6]], width, h, there);
@@ -1085,6 +1127,7 @@ impl<M> Frame<M> {
             if is_typed_in(kind) { z.content = [10 * z.font_size, z.line_height * (if kind == AREA { self.columns[n] } else { 1 })]; }
             if kind == AREA { z.white_space = std::ui::layout::KEEP_SPACES; }
             if kind == ROLL { z.flow = std::ui::layout::ROWS; }
+            if kind == IMAGE { z.set_picture(self.natural[n]); }
             z.seal();
             s = self.boxes.styles.len();
             self.boxes.styles.push(z);
@@ -1122,6 +1165,29 @@ impl<M> Frame<M> {
             let all = self.inside(n);
             for i in 0..all.len() { if self.font_of[all[i]] >= 0 { self.dress(all[i]); } }
         }
+    }
+
+    /// How large the picture of the image `n` is by itself, in pixels, or 0 if nobody knows.
+    fn set_natural(&mut self, n: i64, wide: i64, high: i64) {
+        let size = if wide <= 0 || high <= 0 { [0, 0] } else { [min(wide, MOST_WIDE), min(high, MOST_WIDE)] };
+        if self.natural[n] != size { self.natural[n] = size; self.changed.push(n); }
+    }
+
+    /// The images whose size somebody has to look up: those that are new or show something else, or
+    /// with `all` each one that is there.
+    fn images(&self, all: bool) -> Vec<i64> {
+        let mut out: Vec<i64> = Vec::new();
+        if !self.has_images { return out; }
+        if all {
+            self.images_in(&self.roots(), &mut out);
+        } else {
+            for n in self.changed { if self.kind[n] == IMAGE { out.push(n); } }
+        }
+        out
+    }
+
+    fn images_in(&self, level: &Vec<i64>, out: &mut Vec<i64>) {
+        for n in level { if self.kind[n] == IMAGE { out.push(n); } else if self.first[n] >= 0 { self.images_in(&self.inside(n), out); } }
     }
 
     /// The computed properties of `n` as rows, for layout (0), texts (1) or drawing (2).
@@ -1313,6 +1379,9 @@ fn is_control(kind: i64) -> bool { kind == BUTTON || kind == CHECKBOX || is_type
 
 fn is_typed_in(kind: i64) -> bool { kind == INPUT || kind == AREA }
 
+/// No picture counts as wider or higher than this, in pixels.
+const MOST_WIDE: i64 = 1000000;
+
 /// How an element is laid out that says nothing itself. With classes it starts bare.
 fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Style {
     let px = |x: i64| -> std::ui::layout::Size { std::ui::layout::length(x * std::ui::layout::PIXEL) };
@@ -1356,6 +1425,7 @@ fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Sty
             s.align_items = std::ui::layout::CENTER;
             s.justify_content = std::ui::layout::CENTER;
         }
+        12 => { s.shrink = 0; }
         _ => {}
     }
     s

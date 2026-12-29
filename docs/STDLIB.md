@@ -508,6 +508,8 @@ text "saved 1 times"
 | `input` | | `value`, `placeholder`, `disabled`, `on_input`, `on_submit`; needs a `label` |
 | `textarea` | | the same for several lines, and `rows`, how many of them it is high. `on_submit` is for Command and Enter |
 | `checkbox` | | `checked`, `disabled`, `on_change`; needs a `label` |
+| `icon` | its name | as large as the letters around it, and in their color, [see below](#icons-and-images) |
+| `image` | a path or a `&Picture` | needs a `label`, which is `""` for one that only decorates |
 
 All have [`class`, `style` and the properties of CSS](SPEC.md#classes-and-properties-of-css), such as `width` and `background`. All have `label`, which is what a screen reader says and what tests find them by, and `hidden`. All but `text` are also
 useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` for keys that it does not take. A `Key` has a
@@ -544,6 +546,48 @@ fn view(names: &Vec<String>) -> Ui<i64> {
 
 fn main() {}
 ```
+
+### Icons and images
+
+```krait
+mod std;
+use std::ui::{Picture, Ui};
+
+struct Model { photo: Picture, is_open: bool }
+
+fn view(m: &Model) -> Ui<i64> {
+    ui {
+        row(gap = 8, font_size = 20) {
+            icon("folder")
+            icon(if m.is_open { "chevron-up" } else { "chevron-down" }, label = "State", width = 16, height = 16, color = "gray")
+            button(label = "Delete", on_click = 1) { icon("trash") }
+        }
+        image("photos/tea.png", label = "A cup of tea", width = 160, border_radius = 8)
+        image(&m.photo, label = "", width = 64, height = 64, object_fit = "cover")
+    }
+}
+
+fn main() {
+    let bytes = str_from("...");            // or `file_read(path)`, or what a server sent
+    let m = Model { photo: std::ui::picture(bytes), is_open: false };
+    let w = std::ui::test::open(m, |m: &mut Model, message: i64| {}, view);
+}
+```
+
+- **An icon** without a `label` is not there for a screen reader, so a button with nothing else in it needs one. It is as wide and high as the font is, unless
+  something says another size, and does not get smaller for want of room.
+- These are in the compiler: `alert-circle`, `alert-triangle`, `arrow-down`, `arrow-left`, `arrow-right`, `arrow-up`, `bell`, `calendar`, `check`,
+  `check-circle`, `chevron-down`, `chevron-left`, `chevron-right`, `chevron-up`, `clock`, `copy`, `download`, `edit`, `external-link`, `eye`, `eye-off`,
+  `file`, `filter`, `folder`, `heart`, `home`, `image`, `info`, `lock`, `mail`, `menu`, `minus`, `moon`, `more-horizontal`, `more-vertical`, `pause`,
+  `pencil`, `play`, `plus`, `refresh`, `search`, `settings`, `star`, `sun`, `trash`, `unlock`, `upload`, `user`, `users`, `x` and `x-circle`.
+- Others come from [a folder with SVG files](PACKAGES.md#what-kraittoml-can-say). A shape has the color of the text when it says `currentColor` or nothing. Other
+  colors stay. Paths and all basic shapes work, with groups, `transform`, lines and `opacity`. Gradients, texts, `use`, masks, filters, dashes and CSS are errors.
+- **An image** is as large as its picture has pixels. With one of `width` and `height`, or limits such as `max_width = "100%"`, it keeps its shape. `object_fit` and
+  `object_position` say what becomes of a picture that has another shape than its element. A photo is turned as its camera was.
+- In a window a file is read in the background, and until then the image has the size that its properties give it, or none. One that cannot be read shows nothing, and is
+  named once on stderr. When the file changes while it is shown, the new one is shown. All formats of the system work. A GIF does not move.
+- `std::ui::picture(bytes: String) -> Picture` is for one that is no file. Make it once and keep it in the model, since it goes through all the bytes.
+- Tests know the size of a PNG, JPEG, GIF or WebP. For others, and for a file that is not there, it is 0.
 
 `std::ui::run(title, model, update, view)` shows the window until the user closes it, and then returns. It works in native code on
 macOS. Screen readers such as VoiceOver find and use what is in it. [What is missing there](UI_DESIGN.md#the-window-on-macos) is in the design. An example is in [examples/ui/tasks](../examples/ui/tasks/src/main.kr).

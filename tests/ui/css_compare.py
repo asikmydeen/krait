@@ -7,7 +7,10 @@ font is high. Then each edge of each box has to be at the same place in the box 
 for `--allowed` units of 1/64 of a pixel, and one more for each box before it. A tree that differs is made smaller as long as it
 differs.
 
-usage: python3 tests/ui/css_compare.py [--runs N] [--seed S] [--allowed N] [--krait FILE]
+With `--pictures` some boxes are pictures, which have a size and a shape of their own. In the browser
+each is a `<canvas>`. One that nobody aligns is not stretched here, so the browser is told that.
+
+usage: python3 tests/ui/css_compare.py [--runs N] [--seed S] [--allowed N] [--pictures] [--krait FILE]
        [--browser FILE] [--save]
 """
 
@@ -46,9 +49,10 @@ SPACES = ["normal", "nowrap", "pre-wrap"]
 
 class Box:
     in_stack = False
+    is_loose = False
 
-    def __init__(self, props, children, text=None):
-        self.props, self.children, self.text = props, children, text
+    def __init__(self, props, children, text=None, picture=None):
+        self.props, self.children, self.text, self.picture = props, children, text, picture
 
     def all(self):
         yield self
@@ -78,6 +82,10 @@ class Box:
         if self.props.get("flow") == "stack":
             for c in self.children:
                 c.in_stack = True
+        for c in self.children:
+            c.is_loose = self.props.get("flow") in ("row", "column") and "items" not in self.props and not {"self", "absolute"} & set(c.props)
+        if self.picture:
+            return '<canvas width=%d height=%d style="%s%s%s"></canvas>' % (*self.picture, self.css(), ";grid-area:1/1" if self.in_stack and "absolute" not in self.props else "", ";align-self:flex-start" if self.is_loose else "")
         inside = html.escape(self.text) if self.text is not None else "".join(c.html() for c in self.children)
         return '<div%s style="%s">%s</div>' % (" class=t" if self.text is not None else "", self.css() + (";grid-area:1/1" if self.in_stack and "absolute" not in self.props else ""), inside)
 
@@ -111,6 +119,8 @@ class Box:
             elif k == "order":
                 px = v
             line += " %s %d %d %d" % (k, kind, px, part)
+        if self.picture:
+            line += " picture 0 %d %d" % self.picture
         if self.text is not None:
             line += " text " + self.text
         out.append(line)
@@ -157,6 +167,54 @@ def some_length(r, most=120, parts=0.2):
     return "%dpx" % r.randrange(most)
 
 
+def picture(r, known, around):
+    """A picture with random properties. Percentages of a height are left out: where that depends on the
+    picture, browsers lay out some things twice. So is a `flex-basis` next to a size."""
+    p = {}
+    has = lambda chance: r.random() < chance
+    if around == "grid" and has(0.25):
+        p["col"] = (r.choice([0, 0, 1, 2]), r.randrange(1, 3))
+    if around in ("grid", "stack") and has(0.2):
+        p["justifyself"] = r.choice(["flex-start", "center", "flex-end", "stretch"])
+    if has(0.2):
+        p["grow"] = r.choice([0.5, 1, 1, 2])
+    if has(0.3):
+        p["shrink"] = r.choice([0, 0, 1, 2])
+    if has(0.1):
+        p["basis"] = "0px" if has(0.4) else some_length(r)
+    if has(0.3):
+        p["self"] = r.choice(["flex-start", "center", "flex-end", "stretch"])
+    if has(0.12):
+        p["absolute"] = 1
+        p.pop("col", None)
+        for k in ("left", "top", "right", "bottom"):
+            if has(0.4):
+                p[k] = some_length(r, 40)
+    for k in ("w", "h"):
+        if has(0.35):
+            p[k] = some_length(r, 200, 0.3 if k == "w" else 0)
+    for k in ("minw", "minh", "maxw", "maxh"):
+        if has(0.15):
+            p[k] = "100%" if k == "maxw" and has(0.5) else some_length(r, 150, 0.2 if k.endswith("w") else 0)
+    if "w" in p or "h" in p:
+        p.pop("basis", None)
+    if has(0.1):
+        p["ratio"] = r.choice(["1/1", "16/9", "1/2"])
+    for k in ("ml", "mt", "mr", "mb"):
+        if has(0.08):
+            p[k] = "auto" if has(0.4) else "%dpx" % r.randrange(-10, 20)
+    for k in ("pl", "pt", "pr", "pb"):
+        if has(0.1):
+            p[k] = "%dpx" % r.randrange(1, 20)
+    if has(0.1):
+        for k in ("bl", "bt", "br", "bb"):
+            p[k] = "%dpx" % r.randrange(1, 4)
+    return Box(p, [], None, r.choice([(16, 16), (60, 40), (40, 60), (300, 150), (1200, 800), (97, 331)]))
+
+
+HAS_PICTURES = False
+
+
 def make(r, depth, top=False, known=True, around="row"):
     """A random box. `known` says whether the width of the one around it is not up to what is in it.
     What browsers do else with percentages in margins is a matter of the order in which they look,
@@ -167,6 +225,8 @@ def make(r, depth, top=False, known=True, around="row"):
     text = None
     children = []
     has = lambda chance: r.random() < chance
+    if HAS_PICTURES and not top and has(0.4):
+        return picture(r, known, around)
     if depth == 0 or not top and has(0.35):
         if has(0.75):
             words = ["".join(r.choice(["a", "b", "\u4f60", "e\u0301"] if has(0.1) else "abc") for _ in range(r.choice([1, 2, 3, 5, 9, 14]))) for _ in range(r.randrange(0 if has(0.1) else 1, 8))]
@@ -273,12 +333,13 @@ PAGE = """<!doctype html><meta charset=utf-8><style>
 @font-face{font-family:T;src:url(data:font/ttf;base64,%s)}
 body{margin:0}
 section{position:absolute;left:0;top:0;font:16px/24px T}
-div{position:relative;display:flex;box-sizing:border-box;border:0 solid;overflow-wrap:break-word;min-width:auto;flex-shrink:1}
+div,canvas{position:relative;display:flex;box-sizing:border-box;border:0 solid;overflow-wrap:break-word;min-width:auto;flex-shrink:1}
 div.t{display:block}
+canvas{display:block}
 </style><body><script>
 const trees=%s
 document.fonts.load("16px T").then(()=>{document.body.innerHTML=trees
-const all=[...document.querySelectorAll("section")].map(s=>[...s.querySelectorAll("div")].map(d=>{
+const all=[...document.querySelectorAll("section")].map(s=>[...s.querySelectorAll("div,canvas")].map(d=>{
 const r=d.getBoundingClientRect(),p=(d.parentElement.tagName=="DIV"?d.parentElement:s).getBoundingClientRect()
 return [r.x-p.x,r.y-p.y,r.width,r.height].map(v=>Math.round(v*64))}))
 document.body.textContent="PLACES"+JSON.stringify(all)+"END"})</script>"""
@@ -390,10 +451,13 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--allowed", type=int, default=4)
     p.add_argument("--save", action="store_true", help="keep the trees that are right as trees.txt and trees.out, for tests/run.sh")
+    p.add_argument("--pictures", action="store_true")
     p.add_argument("--show", type=int, default=5)
     p.add_argument("--krait", default=os.path.join(ROOT, "target", "release", "krait"))
     p.add_argument("--browser", default=next((shutil.which(b) for b in BROWSERS if shutil.which(b)), None))
     args = p.parse_args()
+    global HAS_PICTURES
+    HAS_PICTURES = args.pictures
     if not args.browser:
         sys.exit("no Chrome or Chromium; name one with --browser")
     with tempfile.TemporaryDirectory() as tmp:
@@ -417,7 +481,7 @@ def main():
             t, (i, ours, theirs) = shrink(t, size, args, tmp)
             print("FAIL seed %d, window %d x %d, box %d is at %s and should be at %s (x, y, w, h)" % (s, *size, i, [v / 64 for v in ours[i]], [v / 64 for v in theirs[i]]))
             for n, b in enumerate(t.all()):
-                print("  %d <%d inside> %s %s" % (n, len(b.children), b.css(), "" if b.text is None else repr(b.text)))
+                print("  %d <%d inside> %s %s" % (n, len(b.children), b.css(), "picture %d x %d" % b.picture if b.picture else "" if b.text is None else repr(b.text)))
         print("%d of %d trees are as in %s" % (args.runs - len(bad), args.runs, os.path.basename(args.browser)))
         # Where rules leave something open or a browser has its own ways, a few in 10,000 differ.
         return 1 if len(bad) * 1000 > args.runs else 0

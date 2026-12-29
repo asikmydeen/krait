@@ -168,6 +168,8 @@ fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
 | `input` | | `label`, `value`, `placeholder`, `disabled`, `on_input`, `on_submit` |
 | `textarea` | | the same, and `rows` |
 | `checkbox` | | `label`, `checked`, `disabled`, `on_change` |
+| `icon` | its name | |
+| `image` | a path or a picture | `label` |
 | `scroll` | | `horizontal` |
 | `list` | | `row_height`; its block is one `for`, of which only the visible rows exist |
 
@@ -367,6 +369,8 @@ the same row. Of 30,000 trees 29,979 are the same (Chrome 159, seeds 1, 100000 a
 
 What still differs, or is not compared:
 
+- **Pictures**: of 2,000 trees with some in them (`css_compare.py --pictures`), 1,966 are the same. The others need a second pass, such as a column that is as wide as a picture whose height comes
+  from the row it is in. One that nobody aligns is not stretched in a `row` or `column`: in CSS that is so in a grid and in a block, but not in a flex container. Percentages of a height are not compared.
 - **`aspect-ratio`** is compared for empty boxes with one size only, as for pictures. Around text, Chrome gives different heights for a
   text and for a box with that text.
 - **Columns side by side** (`column` with `wrap`) need a width. Finding it would need their height first.
@@ -457,7 +461,7 @@ A row is three: what layout needs, what texts inherit, and what is only drawn. S
 | Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |
 | Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative` and `absolute`, `inset`, `z-index` (among the elements in one), `overflow` | `float`, `inline-*`, `table`, `sticky`, `fixed` |
 | Text | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration-line`, `text-overflow`, `white-space` (`normal`, `nowrap`, `pre-wrap`), `line-clamp` | `columns`, `writing-mode` |
-| Drawing | `background-color`, `linear-gradient`, `radial-gradient`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `pointer-events` (`auto`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | images, `conic-gradient`, `url()` in a filter, `clip-path`, `mask` |
+| Drawing | `background-color`, `linear-gradient`, `radial-gradient`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `object-fit`, `object-position`, `pointer-events` (`auto`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | images in the background, `conic-gradient`, `url()` in a filter, `clip-path`, `mask` |
 | Transforms | `translate`, `rotate`, `scale`, `transform`, `transform-origin`, `transform-style`, `perspective`, `perspective-origin`, `backface-visibility` | `matrix()`, `matrix3d()`, turns around an axis that is not x, y or z, a third length of `transform-origin` |
 | Time | `transition` and `animation` with all their parts, `@keyframes`, `cubic-bezier()`, `steps()`, `linear()` | in `@keyframes`: what is for layout, a text but its `color`, custom properties; `@keyframes` in an `@media`; `animation-composition`, timelines |
 
@@ -553,6 +557,10 @@ keeps it in its cache. Nothing of a browser is in there.
 - **A `dialog`** is laid out and drawn as if it were the last thing in the window, but stays where the view has it: it inherits from there, and keys go from it to
   what is around it. While one is open, the pointer, the Tab key and screen readers find nothing else.
 - **Glass behind the window** is a view of the system (`NSVisualEffectView`, or `NSGlassEffectView` from macOS 26 on) under ours, which is clear where nothing is drawn.
+- **Icons** are numbers in the program, which the compiler makes of SVG (`src/ui/svg.rs`): lines, curves, and what they are drawn with. Core Graphics draws each once for
+  every size, and it is copied like a letter then. One of more than 512 pixels has a texture of its own.
+- **Images** are read and decoded by ImageIO on other threads, first how large they are, and then as large as they are shown, in steps of 2, so a photo of 24 million pixels that is
+  shown small takes little memory. When the textures have more than 128 MB together, those go that were not shown for the longest time. For each image a frame has one more draw call.
 - **Without events nothing runs.** Everything that came is handled before the next frame.
 - **Tasks go on** while the window waits, and get a turn after each frame. For the scheduler of `runtime/task.c` the window is one more
   thing that a task waits for: AppKit calls it from the other thread as an errand does. What a task found out is a message in the `Inbox`.
@@ -682,7 +690,7 @@ over 33,002 nodes, 3,000 rows as in the table at the top, takes 105 µs on the s
 
 ## Not in steps 1 and 2
 
-- Several windows, menus, dragging, images, icons, text with several styles, right-to-left text.
+- Several windows, menus, dragging, text with several styles, right-to-left text.
 - State that belongs to a component, such as whether a menu is open. Until step 4 it is in the model.
 - Rows of different heights in a `list`.
 - Themes that a user chooses while the program runs, other than light and dark.

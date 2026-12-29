@@ -18,7 +18,9 @@
 //! it is like this.
 
 mod css;
+mod icons;
 mod style;
+mod svg;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -28,6 +30,8 @@ use crate::ast::*;
 const UI: &str = "std::ui::Ui";
 const FRAME: &str = "std::ui::Frame";
 const MAYBE: &str = "std::result::Maybe";
+/// What the source of an `image` can be: a path or a `Picture`.
+const SOURCE: &str = "std::ui::pictures::Source";
 
 struct Element {
     name: &'static str,
@@ -54,6 +58,8 @@ const ELEMENTS: &[Element] = &[
     Element { name: "input", kind: "INPUT", first: None, properties: &["value", "placeholder", "disabled"], events: &[("on_input", "INPUT_TEXT"), ("on_submit", "SUBMIT")], has_children: false },
     Element { name: "textarea", kind: "AREA", first: None, properties: &["value", "placeholder", "disabled", "rows"], events: &[("on_input", "INPUT_TEXT"), ("on_submit", "SUBMIT")], has_children: false },
     Element { name: "checkbox", kind: "CHECKBOX", first: None, properties: &["checked", "disabled"], events: &[("on_change", "CHANGE")], has_children: false },
+    Element { name: "icon", kind: "ICON", first: Some("name"), properties: &["name"], events: &[], has_children: false },
+    Element { name: "image", kind: "IMAGE", first: Some("src"), properties: &["src"], events: &[], has_children: false },
 ];
 const NESTED: &str = "a `ui { }` cannot stand in another one; its elements can, without the `ui { }` around them";
 /// Properties of every element.
@@ -133,6 +139,7 @@ struct Lower {
     loops: usize,
     said: Said,
     looks: Looks,
+    icons: Icons,
 }
 
 /// What the program says for what it became, for the messages of the checker.
@@ -144,6 +151,10 @@ pub struct Said {
     pub arguments: Vec<Span>,
     /// `m.tasks[__i1]`, and the `t` of `for t in m.tasks`.
     pub elements: Vec<(String, String)>,
+    /// Where the sources of images are that are no plain texts.
+    sources: Vec<Span>,
+    /// The files with the icons that the program uses.
+    pub icons: Vec<PathBuf>,
 }
 
 /// Where something is wrong.
@@ -243,6 +254,81 @@ impl Looks {
     }
 }
 
+/// The icons that a program uses, each once.
+struct Icons {
+    /// By package: the folder with its files and the line in `krait.toml`, and that file.
+    packages: Vec<(Option<(PathBuf, usize)>, String)>,
+    of_file: BTreeMap<u32, usize>,
+    /// The names of the files in each folder, without `.svg`.
+    folders: HashMap<usize, Vec<String>>,
+    known: HashMap<(usize, String), i64>,
+    names: Vec<String>,
+    shapes: Vec<Vec<i64>>,
+    files: Vec<PathBuf>,
+}
+
+impl Icons {
+    /// The names in the folder of `package`, if it has one.
+    fn folder(&mut self, package: usize) -> Result<&[String], Problem> {
+        if !self.folders.contains_key(&package) {
+            // Whatever is wrong with it is said once.
+            self.folders.insert(package, Vec::new());
+            if let Some((Some((dir, line)), manifest)) = self.packages.get(package) {
+                let all = std::fs::read_dir(dir).map_err(|e| {
+                    let msg = if e.kind() == std::io::ErrorKind::NotFound { format!("there is no folder {}", dir.display()) } else { format!("cannot read the folder {}: {}", dir.display(), e) };
+                    Problem { at: At::File(manifest.clone(), *line), msg, is_style: false }
+                })?;
+                let mut names: Vec<String> = all.flatten().filter_map(|f| Some(f.file_name().to_str()?.strip_suffix(".svg")?.to_string())).collect();
+                names.sort();
+                self.folders.insert(package, names);
+            }
+        }
+        Ok(&self.folders[&package])
+    }
+
+    /// The number of the icon with this name, for the program at `span`.
+    fn find(&mut self, name: &str, span: Span) -> Result<i64, Problem> {
+        let package = self.of_file.get(&span.file).copied().unwrap_or(0);
+        if let Some(id) = self.known.get(&(package, name.to_string())) {
+            return Ok(*id);
+        }
+        let at = |msg: String| Problem { at: At::Program(span), msg, is_style: false };
+        let is_name = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.')) && !name.starts_with('.');
+        let folder = self.packages.get(package).and_then(|p| p.0.clone()).map(|f| f.0);
+        // Asked for by its exact name, also where a file is found by `Trash.svg` and `trash.svg` alike.
+        let is_own = self.folder(package)?.iter().any(|n| n == name);
+        let mut shape = None;
+        if let Some(path) = folder.as_ref().filter(|_| is_name).map(|f| f.join(format!("{}.svg", name))) {
+            // One that is not there yet would come before the one of the compiler.
+            crate::loader::seen::note(&path);
+            if is_own {
+                let text = crate::watch::read_to_string(&path).map_err(|e| at(format!("cannot read {}: {}", path.display(), e)))?;
+                shape = Some(svg::read(&text).map_err(|w| at(format!("the icon `{}` cannot be used: {} ({}:{})", name, w.msg, path.display(), w.line)))?);
+                self.files.push(path);
+            }
+        }
+        let Some(shape) = shape.or_else(|| svg::built_in(name)) else {
+            let own = self.folders[&package].iter().map(String::as_str);
+            let near: Vec<String> = crate::suggest::closest(name, own.chain(icons::ICONS.iter().map(|i| i.0))).into_iter().take(3).map(|n| format!("`{}`", n)).collect();
+            let or = match &folder {
+                _ if !is_name => "a name has letters, digits, `-`, `_` and `.` in it".to_string(),
+                _ if !near.is_empty() => format!("did you mean {}?", near.join(" or ")),
+                Some(f) => format!("put `{}.svg` into {}", name, f.display()),
+                None => "name a folder with SVG files in `krait.toml`: `[ui]`, `icons = \"src/icons\"`".to_string(),
+            };
+            return Err(at(format!("there is no icon `{}`; {}", name, or)));
+        };
+        // Those of two packages can have one name, and not be the same.
+        let id = (0..self.names.len()).find(|i| self.names[*i] == name && self.shapes[*i] == shape).unwrap_or_else(|| {
+            self.names.push(name.to_string());
+            self.shapes.push(shape);
+            self.names.len() - 1
+        }) as i64;
+        self.known.insert((package, name.to_string()), id);
+        Ok(id)
+    }
+}
+
 /// Where a class is in the CSS of the package of a source file, and what it does.
 pub struct Found {
     pub file: String,
@@ -294,12 +380,21 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
         known: HashMap::new(),
         table: style::Table::new(),
     };
+    let icons = Icons {
+        packages: graph.packages.iter().map(|p| (p.icons.clone(), p.dir.join("krait.toml").display().to_string())).collect(),
+        of_file: program.file_packages.clone(),
+        folders: HashMap::new(),
+        known: HashMap::new(),
+        names: Vec::new(),
+        shapes: Vec::new(),
+        files: Vec::new(),
+    };
     let functions = program.items.iter().filter_map(|i| if let Item::Fn(f) = i { Some(f.name.clone()) } else { None }).collect();
     let types = program.items.iter().filter_map(|i| match i {
         Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. }) => Some(name.clone()),
         _ => None,
     });
-    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks };
+    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, said: Said::default(), looks, icons };
     for item in &program.items {
         match item {
             Item::Fn(f) if message_of(&f.ret).is_some() => {
@@ -340,15 +435,20 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
     if !l.errors.is_empty() {
         return Err(l.errors);
     }
-    let table = l.looks.table.text();
+    let mut texts = [
+        ("std::ui::style::table_text", l.looks.table.text()),
+        ("std::ui::pictures::icon_names", l.icons.names.join(" ")),
+        ("std::ui::pictures::icon_shapes", svg::text(&l.icons.shapes)),
+    ];
     for item in &mut program.items {
         if let Item::Fn(f) = item {
-            if f.name == "std::ui::style::table_text" {
+            if let Some((_, text)) = texts.iter_mut().find(|t| t.0 == f.name) {
                 let span = f.span;
-                f.body = block(vec![Stmt { kind: StmtKind::Return(Some(at(ExprKind::Str(table.clone()), span))), span }], span);
+                f.body = block(vec![Stmt { kind: StmtKind::Return(Some(at(ExprKind::Str(std::mem::take(text)), span))), span }], span);
             }
         }
     }
+    l.said.icons = l.icons.files;
     // What is in an element is longer, and comes first.
     l.said.elements.sort_by_key(|(long, _)| std::cmp::Reverse(long.len()));
     Ok(l.said)
@@ -357,6 +457,16 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
 /// `f` without its body.
 fn signature(f: &FnDecl) -> FnDecl {
     FnDecl { body: Block { stmts: Vec::new(), span: f.span }, requires: Vec::new(), ensures: Vec::new(), decreases: Vec::new(), ..f.clone() }
+}
+
+/// What an error in `std` says about the source of an `image`, and where that is.
+pub fn of_source(msg: &str, said: &Said) -> Option<(Span, String)> {
+    let (ty, _) = msg.strip_prefix('`')?.split_once(&format!("` does not implement trait `{}`", SOURCE))?;
+    let msg = format!("an `image` takes a path, which is a text, or a `std::ui::Picture`, not `{}`", ty);
+    // The checker does not say for which one, so it may be another.
+    let lines: Vec<String> = said.sources.iter().map(|s| s.line.to_string()).collect();
+    let msg = if lines.len() == 1 { msg } else { format!("{}; it is one of those in the lines {}", msg, lines.join(", ")) };
+    Some((*said.sources.first()?, msg))
 }
 
 /// A message of the checker in the words of the program: with the elements it has, not the
@@ -519,7 +629,12 @@ fn named(e: Expr) -> (Option<String>, Expr) {
     }
 }
 
-/// Whether somebody can see or hear what is in these elements.
+/// Whether an `icon` or `image` says what it shows.
+fn is_named(args: &[Expr]) -> bool {
+    args.iter().any(|a| matches!(&a.kind, ExprKind::StructLit(n, _, fields) if n == NAMED && fields.len() == 1 && fields[0].0 == "label" && !matches!(&fields[0].1.kind, ExprKind::Str(s) if s.trim().is_empty())))
+}
+
+/// Whether a screen reader has something to say for what is in these elements.
 fn has_text(b: &Block) -> bool {
     b.stmts.iter().any(|s| match &s.kind {
         StmtKind::If { then_block, else_block, .. } => has_text(then_block) || else_block.as_ref().is_some_and(has_text),
@@ -528,7 +643,7 @@ fn has_text(b: &Block) -> bool {
         StmtKind::Expr(Expr { kind: ExprKind::Call(name, args), .. }) => match element(name) {
             Some(e) if e.has_children => args.iter().any(|a| matches!(&a.kind, ExprKind::Ui(ui) if matches!(&**ui, Ui::Nodes(b) if has_text(b)))),
             // A component says what it has.
-            Some(e) => e.name == "text",
+            Some(e) => e.name == "text" || matches!(e.name, "icon" | "image") && is_named(args),
             None => true,
         },
         StmtKind::Expr(_) => true,
@@ -1017,6 +1132,19 @@ impl Lower {
                 let asked = ask("asks", vec![node, var(&format!("std::ui::{}", event), here)], here);
                 let then_block = block(vec![run(ask("answers", vec![message], here))], here);
                 out.push(Stmt { kind: StmtKind::If { cond: asked, then_block, else_block: None }, span: here });
+            } else if el.name == "icon" && property == "name" {
+                self.leaves(&mut value, &mut |l, text, span| l.icons.find(text, span), "`icon` takes its name as a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `icon(if m.done { \"check\" } else { \"x\" })`");
+                self.set("set_icon", own, value, here, site, out, place);
+            } else if el.name == "image" && property == "src" {
+                // It is only looked at, whether it is a text or a picture.
+                if !matches!(value.kind, ExprKind::Str(_)) {
+                    self.said.sources.push(value.span);
+                }
+                self.said.properties.push((value.span, property.clone()));
+                if is_place(&value) {
+                    value = at(ExprKind::Borrow(Box::new(value), false), here);
+                }
+                self.set("set_src", own, value, here, site, out, place);
             } else if property == "class" {
                 self.class_ids(&mut value);
                 self.set("set_class", own, value, here, site, out, place);
@@ -1070,6 +1198,9 @@ impl Lower {
         if needs_name {
             let or = if el.name == "button" { "a `text` in it or " } else { "" };
             self.error(span, format!("`{}` needs {}a `label`, which is what a screen reader says; write `label = \"...\"`", el.name, or));
+        }
+        if el.name == "image" && !is_named {
+            self.error(span, "`image` needs a `label`, which is what a screen reader says; write `label = \"...\"`, or `label = \"\"` for one that says nothing new".to_string());
         }
         if el.name == "list" {
             if !seen.contains("row_height") {

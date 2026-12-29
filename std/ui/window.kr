@@ -69,6 +69,10 @@ extern fn krait_win_place_line() -> i64;
 extern fn krait_win_byte_in(text: str, line: i64, x: i64, room: i64) -> i64;
 extern fn krait_win_leans() -> bool;
 extern fn krait_win_select(text: str, from: i64, to: i64, goes_on: bool, is_mark: bool, x: i64, y: i64, w: i64, line_height: i64, color: i64);
+extern fn krait_win_icons(shapes: str);
+extern fn krait_win_icon(icon: i64, x: i64, y: i64, w: i64, h: i64, color: i64);
+extern fn krait_win_picture_size(source: str, id: i64) -> i64;
+extern fn krait_win_picture(source: str, id: i64, x: i64, y: i64, w: i64, h: i64, left: i64, top: i64, wide: i64, high: i64);
 
 // What `krait_win_next` gives.
 const MOVE: i64 = 1;
@@ -85,6 +89,7 @@ const LEAVE: i64 = 11;
 const FOCUS: i64 = 13;
 const READ: i64 = 14;
 const DO: i64 = 15;
+const PICTURE: i64 = 16;
 const BLINK: i64 = 17;
 const TICK: i64 = 18;
 const ANSWER: i64 = 20;
@@ -162,6 +167,7 @@ fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, 
     a.frame.is_timed = true;
     a.frame.now = krait_win_now();
     a.frame.then = a.frame.now;
+    krait_win_icons(std::ui::pictures::icon_shapes());
     a.frame.set_settings(system());
     a.bring();
     a.draw();
@@ -229,6 +235,7 @@ impl<S, M> App<S, M> {
     }
 
     fn arrange(&mut self) {
+        self.look_at_pictures(false);
         self.frame.arrange(krait_win_width(), krait_win_height());
         self.frame.changed.clear();
     }
@@ -319,6 +326,7 @@ impl<S, M> App<S, M> {
             14 => { self.hand_out(); }
             15 => { self.obey(krait_win_event_key(), krait_win_event_mods(), krait_win_event_clicks()); }
             11 => { self.x = -1; self.y = -1; self.point(); }
+            16 => { self.look_at_pictures(true); self.is_dirty = true; }
             _ => { self.is_dirty = true; }
         }
         self.settle();
@@ -1068,6 +1076,7 @@ impl<S, M> App<S, M> {
         let kind = self.frame.kind[n];
         if kind == std::ui::TEXT { self.paint_text(n, x, y, w, self.frame.looks[l].has_ellipsis, tint); }
         if kind == std::ui::INPUT { self.paint_input(n, x, y, tint); }
+        if kind == std::ui::ICON || kind == std::ui::IMAGE { self.paint_picture(n, x, y, w, h, tint); }
         if kind == std::ui::CHECKBOX && self.frame.is_checked[n] {
             krait_win_font(h * 3 / 4, 800, 0, 0, 0, 1);
             krait_win_text("✓", x, y, w, h, if self.frame.looks[l].background % 256 > 127 { 0xffffffff } else { self.color_of(n, tint) }, 2, 0, 0, false);
@@ -1162,6 +1171,38 @@ impl<S, M> App<S, M> {
             paint_caret(x + min(left, w), start + row * high, high, color);
         }
         krait_win_unclip();
+    }
+
+    /// An icon or an image, within its padding.
+    fn paint_picture(&self, n: i64, x: i64, y: i64, w: i64, h: i64, tint: (i64, i64)) {
+        let b = n + 1;
+        let whole = self.whole(n);
+        let (before, above) = (self.frame.boxes.edge(b, 0, whole), self.frame.boxes.edge(b, 1, whole));
+        let wide = max(w - self.frame.boxes.edges(b, 0, whole), 0);
+        let high = max(h - self.frame.boxes.edges(b, 1, whole), 0);
+        if self.frame.kind[n] == std::ui::ICON {
+            krait_win_icon(self.frame.drawing[n], x + before, y + above, wide, high, self.color_of(n, tint));
+            return;
+        }
+        let l = self.frame.shown[n];
+        let own = self.frame.natural[n];
+        let at = std::ui::pictures::fitted(self.frame.looks[l].fit, &self.frame.looks[l].fit_at, [wide, high], [own[0] * PIXEL, own[1] * PIXEL]);
+        let after = w - wide - before;
+        set_corners(&self.frame.looks[l], w, before, after, after, before);
+        krait_win_picture(self.frame.text[n], self.frame.drawing[n], x + before, y + above, wide, high, x + before + at[0], y + above + at[1], at[2], at[3]);
+    }
+
+    /// Asks how large the pictures are that are new, or all of them. The system knows it once it has
+    /// read what they begin with, and then sends an event.
+    fn look_at_pictures(&mut self, all: bool) {
+        for n in self.frame.images(all) {
+            let mut size = if self.frame.drawing[n] == 0 { (0, 0) } else { std::ui::pictures::size_of(self.frame.text[n]) };
+            if size.0 == 0 {
+                let both = krait_win_picture_size(self.frame.text[n], self.frame.drawing[n]);
+                size = (both / 4294967296, both % 4294967296);
+            }
+            self.frame.set_natural(n, size.0, size.1);
+        }
     }
 
     /// How far it is scrolled, if there is more than can be seen.

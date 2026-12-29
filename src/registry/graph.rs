@@ -23,6 +23,8 @@ pub struct Package {
     pub styles: Vec<(PathBuf, usize)>,
     /// Whether the first of them is what `krait ui css` writes.
     pub has_tailwind: bool,
+    /// The folder with its icons, and the line that names it.
+    pub icons: Option<(PathBuf, usize)>,
 }
 
 /// The first is the project itself. Without a `krait.toml` it is the only one.
@@ -63,7 +65,7 @@ pub fn seal(installed: &Path) -> PathBuf {
 /// The packages that the program in `file` can use.
 pub fn of(file: &Path) -> Result<Graph, Problem> {
     let Some(path) = manifest::find(file) else {
-        return Ok(Graph { packages: vec![Package { name: String::new(), dir: PathBuf::new(), deps: Vec::new(), links: Vec::new(), effects: None, requires: Vec::new(), exports: None, styles: Vec::new(), has_tailwind: false }] });
+        return Ok(Graph { packages: vec![Package { name: String::new(), dir: PathBuf::new(), deps: Vec::new(), links: Vec::new(), effects: None, requires: Vec::new(), exports: None, styles: Vec::new(), has_tailwind: false, icons: None }] });
     };
     let dir = path.parent().unwrap_or(Path::new("."));
     let project = project(dir).to_path_buf();
@@ -112,7 +114,8 @@ impl Walk {
         self.by_dir.insert(package_dir(&m.dir), at);
         self.packages.push(Package { name, dir: m.dir.clone(), deps: Vec::new(), links: m.links.clone(), effects: m.effects.clone(),
             requires: m.requires.clone(), exports: m.exports.clone(),
-            styles: m.styles.iter().map(|(f, line)| (m.dir.join(f), *line)).collect(), has_tailwind: m.tailwind.is_some() });
+            styles: m.styles.iter().map(|(f, line)| (m.dir.join(f), *line)).collect(), has_tailwind: m.tailwind.is_some(),
+            icons: m.icons.as_ref().map(|(f, line)| (m.dir.join(f), *line)) });
         self.manifests.push(m);
         at
     }

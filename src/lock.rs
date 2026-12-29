@@ -140,6 +140,20 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
     for package in &graph.packages {
         files.extend(package.styles.iter().map(|(f, _)| ("styles", "", f.clone())));
     }
+    // So do the icons, of which only those count that the program uses.
+    if graph.packages.iter().any(|p| p.icons.is_some()) {
+        let said = crate::ui::lower(&mut program.clone(), &graph).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|e| match e.at {
+                    crate::ui::At::Program(s) => format!("{}:{}:{}: {}", s.file_name(&root.display().to_string()), s.line, s.col, e.msg),
+                    crate::ui::At::File(file, line) => format!("{file}:{line}: {}", e.msg),
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+        files.extend(said.icons.into_iter().map(|f| ("icons", "", f)));
+    }
     // File id zero denotes the entry. All other ids are allocated by the
     // loader, including for modules containing only further mod declarations.
     for file in std::iter::once(root.clone())

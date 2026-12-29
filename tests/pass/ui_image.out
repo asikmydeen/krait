@@ -1,0 +1,79 @@
+(300, 100) (40, 60) (60, 40) (40, 13)
+(100, 10) (300, 100) (300, 26)
+(0, 0) (0, 0) (0, 0)
+wide 0 [0, 0, 100, 100]
+wide 1 [0, 62, 100, 33]
+wide 2 [-100, -5, 300, 100]
+wide 3 [-100, -5, 300, 100]
+wide 4 [0, 62, 100, 33]
+small 0 [0, 0, 100, 60]
+small 1 [35, -5, 30, 60]
+small 2 [0, -145, 100, 200]
+small 3 [40, 15, 20, 40]
+small 4 [40, 15, 20, 40]
+image "/tmp/krait_ui_image_test/a.png" label="As it is"
+image "/tmp/krait_ui_image_test/a.png" label="Narrow"
+image "/tmp/krait_ui_image_test/a.png" label="Low"
+image "/tmp/krait_ui_image_test/a.png" label="Square"
+column
+  image "/tmp/krait_ui_image_test/a.png" label="No wider"
+  image "/tmp/krait_ui_image_test/a.png" label="Stretched"
+row
+  text "a text"
+  image "/tmp/krait_ui_image_test/a.png" label="Grows"
+image "28 bytes" label="Bytes"
+image "28 bytes" label="In a component"
+image "/tmp/krait_ui_image_test/none.png" label="None"
+image "/" label="A folder"
+image ""
+button
+  image "28 bytes" label="Wider"
+button
+  text "Other"
+button
+  text "Hide"
+image "As it is" 0 0 300 100
+image "Narrow" 0 100 30 10
+image "Low" 0 110 10 10
+image "Square" 0 120 150 150
+column 0 270 150 100
+  image "No wider" 0 270 150 50
+  image "Stretched" 0 320 150 50
+row 0 370 200 100
+  text "a text" 0 370 32 100
+  image "Grows" 32 370 300 100
+image "Bytes" 0 470 40 13
+image "In a component" 0 483 40 13
+image "None" 0 496 20 0
+image "A folder" 0 496 0 0
+image 0 496 0 0
+button 0 496 800 21
+  image "Wider" 380 500 40 13
+button 0 517 800 32
+  text "Other" 380 521 40 24
+button 0 549 800 32
+  text "Hide" 384 553 32 24
+border-radius: 8px; object-fit: cover; object-position: 0% 25%
+250.000000 83.328125
+image "As it is" 0 0 40 60
+image "Narrow" 0 60 30 45
+image "Low" 0 105 10 10
+image "Square" 0 115 250 250
+column 0 365 250 435
+  image "No wider" 0 365 40 60
+  image "Stretched" 0 425 250 375
+row 0 800 200 228
+  text "a text" 0 800 48 228
+  image "Grows" 48 800 152 228
+image "Bytes" 0 1028 9 9
+image "In a component" 0 1037 9 9
+image "None" 0 1046 20 0
+image "A folder" 0 1046 0 0
+image 0 1046 0 0
+button 0 1046 800 17
+  image "Wider" 395.5 1050 9 9
+button 0 1063 800 32
+  text "Other" 380 1067 40 24
+button 0 1095 800 32
+  text "Hide" 384 1099 32 24
+60.000000 40.000000 7

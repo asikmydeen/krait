@@ -121,6 +121,11 @@ struct Style {
     span: [i64; 2],
     /// How large it is without anything in it, such as an input. 0 for others.
     content: [i64; 2],
+    /// Whether it is a picture. That has its own size and shape, whatever is around it, and is as
+    /// small as its style says.
+    is_picture: bool,
+    /// Whether `ratio` is that of the picture, so that it is about what is within the padding.
+    is_ratio_inside: bool,
     font_size: i64,
     line_height: i64,
     /// In 1/4096 of a pixel, since it adds up.
@@ -150,6 +155,16 @@ struct Style {
 }
 
 impl Style {
+    /// A picture of this size in pixels, or 0. What the style says about its shape comes first.
+    fn set_picture(&mut self, size: [i64; 2]) {
+        self.is_picture = true;
+        self.content = [size[0] * PIXEL, size[1] * PIXEL];
+        if self.ratio[1] == 0 && size[0] > 0 && size[1] > 0 {
+            self.ratio = size;
+            self.is_ratio_inside = true;
+        }
+    }
+
     fn seal(&mut self) {
         let mut parts = self.basis.kind == PART;
         for a in 0..2 {
@@ -187,7 +202,7 @@ fn style() -> Style {
         inset_before: [auto(), auto()], inset_after: [auto(), auto()],
         gap: [length(0), length(0)],
         align_items: NORMAL, align_self: NORMAL, align_content: NORMAL, justify_content: NORMAL, justify_items: NORMAL, justify_self: NORMAL,
-        columns: Vec::new(), rows: Vec::new(), more_columns: track(auto()), more_rows: track(auto()), start: [0; 2], span: [1; 2], content: [0; 2],
+        columns: Vec::new(), rows: Vec::new(), more_columns: track(auto()), more_rows: track(auto()), start: [0; 2], span: [1; 2], content: [0; 2], is_picture: false, is_ratio_inside: false,
         font_size: 16 * PIXEL, line_height: 24 * PIXEL, letter_spacing: 0, white_space: WRAP, weight: 400, is_italic: false, family: 0, most_lines: 0,
         has_parts: false, has_parts_around: false, edges: [0; 2], edge: [0; 2], margins: [0; 2], autos: [0; 2], has_limits: [false; 2], has_insets: false, has_height_parts: false, is_plain: false,
     }
@@ -398,14 +413,17 @@ impl Boxes {
     /// The size along `a` that goes with `other` along the other axis.
     fn by_ratio(&self, n: i64, a: i64, other: i64) -> i64 {
         let s = self.style[n];
+        if self.styles[s].is_ratio_inside { return self.edges(n, a, 0) + max(other - self.edges(n, 1 - a, 0), 0) * self.styles[s].ratio[a] / self.styles[s].ratio[1 - a]; }
         other * self.styles[s].ratio[a] / self.styles[s].ratio[1 - a]
     }
 
+    /// A picture is only stretched when somebody says so. In CSS that is so in a grid and in a
+    /// block, but not in a flex container.
     fn align(&self, n: i64, child: i64) -> i64 {
         let own = self.styles[self.style[child]].align_self;
         if own != NORMAL { return own; }
         let all = self.styles[self.style[n]].align_items;
-        if all == NORMAL { STRETCH } else { all }
+        if all != NORMAL { all } else if self.styles[self.style[child]].is_picture { START } else { STRETCH }
     }
 
     // --- widths by what is in a box ----------------------------------------------
@@ -461,6 +479,20 @@ impl Boxes {
     /// Whether it takes room among the others.
     fn is_there(&self, n: i64) -> bool { !self.is_gone[n] && !self.styles[self.style[n]].is_absolute }
 
+    /// The height of a picture before anything is laid out: its own, or what the box around it gives it
+    /// when that has one, or -1.
+    fn height_given(&self, n: i64) -> i64 {
+        let s = self.style[n];
+        if !self.has_ratio(n) || self.parent[n] < 0 { return -1; }
+        let around = self.parent[n];
+        let t = self.style[around];
+        let high = known(&self.styles[t].size[1], -1);
+        let room = if high < 0 { -1 } else { max(high - self.edges(around, 1, 0), 0) };
+        let own = known(&self.styles[s].size[1], room);
+        if own >= 0 || room < 0 || self.styles[t].flow != ROW || self.styles[t].wraps || self.align(around, n) != STRETCH || self.free_margins(n, 1) > 0 { return own; }
+        max(room - self.margins(n, 1, 0), 0)
+    }
+
     /// What `n` adds to the widths of the box around it.
     fn share(&mut self, n: i64) -> (i64, i64) {
         let s = self.style[n];
@@ -468,7 +500,7 @@ impl Boxes {
         let mut a = known(&self.styles[s].size[0], -1);
         let mut b = a;
         if a < 0 {
-            let h = if self.has_ratio(n) { known(&self.styles[s].size[1], -1) } else { -1 };
+            let h = if self.styles[s].is_picture { self.height_given(n) } else if self.has_ratio(n) { known(&self.styles[s].size[1], -1) } else { -1 };
             if h >= 0 {
                 let high = self.clamped(n, 1, h, -1, -1);
                 a = self.width_by_ratio(n, high, 0);
@@ -478,6 +510,8 @@ impl Boxes {
                 a = e + (if self.styles[s].size[0].kind == MAX_CONTENT { self.wide[n] } else { self.narrow[n] });
                 b = e + (if self.styles[s].size[0].kind == MIN_CONTENT { self.narrow[n] } else { self.wide[n] });
             }
+            // One with a part of the width around it can get as small as that has to be.
+            if self.styles[s].is_picture && (self.styles[s].size[0].kind == PART || self.styles[s].most[0].kind == PART) { a = 0; }
         }
         (self.clamped_width(n, a, -1, -1), self.clamped_width(n, b, -1, -1))
     }
@@ -710,7 +744,7 @@ impl Boxes {
     fn height_by_ratio(&self, n: i64, w: i64) -> i64 {
         let h = self.by_ratio(n, 1, w);
         let s = self.style[n];
-        if self.styles[s].least[1].kind != AUTO || self.styles[s].clips { return h; }
+        if self.styles[s].least[1].kind != AUTO || self.styles[s].clips || self.styles[s].is_picture { return h; }
         max(h, self.free[n].content)
     }
 
@@ -718,7 +752,7 @@ impl Boxes {
     fn width_by_ratio(&mut self, n: i64, h: i64, whole: i64) -> i64 {
         let w = self.by_ratio(n, 0, h);
         let s = self.style[n];
-        if self.styles[s].least[0].kind != AUTO || self.styles[s].clips { return w; }
+        if self.styles[s].least[0].kind != AUTO || self.styles[s].clips || self.styles[s].is_picture { return w; }
         max(w, self.by_content(n, MIN_CONTENT, -1, whole))
     }
 
@@ -814,7 +848,7 @@ impl Boxes {
                 let c = self.items[i].n;
                 if is_row {
                     self.items[i].cross = self.height_for(c, self.items[i].main, room_w, part_h);
-                } else if self.has_ratio(c) && self.styles[self.style[c]].size[0].kind == AUTO && (wraps || self.align(n, c) != STRETCH || self.free_margins(c, 0) > 0) {
+                } else if self.has_ratio(c) && self.items[i].main != self.by_ratio(c, 1, self.items[i].cross) && self.styles[self.style[c]].size[0].kind == AUTO && (wraps || self.align(n, c) != STRETCH || self.free_margins(c, 0) > 0) {
                     let wide = self.width_by_ratio(c, self.items[i].main, room_w);
                     self.items[i].cross = self.clamped_width(c, wide, room_w, part_h);
                 }
@@ -974,7 +1008,14 @@ impl Boxes {
             least = self.by_height_limits(c, least, room_w, part_h);
         } else {
             self.lay(c, false, self.items[i].cross, -1, false, room_w, part_h);
-            least = if self.has_ratio(c) && self.is_width_sure(c, room_w) { self.height_by_ratio(c, self.items[i].cross) } else { self.free[c].content };
+            if self.styles[s].is_picture && known(&self.styles[s].size[1], part_h) >= 0 && !self.is_width_sure(c, room_w) {
+                // Its width comes from its height, so what counts is how large it is by itself.
+                let own = self.by_content(c, MAX_CONTENT, -1, room_w);
+                let wide = self.clamped(c, 0, own, room_w, room_w);
+                least = if self.has_ratio(c) { self.height_by_ratio(c, wide) } else { self.free[c].content };
+            } else {
+                least = if self.has_ratio(c) && (self.styles[s].is_picture || self.is_width_sure(c, room_w)) { self.height_by_ratio(c, self.items[i].cross) } else { self.free[c].content };
+            }
             if self.has_ratio(c) { least = max(least, self.by_ratio(c, 1, self.edges(c, 0, room_w))); }
         }
         if self.has_ratio(c) {
@@ -999,10 +1040,10 @@ impl Boxes {
         let s = self.style[c];
         let own = self.own_width(c, room_w, known(&self.styles[s].size[1], part_h));
         let room = max(room_w - self.margins(c, 0, room_w), 0);
+        // What is stretched does not go by the limits of its height.
+        if own < 0 && !self.styles[self.style[n]].wraps && self.align(n, c) == STRETCH && self.free_margins(c, 0) == 0 { return self.clamped(c, 0, room, room_w, room_w); }
         let w = if own >= 0 {
             own
-        } else if !self.styles[self.style[n]].wraps && self.align(n, c) == STRETCH && self.free_margins(c, 0) == 0 {
-            room
         } else {
             let h = if self.has_ratio(c) { known(&self.styles[s].size[1], part_h) } else { -1 };
             if h >= 0 {
@@ -1198,8 +1239,9 @@ impl Boxes {
         self.settle(c, x, y, wide, high, !has_height && !self.has_height(c, all_h), has_height || self.has_height(c, all_h), all_w, all_h);
     }
 
-    /// Whether both edges are given along `a`.
-    fn is_pinned(&self, n: i64, a: i64) -> bool { self.styles[self.style[n]].inset_before[a].kind != AUTO && self.styles[self.style[n]].inset_after[a].kind != AUTO }
+    /// Whether both edges are given along `a`, so that it fills the room between them. A picture only
+    /// does that when it is to be stretched.
+    fn is_pinned(&self, n: i64, a: i64) -> bool { (!self.styles[self.style[n]].is_picture || self.own_way(n, a) == STRETCH) && self.styles[self.style[n]].inset_before[a].kind != AUTO && self.styles[self.style[n]].inset_after[a].kind != AUTO }
 
     /// Whether it says itself where it goes between its edges, instead of filling the room there.
     fn is_aligned_apart(&self, n: i64, a: i64) -> bool {
@@ -1522,7 +1564,7 @@ impl Boxes {
 
     fn fills_cell(&self, n: i64, c: i64, a: i64) -> bool {
         let how = self.way_in_cell(n, c, a);
-        (how == STRETCH || how == NORMAL && !self.has_ratio(c)) && self.free_margins(c, a) == 0 && self.styles[self.style[c]].size[a].kind == AUTO
+        (how == STRETCH || how == NORMAL && !self.has_ratio(c) && !self.styles[self.style[c]].is_picture) && self.free_margins(c, a) == 0 && self.styles[self.style[c]].size[a].kind == AUTO
     }
 
     /// `high` is the height of the cell, or -1.
@@ -1532,7 +1574,8 @@ impl Boxes {
         if h < 0 && high >= 0 && self.has_ratio(c) && self.fills_cell(n, c, 1) { h = max(high - self.margins(c, 1, area), 0); }
         let own = self.own_width(c, area, h);
         let room = max(area - self.margins(c, 0, area), 0);
-        let w = if own >= 0 { own } else if self.fills_cell(n, c, 0) { room } else if h >= 0 { self.width_by_ratio(c, h, area) } else { self.fitting(c, room, area) };
+        if own < 0 && self.fills_cell(n, c, 0) { return self.clamped(c, 0, room, area, area); }
+        let w = if own >= 0 { own } else if h >= 0 { self.width_by_ratio(c, h, area) } else { self.fitting(c, room, area) };
         self.clamped_width(c, w, area, high)
     }
 

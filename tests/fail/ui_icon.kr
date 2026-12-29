@@ -1,0 +1,25 @@
+// Icons and images that cannot be shown.
+mod std;
+use std::ui::Ui;
+
+struct Model { name: String, n: i64 }
+
+fn view(m: &Model) -> Ui<i64> {
+    ui {
+        icon("trsh")
+        icon("no-such-thing")
+        icon("../secret")
+        icon(m.name)
+        icon()
+        icon("x") { text("a") }
+        icon("x", src = "a.png")
+        button(on_click = 1) { icon("x") }
+        button(on_click = 1) { icon("x", label = "") }
+        image("a.png")
+        image(label = "a")
+        image("a.png", label = "a", object_fit = "stretch")
+        image("a.png", label = "a", object_position = "middle")
+    }
+}
+
+fn main() {}

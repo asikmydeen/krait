@@ -3,13 +3,16 @@
    two meet in a queue of events and at the end of a frame. Lengths are in 1/64 of a point. */
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <simd/simd.h>
+#include <sys/stat.h>
 
-enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_BLINK = 17, EV_TICK, EV_ANSWER = 20 };
+enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_PICTURE, EV_BLINK = 17, EV_TICK, EV_ANSWER = 20 };
 
 typedef struct {
     int kind;
@@ -75,7 +78,7 @@ static NSPasteboard* kw_board(void) {
 
 /* ---- Screen readers and others that use the window for its user. The program hands out what is
    in the window after each frame, but only while somebody asks for it: see `kw_is_read`. */
-enum { IT_GROUP = 2, IT_TEXT = 4, IT_BUTTON, IT_INPUT, IT_CHECKBOX, IT_SCROLL = 10, IT_LIST, IT_AREA = 14 };
+enum { IT_GROUP = 2, IT_TEXT = 4, IT_BUTTON, IT_INPUT, IT_CHECKBOX, IT_SCROLL = 10, IT_LIST, IT_IMAGE = 13, IT_AREA = 14 };
 static bool kw_is_typed_in(int64_t kind) { return kind == IT_INPUT || kind == IT_AREA; }
 enum { DO_PRESS = 1, DO_FOCUS, DO_LEAVE, DO_SHOW, DO_WRITE, DO_SELECT };
 @interface KWItem : NSObject { @public int64_t node, ident, around, kind; bool checked, disabled, focused; NSRect box; NSString* texts[3]; }
@@ -242,6 +245,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     case IT_CHECKBOX: return NSAccessibilityCheckBoxRole;
     case IT_SCROLL: return NSAccessibilityScrollAreaRole;
     case IT_LIST: return NSAccessibilityListRole;
+    case IT_IMAGE: return NSAccessibilityImageRole;
     }
     return NSAccessibilityGroupRole;
 }
@@ -662,8 +666,9 @@ static bool kw_can_blink = true;
 static double kw_stopped_at, kw_clock(void);
 static int64_t kw_open_question = -1;           /* where nothing is shown */
 static void kw_answer(int64_t number, bool is_yes, NSString* text);
+static bool kw_is_settled(void);
 /* Events for tests, as if a user had made them: `click 20 40;type tea;key 1;wait 100;shot a.png;quit`.
-   `type` alone is a space. */
+   `type` alone is a space, and `settle` waits until all pictures are there. */
 static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     if (i >= steps.count) return;
     NSArray<NSString*>* w = [[steps[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] componentsSeparatedByString:@" "];
@@ -723,6 +728,8 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
             if ([kw_view validateMenuItem:item]) [NSApp sendAction:item.action to:kw_view from:item]; else printf("menu: disabled\n");
         }
     } else if ([what isEqualToString:@"wait"]) { wait = w[1].doubleValue / 1000;
+    } else if ([what isEqualToString:@"settle"]) {
+        if (!kw_is_settled()) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 50), dispatch_get_main_queue(), ^{ kw_play(steps, i); }); return; }
     } else if ([what isEqualToString:@"shot"]) { kw_push((kw_event){ .kind = EV_SHOT, .text = strdup(w[1].UTF8String) }); wait = 0.2;
     } else if ([what isEqualToString:@"quit"]) { kw_push((kw_event){ .kind = EV_CLOSE }); }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ kw_play(steps, i + 1); });
@@ -735,7 +742,7 @@ typedef struct {
 } kw_shape;
 typedef struct { simd_float4 color, place; } kw_stop_of;    /* of a gradient: those of a shape follow each other */
 
-enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL };
+enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL, SH_PHOTO = 20 };
 
 static NSString* const kw_shader = @"\n\
 #include <metal_stdlib>\n\
@@ -768,13 +775,14 @@ static float blurred(float2 p, float2 h, float4 r, float sigma) {\n\
     float left = -h.x + (kl - sqrt(max(kl * kl - dl * dl, 0.0))), right = h.x - (kr - sqrt(max(kr * kr - dr * dr, 0.0)));\n\
     sum += g * 0.5 * (ramp((right - p.x) / (sigma * 1.41421356)) - ramp((left - p.x) / (sigma * 1.41421356)));\n\
   } return sum; }\n\
-fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer(0)]], constant Stop* stops [[buffer(1)]], texture2d<float> gray [[texture(0)]], texture2d<float> picture [[texture(1)]]) {\n\
+fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer(0)]], constant Stop* stops [[buffer(1)]], texture2d<float> gray [[texture(0)]], texture2d<float> picture [[texture(1)]], texture2d<float> photo [[texture(2)]]) {\n\
   constant Shape& s = shapes[in.i]; constexpr sampler near(filter::nearest);\n\
   int kind = int(s.more.x); float2 p = in.p - s.box.xy - s.box.zw / 2, h = s.box.zw / 2;\n\
   float2 mid = (s.clip.xy + s.clip.zw) / 2; float shown = any(s.clip_radius > 0) ? cover(edge(in.p - mid, (s.clip.zw - s.clip.xy) / 2, s.clip_radius)) : 1;\n\
   float4 out = 0;\n\
   if (kind == 3) out = ready(s.color) * gray.sample(near, in.uv).r;\n\
   else if (kind == 4) out = picture.sample(near, in.uv) * s.color.a;\n\
+  else if (kind == 20) { constexpr sampler soft(filter::linear, mip_filter::linear); float4 b = s.sides[0]; out = photo.sample(soft, in.uv) * s.color.a * cover(edge(in.p - b.xy - b.zw / 2, b.zw / 2, s.radius)); }\n\
   else if (kind == 1) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * blurred(p - c, h + s.uv.z, max(s.radius + (s.uv.z > 0 ? select(float4(0), float4(s.uv.z), s.radius > 0) : float4(s.uv.z)), 0.0), s.more.z) * (1 - cover(edge(p, h, s.radius))); }\n\
   else if (kind == 2) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * (1 - blurred(p - c, max(h - s.uv.z, 0.0), max(s.radius - s.uv.z, 0.0), s.more.z)) * cover(edge(p, h, s.radius)); }\n\
   else {\n\
@@ -795,7 +803,7 @@ fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer
     out = fill * whole; }\n\
   return out * shown; }\n\
 struct Filter { float4 what, color; };\n\
-struct Put { float4x4 matrix; float4 box, uv, view, clip, clip_radius, more, radius; Filter filters[8]; };\n\
+struct Put { float4x4 matrix; float4 box, uv, view, clip, clip_radius, more, radius, last; Filter filters[8]; };\n\
 struct PutOut { float4 at [[position]]; float2 q; float2 uv; };\n\
 struct Mixed { float4 color [[color(0), index(0)]]; float4 cover [[color(0), index(1)]]; };\n\
 static float4 filtered(float4 c, constant Filter* f, int n) {\n\
@@ -838,12 +846,12 @@ fragment Mixed kw_glass_fragment(PutOut in [[stage_in]], constant Put& s [[buffe
     float2 n = float2(edge(p + float2(0.5, 0), h, s.radius) - edge(p - float2(0.5, 0), h, s.radius), edge(p + float2(0, 0.5), h, s.radius) - edge(p - float2(0, 0.5), h, s.radius));\n\
     n = length(n) > 1e-4 ? normalize(n) : float2(0);\n\
     float far = (1 - sqrt(max(1 - k * k, 0.0))) * wide; float2 by = -n * far * per;\n\
-    float4 g = t.sample(soft, uv + by); c = float4(t.sample(soft, uv + by * 0.94).r, g.g, t.sample(soft, uv + by * 1.06).b, g.a);\n\
+    float4 g = t.sample(soft, min(uv + by, s.last.xy)); c = float4(t.sample(soft, min(uv + by * 0.94, s.last.xy)).r, g.g, t.sample(soft, min(uv + by * 1.06, s.last.xy)).b, g.a);\n\
     c = filtered(c, s.filters, int(s.more.y));\n\
     float rim = saturate(1 + d / (1.5 * s.more.w)); float light = dot(n, normalize(float2(-0.6, -0.8)));\n\
     float shine = rim * (0.12 + 0.55 * pow(max(light, 0.0), 1.5) + 0.3 * pow(max(-light, 0.0), 2.0)) + 0.05 * k * k;\n\
     c = c * (1 - shine) + float4(shine);\n\
-  } else c = filtered(t.sample(soft, uv), s.filters, int(s.more.y));\n\
+  } else c = filtered(t.sample(soft, min(uv, s.last.xy)), s.filters, int(s.more.y));\n\
   Mixed o; o.color = c * whole; o.cover = float4(whole); return o; }\n\
 /* One picture made from another: `more` is what to do, the direction of a blur in the picture and how wide it is. */\n\
 fragment float4 kw_pass_fragment(PutOut in [[stage_in]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]], texture2d<float> shade [[texture(1)]]) {\n\
@@ -878,7 +886,7 @@ typedef struct { simd_float4 what, color; } kw_filter;                  /* kind,
 enum { MOST_FILTERS = 8, MOST_PIXELS = 8192 };
 typedef struct {
     simd_float4x4 matrix;
-    simd_float4 box, uv, view, clip, clip_radius, more, radius;
+    simd_float4 box, uv, view, clip, clip_radius, more, radius, last;
     kw_filter filters[MOST_FILTERS];
 } kw_put;
 enum { OP_DRAW, OP_LAYER, OP_GLASS };
@@ -1212,10 +1220,8 @@ static size_t kw_slot(const uint64_t key[2]) {
     return i;
 }
 
-static kw_glyph* kw_glyph_of(CTFontRef font, CGGlyph g, int quarter) {
-    uint64_t key[2] = { (uint64_t)(uintptr_t)font, (uint64_t)g << 32 | (uint64_t)quarter << 16 | (uint64_t)llround(kw_px * 256) };
-    size_t at = kw_slot(key);
-    if (kw_glyphs[at].is_used) return &kw_glyphs[at];
+/* Makes room for one more, and says where that goes. */
+static size_t kw_new_slot(const uint64_t key[2]) {
     if (kw_glyph_count * 2 >= kw_glyph_room) {
         kw_glyph* old = kw_glyphs;
         size_t n = kw_glyph_room;
@@ -1224,8 +1230,15 @@ static kw_glyph* kw_glyph_of(CTFontRef font, CGGlyph g, int quarter) {
         if (!kw_glyphs) abort();
         for (size_t i = 0; i < n; i++) if (old[i].is_used) kw_glyphs[kw_slot(old[i].key)] = old[i];
         free(old);
-        at = kw_slot(key);
     }
+    return kw_slot(key);
+}
+
+static kw_glyph* kw_glyph_of(CTFontRef font, CGGlyph g, int quarter) {
+    uint64_t key[2] = { (uint64_t)(uintptr_t)font, (uint64_t)g << 32 | (uint64_t)quarter << 16 | (uint64_t)llround(kw_px * 256) };
+    size_t at = kw_slot(key);
+    if (kw_glyphs[at].is_used) return &kw_glyphs[at];
+    at = kw_new_slot(key);
     bool has_color = CTFontGetSymbolicTraits(font) & kCTFontTraitColorGlyphs;
     CGRect r = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, &g, NULL, 1);
     kw_glyph n = { .key = { key[0], key[1] }, .has_color = has_color, .is_used = true };
@@ -1619,6 +1632,440 @@ static void kw_forget_targets(void) {
     for (KWTarget* t in kw_targets) if (kw_frame_number - t->last > 120) t->texture = nil;
 }
 
+/* ---- Pictures. Each file is read and decoded by a queue, as large as it is shown, and its texture
+   stays until others need the room. Where a comment says so, `kw_lock` is for what is below it. */
+enum { PICTURE_SIDE = 8192, PICTURES_KEPT = 128 << 20, PICTURES_KNOWN = 20000 };
+@interface KWPicture : NSObject {
+@public
+    NSString* path;                     /* or nil for bytes, which who draws it has */
+    int64_t used;                       /* the last frame that drew it */
+    /* With the lock: */
+    int64_t wide, high;                 /* in pixels, or 0 as long as nobody knows */
+    int64_t side;                       /* how long the longer side of the texture is */
+    id<MTLTexture> texture;
+    size_t size;
+    struct timespec time;               /* when the file was written, and how long it was */
+    off_t length;
+    double looked;                      /* when somebody asked for that */
+    bool is_busy, is_bad, is_watched;
+}
+@end
+@implementation KWPicture
+@end
+static NSMutableDictionary<NSString*, KWPicture*>* kw_pictures;
+static NSOperationQueue* kw_painters;
+static int64_t kw_picture_frame;
+static NSMutableArray<id<MTLTexture>>* kw_photos; /* what this frame shows, and at which shape */
+static size_t* kw_photo_at;
+static size_t kw_photo_room;
+/* With the lock: */
+static size_t kw_picture_bytes, kw_picture_most;
+static int kw_picture_jobs;
+
+static bool kw_is_settled(void) {
+    pthread_mutex_lock(&kw_lock);
+    bool is = !kw_picture_jobs && !kw_count && kw_waits;
+    pthread_mutex_unlock(&kw_lock);
+    return is;
+}
+
+/* Tells the program that a picture is there. One event is enough for many. */
+static void kw_push_picture(void) {
+    pthread_mutex_lock(&kw_lock);
+    bool is_told = false;
+    for (size_t i = 0; i < kw_count; i++) is_told |= kw_queue[i].kind == EV_PICTURE;
+    pthread_mutex_unlock(&kw_lock);
+    if (!is_told) kw_push((kw_event){ .kind = EV_PICTURE });
+}
+
+/* A texture with these pixels, each `BGRA` with the color times its alpha, and with smaller ones
+   for when it is shown smaller. */
+static id<MTLTexture> kw_texture_of(const void* pixels, size_t w, size_t h) {
+    MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:YES];
+    id<MTLTexture> t = [kw_device newTextureWithDescriptor:d];
+    [t replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:pixels bytesPerRow:w * 4];
+    if (t.mipmapLevelCount > 1) {
+        id<MTLCommandBuffer> commands = [kw_commands commandBuffer];
+        id<MTLBlitCommandEncoder> e = [commands blitCommandEncoder];
+        [e generateMipmapsForTexture:t];
+        [e endEncoding];
+        [commands commit];
+        [commands waitUntilCompleted];
+    }
+    return t;
+}
+
+static id<MTLTexture> kw_texture_from(CGImageRef image) {
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    if (!w || !h || w > 2 * PICTURE_SIDE || h > 2 * PICTURE_SIDE) return nil;
+    void* pixels = calloc(w * h, 4);
+    if (!pixels) return nil;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(pixels, w, h, 8, w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGContextDrawImage(c, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), image);
+    CGContextRelease(c);
+    CGColorSpaceRelease(space);
+    id<MTLTexture> t = kw_texture_of(pixels, w, h);
+    free(pixels);
+    return t;
+}
+
+static int64_t kw_number_of(NSDictionary* d, CFStringRef key) { NSNumber* n = d[(__bridge NSString*)key]; return [n isKindOfClass:NSNumber.class] ? n.longLongValue : 0; }
+
+/* Puts what is in the file or the bytes into `e`: how large it is, and with a `side` its texture,
+   whose longer side is at most that. */
+static void kw_load(KWPicture* e, NSData* bytes, int64_t side) {
+    const char* why = NULL;
+    struct stat s = { 0 };
+    CGImageSourceRef source = NULL;
+    NSDictionary* how = @{ (__bridge NSString*)kCGImageSourceShouldCache : @NO };
+    if (bytes) {
+        source = CGImageSourceCreateWithData((__bridge CFDataRef)bytes, (__bridge CFDictionaryRef)how);
+    } else {
+        const char* path = e->path.fileSystemRepresentation;
+        /* Something else than a file could let this wait for ever. */
+        int f = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (f < 0 || fstat(f, &s)) why = strerror(errno);
+        else if (!S_ISREG(s.st_mode)) why = "it is no file";
+        else source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:e->path isDirectory:NO], (__bridge CFDictionaryRef)how);
+        if (f >= 0) close(f);
+        if (why) memset(&s, 0, sizeof s);
+    }
+    int64_t w = 0, h = 0;
+    id<MTLTexture> texture = nil;
+    if (source && CGImageSourceGetCount(source)) {
+        size_t at = CGImageSourceGetPrimaryImageIndex(source);
+        NSDictionary* about = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, at, NULL));
+        w = kw_number_of(about, kCGImagePropertyPixelWidth);
+        h = kw_number_of(about, kCGImagePropertyPixelHeight);
+        /* Only photos are turned as the camera was, which is also what `std/ui/pictures.kr` says. */
+        NSString* type = (__bridge NSString*)CGImageSourceGetType(source);
+        bool turns = ![@[ @"public.png", @"com.compuserve.gif", @"org.webmproject.webp", @"public.webp" ] containsObject:type ?: @""];
+        int64_t way = turns ? kw_number_of(about, kCGImagePropertyOrientation) : 1;
+        int64_t longer = MIN(MAX(w, h), PICTURE_SIDE);
+        side = MIN(side, longer);
+        if (side > 0) {
+            NSDictionary* small = @{ (__bridge NSString*)kCGImageSourceShouldCache : @NO, (__bridge NSString*)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+                (__bridge NSString*)kCGImageSourceCreateThumbnailWithTransform : @(turns), (__bridge NSString*)kCGImageSourceThumbnailMaxPixelSize : @(side) };
+            CGImageRef image = side == MAX(w, h) && way <= 1 ? CGImageSourceCreateImageAtIndex(source, at, (__bridge CFDictionaryRef)how) : CGImageSourceCreateThumbnailAtIndex(source, at, (__bridge CFDictionaryRef)small);
+            if (image) texture = kw_texture_from(image);
+            if (image) CGImageRelease(image);
+        }
+        if (way >= 5) { int64_t x = w; w = h; h = x; }
+    }
+    if (source) CFRelease(source);
+    if (!why && (w <= 0 || h <= 0 || (side > 0 && !texture))) why = "it is no picture that this system knows";
+    if (w > INT32_MAX || h > INT32_MAX) why = "it is too large";
+    size_t size = texture.allocatedSize;
+    pthread_mutex_lock(&kw_lock);
+    bool is_new = true, is_said = false;
+    if (why && e->texture) {
+        /* While a program writes it again, the old one stays. */
+        is_new = false;
+    } else if (why) {
+        is_said = !e->is_bad;
+        is_new = false;
+        e->is_bad = true;
+    } else {
+        e->is_bad = false;
+        e->wide = w;
+        e->high = h;
+        if (texture) {
+            kw_picture_bytes += size - e->size;
+            kw_picture_most = MAX(kw_picture_most, kw_picture_bytes);
+            e->texture = texture;
+            e->size = size;
+            e->side = side;
+        }
+    }
+    e->time = s.st_mtimespec;
+    e->length = s.st_size;
+    e->is_busy = false;
+    pthread_mutex_unlock(&kw_lock);
+    if (is_said) fprintf(stderr, "cannot show the picture %s: %s\n", e->path ? e->path.UTF8String : "of a program", why);
+    if (is_new) kw_push_picture();
+    /* The event is there before it counts as done, for `kw_is_settled`. */
+    pthread_mutex_lock(&kw_lock);
+    kw_picture_jobs--;
+    pthread_mutex_unlock(&kw_lock);
+}
+
+/* With the lock. */
+static void kw_start_load(KWPicture* e, NSData* bytes, int64_t side) {
+    e->is_busy = true;
+    kw_picture_jobs++;
+    [kw_painters addOperationWithBlock:^{ kw_load(e, bytes, side); }];
+}
+
+/* With the lock: whether the file is another one by now is asked some time later, at most four times in
+   a second and only while it is shown. */
+static void kw_watch(KWPicture* e) {
+    if (!e->path || e->is_watched) return;
+    e->is_watched = true;
+    double wait = MIN(MAX(e->looked + 0.25 - CACurrentMediaTime(), 0), 0.25);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        struct stat s;
+        if (stat(e->path.fileSystemRepresentation, &s) || !S_ISREG(s.st_mode)) memset(&s, 0, sizeof s);
+        pthread_mutex_lock(&kw_lock);
+        e->looked = CACurrentMediaTime();
+        e->is_watched = false;
+        bool is_other = s.st_mtimespec.tv_sec != e->time.tv_sec || s.st_mtimespec.tv_nsec != e->time.tv_nsec || s.st_size != e->length;
+        if (is_other && !e->is_busy) kw_start_load(e, nil, e->side);
+        pthread_mutex_unlock(&kw_lock);
+    });
+}
+
+static KWPicture* kw_picture_of(const char* p, int64_t n, int64_t ident) {
+    NSString* key = ident ? [NSString stringWithFormat:@"\n%lld", ident] : [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSISOLatin1StringEncoding];
+    KWPicture* e = kw_pictures[key];
+    if (!e) {
+        e = [KWPicture new];
+        if (!ident) e->path = key;
+        e->used = kw_picture_frame;
+        kw_pictures[key] = e;
+    }
+    return e;
+}
+
+/* The path of a file, or with an `ident` its bytes: how wide it is times 2^32, and how high, or 0
+   until an event says that somebody knows. */
+int64_t kw_picture_size(const char* p, int64_t n, int64_t ident) {
+    if (!n) return 0;
+    @autoreleasepool {
+        KWPicture* e = kw_picture_of(p, n, ident);
+        pthread_mutex_lock(&kw_lock);
+        if (!e->wide && !e->is_bad && !e->is_busy) kw_start_load(e, ident ? [NSData dataWithBytes:p length:(NSUInteger)n] : nil, 0);
+        int64_t size = e->wide << 32 | e->high;
+        pthread_mutex_unlock(&kw_lock);
+        return size;
+    }
+}
+
+/* Draws `t` into `whole`, but only what is within `room`, whose corners are round. */
+static void kw_photo(id<MTLTexture> t, simd_float4 whole, simd_float4 room, simd_float4 radius) {
+    float x = fmaxf(whole.x, room.x), y = fmaxf(whole.y, room.y), r = fminf(whole.x + whole.z, room.x + room.z), b = fminf(whole.y + whole.w, room.y + room.w);
+    if (r <= x || b <= y) return;
+    if (kw_photos.count == kw_photo_room) {
+        kw_photo_room = kw_photo_room ? kw_photo_room * 2 : 64;
+        kw_photo_at = realloc(kw_photo_at, kw_photo_room * sizeof *kw_photo_at);
+        if (!kw_photo_at) abort();
+    }
+    kw_photo_at[kw_photos.count] = kw_shape_count;
+    [kw_photos addObject:t];
+    kw_shape* s = kw_add(SH_PHOTO);
+    s->box = (simd_float4){ x, y, r - x, b - y };
+    s->uv = (simd_float4){ (x - whole.x) / whole.z, (y - whole.y) / whole.w, (r - whole.x) / whole.z, (b - whole.y) / whole.w };
+    s->sides[0] = room;
+    s->radius = kw_corners(radius, room);
+    s->color.w = kw_opacity;
+}
+
+/* A picture that is `wide` and `high`, of which can be seen what is in the box `x` `y` `w` `h`. That
+   has the corners that were said before. */
+void kw_picture(const char* p, int64_t n, int64_t ident, int64_t x, int64_t y, int64_t w, int64_t h, int64_t left, int64_t top, int64_t wide, int64_t high) {
+    if (!n) return;
+    @autoreleasepool {
+        KWPicture* e = kw_picture_of(p, n, ident);
+        e->used = kw_picture_frame;
+        simd_float4 whole = kw_box(left, top, wide, high), room = kw_box(x, y, w, h);
+        /* One size for many, so that not each step of a window that gets larger decodes it again. */
+        int64_t side = 64;
+        while ((float)side < fmaxf(whole.z, whole.w) && side < PICTURE_SIDE) side *= 2;
+        bool is_seen = whole.z >= 1 && whole.w >= 1 && room.z >= 1 && room.w >= 1;
+        pthread_mutex_lock(&kw_lock);
+        kw_watch(e);
+        id<MTLTexture> t = e->texture;
+        bool is_small = e->side < MIN(side, e->wide ? MIN(MAX(e->wide, e->high), PICTURE_SIDE) : side);
+        if (is_seen && is_small && !e->is_busy && !e->is_bad) kw_start_load(e, ident ? [NSData dataWithBytes:p length:(NSUInteger)n] : nil, side);
+        pthread_mutex_unlock(&kw_lock);
+        if (is_seen && t) kw_photo(t, whole, room, kw_next_radius);
+    }
+}
+
+/* Between two frames: pictures that were not shown for a while go, the oldest first, when all
+   together have too much. */
+static void kw_drop_pictures(void) {
+    pthread_mutex_lock(&kw_lock);
+    bool is_full = kw_picture_bytes > PICTURES_KEPT;
+    pthread_mutex_unlock(&kw_lock);
+    if (!is_full && kw_pictures.count <= PICTURES_KNOWN) return;
+    NSArray<NSString*>* keys = [kw_pictures keysSortedByValueUsingComparator:^(KWPicture* a, KWPicture* b) { return a->used < b->used ? NSOrderedAscending : a->used > b->used ? NSOrderedDescending : NSOrderedSame; }];
+    pthread_mutex_lock(&kw_lock);
+    for (NSString* key in keys) {
+        KWPicture* e = kw_pictures[key];
+        bool is_known_too_long = kw_pictures.count > PICTURES_KNOWN;
+        if (e->used >= kw_picture_frame - 2 || (kw_picture_bytes <= PICTURES_KEPT && !is_known_too_long)) break;
+        if (e->is_busy) continue;
+        kw_picture_bytes -= e->size;
+        e->size = 0;
+        e->side = 0;
+        e->texture = nil;
+        if (is_known_too_long) [kw_pictures removeObjectForKey:key];
+    }
+    pthread_mutex_unlock(&kw_lock);
+}
+
+/* The shapes from `from` on and before `to`. Each photo has a texture of its own, so there it begins anew. */
+static void kw_draw_shapes(id<MTLRenderCommandEncoder> e, size_t from, size_t to) {
+    size_t start = from;
+    [e setFragmentTexture:kw_sheets[1].texture atIndex:2];
+    for (NSUInteger i = 0; i <= kw_photos.count; i++) {
+        size_t at = i < kw_photos.count ? kw_photo_at[i] : to;
+        if (at < from) continue;
+        if (at > to) at = to;
+        if (at > start) [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:at - start baseInstance:start];
+        if (at == to) return;
+        [e setFragmentTexture:kw_photos[i] atIndex:2];
+        start = at;
+    }
+}
+
+/* ---- Icons: numbers as `src/ui/svg.rs` writes them. */
+static int64_t* kw_icon_numbers;
+static size_t* kw_icon_at;              /* where each begins, behind how many it has */
+static int64_t kw_icon_count;
+void kw_icons(const char* p, int64_t n) {
+    size_t count = 1;
+    for (int64_t i = 0; i < n; i++) count += p[i] == ' ';
+    char* text = strndup(p, (size_t)n);
+    kw_icon_numbers = malloc(count * sizeof *kw_icon_numbers);
+    if (!text || !kw_icon_numbers) abort();
+    char* at = text;
+    for (size_t i = 0; i < count; i++) kw_icon_numbers[i] = strtoll(at, &at, 10);
+    free(text);
+    kw_icon_count = kw_icon_numbers[0];
+    kw_icon_at = calloc((size_t)kw_icon_count + 1, sizeof *kw_icon_at);
+    if (!kw_icon_at) abort();
+    size_t next = 1;
+    for (int64_t i = 0; i < kw_icon_count; i++) { kw_icon_at[i] = next + 1; next += (size_t)kw_icon_numbers[next] + 1; }
+}
+
+/* Draws an icon as large as `w` x `h`. In the colors of a file, `color` is that of the text; else the
+   context has nothing but alpha. */
+static void kw_draw_icon(CGContextRef c, const int64_t* v, double w, double h, int64_t color) {
+    const int64_t* end = v + v[-1];
+    double r = (double)(color >> 24 & 255) / 255, g = (double)(color >> 16 & 255) / 255, b = (double)(color >> 8 & 255) / 255, text = (double)(color & 255) / 255;
+    CGContextTranslateCTM(c, 0, h);
+    CGContextScaleCTM(c, w / (double)v[0], -h / (double)v[1]);
+    v += 3;
+    CGMutablePathRef path = CGPathCreateMutable();
+#define PLACE(i) (double)v[i], (double)v[(i) + 1]
+#define PAINT(p, set) do { const int64_t* q = v + (p); if (q[0]) set(c, r, g, b, text * (double)q[1] / 255); else set(c, (double)(q[1] >> 24 & 255) / 255, (double)(q[1] >> 16 & 255) / 255, (double)(q[1] >> 8 & 255) / 255, (double)(q[1] & 255) / 255); } while (0)
+    while (v < end) switch (*v) {
+    case 1: CGPathMoveToPoint(path, NULL, PLACE(1)); v += 3; break;
+    case 2: CGPathAddLineToPoint(path, NULL, PLACE(1)); v += 3; break;
+    case 3: CGPathAddCurveToPoint(path, NULL, PLACE(1), PLACE(3), PLACE(5)); v += 7; break;
+    case 4: CGPathCloseSubpath(path); v++; break;
+    case 5:
+        PAINT(2, CGContextSetRGBFillColor);
+        CGContextAddPath(c, path);
+        if (v[1]) CGContextEOFillPath(c); else CGContextFillPath(c);
+        v += 4;
+        break;
+    case 6:
+        PAINT(9, CGContextSetRGBStrokeColor);
+        CGContextSaveGState(c);
+        CGContextAddPath(c, path);
+        CGContextConcatCTM(c, CGAffineTransformMake((double)v[5] / 1000, (double)v[6] / 1000, (double)v[7] / 1000, (double)v[8] / 1000, 0, 0));
+        CGContextSetLineWidth(c, (double)v[1]);
+        CGContextSetLineCap(c, (CGLineCap)v[2]);
+        CGContextSetLineJoin(c, (CGLineJoin)v[3]);
+        CGContextSetMiterLimit(c, (double)v[4] / 1000);
+        CGContextStrokePath(c);
+        CGContextRestoreGState(c);
+        v += 11;
+        break;
+    case 7: CGPathRelease(path); path = CGPathCreateMutable(); v++; break;
+    case 8:
+        CGContextSaveGState(c);
+        CGContextSetAlpha(c, (double)v[1] / 255);
+        CGContextBeginTransparencyLayer(c, NULL);
+        v += 2;
+        break;
+    case 9: CGContextEndTransparencyLayer(c); CGContextRestoreGState(c); v++; break;
+    default: v = end;
+    }
+#undef PLACE
+#undef PAINT
+    CGPathRelease(path);
+}
+
+/* As large as there is room, in the middle of the box, on whole pixels. */
+void kw_icon(int64_t icon, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) {
+    if (icon < 0 || icon >= kw_icon_count) return;
+    const int64_t* v = kw_icon_numbers + kw_icon_at[icon];
+    simd_float4 room = kw_box(x, y, w, h);
+    float by = fminf(room.z / (float)v[0], room.w / (float)v[1]);
+    float wide = roundf((float)v[0] * by), high = roundf((float)v[1] * by);
+    if (!(wide >= 1 && high >= 1)) return;
+    simd_float4 box = { room.x + roundf((room.z - wide) / 2), room.y + roundf((room.w - high) / 2), wide, high };
+    if (box.y > kw_clip.w || box.y + high < kw_clip.y || box.x > kw_clip.z || box.x + wide < kw_clip.x) return;
+    bool has_color = v[2];
+    @autoreleasepool {
+        /* A large one has a texture for itself, or a few of them would fill the sheet. */
+        if (wide > 512 || high > 512) {
+            float less = fminf(1, PICTURE_SIDE / fmaxf(wide, high));
+            size_t pw = (size_t)MAX(wide * less, 1), ph = (size_t)MAX(high * less, 1);
+            NSString* key = [NSString stringWithFormat:@"\n%lld %zu %zu %llx", icon, pw, ph, color];
+            KWPicture* e = kw_pictures[key];
+            if (!e) { e = [KWPicture new]; kw_pictures[key] = e; }
+            e->used = kw_picture_frame;
+            pthread_mutex_lock(&kw_lock);
+            id<MTLTexture> t = e->texture;
+            pthread_mutex_unlock(&kw_lock);
+            if (!t) {
+                void* pixels = calloc(pw * ph, 4);
+                if (!pixels) return;
+                CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                CGContextRef c = CGBitmapContextCreate(pixels, pw, ph, 8, pw * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+                kw_draw_icon(c, v, (double)pw, (double)ph, color);
+                CGContextRelease(c);
+                CGColorSpaceRelease(space);
+                t = kw_texture_of(pixels, pw, ph);
+                free(pixels);
+                pthread_mutex_lock(&kw_lock);
+                e->texture = t;
+                e->size = t.allocatedSize;
+                kw_picture_bytes += e->size;
+                kw_picture_most = MAX(kw_picture_most, kw_picture_bytes);
+                pthread_mutex_unlock(&kw_lock);
+            }
+            kw_photo(t, box, box, (simd_float4){ 0, 0, 0, 0 });
+            return;
+        }
+        /* An odd number, which is no font. One with colors of its own is another one for each color of the text. */
+        uint64_t key[2] = { (has_color ? (uint64_t)color << 32 : 0) | (uint64_t)icon << 1 | 1, (uint64_t)wide << 32 | (uint64_t)high };
+        size_t at = kw_slot(key);
+        if (!kw_glyphs[at].is_used) {
+            int iw = (int)wide, ih = (int)high;
+            kw_sheet* sheet = &kw_sheets[has_color];
+            if (sheet->x + iw > SHEET) { sheet->x = 0; sheet->y += sheet->high; sheet->high = 0; }
+            if (sheet->y + ih > SHEET) { kw_is_full = true; return; }
+            int each = has_color ? 4 : 1;
+            uint8_t* pixels = calloc((size_t)(iw * ih), (size_t)each);
+            if (!pixels) abort();
+            CGColorSpaceRef space = has_color ? CGColorSpaceCreateWithName(kCGColorSpaceSRGB) : NULL;
+            CGContextRef c = has_color ? CGBitmapContextCreate(pixels, (size_t)iw, (size_t)ih, 8, (size_t)(iw * 4), space, (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little)
+                                       : CGBitmapContextCreate(pixels, (size_t)iw, (size_t)ih, 8, (size_t)iw, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+            kw_draw_icon(c, v, iw, ih, has_color ? color : 0xff);
+            [sheet->texture replaceRegion:MTLRegionMake2D((NSUInteger)sheet->x, (NSUInteger)sheet->y, (NSUInteger)iw, (NSUInteger)ih) mipmapLevel:0 withBytes:pixels bytesPerRow:(NSUInteger)(iw * each)];
+            CGContextRelease(c);
+            if (space) CGColorSpaceRelease(space);
+            free(pixels);
+            at = kw_new_slot(key);
+            kw_glyphs[at] = (kw_glyph){ .key = { key[0], key[1] }, .w = wide, .h = high, .u = sheet->x, .v = sheet->y, .has_color = has_color, .is_used = true };
+            kw_glyph_count++;
+            sheet->x += iw;
+            if (ih > sheet->high) sheet->high = ih;
+        }
+        kw_glyph* g = &kw_glyphs[at];
+        kw_shape* s = kw_add(has_color ? SH_PICTURE : SH_GLYPH);
+        s->box = box;
+        s->color = kw_rgba(has_color ? 0xffffffff : color);
+        s->uv = (simd_float4){ g->u, g->v, g->u + g->w, g->v + g->h } / SHEET;
+    }
+}
+
 /* ---- Frames. */
 /* A part of a texture. */
 typedef struct { int texture; int w, h; } kw_image;
@@ -1751,7 +2198,7 @@ static void kw_encode(id<MTLCommandBuffer> c, int i, id<MTLTexture> target, floa
             [e setFragmentBuffer:kw_stop_now offset:0 atIndex:1];
             [e setFragmentTexture:kw_sheets[0].texture atIndex:0];
             [e setFragmentTexture:kw_sheets[1].texture atIndex:1];
-            [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:o.count baseInstance:o.at];
+            kw_draw_shapes(e, o.at, o.at + o.count);
         } else if (o.kind == OP_LAYER) {
             kw_layer_of* n = &kw_layers[o.at];
             kw_put s = { .matrix = n->matrix, .box = n->box, .uv = n->uv, .view = view, .clip = n->clip, .clip_radius = n->clip_radius, .more = { n->opacity, n->filter_count - n->pending, 0, 0 } };
@@ -1780,6 +2227,8 @@ static void kw_encode(id<MTLCommandBuffer> c, int i, id<MTLTexture> target, floa
             kw_put s = { .matrix = g->matrix, .box = g->box, .view = view, .clip = g->clip, .clip_radius = g->clip_radius, .more = { 1, g->filter_count - pending, g->bend, (float)l->px }, .radius = g->radius };
             /* From places in the layer to those in the texture. */
             s.uv = (simd_float4){ b.x, b.y, per.x, per.y };
+            /* Behind that is what was in the texture before. */
+            s.last = (simd_float4){ all.z - 0.5f / kw_texture(a.texture).width, all.w - 0.5f / kw_texture(a.texture).height, 0, 0 };
             memcpy(s.filters, g->filters + pending, (size_t)(g->filter_count - pending) * sizeof *s.filters);
             kw_put_down(e, kw_glass_pipeline, &s, kw_texture(a.texture));
             kw_give_back(a.texture);
@@ -1826,6 +2275,11 @@ static void kw_prepare(void) {
     kw_free_buffers = dispatch_semaphore_create(3);
     kw_fonts = [NSMutableDictionary new];
     kw_texts = [NSMutableDictionary new];
+    kw_pictures = [NSMutableDictionary new];
+    kw_photos = [NSMutableArray new];
+    kw_painters = [NSOperationQueue new];
+    kw_painters.maxConcurrentOperationCount = 4;
+    kw_painters.qualityOfService = NSQualityOfServiceUserInitiated;
 }
 
 /* Starts a frame, and says how wide the window is. Its height is `kw_height`. */
@@ -1847,6 +2301,9 @@ void kw_begin(void) {
     kw_opacity = 1;
     kw_next_radius = (simd_float4){ 0, 0, 0, 0 };
     if (kw_is_full) { kw_forget_glyphs(); kw_is_full = false; }
+    [kw_photos removeAllObjects];
+    kw_picture_frame++;
+    kw_drop_pictures();
 }
 
 static void kw_save(id<MTLTexture> t, const char* path) {
@@ -1950,6 +2407,9 @@ static void kw_say_times(void) {
     qsort(kw_cpu, n, sizeof *kw_cpu, kw_by_size);
     qsort(kw_gpu, g, sizeof *kw_gpu, kw_by_size);
     fprintf(stderr, "%zu frames, from event to drawn: median %.2f ms, 99%% %.2f ms, most %.2f ms; GPU: median %.2f ms, most %.2f ms\n", n, kw_cpu[n / 2] * 1e3, kw_cpu[n * 99 / 100] * 1e3, kw_cpu[n - 1] * 1e3, g ? kw_gpu[g / 2] * 1e3 : 0, g ? kw_gpu[g - 1] * 1e3 : 0);
+    pthread_mutex_lock(&kw_lock);
+    if (kw_pictures.count) fprintf(stderr, "%zu pictures, their textures: %.2f MB, most %.2f MB\n", (size_t)kw_pictures.count, (double)kw_picture_bytes / 1048576, (double)kw_picture_most / 1048576);
+    pthread_mutex_unlock(&kw_lock);
 }
 
 /* ---- What the program calls for events. */

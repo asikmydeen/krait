@@ -1,5 +1,6 @@
 // Lays out trees of boxes that it reads from stdin, for `css_compare.py`. A line is a box: how
-// deep it is, then `name kind px part` for each property, and `text` with the rest of the line.
+// deep it is, then `name kind px part` for each property, `picture 0 wide high` for a picture of that
+// size, and `text` with the rest of the line.
 // `= W H` ends a tree, and says how large the window is.
 mod std;
 use std::io::Reader;
@@ -99,6 +100,7 @@ fn main() {
         s.is_relative = true;
         let mut i = 1;
         let mut text = Maybe::No<String>();
+        let mut picture = Maybe::No<[i64; 2]>();
         while i < words.len() {
             if words[i] == "text" {
                 text = Maybe::Yes(words.slice(i + 1, words.len()).join(" "));
@@ -110,9 +112,15 @@ fn main() {
                 i += 2;
                 continue;
             }
+            if words[i] == "picture" {
+                picture = Maybe::Yes([number(words[i + 2]), number(words[i + 3])]);
+                i += 4;
+                continue;
+            }
             set(&mut s, words[i], number(words[i + 1]), number(words[i + 2]), number(words[i + 3]));
             i += 4;
         }
+        if let Maybe::Yes(size) = picture { s.set_picture(size); }
         s.seal();
         b.styles.push(s);
         let n = b.add(b.styles.len() - 1);

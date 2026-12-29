@@ -1,0 +1,44 @@
+// Icons and images in a window: tests/run.sh gives it a folder with pictures, plays `events.txt`,
+// and `pictures.py` looks at what comes out.
+mod std;
+use std::ui::{Picture, Ui};
+
+struct Model { folder: String, photo: Picture, is_on: bool }
+enum Msg { Flip }
+
+fn update(m: &mut Model, msg: Msg) { m.is_on = !m.is_on; println("flip"); }
+
+fn view(m: &Model) -> Ui<Msg> {
+    let file = format("{}/a.png", [m.folder]);
+    ui {
+        column(padding = 16, gap = 16) {
+            row(gap = 12, align_items = "center") {
+                icon("trash")
+                icon("search", class = "size-6 text-blue")
+                icon("settings", width = 48, height = 48)
+                icon("star", font_size = 32, color = "#f59e0b")
+                icon("flag", label = "Flag", width = 96, height = 64, class = "text-blue")
+                button(label = "Flip", on_click = Msg::Flip, width = 40, height = 40) { icon(if m.is_on { "check" } else { "x" }) }
+            }
+            row(gap = 16) {
+                image(file, label = "Fill", class = "box rounded")
+                image(file, label = "Contain", class = "box rounded contain")
+                image(file, label = "Cover", class = "box rounded cover")
+                image(file, label = "Low", class = "box cover low", padding = 8)
+            }
+            row(gap = 16) {
+                image(&m.photo, label = "")
+                image(&m.photo, label = "Wide", class = "fit", width = 200)
+                image(format("{}/none.png", [m.folder]), label = "None", width = 40, height = 40)
+            }
+            icon("flag", width = 600, height = 60)
+        }
+    }
+}
+
+fn main() {
+    let folder = str_from(arg(1));
+    let photo = std::ui::picture(file_read(format("{}/b.png", [folder])));
+    std::ui::run("Pictures", Model { folder: folder, photo: photo, is_on: false }, update, view);
+    println("closed");
+}

@@ -1,0 +1,7 @@
+[package]
+name = "pictures"
+entry = "main.kr"
+
+[ui]
+icons = "icons"
+styles = ["app.css"]

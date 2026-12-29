@@ -1095,6 +1095,16 @@ if [ "$(uname)" = Darwin ]; then
         echo "FAIL (window with tasks)"
         fail=$((fail + 1))
     fi
+    # Icons and images: the script writes them, and looks at what the window made of them.
+    total=$((total + 1))
+    mkdir -p "$TMP/pictures"
+    if ! python3 -B tests/ui/window/pictures/pictures.py make "$TMP/pictures" ||
+        ! "$BIN" build tests/ui/window/pictures/main.kr -o "$TMP/window" >/dev/null 2>&1 ||
+        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/pictures.png#" tests/ui/window/pictures/events.txt | tr '\n' ';')" "$TMP/window" "$TMP/pictures" 2>&1 | sed "s#$TMP/##" | cmp -s - tests/ui/window/pictures/expected.txt ||
+        ! python3 -B tests/ui/window/pictures/pictures.py check "$TMP/pictures.png"; then
+        echo "FAIL (window with icons and images)"
+        fail=$((fail + 1))
+    fi
     # What VoiceOver finds in a window, asked for as another program would.
     total=$((total + 1))
     if ! "$BIN" build tests/ui/window/reader.kr -o "$TMP/window" >/dev/null 2>&1 ||

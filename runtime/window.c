@@ -26,6 +26,9 @@ extern int64_t kw_place_in(const char* p, int64_t n, int64_t byte, int64_t room,
 extern void kw_select(const char* p, int64_t n, int64_t from, int64_t to, bool goes_on, bool is_mark, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color);
 extern void kw_item_is(int64_t node, int64_t id, int64_t around, int64_t kind, int64_t state), kw_item_place(int64_t x, int64_t y, int64_t w, int64_t h);
 extern void kw_item_text(int which, const char* p, int64_t n), kw_items_end(int64_t from, int64_t to);
+extern void kw_icons(const char* p, int64_t n), kw_icon(int64_t icon, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color);
+extern int64_t kw_picture_size(const char* p, int64_t n, int64_t id);
+extern void kw_picture(const char* p, int64_t n, int64_t id, int64_t x, int64_t y, int64_t w, int64_t h, int64_t left, int64_t top, int64_t wide, int64_t high);
 
 static int64_t krait_win_measures(krait_str t, int64_t size, int64_t weight, int64_t italic, int64_t family, int64_t spacing, int64_t white_space, int64_t room, int64_t out[4]) {
     kw_with_font(size, weight, italic, family, spacing, white_space);
@@ -122,3 +125,7 @@ static void krait_win_item_texts(krait_str name, krait_str value, krait_str plac
     kw_item_text(2, placeholder.ptr, placeholder.len);
 }
 static void krait_win_items_end(int64_t from, int64_t to) { kw_items_end(from, to); }
+static void krait_win_icons(krait_str shapes) { kw_icons(shapes.ptr, shapes.len); }
+static void krait_win_icon(int64_t icon, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) { kw_icon(icon, x, y, w, h, color); }
+static int64_t krait_win_picture_size(krait_str source, int64_t id) { return kw_picture_size(source.ptr, source.len, id); }
+static void krait_win_picture(krait_str source, int64_t id, int64_t x, int64_t y, int64_t w, int64_t h, int64_t left, int64_t top, int64_t wide, int64_t high) { kw_picture(source.ptr, source.len, id, x, y, w, h, left, top, wide, high); }

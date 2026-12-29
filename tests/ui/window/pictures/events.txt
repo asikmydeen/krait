@@ -1,0 +1,8 @@
+wait 300
+light
+wait 300
+settle
+shot SHOT
+click 312 48
+settle
+quit

@@ -1,0 +1,87 @@
+row gap=8
+  icon "trash"
+  icon "search"
+  icon "star"
+  text "a text that is too long for the room that is left in this window"
+column
+  icon "moon"
+column
+  icon "sun"
+button label="Open"
+  icon "chevron-down"
+button
+  icon "bell" label="Louder"
+icon "info" label="Level"
+row
+  text "10"
+  button label="drop 10"
+    icon "x"
+row
+  text "20"
+  button label="drop 20"
+    icon "x"
+row
+  text "30"
+  button label="drop 30"
+    icon "x"
+row 0 0 300 72
+  icon "trash" 0 0 24 24
+  icon "search" 32 0 40 24
+  icon "star" 80 0 32 16
+  text "a text that is too long for the room that is left in this window" 120 0 180 72
+column 0 72 300 16
+  icon "moon" 142 72 16 16
+column 0 88 300 16
+  icon "sun" 0 88 16 16
+button "Open" 0 104 300 24
+  icon "chevron-down" 142 108 16 16
+button 0 128 300 24
+  icon "Louder" 142 132 16 16
+icon "Level" 0 152 20 20
+row 0 172 300 24
+  text "10" 0 172 16 24
+  button "drop 10" 16 172 40 24
+    icon "x" 28 176 16 16
+row 0 196 300 24
+  text "20" 0 196 16 24
+  button "drop 20" 16 196 40 24
+    icon "x" 28 200 16 16
+row 0 220 300 24
+  text "30" 0 220 16 24
+  button "drop 30" 16 220 40 24
+    icon "x" 28 224 16 16
+text "a text that is too long for the room that is left in this window"
+button "Open"
+button "Louder"
+image "Level"
+text "10"
+button "drop 10"
+text "20"
+button "drop 20"
+text "30"
+button "drop 30"
+color: #ff0000; font-size: 24px
+1
+row gap=8
+  icon "trash"
+  icon "search"
+  icon "star"
+  text "a text that is too long for the room that is left in this window"
+column
+  icon "moon"
+column
+  icon "sun"
+button label="Open"
+  icon "chevron-up"
+button
+  icon "bell" label="Louder"
+icon "alert-triangle" label="Level"
+row
+  text "10"
+  button label="drop 10"
+    icon "x"
+row
+  text "30"
+  button label="drop 30"
+    icon "x"
+142.000000 108.000000 16.000000 16.000000

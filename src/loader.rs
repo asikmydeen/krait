@@ -56,6 +56,7 @@ const STD: &[(&str, &str)] = &[
     ("ui/matrix", include_str!("../std/ui/matrix.kr")),
     ("ui/motion", include_str!("../std/ui/motion.kr")),
     ("ui/style", include_str!("../std/ui/style.kr")),
+    ("ui/pictures", include_str!("../std/ui/pictures.kr")),
     ("ui/test", include_str!("../std/ui/test.kr")),
     ("ui/reader", include_str!("../std/ui/reader.kr")),
     ("ui/window", include_str!("../std/ui/window.kr")),
@@ -1852,8 +1853,8 @@ pub fn drop_modules(program: &mut Program) {
             Item::Impl { methods, trait_name, ty, .. } => {
                 methods.iter().for_each(function);
                 out.extend(trait_name.iter().cloned());
-                // Methods of text can be called without a name that leads to them.
-                if file.is_some() && !matches!(ty, Type::Named(_) | Type::App(..)) {
+                // Methods of text can be called without a name that leads to them. Those of a trait need its name.
+                if file.is_some() && trait_name.is_none() && !matches!(ty, Type::Named(_) | Type::App(..)) {
                     mentioned.entry(None).or_default().push(format!(".{}", type_name(ty)));
                     home.insert(format!(".{}", type_name(ty)), at.file);
                 }

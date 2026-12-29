@@ -207,6 +207,7 @@ impl<S, M> Window<S, M> {
     fn bring(&mut self) {
         for i in 0..8 {
             (self.view)(&mut self.frame, 0, &self.model);
+            look_at_pictures(&mut self.frame, false);
             self.frame.arrange(self.width, self.height);
             if !self.frame.wants_rows { return; }
         }
@@ -217,6 +218,7 @@ impl<S, M> Window<S, M> {
     fn fill(&self, f: &mut Frame<M>) {
         for i in 0..8 {
             (self.view)(f, 0, &self.model);
+            look_at_pictures(f, false);
             f.arrange(self.width, self.height);
             if !f.wants_rows { return; }
         }
@@ -226,6 +228,8 @@ impl<S, M> Window<S, M> {
     /// Brings the elements up to date after a change of `model` that no message made.
     fn refresh(&mut self) {
         self.frame.changed.clear();
+        // A file can be another one by now.
+        look_at_pictures(&mut self.frame, true);
         self.bring();
         let mut again: Frame<M> = std::ui::frame();
         again.settings = self.frame.settings;
@@ -335,7 +339,7 @@ impl<S, M> Window<S, M> {
         let all = visible(&self.frame);
         for n in all {
             let kind = self.frame.kind[n];
-            if self.frame.label[n] == name || kind == std::ui::TEXT && self.frame.text[n] == name || kind == std::ui::BUTTON && name_of(&self.frame, n) == name { found.push(n); }
+            if self.frame.label[n] == name || kind == std::ui::TEXT && self.frame.text[n] == name || kind == std::ui::BUTTON && name_of(&self.frame, n) == name || self.frame.label[n] == "" && drawn(&self.frame, n) == name { found.push(n); }
         }
         // Of a button and the text that names it, the button.
         while found.len() == 2 && self.frame.around(found[1]) == found[0] { let inner = found.pop(); }
@@ -447,6 +451,14 @@ impl<S, M> Window<S, M> {
     }
 }
 
+/// Finds out how large the pictures are that are new, or all of them.
+fn look_at_pictures<M>(f: &mut Frame<M>, all: bool) {
+    for n in f.images(all) {
+        let (wide, high) = if f.drawing[n] == 0 { std::ui::pictures::size_in_file(f.text[n]) } else { std::ui::pictures::size_of(f.text[n]) };
+        f.set_natural(n, wide, high);
+    }
+}
+
 fn give_up() {
     assert(false, "a `list` is higher or lower with each run of the view; give it a `height`, or `flex_grow` in something with a height");
 }
@@ -479,8 +491,21 @@ fn name_of<M>(f: &Frame<M>, n: i64) -> String {
     let mut words: Vec<String> = Vec::new();
     for i in inside {
         if f.kind[i] == std::ui::TEXT { words.push(f.text[i].clone()); }
+        if (f.kind[i] == std::ui::ICON || f.kind[i] == std::ui::IMAGE) && f.label[i] != "" { words.push(f.label[i].clone()); }
     }
     words.join(" ")
+}
+
+/// Which icon or image it is: a name, a path, or for a `Picture` how many bytes it has. Empty for others.
+fn drawn<M>(f: &Frame<M>, n: i64) -> String {
+    if f.kind[n] == std::ui::ICON { return std::ui::pictures::icon_name(f.drawing[n]); }
+    if f.kind[n] != std::ui::IMAGE { return str_from(""); }
+    if f.drawing[n] == 0 { f.text[n].clone() } else { format("{} bytes", [int_to_str(f.text[n].len())]) }
+}
+
+/// The name of an element in a list of all: the text, the `label`, or what it shows.
+fn called<M>(f: &Frame<M>, n: i64) -> String {
+    if f.kind[n] == std::ui::TEXT { f.text[n].clone() } else if f.label[n] == "" { drawn(f, n) } else { f.label[n].clone() }
 }
 
 fn shown<M>(f: &Frame<M>) -> String {
@@ -495,6 +520,7 @@ fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
         str_push(out, str_from("  ").repeat(depth));
         str_push(out, kind_name(kind));
         if kind == std::ui::TEXT { str_push(out, format(" {}", [std::json::quote(f.text[n])])); }
+        if kind == std::ui::ICON || kind == std::ui::IMAGE { str_push(out, format(" {}", [std::json::quote(drawn(f, n))])); }
         if f.label[n] != "" { str_push(out, format(" label={}", [std::json::quote(f.label[n])])); }
         if std::ui::is_typed_in(kind) { str_push(out, format(" value={}", [std::json::quote(f.text[n])])); }
         if f.placeholder[n] != "" { str_push(out, format(" placeholder={}", [std::json::quote(f.placeholder[n])])); }
@@ -521,7 +547,7 @@ fn place_lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
         let e = f.edges(n);
         str_push(out, str_from("  ").repeat(depth));
         str_push(out, kind_name(f.kind[n]));
-        let name = if f.kind[n] == std::ui::TEXT { f.text[n].clone() } else { f.label[n].clone() };
+        let name = called(f, n);
         if name != "" { str_push(out, format(" {}", [std::json::quote(name)])); }
         for x in [e[0], e[1], e[2] - e[0], e[3] - e[1]] { str_push(out, format(" {}", [pixel_text(x)])); }
         str_push(out, "\n");
@@ -553,7 +579,7 @@ fn look_lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
         if !f.is_shown(n) { continue; }
         str_push(out, str_from("  ").repeat(depth));
         str_push(out, kind_name(f.kind[n]));
-        let name = if f.kind[n] == std::ui::TEXT { f.text[n].clone() } else { f.label[n].clone() };
+        let name = called(f, n);
         if name != "" { str_push(out, format(" {}", [std::json::quote(name)])); }
         let look = described(f, n);
         if look != "" { str_push(out, format(" {}", [look])); }
@@ -589,6 +615,8 @@ fn kind_name(kind: i64) -> str {
         9 => "stack",
         10 => "scroll",
         11 => "list",
+        12 => "icon",
+        13 => "image",
         14 => "textarea",
         20 => "dialog",
         _ => "?",

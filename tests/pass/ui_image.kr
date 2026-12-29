@@ -1,0 +1,96 @@
+// Images: how large a picture is by what its file begins with, and what becomes of that.
+mod std;
+use std::ui::{Picture, Ui};
+use std::ui::pictures::{fitted, size_of};
+
+struct Model { path: String, photo: Picture, wide: i64, is_there: bool }
+enum Msg { Other, Wider, Hide }
+
+fn folder() -> String { str_from("/tmp/krait_ui_image_test") }
+
+/// A file with these bytes, which are not all text.
+fn make(name: str, bytes: str) -> String {
+    let path = format("{}/{}", [folder(), str_from(name)]);
+    exec(format("printf '{}' > '{}'", [str_from(bytes), path.clone()]));
+    path
+}
+
+/// The beginning of a GIF of 40 x 20 pixels, which is all that a test looks at.
+fn gif() -> String { str_from("GIF89a(\0\r\0__________________") }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Other => { m.path = format("{}/b.jpg", [folder()]); m.photo = std::ui::picture(str_from("GIF89a\t\0\t\0________________________")); }
+        Msg::Wider => { m.wide += 100; }
+        Msg::Hide => { m.is_there = !m.is_there; }
+    }
+}
+
+fn shown(p: &Picture) -> Ui<Msg> { ui { image(p, label = "In a component") } }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        image(m.path, label = "As it is")
+        image(m.path, label = "Narrow", width = 30)
+        image(m.path, label = "Low", height = 10, padding = 5)
+        image(m.path, label = "Square", width = m.wide, aspect_ratio = "1")
+        column(width = m.wide) {
+            image(m.path, label = "No wider", max_width = "100%", height = "auto")
+            image(m.path, label = "Stretched", align_self = "stretch")
+        }
+        row(width = 200, align_items = "stretch") {
+            text("a text")
+            image(m.path, label = "Grows", flex_grow = 1.0, object_fit = "cover", object_position = "left 25%", border_radius = 8)
+        }
+        if m.is_there { image(m.photo, label = "Bytes") }
+        shown(&m.photo)
+        image(format("{}/none.png", [folder()]), label = "None", width = 20)
+        image("/", label = "A folder")
+        image("", label = "")
+        button(on_click = Msg::Wider) { image(&m.photo, label = "Wider") }
+        button(on_click = Msg::Other) { text("Other") }
+        button(on_click = Msg::Hide) { text("Hide") }
+    }
+}
+
+fn fits(name: str, room: [i64; 2], own: [i64; 2]) {
+    let middle = std::ui::layout::part(std::ui::layout::WHOLE / 2);
+    let low = std::ui::layout::Size { kind: std::ui::layout::PART, px: -5, part: std::ui::layout::WHOLE };
+    for fit in 0..5 { println(name, fit, fitted(fit, &[middle.clone(), low.clone()], room, own)); }
+}
+
+fn main() {
+    exec(format("rm -rf {}; mkdir {}", [folder(), folder()]));
+    let png = make("a.png", "\\211PNG\\r\\n\\032\\n\\0\\0\\0\\015IHDR\\0\\0\\001\\054\\0\\0\\0\\144______");
+    // A photo that was taken upright: 60 x 40 pixels, which are 40 x 60 once it is turned. What the
+    // camera says comes first.
+    let exif = "\\377\\341\\0\\042Exif\\0\\0MM\\0\\052\\0\\0\\0\\010\\0\\001\\001\\022\\0\\003\\0\\0\\0\\001\\0\\006\\0\\0\\0\\0\\0\\0";
+    let end = "\\377\\304\\0\\004__\\377\\377\\302\\0\\021\\010\\0\\050\\0\\074__________";
+    let jpg = make("b.jpg", format("\\377\\330{}{}", [str_from(exif), str_from(end)]));
+    let flat = make("c.jpg", format("\\377\\330\\377\\340\\0\\004__{}", [str_from(end)]));
+    println(size_of(file_read(png)), size_of(file_read(jpg)), size_of(file_read(flat)), size_of(gif()));
+    println(size_of("RIFF____WEBPVP8X________c\0\0\t\0\0____"), size_of(file_read(make("d.webp", "RIFF____WEBPVP8 __________\\054\\101\\144\\0____"))), size_of(file_read(make("e.webp", "RIFF____WEBPVP8L_____\\053\\101\\006\\0____________"))));
+    println(size_of(""), size_of("a text that is no picture at all"), size_of("GIF89a"));
+    // Cut off anywhere, it is no error.
+    let all = file_read(jpg);
+    for i in 0..all.len() { assert(size_of(file_read(jpg, 0, i, "")).0 <= 40, "less of it"); }
+
+    fits("wide", [100, 100], [300, 100]);
+    fits("small", [100, 60], [20, 40]);
+
+    let mut w = std::ui::test::open(Model { path: png, photo: std::ui::picture(gif()), wide: 150, is_there: true }, update, view);
+    print(w.show());
+    print(w.places());
+    println(w.look("Grows"));
+    w.click("Wider");
+    println(w.place("No wider").width, w.place("No wider").height);
+    w.click("Hide");
+    w.click("Other");
+    w.click("Hide");
+    print(w.places());
+    // The file is another one, though its path is the same.
+    make("b.jpg", format("\\377\\330{}", [str_from(end)]));
+    w.refresh();
+    println(w.place("As it is").width, w.place("As it is").height, w.changes());
+    exec(format("rm -r {}", [folder()]));
+}

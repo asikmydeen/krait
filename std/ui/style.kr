@@ -438,6 +438,10 @@ struct Look {
     animations: Vec<Animation>,
     /// The entries that these two come from. The parts of `transition` can be in different rows.
     timing: Vec<i64>,
+    /// How an image fills its element, as `std::ui::pictures` has it, and where it is in there: a
+    /// part of the room that is left.
+    fit: i64,
+    fit_at: [Size; 2],
 }
 
 /// A list that is too short starts again.
@@ -456,6 +460,7 @@ fn look(color: i64) -> Look {
         gradient_kind: 0, gradient_at: middle(), gradient_extent: FARTHEST_CORNER, gradient_is_circle: false, gradient_size: [std::ui::layout::auto(), std::ui::layout::auto()],
         moves: Vec::new(), move_counts: [0; 4], origin: middle(), perspective: 0, perspective_origin: middle(), keeps_depth: false, hides_back: false,
         filters: Vec::new(), backdrop: Vec::new(), refraction: 0, transitions: Vec::new(), animations: Vec::new(), timing: Vec::new(),
+        fit: std::ui::pictures::FILL, fit_at: middle(),
     }
 }
 
@@ -501,6 +506,8 @@ impl Look {
                 101 => self.stops.push(Stop { color: paint, place: b }),
                 102 | 103 => { self.gradient_at[id - 102] = size_of(kind, a, b, w, h); }
                 104 | 105 => { self.gradient_size[id - 104] = size_of(kind, a, b, w, h); }
+                106 => { self.fit = a; }
+                107 | 108 => { self.fit_at[id - 107] = size_of(kind, a, b, w, h); }
                 _ => {
                     if id >= TIMING {
                         // A copy of a look has the same storage.
@@ -664,6 +671,13 @@ fn size_text(s: &Size) -> String {
     format("{}px", [std::ui::test::pixel_text(s.px)])
 }
 
+/// As `size_text`, but with both parts when there are two.
+fn place_text(s: &Size) -> String {
+    if s.px == 0 { return size_text(s); }
+    if s.part == 0 { return format("{}px", [std::ui::test::pixel_text(s.px)]); }
+    format("calc({}% + {}px)", [std::ui::test::short(s.part as f64 / 1000000.0), std::ui::test::pixel_text(s.px)])
+}
+
 /// The properties that are not as in an element without any, in the words of CSS.
 fn describe(f: &Font, l: &Look, color: i64) -> String {
     let plain = font();
@@ -697,6 +711,9 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
     describe_moving(l, &mut out);
     if l.has_level { out.push(format("z-index: {}", [int_to_str(l.level)])); }
     if l.has_ellipsis { out.push(str_from("text-overflow: ellipsis")); }
+    if l.fit != std::ui::pictures::FILL { out.push(format("object-fit: {}", [str_from(["fill", "contain", "cover", "none", "scale-down"][l.fit])])); }
+    let at = [place_text(&l.fit_at[0]), place_text(&l.fit_at[1])];
+    if at[0] != "50%" || at[1] != "50%" { out.push(format("object-position: {} {}", [at[0].clone(), at[1].clone()])); }
     if f.color != plain.color { out.push(format("color: {}", [color_text(f.color)])); }
     if f.size != plain.size { out.push(format("font-size: {}px", [std::ui::test::pixel_text(f.size)])); }
     if f.line_height() != f.size * 3 / 2 { out.push(format("line-height: {}px", [std::ui::test::pixel_text(f.line_height())])); }

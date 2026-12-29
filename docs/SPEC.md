@@ -572,12 +572,17 @@ open one in a [test](STDLIB.md#stdui).
 
 - `ui { }` is the result of a function or closure that returns a `std::ui::Ui<M>`, where `M` is the type of its messages.
   In the header of an `if`, `while`, `for` or `match`, `ui` is a variable.
-- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `text`, `button`, `input`, `textarea` and `checkbox`. A function of the program with such a name
+- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon` and `image`. A function of the program with such a name
   comes first. Properties are `name = value`, behind what has no name. There is no `;` between elements.
 - A function that returns a `Ui<M>` is a component. It can stand between elements and take a block, which goes to its last
   parameter of the type `Ui<M>`. Its arguments can have names, and one of the type `Maybe<T>` can be left out.
 - `for` goes through a `Vec`, an array or a range. In its block the name stands for the element itself, as `m.tasks[i]`
   does, so it is not moved. `key` says which row is which when their order changes; without it, that is the place.
+- `icon` takes the name of an icon: a text, or an `if` or `match` that gives such texts. It is a file `NAME.svg` in the folder that
+  [`krait.toml`](PACKAGES.md#what-kraittoml-can-say) names, or else one of those that [the compiler has](STDLIB.md#icons-and-images). A name that
+  neither has is an error. Only the icons that a program uses are in it.
+- `image` takes the path of a file, relative to the folder where the program runs, or a `&std::ui::Picture`. It needs a `label`, which is `""`
+  for one that says nothing new.
 - An event property takes a message. `on_input` and `on_change` also take a variant with one value, or a function: they
   get the text, or whether the box is checked now.
 - A `Ui` cannot be in a variable, a field or a `Vec`. A function that gives one cannot be `async` or `extern`, or have `ensures`.
@@ -591,7 +596,7 @@ open one in a [test](STDLIB.md#stdui).
 
 Elements are laid out by the rules of CSS: `row` and `column` as flex containers, `grid` with columns of
 `minmax(0, 1fr)`, and `stack` as a grid with one cell. Lengths are whole numbers of 1/64 of a pixel, so places are the same on
-every system. The window itself is a `column`.
+every system. An `image` has the size and the shape of its picture, as an `<img>` does, but is only stretched where something says so. The window itself is a `column`.
 
 What is wrong with elements, or with what such a function does, is `E_UI`.
 

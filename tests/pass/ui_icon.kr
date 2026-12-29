@@ -1,0 +1,57 @@
+// Icons: their size, their names, and which a screen reader hears.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { is_open: bool, level: i64, rows: Vec<i64> }
+enum Msg { Toggle, Louder, Drop(i64) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Toggle => { m.is_open = !m.is_open; }
+        Msg::Louder => { m.level += 1; }
+        Msg::Drop(i) => m.rows.remove_at(i),
+    }
+}
+
+/// The name is one of several that the compiler sees.
+fn sign(level: i64) -> Ui<Msg> {
+    ui { icon(match level { 0 => "info", 1 => if level > 0 { "alert-circle" } else { "x" }, _ => "alert-triangle" }, label = "Level", font_size = 20) }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        row(gap = 8, font_size = 24) {
+            // As large as the letters, and no smaller for want of room.
+            icon("trash")
+            icon("search", width = 40)
+            icon("star", width = 32, height = 16, padding = 4, color = "red")
+            text("a text that is too long for the room that is left in this window", font_size = 16)
+        }
+        column(align_items = "center") { icon("moon") }
+        column { icon("sun") }
+        button(label = "Open", on_click = Msg::Toggle) { icon(if m.is_open { "chevron-up" } else { "chevron-down" }) }
+        button(on_click = Msg::Louder) { icon("bell", label = "Louder") }
+        sign(m.level)
+        for r in m.rows key r { row { text(int_to_str(r)) button(label = format("drop {}", [int_to_str(r)]), on_click = Msg::Drop(m.rows.index_of(r))) { icon("x") } } }
+    }
+}
+
+fn main() {
+    let mut rows: Vec<i64> = Vec::new();
+    for i in 1..4 { rows.push(i * 10); }
+    let mut w = std::ui::test::open(Model { is_open: false, level: 0, rows: rows }, update, view);
+    w.resize(300, 400);
+    print(w.show());
+    print(w.places());
+    print(w.spoken());
+    println(w.look("star"));
+    w.click("Open");
+    println(w.changes());
+    w.click("Louder");
+    w.click("Louder");
+    w.click("drop 20");
+    print(w.show());
+    let p = w.place("chevron-up");
+    println(p.x, p.y, p.width, p.height);
+}
