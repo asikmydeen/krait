@@ -991,7 +991,7 @@ impl<S, M> App<S, M> {
         let color = self.frame.fonts[self.frame.font_of[n]].color;
         let paints = if i < 0 { tint } else { (color, self.frame.movers[i].color) };
         // An element whose parts lie on each other is faded as one, and so is one with filters.
-        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.kind[n] == std::ui::TEXT || std::ui::is_typed_in(self.frame.kind[n]));
+        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.kind[n] == std::ui::TEXT || std::ui::is_typed_in(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
         let is_seen = !self.frame.fonts[self.frame.font_of[n]].is_invisible;
         if is_seen && (self.frame.looks[l].backdrop.len() > 0 || self.frame.looks[l].refraction > 0) { self.paint_glass(n, x, y, faded * opacity, &own); }
         if self.frame.has_moves && std::ui::space::is_deep(&self.frame, n) && self.frame.boxes.first[b] >= 0 {
