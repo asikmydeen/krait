@@ -1,0 +1,6 @@
+[package]
+name = "tasks"
+description = "A window with a list of tasks, styled with Tailwind"
+
+[ui]
+tailwind = "src/app.css"

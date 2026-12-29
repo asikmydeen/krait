@@ -1057,9 +1057,25 @@ if command -v cc >/dev/null 2>&1; then
     fi
 fi
 
+case "$BIN" in /*) FULL="$BIN" ;; *) FULL="$PWD/$BIN" ;; esac
+# A window on the screen, with events as from a user. The picture has to be there, too.
+if [ "$(uname)" = Darwin ]; then
+    total=$((total + 1))
+    if ! "$BIN" build tests/ui/window/main.kr -o "$TMP/window" >/dev/null 2>&1 ||
+        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/window.png#" tests/ui/window/events.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/expected.txt ||
+        ! [ -s "$TMP/window.png" ]; then
+        echo "FAIL (window)"
+        fail=$((fail + 1))
+    fi
+    total=$((total + 1))
+    if ! (cd examples/ui/tasks && "$FULL" test) >/dev/null 2>&1; then
+        echo "FAIL (example with a window)"
+        fail=$((fail + 1))
+    fi
+fi
+
 # A window with CSS of Tailwind, and the messages about classes that cannot be used.
 total=$((total + 2))
-case "$BIN" in /*) FULL="$BIN" ;; *) FULL="$PWD/$BIN" ;; esac
 if ! (cd tests/ui/app && "$FULL" run --interp main.kr 2>&1 | cmp -s - expected.txt && "$FULL" run main.kr 2>&1 | cmp -s - expected.txt); then
     echo "FAIL (ui with CSS)"
     fail=$((fail + 1))

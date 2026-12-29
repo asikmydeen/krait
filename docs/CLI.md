@@ -281,7 +281,7 @@ error with the code shown, and the exit code is 1:
 | `--require-proved` | every `ensures`, and every `requires` at a call, is proved. A program without contracts passes | `E_UNPROVED_CONTRACT` |
 | `--require-contracts` | every function of the program has an `ensures`, except `main` and tests | `E_MISSING_CONTRACT` |
 | `--no-traps` | no place is left where the program may stop with a run-time error | `E_UNPROVED_TRAP` |
-| `--allow-effects <list>` | the program has only the listed effects, or `none`: `print`, `input`, `files`, `network`, `env`, `process`, `threads`, `time`, `extern`, `python`, `javascript` | `E_EFFECT` |
+| `--allow-effects <list>` | the program has only the listed effects, or `none`: `print`, `input`, `files`, `network`, `env`, `process`, `threads`, `time`, `extern`, `python`, `javascript`, `window` | `E_EFFECT` |
 
 With any of them, `check` also prints how much the result covers. None shows
 that a program ends, that memory suffices, that `extern` functions and the code of other languages behave, or
@@ -563,6 +563,7 @@ milliseconds for each: a rename that concerns hundreds of them takes seconds.
 | `KRAIT_REGISTRY` | `install`, `update`, `search`, `publish` | the registry: a folder, or the address of a git repository with `#folder`. It comes before `[registry] url` in `krait.toml` |
 | `KRAIT_OFFLINE` | the same | `1` is `--offline` |
 | `KRAIT_CACHE` | `run`, `test`, and the commands for packages | the folder for programs that were built and packages that were fetched |
+| `KRAIT_UI_TIMES` | programs with a window | with `1`, how long frames took, on stderr at the end |
 | `KRAIT_THREADS` | `build --parallel` | number of worker threads (clamped to 1..=64) |
 | `KRAIT_OPENSSL` | programs that use `std::tls` or `https://` | folder with `libssl` and `libcrypto` to use instead of those that are found, see [WEB.md](WEB.md#https) |
 | `KRAIT_SMT` | `check`, `contracts`, `run`, `build`, `test` | path to an SMT solver executable (e.g. `z3`) used as an optional proving backend. If unset, `z3` or `cvc5` on `PATH` is used when present; with no solver, clauses it would decide stay `runtime-checked`. It is asked about claims that are open without it, for up to 3 seconds each |

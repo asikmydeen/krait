@@ -1,0 +1,40 @@
+wait 200
+click 50 60
+click 50 100
+click 20 140
+key 2
+click 150 20
+type tea 👋é
+key 8
+key 4
+type x
+key 8 1
+key 8 1
+type ab
+key 0 8 a
+key 0 8 c
+key 9
+key 0 8 v
+mark ni
+type 你
+key 8 5
+key 4
+key 1
+key 3
+key 1
+type
+key 3
+type
+key 3
+type
+click 50 170
+scroll 50 200 4000
+click 50 180
+scroll 50 200 999999999
+click 50 350
+down 50 60
+up 300 60
+size 600 500
+dark
+shot SHOT
+quit

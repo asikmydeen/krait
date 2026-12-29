@@ -1,0 +1,1098 @@
+/* A window on macOS for `std::ui`: AppKit for the window and its events, Core Text for texts,
+   Metal for drawing. AppKit wants the main thread, so the program has one of its own, and the
+   two meet in a queue of events and at the end of a frame. Lengths are in 1/64 of a point. */
+#import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#include <pthread.h>
+#include <simd/simd.h>
+
+enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS };
+
+typedef struct {
+    int kind;
+    double x, y;                        /* of the pointer, or how far to scroll, or a size */
+    int64_t key, mods, clicks;
+    char* text;
+} kw_event;
+
+/* ---- What the threads share. */
+static pthread_mutex_t kw_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t kw_came = PTHREAD_COND_INITIALIZER, kw_drawn = PTHREAD_COND_INITIALIZER;
+static kw_event* kw_queue;
+static size_t kw_count, kw_room;
+static bool kw_opened, kw_is_dark, kw_less_motion;
+static double kw_w, kw_h, kw_scale = 2;
+static int64_t kw_asked_size, kw_shown_size;    /* how often the size was new, and which of these is drawn */
+static NSRect kw_caret;
+static char* kw_title;
+
+/* ---- Only for the main thread. */
+@class KWView;
+static NSWindow* kw_window;
+static KWView* kw_view;
+static CAMetalLayer* kw_layer;
+static id<CAMetalDrawable> kw_waiting;          /* drawn for a window that is being resized */
+
+static void kw_push(kw_event e) {
+    pthread_mutex_lock(&kw_lock);
+    /* Of many moves in a row only the last one counts. */
+    if (kw_count && e.kind == EV_MOVE && kw_queue[kw_count - 1].kind == EV_MOVE) kw_count--;
+    if (kw_count && e.kind == EV_SCROLL && kw_queue[kw_count - 1].kind == EV_SCROLL) {
+        e.key += kw_queue[kw_count - 1].key;
+        e.mods += kw_queue[kw_count - 1].mods;
+        kw_count--;
+    }
+    if (kw_count == kw_room) {
+        kw_room = kw_room ? kw_room * 2 : 64;
+        kw_queue = realloc(kw_queue, kw_room * sizeof *kw_queue);
+        if (!kw_queue) abort();
+    }
+    kw_queue[kw_count++] = e;
+    pthread_cond_signal(&kw_came);
+    pthread_mutex_unlock(&kw_lock);
+}
+
+/* ---- The view. */
+@interface KWView : NSView <NSTextInputClient, CALayerDelegate>
+@end
+
+@implementation KWView {
+    NSString* marked;
+    NSTrackingArea* area;
+}
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent*)e { return YES; }
+- (BOOL)wantsUpdateLayer { return YES; }
+- (CALayer*)makeBackingLayer { return kw_layer; }
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (area) [self removeTrackingArea:area];
+    area = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect owner:self userInfo:nil];
+    [self addTrackingArea:area];
+}
+- (void)tell:(int)kind with:(NSEvent*)e {
+    NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
+    kw_push((kw_event){ .kind = kind, .x = p.x, .y = p.y, .mods = [self mods:e], .clicks = kind == EV_DOWN ? e.clickCount : 0 });
+}
+- (int64_t)mods:(NSEvent*)e {
+    NSEventModifierFlags f = e.modifierFlags;
+    return (f & NSEventModifierFlagShift ? 1 : 0) | (f & NSEventModifierFlagControl ? 2 : 0) | (f & NSEventModifierFlagOption ? 4 : 0) | (f & NSEventModifierFlagCommand ? 8 : 0);
+}
+- (void)mouseMoved:(NSEvent*)e { [self tell:EV_MOVE with:e]; }
+- (void)mouseDragged:(NSEvent*)e { [self tell:EV_MOVE with:e]; }
+- (void)mouseEntered:(NSEvent*)e { [self tell:EV_MOVE with:e]; }
+- (void)mouseExited:(NSEvent*)e { [self tell:EV_LEAVE with:e]; }
+- (void)mouseDown:(NSEvent*)e { [self tell:EV_DOWN with:e]; }
+- (void)mouseUp:(NSEvent*)e { [self tell:EV_UP with:e]; }
+- (void)scrollWheel:(NSEvent*)e {
+    double by = e.hasPreciseScrollingDeltas ? 1 : 24;
+    NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
+    kw_push((kw_event){ .kind = EV_SCROLL, .x = p.x, .y = p.y, .key = (int64_t)llround(-e.scrollingDeltaX * by * 64), .mods = (int64_t)llround(-e.scrollingDeltaY * by * 64) });
+}
+/* Which `KeyCode` of `std::ui` it is, from 1 on in their order, or 0. */
+- (int64_t)code:(NSEvent*)e {
+    NSString* s = e.charactersIgnoringModifiers;
+    if (!s.length) return 0;
+    unichar c = [s characterAtIndex:0];
+    switch (c) {
+    case NSCarriageReturnCharacter: case NSEnterCharacter: return 1;
+    case 27: return 2;
+    case NSTabCharacter: case NSBackTabCharacter: return 3;
+    case NSDeleteCharacter: case NSBackspaceCharacter: return 4;
+    case NSDeleteFunctionKey: return 5;
+    case NSUpArrowFunctionKey: return 6;
+    case NSDownArrowFunctionKey: return 7;
+    case NSLeftArrowFunctionKey: return 8;
+    case NSRightArrowFunctionKey: return 9;
+    case NSHomeFunctionKey: return 10;
+    case NSEndFunctionKey: return 11;
+    case NSPageUpFunctionKey: return 12;
+    case NSPageDownFunctionKey: return 13;
+    }
+    return c >= NSF1FunctionKey && c <= NSF35FunctionKey ? 100 + c - NSF1FunctionKey + 1 : 0;
+}
+- (void)keyDown:(NSEvent*)e {
+    int64_t code = [self code:e], mods = [self mods:e];
+    /* While an input method is at work, it gets everything. */
+    if (marked.length || (!code && !(mods & (2 | 8)))) { [self interpretKeyEvents:@[ e ]]; return; }
+    kw_push((kw_event){ .kind = EV_KEY, .key = code, .mods = mods, .text = strdup(code ? "" : e.charactersIgnoringModifiers.UTF8String ?: "") });
+}
+/* With Command keys come here first. The menu has had its chance when this says no. */
+- (BOOL)performKeyEquivalent:(NSEvent*)e {
+    if (e.type != NSEventTypeKeyDown || !([self mods:e] & 8)) return NO;
+    if ([NSApp.mainMenu performKeyEquivalent:e]) return YES;
+    [self keyDown:e];
+    return YES;
+}
+- (void)insertText:(id)s replacementRange:(NSRange)r {
+    NSString* text = [s isKindOfClass:NSAttributedString.class] ? [s string] : s;
+    marked = nil;
+    kw_push((kw_event){ .kind = EV_TEXT, .text = strdup(text.UTF8String ?: "") });
+}
+- (void)setMarkedText:(id)s selectedRange:(NSRange)sel replacementRange:(NSRange)r {
+    marked = [s isKindOfClass:NSAttributedString.class] ? [s string] : s;
+    kw_push((kw_event){ .kind = EV_MARK, .text = strdup(marked.UTF8String ?: "") });
+}
+- (void)unmarkText { if (marked.length) [self insertText:marked replacementRange:NSMakeRange(NSNotFound, 0)]; }
+- (void)doCommandBySelector:(SEL)s {}
+- (BOOL)hasMarkedText { return marked.length > 0; }
+- (NSRange)markedRange { return marked.length ? NSMakeRange(0, marked.length) : NSMakeRange(NSNotFound, 0); }
+- (NSRange)selectedRange { return NSMakeRange(marked.length, 0); }
+- (NSArray<NSAttributedStringKey>*)validAttributesForMarkedText { return @[]; }
+- (NSAttributedString*)attributedSubstringForProposedRange:(NSRange)r actualRange:(NSRangePointer)a { return nil; }
+- (NSUInteger)characterIndexForPoint:(NSPoint)p { return NSNotFound; }
+- (NSRect)firstRectForCharacterRange:(NSRange)r actualRange:(NSRangePointer)a {
+    pthread_mutex_lock(&kw_lock);
+    NSRect c = kw_caret;
+    pthread_mutex_unlock(&kw_lock);
+    return [self.window convertRectToScreen:[self convertRect:c toView:nil]];
+}
+- (void)viewDidChangeEffectiveAppearance { [self look]; }
+- (void)look {
+    pthread_mutex_lock(&kw_lock);
+    kw_is_dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
+    kw_less_motion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    pthread_mutex_unlock(&kw_lock);
+    kw_push((kw_event){ .kind = EV_LOOK });
+}
+- (void)viewDidChangeBackingProperties { [self measure]; }
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    [self measure];
+}
+/* The window gets its new size together with what is drawn for it: this waits for the program,
+   but not for long. */
+- (void)measure {
+    double scale = self.window ? self.window.backingScaleFactor : kw_scale;
+    NSSize s = self.bounds.size;
+    if (s.width < 1 || s.height < 1) return;
+    pthread_mutex_lock(&kw_lock);
+    if (s.width == kw_w && s.height == kw_h && scale == kw_scale) { pthread_mutex_unlock(&kw_lock); return; }
+    kw_w = s.width; kw_h = s.height; kw_scale = scale;
+    int64_t mine = ++kw_asked_size;
+    bool is_open = kw_opened;
+    pthread_mutex_unlock(&kw_lock);
+    kw_layer.contentsScale = scale;
+    kw_layer.drawableSize = CGSizeMake(round(s.width * scale), round(s.height * scale));
+    kw_push((kw_event){ .kind = EV_SIZE });
+    if (!is_open) return;
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += 200000000;
+    if (until.tv_nsec >= 1000000000) { until.tv_nsec -= 1000000000; until.tv_sec++; }
+    pthread_mutex_lock(&kw_lock);
+    while (kw_shown_size < mine) if (pthread_cond_timedwait(&kw_drawn, &kw_lock, &until)) break;
+    id<CAMetalDrawable> d = kw_waiting;
+    kw_waiting = nil;
+    pthread_mutex_unlock(&kw_lock);
+    [d present];
+}
+@end
+
+@interface KWDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@end
+@implementation KWDelegate
+- (BOOL)windowShouldClose:(NSWindow*)w { kw_push((kw_event){ .kind = EV_CLOSE }); return NO; }
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)a { kw_push((kw_event){ .kind = EV_CLOSE }); return NSTerminateCancel; }
+- (void)windowDidBecomeKey:(NSNotification*)n { kw_push((kw_event){ .kind = EV_FOCUS, .key = 1 }); }
+- (void)windowDidResignKey:(NSNotification*)n { kw_push((kw_event){ .kind = EV_FOCUS }); }
+@end
+
+static KWDelegate* kw_delegate;
+
+static void kw_menu(NSString* name) {
+    NSMenu* bar = [NSMenu new];
+    NSMenuItem* first = [bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
+    NSMenu* app = [NSMenu new];
+    [app addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItem:NSMenuItem.separatorItem];
+    [app addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"];
+    first.submenu = app;
+    NSMenuItem* second = [bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
+    NSMenu* window = [[NSMenu alloc] initWithTitle:@"Window"];
+    [window addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+    [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    NSMenuItem* full = [window addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
+    full.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
+    second.submenu = window;
+    NSApp.mainMenu = bar;
+    NSApp.windowsMenu = window;
+}
+
+/* Events for tests, as if a user had made them: `click 20 40;type tea;key 1;wait 100;shot a.png;quit`.
+   `type` alone is a space. */
+static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
+    if (i >= steps.count) return;
+    NSArray<NSString*>* w = [[steps[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] componentsSeparatedByString:@" "];
+    NSString* what = w[0];
+    double wait = 0.03;
+    NSPoint p = w.count > 2 ? [kw_view convertPoint:NSMakePoint(w[1].doubleValue, w[2].doubleValue) toView:nil] : NSZeroPoint;
+    NSEvent* (^mouse)(NSEventType) = ^(NSEventType t) {
+        return [NSEvent mouseEventWithType:t location:p modifierFlags:w.count > 3 && t != NSEventTypeMouseMoved ? NSEventModifierFlagShift : 0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:kw_window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+    };
+    if ([what isEqualToString:@"click"]) {
+        [kw_view mouseMoved:mouse(NSEventTypeMouseMoved)];
+        [kw_window sendEvent:mouse(NSEventTypeLeftMouseDown)];
+        [kw_window sendEvent:mouse(NSEventTypeLeftMouseUp)];
+    } else if ([what isEqualToString:@"down"]) { [kw_window sendEvent:mouse(NSEventTypeLeftMouseDown)];
+    } else if ([what isEqualToString:@"drag"]) { [kw_view mouseDragged:mouse(NSEventTypeLeftMouseDragged)];
+    } else if ([what isEqualToString:@"up"]) { [kw_window sendEvent:mouse(NSEventTypeLeftMouseUp)];
+    } else if ([what isEqualToString:@"move"]) { [kw_view mouseMoved:mouse(NSEventTypeMouseMoved)];
+    } else if ([what isEqualToString:@"scroll"]) { kw_push((kw_event){ .kind = EV_SCROLL, .x = w[1].doubleValue, .y = w[2].doubleValue, .mods = (int64_t)(w[3].doubleValue * 64) });
+    } else if ([what isEqualToString:@"glide"]) {
+        /* `glide x y by times`, 120 in a second. */
+        int64_t left = w[4].longLongValue;
+        kw_push((kw_event){ .kind = EV_SCROLL, .x = w[1].doubleValue, .y = w[2].doubleValue, .mods = (int64_t)(w[3].doubleValue * 64) });
+        if (left > 1) {
+            NSMutableArray* more = [steps mutableCopy];
+            more[i] = [NSString stringWithFormat:@"glide %@ %@ %@ %lld", w[1], w[2], w[3], left - 1];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 120), dispatch_get_main_queue(), ^{ kw_play(more, i); });
+            return;
+        }
+    } else if ([what isEqualToString:@"type"]) { [kw_view insertText:w.count == 1 ? @" " : [[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "] replacementRange:NSMakeRange(NSNotFound, 0)];
+    } else if ([what isEqualToString:@"mark"]) { [kw_view setMarkedText:w[1] selectedRange:NSMakeRange(0, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+    } else if ([what isEqualToString:@"key"]) { kw_push((kw_event){ .kind = EV_KEY, .key = w[1].longLongValue, .mods = w.count > 2 ? w[2].longLongValue : 0, .text = strdup(w.count > 3 ? w[3].UTF8String : "") });
+    } else if ([what isEqualToString:@"size"]) { [kw_window setContentSize:NSMakeSize(w[1].doubleValue, w[2].doubleValue)];
+    } else if ([what isEqualToString:@"dark"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    } else if ([what isEqualToString:@"light"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    } else if ([what isEqualToString:@"wait"]) { wait = w[1].doubleValue / 1000;
+    } else if ([what isEqualToString:@"shot"]) { kw_push((kw_event){ .kind = EV_SHOT, .text = strdup(w[1].UTF8String) }); wait = 0.2;
+    } else if ([what isEqualToString:@"quit"]) { kw_push((kw_event){ .kind = EV_CLOSE }); }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ kw_play(steps, i + 1); });
+}
+
+/* ---- Drawing. All lengths are pixels of the screen here. */
+typedef struct {
+    simd_float4 box, radius, color, clip, clip_radius, widths, more, uv;
+    simd_float4 sides[4];
+    simd_float4 stops[4], places;       /* of a gradient */
+} kw_shape;
+
+enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT };
+
+static NSString* const kw_shader = @"\n\
+#include <metal_stdlib>\n\
+using namespace metal;\n\
+struct Shape { float4 box, radius, color, clip, clip_radius, widths, more, uv; float4 sides[4]; float4 stops[4]; float4 places; };\n\
+struct Out { float4 at [[position]]; float2 p; float2 uv; uint i [[flat]]; };\n\
+vertex Out kw_vertex(uint v [[vertex_id]], uint i [[instance_id]], constant Shape* shapes [[buffer(0)]], constant float2& size [[buffer(1)]]) {\n\
+  constant Shape& s = shapes[i]; float2 c = float2(v & 1, v >> 1); float out = s.more.y;\n\
+  float2 lo = s.box.xy - out, hi = s.box.xy + s.box.zw + out;\n\
+  lo = max(lo, s.clip.xy); hi = max(min(hi, s.clip.zw), lo);\n\
+  float2 p = mix(lo, hi, c); Out o; o.p = p; o.i = i;\n\
+  o.uv = mix(s.uv.xy, s.uv.zw, (p - s.box.xy) / max(s.box.zw, 1e-4));\n\
+  o.at = float4(p / size * float2(2, -2) + float2(-1, 1), 0, 1); return o; }\n\
+static float edge(float2 p, float2 half_size, float4 r) {\n\
+  float2 q = p; float k = q.x < 0 ? (q.y < 0 ? r.x : r.w) : (q.y < 0 ? r.y : r.z);\n\
+  float2 d = abs(q) - half_size + k; return min(max(d.x, d.y), 0.0) + length(max(d, 0.0)) - k; }\n\
+static float cover(float d) { return saturate(0.5 - d); }\n\
+static float4 above(float4 a, float4 b) { return a + b * (1 - a.a); }\n\
+static float4 ready(float4 c) { return float4(c.rgb * c.a, c.a); }\n\
+static float ramp(float x) { float t = 1 / (1 + 0.3275911 * abs(x)); float e = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-x * x); return x < 0 ? -e : e; }\n\
+static float blurred(float2 p, float2 h, float4 r, float sigma) {\n\
+  if (sigma < 0.25) return cover(edge(p, h, r));\n\
+  float sum = 0, all = 0; const int N = 12;\n\
+  for (int k = 0; k < N; k++) {\n\
+    float t = (k + 0.5) / N * 6 - 3; float y = p.y + t * sigma; float g = exp(-0.5 * t * t); all += g;\n\
+    if (abs(y) > h.y) continue;\n\
+    float kl = y < 0 ? r.x : r.w, kr = y < 0 ? r.y : r.z;\n\
+    float dl = max(abs(y) - (h.y - kl), 0.0), dr = max(abs(y) - (h.y - kr), 0.0);\n\
+    float left = -h.x + (kl - sqrt(max(kl * kl - dl * dl, 0.0))), right = h.x - (kr - sqrt(max(kr * kr - dr * dr, 0.0)));\n\
+    sum += g * 0.5 * (ramp((right - p.x) / (sigma * 1.41421356)) - ramp((left - p.x) / (sigma * 1.41421356)));\n\
+  } return sum / all; }\n\
+fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer(0)]], texture2d<float> gray [[texture(0)]], texture2d<float> picture [[texture(1)]]) {\n\
+  constant Shape& s = shapes[in.i]; constexpr sampler near(filter::nearest);\n\
+  int kind = int(s.more.x); float2 p = in.p - s.box.xy - s.box.zw / 2, h = s.box.zw / 2;\n\
+  float2 mid = (s.clip.xy + s.clip.zw) / 2; float shown = any(s.clip_radius > 0) ? cover(edge(in.p - mid, (s.clip.zw - s.clip.xy) / 2, s.clip_radius)) : 1;\n\
+  float4 out = 0;\n\
+  if (kind == 3) out = ready(s.color) * gray.sample(near, in.uv).r;\n\
+  else if (kind == 4) out = picture.sample(near, in.uv) * s.color.a;\n\
+  else if (kind == 1) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * blurred(p - c, h + s.uv.z, max(s.radius + (s.uv.z > 0 ? select(float4(0), float4(s.uv.z), s.radius > 0) : float4(s.uv.z)), 0.0), s.more.z) * (1 - cover(edge(p, h, s.radius))); }\n\
+  else if (kind == 2) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * (1 - blurred(p - c, max(h - s.uv.z, 0.0), max(s.radius - s.uv.z, 0.0), s.more.z)) * cover(edge(p, h, s.radius)); }\n\
+  else {\n\
+    float whole = cover(edge(p, h, s.radius)); float4 fill = ready(s.color);\n\
+    if (kind == 5) {\n\
+      float a = s.more.z; float2 dir = float2(sin(a), -cos(a)); float len = abs(s.box.z * dir.x) + abs(s.box.w * dir.y); float t = dot(p, dir) / max(len, 1e-4) + 0.5;\n\
+      int n = int(s.more.w); float4 g = ready(s.stops[0]);\n\
+      for (int k = 1; k < n; k++) g = mix(g, ready(s.stops[k]), t >= s.places[k] ? 1.0 : saturate((t - s.places[k - 1]) / max(s.places[k] - s.places[k - 1], 1e-5)) * step(s.places[k - 1], t));\n\
+      fill = above(g, fill); }\n\
+    float4 w = s.widths;\n\
+    if (any(w > 0)) {\n\
+      float2 lo = -h + w.wx, hi = h - w.yz; float2 c = (lo + hi) / 2;\n\
+      float4 r = max(s.radius - float4(max(w.x, w.w), max(w.x, w.y), max(w.z, w.y), max(w.z, w.w)), 0.0);\n\
+      float inner = all(hi > lo) ? cover(edge(p - c, (hi - lo) / 2, r)) : 0;\n\
+      float4 far = float4(p.y + h.y, h.x - p.x, h.y - p.y, p.x + h.x) / max(w, 1e-4); far = select(far, float4(1e9), w <= 0);\n\
+      int side = 0; for (int k = 1; k < 4; k++) if (far[k] < far[side]) side = k;\n\
+      fill = above(ready(s.sides[side]) * (1 - inner), fill); }\n\
+    out = fill * whole; }\n\
+  return out * shown; }\n";
+
+static id<MTLDevice> kw_device;
+static id<MTLCommandQueue> kw_commands;
+static id<MTLRenderPipelineState> kw_pipeline;
+static dispatch_semaphore_t kw_free_buffers;
+static id<MTLBuffer> kw_buffers[3];
+static int kw_turn;
+static kw_shape* kw_shapes;
+static size_t kw_shape_count, kw_shape_room;
+static simd_float4 kw_clip, kw_clip_radius;
+static float kw_opacity = 1;
+static double kw_px = 2;                        /* pixels for a point, for this frame */
+static int64_t kw_frame_size;
+static char* kw_shot;
+
+static kw_shape* kw_add(int kind) {
+    if (kw_shape_count == kw_shape_room) {
+        kw_shape_room = kw_shape_room ? kw_shape_room * 2 : 1024;
+        kw_shapes = realloc(kw_shapes, kw_shape_room * sizeof *kw_shapes);
+        if (!kw_shapes) abort();
+    }
+    kw_shape* s = &kw_shapes[kw_shape_count++];
+    memset(s, 0, sizeof *s);
+    s->more.x = kind;
+    s->clip = kw_clip;
+    s->clip_radius = kw_clip_radius;
+    return s;
+}
+
+static simd_float4 kw_rgba(int64_t c) { return (simd_float4){ (c >> 24 & 255) / 255.0f, (c >> 16 & 255) / 255.0f, (c >> 8 & 255) / 255.0f, (c & 255) / 255.0f * kw_opacity }; }
+static float kw_len(int64_t x) { return (float)((double)x / 64 * kw_px); }
+/* Edges of boxes are on whole pixels, as in browsers. */
+static float kw_snap(int64_t x) { return roundf(kw_len(x)); }
+static simd_float4 kw_box(int64_t x, int64_t y, int64_t w, int64_t h) {
+    float a = kw_snap(x), b = kw_snap(y);
+    return (simd_float4){ a, b, kw_snap(x + w) - a, kw_snap(y + h) - b };
+}
+static float kw_line(int64_t w) { return w > 0 ? fmaxf(floorf(kw_len(w)), 1) : 0; }
+
+/* Corners that do not fit are smaller, all by the same factor. */
+static simd_float4 kw_corners(simd_float4 r, simd_float4 box) {
+    float w = box.z, h = box.w, f = 1;
+    float sums[4] = { r.x + r.y, r.z + r.w, r.y + r.z, r.x + r.w }, room[4] = { w, w, h, h };
+    for (int i = 0; i < 4; i++) if (sums[i] > room[i] && sums[i] > 0) f = fminf(f, room[i] / sums[i]);
+    return r * f;
+}
+
+static simd_float4 kw_next_radius;
+void kw_radius(int64_t a, int64_t b, int64_t c, int64_t d) { kw_next_radius = (simd_float4){ kw_len(a), kw_len(b), kw_len(c), kw_len(d) }; }
+
+static int64_t kw_side_color[4], kw_side_width[4];
+void kw_border(int64_t i, int64_t width, int64_t color) { kw_side_width[i] = width; kw_side_color[i] = color; }
+
+static simd_float4 kw_stops[4];
+static float kw_places[4];
+static int kw_stop_count;
+void kw_stop(int64_t color, double place) {
+    if (kw_stop_count == 4) return;
+    kw_stops[kw_stop_count] = kw_rgba(color);
+    kw_places[kw_stop_count++] = (float)place;
+}
+
+/* A box with the corners, borders and stops that were said before. */
+void kw_fill(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color, double angle) {
+    kw_shape* s = kw_add(kw_stop_count ? SH_GRADIENT : SH_BOX);
+    s->box = kw_box(x, y, w, h);
+    s->radius = kw_corners(kw_next_radius, s->box);
+    s->color = kw_rgba(color);
+    if (angle >= 1000) {
+        /* Into a corner: the line through the middle goes through the other two corners. */
+        double turn = (angle - 1000) * M_PI / 180;
+        angle = atan2(copysign(s->box.w, sin(turn)), copysign(s->box.z, cos(turn)));
+    } else {
+        angle *= M_PI / 180;
+    }
+    s->more.z = (float)angle;
+    s->more.w = kw_stop_count;
+    for (int i = 0; i < kw_stop_count; i++) { s->stops[i] = kw_stops[i]; s->places[i] = kw_places[i]; }
+    for (int i = 0; i < 4; i++) { s->widths[i] = kw_line(kw_side_width[i]); s->sides[i] = kw_rgba(kw_side_color[i]); kw_side_width[i] = 0; }
+    kw_stop_count = 0;
+}
+
+void kw_shadow(int64_t x, int64_t y, int64_t w, int64_t h, int64_t dx, int64_t dy, int64_t blur, int64_t spread, int64_t color, bool is_inside) {
+    kw_shape* s = kw_add(is_inside ? SH_INSET : SH_SHADOW);
+    s->box = kw_box(x, y, w, h);
+    s->radius = kw_corners(kw_next_radius, s->box);
+    s->color = kw_rgba(color);
+    s->uv = (simd_float4){ kw_len(dx), kw_len(dy), kw_len(spread), 0 };
+    s->more.z = kw_len(blur) / 2;
+    s->more.y = is_inside ? 0 : ceilf(kw_len(blur) * 1.5f + fmaxf(kw_len(spread), 0) + fmaxf(fabsf(kw_len(dx)), fabsf(kw_len(dy)))) + 1;
+}
+
+/* A line around a box, outside of it. */
+void kw_ring(int64_t x, int64_t y, int64_t w, int64_t h, int64_t width, int64_t offset, int64_t color) {
+    int64_t out = width + offset;
+    simd_float4 r = kw_next_radius;
+    for (int i = 0; i < 4; i++) if (r[i] > 0) r[i] = fmaxf(r[i] + kw_len(out), 0);
+    kw_shape* s = kw_add(SH_BOX);
+    s->box = kw_box(x - out, y - out, w + 2 * out, h + 2 * out);
+    s->radius = kw_corners(r, s->box);
+    for (int i = 0; i < 4; i++) { s->widths[i] = kw_line(width); s->sides[i] = kw_rgba(color); }
+}
+
+typedef struct { simd_float4 clip, radius; } kw_kept;
+static kw_kept* kw_clips;
+static size_t kw_clip_count, kw_clip_room;
+/* From here to `kw_unclip` only what is in this box is drawn. Rounded corners are those of the
+   innermost box that has them. */
+void kw_clip_to(int64_t x, int64_t y, int64_t w, int64_t h) {
+    if (kw_clip_count == kw_clip_room) {
+        kw_clip_room = kw_clip_room ? kw_clip_room * 2 : 32;
+        kw_clips = realloc(kw_clips, kw_clip_room * sizeof *kw_clips);
+        if (!kw_clips) abort();
+    }
+    kw_clips[kw_clip_count++] = (kw_kept){ kw_clip, kw_clip_radius };
+    simd_float4 b = kw_box(x, y, w, h);
+    simd_float4 c = { fmaxf(b.x, kw_clip.x), fmaxf(b.y, kw_clip.y), fminf(b.x + b.z, kw_clip.z), fminf(b.y + b.w, kw_clip.w) };
+    simd_float4 r = kw_corners(kw_next_radius, b);
+    /* A corner that something else cuts off is none any more. */
+    bool l = c.x > b.x, t = c.y > b.y, e = c.z < b.x + b.z, u = c.w < b.y + b.w;
+    if (l || t) r.x = 0;
+    if (e || t) r.y = 0;
+    if (e || u) r.z = 0;
+    if (l || u) r.w = 0;
+    bool is_same = simd_all(c == kw_clip);
+    kw_clip = c;
+    if (!is_same || simd_any(r > 0)) kw_clip_radius = r;
+}
+void kw_unclip(void) { kw_kept k = kw_clips[--kw_clip_count]; kw_clip = k.clip; kw_clip_radius = k.radius; }
+void kw_fade(double by) { kw_opacity = (float)by; }
+
+/* ---- Letters. Each is drawn once for each quarter of a pixel, and then copied. */
+enum { SHEET = 2048 };
+typedef struct { id<MTLTexture> texture; int x, y, high; } kw_sheet;
+static kw_sheet kw_sheets[2];           /* gray ones, and those with colors */
+typedef struct { uint64_t key[2]; float x, y, w, h; float u, v; bool has_color, is_used; } kw_glyph;
+static kw_glyph* kw_glyphs;
+static size_t kw_glyph_count, kw_glyph_room;
+static bool kw_is_full;                 /* a sheet was full in this frame */
+
+static void kw_forget_glyphs(void) {
+    memset(kw_glyphs, 0, kw_glyph_room * sizeof *kw_glyphs);
+    kw_glyph_count = 0;
+    for (int i = 0; i < 2; i++) kw_sheets[i].x = kw_sheets[i].y = kw_sheets[i].high = 0;
+}
+
+static size_t kw_slot(const uint64_t key[2]) {
+    uint64_t h = (key[0] * 0x9E3779B97F4A7C15ull) ^ (key[1] * 0xC2B2AE3D27D4EB4Full);
+    size_t i = (h ^ h >> 29) & (kw_glyph_room - 1);
+    while (kw_glyphs[i].is_used && (kw_glyphs[i].key[0] != key[0] || kw_glyphs[i].key[1] != key[1])) i = (i + 1) & (kw_glyph_room - 1);
+    return i;
+}
+
+static kw_glyph* kw_glyph_of(CTFontRef font, CGGlyph g, int quarter) {
+    uint64_t key[2] = { (uint64_t)(uintptr_t)font, (uint64_t)g << 32 | (uint64_t)quarter << 16 | (uint64_t)llround(kw_px * 256) };
+    size_t at = kw_slot(key);
+    if (kw_glyphs[at].is_used) return &kw_glyphs[at];
+    if (kw_glyph_count * 2 >= kw_glyph_room) {
+        kw_glyph* old = kw_glyphs;
+        size_t n = kw_glyph_room;
+        kw_glyph_room *= 2;
+        kw_glyphs = calloc(kw_glyph_room, sizeof *kw_glyphs);
+        if (!kw_glyphs) abort();
+        for (size_t i = 0; i < n; i++) if (old[i].is_used) kw_glyphs[kw_slot(old[i].key)] = old[i];
+        free(old);
+        at = kw_slot(key);
+    }
+    bool has_color = CTFontGetSymbolicTraits(font) & kCTFontTraitColorGlyphs;
+    CGRect r = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, &g, NULL, 1);
+    kw_glyph n = { .key = { key[0], key[1] }, .has_color = has_color, .is_used = true };
+    if (r.size.width > 0 && r.size.height > 0) {
+        double s = kw_px, off = quarter / 4.0;
+        int left = (int)floor(r.origin.x * s + off) - 1, right = (int)ceil(CGRectGetMaxX(r) * s + off) + 1;
+        int low = (int)floor(r.origin.y * s) - 1, high = (int)ceil(CGRectGetMaxY(r) * s) + 1;
+        int w = right - left, h = high - low;
+        kw_sheet* sheet = &kw_sheets[has_color];
+        if (w > SHEET || h > SHEET) goto out;
+        if (sheet->x + w > SHEET) { sheet->x = 0; sheet->y += sheet->high; sheet->high = 0; }
+        if (sheet->y + h > SHEET) { kw_is_full = true; return NULL; }
+        int each = has_color ? 4 : 1;
+        uint8_t* pixels = calloc((size_t)(w * h), (size_t)each);
+        CGColorSpaceRef space = has_color ? CGColorSpaceCreateWithName(kCGColorSpaceSRGB) : NULL;
+        CGContextRef c = has_color ? CGBitmapContextCreate(pixels, (size_t)w, (size_t)h, 8, (size_t)(w * 4), space, (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little)
+                                   : CGBitmapContextCreate(pixels, (size_t)w, (size_t)h, 8, (size_t)w, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+        CGContextSetAllowsFontSubpixelPositioning(c, true);
+        CGContextSetShouldSubpixelPositionFonts(c, true);
+        CGContextSetAllowsFontSubpixelQuantization(c, false);
+        CGContextSetShouldSubpixelQuantizeFonts(c, false);
+        CGContextTranslateCTM(c, off - left, -low);
+        CGContextScaleCTM(c, s, s);
+        CGPoint zero = CGPointZero;
+        CTFontDrawGlyphs(font, &g, &zero, 1, c);
+        [sheet->texture replaceRegion:MTLRegionMake2D((NSUInteger)sheet->x, (NSUInteger)sheet->y, (NSUInteger)w, (NSUInteger)h) mipmapLevel:0 withBytes:pixels bytesPerRow:(NSUInteger)(w * each)];
+        CGContextRelease(c);
+        if (space) CGColorSpaceRelease(space);
+        free(pixels);
+        n.x = left; n.y = -high; n.w = w; n.h = h; n.u = sheet->x; n.v = sheet->y;
+        sheet->x += w;
+        if (h > sheet->high) sheet->high = h;
+    }
+out:
+    kw_glyphs[at] = n;
+    kw_glyph_count++;
+    return &kw_glyphs[at];
+}
+
+/* ---- Texts. */
+@interface KWText : NSObject {
+@public
+    NSString* text;
+    NSMutableArray* lines;              /* of CTLine */
+    NSMutableArray<NSNumber*>* starts;  /* the first character of each, and the end */
+    double narrow, wide, above, below;
+}
+@end
+@implementation KWText
+@end
+
+typedef struct { int64_t size, weight, italic, family, spacing, white_space; } kw_font;
+static NSMutableDictionary<NSString*, id>* kw_fonts;
+static NSMutableDictionary<NSData*, KWText*>* kw_texts;
+
+static CTFontRef kw_font_of(kw_font f) {
+    NSString* key = [NSString stringWithFormat:@"%lld %lld %lld %lld", f.size, f.weight, f.italic, f.family];
+    id known = kw_fonts[key];
+    if (known) return (__bridge CTFontRef)known;
+    static const double weights[] = { -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62 };
+    int64_t w = f.weight < 100 ? 100 : f.weight > 900 ? 900 : f.weight;
+    double weight = weights[(w + 50) / 100 - 1], size = (double)f.size / 64;
+    NSFont* font = f.family == 2 ? [NSFont monospacedSystemFontOfSize:size weight:weight] : [NSFont systemFontOfSize:size weight:weight];
+    if (f.family == 1) {
+        NSFontDescriptor* d = [font.fontDescriptor fontDescriptorWithDesign:NSFontDescriptorSystemDesignSerif];
+        if (d) font = [NSFont fontWithDescriptor:d size:size] ?: font;
+    }
+    if (f.italic) {
+        NSFontDescriptor* d = [font.fontDescriptor fontDescriptorWithSymbolicTraits:font.fontDescriptor.symbolicTraits | NSFontDescriptorTraitItalic];
+        font = [NSFont fontWithDescriptor:d size:size] ?: font;
+    }
+    kw_fonts[key] = font;
+    return (__bridge CTFontRef)font;
+}
+
+static NSString* kw_collapse(NSString* s) {
+    NSMutableString* out = [NSMutableString stringWithCapacity:s.length];
+    bool gap = false;
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { gap = out.length > 0; continue; }
+        if (gap) [out appendString:@" "];
+        gap = false;
+        [out appendFormat:@"%C", c];
+    }
+    return out;
+}
+
+static bool kw_needs_collapse(NSString* s) {
+    bool was = true;
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (c == '\t' || c == '\n' || c == '\r' || (c == ' ' && was)) return true;
+        was = c == ' ';
+    }
+    return was && s.length;
+}
+
+static double kw_width_of(CTLineRef l) { return CTLineGetTypographicBounds(l, NULL, NULL, NULL) - CTLineGetTrailingWhitespaceWidth(l); }
+
+/* The text in lines of at most `room`, or without breaks for -1. Kept for the next time. */
+static KWText* kw_text_of(const char* p, int64_t n, kw_font f, int64_t room) {
+    if (f.white_space == 1) room = -1;
+    NSMutableData* key = [NSMutableData dataWithCapacity:sizeof f + 8 + (size_t)n];
+    [key appendBytes:&f length:sizeof f];
+    [key appendBytes:&room length:sizeof room];
+    [key appendBytes:p length:(NSUInteger)n];
+    KWText* t = kw_texts[key];
+    if (t) return t;
+    if (kw_texts.count > 50000) [kw_texts removeAllObjects];
+    t = [KWText new];
+    NSString* s = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSISOLatin1StringEncoding];
+    if (f.white_space != 2 && kw_needs_collapse(s)) s = kw_collapse(s);
+    CTFontRef font = kw_font_of(f);
+    NSMutableDictionary* how = [@{ (id)kCTFontAttributeName : (__bridge id)font, (id)kCTForegroundColorFromContextAttributeName : @YES } mutableCopy];
+    if (f.spacing) how[(id)kCTKernAttributeName] = @((double)f.spacing / 4096);
+    NSAttributedString* a = [[NSAttributedString alloc] initWithString:s attributes:how];
+    t->text = s;
+    t->lines = [NSMutableArray new];
+    t->starts = [NSMutableArray new];
+    t->above = CTFontGetAscent(font);
+    t->below = CTFontGetDescent(font);
+    CTTypesetterRef set = CTTypesetterCreateWithAttributedString((__bridge CFAttributedStringRef)a);
+    CFIndex at = 0, end = (CFIndex)s.length;
+    while (at < end) {
+        NSRange hard = f.white_space == 2 ? [s rangeOfString:@"\n" options:0 range:NSMakeRange((NSUInteger)at, (NSUInteger)(end - at))] : NSMakeRange(NSNotFound, 0);
+        CFIndex stop = hard.location == NSNotFound ? end : (CFIndex)hard.location;
+        CFIndex take = stop - at;
+        if (room >= 0 && take > 0) take = MIN(take, MAX(CTTypesetterSuggestLineBreak(set, at, ((double)room + 1) / 64), 1));
+        CTLineRef l = CTTypesetterCreateLine(set, CFRangeMake(at, take));
+        [t->lines addObject:(__bridge_transfer id)l];
+        [t->starts addObject:@(at)];
+        at += take;
+        if (at == stop && stop < end) {
+            at++;
+            /* An end of line at the end starts one more. */
+            if (at == end) { [t->lines addObject:(__bridge_transfer id)CTTypesetterCreateLine(set, CFRangeMake(at, 0))]; [t->starts addObject:@(at)]; }
+        }
+    }
+    [t->starts addObject:@(end)];
+    if (room < 0) {
+        for (id l in t->lines) t->wide = MAX(t->wide, kw_width_of((__bridge CTLineRef)l));
+        CFIndex from = 0;
+        for (CFIndex i = 0; i <= end; i++) {
+            if (i < end && ![NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:[s characterAtIndex:(NSUInteger)i]]) continue;
+            if (i > from) {
+                /* A word of Chinese can break between any two signs. */
+                CFIndex k = from;
+                while (k < i) {
+                    CFIndex step = i - k;
+                    if ([s characterAtIndex:(NSUInteger)k] >= 0x2E80) step = MIN(step, MAX(CTTypesetterSuggestLineBreak(set, k, 1), 1));
+                    CTLineRef l = CTTypesetterCreateLine(set, CFRangeMake(k, step));
+                    t->narrow = MAX(t->narrow, kw_width_of(l));
+                    CFRelease(l);
+                    k += step;
+                }
+            }
+            from = i + 1;
+        }
+        if (f.white_space == 1) t->narrow = t->wide;
+    }
+    CFRelease(set);
+    kw_texts[key] = t;
+    return t;
+}
+
+static KWText* kw_last;
+static kw_font kw_now;
+/* The font for the next functions. */
+void kw_with_font(int64_t size, int64_t weight, int64_t italic, int64_t family, int64_t spacing, int64_t white_space) { kw_now = (kw_font){ size, weight, italic, family, spacing, white_space }; }
+int64_t kw_measure(const char* p, int64_t n, int64_t room) { @autoreleasepool { kw_last = kw_text_of(p, n, kw_now, room); return (int64_t)kw_last->lines.count; } }
+int64_t kw_narrow(void) { return (int64_t)ceil(kw_last->narrow * 64); }
+int64_t kw_wide(void) { return (int64_t)ceil(kw_last->wide * 64); }
+static int64_t kw_whole(double x) { double scale; pthread_mutex_lock(&kw_lock); scale = kw_scale; pthread_mutex_unlock(&kw_lock); return (int64_t)llround(round(x * scale) / scale * 64); }
+/* How far the letters go above and below their line, in whole pixels of the screen as in browsers. */
+int64_t kw_above(void) { return kw_whole(kw_last ? kw_last->above : CTFontGetAscent(kw_font_of(kw_now))); }
+int64_t kw_below(void) { return kw_whole(kw_last ? kw_last->below : CTFontGetDescent(kw_font_of(kw_now))); }
+
+static NSUInteger kw_bytes_to_chars(NSString* s, int64_t bytes) {
+    NSUInteger i = 0;
+    int64_t at = 0;
+    while (i < s.length && at < bytes) {
+        unichar c = [s characterAtIndex:i];
+        if (CFStringIsSurrogateHighCharacter(c) && i + 1 < s.length) { at += 4; i += 2; } else { at += c < 0x80 ? 1 : c < 0x800 ? 2 : 3; i++; }
+    }
+    return i;
+}
+static int64_t kw_chars_to_bytes(NSString* s, NSUInteger chars) { return (int64_t)[[s substringToIndex:MIN(chars, s.length)] lengthOfBytesUsingEncoding:NSUTF8StringEncoding]; }
+
+/* Where the caret is in a text of one line, for a place in bytes, and the other way round. */
+int64_t kw_caret_at(const char* p, int64_t n, int64_t byte) {
+    @autoreleasepool {
+        KWText* t = kw_text_of(p, n, kw_now, -1);
+        if (!t->lines.count) return 0;
+        return (int64_t)llround(CTLineGetOffsetForStringIndex((__bridge CTLineRef)t->lines[0], (CFIndex)kw_bytes_to_chars(t->text, byte), NULL) * 64);
+    }
+}
+int64_t kw_byte_at(const char* p, int64_t n, int64_t x) {
+    @autoreleasepool {
+        KWText* t = kw_text_of(p, n, kw_now, -1);
+        if (!t->lines.count) return 0;
+        CFIndex i = CTLineGetStringIndexForPosition((__bridge CTLineRef)t->lines[0], CGPointMake((double)x / 64, 0));
+        return i == kCFNotFound ? 0 : kw_chars_to_bytes(t->text, (NSUInteger)i);
+    }
+}
+/* The end of the sign or word before (-1) or after (1) a place, which can be several characters. */
+int64_t kw_step(const char* p, int64_t n, int64_t byte, int64_t by, bool is_word) {
+    @autoreleasepool {
+        NSString* s = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding];
+        NSUInteger i = kw_bytes_to_chars(s, byte), end = s.length;
+        if (is_word) {
+            NSAttributedString* a = [[NSAttributedString alloc] initWithString:s];
+            i = [a nextWordFromIndex:i forward:by > 0];
+        } else if (by > 0) {
+            if (i < end) i = NSMaxRange([s rangeOfComposedCharacterSequenceAtIndex:i]);
+        } else if (i > 0) {
+            i = [s rangeOfComposedCharacterSequenceAtIndex:i - 1].location;
+        }
+        return kw_chars_to_bytes(s, i);
+    }
+}
+
+static void kw_draw_line(CTLineRef line, double x, double y, int64_t color) {
+    for (id each in (__bridge NSArray*)CTLineGetGlyphRuns(line)) {
+        CTRunRef run = (__bridge CTRunRef)each;
+        CFIndex n = CTRunGetGlyphCount(run);
+        CTFontRef font = CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+        /* Fonts that stand in for another one are made anew for each line. */
+        static NSMutableDictionary* same;
+        if (!same) same = [NSMutableDictionary new];
+        id one = same[(__bridge id)font];
+        if (!one) { one = (__bridge id)font; same[one] = one; }
+        font = (__bridge CTFontRef)one;
+        CGGlyph few[256];
+        CGPoint places[256];
+        for (CFIndex from = 0; from < n; from += 256) {
+            CFIndex m = MIN(n - from, 256);
+            CTRunGetGlyphs(run, CFRangeMake(from, m), few);
+            CTRunGetPositions(run, CFRangeMake(from, m), places);
+            for (CFIndex i = 0; i < m; i++) {
+                double px = x + places[i].x * kw_px, whole = floor(px);
+                double py = round(y - places[i].y * kw_px);
+                if (px > kw_clip.z + 200 || py + 400 < kw_clip.y) continue;
+                kw_glyph* g = kw_glyph_of(font, few[i], (int)((px - whole) * 4));
+                if (!g || g->w == 0) continue;
+                kw_shape* s = kw_add(g->has_color ? SH_PICTURE : SH_GLYPH);
+                s->box = (simd_float4){ (float)whole + g->x, (float)py + g->y, g->w, g->h };
+                s->color = kw_rgba(color);
+                s->uv = (simd_float4){ g->u, g->v, g->u + g->w, g->v + g->h } / SHEET;
+            }
+        }
+    }
+}
+
+/* `align` is 1 for left, 2 for the middle, 3 for right; `under` has 1 for a line under it,
+   2 through it and 4 over it. More lines than `most` are left out, with an ellipsis. */
+void kw_text(const char* p, int64_t n, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t under, int64_t most, bool has_ellipsis) {
+    @autoreleasepool {
+        KWText* t = kw_text_of(p, n, kw_now, w);
+        double above = round(t->above * kw_px) / kw_px, below = round(t->below * kw_px) / kw_px, high = (double)line_height / 64;
+        NSUInteger count = t->lines.count;
+        if (most > 0 && (NSUInteger)most < count) count = (NSUInteger)most;
+        for (NSUInteger i = 0; i < count; i++) {
+            CTLineRef l = (__bridge CTLineRef)t->lines[i];
+            CTLineRef cut = NULL;
+            double room = (double)w / 64, wide = kw_width_of(l);
+            bool is_last = most > 0 && i + 1 == count && count < t->lines.count;
+            if ((has_ellipsis && wide > room + 0.02) || is_last) {
+                NSMutableDictionary* how = [@{ (id)kCTFontAttributeName : (__bridge id)kw_font_of(kw_now), (id)kCTForegroundColorFromContextAttributeName : @YES } mutableCopy];
+                NSString* rest = [t->text substringFromIndex:t->starts[i].unsignedIntegerValue];
+                CTLineRef all = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:rest attributes:how]);
+                CTLineRef dots = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:@"\u2026" attributes:how]);
+                cut = CTLineCreateTruncatedLine(all, room, kCTLineTruncationEnd, dots);
+                CFRelease(all);
+                CFRelease(dots);
+                if (cut) { l = cut; wide = kw_width_of(l); }
+            }
+            double left = align == 2 ? (room - wide) / 2 : align == 3 ? room - wide : 0;
+            if (left < 0) left = 0;
+            double top = (double)y / 64 + high * (double)i, base = top + floor((high - above - below) / 2 * kw_px) / kw_px + above;
+            double px = ((double)x / 64 + left) * kw_px;
+            if ((top + high + 20) * kw_px >= kw_clip.y && (top - 20) * kw_px <= kw_clip.w) {
+                kw_draw_line(l, px, round(base * kw_px), color);
+                CTFontRef font = kw_font_of(kw_now);
+                double thick = MAX(round(CTFontGetUnderlineThickness(font) * kw_px), 1), size = (double)kw_now.size / 64;
+                double ys[3] = { base - CTFontGetUnderlinePosition(font), base - size * 0.28, base - above };
+                for (int k = 0; k < 3; k++) if (under >> k & 1) {
+                    kw_shape* s = kw_add(SH_BOX);
+                    s->box = (simd_float4){ (float)round(px), (float)round(ys[k] * kw_px), (float)round(wide * kw_px), (float)thick };
+                    s->color = kw_rgba(color);
+                }
+            }
+            if (cut) CFRelease(cut);
+        }
+    }
+}
+
+/* ---- Frames. */
+static void kw_prepare(void) {
+    NSError* why = nil;
+    id<MTLLibrary> lib = [kw_device newLibraryWithSource:kw_shader options:nil error:&why];
+    if (!lib) { fprintf(stderr, "error: the window cannot draw: %s\n", why.localizedDescription.UTF8String); exit(2); }
+    MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
+    d.vertexFunction = [lib newFunctionWithName:@"kw_vertex"];
+    d.fragmentFunction = [lib newFunctionWithName:@"kw_fragment"];
+    d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    d.colorAttachments[0].blendingEnabled = YES;
+    d.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorOne;
+    d.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+    d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    d.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    kw_pipeline = [kw_device newRenderPipelineStateWithDescriptor:d error:&why];
+    if (!kw_pipeline) { fprintf(stderr, "error: the window cannot draw: %s\n", why.localizedDescription.UTF8String); exit(2); }
+    for (int i = 0; i < 2; i++) {
+        MTLTextureDescriptor* t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:i ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatR8Unorm width:SHEET height:SHEET mipmapped:NO];
+        kw_sheets[i].texture = [kw_device newTextureWithDescriptor:t];
+    }
+    kw_glyph_room = 4096;
+    kw_glyphs = calloc(kw_glyph_room, sizeof *kw_glyphs);
+    if (!kw_glyphs) abort();
+    kw_free_buffers = dispatch_semaphore_create(3);
+    kw_fonts = [NSMutableDictionary new];
+    kw_texts = [NSMutableDictionary new];
+}
+
+/* Starts a frame, and says how wide the window is. Its height is `kw_height`. */
+void kw_begin(void) {
+    pthread_mutex_lock(&kw_lock);
+    kw_px = kw_scale;
+    kw_frame_size = kw_asked_size;
+    double w = kw_w, h = kw_h;
+    pthread_mutex_unlock(&kw_lock);
+    kw_shape_count = 0;
+    kw_clip = (simd_float4){ 0, 0, (float)round(w * kw_px), (float)round(h * kw_px) };
+    kw_clip_radius = (simd_float4){ 0, 0, 0, 0 };
+    kw_clip_count = 0;
+    kw_opacity = 1;
+    kw_next_radius = (simd_float4){ 0, 0, 0, 0 };
+    if (kw_is_full) { kw_forget_glyphs(); kw_is_full = false; }
+}
+
+static void kw_save(id<MTLTexture> t, const char* path) {
+    NSUInteger w = t.width, h = t.height;
+    NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)w pixelsHigh:(NSInteger)h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:(NSInteger)(w * 4) bitsPerPixel:32];
+    [t getBytes:rep.bitmapData bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
+    uint8_t* p = rep.bitmapData;
+    for (NSUInteger i = 0; i < w * h; i++) { uint8_t b = p[i * 4]; p[i * 4] = p[i * 4 + 2]; p[i * 4 + 2] = b; }
+    [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@(path) atomically:YES];
+}
+
+/* Shows the frame. Returns false when it has to be drawn again, since the letters did not fit
+   on their sheets any more. `background` is behind everything. */
+static void kw_time_frame(id<MTLCommandBuffer> c);
+bool kw_end(int64_t background) {
+    if (kw_is_full) return false;
+    @autoreleasepool {
+        dispatch_semaphore_wait(kw_free_buffers, DISPATCH_TIME_FOREVER);
+        size_t bytes = MAX(kw_shape_count, 1) * sizeof *kw_shapes;
+        id<MTLBuffer> buffer = kw_buffers[kw_turn];
+        if (buffer.length < bytes) buffer = kw_buffers[kw_turn] = [kw_device newBufferWithLength:bytes * 2 options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+        kw_turn = (kw_turn + 1) % 3;
+        memcpy(buffer.contents, kw_shapes, kw_shape_count * sizeof *kw_shapes);
+        id<CAMetalDrawable> drawable = [kw_layer nextDrawable];
+        id<MTLCommandBuffer> commands = [kw_commands commandBuffer];
+        dispatch_semaphore_t done = kw_free_buffers;
+        [commands addCompletedHandler:^(id<MTLCommandBuffer> c) { dispatch_semaphore_signal(done); }];
+        id<MTLTexture> target = drawable.texture;
+        if (kw_shot) {
+            CGSize s = kw_layer.drawableSize;
+            MTLTextureDescriptor* t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:(NSUInteger)s.width height:(NSUInteger)s.height mipmapped:NO];
+            t.usage = MTLTextureUsageRenderTarget;
+            t.storageMode = MTLStorageModeShared;
+            target = [kw_device newTextureWithDescriptor:t];
+        }
+        if (target) {
+            MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            pass.colorAttachments[0].texture = target;
+            pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+            pass.colorAttachments[0].clearColor = MTLClearColorMake((background >> 24 & 255) / 255.0, (background >> 16 & 255) / 255.0, (background >> 8 & 255) / 255.0, 1);
+            id<MTLRenderCommandEncoder> e = [commands renderCommandEncoderWithDescriptor:pass];
+            if (kw_shape_count) {
+                simd_float2 size = { target.width, target.height };
+                [e setRenderPipelineState:kw_pipeline];
+                [e setVertexBuffer:buffer offset:0 atIndex:0];
+                [e setVertexBytes:&size length:sizeof size atIndex:1];
+                [e setFragmentBuffer:buffer offset:0 atIndex:0];
+                [e setFragmentTexture:kw_sheets[0].texture atIndex:0];
+                [e setFragmentTexture:kw_sheets[1].texture atIndex:1];
+                [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:kw_shape_count];
+            }
+            [e endEncoding];
+        }
+        kw_time_frame(commands);
+        [commands commit];
+        if (kw_shot) {
+            [commands waitUntilCompleted];
+            kw_save(target, kw_shot);
+            free(kw_shot);
+            kw_shot = NULL;
+            return true;
+        }
+        [commands waitUntilScheduled];
+        pthread_mutex_lock(&kw_lock);
+        bool is_new = kw_frame_size > kw_shown_size;
+        if (is_new) {
+            kw_shown_size = kw_frame_size;
+            kw_waiting = drawable;
+            pthread_cond_broadcast(&kw_drawn);
+        }
+        pthread_mutex_unlock(&kw_lock);
+        /* Metal shows it with the size of the window. If nobody waited for it, it is shown now. */
+        if (is_new) dispatch_async(dispatch_get_main_queue(), ^{
+            pthread_mutex_lock(&kw_lock);
+            id<CAMetalDrawable> d = kw_waiting;
+            kw_waiting = nil;
+            pthread_mutex_unlock(&kw_lock);
+            [d present];
+        });
+        else if (kw_layer.presentsWithTransaction) dispatch_async(dispatch_get_main_queue(), ^{ [drawable present]; });
+        else [drawable present];
+    }
+    return true;
+}
+
+/* ---- With KRAIT_UI_TIMES=1: how long frames took, said at the end. */
+static double kw_since, *kw_cpu, *kw_gpu;
+static size_t kw_frames, kw_gpu_frames;
+static bool kw_is_timed;
+static int kw_by_size(const void* a, const void* b) { double x = *(const double*)a, y = *(const double*)b; return x < y ? -1 : x > y; }
+static void kw_say_times(void) {
+    if (!kw_is_timed || !kw_frames) return;
+    size_t n = kw_frames, g = kw_gpu_frames;
+    qsort(kw_cpu, n, sizeof *kw_cpu, kw_by_size);
+    qsort(kw_gpu, g, sizeof *kw_gpu, kw_by_size);
+    fprintf(stderr, "%zu frames, from event to drawn: median %.2f ms, 99%% %.2f ms, most %.2f ms; GPU: median %.2f ms, most %.2f ms\n", n, kw_cpu[n / 2] * 1e3, kw_cpu[n * 99 / 100] * 1e3, kw_cpu[n - 1] * 1e3, g ? kw_gpu[g / 2] * 1e3 : 0, g ? kw_gpu[g - 1] * 1e3 : 0);
+}
+
+/* ---- What the program calls for events. */
+static kw_event kw_e;
+static bool kw_is_ended;
+static void kw_time_frame(id<MTLCommandBuffer> c) {
+    if (!kw_is_timed || kw_shot || kw_frames == 100000) return;
+    if (kw_since > 0) kw_cpu[kw_frames++] = CACurrentMediaTime() - kw_since;
+    kw_since = 0;
+    [c addCompletedHandler:^(id<MTLCommandBuffer> d) { if (kw_gpu_frames < 100000) kw_gpu[kw_gpu_frames++] = d.GPUEndTime - d.GPUStartTime; }];
+}
+/* Waits for the next event if `waits`, and says what it is, or 0. */
+int64_t kw_next(bool waits) {
+    free(kw_e.text);
+    kw_e = (kw_event){ 0 };
+    pthread_mutex_lock(&kw_lock);
+    while (waits && !kw_count) pthread_cond_wait(&kw_came, &kw_lock);
+    if (kw_count) {
+        kw_e = kw_queue[0];
+        memmove(kw_queue, kw_queue + 1, --kw_count * sizeof *kw_queue);
+    }
+    pthread_mutex_unlock(&kw_lock);
+    if (kw_is_timed && kw_e.kind && kw_since == 0) kw_since = CACurrentMediaTime();
+    if (kw_e.kind == EV_SHOT) kw_shot = strdup(kw_e.text);
+    return kw_e.kind;
+}
+int64_t kw_event_x(void) { return (int64_t)llround(kw_e.x * 64); }
+int64_t kw_event_y(void) { return (int64_t)llround(kw_e.y * 64); }
+int64_t kw_event_key(void) { return kw_e.key; }
+int64_t kw_event_mods(void) { return kw_e.mods; }
+int64_t kw_event_clicks(void) { return kw_e.clicks; }
+const char* kw_event_text(void) { return kw_e.text ? kw_e.text : ""; }
+int64_t kw_width(void) { pthread_mutex_lock(&kw_lock); int64_t w = (int64_t)kw_w; pthread_mutex_unlock(&kw_lock); return w; }
+int64_t kw_height(void) { pthread_mutex_lock(&kw_lock); int64_t h = (int64_t)kw_h; pthread_mutex_unlock(&kw_lock); return h; }
+bool kw_dark(void) { pthread_mutex_lock(&kw_lock); bool d = kw_is_dark; pthread_mutex_unlock(&kw_lock); return d; }
+bool kw_calm(void) { pthread_mutex_lock(&kw_lock); bool d = kw_less_motion; pthread_mutex_unlock(&kw_lock); return d; }
+
+void kw_caret_is(int64_t x, int64_t y, int64_t w, int64_t h) {
+    pthread_mutex_lock(&kw_lock);
+    kw_caret = NSMakeRect((double)x / 64, (double)y / 64, (double)w / 64, (double)h / 64);
+    pthread_mutex_unlock(&kw_lock);
+}
+
+void kw_cursor(int64_t c) {
+    static int64_t last = -1;
+    if (c == last) return;
+    last = c;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSCursor* all[] = { NSCursor.arrowCursor, NSCursor.pointingHandCursor, NSCursor.IBeamCursor, NSCursor.operationNotAllowedCursor, NSCursor.openHandCursor, NSCursor.closedHandCursor, NSCursor.openHandCursor, NSCursor.arrowCursor, NSCursor.resizeLeftRightCursor, NSCursor.resizeUpDownCursor, NSCursor.crosshairCursor };
+        [(c >= 0 && c < 11 ? all[c] : NSCursor.arrowCursor) set];
+    });
+}
+
+/* A test does not touch what the user has copied. */
+static NSPasteboard* kw_board(void) {
+    static NSPasteboard* own;
+    if (!getenv("KRAIT_UI_PLAY")) return NSPasteboard.generalPasteboard;
+    if (!own) own = [NSPasteboard pasteboardWithUniqueName];
+    return own;
+}
+void kw_copy(const char* p, int64_t n) {
+    @autoreleasepool {
+        NSString* s = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: @"";
+        dispatch_sync(dispatch_get_main_queue(), ^{ [kw_board() clearContents]; [kw_board() setString:s forType:NSPasteboardTypeString]; });
+    }
+}
+const char* kw_paste(void) {
+    static char* kept;
+    free(kept);
+    kept = NULL;
+    dispatch_sync(dispatch_get_main_queue(), ^{ NSString* s = [kw_board() stringForType:NSPasteboardTypeString]; if (s) kept = strdup(s.UTF8String ?: ""); });
+    return kept ? kept : "";
+}
+
+/* ---- Beginning and end. The main thread waits here until the program wants a window or ends. */
+static dispatch_semaphore_t kw_wanted, kw_ready;
+
+void kw_open(const char* title, int64_t n, int64_t w, int64_t h) {
+    kw_title = strndup(title, (size_t)n);
+    kw_w = 0;
+    kw_e.x = (double)w;
+    kw_e.y = (double)h;
+    dispatch_semaphore_signal(kw_wanted);
+    dispatch_semaphore_wait(kw_ready, DISPATCH_TIME_FOREVER);
+    kw_prepare();
+    kw_is_timed = getenv("KRAIT_UI_TIMES") != NULL;
+    if (kw_is_timed) { kw_cpu = calloc(100000, sizeof *kw_cpu); kw_gpu = calloc(100000, sizeof *kw_gpu); if (!kw_cpu || !kw_gpu) abort(); }
+    pthread_mutex_lock(&kw_lock);
+    kw_opened = true;
+    pthread_mutex_unlock(&kw_lock);
+}
+
+/* After the first frame. */
+void kw_show(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        const char* play = getenv("KRAIT_UI_PLAY");
+        if (play) [kw_window orderFront:nil]; else { [kw_window makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; }
+        [kw_window makeFirstResponder:kw_view];
+        if (play) kw_play([@(play) componentsSeparatedByString:@";"], 0);
+    });
+}
+
+static void* kw_program(void* arg) {
+    int (*run)(void) = (int (*)(void))arg;
+    int code = run();
+    fflush(NULL);
+    if (kw_opened) { kw_say_times(); exit(code); }
+    kw_is_ended = true;
+    dispatch_semaphore_signal(kw_wanted);
+    return (void*)(intptr_t)code;
+}
+
+/* What `main` does in a program that can have a window. */
+int kw_main(int (*run)(void), size_t stack) {
+    kw_wanted = dispatch_semaphore_create(0);
+    kw_ready = dispatch_semaphore_create(0);
+    pthread_attr_t attr;
+    pthread_t t;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, stack);
+    pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INTERACTIVE, 0);
+    if (pthread_create(&t, &attr, kw_program, (void*)run)) return run();
+    dispatch_semaphore_wait(kw_wanted, DISPATCH_TIME_FOREVER);
+    if (kw_is_ended) {
+        void* code;
+        pthread_join(t, &code);
+        return (int)(intptr_t)code;
+    }
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
+        kw_delegate = [KWDelegate new];
+        NSApp.delegate = kw_delegate;
+        kw_menu(@(kw_title));
+        kw_device = MTLCreateSystemDefaultDevice();
+        if (!kw_device) { fprintf(stderr, "error: the window needs Metal, which this computer does not have\n"); exit(2); }
+        kw_commands = [kw_device newCommandQueue];
+        kw_layer = [CAMetalLayer layer];
+        kw_layer.device = kw_device;
+        kw_layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        kw_layer.presentsWithTransaction = YES;
+        kw_layer.contentsGravity = kCAGravityTopLeft;
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        kw_layer.colorspace = space;
+        CGColorSpaceRelease(space);
+        NSRect r = NSMakeRect(0, 0, kw_e.x, kw_e.y);
+        kw_window = [[NSWindow alloc] initWithContentRect:r styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+        kw_window.releasedWhenClosed = NO;
+        kw_window.title = @(kw_title);
+        kw_window.delegate = kw_delegate;
+        kw_window.contentMinSize = NSMakeSize(200, 120);
+        kw_window.acceptsMouseMovedEvents = YES;
+        kw_view = [[KWView alloc] initWithFrame:r];
+        kw_view.wantsLayer = YES;
+        kw_view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
+        kw_window.contentView = kw_view;
+        [kw_view measure];
+        [kw_view look];
+        [kw_window center];
+        dispatch_semaphore_signal(kw_ready);
+        [NSApp run];
+    }
+    return 0;
+}

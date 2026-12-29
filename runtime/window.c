@@ -1,0 +1,63 @@
+/* What a program calls of `window.m`, which is compiled apart from it. */
+extern int kw_main(int (*run)(void), size_t stack);
+extern void kw_open(const char* title, int64_t n, int64_t w, int64_t h), kw_show(void), kw_begin(void);
+extern bool kw_end(int64_t background), kw_dark(void), kw_calm(void);
+extern int64_t kw_next(bool waits), kw_event_x(void), kw_event_y(void), kw_event_key(void), kw_event_mods(void), kw_event_clicks(void), kw_width(void), kw_height(void);
+extern const char *kw_event_text(void), *kw_paste(void);
+extern void kw_radius(int64_t a, int64_t b, int64_t c, int64_t d), kw_border(int64_t i, int64_t width, int64_t color), kw_stop(int64_t color, double place);
+extern void kw_fill(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color, double angle);
+extern void kw_shadow(int64_t x, int64_t y, int64_t w, int64_t h, int64_t dx, int64_t dy, int64_t blur, int64_t spread, int64_t color, bool is_inside);
+extern void kw_ring(int64_t x, int64_t y, int64_t w, int64_t h, int64_t width, int64_t offset, int64_t color);
+extern void kw_clip_to(int64_t x, int64_t y, int64_t w, int64_t h), kw_unclip(void), kw_fade(double by);
+extern void kw_with_font(int64_t size, int64_t weight, int64_t italic, int64_t family, int64_t spacing, int64_t white_space);
+extern int64_t kw_measure(const char* p, int64_t n, int64_t room), kw_narrow(void), kw_wide(void), kw_above(void), kw_below(void);
+extern int64_t kw_caret_at(const char* p, int64_t n, int64_t byte), kw_byte_at(const char* p, int64_t n, int64_t x), kw_step(const char* p, int64_t n, int64_t byte, int64_t by, bool is_word);
+extern void kw_text(const char* p, int64_t n, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t under, int64_t most, bool has_ellipsis);
+extern void kw_caret_is(int64_t x, int64_t y, int64_t w, int64_t h), kw_cursor(int64_t c), kw_copy(const char* p, int64_t n);
+
+static int64_t krait_win_measures(krait_str t, int64_t size, int64_t weight, int64_t italic, int64_t family, int64_t spacing, int64_t white_space, int64_t room, int64_t out[4]) {
+    kw_with_font(size, weight, italic, family, spacing, white_space);
+    int64_t lines = kw_measure(t.ptr, t.len, room);
+    out[0] = kw_narrow();
+    out[1] = kw_wide();
+    out[2] = kw_above();
+    out[3] = kw_below();
+    return lines;
+}
+static void krait_win_open(krait_str title, int64_t w, int64_t h) {
+    kw_open(title.ptr, title.len, w, h);
+    krait_ui_measures = krait_win_measures;
+}
+static krait_string krait_win_text_of(const char* s) { return krait_string_from(s, (int64_t)strlen(s)); }
+static krait_string krait_win_event_text(void) { return krait_win_text_of(kw_event_text()); }
+static krait_string krait_win_paste(void) { return krait_win_text_of(kw_paste()); }
+static void krait_win_show(void) { kw_show(); }
+static void krait_win_begin(void) { kw_begin(); }
+static bool krait_win_end(int64_t background) { return kw_end(background); }
+static bool krait_win_dark(void) { return kw_dark(); }
+static bool krait_win_calm(void) { return kw_calm(); }
+static int64_t krait_win_next(bool waits) { fflush(stdout); return kw_next(waits); }
+static int64_t krait_win_event_x(void) { return kw_event_x(); }
+static int64_t krait_win_event_y(void) { return kw_event_y(); }
+static int64_t krait_win_event_key(void) { return kw_event_key(); }
+static int64_t krait_win_event_mods(void) { return kw_event_mods(); }
+static int64_t krait_win_event_clicks(void) { return kw_event_clicks(); }
+static int64_t krait_win_width(void) { return kw_width(); }
+static int64_t krait_win_height(void) { return kw_height(); }
+static void krait_win_radius(int64_t a, int64_t b, int64_t c, int64_t d) { kw_radius(a, b, c, d); }
+static void krait_win_border(int64_t i, int64_t width, int64_t color) { kw_border(i, width, color); }
+static void krait_win_stop(int64_t color, double place) { kw_stop(color, place); }
+static void krait_win_fill(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color, double angle) { kw_fill(x, y, w, h, color, angle); }
+static void krait_win_shadow(int64_t x, int64_t y, int64_t w, int64_t h, int64_t dx, int64_t dy, int64_t blur, int64_t spread, int64_t color, bool is_inside) { kw_shadow(x, y, w, h, dx, dy, blur, spread, color, is_inside); }
+static void krait_win_ring(int64_t x, int64_t y, int64_t w, int64_t h, int64_t width, int64_t offset, int64_t color) { kw_ring(x, y, w, h, width, offset, color); }
+static void krait_win_clip(int64_t x, int64_t y, int64_t w, int64_t h) { kw_clip_to(x, y, w, h); }
+static void krait_win_unclip(void) { kw_unclip(); }
+static void krait_win_fade(double by) { kw_fade(by); }
+static void krait_win_font(int64_t size, int64_t weight, int64_t italic, int64_t family, int64_t spacing, int64_t white_space) { kw_with_font(size, weight, italic, family, spacing, white_space); }
+static int64_t krait_win_caret_at(krait_str t, int64_t byte) { return kw_caret_at(t.ptr, t.len, byte); }
+static int64_t krait_win_byte_at(krait_str t, int64_t x) { return kw_byte_at(t.ptr, t.len, x); }
+static int64_t krait_win_step(krait_str t, int64_t byte, int64_t by, bool is_word) { return kw_step(t.ptr, t.len, byte, by, is_word); }
+static void krait_win_text(krait_str t, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t under, int64_t most, bool has_ellipsis) { kw_text(t.ptr, t.len, x, y, w, line_height, color, align, under, most, has_ellipsis); }
+static void krait_win_caret_is(int64_t x, int64_t y, int64_t w, int64_t h) { kw_caret_is(x, y, w, h); }
+static void krait_win_cursor(int64_t c) { kw_cursor(c); }
+static void krait_win_copy(krait_str t) { kw_copy(t.ptr, t.len); }

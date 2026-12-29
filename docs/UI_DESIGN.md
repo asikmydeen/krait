@@ -1,6 +1,7 @@
 # Design: user interfaces in Krait, steps 1 and 2
 
-Status: a design from December 2026. Parts 1.1 to 1.4 of the [order of work](#order-of-work) are in the compiler:
+Status: a design from December 2026. All parts of the [order of work](#order-of-work) but 2.2 are in the compiler, and a first
+[window on macOS](#the-window-on-macos):
 [SPEC](SPEC.md#elements-of-a-window) and [STDLIB](STDLIB.md#stdui) say what works. The programs in
 [benchmarks/ui](../benchmarks/ui) are what the design was measured with.
 
@@ -12,13 +13,13 @@ finished program.
 |---|---|---|
 | 1 | The language, styles and layout, without a window | yes |
 | 2 | Updates that touch only what changed, and the benchmarks for them | yes |
-| 3 | macOS: Metal, text, keyboard and input methods, accessibility | only what steps 1 and 2 must leave room for |
+| 3 | macOS: Metal, text, keyboard and input methods, accessibility | [what works](#the-window-on-macos), and what is missing |
 | 4 | Widgets, animation, Tailwind in full | no |
 | 5 | Linux: Vulkan, Wayland | no |
 | 6 | Menus, dialogs, `krait bundle` | no |
 
 After step 2 a program can be tested completely: a test opens it without a screen, clicks, types, and
-looks at the elements and their places. Nobody can see it before step 3.
+looks at the elements and their places. Step 3 puts it on the screen.
 
 ## What was measured first
 
@@ -401,7 +402,7 @@ answer with a **test font**: each character is half as wide as the size of the f
 as wide as it, and combining marks have no width. Lines break at spaces, and in words that are too long. It gives the same places on
 every system.
 
-Step 3 puts the text of the system behind the same question. Its answers are kept by text, style and width, because
+In a window the text of the system is behind the same question (`runtime/ui.c`). Its answers are kept by text, style and width, because
 that is where the time goes. Tests keep the test font.
 
 ## Styles
@@ -504,6 +505,33 @@ properties of `theme` count.
 These common classes do not work in steps 1 and 2: `space-x-*` and `space-y-*` (use `gap-*`), `group-*` and `peer-*`, `first:`, `last:`,
 `odd:`, `sticky`, `inline-flex`, `backdrop-blur`, `transition-*`, `animate-*`.
 
+## The window on macOS
+
+`std::ui::run` is `std/ui/window.kr`: it turns events into messages, and draws. The part that needs the system is
+`runtime/window.m`: AppKit for the window and its events, Core Text for texts, Metal for drawing. The compiler builds it once and
+keeps it in its cache. Nothing of a browser is in there.
+
+- **Two threads.** AppKit wants the first one. The program has the other, so a slow `update` does not stop the window from moving.
+  When its size changes, the system waits for the new frame, for at most 0.2 s, and shows both together.
+- **A frame** is one draw call: each box, shadow and letter is an instance of the same rectangle, and the shader rounds corners, blurs
+  shadows and draws borders and gradients. Letters are drawn once by Core Text for each quarter of a pixel, and then copied.
+- **Without events nothing runs.** Everything that came is handled before the next frame.
+- `KRAIT_UI_TIMES=1` says at the end how long frames took. `KRAIT_UI_PLAY` plays events, see `tests/ui/window/`.
+
+On an Apple M5 Pro, a window of 900 x 640 points with a `list` of 1,000,000 rows took 0.36 ms from event to drawn frame (median of 607
+frames, 99% below 1.3 ms) and 3 ms on the GPU, while it was scrolled 120 times in a second. The first frame took 0.2 s. Whether each frame
+reached the screen in time is not measured yet.
+
+The page of `tests/ui/page.py` looks as in Chrome with the same font: the lines of text are on the same pixels, and 98.9% of all pixels differ by no
+more than 8 of 255. The rest is the edges of letters.
+
+Missing in this step:
+
+- **Accessibility.** VoiceOver finds nothing in the window yet.
+- Tasks (`async`) do not go on while the window waits for an event.
+- `opacity` counts for each box in an element, not for all together, so what is below another one shows through.
+- Horizontal scrolling, dragging the bar at the side, undo in an input, a caret that blinks, selecting a `text`.
+
 ## Tests
 
 ```krait
@@ -519,7 +547,7 @@ fn test_adds_a_task() {
 ```
 
 `show` prints one line for each element: its kind, name, text, states and place. It is the same in both backends and on every
-system. With layout, `open` gets the size of the window too. `krait test` needs no window. `std::ui::run` in the interpreter stops with `E_RUNTIME_UNSUPPORTED`.
+system. With layout, `open` gets the size of the window too. `krait test` needs no window. `std::ui::run` in the interpreter stops with `E_RUNTIME_UNSUPPORTED`, and `krait build` refuses it on other systems than macOS.
 
 ## Changes in the compiler
 

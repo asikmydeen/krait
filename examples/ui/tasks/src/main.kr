@@ -1,0 +1,125 @@
+// A list of tasks in a window of its own: `krait run` in this folder, on macOS. After a new class
+// `krait ui css` writes src/app.tailwind.css again; for that install Tailwind as docs/CLI.md says.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Task { id: i64, title: String, is_done: bool }
+struct Model { tasks: Vec<Task>, draft: String, filter: Filter, next: i64 }
+enum Filter { All, Open, Done }
+enum Msg { Draft(String), Add, Toggle(i64), Remove(i64), Show(Filter), ClearDone }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Draft(text) => { m.draft = text; }
+        Msg::Add => {
+            let title = str_from(m.draft.trim());
+            if title != "" { m.add(title, false); m.draft = str_from(""); }
+        }
+        Msg::Toggle(id) => { for i in 0..m.tasks.len() { if m.tasks[i].id == id { m.tasks[i].is_done = !m.tasks[i].is_done; } } }
+        Msg::Remove(id) => m.keep(|t: &Task| -> bool { t.id != id }),
+        Msg::Show(filter) => { m.filter = filter; }
+        Msg::ClearDone => m.keep(|t: &Task| -> bool { !t.is_done }),
+    }
+}
+
+impl Model {
+    fn add(&mut self, title: String, is_done: bool) {
+        self.tasks.push(Task { id: self.next, title: title, is_done: is_done });
+        self.next += 1;
+    }
+
+    fn keep(&mut self, wanted: fn(&Task) -> bool) {
+        let mut left: Vec<Task> = Vec::new();
+        for i in 0..self.tasks.len() { if wanted(&self.tasks[i]) { left.push(self.tasks[i].clone()); } }
+        self.tasks = left;
+    }
+
+    fn open(&self) -> i64 {
+        let mut n = 0;
+        for i in 0..self.tasks.len() { if !self.tasks[i].is_done { n += 1; } }
+        n
+    }
+
+    fn shows(&self, t: &Task) -> bool {
+        match self.filter {
+            Filter::All => true,
+            Filter::Open => !t.is_done,
+            Filter::Done => t.is_done,
+        }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(class = "h-full items-center bg-slate-100 p-6 text-slate-900 dark:bg-slate-950 dark:text-slate-100") {
+            column(class = "min-h-0 w-full max-w-xl flex-1 gap-4") {
+                row(class = "items-end justify-between") {
+                    text("Tasks", class = "text-3xl font-bold tracking-tight")
+                    text(format("{} open", [int_to_str(m.open())]), class = "text-sm text-slate-500 dark:text-slate-400")
+                }
+                row(class = "gap-2") {
+                    input(
+                        label = "New task", placeholder = "What has to be done?", value = m.draft, on_input = Msg::Draft, on_submit = Msg::Add,
+                        class = "flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 dark:border-slate-700 dark:bg-slate-900",
+                    )
+                    button(on_click = Msg::Add, disabled = m.draft.trim() == "", class = "rounded-lg bg-indigo-600 px-4 py-2 text-white shadow-sm hover:bg-indigo-500 active:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 disabled:opacity-40") {
+                        text("Add", class = "font-semibold")
+                    }
+                }
+                scroll(label = "All tasks", class = "min-h-0 rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900") {
+                    for t in m.tasks key t.id {
+                        if m.shows(&t) { task(&t) }
+                    }
+                }
+                row(class = "items-center gap-1 text-sm") {
+                    tab("All", Filter::All, match m.filter { Filter::All => true, _ => false })
+                    tab("Open", Filter::Open, match m.filter { Filter::Open => true, _ => false })
+                    tab("Done", Filter::Done, match m.filter { Filter::Done => true, _ => false })
+                    column(class = "flex-1") {}
+                    button(on_click = Msg::ClearDone, disabled = m.open() == m.tasks.len(), class = "rounded-md px-3 py-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900 disabled:opacity-40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white") { text("Clear done") }
+                }
+            }
+        }
+    }
+}
+
+fn task(t: &Task) -> Ui<Msg> {
+    ui {
+        row(class = "items-center gap-3 border-b border-slate-100 px-4 py-3 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50") {
+            checkbox(label = t.title, checked = t.is_done, on_change = Msg::Toggle(t.id))
+            text(t.title, class = if t.is_done { "min-w-0 flex-1 text-slate-400 line-through dark:text-slate-500" } else { "min-w-0 flex-1" })
+            button(label = "Remove", on_click = Msg::Remove(t.id), class = "rounded-md px-2 py-1 text-slate-400 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-400") { text("✕", class = "text-xs") }
+        }
+    }
+}
+
+fn tab(title: str, filter: Filter, is_on: bool) -> Ui<Msg> {
+    ui {
+        button(on_click = Msg::Show(filter), class = if is_on { "rounded-md bg-slate-900 px-3 py-1 text-white dark:bg-white dark:text-slate-900" } else { "rounded-md px-3 py-1 text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800" }) { text(title) }
+    }
+}
+
+fn start() -> Model {
+    let mut m = Model { tasks: Vec::new(), draft: str_from(""), filter: Filter::All, next: 1 };
+    m.add(str_from("Read about ui { }"), true);
+    m.add(str_from("Lay out a window by the rules of CSS"), true);
+    m.add(str_from("Draw it with Metal"), true);
+    m.add(str_from("Add a task of your own"), false);
+    m
+}
+
+fn main() { std::ui::run("Tasks", start(), update, view); }
+
+fn test_a_task_comes_and_goes() {
+    let mut w = std::ui::test::open(start(), update, view);
+    w.type_into("New task", "Buy tea");
+    w.submit("New task");
+    assert(w.has_text("Buy tea") && w.has_text("2 open") && w.value("New task") == "", "it is there");
+    w.click("Buy tea");
+    w.click("Done");
+    assert(w.has_text("Buy tea") && !w.has_text("Add a task of your own"), "only what is done");
+    w.click("Clear done");
+    w.click("All");
+    assert(w.model.tasks.len() == 1, "only what is open is left");
+}

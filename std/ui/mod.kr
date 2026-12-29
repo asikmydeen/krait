@@ -1,5 +1,5 @@
 //! What is in a window. A program writes `ui { }`, and the compiler turns that into calls of
-//! `Frame`: see `src/ui.rs`. There is no window on the screen yet, only `std::ui::test`.
+//! `Frame`: see `src/ui.rs`. `run` shows it on the screen, and `std::ui::test` has windows for tests.
 
 use std::map::Map;
 use std::result::Maybe;
@@ -10,6 +10,11 @@ use std::vec::Vec;
 mod layout;
 mod style;
 mod test;
+mod window;
+
+/// Shows a window until the user closes it. `update` changes the model as a message says, and
+/// `view` gives what the window shows for it.
+fn run<S, M>(title: str, model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) { std::ui::window::run(title, model, update, view); }
 
 /// What a function that ends with `ui { }` gives. `M` is the type of the messages.
 struct Ui<M> { message: Maybe<M> }
@@ -813,6 +818,9 @@ impl<M> Frame<M> {
             z.line_height = self.fonts[font].line_height();
             z.letter_spacing = self.fonts[font].letter_spacing();
             z.white_space = self.fonts[font].white_space;
+            z.weight = self.fonts[font].weight;
+            z.is_italic = self.fonts[font].is_italic;
+            z.family = self.fonts[font].family;
             if kind == INPUT { z.content = [10 * z.font_size, z.line_height]; }
             if kind == ROLL {
                 z.flow = std::ui::layout::ROWS;

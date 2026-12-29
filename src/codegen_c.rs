@@ -774,6 +774,15 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         out.push_str(TLS);
         out.push('\n');
     }
+    let has_window = mentions("krait_win_");
+    if has_window || mentions("krait_ui_") {
+        out.push_str(UI);
+        out.push('\n');
+    }
+    if has_window {
+        out.push_str(WINDOW);
+        out.push('\n');
+    }
     out.push_str(&gen.foreign_runtime());
     if tasks {
         out.push_str(&fork::runtime());
@@ -828,7 +837,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
             out.push_str("#endif\n");
             return Ok(out);
         }
-        out.push_str(if own_stack { OWN_STACK } else { "static int krait_start(void) { krait_stack_guard(0); return krait_main(); }\n" });
+        out.push_str(if has_window && gen.opts.tests.is_none() { WINDOW_START } else if own_stack { OWN_STACK } else { "static int krait_start(void) { krait_stack_guard(0); return krait_main(); }\n" });
         out.push_str(if gen.opts.tests.is_some() {
             TEST_RUN
         } else if sole {
@@ -1874,6 +1883,14 @@ static void krait_drop_string(krait_string* v) { krait_string_drop(*v); *v = kra
 }
 
 /// Runs `krait_main` on a large stack of its own.
+/// The system wants its windows on the first thread, so the program gets one of its own.
+const WINDOW_START: &str = r#"#ifndef KRAIT_RUN_STACK
+#define KRAIT_RUN_STACK ((size_t)256 << 20)
+#endif
+static int krait_window_run(void) { krait_stack_guard(KRAIT_RUN_STACK); return krait_main(); }
+static int krait_start(void) { return kw_main(krait_window_run, KRAIT_RUN_STACK); }
+"#;
+
 const OWN_STACK: &str = r#"#include <pthread.h>
 #ifndef KRAIT_RUN_STACK
 #define KRAIT_RUN_STACK ((size_t)256 << 20)
@@ -2833,16 +2850,19 @@ const POSITIONS: &str = include_str!("../runtime/positions.c");
 const TASKS: &str = include_str!("../runtime/task.c");
 const NET: &str = include_str!("../runtime/net.c");
 const TLS: &str = include_str!("../runtime/tls.c");
+const UI: &str = include_str!("../runtime/ui.c");
+/// Its other half is `runtime/window.m`, which `packages::native` compiles.
+pub const WINDOW: &str = include_str!("../runtime/window.c");
 
 /// `c` without the parts of the runtime of which `audit` knows what they do.
 pub fn without_runtimes(c: &str) -> String {
-    [TASKS, INPUT, NET, TLS, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
+    [TASKS, INPUT, NET, TLS, UI, WINDOW, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
 }
 
 /// Whether a C function comes with the runtime, in the file that calls it. Such a function
 /// can also take a `str` or a `&mut String`, and return a `String`.
 pub fn in_runtime(symbol: &str) -> bool {
-    symbol.starts_with("krait_input_") || on_tasks(symbol)
+    ["krait_input_", "krait_ui_", "krait_win_"].iter().any(|p| symbol.starts_with(p)) || on_tasks(symbol)
 }
 
 /// Whether it needs `task.c`, too.

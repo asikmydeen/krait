@@ -455,8 +455,8 @@ handler in the CLI and tests.
 
 ## `std::ui`
 
-`Ui<M>` is what a function with a [`ui { }`](SPEC.md#elements-of-a-window) returns. `std::ui::test` opens such a window
-without a screen. Nothing else can show one yet.
+`Ui<M>` is what a function with a [`ui { }`](SPEC.md#elements-of-a-window) returns. `std::ui::run` shows it, on macOS,
+and `std::ui::test` opens such a window without a screen.
 
 ```krait
 mod std;
@@ -532,6 +532,10 @@ fn view(names: &Vec<String>) -> Ui<i64> {
 
 fn main() {}
 ```
+
+`std::ui::run(title, model, update, view)` shows the window until the user closes it, and then returns. It works in native code on
+macOS. [What is missing there](UI_DESIGN.md#the-window-on-macos) includes accessibility, and tasks that go on while the window is open. An
+example is in [examples/ui/tasks](../examples/ui/tasks/src/main.kr).
 
 | Function of `std::ui::test` | Meaning |
 |---|---|

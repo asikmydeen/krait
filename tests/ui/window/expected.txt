@@ -1,0 +1,19 @@
+count 1
+on true
+escape
+name tea 👋é
+name tea é
+name tea xé
+name teaabé
+name teaabéteaabé
+name teaabéteaabé你
+name teaabéteaabé
+enter
+count 2
+count 3
+on false
+row 0
+row 0
+row 100
+row 999999
+closed

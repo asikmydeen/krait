@@ -11,7 +11,7 @@ use crate::codegen_c::{c_name, mangle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The effects `--allow-effects` can name.
-pub const EFFECTS: [&str; 11] = ["print", "input", "files", "network", "env", "process", "threads", "time", "extern", "python", "javascript"];
+pub const EFFECTS: [&str; 12] = ["print", "input", "files", "network", "env", "process", "threads", "time", "extern", "python", "javascript", "window"];
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Trap {
@@ -189,6 +189,8 @@ pub fn effect_of(name: &str) -> Option<&'static str> {
         "krait_input_stdin" | "krait_read_line" | "krait_stdin_read_all" => "input",
         "krait_input_open" => "files",
         n if n.starts_with("krait_input_") => return None,
+        n if n.starts_with("krait_ui_") => return None,
+        n if n.starts_with("krait_win_") => "window",
         "krait_task_sleep" | "krait_task_join_for" => "time",
         "krait_task_errand" => "threads",
         n if n.starts_with("krait_py_") => "python",

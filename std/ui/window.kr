@@ -1,0 +1,672 @@
+//! The window on the screen: what the user does goes to the view as an event, and what the view
+//! gives is laid out and drawn. The system part is `runtime/window.m`. Lengths are in 1/64 of a
+//! pixel, and places in a text are bytes.
+
+use std::result::Maybe;
+use std::ui::{Frame, Key, KeyCode, Ui};
+use std::ui::layout::{Size, Style};
+use std::ui::style::{Font, Look, Shadow};
+use std::vec::Vec;
+
+extern fn krait_win_open(title: str, w: i64, h: i64);
+extern fn krait_win_show();
+extern fn krait_win_next(waits: bool) -> i64;
+extern fn krait_win_event_x() -> i64;
+extern fn krait_win_event_y() -> i64;
+extern fn krait_win_event_key() -> i64;
+extern fn krait_win_event_mods() -> i64;
+extern fn krait_win_event_clicks() -> i64;
+extern fn krait_win_event_text() -> String;
+extern fn krait_win_width() -> i64;
+extern fn krait_win_height() -> i64;
+extern fn krait_win_dark() -> bool;
+extern fn krait_win_calm() -> bool;
+extern fn krait_win_begin();
+extern fn krait_win_end(background: i64) -> bool;
+extern fn krait_win_radius(a: i64, b: i64, c: i64, d: i64);
+extern fn krait_win_border(i: i64, width: i64, color: i64);
+extern fn krait_win_stop(color: i64, place: f64);
+extern fn krait_win_fill(x: i64, y: i64, w: i64, h: i64, color: i64, angle: f64);
+extern fn krait_win_shadow(x: i64, y: i64, w: i64, h: i64, dx: i64, dy: i64, blur: i64, spread: i64, color: i64, is_inside: bool);
+extern fn krait_win_ring(x: i64, y: i64, w: i64, h: i64, width: i64, offset: i64, color: i64);
+extern fn krait_win_clip(x: i64, y: i64, w: i64, h: i64);
+extern fn krait_win_unclip();
+extern fn krait_win_fade(by: f64);
+extern fn krait_win_font(size: i64, weight: i64, italic: i64, family: i64, spacing: i64, white_space: i64);
+extern fn krait_win_caret_at(text: str, byte: i64) -> i64;
+extern fn krait_win_byte_at(text: str, x: i64) -> i64;
+extern fn krait_win_step(text: str, byte: i64, by: i64, is_word: bool) -> i64;
+extern fn krait_win_text(text: str, x: i64, y: i64, w: i64, line_height: i64, color: i64, align: i64, under: i64, most: i64, has_ellipsis: bool);
+extern fn krait_win_caret_is(x: i64, y: i64, w: i64, h: i64);
+extern fn krait_win_cursor(c: i64);
+extern fn krait_win_copy(text: str);
+extern fn krait_win_paste() -> String;
+
+// What `krait_win_next` gives.
+const MOVE: i64 = 1;
+const DOWN: i64 = 2;
+const UP: i64 = 3;
+const SCROLL: i64 = 4;
+const KEY: i64 = 5;
+const TEXT: i64 = 6;
+const MARK: i64 = 7;
+const SIZE: i64 = 8;
+const LOOK: i64 = 9;
+const CLOSE: i64 = 10;
+const LEAVE: i64 = 11;
+
+const PIXEL: i64 = 64;
+
+/// What the user typed into the input that has the focus, besides its text.
+struct Editing {
+    caret: i64,
+    /// The other end of what is selected.
+    anchor: i64,
+    /// How far the text is moved to the left.
+    shift: i64,
+    /// What an input method shows before it is a text.
+    marked: String,
+}
+
+struct App<S, M> {
+    model: S,
+    frame: Frame<M>,
+    update: fn(&mut S, M),
+    view: fn(&S) -> Ui<M>,
+    edit: Editing,
+    /// Where the pointer is, or -1 when it is not over the window.
+    x: i64,
+    y: i64,
+    /// What the button of the mouse went down on, or -1.
+    held: i64,
+    is_selecting: bool,
+    is_dirty: bool,
+}
+
+fn run<S, M>(title: str, model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) {
+    krait_win_open(title, 900, 640);
+    let mut a = App<S, M> {
+        model: model, frame: std::ui::frame(), update: update, view: view, edit: Editing { caret: 0, anchor: 0, shift: 0, marked: str_from("") },
+        x: -1, y: -1, held: -1, is_selecting: false, is_dirty: true,
+    };
+    a.frame.boxes.is_measured = true;
+    a.frame.set_settings(system());
+    a.bring();
+    a.draw();
+    krait_win_show();
+    loop {
+        // Everything that came is handled before the next frame.
+        let kind = krait_win_next(!a.is_dirty);
+        if kind == CLOSE { return; }
+        if kind == 0 { a.draw(); } else { a.handle(kind); }
+    }
+}
+
+fn system() -> i64 { (if krait_win_dark() { std::ui::style::DARK } else { 0 }) + (if krait_win_calm() { std::ui::style::LESS_MOTION } else { 0 }) }
+
+impl<S, M> App<S, M> {
+    /// Runs the view until each `list` has the rows that can be seen, and finds out what is
+    /// under the pointer now.
+    fn bring(&mut self) {
+        for i in 0..8 {
+            (self.view)(&mut self.frame, 0, &self.model);
+            self.arrange();
+            if !self.frame.wants_rows { break; }
+        }
+        self.point();
+        self.arrange();
+        self.is_dirty = true;
+    }
+
+    fn arrange(&mut self) {
+        self.frame.arrange(krait_win_width(), krait_win_height());
+        self.frame.changed.clear();
+    }
+
+    /// After something that only the window knows of, such as what the pointer is on.
+    fn settle(&mut self) {
+        if self.frame.changed.len() > 0 { self.arrange(); self.is_dirty = true; }
+        if self.frame.wants_rows { self.bring(); }
+    }
+
+    fn send(&mut self, n: i64, event: i64, typed: String, checked: bool) {
+        self.frame.asked = n;
+        self.frame.event = event;
+        self.frame.typed_text = typed;
+        self.frame.checked_value = checked;
+        self.frame.answer = Maybe::No;
+        (self.view)(&mut self.frame, 0, &self.model);
+        self.frame.asked = -1;
+        self.frame.event = 0;
+        if let Maybe::Yes(message) = self.frame.answer {
+            self.frame.answer = Maybe::No;
+            (self.update)(&mut self.model, message);
+        }
+        self.bring();
+    }
+
+    // What the user does.
+
+    fn handle(&mut self, kind: i64) {
+        match kind {
+            1 => {
+                self.x = krait_win_event_x();
+                self.y = krait_win_event_y();
+                if self.is_selecting { self.edit.caret = self.byte_under(); self.is_dirty = true; } else { self.point(); }
+            }
+            2 => {
+                self.x = krait_win_event_x();
+                self.y = krait_win_event_y();
+                self.press(krait_win_event_mods() % 2 == 1, krait_win_event_clicks());
+            }
+            3 => {
+                self.x = krait_win_event_x();
+                self.y = krait_win_event_y();
+                self.release();
+            }
+            4 => { self.scroll(krait_win_event_x(), krait_win_event_y(), krait_win_event_mods()); }
+            5 => { self.key(krait_win_event_key(), krait_win_event_mods(), krait_win_event_text()); }
+            6 => { self.typed(krait_win_event_text()); }
+            7 => { self.edit.marked = krait_win_event_text(); self.is_dirty = true; }
+            8 => { self.bring(); }
+            9 => { self.frame.set_settings(system()); self.arrange(); self.is_dirty = true; }
+            11 => { self.x = -1; self.y = -1; self.point(); }
+            _ => { self.is_dirty = true; }
+        }
+        self.settle();
+    }
+
+    /// Notes what is under the pointer.
+    fn point(&mut self) {
+        let n = if self.x < 0 || self.y < 0 { -1 } else { self.at(self.x, self.y) };
+        if n != self.frame.hovered { self.frame.point_at(n); }
+        if n < 0 { krait_win_cursor(0); return; }
+        let c = self.frame.fonts[self.frame.font_of[n]].cursor;
+        krait_win_cursor(if c > 0 { c } else if self.control(n) >= 0 && self.frame.kind[n] == std::ui::INPUT { 2 } else { 0 });
+    }
+
+    /// The innermost element at a place, or -1. Of several the one that is drawn last.
+    fn at(&self, x: i64, y: i64) -> i64 {
+        let mut found = -1;
+        for n in self.frame.roots() { let m = self.inside_at(n, 0, 0, x, y); if m >= 0 { found = m; } }
+        found
+    }
+
+    fn inside_at(&self, n: i64, left: i64, top: i64, x: i64, y: i64) -> i64 {
+        let b = n + 1;
+        if self.frame.boxes.is_gone[b] { return -1; }
+        let x0 = left + self.frame.boxes.x[b];
+        let y0 = top + self.frame.boxes.y[b];
+        let is_in = x >= x0 && y >= y0 && x < x0 + self.frame.boxes.w[b] && y < y0 + self.frame.boxes.h[b];
+        if !is_in && self.frame.boxes.styles[self.frame.boxes.style[b]].clips { return -1; }
+        let mut found = if is_in && !self.frame.fonts[self.frame.font_of[n]].is_invisible { n } else { -1 };
+        let mut c = self.frame.boxes.first[b];
+        let mut has_apart = false;
+        while c >= 0 {
+            if self.frame.boxes.styles[self.frame.boxes.style[c]].is_absolute {
+                has_apart = true;
+            } else {
+                let m = self.inside_at(c - 1, x0, y0 - self.frame.top[n], x, y);
+                if m >= 0 { found = m; }
+            }
+            c = self.frame.boxes.next[c];
+        }
+        if has_apart {
+            c = self.frame.boxes.first[b];
+            while c >= 0 {
+                if self.frame.boxes.styles[self.frame.boxes.style[c]].is_absolute {
+                    let m = self.inside_at(c - 1, x0, y0 - self.frame.top[n], x, y);
+                    if m >= 0 { found = m; }
+                }
+                c = self.frame.boxes.next[c];
+            }
+        }
+        found
+    }
+
+    /// The button, checkbox or input that `n` is or is in, or -1.
+    fn control(&self, n: i64) -> i64 {
+        let mut at = n;
+        while at >= 0 {
+            if is_control(self.frame.kind[at]) { return if self.frame.is_disabled[at] { -1 } else { at }; }
+            at = self.frame.around(at);
+        }
+        -1
+    }
+
+    fn press(&mut self, has_shift: bool, clicks: i64) {
+        self.point();
+        let n = self.frame.hovered;
+        let c = self.control(n);
+        self.frame.press_on(n);
+        self.held = c;
+        let is_input = c >= 0 && self.frame.kind[c] == std::ui::INPUT;
+        let was = self.frame.focused;
+        if c != was { self.focus(c, is_input); }
+        if !is_input { return; }
+        self.edit.caret = self.byte_under();
+        if !has_shift || c != was { self.edit.anchor = self.edit.caret; }
+        self.is_selecting = clicks < 2;
+        if clicks == 2 {
+            let text = self.frame.text[c].clone();
+            self.edit.anchor = krait_win_step(text, min(self.edit.caret + 1, text.len()), -1, true);
+            self.edit.caret = krait_win_step(text, self.edit.anchor, 1, true);
+        }
+        if clicks > 2 { self.select_all(); }
+        self.is_dirty = true;
+    }
+
+    fn release(&mut self) {
+        self.is_selecting = false;
+        let c = self.held;
+        self.held = -1;
+        self.frame.press_on(-1);
+        self.point();
+        if c >= 0 && self.control(self.frame.hovered) == c { self.activate(c); }
+    }
+
+    fn activate(&mut self, c: i64) {
+        if self.frame.kind[c] == std::ui::BUTTON { self.send(c, std::ui::CLICK, str_from(""), false); }
+        if self.frame.kind[c] == std::ui::CHECKBOX { self.send(c, std::ui::CHANGE, str_from(""), !self.frame.is_checked[c]); }
+    }
+
+    fn focus(&mut self, n: i64, is_visible: bool) {
+        self.frame.focus_on(n, is_visible);
+        self.edit = Editing { caret: 0, anchor: 0, shift: 0, marked: str_from("") };
+        if n >= 0 { self.show(n); }
+        self.is_dirty = true;
+    }
+
+    /// Scrolls what is around `n` until it can be seen.
+    fn show(&mut self, n: i64) {
+        self.arrange();
+        let mut at = self.frame.around(n);
+        while at >= 0 {
+            if self.scrolls(at) {
+                let e = self.frame.edges(n);
+                let o = self.frame.edges(at);
+                if e[1] < o[1] { self.frame.scroll_to(at, self.frame.top[at] + e[1] - o[1]); } else if e[3] > o[3] { self.frame.scroll_to(at, self.frame.top[at] + min(e[3] - o[3], e[1] - o[1])); }
+            }
+            at = self.frame.around(at);
+        }
+    }
+
+    fn scrolls(&self, n: i64) -> bool { self.frame.kind[n] == std::ui::SCROLL || self.frame.kind[n] == std::ui::ROLL }
+
+    /// The innermost thing that can still go that way is scrolled.
+    fn scroll(&mut self, x: i64, y: i64, by: i64) {
+        let mut n = self.at(x, y);
+        while n >= 0 {
+            if self.scrolls(n) {
+                let before = self.frame.top[n];
+                self.frame.scroll_to(n, before + by);
+                if self.frame.top[n] != before {
+                    self.is_dirty = true;
+                    if self.frame.wants_rows { self.bring(); } else { self.point(); }
+                    return;
+                }
+            }
+            n = self.frame.around(n);
+        }
+    }
+
+    /// The next control after the one with the focus, or the one before it.
+    fn next_control(&self, by: i64) -> i64 {
+        let mut all: Vec<i64> = Vec::new();
+        for n in self.frame.roots() { self.controls(n, &mut all); }
+        if all.len() == 0 { return -1; }
+        let at = all.index_of(self.frame.focused);
+        if at < 0 { return if by > 0 { all[0] } else { all[all.len() - 1] }; }
+        all[(at + by + all.len()) % all.len()]
+    }
+
+    fn controls(&self, n: i64, out: &mut Vec<i64>) {
+        if self.frame.boxes.is_gone[n + 1] { return; }
+        if is_control(self.frame.kind[n]) {
+            if !self.frame.is_disabled[n] && !self.frame.fonts[self.frame.font_of[n]].is_invisible { out.push(n); }
+            return;
+        }
+        for c in self.frame.inside(n) { self.controls(c, out); }
+    }
+
+    fn is_typing(&self) -> bool { self.frame.focused >= 0 && self.frame.kind[self.frame.focused] == std::ui::INPUT }
+
+    /// A key that is no text, or one with Control or Command.
+    fn key(&mut self, code: i64, mods: i64, text: String) {
+        if self.is_typing() && self.edits(code, mods, text.clone()) { return; }
+        let f = self.frame.focused;
+        if code == 3 && mods / 2 == 0 {
+            self.focus(self.next_control(if mods % 2 == 1 { -1 } else { 1 }), true);
+            if self.is_typing() { self.select_all(); }
+            return;
+        }
+        if code == 1 && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::BUTTON { self.activate(f); return; }
+        self.tell(key_code(code, text), mods);
+    }
+
+    /// Gives a key to `on_key` of what has the focus and of all around it.
+    fn tell(&mut self, code: KeyCode, mods: i64) {
+        self.frame.key_path.clear();
+        if self.frame.focused < 0 {
+            for n in self.frame.roots() { if !self.frame.is_hidden[n] { self.frame.key_path.push(n); } }
+        }
+        let mut n = self.frame.focused;
+        while n >= 0 {
+            self.frame.key_path.push(n);
+            n = self.frame.around(n);
+        }
+        self.frame.key = Key { code: code, shift: mods % 2 == 1, control: mods / 2 % 2 == 1, alt: mods / 4 % 2 == 1, command: mods / 8 % 2 == 1 };
+        self.send(-1, std::ui::KEY, str_from(""), false);
+        self.frame.key_path.clear();
+    }
+
+    fn typed(&mut self, text: String) {
+        self.edit.marked = str_from("");
+        self.is_dirty = true;
+        if self.is_typing() { self.replace(text); return; }
+        let f = self.frame.focused;
+        if f >= 0 && text == " " { self.activate(f); return; }
+        self.tell(KeyCode::Text(text), 0);
+    }
+
+    // The input that has the focus.
+
+    fn select_all(&mut self) { self.edit.anchor = 0; self.edit.caret = self.frame.text[self.frame.focused].len(); self.is_dirty = true; }
+
+    /// What is selected gives way to `text`. The model decides what the input shows then.
+    fn replace(&mut self, text: String) {
+        let n = self.frame.focused;
+        let old = self.frame.text[n].clone();
+        let from = min(min(self.edit.caret, self.edit.anchor), old.len());
+        let to = min(max(self.edit.caret, self.edit.anchor), old.len());
+        // An input has one line.
+        let new = text.replace("\r", "").replace("\n", " ");
+        self.edit.caret = from + new.len();
+        self.edit.anchor = self.edit.caret;
+        self.send(n, std::ui::INPUT_TEXT, joined(old.slice(0, from), new, old.slice(to, old.len())), false);
+        if self.is_typing() {
+            let end = self.frame.text[self.frame.focused].len();
+            self.edit.caret = min(self.edit.caret, end);
+            self.edit.anchor = self.edit.caret;
+        }
+    }
+
+    /// Whether the key does something in an input.
+    fn edits(&mut self, code: i64, mods: i64, text: String) -> bool {
+        let n = self.frame.focused;
+        let all = self.frame.text[n].clone();
+        let has_shift = mods % 2 == 1;
+        let has_command = mods / 8 % 2 == 1;
+        let is_word = mods / 4 % 2 == 1;
+        let has_selection = self.edit.caret != self.edit.anchor;
+        let first = min(self.edit.caret, self.edit.anchor);
+        let last = max(self.edit.caret, self.edit.anchor);
+        self.is_dirty = true;
+        match code {
+            1 => { self.send(n, std::ui::SUBMIT, str_from(""), false); self.edit.caret = min(self.edit.caret, self.length()); self.edit.anchor = min(self.edit.anchor, self.length()); }
+            4 | 5 => {
+                if !has_selection { self.edit.anchor = if has_command { if code == 4 { 0 } else { all.len() } } else { krait_win_step(all, self.edit.caret, if code == 4 { -1 } else { 1 }, is_word) }; }
+                if self.edit.caret != self.edit.anchor { self.replace(str_from("")); }
+            }
+            6 | 10 => self.go(0, has_shift),
+            7 | 11 => self.go(all.len(), has_shift),
+            8 => self.go(if has_command { 0 } else if has_selection && !has_shift { first } else { krait_win_step(all, self.edit.caret, -1, is_word) }, has_shift),
+            9 => self.go(if has_command { all.len() } else if has_selection && !has_shift { last } else { krait_win_step(all, self.edit.caret, 1, is_word) }, has_shift),
+            0 => {
+                if !has_command || mods % 8 != 0 { return false; }
+                if text == "a" {
+                    self.select_all();
+                } else if text == "c" || text == "x" {
+                    if has_selection { krait_win_copy(all.slice(first, last)); if text == "x" { self.replace(str_from("")); } }
+                } else if text == "v" {
+                    self.replace(krait_win_paste());
+                } else {
+                    return false;
+                }
+            }
+            _ => { return false; }
+        }
+        true
+    }
+
+    fn length(&self) -> i64 { if self.is_typing() { self.frame.text[self.frame.focused].len() } else { 0 } }
+
+    fn go(&mut self, to: i64, keeps_anchor: bool) {
+        self.edit.caret = to;
+        if !keeps_anchor { self.edit.anchor = to; }
+    }
+
+    fn byte_under(&self) -> i64 {
+        let n = self.frame.focused;
+        self.set_font(n);
+        let (left, top, w, h) = self.content(n);
+        krait_win_byte_at(self.frame.text[n], self.x - left + self.edit.shift)
+    }
+
+    /// Where what is in `n` is in the window, without its border and padding.
+    fn content(&self, n: i64) -> (i64, i64, i64, i64) {
+        let e = self.frame.edges(n);
+        let b = n + 1;
+        let whole = self.whole(n);
+        let x = e[0] + self.frame.boxes.edge(b, 0, whole);
+        let y = e[1] + self.frame.boxes.edge(b, 1, whole);
+        (x, y, max(e[2] - e[0] - self.frame.boxes.edges(b, 0, whole), 0), max(e[3] - e[1] - self.frame.boxes.edges(b, 1, whole), 0))
+    }
+
+    /// What percentages of its padding are of.
+    fn whole(&self, n: i64) -> i64 {
+        let around = self.frame.boxes.parent[n + 1];
+        if around < 0 { 0 } else { max(self.frame.boxes.w[around] - self.frame.boxes.edges(around, 0, 0), 0) }
+    }
+
+    fn set_font(&self, n: i64) {
+        let white_space = self.frame.fonts[self.frame.font_of[n]].white_space;
+        use_font(&self.frame.fonts[self.frame.font_of[n]], if self.frame.kind[n] == std::ui::INPUT { std::ui::layout::KEEP_SPACES } else { white_space });
+    }
+
+    // Drawing.
+
+    fn draw(&mut self) {
+        self.is_dirty = false;
+        if self.is_typing() { self.keep_caret_in_sight(); }
+        // Letters that found no place get one the second time.
+        for i in 0..2 {
+            krait_win_begin();
+            let high = krait_win_height() * PIXEL;
+            for n in self.frame.roots() { self.paint(n, 0, 0, 0, high, 1.0); }
+            if krait_win_end(if krait_win_dark() { 0x0f172aff } else { 0xffffffff }) { return; }
+        }
+    }
+
+    fn keep_caret_in_sight(&mut self) {
+        let n = self.frame.focused;
+        self.set_font(n);
+        let (x, y, w, h) = self.content(n);
+        let at = krait_win_caret_at(self.frame.text[n], self.edit.caret);
+        let end = krait_win_caret_at(self.frame.text[n], self.frame.text[n].len());
+        self.edit.shift = max(min(min(self.edit.shift, at), end - w + PIXEL), max(at - w + PIXEL, 0));
+        krait_win_caret_is(x + at - self.edit.shift, y, PIXEL, h);
+    }
+
+    /// Draws `n` and all in it. `above` and `below` are the edges of what can be seen.
+    fn paint(&self, n: i64, left: i64, top: i64, above: i64, below: i64, faded: f64) {
+        let b = n + 1;
+        if self.frame.boxes.is_gone[b] { return; }
+        let x = left + self.frame.boxes.x[b];
+        let y = top + self.frame.boxes.y[b];
+        let w = self.frame.boxes.w[b];
+        let h = self.frame.boxes.h[b];
+        // What is far away cannot be seen, with its shadow either.
+        if y > below + 200 * PIXEL || y + h < above - 200 * PIXEL { return; }
+        let s = self.frame.boxes.style[b];
+        let l = self.frame.look_of[n];
+        let is_seen = !self.frame.fonts[self.frame.font_of[n]].is_invisible;
+        let opacity = faded * self.frame.looks[l].opacity as f64 / 1000.0;
+        if opacity <= 0.0 { return; }
+        krait_win_fade(opacity);
+        if is_seen { paint_box(&self.frame.looks[l], &self.frame.boxes.styles[s], x, y, w, h); }
+        let kind = self.frame.kind[n];
+        if kind == std::ui::TEXT {
+            if is_seen { self.paint_text(n, x, y, w, self.frame.looks[l].has_ellipsis); }
+        } else if kind == std::ui::INPUT {
+            if is_seen { self.paint_input(n); }
+        } else if kind == std::ui::CHECKBOX {
+            if is_seen && self.frame.is_checked[n] {
+                krait_win_font(h * 3 / 4, 800, 0, 0, 0, 1);
+                krait_win_text("✓", x, y, w, h, if self.frame.looks[l].background % 256 > 127 { 0xffffffff } else { self.frame.fonts[self.frame.font_of[n]].color }, 2, 0, 0, false);
+            }
+        } else {
+            let clips = self.frame.boxes.styles[s].clips;
+            let mut from = above;
+            let mut to = below;
+            if clips {
+                let (y0, high) = clip_box(&self.frame.looks[l], &self.frame.boxes.styles[s], x, y, w, h);
+                from = max(from, y0);
+                to = min(to, y0 + high);
+            }
+            // What is `absolute` is above the rest.
+            let mut has_apart = false;
+            for pass in 0..2 {
+                if pass == 1 && !has_apart { break; }
+                let mut c = self.frame.boxes.first[b];
+                while c >= 0 {
+                    let is_apart = self.frame.boxes.styles[self.frame.boxes.style[c]].is_absolute;
+                    if is_apart { has_apart = true; }
+                    if is_apart == (pass == 1) { self.paint(c - 1, x, y - self.frame.top[n], from, to, opacity); }
+                    c = self.frame.boxes.next[c];
+                }
+            }
+            krait_win_fade(opacity);
+            if self.scrolls(n) { self.paint_bar(n, x, y, w, h); }
+            if clips { krait_win_unclip(); }
+        }
+        if is_seen { paint_outline(&self.frame.looks[l], x, y, w, h); }
+    }
+
+    fn paint_text(&self, n: i64, x: i64, y: i64, w: i64, has_ellipsis: bool) {
+        let b = n + 1;
+        let whole = self.whole(n);
+        self.set_font(n);
+        write(self.frame.text[n], &self.frame.fonts[self.frame.font_of[n]], x + self.frame.boxes.edge(b, 0, whole), y + self.frame.boxes.edge(b, 1, whole),
+            max(w - self.frame.boxes.edges(b, 0, whole), 0), self.frame.boxes.styles[self.frame.boxes.style[b]].most_lines, has_ellipsis);
+    }
+
+    fn paint_input(&self, n: i64) {
+        let color = self.frame.fonts[self.frame.font_of[n]].color;
+        let high = self.frame.fonts[self.frame.font_of[n]].line_height();
+        let (x, y0, w, h) = self.content(n);
+        let y = y0 + (h - high) / 2;
+        let text = self.frame.text[n].clone();
+        let has_focus = self.frame.focused == n;
+        let has_mark = has_focus && self.edit.marked != "";
+        krait_win_radius(0, 0, 0, 0);
+        krait_win_clip(x - PIXEL, y0, w + 2 * PIXEL, h);
+        self.set_font(n);
+        let start = x - (if has_focus { self.edit.shift } else { 0 });
+        let wide = w + 1000000 * PIXEL;
+        if text.len() == 0 && !has_mark { krait_win_text(self.frame.placeholder[n], x, y, wide, high, color / 256 * 256 + color % 256 / 2, 1, 0, 1, false); }
+        if has_focus && self.edit.caret != self.edit.anchor && !has_mark {
+            let a = krait_win_caret_at(text, min(self.edit.caret, self.edit.anchor));
+            let b = krait_win_caret_at(text, max(self.edit.caret, self.edit.anchor));
+            krait_win_fill(start + a, y, b - a, high, 0x3b82f666, 0.0);
+        }
+        if has_mark {
+            let at = min(self.edit.caret, text.len());
+            let shown = joined(text.slice(0, at), self.edit.marked, text.slice(at, text.len()));
+            krait_win_text(shown, start, y, wide, high, color, 1, 0, 1, false);
+            let a = krait_win_caret_at(shown, at);
+            let b = krait_win_caret_at(shown, at + self.edit.marked.len());
+            krait_win_fill(start + a, y + high - 2 * PIXEL, b - a, PIXEL, color, 0.0);
+            paint_caret(start + b, y, high, color);
+        } else {
+            krait_win_text(text, start, y, wide, high, color, 1, 0, 1, false);
+            if has_focus && self.edit.caret == self.edit.anchor { paint_caret(start + krait_win_caret_at(text, self.edit.caret), y, high, color); }
+        }
+        krait_win_unclip();
+    }
+
+    /// How far it is scrolled, if there is more than can be seen.
+    fn paint_bar(&self, n: i64, x: i64, y: i64, w: i64, h: i64) {
+        let most = self.frame.most_top(n);
+        if most <= 0 || h < 24 * PIXEL { return; }
+        let room = h - 4 * PIXEL;
+        let size = max(room * h / (h + most), 24 * PIXEL);
+        krait_win_radius(3 * PIXEL, 3 * PIXEL, 3 * PIXEL, 3 * PIXEL);
+        krait_win_fill(x + w - 9 * PIXEL, y + 2 * PIXEL + (room - size) * self.frame.top[n] / most, 6 * PIXEL, size, 0x94a3b899, 0.0);
+    }
+}
+
+fn joined(a: str, b: str, c: str) -> String { format("{}{}{}", [str_from(a), str_from(b), str_from(c)]) }
+
+fn use_font(f: &Font, white_space: i64) { krait_win_font(f.size, f.weight, if f.is_italic { 1 } else { 0 }, f.family, f.letter_spacing(), white_space); }
+
+fn write(text: str, f: &Font, x: i64, y: i64, w: i64, most: i64, has_ellipsis: bool) { krait_win_text(text, x, y, w, f.line_height(), f.color, f.align, f.lines, most, has_ellipsis); }
+
+fn paint_caret(x: i64, y: i64, high: i64, color: i64) { krait_win_fill(x, y + 2 * PIXEL, PIXEL, max(high - 4 * PIXEL, PIXEL), color, 0.0); }
+
+/// Everything of a box but what is in it: shadows, background and border.
+fn paint_box(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) {
+    set_corners(l, w, 0, 0, 0, 0);
+    // The first shadow is above the others.
+    for i in 0..l.shadows.len() { paint_shadow(&l.shadows[l.shadows.len() - 1 - i], false, x, y, w, h); }
+    let has_border = z.border_before[0] + z.border_before[1] + z.border_after[0] + z.border_after[1] > 0;
+    if has_border {
+        krait_win_border(0, z.border_before[1], l.border_color[1]);
+        krait_win_border(1, z.border_after[0], l.border_color[2]);
+        krait_win_border(2, z.border_after[1], l.border_color[3]);
+        krait_win_border(3, z.border_before[0], l.border_color[0]);
+    }
+    let count = l.stops.len();
+    for i in 0..count {
+        let place = l.stops[i].place;
+        krait_win_stop(l.stops[i].color, if place >= 0 { place as f64 / 100000000.0 } else if count < 2 { 0.0 } else { i as f64 / (count - 1) as f64 });
+    }
+    if has_border || count > 0 || l.background % 256 > 0 { krait_win_fill(x, y, w, h, l.background, l.angle as f64 / 64.0); }
+    for i in 0..l.shadows.len() { paint_shadow(&l.shadows[l.shadows.len() - 1 - i], true, x + z.border_before[0], y + z.border_before[1], w - z.border_before[0] - z.border_after[0], h - z.border_before[1] - z.border_after[1]); }
+}
+
+fn paint_shadow(s: &Shadow, is_inside: bool, x: i64, y: i64, w: i64, h: i64) {
+    if s.is_inside == is_inside && s.color % 256 > 0 { krait_win_shadow(x, y, w, h, s.x, s.y, s.blur, s.spread, s.color, is_inside); }
+}
+
+fn paint_outline(l: &Look, x: i64, y: i64, w: i64, h: i64) {
+    if l.outline <= 0 { return; }
+    set_corners(l, w, 0, 0, 0, 0);
+    krait_win_ring(x, y, w, h, l.outline, l.outline_offset, l.outline_color);
+}
+
+/// From here on only what is within its border can be seen. Returns where that begins and how high it is.
+fn clip_box(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) -> (i64, i64) {
+    let y0 = y + z.border_before[1];
+    let high = max(h - z.border_before[1] - z.border_after[1], 0);
+    set_corners(l, w, z.border_before[0], z.border_after[0], z.border_after[0], z.border_before[0]);
+    krait_win_clip(x + z.border_before[0], y0, max(w - z.border_before[0] - z.border_after[0], 0), high);
+    (y0, high)
+}
+
+fn set_corners(l: &Look, w: i64, a: i64, b: i64, c: i64, d: i64) {
+    krait_win_radius(max(corner(&l.radius[0], w) - a, 0), max(corner(&l.radius[1], w) - b, 0), max(corner(&l.radius[2], w) - c, 0), max(corner(&l.radius[3], w) - d, 0));
+}
+
+fn is_control(kind: i64) -> bool { kind == std::ui::BUTTON || kind == std::ui::INPUT || kind == std::ui::CHECKBOX }
+
+fn corner(s: &Size, w: i64) -> i64 { max(std::ui::layout::given(s, w), 0) }
+
+fn key_code(code: i64, text: String) -> KeyCode {
+    match code {
+        1 => KeyCode::Enter,
+        2 => KeyCode::Escape,
+        3 => KeyCode::Tab,
+        4 => KeyCode::Backspace,
+        5 => KeyCode::Delete,
+        6 => KeyCode::Up,
+        7 => KeyCode::Down,
+        8 => KeyCode::Left,
+        9 => KeyCode::Right,
+        10 => KeyCode::Home,
+        11 => KeyCode::End,
+        12 => KeyCode::PageUp,
+        13 => KeyCode::PageDown,
+        _ => if code > 100 { KeyCode::Function(code - 100) } else { KeyCode::Text(text) },
+    }
+}
