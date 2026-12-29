@@ -793,6 +793,10 @@ static void kw_play_reader(NSArray<NSString*>* w, void (^then)(void)) {
         id window = [kw_read((__bridge AXUIElementRef)app, @"AXWindows") firstObject];
         AXUIElementRef root = (__bridge AXUIElementRef)window;
         AXError e = window ? kAXErrorSuccess : kAXErrorCannotComplete;
+        /* The system tells of no window while another Space is in front, as that of a program in full screen. */
+        __block bool is_here;
+        dispatch_sync(dispatch_get_main_queue(), ^{ is_here = kw_window.onActiveSpace; });
+        if (!is_here) printf("read: another Space is in front\n");
         if (w.count < 2) {
             NSMutableString* out = [NSMutableString new];
             if (root) kw_read_out(root, 0, out);

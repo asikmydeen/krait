@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -531,9 +532,9 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text('mod helper;\nfn f(x: u32) -> u32 { return helper::next(x); }\n')
     refused(path, 'f', f'line 2 of {Path(tmp) / "helper.kr"}: `+` may leave `u32`, with operands in 0..={MAX} and 1..=1; {OPERANDS}')
     # A changed copy of std::vec is not the one the map core knows.
-    (Path(tmp) / 'std').mkdir()
-    for file in (root / 'std').iterdir():
-        (Path(tmp) / 'std' / file.name).write_text(file.read_text() + ('\n' if file.name == 'vec.kr' else ''))
+    shutil.copytree(root / 'std', Path(tmp) / 'std')
+    with open(Path(tmp) / 'std/vec.kr', 'a') as file:
+        file.write('\n')
     path.write_text('mod std;\nfn f(x: u32) -> u32 {\n' + VECTOR + 'return 1;\n}\n')
     refused(path, 'f', 'line 3: a map needs the `std::vec` that comes with the compiler; '
             'remove your copy, or use a `Buffer<u32>`')

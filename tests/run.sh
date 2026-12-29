@@ -1114,8 +1114,12 @@ if [ "$(uname)" = Darwin ]; then
     fi
     # What VoiceOver finds in a window, asked for as another program would.
     total=$((total + 1))
-    if ! "$BIN" build tests/ui/window/reader.kr -o "$TMP/window" >/dev/null 2>&1 ||
-        ! KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/reader.txt)" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/reader_expected.txt; then
+    "$BIN" build tests/ui/window/reader.kr -o "$TMP/window" >/dev/null 2>&1 &&
+        KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/reader.txt)" "$TMP/window" > "$TMP/reader.txt" 2>&1
+    if grep -qs '^read: another Space' "$TMP/reader.txt"; then
+        total=$((total - 1))
+        skipped+=("a window for a screen reader (another program is in full screen)")
+    elif ! cmp -s "$TMP/reader.txt" tests/ui/window/reader_expected.txt; then
         echo "FAIL (window for a screen reader)"
         fail=$((fail + 1))
     fi
