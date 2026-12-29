@@ -1043,6 +1043,20 @@ if command -v cc >/dev/null 2>&1; then
     fi
 fi
 
+# How much a window does after each kind of event: not more than before. And many random events
+# for a `list`, which take the interpreter too long.
+if command -v cc >/dev/null 2>&1; then
+    total=$((total + 2))
+    if ! "$BIN" run benchmarks/ui/bench.kr 2>&1 | cmp -s - benchmarks/ui/bench.out; then
+        echo "FAIL (work of a window)"
+        fail=$((fail + 1))
+    fi
+    if ! "$BIN" run tests/pass/ui_list.kr 1000 2>&1 | cmp -s - tests/pass/ui_list.out; then
+        echo "FAIL (random lists)"
+        fail=$((fail + 1))
+    fi
+fi
+
 # A window with CSS of Tailwind, and the messages about classes that cannot be used.
 total=$((total + 2))
 case "$BIN" in /*) FULL="$BIN" ;; *) FULL="$PWD/$BIN" ;; esac

@@ -47,6 +47,7 @@ const ELEMENTS: &[Element] = &[
     Element { name: "grid", kind: "GRID", first: None, properties: &["columns", "gap", "padding"], events: &[], has_children: true },
     Element { name: "stack", kind: "STACK", first: None, properties: &["padding"], events: &[], has_children: true },
     Element { name: "scroll", kind: "SCROLL", first: None, properties: &["gap", "padding"], events: &[], has_children: true },
+    Element { name: "list", kind: "ROLL", first: None, properties: &["row_height", "padding"], events: &[], has_children: true },
     Element { name: "text", kind: "TEXT", first: Some("text"), properties: &["text"], events: &[], has_children: false },
     Element { name: "button", kind: "BUTTON", first: None, properties: &["disabled"], events: &[("on_click", "CLICK")], has_children: true },
     Element { name: "input", kind: "INPUT", first: None, properties: &["value", "placeholder", "disabled"], events: &[("on_input", "INPUT_TEXT"), ("on_submit", "SUBMIT")], has_children: false },
@@ -935,7 +936,7 @@ impl Lower {
             ExprKind::Ui(ui) => match *ui {
                 Ui::Rows(r) => {
                     let slot = self.hole("list", parent, site, span);
-                    let stmt = self.rows(r, slot, span, place);
+                    let stmt = self.rows(r, slot, None, span, place);
                     out.push(stmt);
                 }
                 // Only a `(` in front of it makes this more than a name and its block.
@@ -1042,6 +1043,25 @@ impl Lower {
         if needs_name {
             let or = if el.name == "button" { "a `text` in it or " } else { "" };
             self.error(span, format!("`{}` needs {}a `label`, which is what a screen reader says; write `label = \"...\"`", el.name, or));
+        }
+        if el.name == "list" {
+            if !seen.contains("row_height") {
+                self.error(span, "`list` needs the height of each row; write `row_height = 32`, in pixels".to_string());
+            }
+            let stmts = inside.map(|b| b.stmts).unwrap_or_default();
+            let mut nodes = stmts.into_iter().map(|s| match s.kind {
+                StmtKind::Expr(Expr { kind: ExprKind::Ui(ui), .. }) => if let Ui::Rows(r) = *ui { Some(r) } else { None },
+                _ => None,
+            });
+            match (nodes.next(), nodes.next()) {
+                (Some(Some(r)), None) => {
+                    let slot = self.hole("list", own as i64, site, span);
+                    let stmt = self.rows(r, slot, Some(plus("__n", own, span)), span, place);
+                    out.push(stmt);
+                }
+                _ => self.error(span, "`list` takes one `for` with its rows, and nothing else; put other elements above or below it".to_string()),
+            }
+            return;
         }
         match inside {
             Some(b) if el.has_children => self.children(b.stmts, own, site, out, place),
@@ -1235,7 +1255,9 @@ impl Lower {
     /// `for t in m.tasks key t.id { ... }`: a loop over indexes, in which `t` is
     /// `m.tasks[i]`. It cannot be a variable: a borrow of an element cannot be kept, and a
     /// copy would cost something for each row.
-    fn rows(&mut self, r: Rows, slot: Expr, span: Span, place: &Place) -> Stmt {
+    ///
+    /// In a `list`, which `sight` is, the loop only goes over the rows that can be seen.
+    fn rows(&mut self, r: Rows, slot: Expr, sight: Option<Expr>, span: Span, place: &Place) -> Stmt {
         self.loops += 1;
         let id = self.loops;
         let (index, list, kept, row) = (format!("__i{}", id), format!("__l{}", id), format!("__v{}", id), format!("__r{}", id));
@@ -1243,14 +1265,32 @@ impl Lower {
         let mut place = place.clone();
         let mut stmts = Vec::new();
         let is_range = end.is_some();
+        let (from, to) = (format!("__s{}", id), format!("__e{}", id));
+        // From the number of rows on: the first index, and the condition.
+        let seen = |start: Expr, total: Expr, n: &Expr| {
+            let first = ask("rows_from", vec![n.clone(), total], span);
+            let end = plus_expr(start.clone(), ask("rows_to", vec![n.clone()], span), span);
+            [bind(&index, true, plus_expr(start, first, span)), bind(&to, false, end)]
+        };
+        let below = |end: Expr| at(ExprKind::Binary(BinOp::Lt, Box::new(var(&index, span)), Box::new(end)), span);
         let cond = match end {
             Some((mut end, inclusive)) => {
                 self.expr(&mut over, &place);
                 self.expr(&mut end, &place);
-                stmts.push(bind(&index, true, over));
-                stmts.push(bind(&kept, false, end));
-                let op = if inclusive { BinOp::Le } else { BinOp::Lt };
-                at(ExprKind::Binary(op, Box::new(var(&index, span)), Box::new(var(&kept, span))), span)
+                if let Some(n) = &sight {
+                    stmts.push(bind(&from, false, over));
+                    let mut total = at(ExprKind::Binary(BinOp::Sub, Box::new(end), Box::new(var(&from, span))), span);
+                    if inclusive {
+                        total = plus_expr(total, int(1, span), span);
+                    }
+                    stmts.extend(seen(var(&from, span), total, n));
+                    below(var(&to, span))
+                } else {
+                    stmts.push(bind(&index, true, over));
+                    stmts.push(bind(&kept, false, end));
+                    let op = if inclusive { BinOp::Le } else { BinOp::Lt };
+                    at(ExprKind::Binary(op, Box::new(var(&index, span)), Box::new(var(&kept, span))), span)
+                }
             }
             None => {
                 if let ExprKind::Borrow(x, false) = over.kind {
@@ -1261,7 +1301,6 @@ impl Lower {
                     stmts.push(bind(&kept, false, over));
                     over = var(&kept, span);
                 }
-                stmts.push(bind(&index, true, int(0, span)));
                 let element = at(ExprKind::Index(Box::new(over.clone()), Box::new(var(&index, span))), span);
                 let mut swap = Swap { name: &name, with: &element, inside: Vec::new(), clashes: Vec::new() };
                 roots(&element, &mut swap.inside);
@@ -1273,7 +1312,13 @@ impl Lower {
                     self.error(at, format!("`{}` is already declared outside of this `for`, which needs it; give this one another name", n));
                 }
                 let length = at(ExprKind::Call("len".to_string(), vec![over]), span);
-                at(ExprKind::Binary(BinOp::Lt, Box::new(var(&index, span)), Box::new(length)), span)
+                if let Some(n) = &sight {
+                    stmts.extend(seen(int(0, span), length, n));
+                    below(var(&to, span))
+                } else {
+                    stmts.push(bind(&index, true, int(0, span)));
+                    below(length)
+                }
             }
         };
         stmts.push(bind(&list, false, ask("rows", vec![slot], span)));
@@ -1297,6 +1342,10 @@ impl Lower {
         stmts.push(run(ask("end_rows", vec![var(&list, span)], span)));
         Stmt { kind: StmtKind::Block(block(stmts, span)), span }
     }
+}
+
+fn plus_expr(a: Expr, b: Expr, span: Span) -> Expr {
+    at(ExprKind::Binary(BinOp::Add, Box::new(a), Box::new(b)), span)
 }
 
 fn above(parent: i64, span: Span) -> Expr {

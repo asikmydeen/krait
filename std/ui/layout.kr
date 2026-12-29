@@ -37,6 +37,8 @@ const COLUMN: i64 = 1;
 const GRID: i64 = 2;
 /// Everything in it has all the room, one over the other: a grid with one cell.
 const STACK: i64 = 3;
+/// Rows of one height, of which only some are there. No CSS has this.
+const ROWS: i64 = 4;
 
 // Where things go. `NORMAL` is `stretch` for what can get larger.
 const NORMAL: i64 = 0;
@@ -72,6 +74,8 @@ struct Style {
     /// Whether what is too large for it can be scrolled or is cut off, so that it may be
     /// smaller than what is in it.
     clips: bool,
+    /// Whether what is in this column never gets smaller for want of room, since one can scroll.
+    is_endless: bool,
     wraps: bool,
     /// In 1/1000.
     grow: i64,
@@ -131,6 +135,8 @@ struct Style {
     has_insets: bool,
     /// Whether a percentage of the height around it is in it.
     has_height_parts: bool,
+    /// Whether in a column it is as wide as that and as high as what is in it, wherever it is.
+    is_plain: bool,
 }
 
 impl Style {
@@ -153,12 +159,16 @@ impl Style {
             self.autos[a] = (if self.margin_before[a].kind == AUTO { 1 } else { 0 }) + (if self.margin_after[a].kind == AUTO { 1 } else { 0 });
             self.has_limits[a] = self.least[a].kind != AUTO || self.most[a].kind != AUTO;
         }
+        self.is_plain = !self.is_absolute && !self.clips && self.order == 0 && self.grow == 0 && self.basis.kind == AUTO && self.ratio[1] == 0 && !self.has_parts && !self.has_insets;
+        for a in 0..2 {
+            if self.size[a].kind != AUTO || self.has_limits[a] || self.autos[a] > 0 { self.is_plain = false; }
+        }
     }
 }
 
 fn style() -> Style {
     Style {
-        flow: COLUMN, is_absolute: false, is_relative: false, clips: false, wraps: false,
+        flow: COLUMN, is_absolute: false, is_relative: false, clips: false, is_endless: false, wraps: false,
         grow: 0, shrink: 1000, basis: auto(), order: 0,
         size: [auto(), auto()], least: [auto(), auto()], most: [auto(), auto()], ratio: [0; 2],
         before: [length(0), length(0)], after: [length(0), length(0)],
@@ -169,7 +179,7 @@ fn style() -> Style {
         align_items: NORMAL, align_self: NORMAL, align_content: NORMAL, justify_content: NORMAL, justify_items: NORMAL, justify_self: NORMAL,
         columns: Vec::new(), rows: Vec::new(), more_columns: track(auto()), more_rows: track(auto()), start: [0; 2], span: [1; 2], content: [0; 2],
         font_size: 16 * PIXEL, line_height: 24 * PIXEL, letter_spacing: 0, white_space: WRAP, most_lines: 0,
-        has_parts: false, has_parts_around: false, edges: [0; 2], edge: [0; 2], margins: [0; 2], autos: [0; 2], has_limits: [false; 2], has_insets: false, has_height_parts: false,
+        has_parts: false, has_parts_around: false, edges: [0; 2], edge: [0; 2], margins: [0; 2], autos: [0; 2], has_limits: [false; 2], has_insets: false, has_height_parts: false, is_plain: false,
     }
 }
 
@@ -265,6 +275,15 @@ struct Boxes {
     line_count: i64,
     /// How often something was laid out.
     visits: i64,
+    /// The same for texts only, whose lines have to be broken.
+    texts: i64,
+    /// Of a box with the flow `ROWS`: how many rows it has, of which only some are boxes, the
+    /// number of the first of these, and how high each is.
+    total: Vec<i64>,
+    from: Vec<i64>,
+    row_height: Vec<i64>,
+    /// Of something in such a box: which of the rows that are there it belongs to.
+    row: Vec<i64>,
 }
 
 fn boxes() -> Boxes {
@@ -272,7 +291,7 @@ fn boxes() -> Boxes {
         styles: Vec::new(), first: Vec::new(), next: Vec::new(), parent: Vec::new(), style: Vec::new(), is_gone: Vec::new(), is_text: Vec::new(), text: Vec::new(),
         x: Vec::new(), y: Vec::new(), w: Vec::new(), h: Vec::new(),
         has_widths: Vec::new(), narrow: Vec::new(), wide: Vec::new(), free: Vec::new(), placed: Vec::new(), wants_height: Vec::new(),
-        items: Vec::new(), item_count: 0, lines: Vec::new(), line_count: 0, visits: 0,
+        items: Vec::new(), item_count: 0, lines: Vec::new(), line_count: 0, visits: 0, texts: 0, total: Vec::new(), from: Vec::new(), row_height: Vec::new(), row: Vec::new(),
     }
 }
 
@@ -295,6 +314,10 @@ impl Boxes {
         self.free.push(nothing());
         self.placed.push(nothing());
         self.wants_height.push(true);
+        self.total.push(0);
+        self.from.push(0);
+        self.row_height.push(0);
+        self.row.push(0);
         self.first.len() - 1
     }
 
@@ -370,6 +393,8 @@ impl Boxes {
             let (a, b) = self.text_widths(n);
             narrow = a;
             wide = b;
+        } else if self.styles[self.style[n]].flow == ROWS {
+            // Not by what is in it, since that is only some of the rows.
         } else if self.styles[self.style[n]].flow >= GRID {
             let (a, b) = self.grid_widths(n);
             narrow = a;
@@ -525,7 +550,9 @@ impl Boxes {
             return self.placed[n].height;
         }
         self.visits += 1;
-        let (inside, baseline) = if self.is_text[n] { self.lay_text(n, w, whole_w) } else if self.styles[self.style[n]].flow >= GRID { self.lay_grid(n, w, h, is_known, whole_w, whole_h) } else { self.lay_flex(n, w, h, is_known, whole_w, whole_h) };
+        if self.is_text[n] { self.texts += 1; }
+        if self.is_stack(n) && self.lay_stack(n, w, h, is_known, whole_w, whole_h) { return self.placed[n].height; }
+        let (inside, baseline) = if self.is_text[n] { self.lay_text(n, w, whole_w) } else if self.styles[self.style[n]].flow == ROWS { self.lay_rows(n, w, whole_w) } else if self.styles[self.style[n]].flow >= GRID { self.lay_grid(n, w, h, is_known, whole_w, whole_h) } else { self.lay_flex(n, w, h, is_known, whole_w, whole_h) };
         if !self.is_text[n] {
             self.wants_height[n] = self.finds_height(n);
         } else {
@@ -539,6 +566,72 @@ impl Boxes {
         if h < 0 { self.free[n] = found.clone(); }
         self.placed[n] = found;
         height
+    }
+
+    /// Rows that all have the same height, one below the other. What is in one fills it.
+    fn lay_rows(&mut self, n: i64, w: i64, whole_w: i64) -> (i64, i64) {
+        let wide = max(w - self.edges(n, 0, whole_w), 0);
+        let high = self.row_height[n];
+        let start_x = self.edge(n, 0, whole_w);
+        let start_y = self.edge(n, 1, whole_w) + self.from[n] * high;
+        let mut k = self.first[n];
+        while k >= 0 {
+            if self.is_there(k) { self.settle(k, start_x, start_y + self.row[k] * high, wide, high, false, true, wide, high); }
+            k = self.next[k];
+        }
+        (self.total[n] * high + self.edges(n, 1, whole_w), NONE)
+    }
+
+    /// Whether `n` is a column that only puts one thing below the other.
+    fn is_stack(&self, n: i64) -> bool {
+        let s = self.style[n];
+        if self.is_text[n] || self.styles[s].flow != COLUMN || self.styles[s].wraps || self.styles[s].gap[1].kind == PART { return false; }
+        let how = self.styles[s].justify_content;
+        how == NORMAL || how == START
+    }
+
+    /// The same as `lay_flex` for the most common case, a table with many rows, in one pass.
+    /// Gives up with `false` at the first thing in it that is not plain.
+    fn lay_stack(&mut self, n: i64, w: i64, h: i64, is_known: bool, whole_w: i64, whole_h: i64) -> bool {
+        let edge_h = self.edges(n, 1, whole_w);
+        let room_w = max(w - self.edges(n, 0, whole_w), 0);
+        // What percentages in there are of.
+        let part_h = if is_known && h >= 0 { max(h - edge_h, 0) } else { -1 };
+        let start_x = self.edge(n, 0, whole_w);
+        let start_y = self.edge(n, 1, whole_w);
+        let gap = self.styles[self.style[n]].gap[1].px;
+        let mut pos = 0;
+        let mut baseline = NONE;
+        let mut wants_height = false;
+        let mut is_first = true;
+        let mut k = self.first[n];
+        while k >= 0 {
+            if !self.is_gone[k] {
+                let s = self.style[k];
+                if !self.styles[s].is_plain || self.align(n, k) != STRETCH { return false; }
+                let wide = max(room_w - self.styles[s].margins[0], self.styles[s].edges[0]);
+                let high = self.lay(k, false, wide, -1, false, room_w, part_h);
+                if !is_first { pos += gap; }
+                pos += self.styles[s].margin_before[1].px;
+                self.x[k] = start_x + self.styles[s].margin_before[0].px;
+                self.y[k] = start_y + pos;
+                self.w[k] = wide;
+                self.h[k] = high;
+                self.lay(k, true, wide, high, part_h >= 0, room_w, part_h);
+                if is_first { baseline = self.y[k] + self.baseline_of(k, high); }
+                if self.wants_height[k] { wants_height = true; }
+                pos += high + self.styles[s].margin_after[1].px;
+                is_first = false;
+            }
+            k = self.next[k];
+        }
+        self.wants_height[n] = wants_height;
+        let content = max(pos + edge_h, self.styles[self.style[n]].content[1] + edge_h);
+        let height = if h >= 0 { h } else { self.clamped(n, 1, content, whole_h, whole_w) };
+        let found = Known { is_known: true, w: w, h: h, is_definite: is_known && wants_height, whole_w: whole_w, whole_h: whole_h, height: height, content: content, baseline: baseline };
+        if h < 0 { self.free[n] = found.clone(); }
+        self.placed[n] = found;
+        true
     }
 
     /// After `lay`: whether percentages of the height of `n` are anywhere in it.
@@ -678,6 +771,7 @@ impl Boxes {
                 content = max(content, used + gap * max(self.lines[l].end - self.lines[l].start - 1, 0));
             }
             if room < 0 { room = max(self.clamped(n, 1, content + edge_h, whole_h, whole_w) - edge_h, 0); }
+            if self.styles[s].is_endless { room = max(room, content); }
         }
         for l in first_line..end_line { self.stretch_line(self.lines[l].start, self.lines[l].end, room - gap * max(self.lines[l].end - self.lines[l].start - 1, 0), is_row, room_w, part_h, room_h); }
 

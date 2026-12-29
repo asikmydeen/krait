@@ -383,7 +383,9 @@ The rules are those of CSS for what is supported, so that a Tailwind class does 
 - **`grid`**: tracks in pixels, percent, `fr`, `auto` and `minmax(0, 1fr)`; `repeat`; children fill it row by row, and
   can span several tracks.
 - **`stack`**: every child has the room of the stack. `position: absolute` with `inset` works in every element.
-- **`scroll`**: its content has no limit in the direction of scrolling.
+- **`scroll`**: its content has no limit in the direction of scrolling, so it does not shrink either.
+- **`list`**: rows of one height, of which only those exist that the window and what scrolls around it show. They come and go eight at a
+  time, so `view` runs once for eight rows of scrolling. Which are there depends only on what is seen, not on what was seen before.
 - `width` includes padding and border (`border-box`). An element is a `column` unless it says something else.
 - Margins never collapse, and there is no block or inline layout, `float` or table.
 - **Rounding**: percent and shares are rounded down to 1/64. What is left over goes to the first tracks or children, one unit each.
@@ -540,32 +542,35 @@ never gets there. If one of them needs more for `ui { }`, the rewriting is wrong
 
 ## Benchmarks
 
-`benchmarks/ui/bench.kr` is one program: a sidebar, a search field, and a table with 11 elements in each row. It has 1,000, 10,000
-and 33,000 elements, all of them real, and once 1,000,000 rows in a `list`. Each case is counted and timed.
+`benchmarks/ui/bench.kr` is one program: a sidebar, a search field, and a table with 12 elements in each row. It has 1,100, 10,900
+and 36,020 elements, all of them real, and once 1,000,000 rows in a `list`. Each case is counted and timed.
 
-| Case | Counted | Time at 33,000 elements |
-|---|---|---|
-| nothing happens | 0 runs of `view`, 0 nodes | |
-| the pointer enters a row | 0 runs, 2 nodes restyled, 0 boxes | 0.01 ms |
-| one checkbox | 2 runs, 4 properties, 0 texts measured but one | 0.5 ms |
-| one character in the search field | the same, and `shown` once | 0.5 ms, without the search |
-| a row is added at the end, removed in the middle | 11 nodes made or gone | 0.5 ms |
-| all rows in another order | 0 nodes made, 0 texts measured | 1 ms |
-| another page instead of the table | all nodes made | 10 ms |
-| the window gets wider | 0 runs, 0 texts shaped | 5 ms |
-| `list` scrolled by one row | rows made: 1 | 0.1 ms |
+| Case | Counted | Limit | Measured |
+|---|---|---|---|
+| `view` runs, and nothing changed | 0 elements | 0.5 ms | 0.10 ms |
+| the pointer enters another row | 0 runs, 10 changes, 0 laid out | 0.01 ms | 0.001 ms |
+| one checkbox | 2 runs, 4 changes, 21 laid out | 0.5 ms | 0.34 ms |
+| one character in the search field, the same rows | 2 runs, 1 change, 0 laid out | 0.5 ms | 0.21 ms |
+| a row is added at the end, and goes | 2 runs, 15 changes, 28 laid out | 1 ms | 0.50 ms |
+| a row in the middle goes, and comes | the same | 1 ms | 0.58 ms |
+| all rows in another order | 1 run, 0 texts measured | 1 ms | 0.34 ms |
+| another page instead of the table, and back | all of both pages laid out | 20 ms | 10.5 ms |
+| the window gets wider | 0 runs | 5 ms | 2.2 ms |
+| a `list` of 1,000,000 rows instead of an empty page, and back | 456 changes | 1 ms | 0.06 ms |
+| it is scrolled by 100 rows, one after the other | 26 runs | 10 ms | 0.29 ms |
+
+A new window with 36,020 elements takes 15 ms. To measure: `krait build benchmarks/ui/bench.kr -o /tmp/b && /tmp/b time`.
 
 - **The counts are tests.** They are the same on every machine, so `tests/run.sh` checks them. They catch what
   matters: work for everything after a change of one thing.
 - **The times are limits for an Apple M5 Pro**, the median of 15 runs, without shaping and drawing. They are checked by
-  hand with `benchmarks/ui/bench.py`, since CI has no machine of its own for this. They are three times and more what the
-  programs by hand took, because real elements have more properties.
-- Memory for each element is reported. The aim is below 500 bytes, without texts.
+  hand, since CI has no machine of its own for this.
+- Memory: 38 MB for 36,020 elements with their model, about 1,000 bytes for each. The aim is below 500, without texts, and is not met.
 - Step 3 adds the case that decides: 120 Hz without a missed frame.
 
 **When comparing is not enough.** If one run of `view` over 33,000 real elements takes more than 0.5 ms, the reads and writes of
 `derive.rs` are used for blocks as well: a component whose arguments cannot have changed does not run. If it takes less, that is not
-built, because each skip is something that can be wrong.
+built, because each skip is something that can be wrong. **It takes 0.10 ms, so it is not built.**
 
 ## Correctness
 
@@ -588,9 +593,9 @@ built, because each skip is something that can be wrong.
 | 1.3 | Layout | done: `css_compare.py` finds fewer than 1 in 1,000 trees that differ from Chrome, see [Layout](#layout) |
 | 1.4 | Properties, CSS, tables of styles | done: `class_compare.py`, random classes of Tailwind in random states, finds fewer than 1 in 200 trees that differ from Chrome |
 | 1.5 | `krait ui css`, editor, docs | done: `class_compare.py --page`, a page of 62 elements, looks as in Chrome in 80 of 80 windows: 8 widths, light and dark, 5 states |
-| 2.1 | The benchmark and its counts, with comparing everywhere | a decision about blocks, from numbers |
-| 2.2 | `derive`, `krait ui`, the random tests | wrong masks made on purpose are found |
-| 2.3 | `list`, blocks used again, memory | all limits in the table hold |
+| 2.1 | The benchmark and its counts, with comparing everywhere | done: comparing is enough, see [Benchmarks](#benchmarks) |
+| 2.2 | `derive`, `krait ui`, the random tests; after step 3, since `run_derived` needs the loop of a window | wrong masks made on purpose are found |
+| 2.3 | `list`, blocks used again, memory | done: all limits in the table hold, but not that for memory |
 
 1.1 is complete from the parser to a test in both backends. Everything after it adds to that. One run of its `view`
 over 33,002 nodes, 3,000 rows as in the table at the top, takes 105 µs on the same machine.

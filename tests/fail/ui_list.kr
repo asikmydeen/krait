@@ -1,0 +1,15 @@
+// What a `list` needs, and what cannot be in it.
+mod std;
+use std::ui::Ui;
+
+fn view(n: &i64) -> Ui<i64> {
+    ui {
+        list { for i in 0..n { text("a") } }
+        list(row_height = 20) { text("above") for i in 0..n { text("a") } }
+        list(row_height = 20) { if n > 0 { text("a") } }
+        list(row_height = 20)
+        column(row_height = 20) {}
+    }
+}
+
+fn main() {}

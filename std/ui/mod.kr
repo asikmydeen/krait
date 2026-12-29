@@ -32,6 +32,12 @@ const CHECKBOX: i64 = 7;
 const GRID: i64 = 8;
 const STACK: i64 = 9;
 const SCROLL: i64 = 10;
+/// `list`: of its rows only those that can be seen exist.
+const ROLL: i64 = 11;
+
+/// Rows of a `list` come and go this many at a time, so that not each step of scrolling needs
+/// a run of the view.
+const ROWS_AT_ONCE: i64 = 8;
 
 // Events.
 const CLICK: i64 = 1;
@@ -98,6 +104,14 @@ struct Frame<M> {
     gap: Vec<i64>,
     padding: Vec<i64>,
     columns: Vec<i64>,
+    /// Of a `list`: the height of each row in pixels, how many rows there would be, and which
+    /// of them are there: from the first number on, and before the second.
+    row_height: Vec<i64>,
+    total: Vec<i64>,
+    row_from: Vec<i64>,
+    row_to: Vec<i64>,
+    /// How far what is in a `scroll` or a `list` is moved up, in 1/64 of a pixel.
+    top: Vec<i64>,
     // Numbers of looks in the table: of `class`, of `style`, and of constant properties.
     class: Vec<i64>,
     style: Vec<i64>,
@@ -164,6 +178,12 @@ struct Frame<M> {
     relinked: Vec<i64>,
     /// By box, only while those are gone through.
     is_linked: Vec<bool>,
+    /// The `list`s that are there.
+    rolls: Vec<i64>,
+    /// Those that are scrolled, and those that were.
+    scrolled: Vec<i64>,
+    /// Whether a `list` has to have other rows, so that the view has to run again.
+    wants_rows: bool,
 
     // The event that the view is asked about, and what it says.
     asked: i64,
@@ -183,7 +203,7 @@ fn frame<M>() -> Frame<M> {
     holder.push(-1);
     Frame<M> {
         kind: Vec::new(), first: Vec::new(), last: Vec::new(), next: Vec::new(), parent: Vec::new(), block_of: Vec::new(), hole_slot: Vec::new(),
-        text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(), columns: Vec::new(), class: Vec::new(), style: Vec::new(), look: Vec::new(), own: Vec::new(), states: Vec::new(),
+        text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(), columns: Vec::new(), row_height: Vec::new(), total: Vec::new(), row_from: Vec::new(), row_to: Vec::new(), top: Vec::new(), class: Vec::new(), style: Vec::new(), look: Vec::new(), own: Vec::new(), states: Vec::new(),
         is_checked: Vec::new(), is_disabled: Vec::new(), is_hidden: Vec::new(),
         site: Vec::new(), base: Vec::new(), count: Vec::new(), slots: Vec::new(), home: Vec::new(), tail: Vec::new(),
         spare: Vec::new(),
@@ -191,7 +211,7 @@ fn frame<M>() -> Frame<M> {
         changed: Vec::new(), made: -1, was_made: false,
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
-        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(),
+        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), scrolled: Vec::new(), wants_rows: false,
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
     }
 }
@@ -246,6 +266,11 @@ impl<M> Frame<M> {
             self.gap.push(0);
             self.padding.push(0);
             self.columns.push(1);
+            self.row_height.push(1);
+            self.total.push(0);
+            self.row_from.push(0);
+            self.row_to.push(0);
+            self.top.push(0);
             self.class.push(0);
             self.style.push(0);
             self.look.push(0);
@@ -275,6 +300,7 @@ impl<M> Frame<M> {
     fn node(&mut self, n: i64, parent: i64, kind: i64) {
         self.kind[n] = kind;
         self.parent[n] = parent;
+        if kind == ROLL { self.rolls.push(n); }
         self.changed.push(n);
         self.relinked.push(n);
         let before = if parent < 0 { self.tail[self.made] } else { self.last[parent] };
@@ -320,6 +346,11 @@ impl<M> Frame<M> {
                 if self.pressed_on == n { self.press_on(-1); }
                 self.states[n] = 0;
             }
+            self.top[n] = 0;
+            if self.kind[n] == ROLL {
+                self.rolls.remove(self.rolls.index_of(n));
+                self.total[n] = 0;
+            }
             if self.kind[n] == HOLE { self.clear(self.hole_slot[n]); }
             if self.kind[n] == LIST { self.drop_list(self.hole_slot[n]); }
         }
@@ -353,6 +384,79 @@ impl<M> Frame<M> {
         self.holder[self.lists[l].slot] = self.holder[slot];
         self.lists[l].at = 0;
         l
+    }
+
+    /// Which rows of `list` `n`, which would have `total`, are there: this is the first. The
+    /// next function says where they end.
+    fn rows_from(&mut self, n: i64, total: i64) -> i64 {
+        self.total[n] = max(total, 0);
+        let (from, to) = self.rows_in_sight(n);
+        if from != self.row_from[n] || to != self.row_to[n] || !self.has_boxes || n + 1 >= self.boxes.total.len() || self.boxes.total[n + 1] != self.total[n] { self.changed.push(n); }
+        self.row_from[n] = from;
+        self.row_to[n] = to;
+        from
+    }
+
+    fn rows_to(&self, n: i64) -> i64 { self.row_to[n] }
+
+    /// The rows of `list` `n` that can be seen where it was the last time. Before that it could
+    /// be as high as the window.
+    fn rows_in_sight(&self, n: i64) -> (i64, i64) {
+        let high = max(self.row_height[n], 1) * std::ui::layout::PIXEL;
+        let mut from = 0;
+        let mut to = self.height * std::ui::layout::PIXEL;
+        if self.has_boxes && n + 1 < self.boxes.first.len() && self.boxes.placed[n + 1].is_known {
+            let e = self.edges(n);
+            from = 0;
+            to = e[3] - e[1];
+            // What is cut off by the window, or by something around it that scrolls.
+            let mut at = self.around(n);
+            let mut above = 0;
+            let mut below = self.height * std::ui::layout::PIXEL;
+            while at >= 0 {
+                if self.kind[at] == SCROLL || self.kind[at] == ROLL {
+                    let o = self.edges(at);
+                    above = max(above, o[1]);
+                    below = min(below, o[3]);
+                }
+                at = self.around(at);
+            }
+            from = max(from, above - e[1]);
+            to = min(to, below - e[1]);
+            if from >= to || !self.is_shown(n) { return (0, 0); }
+            let start = self.top[n] - self.boxes.edge(n + 1, 1, 0);
+            from += start;
+            to += start;
+        }
+        let first = max(from, 0) / high / ROWS_AT_ONCE * ROWS_AT_ONCE;
+        let last = (max(to, 0) + high - 1) / high;
+        let end = min((last + ROWS_AT_ONCE - 1) / ROWS_AT_ONCE * ROWS_AT_ONCE, self.total[n]);
+        (min(first, end), end)
+    }
+
+    /// Scrolls the `scroll` or `list` `n` to `top`, in 1/64 of a pixel, as far as there is
+    /// something. The view has to run only when `wants_rows` says so.
+    fn scroll_to(&mut self, n: i64, top: i64) {
+        let to = in_between(top, 0, self.most_top(n));
+        if to == self.top[n] { return; }
+        if self.top[n] == 0 { self.scrolled.push(n); }
+        self.top[n] = to;
+        self.look_for_rows();
+    }
+
+    /// How far it can be scrolled.
+    fn most_top(&self, n: i64) -> i64 {
+        if !self.has_boxes || n + 1 >= self.boxes.first.len() { return 0; }
+        max(self.boxes.placed[n + 1].content - self.boxes.h[n + 1], 0)
+    }
+
+    fn look_for_rows(&mut self) {
+        self.wants_rows = false;
+        for i in 0..self.rolls.len() {
+            let n = self.rolls[i];
+            let (from, to) = self.rows_in_sight(n);
+            if from != self.row_from[n] || to != self.row_to[n] { self.wants_rows = true; }
+        }
     }
 
     /// The slot for the next row. The row that had this key is in there.
@@ -439,6 +543,11 @@ impl<M> Frame<M> {
 
     fn set_padding(&mut self, n: i64, pixels: i64) {
         if self.padding[n] != pixels { self.padding[n] = pixels; self.changed.push(n); }
+    }
+
+    fn set_row_height(&mut self, n: i64, pixels: i64) {
+        assert(pixels > 0, format("`row_height` of a `list` is {}, and has to be more than 0", [int_to_str(pixels)]));
+        if self.row_height[n] != pixels { self.row_height[n] = pixels; self.changed.push(n); }
     }
 
     fn set_class(&mut self, n: i64, id: i64) { if self.class[n] != id { self.class[n] = id; self.changed.push(n); } }
@@ -571,6 +680,15 @@ impl<M> Frame<M> {
         for i in 0..self.relinked.len() { self.is_linked[self.relinked[i] + 1] = false; }
         self.relinked.clear();
         self.boxes.arrange(0, w * std::ui::layout::PIXEL, h * std::ui::layout::PIXEL);
+        // There may be less to scroll than there was.
+        let mut kept = 0;
+        for i in 0..self.scrolled.len() {
+            let n = self.scrolled[i];
+            self.top[n] = min(self.top[n], self.most_top(n));
+            if self.top[n] > 0 { self.scrolled[kept] = n; kept += 1; }
+        }
+        while self.scrolled.len() > kept { self.scrolled.pop(); }
+        self.look_for_rows();
     }
 
     /// Lengths that are a part of the window are in what was made for the old size.
@@ -696,6 +814,10 @@ impl<M> Frame<M> {
             z.letter_spacing = self.fonts[font].letter_spacing();
             z.white_space = self.fonts[font].white_space;
             if kind == INPUT { z.content = [10 * z.font_size, z.line_height]; }
+            if kind == ROLL {
+                z.flow = std::ui::layout::ROWS;
+                z.clips = true;
+            }
             z.seal();
             s = self.boxes.styles.len();
             self.boxes.styles.push(z);
@@ -709,6 +831,12 @@ impl<M> Frame<M> {
             self.boxes.is_text[b] = is_text;
             self.boxes.is_gone[b] = is_gone;
             if is_text { self.boxes.text[b] = self.text[n].clone(); }
+            self.boxes.touch(b);
+        }
+        if kind == ROLL && (self.boxes.total[b] != self.total[n] || self.boxes.from[b] != self.row_from[n] || self.boxes.row_height[b] != self.row_height[n] * std::ui::layout::PIXEL) {
+            self.boxes.total[b] = self.total[n];
+            self.boxes.from[b] = self.row_from[n];
+            self.boxes.row_height[b] = self.row_height[n] * std::ui::layout::PIXEL;
             self.boxes.touch(b);
         }
         // Texts inherit.
@@ -795,6 +923,16 @@ impl<M> Frame<M> {
             before = c;
         }
         if before < 0 { self.boxes.first[b] = -1; } else { self.boxes.next[before] = -1; }
+        if n >= 0 && self.kind[n] == ROLL {
+            let l = self.held[self.hole_slot[self.first[n]]];
+            // One that is gone has no rows.
+            let count = if l < 0 { 0 } else { self.lists[l].blocks.len() };
+            for i in 0..count {
+                let mut level: Vec<i64> = Vec::new();
+                self.level_of(self.lists[l].blocks[i], &mut level);
+                for j in 0..level.len() { self.boxes.row[level[j] + 1] = i; }
+            }
+        }
         self.boxes.touch(b);
     }
 
@@ -807,6 +945,7 @@ impl<M> Frame<M> {
             x += self.boxes.x[b];
             y += self.boxes.y[b];
             b = self.boxes.parent[b];
+            if b > 0 { y -= self.top[b - 1]; }
         }
         [x, y, x + self.boxes.w[n + 1], y + self.boxes.h[n + 1]]
     }
@@ -859,6 +998,8 @@ impl<M> Frame<M> {
     }
 }
 
+fn in_between(x: i64, least: i64, most: i64) -> i64 { max(min(x, most), least) }
+
 /// How an element is laid out that says nothing itself. With classes it starts bare.
 fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Style {
     let px = |x: i64| -> std::ui::layout::Size { std::ui::layout::length(x * std::ui::layout::PIXEL) };
@@ -888,7 +1029,7 @@ fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Sty
             if columns != 1 || !has_class { for i in 0..max(columns, 1) { s.columns.push(std::ui::layout::fraction(px(0), 1000)); } }
         }
         9 => { s.flow = std::ui::layout::STACK; }
-        10 => { s.clips = true; }
+        10 => { s.clips = true; s.is_endless = true; }
         _ => {}
     }
     s

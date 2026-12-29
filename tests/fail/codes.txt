@@ -189,6 +189,7 @@ type_default_unknown E_CHECK
 u64_literal E_SYNTAX
 u64_mixed_bits E_CHECK
 ui_effects E_UI
+ui_list E_UI
 ui_look E_UI E_UI_STYLE
 ui_look_types E_TYPE_MISMATCH
 ui_loop E_SYNTAX

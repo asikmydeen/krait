@@ -119,20 +119,67 @@ impl<S, M> Window<S, M> {
         self.refresh();
     }
 
+    /// Scrolls the `scroll` or `list` with this `label` to this many pixels from its start, or
+    /// as far as there is something. Of a `list` only the rows that can be seen are there, and
+    /// a few more: `has_text` and `click` find no others.
+    fn scroll(&mut self, name: str, pixels: i64) {
+        let mut found: Vec<i64> = Vec::new();
+        for n in visible(&self.frame) {
+            if self.frame.label[n] == name && (self.frame.kind[n] == std::ui::SCROLL || self.frame.kind[n] == std::ui::ROLL) { found.push(n); }
+        }
+        assert(found.len() == 1, format("{} elements that can be scrolled have the `label` `{}`", [int_to_str(found.len()), str_from(name)]));
+        self.frame.scroll_to(found[0], pixels * std::ui::layout::PIXEL);
+        self.refresh();
+    }
+
+    /// Runs the view until each `list` in it has the rows that can be seen.
+    fn bring(&mut self) {
+        for i in 0..8 {
+            (self.view)(&mut self.frame, 0, &self.model);
+            self.frame.arrange(self.width, self.height);
+            if !self.frame.wants_rows { return; }
+        }
+        give_up();
+    }
+
+    /// The same for a new window.
+    fn fill(&self, f: &mut Frame<M>) {
+        for i in 0..8 {
+            (self.view)(f, 0, &self.model);
+            f.arrange(self.width, self.height);
+            if !f.wants_rows { return; }
+        }
+        give_up();
+    }
+
     /// Brings the elements up to date after a change of `model` that no message made.
     fn refresh(&mut self) {
         self.frame.changed.clear();
-        (self.view)(&mut self.frame, 0, &self.model);
+        self.bring();
         let mut again: Frame<M> = std::ui::frame();
-        (self.view)(&mut again, 0, &self.model);
+        again.settings = self.frame.settings;
+        again.table = self.frame.table.clone();
+        self.fill(&mut again);
+        // The new window is scrolled as this one is. What is in a row that was not there
+        // before comes after that.
+        if self.frame.scrolled.len() > 0 {
+            for i in 0..self.frame.scrolled.len() {
+                let nodes = every(&self.frame);
+                let others = every(&again);
+                for j in 0..min(nodes.len(), others.len()) {
+                    if self.frame.top[nodes[j]] > 0 && again.top[others[j]] != self.frame.top[nodes[j]] {
+                        again.scroll_to(others[j], self.frame.top[nodes[j]]);
+                        break;
+                    }
+                }
+                self.fill(&mut again);
+            }
+        }
         if !self.allow_equal_keys { self.compare_keys(); }
         let there = shown(&self.frame);
         let wanted = shown(&again);
         assert(there == wanted, format("wrong ui: this is a bug in Krait. The window has\n{}but a new one has\n{}", [there, wanted]));
-        self.frame.arrange(self.width, self.height);
-        // The new window gets what the user did with this one.
-        again.settings = self.frame.settings;
-        again.table = self.frame.table.clone();
+        // It gets what the user did with this one.
         let nodes = every(&self.frame);
         let others = every(&again);
         for i in 0..nodes.len() {
@@ -298,6 +345,10 @@ impl<S, M> Window<S, M> {
     }
 }
 
+fn give_up() {
+    assert(false, "a `list` is higher or lower with each run of the view; give it a `height`, or `flex_grow` in something with a height");
+}
+
 fn is_wanted<M>(f: &Frame<M>, n: i64, buttons: bool) -> bool {
     if buttons { f.kind[n] == std::ui::BUTTON || f.kind[n] == std::ui::CHECKBOX } else { f.kind[n] == std::ui::INPUT }
 }
@@ -435,6 +486,7 @@ fn kind_name(kind: i64) -> str {
         8 => "grid",
         9 => "stack",
         10 => "scroll",
+        11 => "list",
         _ => "?",
     }
 }

@@ -1,0 +1,24 @@
+140 elements: 327 changed, 192 laid out, 112 texts
+   view, and nothing changed : 1 runs, 0 new, 0 changed, 0 laid out, 0 texts
+   pointer moves to another row : 0 runs, 0 new, 10 changed, 0 laid out, 0 texts
+   one checkbox : 2 runs, 0 new, 4 changed, 21 laid out, 10 texts
+   one character, same rows : 2 runs, 0 new, 1 changed, 0 laid out, 0 texts
+   a row comes at the end, and goes : 2 runs, 0 new, 15 changed, 28 laid out, 10 texts
+   a row in the middle goes, and comes : 2 runs, 0 new, 15 changed, 28 laid out, 10 texts
+   all rows the other way : 1 runs, 0 new, 1 changed, 6 laid out, 0 texts
+   another page and back : 2 runs, 0 new, 200 changed, 212 laid out, 128 texts
+   window gets wider : 0 runs, 0 new, 0 changed, 78 laid out, 40 texts
+   a list of 1,000,000 rows appears : 2 runs, 0 new, 456 changed, 390 laid out, 248 texts
+   it is scrolled by 100 rows, one at a time : 26 runs, 0 new, 2014 changed, 1710 laid out, 1040 texts
+1100 elements: 2593 changed, 1472 laid out, 912 texts
+   view, and nothing changed : 1 runs, 0 new, 0 changed, 0 laid out, 0 texts
+   pointer moves to another row : 0 runs, 0 new, 10 changed, 0 laid out, 0 texts
+   one checkbox : 2 runs, 0 new, 4 changed, 21 laid out, 10 texts
+   one character, same rows : 2 runs, 0 new, 1 changed, 0 laid out, 0 texts
+   a row comes at the end, and goes : 2 runs, 0 new, 15 changed, 28 laid out, 10 texts
+   a row in the middle goes, and comes : 2 runs, 0 new, 15 changed, 28 laid out, 10 texts
+   all rows the other way : 1 runs, 0 new, 1 changed, 6 laid out, 0 texts
+   another page and back : 2 runs, 0 new, 1970 changed, 1652 laid out, 1088 texts
+   window gets wider : 0 runs, 0 new, 0 changed, 638 laid out, 360 texts
+   a list of 1,000,000 rows appears : 2 runs, 0 new, 486 changed, 390 laid out, 248 texts
+   it is scrolled by 100 rows, one at a time : 26 runs, 0 new, 1996 changed, 1710 laid out, 1040 texts

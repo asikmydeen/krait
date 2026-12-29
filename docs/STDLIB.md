@@ -500,7 +500,8 @@ text "saved 1 times"
 | `column`, `row` | | `gap`, `padding`, in pixels |
 | `grid` | | `columns`, all of the same width, `gap`, `padding` |
 | `stack` | | `padding`; what is in it lies one over the other |
-| `scroll` | | `gap`, `padding`; may be smaller than what is in it |
+| `scroll` | | `gap`, `padding`; may be smaller than what is in it, which keeps its size |
+| `list` | | `row_height`, `padding`; one `for` with rows of that height in pixels, which can be a million, see below |
 | `text` | the text | |
 | `button` | | `disabled`, `on_click`; needs a `text` in it or a `label` |
 | `input` | | `value`, `placeholder`, `disabled`, `on_input`, `on_submit`; needs a `label` |
@@ -511,6 +512,26 @@ useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` fo
 `code` and the flags `shift`, `control`, `alt` and `command`. The `KeyCode` is `Text(String)`, `Enter`, `Escape`, `Tab`,
 `Backspace`, `Delete`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown` or `Function(n)`.
 `std::ui::key(code)` is that key alone.
+
+Of a `list` only the rows exist that can be seen, and up to seven more on each side. It has to be limited in height, by its own
+`height` or by `flex_grow = 1.0` in something with a height, or be in a `scroll`. What is in a row fills it. Its width does not
+come from its rows. A row that is scrolled away is gone, with the focus in it; what is in the model stays.
+
+```krait
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+fn view(names: &Vec<String>) -> Ui<i64> {
+    ui {
+        list(label = "Names", row_height = 32, height = 400) {
+            for n in names { row(align_items = "center") { text(n) } }
+        }
+    }
+}
+
+fn main() {}
+```
 
 | Function of `std::ui::test` | Meaning |
 |---|---|
@@ -527,6 +548,7 @@ useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` fo
 | `w.looks() -> String` | a line for each element that is not hidden, with its look |
 | `w.hover(name)`, `w.hold(name)`, `w.focus(name)` | moves the pointer over a button, checkbox or input, presses it without letting go, or gives it the focus; `""` ends that. `view` does not run |
 | `w.set_system(is_dark, has_less_motion)` | what the system says that its user wants, both `false` at first |
+| `w.scroll(label, y)` | scrolls a `scroll` or `list` to `y` pixels from its start, or as far as it goes. Rows of a `list` that cannot be seen are not found by the other functions |
 | `w.changes() -> i64` | how many elements the last event made or changed |
 | `w.model`, `w.refresh()` | the model; brings the window up to date after a change of it from outside |
 

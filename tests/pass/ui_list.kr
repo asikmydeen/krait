@@ -1,0 +1,118 @@
+// `list`: only the rows that can be seen exist, in groups of eight. Random events against a model
+// of what has to be there. `std::ui::test` compares each window with a new one as well. An argument is the number of events.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Item { id: i64, name: String, is_open: bool }
+struct Model { items: Vec<Item>, high: i64, chosen: i64, has_head: bool }
+enum Msg { Choose(i64), Open(i64) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Choose(id) => { m.chosen = id; }
+        Msg::Open(id) => { for i in 0..m.items.len() { if m.items[i].id == id { m.items[i].is_open = !m.items[i].is_open; } } }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(height = "100%") {
+            if m.has_head { text("head", height = 50) }
+            list(label = "items", row_height = 20, height = m.high, flex_shrink = 0.0) {
+                for t in m.items key t.id {
+                    row(gap = 4) {
+                        button(on_click = Msg::Choose(t.id)) { text(t.name) }
+                        if t.is_open { text("open") }
+                    }
+                }
+            }
+            text(format("chosen {}", [int_to_str(m.chosen)]))
+        }
+    }
+}
+
+fn item(id: i64) -> Item { Item { id: id, name: format("item {}", [int_to_str(id)]), is_open: false } }
+
+fn model(count: i64) -> Model {
+    let mut m = Model { items: Vec::new(), high: 100, chosen: -1, has_head: false };
+    for i in 0..count { m.items.push(item(i)); }
+    m
+}
+
+/// The first and the last row that has to be there, when it is scrolled to `top`.
+fn wanted(m: &Model, top: i64) -> (i64, i64) {
+    let y = if m.has_head { 50 } else { 0 };
+    let high = min(m.high, 600 - y);
+    if high <= 0 || m.high == 0 { return (0, 0); }
+    let to = min((top + high + 19) / 20, m.items.len());
+    (min(top / 20 / 8 * 8, m.items.len()), min((to + 7) / 8 * 8, m.items.len()))
+}
+
+fn numbers(m: &i64) -> Ui<i64> {
+    ui {
+        scroll(label = "outer", height = 90) {
+            text("above", height = 200)
+            list(label = "range", row_height = 30) { for i in 5..=m { text(int_to_str(i)) text("second") } }
+        }
+    }
+}
+
+fn main() {
+    a_million();
+    at_random();
+    in_another();
+}
+
+fn a_million() {
+    let mut w = std::ui::test::open(model(5000), update, view);
+    println(w.show().split("\n").len(), "lines for 5000 rows");
+    w.scroll("items", 61728);
+    assert(w.has_text("item 3086"), "the row at that place");
+    w.click("item 3087");
+    println(w.model.chosen);
+    let p = w.place("item 3087");
+    println(p.y, p.height);
+    w.scroll("items", 999999);
+    println(w.has_text("item 4999"), w.has_text("item 4980"));
+}
+
+fn at_random() {
+    let mut w = std::ui::test::open(model(60), update, view);
+    let mut seed = 7;
+    let mut top = 0;
+    let mut next = 60;
+    let count = if arg_count() > 1 { str_parse_int(arg(1)) } else { 12 };
+    for step in 0..count {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        let r = seed / 65536;
+        match r % 8 {
+            0 => { w.model.items.push(item(next)); next += 1; }
+            1 => { if w.model.items.len() > 0 { w.model.items.remove(r / 8 % w.model.items.len()); } }
+            2 => { w.model.high = r / 8 % 12 * 37; }
+            3 => { w.model.has_head = !w.model.has_head; }
+            4 => { while w.model.items.len() > r / 8 % 80 { w.model.items.pop(); } }
+            5 => { let (from, to) = wanted(&w.model, top); if to > from { let t = w.model.items[from + r / 8 % (to - from)].id; let name = format("item {}", [int_to_str(t)]); let all = w.named(name, true); w.click_node(all[0], "item"); assert(w.model.chosen == t, "chosen"); } }
+            6 => { for i in 0..20 { w.model.items.push(item(next)); next += 1; } }
+            _ => { top = r / 8 % 2000; w.scroll("items", top); }
+        }
+        w.refresh();
+        top = max(min(top, w.model.items.len() * 20 - w.model.high), 0);
+        let (from, to) = wanted(&w.model, top);
+        for i in [from - 1, from, to - 1, to] {
+            if i < 0 || i >= w.model.items.len() { continue; }
+            let is_there = i >= from && i < to;
+            assert(w.has_text(w.model.items[i].name) == is_there, format("step {}: row {} of {}, top {}, from {} to {}", [int_to_str(step), int_to_str(i), int_to_str(w.model.items.len()), int_to_str(top), int_to_str(from), int_to_str(to)]));
+        }
+    }
+    println("all steps");
+}
+
+fn in_another() {
+    let mut w = std::ui::test::open(40, |m: &mut i64, x: i64| {}, numbers);
+    println(w.has_text("5"));
+    w.scroll("outer", 190);
+    println(w.has_text("5"), w.has_text("12"), w.has_text("13"));
+    w.scroll("outer", 1000);
+    println(w.has_text("12"), w.has_text("13"), w.has_text("40"), w.place("range").y);
+}
