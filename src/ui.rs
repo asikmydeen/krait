@@ -1174,7 +1174,7 @@ impl Lower {
         let is_factor = property == "line_height" && matches!(e.kind, ExprKind::Float(_));
         // `0xff0000` could be a number of anything.
         let x = number(e).filter(|_| kind != Some(style::Computed::Color))?;
-        Some(if kind == Some(style::Computed::Pixels) && !is_factor { format!("{}px", x) } else { x.to_string() })
+        Some(if kind == Some(style::Computed::Pixels) && !is_factor { format!("{}px", x) } else if kind == Some(style::Computed::Degrees) { format!("{}deg", x) } else { x.to_string() })
     }
 
     /// A property of CSS that the program computes.
@@ -1196,7 +1196,7 @@ impl Lower {
         };
         let mut method = match kind {
             style::Computed::Pixels => "set_pixels",
-            style::Computed::Number => "set_number",
+            style::Computed::Number | style::Computed::Degrees => "set_number",
             style::Computed::Whole => "set_whole",
             style::Computed::Color => "",
         };

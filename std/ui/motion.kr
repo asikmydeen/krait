@@ -15,7 +15,7 @@ fn drawn() -> [i64; 25] { [80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 93, 94, 95, 9
 
 fn whole(x: f64) -> i64 { floor(min(max(x, -1000000000000000.0), 1000000000000000.0) + 0.5) as i64 }
 
-fn mix(a: f64, b: f64, t: f64) -> f64 { if t == 1.0 { b } else { a + (b - a) * t } }
+fn mix(a: f64, b: f64, t: f64) -> f64 { if t == 1.0 { b } else { a + std::ui::matrix::by(b - a, t) } }
 
 fn mix_whole(a: i64, b: i64, t: f64) -> i64 { if a == b { a } else { whole(mix(a as f64, b as f64, t)) } }
 
@@ -38,7 +38,11 @@ fn eased(e: &Ease, t: f64) -> f64 {
 }
 
 /// From 0 to 1 past `a` and `b`.
-fn curve(a: f64, b: f64, k: f64) -> f64 { ((1.0 - 3.0 * b + 3.0 * a) * k + (3.0 * b - 6.0 * a)) * k * k + 3.0 * a * k }
+fn curve(a: f64, b: f64, k: f64) -> f64 {
+    let rest = 1.0 - k;
+    // Three products, each rounded before the sum.
+    std::ui::matrix::by(3.0 * rest * rest * k, a) + std::ui::matrix::by(3.0 * rest * k * k, b) + std::ui::matrix::by(k * k, k)
+}
 
 fn stepped(count: f64, jump: i64, t: f64) -> f64 {
     let is_early = jump == std::ui::style::JUMP_START || jump == std::ui::style::JUMP_BOTH;
@@ -294,9 +298,18 @@ fn laid() -> [i64; 27] { [6, 7, 8, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 2
 fn length_of(s: &Style, what: i64) -> Size {
     if what == 8 { return s.basis.clone(); }
     let i = (what + (if what < 16 { 0 } else { 1 })) % 2;
-    let of = if what < 12 { &s.size } else if what < 14 { &s.least } else if what < 16 { &s.most } else if what < 19 { &s.before } else if what < 21 { &s.after }
-        else if what < 23 { &s.margin_before } else if what < 25 { &s.margin_after } else if what < 31 { &s.inset_before } else if what < 33 { &s.inset_after } else { &s.gap };
-    of[i].clone()
+    match what {
+        10 | 11 => s.size[i].clone(),
+        12 | 13 => s.least[i].clone(),
+        14 | 15 => s.most[i].clone(),
+        17 | 18 => s.before[i].clone(),
+        19 | 20 => s.after[i].clone(),
+        21 | 22 => s.margin_before[i].clone(),
+        23 | 24 => s.margin_after[i].clone(),
+        29 | 30 => s.inset_before[i].clone(),
+        31 | 32 => s.inset_after[i].clone(),
+        _ => s.gap[i].clone(),
+    }
 }
 
 /// Whether a transition of `what` has something to do for the place or the size of a box. There is nothing
@@ -401,9 +414,9 @@ fn at_frame(base: &Look, color: i64, table: &Table, a: &Animation, t: f64, w: i6
     let mut names: Vec<i64> = Vec::new();
     let mut has: Vec<i64> = Vec::new();
     for i in 0..count {
-        let row = &table.look[steps[i].look];
+        let row = table.look[steps[i].look].clone();
         let mut l = base.clone();
-        l.apply(row, color, w, h);
+        l.apply(&row, color, w, h);
         looks.push(l);
         for j in 0..row.len() / 4 {
             let what = heading(row[j * 4]);
@@ -413,7 +426,7 @@ fn at_frame(base: &Look, color: i64, table: &Table, a: &Animation, t: f64, w: i6
             }
         }
         let mut c = color;
-        let texts = &table.text[steps[i].text];
+        let texts = table.text[steps[i].text].clone();
         for j in 0..texts.len() / 4 {
             if texts[j * 4] == std::ui::style::COLOR {
                 c = if texts[j * 4 + 1] == 0 { texts[j * 4 + 2] } else { std::ui::style::faded(color, texts[j * 4 + 2]) };

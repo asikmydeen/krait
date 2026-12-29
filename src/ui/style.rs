@@ -2,7 +2,7 @@
 //! window that makes a difference, a row of properties with numbers. `std/ui/style.kr` reads
 //! them with the same numbers (`Property`). No CSS is left when a program runs.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::css::{self, closing, split, trim, Condition, Declaration, Rule, Sheet, Spot, Token};
 
@@ -43,13 +43,48 @@ mod p {
     pub const WHITE_SPACE: i64 = 63; pub const COLOR: i64 = 64; pub const WEIGHT: i64 = 65; pub const ITALIC: i64 = 66;
     pub const TEXT_ALIGN: i64 = 67; pub const LINES: i64 = 68; pub const FAMILY: i64 = 69; pub const ELLIPSIS: i64 = 70;
     pub const CURSOR: i64 = 71; pub const INVISIBLE: i64 = 72;
+    pub const NO_POINTER: i64 = 73;
     pub const BACKGROUND: i64 = 80; pub const BORDER_COLOR: i64 = 81; pub const RADIUS: i64 = 85;
     pub const OPACITY: i64 = 90;
     pub const OUTLINE: i64 = 93; pub const OUTLINE_COLOR: i64 = 94; pub const OUTLINE_OFFSET: i64 = 95;
     pub const SHADOW: i64 = 96; pub const SHADOW_BLUR: i64 = 97; pub const SHADOW_COLOR: i64 = 98; pub const NO_SHADOWS: i64 = 99;
-    pub const GRADIENT: i64 = 100; pub const STOP: i64 = 101;
+    pub const GRADIENT: i64 = 100; pub const STOP: i64 = 101; pub const GRADIENT_AT: i64 = 102; pub const GRADIENT_SIZE: i64 = 104;
+    // Lists: one entry for the property, whose kind is 1, and then those for each move or filter.
+    pub const TRANSLATE: i64 = 110; pub const ROTATE: i64 = 111; pub const SCALE: i64 = 112; pub const TRANSFORM: i64 = 113;
+    pub const MOVE: i64 = 114; pub const MOVE_TO: i64 = 115; pub const ORIGIN: i64 = 117; pub const PERSPECTIVE: i64 = 119;
+    pub const PERSPECTIVE_ORIGIN: i64 = 120; pub const KEEPS_DEPTH: i64 = 122; pub const HIDES_BACK: i64 = 123;
+    pub const FILTER: i64 = 124; pub const BACKDROP: i64 = 125; pub const FUNCTION: i64 = 126; pub const FUNCTION_AT: i64 = 127;
+    pub const FUNCTION_COLOR: i64 = 128; pub const REFRACTION: i64 = 129;
+    // The parts of `transition` and `animation`, which are lists too. `std/ui/style.kr` puts them together,
+    // since they can come from different rows.
+    pub const CHANGES: i64 = 130; pub const CHANGE_TIME: i64 = 131; pub const CHANGE_EASE: i64 = 132; pub const CHANGE_DELAY: i64 = 133;
+    pub const FRAMES: i64 = 134; pub const FRAMES_TIME: i64 = 135; pub const FRAMES_EASE: i64 = 136; pub const FRAMES_DELAY: i64 = 137;
+    pub const FRAMES_COUNT: i64 = 138; pub const FRAMES_WAY: i64 = 139; pub const FRAMES_FILL: i64 = 140; pub const FRAMES_PAUSED: i64 = 141;
+    pub const ITEM: i64 = 145; pub const EASE: i64 = 146; pub const EASE_MORE: i64 = 147; pub const POINT: i64 = 148;
     /// Only here: whether the line of a border (of four) or outline is `none`, whatever its width.
     pub const NO_BORDER: i64 = 200; pub const NO_OUTLINE: i64 = 204;
+}
+
+// Kinds of moves, as in `std/ui/style.kr`.
+const MOVE_BY: i64 = 1;
+const SCALE_X: i64 = 2;
+const TURN_X: i64 = 5;
+const SKEW_X: i64 = 8;
+const DEPTH: i64 = 10;
+const DROP_SHADOW: i64 = 10;
+
+/// What `@keyframes` come to for an element: a `var()` in there has the value that the element gives it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keyframes {
+    steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Step {
+    /// In 1/100000000 of the whole.
+    at: i64,
+    entries: Vec<Entry>,
+    ease: Option<Vec<Entry>>,
 }
 
 /// All that an element with some classes can be. `rows[i]` holds for the `i`-th combination.
@@ -60,6 +95,8 @@ pub struct Look {
     pub widths: Vec<i64>,
     /// For each part between the widths, for each combination of the states.
     pub rows: Vec<Vec<Entry>>,
+    /// Those that the rows name by number.
+    frames: Vec<Keyframes>,
 }
 
 /// What is wrong with the use of a class, and where in the CSS.
@@ -79,24 +116,55 @@ pub struct Table {
     looks: Vec<(u32, Vec<i64>, Vec<[usize; 3]>)>,
     /// What decides about places, what goes on to the texts inside, and what is only drawn.
     rows: [Vec<Vec<Entry>>; 3],
+    /// For each step of an animation: when, its rows for drawing and for texts, and its easing.
+    frames: Vec<Vec<Vec<i64>>>,
 }
 
 impl Table {
     pub fn new() -> Table {
-        Table { looks: vec![(0, Vec::new(), vec![[0; 3]])], rows: std::array::from_fn(|_| vec![Vec::new()]) }
+        Table { looks: vec![(0, Vec::new(), vec![[0; 3]])], rows: std::array::from_fn(|_| vec![Vec::new()]), frames: Vec::new() }
+    }
+
+    /// The number of the row with those of `entries` that are of a kind.
+    fn row(&mut self, kind: usize, entries: &[Entry]) -> usize {
+        let own: Vec<Entry> = entries.iter().filter(|e| group(e[0]) == kind).copied().collect();
+        let known = &mut self.rows[kind];
+        known.iter().position(|r| *r == own).unwrap_or_else(|| {
+            known.push(own);
+            known.len() - 1
+        })
+    }
+
+    fn keyframes(&mut self, k: Keyframes) -> i64 {
+        let steps: Vec<Vec<i64>> = k.steps.into_iter().map(|s| {
+            let mut out = vec![s.at, self.row(2, &s.entries) as i64, self.row(1, &s.entries) as i64, i64::from(s.ease.is_some())];
+            if let Some(ease) = s.ease {
+                let points: Vec<i64> = ease[2..].iter().flat_map(|e| [e[2], e[3]]).collect();
+                out.extend([ease[0][1], ease[0][2], ease[0][3], ease[1][2], ease[1][3], points.len() as i64]);
+                out.extend(points);
+            }
+            out
+        }).collect();
+        let at = self.frames.iter().position(|f| *f == steps).unwrap_or_else(|| {
+            self.frames.push(steps);
+            self.frames.len() - 1
+        });
+        at as i64
     }
 
     /// Returns the number of the look.
     pub fn add(&mut self, look: Look) -> i64 {
-        let rows = look.rows.into_iter().map(|row| {
-            std::array::from_fn(|kind| {
-                let own: Vec<Entry> = row.iter().filter(|e| group(e[0]) == kind).copied().collect();
-                let known = &mut self.rows[kind];
-                known.iter().position(|r| *r == own).unwrap_or_else(|| {
-                    known.push(own);
-                    known.len() - 1
-                })
-            })
+        let frames: Vec<i64> = look.frames.into_iter().map(|k| self.keyframes(k)).collect();
+        let rows = look.rows.into_iter().map(|mut row| {
+            let mut list = 0;
+            for e in &mut row {
+                if e[0] != p::ITEM {
+                    list = e[0];
+                } else if list == p::FRAMES && e[2] >= 0 {
+                    e[2] = frames[e[2] as usize];
+                }
+            }
+            std::array::from_fn(|kind| self.row(kind, &row))
         }).collect();
         let new = (look.states, look.widths, rows);
         let at = self.looks.iter().position(|l| *l == new).unwrap_or_else(|| {
@@ -121,7 +189,11 @@ impl Table {
                 out.extend(r.iter().flatten());
             }
         }
-        out.push(0);
+        out.push(self.frames.len() as i64);
+        for steps in &self.frames {
+            out.push(steps.len() as i64);
+            out.extend(steps.iter().flatten());
+        }
         out.iter().map(i64::to_string).collect::<Vec<_>>().join(" ")
     }
 }
@@ -189,6 +261,10 @@ pub fn computed(name: &str) -> Option<(&'static [i64], Computed)> {
         "background" | "background-color" => (&[p::BACKGROUND], Color),
         "border-color" => (&[p::BORDER_COLOR, p::BORDER_COLOR + 1, p::BORDER_COLOR + 2, p::BORDER_COLOR + 3], Color),
         "outline-color" => (&[p::OUTLINE_COLOR], Color),
+        "rotate" => (&[p::ROTATE], Degrees),
+        "scale" => (&[p::SCALE], Number),
+        "perspective" => (&[p::PERSPECTIVE], Pixels),
+        "refraction" => (&[p::REFRACTION], Pixels),
         _ => return None,
     })
 }
@@ -198,6 +274,8 @@ pub enum Computed {
     Pixels,
     /// An `f64`, kept in 1/1000.
     Number,
+    /// The same, which is `deg` in CSS.
+    Degrees,
     Whole,
     Color,
 }
@@ -208,15 +286,63 @@ pub fn is_property(name: &str) -> bool {
 }
 
 /// Those that `computed` does not have.
-const PROPERTIES: [&str; 56] = [
+const PROPERTIES: [&str; 80] = [
     "display", "flex-direction", "flex-wrap", "flex-flow", "flex", "aspect-ratio", "align-items", "align-self", "align-content", "justify-content",
     "justify-items", "justify-self", "place-items", "place-self", "place-content", "grid-template-columns", "grid-template-rows", "grid-auto-columns",
     "grid-auto-rows", "grid-auto-flow", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end", "position",
     "overflow", "overflow-x", "overflow-y", "box-sizing", "visibility", "white-space", "font-style", "text-align", "text-decoration", "text-decoration-line",
     "text-overflow", "font-family", "background-image", "border", "border-style", "border-top-left-radius", "border-top-right-radius",
     "border-bottom-right-radius", "border-bottom-left-radius", "box-shadow", "cursor", "outline-offset", "outline-style", "outline", "inline-size",
-    "block-size", "min-inline-size", "max-inline-size", "border-start-start-radius",
+    "block-size", "min-inline-size", "max-inline-size", "border-start-start-radius", "translate", "transform", "transform-origin", "transform-style",
+    "perspective-origin", "backface-visibility", "filter", "backdrop-filter", "transition", "transition-property", "transition-duration",
+    "transition-timing-function", "transition-delay", "transition-behavior", "animation", "animation-name", "animation-duration",
+    "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode",
+    "animation-play-state", "pointer-events",
 ];
+
+/// The numbers of what changes with a property that `transition-property` names. None for one that never
+/// changes here, or only at once.
+fn changing(name: &str) -> Vec<i64> {
+    let can = |id: &i64| matches!(id, 6..=8 | 10..=15 | 17..=34 | 80..=95 | 110..=129) || *id == p::COLOR;
+    match name {
+        "all" => return vec![0],
+        "background" => return vec![p::BACKGROUND, p::GRADIENT],
+        "background-image" => return vec![p::GRADIENT],
+        "flex" => return vec![p::GROW, p::SHRINK, p::BASIS],
+        "inline-size" => return vec![p::SIZE],
+        "block-size" => return vec![p::SIZE + 1],
+        "outline" => return vec![p::OUTLINE, p::OUTLINE_COLOR],
+        "outline-offset" => return vec![p::OUTLINE_OFFSET],
+        "border-top-left-radius" => return vec![p::RADIUS],
+        "border-top-right-radius" => return vec![p::RADIUS + 1],
+        "border-bottom-right-radius" => return vec![p::RADIUS + 2],
+        "border-bottom-left-radius" => return vec![p::RADIUS + 3],
+        "box-shadow" => return vec![p::SHADOW],
+        "translate" => return vec![p::TRANSLATE],
+        "transform" => return vec![p::TRANSFORM],
+        "transform-origin" => return vec![p::ORIGIN],
+        "perspective-origin" => return vec![p::PERSPECTIVE_ORIGIN],
+        "filter" => return vec![p::FILTER],
+        "backdrop-filter" | "-webkit-backdrop-filter" => return vec![p::BACKDROP],
+        "-krait-refraction" => return vec![p::REFRACTION],
+        _ => {}
+    }
+    if let Some((ids, _)) = computed(name) {
+        return ids.iter().copied().filter(can).collect();
+    }
+    let (base, sides) = side_of(name);
+    let firsts: &[i64] = match base.as_str() {
+        "padding" => &[p::BEFORE],
+        "margin" => &[p::MARGIN_BEFORE],
+        "inset" => &[p::INSET_BEFORE],
+        "border-width" => &[p::BORDER_BEFORE],
+        "border-color" => &[p::BORDER_COLOR],
+        "border" => &[p::BORDER_BEFORE, p::BORDER_COLOR],
+        _ => &[],
+    };
+    let sides = if sides.is_empty() { vec![0, 1, 2, 3] } else { sides };
+    firsts.iter().flat_map(|f| sides.iter().map(move |s| f + *s as i64)).collect()
+}
 
 /// The rows for the classes in `text`.
 pub fn look(sheet: &Sheet, text: &str) -> Result<Look, Wrong> {
@@ -264,17 +390,19 @@ fn rows(sheet: &Sheet, rules: Vec<&Rule>, text: &str) -> Result<Look, Wrong> {
     }
     let widths: Vec<i64> = widths.into_iter().collect();
     let mut rows = Vec::new();
+    let mut frames = Vec::new();
     for w in 0..=widths.len() {
         let width = if w == 0 { 0.0 } else { widths[w - 1] as f64 / 64.0 };
         for combination in 0..1u32 << bits.len() {
             let now = bits.iter().enumerate().filter(|(i, _)| combination >> i & 1 == 1).fold(0, |a, (_, b)| a | b);
             let holds = |r: &&&Rule| r.when.holds(now, width);
-            let mut out = Row { sheet, custom: HashMap::new(), values: HashMap::new(), font: None };
+            let mut out = Row { sheet, custom: HashMap::new(), values: HashMap::new(), font: None, names: None, frames: std::mem::take(&mut frames) };
             out.cascade(shared.iter().filter(holds).copied().collect(), rules.iter().filter(holds).copied().collect())?;
             rows.push(out.entries());
+            frames = out.frames;
         }
     }
-    Ok(Look { states, widths, rows })
+    Ok(Look { states, widths, rows, frames })
 }
 
 /// A length or number: the sum of its parts.
@@ -286,15 +414,17 @@ struct Sum {
     em: f64,
     of_width: f64,
     of_height: f64,
+    degrees: f64,
+    seconds: f64,
 }
 
 impl Sum {
-    fn parts(&self) -> [f64; 6] {
-        [self.number, self.px, self.percent, self.em, self.of_width, self.of_height]
+    fn parts(&self) -> [f64; 8] {
+        [self.number, self.px, self.percent, self.em, self.of_width, self.of_height, self.degrees, self.seconds]
     }
 
-    fn of(x: [f64; 6]) -> Sum {
-        Sum { number: x[0], px: x[1], percent: x[2], em: x[3], of_width: x[4], of_height: x[5] }
+    fn of(x: [f64; 8]) -> Sum {
+        Sum { number: x[0], px: x[1], percent: x[2], em: x[3], of_width: x[4], of_height: x[5], degrees: x[6], seconds: x[7] }
     }
 
     fn map2(&self, o: &Sum, f: impl Fn(f64, f64) -> f64) -> Sum {
@@ -314,8 +444,8 @@ impl Sum {
 
     /// The only part of it, or that of 0.
     fn only(&self) -> Option<usize> {
-        let mut all = (0..6).filter(|i| self.parts()[*i] != 0.0);
-        let first = all.next().unwrap_or(6);
+        let mut all = (0..8).filter(|i| self.parts()[*i] != 0.0);
+        let first = all.next().unwrap_or(8);
         all.next().is_none().then_some(first)
     }
 }
@@ -327,6 +457,9 @@ struct Row<'s> {
     values: HashMap<i64, Vec<Entry>>,
     /// The size of the font in pixels, when the classes say it.
     font: Option<f64>,
+    /// `animation-name`, until all that a `var()` can ask for is known.
+    names: Option<Vec<Option<String>>>,
+    frames: Vec<Keyframes>,
 }
 
 type Value<T> = Result<T, String>;
@@ -352,6 +485,7 @@ impl<'s> Row<'s> {
         let is_font = |d: &Declaration| d.name == "font-size";
         let own = all.iter().filter(|(r, d)| r.class.is_some() && !d.name.starts_with("--"));
         let (fonts, rest): (Vec<_>, Vec<_>) = own.partition(|(_, d)| is_font(d));
+        let mut named = None;
         for (r, d) in fonts.into_iter().chain(rest) {
             let class = r.class.as_deref().unwrap_or_default();
             let fail = |msg: String| wrong(if class.is_empty() { msg } else { format!("the class `{}` cannot be used: `{}`: {}", class, d.name, msg) }, d.spot);
@@ -359,9 +493,78 @@ impl<'s> Row<'s> {
             // Without a value for a `var()` the property does nothing.
             if let Some(value) = value {
                 self.set(&d.name, trim(&value)).map_err(fail)?;
+                if matches!(d.name.as_str(), "animation" | "animation-name") {
+                    named = Some((class, d));
+                }
             }
         }
+        if let (Some(names), Some((class, d))) = (self.names.take(), named) {
+            let mut out = vec![[p::FRAMES, 0, 0, 0]];
+            for name in names {
+                let number = match name {
+                    Some(n) => self.keyframes(&n).map_err(|(msg, spot)| {
+                        let msg = if class.is_empty() { msg } else { format!("the class `{}` cannot be used: `{}`: {}", class, d.name, msg) };
+                        wrong(msg, spot.filter(|_| !class.is_empty()).unwrap_or(d.spot))
+                    })? as i64,
+                    None => -1,
+                };
+                out.push([p::ITEM, 0, number, 0]);
+            }
+            self.values.insert(p::FRAMES, out);
+        }
         Ok(())
+    }
+
+    /// The number of what `@keyframes` with a name come to here.
+    fn keyframes(&mut self, name: &str) -> Result<usize, (String, Option<Spot>)> {
+        let sheet = self.sheet;
+        let Some(found) = sheet.keyframes.get(name) else {
+            let near = crate::suggest::closest(name, sheet.keyframes.keys().map(String::as_str));
+            let hint = near.first().map(|n| format!("; did you mean `{}`?", n)).unwrap_or_default();
+            return Err((format!("no CSS has `@keyframes {}`{}", name, hint), None));
+        };
+        if let Some((spot, msg)) = &found.problem {
+            return Err((msg.clone(), Some(*spot)));
+        }
+        // Later blocks for the same time add to it. Of `!important` CSS says that it means nothing here.
+        let mut places: BTreeMap<i64, Vec<&Declaration>> = BTreeMap::new();
+        for (all, own) in &found.steps {
+            for at in all {
+                places.entry((at * WHOLE).round() as i64).or_default().extend(own.iter().filter(|d| !d.is_important));
+            }
+        }
+        let mut steps = Vec::new();
+        for (at, own) in places {
+            let mut row = Row { sheet, custom: self.custom.clone(), values: HashMap::new(), font: self.font, names: None, frames: Vec::new() };
+            let mut ease = None;
+            for d in own {
+                let fail = |msg: String| (format!("`{}` in `@keyframes {}`: {}", d.name, name, msg), Some(d.spot));
+                if d.name.starts_with("--") {
+                    return Err(fail("the value of a `var()` cannot change with time".to_string()));
+                }
+                let Some(value) = row.with_values(&d.value, 0).map_err(fail)? else { continue };
+                if d.name == "animation-timing-function" {
+                    ease = Some(easing(trim(&value)).map_err(fail)?);
+                } else if !d.name.starts_with("animation") && !d.name.starts_with("transition") {
+                    let before: Vec<i64> = row.values.keys().copied().collect();
+                    row.set(&d.name, trim(&value)).map_err(fail)?;
+                    for id in row.values.keys().filter(|id| !before.contains(id)) {
+                        if group(*id) == 0 || (p::NO_BORDER..p::NO_OUTLINE).contains(id) {
+                            return Err(fail("this is for layout, which an animation cannot change; there are `translate`, `scale` and what is only drawn".to_string()));
+                        }
+                        if group(*id) == 1 && *id != p::COLOR || *id == p::ELLIPSIS {
+                            return Err(fail("an animation can change what is drawn, and of a text only its `color`".to_string()));
+                        }
+                    }
+                }
+            }
+            steps.push(Step { at, entries: row.entries(), ease });
+        }
+        let new = Keyframes { steps };
+        Ok(self.frames.iter().position(|k| *k == new).unwrap_or_else(|| {
+            self.frames.push(new);
+            self.frames.len() - 1
+        }))
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -446,6 +649,9 @@ impl<'s> Row<'s> {
     fn length(&self, s: &Sum) -> Value<[i64; 3]> {
         if s.number != 0.0 {
             return Err("a number needs a unit here, such as `px`".to_string());
+        }
+        if s.degrees != 0.0 || s.seconds != 0.0 {
+            return Err("this is no length".to_string());
         }
         let mut px = s.px;
         if s.em != 0.0 {
@@ -638,7 +844,7 @@ impl<'s> Row<'s> {
     fn shadows(&mut self, t: &[Token]) -> Value<()> {
         let mut out = vec![[p::NO_SHADOWS, 0, 0, 0]];
         if !matches!(t, [Token::Ident(w)] if w == "none") {
-            for one in split(t, ',') {
+            for (place, one) in split(t, ',').into_iter().enumerate() {
                 let (mut lengths, mut of, mut is_inset) = (Vec::new(), (CURRENT, 0), false);
                 for w in words(&one) {
                     match w.as_slice() {
@@ -651,12 +857,13 @@ impl<'s> Row<'s> {
                 if lengths.len() < 2 {
                     return Err("a shadow needs how far it is moved, `0 1px`".to_string());
                 }
-                // Tailwind has a place for each shadow, and those that are not there are clear.
+                // Tailwind has a place for each shadow, and those that are not there are clear. The others keep
+                // their place, by which a transition finds what belongs together.
                 if of == (0, 0) {
                     continue;
                 }
                 let at = |i: usize| lengths.get(i).copied().unwrap_or(0);
-                out.push([p::SHADOW, i64::from(is_inset), at(0), at(1)]);
+                out.push([p::SHADOW, i64::from(is_inset) + 2 * place as i64, at(0), at(1)]);
                 out.push([p::SHADOW_BLUR, 0, at(2), at(3)]);
                 out.push([p::SHADOW_COLOR, of.0, of.1, 0]);
             }
@@ -676,21 +883,37 @@ impl<'s> Row<'s> {
         }
     }
 
-    /// `linear-gradient(to right, red, blue 50%)`.
+    /// `linear-gradient(to right, red, blue 50%)`, `radial-gradient(circle at top, red, blue)`.
     fn gradient(&mut self, t: &[Token]) -> Value<()> {
         let [Token::Function(f), inside @ .., Token::Close(_)] = t else {
             return match t {
                 [Token::Ident(w)] if w == "none" => {
-                    self.values.remove(&p::GRADIENT);
+                    self.number(p::GRADIENT, 0);
                     Ok(())
                 }
                 _ => Err(format!("`{}` is not supported", text_of(t))),
             };
         };
-        if f != "linear-gradient" {
-            return Err(format!("`{}()` is not supported; there is `linear-gradient()`", f));
+        if f != "linear-gradient" && f != "radial-gradient" {
+            return Err(format!("`{}()` is not supported; there are `linear-gradient()` and `radial-gradient()`", f));
         }
         let mut parts = split(inside, ',');
+        if f == "radial-gradient" {
+            let first = parts.first().cloned().unwrap_or_default();
+            let is_shape = match first.first() {
+                Some(Token::Ident(w)) => matches!(w.as_str(), "circle" | "ellipse" | "at" | "in" | "closest-side" | "closest-corner" | "farthest-side" | "farthest-corner"),
+                Some(Token::Function(f)) => matches!(f.as_str(), "calc" | "min" | "max" | "clamp"),
+                Some(Token::Length(..) | Token::Percent(_) | Token::Number(_)) => true,
+                _ => false,
+            };
+            let mut out = self.radial(if is_shape { &first } else { &[] })?;
+            // Tailwind gives it only a shape until there are colors.
+            if parts.len() > usize::from(is_shape) {
+                self.stops(&parts[usize::from(is_shape)..], &mut out)?;
+            }
+            self.values.insert(p::GRADIENT, out);
+            return Ok(());
+        }
         let mut angle = 180.0;
         let first = parts.first().cloned().unwrap_or_default();
         let way: Vec<Token> = first.iter().take_while(|t| !matches!(t, Token::Ident(w) if w == "in")).cloned().collect();
@@ -719,7 +942,53 @@ impl<'s> Row<'s> {
             }
         }
         let mut out = vec![[p::GRADIENT, 0, (angle * 64.0f64).round() as i64, 0]];
-        for s in &parts {
+        self.stops(&parts, &mut out)?;
+        self.values.insert(p::GRADIENT, out);
+        Ok(())
+    }
+
+    /// `circle closest-side at 50% 20% in oklab`. Colors are mixed as the screen has them, whatever `in` says.
+    fn radial(&self, t: &[Token]) -> Value<Vec<Entry>> {
+        let all = words(t);
+        let is = |w: &[Token], name: &str| matches!(w, [Token::Ident(n)] if n == name);
+        let end = all.iter().position(|w| is(w, "in")).unwrap_or(all.len());
+        let at = all[..end].iter().position(|w| is(w, "at")).unwrap_or(end);
+        let (mut extent, mut is_circle, mut sizes) = (0, None, Vec::new());
+        for w in &all[..at] {
+            match w.as_slice() {
+                [Token::Ident(n)] => match n.as_str() {
+                    "circle" => is_circle = Some(true),
+                    "ellipse" => is_circle = Some(false),
+                    "farthest-corner" => extent = 0,
+                    "closest-side" => extent = 1,
+                    "farthest-side" => extent = 2,
+                    "closest-corner" => extent = 3,
+                    _ => return Err(format!("`{}` is no shape of a `radial-gradient()`", n)),
+                },
+                w => sizes.push(self.length(&sum(w)?)?),
+            }
+        }
+        // One length is the radius of a circle.
+        if sizes.len() == 1 && is_circle != Some(false) {
+            if sizes[0][0] == PART {
+                return Err("the radius of a circle cannot be in percent".to_string());
+            }
+            is_circle = Some(true);
+            sizes.push(sizes[0]);
+        } else if !matches!(sizes.len(), 0 | 2) || sizes.len() == 2 && is_circle == Some(true) {
+            return Err("a circle has one radius, and an ellipse has two".to_string());
+        }
+        let mut out = vec![[p::GRADIENT, 1, extent, i64::from(is_circle == Some(true))]];
+        if at < end {
+            let place = self.position(&all[at + 1..end])?;
+            out.extend((0..2).map(|i| [p::GRADIENT_AT + i as i64, place[i][0], place[i][1], place[i][2]]));
+        }
+        out.extend(sizes.iter().enumerate().map(|(i, s)| [p::GRADIENT_SIZE + i as i64, s[0], s[1].max(0), s[2].max(0)]));
+        Ok(out)
+    }
+
+    fn stops(&self, parts: &[Vec<Token>], out: &mut Vec<Entry>) -> Value<()> {
+        for s in parts {
             let w = words(s);
             let is_color = |t: &[Token]| !matches!(t, [Token::Percent(_) | Token::Length(..) | Token::Number(_)]);
             let Some(c) = w.iter().find(|t| is_color(t)) else { return Err("a hint between two colors is not supported".to_string()) };
@@ -736,7 +1005,309 @@ impl<'s> Row<'s> {
                 out.push([p::STOP, kind, c, s[2]]);
             }
         }
-        self.values.insert(p::GRADIENT, out);
+        Ok(())
+    }
+
+    /// Two lengths for x and y, of which each can be a word: `top`, `left 20px`, `center`.
+    fn position(&self, v: &[Vec<Token>]) -> Value<[[i64; 3]; 2]> {
+        let middle = || vec![Token::Percent(50.0)];
+        let is = |w: &[Token], names: [&str; 2]| matches!(w, [Token::Ident(n)] if names.contains(&n.as_str()));
+        let (mut x, mut y) = match v {
+            [one] if is(one, ["top", "bottom"]) => (middle(), one.clone()),
+            [one] => (one.clone(), middle()),
+            [a, b] => (a.clone(), b.clone()),
+            _ => return Err("a place is one or two lengths or words, such as `top left` or `50% 20px`".to_string()),
+        };
+        if is(&x, ["top", "bottom"]) || is(&y, ["left", "right"]) {
+            std::mem::swap(&mut x, &mut y);
+        }
+        let one = |w: &[Token], names: [&str; 2]| -> Value<[i64; 3]> {
+            match w {
+                [Token::Ident(n)] if n == names[0] => Ok([PART, 0, 0]),
+                [Token::Ident(n)] if n == names[1] => Ok([PART, 0, WHOLE as i64]),
+                [Token::Ident(n)] if n == "center" => Ok([PART, 0, WHOLE as i64 / 2]),
+                _ => self.length(&sum(w)?),
+            }
+        };
+        Ok([one(&x, ["left", "right"])?, one(&y, ["top", "bottom"])?])
+    }
+
+    fn set_position(&mut self, id: i64, v: &[Vec<Token>]) -> Value<()> {
+        let at = self.position(v)?;
+        self.values.insert(id, (0..2).map(|i| [id + i as i64, at[i][0], at[i][1], at[i][2]]).collect());
+        Ok(())
+    }
+
+    /// In pixels.
+    fn depth(&self, t: &[Token]) -> Value<f64> {
+        Ok(self.fixed(t)? as f64 / 64.0)
+    }
+
+    fn move_by(&self, x: &[Token], y: &[Token], z: f64) -> Value<Vec<Entry>> {
+        let (x, y) = (self.length(&sum(x)?)?, self.length(&sum(y)?)?);
+        Ok(vec![[p::MOVE, MOVE_BY, millionths(z), 0], [p::MOVE_TO, x[0], x[1], x[2]], [p::MOVE_TO + 1, y[0], y[1], y[2]]])
+    }
+
+    fn translate(&mut self, t: &[Token]) -> Value<()> {
+        let mut out = vec![[p::TRANSLATE, 1, 0, 0]];
+        if !is_none(t) {
+            let v = words(t);
+            if v.len() > 3 {
+                return Err("it takes one to three lengths".to_string());
+            }
+            let zero = vec![Token::Number(0.0)];
+            let z = v.get(2).map_or(Ok(0.0), |z| self.depth(z))?;
+            out.extend(self.move_by(&v[0], v.get(1).unwrap_or(&zero), z)?);
+        }
+        self.values.insert(p::TRANSLATE, out);
+        Ok(())
+    }
+
+    fn rotate(&mut self, t: &[Token]) -> Value<()> {
+        let mut out = vec![[p::ROTATE, 1, 0, 0]];
+        if !is_none(t) {
+            let v = words(t);
+            let axis = |w: &[Token]| match w {
+                [Token::Ident(n)] => ["x", "y", "z"].iter().position(|a| n.eq_ignore_ascii_case(a)).map(|i| TURN_X + i as i64),
+                _ => None,
+            };
+            let (kind, angle) = match v.as_slice() {
+                [a] => (TURN_X + 2, turn(a)?),
+                [a, b] if axis(a).is_some() => (axis(a).unwrap_or(TURN_X), turn(b)?),
+                [a, b] if axis(b).is_some() => (axis(b).unwrap_or(TURN_X), turn(a)?),
+                [x, y, z, a] => around([x, y, z], a)?,
+                _ => return Err("it takes an angle such as `45deg`, and `x`, `y` or `z` before it".to_string()),
+            };
+            out.push([p::MOVE, kind, millionths(angle), 0]);
+        }
+        self.values.insert(p::ROTATE, out);
+        Ok(())
+    }
+
+    fn scale(&mut self, t: &[Token]) -> Value<()> {
+        let mut out = vec![[p::SCALE, 1, 0, 0]];
+        if !is_none(t) {
+            let v: Vec<f64> = words(t).iter().map(|w| factor(w)).collect::<Value<_>>()?;
+            match v.as_slice() {
+                [a] => out.extend(scale_by(*a, *a)),
+                [a, b] => out.extend(scale_by(*a, *b)),
+                [a, b, c] => {
+                    out.extend(scale_by(*a, *b));
+                    out.push([p::MOVE, SCALE_X + 2, millionths(*c), 0]);
+                }
+                _ => return Err("it takes one to three numbers".to_string()),
+            }
+        }
+        self.values.insert(p::SCALE, out);
+        Ok(())
+    }
+
+    fn transform(&mut self, t: &[Token]) -> Value<()> {
+        let mut out = vec![[p::TRANSFORM, 1, 0, 0]];
+        for w in if is_none(t) { Vec::new() } else { words(t) } {
+            let [Token::Function(f), inside @ .., Token::Close(_)] = w.as_slice() else { return Err(format!("`{}` is no function of `transform`", text_of(&w))) };
+            let args = split(inside, ',');
+            let zero = [Token::Number(0.0)];
+            let one = |kind: i64, x: f64| [p::MOVE, kind, millionths(x), 0];
+            match (f.as_str(), args.as_slice()) {
+                ("translate", [x]) | ("translatex", [x]) => out.extend(self.move_by(x, &zero, 0.0)?),
+                ("translate", [x, y]) => out.extend(self.move_by(x, y, 0.0)?),
+                ("translatey", [y]) => out.extend(self.move_by(&zero, y, 0.0)?),
+                ("translatez", [z]) => out.extend(self.move_by(&zero, &zero, self.depth(z)?)?),
+                ("translate3d", [x, y, z]) => out.extend(self.move_by(x, y, self.depth(z)?)?),
+                ("scale", [x]) => out.extend(scale_by(factor(x)?, factor(x)?)),
+                ("scale", [x, y]) => out.extend(scale_by(factor(x)?, factor(y)?)),
+                ("scalex", [x]) => out.extend(scale_by(factor(x)?, 1.0)),
+                ("scaley", [y]) => out.extend(scale_by(1.0, factor(y)?)),
+                ("scalez", [z]) => out.push(one(SCALE_X + 2, factor(z)?)),
+                ("scale3d", [x, y, z]) => {
+                    out.extend(scale_by(factor(x)?, factor(y)?));
+                    out.push(one(SCALE_X + 2, factor(z)?));
+                }
+                ("rotate" | "rotatez", [a]) => out.push(one(TURN_X + 2, turn(a)?)),
+                ("rotatex", [a]) => out.push(one(TURN_X, turn(a)?)),
+                ("rotatey", [a]) => out.push(one(TURN_X + 1, turn(a)?)),
+                ("rotate3d", [x, y, z, a]) => {
+                    let (kind, a) = around([x, y, z], a)?;
+                    out.push(one(kind, a));
+                }
+                ("skew" | "skewx", [x]) => out.push(one(SKEW_X, turn(x)?)),
+                ("skewy", [y]) => out.push(one(SKEW_X + 1, turn(y)?)),
+                // Both at once is not one after the other. These three together are the same.
+                ("skew", [x, y]) => {
+                    let (x, y) = (turn(x)?, turn(y)?);
+                    out.push(one(SKEW_X + 1, y));
+                    if x != 0.0 && y != 0.0 {
+                        out.extend(scale_by(1.0, 1.0 - x.to_radians().tan() * y.to_radians().tan()));
+                    }
+                    out.push(one(SKEW_X, x));
+                }
+                ("perspective", [d]) if matches!(d.as_slice(), [Token::Ident(n)] if n == "none") => out.push(one(DEPTH, 0.0)),
+                // As in browsers, nobody is nearer than a pixel.
+                ("perspective", [d]) => out.push(one(DEPTH, self.depth(d)?.max(1.0))),
+                ("matrix" | "matrix3d", _) => return Err(format!("`{}()` is not supported; write it with `translate()`, `rotate()`, `scale()` and `skew()`", f)),
+                ("translate" | "translatex" | "translatey" | "translatez" | "translate3d" | "scale" | "scalex" | "scaley" | "scalez" | "scale3d" | "rotate" | "rotatex" | "rotatey" | "rotatez"
+                    | "rotate3d" | "skew" | "skewx" | "skewy" | "perspective", _) => return Err(format!("`{}()` takes another number of values", f)),
+                _ => return Err(format!("`{}()` is not supported in `transform`", f)),
+            }
+        }
+        self.values.insert(p::TRANSFORM, out);
+        Ok(())
+    }
+
+    fn filter(&mut self, id: i64, t: &[Token]) -> Value<()> {
+        let mut out = vec![[id, 1, 0, 0]];
+        for w in if is_none(t) { Vec::new() } else { words(t) } {
+            let [Token::Function(f), inside @ .., Token::Close(_)] = w.as_slice() else { return Err(format!("`{}` is no function of a filter", text_of(&w))) };
+            let inside = trim(inside);
+            let kind = match f.as_str() {
+                "blur" => 1,
+                "brightness" => 2,
+                "contrast" => 3,
+                "grayscale" => 4,
+                "hue-rotate" => 5,
+                "invert" => 6,
+                "saturate" => 7,
+                "sepia" => 8,
+                "opacity" => 9,
+                "drop-shadow" => DROP_SHADOW,
+                _ => return Err(format!("`{}()` is not supported in a filter", f)),
+            };
+            if kind == DROP_SHADOW {
+                let (mut lengths, mut of) = (Vec::new(), (CURRENT, 255));
+                for w in words(inside) {
+                    match w.as_slice() {
+                        [Token::Number(_) | Token::Length(..)] => lengths.push(self.fixed(&w)?),
+                        [Token::Function(f), ..] if f == "calc" => lengths.push(self.fixed(&w)?),
+                        _ => of = color(&w)?,
+                    }
+                }
+                let (x, y, blur) = match lengths.as_slice() {
+                    [x, y] => (*x, *y, 0),
+                    [x, y, blur] if *blur >= 0 => (*x, *y, *blur),
+                    _ => return Err("a `drop-shadow()` has two or three lengths, `0 1px 2px`, and a color".to_string()),
+                };
+                out.extend([[p::FUNCTION, kind, millionths(blur as f64 / 64.0), 0], [p::FUNCTION_AT, 0, x, y], [p::FUNCTION_COLOR, of.0, of.1, 0]]);
+                continue;
+            }
+            let amount = match f.as_str() {
+                "blur" if inside.is_empty() => 0.0,
+                "blur" => self.depth(inside)?,
+                "hue-rotate" if inside.is_empty() => 0.0,
+                "hue-rotate" => turn(inside)?,
+                _ if inside.is_empty() => 1.0,
+                "grayscale" | "invert" | "sepia" | "opacity" => factor(inside)?.min(1.0),
+                _ => factor(inside)?,
+            };
+            if amount < 0.0 && f != "hue-rotate" {
+                return Err(format!("`{}()` cannot be less than 0", f));
+            }
+            out.push([p::FUNCTION, kind, millionths(amount), 0]);
+        }
+        self.values.insert(id, out);
+        Ok(())
+    }
+
+    /// A list of numbers, or of easings, as a part of `transition` or `animation`.
+    fn set_items(&mut self, id: i64, items: Vec<Entry>) {
+        self.values.insert(id, [vec![[id, 0, 0, 0]], items].concat());
+    }
+
+    fn set_list(&mut self, id: i64, t: &[Token], one: fn(&[Token]) -> Value<i64>) -> Value<()> {
+        let items = split(t, ',').iter().map(|x| one(x).map(|n| [p::ITEM, 0, n, 0])).collect::<Value<_>>()?;
+        self.set_items(id, items);
+        Ok(())
+    }
+
+    fn set_eases(&mut self, id: i64, t: &[Token]) -> Value<()> {
+        let items = split(t, ',').iter().map(|x| easing(x)).collect::<Value<Vec<_>>>()?;
+        self.set_items(id, items.concat());
+        Ok(())
+    }
+
+    /// The names of properties, each with its place: one that nothing here has is left out, and the times
+    /// of the others stay theirs.
+    fn set_changes(&mut self, names: &[Vec<Token>]) -> Value<()> {
+        let mut items = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            match name.as_slice() {
+                [Token::Ident(n)] if n == "none" && names.len() == 1 => {}
+                [Token::Ident(n)] => items.extend(changing(&n.to_ascii_lowercase()).into_iter().map(|what| [p::ITEM, i as i64, what, 0])),
+                _ => return Err(format!("`{}` is no name of a property", text_of(name))),
+            }
+        }
+        self.set_items(p::CHANGES, items);
+        Ok(())
+    }
+
+    /// `opacity 0.2s ease-in 0.1s, transform 1s`.
+    fn transition(&mut self, t: &[Token]) -> Value<()> {
+        let (mut names, mut times, mut eases, mut delays) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for one in split(t, ',') {
+            let (mut name, mut ease, mut own) = (vec![Token::Ident("all".to_string())], easing(&[Token::Ident("ease".to_string())])?, Vec::new());
+            for w in words(&one) {
+                if is_time(&w) {
+                    own.push(time(&w)?);
+                } else if let Ok(e) = easing(&w) {
+                    ease = e;
+                } else if !matches!(w.as_slice(), [Token::Ident(n)] if n == "normal" || n == "allow-discrete") {
+                    if matches!(w.as_slice(), [Token::Function(_), ..]) {
+                        return easing(&w).map(|_| ());
+                    }
+                    name = w;
+                }
+            }
+            names.push(name);
+            times.push([p::ITEM, 0, own.first().copied().unwrap_or(0).max(0), 0]);
+            delays.push([p::ITEM, 0, own.get(1).copied().unwrap_or(0), 0]);
+            eases.extend(ease);
+        }
+        self.set_changes(&names)?;
+        self.set_items(p::CHANGE_TIME, times);
+        self.set_items(p::CHANGE_EASE, eases);
+        self.set_items(p::CHANGE_DELAY, delays);
+        Ok(())
+    }
+
+    /// `spin 1s linear infinite, pulse 2s`.
+    fn animation(&mut self, t: &[Token]) -> Value<()> {
+        let mut names = Vec::new();
+        // Time, easing, delay, count, direction, fill and whether it is paused, in the order of the numbers.
+        let mut lists: [Vec<Entry>; 7] = Default::default();
+        for one in split(t, ',') {
+            let (mut name, mut ease, mut own) = (None, easing(&[Token::Ident("ease".to_string())])?, Vec::new());
+            let (mut count, mut way, mut fill, mut paused) = (1_000_000, 0, 0, 0);
+            for w in words(&one) {
+                if is_time(&w) {
+                    own.push(time(&w)?);
+                } else if let Ok(e) = easing(&w) {
+                    ease = e;
+                } else if let Ok(n) = run_count(&w) {
+                    count = n;
+                } else if let Ok(n) = direction(&w) {
+                    way = n;
+                } else if let Ok(n) = fill_mode(&w) {
+                    fill = n;
+                } else if let Ok(n) = play_state(&w) {
+                    paused = n;
+                } else {
+                    match w.as_slice() {
+                        [Token::Ident(n) | Token::Text(n)] => name = Some(n.clone()),
+                        [Token::Function(_), ..] => return easing(&w).map(|_| ()),
+                        _ => return Err(format!("`{}` is nothing that an animation has", text_of(&w))),
+                    }
+                }
+            }
+            names.push(name);
+            let numbers = [own.first().copied().unwrap_or(0).max(0), 0, own.get(1).copied().unwrap_or(0), count, way, fill, paused];
+            for (i, n) in numbers.into_iter().enumerate() {
+                if i == 1 { lists[i].extend(&ease) } else { lists[i].push([p::ITEM, 0, n, 0]) }
+            }
+        }
+        self.names = Some(names);
+        for (i, items) in lists.into_iter().enumerate() {
+            self.set_items(p::FRAMES_TIME + i as i64, items);
+        }
         Ok(())
     }
 
@@ -1008,7 +1579,53 @@ impl<'s> Row<'s> {
                     }
                 }
             }
+            "translate" => self.translate(t)?,
+            "rotate" => self.rotate(t)?,
+            "scale" => self.scale(t)?,
+            "transform" => self.transform(t)?,
+            "transform-origin" => {
+                let v = words(t);
+                if v.len() == 3 && self.fixed(&v[2])? != 0 {
+                    return Err("its third length has to be 0".to_string());
+                }
+                self.set_position(p::ORIGIN, &v[..v.len().min(if v.len() == 3 { 2 } else { v.len() })])?;
+            }
+            "perspective" => {
+                let x = if word == "none" { 0 } else { self.fixed(t)?.max(64) };
+                self.put(p::PERSPECTIVE, LENGTH, x, 0);
+            }
+            "perspective-origin" => self.set_position(p::PERSPECTIVE_ORIGIN, &words(t))?,
+            "transform-style" => self.number(p::KEEPS_DEPTH, match word.as_str() { "preserve-3d" => 1, "flat" => 0, _ => return not("`flat` and `preserve-3d`") }),
+            "backface-visibility" => self.number(p::HIDES_BACK, match word.as_str() { "hidden" => 1, "visible" => 0, _ => return not("`visible` and `hidden`") }),
+            "filter" => self.filter(p::FILTER, t)?,
+            "backdrop-filter" | "-webkit-backdrop-filter" => self.filter(p::BACKDROP, t)?,
+            "refraction" | "-krait-refraction" => {
+                let x = if word == "none" { 0 } else { self.fixed(t)?.max(0) };
+                self.put(p::REFRACTION, LENGTH, x, 0);
+            }
+            "transition" => self.transition(t)?,
+            "transition-property" => self.set_changes(&split(t, ','))?,
+            "transition-duration" => self.set_list(p::CHANGE_TIME, t, duration)?,
+            "transition-timing-function" => self.set_eases(p::CHANGE_EASE, t)?,
+            "transition-delay" => self.set_list(p::CHANGE_DELAY, t, time)?,
+            "animation" => self.animation(t)?,
+            "animation-name" => {
+                self.names = Some(split(t, ',').iter().map(|n| match n.as_slice() {
+                    [Token::Ident(n)] if n == "none" => Ok(None),
+                    [Token::Ident(n) | Token::Text(n)] => Ok(Some(n.clone())),
+                    _ => Err(format!("`{}` is no name of `@keyframes`", text_of(n))),
+                }).collect::<Value<_>>()?);
+            }
+            "animation-duration" => self.set_list(p::FRAMES_TIME, t, duration)?,
+            "animation-timing-function" => self.set_eases(p::FRAMES_EASE, t)?,
+            "animation-delay" => self.set_list(p::FRAMES_DELAY, t, time)?,
+            "animation-iteration-count" => self.set_list(p::FRAMES_COUNT, t, run_count)?,
+            "animation-direction" => self.set_list(p::FRAMES_WAY, t, direction)?,
+            "animation-fill-mode" => self.set_list(p::FRAMES_FILL, t, fill_mode)?,
+            "animation-play-state" => self.set_list(p::FRAMES_PAUSED, t, play_state)?,
+            "pointer-events" => self.number(p::NO_POINTER, match word.as_str() { "none" => 1, "auto" => 0, _ => return not("`auto` and `none`") }),
             // Tailwind writes these next to others. They change nothing here.
+            "transition-behavior" | "will-change" => {}
             "-webkit-box-orient" | "-webkit-font-smoothing" | "-moz-osx-font-smoothing" | "--tw" | "user-select" | "-webkit-user-select" => {}
             _ => return Err("this property is not supported".to_string()),
         }
@@ -1052,6 +1669,188 @@ fn side_of(name: &str) -> (String, Vec<usize>) {
         }
     }
     (name.to_string(), Vec::new())
+}
+
+/// What a list of functions is without any. Tailwind can leave a place for each, and nothing in them.
+fn is_none(t: &[Token]) -> bool {
+    t.is_empty() || matches!(t, [Token::Ident(w)] if w == "none")
+}
+
+fn millionths(x: f64) -> i64 {
+    (x.clamp(-1e12, 1e12) * 1e6).round() as i64
+}
+
+/// 1 is 100%.
+fn factor(t: &[Token]) -> Value<f64> {
+    let s = sum(t)?;
+    if (Sum { number: 0.0, percent: 0.0, ..s }) != Sum::default() {
+        return Err(format!("`{}` has to be a number or a percentage", text_of(t)));
+    }
+    Ok(s.number + s.percent / 100.0)
+}
+
+fn scale_by(x: f64, y: f64) -> [Entry; 2] {
+    [[p::MOVE, SCALE_X, millionths(x), 0], [p::MOVE, SCALE_X + 1, millionths(y), 0]]
+}
+
+/// An angle in degrees.
+fn turn(t: &[Token]) -> Value<f64> {
+    let s = sum(t)?;
+    if (Sum { degrees: 0.0, ..s }) != Sum::default() {
+        return Err(format!("`{}` is no angle, such as `45deg`", text_of(t)));
+    }
+    Ok(s.degrees)
+}
+
+/// The kind of a turn around one of the axes, and its angle.
+fn around(axis: [&Vec<Token>; 3], angle: &[Token]) -> Value<(i64, f64)> {
+    let v: Vec<f64> = axis.iter().map(|x| factor(x)).collect::<Value<_>>()?;
+    let mut other = v.iter().enumerate().filter(|(_, x)| **x != 0.0);
+    match (other.next(), other.next()) {
+        (Some((i, x)), None) => Ok((TURN_X + i as i64, turn(angle)? * x.signum())),
+        _ => Err("it turns around x, y or z only, such as `1 0 0`".to_string()),
+    }
+}
+
+fn is_time(t: &[Token]) -> bool {
+    matches!(t, [Token::Length(_, u)] if u == "s" || u == "ms") || matches!(t, [Token::Function(f), ..] if f == "calc")
+}
+
+/// In microseconds.
+fn time(t: &[Token]) -> Value<i64> {
+    let s = sum(t)?;
+    if (Sum { seconds: 0.0, ..s }) != Sum::default() {
+        return Err(format!("`{}` is no time, such as `200ms`", text_of(t)));
+    }
+    Ok(millionths(s.seconds))
+}
+
+fn duration(t: &[Token]) -> Value<i64> {
+    time(t).and_then(|x| if x < 0 { Err("it cannot be less than 0".to_string()) } else { Ok(x) })
+}
+
+fn one_of(t: &[Token], names: &[&str]) -> Value<i64> {
+    let at = if let [Token::Ident(w)] = t { names.iter().position(|n| w.eq_ignore_ascii_case(n)) } else { None };
+    at.map(|i| i as i64).ok_or_else(|| format!("`{}` is not supported; there is `{}`", text_of(t), names.join("`, `")))
+}
+
+/// In 1/1000000, or less than 0 for `infinite`.
+fn run_count(t: &[Token]) -> Value<i64> {
+    if one_of(t, &["infinite"]).is_ok() {
+        return Ok(-1_000_000);
+    }
+    match sum(t) {
+        Ok(s) if s.is_number() && s.number >= 0.0 && !matches!(t, [Token::Length(..) | Token::Percent(_)]) => Ok(millionths(s.number)),
+        _ => Err(format!("`{}` is not supported; there are numbers and `infinite`", text_of(t))),
+    }
+}
+
+fn direction(t: &[Token]) -> Value<i64> {
+    one_of(t, &["normal", "reverse", "alternate", "alternate-reverse"])
+}
+
+fn fill_mode(t: &[Token]) -> Value<i64> {
+    one_of(t, &["none", "forwards", "backwards", "both"])
+}
+
+fn play_state(t: &[Token]) -> Value<i64> {
+    one_of(t, &["running", "paused"])
+}
+
+/// The entries for an easing: its kind with two numbers, two more, and the points of a `linear()`.
+fn easing(t: &[Token]) -> Value<Vec<Entry>> {
+    let of = |kind: i64, x: [f64; 4]| {
+        let x = x.map(millionths);
+        vec![[p::EASE, kind, x[0], x[1]], [p::EASE_MORE, 0, x[2], x[3]]]
+    };
+    let bad = || format!("`{}` is no easing that is supported", text_of(t));
+    match t {
+        [Token::Ident(w)] => Ok(match w.to_ascii_lowercase().as_str() {
+            "linear" => of(0, [0.0, 0.0, 1.0, 1.0]),
+            "ease" => of(0, [0.25, 0.1, 0.25, 1.0]),
+            "ease-in" => of(0, [0.42, 0.0, 1.0, 1.0]),
+            "ease-out" => of(0, [0.0, 0.0, 0.58, 1.0]),
+            "ease-in-out" => of(0, [0.42, 0.0, 0.58, 1.0]),
+            "step-start" => of(1, [1.0, 1.0, 0.0, 0.0]),
+            "step-end" => of(1, [1.0, 0.0, 0.0, 0.0]),
+            _ => return Err(bad()),
+        }),
+        [Token::Function(f), inside @ .., Token::Close(_)] => {
+            let args = split(inside, ',');
+            match f.as_str() {
+                "cubic-bezier" => {
+                    let x: Vec<f64> = args.iter().map(|a| factor(a)).collect::<Value<_>>()?;
+                    match x.as_slice() {
+                        [a, b, c, d] if (0.0..=1.0).contains(a) && (0.0..=1.0).contains(c) => Ok(of(0, [*a, *b, *c, *d])),
+                        _ => Err("`cubic-bezier()` takes four numbers, of which the first and the third are from 0 to 1".to_string()),
+                    }
+                }
+                "steps" => {
+                    let count = factor(&args[0])?;
+                    let jump = match args.get(1) {
+                        None => 0,
+                        Some(w) => one_of(w, &["jump-end", "jump-start", "jump-none", "jump-both", "end", "start"])? % 4,
+                    };
+                    let least = if jump == 2 { 2.0 } else { 1.0 };
+                    if count < least || count > 1e6 || count.fract() != 0.0 || args.len() > 2 {
+                        return Err(format!("`steps()` takes a whole number from {} on", least));
+                    }
+                    Ok(of(1, [count, jump as f64, 0.0, 0.0]))
+                }
+                "linear" => {
+                    let mut out = of(2, [0.0; 4]);
+                    out.extend(points(&args)?.iter().map(|(y, x)| [p::POINT, 0, millionths(*y), millionths(*x)]));
+                    Ok(out)
+                }
+                _ => Err(bad()),
+            }
+        }
+        _ => Err(bad()),
+    }
+}
+
+/// The points of a `linear()`, each with its output and its input. Those without an input share the way
+/// between the others.
+fn points(args: &[Vec<Token>]) -> Value<Vec<(f64, f64)>> {
+    let mut all: Vec<(f64, Option<f64>)> = Vec::new();
+    for a in args {
+        let (places, outputs): (Vec<_>, Vec<_>) = words(a).into_iter().partition(|w| matches!(w.as_slice(), [Token::Percent(_)]));
+        let [y] = outputs.as_slice() else { return Err("each part of `linear()` has a number, and up to two percentages".to_string()) };
+        let y = factor(y)?;
+        if places.len() > 2 {
+            return Err("each part of `linear()` has a number, and up to two percentages".to_string());
+        }
+        if places.is_empty() {
+            all.push((y, None));
+        }
+        for x in &places {
+            all.push((y, Some(factor(x)?)));
+        }
+    }
+    let last = all.len() - 1;
+    if last == 0 {
+        return Err("`linear()` needs two parts or more".to_string());
+    }
+    all[0].1.get_or_insert(0.0);
+    all[last].1.get_or_insert(1.0);
+    let mut most = f64::NEG_INFINITY;
+    for (_, x) in &mut all {
+        if let Some(x) = x {
+            *x = x.max(most);
+            most = *x;
+        }
+    }
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for i in 0..all.len() {
+        let x = all[i].1.unwrap_or_else(|| {
+            // The one before has its input by now.
+            let next = all.iter().enumerate().skip(i).find_map(|(k, p)| p.1.map(|x| (k, x))).unwrap_or((last, 1.0));
+            let before = out[i - 1].1;
+            before + (next.1 - before) / (next.0 - i + 1) as f64
+        });
+        out.push((all[i].0, x));
+    }
+    Ok(out)
 }
 
 /// The values that spaces divide.
@@ -1150,7 +1949,12 @@ fn single(t: &[&Token], at: &mut usize) -> Value<Sum> {
             "em" => Sum { em: *n, ..zero },
             "vw" | "dvw" | "svw" | "lvw" => Sum { of_width: *n, ..zero },
             "vh" | "dvh" | "svh" | "lvh" => Sum { of_height: *n, ..zero },
-            _ => return Err(format!("the unit `{}` is not supported", u)),
+            "s" => Sum { seconds: *n, ..zero },
+            "ms" => Sum { seconds: n / 1000.0, ..zero },
+            _ => match degrees(*n, u) {
+                Some(d) => Sum { degrees: d, ..zero },
+                None => return Err(format!("the unit `{}` is not supported", u)),
+            },
         },
         Token::Ident(n) if n == "infinity" => Sum { number: 1e7, ..zero },
         Token::Ident(n) if n == "pi" => Sum { number: std::f64::consts::PI, ..zero },
@@ -1171,11 +1975,11 @@ fn single(t: &[&Token], at: &mut usize) -> Value<Sum> {
             let pick = |a: &Sum, b: &Sum, least: bool| -> Value<Sum> {
                 let (x, y) = (a.only(), b.only());
                 let part = match (x, y) {
-                    (Some(x), Some(y)) if x == y || y == 6 => x,
-                    (Some(6), Some(y)) => y,
+                    (Some(x), Some(y)) if x == y || y == 8 => x,
+                    (Some(8), Some(y)) => y,
                     _ => return Err(format!("`{}()` of different units is not supported", f)),
                 };
-                let of = |s: &Sum| if part == 6 { 0.0 } else { s.parts()[part] };
+                let of = |s: &Sum| if part == 8 { 0.0 } else { s.parts()[part] };
                 Ok(if (of(a) <= of(b)) == least { *a } else { *b })
             };
             match (f.as_str(), args.as_slice()) {

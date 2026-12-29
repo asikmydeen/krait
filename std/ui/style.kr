@@ -88,11 +88,12 @@ fn table() -> Table {
             let mut step = Step { at: numbers[at], look: numbers[at + 1], text: numbers[at + 2], has_ease: numbers[at + 3] == 1, ease: ease() };
             at += 4;
             if step.has_ease {
-                let of = |k: i64| -> f64 { numbers[at + k] as f64 / 1000000.0 };
-                let mut points: Vec<f64> = Vec::new();
-                for k in 0..numbers[at + 5] { points.push(of(6 + k)); }
-                step.ease = Ease { kind: numbers[at], x1: of(1), y1: of(2), x2: of(3), y2: of(4), points: points };
-                at += 6 + numbers[at + 5];
+                // Four numbers of its own, how many there are of points, and these.
+                let count = numbers[at + 5];
+                let mut all: Vec<f64> = Vec::new();
+                for k in 1..6 + count { all.push(numbers[at + k] as f64 / 1000000.0); }
+                step.ease = Ease { kind: numbers[at], x1: all[0], y1: all[1], x2: all[2], y2: all[3], points: all.slice(5, 5 + count) };
+                at += 6 + count;
             }
             steps.push(step);
         }
@@ -436,6 +437,11 @@ struct Look {
     timing: Vec<i64>,
 }
 
+/// A list that is too short starts again.
+fn item_of(list: &Vec<i64>, i: i64, usual: i64) -> i64 { if list.len() == 0 { usual } else { list[i % list.len()] } }
+
+fn ease_of(all: &Vec<Ease>, list: &Vec<i64>, i: i64) -> Ease { if list.len() == 0 { ease() } else { all[list[i % list.len()]].clone() } }
+
 fn middle() -> [Size; 2] { [std::ui::layout::part(std::ui::layout::WHOLE / 2), std::ui::layout::part(std::ui::layout::WHOLE / 2)] }
 
 /// `color` is that of the text, which borders have too unless something else is said.
@@ -604,16 +610,13 @@ impl Look {
                 if id == 147 { eases[last].x2 = x; eases[last].y2 = y; } else { eases[last].points.push(x); eases[last].points.push(y); }
             }
         }
-        let of = |list: i64, i: i64, usual: i64| -> i64 { if lists[list].len() == 0 { usual } else { lists[list][i % lists[list].len()] } };
-        let ease_of = |list: i64, i: i64| -> Ease { if lists[list].len() == 0 { ease() } else { eases[of(list, i, 0)].clone() } };
-
         let mut all: Vec<Transition> = Vec::new();
         let mut takes_time = false;
         let count = if said[0] { lists[0].len() } else if said[1] || said[2] || said[3] { 1 } else { 0 };
         for i in 0..count {
-            let what = of(0, i, 0);
+            let what = item_of(&lists[0], i, 0);
             let place = if said[0] { places[i] } else { 0 };
-            let next = Transition { what: what, time: of(1, place, 0), delay: of(3, place, 0), ease: ease_of(2, place) };
+            let next = Transition { what: what, time: item_of(&lists[1], place, 0), delay: item_of(&lists[3], place, 0), ease: ease_of(&eases, &lists[2], place) };
             if next.time + next.delay > 0 { takes_time = true; }
             // What comes later wins.
             let mut kept: Vec<Transition> = Vec::new();
@@ -627,8 +630,8 @@ impl Look {
         for i in 0..lists[4].len() {
             if lists[4][i] < 0 { continue; }
             animations.push(Animation {
-                frames: lists[4][i], time: of(5, i, 0), delay: of(7, i, 0), count: of(8, i, 1000000) as f64 / 1000000.0, direction: of(9, i, 0), fill: of(10, i, 0),
-                is_paused: of(11, i, 0) == 1, ease: ease_of(6, i),
+                frames: lists[4][i], time: item_of(&lists[5], i, 0), delay: item_of(&lists[7], i, 0), count: item_of(&lists[8], i, 1000000) as f64 / 1000000.0,
+                direction: item_of(&lists[9], i, 0), fill: item_of(&lists[10], i, 0), is_paused: item_of(&lists[11], i, 0) == 1, ease: ease_of(&eases, &lists[6], i),
             });
         }
         self.animations = animations;

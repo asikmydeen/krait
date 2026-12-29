@@ -244,8 +244,17 @@ pub struct Sheet {
     pub rules: Vec<Rule>,
     /// What `@property` says a custom property is where nobody sets it.
     pub initial: HashMap<String, Vec<Token>>,
+    /// The `@keyframes` that count for each name.
+    pub keyframes: HashMap<String, Keyframes>,
     /// Names of layers in the order in which they came up, each with the path to it.
     layers: Vec<Vec<String>>,
+}
+
+pub struct Keyframes {
+    /// For each block its places, from 0 to 1, and what it says.
+    pub steps: Vec<(Vec<f64>, Vec<Declaration>)>,
+    layer: Vec<usize>,
+    pub problem: Option<(Spot, String)>,
 }
 
 /// One of the selectors of a rule.
@@ -462,14 +471,71 @@ impl Reader<'_> {
                 }
                 Ok(())
             }
-            // Names of animations are looked at where one is used.
-            "keyframes" | "font-face" | "page" | "counter-style" if has_block => self.skip(spot),
+            "keyframes" if has_block => self.keyframes(&head, around, spot),
+            "-webkit-keyframes" | "-moz-keyframes" | "font-face" | "page" | "counter-style" if has_block => self.skip(spot),
             _ if has_block => {
                 let problem = around.problem.clone().or(Some((spot, format!("`@{}` is not supported", name))));
                 self.block(&Around { problem, ..around.clone() }, true)
             }
             _ => Ok(()),
         }
+    }
+
+    /// What is wrong in there is an error where an element has this animation.
+    fn keyframes(&mut self, head: &[Token], around: &Around, spot: Spot) -> Result<(), (usize, String)> {
+        let name = match trim(head) {
+            [Token::Ident(n) | Token::Text(n)] => n.clone(),
+            _ => return Err((spot.line, "`@keyframes` needs a name".to_string())),
+        };
+        let mut problem = around.problem.clone();
+        if around.when != Condition::ALWAYS {
+            problem.get_or_insert((spot, "`@keyframes` cannot be in an `@media`; give each its own name".to_string()));
+        }
+        let mut steps = Vec::new();
+        loop {
+            self.spaces();
+            let spot = self.spot();
+            if matches!(self.tokens.get(self.at), Some((Token::Close('}'), _))) {
+                self.at += 1;
+                break;
+            }
+            let (head, end) = self.head();
+            if end != Some('{') {
+                return Err((spot.line, "expected `from`, `to` or a percentage, with a `{` behind it".to_string()));
+            }
+            self.at += 1;
+            let places: Option<Vec<f64>> = split(&head, ',').iter().map(|p| match p.as_slice() {
+                [Token::Ident(w)] if w.eq_ignore_ascii_case("from") => Some(0.0),
+                [Token::Ident(w)] if w.eq_ignore_ascii_case("to") => Some(1.0),
+                [Token::Percent(n)] if (0.0..=100.0).contains(n) => Some(n / 100.0),
+                _ => None,
+            }).collect();
+            if places.is_none() {
+                problem.get_or_insert((spot, "the steps of `@keyframes` are `from`, `to` and percentages up to `100%`".to_string()));
+            }
+            let mut own = Vec::new();
+            loop {
+                self.spaces();
+                let spot = self.spot();
+                let (head, end) = self.head();
+                if end.is_none() || end == Some('{') {
+                    return Err((spot.line, "a step of `@keyframes` has only properties in it, up to a `}`".to_string()));
+                }
+                self.at += 1;
+                if !trim(&head).is_empty() {
+                    own.push(declaration(&head, spot)?);
+                }
+                if end == Some('}') {
+                    break;
+                }
+            }
+            steps.push((places.unwrap_or_default(), own));
+        }
+        let layer = self.sheet.order_of(&around.layer);
+        if self.sheet.keyframes.get(&name).is_none_or(|k| k.layer <= layer) {
+            self.sheet.keyframes.insert(name, Keyframes { steps, layer, problem });
+        }
+        Ok(())
     }
 
     /// Goes behind the `}` of the block that has just started.
@@ -838,7 +904,7 @@ fn supports(head: &[Token]) -> bool {
                 supports(inside)
             } else {
                 // Prefixes of one browser are what this is not.
-                !matches!(inside.first(), Some(Token::Ident(n)) if n.starts_with('-') && !n.starts_with("--"))
+                !matches!(inside.first(), Some(Token::Ident(n)) if n.starts_with('-') && !n.starts_with("--") && !n.starts_with("-krait-"))
             };
             let rest = trim(t.get(end + 1..).unwrap_or(&[]));
             match rest.first() {
