@@ -11,6 +11,8 @@ use std::vec::Vec;
 
 mod edit;
 mod layout;
+mod matrix;
+mod motion;
 mod reader;
 mod style;
 mod test;

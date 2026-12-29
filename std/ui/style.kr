@@ -27,17 +27,24 @@ const SHARE: i64 = 9;
 const TIMES_HERE: i64 = 10;
 
 /// The compiler puts the table here.
-fn table_text() -> str { "1 0 0 0 0 0 1 0 1 0 1 0" }
+fn table_text() -> str { "1 0 0 0 0 0 1 0 1 0 1 0 0" }
 
 /// An element with some classes: its rows, first for the narrowest window, and there for each
 /// combination of `bits`. Three numbers for each: for layout, for texts, and for drawing.
 struct Class { bits: Vec<i64>, states: i64, widths: Vec<i64>, rows: Vec<i64> }
 
 /// Each row is four numbers for each property: which it is, the kind of its value, and two more.
-struct Table { classes: Vec<Class>, layout: Vec<Vec<i64>>, text: Vec<Vec<i64>>, look: Vec<Vec<i64>>, has_widths: bool, has_window: bool }
+struct Table { classes: Vec<Class>, layout: Vec<Vec<i64>>, text: Vec<Vec<i64>>, look: Vec<Vec<i64>>, frames: Vec<Keyframes>, has_widths: bool, has_window: bool }
+
+/// What `@keyframes` say, by time.
+struct Keyframes { steps: Vec<Step> }
+
+/// `at` is in 1/100000000 of the whole. `look` and `text` are numbers of rows of the table. `ease` is
+/// for the way to the next step, if `has_ease`; otherwise that of the animation counts.
+struct Step { at: i64, look: i64, text: i64, has_ease: bool, ease: Ease }
 
 /// Before anything asks for it.
-fn no_table() -> Table { Table { classes: Vec::new(), layout: Vec::new(), text: Vec::new(), look: Vec::new(), has_widths: false, has_window: false } }
+fn no_table() -> Table { Table { classes: Vec::new(), layout: Vec::new(), text: Vec::new(), look: Vec::new(), frames: Vec::new(), has_widths: false, has_window: false } }
 
 fn table() -> Table {
     let numbers = std::ui::style::read(table_text());
@@ -70,6 +77,26 @@ fn table() -> Table {
             for j in 0..size / 4 { if row[j * 4 + 1] == OF_WIDTH || row[j * 4 + 1] == OF_HEIGHT { t.has_window = true; } }
             if kind == 0 { t.layout.push(row); } else if kind == 1 { t.text.push(row); } else { t.look.push(row); }
         }
+    }
+    let frames = numbers[at];
+    at += 1;
+    for i in 0..frames {
+        let mut steps: Vec<Step> = Vec::new();
+        let count = numbers[at];
+        at += 1;
+        for j in 0..count {
+            let mut step = Step { at: numbers[at], look: numbers[at + 1], text: numbers[at + 2], has_ease: numbers[at + 3] == 1, ease: ease() };
+            at += 4;
+            if step.has_ease {
+                let of = |k: i64| -> f64 { numbers[at + k] as f64 / 1000000.0 };
+                let mut points: Vec<f64> = Vec::new();
+                for k in 0..numbers[at + 5] { points.push(of(6 + k)); }
+                step.ease = Ease { kind: numbers[at], x1: of(1), y1: of(2), x2: of(3), y2: of(4), points: points };
+                at += 6 + numbers[at + 5];
+            }
+            steps.push(step);
+        }
+        t.frames.push(Keyframes { steps: steps });
     }
     t
 }
@@ -135,10 +162,12 @@ struct Font {
     family: i64,
     cursor: i64,
     is_invisible: bool,
+    /// Whether the pointer goes through it, to what is behind.
+    takes_no_pointer: bool,
 }
 
 fn font() -> Font {
-    Font { size: 16 * 64, line_kind: TIMES, line: 1500000, spacing_kind: 1, spacing: 0, white_space: 0, color: 0x0f172aff, weight: 400, is_italic: false, align: 1, lines: 0, family: 0, cursor: 0, is_invisible: false }
+    Font { size: 16 * 64, line_kind: TIMES, line: 1500000, spacing_kind: 1, spacing: 0, white_space: 0, color: 0x0f172aff, weight: 400, is_italic: false, align: 1, lines: 0, family: 0, cursor: 0, is_invisible: false, takes_no_pointer: false }
 }
 
 impl Font {
@@ -171,6 +200,7 @@ impl Font {
                 69 => { self.family = a; }
                 71 => { self.cursor = a; }
                 72 => { self.is_invisible = a == 1; }
+                73 => { self.takes_no_pointer = a == 1; }
                 _ => {}
             }
         }
@@ -268,11 +298,100 @@ fn size_of(kind: i64, a: i64, b: i64, w: i64, h: i64) -> Size {
 
 // --- drawing -----------------------------------------------------------------
 
-/// A shadow, moved by `x` and `y`, in 1/64 of a pixel.
-struct Shadow { is_inside: bool, x: i64, y: i64, blur: i64, spread: i64, color: i64 }
+/// A shadow, moved by `x` and `y`, in 1/64 of a pixel. `place` is its number in the list of the CSS, where
+/// those that nobody can see are left out here: two lists go over into each other by it.
+struct Shadow { is_inside: bool, x: i64, y: i64, blur: i64, spread: i64, color: i64, place: i64 }
 
 /// A color of a gradient, and where it is in 1/100000000 of its way, or -1.
 struct Stop { color: i64, place: i64 }
+
+// Kinds of a `Move`.
+const MOVE_BY: i64 = 1;
+const SCALE_X: i64 = 2;
+const SCALE_Y: i64 = 3;
+const SCALE_Z: i64 = 4;
+const TURN_X: i64 = 5;
+const TURN_Y: i64 = 6;
+const TURN_Z: i64 = 7;
+const SKEW_X: i64 = 8;
+const SKEW_Y: i64 = 9;
+const DEPTH: i64 = 10;
+
+/// One step of `translate`, `rotate`, `scale` and then `transform`, in this order. Only `MOVE_BY` has `x`
+/// and `y`, and its `amount` is z in pixels. That of `SCALE_*` is a factor, that of `TURN_*` and `SKEW_*` is
+/// in degrees, and that of `DEPTH`, which is `perspective()`, in pixels.
+struct Move { kind: i64, x: Size, y: Size, amount: f64 }
+
+// Kinds of a `Filter`.
+const BLUR: i64 = 1;
+const BRIGHTNESS: i64 = 2;
+const CONTRAST: i64 = 3;
+const GRAYSCALE: i64 = 4;
+const HUE: i64 = 5;
+const INVERT: i64 = 6;
+const SATURATE: i64 = 7;
+const SEPIA: i64 = 8;
+const SEE_THROUGH: i64 = 9;
+const DROP_SHADOW: i64 = 10;
+
+/// A function of `filter` or `backdrop-filter`. `amount` is in pixels for `BLUR` and `DROP_SHADOW`, in
+/// degrees for `HUE`, and 1 is 100% for the others. Only `DROP_SHADOW` has the rest, in 1/64 of a pixel.
+struct Filter { kind: i64, amount: f64, x: i64, y: i64, color: i64 }
+
+// Kinds of an `Ease`, and what `y1` is for `STEPS`.
+const CUBIC: i64 = 0;
+const STEPS: i64 = 1;
+const POINTS: i64 = 2;
+const JUMP_END: i64 = 0;
+const JUMP_START: i64 = 1;
+const JUMP_NONE: i64 = 2;
+const JUMP_BOTH: i64 = 3;
+
+/// `cubic-bezier()`, `steps()` with the count in `x1`, or `linear()`, whose `points` are an output, its
+/// input, the next output, and so on.
+struct Ease { kind: i64, x1: f64, y1: f64, x2: f64, y2: f64, points: Vec<f64> }
+
+/// The one of CSS where nothing is said.
+fn ease() -> Ease { Ease { kind: CUBIC, x1: 0.25, y1: 0.1, x2: 0.25, y2: 1.0, points: Vec::new() } }
+
+/// `what` is the number of a property, or 0 for all. Times are in microseconds.
+struct Transition { what: i64, time: i64, delay: i64, ease: Ease }
+
+const ALTERNATE: i64 = 2;
+const ALTERNATE_REVERSE: i64 = 3;
+const FORWARDS: i64 = 1;
+const BACKWARDS: i64 = 2;
+const BOTH: i64 = 3;
+
+/// `frames` is a number in `Table.frames`, and a `count` below 0 has no end. `direction` is 0 for normal and 1
+/// for reverse.
+struct Animation { frames: i64, time: i64, delay: i64, count: f64, direction: i64, fill: i64, is_paused: bool, ease: Ease }
+
+// Numbers of properties, as in `src/ui/style.rs`.
+const COLOR: i64 = 64;
+const SHADOWS: i64 = 96;
+const NO_SHADOWS: i64 = 99;
+const GRADIENT: i64 = 100;
+const TRANSLATE: i64 = 110;
+const ROTATE: i64 = 111;
+const SCALE: i64 = 112;
+const TRANSFORM: i64 = 113;
+const ORIGIN: i64 = 117;
+const PERSPECTIVE: i64 = 119;
+const PERSPECTIVE_ORIGIN: i64 = 120;
+const KEEPS_DEPTH: i64 = 122;
+const HIDES_BACK: i64 = 123;
+const FILTER: i64 = 124;
+const BACKDROP: i64 = 125;
+const REFRACTION: i64 = 129;
+/// From here on: how things change.
+const TIMING: i64 = 130;
+
+// How large a radial gradient is, when it has no `gradient_size`.
+const FARTHEST_CORNER: i64 = 0;
+const CLOSEST_SIDE: i64 = 1;
+const FARTHEST_SIDE: i64 = 2;
+const CLOSEST_CORNER: i64 = 3;
 
 /// How a box is drawn. Colors are `0xRRGGBBAA`, and corners go clockwise from the upper left.
 struct Look {
@@ -289,7 +408,35 @@ struct Look {
     /// Clockwise from above in 1/64 of a degree, or 1000 degrees more for one into a corner.
     angle: i64,
     stops: Vec<Stop>,
+    /// 0 is linear, and 1 is radial, which has the others: the middle, one of the words for its size, and
+    /// the two radii, or `auto` if it is one of these words.
+    gradient_kind: i64,
+    gradient_at: [Size; 2],
+    gradient_extent: i64,
+    gradient_is_circle: bool,
+    gradient_size: [Size; 2],
+    moves: Vec<Move>,
+    /// How many of `moves` are of `translate`, `rotate`, `scale` and `transform`.
+    move_counts: [i64; 4],
+    origin: [Size; 2],
+    /// 0 for none.
+    perspective: i64,
+    perspective_origin: [Size; 2],
+    keeps_depth: bool,
+    hides_back: bool,
+    filters: Vec<Filter>,
+    /// What is done with what is behind it.
+    backdrop: Vec<Filter>,
+    /// How far the edge of glass bends what is behind it. No CSS but that of Krait has this.
+    refraction: i64,
+    /// One for each property. Where the first is for all, the others win.
+    transitions: Vec<Transition>,
+    animations: Vec<Animation>,
+    /// The entries that these two come from. The parts of `transition` can be in different rows.
+    timing: Vec<i64>,
 }
+
+fn middle() -> [Size; 2] { [std::ui::layout::part(std::ui::layout::WHOLE / 2), std::ui::layout::part(std::ui::layout::WHOLE / 2)] }
 
 /// `color` is that of the text, which borders have too unless something else is said.
 fn look(color: i64) -> Look {
@@ -297,11 +444,17 @@ fn look(color: i64) -> Look {
     Look {
         background: 0, border_color: [color; 4], radius: [none.clone(), none.clone(), none.clone(), none], shadows: Vec::new(), opacity: 1000,
         outline: 0, outline_color: color, outline_offset: 0, has_ellipsis: false, angle: 0, stops: Vec::new(),
+        gradient_kind: 0, gradient_at: middle(), gradient_extent: FARTHEST_CORNER, gradient_is_circle: false, gradient_size: [std::ui::layout::auto(), std::ui::layout::auto()],
+        moves: Vec::new(), move_counts: [0; 4], origin: middle(), perspective: 0, perspective_origin: middle(), keeps_depth: false, hides_back: false,
+        filters: Vec::new(), backdrop: Vec::new(), refraction: 0, transitions: Vec::new(), animations: Vec::new(), timing: Vec::new(),
     }
 }
 
 impl Look {
     fn apply(&mut self, row: &Vec<i64>, color: i64, w: i64, h: i64) {
+        // The property that has the list which the next entries go on with.
+        let mut list = 0;
+        let mut has_timing = false;
         for i in 0..row.len() / 4 {
             let id = row[i * 4];
             let kind = row[i * 4 + 1];
@@ -318,18 +471,167 @@ impl Look {
                 94 => { self.outline_color = paint; }
                 95 => { self.outline_offset = a; }
                 99 => { self.shadows = Vec::new(); }
-                96 => self.shadows.push(Shadow { is_inside: kind == 1, x: a, y: b, blur: 0, spread: 0, color: color }),
+                96 => self.shadows.push(Shadow { is_inside: kind % 2 == 1, x: a, y: b, blur: 0, spread: 0, color: color, place: kind / 2 }),
                 97 => {
                     let last = self.shadows.len() - 1;
                     self.shadows[last].blur = a;
                     self.shadows[last].spread = b;
                 }
                 98 => { let last = self.shadows.len() - 1; self.shadows[last].color = paint; }
-                100 => { self.angle = a; self.stops = Vec::new(); }
+                100 => {
+                    self.gradient_kind = kind;
+                    self.stops = Vec::new();
+                    if kind == 0 { self.angle = a; } else {
+                        self.gradient_extent = a;
+                        self.gradient_is_circle = b == 1;
+                        self.gradient_at = middle();
+                        self.gradient_size = [std::ui::layout::auto(), std::ui::layout::auto()];
+                    }
+                }
                 101 => self.stops.push(Stop { color: paint, place: b }),
-                _ => {}
+                102 | 103 => { self.gradient_at[id - 102] = size_of(kind, a, b, w, h); }
+                104 | 105 => { self.gradient_size[id - 104] = size_of(kind, a, b, w, h); }
+                _ => {
+                    if id >= TIMING {
+                        // A copy of a look has the same storage.
+                        if !has_timing { self.timing = self.timing.slice(0, self.timing.len()); }
+                        has_timing = true;
+                        for x in [id, kind, a, b] { self.timing.push(x); }
+                    } else if id >= TRANSLATE { list = self.apply_moving(list, id, kind, a, b, paint, w, h); }
+                }
             }
         }
+        if has_timing { self.set_timing(); }
+    }
+
+    /// Returns which list the next entry is about.
+    fn apply_moving(&mut self, list: i64, id: i64, kind: i64, a: i64, b: i64, paint: i64, w: i64, h: i64) -> i64 {
+        let amount = a as f64 / 1000000.0;
+        let zero = std::ui::layout::length(0);
+        match id {
+            110 | 111 | 112 | 113 => {
+                self.set_moves(id - TRANSLATE, &Vec::new());
+                // A number that the program computes, in 1/1000.
+                if kind == 0 {
+                    let x = a as f64 / 1000.0;
+                    if id == ROTATE { self.add_move(id - TRANSLATE, Move { kind: TURN_Z, x: zero.clone(), y: zero, amount: x }); } else {
+                        self.add_move(id - TRANSLATE, Move { kind: SCALE_X, x: zero.clone(), y: zero.clone(), amount: x });
+                        self.add_move(id - TRANSLATE, Move { kind: SCALE_Y, x: zero.clone(), y: zero, amount: x });
+                    }
+                }
+                return id;
+            }
+            114 => self.add_move(list - TRANSLATE, Move { kind: kind, x: zero.clone(), y: zero, amount: amount }),
+            115 | 116 => {
+                let mut last = self.move_counts[0] - 1;
+                for i in 1..list - TRANSLATE + 1 { last += self.move_counts[i]; }
+                if id == 115 { self.moves[last].x = size_of(kind, a, b, w, h); } else { self.moves[last].y = size_of(kind, a, b, w, h); }
+            }
+            117 | 118 => { self.origin[id - 117] = size_of(kind, a, b, w, h); }
+            119 => { self.perspective = max(a, 0); }
+            120 | 121 => { self.perspective_origin[id - 120] = size_of(kind, a, b, w, h); }
+            122 => { self.keeps_depth = a == 1; }
+            123 => { self.hides_back = a == 1; }
+            124 => { self.filters = Vec::new(); return id; }
+            125 => { self.backdrop = Vec::new(); return id; }
+            126 => {
+                let f = Filter { kind: kind, amount: amount, x: 0, y: 0, color: 0 };
+                if list == FILTER { self.filters.push(f); } else { self.backdrop.push(f); }
+            }
+            127 => {
+                if list == FILTER { let last = self.filters.len() - 1; self.filters[last].x = a; self.filters[last].y = b; } else { let last = self.backdrop.len() - 1; self.backdrop[last].x = a; self.backdrop[last].y = b; }
+            }
+            128 => {
+                if list == FILTER { let last = self.filters.len() - 1; self.filters[last].color = paint; } else { let last = self.backdrop.len() - 1; self.backdrop[last].color = paint; }
+            }
+            129 => { self.refraction = max(a, 0); }
+            _ => {}
+        }
+        list
+    }
+
+    /// The moves of one of the four properties, from `translate` on.
+    fn moves_of(&self, part: i64) -> Vec<Move> {
+        let mut from = 0;
+        for i in 0..part { from += self.move_counts[i]; }
+        self.moves.slice(from, from + self.move_counts[part])
+    }
+
+    fn set_moves(&mut self, part: i64, moves: &Vec<Move>) {
+        let mut all: Vec<Move> = Vec::new();
+        for i in 0..4 { if i == part { all.extend(moves); } else { all.extend(&self.moves_of(i)); } }
+        self.moves = all;
+        self.move_counts[part] = moves.len();
+    }
+
+    fn add_move(&mut self, part: i64, m: Move) {
+        let mut own = self.moves_of(part);
+        own.push(m);
+        self.set_moves(part, &own);
+    }
+
+    /// Makes `transitions` and `animations` of what all rows say about their parts. The lists of the
+    /// parts start again where they are too short, and what a row says later counts.
+    fn set_timing(&mut self) {
+        // From `transition-property` to `animation-play-state`, in the order of the numbers.
+        let mut lists: Vec<Vec<i64>> = Vec::new();
+        for i in 0..12 { lists.push(Vec::new()); }
+        let mut said = [false; 12];
+        let mut eases: Vec<Ease> = Vec::new();
+        let mut list = 0;
+        // Which property of the list `transition-property` each number is of.
+        let mut places: Vec<i64> = Vec::new();
+        for i in 0..self.timing.len() / 4 {
+            let id = self.timing[i * 4];
+            let kind = self.timing[i * 4 + 1];
+            let a = self.timing[i * 4 + 2];
+            let b = self.timing[i * 4 + 3];
+            if id < TIMING + 12 {
+                list = id - TIMING;
+                lists[list] = Vec::new();
+                said[list] = true;
+                if list == 0 { places = Vec::new(); }
+            } else if id == 145 {
+                lists[list].push(a);
+                if list == 0 { places.push(kind); }
+            } else if id == 146 {
+                lists[list].push(eases.len());
+                eases.push(Ease { kind: kind, x1: a as f64 / 1000000.0, y1: b as f64 / 1000000.0, x2: 0.0, y2: 0.0, points: Vec::new() });
+            } else {
+                let last = eases.len() - 1;
+                let x = a as f64 / 1000000.0;
+                let y = b as f64 / 1000000.0;
+                if id == 147 { eases[last].x2 = x; eases[last].y2 = y; } else { eases[last].points.push(x); eases[last].points.push(y); }
+            }
+        }
+        let of = |list: i64, i: i64, usual: i64| -> i64 { if lists[list].len() == 0 { usual } else { lists[list][i % lists[list].len()] } };
+        let ease_of = |list: i64, i: i64| -> Ease { if lists[list].len() == 0 { ease() } else { eases[of(list, i, 0)].clone() } };
+
+        let mut all: Vec<Transition> = Vec::new();
+        let mut takes_time = false;
+        let count = if said[0] { lists[0].len() } else if said[1] || said[2] || said[3] { 1 } else { 0 };
+        for i in 0..count {
+            let what = of(0, i, 0);
+            let place = if said[0] { places[i] } else { 0 };
+            let next = Transition { what: what, time: of(1, place, 0), delay: of(3, place, 0), ease: ease_of(2, place) };
+            if next.time + next.delay > 0 { takes_time = true; }
+            // What comes later wins.
+            let mut kept: Vec<Transition> = Vec::new();
+            if what != 0 { for t in all { if t.what != what { kept.push(t); } } }
+            kept.push(next);
+            all = kept;
+        }
+        self.transitions = if takes_time { all } else { Vec::new() };
+
+        let mut animations: Vec<Animation> = Vec::new();
+        for i in 0..lists[4].len() {
+            if lists[4][i] < 0 { continue; }
+            animations.push(Animation {
+                frames: lists[4][i], time: of(5, i, 0), delay: of(7, i, 0), count: of(8, i, 1000000) as f64 / 1000000.0, direction: of(9, i, 0), fill: of(10, i, 0),
+                is_paused: of(11, i, 0) == 1, ease: ease_of(6, i),
+            });
+        }
+        self.animations = animations;
     }
 }
 
@@ -350,6 +652,7 @@ fn color_text(c: i64) -> String {
 }
 
 fn size_text(s: &Size) -> String {
+    if s.kind == std::ui::layout::PART && s.px != 0 { return format("calc({}% + {}px)", [std::ui::test::short(s.part as f64 / 1000000.0), std::ui::test::pixel_text(s.px)]); }
     if s.kind == std::ui::layout::PART { return format("{}%", [std::ui::test::short(s.part as f64 / 1000000.0)]); }
     format("{}px", [std::ui::test::pixel_text(s.px)])
 }
@@ -365,7 +668,11 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
             let place = if l.stops[i].place < 0 { str_from("") } else { format(" {}%", [std::ui::test::short(l.stops[i].place as f64 / 1000000.0)]) };
             stops.push(format("{}{}", [color_text(l.stops[i].color), place]));
         }
-        out.push(format("linear-gradient: {}deg, {}", [std::ui::test::pixel_text(l.angle), stops.join(", ")]));
+        if l.gradient_kind == 0 { out.push(format("linear-gradient: {}deg, {}", [std::ui::test::pixel_text(l.angle), stops.join(", ")])); } else {
+            let extent = ["farthest-corner", "closest-side", "farthest-side", "closest-corner"][l.gradient_extent];
+            let size = if l.gradient_size[0].kind == std::ui::layout::AUTO { str_from(extent) } else { pair_text(&l.gradient_size) };
+            out.push(format("radial-gradient: {} {} at {}, {}", [str_from(if l.gradient_is_circle { "circle" } else { "ellipse" }), size, pair_text(&l.gradient_at), stops.join(", ")]));
+        }
     }
     if l.border_color[0] != color || l.border_color[1] != color || l.border_color[2] != color || l.border_color[3] != color {
         let is_one = l.border_color[0] == l.border_color[1] && l.border_color[0] == l.border_color[2] && l.border_color[0] == l.border_color[3];
@@ -380,6 +687,7 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
     if l.opacity != 1000 { out.push(format("opacity: {}", [std::ui::test::short(l.opacity as f64 / 1000.0)])); }
     if l.outline > 0 { out.push(format("outline: {}px {}", [std::ui::test::pixel_text(l.outline), color_text(l.outline_color)])); }
     if l.outline_offset != 0 { out.push(format("outline-offset: {}px", [std::ui::test::pixel_text(l.outline_offset)])); }
+    describe_moving(l, &mut out);
     if l.has_ellipsis { out.push(str_from("text-overflow: ellipsis")); }
     if f.color != plain.color { out.push(format("color: {}", [color_text(f.color)])); }
     if f.size != plain.size { out.push(format("font-size: {}px", [std::ui::test::pixel_text(f.size)])); }
@@ -394,7 +702,136 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
     if f.family != 0 { out.push(format("font-family: {}", [str_from(if f.family == 1 { "serif" } else { "monospace" })])); }
     if f.cursor != 0 { out.push(format("cursor: {}", [str_from(cursor_name(f.cursor))])); }
     if f.is_invisible { out.push(str_from("visibility: hidden")); }
+    if f.takes_no_pointer { out.push(str_from("pointer-events: none")); }
     out.join("; ")
+}
+
+fn pair_text(p: &[Size; 2]) -> String { format("{} {}", [size_text(&p[0]), size_text(&p[1])]) }
+
+/// What moves, what is done with the picture of an element, and what changes with time.
+fn describe_moving(l: &Look, out: &mut Vec<String>) {
+    let z = std::ui::test::short;
+    let translate = l.moves_of(0);
+    if translate.len() > 0 {
+        let depth = if translate[0].amount == 0.0 { str_from("") } else { format(" {}px", [z(translate[0].amount)]) };
+        out.push(format("translate: {} {}{}", [size_text(&translate[0].x), size_text(&translate[0].y), depth]));
+    }
+    let rotate = l.moves_of(1);
+    if rotate.len() > 0 { out.push(format("rotate: {}{}deg", [str_from(["x ", "y ", ""][rotate[0].kind - TURN_X]), z(rotate[0].amount)])); }
+    let scale = l.moves_of(2);
+    if scale.len() > 0 {
+        let mut all: Vec<String> = Vec::new();
+        for m in scale { all.push(z(m.amount)); }
+        out.push(format("scale: {}", [all.join(" ")]));
+    }
+    let transform = l.moves_of(3);
+    if transform.len() > 0 {
+        let mut all: Vec<String> = Vec::new();
+        for m in transform {
+            if m.kind == MOVE_BY { all.push(format("translate3d({}, {}, {}px)", [size_text(&m.x), size_text(&m.y), z(m.amount)])); } else {
+                let name = ["scaleX", "scaleY", "scaleZ", "rotateX", "rotateY", "rotateZ", "skewX", "skewY", "perspective"][m.kind - SCALE_X];
+                all.push(format("{}({}{})", [str_from(name), z(m.amount), str_from(if m.kind <= SCALE_Z { "" } else if m.kind == DEPTH { "px" } else { "deg" })]));
+            }
+        }
+        out.push(format("transform: {}", [all.join(" ")]));
+    }
+    let middle = pair_text(&middle());
+    if pair_text(&l.origin) != middle { out.push(format("transform-origin: {}", [pair_text(&l.origin)])); }
+    if l.perspective != 0 { out.push(format("perspective: {}px", [std::ui::test::pixel_text(l.perspective)])); }
+    if pair_text(&l.perspective_origin) != middle { out.push(format("perspective-origin: {}", [pair_text(&l.perspective_origin)])); }
+    if l.keeps_depth { out.push(str_from("transform-style: preserve-3d")); }
+    if l.hides_back { out.push(str_from("backface-visibility: hidden")); }
+    if l.filters.len() > 0 { out.push(format("filter: {}", [filters_text(&l.filters)])); }
+    if l.backdrop.len() > 0 { out.push(format("backdrop-filter: {}", [filters_text(&l.backdrop)])); }
+    if l.refraction != 0 { out.push(format("-krait-refraction: {}px", [std::ui::test::pixel_text(l.refraction)])); }
+    if l.transitions.len() > 0 {
+        let mut all: Vec<String> = Vec::new();
+        for t in l.transitions { all.push(format("{} {} {} {}", [property_name(t.what), time_text(t.time), ease_text(&t.ease), time_text(t.delay)])); }
+        out.push(format("transition: {}", [all.join(", ")]));
+    }
+    if l.animations.len() > 0 {
+        let mut all: Vec<String> = Vec::new();
+        for a in l.animations {
+            let words = [str_from(["normal", "reverse", "alternate", "alternate-reverse"][a.direction]), str_from(["none", "forwards", "backwards", "both"][a.fill]), str_from(if a.is_paused { "paused" } else { "running" })];
+            let count = if a.count < 0.0 { str_from("infinite") } else { z(a.count) };
+            // The names are gone. This is the number in the table.
+            all.push(format("{} {} {} {} {} {} {} @{}", [time_text(a.time), ease_text(&a.ease), time_text(a.delay), count, words[0].clone(), words[1].clone(), words[2].clone(), int_to_str(a.frames)]));
+        }
+        out.push(format("animation: {}", [all.join(", ")]));
+    }
+}
+
+fn time_text(t: i64) -> String { format("{}s", [std::ui::test::short(t as f64 / 1000000.0)]) }
+
+fn ease_text(e: &Ease) -> String {
+    let z = std::ui::test::short;
+    if e.kind == STEPS { return format("steps({}, {})", [z(e.x1), str_from(["jump-end", "jump-start", "jump-none", "jump-both"][e.y1 as i64])]); }
+    if e.kind == POINTS {
+        let mut all: Vec<String> = Vec::new();
+        for i in 0..e.points.len() / 2 { all.push(format("{} {}%", [z(e.points[i * 2]), z(e.points[i * 2 + 1] * 100.0)])); }
+        return format("linear({})", [all.join(", ")]);
+    }
+    format("cubic-bezier({}, {}, {}, {})", [z(e.x1), z(e.y1), z(e.x2), z(e.y2)])
+}
+
+fn filters_text(all: &Vec<Filter>) -> String {
+    let z = std::ui::test::short;
+    let mut out: Vec<String> = Vec::new();
+    for f in all {
+        let name = ["blur", "brightness", "contrast", "grayscale", "hue-rotate", "invert", "saturate", "sepia", "opacity", "drop-shadow"][f.kind - BLUR];
+        if f.kind == DROP_SHADOW { out.push(format("drop-shadow({}px {}px {}px {})", [std::ui::test::pixel_text(f.x), std::ui::test::pixel_text(f.y), z(f.amount), color_text(f.color)])); } else {
+            out.push(format("{}({}{})", [str_from(name), z(f.amount), str_from(if f.kind == BLUR { "px" } else if f.kind == HUE { "deg" } else { "" })]));
+        }
+    }
+    out.join(" ")
+}
+
+/// A property that can change with time, by its number.
+fn property_name(what: i64) -> String {
+    let sides = ["left", "top", "right", "bottom"];
+    let side = |name: str, end: str, i: i64| -> String { format("{}{}{}", [str_from(name), str_from(sides[i]), str_from(end)]) };
+    if what >= 17 && what <= 20 { return side("padding-", "", what - 17); }
+    if what >= 21 && what <= 24 { return side("margin-", "", what - 21); }
+    if what >= 25 && what <= 28 { return side("border-", "-width", what - 25); }
+    if what >= 29 && what <= 32 { return side("", "", what - 29); }
+    if what >= 81 && what <= 84 { return side("border-", "-color", what - 81); }
+    str_from(match what {
+        0 => "all",
+        6 => "flex-grow",
+        7 => "flex-shrink",
+        8 => "flex-basis",
+        10 => "width",
+        11 => "height",
+        12 => "min-width",
+        13 => "min-height",
+        14 => "max-width",
+        15 => "max-height",
+        33 => "column-gap",
+        34 => "row-gap",
+        64 => "color",
+        80 => "background-color",
+        85 => "border-top-left-radius",
+        86 => "border-top-right-radius",
+        87 => "border-bottom-right-radius",
+        88 => "border-bottom-left-radius",
+        90 => "opacity",
+        93 => "outline-width",
+        94 => "outline-color",
+        95 => "outline-offset",
+        96 => "box-shadow",
+        100 => "background-image",
+        110 => "translate",
+        111 => "rotate",
+        112 => "scale",
+        113 => "transform",
+        117 => "transform-origin",
+        119 => "perspective",
+        120 => "perspective-origin",
+        124 => "filter",
+        125 => "backdrop-filter",
+        129 => "-krait-refraction",
+        _ => "?",
+    })
 }
 
 fn cursor_name(c: i64) -> str {

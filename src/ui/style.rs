@@ -121,6 +121,7 @@ impl Table {
                 out.extend(r.iter().flatten());
             }
         }
+        out.push(0);
         out.iter().map(i64::to_string).collect::<Vec<_>>().join(" ")
     }
 }
