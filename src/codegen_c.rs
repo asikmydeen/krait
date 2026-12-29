@@ -982,6 +982,9 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
     // by glibc under strict -std=c11 unless this is requested. macOS exposes
     // them by default and hides _SC_NPROCESSORS_ONLN if we define this.
     s.push_str("#if !defined(__APPLE__)\n#define _DEFAULT_SOURCE 1\n#define _POSIX_C_SOURCE 200809L\n#endif\n");
+    // Clang makes one instruction of `a * b + c` where there is one, which rounds once and not
+    // twice, so the last digits would depend on the machine. GCC does not with `-std=c11`.
+    s.push_str("#ifdef __clang__\n#pragma STDC FP_CONTRACT OFF\n#endif\n");
     s.push_str("#include <stdint.h>\n#include <stdbool.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <errno.h>\n");
     s.push_str("#ifndef __wasi__\n#include <signal.h>\n#include <sys/mman.h>\n#include <sys/resource.h>\n#include <sys/wait.h>\n#endif\n#include <fcntl.h>\n#include <sys/stat.h>\n#include <dirent.h>\n");
     s.push_str("#include <sys/time.h>\n#include <time.h>\n#include <unistd.h>\n");

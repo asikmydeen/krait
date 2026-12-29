@@ -419,7 +419,7 @@ types, since `impl` is restricted to them.
 | Type | Description |
 |---|---|
 | `i8 i16 i32 i64 u8 u16 u32 u64` | integers (computed in 64 bits, checked against their own width) |
-| `f32 f64` | IEEE 754 floats of 32 and 64 bits; `+ - * /` on `f32` round to `f32` |
+| `f32 f64` | IEEE 754 floats of 32 and 64 bits; `+ - * /` on `f32` round to `f32`. Every operation rounds: `a * b + c` never becomes one instruction that rounds once |
 | `bool` | boolean |
 | `str` | string |
 | `[T; N]` | fixed-size array of `N > 0` elements |
