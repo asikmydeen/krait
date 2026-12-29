@@ -1,0 +1,146 @@
+// What layout in Krait costs: rows and columns with gaps, padding and `grow`, in 1/64 of a pixel.
+// See docs/UI_DESIGN.md. This is not all of flexbox.
+//
+//   krait build benchmarks/ui/layout.kr -o /tmp/layout && /tmp/layout
+mod std;
+use std::vec::Vec;
+
+struct Tree {
+    first: Vec<i64>,
+    next: Vec<i64>,
+    parent: Vec<i64>,
+    dir: Vec<i64>,
+    gap: Vec<i64>,
+    pad: Vec<i64>,
+    grow: Vec<i64>,
+    ownw: Vec<i64>,
+    ownh: Vec<i64>,
+    minw: Vec<i64>,
+    minh: Vec<i64>,
+    x: Vec<i64>,
+    y: Vec<i64>,
+    w: Vec<i64>,
+    h: Vec<i64>,
+    stale: Vec<bool>,
+    visits: i64,
+}
+
+fn tree() -> Tree { Tree { first: Vec::new(), next: Vec::new(), parent: Vec::new(), dir: Vec::new(), gap: Vec::new(), pad: Vec::new(), grow: Vec::new(), ownw: Vec::new(), ownh: Vec::new(), minw: Vec::new(), minh: Vec::new(), x: Vec::new(), y: Vec::new(), w: Vec::new(), h: Vec::new(), stale: Vec::new(), visits: 0 } }
+
+fn add(t: &mut Tree, parent: i64, dir: i64, gap: i64, pad: i64, grow: i64, w: i64, h: i64) -> i64 {
+    let at = t.first.len();
+    t.first.push(-1);
+    t.next.push(-1);
+    t.parent.push(parent);
+    t.dir.push(dir);
+    t.gap.push(gap * 64);
+    t.pad.push(pad * 64);
+    t.grow.push(grow);
+    t.ownw.push(w * 64);
+    t.ownh.push(h * 64);
+    t.minw.push(0);
+    t.minh.push(0);
+    t.x.push(0);
+    t.y.push(0);
+    t.w.push(-1);
+    t.h.push(-1);
+    t.stale.push(true);
+    at
+}
+
+fn measure(t: &mut Tree, n: i64) {
+    if !t.stale[n] { return; }
+    t.visits += 1;
+    let mut along = 0;
+    let mut across = 0;
+    let mut k = t.first[n];
+    let mut count = 0;
+    let row = t.dir[n] == 0;
+    while k >= 0 {
+        measure(t, k);
+        let (a, c) = if row { (t.minw[k], t.minh[k]) } else { (t.minh[k], t.minw[k]) };
+        along += a;
+        across = max(across, c);
+        count += 1;
+        k = t.next[k];
+    }
+    if count > 0 { along += (count - 1) * t.gap[n]; }
+    let p = 2 * t.pad[n];
+    let (w, h) = if row { (along, across) } else { (across, along) };
+    t.minw[n] = max(w + p, t.ownw[n]);
+    t.minh[n] = max(h + p, t.ownh[n]);
+}
+
+fn place(t: &mut Tree, n: i64, x: i64, y: i64, w: i64, h: i64) {
+    t.x[n] = x;
+    t.y[n] = y;
+    if !t.stale[n] && t.w[n] == w && t.h[n] == h { return; }
+    t.w[n] = w;
+    t.h[n] = h;
+    t.stale[n] = false;
+    t.visits += 1;
+    let row = t.dir[n] == 0;
+    let p = t.pad[n];
+    let mut used = 0;
+    let mut grow = 0;
+    let mut count = 0;
+    let mut k = t.first[n];
+    while k >= 0 { used += if row { t.minw[k] } else { t.minh[k] }; grow += t.grow[k]; count += 1; k = t.next[k]; }
+    if count == 0 { return; }
+    let room = (if row { w } else { h }) - 2 * p - used - (count - 1) * t.gap[n];
+    let mut left = max(room, 0);
+    let mut at = p;
+    k = t.first[n];
+    while k >= 0 {
+        let mut size = if row { t.minw[k] } else { t.minh[k] };
+        if grow > 0 && t.grow[k] > 0 { let share = left * t.grow[k] / grow; left -= share; grow -= t.grow[k]; size += share; }
+        if row { place(t, k, at, p, size, h - 2 * p); } else { place(t, k, p, at, w - 2 * p, size); }
+        at += size + t.gap[n];
+        k = t.next[k];
+    }
+}
+
+/// What changed, and what depends on its size.
+fn mark(t: &mut Tree, n: i64) { let mut k = n; while k >= 0 && !t.stale[k] { t.stale[k] = true; k = t.parent[k]; } }
+
+fn time(name: str, t: &mut Tree, work: fn(&mut Tree, i64)) {
+    let mut rounds = 1;
+    loop {
+        let from = monotonic_ms();
+        t.visits = 0;
+        for r in 0..rounds { work(t, r); }
+        let ms = monotonic_ms() - from;
+        if ms >= 200 { println("  ", name, float_to_str(ms as f64 * 1000.0 / rounds as f64, 2), "us,", t.visits / rounds, "visits"); return; }
+        rounds *= 2;
+    }
+}
+
+fn main() {
+    let sizes: [i64; 4] = [100, 1000, 3000, 30000];
+    for s in 0..4 {
+        let rows = sizes[s];
+        let mut t = tree();
+        let root = add(&mut t, -1, 1, 0, 0, 0, 0, 0);
+        let mut last = -1;
+        for r in 0..rows {
+            let b = add(&mut t, root, 0, 12, 8, 0, 0, 0);
+            if last < 0 { t.first[root] = b; } else { t.next[last] = b; }
+            last = b;
+            let mut before = -1;
+            for k in 0..7 {
+                let c = add(&mut t, b, 0, 4, if k > 3 { 4 } else { 0 }, if k == 1 { 1 } else { 0 }, 20 + (r * 7 + k * 13) % 90, 20);
+                if before < 0 { t.first[b] = c; } else { t.next[before] = c; }
+                before = c;
+                if k > 3 { let x = add(&mut t, c, 0, 0, 0, 0, 40, 18); t.first[c] = x; }
+            }
+        }
+        let n = t.first.len();
+        println(rows, "rows,", n, "boxes");
+        time("all of it          ", &mut t, |t: &mut Tree, r: i64| { for i in 0..t.stale.len() { t.stale[i] = true; } measure(t, 0); let h = t.minh[0]; place(t, 0, 0, 0, 1200 * 64, h); });
+        time("another width      ", &mut t, |t: &mut Tree, r: i64| { measure(t, 0); let h = t.minh[0]; place(t, 0, 0, 0, (1200 + r % 2) * 64, h); });
+        time("one text is wider  ", &mut t, |t: &mut Tree, r: i64| { let k = (r * 7919) % ((t.first.len() - 1) / 12) * 12 + 3; t.ownw[k] += if r % 2 == 0 { 64 } else { -64 }; mark(t, k); measure(t, 0); let h = t.minh[0]; place(t, 0, 0, 0, 1200 * 64, h); });
+        let mut sum = 0;
+        for i in 0..n { sum = (sum * 31 + t.x[i] + 7 * t.y[i] + 13 * t.w[i] + 17 * t.h[i]) % 1000000007; }
+        println("   places:", sum);
+    }
+}

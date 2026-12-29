@@ -48,6 +48,8 @@ const STD: &[(&str, &str)] = &[
     ("task", include_str!("../std/task.kr")),
     ("testing", include_str!("../std/testing.kr")),
     ("tls", include_str!("../std/tls.kr")),
+    ("ui/mod", include_str!("../std/ui/mod.kr")),
+    ("ui/test", include_str!("../std/ui/test.kr")),
     ("vec", include_str!("../std/vec.kr")),
     ("wire", include_str!("../std/wire.kr")),
 ];
@@ -60,9 +62,8 @@ pub fn std_files() -> Vec<bool> {
         .iter()
         .map(|file| {
             let path = Path::new(file);
-            let stem = path.file_stem().map(|s| s.to_string_lossy());
-            let bundled = STD.iter().find(|(name, _)| stem.as_deref() == Some(name));
-            path.starts_with(BUNDLED) || is_crate(path) || bundled.is_some_and(|(_, src)| crate::watch::read_to_string(path).is_ok_and(|text| text == *src))
+            let mut bundled = STD.iter().filter(|(name, _)| path.ends_with(format!("{}.kr", name)));
+            path.starts_with(BUNDLED) || is_crate(path) || bundled.any(|(_, src)| crate::watch::read_to_string(path).is_ok_and(|text| text == *src))
         })
         .collect()
 }
@@ -261,8 +262,13 @@ const STD_PREFIX: &str = "std";
 /// Modules of the library in the compiler that no other module of it uses, and the words by which a
 /// file asks for them: their names, and those of their traits, which need no path. They load when a
 /// file of the program or of a package has one, or every program would wait until they are read.
-const ON_DEMAND: [(&str, &[&str]); 4] =
-    [("io", &["std::io", "Reader"]), ("model", &["model"]), ("services", &["services", "Clock", "TextFiles"]), ("testing", &["testing"])];
+const ON_DEMAND: [(&str, &[&str]); 5] = [
+    ("io", &["std::io", "Reader"]),
+    ("model", &["model"]),
+    ("services", &["services", "Clock", "TextFiles"]),
+    ("testing", &["testing"]),
+    ("ui", &["ui::", "Ui<", "ui {"]),
+];
 /// That of the tree with the crates in it.
 const RUST_PREFIX: &str = "rust";
 
@@ -607,7 +613,8 @@ impl<'a> Tops<'a> {
         let dir = file.parent().unwrap_or(Path::new("."));
         let own = |path| Ok(Found { path, own: true, package });
         if dir.starts_with(BUNDLED) {
-            return own(dir.join(format!("{}.kr", name)));
+            let folder = dir.join(name).join("mod.kr");
+            return own(if read_module(&folder).is_ok() { folder } else { dir.join(format!("{}.kr", name)) });
         }
         let near = [dir.join(format!("{}.kr", name)), dir.join(name).join("mod.kr")].into_iter()
             .find(|p| seen::exists(p) || self.buffers.is_some_and(|b| b.contains_key(&canonical(p))));
@@ -1015,6 +1022,7 @@ fn resolve(units: Vec<Unit>, by_file: &HashMap<PathBuf, usize>, graph: &Graph, m
             }
         };
         out.foreign |= program.foreign && !unit.path.starts_with(BUNDLED);
+        out.ui |= program.ui;
         out.guests.append(&mut program.guests);
         for mut item in program.items {
             if let Some(sites) = sites.as_deref_mut() {
@@ -1138,11 +1146,13 @@ struct Rewriter<'a, 's> {
     place: Span,
     /// Whether anything of another language came up.
     foreign: bool,
+    /// Inside of a `ui { }`, where elements have names as well.
+    in_ui: bool,
 }
 
 impl<'a> Rewriter<'a, '_> {
     fn new(at: usize, modules: &'a Modules, defaults: &'a Defaults, units: &'a [Unit]) -> Self {
-        Rewriter { sites: None, at, modules, defaults, units, locals: Vec::new(), errors: Vec::new(), suppressed: false, place: Span::default(), foreign: false }
+        Rewriter { sites: None, at, modules, defaults, units, locals: Vec::new(), errors: Vec::new(), suppressed: false, place: Span::default(), foreign: false, in_ui: false }
     }
 
     /// Writes a name or path that leads into another language as what it means there:
@@ -1213,6 +1223,9 @@ impl<'a> Rewriter<'a, '_> {
             if let Some(q) = all[top].items.get(n) {
                 return q.clone();
             }
+        }
+        if self.in_ui && crate::ui::is_element(n) {
+            return format!("std::ui::{}", n);
         }
         // Left as it is, the name would mean what the program has under it.
         if top != 0 && all[0].items.contains_key(n) {
@@ -1607,6 +1620,26 @@ impl<'a> Rewriter<'a, '_> {
                 self.pop();
             }
             ExprKind::Value(b) => self.rewrite_block(b),
+            ExprKind::Ui(ui) => match &mut **ui {
+                Ui::Nodes(b) => {
+                    let outer = std::mem::replace(&mut self.in_ui, true);
+                    self.rewrite_block(b);
+                    self.in_ui = outer;
+                }
+                Ui::Rows(r) => {
+                    self.rewrite_expr(&mut r.over);
+                    if let Some((end, _)) = &mut r.end {
+                        self.rewrite_expr(end);
+                    }
+                    self.push();
+                    self.declare(&r.name);
+                    if let Some(k) = &mut r.key {
+                        self.rewrite_expr(k);
+                    }
+                    self.rewrite_block(&mut r.body);
+                    self.pop();
+                }
+            },
             ExprKind::ArrayLit(es) => {
                 for x in es {
                     self.rewrite_expr(x);
@@ -1741,12 +1774,19 @@ pub fn prune(program: &mut Program, file: &str) {
         })
         .collect();
     // Generic ones cost nothing until they are used, and the language itself knows some. They
-    // go with what is in them, as `Task` does.
-    let gone: HashSet<String> = inside
-        .iter()
-        .filter(|(name, parts)| !types.contains(**name) && (simple.contains(&name.to_string()) || parts.iter().any(|p| simple.contains(p) && !types.contains(p))))
-        .map(|(name, _)| name.to_string())
-        .collect();
+    // go with what is in them, as `Task` does, and then those that they are in.
+    let mut gone: HashSet<String> = inside.keys().filter(|name| !types.contains(**name) && simple.contains(&name.to_string())).map(|name| name.to_string()).collect();
+    loop {
+        let more: Vec<String> = inside
+            .iter()
+            .filter(|(name, parts)| !types.contains(**name) && !gone.contains(**name) && parts.iter().any(|p| gone.contains(p)))
+            .map(|(name, _)| name.to_string())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        gone.extend(more);
+    }
     program.items.retain_mut(|item| match item {
         Item::Fn(f) => !library(f.span) || !idle.contains(&f.name),
         Item::Impl { trait_name: None, ty, methods, span, .. } if library(*span) => {

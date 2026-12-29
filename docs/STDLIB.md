@@ -453,6 +453,77 @@ independent store with exact string keys and no directory semantics. The
 checkout example in `examples/service-injection/` passes a clock to the same
 handler in the CLI and tests.
 
+## `std::ui`
+
+`Ui<M>` is what a function with a [`ui { }`](SPEC.md#elements-of-a-window) returns. `std::ui::test` opens such a window
+without a screen. Nothing else can show one yet.
+
+```krait
+mod std;
+use std::ui::Ui;
+
+struct Model { name: String, saved: i64 }
+enum Msg { Name(String), Save }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Name(s) => { m.name = s; }
+        Msg::Save => { m.saved += 1; }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        input(label = "Name", value = m.name, on_input = Msg::Name)
+        button(on_click = Msg::Save, disabled = m.name == "") { text("Save") }
+        if m.saved > 0 { text(format("saved {} times", [int_to_str(m.saved)])) }
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { name: str_from(""), saved: 0 }, update, view);
+    w.type_into("Name", "Ada");
+    w.click("Save");
+    print(w.show());
+}
+```
+
+```text
+input label="Name" value="Ada"
+button
+  text "Save"
+text "saved 1 times"
+```
+
+| Element | Without a name | Properties |
+|---|---|---|
+| `column`, `row` | | `gap`, `padding`, in pixels |
+| `text` | the text | |
+| `button` | | `disabled`, `on_click`; needs a `text` in it or a `label` |
+| `input` | | `value`, `placeholder`, `disabled`, `on_input`, `on_submit`; needs a `label` |
+| `checkbox` | | `checked`, `disabled`, `on_change`; needs a `label` |
+
+All have `label`, which is what a screen reader says and what tests find them by, and `hidden`. All but `text` are also
+useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` for keys that it does not take. A `Key` has a
+`code` and the flags `shift`, `control`, `alt` and `command`. The `KeyCode` is `Text(String)`, `Enter`, `Escape`, `Tab`,
+`Backspace`, `Delete`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown` or `Function(n)`.
+`std::ui::key(code)` is that key alone.
+
+| Function of `std::ui::test` | Meaning |
+|---|---|
+| `open(model, update, view) -> Window` | a window for this model |
+| `w.click(name)`, `w.click_nth(name, i)` | clicks the button or checkbox with this name, or that at place `i` of several |
+| `w.type_into(name, text)`, `w.submit(name)` | puts a text into an input; presses Enter in it |
+| `w.press(name, key)` | presses a key while this element has the focus, or none for `""`; only `on_key` gets it |
+| `w.has_text(text) -> bool`, `w.value(name) -> String` | whether a `text` is exactly this; what is in an input |
+| `w.show() -> String` | a line for each element, with what it is and its properties |
+| `w.changes() -> i64` | how many elements the last event made or changed |
+| `w.model`, `w.refresh()` | the model; brings the window up to date after a change of it from outside |
+
+A name that no element has, or a disabled one, is a run-time error that lists the names there are. After
+each event the window is compared with a new one for the same model. An error that starts with `wrong ui:` is
+a bug in Krait. Two rows of a `for` with the same `key` are an error too, unless `w.allow_equal_keys` is `true`.
+
 ## `std::path`
 
 Paths are a `str`:

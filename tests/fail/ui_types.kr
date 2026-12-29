@@ -1,0 +1,30 @@
+// Mistakes that the checker finds in what `ui { }` became are about what the program says.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Item { id: i64, name: String }
+struct Model { items: Vec<Item>, n: i64 }
+enum Msg { Up, Pick(i64), Name(String) }
+
+fn update(m: &mut Model, msg: Msg) {}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        text(m.n)
+        column(gap = "wide") {}
+        checkbox(label = "a", checked = m.n)
+        button(on_click = 3) { text("a") }
+        button(on_click = Msg::Pick("a")) { text("a") }
+        input(label = "b", on_input = Msg::Pick)
+        text(m.name)
+        for t in m.n { text("a") }
+    }
+}
+
+fn other(m: &Model) -> Ui<i64> { ui { text("a") } }
+
+fn main() {
+    let w = std::ui::test::open(Model { items: Vec::new(), n: 1 }, update, other);
+    let v = std::ui::test::open(3, update, view);
+}

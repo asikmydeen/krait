@@ -188,6 +188,14 @@ type_default_order E_SYNTAX
 type_default_unknown E_CHECK
 u64_literal E_SYNTAX
 u64_mixed_bits E_CHECK
+ui_effects E_UI
+ui_loop E_SYNTAX
+ui_misuse E_UI
+ui_on_key E_UI
+ui_on_key_type E_TYPE_MISMATCH
+ui_syntax E_SYNTAX
+ui_types E_CHECK E_TYPE_MISMATCH
+ui_unnamed_type E_UI
 unit_as_int E_TYPE_MISMATCH
 unit_order E_CHECK
 unit_pattern E_SYNTAX

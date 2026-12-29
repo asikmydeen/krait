@@ -1,0 +1,158 @@
+// What `ui { }` can have in it: components, branches, rows in any order and rows in rows.
+// Each event compares the window with a new one, so the random part finds updates that leave
+// something out.
+mod std;
+use std::result::Maybe;
+use std::ui::Ui;
+use std::vec::Vec;
+
+enum Page { List, Detail(i64, String), Empty }
+enum Tree { Leaf(i64), Branch(Tree, Tree) }
+struct Item { id: i64, name: String, tags: Vec<String> }
+struct Model { page: Page, items: Vec<Item>, count: i64, note: Maybe<String>, tree: Tree, name: String }
+enum Msg { Go(Page), Name(String), Named(i64, String), Tag(i64, i64), Flag(bool), Up, Nothing }
+
+// A component with a block, one argument that can be left out, and any message.
+fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
+    ui {
+        column(gap = 4) {
+            text(title)
+            inside
+            if let Maybe::Yes(f) = footer { text(f) }
+        }
+    }
+}
+
+fn twice<M>(first: Ui<M>, second: Ui<M>) -> Ui<M> {
+    ui { first second first }
+}
+
+fn tree(t: &Tree, depth: i64) -> Ui<Msg> {
+    match t {
+        Tree::Leaf(x) => ui { text(int_to_str(x)) },
+        Tree::Branch(a, b) => ui {
+            column(padding = depth) {
+                tree(&a, depth + 1)
+                tree(&b, depth + 1)
+            }
+        },
+    }
+}
+
+impl Item {
+    fn show(&self, at: i64) -> Ui<Msg> {
+        ui {
+            input(label = format("name {}", [int_to_str(self.id)]), value = self.name, on_input = |s: String| -> Msg { Msg::Named(self.id, s) })
+            for tag in self.tags { text(tag) }
+            for k in 0..=1 {
+                button(label = format("tag {} {}", [int_to_str(self.id), int_to_str(k)]), on_click = Msg::Tag(self.id, k))
+            }
+        }
+    }
+}
+
+fn names(m: &Model) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in m.items { out.push(item.name.clone()); }
+    out
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    if m.count > 90 { return ui { text("too many") }; }
+    let page = match m.page { Page::List => 1, _ => 0 };
+    ui {
+        let shown = m.count * 2;
+        text(int_to_str(shown), hidden = page == 0)
+        match m.page {
+            Page::List => {
+                for item in m.items key item.id {
+                    let size = item.tags.len();
+                    row(gap = size) {
+                        item.show(size)
+                        if size > 0 { checkbox(label = "tagged", checked = size > 1, disabled = size > 2, on_change = Msg::Flag) }
+                    }
+                }
+            }
+            Page::Detail(at, title) => card(title, inside = ui { text(int_to_str(at)) }, footer = m.note.clone()),
+            Page::Empty => text("nothing"),
+        }
+        card("names") {
+            for n in names(m) key n { text(n) }
+            if m.count % 3 == 0 { text("three") } else if m.count % 3 == 1 { button(on_click = Msg::Up) { text("up") } } else {}
+        }
+        twice(ui { text("a") }, ui { text("b") })
+        checkbox(label = "odd", checked = m.count % 2 == 1, on_change = Msg::Flag)
+        tree(&m.tree, 0)
+        input(label = "all", value = m.name, on_input = Msg::Name, on_submit = Msg::Go(Page::Empty))
+    }
+}
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Go(p) => { m.page = p; }
+        Msg::Name(s) => { m.name = str_upper(s); }
+        Msg::Named(id, s) => { for i in 0..m.items.len() { if m.items[i].id == id { m.items[i].name = s.clone(); } } }
+        Msg::Tag(id, k) => { for i in 0..m.items.len() { if m.items[i].id == id { m.items[i].tags.push(int_to_str(k)); } } }
+        Msg::Flag(on) => { m.count += if on { 1 } else { 3 }; }
+        Msg::Up => { m.count += 1; }
+        Msg::Nothing => {}
+    }
+}
+
+fn item(id: i64) -> Item { Item { id: id, name: format("i{}", [int_to_str(id)]), tags: Vec::new() } }
+
+fn model() -> Model {
+    let mut m = Model { page: Page::List, items: Vec::new(), count: 0, note: Maybe::No, tree: Tree::Branch(Tree::Leaf(1), Tree::Branch(Tree::Leaf(2), Tree::Leaf(3))), name: str_from("") };
+    for i in 0..3 { m.items.push(item(i)); }
+    m
+}
+
+fn main() {
+    let mut w = std::ui::test::open(model(), update, view);
+    print(w.show());
+    w.type_into("name 1", "\"one\"");
+    println(w.changes(), w.value("name 1"));
+    w.click("tag 1 0");
+    println(w.changes());
+    w.type_into("all", "loud");
+    println(w.changes(), w.value("all"));
+    w.click("odd");
+    w.click("up");
+    w.click("odd");
+    print(w.show());
+    w.model.page = Page::Detail(7, str_from("seven"));
+    w.model.note = Maybe::Yes(str_from("a note"));
+    w.refresh();
+    print(w.show());
+    w.submit("all");
+    println(w.has_text("nothing"), w.has_text("seven"), w.changes());
+
+    // Rows that are added, removed, moved and changed, also two with one key, and pages that
+    // take each other's place. `refresh` compares.
+    w.model.page = Page::List;
+    w.allow_equal_keys = true;
+    let mut seed = 7;
+    for step in 0..400 {
+        seed = (seed * 48271) % 2147483647;
+        let n = w.model.items.len();
+        let at = if n > 0 { seed / 16 % n } else { 0 };
+        match seed % 8 {
+            0 | 1 => w.model.items.push(item(seed / 256 % 12)),
+            2 => { if n > 0 { w.model.items.remove(at); } }
+            3 => {
+                if n > 1 {
+                    let first = w.model.items.remove(at);
+                    w.model.items.push(first);
+                }
+            }
+            4 => { if n > 0 { w.model.items[at].name = int_to_str(seed); w.model.items[at].tags.push(str_from("t")); } }
+            5 => { w.model.page = if seed % 3 == 0 { Page::Empty } else { Page::List }; }
+            6 => { w.model.tree = Tree::Branch(Tree::Leaf(at), Tree::Leaf(seed % 100)); }
+            _ => { w.model.tree = Tree::Leaf(seed % 100); w.model.count = seed % 50; }
+        }
+        if w.model.items.len() > 9 { w.model.items.clear(); }
+        w.refresh();
+    }
+    // Blocks that are gone are used again, so this is no more than was there at one time.
+    println("nodes and lists made:", w.frame.kind.len(), w.frame.lists.len());
+}

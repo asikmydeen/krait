@@ -1,0 +1,177 @@
+// The shape of the code that `ui { }` becomes, written by hand: see docs/UI_DESIGN.md. A function
+// that gives a `Ui<M>` takes a `Frame<M>` and a slot instead. Rows here are only added at the end.
+//
+//   krait run benchmarks/ui/frame.kr            what an event changes
+//   krait run benchmarks/ui/frame.kr -- time    what it costs
+mod std;
+use std::vec::Vec;
+use std::map::Map;
+use std::result::Maybe;
+
+struct Rows { block: Vec<i64>, key: Vec<i64> }
+
+struct Frame<M> {
+    kind: Vec<i64>,
+    parent: Vec<i64>,
+    style: Vec<i64>,
+    text: Vec<String>,
+    dirty: Vec<i64>,     // nodes
+    site: Vec<i64>,
+    base: Vec<i64>,
+    slots: Vec<i64>,                                          // blocks
+    child: Vec<i64>,
+    lists: Vec<Rows>,                                                        // slots
+    fresh: bool,
+    asked: i64,
+    typed: String,
+    answer: Maybe<M>,
+}
+
+fn frame<M>() -> Frame<M> {
+    let mut f = Frame<M> { kind: Vec::new(), parent: Vec::new(), style: Vec::new(), text: Vec::new(), dirty: Vec::new(), site: Vec::new(), base: Vec::new(), slots: Vec::new(), child: Vec::new(), lists: Vec::new(), fresh: false, asked: -1, typed: str_from(""), answer: Maybe::No };
+    f.child.push(-1);
+    f
+}
+
+impl<M> Frame<M> {
+    /// The block in `slot`, made if there is none from this place of the program yet.
+    fn enter(&mut self, slot: i64, site: i64, nodes: i64, slots: i64) -> i64 {
+        let b = self.child[slot];
+        self.fresh = b < 0 || self.site[b] != site;
+        if !self.fresh { return b; }
+        let made = self.site.len();
+        self.site.push(site);
+        self.base.push(self.kind.len());
+        self.slots.push(self.child.len());
+        for i in 0..nodes { self.kind.push(0); self.parent.push(-1); self.style.push(0); self.text.push(str_from("")); }
+        for i in 0..slots { self.child.push(-1); }
+        self.child[slot] = made;
+        made
+    }
+
+    fn node(&mut self, at: i64, parent: i64, kind: i64) { self.kind[at] = kind; self.parent[at] = parent; self.dirty.push(at); }
+    fn set_style(&mut self, at: i64, s: i64) { if self.style[at] != s { self.style[at] = s; self.dirty.push(at); } }
+    fn set_text(&mut self, at: i64, s: str) { if self.text[at] != s { self.text[at] = str_from(s); self.dirty.push(at); } }
+    fn leave_empty(&mut self, slot: i64) { self.child[slot] = -1; }
+    fn asks(&self, at: i64) -> bool { self.asked == at }
+    fn list(&mut self, slot: i64) -> i64 { if self.child[slot] < 0 { self.child[slot] = self.lists.len(); self.lists.push(Rows { block: Vec::new(), key: Vec::new() }); } self.child[slot] }
+
+    /// A slot with the row that has `key`, for place `i`. Equal keys at the same place need nothing.
+    fn row(&mut self, list: i64, i: i64, key: i64, spare: i64) {
+        if i < self.lists[list].key.len() && self.lists[list].key[i] == key { self.child[spare] = self.lists[list].block[i]; return; }
+        self.child[spare] = -1;
+    }
+
+    fn keep(&mut self, list: i64, i: i64, key: i64, spare: i64) {
+        let b = self.child[spare];
+        if i < self.lists[list].key.len() { self.lists[list].key[i] = key; self.lists[list].block[i] = b; } else { self.lists[list].key.push(key); self.lists[list].block.push(b); }
+    }
+}
+
+enum Msg { Add, Draft(String), Toggle(i64) }
+struct Item { id: i64, title: String, owner: String, amount: i64, done: bool }
+struct Model { items: Vec<Item>, draft: String }
+
+// fn card(title: str, inside: Ui<M>) -> Ui<M> { ui { column { text(title) inside } } }
+fn card<M>(f: &mut Frame<M>, slot: i64, title: str, inside: fn(&mut Frame<M>, i64)) {
+    let b = f.enter(slot, 1, 3, 1);
+    let n = f.base[b];
+    let s = f.slots[b];
+    if f.fresh { f.node(n, -1, 1); f.node(n + 1, n, 2); f.node(n + 2, n, 9); }
+    f.set_text(n + 1, title);
+    inside(f, s);
+}
+
+fn cents(x: i64) -> String { format("{}.{}", [int_to_str(x / 100), int_to_str(x % 100)]) }
+
+fn view(f: &mut Frame<Msg>, slot: i64, m: &Model) {
+    card(f, slot, "Tasks", |f: &mut Frame<Msg>, slot: i64| {
+        let b = f.enter(slot, 2, 5, 3);
+        let n = f.base[b];
+        let s = f.slots[b];
+        if f.fresh { f.node(n, -1, 1); f.node(n + 1, n, 3); f.node(n + 2, n, 4); f.node(n + 3, n, 9); f.node(n + 4, n, 9); f.set_text(n + 2, "Add"); }
+        f.set_text(n + 1, m.draft);
+        if f.asks(n + 1) { f.answer = Maybe::Yes(Msg::Draft(f.typed.clone())); }
+        if f.asks(n + 2) { f.answer = Maybe::Yes(Msg::Add); }
+        if m.items.len() == 0 {
+            let b = f.enter(s, 3, 1, 0);
+            if f.fresh { let n = f.base[b]; f.node(n, -1, 2); f.set_text(n, "Nothing to do"); }
+        } else {
+            f.leave_empty(s);
+        }
+        let l = f.list(s + 1);
+        for i in 0..m.items.len() {
+            f.row(l, i, m.items[i].id, s + 2);
+            row(f, s + 2, &m.items[i]);
+            f.keep(l, i, m.items[i].id, s + 2);
+        }
+    });
+}
+
+fn row(f: &mut Frame<Msg>, slot: i64, t: &Item) {
+    let b = f.enter(slot, 4, 11, 0);
+    let n = f.base[b];
+    if f.fresh { for k in 0..11 { f.node(n + k, if k == 0 { -1 } else { n }, 2); } f.set_text(n + 8, "Edit"); f.set_text(n + 10, "Remove"); }
+    f.set_style(n, if t.done { 2 } else { 1 });
+    f.set_style(n + 1, if t.done { 4 } else { 3 });
+    f.set_style(n + 5, if t.done { 6 } else { 5 });
+    f.set_text(n + 2, t.title);
+    f.set_text(n + 3, t.owner);
+    f.set_text(n + 4, cents(t.amount));
+    f.set_text(n + 6, if t.done { "Done" } else { "Open" });
+    if f.asks(n + 1) { f.answer = Maybe::Yes(Msg::Toggle(t.id)); }
+}
+
+fn add(m: &mut Model, title: String) { let n = m.items.len(); m.items.push(Item { id: n, title: title, owner: format("person {}", [int_to_str(n % 17)]), amount: n * 37, done: false }); }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Add => { let t = m.draft.clone(); m.draft = str_from(""); add(m, t); }
+        Msg::Draft(s) => { m.draft = s; }
+        Msg::Toggle(id) => { for i in 0..m.items.len() { if m.items[i].id == id { m.items[i].done = !m.items[i].done; } } }
+    }
+}
+
+/// The loop of an app: one event asks the view for its message, `update` takes that, and the view runs over the nodes again.
+fn event(f: &mut Frame<Msg>, m: &mut Model, at: i64, typed: str) {
+    f.asked = at;
+    f.typed = str_from(typed);
+    f.answer = Maybe::No;
+    view(f, 0, m);
+    f.asked = -1;
+    if let Maybe::Yes(msg) = f.answer { update(m, msg); }
+    f.dirty.clear();
+    view(f, 0, m);
+}
+
+fn main() {
+    let mut f: Frame<Msg> = frame();
+    let mut m = Model { items: Vec::new(), draft: str_from("") };
+    view(&mut f, 0, &m);
+    println("made", f.kind.len(), f.dirty.len());
+    event(&mut f, &mut m, 4, "Buy tea");
+    println("typed", m.draft, f.dirty.len());
+    event(&mut f, &mut m, 5, "");
+    println("added", m.items.len(), f.kind.len(), f.dirty.len());
+    let first = f.base[f.lists[0].block[0]];
+    event(&mut f, &mut m, first + 1, "");
+    println("done", m.items[0].done, f.text[first + 6], f.dirty.len());
+    if arg_count() < 2 { return; }
+    let sizes: [i64; 3] = [100, 1000, 3000];
+    for s in 0..3 {
+        let mut f: Frame<Msg> = frame();
+        let mut m = Model { items: Vec::new(), draft: str_from("") };
+        for i in 0..sizes[s] { add(&mut m, format("Task number {}", [int_to_str(i)])); }
+        view(&mut f, 0, &m);
+        let at = f.base[f.lists[0].block[sizes[s] / 2]] + 1;
+        let mut rounds = 0;
+        let t = monotonic_ms();
+        while monotonic_ms() - t < 300 { f.dirty.clear(); let i = rounds % sizes[s]; m.items[i].done = !m.items[i].done; view(&mut f, 0, &m); rounds += 1; }
+        let pass = (monotonic_ms() - t) as f64 * 1000.0 / rounds as f64;
+        let changed = f.dirty.len();
+        rounds = 0;
+        let t2 = monotonic_ms();
+        while monotonic_ms() - t2 < 300 { event(&mut f, &mut m, at, ""); rounds += 1; }
+        println(f.kind.len(), "nodes: one pass", float_to_str(pass, 1), "us, changed", changed, "; a whole click", float_to_str((monotonic_ms() - t2) as f64 * 1000.0 / rounds as f64, 1), "us");
+    }
+}

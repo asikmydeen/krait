@@ -1,0 +1,58 @@
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Task { id: i64, title: String, done: bool }
+struct Model { tasks: Vec<Task>, draft: String, next: i64 }
+
+enum Msg { Draft(String), Add, Toggle(i64) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Draft(text) => { m.draft = text; }
+        Msg::Add => {
+            m.tasks.push(Task { id: m.next, title: m.draft.clone(), done: false });
+            m.next += 1;
+            m.draft = str_from("");
+        }
+        Msg::Toggle(id) => {
+            for i in 0..m.tasks.len() {
+                if m.tasks[i].id == id { m.tasks[i].done = !m.tasks[i].done; }
+            }
+        }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(gap = 12, padding = 16) {
+            row(gap = 8) {
+                input(label = "New task", value = m.draft, on_input = Msg::Draft)
+                button(on_click = Msg::Add, disabled = m.draft == "") { text("Add") }
+            }
+            if m.tasks.is_empty() {
+                text("Nothing to do")
+            }
+            for t in m.tasks key t.id {
+                row(gap = 8) {
+                    checkbox(label = t.title, checked = t.done, on_change = Msg::Toggle(t.id))
+                    text(t.title)
+                }
+            }
+        }
+    }
+}
+
+fn main() {
+    let m = Model { tasks: Vec::new(), draft: str_from(""), next: 1 };
+    let mut w = std::ui::test::open(m, update, view);
+    print(w.show());
+    w.type_into("New task", "Buy tea");
+    println(w.changes());
+    w.click("Add");
+    w.type_into("New task", "Walk");
+    w.click("Add");
+    w.click("Buy tea");
+    println(w.changes(), w.model.tasks[0].done, w.has_text("Walk"));
+    print(w.show());
+}

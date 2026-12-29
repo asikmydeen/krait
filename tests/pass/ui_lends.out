@@ -1,0 +1,8 @@
+column
+  text "ab"
+  text "ab"
+  column
+    text "inner"
+    text "ab"
+input label="note" value="ab"
+text "ab"

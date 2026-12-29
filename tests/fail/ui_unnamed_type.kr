@@ -1,0 +1,6 @@
+// `Ui` without its `use`.
+mod std;
+
+fn view() -> Ui<i64> { ui { text("a") } }
+
+fn main() {}

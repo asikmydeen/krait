@@ -1,0 +1,53 @@
+// What `ui { }` cannot have in it, and where it cannot stand.
+mod std;
+use std::result::Maybe;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Item { id: i64, name: String }
+struct Model { items: Vec<Item>, n: i64 }
+enum Msg { Up, Name(String) }
+
+struct Kept { part: Ui<Msg> }
+
+fn card(title: str, note: Maybe<String>, inside: Ui<Msg>) -> Ui<Msg> { ui { text(title) inside } }
+fn plain(title: str) -> Ui<Msg> { ui { text(title) } }
+fn number() -> i64 { 3 }
+async fn later() -> Ui<Msg> { ui { text("a") } }
+
+fn half(m: &Model) -> Ui<Msg> {
+    if m.n > 3 { return ui { text("more") }; }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    let early = plain("a");
+    ui {
+        column(color = 3, class = "p-4") { text("a", "b") }
+        text()
+        text("a") { text("b") }
+        input(value = "x", on_input = Msg::Name)
+        checkbox(checked = true)
+        button(on_click = Msg::Up)
+        button(on_click = Msg::Up) { row { } }
+        number()
+        missing(3)
+        m
+        "text"
+        3 + 4
+        card(note = Maybe::Yes(str_from("n"))) { text("in") }
+        card("a", "b", "c", "d")
+        card("a", heading = "b") { }
+        plain("a") { text("b") }
+        plain("a", title = "b")
+        ui { text("c") }
+        for t in m.items key t.id {
+            let m = 3;
+            text(int_to_str(m))
+        }
+    }
+}
+
+fn outside() { let u = ui { text("a") }; }
+fn named() -> Ui<Msg> { text("a") }
+
+fn main() {}

@@ -1,0 +1,86 @@
+text "0"
+row
+  input label="name 0" value="i0"
+  button label="tag 0 0"
+  button label="tag 0 1"
+row
+  input label="name 1" value="i1"
+  button label="tag 1 0"
+  button label="tag 1 1"
+row
+  input label="name 2" value="i2"
+  button label="tag 2 0"
+  button label="tag 2 1"
+column gap=4
+  text "names"
+  text "i0"
+  text "i1"
+  text "i2"
+  text "three"
+text "a"
+text "b"
+text "a"
+checkbox label="odd"
+column
+  text "1"
+  column padding=1
+    text "2"
+    text "3"
+input label="all" value=""
+3 "one"
+4
+1 LOUD
+text "6"
+row
+  input label="name 0" value="i0"
+  button label="tag 0 0"
+  button label="tag 0 1"
+row gap=1
+  input label="name 1" value="\"one\""
+  text "0"
+  button label="tag 1 0"
+  button label="tag 1 1"
+  checkbox label="tagged"
+row
+  input label="name 2" value="i2"
+  button label="tag 2 0"
+  button label="tag 2 1"
+column gap=4
+  text "names"
+  text "i0"
+  text "\"one\""
+  text "i2"
+  text "three"
+text "a"
+text "b"
+text "a"
+checkbox label="odd" checked
+column
+  text "1"
+  column padding=1
+    text "2"
+    text "3"
+input label="all" value="LOUD"
+text "6" hidden
+column gap=4
+  text "seven"
+  text "7"
+  text "a note"
+column gap=4
+  text "names"
+  text "i0"
+  text "\"one\""
+  text "i2"
+  text "three"
+text "a"
+text "b"
+text "a"
+checkbox label="odd" checked
+column
+  text "1"
+  column padding=1
+    text "2"
+    text "3"
+input label="all" value="LOUD"
+true false 5
+nodes and lists made: 132 20

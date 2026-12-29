@@ -361,6 +361,29 @@ pub enum ExprKind {
     /// `e?`. The checker finds which enum it is about, then monomorphization
     /// turns it into a `Value` that matches on `e`, so later stages never see it.
     Try(Box<Expr>),
+    /// `ui { ... }`, and what is in it that is no statement elsewhere. `ui.rs` rewrites these
+    /// right after loading, so only the loader and the formatter know them.
+    Ui(Box<Ui>),
+}
+
+#[derive(Clone, Debug)]
+pub enum Ui {
+    /// The elements between `{` and `}`: of `ui`, or the last argument of the call that
+    /// `row(gap = 8) { ... }` is. Those without arguments, `row { ... }`, have the place of
+    /// their name instead of that of a `(`.
+    Nodes(Block),
+    /// `for name in over key k { ... }` between elements.
+    Rows(Rows),
+}
+
+#[derive(Clone, Debug)]
+pub struct Rows {
+    pub name: String,
+    pub over: Expr,
+    /// The other end of a range, and whether that is part of it.
+    pub end: Option<(Expr, bool)>,
+    pub key: Option<Expr>,
+    pub body: Block,
 }
 
 /// `async { ... }` calls this, with a closure and whether that uses variables of others.
@@ -416,6 +439,7 @@ impl Expr {
             | ExprKind::Bool(_)
             | ExprKind::Var(_)
             | ExprKind::Closure(_)
+            | ExprKind::Ui(_)
             | ExprKind::Value(_) => Vec::new(),
             ExprKind::Unary(_, x)
             | ExprKind::Cast(x, _)
@@ -446,6 +470,7 @@ impl Expr {
             | ExprKind::Bool(_)
             | ExprKind::Var(_)
             | ExprKind::Closure(_)
+            | ExprKind::Ui(_)
             | ExprKind::Value(_) => Vec::new(),
             ExprKind::Unary(_, x)
             | ExprKind::Cast(x, _)
@@ -620,6 +645,9 @@ pub struct ClosureExpr {
     pub ret: Type,
     pub body: Block,
     pub span: Span,
+    /// Of a `ui { }`: it is gone before anything can change, so it takes nothing away from
+    /// the code around it.
+    pub lends: bool,
 }
 
 impl Pattern {
@@ -853,6 +881,8 @@ pub struct Program {
     pub items: Vec<Item>,
     /// Whether it has anything of another language in it: most programs do not.
     pub foreign: bool,
+    /// Whether it has a `ui { }` in it.
+    pub ui: bool,
     pub guests: Vec<Guest>,
     /// Package graph index for each loaded source id, including modules resolved via KRAIT_PATH.
     pub file_packages: std::collections::BTreeMap<u32, usize>,
@@ -1016,7 +1046,7 @@ fn walk_expr(
             bound.pop();
         }
         ExprKind::Value(b) => walk_block(b, bound, out, fields),
-        ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) => {}
+        ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Ui(_) => {}
     }
 }
 

@@ -55,6 +55,9 @@ pub struct Checked {
     pub vec_reads: std::collections::HashSet<usize>,
     /// The receivers of method calls that leave them as they are.
     pub steady: HashSet<usize>,
+    /// The function that each method call runs, by address of the call. Through a `dyn Trait`
+    /// that is `Trait::method`.
+    pub methods: HashMap<usize, String>,
     /// Variables, by address of the expression, whose value goes elsewhere
     /// here: nothing reads them until they get a new one.
     pub moves: std::collections::HashSet<usize>,
@@ -264,6 +267,7 @@ struct FnCtx<'a> {
     asked: HashMap<usize, Type>,
     moves: std::collections::HashSet<usize>,
     steady: HashSet<usize>,
+    methods: HashMap<usize, String>,
     vec_reads: std::collections::HashSet<usize>,
     fn_name: String,
     registry: &'a crate::mono::TraitRegistry,
@@ -1274,6 +1278,7 @@ impl<'a> FnCtx<'a> {
         match &e.kind {
             ExprKind::Value(b) => self.value(e, b),
             ExprKind::Try(x) => self.try_expr(e, x),
+            ExprKind::Ui(_) => Type::Never,
             ExprKind::Big(n) => {
                 self.literal_at.insert(e.span, (*n).into());
                 Type::U64
@@ -1721,7 +1726,7 @@ impl<'a> FnCtx<'a> {
                 // Captures are by value: non-Copy captures move.
                 for name in crate::ast::free_vars(&cl.body, &cl.params) {
                     if let Some(v) = self.lookup(&name).cloned() {
-                        if !is_copy(&v.ty) {
+                        if !cl.lends && !is_copy(&v.ty) {
                             if self.active_borrow(&name).is_some() {
                                 self.err(e.span, format!("cannot move `{}` into a closure while it is borrowed", name));
                             }
@@ -2537,6 +2542,7 @@ impl<'a> FnCtx<'a> {
                     return Type::Never;
                 }
             };
+            self.methods.insert(e as *const Expr as usize, format!("{}::{}", trait_name, method));
             match sig.self_mut {
                 Some(true) => {
                     if root_name(base).is_none() {
@@ -2641,6 +2647,9 @@ impl<'a> FnCtx<'a> {
         // A `str` is an immutable borrowed view: it can only be used with
         // `&self` methods. A by-value `self` would try to own/free the view,
         // and `&mut self` would mutate a temporary instead of the source.
+        if !self.registry.draft {
+            self.methods.insert(e as *const Expr as usize, fn_name.clone());
+        }
         if bt == Type::Str {
             match sig.params.first() {
                 Some(Type::Ref(_, true)) => {
@@ -4389,6 +4398,7 @@ pub fn check(
         proved_bounds: std::collections::HashSet::new(),
         vec_reads: std::collections::HashSet::new(),
         steady: HashSet::new(),
+        methods: HashMap::new(),
         moves: std::collections::HashSet::new(),
         proved_arith: std::collections::HashSet::new(),
         analysis: HashMap::new(),
@@ -4485,6 +4495,7 @@ pub fn check(
                 moves: std::collections::HashSet::new(),
                 vec_reads: std::collections::HashSet::new(),
                 steady: HashSet::new(),
+                methods: HashMap::new(),
                 fn_name: f.name.clone(),
                 view_site: 0,
                 registry,
@@ -4587,6 +4598,7 @@ pub fn check(
             let ops = ctx.ops;
             let vec_reads = ctx.vec_reads;
             let steady = ctx.steady;
+            let methods = ctx.methods;
             let moves = ctx.moves;
             let vacant = ctx.vacant;
             closures.extend(ctx.closures);
@@ -4714,6 +4726,7 @@ pub fn check(
             checked.analysis.insert(f.name.clone(), std::sync::Arc::new((locals, guesses)));
             checked.vec_reads.extend(vec_reads);
             checked.steady.extend(steady);
+            checked.methods.extend(methods);
             checked.moves.extend(moves);
             checked.vacant.extend(vacant);
             checked.thread_reads.extend(thread_reads);
@@ -4943,6 +4956,7 @@ pub fn expr_source(e: &Expr) -> String {
         ExprKind::Cast(inner, ty) => format!("{} as {}", grouped(inner), ty),
         ExprKind::Check(inner, _) => expr_source(inner),
         ExprKind::Try(inner) => format!("{}?", expr_source(inner)),
+        ExprKind::Ui(_) => "ui { ... }".to_string(),
         ExprKind::Value(b) => match b.stmts.as_slice() {
             [Stmt { kind: StmtKind::If { cond, .. }, .. }] => format!("if {} {{ ... }}", expr_source(cond)),
             [Stmt { kind: StmtKind::Match { scrutinee, .. }, .. }] => format!("match {} {{ ... }}", expr_source(scrutinee)),

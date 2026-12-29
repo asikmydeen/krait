@@ -1,0 +1,10 @@
+mod std;
+use std::ui::Ui;
+
+enum Msg { Up }
+
+fn view() -> Ui<Msg> {
+    ui { column(on_key = Msg::Up) {} }
+}
+
+fn main() {}

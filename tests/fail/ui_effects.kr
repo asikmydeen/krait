@@ -1,0 +1,52 @@
+// A function with a `ui { }` only shows the model. How often it runs is up to the window.
+mod std;
+use std::result::Maybe;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { names: Vec<String>, n: i64 }
+enum Msg { Up }
+
+trait Source { fn next(&self) -> i64; }
+struct Dice {}
+impl Source for Dice { fn next(&self) -> i64 { rand_i64(0, 6) } }
+struct Fixed { n: i64 }
+impl Source for Fixed { fn next(&self) -> i64 { self.n } }
+
+extern fn abs(x: i32) -> i32;
+
+struct Log { path: String }
+impl Log {
+    fn write(&self, s: str) { file_append(self.path, s); }
+    fn name(&self) -> String { self.path.clone() }
+}
+
+fn logged(n: i64) -> i64 { deeper(n) }
+fn deeper(n: i64) -> i64 { println(n); n }
+fn harmless(n: i64) -> i64 { let mut v: Vec<i64> = Vec::new(); v.push(n); v.push(2); v.sort(); v.pop() }
+fn from(s: &dyn Source) -> i64 { s.next() }
+
+fn view(m: &Model) -> Ui<Msg> {
+    let log = Log { path: str_from("x") };
+    log.write("shown");
+    ui {
+        text(int_to_str(clock_ms()))
+        text(int_to_str(logged(m.n)))
+        text(int_to_str(harmless(m.n)))
+        text(log.name())
+        text(int_to_str(from(&Dice {})))
+        text(int_to_str(abs(3) as i64))
+        text(m.names.join(", "))
+        for i in 0..2 { text(file_read("a")) }
+        button(label = "a", on_click = { print("clicked"); Msg::Up })
+    }
+}
+
+fn update(m: &mut Model, msg: Msg) { println("this is the place for it"); }
+
+fn main() {
+    let w = std::ui::test::open(Model { names: Vec::new(), n: 1 }, update, |m: &Model| -> Ui<Msg> {
+        print("a");
+        ui { text("a") }
+    });
+}

@@ -1,0 +1,10 @@
+mod std;
+use std::ui::Ui;
+
+fn view() -> Ui<i64> {
+    ui {
+        while true { text("a") }
+    }
+}
+
+fn main() {}

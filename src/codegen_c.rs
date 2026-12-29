@@ -2634,7 +2634,7 @@ fn compute_impure(program: &Program) -> HashSet<String> {
 /// Builtins without observable effects. Anything not listed here and not a
 /// known Krait function is treated as an effect, so a new builtin is safe by
 /// default (it just blocks parallelization and memoization until listed).
-fn is_pure_builtin(name: &str) -> bool {
+pub fn is_pure_builtin(name: &str) -> bool {
     matches!(
         name,
         "len"
@@ -2900,7 +2900,7 @@ impl<'a> CGen<'a> {
 
     fn type_of(&self, e: &Expr) -> Type {
         match &e.kind {
-            ExprKind::GenericCall(..) | ExprKind::GenericMethod(..) | ExprKind::Try(_) => Type::Never,
+            ExprKind::GenericCall(..) | ExprKind::GenericMethod(..) | ExprKind::Try(_) | ExprKind::Ui(_) => Type::Never,
             ExprKind::Big(_) => Type::U64,
             ExprKind::Int(_) => Type::IntLit,
             ExprKind::Float(_) => Type::F64,
@@ -4675,6 +4675,7 @@ impl<'a> CGen<'a> {
             ExprKind::Binary(op, l, r) => self.binary(*op, l, r, e.span, e as *const Expr as usize)?,
             ExprKind::Call(name, args) => self.call(e, name, args, e.span)?,
             ExprKind::Try(_) => return Err("internal: `?` was not expanded".to_string()),
+            ExprKind::Ui(_) => return Err("internal: `ui { }` was not rewritten".to_string()),
             ExprKind::GenericCall(name, _, _) | ExprKind::GenericMethod(_, name, _, _) => {
                 return Err(format!("generic call `{}` reached codegen unexpanded (line {})", name, e.span.line))
             }

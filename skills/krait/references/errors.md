@@ -135,6 +135,33 @@ fn main() {
 }
 ```
 
+## E_UI
+
+`ui { }` has something in it that cannot be there, or stands where it cannot. Or the function around it does
+more than compute, such as printing or reading the clock: do that in `update`, and keep the result in the model.
+
+```krait error E_UI
+mod std;
+use std::ui::Ui;
+
+fn view() -> Ui<i64> {
+    ui { input(value = "") }
+}
+
+fn main() {}
+```
+
+```krait
+mod std;
+use std::ui::Ui;
+
+fn view() -> Ui<i64> {
+    ui { input(label = "Name", value = "") }
+}
+
+fn main() {}
+```
+
 ## E_THREAD
 
 A thread that borrows must be joined in the same block, and what it is given must

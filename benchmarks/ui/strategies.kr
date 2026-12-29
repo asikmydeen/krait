@@ -1,0 +1,172 @@
+// Ways to bring the elements of a window up to date, written by hand: see docs/UI_DESIGN.md.
+// A row has 11 elements, and 7 of their properties depend on the model.
+//
+//   krait build benchmarks/ui/strategies.kr -o /tmp/strategies && /tmp/strategies
+mod std;
+use std::vec::Vec;
+use std::map::Map;
+
+struct Item { id: i64, title: String, owner: String, amount: i64, done: bool }
+struct Model { items: Vec<Item>, draft: String }
+
+// ---- The retained nodes: a column for each property.
+struct Nodes { style: Vec<i64>, text: Vec<String>, dirty: Vec<i64>, evals: i64 }
+const ROW: i64 = 11;
+fn set_style(n: &mut Nodes, at: i64, s: i64) { if n.style[at] != s { n.style[at] = s; n.dirty.push(at); } }
+fn set_text(n: &mut Nodes, at: i64, s: String) { if n.text[at] != s { n.text[at] = s; n.dirty.push(at); } }
+fn amount(x: i64) -> String { format("{}.{}", [int_to_str(x / 100), int_to_str(x % 100)]) }
+
+// ---- One function for each field that a row reads.
+fn row_done(n: &mut Nodes, b: i64, done: bool) {
+    set_style(n, b, if done { 2 } else { 1 });
+    set_style(n, b + 1, if done { 4 } else { 3 });
+    set_style(n, b + 5, if done { 6 } else { 5 });
+    set_text(n, b + 6, str_from(if done { "Done" } else { "Open" }));
+    n.evals += 4;
+}
+
+fn row_all(n: &mut Nodes, b: i64, t: &Item) {
+    row_done(n, b, t.done);
+    set_text(n, b + 2, t.title.clone());
+    set_text(n, b + 3, t.owner.clone());
+    set_text(n, b + 4, amount(t.amount));
+    n.evals += 3;
+}
+
+fn mount(n: &mut Nodes, free: &mut Vec<i64>, t: &Item) -> i64 {
+    let b = if free.len() > 0 {
+        free.pop()
+    } else {
+        let at = n.style.len();
+        for k in 0..ROW { n.style.push(0); n.text.push(str_from("")); }
+        n.text[at + 8] = str_from("Edit");
+        n.text[at + 10] = str_from("Remove");
+        at
+    };
+    row_all(n, b, t);
+    b
+}
+
+// ---- The list: which nodes the row at each place has, and its key.
+struct List { base: Vec<i64>, key: Vec<i64>, free: Vec<i64> }
+
+fn relist(n: &mut Nodes, l: &mut List, m: &Model) {
+    // Equal ends stay. What is between them goes by key.
+    let count = m.items.len();
+    let had = l.key.len();
+    let mut a = 0;
+    while a < count && a < had && l.key[a] == m.items[a].id { a += 1; }
+    let mut z = 0;
+    while z < count - a && z < had - a && l.key[had - 1 - z] == m.items[count - 1 - z].id { z += 1; }
+    if a == had && a == count { return; }
+    let mut base: Vec<i64> = std::vec::new(count, 0);
+    let mut key: Vec<i64> = std::vec::new(count, 0);
+    for i in 0..a { base.push(l.base[i]); key.push(l.key[i]); }
+    let mut old: Map<i64, i64> = Map::new();
+    for i in a..had - z { old.insert(l.key[i], l.base[i]); }
+    for i in a..count - z {
+        let id = m.items[i].id;
+        let b = old.get_or(id, -1);
+        if b >= 0 { base.push(b); old.insert(id, -1); } else { let fresh = mount(n, &mut l.free, &m.items[i]); base.push(fresh); }
+        key.push(id);
+    }
+    for i in 0..old.len() { if old.value_at(i) >= 0 { l.free.push(old.value_at(i)); } }
+    for i in 0..z { base.push(l.base[had - z + i]); key.push(l.key[had - z + i]); }
+    l.base = base;
+    l.key = key;
+}
+
+// ---- Comparing: every property is computed again.
+fn compare(n: &mut Nodes, l: &mut List, m: &Model) {
+    set_text(n, 0, m.draft.clone());
+    relist(n, l, m);
+    for i in 0..m.items.len() { row_all(n, l.base[i], &m.items[i]); }
+}
+
+// ---- Rebuilding: a tree of values, then a comparison with the nodes.
+enum Ui { El(i64, Vec<Ui>), Text(i64, String) }
+
+fn view(m: &Model) -> Ui {
+    let mut rows: Vec<Ui> = Vec::new();
+    for i in 0..m.items.len() {
+        let done = m.items[i].done;
+        let mut k: Vec<Ui> = Vec::new();
+        k.push(Ui::El(if done { 4 } else { 3 }, Vec::new()));
+        k.push(Ui::Text(0, m.items[i].title.clone()));
+        k.push(Ui::Text(0, m.items[i].owner.clone()));
+        k.push(Ui::Text(0, amount(m.items[i].amount)));
+        let mut b: Vec<Ui> = Vec::new();
+        b.push(Ui::Text(0, str_from(if done { "Done" } else { "Open" })));
+        k.push(Ui::El(if done { 6 } else { 5 }, b));
+        let mut e: Vec<Ui> = Vec::new();
+        e.push(Ui::Text(0, str_from("Edit")));
+        k.push(Ui::El(0, e));
+        let mut r: Vec<Ui> = Vec::new();
+        r.push(Ui::Text(0, str_from("Remove")));
+        k.push(Ui::El(0, r));
+        rows.push(Ui::El(if done { 2 } else { 1 }, k));
+    }
+    Ui::El(0, rows)
+}
+
+fn diff(n: &mut Nodes, at: &mut i64, u: &Ui) {
+    let here = at;
+    match u {
+        Ui::Text(s, t) => { if n.text[here] != t { n.text[here] = t; n.dirty.push(here); } at += 1; }
+        Ui::El(s, kids) => { set_style(n, here, s); at += 1; for i in 0..kids.len() { diff(n, at, &kids[i]); } }
+    }
+}
+
+fn item(i: i64) -> Item { Item { id: i, title: format("Task number {}", [int_to_str(i)]), owner: format("person {}", [int_to_str(i % 17)]), amount: i * 37, done: i % 3 == 0 } }
+fn fresh(rows: i64) -> Model { let mut m = Model { items: Vec::new(), draft: str_from("") }; for i in 0..rows { m.items.push(item(i)); } m }
+
+struct World { m: Model, n: Nodes, l: List }
+
+fn world(rows: i64) -> World {
+    let mut w = World { m: fresh(rows), n: Nodes { style: Vec::new(), text: Vec::new(), dirty: Vec::new(), evals: 0 }, l: List { base: Vec::new(), key: Vec::new(), free: Vec::new() } };
+    w.n.style.push(0);
+    w.n.text.push(str_from(""));
+    relist(&mut w.n, &mut w.l, &w.m);
+    w.n.dirty.clear();
+    w.n.evals = 0;
+    w
+}
+
+/// Microseconds for one round of `work`, and what it touched.
+fn time(name: str, w: &mut World, work: fn(&mut World, i64)) {
+    let mut rounds = 1;
+    loop {
+        w.n.dirty.clear();
+        w.n.evals = 0;
+        let t = monotonic_ms();
+        for r in 0..rounds { w.n.dirty.clear(); work(w, r); }
+        let ms = monotonic_ms() - t;
+        if ms >= 200 || rounds > 100000000 { println("  ", name, float_to_str(ms as f64 * 1000.0 / rounds as f64, 3), "us,", w.n.evals / rounds, "computed,", w.n.dirty.len(), "changed"); return; }
+        rounds *= 2;
+    }
+}
+
+fn toggle(w: &mut World, r: i64) -> i64 { let i = (r * 7919) % w.m.items.len(); w.m.items[i].done = !w.m.items[i].done; i }
+
+fn flip(m: &mut Model) { let n = m.items.len(); let mut out: Vec<Item> = std::vec::new(n, item(0)); for i in 0..n { out.push(m.items[n - 1 - i].clone()); } m.items = out; }
+
+fn main() {
+    let sizes: [i64; 3] = [100, 1000, 3000];
+    for s in 0..3 {
+        let rows = sizes[s];
+        println(rows, "rows,", rows * ROW, "elements");
+        let mut w = world(rows);
+        time("toggle, exact      ", &mut w, |w: &mut World, r: i64| { let i = toggle(w, r); row_done(&mut w.n, w.l.base[i], w.m.items[i].done); });
+        time("toggle, compare    ", &mut w, |w: &mut World, r: i64| { toggle(w, r); compare(&mut w.n, &mut w.l, &w.m); });
+        let mut f = world(rows);
+        let mut z = 0;
+        diff(&mut f.n, &mut z, &view(&f.m));
+        time("toggle, rebuild    ", &mut f, |w: &mut World, r: i64| { toggle(w, r); let mut at = 0; diff(&mut w.n, &mut at, &view(&w.m)); });
+        time("type, exact        ", &mut w, |w: &mut World, r: i64| { if r % 40 == 0 { w.m.draft = str_from(""); } str_push(w.m.draft, "x"); set_text(&mut w.n, 0, w.m.draft.clone()); });
+        time("remove+add, exact  ", &mut w, |w: &mut World, r: i64| { let at = w.m.items.len() / 2; let x = w.m.items.remove(at); relist(&mut w.n, &mut w.l, &w.m); w.m.items.push(x); relist(&mut w.n, &mut w.l, &w.m); });
+        time("reverse all        ", &mut w, |w: &mut World, r: i64| { flip(&mut w.m); relist(&mut w.n, &mut w.l, &w.m); });
+        time("replace every row  ", &mut w, |w: &mut World, r: i64| { let n = w.m.items.len(); for i in 0..n { w.m.items[i].id += n; } relist(&mut w.n, &mut w.l, &w.m); });
+        time("sort the titles    ", &mut w, |w: &mut World, r: i64| { let n = w.m.items.len(); let mut v: Vec<String> = std::vec::new(n, str_from("")); for i in 0..n { v.push(w.m.items[i].title.clone()); } v.sort(); w.n.evals += v.len(); });
+        time("mount from nothing ", &mut w, |w: &mut World, r: i64| { let n = w.m.items.len(); let x = world(n); w.n.evals += x.l.base.len(); });
+    }
+}

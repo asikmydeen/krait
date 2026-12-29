@@ -318,6 +318,15 @@ fn erase_places(e: &mut Expr) {
     match &mut e.kind {
         ExprKind::Closure(c) => { c.span = Span::default(); erase_block(&mut c.body); }
         ExprKind::Value(b) => erase_block(b),
+        ExprKind::Ui(ui) => match &mut **ui {
+            Ui::Nodes(b) => erase_block(b),
+            Ui::Rows(r) => {
+                erase_places(&mut r.over);
+                r.end.iter_mut().for_each(|(e, _)| erase_places(e));
+                r.key.iter_mut().for_each(erase_places);
+                erase_block(&mut r.body);
+            }
+        },
         _ => for child in e.children_mut() { erase_places(child); },
     }
 }

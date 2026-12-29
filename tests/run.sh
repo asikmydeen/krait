@@ -544,7 +544,7 @@ fi
 # Lines, blank lines and comments are the author's: code that is in order stays as it is.
 total=$((total + 1))
 bad=""
-for f in tests/fmt/layout.kr tests/fmt/languages.kr std/*.kr examples/*.kr examples/*/*.kr benchmarks/real/*.kr benchmarks/web/*.kr; do
+for f in tests/fmt/layout.kr tests/fmt/languages.kr std/*.kr std/*/*.kr examples/*.kr examples/*/*.kr benchmarks/real/*.kr benchmarks/web/*.kr; do
     "$BIN" fmt "$f" | cmp -s - "$f" || bad="$bad $f"
 done
 if [ -n "$bad" ]; then
@@ -1023,6 +1023,16 @@ if command -v cc >/dev/null 2>&1; then
     total=$((total + 1))
     if ! out=$(python3 tests/state_fuzz.py --runs 60 2>&1); then
         echo "FAIL (state fuzz)"
+        printf '%s\n' "$out" | head -40
+        fail=$((fail + 1))
+    fi
+fi
+
+# Random windows and events, against what the script works out.
+if command -v cc >/dev/null 2>&1; then
+    total=$((total + 1))
+    if ! out=$(python3 tests/ui_fuzz.py --runs 40 2>&1); then
+        echo "FAIL (ui fuzz)"
         printf '%s\n' "$out" | head -40
         fail=$((fail + 1))
     fi

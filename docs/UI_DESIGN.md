@@ -1,0 +1,581 @@
+# Design: user interfaces in Krait, steps 1 and 2
+
+Status: a design from December 2026. Part 1.1 of the [order of work](#order-of-work) is in the compiler:
+[SPEC](SPEC.md#elements-of-a-window) and [STDLIB](STDLIB.md#stdui) say what works. The programs in
+[benchmarks/ui](../benchmarks/ui) are what the design was measured with.
+
+A program describes its window with `ui { }`, in the same file and language as the rest. The compiler
+turns that into ordinary Krait code. There is no web view, no JavaScript and no engine for CSS in the
+finished program.
+
+| Step | What | Here |
+|---|---|---|
+| 1 | The language, styles and layout, without a window | yes |
+| 2 | Updates that touch only what changed, and the benchmarks for them | yes |
+| 3 | macOS: Metal, text, keyboard and input methods, accessibility | only what steps 1 and 2 must leave room for |
+| 4 | Widgets, animation, Tailwind in full | no |
+| 5 | Linux: Vulkan, Wayland | no |
+| 6 | Menus, dialogs, `krait bundle` | no |
+
+After step 2 a program can be tested completely: a test opens it without a screen, clicks, types, and
+looks at the elements and their places. Nobody can see it before step 3.
+
+## What was measured first
+
+The plan was that the compiler finds out which state each part of a window reads, and which state a
+message changes, so that only those parts run again. Three ways were written by hand, for a table where
+a click changes 4 properties of one row. A row has 11 elements.
+
+| Microseconds to bring the elements up to date | 1,100 elements | 11,000 | 33,000 |
+|---|---|---|---|
+| exact: only the 4 properties run | 0.006 | 0.010 | 0.010 |
+| compare: every property runs, and is compared with what is there | 2.8 | 29 | 85 |
+| rebuild: a new tree of values, compared with the old one | 17 | 185 | 555 |
+
+Medians of three runs on an Apple M5 Pro with macOS 27.3:
+`krait build benchmarks/ui/strategies.kr -o /tmp/s && /tmp/s`. Layout and drawing are not in there, all
+data was in the caches, and the properties are cheap to compute.
+
+- **Comparing is fast enough.** It takes 1 % of a frame at 120 Hz for 33,000 elements. Being exact
+  would save 85 µs and needs an analysis in which a mistake shows an old value on the screen.
+- **What counts is to know what changed.** Comparing finds the same 4 properties. Layout, text and
+  drawing then only have those to do, and they are what is expensive: `CTLine` needed about 5 µs for each short line.
+- **Derived values are the exception.** Sorting 3,000 titles takes 165 µs, more than comparing
+  everything. Those are worth an analysis.
+
+So the design compares by default, and leaves out only derived values that cannot have changed.
+This replaces the plan to skip single properties.
+
+## A program
+
+```krait
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Task { id: i64, title: String, done: bool }
+struct Model { tasks: Vec<Task>, draft: String, next: i64 }
+
+enum Msg { Draft(String), Add, Toggle(i64) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Draft(text) => { m.draft = text; }
+        Msg::Add => {
+            m.tasks.push(Task { id: m.next, title: m.draft.clone(), done: false });
+            m.next += 1;
+            m.draft = str_from("");
+        }
+        Msg::Toggle(id) => {
+            for i in 0..m.tasks.len() {
+                if m.tasks[i].id == id { m.tasks[i].done = !m.tasks[i].done; }
+            }
+        }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(class = "gap-3 p-4") {
+            row(gap = 8) {
+                input(label = "New task", value = m.draft, on_input = Msg::Draft)
+                button(on_click = Msg::Add, disabled = m.draft == "") { text("Add") }
+            }
+            if m.tasks.is_empty() {
+                text("Nothing to do", class = "text-slate-400")
+            }
+            for t in m.tasks key t.id {
+                row(gap = 8) {
+                    checkbox(label = t.title, checked = t.done, on_change = Msg::Toggle(t.id))
+                    text(t.title, class = if t.done { "line-through opacity-50" } else { "" })
+                }
+            }
+        }
+    }
+}
+
+fn main() {
+    let m = Model { tasks: Vec::new(), draft: str_from(""), next: 1 };
+    std::ui::run("Tasks", m, update, view);
+}
+```
+
+- **The model** is any value. It is the only state of the program.
+- **`view`** gives what the window shows for a model. It changes nothing.
+- **A message** says what happened. `update` is the only place that changes the model.
+- What the user does with the window itself belongs to the window: hover, focus, the caret, selected text and how
+  far something is scrolled. It is no message, and `view` does not run for it.
+
+## Syntax
+
+```
+ui       := "ui" "{" node* "}"
+node     := element | "if" .. | "match" .. | "for" .. | "let" .. ";" | expression
+element  := name args? block?
+args     := "(" value ("," value)* ("," property "=" value)* ")"
+for      := "for" name "in" (place | range) ("key" expression)? block
+```
+
+- `ui` and `key` are special only in these places. `ui {` is a syntax error today, except in the
+  header of an `if`, `while`, `for` or `match`, where `ui` stays a variable.
+- Properties are `name = value`, which is how Krait already writes named arguments. Those without a name
+  come first.
+- Blocks of `if`, `match`, `for` and elements hold nodes. Elements have no `;` between them.
+- `ui { }` is the value of a function or closure that returns a `Ui<M>`, or of a `return` in one. Krait code can
+  stand before it.
+- An expression as a node has the type `Ui<M>`: a parameter, or a call of a component.
+- `for` needs a `Vec`, an array or a range. In its block, `t` is another way to write `m.tasks[i]`: it is
+  not moved, and a function gets it as `&t`. A `Vec` that a function returns is kept in a hidden variable first.
+- `key` says which row is which when their order changes. Without it a row is its place. A key is what
+  `hash` takes, and rows are told apart by that number. If two texts ever had the same one, a row would
+  get the caret or the scroll position of the other, never its content.
+
+### Components
+
+A component is a function that returns a `Ui<M>`. Its last parameter of that type takes the block.
+
+```krait
+fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
+    ui {
+        column(class = "rounded-xl p-4 gap-2") {
+            text(title, class = "font-semibold")
+            inside
+            if let Maybe::Yes(f) = footer { text(f) }
+        }
+    }
+}
+```
+
+`card("Today") { text("Tea") }` is a call of it. In `ui { }`, and only there:
+
+- a parameter of type `Maybe<T>` can be left out, which is `Maybe::No`. What is given is a `Maybe<T>`, as everywhere:
+  `ui.rs` does not know types, so it cannot tell a `T` from one;
+- parameters can be given by name, `card(title = "Today")`. They are evaluated in the order of the parameters.
+
+`Ui<M>` is not a value to keep. It can be a result and a parameter, but not a field, an element of a
+`Vec` or a variable: `E_UI`. Functions that take one cannot be `async`, exported or `extern`.
+
+### Elements of steps 1 and 2
+
+| Element | Without a name | Properties of its own |
+|---|---|---|
+| `column`, `row` | | `wrap` |
+| `grid` | | `columns`, `rows` |
+| `stack` | | children lie on top of each other |
+| `text` | the text | `max_lines` |
+| `button` | | `disabled`, `on_click` |
+| `input` | | `label`, `value`, `placeholder`, `disabled`, `on_input`, `on_submit` |
+| `checkbox` | | `label`, `checked`, `disabled`, `on_change` |
+| `scroll` | | `horizontal` |
+| `list` | | `row_height`; its block is one `for`, of which only the visible rows exist |
+
+A name that the program does not have is looked for in `std::ui`. All elements take `class`, `style`,
+`label`, `hidden`, `on_key`, and [properties of style](#styles).
+
+`input` and `checkbox` need a `label`, and a `button` needs a text in it or a `label`. A program without
+them does not compile (`E_UI`). Screen readers say this name, and tests find elements by it.
+
+### Events
+
+| Written | Message |
+|---|---|
+| `on_click = Msg::Add` | this value, computed when the event happens |
+| `on_input = Msg::Draft` | a variant with one payload gets the text |
+| `on_input = \|s: String\| -> Msg { Msg::Rename(t.id, s) }` | what the closure gives |
+| `on_key = \|k: Key\| -> Maybe<Msg> { .. }` | with `Maybe::No` the key goes on to the element around it |
+
+An event goes to the innermost element that takes it, and to no other. An event of an element that is
+gone in the meantime is dropped.
+
+`input` shows `value`. When `update` stores something else than what was typed, the input shows that.
+
+### What `view` may do
+
+`view` and all it calls must have no effects: no files, printing, clock, random numbers, waiting or
+foreign code. Otherwise it is an error, `E_UI`, that names the call. `src/effects.rs` checks it. The analysis for
+`--memoize` (`compute_impure`) goes by the names of methods, which is too coarse for an error, so the checker now
+records which function each method call runs. What a function in a field of the model does is not known, and not checked.
+
+How often `view` runs is not specified. A run-time error in it stops the program like any other.
+
+## What it becomes
+
+`src/ui.rs` rewrites `ui { }` in the stage of `sugar.rs`, before types are known. The checker, the
+prover, the interpreter and the C backend see ordinary functions. So both backends run the same code, and nothing
+rebuilds the tree after the last check.
+
+**A function that gives a `Ui<M>` takes a `&mut Frame<M>` and a slot instead.** This holds for types too:
+`fn(&Model) -> Ui<Msg>` becomes `fn(&mut Frame<Msg>, i64, &Model)`, so functions stay values. A parameter
+of type `Ui<M>` becomes a `fn(&mut Frame<M>, i64)`, which is only lent for the call and may use what is around it.
+
+```krait
+fn row(t: &Task) -> Ui<Msg> {
+    ui { row { checkbox(label = t.title, checked = t.done, on_change = Msg::Toggle(t.id)) text(t.title) } }
+}
+```
+
+becomes, with names that are easier to read:
+
+```krait
+fn row(f: &mut Frame<Msg>, slot: i64, t: &Task) {
+    let b = f.enter(slot, SITE_12, 3, 0);             // 3 nodes, no places that change
+    let n = f.base[b];
+    if f.fresh {                                      // once: what never changes
+        f.node(n, -1, ROW); f.node(n + 1, n, CHECKBOX); f.node(n + 2, n, TEXT);
+    }
+    f.set_label(n + 1, t.title);                      // each time: compares, and notes a change
+    f.set_checked(n + 1, t.done);
+    if f.asks(n + 1) { f.answer = Maybe::Yes(Msg::Toggle(t.id)); }
+    f.set_text(n + 2, t.title);
+}
+```
+
+- **One function makes and updates.** There is no second version of a view that could differ.
+- **Constant properties are set once.** Only what mentions a variable is compared.
+- **Messages are not stored.** When a button is clicked, `view` runs once more and is asked for the
+  message of that node. So a message can hold a text without a copy for each row in advance.
+- [benchmarks/ui/frame.kr](../benchmarks/ui/frame.kr) is a program in this form: components with children,
+  `if`, rows with keys and events. The checker accepts it, and both backends print the same. One run over 33,000
+  nodes takes 72 µs, and a click with its message, its `update` and the next run 146 µs.
+
+### Nodes and blocks
+
+- A **node** is a number. Its properties are in columns: one `Vec` for each kind.
+- A **block** is what one place in the program made: nodes that follow each other in number, and slots.
+  `ui { }`, a branch of an `if` or `match`, and each row are blocks.
+- A **slot** is a place in a block where something can change: a branch, a list or a component. It holds
+  a block, a list or nothing. A node without a size of its own stands there, and what is in the slot are its children.
+- When a slot holds a block from another place in the program, that one goes with its nodes, and a new one is made.
+  Blocks that are gone are kept for the next one from the same place.
+- What belongs to the window, such as the caret, is kept with the node. It goes when the block goes. `hidden = true`
+  hides an element and keeps it.
+
+### Rows
+
+A list knows the key and the block of each row. When `view` runs:
+
+1. Rows with the same key at the same place stay, from the front on.
+2. For what is left, a `Map` from the old keys finds the blocks. New keys get new blocks.
+3. Blocks that nobody took are gone.
+
+The program that was measured also kept equal rows at the end. `Frame` does not, since it gets the keys one by one.
+Part 2.1 decides whether that is worth a second pass.
+
+Adding and removing one row of 3,000 took 25 µs together, turning the order around 85 µs. When two rows have the
+same key, the first gets the old block and the other a new one. `std::ui::test` reports it.
+
+## Update rules
+
+1. Events, messages and runs of `view` are on one thread, one after the other.
+2. Before `view` is asked for a message, it has run for the present model.
+3. `update` runs to its end. What it does is visible to the next message.
+4. Many messages can be handled before the window is drawn. `view` runs once for all of them, unless an event
+   comes in between.
+5. Then, only as far as something was noted: styles, text, layout, places, drawing.
+6. When nothing was noted, nothing is drawn. Without events the program does not run at all.
+
+| What was noted | Style | Text | Layout | Drawing |
+|---|---|---|---|---|
+| color, shadow, opacity | that node | | | that node |
+| hover, focus, pressed | that node | when the style changes it | when the style changes it | that node |
+| text | | that text | its ancestors, as far as their size depends on it | that node, and what moved |
+| size, padding, gap | that node | when the width changes | the same | what moved |
+| rows, branches | new nodes | new texts | the list and its ancestors | what is new or moved |
+| scrolled | | | | what moved; `view` runs only if a `list` needs other rows |
+| size of the window | rows for that width | lines, not glyphs | what gets another size | what moved |
+
+### Derived values
+
+What is expensive to compute from the model has a function of its own:
+
+```krait
+struct Derived { shown: Vec<i64>, open: i64 }
+
+fn derive(m: &Model) -> Derived {
+    Derived { shown: matching(&m.tasks, m.search), open: count_open(&m.tasks) }
+}
+
+fn view(m: &Model, d: &Derived) -> Ui<Msg> { .. }
+
+std::ui::run_derived("Tasks", m, derive, update, view);
+```
+
+`derive` ends with a value of the struct. Each field is computed again only when a message may have changed what it
+reads. This is the one place where the compiler skips something, so its rules are strict.
+
+**Reads.** For each field of `Derived`: the fields of the model that its expression reads, the variables it
+uses, and the functions it calls. Only the first field after the model counts: `m.tasks[i].title` reads `tasks`.
+
+**Writes.** For each variant of the message: the fields of the model that its arm in `update` may change, with
+all functions that get a `&mut` of the model or a part of it.
+
+**In doubt a field counts as written:**
+
+- When `update` is not one `match` on the message, its writes count for all messages.
+- Copies of a `Vec` or a `Buffer` share their elements: after `m.a = v.clone()`, a write to `m.b[0]` can
+  change `m.a[0]`. So a write to an element counts for all fields that can lead to a `Buffer` with
+  elements of that type. The same holds for a write through a local variable. `share.rs` knows which types can.
+- When a `Buffer` or a closure leaves `update`, into a task, a thread or foreign code, fields that lead to such a `Buffer`
+  are computed each time from then on.
+- An `extern` function that gets a part of the model writes all of it. `update` or `derive` given as a closure
+  means that every field is computed each time.
+- `derive` obeys the rules for `view`: no effects.
+
+`krait ui f.kr` prints what it found, as `krait contracts` does for contracts:
+
+```
+Msg::Draft    changes draft
+Msg::Add      changes tasks, draft, next
+Msg::Toggle   changes tasks
+derived `shown`  reads tasks, search     skipped for Draft
+derived `open`   reads tasks             skipped for Draft
+```
+
+### Checking the updates
+
+With `KRAIT_UI_CHECK=1`, and always in tests, each update is checked: a second window is made from
+nothing for the same model, and all nodes, properties and places have to be equal. Derived values are computed
+again as well. A difference stops the program with an error that starts with `wrong ui:`. It is a bug in Krait,
+like `wrong proof:`.
+
+## Layout
+
+Layout is written in Krait, in `std/ui/layout.kr`. So the interpreter and native code agree without a
+second implementation, and the compiler checks its indexes.
+
+**Numbers are `i64` in 1/64 of a pixel.** WebKit and Chrome use 1/64 as well. Whole numbers give the
+same places on every machine. A window 1,000,000 pixels high is far from an overflow, and lists do not end at
+33 million pixels as in WebKit.
+
+Measured with [benchmarks/ui/layout.kr](../benchmarks/ui/layout.kr), rows and columns with gaps, padding and
+`grow`, in microseconds, the medians of three runs on the same machine:
+
+| Boxes | all of it | another width | one text is wider |
+|---|---|---|---|
+| 1,101 | 9.4 | 3.3 | 0.7 |
+| 11,001 | 164 | 65 | 10 |
+| 33,001 | 496 | 204 | 31 |
+
+This is less than flexbox needs: nothing shrinks or wraps, and there are no limits. It shows that Krait is fast enough
+for it, not what the finished layout will take.
+
+### Rules
+
+The rules are those of CSS for what is supported, so that a Tailwind class does what its documentation says:
+
+- **`row` and `column`**: CSS Flexible Box Layout Level 1, section 9, with `flex-direction` (without `-reverse`),
+  `wrap`, `grow`, `shrink`, `basis`, `min` and `max` sizes, `gap`, `align-items`, `align-self`, `justify-content`,
+  and margins of which each can be `auto`.
+- **`grid`**: tracks in pixels, percent, `fr`, `auto` and `minmax(0, 1fr)`; `repeat`; children fill it row by row, and
+  can span several tracks.
+- **`stack`**: every child has the room of the stack. `position: absolute` with `inset` works in every element.
+- **`scroll`**: its content has no limit in the direction of scrolling.
+- `width` includes padding and border (`border-box`). An element is a `column` unless it says something else.
+- Margins never collapse, and there is no block or inline layout, `float` or table.
+- **Rounding**: percent and shares are rounded down to 1/64. What is left over goes to the first tracks or children, one unit each.
+  Drawing rounds edges to whole pixels of the screen, so that neighbors touch.
+
+A node keeps the size it had for given limits. A change marks the node and its ancestors, up to one whose size does
+not depend on its content. Places are relative to the parent, so a subtree that moves is not visited.
+
+### Text
+
+Layout asks for a text with a style and a width, and gets its size and the position of its first baseline. Steps 1 and 2
+answer with a **test font**: each character is half as wide as the size of the font, those of East Asian scripts
+as wide as it, and combining marks have no width. Lines break at spaces, and in words that are too long. It gives the same places on
+every system.
+
+Step 3 puts the text of the system behind the same question. Its answers are kept by text, style and width, because
+that is where the time goes. Tests keep the test font.
+
+## Styles
+
+There are two ways, and both are gone when the program runs.
+
+**Properties**, with the names of CSS and `_` for `-`: `row(gap = 8, background = rgb(0x1e293b))`. Numbers are pixels.
+`percent(50)` and `rem(1.5)` are lengths too. Values can be computed.
+
+**Classes**, `class = "flex gap-3"`, from CSS files that `krait.toml` names:
+
+```toml
+[ui]
+styles = ["src/app.css"]
+```
+
+The value of `class` is a text in the program, or an `if` or `match` that gives such texts, because the compiler has to
+see it. A class that no file has is an error with the closest name.
+
+`style("p-4 rounded")` gives a value of the type `Style`, which a component can take as a parameter. An element takes
+`class` and `style` together. What `style` sets wins, then come single properties.
+
+### A style is a row in a table
+
+The compiler reads the CSS, takes for each `class` the rules that fit, resolves `var()` and `calc()`, and writes the result as constants.
+States such as `:hover` are bits. For each combination that can make a difference there is a row:
+
+```
+row = table[class][hover | focus | pressed | disabled | checked | dark | less motion | widths]
+```
+
+- When the pointer enters a button, the program looks up another row. No CSS is matched, no `view` runs.
+- Rows that are equal are stored once. An element may have at most 1,024 combinations; more is an error
+  that names the states.
+- The order of rules is that of the CSS: layers, then `!important`, then specificity, then the order in the file. The order of
+  classes in the text means nothing, as in a browser.
+- `color`, the font, `line-height`, `letter-spacing` and `text-align` are inherited. This happens when the program runs, once for each
+  pair of a parent's text style and an element's.
+
+### Which CSS
+
+| | Supported | Error |
+|---|---|---|
+| Selectors | `.name`, with the states `:hover`, `:focus`, `:focus-visible`, `:focus-within`, `:active`, `:disabled`, `:checked`, `:placeholder-shown`; `:is` and `:where` around these | descendants, siblings, `:nth-child`, `:has`, attributes, `::before` |
+| Conditions | `width` of the window, `prefers-color-scheme`, `prefers-reduced-motion`, `hover`; `@supports` is decided by the compiler | `@container`, others |
+| Structure | nesting, `@layer`, `@property`, custom properties on `:root` and in a class | `@import` of an address, `@font-face` |
+| Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` of constants, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex` |
+| Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative` and `absolute`, `inset`, `overflow` | `float`, `inline-*`, `table`, `sticky`, `fixed` |
+| Text | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration-line`, `text-overflow`, `white-space` (`normal`, `nowrap`, `pre-wrap`), `line-clamp` | `columns`, `writing-mode` |
+| Drawing | `background-color`, `linear-gradient`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor` | images, `filter`, `backdrop-filter`, `clip-path`, `mask` |
+| Later | | `transform`, `transition`, `animation`: step 4 |
+
+**What is not supported is an error where a program uses the class**, `E_UI_STYLE`, with the class, the property and the place in the CSS.
+Nothing is left out silently. Rules that no element uses are not looked at.
+
+Colors are stored in sRGB with 8 bits. A color outside of sRGB is moved into it by lowering its chroma. Wider colors
+wait for step 3.
+
+### Tailwind
+
+Tailwind stays a tool for whoever writes the program. It needs Node.js, the compiler does not, and neither do users.
+
+```toml
+[ui]
+tailwind = "src/app.css"      # with `@import "tailwindcss";`
+```
+
+`krait ui css` runs the project's `@tailwindcss/cli`. It finds the classes in `.kr` files as they are, and writes
+`src/app.tailwind.css`. That file is committed, so `krait check`, `build` and `run` need no Node.js and no network.
+A class that is in the program and not in the file is an error that names this command.
+
+Rules of the layer `base` with selectors for HTML elements are left out: the elements of Krait have their own start. All custom
+properties of `theme` count.
+
+These common classes do not work in steps 1 and 2: `space-x-*` and `space-y-*` (use `gap-*`), `group-*` and `peer-*`, `first:`, `last:`,
+`odd:`, `sticky`, `inline-flex`, `backdrop-blur`, `transition-*`, `animate-*`.
+
+## Tests
+
+```krait
+fn test_adds_a_task() {
+    let m = Model { tasks: Vec::new(), draft: str_from(""), next: 1 };
+    let mut w = std::ui::test::open(m, update, view);
+    w.type_into("New task", "Buy tea");
+    w.click("Add");
+    assert(w.has_text("Buy tea"), "the task is there");
+    assert(w.model.tasks.len() == 1, "and in the model");
+    println(w.show());
+}
+```
+
+`show` prints one line for each element: its kind, name, text, states and place. It is the same in both backends and on every
+system. With layout, `open` gets the size of the window too. `krait test` needs no window. `std::ui::run` in the interpreter stops with `E_RUNTIME_UNSUPPORTED`.
+
+## Changes in the compiler
+
+| Place | Change |
+|---|---|
+| `src/ast.rs`, `parser.rs` | `ExprKind::Ui`, which exists only up to `ui.rs` |
+| `src/loader.rs` | done: names in it; `ui` in `STD` and `ON_DEMAND`, so that other programs do not get slower |
+| `src/ui.rs` | done: the rewriting, labels, and errors in the words of the program, never with `Frame`. It runs before `prune` |
+| `src/ui/css.rs`, `style.rs` (new) | the parser for CSS and the tables, without dependencies |
+| `src/ui/derive.rs` (new) | reads and writes. It needs types, so it looks at the program after the last draft of the check. It fills in masks before `apply_rewrites` |
+| `src/effects.rs` (new) | `compute_impure` from `codegen_c.rs`, used by both |
+| `src/manifest.rs` | `[ui]` |
+| `src/fmt.rs`, `lsp.rs` | to print and to look into `ui { }` |
+| `src/flags.rs`, `main.rs` | `krait ui`, `krait ui css`, the codes `E_UI` and `E_UI_STYLE` |
+| `src/lock.rs` | the CSS files are inputs of a build |
+| `std/ui/` | `Frame` and `test` are done; layout |
+
+Nothing changes in `check.rs`, `proof.rs`, `logic.rs`, the interpreter or the C backend, but a line for an `ExprKind` that
+never gets there. If one of them needs more for `ui { }`, the rewriting is wrong.
+
+## Benchmarks
+
+`benchmarks/ui/bench.kr` is one program: a sidebar, a search field, and a table with 11 elements in each row. It has 1,000, 10,000
+and 33,000 elements, all of them real, and once 1,000,000 rows in a `list`. Each case is counted and timed.
+
+| Case | Counted | Time at 33,000 elements |
+|---|---|---|
+| nothing happens | 0 runs of `view`, 0 nodes | |
+| the pointer enters a row | 0 runs, 2 nodes restyled, 0 boxes | 0.01 ms |
+| one checkbox | 2 runs, 4 properties, 0 texts measured but one | 0.5 ms |
+| one character in the search field | the same, and `shown` once | 0.5 ms, without the search |
+| a row is added at the end, removed in the middle | 11 nodes made or gone | 0.5 ms |
+| all rows in another order | 0 nodes made, 0 texts measured | 1 ms |
+| another page instead of the table | all nodes made | 10 ms |
+| the window gets wider | 0 runs, 0 texts shaped | 5 ms |
+| `list` scrolled by one row | rows made: 1 | 0.1 ms |
+
+- **The counts are tests.** They are the same on every machine, so `tests/run.sh` checks them. They catch what
+  matters: work for everything after a change of one thing.
+- **The times are limits for an Apple M5 Pro**, the median of 15 runs, without shaping and drawing. They are checked by
+  hand with `benchmarks/ui/bench.py`, since CI has no machine of its own for this. They are three times and more what the
+  programs by hand took, because real elements have more properties.
+- Memory for each element is reported. The aim is below 500 bytes, without texts.
+- Step 3 adds the case that decides: 120 Hz without a missed frame.
+
+**When comparing is not enough.** If one run of `view` over 33,000 real elements takes more than 0.5 ms, the reads and writes of
+`derive.rs` are used for blocks as well: a component whose arguments cannot have changed does not run. If it takes less, that is not
+built, because each skip is something that can be wrong.
+
+## Correctness
+
+| Test | What it finds |
+|---|---|
+| `tests/pass/ui_*.kr`, in both backends and after `fmt` | the language, events, rows, errors |
+| `tests/ui_fuzz.py`: random views, models and events. The script works out each window by itself | wrong updates and events, also those that a new window has too |
+| the same with `derive`, copies of `Vec`s that share elements, and tasks | derived values that were wrongly skipped |
+| `KRAIT_WILD_GUESSES`, which then leaves out writes on purpose | that the two tests above would notice |
+| `tests/ui/css_compare.py`: random trees, with the test font, laid out by Krait and by a browser | layout: each edge within 1/64 of a pixel for each level of nesting |
+| `tests/fail/ui_*.kr` | each error in this design, with a message in words of the program |
+| `tests/sanitize_check.sh`, `tests/leak_check.sh`, `tests/fault_test.py` on a program with a window | nodes and blocks that are used after they are gone, or never go |
+
+## Order of work
+
+| | Part | Done when |
+|---|---|---|
+| 1.1 | `ui { }`, `Frame`, all elements but `grid`, `stack`, `scroll` and `list`, components, `test` | done: the program above without its classes is `tests/pass/ui_tasks.kr` |
+| 1.2 | `view` without effects, `on_key`, two rows with one key, random whole programs | done: `tests/ui_fuzz.py`, `tests/fail/ui_*` |
+| 1.3 | Layout | `css_compare.py` finds nothing in 10,000 trees |
+| 1.4 | Properties, CSS, tables of styles | the same with random classes; hover without a run of `view` |
+| 1.5 | `krait ui css`, editor, docs | a page with Tailwind has the places it has in a browser |
+| 2.1 | The benchmark and its counts, with comparing everywhere | a decision about blocks, from numbers |
+| 2.2 | `derive`, `krait ui`, the random tests | wrong masks made on purpose are found |
+| 2.3 | `list`, blocks used again, memory | all limits in the table hold |
+
+1.1 is complete from the parser to a test in both backends. Everything after it adds to that. One run of its `view`
+over 33,002 nodes, 3,000 rows as in the table at the top, takes 105 µs on the same machine.
+
+## Not in steps 1 and 2
+
+- Work that takes time, such as loading a file. `update` will get a third parameter that starts a task whose value is a
+  message. It belongs to the event loop of step 3.
+- Several windows, menus, dialogs, dragging, images, icons, text with several styles, right-to-left text.
+- State that belongs to a component, such as whether a menu is open. Until step 4 it is in the model.
+- Rows of different heights in a `list`.
+- Themes that a user chooses while the program runs, other than light and dark.
+- Windows, since `krait build` does not work there.
+
+## Decisions and their reasons
+
+| Decision | Instead of | Because |
+|---|---|---|
+| `ui { }` in `.kr` files | a language of its own, as Slint has | types, contracts, tests and the editor are there already |
+| Rewritten before types are known | code in both backends | both run the same code; the kernel does not change |
+| Compare every property | signals, or exact masks for each one | 85 µs for 33,000 elements, and nothing to get wrong |
+| Skip derived values only | a memo written by hand | they can cost more than all the rest, and the compiler can say when |
+| Messages when asked for | a closure for each element | Krait does not let a borrow stay in a closure that is stored, and rows need no memory for it |
+| `name = value` | `name: value` | named arguments are written like this already |
+| Layout in Krait with whole numbers | Yoga, Taffy or Clay | the interpreter needs it too, and places are the same everywhere |
+| Rules of CSS for layout | rules of our own | people and agents know them, and a browser can check them |
+| Unsupported CSS is an error | leaving it out | a page that looks wrong without a message costs hours |

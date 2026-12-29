@@ -166,7 +166,7 @@ fn definitions(t: &[Tok]) -> Vec<(String, usize, usize)> {
 }
 
 /// The effect of a C function; `None` when it has none.
-fn effect_of(name: &str) -> Option<&'static str> {
+pub fn effect_of(name: &str) -> Option<&'static str> {
     Some(match name {
         "printf" | "putchar" | "putc" | "fprintf" | "stdout" => "print",
         "getline" | "getc" | "stdin" => "input",

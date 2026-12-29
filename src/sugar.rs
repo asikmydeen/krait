@@ -158,7 +158,7 @@ impl Sugar<'_> {
 }
 
 /// A place that can be written twice without computing anything twice.
-fn gives_return(b: &mut Block) {
+pub fn gives_return(b: &mut Block) {
     let Some(last) = b.stmts.last_mut() else { return };
     match &mut last.kind {
         StmtKind::Give(e) => {

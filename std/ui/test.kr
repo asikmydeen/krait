@@ -1,0 +1,260 @@
+//! Windows without a screen, for tests: `open` one, click and type, and look at it.
+//!
+//!     let mut w = std::ui::test::open(model, update, view);
+//!     w.type_into("New task", "Buy tea");
+//!     w.click("Add");
+//!     assert(w.has_text("Buy tea"), "the task is there");
+//!
+//! Elements are found by what a screen reader says: their `label`, or the text in a button.
+//! After each event the elements are compared with those of a new window for the same model.
+//! A difference is a bug in Krait.
+
+use std::result::Maybe;
+use std::ui::Frame;
+use std::ui::Key;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Window<S, M> {
+    model: S,
+    frame: Frame<M>,
+    update: fn(&mut S, M),
+    view: fn(&S) -> Ui<M>,
+    /// Whether two rows of one `for` can have the same key, which is an error else.
+    allow_equal_keys: bool,
+}
+
+fn open<S, M>(model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) -> Window<S, M> {
+    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), update: update, view: view, allow_equal_keys: false };
+    w.refresh();
+    w
+}
+
+impl<S, M> Window<S, M> {
+    /// Clicks the button or checkbox with this name. There has to be one.
+    fn click(&mut self, name: str) {
+        let all = self.named(name, true);
+        assert(all.len() == 1, format("{} buttons and checkboxes are called `{}`; there are: {}", [int_to_str(all.len()), str_from(name), self.names(true)]));
+        self.click_node(all[0], name);
+    }
+
+    /// Clicks the one at place `i` of those with this name, for rows that all have one.
+    fn click_nth(&mut self, name: str, i: i64) {
+        let all = self.named(name, true);
+        assert(i >= 0 && i < all.len(), format("{} buttons and checkboxes are called `{}`, so none is at {}", [int_to_str(all.len()), str_from(name), int_to_str(i)]));
+        self.click_node(all[i], name);
+    }
+
+    fn click_node(&mut self, n: i64, name: str) {
+        self.enabled(n, name);
+        if self.frame.kind[n] == std::ui::CHECKBOX {
+            self.send(n, std::ui::CHANGE, "", !self.frame.is_checked[n]);
+        } else {
+            self.send(n, std::ui::CLICK, "", false);
+        }
+    }
+
+    /// Puts `text` in place of what is in the input with this name.
+    fn type_into(&mut self, name: str, text: str) {
+        self.send(self.input(name), std::ui::INPUT_TEXT, text, false);
+    }
+
+    /// Presses Enter in the input with this name.
+    fn submit(&mut self, name: str) {
+        self.send(self.input(name), std::ui::SUBMIT, "", false);
+    }
+
+    /// Presses a key while the button, checkbox or input with this name has the focus, or,
+    /// for `""`, while none has it. It goes to the innermost `on_key` that takes it.
+    fn press(&mut self, name: str, key: Key) {
+        self.frame.key_path.clear();
+        if name == "" {
+            for n in self.frame.roots() { if !self.frame.is_hidden[n] { self.frame.key_path.push(n); } }
+        } else {
+            let mut all = self.named(name, true);
+            all.extend(&self.named(name, false));
+            assert(all.len() == 1, format("{} elements that can have the focus are called `{}`; there are: {}, {}", [int_to_str(all.len()), str_from(name), self.names(true), self.names(false)]));
+            self.enabled(all[0], name);
+            let mut n = all[0];
+            while n >= 0 {
+                self.frame.key_path.push(n);
+                n = self.frame.around(n);
+            }
+        }
+        self.frame.key = key;
+        self.send(-1, std::ui::KEY, "", false);
+        self.frame.key_path.clear();
+    }
+
+    fn input(&self, name: str) -> i64 {
+        let all = self.named(name, false);
+        assert(all.len() == 1, format("{} inputs are called `{}`; there are: {}", [int_to_str(all.len()), str_from(name), self.names(false)]));
+        self.enabled(all[0], name);
+        all[0]
+    }
+
+    fn enabled(&self, n: i64, name: str) {
+        assert(!self.frame.is_disabled[n], format("`{}` is disabled", [str_from(name)]));
+    }
+
+    fn send(&mut self, n: i64, event: i64, typed: str, checked: bool) {
+        self.frame.asked = n;
+        self.frame.event = event;
+        self.frame.typed_text = str_from(typed);
+        self.frame.checked_value = checked;
+        self.frame.answer = Maybe::No;
+        (self.view)(&mut self.frame, 0, &self.model);
+        self.frame.asked = -1;
+        self.frame.event = 0;
+        if let Maybe::Yes(message) = self.frame.answer {
+            self.frame.answer = Maybe::No;
+            (self.update)(&mut self.model, message);
+        }
+        self.refresh();
+    }
+
+    /// Brings the elements up to date after a change of `model` that no message made.
+    fn refresh(&mut self) {
+        self.frame.changed.clear();
+        (self.view)(&mut self.frame, 0, &self.model);
+        let mut again: Frame<M> = std::ui::frame();
+        (self.view)(&mut again, 0, &self.model);
+        if !self.allow_equal_keys { self.compare_keys(); }
+        let there = shown(&self.frame);
+        let wanted = shown(&again);
+        assert(there == wanted, format("wrong ui: this is a bug in Krait. The window has\n{}but a new one has\n{}", [there, wanted]));
+    }
+
+    fn compare_keys(&self) {
+        for l in 0..self.frame.lists.len() {
+            let mut keys = self.frame.lists[l].keys.slice(0, self.frame.lists[l].keys.len());
+            keys.sort();
+            for i in 1..keys.len() {
+                if keys[i] == keys[i - 1] {
+                    let first = self.frame.lists[l].keys.index_of(keys[i]);
+                    let mut second = first + 1;
+                    while self.frame.lists[l].keys[second] != keys[i] { second += 1; }
+                    assert(false, format("rows {} and {} of a `for` have the same `key`, so one could be taken for the other", [int_to_str(first), int_to_str(second)]));
+                }
+            }
+        }
+    }
+
+    /// Whether some text on the window is exactly this.
+    fn has_text(&self, text: str) -> bool {
+        let all = visible(&self.frame);
+        for n in all {
+            if self.frame.kind[n] == std::ui::TEXT && self.frame.text[n] == text { return true; }
+        }
+        false
+    }
+
+    /// What is in the input with this name.
+    fn value(&self, name: str) -> String {
+        let all = self.named(name, false);
+        assert(all.len() == 1, format("{} inputs are called `{}`; there are: {}", [int_to_str(all.len()), str_from(name), self.names(false)]));
+        self.frame.text[all[0]].clone()
+    }
+
+    /// How many elements the last event made, or gave another property.
+    fn changes(&self) -> i64 {
+        let mut all = self.frame.changed.clone();
+        all.sort();
+        let mut count = 0;
+        for i in 0..all.len() {
+            if i == 0 || all[i] != all[i - 1] { count += 1; }
+        }
+        count
+    }
+
+    /// A line for each element: what it is, its name or text, and its properties.
+    fn show(&self) -> String { shown(&self.frame) }
+
+    fn named(&self, name: str, buttons: bool) -> Vec<i64> {
+        let mut out: Vec<i64> = Vec::new();
+        let all = visible(&self.frame);
+        for n in all {
+            if is_wanted(&self.frame, n, buttons) && name_of(&self.frame, n) == name { out.push(n); }
+        }
+        out
+    }
+
+    fn names(&self, buttons: bool) -> String {
+        let mut out: Vec<String> = Vec::new();
+        let all = visible(&self.frame);
+        for n in all {
+            if is_wanted(&self.frame, n, buttons) { out.push(format("`{}`", [name_of(&self.frame, n)])); }
+        }
+        if out.len() == 0 { return str_from("none"); }
+        out.join(", ")
+    }
+}
+
+fn is_wanted<M>(f: &Frame<M>, n: i64, buttons: bool) -> bool {
+    if buttons { f.kind[n] == std::ui::BUTTON || f.kind[n] == std::ui::CHECKBOX } else { f.kind[n] == std::ui::INPUT }
+}
+
+/// All elements that are not hidden, each before those in it.
+fn visible<M>(f: &Frame<M>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    collect(f, f.roots(), &mut out);
+    out
+}
+
+fn collect<M>(f: &Frame<M>, level: Vec<i64>, out: &mut Vec<i64>) {
+    for n in level {
+        if !f.is_hidden[n] {
+            out.push(n);
+            collect(f, f.inside(n), out);
+        }
+    }
+}
+
+/// The `label`, or the texts in it.
+fn name_of<M>(f: &Frame<M>, n: i64) -> String {
+    if f.label[n] != "" { return f.label[n].clone(); }
+    let mut inside: Vec<i64> = Vec::new();
+    collect(f, f.inside(n), &mut inside);
+    let mut words: Vec<String> = Vec::new();
+    for i in inside {
+        if f.kind[i] == std::ui::TEXT { words.push(f.text[i].clone()); }
+    }
+    words.join(" ")
+}
+
+fn shown<M>(f: &Frame<M>) -> String {
+    let mut out = str_from("");
+    lines(f, f.roots(), 0, &mut out);
+    out
+}
+
+fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
+    for n in level {
+        let kind = f.kind[n];
+        str_push(out, str_from("  ").repeat(depth));
+        str_push(out, kind_name(kind));
+        if kind == std::ui::TEXT { str_push(out, format(" {}", [std::json::quote(f.text[n])])); }
+        if f.label[n] != "" { str_push(out, format(" label={}", [std::json::quote(f.label[n])])); }
+        if kind == std::ui::INPUT { str_push(out, format(" value={}", [std::json::quote(f.text[n])])); }
+        if f.placeholder[n] != "" { str_push(out, format(" placeholder={}", [std::json::quote(f.placeholder[n])])); }
+        if f.gap[n] != 0 { str_push(out, format(" gap={}", [int_to_str(f.gap[n])])); }
+        if f.padding[n] != 0 { str_push(out, format(" padding={}", [int_to_str(f.padding[n])])); }
+        if f.is_checked[n] { str_push(out, " checked"); }
+        if f.is_disabled[n] { str_push(out, " disabled"); }
+        if f.is_hidden[n] { str_push(out, " hidden"); }
+        str_push(out, "\n");
+        lines(f, f.inside(n), depth + 1, out);
+    }
+}
+
+fn kind_name(kind: i64) -> str {
+    match kind {
+        2 => "column",
+        3 => "row",
+        4 => "text",
+        5 => "button",
+        6 => "input",
+        7 => "checkbox",
+        _ => "?",
+    }
+}

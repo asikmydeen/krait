@@ -28,13 +28,17 @@ pub struct Parser {
     /// the value of a function body. The flag is false for `P => expr` arms,
     /// which are fine anywhere.
     tails: Vec<(Span, bool)>,
+    /// Statements are the elements of a `ui { }`. Not in an expression, which has its own.
+    in_ui: bool,
+    /// Whether there was a `ui { }`.
+    has_ui: bool,
 }
 
 type PResult<T> = Result<T, ParseError>;
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new(), desugar_counter: 0, pending_docs: Vec::new(), module_docs: Vec::new(), more: Vec::new(), no_struct_lit: false, tails: Vec::new() }
+        Parser { toks, pos: 0, errors: Vec::new(), type_params: Vec::new(), desugar_counter: 0, pending_docs: Vec::new(), module_docs: Vec::new(), more: Vec::new(), no_struct_lit: false, tails: Vec::new(), in_ui: false, has_ui: false }
     }
 
     fn peek(&self) -> &Tok {
@@ -135,7 +139,7 @@ impl Parser {
             }
         }
         if self.errors.is_empty() {
-            return Ok(Program { doc: self.module_docs.clone(), items, ..Program::default() });
+            return Ok(Program { doc: self.module_docs.clone(), items, ui: self.has_ui, ..Program::default() });
         }
         let mut errors = std::mem::take(&mut self.errors);
         for e in errors.iter_mut().filter(|e| !e.msg.contains("; ")) {
@@ -1106,8 +1110,81 @@ impl Parser {
         Ok(())
     }
 
+    /// `ui { ... }`. In the header of an `if`, `ui` is a variable.
+    fn at_ui(&self) -> bool {
+        !self.no_struct_lit && matches!(self.peek(), Tok::Ident(n) if n == "ui") && self.toks.get(self.pos + 1).is_some_and(|t| t.tok == Tok::LBrace)
+    }
+
+    fn parse_ui(&mut self) -> PResult<Expr> {
+        let span = self.bump().span;
+        self.has_ui = true;
+        Ok(Expr { kind: ExprKind::Ui(Box::new(Ui::Nodes(self.parse_nodes()?))), span })
+    }
+
+    /// `{ ... }` with elements in it.
+    fn parse_nodes(&mut self) -> PResult<Block> {
+        let outer = std::mem::take(&mut self.tails);
+        let saved = std::mem::replace(&mut self.in_ui, true);
+        let nodes = self.in_brackets(Self::parse_block);
+        self.in_ui = saved;
+        self.tails = outer;
+        nodes
+    }
+
+    /// `row(gap = 8) { ... }`, a call of a component, or a variable that is a `Ui`.
+    fn parse_node(&mut self) -> PResult<Expr> {
+        let mut e = self.parse_header_expr()?;
+        if self.at(&Tok::LBrace) {
+            let at = self.peek_span();
+            let nodes = Expr { kind: ExprKind::Ui(Box::new(Ui::Nodes(self.parse_nodes()?))), span: at };
+            match &mut e.kind {
+                ExprKind::Var(n) => e.kind = ExprKind::Call(std::mem::take(n), vec![nodes]),
+                ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) | ExprKind::MethodCall(_, _, args) | ExprKind::GenericMethod(_, _, _, args) => args.push(nodes),
+                _ => return Err(ParseError { span: at, msg: "unexpected `{`; only an element or a component takes a block".to_string() }),
+            }
+        }
+        if self.at(&Tok::Semi) {
+            return Err(ParseError { span: self.peek_span(), msg: "unexpected `;`; elements have none between them".to_string() });
+        }
+        Ok(e)
+    }
+
+    /// `for t in m.tasks key t.id { ... }` between elements.
+    fn parse_rows(&mut self) -> PResult<Expr> {
+        let span = self.bump().span;
+        let (name, _) = self.expect_ident()?;
+        self.expect(Tok::In)?;
+        let over = self.parse_header_expr()?;
+        let end = match self.peek() {
+            Tok::DotDot | Tok::DotDotEq => {
+                let inclusive = self.bump().tok == Tok::DotDotEq;
+                Some((self.parse_header_expr()?, inclusive))
+            }
+            _ => None,
+        };
+        let key = if matches!(self.peek(), Tok::Ident(n) if n == "key") {
+            self.bump();
+            Some(self.parse_header_expr()?)
+        } else {
+            None
+        };
+        let body = self.parse_block()?;
+        Ok(Expr { kind: ExprKind::Ui(Box::new(Ui::Rows(Rows { name, over, end, key, body }))), span })
+    }
+
     fn parse_stmt(&mut self) -> PResult<Stmt> {
         let span = self.peek_span();
+        if self.in_ui {
+            match self.peek() {
+                Tok::Let | Tok::If | Tok::Match => {}
+                Tok::For => return Ok(Stmt { kind: StmtKind::Expr(self.parse_rows()?), span }),
+                Tok::While | Tok::Return | Tok::Break | Tok::Continue | Tok::LBrace => {
+                    let msg = format!("unexpected {} in `ui {{ }}`; it has elements, `if`, `match`, `for` and `let`", self.peek().describe());
+                    return Err(ParseError { span, msg });
+                }
+                _ => return Ok(Stmt { kind: StmtKind::Expr(self.parse_node()?), span }),
+            }
+        }
         match self.peek().clone() {
             Tok::Let => {
                 self.bump();
@@ -1247,6 +1324,12 @@ impl Parser {
                     self.expect(Tok::FatArrow)?;
                     let body = if self.at(&Tok::LBrace) {
                         self.parse_block()?
+                    } else if self.in_ui {
+                        let stmt = self.parse_stmt()?;
+                        if !self.at(&Tok::RBrace) && !self.at(&Tok::Comma) {
+                            self.expect(Tok::Comma)?;
+                        }
+                        Block { span: stmt.span, stmts: vec![stmt] }
                     } else {
                         // `P => expr,`, or `P => return expr,` and the like.
                         let span = self.peek_span();
@@ -1353,7 +1436,10 @@ impl Parser {
     }
 
     pub fn parse_expr(&mut self) -> PResult<Expr> {
-        self.parse_bin(0)
+        let saved = std::mem::replace(&mut self.in_ui, false);
+        let e = self.parse_bin(0);
+        self.in_ui = saved;
+        e
     }
 
     fn parse_bin(&mut self, min_prec: u8) -> PResult<Expr> {
@@ -1708,6 +1794,7 @@ impl Parser {
                 Ok(Expr { kind: ExprKind::Bool(false), span })
             }
             Tok::Ident(_) if self.at_async_block() => self.parse_async_block(),
+            Tok::Ident(_) if self.at_ui() => self.parse_ui(),
             Tok::Ident(_) => {
                 let path = self.parse_path()?;
                 let name = path.join("::");
@@ -1807,7 +1894,7 @@ impl Parser {
                 }
                 let ret = if self.eat(&Tok::Arrow) { self.parse_type()? } else { Type::Unit };
                 let body = self.parse_body(&ret)?;
-                Ok(Expr { kind: ExprKind::Closure(ClosureExpr { params, ret, body, span }), span })
+                Ok(Expr { kind: ExprKind::Closure(ClosureExpr { params, ret, body, span, lends: false }), span })
             }
             Tok::LBracket => {
                 self.bump();
@@ -1935,7 +2022,7 @@ fn return_tail(b: &mut Block, returns: bool, tails: &mut Vec<(Span, bool)>) {
 
 /// `async { body }` is `std::task::start(|| { body }, false)`.
 fn start_task(ret: Type, body: Block, span: Span) -> Expr {
-    let work = Expr { kind: ExprKind::Closure(ClosureExpr { params: Vec::new(), ret, body, span }), span };
+    let work = Expr { kind: ExprKind::Closure(ClosureExpr { params: Vec::new(), ret, body, span, lends: false }), span };
     let lends = Expr { kind: ExprKind::Bool(false), span };
     Expr { kind: ExprKind::Call(TASK_START.to_string(), vec![work, lends]), span }
 }

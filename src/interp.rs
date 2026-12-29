@@ -1679,6 +1679,7 @@ impl<'a> Interp<'a> {
         match &e.kind {
             // Monomorphization expands generic calls before execution.
             ExprKind::Try(_) => Err(self.err(e.span, ErrorKind::Type, "internal: `?` was not expanded".to_string())),
+            ExprKind::Ui(_) => Err(self.err(e.span, ErrorKind::Type, "internal: `ui { }` was not rewritten".to_string())),
             ExprKind::GenericCall(name, _, _) | ExprKind::GenericMethod(_, name, _, _) => {
                 Err(self.err(e.span, ErrorKind::NativeOnly, format!("generic call `{}` was not monomorphized", name)))
             }

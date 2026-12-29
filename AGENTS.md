@@ -21,12 +21,14 @@ behaves exactly like the interpreter.
 ```
 .kr files
   | loader.rs      lex and parse each file, follow `mod`, qualify names -> one flat Program
+  | ui.rs          `ui { }` -> calls of `std::ui::Frame`
   | sugar.rs       rewrite spellings; decreases.rs turns `decreases` into asserts
   | mono.rs        impl methods -> functions `Type::method`; one copy per type argument
   | check.rs       types, moves, borrows; check/foreign.rs turns what is done with an object of
   |                Python or JavaScript into calls of operations. Then for each function
   |                  range.rs, evidence.rs   search for proofs (not trusted)
   |                  proof.rs, logic.rs      accept or refuse them (trusted)
+  | effects.rs     functions with `ui { }` only compute
   v
 Program + Checked
   |- interp.rs     `run --interp`: the reference semantics; interp/tasks.rs: what may have to wait
@@ -111,6 +113,7 @@ Program + Checked
 | Kind of expression or statement | Rust finds only the exhaustive matches. These end in `_ =>` and need a look: `always_returns`, `may_leave`, `breaks` (`check.rs`), `collect_writes_expr` (`range.rs`), `written`, `aliased_in` (`proof.rs`), `stmt` (`share.rs`), `acts`, `expr_mentions`, `uses_root_outside_len` (`codegen_c.rs`), `expr` (`Walk` in `interp/tasks.rs`, which needs all that has parts). `Expr::children` gives nothing for `Closure` and `Value` |
 | Function of the C library | Its header and types in `libc.rs`, where a `long` and a size have letters of their own for WebAssembly; `tests/libc_check.py` compares them with the headers, on macOS and on Linux |
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
+| Element or property of `ui { }` | `ELEMENTS` in `ui.rs`, `set_NAME` in `std/ui/mod.kr`, `shown` in `std/ui/test.kr`; SPEC "Elements of a window", STDLIB |
 | Command or flag | `COMMANDS` in `flags.rs` and `USAGE` in `main.rs`, which `tests/cli_test.py` compares; `docs/CLI.md` |
 | Error message | The code is derived from its text by `diagnostic_code` in `main.rs`, so new wording can change the code. `tests/fail/codes.txt`, `skills/krait/references/errors.md`; for a new code also SPEC section 22 and CLI |
 | Advice on names and syntax of other languages | `ELSEWHERE` and `syntax` in `suggest.rs`, with an example in `tests/names_test.py` |
@@ -335,6 +338,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
 | `runtime/task.c`, `interp/tasks.rs`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/runtime_fail/{deadlock,task,thread}_*.kr`; `tests/task_fuzz.py --runs 1000` (1 min); `tests/fault_test.py $K`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after |
 | `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/fault_test.py $K` with them; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |
+| `src/ui.rs`, `src/effects.rs`, `std/ui/` | `tests/pass/ui_*.kr`, `tests/fail/ui_*.kr`; `tests/names_test.py $K`; `tests/ui_fuzz.py --runs 400` |
 | `src/glue.rs`, `runtime/glue.rs`, `runtime/rust.c` | the cases with `rust_` in `native`, `native_fail` and `fail`; `tests/rust_packages.py`; `tests/sanitize_check.sh`; `benchmarks/foreign/rust.kr` before and after |
 | `src/packages/` | `tests/pypi_packages.py`, `tests/npm_packages.py`, `tests/rust_packages.py`; for `crates.rs` also real crates: `KRAIT_DEBUG=1 krait install rust regex` says what rustc refuses |
 | `loader.rs`, `manifest.rs`, `toml.rs`, `src/registry/`, `src/packages/needs.rs` | `cargo test --release`; `tests/registry_test.py $K` (90 s, needs `git`, no network; without npm, Cargo and venv it leaves out `needs`) |

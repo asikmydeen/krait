@@ -18,6 +18,8 @@ krait/
     ast.rs              AST types + free_vars (closure capture analysis)
     parser.rs           recursive-descent parser (+ desugars for loops and let tuples)
     loader.rs           module loading, imports, name qualification
+    ui.rs               `ui { }`, turned into calls of `std::ui::Frame` right after loading
+    effects.rs          that functions with a `ui { }` only compute, after the last check
     sugar.rs            rewrites shorter spellings, before anything looks at types
     decreases.rs        `decreases` clauses, turned into asserts
     mono.rs             impl desugaring, traits, generics (monomorphization)
@@ -246,6 +248,25 @@ and `//!` become doc tokens.
   variables are left alone). A plain name that is left as it is means an item of the
   program, so in a package that is an error.
 - Hooks: `KRAIT_DEBUG=1` prints the unit/module table to stderr.
+
+### `src/ui.rs`
+
+`lower` runs after the loader and before `prune`, so that what the new code calls in `std` stays. A
+function that returns a `Ui<M>` gets a `&mut Frame<M>` and a slot as its first parameters and
+returns nothing; the types of functions change in the same way. `ExprKind::Ui` is gone after that.
+
+- A new element or property goes into `ELEMENTS`. Each property needs a `set_NAME` in
+  `std/ui/mod.kr`, and `shown` in `std/ui/test.kr` has to print it, or no comparison sees it.
+- What the checker says about the new code goes through `ui::plain`, which puts the words of the
+  program back. `tests/names_test.py` has the messages of `tests/fail/ui_*.kr`.
+- Type arguments that are inferred go by function and place. So new code writes its own
+  (`Maybe::No<T>()`), because it has the place of what it was made from.
+- `tests/pass/ui_blocks.kr` changes a window 400 times at random. `std::ui::test` compares it with
+  a new one each time.
+- Closures that `ui.rs` makes, and handlers, have `lends`: what they capture does not count as moved.
+- `src/effects.rs` goes through the calls of such functions after the last check, with
+  `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
+  `is_pure_builtin` knows it.
 
 ### `src/sugar.rs` and `src/decreases.rs`
 `desugar(&mut Program) -> Vec<(Span, String)>` reports names of types that do not exist,
@@ -768,6 +789,9 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   identical output and exit status from both backends.
 - **`tests/state_fuzz.py`**: random loops, borrows, casts and narrow integers. The
   interpreter, which keeps every check, against native code under ASan + UBSan.
+- **`tests/ui_fuzz.py`**: random `ui { }` with components, branches and rows, and random events. The
+  script works out what the window has to show after each one, for the interpreter and for native
+  code under ASan + UBSan. An event that leaves the model as it was must change no element.
 - **`tests/fault_test.py`**: the test programs and random ones, where one check, call or wait after
   the other fails although nothing is wrong. After each error the bytes in use, the open files and the
   objects of Python or JavaScript have to be what they were. `--keep DIR` keeps the C, with the questions

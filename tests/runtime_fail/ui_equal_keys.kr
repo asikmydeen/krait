@@ -1,0 +1,21 @@
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { ids: Vec<i64> }
+
+fn view(m: &Model) -> Ui<i64> {
+    ui { for id in m.ids key id { text(int_to_str(id)) } }
+}
+
+fn update(m: &mut Model, id: i64) {}
+
+fn main() {
+    let mut ids: Vec<i64> = Vec::new();
+    ids.push(4);
+    ids.push(5);
+    let mut w = std::ui::test::open(Model { ids: ids }, update, view);
+    println("no two so far");
+    w.model.ids.push(4);
+    w.refresh();
+}

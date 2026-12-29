@@ -16,6 +16,8 @@ mod bind;
 mod cache;
 mod cc;
 mod wasi;
+mod ui;
+mod effects;
 mod check;
 mod decreases;
 mod codegen_c;
@@ -1230,6 +1232,10 @@ fn print_summary(file: &str, json: bool, status: &str, program: &ast::Program, c
 /// in backticks comes from the program and never decides. `tests/fail/codes.txt`
 /// holds the code of every failing example.
 pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
+    // What `ui { }` can have in it, whatever words it uses.
+    if phase == "ui" {
+        return "E_UI";
+    }
     // Everything the lexer and parser report, whatever words it uses.
     if phase == "load" && (msg.starts_with("expected") || msg.starts_with("unexpected") || msg.contains("literal")) {
         return "E_SYNTAX";
@@ -1463,7 +1469,7 @@ pub(crate) fn analyze_whole(file: &str, source: &str) -> Result<(ast::Program, c
     let graph = registry::graph::of(std::path::Path::new(file)).map_err(|p| vec![(p.file.display().to_string(), p.line, p.msg)])?;
     let program = loader::load(std::path::Path::new(file), Some(source), &graph, None);
     let program = program.map_err(|errs| errs.into_iter().map(|e| (e.file, e.line, e.msg)).collect::<Vec<_>>())?;
-    finish(file, program, &mut Timings::default()).map(|c| (c.program, c.checked)).map_err(|errs| errs.into_iter().map(place).collect())
+    lowered(file, program, |program| finish(file, program, &mut Timings::default())).map(|c| (c.program, c.checked)).map_err(|errs| errs.into_iter().map(place).collect())
 }
 
 fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: Option<(&std::path::Path, &str)>) -> Result<Compiled, Vec<Diag>> {
@@ -1495,7 +1501,26 @@ fn analyze_timed(file: &str, source: Option<&str>, need_main: bool, overlay: Opt
     check_loaded(file, program, need_main, &graph, timings)
 }
 
-fn check_loaded(file: &str, mut program: ast::Program, need_main: bool, graph: &registry::graph::Graph, timings: &mut Timings) -> Result<Compiled, Vec<Diag>> {
+/// Goes on with `program` after `ui { }` is gone from it, and says what is wrong in its words.
+fn lowered<T>(file: &str, mut program: ast::Program, then: impl FnOnce(ast::Program) -> Result<T, Vec<Diag>>) -> Result<T, Vec<Diag>> {
+    let has_ui = program.ui;
+    let errors = ui::lower(&mut program);
+    if !errors.is_empty() {
+        return Err(errors.into_iter().map(|(span, msg)| Diag { file: span.file_name(file), line: span.line, col: span.col, phase: "ui", msg }).collect());
+    }
+    then(program).map_err(|mut errors| {
+        if has_ui {
+            errors.iter_mut().for_each(|e| e.msg = ui::plain(&e.msg));
+        }
+        errors
+    })
+}
+
+fn check_loaded(file: &str, program: ast::Program, need_main: bool, graph: &registry::graph::Graph, timings: &mut Timings) -> Result<Compiled, Vec<Diag>> {
+    lowered(file, program, |program| check_lowered(file, program, need_main, graph, timings))
+}
+
+fn check_lowered(file: &str, mut program: ast::Program, need_main: bool, graph: &registry::graph::Graph, timings: &mut Timings) -> Result<Compiled, Vec<Diag>> {
     if !need_main && !program.items.iter().any(|i| matches!(i, ast::Item::Fn(f) if f.name == "main")) {
         program.items.push(ast::Item::Fn(ast::FnDecl {
             name: "main".to_string(),
@@ -1569,6 +1594,7 @@ fn package_effects(file: &str, graph: &registry::graph::Graph, compiled: &Compil
 /// The front end after loading: from the names in a program to its types and proofs.
 fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Result<Compiled, Vec<Diag>> {
     timings.stage(Some(Stage::DesugarMono));
+    let has_ui = program.ui;
     let mut diags: Vec<Diag> = Vec::new();
     let push = |diags: &mut Vec<Diag>, span: ast::Span, phase: &'static str, msg: String| {
         diags.push(Diag { file: span.file_name(file), line: span.line, col: span.col, phase, msg });
@@ -1643,7 +1669,14 @@ fn finish(file: &str, mut program: ast::Program, timings: &mut Timings) -> Resul
     timings.stage(Some(Stage::CheckProve));
     registry.draft = false;
     match check::check(&program, &registry) {
-        Ok((checked, _)) => Ok(Compiled { program, checked }),
+        Ok((checked, _)) => {
+            if has_ui {
+                for (span, msg) in effects::of_views(&program, &checked) {
+                    push(&mut diags, span, "ui", msg);
+                }
+            }
+            if diags.is_empty() { Ok(Compiled { program, checked }) } else { Err(diags) }
+        }
         Err(errs) => {
             for e in errs {
                 push(&mut diags, e.span, "check", e.msg);

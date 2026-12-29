@@ -309,7 +309,7 @@ when the message suggests a fix. `file` is the module the problem is in.
 
 Diagnostic codes: `E_MOVED_VALUE`, `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`,
 `E_BORROW`, `E_IMMUTABLE`, `E_LITERAL_RANGE`, `E_UNKNOWN_NAME`, `E_DUPLICATE`,
-`E_ARITY`, `E_CANNOT_INFER`, `E_THREAD`, `E_CONTRACT`,
+`E_ARITY`, `E_CANNOT_INFER`, `E_THREAD`, `E_UI`, `E_CONTRACT`,
 `E_SYNTAX`, `E_UNRESOLVED`, `E_UNSUPPORTED`, `E_UNPROVED_CONTRACT`,
 `E_UNPROVED_TRAP`, `E_MISSING_CONTRACT`, `E_EFFECT`, `E_LOAD`, `E_MONO`,
 `E_CHECK`, `E_CODEGEN`, `E_USAGE` (see [Flags](#flags)), and run-time codes `E_RUNTIME_TYPE`,

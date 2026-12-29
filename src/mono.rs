@@ -968,7 +968,7 @@ impl<'a> Mono<'a> {
         let call = Expr { kind: call, span };
         let kind = if ret == Type::Unit { StmtKind::Expr(call) } else { StmtKind::Return(Some(call)) };
         let body = Block { stmts: vec![Stmt { kind, span }], span };
-        e.kind = ExprKind::Closure(ClosureExpr { params, ret, body, span });
+        e.kind = ExprKind::Closure(ClosureExpr { params, ret, body, span, lends: false });
     }
 
     /// Makes a call of a method with type parameters one of the copy for what the checker
@@ -1093,7 +1093,7 @@ impl<'a> Mono<'a> {
             }
             ExprKind::Value(b) => self.expand_block(b),
             ExprKind::GenericCall(..) => unreachable!(),
-            ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
+            ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) | ExprKind::Ui(_) => {}
         }
     }
 }
@@ -1270,7 +1270,7 @@ fn subst_expr(e: &mut Expr, subst: &HashMap<String, Type>) {
             subst_block(&mut cl.body, subst);
         }
         ExprKind::Value(b) => subst_block(b, subst),
-        ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) => {}
+        ExprKind::Int(_) | ExprKind::Big(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Var(_) | ExprKind::Ui(_) => {}
     }
 }
 

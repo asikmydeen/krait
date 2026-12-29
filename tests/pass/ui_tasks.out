@@ -1,0 +1,19 @@
+column gap=12 padding=16
+  row gap=8
+    input label="New task" value=""
+    button disabled
+      text "Add"
+  text "Nothing to do"
+2
+1 true true
+column gap=12 padding=16
+  row gap=8
+    input label="New task" value=""
+    button disabled
+      text "Add"
+  row gap=8
+    checkbox label="Buy tea" checked
+    text "Buy tea"
+  row gap=8
+    checkbox label="Walk"
+    text "Walk"

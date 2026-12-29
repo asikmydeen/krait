@@ -547,6 +547,50 @@ fn main() -> Result<(), String> {
 
 The interpreter and native code let tasks go on in the same order.
 
+### Elements of a window
+
+```krait
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        row(gap = 8) {
+            button(on_click = Msg::Add, disabled = m.draft == "") { text("Add") }
+            for t in m.tasks key t.id { text(t.title) }
+        }
+    }
+}
+```
+
+```
+ui       := "ui" "{" node* "}"
+node     := element | "if" .. | "match" .. | "for" .. | "let" .. ";"
+element  := path args? ("{" node* "}")? | name
+for      := "for" name "in" (expr | range) ("key" expr)? "{" node* "}"
+```
+
+This is the first part of [the design](UI_DESIGN.md). There is no window on the screen yet: programs can
+open one in a [test](STDLIB.md#stdui).
+
+- `ui { }` is the result of a function or closure that returns a `std::ui::Ui<M>`, where `M` is the type of its messages.
+  In the header of an `if`, `while`, `for` or `match`, `ui` is a variable.
+- Elements are `column`, `row`, `text`, `button`, `input` and `checkbox`. A function of the program with such a name
+  comes first. Properties are `name = value`, behind what has no name. There is no `;` between elements.
+- A function that returns a `Ui<M>` is a component. It can stand between elements and take a block, which goes to its last
+  parameter of the type `Ui<M>`. Its arguments can have names, and one of the type `Maybe<T>` can be left out.
+- `for` goes through a `Vec`, an array or a range. In its block the name stands for the element itself, as `m.tasks[i]`
+  does, so it is not moved. `key` says which row is which when their order changes; without it, that is the place.
+- An event property takes a message. `on_input` and `on_change` also take a variant with one value, or a function: they
+  get the text, or whether the box is checked now.
+- A `Ui` cannot be in a variable, a field or a `Vec`. A function that gives one cannot be `async` or `extern`, or have `ensures`.
+- `on_key` takes a function `fn(Key) -> Maybe<Msg>`. A key goes to the innermost element around the one with the focus
+  for which that gives a message.
+- What a block or a handler uses stays where it is: the code around it can still use it.
+- How often such a function runs is not specified, so it and all it calls must do nothing but compute: no printing, files,
+  clock, random numbers, threads, tasks or code of other languages. A function that is handed on as a value counts as
+  called. What a function in a field of the model does is not checked.
+- Copies of a `Vec` share their elements. To sort a list only for the window, sort `v.slice(0, v.len())`, not `v.clone()`.
+
+What is wrong with elements, or with what such a function does, is `E_UI`.
+
 ## 11. Expressions
 
 Precedence, loosest first:
@@ -1376,7 +1420,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   status 1. Codes are stable strings such as `E_MOVED_VALUE`,
   `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`, `E_BORROW`, `E_LITERAL_RANGE`,
   `E_UNKNOWN_NAME`, `E_DUPLICATE`, `E_ARITY`, `E_UNRESOLVED`, `E_LOAD`,
-  `E_MONO`, `E_IMMUTABLE`, `E_CANNOT_INFER`, `E_THREAD`, `E_CONTRACT` (a precondition or
+  `E_MONO`, `E_IMMUTABLE`, `E_CANNOT_INFER`, `E_THREAD`, `E_UI`, `E_CONTRACT` (a precondition or
   loop invariant that is false or may be); runtime errors use `E_RUNTIME_BOUNDS`, `E_RUNTIME_OVERFLOW`,
   `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_CONTRACT`, `E_RUNTIME_TYPE`,
   `E_RUNTIME_STACK`, `E_RUNTIME_DEADLOCK`, `E_RUNTIME_PYTHON`, `E_RUNTIME_JAVASCRIPT`, `E_RUNTIME_RUST`,
@@ -1412,6 +1456,8 @@ operand is actually evaluated, preserving short-circuit evaluation.
   The interpreter runs a spawned closure to its end where it is spawned.
 - **Python and JavaScript**: no type stubs, no subclasses in Krait of their classes, and
   no JavaScript in a library or on a second thread.
+- **Windows**: `ui { }` has no window on the screen, no layout, colors or classes, and what a function in a
+  field of the model does in a `view` is not checked ([UI_DESIGN.md](UI_DESIGN.md)).
 - **Packages**: one version of each in a program; no optional packages and none
   only for tests; no signatures ([PACKAGES.md](PACKAGES.md)).
 - **Verification**: contracts are proved by interval analysis, a small

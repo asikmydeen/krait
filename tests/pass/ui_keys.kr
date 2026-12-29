@@ -1,0 +1,59 @@
+// Keys go to the innermost element that takes them. Two rows with one key are an error in tests.
+mod std;
+use std::result::Maybe;
+use std::ui::{Key, KeyCode, Ui};
+use std::vec::Vec;
+
+struct Model { rows: Vec<i64>, log: Vec<String>, open: bool }
+enum Msg { Close, Save(String), Remove(i64), Log(String) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Close => { m.open = false; }
+        Msg::Save(s) => m.log.push(format("save {}", [s])),
+        Msg::Remove(id) => { m.rows.remove_at(m.rows.index_of(id)); }
+        Msg::Log(s) => m.log.push(s),
+    }
+}
+
+fn shortcuts(k: Key) -> Maybe<Msg> {
+    match k.code {
+        KeyCode::Escape => Maybe::Yes(Msg::Close),
+        KeyCode::Text(t) => if k.command { Maybe::Yes(Msg::Save(t)) } else { Maybe::No },
+        _ => Maybe::No,
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(on_key = shortcuts) {
+            input(label = "search", value = "")
+            if m.open {
+                for id in m.rows key id {
+                    row(on_key = |k: Key| -> Maybe<Msg> { if k.code == KeyCode::Delete { Maybe::Yes(Msg::Remove(id)) } else { Maybe::No } }) {
+                        button(label = format("row {}", [int_to_str(id)]), on_click = Msg::Log(str_from("click")))
+                    }
+                }
+            }
+            row {
+                button(label = "own", on_key = |k: Key| -> Maybe<Msg> { if k.code == KeyCode::Escape { Maybe::Yes(Msg::Log(str_from("own"))) } else { Maybe::No } }, on_click = Msg::Close)
+            }
+        }
+    }
+}
+
+fn main() {
+    let mut rows: Vec<i64> = Vec::new();
+    for i in 1..=3 { rows.push(i); }
+    let mut w = std::ui::test::open(Model { rows: rows, log: Vec::new(), open: true }, update, view);
+    w.press("row 2", std::ui::key(KeyCode::Delete));
+    println(w.model.rows.len(), w.changes());
+    w.press("row 3", std::ui::key(KeyCode::Text(str_from("x"))));
+    w.press("row 3", Key { command: true, code: KeyCode::Text(str_from("s")), shift: false, control: false, alt: false });
+    w.press("own", std::ui::key(KeyCode::Escape));
+    w.press("search", std::ui::key(KeyCode::Delete));
+    println(w.model.log.join(", "), w.model.open);
+    w.press("", std::ui::key(KeyCode::Escape));
+    println(w.model.open);
+    print(w.show());
+}

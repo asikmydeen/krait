@@ -18,6 +18,8 @@ pub struct Formatter {
     tokens: Vec<Token>,
     /// The line of the source that `gap` looked at last.
     seen: usize,
+    /// Statements are the elements of a `ui { }`.
+    in_ui: bool,
 }
 
 pub fn format_program(program: &Program, source: &str) -> String {
@@ -30,6 +32,7 @@ pub fn format_program(program: &Program, source: &str) -> String {
         source: source.lines().map(str::to_string).collect(),
         tokens,
         seen: 0,
+        in_ui: false,
     };
     let mut last_is_line = true;
     let mut items = program.items.iter().peekable();
@@ -697,6 +700,28 @@ impl Formatter {
         self.indent -= 1;
     }
 
+    /// `{ ... }` with elements in it, behind what comes before.
+    fn nodes(&mut self, b: &Block) -> String {
+        let saved = std::mem::replace(&mut self.in_ui, true);
+        let text = self.block_text(b);
+        self.in_ui = saved;
+        text
+    }
+
+    /// `for` between elements.
+    fn rows(&mut self, r: &Rows) {
+        let mut head = format!("for {} in {}", r.name, self.header(&r.over));
+        if let Some((end, inclusive)) = &r.end {
+            head.push_str(&format!("{}{}", if *inclusive { "..=" } else { ".." }, self.header(end)));
+        }
+        if let Some(k) = &r.key {
+            head.push_str(&format!(" key {}", self.header(k)));
+        }
+        self.line(&format!("{} {{", head));
+        self.stmts(&r.body.stmts, r.body.span);
+        self.line("}");
+    }
+
     /// Whether the source has `word` at `span`.
     fn written(&self, span: Span, word: &str) -> bool {
         let line = span.line.checked_sub(1).and_then(|l| self.source.get(l));
@@ -831,6 +856,7 @@ impl Formatter {
             StmtKind::While { body, .. } => self.closing(body.span) == s.span.line,
             StmtKind::If { .. } | StmtKind::Match { .. } => self.is_on_one_line(s.span),
             StmtKind::Block(b) => b.span == s.span && self.written(s.span, "for") && self.is_on_one_line(s.span),
+            StmtKind::Expr(Expr { kind: ExprKind::Ui(ui), .. }) => matches!(&**ui, Ui::Rows(r) if self.closing(r.body.span) == s.span.line),
             _ => false,
         };
         if is_on_one_line {
@@ -871,6 +897,17 @@ impl Formatter {
                 let line = self.expr(e, 0);
                 self.line(&line);
             }
+            StmtKind::Expr(e) if self.in_ui => match &e.kind {
+                ExprKind::Ui(ui) => {
+                    if let Ui::Rows(r) = &**ui {
+                        self.rows(r);
+                    }
+                }
+                _ => {
+                    let line = self.expr(e, 0);
+                    self.line(&line);
+                }
+            },
             StmtKind::Expr(e) => {
                 // Starting with `if`, it would read as a statement.
                 let line = format!("{};", self.expr(e, 1));
@@ -1009,7 +1046,9 @@ impl Formatter {
     }
 
     fn expr(&mut self, e: &Expr, parent: u8) -> String {
+        let saved = std::mem::replace(&mut self.in_ui, false);
         let (prec, text) = self.expr_prec(e);
+        self.in_ui = saved;
         if prec < parent {
             format!("({})", text)
         } else {
@@ -1046,7 +1085,27 @@ impl Formatter {
     }
 
     fn expr_prec(&mut self, e: &Expr) -> (u8, String) {
+        // The block behind an element is its last argument.
+        if let ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) | ExprKind::MethodCall(_, _, args) | ExprKind::GenericMethod(_, _, _, args) = &e.kind {
+            if let Some(Expr { kind: ExprKind::Ui(ui), span }) = args.last() {
+                if let (Ui::Nodes(b), true) = (&**ui, self.written(*span, "{")) {
+                    let mut head = e.clone();
+                    if let ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) | ExprKind::MethodCall(_, _, args) | ExprKind::GenericMethod(_, _, _, args) = &mut head.kind {
+                        args.pop();
+                    }
+                    let head = match &head.kind {
+                        ExprKind::Call(name, _) if !self.written(e.span, "(") => name.clone(),
+                        _ => self.expr(&head, 0),
+                    };
+                    return (13, format!("{} {}", head, self.nodes(b)));
+                }
+            }
+        }
         match &e.kind {
+            ExprKind::Ui(ui) => match &**ui {
+                Ui::Nodes(b) => (13, format!("ui {}", self.nodes(b))),
+                Ui::Rows(r) => (0, self.nested(|f| f.rows(r))),
+            },
             // Numbers keep the spelling they have in the source: 0xFF, 1_000.
             ExprKind::Int(n) => (13, self.spelling(e.span, &Tok::Int(*n as i128)).unwrap_or_else(|| n.to_string())),
             ExprKind::Big(n) => (13, self.spelling(e.span, &Tok::Int(*n as i128)).unwrap_or_else(|| n.to_string())),

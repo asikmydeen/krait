@@ -1,0 +1,451 @@
+//! What is in a window. A program writes `ui { }`, and the compiler turns that into calls of
+//! `Frame`: see `src/ui.rs`. There is no window on the screen yet, only `std::ui::test`.
+
+use std::map::Map;
+use std::result::Maybe;
+use std::vec::Vec;
+
+mod test;
+
+/// What a function that ends with `ui { }` gives. `M` is the type of the messages.
+struct Ui<M> { message: Maybe<M> }
+
+// Kinds of nodes. The first two are places among the elements where something can change.
+const HOLE: i64 = 0;
+const LIST: i64 = 1;
+const COLUMN: i64 = 2;
+const ROW: i64 = 3;
+const TEXT: i64 = 4;
+const BUTTON: i64 = 5;
+const INPUT: i64 = 6;
+const CHECKBOX: i64 = 7;
+
+// Events.
+const CLICK: i64 = 1;
+const INPUT_TEXT: i64 = 2;
+const SUBMIT: i64 = 3;
+const CHANGE: i64 = 4;
+const KEY: i64 = 5;
+
+enum KeyCode {
+    /// What the key writes, with Shift if that is pressed: `a`, `A`, `?`.
+    Text(String),
+    Enter,
+    Escape,
+    Tab,
+    Backspace,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Function(i64),
+}
+
+/// A key that is pressed, and those that are held with it.
+struct Key { code: KeyCode, shift: bool, control: bool, alt: bool, command: bool }
+
+/// This key alone.
+fn key(code: KeyCode) -> Key { Key { code: code, shift: false, control: false, alt: false, command: false } }
+
+/// The rows of one `for`: their keys, and the block of each.
+struct Rows {
+    keys: Vec<i64>,
+    blocks: Vec<i64>,
+    at: i64,
+    /// Once a row is not where it was: the blocks that no row has taken yet, by key, or -1.
+    old: Map<i64, i64>,
+    has_moved: bool,
+    /// Where the list is.
+    place: i64,
+    /// A slot for the row that is being made.
+    slot: i64,
+}
+
+/// The elements of a window. A node is an element, and a column holds one property of all.
+/// A block is what one `{ }` of the program made: nodes that follow each other, and slots,
+/// each for something in there that can change.
+struct Frame<M> {
+    kind: Vec<i64>,
+    // How nodes of one block are in each other, or -1.
+    first: Vec<i64>,
+    last: Vec<i64>,
+    next: Vec<i64>,
+    parent: Vec<i64>,
+    block_of: Vec<i64>,
+    /// Of a `HOLE` or a `LIST`.
+    hole_slot: Vec<i64>,
+    text: Vec<String>,
+    label: Vec<String>,
+    placeholder: Vec<String>,
+    gap: Vec<i64>,
+    padding: Vec<i64>,
+    is_checked: Vec<bool>,
+    is_disabled: Vec<bool>,
+    is_hidden: Vec<bool>,
+
+    // Blocks: the place in the program, the nodes and the slots.
+    site: Vec<i64>,
+    base: Vec<i64>,
+    count: Vec<i64>,
+    slots: Vec<i64>,
+    /// The slot that has it.
+    home: Vec<i64>,
+    /// The last node that is in no other one of its block.
+    tail: Vec<i64>,
+    /// By place in the program: blocks that are gone, for the next one from there.
+    spare: Vec<Vec<i64>>,
+
+    /// The block or the list in each slot, or -1.
+    held: Vec<i64>,
+    /// The `HOLE` or `LIST` of each slot, or -1.
+    holder: Vec<i64>,
+    lists: Vec<Rows>,
+    spare_lists: Vec<i64>,
+
+    /// The nodes that were made or got another property, and the places with other elements
+    /// than before. One can be in there more than once.
+    changed: Vec<i64>,
+    made: i64,
+    was_made: bool,
+
+    // The event that the view is asked about, and what it says.
+    asked: i64,
+    event: i64,
+    typed_text: String,
+    checked_value: bool,
+    /// The elements that a key goes to, and the key.
+    key_path: Vec<i64>,
+    key: Key,
+    answer: Maybe<M>,
+}
+
+fn frame<M>() -> Frame<M> {
+    let mut held: Vec<i64> = Vec::new();
+    held.push(-1);
+    let mut holder: Vec<i64> = Vec::new();
+    holder.push(-1);
+    Frame<M> {
+        kind: Vec::new(), first: Vec::new(), last: Vec::new(), next: Vec::new(), parent: Vec::new(), block_of: Vec::new(), hole_slot: Vec::new(),
+        text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(),
+        is_checked: Vec::new(), is_disabled: Vec::new(), is_hidden: Vec::new(),
+        site: Vec::new(), base: Vec::new(), count: Vec::new(), slots: Vec::new(), home: Vec::new(), tail: Vec::new(),
+        spare: Vec::new(),
+        held: held, holder: holder, lists: Vec::new(), spare_lists: Vec::new(),
+        changed: Vec::new(), made: -1, was_made: false,
+        asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
+    }
+}
+
+impl<M> Frame<M> {
+    // What `ui { }` calls.
+
+    /// The block in `slot`. When that has none from this place of the program, a new one
+    /// takes the place of what is there.
+    fn enter(&mut self, slot: i64, site: i64, nodes: i64, slots: i64) -> i64 {
+        let there = self.held[slot];
+        self.was_made = there < 0 || self.site[there] != site;
+        if !self.was_made { return there; }
+        self.clear(slot);
+        let b = self.block(site, nodes, slots);
+        self.held[slot] = b;
+        self.home[b] = slot;
+        self.made = b;
+        b
+    }
+
+    fn block(&mut self, site: i64, nodes: i64, slots: i64) -> i64 {
+        while self.spare.len() <= site { self.spare.push(Vec::new()); }
+        if self.spare[site].len() > 0 {
+            let b = self.spare[site].pop();
+            let base = self.base[b];
+            // The same code gives the nodes the same places, kinds and properties again. Only
+            // what it goes by while it does that starts anew.
+            for n in base..base + nodes { self.last[n] = -1; }
+            self.tail[b] = -1;
+            return b;
+        }
+        let b = self.site.len();
+        self.site.push(site);
+        self.base.push(self.kind.len());
+        self.count.push(nodes);
+        self.slots.push(self.held.len());
+        self.home.push(-1);
+        self.tail.push(-1);
+        for n in 0..nodes {
+            self.kind.push(HOLE);
+            self.first.push(-1);
+            self.last.push(-1);
+            self.next.push(-1);
+            self.parent.push(-1);
+            self.block_of.push(b);
+            self.hole_slot.push(-1);
+            self.text.push(str_from(""));
+            self.label.push(str_from(""));
+            self.placeholder.push(str_from(""));
+            self.gap.push(0);
+            self.padding.push(0);
+            self.is_checked.push(false);
+            self.is_disabled.push(false);
+            self.is_hidden.push(false);
+        }
+        for s in 0..slots { self.new_slot(); }
+        b
+    }
+
+    fn new_slot(&mut self) -> i64 {
+        self.held.push(-1);
+        self.holder.push(-1);
+        self.held.len() - 1
+    }
+
+    fn is_new(&self) -> bool { self.was_made }
+
+    fn nodes_of(&self, block: i64) -> i64 { self.base[block] }
+
+    fn slots_of(&self, block: i64) -> i64 { self.slots[block] }
+
+    /// Node `n` of the block that was just made, as the last one in `parent`.
+    fn node(&mut self, n: i64, parent: i64, kind: i64) {
+        self.kind[n] = kind;
+        self.parent[n] = parent;
+        self.changed.push(n);
+        let before = if parent < 0 { self.tail[self.made] } else { self.last[parent] };
+        if before >= 0 { self.next[before] = n; } else if parent >= 0 { self.first[parent] = n; }
+        if parent < 0 { self.tail[self.made] = n; } else { self.last[parent] = n; }
+    }
+
+    fn hole(&mut self, n: i64, parent: i64, slot: i64) {
+        self.node(n, parent, HOLE);
+        self.hole_slot[n] = slot;
+        self.holder[slot] = n;
+    }
+
+    fn list(&mut self, n: i64, parent: i64, slot: i64) {
+        self.node(n, parent, LIST);
+        self.hole_slot[n] = slot;
+        self.holder[slot] = n;
+    }
+
+    /// Nothing is in `slot` any more.
+    fn clear(&mut self, slot: i64) {
+        let b = self.held[slot];
+        if b >= 0 {
+            self.held[slot] = -1;
+            self.note(slot);
+            self.drop_block(b);
+        }
+    }
+
+    /// What is in `slot` is not what it was.
+    fn note(&mut self, slot: i64) {
+        if self.holder[slot] >= 0 { self.changed.push(self.holder[slot]); }
+    }
+
+    fn drop_block(&mut self, b: i64) {
+        let base = self.base[b];
+        for n in base..base + self.count[b] {
+            if self.kind[n] == HOLE { self.clear(self.hole_slot[n]); }
+            if self.kind[n] == LIST { self.drop_list(self.hole_slot[n]); }
+        }
+        let site = self.site[b];
+        self.spare[site].push(b);
+    }
+
+    fn drop_list(&mut self, slot: i64) {
+        let l = self.held[slot];
+        if l < 0 { return; }
+        self.held[slot] = -1;
+        for i in 0..self.lists[l].blocks.len() { self.drop_block(self.lists[l].blocks[i]); }
+        self.lists[l].blocks.clear();
+        self.lists[l].keys.clear();
+        self.spare_lists.push(l);
+    }
+
+    /// Starts to go through the rows of a `for`, whose list is in `slot`.
+    fn rows(&mut self, slot: i64) -> i64 {
+        if self.held[slot] < 0 {
+            if self.spare_lists.len() > 0 {
+                self.held[slot] = self.spare_lists.pop();
+            } else {
+                self.held[slot] = self.lists.len();
+                let own = self.new_slot();
+                self.lists.push(Rows { keys: Vec::new(), blocks: Vec::new(), at: 0, old: Map::new(), has_moved: false, place: slot, slot: own });
+            }
+        }
+        let l = self.held[slot];
+        self.lists[l].place = slot;
+        self.holder[self.lists[l].slot] = self.holder[slot];
+        self.lists[l].at = 0;
+        l
+    }
+
+    /// The slot for the next row. The row that had this key is in there.
+    fn row(&mut self, l: i64, key: i64) -> i64 {
+        self.keep_row(l);
+        let i = self.lists[l].at;
+        self.lists[l].at = i + 1;
+        let slot = self.lists[l].slot;
+        if !self.lists[l].has_moved {
+            if i < self.lists[l].keys.len() && self.lists[l].keys[i] == key {
+                self.held[slot] = self.lists[l].blocks[i];
+                return slot;
+            }
+            self.move_rows(l, i);
+        }
+        let b = self.lists[l].old.get_or(key, -1);
+        if b >= 0 { self.lists[l].old.insert(key, -1); }
+        self.held[slot] = b;
+        self.lists[l].keys.push(key);
+        self.lists[l].blocks.push(b);
+        slot
+    }
+
+    /// Puts the row that was just made into its list.
+    fn keep_row(&mut self, l: i64) {
+        let i = self.lists[l].at - 1;
+        if i >= 0 { self.lists[l].blocks[i] = self.held[self.lists[l].slot]; }
+    }
+
+    /// From row `i` on, rows have to be found by their key.
+    fn move_rows(&mut self, l: i64, i: i64) {
+        self.lists[l].has_moved = true;
+        for j in i..self.lists[l].keys.len() {
+            let key = self.lists[l].keys[j];
+            // Of two rows with one key, the first is found.
+            if self.lists[l].old.contains(key) {
+                self.drop_block(self.lists[l].blocks[j]);
+            } else {
+                self.lists[l].old.insert(key, self.lists[l].blocks[j]);
+            }
+        }
+        while self.lists[l].keys.len() > i {
+            self.lists[l].keys.pop();
+            self.lists[l].blocks.pop();
+        }
+    }
+
+    /// Rows that were there and did not come again are gone.
+    fn end_rows(&mut self, l: i64) {
+        self.keep_row(l);
+        if !self.lists[l].has_moved {
+            if self.lists[l].at == self.lists[l].keys.len() { return; }
+            self.move_rows(l, self.lists[l].at);
+        }
+        self.note(self.lists[l].place);
+        for i in 0..self.lists[l].old.len() {
+            let b = self.lists[l].old.value_at(i);
+            if b >= 0 { self.drop_block(b); }
+        }
+        self.lists[l].old = Map::new();
+        self.lists[l].has_moved = false;
+    }
+
+    // Properties: each compares, and notes what is new.
+
+    fn set_text(&mut self, n: i64, text: str) {
+        if self.text[n] != text { self.text[n] = str_from(text); self.changed.push(n); }
+    }
+
+    /// What is in an `input`.
+    fn set_value(&mut self, n: i64, text: str) { self.set_text(n, text); }
+
+    fn set_label(&mut self, n: i64, text: str) {
+        if self.label[n] != text { self.label[n] = str_from(text); self.changed.push(n); }
+    }
+
+    fn set_placeholder(&mut self, n: i64, text: str) {
+        if self.placeholder[n] != text { self.placeholder[n] = str_from(text); self.changed.push(n); }
+    }
+
+    fn set_gap(&mut self, n: i64, pixels: i64) {
+        if self.gap[n] != pixels { self.gap[n] = pixels; self.changed.push(n); }
+    }
+
+    fn set_padding(&mut self, n: i64, pixels: i64) {
+        if self.padding[n] != pixels { self.padding[n] = pixels; self.changed.push(n); }
+    }
+
+    fn set_checked(&mut self, n: i64, on: bool) {
+        if self.is_checked[n] != on { self.is_checked[n] = on; self.changed.push(n); }
+    }
+
+    fn set_disabled(&mut self, n: i64, on: bool) {
+        if self.is_disabled[n] != on { self.is_disabled[n] = on; self.changed.push(n); }
+    }
+
+    fn set_hidden(&mut self, n: i64, on: bool) {
+        if self.is_hidden[n] != on { self.is_hidden[n] = on; self.changed.push(n); }
+    }
+
+    // Events: the view runs once more and says what message this one is.
+
+    fn asks(&self, n: i64, event: i64) -> bool { self.asked == n && self.event == event }
+
+    fn answers(&mut self, message: M) { self.answer = Maybe::Yes(message); }
+
+    /// A key goes to all elements around the one that has the focus. Those inside are asked
+    /// later than those around them, so what they say counts.
+    fn asks_key(&self, n: i64) -> bool { self.event == KEY && self.key_path.contains(n) }
+
+    fn replies(&mut self, message: Maybe<M>) {
+        if let Maybe::Yes(m) = message { self.answer = Maybe::Yes(m); }
+    }
+
+    fn pressed(&self) -> Key { self.key.clone() }
+
+    fn typed(&self) -> String { self.typed_text.clone() }
+
+    fn checked_now(&self) -> bool { self.checked_value }
+
+    // What is there.
+
+    /// The element that `n` is directly in, or -1.
+    fn around(&self, n: i64) -> i64 {
+        let mut at = n;
+        loop {
+            let up = self.parent[at];
+            at = if up >= 0 { up } else { self.holder[self.home[self.block_of[at]]] };
+            if at < 0 || self.kind[at] != HOLE && self.kind[at] != LIST { return at; }
+        }
+    }
+
+    /// The elements that are directly in element `n`.
+    fn inside(&self, n: i64) -> Vec<i64> {
+        let mut all: Vec<i64> = Vec::new();
+        if self.first[n] >= 0 { self.walk_level(self.first[n], &mut all); }
+        all
+    }
+
+    /// The outermost elements.
+    fn roots(&self) -> Vec<i64> {
+        let mut all: Vec<i64> = Vec::new();
+        self.level_of(self.held[0], &mut all);
+        all
+    }
+
+    fn level_of(&self, b: i64, out: &mut Vec<i64>) {
+        if b >= 0 && self.count[b] > 0 { self.walk_level(self.base[b], out); }
+    }
+
+    fn walk_level(&self, n: i64, out: &mut Vec<i64>) {
+        let mut at = n;
+        while at >= 0 {
+            if self.kind[at] == HOLE {
+                self.level_of(self.held[self.hole_slot[at]], out);
+            } else if self.kind[at] == LIST {
+                let l = self.held[self.hole_slot[at]];
+                if l >= 0 {
+                    for i in 0..self.lists[l].blocks.len() { self.level_of(self.lists[l].blocks[i], out); }
+                }
+            } else {
+                out.push(at);
+            }
+            at = self.next[at];
+        }
+    }
+}
