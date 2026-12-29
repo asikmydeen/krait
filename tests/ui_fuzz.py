@@ -6,7 +6,8 @@ works out by itself what the window has to show after each of them, and which me
 event sends. The program does the same with `std::ui::test`, interpreted and as native code
 with AddressSanitizer and UBSan. So it finds an element that is not updated, a branch or a
 row that is taken for another one, an event that reaches the wrong element, and a difference
-between the two backends. An event that leaves the model as it was must change no element.
+between the two backends. Most programs also ask for places: then the window compares those with
+the places in a new window after each event, and both backends have to give the same ones at the end. An event that leaves the model as it was must change no element.
 
 usage: python3 tests/ui_fuzz.py [--runs N] [--seed S] [--keep DIR] [--krait FILE]
 """
@@ -122,8 +123,8 @@ class Node:
             line += " value=" + quote(p.get("value", ""))
         if p.get("placeholder"):
             line += " placeholder=" + quote(p["placeholder"])
-        for n in ("gap", "padding"):
-            if p.get(n):
+        for n, usual in (("gap", 0), ("columns", 1), ("padding", 0)):
+            if p.get(n, usual) != usual:
                 line += " %s=%d" % (n, p[n])
         for n in ("checked", "disabled", "hidden"):
             if p.get(n):
@@ -253,7 +254,7 @@ class Gen:
 
     def element(self, scope, depth):
         r = self.rng
-        kind = r.choice(["text", "text", "button", "button", "input", "checkbox"] + ["column", "row"] * (2 if depth else 0))
+        kind = r.choice(["text", "text", "button", "button", "input", "checkbox"] + ["column", "row", "column", "row", "grid", "stack", "scroll"] * bool(depth))
         props, events, args, children = {}, {}, [], None
 
         def prop(name, value):
@@ -264,8 +265,10 @@ class Gen:
             t = self.str(scope)
             props["text"] = t
             args.append(t[0])
-        elif kind in ("column", "row"):
-            for n in ("gap", "padding"):
+        elif kind in ("column", "row", "grid", "stack", "scroll"):
+            if kind == "grid" and r.random() < 0.8:
+                prop("columns", self.int(scope, 1))
+            for n in ("gap", "padding") if kind != "stack" else ("padding",):
                 if r.random() < 0.3:
                     prop(n, self.int(scope, 1))
             children = self.block(scope, depth - 1)
@@ -491,6 +494,10 @@ def attempt(rng, steps):
         return nodes
 
     nodes = look(False)
+    # From now on the window compares places as well.
+    has_places = rng.random() < 0.7
+    if has_places:
+        lines.append("let first = w.places();")
     for _ in range(steps):
         before = copy.deepcopy(m)
         there = [(n, path) for n, path in reachable(nodes) if n.kind in ("button", "checkbox", "input")]
@@ -499,7 +506,9 @@ def attempt(rng, steps):
         usable = [(n, path) for n, path in there if not n.props.get("disabled")]
         pick = rng.randrange(10)
         msg = None
-        if pick < 2 or not usable:
+        if has_places and rng.random() < 0.1:
+            lines.append("w.resize(%d, 600);" % rng.choice([0, 50, 300, 800]))
+        elif pick < 2 or not usable:
             # A change that no element asks for.
             msg = rng.choice([("Push", rng.randrange(9)), ("Turn", rng.randrange(9)), ("Drop", rng.randrange(9)), ("Go", rng.randrange(9)), ("Num", rng.randrange(2), rng.randrange(1, 5)), ("Note", rng.randrange(9))])
             lines.append("update(&mut w.model, Msg::%s(%s)); w.refresh();" % (msg[0], ", ".join(map(str, msg[1:]))))
@@ -536,6 +545,8 @@ def attempt(rng, steps):
         if msg:
             update(m, msg)
         nodes = look(m == before)
+    if has_places:
+        lines.append('println("@@"); print(w.places());')
     if g.equal_keys:
         # `open` compares keys too, so the rows come after it.
         rows = start[1:-2]
@@ -559,7 +570,7 @@ def run(cmd):
 def differs(output, expected, still):
     """What is wrong with this output, or nothing."""
     got = []
-    for line in output.splitlines():
+    for line in output.split("@@\n")[0].splitlines():
         if line.startswith("== "):
             got.append((line[3:], []))
         elif got:

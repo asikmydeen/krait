@@ -40,6 +40,9 @@ struct Element {
 const ELEMENTS: &[Element] = &[
     Element { name: "column", kind: "COLUMN", first: None, properties: &["gap", "padding"], events: &[], has_children: true },
     Element { name: "row", kind: "ROW", first: None, properties: &["gap", "padding"], events: &[], has_children: true },
+    Element { name: "grid", kind: "GRID", first: None, properties: &["columns", "gap", "padding"], events: &[], has_children: true },
+    Element { name: "stack", kind: "STACK", first: None, properties: &["padding"], events: &[], has_children: true },
+    Element { name: "scroll", kind: "SCROLL", first: None, properties: &["gap", "padding"], events: &[], has_children: true },
     Element { name: "text", kind: "TEXT", first: Some("text"), properties: &["text"], events: &[], has_children: false },
     Element { name: "button", kind: "BUTTON", first: None, properties: &["disabled"], events: &[("on_click", "CLICK")], has_children: true },
     Element { name: "input", kind: "INPUT", first: None, properties: &["value", "placeholder", "disabled"], events: &[("on_input", "INPUT_TEXT"), ("on_submit", "SUBMIT")], has_children: false },

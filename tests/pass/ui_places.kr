@@ -1,0 +1,51 @@
+// Where elements are. Each event compares the places with those of a new window.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { rows: Vec<String>, wide: i64, hidden: bool }
+enum Msg { Add, Drop(i64), Wider, Hide }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Add => m.rows.push(format("row number {}", [int_to_str(m.rows.len())])),
+        Msg::Drop(i) => m.rows.remove_at(i),
+        Msg::Wider => { m.wide += 3; }
+        Msg::Hide => { m.hidden = !m.hidden; }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        row(gap = 8, padding = m.wide) {
+            button(on_click = Msg::Add) { text("add") }
+            button(on_click = Msg::Wider) { text("wider") }
+            input(label = "search", value = "", hidden = m.hidden)
+            checkbox(label = "hide", checked = m.hidden, on_change = |on: bool| -> Msg { Msg::Hide })
+        }
+        grid(columns = 3, gap = 10) {
+            for i in 0..m.rows.len() {
+                column(gap = i) {
+                    text(m.rows[i])
+                    button(label = format("drop {}", [int_to_str(i)]), on_click = Msg::Drop(i))
+                }
+            }
+        }
+        stack(padding = 1) { text("below") text("a longer text above it") }
+        scroll { for i in 0..3 { text("你好 line") } }
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { rows: Vec::new(), wide: 2, hidden: false }, update, view);
+    print(w.places());
+    for i in 0..4 { w.click("add"); }
+    print(w.places());
+    w.click("hide");
+    w.click("wider");
+    w.click("drop 1");
+    let p = w.place("add");
+    println(p.x, p.y, p.width, p.height);
+    w.resize(101, 100);
+    print(w.places());
+}

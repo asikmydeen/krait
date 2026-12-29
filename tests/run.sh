@@ -1028,6 +1028,21 @@ if command -v cc >/dev/null 2>&1; then
     fi
 fi
 
+# Layout: trees of boxes whose places are those in a browser. `tests/ui/css_compare.py` found that
+# out and wrote them down.
+total=$((total + 1))
+if ! "$BIN" run --interp tests/ui/places.kr <tests/ui/trees.txt 2>&1 | cmp -s - tests/ui/trees.out; then
+    echo "FAIL (layout, interpreted)"
+    fail=$((fail + 1))
+fi
+if command -v cc >/dev/null 2>&1; then
+    total=$((total + 1))
+    if ! "$BIN" run tests/ui/places.kr <tests/ui/trees.txt 2>&1 | cmp -s - tests/ui/trees.out; then
+        echo "FAIL (layout, native)"
+        fail=$((fail + 1))
+    fi
+fi
+
 # Random windows and events, against what the script works out.
 if command -v cc >/dev/null 2>&1; then
     total=$((total + 1))

@@ -102,6 +102,8 @@ krait/
     recursion/ gpu/     recursion with `--parallel` and with `--gpu`, each with a fuzzer
     doc/                documented sample for `krait doc`
     bind/               a C header for `krait bind`, its library, and a program that calls it
+    ui/                 layout against a browser: css_compare.py, font.py, places.kr, and trees.txt with
+                        trees.out for tests/run.sh
     fmt/                layout.kr, which `krait fmt` has to leave as it is, and members.kr
     runner/             pass/fail test files for `krait test`
     docker/             Dockerfile with a Linux gcc toolchain
@@ -792,6 +794,9 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/ui_fuzz.py`**: random `ui { }` with components, branches and rows, and random events. The
   script works out what the window has to show after each one, for the interpreter and for native
   code under ASan + UBSan. An event that leaves the model as it was must change no element.
+- **`tests/ui/css_compare.py`**: random trees of boxes, laid out by `std/ui/layout.kr` and by Chrome or
+  Chromium, with a font that `font.py` makes. A tree that differs is made smaller first. With `--save` it keeps
+  the trees that are right for `tests/run.sh`, which needs no browser.
 - **`tests/fault_test.py`**: the test programs and random ones, where one check, call or wait after
   the other fails although nothing is wrong. After each error the bytes in use, the open files and the
   objects of Python or JavaScript have to be what they were. `--keep DIR` keeps the C, with the questions

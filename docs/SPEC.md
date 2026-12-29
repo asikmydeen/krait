@@ -572,7 +572,7 @@ open one in a [test](STDLIB.md#stdui).
 
 - `ui { }` is the result of a function or closure that returns a `std::ui::Ui<M>`, where `M` is the type of its messages.
   In the header of an `if`, `while`, `for` or `match`, `ui` is a variable.
-- Elements are `column`, `row`, `text`, `button`, `input` and `checkbox`. A function of the program with such a name
+- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `text`, `button`, `input` and `checkbox`. A function of the program with such a name
   comes first. Properties are `name = value`, behind what has no name. There is no `;` between elements.
 - A function that returns a `Ui<M>` is a component. It can stand between elements and take a block, which goes to its last
   parameter of the type `Ui<M>`. Its arguments can have names, and one of the type `Maybe<T>` can be left out.
@@ -588,6 +588,10 @@ open one in a [test](STDLIB.md#stdui).
   clock, random numbers, threads, tasks or code of other languages. A function that is handed on as a value counts as
   called. What a function in a field of the model does is not checked.
 - Copies of a `Vec` share their elements. To sort a list only for the window, sort `v.slice(0, v.len())`, not `v.clone()`.
+
+Elements are laid out by the rules of CSS: `row` and `column` as flex containers, `grid` with columns of
+`minmax(0, 1fr)`, and `stack` as a grid with one cell. Lengths are whole numbers of 1/64 of a pixel, so places are the same on
+every system. The window itself is a `column`.
 
 What is wrong with elements, or with what such a function does, is `E_UI`.
 
@@ -1456,7 +1460,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   The interpreter runs a spawned closure to its end where it is spawned.
 - **Python and JavaScript**: no type stubs, no subclasses in Krait of their classes, and
   no JavaScript in a library or on a second thread.
-- **Windows**: `ui { }` has no window on the screen, no layout, colors or classes, and what a function in a
+- **Windows**: `ui { }` has no window on the screen, no colors or classes, and what a function in a
   field of the model does in a `view` is not checked ([UI_DESIGN.md](UI_DESIGN.md)).
 - **Packages**: one version of each in a program; no optional packages and none
   only for tests; no signatures ([PACKAGES.md](PACKAGES.md)).

@@ -1,6 +1,6 @@
 # Design: user interfaces in Krait, steps 1 and 2
 
-Status: a design from December 2026. Part 1.1 of the [order of work](#order-of-work) is in the compiler:
+Status: a design from December 2026. Parts 1.1 to 1.3 of the [order of work](#order-of-work) are in the compiler:
 [SPEC](SPEC.md#elements-of-a-window) and [STDLIB](STDLIB.md#stdui) say what works. The programs in
 [benchmarks/ui](../benchmarks/ui) are what the design was measured with.
 
@@ -347,17 +347,31 @@ second implementation, and the compiler checks its indexes.
 same places on every machine. A window 1,000,000 pixels high is far from an overflow, and lists do not end at
 33 million pixels as in WebKit.
 
-Measured with [benchmarks/ui/layout.kr](../benchmarks/ui/layout.kr), rows and columns with gaps, padding and
-`grow`, in microseconds, the medians of three runs on the same machine:
+Measured with [benchmarks/ui/layout.kr](../benchmarks/ui/layout.kr), a table whose rows have 11 boxes each, in
+microseconds, on an Apple M5 Pro:
 
-| Boxes | all of it | another width | one text is wider |
+| Boxes | all of it, new | another width | one text is wider |
 |---|---|---|---|
-| 1,101 | 9.4 | 3.3 | 0.7 |
-| 11,001 | 164 | 65 | 10 |
-| 33,001 | 496 | 204 | 31 |
+| 1,101 | 132 | 75 | 5 |
+| 11,001 | 1,297 | 736 | 47 |
+| 33,001 | 3,969 | 2,219 | 140 |
 
-This is less than flexbox needs: nothing shrinks or wraps, and there are no limits. It shows that Krait is fast enough
-for it, not what the finished layout will take.
+A first program with rows, columns, gaps and `grow` only took an eighth of that. Shrinking, wrapping, limits, percentages and
+alignment are the rest. All three are within the [limits](#benchmarks), which are for drawing as well. Part 2.3 looks at it again.
+
+**It is compared with a browser.** `tests/ui/css_compare.py` makes random trees with random properties, and Chrome and
+`std/ui/layout.kr` lay them out with the same font. Every edge has to be within 4/64 of a pixel, and one more for each box before it in
+the same row. Of 30,000 trees 29,979 are the same (Chrome 159, seeds 1, 100000 and 200000).
+
+What still differs, or is not compared:
+
+- **`aspect-ratio`** is compared for empty boxes with one size only, as for pictures. Around text, Chrome gives different heights for a
+  text and for a box with that text.
+- **Columns side by side** (`column` with `wrap`) need a width. Finding it would need their height first.
+- Percentages in `margin` count where the width around does not depend on what is in it.
+- `baseline` works in a `row`, and is `start` in a `column` and a `grid`.
+- `minmax(min-content, 1fr)`, shares below `1fr`, and percentages in the row gap of a grid.
+- A line of text may be 1/64 longer than there is room, as in Chrome, because shares are rounded down.
 
 ### Rules
 
@@ -494,7 +508,7 @@ system. With layout, `open` gets the size of the window too. `krait test` needs 
 | `src/fmt.rs`, `lsp.rs` | to print and to look into `ui { }` |
 | `src/flags.rs`, `main.rs` | `krait ui`, `krait ui css`, the codes `E_UI` and `E_UI_STYLE` |
 | `src/lock.rs` | the CSS files are inputs of a build |
-| `std/ui/` | `Frame` and `test` are done; layout |
+| `std/ui/` | done: `Frame`, `test`, `layout` |
 
 Nothing changes in `check.rs`, `proof.rs`, `logic.rs`, the interpreter or the C backend, but a line for an `ExprKind` that
 never gets there. If one of them needs more for `ui { }`, the rewriting is wrong.
@@ -546,7 +560,7 @@ built, because each skip is something that can be wrong.
 |---|---|---|
 | 1.1 | `ui { }`, `Frame`, all elements but `grid`, `stack`, `scroll` and `list`, components, `test` | done: the program above without its classes is `tests/pass/ui_tasks.kr` |
 | 1.2 | `view` without effects, `on_key`, two rows with one key, random whole programs | done: `tests/ui_fuzz.py`, `tests/fail/ui_*` |
-| 1.3 | Layout | `css_compare.py` finds nothing in 10,000 trees |
+| 1.3 | Layout | done: `css_compare.py` finds fewer than 1 in 1,000 trees that differ from Chrome, see [Layout](#layout) |
 | 1.4 | Properties, CSS, tables of styles | the same with random classes; hover without a run of `view` |
 | 1.5 | `krait ui css`, editor, docs | a page with Tailwind has the places it has in a browser |
 | 2.1 | The benchmark and its counts, with comparing everywhere | a decision about blocks, from numbers |

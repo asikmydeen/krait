@@ -3,8 +3,10 @@
 
 use std::map::Map;
 use std::result::Maybe;
+use std::ui::layout::{Boxes, Style};
 use std::vec::Vec;
 
+mod layout;
 mod test;
 
 /// What a function that ends with `ui { }` gives. `M` is the type of the messages.
@@ -19,6 +21,9 @@ const TEXT: i64 = 4;
 const BUTTON: i64 = 5;
 const INPUT: i64 = 6;
 const CHECKBOX: i64 = 7;
+const GRID: i64 = 8;
+const STACK: i64 = 9;
+const SCROLL: i64 = 10;
 
 // Events.
 const CLICK: i64 = 1;
@@ -84,6 +89,7 @@ struct Frame<M> {
     placeholder: Vec<String>,
     gap: Vec<i64>,
     padding: Vec<i64>,
+    columns: Vec<i64>,
     is_checked: Vec<bool>,
     is_disabled: Vec<bool>,
     is_hidden: Vec<bool>,
@@ -113,6 +119,14 @@ struct Frame<M> {
     made: i64,
     was_made: bool,
 
+    // Where everything is, once somebody asked: a box for each node, behind that of the window.
+    boxes: Boxes,
+    has_boxes: bool,
+    /// The style for a kind, a gap, a padding and a number of columns.
+    styles: Map<String, i64>,
+    /// The elements, and the places among them, in which other elements are than before.
+    relinked: Vec<i64>,
+
     // The event that the view is asked about, and what it says.
     asked: i64,
     event: i64,
@@ -131,12 +145,13 @@ fn frame<M>() -> Frame<M> {
     holder.push(-1);
     Frame<M> {
         kind: Vec::new(), first: Vec::new(), last: Vec::new(), next: Vec::new(), parent: Vec::new(), block_of: Vec::new(), hole_slot: Vec::new(),
-        text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(),
+        text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(), columns: Vec::new(),
         is_checked: Vec::new(), is_disabled: Vec::new(), is_hidden: Vec::new(),
         site: Vec::new(), base: Vec::new(), count: Vec::new(), slots: Vec::new(), home: Vec::new(), tail: Vec::new(),
         spare: Vec::new(),
         held: held, holder: holder, lists: Vec::new(), spare_lists: Vec::new(),
         changed: Vec::new(), made: -1, was_made: false,
+        boxes: std::ui::layout::boxes(), has_boxes: false, styles: Map::new(), relinked: Vec::new(),
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
     }
 }
@@ -154,6 +169,7 @@ impl<M> Frame<M> {
         let b = self.block(site, nodes, slots);
         self.held[slot] = b;
         self.home[b] = slot;
+        self.relinked.push(self.holder[slot]);
         self.made = b;
         b
     }
@@ -189,6 +205,7 @@ impl<M> Frame<M> {
             self.placeholder.push(str_from(""));
             self.gap.push(0);
             self.padding.push(0);
+            self.columns.push(1);
             self.is_checked.push(false);
             self.is_disabled.push(false);
             self.is_hidden.push(false);
@@ -214,6 +231,7 @@ impl<M> Frame<M> {
         self.kind[n] = kind;
         self.parent[n] = parent;
         self.changed.push(n);
+        self.relinked.push(n);
         let before = if parent < 0 { self.tail[self.made] } else { self.last[parent] };
         if before >= 0 { self.next[before] = n; } else if parent >= 0 { self.first[parent] = n; }
         if parent < 0 { self.tail[self.made] = n; } else { self.last[parent] = n; }
@@ -243,6 +261,7 @@ impl<M> Frame<M> {
 
     /// What is in `slot` is not what it was.
     fn note(&mut self, slot: i64) {
+        self.relinked.push(self.holder[slot]);
         if self.holder[slot] >= 0 { self.changed.push(self.holder[slot]); }
     }
 
@@ -370,6 +389,10 @@ impl<M> Frame<M> {
         if self.padding[n] != pixels { self.padding[n] = pixels; self.changed.push(n); }
     }
 
+    fn set_columns(&mut self, n: i64, count: i64) {
+        if self.columns[n] != count { self.columns[n] = count; self.changed.push(n); }
+    }
+
     fn set_checked(&mut self, n: i64, on: bool) {
         if self.is_checked[n] != on { self.is_checked[n] = on; self.changed.push(n); }
     }
@@ -401,6 +424,82 @@ impl<M> Frame<M> {
     fn typed(&self) -> String { self.typed_text.clone() }
 
     fn checked_now(&self) -> bool { self.checked_value }
+
+    // Where it is.
+
+    /// Lays out the window with this size, in pixels. Before `changed` is cleared, this has to
+    /// be called again if it was once.
+    fn arrange(&mut self, w: i64, h: i64) {
+        if !self.has_boxes {
+            self.has_boxes = true;
+            self.boxes.styles.push(std::ui::layout::style());
+            let root = self.boxes.add(0);
+            self.relinked.push(-1);
+            for n in 0..self.kind.len() { self.relinked.push(n); self.changed.push(n); }
+        }
+        while self.boxes.first.len() <= self.kind.len() { let n = self.boxes.add(0); }
+        for i in 0..self.changed.len() {
+            let n = self.changed[i];
+            if self.kind[n] != HOLE && self.kind[n] != LIST { self.dress(n); }
+        }
+        let mut last = -2;
+        for i in 0..self.relinked.len() {
+            let mut n = self.relinked[i];
+            if n >= 0 && (self.kind[n] == HOLE || self.kind[n] == LIST) { n = self.around(n); }
+            if n != last { self.relink(n); }
+            last = n;
+        }
+        self.relinked.clear();
+        self.boxes.arrange(0, w * std::ui::layout::PIXEL, h * std::ui::layout::PIXEL);
+    }
+
+    /// Gives the box of `n` its style and text.
+    fn dress(&mut self, n: i64) {
+        let kind = self.kind[n];
+        let b = n + 1;
+        let key = format("{} {} {} {}", [int_to_str(kind), int_to_str(self.gap[n]), int_to_str(self.padding[n]), int_to_str(self.columns[n])]);
+        let mut s = self.styles.get_or(key, -1);
+        if s < 0 {
+            s = self.boxes.styles.len();
+            self.boxes.styles.push(style_of(kind, self.gap[n], self.padding[n], self.columns[n]));
+            self.styles.insert(key, s);
+        }
+        let is_text = kind == TEXT;
+        if self.boxes.style[b] == s && self.boxes.is_text[b] == is_text && self.boxes.is_gone[b] == self.is_hidden[n] && (!is_text || self.boxes.text[b] == self.text[n]) { return; }
+        self.boxes.style[b] = s;
+        self.boxes.is_text[b] = is_text;
+        self.boxes.is_gone[b] = self.is_hidden[n];
+        if is_text { self.boxes.text[b] = self.text[n].clone(); }
+        self.boxes.touch(b);
+    }
+
+    /// Puts the boxes of what is in `n` behind each other, or those of the outermost elements.
+    fn relink(&mut self, n: i64) {
+        let all = if n < 0 { self.roots() } else { self.inside(n) };
+        let b = n + 1;
+        let mut before = -1;
+        for i in 0..all.len() {
+            let c = all[i] + 1;
+            self.boxes.parent[c] = b;
+            if before < 0 { self.boxes.first[b] = c; } else { self.boxes.next[before] = c; }
+            before = c;
+        }
+        if before < 0 { self.boxes.first[b] = -1; } else { self.boxes.next[before] = -1; }
+        self.boxes.touch(b);
+    }
+
+    /// The left, upper, right and lower edge of `n` in the window, in 1/64 of a pixel.
+    fn edges(&self, n: i64) -> [i64; 4] {
+        let mut x = 0;
+        let mut y = 0;
+        let mut b = n + 1;
+        while b >= 0 {
+            x += self.boxes.x[b];
+            y += self.boxes.y[b];
+            b = self.boxes.parent[b];
+        }
+        [x, y, x + self.boxes.w[n + 1], y + self.boxes.h[n + 1]]
+    }
 
     // What is there.
 
@@ -448,4 +547,36 @@ impl<M> Frame<M> {
             at = self.next[at];
         }
     }
+}
+
+/// How an element is laid out that has only these properties.
+fn style_of(kind: i64, gap: i64, padding: i64, columns: i64) -> Style {
+    let px = |x: i64| -> std::ui::layout::Size { std::ui::layout::length(max(x, 0) * std::ui::layout::PIXEL) };
+    let mut s = std::ui::layout::style();
+    s.gap = [px(gap), px(gap)];
+    s.before = [px(padding), px(padding)];
+    s.after = [px(padding), px(padding)];
+    match kind {
+        3 => { s.flow = std::ui::layout::ROW; }
+        5 => {
+            s.before = [px(12), px(4)];
+            s.after = [px(12), px(4)];
+            s.align_items = std::ui::layout::CENTER;
+            s.justify_content = std::ui::layout::CENTER;
+        }
+        6 => { s.content = [160 * std::ui::layout::PIXEL, s.line_height]; }
+        7 => {
+            s.size = [px(16), px(16)];
+            s.shrink = 0;
+        }
+        8 => {
+            s.flow = std::ui::layout::GRID;
+            for i in 0..max(columns, 1) { s.columns.push(std::ui::layout::fraction(px(0), 1000)); }
+        }
+        9 => { s.flow = std::ui::layout::STACK; }
+        10 => { s.clips = true; }
+        _ => {}
+    }
+    s.seal();
+    s
 }

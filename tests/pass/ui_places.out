@@ -1,0 +1,66 @@
+row 0 0 800 36
+  button 2 2 48 32
+    text "add" 14 6 24 24
+  button 58 2 64 32
+    text "wider" 70 6 40 24
+  input "search" 130 2 160 32
+  checkbox "hide" 298 2 16 16
+grid 0 36 800 0
+stack 0 36 800 26
+  text "below" 1 37 798 24
+  text "a longer text above it" 1 37 798 24
+scroll 0 62 800 72
+  text "你好 line" 0 62 800 24
+  text "你好 line" 0 86 800 24
+  text "你好 line" 0 110 800 24
+row 0 0 800 36
+  button 2 2 48 32
+    text "add" 14 6 24 24
+  button 58 2 64 32
+    text "wider" 70 6 40 24
+  input "search" 130 2 160 32
+  checkbox "hide" 298 2 16 16
+grid 0 36 800 79
+  column 0 36 260 34
+    text "row number 0" 0 36 260 24
+    button "drop 0" 0 60 260 8
+  column 270 36 260 34
+    text "row number 1" 270 36 260 24
+    button "drop 1" 270 61 260 8
+  column 540 36 260 34
+    text "row number 2" 540 36 260 24
+    button "drop 2" 540 62 260 8
+  column 0 80 260 35
+    text "row number 3" 0 80 260 24
+    button "drop 3" 0 107 260 8
+stack 0 115 800 26
+  text "below" 1 116 798 24
+  text "a longer text above it" 1 116 798 24
+scroll 0 141 800 72
+  text "你好 line" 0 141 800 24
+  text "你好 line" 0 165 800 24
+  text "你好 line" 0 189 800 24
+5.000000 5.000000 48.000000 32.000000
+row 0 0 101 42
+  button 5 5 48 32
+    text "add" 17 9 24 24
+  button 61 5 64 32
+    text "wider" 73 9 40 24
+  checkbox "hide" 133 5 16 16
+grid 0 42 101 106
+  column 0 42 27 106
+    text "row number 0" 0 42 27 96
+    button "drop 0" 0 138 27 8
+  column 37 42 27 106
+    text "row number 2" 37 42 27 96
+    button "drop 1" 37 139 27 8
+  column 74 42 27 106
+    text "row number 3" 74 42 27 96
+    button "drop 2" 74 140 27 8
+stack 0 148 101 74
+  text "below" 1 149 99 72
+  text "a longer text above it" 1 149 99 72
+scroll 0 222 101 0
+  text "你好 line" 0 222 101 24
+  text "你好 line" 0 246 101 24
+  text "你好 line" 0 270 101 24

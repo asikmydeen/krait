@@ -22,10 +22,16 @@ struct Window<S, M> {
     view: fn(&S) -> Ui<M>,
     /// Whether two rows of one `for` can have the same key, which is an error else.
     allow_equal_keys: bool,
+    /// The size of the window in pixels.
+    width: i64,
+    height: i64,
 }
 
+/// Where an element is in the window, in pixels.
+struct Place { x: f64, y: f64, width: f64, height: f64 }
+
 fn open<S, M>(model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) -> Window<S, M> {
-    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), update: update, view: view, allow_equal_keys: false };
+    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), update: update, view: view, allow_equal_keys: false, width: 800, height: 600 };
     w.refresh();
     w
 }
@@ -123,6 +129,13 @@ impl<S, M> Window<S, M> {
         let there = shown(&self.frame);
         let wanted = shown(&again);
         assert(there == wanted, format("wrong ui: this is a bug in Krait. The window has\n{}but a new one has\n{}", [there, wanted]));
+        if self.frame.has_boxes {
+            self.frame.arrange(self.width, self.height);
+            again.arrange(self.width, self.height);
+            let places = placed(&self.frame);
+            let others = placed(&again);
+            assert(places == others, format("wrong ui: this is a bug in Krait. The window has these places\n{}but a new one has\n{}", [places, others]));
+        }
     }
 
     fn compare_keys(&self) {
@@ -169,6 +182,37 @@ impl<S, M> Window<S, M> {
 
     /// A line for each element: what it is, its name or text, and its properties.
     fn show(&self) -> String { shown(&self.frame) }
+
+    /// Gives the window another size, in pixels. It has 800 x 600 at first.
+    fn resize(&mut self, width: i64, height: i64) {
+        self.width = width;
+        self.height = height;
+        self.refresh();
+    }
+
+    /// Where the element with this name is, which can also be a text. There has to be one.
+    fn place(&mut self, name: str) -> Place {
+        self.lay_out();
+        let mut found: Vec<i64> = Vec::new();
+        let all = visible(&self.frame);
+        for n in all { if name_of(&self.frame, n) == name || self.frame.kind[n] == std::ui::TEXT && self.frame.text[n] == name { found.push(n); } }
+        // Of a button and the text that names it, the button.
+        while found.len() == 2 && self.frame.around(found[1]) == found[0] { let inner = found.pop(); }
+        assert(found.len() == 1, format("{} elements are called `{}`", [int_to_str(found.len()), str_from(name)]));
+        let e = self.frame.edges(found[0]);
+        Place { x: pixels(e[0]), y: pixels(e[1]), width: pixels(e[2] - e[0]), height: pixels(e[3] - e[1]) }
+    }
+
+    /// A line for each element that is not hidden: what it is, its name, and where it is:
+    /// `x y width height` in pixels, from the corner of the window.
+    fn places(&mut self) -> String {
+        self.lay_out();
+        placed(&self.frame)
+    }
+
+    fn lay_out(&mut self) {
+        if !self.frame.has_boxes { self.frame.arrange(self.width, self.height); }
+    }
 
     fn named(&self, name: str, buttons: bool) -> Vec<i64> {
         let mut out: Vec<i64> = Vec::new();
@@ -238,6 +282,7 @@ fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
         if kind == std::ui::INPUT { str_push(out, format(" value={}", [std::json::quote(f.text[n])])); }
         if f.placeholder[n] != "" { str_push(out, format(" placeholder={}", [std::json::quote(f.placeholder[n])])); }
         if f.gap[n] != 0 { str_push(out, format(" gap={}", [int_to_str(f.gap[n])])); }
+        if f.columns[n] != 1 { str_push(out, format(" columns={}", [int_to_str(f.columns[n])])); }
         if f.padding[n] != 0 { str_push(out, format(" padding={}", [int_to_str(f.padding[n])])); }
         if f.is_checked[n] { str_push(out, " checked"); }
         if f.is_disabled[n] { str_push(out, " disabled"); }
@@ -245,6 +290,37 @@ fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
         str_push(out, "\n");
         lines(f, f.inside(n), depth + 1, out);
     }
+}
+
+fn placed<M>(f: &Frame<M>) -> String {
+    let mut out = str_from("");
+    place_lines(f, f.roots(), 0, &mut out);
+    out
+}
+
+fn place_lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
+    for n in level {
+        if f.is_hidden[n] { continue; }
+        let e = f.edges(n);
+        str_push(out, str_from("  ").repeat(depth));
+        str_push(out, kind_name(f.kind[n]));
+        let name = if f.kind[n] == std::ui::TEXT { f.text[n].clone() } else { f.label[n].clone() };
+        if name != "" { str_push(out, format(" {}", [std::json::quote(name)])); }
+        for x in [e[0], e[1], e[2] - e[0], e[3] - e[1]] { str_push(out, format(" {}", [pixel_text(x)])); }
+        str_push(out, "\n");
+        place_lines(f, f.inside(n), depth + 1, out);
+    }
+}
+
+fn pixels(x: i64) -> f64 { x as f64 / 64.0 }
+
+/// As few digits as it needs.
+fn pixel_text(x: i64) -> String {
+    if x % 64 == 0 { return int_to_str(x / 64); }
+    let text = float_to_str(pixels(x), 6);
+    let mut end = text.len();
+    while text.slice(end - 1, end) == "0" { end -= 1; }
+    text.slice(0, end)
 }
 
 fn kind_name(kind: i64) -> str {
@@ -255,6 +331,9 @@ fn kind_name(kind: i64) -> str {
         5 => "button",
         6 => "input",
         7 => "checkbox",
+        8 => "grid",
+        9 => "stack",
+        10 => "scroll",
         _ => "?",
     }
 }

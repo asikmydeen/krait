@@ -498,6 +498,9 @@ text "saved 1 times"
 | Element | Without a name | Properties |
 |---|---|---|
 | `column`, `row` | | `gap`, `padding`, in pixels |
+| `grid` | | `columns`, all of the same width, `gap`, `padding` |
+| `stack` | | `padding`; what is in it lies one over the other |
+| `scroll` | | `gap`, `padding`; may be smaller than what is in it |
 | `text` | the text | |
 | `button` | | `disabled`, `on_click`; needs a `text` in it or a `label` |
 | `input` | | `value`, `placeholder`, `disabled`, `on_input`, `on_submit`; needs a `label` |
@@ -517,11 +520,15 @@ useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` fo
 | `w.press(name, key)` | presses a key while this element has the focus, or none for `""`; only `on_key` gets it |
 | `w.has_text(text) -> bool`, `w.value(name) -> String` | whether a `text` is exactly this; what is in an input |
 | `w.show() -> String` | a line for each element, with what it is and its properties |
+| `w.places() -> String` | a line for each element that is not hidden, with its `x y width height` in the window, in pixels |
+| `w.place(name) -> Place` | the same for the one element or text with this name, in `x`, `y`, `width` and `height` |
+| `w.resize(width, height)` | another size for the window, which has 800 x 600 at first |
 | `w.changes() -> i64` | how many elements the last event made or changed |
 | `w.model`, `w.refresh()` | the model; brings the window up to date after a change of it from outside |
 
 A name that no element has, or a disabled one, is a run-time error that lists the names there are. After
-each event the window is compared with a new one for the same model. An error that starts with `wrong ui:` is
+each event the window is compared with a new one for the same model, and so are all places once a test has asked for one.
+Texts are measured with a font for tests, in which each letter is 8 pixels wide and a line 24 high. An error that starts with `wrong ui:` is
 a bug in Krait. Two rows of a `for` with the same `key` are an error too, unless `w.allow_equal_keys` is `true`.
 
 ## `std::path`

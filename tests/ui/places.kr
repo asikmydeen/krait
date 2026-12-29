@@ -1,0 +1,128 @@
+// Lays out trees of boxes that it reads from stdin, for `css_compare.py`. A line is a box: how
+// deep it is, then `name kind px part` for each property, and `text` with the rest of the line.
+// `= W H` ends a tree, and says how large the window is.
+mod std;
+use std::io::Reader;
+use std::result::Maybe;
+use std::ui::layout::{Size, Style, Track};
+use std::vec::Vec;
+
+fn set(s: &mut Style, name: str, kind: i64, px: i64, part: i64) {
+    let z = Size { kind: kind, px: px, part: part };
+    match name {
+        "flow" => { s.flow = px; }
+        "absolute" => { s.is_absolute = true; }
+        "clips" => { s.clips = true; }
+        "wraps" => { s.wraps = true; }
+        "grow" => { s.grow = px; }
+        "shrink" => { s.shrink = px; }
+        "basis" => { s.basis = z; }
+        "order" => { s.order = px; }
+        "w" => { s.size[0] = z; }
+        "h" => { s.size[1] = z; }
+        "minw" => { s.least[0] = z; }
+        "minh" => { s.least[1] = z; }
+        "maxw" => { s.most[0] = z; }
+        "maxh" => { s.most[1] = z; }
+        "ratio" => { s.ratio[0] = px; s.ratio[1] = part; }
+        "pl" => { s.before[0] = z; }
+        "pt" => { s.before[1] = z; }
+        "pr" => { s.after[0] = z; }
+        "pb" => { s.after[1] = z; }
+        "ml" => { s.margin_before[0] = z; }
+        "mt" => { s.margin_before[1] = z; }
+        "mr" => { s.margin_after[0] = z; }
+        "mb" => { s.margin_after[1] = z; }
+        "bl" => { s.border_before[0] = px; }
+        "bt" => { s.border_before[1] = px; }
+        "br" => { s.border_after[0] = px; }
+        "bb" => { s.border_after[1] = px; }
+        "left" => { s.inset_before[0] = z; }
+        "top" => { s.inset_before[1] = z; }
+        "right" => { s.inset_after[0] = z; }
+        "bottom" => { s.inset_after[1] = z; }
+        "gapx" => { s.gap[0] = z; }
+        "gapy" => { s.gap[1] = z; }
+        "items" => { s.align_items = px; }
+        "self" => { s.align_self = px; }
+        "content" => { s.align_content = px; }
+        "justify" => { s.justify_content = px; }
+        "stack" => { s.flow = std::ui::layout::STACK; }
+        "justifyitems" => { s.justify_items = px; }
+        "justifyself" => { s.justify_self = px; }
+        "col" => { s.start[0] = px; s.span[0] = part; }
+        "rowat" => { s.start[1] = px; s.span[1] = part; }
+        "font" => { s.font_size = px; }
+        "line" => { s.line_height = px; }
+        "spacing" => { s.letter_spacing = px; }
+        "white" => { s.white_space = px; }
+        _ => assert(false, format("no property `{}`", [str_from(name)])),
+    }
+}
+
+/// `a:kind,px,part;kind,px,part;share` for each column or row.
+fn tracks(text: str) -> Vec<Track> {
+    let mut out: Vec<Track> = Vec::new();
+    for t in text.split("/") {
+        let parts = t.split(";");
+        out.push(Track { least: size(parts[0]), most: size(parts[1]), share: number(parts[2]) });
+    }
+    out
+}
+
+fn size(text: str) -> Size {
+    let parts = text.split(",");
+    Size { kind: number(parts[0]), px: number(parts[1]), part: number(parts[2]) }
+}
+
+fn number(s: str) -> i64 { str_parse_int(s) }
+
+fn main() {
+    let input = Reader::stdin();
+    let mut b = std::ui::layout::boxes();
+    let mut path: Vec<i64> = Vec::new();
+    let mut last: Vec<i64> = Vec::new();
+    while let Maybe::Yes(line) = input.line().unwrap() {
+        let words = line.split(" ");
+        if words[0] == "=" {
+            b.arrange(0, number(words[1]), number(words[2]));
+            let mut out = str_from("");
+            for n in 0..b.first.len() { str_push(out, format("{} {} {} {};", [int_to_str(b.x[n]), int_to_str(b.y[n]), int_to_str(b.w[n]), int_to_str(b.h[n])])); }
+            println(out);
+            b = std::ui::layout::boxes();
+            path.clear();
+            last.clear();
+            continue;
+        }
+        let depth = number(words[0]);
+        let mut s = std::ui::layout::style();
+        let mut i = 1;
+        let mut text = Maybe::No<String>();
+        while i < words.len() {
+            if words[i] == "text" {
+                text = Maybe::Yes(words.slice(i + 1, words.len()).join(" "));
+                break;
+            }
+            if words[i] == "columns" || words[i] == "rows" || words[i] == "morerows" {
+                let all = tracks(words[i + 1]);
+                if words[i] == "columns" { s.columns = all; } else if words[i] == "rows" { s.rows = all; } else { s.more_rows = all[0].clone(); }
+                i += 2;
+                continue;
+            }
+            set(&mut s, words[i], number(words[i + 1]), number(words[i + 2]), number(words[i + 3]));
+            i += 4;
+        }
+        s.seal();
+        b.styles.push(s);
+        let n = b.add(b.styles.len() - 1);
+        if let Maybe::Yes(t) = text { b.is_text[n] = true; b.text[n] = t; }
+        while path.len() > depth { path.pop(); last.pop(); }
+        if depth > 0 {
+            b.parent[n] = path[depth - 1];
+            if last[depth - 1] < 0 { b.first[path[depth - 1]] = n; } else { b.next[last[depth - 1]] = n; }
+            last[depth - 1] = n;
+        }
+        path.push(n);
+        last.push(-1);
+    }
+}
