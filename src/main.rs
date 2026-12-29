@@ -1233,6 +1233,9 @@ fn print_summary(file: &str, json: bool, status: &str, program: &ast::Program, c
 /// holds the code of every failing example.
 pub fn diagnostic_code(phase: &str, msg: &str) -> &'static str {
     // What `ui { }` can have in it, whatever words it uses.
+    if phase == "ui style" {
+        return "E_UI_STYLE";
+    }
     if phase == "ui" {
         return "E_UI";
     }
@@ -1469,7 +1472,7 @@ pub(crate) fn analyze_whole(file: &str, source: &str) -> Result<(ast::Program, c
     let graph = registry::graph::of(std::path::Path::new(file)).map_err(|p| vec![(p.file.display().to_string(), p.line, p.msg)])?;
     let program = loader::load(std::path::Path::new(file), Some(source), &graph, None);
     let program = program.map_err(|errs| errs.into_iter().map(|e| (e.file, e.line, e.msg)).collect::<Vec<_>>())?;
-    lowered(file, program, |program| finish(file, program, &mut Timings::default())).map(|c| (c.program, c.checked)).map_err(|errs| errs.into_iter().map(place).collect())
+    lowered(file, program, &graph, |program| finish(file, program, &mut Timings::default())).map(|c| (c.program, c.checked)).map_err(|errs| errs.into_iter().map(place).collect())
 }
 
 fn analyze_overlay(file: &str, source: Option<&str>, need_main: bool, overlay: Option<(&std::path::Path, &str)>) -> Result<Compiled, Vec<Diag>> {
@@ -1502,22 +1505,33 @@ fn analyze_timed(file: &str, source: Option<&str>, need_main: bool, overlay: Opt
 }
 
 /// Goes on with `program` after `ui { }` is gone from it, and says what is wrong in its words.
-fn lowered<T>(file: &str, mut program: ast::Program, then: impl FnOnce(ast::Program) -> Result<T, Vec<Diag>>) -> Result<T, Vec<Diag>> {
+fn lowered<T>(file: &str, mut program: ast::Program, graph: &registry::graph::Graph, then: impl FnOnce(ast::Program) -> Result<T, Vec<Diag>>) -> Result<T, Vec<Diag>> {
     let has_ui = program.ui;
-    let errors = ui::lower(&mut program);
-    if !errors.is_empty() {
-        return Err(errors.into_iter().map(|(span, msg)| Diag { file: span.file_name(file), line: span.line, col: span.col, phase: "ui", msg }).collect());
-    }
+    let names = match ui::lower(&mut program, graph) {
+        Ok(names) => names,
+        Err(errors) => {
+            return Err(errors.into_iter().map(|e| {
+                let (file, line, col) = match e.at {
+                    ui::At::Program(span) => (span.file_name(file), span.line, span.col),
+                    ui::At::File(file, line) => (file, line, 1),
+                };
+                Diag { file, line, col, phase: if e.is_style { "ui style" } else { "ui" }, msg: e.msg }
+            }).collect());
+        }
+    };
     then(program).map_err(|mut errors| {
         if has_ui {
-            errors.iter_mut().for_each(|e| e.msg = ui::plain(&e.msg));
+            errors.iter_mut().for_each(|e| {
+                let property = names.iter().find(|(span, _)| span.line == e.line && span.col == e.col && span.file_name(file) == e.file);
+                e.msg = ui::plain(&e.msg, property.map(|p| p.1.as_str()));
+            });
         }
         errors
     })
 }
 
 fn check_loaded(file: &str, program: ast::Program, need_main: bool, graph: &registry::graph::Graph, timings: &mut Timings) -> Result<Compiled, Vec<Diag>> {
-    lowered(file, program, |program| check_lowered(file, program, need_main, graph, timings))
+    lowered(file, program, graph, |program| check_lowered(file, program, need_main, graph, timings))
 }
 
 fn check_lowered(file: &str, mut program: ast::Program, need_main: bool, graph: &registry::graph::Graph, timings: &mut Timings) -> Result<Compiled, Vec<Diag>> {

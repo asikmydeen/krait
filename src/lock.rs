@@ -136,6 +136,10 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
             .join("\n")
     })?;
     links.splice(0..0, graph.links());
+    // What classes of `ui { }` come to depends on these.
+    for package in &graph.packages {
+        files.extend(package.styles.iter().map(|f| ("styles", "", f.clone())));
+    }
     // File id zero denotes the entry. All other ids are allocated by the
     // loader, including for modules containing only further mod declarations.
     for file in std::iter::once(root.clone())

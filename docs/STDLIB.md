@@ -506,7 +506,7 @@ text "saved 1 times"
 | `input` | | `value`, `placeholder`, `disabled`, `on_input`, `on_submit`; needs a `label` |
 | `checkbox` | | `checked`, `disabled`, `on_change`; needs a `label` |
 
-All have `label`, which is what a screen reader says and what tests find them by, and `hidden`. All but `text` are also
+All have [`class`, `style` and the properties of CSS](SPEC.md#classes-and-properties-of-css), such as `width` and `background`. All have `label`, which is what a screen reader says and what tests find them by, and `hidden`. All but `text` are also
 useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` for keys that it does not take. A `Key` has a
 `code` and the flags `shift`, `control`, `alt` and `command`. The `KeyCode` is `Text(String)`, `Enter`, `Escape`, `Tab`,
 `Backspace`, `Delete`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown` or `Function(n)`.
@@ -523,12 +523,16 @@ useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` fo
 | `w.places() -> String` | a line for each element that is not hidden, with its `x y width height` in the window, in pixels |
 | `w.place(name) -> Place` | the same for the one element or text with this name, in `x`, `y`, `width` and `height` |
 | `w.resize(width, height)` | another size for the window, which has 800 x 600 at first |
+| `w.look(name) -> String` | how the one element or text with this name looks in the end, in the words of CSS: `background-color: #2b7fff; color: #ffffff` |
+| `w.looks() -> String` | a line for each element that is not hidden, with its look |
+| `w.hover(name)`, `w.hold(name)`, `w.focus(name)` | moves the pointer over a button, checkbox or input, presses it without letting go, or gives it the focus; `""` ends that. `view` does not run |
+| `w.set_system(is_dark, has_less_motion)` | what the system says that its user wants, both `false` at first |
 | `w.changes() -> i64` | how many elements the last event made or changed |
 | `w.model`, `w.refresh()` | the model; brings the window up to date after a change of it from outside |
 
 A name that no element has, or a disabled one, is a run-time error that lists the names there are. After
-each event the window is compared with a new one for the same model, and so are all places once a test has asked for one.
-Texts are measured with a font for tests, in which each letter is 8 pixels wide and a line 24 high. An error that starts with `wrong ui:` is
+each event the window is compared with a new one for the same model, also all places and looks.
+Texts are measured with a font for tests, in which each letter is half as wide as the font is high: 8 pixels at first, in lines of 24. An error that starts with `wrong ui:` is
 a bug in Krait. Two rows of a `for` with the same `key` are an error too, unless `w.allow_equal_keys` is `true`.
 
 ## `std::path`

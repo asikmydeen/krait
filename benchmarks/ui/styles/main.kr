@@ -1,0 +1,73 @@
+// What it takes to bring a table up to date: 11 elements in each row, with classes. The view runs,
+// what changed gets its style, and layout goes through what depends on it. See docs/UI_DESIGN.md.
+//
+//   cd benchmarks/ui/styles && krait build -o /tmp/styles && /tmp/styles
+mod std;
+use std::ui::{Frame, Ui};
+use std::vec::Vec;
+
+struct Row { id: i64, name: String, note: String, done: bool }
+struct Model { rows: Vec<Row>, view: fn(&Model) -> Ui<Msg> }
+enum Msg { Go(i64), Done(i64) }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        scroll(class = "text-sm") {
+            for r in m.rows key r.id {
+                row(class = "items-center gap-3 p-2 hover:bg-slate-50") {
+                    checkbox(label = r.name, checked = r.done, on_change = Msg::Done(r.id))
+                    text(r.name, class = if r.done { "flex-1 truncate text-slate-500" } else { "flex-1 truncate font-bold" })
+                    text(r.note, class = "text-slate-500")
+                    button(class = "bg-blue-500 hover:bg-blue-600 text-white rounded px-2", on_click = Msg::Go(r.id)) { text("open") }
+                    button(class = "bg-blue-500 hover:bg-blue-600 text-white rounded px-2", on_click = Msg::Go(r.id)) { text("move") }
+                    button(class = "bg-blue-500 hover:bg-blue-600 text-white rounded px-2", on_click = Msg::Go(r.id)) { text("drop") }
+                }
+            }
+        }
+    }
+}
+
+fn frame_for(m: &Model) -> Frame<Msg> {
+    let mut f: Frame<Msg> = std::ui::frame();
+    (m.view)(&mut f, 0, m);
+    f.arrange(1200, 800);
+    f.changed.clear();
+    f
+}
+
+fn time(name: str, f: &mut Frame<Msg>, m: &mut Model, work: fn(&mut Frame<Msg>, &mut Model, i64)) {
+    let mut rounds = 1;
+    loop {
+        let from = monotonic_ms();
+        for r in 0..rounds { work(f, m, r); }
+        let ms = monotonic_ms() - from;
+        if ms >= 200 { println("  ", name, float_to_str(ms as f64 * 1000.0 / rounds as f64, 1), "us"); return; }
+        rounds *= 2;
+    }
+}
+
+fn update(f: &mut Frame<Msg>, m: &Model) {
+    f.changed.clear();
+    (m.view)(f, 0, m);
+    f.arrange(1200, 800);
+}
+
+fn main() {
+    for rows in [100, 1000, 3000] {
+        let mut m = Model { rows: Vec::new(), view: view };
+        for i in 0..rows { m.rows.push(Row { id: i, name: format("row number {}", [int_to_str(i)]), note: format("note {}", [int_to_str(i % 7)]), done: i % 3 == 0 }); }
+        let mut f = frame_for(&m);
+        println(rows, "rows,", f.kind.len(), "nodes,", f.boxes.styles.len(), "styles,", f.looks.len(), "looks");
+        time("a new window          ", &mut f, &mut m, |f: &mut Frame<Msg>, m: &mut Model, r: i64| { let g = frame_for(&m); });
+        time("nothing changed       ", &mut f, &mut m, |f: &mut Frame<Msg>, m: &mut Model, r: i64| { update(f, &m); });
+        time("one row is done       ", &mut f, &mut m, |f: &mut Frame<Msg>, m: &mut Model, r: i64| { let k = r * 7919 % m.rows.len(); m.rows[k].done = !m.rows[k].done; update(f, &m); });
+        time("one text is longer    ", &mut f, &mut m, |f: &mut Frame<Msg>, m: &mut Model, r: i64| { let k = r * 7919 % m.rows.len(); m.rows[k].note = str_from(if m.rows[k].note.len() == 13 { "short" } else { "a longer note" }); update(f, &m); });
+        time("the pointer moves on  ", &mut f, &mut m, |f: &mut Frame<Msg>, m: &mut Model, r: i64| {
+            f.changed.clear();
+            let mut n = r * 7919 % f.kind.len();
+            while f.kind[n] != std::ui::BUTTON { n = (n + 1) % f.kind.len(); }
+            f.point_at(n);
+            f.arrange(1200, 800);
+        });
+    }
+}

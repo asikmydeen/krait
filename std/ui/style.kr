@@ -1,0 +1,414 @@
+//! What elements look like. The compiler has turned classes and properties of CSS into rows of
+//! numbers (`src/ui/style.rs`), one for each combination of states and widths of the window.
+//! This picks the row, and makes of it what layout needs, what texts inherit, and what is drawn.
+
+use std::ui::layout::{Size, Style, Track};
+use std::vec::Vec;
+
+// States, as `src/ui/css.rs` has them.
+const HOVER: i64 = 1;
+const FOCUS: i64 = 2;
+const FOCUS_VISIBLE: i64 = 4;
+const FOCUS_WITHIN: i64 = 8;
+const ACTIVE: i64 = 16;
+const DISABLED: i64 = 32;
+const CHECKED: i64 = 64;
+const PLACEHOLDER: i64 = 128;
+const DARK: i64 = 256;
+const LESS_MOTION: i64 = 512;
+const ENABLED: i64 = 1024;
+
+// Kinds of values that `layout` does not have.
+const OF_WIDTH: i64 = 6;
+const OF_HEIGHT: i64 = 7;
+const TIMES: i64 = 8;
+const SHARE: i64 = 9;
+/// As `TIMES`, but what is in there inherits the length.
+const TIMES_HERE: i64 = 10;
+
+/// The compiler puts the table here.
+fn table_text() -> str { "1 0 0 0 0 0 1 0 1 0 1 0" }
+
+/// An element with some classes: its rows, first for the narrowest window, and there for each
+/// combination of `bits`. Three numbers for each: for layout, for texts, and for drawing.
+struct Class { bits: Vec<i64>, states: i64, widths: Vec<i64>, rows: Vec<i64> }
+
+/// Each row is four numbers for each property: which it is, the kind of its value, and two more.
+struct Table { classes: Vec<Class>, layout: Vec<Vec<i64>>, text: Vec<Vec<i64>>, look: Vec<Vec<i64>>, has_widths: bool, has_window: bool }
+
+/// Before anything asks for it.
+fn no_table() -> Table { Table { classes: Vec::new(), layout: Vec::new(), text: Vec::new(), look: Vec::new(), has_widths: false, has_window: false } }
+
+fn table() -> Table {
+    let numbers = std::ui::style::read(table_text());
+    let mut t = no_table();
+    let mut at = 1;
+    for i in 0..numbers[0] {
+        let mut c = Class { bits: Vec::new(), states: numbers[at], widths: Vec::new(), rows: Vec::new() };
+        let mut bit = 1;
+        while bit <= c.states {
+            if c.states / bit % 2 == 1 { c.bits.push(bit); }
+            bit *= 2;
+        }
+        let widths = numbers[at + 1];
+        at += 2;
+        for j in 0..widths { c.widths.push(numbers[at + j]); t.has_widths = true; }
+        at += widths;
+        let mut count = 3 * (widths + 1);
+        for j in 0..c.bits.len() { count *= 2; }
+        for j in 0..count { c.rows.push(numbers[at + j]); }
+        at += count;
+        t.classes.push(c);
+    }
+    for kind in 0..3 {
+        let rows = numbers[at];
+        at += 1;
+        for i in 0..rows {
+            let size = numbers[at] * 4;
+            let row = numbers.slice(at + 1, at + 1 + size);
+            at += 1 + size;
+            for j in 0..size / 4 { if row[j * 4 + 1] == OF_WIDTH || row[j * 4 + 1] == OF_HEIGHT { t.has_window = true; } }
+            if kind == 0 { t.layout.push(row); } else if kind == 1 { t.text.push(row); } else { t.look.push(row); }
+        }
+    }
+    t
+}
+
+fn read(text: str) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    let mut n = 0;
+    let mut is_less = false;
+    for i in 0..text.len() {
+        let c = str_byte(text, i) as i64;
+        if c == 32 {
+            out.push(if is_less { -n } else { n });
+            n = 0;
+            is_less = false;
+        } else if c == 45 {
+            is_less = true;
+        } else {
+            n = n * 10 + c - 48;
+        }
+    }
+    out.push(if is_less { -n } else { n });
+    out
+}
+
+impl Table {
+    /// Where the rows of a class are for these states, and a window of this width in 1/64 of a
+    /// pixel: the place of the first of three in `rows`.
+    fn at(&self, class: i64, states: i64, width: i64) -> i64 {
+        if self.classes[class].rows.len() == 3 { return 0; }
+        let mut row = 0;
+        for i in 0..self.classes[class].widths.len() { if width >= self.classes[class].widths[i] { row += 1; } }
+        let count = self.classes[class].bits.len();
+        for i in 0..count { row *= 2; }
+        let mut place = 1;
+        for i in 0..count {
+            if states / self.classes[class].bits[i] % 2 == 1 { row += place; }
+            place *= 2;
+        }
+        row * 3
+    }
+}
+
+// --- texts -------------------------------------------------------------------
+
+/// What a text gets from the elements around it.
+struct Font {
+    /// In 1/64 of a pixel.
+    size: i64,
+    /// `TIMES` the size, in 1/1000000, or a length.
+    line_kind: i64,
+    line: i64,
+    spacing_kind: i64,
+    spacing: i64,
+    white_space: i64,
+    /// `0xRRGGBBAA`.
+    color: i64,
+    weight: i64,
+    is_italic: bool,
+    align: i64,
+    /// 1 under it, 2 through it, 4 over it.
+    lines: i64,
+    /// 0 without serifs, 1 with them, 2 with letters of one width.
+    family: i64,
+    cursor: i64,
+    is_invisible: bool,
+}
+
+fn font() -> Font {
+    Font { size: 16 * 64, line_kind: TIMES, line: 1500000, spacing_kind: 1, spacing: 0, white_space: 0, color: 0x0f172aff, weight: 400, is_italic: false, align: 1, lines: 0, family: 0, cursor: 0, is_invisible: false }
+}
+
+impl Font {
+    fn line_height(&self) -> i64 { if self.line_kind == TIMES { part_of(self.size, self.line) } else { self.line } }
+
+    /// In 1/4096 of a pixel: it adds up over a line.
+    fn letter_spacing(&self) -> i64 { self.spacing }
+
+    /// After all rows of an element: a factor of the size becomes a length, which is what the
+    /// elements in there inherit. Only a line height that is a plain number stays one.
+    fn settle(&mut self) {
+        if self.spacing_kind == TIMES { self.spacing = part_of(self.size * 64, self.spacing); self.spacing_kind = 1; }
+        if self.line_kind == TIMES_HERE { self.line = part_of(self.size, self.line); self.line_kind = 1; }
+    }
+
+    fn apply(&mut self, row: &Vec<i64>) {
+        for i in 0..row.len() / 4 {
+            let kind = row[i * 4 + 1];
+            let a = row[i * 4 + 2];
+            match row[i * 4] {
+                60 => { self.size = max(a, 0); }
+                61 => { self.line_kind = kind; self.line = max(a, 0); }
+                62 => { self.spacing_kind = kind; self.spacing = if kind == TIMES { a } else { a * 64 }; }
+                63 => { self.white_space = a; }
+                64 => { if kind == 0 { self.color = a; } else { self.color = faded(self.color, a); } }
+                65 => { self.weight = a; }
+                66 => { self.is_italic = a == 1; }
+                67 => { self.align = a; }
+                68 => { self.lines = a; }
+                69 => { self.family = a; }
+                71 => { self.cursor = a; }
+                72 => { self.is_invisible = a == 1; }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// `x` times `millionths`, rounded.
+fn part_of(x: i64, millionths: i64) -> i64 {
+    let y = x * millionths;
+    (if y < 0 { y - 500000 } else { y + 500000 }) / 1000000
+}
+
+/// `color` with `alpha` of 255 as much of it.
+fn faded(color: i64, alpha: i64) -> i64 {
+    if alpha == 255 { return color; }
+    color / 256 * 256 + (color % 256 * alpha + 127) / 255
+}
+
+// --- layout ------------------------------------------------------------------
+
+/// Changes how an element is laid out as a row says. `w` and `h` are the size of the window.
+/// Returns whether the element is there at all.
+fn apply_layout(s: &mut Style, row: &Vec<i64>, w: i64, h: i64, is_there: bool) -> bool {
+    let mut there = is_there;
+    let mut tracks: Vec<Track> = Vec::new();
+    for i in 0..row.len() / 4 {
+        let id = row[i * 4];
+        let kind = row[i * 4 + 1];
+        let a = row[i * 4 + 2];
+        let b = row[i * 4 + 3];
+        let z = size_of(kind, a, b, w, h);
+        match id {
+            1 => {
+                if a == 0 && s.flow >= std::ui::layout::GRID { s.flow = std::ui::layout::ROW; }
+                if a == 1 { s.flow = std::ui::layout::COLUMN; }
+                if a == 2 { s.flow = std::ui::layout::GRID; }
+            }
+            2 => { there = a == 0; }
+            3 => { s.is_absolute = a == 1; s.is_relative = a == 2; }
+            4 => { s.clips = a > 0; }
+            5 => { s.wraps = a == 1; }
+            6 => { s.grow = max(a, 0); }
+            7 => { s.shrink = max(a, 0); }
+            8 => { s.basis = z; }
+            9 => { s.order = a; }
+            10 | 11 => { s.size[id - 10] = z; }
+            12 | 13 => { s.least[id - 12] = z; }
+            14 | 15 => { s.most[id - 14] = z; }
+            16 => { s.ratio = [a, b]; }
+            17 | 18 => { s.before[id - 17] = z; }
+            19 | 20 => { s.after[id - 19] = z; }
+            21 | 22 => { s.margin_before[id - 21] = z; }
+            23 | 24 => { s.margin_after[id - 23] = z; }
+            25 | 26 => { s.border_before[id - 25] = max(a, 0); }
+            27 | 28 => { s.border_after[id - 27] = max(a, 0); }
+            29 | 30 => { s.inset_before[id - 29] = z; }
+            31 | 32 => { s.inset_after[id - 31] = z; }
+            33 | 34 => { s.gap[id - 33] = z; }
+            35 => { s.align_items = a; }
+            36 => { s.align_self = a; }
+            37 => { s.align_content = a; }
+            38 => { s.justify_content = a; }
+            39 => { s.justify_items = a; }
+            40 => { s.justify_self = a; }
+            41 | 44 | 47 | 50 => { tracks = Vec::new(); }
+            42 | 45 | 48 | 51 => { tracks.push(std::ui::layout::track(z)); }
+            43 | 46 | 49 | 52 => {
+                let last = tracks.len() - 1;
+                if kind == SHARE { tracks[last].share = a; tracks[last].most = std::ui::layout::auto(); } else { tracks[last].most = z; }
+            }
+            53 | 54 => { s.start[id - 53] = a; s.span[id - 53] = b; }
+            55 => { if s.flow < std::ui::layout::GRID { s.flow = a; } }
+            56 => { s.most_lines = max(a, 0); }
+            _ => {}
+        }
+        // The entries of one list are next to each other.
+        let next = if (i + 1) * 4 < row.len() { row[(i + 1) * 4] } else { 0 };
+        if id >= 41 && id <= 52 && (next <= id - (id - 41) % 3 || next > id - (id - 41) % 3 + 2) {
+            let all = tracks.slice(0, tracks.len());
+            if id <= 43 { s.columns = all; } else if id <= 46 { s.rows = all; } else if id <= 49 { s.more_columns = first_track(&all); } else { s.more_rows = first_track(&all); }
+        }
+    }
+    there
+}
+
+fn first_track(all: &Vec<Track>) -> Track { if all.len() > 0 { all[0].clone() } else { std::ui::layout::track(std::ui::layout::auto()) } }
+
+fn size_of(kind: i64, a: i64, b: i64, w: i64, h: i64) -> Size {
+    if kind == OF_WIDTH { return std::ui::layout::length(a + w * b / std::ui::layout::WHOLE); }
+    if kind == OF_HEIGHT { return std::ui::layout::length(a + h * b / std::ui::layout::WHOLE); }
+    Size { kind: kind, px: a, part: b }
+}
+
+// --- drawing -----------------------------------------------------------------
+
+/// A shadow, moved by `x` and `y`, in 1/64 of a pixel.
+struct Shadow { is_inside: bool, x: i64, y: i64, blur: i64, spread: i64, color: i64 }
+
+/// A color of a gradient, and where it is in 1/100000000 of its way, or -1.
+struct Stop { color: i64, place: i64 }
+
+/// How a box is drawn. Colors are `0xRRGGBBAA`, and corners go clockwise from the upper left.
+struct Look {
+    background: i64,
+    border_color: [i64; 4],
+    radius: [Size; 4],
+    shadows: Vec<Shadow>,
+    /// In 1/1000.
+    opacity: i64,
+    outline: i64,
+    outline_color: i64,
+    outline_offset: i64,
+    has_ellipsis: bool,
+    /// Clockwise from above in 1/64 of a degree, or 1000 degrees more for one into a corner.
+    angle: i64,
+    stops: Vec<Stop>,
+}
+
+/// `color` is that of the text, which borders have too unless something else is said.
+fn look(color: i64) -> Look {
+    let none = std::ui::layout::length(0);
+    Look {
+        background: 0, border_color: [color; 4], radius: [none.clone(), none.clone(), none.clone(), none], shadows: Vec::new(), opacity: 1000,
+        outline: 0, outline_color: color, outline_offset: 0, has_ellipsis: false, angle: 0, stops: Vec::new(),
+    }
+}
+
+impl Look {
+    fn apply(&mut self, row: &Vec<i64>, color: i64, w: i64, h: i64) {
+        for i in 0..row.len() / 4 {
+            let id = row[i * 4];
+            let kind = row[i * 4 + 1];
+            let a = row[i * 4 + 2];
+            let b = row[i * 4 + 3];
+            let paint = if kind == 0 { a } else { faded(color, a) };
+            match id {
+                70 => { self.has_ellipsis = a == 1; }
+                80 => { self.background = paint; }
+                81 | 82 | 83 | 84 => { self.border_color[id - 81] = paint; }
+                85 | 86 | 87 | 88 => { self.radius[id - 85] = size_of(kind, max(a, 0), max(b, 0), w, h); }
+                90 => { self.opacity = min(max(a, 0), 1000); }
+                93 => { self.outline = max(a, 0); }
+                94 => { self.outline_color = paint; }
+                95 => { self.outline_offset = a; }
+                99 => { self.shadows = Vec::new(); }
+                96 => self.shadows.push(Shadow { is_inside: kind == 1, x: a, y: b, blur: 0, spread: 0, color: color }),
+                97 => {
+                    let last = self.shadows.len() - 1;
+                    self.shadows[last].blur = a;
+                    self.shadows[last].spread = b;
+                }
+                98 => { let last = self.shadows.len() - 1; self.shadows[last].color = paint; }
+                100 => { self.angle = a; self.stops = Vec::new(); }
+                101 => self.stops.push(Stop { color: paint, place: b }),
+                _ => {}
+            }
+        }
+    }
+}
+
+// --- for tests ---------------------------------------------------------------
+
+/// `#2b7fff`, or `#2b7fff80` when something of what is below can be seen.
+fn color_text(c: i64) -> String {
+    let digits = "0123456789abcdef";
+    let mut out = str_from("#");
+    let mut place = 268435456;
+    let count = if c % 256 == 255 { 6 } else { 8 };
+    for i in 0..count {
+        let d = c / place % 16;
+        str_push(out, digits.slice(d, d + 1));
+        place /= 16;
+    }
+    out
+}
+
+fn size_text(s: &Size) -> String {
+    if s.kind == std::ui::layout::PART { return format("{}%", [std::ui::test::short(s.part as f64 / 1000000.0)]); }
+    format("{}px", [std::ui::test::pixel_text(s.px)])
+}
+
+/// The properties that are not as in an element without any, in the words of CSS.
+fn describe(f: &Font, l: &Look, color: i64) -> String {
+    let plain = font();
+    let mut out: Vec<String> = Vec::new();
+    if l.background != 0 { out.push(format("background-color: {}", [color_text(l.background)])); }
+    if l.stops.len() > 0 {
+        let mut stops: Vec<String> = Vec::new();
+        for i in 0..l.stops.len() {
+            let place = if l.stops[i].place < 0 { str_from("") } else { format(" {}%", [std::ui::test::short(l.stops[i].place as f64 / 1000000.0)]) };
+            stops.push(format("{}{}", [color_text(l.stops[i].color), place]));
+        }
+        out.push(format("linear-gradient: {}deg, {}", [std::ui::test::pixel_text(l.angle), stops.join(", ")]));
+    }
+    if l.border_color[0] != color || l.border_color[1] != color || l.border_color[2] != color || l.border_color[3] != color {
+        let is_one = l.border_color[0] == l.border_color[1] && l.border_color[0] == l.border_color[2] && l.border_color[0] == l.border_color[3];
+        out.push(format("border-color: {}", [if is_one { color_text(l.border_color[0]) } else { format("{} {} {} {}", [color_text(l.border_color[1]), color_text(l.border_color[2]), color_text(l.border_color[3]), color_text(l.border_color[0])]) }]));
+    }
+    let r = [size_text(&l.radius[0]), size_text(&l.radius[1]), size_text(&l.radius[2]), size_text(&l.radius[3])];
+    if r[0] != "0px" || r[1] != "0px" || r[2] != "0px" || r[3] != "0px" { out.push(format("border-radius: {}", [if r[0] == r[1] && r[0] == r[2] && r[0] == r[3] { r[0].clone() } else { format("{} {} {} {}", [r[0].clone(), r[1].clone(), r[2].clone(), r[3].clone()]) }])); }
+    for i in 0..l.shadows.len() {
+        let inside = if l.shadows[i].is_inside { "inset " } else { "" };
+        out.push(format("box-shadow: {}{}px {}px {}px {}px {}", [str_from(inside), std::ui::test::pixel_text(l.shadows[i].x), std::ui::test::pixel_text(l.shadows[i].y), std::ui::test::pixel_text(l.shadows[i].blur), std::ui::test::pixel_text(l.shadows[i].spread), color_text(l.shadows[i].color)]));
+    }
+    if l.opacity != 1000 { out.push(format("opacity: {}", [std::ui::test::short(l.opacity as f64 / 1000.0)])); }
+    if l.outline > 0 { out.push(format("outline: {}px {}", [std::ui::test::pixel_text(l.outline), color_text(l.outline_color)])); }
+    if l.outline_offset != 0 { out.push(format("outline-offset: {}px", [std::ui::test::pixel_text(l.outline_offset)])); }
+    if l.has_ellipsis { out.push(str_from("text-overflow: ellipsis")); }
+    if f.color != plain.color { out.push(format("color: {}", [color_text(f.color)])); }
+    if f.size != plain.size { out.push(format("font-size: {}px", [std::ui::test::pixel_text(f.size)])); }
+    if f.line_height() != f.size * 3 / 2 { out.push(format("line-height: {}px", [std::ui::test::pixel_text(f.line_height())])); }
+    if f.letter_spacing() != 0 { out.push(format("letter-spacing: {}px", [std::ui::test::shorter(f.letter_spacing() as f64 / 4096.0, 3)])); }
+    if f.weight != plain.weight { out.push(format("font-weight: {}", [int_to_str(f.weight)])); }
+    if f.is_italic { out.push(str_from("font-style: italic")); }
+    if f.align != plain.align { out.push(format("text-align: {}", [str_from(if f.align == 2 { "center" } else { "right" })])); }
+    if f.lines % 2 == 1 { out.push(str_from("text-decoration: underline")); }
+    if f.lines / 2 % 2 == 1 { out.push(str_from("text-decoration: line-through")); }
+    if f.lines / 4 % 2 == 1 { out.push(str_from("text-decoration: overline")); }
+    if f.family != 0 { out.push(format("font-family: {}", [str_from(if f.family == 1 { "serif" } else { "monospace" })])); }
+    if f.cursor != 0 { out.push(format("cursor: {}", [str_from(cursor_name(f.cursor))])); }
+    if f.is_invisible { out.push(str_from("visibility: hidden")); }
+    out.join("; ")
+}
+
+fn cursor_name(c: i64) -> str {
+    match c {
+        1 => "pointer",
+        2 => "text",
+        3 => "not-allowed",
+        4 => "grab",
+        5 => "grabbing",
+        6 => "move",
+        7 => "wait",
+        8 => "ew-resize",
+        9 => "ns-resize",
+        10 => "crosshair",
+        11 => "help",
+        12 => "none",
+        _ => "default",
+    }
+}

@@ -1,0 +1,6 @@
+[package]
+name = "app"
+entry = "main.kr"
+
+[ui]
+styles = ["../tailwind.css", "own.css"]

@@ -1,0 +1,70 @@
+// Classes from two CSS files: states, widths, dark windows, texts that inherit, and a component
+// that takes a style. `expected.txt` has what this prints.
+mod std;
+use std::ui::{Style, Ui};
+use std::vec::Vec;
+
+struct Task { id: i64, title: String, done: bool }
+struct Model { tasks: Vec<Task>, draft: String }
+enum Msg { Draft(String), Add, Toggle(i64) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Draft(text) => { m.draft = text; }
+        Msg::Add => { m.tasks.push(Task { id: m.tasks.len(), title: m.draft.clone(), done: false }); m.draft = str_from(""); }
+        Msg::Toggle(id) => { m.tasks[id].done = !m.tasks[id].done; }
+    }
+}
+
+fn card<M>(title: str, look: Style, inside: Ui<M>) -> Ui<M> {
+    ui {
+        column(class = "rounded-xl p-4 gap-2 shadow bg-white dark:bg-slate-900", style = look) {
+            text(title, class = "text-lg font-semibold")
+            inside
+        }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(class = "gap-4 p-4 md:p-8 text-slate-800 dark:text-slate-300") {
+            row(class = "gap-2 items-center") {
+                input(label = "New task", value = m.draft, placeholder = "What next?", class = "flex-1 rounded border px-2 py-1 placeholder-shown:opacity-50 focus:ring-2", on_input = Msg::Draft)
+                button(on_click = Msg::Add, disabled = m.draft == "", class = "brand rounded px-3 disabled:opacity-50") { text("Add") }
+            }
+            card("Tasks", style(if m.tasks.is_empty() { "hidden" } else { "border-2" })) {
+                for t in m.tasks key t.id {
+                    row(class = "gap-3 rounded p-2 hover:bg-slate-900") {
+                        checkbox(label = t.title, checked = t.done, on_change = Msg::Toggle(t.id), class = "size-4 rounded border-2 checked:bg-blue-700")
+                        text(t.title, class = if t.done { "line-through opacity-50" } else { "" })
+                    }
+                }
+            }
+            text("wide", class = "max-md:hidden text-xs tracking-wide")
+        }
+    }
+}
+
+fn show(w: &std::ui::test::Window<Model, Msg>) {
+    print(w.places());
+    print(w.looks());
+    println("");
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { tasks: Vec::new(), draft: str_from("") }, update, view);
+    show(&w);
+    w.type_into("New task", "Buy tea");
+    w.click("Add");
+    w.type_into("New task", "Call Sam");
+    w.click("Buy tea");
+    w.focus("New task");
+    w.hover("Add");
+    w.resize(500, 400);
+    show(&w);
+    // Neither the pointer nor the system changes what is there, and `view` does not run for them.
+    w.hover("Buy tea");
+    w.set_system(true, false);
+    println(w.look("Add"));
+    print(w.looks());
+}

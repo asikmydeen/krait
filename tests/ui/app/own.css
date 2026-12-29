@@ -1,0 +1,14 @@
+/* What is not from Tailwind. */
+:root { --brand: #0ea5e9; }
+@media (prefers-color-scheme: dark) { :root { --brand: #7dd3fc } }
+
+.brand { color: var(--brand); border: 2px solid var(--brand) }
+.brand:hover:not(:disabled) { border-color: currentColor; background: linear-gradient(45deg, var(--brand), transparent) }
+@media (width >= 50rem) { .brand { padding: 1em; font-size: 1.25rem } }
+
+.floats {
+  float: left;
+}
+.list > .item { color: red }
+.before::before { content: "x" }
+.spins { animation: spin 1s }

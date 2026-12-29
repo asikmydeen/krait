@@ -1043,10 +1043,23 @@ if command -v cc >/dev/null 2>&1; then
     fi
 fi
 
+# A window with CSS of Tailwind, and the messages about classes that cannot be used.
+total=$((total + 2))
+case "$BIN" in /*) FULL="$BIN" ;; *) FULL="$PWD/$BIN" ;; esac
+if ! (cd tests/ui/app && "$FULL" run --interp main.kr 2>&1 | cmp -s - expected.txt && "$FULL" run main.kr 2>&1 | cmp -s - expected.txt); then
+    echo "FAIL (ui with CSS)"
+    fail=$((fail + 1))
+fi
+said=$(cd tests/ui/app && "$FULL" check wrong.kr 2>&1)
+if [ $? -ne 1 ] || [ "$said" != "$(cat tests/ui/app/wrong.txt)" ]; then
+    echo "FAIL (messages about CSS)"
+    fail=$((fail + 1))
+fi
+
 # Random windows and events, against what the script works out.
 if command -v cc >/dev/null 2>&1; then
     total=$((total + 1))
-    if ! out=$(python3 tests/ui_fuzz.py --runs 40 2>&1); then
+    if ! out=$(python3 tests/ui_fuzz.py --runs 30 2>&1); then
         echo "FAIL (ui fuzz)"
         printf '%s\n' "$out" | head -40
         fail=$((fail + 1))

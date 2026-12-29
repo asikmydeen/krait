@@ -54,7 +54,7 @@ fn set(s: &mut Style, name: str, kind: i64, px: i64, part: i64) {
         "rowat" => { s.start[1] = px; s.span[1] = part; }
         "font" => { s.font_size = px; }
         "line" => { s.line_height = px; }
-        "spacing" => { s.letter_spacing = px; }
+        "spacing" => { s.letter_spacing = px * 64; }
         "white" => { s.white_space = px; }
         _ => assert(false, format("no property `{}`", [str_from(name)])),
     }
@@ -96,6 +96,7 @@ fn main() {
         }
         let depth = number(words[0]);
         let mut s = std::ui::layout::style();
+        s.is_relative = true;
         let mut i = 1;
         let mut text = Maybe::No<String>();
         while i < words.len() {

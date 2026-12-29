@@ -1,0 +1,15 @@
+// Classes that cannot be used. `wrong.txt` has the messages.
+mod std;
+use std::ui::Ui;
+
+fn view() -> Ui<i64> {
+    ui {
+        text("a", class = "p-4 bg-blue-50O")
+        text("b", class = "floats")
+        text("c", class = if true { "item" } else { "before" })
+        text("d", class = "spins")
+        text("e", class = "p-4 nothing-like-it")
+    }
+}
+
+fn main() {}

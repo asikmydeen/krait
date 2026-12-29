@@ -1,0 +1,45 @@
+column 0 0 800 170
+  row 32 32 736 74
+    input "New task" 32 52 654 34
+    button 694 32 74 74
+      text "Add" 716 54 30 30
+  text "wide" 32 122 736 16
+column color: #1d293d
+  row color: #1d293d
+    input "New task" border-radius: 4px; opacity: 0.5; color: #1d293d
+    button border-radius: 4px; opacity: 0.5; color: #0ea5e9; font-size: 20px
+      text "Add" color: #0ea5e9; font-size: 20px
+  text "wide" color: #1d293d; font-size: 12px; line-height: 16px; letter-spacing: 0.3px
+
+column 0 0 500 194
+  row 16 16 468 34
+    input "New task" 16 16 408 34
+    button 432 19 52 28
+      text "Add" 446 21 24 24
+  column 16 66 468 112
+    text "Tasks" 34 84 432 28
+    row 34 120 432 40
+      checkbox "Buy tea" 42 128 16 16
+      text "Buy tea" 70 128 56 24
+column color: #1d293d
+  row color: #1d293d
+    input "New task" border-radius: 4px; box-shadow: 0px 0px 0px 2px #1d293d; color: #1d293d
+    button linear-gradient: 45deg, #0ea5e9, #00000000; border-radius: 4px; color: #0ea5e9
+      text "Add" color: #0ea5e9
+  column background-color: #ffffff; border-radius: 12px; box-shadow: 0px 1px 3px 0px #0000001a; box-shadow: 0px 1px 2px -1px #0000001a; color: #1d293d
+    text "Tasks" color: #1d293d; font-size: 18px; line-height: 28px; font-weight: 600
+    row border-radius: 4px; color: #1d293d
+      checkbox "Buy tea" background-color: #1447e6; border-radius: 4px; color: #1d293d
+      text "Buy tea" opacity: 0.5; color: #1d293d; text-decoration: line-through
+
+border-radius: 4px; color: #7dd3fc
+column color: #cad5e2
+  row color: #cad5e2
+    input "New task" border-radius: 4px; box-shadow: 0px 0px 0px 2px #cad5e2; color: #cad5e2
+    button border-radius: 4px; color: #7dd3fc
+      text "Add" color: #7dd3fc
+  column background-color: #0f172b; border-radius: 12px; box-shadow: 0px 1px 3px 0px #0000001a; box-shadow: 0px 1px 2px -1px #0000001a; color: #cad5e2
+    text "Tasks" color: #cad5e2; font-size: 18px; line-height: 28px; font-weight: 600
+    row background-color: #0f172b; border-radius: 4px; color: #cad5e2
+      checkbox "Buy tea" background-color: #1447e6; border-radius: 4px; color: #cad5e2
+      text "Buy tea" opacity: 0.5; color: #cad5e2; text-decoration: line-through

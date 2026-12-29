@@ -1,0 +1,27 @@
+// Properties of CSS that cannot be, or have a value that cannot be.
+mod std;
+use std::ui::Ui;
+
+fn wide() -> str { "12px" }
+
+fn view(n: &i64, on: bool) -> Ui<i64> {
+    ui {
+        column(widht = 3)
+        column(width = "3 px")
+        column(width = wide())
+        column(color = 0xff0000)
+        column(color = n)
+        column(display = on)
+        column(position = "sticky")
+        column(width = rem(n))
+        column(class = wide())
+        column(class = if on { "" } else { wide() })
+        column(float = "left")
+        column(background = "url(x.png)")
+        column(padding = "1px 2px 3px 4px 5px", margin = "1em")
+        column(width = "var(--none)")
+        column(class = "p-4")
+    }
+}
+
+fn main() {}

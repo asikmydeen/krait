@@ -162,6 +162,33 @@ fn view() -> Ui<i64> {
 fn main() {}
 ```
 
+## E_UI_STYLE
+
+A class or a property of CSS in a `ui { }` cannot be used: no CSS file has the class, or it needs something that is not
+supported. The message has the place in the CSS. Classes come from the files that `krait.toml` names: `[ui]`, `styles = ["src/app.css"]`.
+
+```krait error E_UI_STYLE
+mod std;
+use std::ui::Ui;
+
+fn view() -> Ui<i64> {
+    ui { column(width = "3 pixels") { text("a") } }
+}
+
+fn main() {}
+```
+
+```krait
+mod std;
+use std::ui::Ui;
+
+fn view() -> Ui<i64> {
+    ui { column(width = 3) { text("a") } }
+}
+
+fn main() {}
+```
+
 ## E_THREAD
 
 A thread that borrows must be joined in the same block, and what it is given must

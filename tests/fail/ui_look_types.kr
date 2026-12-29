@@ -1,0 +1,15 @@
+// Computed properties of the wrong type: the messages name the property.
+mod std;
+use std::ui::Ui;
+
+fn view(n: &i64, x: f64, s: str) -> Ui<i64> {
+    ui {
+        column(opacity = n)
+        column(width = x)
+        column(style = n)
+        column(padding_left = s)
+        column(background = rgb(x))
+    }
+}
+
+fn main() {}

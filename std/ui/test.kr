@@ -129,12 +129,25 @@ impl<S, M> Window<S, M> {
         let there = shown(&self.frame);
         let wanted = shown(&again);
         assert(there == wanted, format("wrong ui: this is a bug in Krait. The window has\n{}but a new one has\n{}", [there, wanted]));
-        if self.frame.has_boxes {
-            self.frame.arrange(self.width, self.height);
-            again.arrange(self.width, self.height);
-            let places = placed(&self.frame);
-            let others = placed(&again);
-            assert(places == others, format("wrong ui: this is a bug in Krait. The window has these places\n{}but a new one has\n{}", [places, others]));
+        self.frame.arrange(self.width, self.height);
+        // The new window gets what the user did with this one.
+        again.settings = self.frame.settings;
+        again.table = self.frame.table.clone();
+        let nodes = every(&self.frame);
+        let others = every(&again);
+        for i in 0..nodes.len() {
+            if self.frame.hovered == nodes[i] { again.point_at(others[i]); }
+            if self.frame.pressed_on == nodes[i] { again.press_on(others[i]); }
+            if self.frame.focused == nodes[i] { again.focus_on(others[i], true); }
+        }
+        again.arrange(self.width, self.height);
+        let places = placed(&self.frame);
+        let wanted_places = placed(&again);
+        assert(places == wanted_places, format("wrong ui: this is a bug in Krait. The window has these places\n{}but a new one has\n{}", [places, wanted_places]));
+        for i in 0..nodes.len() {
+            let look = described(&self.frame, nodes[i]);
+            let wanted_look = described(&again, others[i]);
+            assert(look == wanted_look, format("wrong ui: this is a bug in Krait. An element looks like\n{}\nbut a new one like\n{}", [look, wanted_look]));
         }
     }
 
@@ -191,27 +204,78 @@ impl<S, M> Window<S, M> {
     }
 
     /// Where the element with this name is, which can also be a text. There has to be one.
-    fn place(&mut self, name: str) -> Place {
-        self.lay_out();
+    fn place(&self, name: str) -> Place {
+        let e = self.frame.edges(self.find(name));
+        Place { x: pixels(e[0]), y: pixels(e[1]), width: pixels(e[2] - e[0]), height: pixels(e[3] - e[1]) }
+    }
+
+    fn find(&self, name: str) -> i64 {
         let mut found: Vec<i64> = Vec::new();
         let all = visible(&self.frame);
-        for n in all { if name_of(&self.frame, n) == name || self.frame.kind[n] == std::ui::TEXT && self.frame.text[n] == name { found.push(n); } }
+        for n in all {
+            let kind = self.frame.kind[n];
+            if self.frame.label[n] == name || kind == std::ui::TEXT && self.frame.text[n] == name || kind == std::ui::BUTTON && name_of(&self.frame, n) == name { found.push(n); }
+        }
         // Of a button and the text that names it, the button.
         while found.len() == 2 && self.frame.around(found[1]) == found[0] { let inner = found.pop(); }
         assert(found.len() == 1, format("{} elements are called `{}`", [int_to_str(found.len()), str_from(name)]));
-        let e = self.frame.edges(found[0]);
-        Place { x: pixels(e[0]), y: pixels(e[1]), width: pixels(e[2] - e[0]), height: pixels(e[3] - e[1]) }
+        found[0]
     }
 
     /// A line for each element that is not hidden: what it is, its name, and where it is:
     /// `x y width height` in pixels, from the corner of the window.
-    fn places(&mut self) -> String {
-        self.lay_out();
-        placed(&self.frame)
+    fn places(&self) -> String { placed(&self.frame) }
+
+    /// Moves the pointer over the button, checkbox or input with this name, or away for `""`.
+    /// Neither this nor the next ones run `view`.
+    fn hover(&mut self, name: str) {
+        let n = self.target(name);
+        self.frame.changed.clear();
+        self.frame.point_at(n);
+        self.settle();
     }
 
-    fn lay_out(&mut self) {
-        if !self.frame.has_boxes { self.frame.arrange(self.width, self.height); }
+    /// Gives it the focus, as the Tab key does, or takes it away for `""`.
+    fn focus(&mut self, name: str) {
+        let n = self.target(name);
+        self.frame.changed.clear();
+        self.frame.focus_on(n, true);
+        self.settle();
+    }
+
+    /// Presses the button of the mouse on it without letting go, or lets go for `""`.
+    fn hold(&mut self, name: str) {
+        let n = self.target(name);
+        self.frame.changed.clear();
+        self.frame.press_on(n);
+        self.settle();
+    }
+
+    /// Whether the system has dark windows, and wants less motion.
+    fn set_system(&mut self, is_dark: bool, has_less_motion: bool) {
+        self.frame.set_settings((if is_dark { std::ui::style::DARK } else { 0 }) + (if has_less_motion { std::ui::style::LESS_MOTION } else { 0 }));
+        self.refresh();
+    }
+
+    fn settle(&mut self) { self.frame.arrange(self.width, self.height); }
+
+    fn target(&self, name: str) -> i64 {
+        if name == "" { return -1; }
+        let mut all = self.named(name, true);
+        all.extend(&self.named(name, false));
+        assert(all.len() == 1, format("{} buttons, checkboxes and inputs are called `{}`; there are: {}, {}", [int_to_str(all.len()), str_from(name), self.names(true), self.names(false)]));
+        all[0]
+    }
+
+    /// How the element or text with this name looks: the properties that it has in the end, as
+    /// CSS says them, such as `background-color: #2b7fff; color: #ffffff`.
+    fn look(&self, name: str) -> String { described(&self.frame, self.find(name)) }
+
+    /// A line for each element that is not hidden: what it is, its name, and how it looks.
+    fn looks(&self) -> String {
+        let mut out = str_from("");
+        look_lines(&self.frame, self.frame.roots(), 0, &mut out);
+        out
     }
 
     fn named(&self, name: str, buttons: bool) -> Vec<i64> {
@@ -247,7 +311,7 @@ fn visible<M>(f: &Frame<M>) -> Vec<i64> {
 
 fn collect<M>(f: &Frame<M>, level: Vec<i64>, out: &mut Vec<i64>) {
     for n in level {
-        if !f.is_hidden[n] {
+        if f.is_shown(n) {
             out.push(n);
             collect(f, f.inside(n), out);
         }
@@ -300,7 +364,7 @@ fn placed<M>(f: &Frame<M>) -> String {
 
 fn place_lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
     for n in level {
-        if f.is_hidden[n] { continue; }
+        if !f.is_shown(n) { continue; }
         let e = f.edges(n);
         str_push(out, str_from("  ").repeat(depth));
         str_push(out, kind_name(f.kind[n]));
@@ -312,14 +376,51 @@ fn place_lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
     }
 }
 
+/// All elements, also those that are hidden.
+fn every<M>(f: &Frame<M>) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    collect_all(f, f.roots(), &mut out);
+    out
+}
+
+fn collect_all<M>(f: &Frame<M>, level: Vec<i64>, out: &mut Vec<i64>) {
+    for n in level {
+        out.push(n);
+        collect_all(f, f.inside(n), out);
+    }
+}
+
+fn described<M>(f: &Frame<M>, n: i64) -> String {
+    let font = f.font_of[n];
+    std::ui::style::describe(&f.fonts[font], &f.looks[f.look_of[n]], f.fonts[font].color)
+}
+
+fn look_lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
+    for n in level {
+        if !f.is_shown(n) { continue; }
+        str_push(out, str_from("  ").repeat(depth));
+        str_push(out, kind_name(f.kind[n]));
+        let name = if f.kind[n] == std::ui::TEXT { f.text[n].clone() } else { f.label[n].clone() };
+        if name != "" { str_push(out, format(" {}", [std::json::quote(name)])); }
+        let look = described(f, n);
+        if look != "" { str_push(out, format(" {}", [look])); }
+        str_push(out, "\n");
+        look_lines(f, f.inside(n), depth + 1, out);
+    }
+}
+
 fn pixels(x: i64) -> f64 { x as f64 / 64.0 }
 
+fn pixel_text(x: i64) -> String { if x % 64 == 0 { int_to_str(x / 64) } else { short(pixels(x)) } }
+
 /// As few digits as it needs.
-fn pixel_text(x: i64) -> String {
-    if x % 64 == 0 { return int_to_str(x / 64); }
-    let text = float_to_str(pixels(x), 6);
+fn short(x: f64) -> String { shorter(x, 6) }
+
+fn shorter(x: f64, digits: i64) -> String {
+    let text = float_to_str(x, digits);
     let mut end = text.len();
     while text.slice(end - 1, end) == "0" { end -= 1; }
+    if text.slice(end - 1, end) == "." { end -= 1; }
     text.slice(0, end)
 }
 

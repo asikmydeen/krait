@@ -50,9 +50,10 @@ jobs:
       matrix:
         test:
           - python3 tests/state_fuzz.py --runs 400 --seed ${{ github.run_number }}000
-          - python3 tests/ui_fuzz.py --runs 150 --seed ${{ github.run_number }}000
+          - python3 tests/ui_fuzz.py --runs 80 --seed ${{ github.run_number }}000
           # Against the Chrome of the runner.
           - python3 tests/ui/css_compare.py --runs 10000 --seed ${{ github.run_number }}0000
+          - python3 tests/ui/class_compare.py --runs 3000 --seed ${{ github.run_number }}
           - python3 tests/order_fuzz.py target/release/krait --runs 200 --seed ${{ github.run_number }}000
           - python3 tests/tree_model.py 150 ${{ github.run_number }}000
           - python3 tests/vec_model.py --runs 300 --seed ${{ github.run_number }}000

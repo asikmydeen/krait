@@ -17,7 +17,11 @@
 //! is. Names that start with `__` cannot clash: programs have none. docs/UI_DESIGN.md says why
 //! it is like this.
 
-use std::collections::{HashMap, HashSet};
+mod css;
+mod style;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 
 use crate::ast::*;
 
@@ -53,10 +57,15 @@ const NESTED: &str = "a `ui { }` cannot stand in another one; its elements can, 
 const COMMON: &[&str] = &["label", "hidden"];
 /// The event of every element. It takes a function that gives a `Maybe` of a message.
 const KEY: &str = "on_key";
+const STYLE: &str = "std::ui::style";
 
 /// Whether `ui { }` has an element of this name. The loader asks for a name that the program
 /// itself does not have, and writes `std::ui::` before it.
-pub fn is_element(name: &str) -> bool {
+pub fn is_known(name: &str) -> bool {
+    name == "style" || is_element(name)
+}
+
+fn is_element(name: &str) -> bool {
     ELEMENTS.iter().any(|e| e.name == name)
 }
 
@@ -116,9 +125,98 @@ struct Lower {
     methods: HashMap<String, FnDecl>,
     /// Variants of enums, and how many values they hold.
     variants: HashMap<String, usize>,
-    errors: Vec<(Span, String)>,
+    errors: Vec<Problem>,
     sites: i64,
     loops: usize,
+    /// Which property a value is for, by where it is: messages of the checker name it.
+    names: Vec<(Span, String)>,
+    looks: Looks,
+}
+
+/// Where something is wrong.
+pub enum At {
+    Program(Span),
+    /// A file with CSS, or `krait.toml`, and the line.
+    File(String, usize),
+}
+
+pub struct Problem {
+    pub at: At,
+    pub msg: String,
+    pub is_style: bool,
+}
+
+/// The CSS of each package, once something asks for it, and what its classes come to.
+struct Looks {
+    /// By package: its files, and where `krait.toml` names them.
+    packages: Vec<(Vec<PathBuf>, String, usize)>,
+    /// The package of each source file.
+    of_file: BTreeMap<u32, usize>,
+    sheets: HashMap<usize, css::Sheet>,
+    /// The names of the files that were read. `css::Spot` counts them.
+    files: Vec<String>,
+    known: HashMap<(usize, String), i64>,
+    table: style::Table,
+}
+
+impl Looks {
+    /// Reads the CSS for the program at `span`, and returns its package.
+    fn open(&mut self, span: Span) -> Result<usize, Problem> {
+        let package = self.of_file.get(&span.file).copied().unwrap_or(0);
+        if self.sheets.contains_key(&package) {
+            return Ok(package);
+        }
+        // Whatever is wrong with it is said once.
+        self.sheets.insert(package, css::Sheet::default());
+        let (files, manifest, line) = self.packages.get(package).cloned().unwrap_or_default();
+        let mut sheet = css::Sheet::default();
+        for f in files {
+            let name = f.display().to_string();
+            crate::loader::seen::note(&f);
+            let text = crate::watch::read_to_string(&f).map_err(|e| Problem { at: At::File(manifest.clone(), line), msg: format!("cannot read {}: {}", name, e), is_style: true })?;
+            // As `krait.toml` has it.
+            let folder = std::path::Path::new(&manifest).parent().unwrap_or(std::path::Path::new(""));
+            self.files.push(f.strip_prefix(folder).map_or(name.clone(), |p| p.display().to_string()));
+            sheet.read(&text, self.files.len() - 1).map_err(|(line, msg)| Problem { at: At::File(name, line), msg, is_style: true })?;
+        }
+        self.sheets.insert(package, sheet);
+        Ok(package)
+    }
+
+    /// The number of the look for the classes in `text`.
+    fn classes(&mut self, text: &str, span: Span) -> Result<i64, Problem> {
+        let package = self.open(span)?;
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if words.is_empty() {
+            return Ok(0);
+        }
+        if let Some(id) = self.known.get(&(package, words.clone())) {
+            return Ok(*id);
+        }
+        let look = style::look(&self.sheets[&package], &words).map_err(|e| {
+            let mut msg = e.message;
+            if let Some(s) = e.spot {
+                msg = format!("{} ({}:{})", msg, self.files[s.file], s.line);
+            } else if self.packages.get(package).is_none_or(|p| p.0.is_empty()) {
+                msg = format!("{}; name the file that has it in `krait.toml`: `[ui]`, `styles = [\"src/app.css\"]`", msg);
+            }
+            Problem { at: At::Program(span), msg, is_style: true }
+        })?;
+        let id = self.table.add(look);
+        self.known.insert((package, words), id);
+        Ok(id)
+    }
+
+    /// The same for properties of an element, each with its place.
+    fn own(&mut self, properties: &[(String, String, Span)]) -> Result<i64, Problem> {
+        let package = self.open(properties[0].2)?;
+        let pairs: Vec<(String, String)> = properties.iter().map(|(n, v, _)| (n.clone(), v.clone())).collect();
+        let look = style::own(&self.sheets[&package], &pairs).map_err(|(i, msg)| {
+            let (name, _, span) = &properties[i];
+            Problem { at: At::Program(*span), msg: format!("`{}`: {}", name.replace('-', "_"), msg), is_style: true }
+        })?;
+        Ok(self.table.add(look))
+    }
 }
 
 /// What one `{ }` of elements has: how many nodes and slots, and the statements that make
@@ -132,17 +230,25 @@ struct Site {
 
 /// Rewrites every `ui { }` and every function that has to do with a `Ui`, and returns what is
 /// wrong with them.
-pub fn lower(program: &mut Program) -> Vec<(Span, String)> {
+pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Result<Vec<(Span, String)>, Vec<Problem>> {
     let is_loaded = program.items.iter().any(|i| matches!(i, Item::Struct(s) if s.name == FRAME));
     if !is_loaded && !program.ui {
-        return Vec::new();
+        return Ok(Vec::new());
     }
+    let looks = Looks {
+        packages: graph.packages.iter().map(|p| (p.styles.clone(), p.dir.join("krait.toml").display().to_string(), p.styles_line)).collect(),
+        of_file: program.file_packages.clone(),
+        sheets: HashMap::new(),
+        files: Vec::new(),
+        known: HashMap::new(),
+        table: style::Table::new(),
+    };
     let functions = program.items.iter().filter_map(|i| if let Item::Fn(f) = i { Some(f.name.clone()) } else { None }).collect();
     let types = program.items.iter().filter_map(|i| match i {
         Item::Struct(StructDecl { name, .. }) | Item::Enum(EnumDecl { name, .. }) => Some(name.clone()),
         _ => None,
     });
-    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0 };
+    let mut l = Lower { functions, types: types.collect(), fns: HashMap::new(), methods: HashMap::new(), variants: HashMap::new(), errors: Vec::new(), sites: 0, loops: 0, names: Vec::new(), looks };
     for item in &program.items {
         match item {
             Item::Fn(f) if message_of(&f.ret).is_some() => {
@@ -180,7 +286,19 @@ pub fn lower(program: &mut Program) -> Vec<(Span, String)> {
             _ => {}
         }
     }
-    l.errors
+    if !l.errors.is_empty() {
+        return Err(l.errors);
+    }
+    let table = l.looks.table.text();
+    for item in &mut program.items {
+        if let Item::Fn(f) = item {
+            if f.name == "std::ui::style::table_text" {
+                let span = f.span;
+                f.body = block(vec![Stmt { kind: StmtKind::Return(Some(at(ExprKind::Str(table.clone()), span))), span }], span);
+            }
+        }
+    }
+    Ok(l.names)
 }
 
 /// `f` without its body.
@@ -190,14 +308,15 @@ fn signature(f: &FnDecl) -> FnDecl {
 
 /// A message of the checker in the words of the program: with the elements it has, not the
 /// calls that they became.
-pub fn plain(msg: &str) -> String {
+/// `property` is what a value at that place is for, if that is a property.
+pub fn plain(msg: &str, property: Option<&str>) -> String {
     let mut out = msg.to_string();
     // "argument 2 of `std::ui::Frame<Msg>::set_text`" is about a property.
     while let Some(at) = out.find("::set_") {
         let Some(from) = out[..at].rfind('`').filter(|from| out[*from..at].contains(FRAME)) else { break };
         let from = out[..from].rfind("argument ").filter(|a| out[*a..from].len() < 16).unwrap_or(from);
         let Some(end) = out[at..].find('`').map(|n| at + n) else { break };
-        let property = out[at + "::set_".len()..end].to_string();
+        let property = property.unwrap_or(&out[at + "::set_".len()..end]).to_string();
         out.replace_range(from..=end, &format!("`{}`", property));
     }
     for (method, words) in [("answers", "the message of an event"), ("replies", "what `on_key` gives"), ("row", "the `key` of a row")] {
@@ -294,6 +413,28 @@ fn is_constant(e: &Expr) -> bool {
     }
 }
 
+/// What the first branch gives.
+fn first_leaf(e: &Expr) -> Option<&Expr> {
+    fn of(b: &Block) -> Option<&Expr> {
+        match &b.stmts.last()?.kind {
+            StmtKind::Give(e) => first_leaf(e),
+            StmtKind::Block(b) | StmtKind::If { then_block: b, .. } => of(b),
+            StmtKind::Match { arms, .. } => of(&arms.first()?.body),
+            _ => None,
+        }
+    }
+    match &e.kind {
+        ExprKind::Value(b) => of(b),
+        _ => Some(e),
+    }
+}
+
+/// Whether it is no number of pixels, but `percent(...)` or texts.
+fn is_length(e: &Expr, functions: &HashSet<String>) -> bool {
+    matches!(&e.kind, ExprKind::Call(n, _) if matches!(n.as_str(), "percent" | "rem") && !functions.contains(n))
+        || matches!(e.kind, ExprKind::Value(_)) && first_leaf(e).is_some_and(|l| matches!(l.kind, ExprKind::Str(_)))
+}
+
 /// Whether it is a variable or something in one, which can be written twice.
 fn is_place(e: &Expr) -> bool {
     match &e.kind {
@@ -338,7 +479,7 @@ impl Lower {
     }
 
     fn error(&mut self, span: Span, msg: String) {
-        self.errors.push((span, msg));
+        self.errors.push(Problem { at: At::Program(span), msg, is_style: false });
     }
 
     // --- types --------------------------------------------------------------
@@ -505,6 +646,17 @@ impl Lower {
             ExprKind::Closure(c) => {
                 self.closure(c, place);
                 None
+            }
+            // `style("p-4")`: the number of what these classes come to.
+            ExprKind::Call(n, args) if n == STYLE => {
+                match args.as_mut_slice() {
+                    [text] => {
+                        self.class_ids(text);
+                        *n = "std::ui::styled".to_string();
+                        None
+                    }
+                    _ => Some("`style` takes one text with classes".to_string()),
+                }
             }
             ExprKind::Value(b) => {
                 self.body(b, &mut place.clone());
@@ -774,6 +926,7 @@ impl Lower {
         let mut inside = None;
         let mut is_named = false;
         let mut seen = HashSet::new();
+        let mut own_look: Vec<(String, String, Span)> = Vec::new();
         for a in args {
             let here = a.span;
             let (label, mut value) = named(a);
@@ -798,6 +951,30 @@ impl Lower {
                 let asked = ask("asks", vec![node, var(&format!("std::ui::{}", event), here)], here);
                 let then_block = block(vec![run(ask("answers", vec![message], here))], here);
                 out.push(Stmt { kind: StmtKind::If { cond: asked, then_block, else_block: None }, span: here });
+            } else if property == "class" {
+                self.class_ids(&mut value);
+                self.set("set_class", own, value, here, site, out, place);
+            } else if property == "style" {
+                self.expr(&mut value, place);
+                match value.kind {
+                    ExprKind::Call(n, mut args) if n == "std::ui::styled" && args.len() == 1 => {
+                        let id = args.remove(0);
+                        let is_same = is_constant(&id);
+                        let set = run(ask("set_style", vec![plus("__n", own, here), id], here));
+                        if is_same { site.make.push(set) } else { out.push(set) }
+                    }
+                    kind => {
+                        let value = at(kind, here);
+                        let value = if is_place(&value) { at(ExprKind::Borrow(Box::new(value), false), here) } else { value };
+                        let method = if matches!(value.kind, ExprKind::Borrow(..)) { "set_style_of" } else { "take_style" };
+                        self.names.push((here, "style".to_string()));
+                        out.push(run(ask(method, vec![plus("__n", own, here), value], here)));
+                    }
+                }
+            } else if let (Some(text), true) = (self.literal(&property, &value), style::is_property(&property.replace('_', "-")) && !(el.properties.contains(&property.as_str()) && matches!(value.kind, ExprKind::Int(_)))) {
+                own_look.push((property.replace('_', "-"), text, here));
+            } else if style::is_property(&property.replace('_', "-")) && !(el.properties.contains(&property.as_str()) && !is_length(&value, &self.functions)) {
+                self.look(&property, value, own, here, out, place);
             } else if el.properties.contains(&property.as_str()) || COMMON.contains(&property.as_str()) {
                 is_named |= property == "label";
                 let constant = is_constant(&value);
@@ -805,14 +982,16 @@ impl Lower {
                 let set = run(ask(&format!("set_{}", property), vec![plus("__n", own, here), value], here));
                 if constant { site.make.push(set) } else { out.push(set) }
             } else {
-                let has = el.properties.iter().chain(COMMON).copied().chain(el.events.iter().map(|(p, _)| *p)).chain([KEY]);
-                let msg = match property.as_str() {
-                    "class" | "style" => format!("`{}` is not supported yet; `{}` has {}", property, el.name, listed(has)),
-                    _ => format!("`{}` has no property `{}`; it has {}", el.name, property, listed(has)),
-                };
-                self.error(here, msg);
+                let has = el.properties.iter().chain(COMMON).copied().chain(el.events.iter().map(|(p, _)| *p)).chain([KEY, "class", "style"]);
+                self.error(here, format!("`{}` has no property `{}`; it has {}, and those of CSS such as `width`", el.name, property, listed(has)));
             }
             seen.insert(property);
+        }
+        if !own_look.is_empty() {
+            match self.looks.own(&own_look) {
+                Ok(id) => site.make.push(run(ask("set_look", vec![plus("__n", own, span), int(id, span)], span))),
+                Err(e) => self.errors.push(e),
+            }
         }
         if let Some(first) = el.first.filter(|f| !seen.contains(*f)) {
             self.error(span, format!("`{}` needs its {}; write `{}(...)`", el.name, first, el.name));
@@ -831,6 +1010,138 @@ impl Lower {
             Some(b) => self.error(b.span, format!("`{}` takes no block; nothing can be in it", el.name)),
             None => {}
         }
+    }
+
+    /// A property with a number, which only runs again when it can change.
+    #[allow(clippy::too_many_arguments)]
+    fn set(&mut self, method: &str, node: i64, mut value: Expr, here: Span, site: &mut Site, out: &mut Vec<Stmt>, place: &Place) {
+        let constant = is_constant(&value);
+        self.expr(&mut value, place);
+        let set = run(ask(method, vec![plus("__n", node, here), value], here));
+        if constant { site.make.push(set) } else { out.push(set) }
+    }
+
+    /// Puts numbers in place of texts with classes, also in an `if` or `match`.
+    fn class_ids(&mut self, e: &mut Expr) {
+        self.leaves(e, &mut |l, text, span| l.looks.classes(text, span), "`class` takes a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `class = if m.done { \"opacity-50\" } else { \"\" }`");
+    }
+
+    fn leaves(&mut self, e: &mut Expr, id: &mut dyn FnMut(&mut Lower, &str, Span) -> Result<i64, Problem>, otherwise: &str) {
+        let span = e.span;
+        match &mut e.kind {
+            ExprKind::Str(text) => {
+                let text = std::mem::take(text);
+                let id = id(self, &text, span).unwrap_or_else(|p| {
+                    self.errors.push(p);
+                    0
+                });
+                e.kind = ExprKind::Int(id);
+            }
+            ExprKind::Value(b) => self.leaves_of(b, id, otherwise),
+            _ => self.error(span, otherwise.to_string()),
+        }
+    }
+
+    fn leaves_of(&mut self, b: &mut Block, id: &mut dyn FnMut(&mut Lower, &str, Span) -> Result<i64, Problem>, otherwise: &str) {
+        let Some(last) = b.stmts.last_mut() else { return };
+        match &mut last.kind {
+            StmtKind::Give(e) => self.leaves(e, id, otherwise),
+            StmtKind::Block(b) => self.leaves_of(b, id, otherwise),
+            StmtKind::If { then_block, else_block, .. } => {
+                self.leaves_of(then_block, id, otherwise);
+                if let Some(b) = else_block {
+                    self.leaves_of(b, id, otherwise);
+                }
+            }
+            StmtKind::Match { arms, .. } => arms.iter_mut().for_each(|a| self.leaves_of(&mut a.body, id, otherwise)),
+            _ => self.error(last.span, otherwise.to_string()),
+        }
+    }
+
+    /// The value of a property of CSS as CSS has it, when the program says it with a constant.
+    fn literal(&self, property: &str, e: &Expr) -> Option<String> {
+        let kind = style::computed(&property.replace('_', "-")).map(|c| c.1);
+        let number = |e: &Expr| -> Option<f64> {
+            match &e.kind {
+                ExprKind::Int(n) => Some(*n as f64),
+                ExprKind::Float(x) => Some(*x),
+                ExprKind::Unary(UnOp::Neg, x) => match &x.kind {
+                    ExprKind::Int(n) => Some(-(*n as f64)),
+                    ExprKind::Float(x) => Some(-*x),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        if let ExprKind::Str(text) = &e.kind {
+            return Some(text.clone());
+        }
+        if let (ExprKind::Call(name, args), false) = (&e.kind, matches!(&e.kind, ExprKind::Call(n, _) if self.functions.contains(n))) {
+            let [x] = args.as_slice() else { return None };
+            return match (name.as_str(), &x.kind) {
+                ("percent", _) => number(x).map(|x| format!("{}%", x)),
+                ("rem", _) => number(x).map(|x| format!("{}rem", x)),
+                ("rgb", ExprKind::Int(n)) if (0..1 << 24).contains(n) => Some(format!("#{:06x}", n)),
+                ("rgba", ExprKind::Int(n)) if (0..1 << 32).contains(n) => Some(format!("#{:08x}", n)),
+                _ => None,
+            };
+        }
+        // `line_height = 1.5` is a factor, as in CSS.
+        let is_factor = property == "line_height" && matches!(e.kind, ExprKind::Float(_));
+        // `0xff0000` could be a number of anything.
+        let x = number(e).filter(|_| kind != Some(style::Computed::Color))?;
+        Some(if kind == Some(style::Computed::Pixels) && !is_factor { format!("{}px", x) } else { x.to_string() })
+    }
+
+    /// A property of CSS that the program computes.
+    fn look(&mut self, property: &str, mut value: Expr, node: i64, here: Span, out: &mut Vec<Stmt>, place: &Place) {
+        let css = property.replace('_', "-");
+        let name = css.clone();
+        let computed = style::computed(&css);
+        // Texts in an `if`: each is a look of its own.
+        if matches!(value.kind, ExprKind::Value(_)) && first_leaf(&value).is_some_and(|l| matches!(l.kind, ExprKind::Str(_))) {
+            self.leaves(&mut value, &mut |l, text, span| l.looks.own(&[(name.clone(), text.to_string(), span)]), &format!("each value of `{}` has to be a text here", property));
+            self.expr(&mut value, place);
+            let first = computed.map_or(css.bytes().fold(1000, |n, b| (n * 31 + i64::from(b)) % 1_000_000 + 1000), |c| c.0[0]);
+            out.push(run(ask("set_choice", vec![plus("__n", node, here), int(first, here), value], here)));
+            return;
+        }
+        let Some((ids, kind)) = computed else {
+            self.error(here, format!("`{}` takes a text, such as `{} = \"...\"`, or an `if` or `match` that gives texts", property, property));
+            return;
+        };
+        let mut method = match kind {
+            style::Computed::Pixels => "set_pixels",
+            style::Computed::Number => "set_number",
+            style::Computed::Whole => "set_whole",
+            style::Computed::Color => "",
+        };
+        if let ExprKind::Call(f, args) = &mut value.kind {
+            if !self.functions.contains(f) && args.len() == 1 {
+                let of = match (f.as_str(), kind) {
+                    ("percent", style::Computed::Pixels) => "set_percent",
+                    ("rgb", style::Computed::Color) => "set_rgb",
+                    ("rgba", style::Computed::Color) => "set_rgba",
+                    ("rem", _) => {
+                        self.error(here, "`rem` takes a constant; compute the pixels instead, 16 for each `rem`".to_string());
+                        return;
+                    }
+                    _ => "",
+                };
+                if !of.is_empty() {
+                    method = of;
+                    value = args.remove(0);
+                }
+            }
+        }
+        if method.is_empty() {
+            self.error(here, format!("`{}` takes a color: `rgb(0x1e293b)`, `rgba(0x1e293b80)`, or a text such as `\"white\"`", property));
+            return;
+        }
+        self.names.push((value.span, property.to_string()));
+        self.expr(&mut value, place);
+        let id = |i: usize| int(ids.get(i).copied().unwrap_or(0), here);
+        out.push(run(ask(method, vec![plus("__n", node, here), id(0), id(1), id(2), id(3), value], here)));
     }
 
     /// What `on_key` makes of the key that is pressed.

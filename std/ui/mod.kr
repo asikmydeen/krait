@@ -3,14 +3,22 @@
 
 use std::map::Map;
 use std::result::Maybe;
-use std::ui::layout::{Boxes, Style};
+use std::ui::layout::Boxes;
+use std::ui::style::{Font, Look, Table};
 use std::vec::Vec;
 
 mod layout;
+mod style;
 mod test;
 
 /// What a function that ends with `ui { }` gives. `M` is the type of the messages.
 struct Ui<M> { message: Maybe<M> }
+
+/// Classes as a value, which a component can take: `style("p-4 rounded")`.
+struct Style { id: i64 }
+
+/// What the compiler makes of `style`, with the number of what the classes come to.
+fn styled(id: i64) -> Style { Style { id: id } }
 
 // Kinds of nodes. The first two are places among the elements where something can change.
 const HOLE: i64 = 0;
@@ -90,6 +98,14 @@ struct Frame<M> {
     gap: Vec<i64>,
     padding: Vec<i64>,
     columns: Vec<i64>,
+    // Numbers of looks in the table: of `class`, of `style`, and of constant properties.
+    class: Vec<i64>,
+    style: Vec<i64>,
+    look: Vec<i64>,
+    /// Properties that the program computes, as in a row of the table.
+    own: Vec<Vec<i64>>,
+    /// Which states of `std::ui::style` it is in, but for those that are properties.
+    states: Vec<i64>,
     is_checked: Vec<bool>,
     is_disabled: Vec<bool>,
     is_hidden: Vec<bool>,
@@ -122,10 +138,32 @@ struct Frame<M> {
     // Where everything is, once somebody asked: a box for each node, behind that of the window.
     boxes: Boxes,
     has_boxes: bool,
-    /// The style for a kind, a gap, a padding and a number of columns.
-    styles: Map<String, i64>,
+    width: i64,
+    height: i64,
+    table: Table,
+    /// `DARK` and `LESS_MOTION`, for all elements.
+    settings: i64,
+    /// The elements under the pointer, that has the focus, and that is pressed, or -1.
+    hovered: i64,
+    focused: i64,
+    pressed_on: i64,
+    /// Fonts, by that of the element around and what the element says, and for each node its own.
+    fonts: Vec<Font>,
+    font_ids: Map<(i64, i64, i64, i64, i64), i64>,
+    font_of: Vec<i64>,
+    /// How things are drawn, and for each node which of these it is.
+    looks: Vec<Look>,
+    look_ids: Map<(i64, i64, i64, i64, i64, i64), i64>,
+    look_of: Vec<i64>,
+    style_ids: Map<(i64, i64, i64, i64, i64, i64, i64, i64, i64), i64>,
+    /// Whether an element with a style of `boxes` is there: it is not with `display: none`.
+    is_there: Vec<bool>,
+    /// Lists of computed properties, each once.
+    own_ids: Map<String, i64>,
     /// The elements, and the places among them, in which other elements are than before.
     relinked: Vec<i64>,
+    /// By box, only while those are gone through.
+    is_linked: Vec<bool>,
 
     // The event that the view is asked about, and what it says.
     asked: i64,
@@ -145,13 +183,15 @@ fn frame<M>() -> Frame<M> {
     holder.push(-1);
     Frame<M> {
         kind: Vec::new(), first: Vec::new(), last: Vec::new(), next: Vec::new(), parent: Vec::new(), block_of: Vec::new(), hole_slot: Vec::new(),
-        text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(), columns: Vec::new(),
+        text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(), columns: Vec::new(), class: Vec::new(), style: Vec::new(), look: Vec::new(), own: Vec::new(), states: Vec::new(),
         is_checked: Vec::new(), is_disabled: Vec::new(), is_hidden: Vec::new(),
         site: Vec::new(), base: Vec::new(), count: Vec::new(), slots: Vec::new(), home: Vec::new(), tail: Vec::new(),
         spare: Vec::new(),
         held: held, holder: holder, lists: Vec::new(), spare_lists: Vec::new(),
         changed: Vec::new(), made: -1, was_made: false,
-        boxes: std::ui::layout::boxes(), has_boxes: false, styles: Map::new(), relinked: Vec::new(),
+        boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
+        hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
+        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(),
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
     }
 }
@@ -206,6 +246,11 @@ impl<M> Frame<M> {
             self.gap.push(0);
             self.padding.push(0);
             self.columns.push(1);
+            self.class.push(0);
+            self.style.push(0);
+            self.look.push(0);
+            self.own.push(Vec::new());
+            self.states.push(0);
             self.is_checked.push(false);
             self.is_disabled.push(false);
             self.is_hidden.push(false);
@@ -268,6 +313,13 @@ impl<M> Frame<M> {
     fn drop_block(&mut self, b: i64) {
         let base = self.base[b];
         for n in base..base + self.count[b] {
+            if self.states[n] != 0 {
+                // What is around it is not under the pointer any more either.
+                if self.hovered == n { self.point_at(-1); }
+                if self.focused == n { self.focus_on(-1, false); }
+                if self.pressed_on == n { self.press_on(-1); }
+                self.states[n] = 0;
+            }
             if self.kind[n] == HOLE { self.clear(self.hole_slot[n]); }
             if self.kind[n] == LIST { self.drop_list(self.hole_slot[n]); }
         }
@@ -389,6 +441,57 @@ impl<M> Frame<M> {
         if self.padding[n] != pixels { self.padding[n] = pixels; self.changed.push(n); }
     }
 
+    fn set_class(&mut self, n: i64, id: i64) { if self.class[n] != id { self.class[n] = id; self.changed.push(n); } }
+
+    fn set_style(&mut self, n: i64, id: i64) { if self.style[n] != id { self.style[n] = id; self.changed.push(n); } }
+
+    fn set_style_of(&mut self, n: i64, style: &Style) { self.set_style(n, style.id); }
+
+    fn take_style(&mut self, n: i64, style: Style) { self.set_style(n, style.id); }
+
+    fn set_look(&mut self, n: i64, id: i64) { if self.look[n] != id { self.look[n] = id; self.changed.push(n); } }
+
+    // Computed properties: up to four at once, such as the padding on all sides.
+
+    fn set_pixels(&mut self, n: i64, i: i64, j: i64, k: i64, l: i64, pixels: i64) { self.set_all(n, i, j, k, l, std::ui::layout::LENGTH, pixels * std::ui::layout::PIXEL, 0); }
+
+    fn set_percent(&mut self, n: i64, i: i64, j: i64, k: i64, l: i64, percent: i64) { self.set_all(n, i, j, k, l, std::ui::layout::PART, 0, percent * (std::ui::layout::WHOLE / 100)); }
+
+    fn set_number(&mut self, n: i64, i: i64, j: i64, k: i64, l: i64, x: f64) { self.set_all(n, i, j, k, l, 0, (x * 1000.0 + 0.5) as i64, 0); }
+
+    fn set_whole(&mut self, n: i64, i: i64, j: i64, k: i64, l: i64, x: i64) { self.set_all(n, i, j, k, l, 0, x, 0); }
+
+    fn set_rgb(&mut self, n: i64, i: i64, j: i64, k: i64, l: i64, color: i64) { self.set_all(n, i, j, k, l, 0, color % 16777216 * 256 + 255, 0); }
+
+    fn set_rgba(&mut self, n: i64, i: i64, j: i64, k: i64, l: i64, color: i64) { self.set_all(n, i, j, k, l, 0, color % 4294967296, 0); }
+
+    /// One of several looks for a property. It is kept as number 1000 and more.
+    fn set_choice(&mut self, n: i64, property: i64, id: i64) { self.set_one(n, 1000 + property, 0, id, 0); }
+
+    fn set_all(&mut self, n: i64, i: i64, j: i64, k: i64, l: i64, kind: i64, a: i64, b: i64) {
+        self.set_one(n, i, kind, a, b);
+        if j > 0 { self.set_one(n, j, kind, a, b); }
+        if k > 0 { self.set_one(n, k, kind, a, b); }
+        if l > 0 { self.set_one(n, l, kind, a, b); }
+    }
+
+    fn set_one(&mut self, n: i64, property: i64, kind: i64, a: i64, b: i64) {
+        let mut at = 0;
+        while at < self.own[n].len() && self.own[n][at] != property { at += 4; }
+        if at == self.own[n].len() {
+            self.own[n].push(property);
+            self.own[n].push(kind);
+            self.own[n].push(a);
+            self.own[n].push(b);
+        } else {
+            if self.own[n][at + 1] == kind && self.own[n][at + 2] == a && self.own[n][at + 3] == b { return; }
+            self.own[n][at + 1] = kind;
+            self.own[n][at + 2] = a;
+            self.own[n][at + 3] = b;
+        }
+        self.changed.push(n);
+    }
+
     fn set_columns(&mut self, n: i64, count: i64) {
         if self.columns[n] != count { self.columns[n] = count; self.changed.push(n); }
     }
@@ -427,51 +530,258 @@ impl<M> Frame<M> {
 
     // Where it is.
 
-    /// Lays out the window with this size, in pixels. Before `changed` is cleared, this has to
-    /// be called again if it was once.
+    /// Lays out the window with this size, in pixels, after everything in `changed`.
     fn arrange(&mut self, w: i64, h: i64) {
-        if !self.has_boxes {
+        let is_first = !self.has_boxes;
+        if is_first {
             self.has_boxes = true;
+            if self.table.classes.len() == 0 { self.table = std::ui::style::table(); }
             self.boxes.styles.push(std::ui::layout::style());
+            self.is_there.push(true);
+            self.fonts.push(std::ui::style::font());
             let root = self.boxes.add(0);
+            self.is_linked.push(false);
             self.relinked.push(-1);
-            for n in 0..self.kind.len() { self.relinked.push(n); self.changed.push(n); }
         }
-        while self.boxes.first.len() <= self.kind.len() { let n = self.boxes.add(0); }
-        for i in 0..self.changed.len() {
-            let n = self.changed[i];
-            if self.kind[n] != HOLE && self.kind[n] != LIST { self.dress(n); }
+        while self.boxes.first.len() <= self.kind.len() {
+            let n = self.boxes.add(0);
+            self.font_of.push(-1);
+            self.look_of.push(-1);
+            self.is_linked.push(false);
         }
-        let mut last = -2;
+        let is_resized = self.width != w || self.height != h;
+        self.width = w;
+        self.height = h;
+        if is_resized && !is_first && (self.table.has_widths || self.table.has_window) {
+            if self.table.has_window { self.forget(); }
+            self.dress_all();
+        } else {
+            for i in 0..self.changed.len() {
+                let n = self.changed[i];
+                if self.kind[n] != HOLE && self.kind[n] != LIST { self.dress(n); }
+            }
+        }
         for i in 0..self.relinked.len() {
             let mut n = self.relinked[i];
             if n >= 0 && (self.kind[n] == HOLE || self.kind[n] == LIST) { n = self.around(n); }
-            if n != last { self.relink(n); }
-            last = n;
+            // Many rows are in one element.
+            if !self.is_linked[n + 1] { self.is_linked[n + 1] = true; self.relink(n); }
+            self.relinked[i] = n;
         }
+        for i in 0..self.relinked.len() { self.is_linked[self.relinked[i] + 1] = false; }
         self.relinked.clear();
         self.boxes.arrange(0, w * std::ui::layout::PIXEL, h * std::ui::layout::PIXEL);
     }
 
-    /// Gives the box of `n` its style and text.
+    /// Lengths that are a part of the window are in what was made for the old size.
+    fn forget(&mut self) {
+        self.style_ids = Map::new();
+        self.look_ids = Map::new();
+    }
+
+    fn dress_all(&mut self) {
+        let all = self.roots();
+        for i in 0..all.len() { self.dress_with(all[i]); }
+    }
+
+    fn dress_with(&mut self, n: i64) {
+        self.dress(n);
+        let all = self.inside(n);
+        for i in 0..all.len() { self.dress_with(all[i]); }
+    }
+
+    /// All states of `n`, also those that are properties.
+    fn states_of(&self, n: i64) -> i64 {
+        let mut s = self.states[n] + self.settings;
+        if self.is_disabled[n] { s += std::ui::style::DISABLED; } else if self.kind[n] == BUTTON || self.kind[n] == INPUT || self.kind[n] == CHECKBOX { s += std::ui::style::ENABLED; }
+        if self.is_checked[n] { s += std::ui::style::CHECKED; }
+        if self.kind[n] == INPUT && self.text[n] == "" && self.placeholder[n] != "" { s += std::ui::style::PLACEHOLDER; }
+        s
+    }
+
+    fn own_id(&mut self, n: i64) -> i64 {
+        if self.own[n].len() == 0 { return 0; }
+        let mut words: Vec<String> = Vec::new();
+        for i in 0..self.own[n].len() {
+            words.push(int_to_str(self.own[n][i]));
+            // Which row of a look it is depends on the states.
+            if i % 4 == 2 && self.own[n][i - 2] >= 1000 { words.push(int_to_str(self.table.at(self.own[n][i], self.states_of(n), self.width * std::ui::layout::PIXEL))); }
+        }
+        let key = words.join(" ");
+        let known = self.own_ids.get_or(key, 0);
+        if known > 0 { return known; }
+        self.own_ids.insert(key, self.own_ids.len() + 1);
+        self.own_ids.len()
+    }
+
+    /// Gives `n` its font, its look, and its box the style and the text. What the classes come
+    /// to is made once for all elements that have the same.
     fn dress(&mut self, n: i64) {
         let kind = self.kind[n];
         let b = n + 1;
-        let key = format("{} {} {} {}", [int_to_str(kind), int_to_str(self.gap[n]), int_to_str(self.padding[n]), int_to_str(self.columns[n])]);
-        let mut s = self.styles.get_or(key, -1);
+        let width = self.width * std::ui::layout::PIXEL;
+        let states = self.states_of(n);
+        // For each of the three looks, the first of its three rows.
+        let mut rows = [0; 9];
+        let ids = [self.class[n], self.style[n], self.look[n]];
+        for i in 0..3 {
+            if ids[i] != 0 {
+                let at = self.table.at(ids[i], states, width);
+                for j in 0..3 { rows[i * 3 + j] = self.table.classes[ids[i]].rows[at + j]; }
+            }
+        }
+        let own = self.own_id(n);
+        let has_class = ids[0] != 0 || ids[1] != 0;
+        // How it starts: as in the system, or bare when it has classes.
+        let start = if has_class { 0 } else { base_state(kind, states) };
+
+        let outer = self.around(n);
+        let around = if outer < 0 { 0 } else { max(self.font_of[outer], 0) };
+        let mut font = around;
+        // The colors of what the system draws go together.
+        let has_base = !has_class && (kind == BUTTON || kind == INPUT || kind == CHECKBOX);
+        if rows[1] != 0 || rows[4] != 0 || rows[7] != 0 || own != 0 || has_base || outer < 0 && self.settings != 0 {
+            let key = (around, rows[1], rows[4], rows[7], own * 4 + (if outer < 0 { 1 } else { 0 }) + (if has_base { 2 } else { 0 }));
+            font = self.font_ids.get_or(key, -1);
+            if font < 0 {
+                let mut f = self.fonts[around].clone();
+                if outer < 0 || has_base { f.color = if self.settings % (2 * std::ui::style::DARK) >= std::ui::style::DARK { 0xe2e8f0ff } else { 0x0f172aff }; }
+                f.apply(&self.table.text[rows[1]]);
+                f.apply(&self.table.text[rows[4]]);
+                f.apply(&self.table.text[rows[7]]);
+                let more = self.own_rows(n, 1);
+                for i in 0..more.len() { f.apply(&more[i]); }
+                f.settle();
+                font = self.fonts.len();
+                self.fonts.push(f);
+                self.font_ids.insert(key, font);
+            }
+        }
+        let has_new_font = self.font_of[n] != font;
+        self.font_of[n] = font;
+
+        let color = self.fonts[font].color;
+        let look_key = ((kind * 2 + (if has_class { 1 } else { 0 })) * 2048 + start, rows[2], rows[5], rows[8], own, color);
+        let mut look = self.look_ids.get_or(look_key, -1);
+        if look < 0 {
+            let mut l = base_look(if has_class { 0 } else { kind }, start, color);
+            l.apply(&self.table.look[rows[2]], color, width, self.height * std::ui::layout::PIXEL);
+            l.apply(&self.table.look[rows[5]], color, width, self.height * std::ui::layout::PIXEL);
+            l.apply(&self.table.look[rows[8]], color, width, self.height * std::ui::layout::PIXEL);
+            let more = self.own_rows(n, 2);
+            for i in 0..more.len() { l.apply(&more[i], color, width, self.height * std::ui::layout::PIXEL); }
+            look = self.looks.len();
+            self.looks.push(l);
+            self.look_ids.insert(look_key, look);
+        }
+        self.look_of[n] = look;
+
+        let has_font = kind == TEXT || kind == INPUT;
+        let key = (kind * 2 + (if has_class { 1 } else { 0 }), self.gap[n], self.padding[n], self.columns[n], rows[0], rows[3], rows[6], own, if has_font { font } else { 0 });
+        let mut s = self.style_ids.get_or(key, -1);
         if s < 0 {
+            let h = self.height * std::ui::layout::PIXEL;
+            let mut z = start_style(kind, self.columns[n], has_class);
+            let mut there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[0]], width, h, true);
+            there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[3]], width, h, there);
+            there = std::ui::style::apply_layout(&mut z, &self.table.layout[rows[6]], width, h, there);
+            let gap = std::ui::layout::length(max(self.gap[n], 0) * std::ui::layout::PIXEL);
+            if self.gap[n] != 0 { z.gap = [gap.clone(), gap]; }
+            let padding = std::ui::layout::length(max(self.padding[n], 0) * std::ui::layout::PIXEL);
+            if self.padding[n] != 0 { z.before = [padding.clone(), padding.clone()]; z.after = [padding.clone(), padding]; }
+            let more = self.own_rows(n, 0);
+            for i in 0..more.len() { there = std::ui::style::apply_layout(&mut z, &more[i], width, h, there); }
+            z.font_size = self.fonts[font].size;
+            z.line_height = self.fonts[font].line_height();
+            z.letter_spacing = self.fonts[font].letter_spacing();
+            z.white_space = self.fonts[font].white_space;
+            if kind == INPUT { z.content = [10 * z.font_size, z.line_height]; }
+            z.seal();
             s = self.boxes.styles.len();
-            self.boxes.styles.push(style_of(kind, self.gap[n], self.padding[n], self.columns[n]));
-            self.styles.insert(key, s);
+            self.boxes.styles.push(z);
+            self.is_there.push(there);
+            self.style_ids.insert(key, s);
         }
         let is_text = kind == TEXT;
-        if self.boxes.style[b] == s && self.boxes.is_text[b] == is_text && self.boxes.is_gone[b] == self.is_hidden[n] && (!is_text || self.boxes.text[b] == self.text[n]) { return; }
-        self.boxes.style[b] = s;
-        self.boxes.is_text[b] = is_text;
-        self.boxes.is_gone[b] = self.is_hidden[n];
-        if is_text { self.boxes.text[b] = self.text[n].clone(); }
-        self.boxes.touch(b);
+        let is_gone = self.is_hidden[n] || !self.is_there[s];
+        if self.boxes.style[b] != s || self.boxes.is_text[b] != is_text || self.boxes.is_gone[b] != is_gone || is_text && self.boxes.text[b] != self.text[n] {
+            self.boxes.style[b] = s;
+            self.boxes.is_text[b] = is_text;
+            self.boxes.is_gone[b] = is_gone;
+            if is_text { self.boxes.text[b] = self.text[n].clone(); }
+            self.boxes.touch(b);
+        }
+        // Texts inherit.
+        if has_new_font && self.first[n] >= 0 {
+            let all = self.inside(n);
+            for i in 0..all.len() { if self.font_of[all[i]] >= 0 { self.dress(all[i]); } }
+        }
     }
+
+    /// The computed properties of `n` as rows, for layout (0), texts (1) or drawing (2).
+    fn own_rows(&self, n: i64, part: i64) -> Vec<Vec<i64>> {
+        let mut out: Vec<Vec<i64>> = Vec::new();
+        for i in 0..self.own[n].len() / 4 {
+            let class = self.own[n][i * 4 + 2];
+            if self.own[n][i * 4] < 1000 {
+                out.push(self.own[n].slice(i * 4, i * 4 + 4));
+            } else if class > 0 {
+                let number = self.table.classes[class].rows[self.table.at(class, self.states_of(n), self.width * std::ui::layout::PIXEL) + part];
+                out.push(if part == 0 { self.table.layout[number].clone() } else if part == 1 { self.table.text[number].clone() } else { self.table.look[number].clone() });
+            }
+        }
+        out
+    }
+
+    // States that no message and no `view` knows about.
+
+    /// The pointer is over `n` now, or over nothing for -1. All around it count too.
+    fn point_at(&mut self, n: i64) {
+        self.mark(self.hovered, std::ui::style::HOVER, false, true);
+        self.hovered = n;
+        self.mark(n, std::ui::style::HOVER, true, true);
+    }
+
+    fn press_on(&mut self, n: i64) {
+        self.mark(self.pressed_on, std::ui::style::ACTIVE, false, true);
+        self.pressed_on = n;
+        self.mark(n, std::ui::style::ACTIVE, true, true);
+    }
+
+    /// `n` gets the focus. `is_visible` says whether that has to be seen, as after the Tab key.
+    fn focus_on(&mut self, n: i64, is_visible: bool) {
+        let old = self.focused;
+        self.mark(old, std::ui::style::FOCUS_WITHIN, false, true);
+        self.mark(old, std::ui::style::FOCUS, false, false);
+        self.mark(old, std::ui::style::FOCUS_VISIBLE, false, false);
+        self.focused = n;
+        self.mark(n, std::ui::style::FOCUS_WITHIN, true, true);
+        self.mark(n, std::ui::style::FOCUS, true, false);
+        if is_visible { self.mark(n, std::ui::style::FOCUS_VISIBLE, true, false); }
+    }
+
+    fn mark(&mut self, n: i64, state: i64, on: bool, and_around: bool) {
+        let mut at = n;
+        while at >= 0 {
+            let has = self.states[at] / state % 2 == 1;
+            if has != on {
+                self.states[at] += if on { state } else { -state };
+                self.changed.push(at);
+            }
+            at = if and_around { self.around(at) } else { -1 };
+        }
+    }
+
+    /// `DARK`, `LESS_MOTION`, both or none.
+    fn set_settings(&mut self, settings: i64) {
+        if settings == self.settings { return; }
+        self.settings = settings;
+        self.font_ids = Map::new();
+        if self.has_boxes { self.dress_all(); }
+    }
+
+    /// Whether it is not hidden, neither by `hidden` nor by its classes.
+    fn is_shown(&self, n: i64) -> bool { if self.has_boxes && n + 1 < self.boxes.is_gone.len() { !self.boxes.is_gone[n + 1] } else { !self.is_hidden[n] } }
 
     /// Puts the boxes of what is in `n` behind each other, or those of the outermost elements.
     fn relink(&mut self, n: i64) {
@@ -549,34 +859,65 @@ impl<M> Frame<M> {
     }
 }
 
-/// How an element is laid out that has only these properties.
-fn style_of(kind: i64, gap: i64, padding: i64, columns: i64) -> Style {
-    let px = |x: i64| -> std::ui::layout::Size { std::ui::layout::length(max(x, 0) * std::ui::layout::PIXEL) };
+/// How an element is laid out that says nothing itself. With classes it starts bare.
+fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Style {
+    let px = |x: i64| -> std::ui::layout::Size { std::ui::layout::length(x * std::ui::layout::PIXEL) };
     let mut s = std::ui::layout::style();
-    s.gap = [px(gap), px(gap)];
-    s.before = [px(padding), px(padding)];
-    s.after = [px(padding), px(padding)];
     match kind {
         3 => { s.flow = std::ui::layout::ROW; }
         5 => {
-            s.before = [px(12), px(4)];
-            s.after = [px(12), px(4)];
             s.align_items = std::ui::layout::CENTER;
             s.justify_content = std::ui::layout::CENTER;
+            if !has_class { s.before = [px(12), px(4)]; s.after = [px(12), px(4)]; }
         }
-        6 => { s.content = [160 * std::ui::layout::PIXEL, s.line_height]; }
+        6 => {
+            if !has_class {
+                s.before = [px(8), px(4)];
+                s.after = [px(8), px(4)];
+                s.border_before = [64, 64];
+                s.border_after = [64, 64];
+            }
+        }
         7 => {
             s.size = [px(16), px(16)];
             s.shrink = 0;
+            if !has_class { s.border_before = [64, 64]; s.border_after = [64, 64]; }
         }
         8 => {
             s.flow = std::ui::layout::GRID;
-            for i in 0..max(columns, 1) { s.columns.push(std::ui::layout::fraction(px(0), 1000)); }
+            if columns != 1 || !has_class { for i in 0..max(columns, 1) { s.columns.push(std::ui::layout::fraction(px(0), 1000)); } }
         }
         9 => { s.flow = std::ui::layout::STACK; }
         10 => { s.clips = true; }
         _ => {}
     }
-    s.seal();
     s
+}
+
+/// The states that make a difference for an element without classes.
+fn base_state(kind: i64, states: i64) -> i64 {
+    if kind != BUTTON && kind != INPUT && kind != CHECKBOX { return 0; }
+    let has = |bit: i64| -> i64 { if states / bit % 2 == 1 { bit } else { 0 } };
+    has(std::ui::style::HOVER) + has(std::ui::style::FOCUS) + has(std::ui::style::ACTIVE) + has(std::ui::style::DISABLED) + has(std::ui::style::CHECKED) + has(std::ui::style::DARK)
+}
+
+/// How buttons, inputs and checkboxes look without classes.
+fn base_look(kind: i64, states: i64, color: i64) -> Look {
+    let mut l = std::ui::style::look(color);
+    if kind != BUTTON && kind != INPUT && kind != CHECKBOX { return l; }
+    let has = |bit: i64| -> bool { states / bit % 2 == 1 };
+    let dark = has(std::ui::style::DARK);
+    let corner = std::ui::layout::length(if kind == CHECKBOX { 4 * 64 } else { 6 * 64 });
+    l.radius = [corner.clone(), corner.clone(), corner.clone(), corner];
+    if kind == BUTTON {
+        l.background = if has(std::ui::style::ACTIVE) { if dark { 0x64748bff } else { 0xcbd5e1ff } } else if has(std::ui::style::HOVER) { if dark { 0x475569ff } else { 0xe2e8f0ff } } else if dark { 0x334155ff } else { 0xf1f5f9ff };
+    } else {
+        let line = if dark { 0x475569ff } else { 0xcbd5e1ff };
+        l.border_color = [line; 4];
+        l.background = if dark { 0x0f172aff } else { 0xffffffff };
+        if kind == CHECKBOX && has(std::ui::style::CHECKED) { l.background = 0x2563ebff; l.border_color = [0x2563ebff; 4]; }
+    }
+    if has(std::ui::style::FOCUS) { l.outline = 2 * 64; l.outline_color = 0x3b82f6ff; }
+    if has(std::ui::style::DISABLED) { l.opacity = 500; }
+    l
 }

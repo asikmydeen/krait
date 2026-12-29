@@ -567,7 +567,7 @@ element  := path args? ("{" node* "}")? | name
 for      := "for" name "in" (expr | range) ("key" expr)? "{" node* "}"
 ```
 
-This is the first part of [the design](UI_DESIGN.md). There is no window on the screen yet: programs can
+This is a part of [the design](UI_DESIGN.md). There is no window on the screen yet: programs can
 open one in a [test](STDLIB.md#stdui).
 
 - `ui { }` is the result of a function or closure that returns a `std::ui::Ui<M>`, where `M` is the type of its messages.
@@ -594,6 +594,36 @@ Elements are laid out by the rules of CSS: `row` and `column` as flex containers
 every system. The window itself is a `column`.
 
 What is wrong with elements, or with what such a function does, is `E_UI`.
+
+#### Classes and properties of CSS
+
+```krait
+fn card<M>(title: str, look: std::ui::Style, inside: Ui<M>) -> Ui<M> {
+    ui {
+        column(class = "card", style = look, max_width = 320) {
+            text(title, font_weight = "bold", color = rgb(0x1e293b))
+            inside
+        }
+    }
+}
+```
+
+- `class` takes a text with classes, or an `if` or `match` that gives such texts. The classes are in the CSS files that
+  [`krait.toml`](PACKAGES.md#what-kraittoml-can-say) names. The compiler reads them, and nothing of them is left when the program runs.
+- `std::ui::style("p-4")` is a value of the type `std::ui::Style`, which a component can take. An element takes one as `style`.
+- Other properties have the names of CSS with `_` for `-`: `max_width`, `margin_left`, `box_shadow`. Their value is a text as in
+  CSS, also in an `if`, or a number: an `i64` of pixels for lengths, an `f64` for `opacity`, `flex_grow` and `flex_shrink`, and
+  `rgb(0xRRGGBB)` or `rgba(0xRRGGBBAA)` for colors. `percent(n)` is a length too, and `rem(1.5)` one if it is constant. What is no text can be computed.
+- Single properties win over `style`, and that over `class`. Among classes it is as in CSS: `!important`, layers, specificity,
+  and then the order in the files, not that in the text.
+- `:hover` and other states, the width of the window and whether it is dark choose another look without a run of the function.
+- Texts inherit the color, the font and what belongs to it from the elements around them.
+- `button`, `input` and `checkbox` have a look of their own as long as they have neither `class` nor `style`.
+- `absolute` goes by the edges of the element around it, whether that is `relative` or not. `display: flex` does not make a `column` a row;
+  `flex-direction` does.
+
+A class that no file has, or one that needs what is not supported, is `E_UI_STYLE` where the program uses it. The
+[design](UI_DESIGN.md#which-css) lists what is supported.
 
 ## 11. Expressions
 
@@ -1424,7 +1454,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   status 1. Codes are stable strings such as `E_MOVED_VALUE`,
   `E_TYPE_MISMATCH`, `E_NOT_EXHAUSTIVE`, `E_BORROW`, `E_LITERAL_RANGE`,
   `E_UNKNOWN_NAME`, `E_DUPLICATE`, `E_ARITY`, `E_UNRESOLVED`, `E_LOAD`,
-  `E_MONO`, `E_IMMUTABLE`, `E_CANNOT_INFER`, `E_THREAD`, `E_UI`, `E_CONTRACT` (a precondition or
+  `E_MONO`, `E_IMMUTABLE`, `E_CANNOT_INFER`, `E_THREAD`, `E_UI`, `E_UI_STYLE`, `E_CONTRACT` (a precondition or
   loop invariant that is false or may be); runtime errors use `E_RUNTIME_BOUNDS`, `E_RUNTIME_OVERFLOW`,
   `E_RUNTIME_DIV_ZERO`, `E_RUNTIME_CONTRACT`, `E_RUNTIME_TYPE`,
   `E_RUNTIME_STACK`, `E_RUNTIME_DEADLOCK`, `E_RUNTIME_PYTHON`, `E_RUNTIME_JAVASCRIPT`, `E_RUNTIME_RUST`,
@@ -1460,7 +1490,7 @@ operand is actually evaluated, preserving short-circuit evaluation.
   The interpreter runs a spawned closure to its end where it is spawned.
 - **Python and JavaScript**: no type stubs, no subclasses in Krait of their classes, and
   no JavaScript in a library or on a second thread.
-- **Windows**: `ui { }` has no window on the screen, no colors or classes, and what a function in a
+- **Windows**: `ui { }` has no window on the screen, no `transition` or `animation`, and what a function in a
   field of the model does in a `view` is not checked ([UI_DESIGN.md](UI_DESIGN.md)).
 - **Packages**: one version of each in a program; no optional packages and none
   only for tests; no signatures ([PACKAGES.md](PACKAGES.md)).

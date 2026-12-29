@@ -12,7 +12,7 @@ fn update(m: &mut Model, msg: Msg) {}
 fn view(m: &Model) -> Ui<Msg> {
     ui {
         text(m.n)
-        column(gap = "wide") {}
+        column(gap = "wide".slice(0, 2)) {}
         checkbox(label = "a", checked = m.n)
         button(on_click = 3) { text("a") }
         button(on_click = Msg::Pick("a")) { text("a") }

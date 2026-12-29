@@ -90,6 +90,14 @@ A string that begins with a digit or one of `^ ~ = < > *` is a version. Any othe
 A prerelease such as `2.0.0-rc.1` only fits when you name one of the same version, as in
 `2.0.0-rc.1` or `>=2.0.0-alpha`.
 
+```toml
+[ui]
+styles = ["src/app.css"]
+```
+
+`styles` names the CSS files with the classes of a [`ui { }`](SPEC.md#classes-and-properties-of-css), in this order. They count
+for the modules of this package only. Put them into `src`, or `krait publish` leaves them out.
+
 ## Workspaces and project compilers
 
 A workspace names its member directories in `krait.toml`. Each member has its own

@@ -28,6 +28,9 @@ pub struct Manifest {
     pub links: Vec<String>,
     /// `[registry] url`: where the packages of this project are, as it is written.
     pub registry: Option<String>,
+    /// The CSS files with the classes of `ui { }`, and the line that names them.
+    pub styles: Vec<String>,
+    pub styles_line: usize,
 }
 
 /// One line of `[dependencies]`.
@@ -229,7 +232,16 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, Error> {
         let names = lists.into_iter().flat_map(|l| l.split(|c: char| c == ',' || c.is_whitespace()));
         links.extend(names.filter(|l| !l.is_empty()).map(str::to_string));
     }
+    let styles = section("ui")?.get("styles");
+    let styles_line = styles.map_or(0, |e| e.line);
+    let styles = styles.map(|e| {
+        let invalid = || Error { line: e.line, msg: "`styles` takes an array of CSS files in this folder, as in `styles = [\"src/app.css\"]`".into() };
+        let Value::List(files) = &e.value else { return Err(invalid()) };
+        files.iter().map(|v| v.text().filter(|f| Path::new(f).is_relative() && !f.is_empty()).map(str::to_string).ok_or_else(invalid)).collect::<Result<Vec<_>, _>>()
+    }).transpose()?.unwrap_or_default();
     Ok(Manifest {
+        styles,
+        styles_line,
         dir: path.parent().unwrap_or(Path::new(".")).to_path_buf(),
         name: string(package, "name")?,
         version: string(package, "version")?,
@@ -368,5 +380,15 @@ mod tests {
         .unwrap();
         assert_eq!((m.name.as_deref(), m.version.as_deref(), m.description.as_deref()), (Some("a"), None, Some("what \"it\" does")));
         assert_eq!((m.links.join(" "), m.registry.as_deref(), m.entry_path()), ("m z q".to_string(), Some("../r"), PathBuf::from("p/src/main.kr")));
+    }
+
+    #[test]
+    fn styles_of_a_package() {
+        let of = |text: &str| parse(&format!("[package]\nname = \"p\"\n[ui]\n{}", text), Path::new("p/krait.toml")).map(|m| (m.styles, m.styles_line)).map_err(|e| e.to_string());
+        assert_eq!(of("styles = [\"src/a.css\", \"src/b.css\"]"), Ok((vec!["src/a.css".to_string(), "src/b.css".to_string()], 4)));
+        assert_eq!(of(""), Ok((Vec::new(), 0)));
+        for wrong in ["styles = \"src/a.css\"", "styles = [\"/a.css\"]", "styles = [\"\"]"] {
+            assert!(of(wrong).unwrap_err().starts_with("krait.toml:4: `styles` takes an array of CSS files"), "{}", wrong);
+        }
     }
 }

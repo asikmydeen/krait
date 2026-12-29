@@ -19,6 +19,9 @@ pub struct Package {
     pub effects: Option<Vec<String>>,
     pub requires: Vec<String>,
     pub exports: Option<std::collections::BTreeSet<String>>,
+    /// The CSS files for its `ui { }`, and the line of its `krait.toml` that names them.
+    pub styles: Vec<PathBuf>,
+    pub styles_line: usize,
 }
 
 /// The first is the project itself. Without a `krait.toml` it is the only one.
@@ -59,7 +62,7 @@ pub fn seal(installed: &Path) -> PathBuf {
 /// The packages that the program in `file` can use.
 pub fn of(file: &Path) -> Result<Graph, Problem> {
     let Some(path) = manifest::find(file) else {
-        return Ok(Graph { packages: vec![Package { name: String::new(), dir: PathBuf::new(), deps: Vec::new(), links: Vec::new(), effects: None, requires: Vec::new(), exports: None }] });
+        return Ok(Graph { packages: vec![Package { name: String::new(), dir: PathBuf::new(), deps: Vec::new(), links: Vec::new(), effects: None, requires: Vec::new(), exports: None, styles: Vec::new(), styles_line: 0 }] });
     };
     let dir = path.parent().unwrap_or(Path::new("."));
     let project = project(dir).to_path_buf();
@@ -107,7 +110,8 @@ impl Walk {
         let at = self.packages.len();
         self.by_dir.insert(package_dir(&m.dir), at);
         self.packages.push(Package { name, dir: m.dir.clone(), deps: Vec::new(), links: m.links.clone(), effects: m.effects.clone(),
-            requires: m.requires.clone(), exports: m.exports.clone() });
+            requires: m.requires.clone(), exports: m.exports.clone(),
+            styles: m.styles.iter().map(|f| m.dir.join(f)).collect(), styles_line: m.styles_line });
         self.manifests.push(m);
         at
     }

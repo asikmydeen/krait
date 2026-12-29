@@ -1,0 +1,852 @@
+//! Reads CSS: tokens, rules, nesting, layers and conditions, as far as `ui { }` can use them.
+//! What it does not know is kept with the class it is about, and is an error only where a
+//! program uses that class (`style.rs`). Only a file that is no CSS at all is one by itself.
+
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Token {
+    Ident(String),
+    /// The name of a function, whose arguments go up to its `)`.
+    Function(String),
+    At(String),
+    Hash(String),
+    Text(String),
+    Number(f64),
+    Percent(f64),
+    Length(f64, String),
+    Open(char),
+    Close(char),
+    Delim(char),
+    Space,
+}
+
+/// The tokens of a value.
+pub fn value(text: &str) -> Result<Vec<Token>, String> {
+    let all: Vec<Token> = tokens(text).map_err(|e| e.1)?.into_iter().map(|t| t.0).collect();
+    Ok(trim(&all).to_vec())
+}
+
+/// Where something is: the file, and the line in it.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Spot {
+    pub file: usize,
+    pub line: usize,
+}
+
+type Tokens = Vec<(Token, usize)>;
+
+fn is_name(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-' || c == '_' || !c.is_ascii()
+}
+
+fn tokens(text: &str) -> Result<Tokens, (usize, String)> {
+    let s: Vec<char> = text.chars().collect();
+    let at = |i: usize| s.get(i).copied().unwrap_or('\0');
+    let mut out = Vec::new();
+    let (mut i, mut line) = (0, 1);
+    // A name can have any character behind a `\`, as in `.hover\:p-4`.
+    let name = |i: &mut usize| {
+        let mut n = String::new();
+        loop {
+            let c = at(*i);
+            if is_name(c) && c != '\0' {
+                n.push(c);
+                *i += 1;
+            } else if c == '\\' && at(*i + 1) != '\n' && *i + 1 < s.len() {
+                *i += 1;
+                if at(*i).is_ascii_hexdigit() {
+                    let mut code = 0;
+                    for _ in 0..6 {
+                        let Some(d) = at(*i).to_digit(16) else { break };
+                        code = code * 16 + d;
+                        *i += 1;
+                    }
+                    if at(*i).is_whitespace() {
+                        *i += 1;
+                    }
+                    n.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                } else {
+                    n.push(at(*i));
+                    *i += 1;
+                }
+            } else {
+                return n;
+            }
+        }
+    };
+    while i < s.len() {
+        let c = s[i];
+        let start = line;
+        if c.is_whitespace() {
+            while at(i).is_whitespace() {
+                line += usize::from(at(i) == '\n');
+                i += 1;
+            }
+            out.push((Token::Space, start));
+            continue;
+        }
+        if c == '/' && at(i + 1) == '*' {
+            i += 2;
+            while i < s.len() && !(at(i) == '*' && at(i + 1) == '/') {
+                line += usize::from(at(i) == '\n');
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            let mut t = String::new();
+            i += 1;
+            while i < s.len() && at(i) != c {
+                if at(i) == '\n' {
+                    return Err((line, "this text has no end".to_string()));
+                }
+                if at(i) == '\\' {
+                    i += 1;
+                }
+                t.push(at(i));
+                i += 1;
+            }
+            if i >= s.len() {
+                return Err((start, "this text has no end".to_string()));
+            }
+            i += 1;
+            out.push((Token::Text(t), start));
+            continue;
+        }
+        let signed = usize::from(c == '+' || c == '-');
+        let digit = |j: usize| at(j).is_ascii_digit() || at(j) == '.' && at(j + 1).is_ascii_digit();
+        if digit(i + signed) {
+            let from = i;
+            i += signed;
+            while at(i).is_ascii_digit() || at(i) == '.' && at(i + 1).is_ascii_digit() {
+                i += 1;
+            }
+            if matches!(at(i), 'e' | 'E') && (at(i + 1).is_ascii_digit() || matches!(at(i + 1), '+' | '-') && at(i + 2).is_ascii_digit()) {
+                i += 2;
+                while at(i).is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            let n: f64 = s[from..i].iter().collect::<String>().parse().map_err(|_| (start, "this is no number".to_string()))?;
+            if at(i) == '%' {
+                i += 1;
+                out.push((Token::Percent(n), start));
+            } else if is_name(at(i)) && at(i) != '\0' {
+                out.push((Token::Length(n, name(&mut i).to_ascii_lowercase()), start));
+            } else {
+                out.push((Token::Number(n), start));
+            }
+            continue;
+        }
+        if c == '#' || c == '@' {
+            i += 1;
+            let n = name(&mut i);
+            out.push((if c == '#' { Token::Hash(n) } else { Token::At(n.to_ascii_lowercase()) }, start));
+            continue;
+        }
+        let is_sign = c == '-' && !is_name(at(i + 1)) && at(i + 1) != '\\';
+        if is_name(c) && !is_sign || c == '\\' {
+            let n = name(&mut i);
+            if n.is_empty() {
+                return Err((start, format!("unexpected `{}`", c)));
+            }
+            if at(i) == '(' {
+                i += 1;
+                let n = n.to_ascii_lowercase();
+                if n == "url" && !matches!(at(i), '"' | '\'') {
+                    while i < s.len() && at(i) != ')' {
+                        i += 1;
+                    }
+                }
+                out.push((Token::Function(n), start));
+            } else {
+                out.push((Token::Ident(n), start));
+            }
+            continue;
+        }
+        i += 1;
+        out.push((match c {
+            '(' | '[' | '{' => Token::Open(c),
+            ')' | ']' | '}' => Token::Close(c),
+            _ => Token::Delim(c),
+        }, start));
+    }
+    Ok(out)
+}
+
+// What an element or the window can be in. `Condition` has them as bits.
+pub const HOVER: u32 = 1;
+pub const FOCUS: u32 = 2;
+pub const FOCUS_VISIBLE: u32 = 4;
+pub const FOCUS_WITHIN: u32 = 8;
+pub const ACTIVE: u32 = 16;
+pub const DISABLED: u32 = 32;
+pub const CHECKED: u32 = 64;
+pub const PLACEHOLDER: u32 = 128;
+pub const DARK: u32 = 256;
+pub const LESS_MOTION: u32 = 512;
+/// Only for what can be disabled.
+pub const ENABLED: u32 = 1024;
+
+/// When a rule counts: with all of `is`, none of `is_not`, and a window at least `from` and
+/// less than `to` pixels wide.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Condition {
+    pub is: u32,
+    pub is_not: u32,
+    pub from: f64,
+    pub to: f64,
+}
+
+impl Condition {
+    pub const ALWAYS: Condition = Condition { is: 0, is_not: 0, from: 0.0, to: f64::INFINITY };
+
+    fn and(&self, o: &Condition) -> Condition {
+        Condition { is: self.is | o.is, is_not: self.is_not | o.is_not, from: self.from.max(o.from), to: self.to.min(o.to) }
+    }
+
+    pub fn holds(&self, states: u32, width: f64) -> bool {
+        self.is & !states == 0 && self.is_not & states == 0 && self.from <= width && width < self.to
+    }
+
+    pub fn is_possible(&self) -> bool {
+        self.is & self.is_not == 0 && self.from < self.to
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Declaration {
+    pub name: String,
+    pub value: Vec<Token>,
+    pub is_important: bool,
+    pub spot: Spot,
+}
+
+#[derive(Clone, Debug)]
+pub struct Rule {
+    /// The class, or nothing for `:root`, `*` and what stands for the whole window.
+    pub class: Option<String>,
+    pub when: Condition,
+    pub declarations: Vec<Declaration>,
+    /// Later layers win, and what is in none wins over all of them.
+    pub layer: Vec<usize>,
+    pub specificity: u32,
+    pub order: usize,
+    /// What about its selector or condition cannot be done.
+    pub problem: Option<(Spot, String)>,
+}
+
+/// All files, with their rules in order.
+#[derive(Default)]
+pub struct Sheet {
+    pub rules: Vec<Rule>,
+    /// What `@property` says a custom property is where nobody sets it.
+    pub initial: HashMap<String, Vec<Token>>,
+    /// Names of layers in the order in which they came up, each with the path to it.
+    layers: Vec<Vec<String>>,
+}
+
+/// One of the selectors of a rule.
+#[derive(Clone)]
+struct Selector {
+    class: Option<String>,
+    when: Condition,
+    specificity: u32,
+    problem: Option<(Spot, String)>,
+}
+
+/// What is around a rule.
+#[derive(Clone)]
+struct Around {
+    selectors: Vec<Selector>,
+    when: Condition,
+    layer: Vec<String>,
+    problem: Option<(Spot, String)>,
+}
+
+struct Reader<'s> {
+    sheet: &'s mut Sheet,
+    tokens: Tokens,
+    at: usize,
+    file: usize,
+}
+
+impl Sheet {
+    /// Adds what is in a file. An error has its line.
+    pub fn read(&mut self, text: &str, file: usize) -> Result<(), (usize, String)> {
+        let tokens = tokens(text)?;
+        let mut r = Reader { sheet: self, tokens, at: 0, file };
+        let around = Around { selectors: Vec::new(), when: Condition::ALWAYS, layer: Vec::new(), problem: None };
+        r.block(&around, false)
+    }
+
+    /// The order of a layer: the place of each part of its path among those next to it. A rule
+    /// that is in no further layer comes after those that are.
+    fn order_of(&mut self, path: &[String]) -> Vec<usize> {
+        let mut out = Vec::new();
+        for i in 1..=path.len() {
+            let part = &path[..i];
+            if !self.layers.iter().any(|l| l == part) {
+                self.layers.push(part.to_vec());
+            }
+            let next_to = self.layers.iter().filter(|l| l.len() == i && l[..i - 1] == part[..i - 1]);
+            out.push(next_to.take_while(|l| *l != part).count());
+        }
+        out.push(usize::MAX);
+        out
+    }
+}
+
+impl Reader<'_> {
+    fn line(&self) -> usize {
+        self.tokens.get(self.at).or(self.tokens.last()).map_or(1, |t| t.1)
+    }
+
+    fn spot(&self) -> Spot {
+        Spot { file: self.file, line: self.line() }
+    }
+
+    fn spaces(&mut self) {
+        while matches!(self.tokens.get(self.at), Some((Token::Space, _))) {
+            self.at += 1;
+        }
+    }
+
+    /// What comes before the next `{`, `;` or `}` that is not in brackets, and which it is.
+    fn head(&mut self) -> (Vec<Token>, Option<char>) {
+        let (mut out, mut depth) = (Vec::new(), 0);
+        while let Some((t, _)) = self.tokens.get(self.at) {
+            match t {
+                Token::Open('{') if depth == 0 => return (out, Some('{')),
+                Token::Delim(';') if depth == 0 => return (out, Some(';')),
+                Token::Close('}') if depth == 0 => return (out, Some('}')),
+                Token::Open(_) | Token::Function(_) => depth += 1,
+                Token::Close(_) => depth -= 1,
+                _ => {}
+            }
+            out.push(t.clone());
+            self.at += 1;
+        }
+        (out, None)
+    }
+
+    /// Rules and declarations up to the `}`, or to the end of the file.
+    fn block(&mut self, around: &Around, is_inner: bool) -> Result<(), (usize, String)> {
+        let mut own = Vec::new();
+        loop {
+            self.spaces();
+            let spot = self.spot();
+            match self.tokens.get(self.at).map(|t| t.0.clone()) {
+                None if is_inner => return Err((spot.line, "a `{` has no `}`".to_string())),
+                None => break,
+                Some(Token::Close('}')) if is_inner => {
+                    self.at += 1;
+                    break;
+                }
+                Some(Token::Delim(';')) => {
+                    self.at += 1;
+                    continue;
+                }
+                Some(Token::At(name)) => {
+                    // Rules inside come after the declarations before them.
+                    self.flush(around, &mut own);
+                    self.at += 1;
+                    self.at_rule(&name, around, spot)?;
+                    continue;
+                }
+                _ => {}
+            }
+            let (head, end) = self.head();
+            if end == Some('{') && !is_custom(&head) {
+                self.flush(around, &mut own);
+                self.at += 1;
+                let selectors = selectors(&head, around, spot);
+                self.block(&Around { selectors, ..around.clone() }, true)?;
+                continue;
+            }
+            if end == Some('{') {
+                return Err((spot.line, "a block cannot be the value of a property".to_string()));
+            }
+            own.push(declaration(&head, spot)?);
+        }
+        self.flush(around, &mut own);
+        Ok(())
+    }
+
+    fn flush(&mut self, around: &Around, own: &mut Vec<Declaration>) {
+        if own.is_empty() {
+            return;
+        }
+        let layer = self.sheet.order_of(&around.layer);
+        for s in &around.selectors {
+            let order = self.sheet.rules.len();
+            self.sheet.rules.push(Rule {
+                class: s.class.clone(),
+                when: s.when.and(&around.when),
+                declarations: own.clone(),
+                layer: layer.clone(),
+                specificity: s.specificity,
+                order,
+                problem: s.problem.clone().or(around.problem.clone()),
+            });
+        }
+        own.clear();
+    }
+
+    fn at_rule(&mut self, name: &str, around: &Around, spot: Spot) -> Result<(), (usize, String)> {
+        let (head, end) = self.head();
+        self.at += usize::from(matches!(end, Some('{' | ';')));
+        let has_block = end == Some('{');
+        match name {
+            "charset" => Ok(()),
+            "import" => Err((spot.line, "`@import` is not supported; name both files in `krait.toml`".to_string())),
+            "layer" => {
+                let names: Vec<Vec<String>> = split(&head, ',').iter().map(|n| {
+                    n.iter().filter_map(|t| if let Token::Ident(n) = t { Some(n.clone()) } else { None }).collect()
+                }).collect();
+                if !has_block {
+                    for n in names {
+                        let path = [around.layer.clone(), n].concat();
+                        self.sheet.order_of(&path);
+                    }
+                    return Ok(());
+                }
+                let mut layer = around.layer.clone();
+                let own = names.into_iter().next().unwrap_or_default();
+                if own.is_empty() {
+                    layer.push(format!("(layer without a name {})", self.sheet.layers.len()));
+                }
+                layer.extend(own);
+                self.sheet.order_of(&layer);
+                self.block(&Around { layer, ..around.clone() }, true)
+            }
+            "media" if has_block => {
+                let mut inner = around.clone();
+                match media(&head) {
+                    // Each of several queries is a rule of its own.
+                    Ok(all) => {
+                        let from = self.at;
+                        for when in all {
+                            self.at = from;
+                            inner.when = around.when.and(&when);
+                            self.block(&inner, true)?;
+                        }
+                        Ok(())
+                    }
+                    Err(msg) => {
+                        inner.problem = inner.problem.or(Some((spot, msg)));
+                        self.block(&inner, true)
+                    }
+                }
+            }
+            "supports" if has_block => {
+                if supports(&head) {
+                    self.block(around, true)
+                } else {
+                    self.skip(spot)
+                }
+            }
+            "property" if has_block => {
+                let name = head.iter().find_map(|t| if let Token::Ident(n) = t { Some(n.clone()) } else { None });
+                let before = self.sheet.rules.len();
+                let selectors = vec![Selector { class: None, when: Condition::ALWAYS, specificity: 0, problem: None }];
+                self.block(&Around { selectors, ..around.clone() }, true)?;
+                for r in self.sheet.rules.split_off(before) {
+                    for d in r.declarations {
+                        if let (Some(n), "initial-value") = (&name, d.name.as_str()) {
+                            self.sheet.initial.insert(n.clone(), d.value);
+                        }
+                    }
+                }
+                Ok(())
+            }
+            // Names of animations are looked at where one is used.
+            "keyframes" | "font-face" | "page" | "counter-style" if has_block => self.skip(spot),
+            _ if has_block => {
+                let problem = around.problem.clone().or(Some((spot, format!("`@{}` is not supported", name))));
+                self.block(&Around { problem, ..around.clone() }, true)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Goes behind the `}` of the block that has just started.
+    fn skip(&mut self, spot: Spot) -> Result<(), (usize, String)> {
+        let mut depth = 1;
+        while depth > 0 {
+            match self.tokens.get(self.at) {
+                Some((Token::Open('{'), _)) => depth += 1,
+                Some((Token::Close('}'), _)) => depth -= 1,
+                None => return Err((spot.line, "a `{` has no `}`".to_string())),
+                _ => {}
+            }
+            self.at += 1;
+        }
+        Ok(())
+    }
+}
+
+/// `--name: ...`, which can have anything as its value.
+fn is_custom(head: &[Token]) -> bool {
+    matches!(head.first(), Some(Token::Ident(n)) if n.starts_with("--"))
+}
+
+fn declaration(head: &[Token], spot: Spot) -> Result<Declaration, (usize, String)> {
+    let mut parts = head.iter().skip_while(|t| **t == Token::Space);
+    let Some(Token::Ident(name)) = parts.next() else {
+        return Err((spot.line, "expected a property, `name: value`".to_string()));
+    };
+    let rest: Vec<Token> = parts.cloned().collect();
+    let rest = trim(&rest);
+    let Some((Token::Delim(':'), value)) = rest.split_first() else {
+        return Err((spot.line, format!("`{}` has no `:` behind it", name)));
+    };
+    let mut value = trim(value).to_vec();
+    let bang = value.iter().rposition(|t| *t == Token::Delim('!'));
+    let is_important = bang.is_some_and(|i| matches!(trim(&value[i + 1..]), [Token::Ident(w)] if w.eq_ignore_ascii_case("important")));
+    if let (true, Some(i)) = (is_important, bang) {
+        value.truncate(i);
+        value = trim(&value).to_vec();
+    }
+    let name = if name.starts_with("--") { name.clone() } else { name.to_ascii_lowercase() };
+    Ok(Declaration { name, value, is_important, spot })
+}
+
+pub fn trim(mut t: &[Token]) -> &[Token] {
+    while let Some((Token::Space, rest)) = t.split_first() {
+        t = rest;
+    }
+    while let Some((Token::Space, rest)) = t.split_last() {
+        t = rest;
+    }
+    t
+}
+
+/// The parts between a separator that is not in brackets.
+pub fn split(t: &[Token], by: char) -> Vec<Vec<Token>> {
+    let (mut out, mut depth) = (vec![Vec::new()], 0);
+    for x in t {
+        match x {
+            Token::Delim(c) if *c == by && depth == 0 => {
+                out.push(Vec::new());
+                continue;
+            }
+            Token::Open(_) | Token::Function(_) => depth += 1,
+            Token::Close(_) => depth -= 1,
+            _ => {}
+        }
+        if let Some(last) = out.last_mut() {
+            last.push(x.clone());
+        }
+    }
+    out.iter().map(|p| trim(p).to_vec()).collect()
+}
+
+fn state(name: &str) -> Option<u32> {
+    Some(match name {
+        "hover" => HOVER,
+        "focus" => FOCUS,
+        "focus-visible" => FOCUS_VISIBLE,
+        "focus-within" => FOCUS_WITHIN,
+        "active" => ACTIVE,
+        "disabled" => DISABLED,
+        "enabled" => ENABLED,
+        "checked" => CHECKED,
+        "placeholder-shown" => PLACEHOLDER,
+        _ => return None,
+    })
+}
+
+/// The selectors in front of a block. With `&`, or in another rule, they go on with those around.
+fn selectors(head: &[Token], around: &Around, spot: Spot) -> Vec<Selector> {
+    let mut out = Vec::new();
+    for part in split(head, ',') {
+        let outer = if around.selectors.is_empty() {
+            vec![Selector { class: None, when: Condition::ALWAYS, specificity: 0, problem: None }]
+        } else {
+            around.selectors.clone()
+        };
+        let is_nested = !around.selectors.is_empty();
+        for o in outer {
+            out.extend(selector(&part, &o, is_nested, spot));
+        }
+    }
+    out
+}
+
+/// One selector. `:is` makes several.
+fn selector(part: &[Token], outer: &Selector, is_nested: bool, spot: Spot) -> Vec<Selector> {
+    let mut all = vec![Selector { class: None, ..outer.clone() }];
+    let mut has_outer = !is_nested;
+    let mut i = 0;
+    let fail = |all: &mut Vec<Selector>, msg: String| all.iter_mut().for_each(|s| { s.problem.get_or_insert((spot, msg.clone())); });
+    while i < part.len() {
+        match &part[i] {
+            Token::Delim('&') => {
+                has_outer = true;
+                all.iter_mut().for_each(|s| s.class = outer.class.clone());
+            }
+            Token::Delim('*') => {}
+            Token::Delim('.') => {
+                i += 1;
+                let Some(Token::Ident(n)) = part.get(i) else {
+                    fail(&mut all, "a `.` has no name behind it".to_string());
+                    break;
+                };
+                for s in &mut all {
+                    if s.class.is_some() {
+                        s.problem.get_or_insert((spot, "it needs two classes at once".to_string()));
+                    }
+                    s.class = Some(n.clone());
+                    s.specificity += 100;
+                }
+            }
+            Token::Delim(':') => {
+                let is_element = part.get(i + 1) == Some(&Token::Delim(':'));
+                i += 1 + usize::from(is_element);
+                match part.get(i) {
+                    Some(Token::Ident(n)) if !is_element && (n == "root" || n == "host") => {}
+                    Some(Token::Ident(n)) if !is_element => match state(&n.to_ascii_lowercase()) {
+                        Some(bit) => all.iter_mut().for_each(|s| { s.when.is |= bit; s.specificity += 100; }),
+                        None => fail(&mut all, format!("`:{}` is not supported", n)),
+                    },
+                    Some(Token::Function(n)) if !is_element => {
+                        let end = closing(part, i);
+                        let inside = &part[i + 1..end];
+                        i = end;
+                        if n == "not" {
+                            match split(inside, ',').iter().map(|p| match p.as_slice() {
+                                [Token::Delim(':'), Token::Ident(n)] => state(&n.to_ascii_lowercase()),
+                                _ => None,
+                            }).collect::<Option<Vec<u32>>>() {
+                                Some(bits) => all.iter_mut().for_each(|s| { s.when.is_not |= bits.iter().fold(0, |a, b| a | b); s.specificity += 100; }),
+                                None => fail(&mut all, "`:not` works with states only, such as `:not(:disabled)`".to_string()),
+                            }
+                        } else if n == "is" || n == "where" {
+                            let mut next = Vec::new();
+                            for s in &all {
+                                for p in split(inside, ',') {
+                                    let mut found = selector(&p, s, false, spot);
+                                    for f in &mut found {
+                                        if f.class.is_none() {
+                                            f.class = s.class.clone();
+                                        }
+                                        if n == "where" {
+                                            f.specificity = s.specificity;
+                                        }
+                                    }
+                                    next.extend(found);
+                                }
+                            }
+                            all = next;
+                        } else {
+                            fail(&mut all, format!("`:{}()` is not supported", n));
+                        }
+                    }
+                    Some(Token::Ident(n)) | Some(Token::Function(n)) => {
+                        fail(&mut all, format!("`::{}` is not supported", n));
+                        if matches!(part.get(i), Some(Token::Function(_))) {
+                            i = closing(part, i);
+                        }
+                    }
+                    _ => fail(&mut all, "a `:` has no name behind it".to_string()),
+                }
+            }
+            Token::Space | Token::Delim('>' | '+' | '~') => {
+                // A selector for something in or next to something else.
+                fail(&mut all, "it depends on other elements around it".to_string());
+                all.iter_mut().for_each(|s| s.class = None);
+                let last = part[i..].iter().enumerate().filter(|(_, t)| **t == Token::Delim('.')).last();
+                if let Some((k, _)) = last {
+                    if let Some(Token::Ident(n)) = part.get(i + k + 1) {
+                        all.iter_mut().for_each(|s| s.class = Some(n.clone()));
+                    }
+                } else {
+                    all.iter_mut().for_each(|s| s.class = outer.class.clone().or(first_class(part)));
+                }
+                has_outer = true;
+                break;
+            }
+            Token::Open('[') => {
+                fail(&mut all, "attributes in selectors are not supported".to_string());
+                i = closing(part, i);
+            }
+            // Elements of HTML, which `ui { }` does not have: the rule is about nothing here.
+            Token::Ident(_) | Token::Hash(_) => return Vec::new(),
+            _ => fail(&mut all, "this selector is not supported".to_string()),
+        }
+        i += 1;
+    }
+    if !has_outer {
+        fail(&mut all, "it depends on other elements around it".to_string());
+        all.iter_mut().for_each(|s| s.class = s.class.take().or(outer.class.clone()));
+    }
+    all
+}
+
+fn first_class(part: &[Token]) -> Option<String> {
+    part.windows(2).find_map(|w| if let [Token::Delim('.'), Token::Ident(n)] = w { Some(n.clone()) } else { None })
+}
+
+/// The bracket that ends what starts at `i`.
+pub fn closing(t: &[Token], i: usize) -> usize {
+    let mut depth = 0;
+    for (k, x) in t.iter().enumerate().skip(i) {
+        match x {
+            Token::Open(_) | Token::Function(_) => depth += 1,
+            Token::Close(_) => {
+                depth -= 1;
+                if depth == 0 {
+                    return k;
+                }
+            }
+            _ => {}
+        }
+    }
+    t.len()
+}
+
+/// The queries of an `@media`, of which one has to hold.
+fn media(head: &[Token]) -> Result<Vec<Condition>, String> {
+    split(head, ',').iter().map(|q| {
+        let mut when = Condition::ALWAYS;
+        let mut i = 0;
+        let mut is_not = false;
+        while i < q.len() {
+            match &q[i] {
+                Token::Space => {}
+                Token::Ident(n) if matches!(n.as_str(), "screen" | "all" | "and" | "only") => {}
+                Token::Ident(n) if n == "not" => is_not = true,
+                Token::Ident(n) if n == "print" => when.to = 0.0,
+                Token::Open('(') => {
+                    let end = closing(q, i);
+                    let one = feature(trim(&q[i + 1..end]))?;
+                    let one = if is_not { inverse(&one).ok_or("this `not` is not supported in `@media`")? } else { one };
+                    is_not = false;
+                    when = when.and(&one);
+                    i = end;
+                }
+                _ => return Err("this `@media` is not supported".to_string()),
+            }
+            i += 1;
+        }
+        Ok(when)
+    }).collect()
+}
+
+fn inverse(c: &Condition) -> Option<Condition> {
+    let all = Condition::ALWAYS;
+    if c.is.count_ones() + c.is_not.count_ones() == 1 && c.from == 0.0 && c.to == f64::INFINITY {
+        return Some(Condition { is: c.is_not, is_not: c.is, ..all });
+    }
+    if c.is | c.is_not != 0 {
+        return None;
+    }
+    match (c.from, c.to) {
+        (0.0, f64::INFINITY) => Some(Condition { to: 0.0, ..all }),
+        (0.0, 0.0) => Some(all),
+        (0.0, to) => Some(Condition { from: to, ..all }),
+        (from, f64::INFINITY) => Some(Condition { to: from, ..all }),
+        _ => None,
+    }
+}
+
+/// A length in a query, in pixels. `em` is the font a browser starts with there.
+fn pixels(t: &Token) -> Option<f64> {
+    match t {
+        Token::Length(n, u) if u == "px" => Some(*n),
+        Token::Length(n, u) if u == "rem" || u == "em" => Some(n * 16.0),
+        Token::Number(n) if *n == 0.0 => Some(0.0),
+        _ => None,
+    }
+}
+
+/// The least number that is more than `x`: `width > 40rem` starts there.
+fn above(x: f64) -> f64 {
+    x + 1.0 / 64.0
+}
+
+fn feature(t: &[Token]) -> Result<Condition, String> {
+    let t: Vec<&Token> = t.iter().filter(|t| **t != Token::Space).collect();
+    let all = Condition::ALWAYS;
+    let name = t.iter().find_map(|t| if let Token::Ident(n) = t { Some(n.to_ascii_lowercase()) } else { None }).unwrap_or_default();
+    let unknown = || format!("`({}: ...)` is not supported in `@media`", name);
+    if let [Token::Ident(_), Token::Delim(':'), value] = t.as_slice() {
+        let word = if let Token::Ident(w) = value { w.to_ascii_lowercase() } else { String::new() };
+        return match (name.as_str(), word.as_str(), pixels(value)) {
+            ("min-width", _, Some(x)) => Ok(Condition { from: x, ..all }),
+            ("max-width", _, Some(x)) => Ok(Condition { to: above(x), ..all }),
+            ("prefers-color-scheme", "dark", _) => Ok(Condition { is: DARK, ..all }),
+            ("prefers-color-scheme", "light", _) => Ok(Condition { is_not: DARK, ..all }),
+            ("prefers-reduced-motion", "reduce", _) => Ok(Condition { is: LESS_MOTION, ..all }),
+            ("prefers-reduced-motion", "no-preference", _) => Ok(Condition { is_not: LESS_MOTION, ..all }),
+            // There is a mouse.
+            ("hover" | "any-hover", "hover", _) | ("pointer" | "any-pointer", "fine", _) => Ok(all),
+            // A system that has only a few colors is none that a window can be on.
+            ("forced-colors", "active", _) => Ok(Condition { to: 0.0, ..all }),
+            ("forced-colors", "none", _) => Ok(all),
+            ("hover" | "any-hover", "none", _) | ("pointer" | "any-pointer", "coarse" | "none", _) => Ok(Condition { to: 0.0, ..all }),
+            _ => Err(unknown()),
+        };
+    }
+    if name != "width" {
+        return Err(unknown());
+    }
+    // `width >= 40rem`, `40rem <= width < 60rem`
+    let mut when = all;
+    let mut i = 0;
+    let mut before: Option<f64> = None;
+    let mut is_behind = false;
+    while i < t.len() {
+        match t[i] {
+            Token::Ident(_) => is_behind = true,
+            Token::Delim(c @ ('<' | '>')) => {
+                let or_same = t.get(i + 1) == Some(&&Token::Delim('='));
+                let next = i + 1 + usize::from(or_same);
+                let (x, is_less) = match (is_behind, before) {
+                    (true, _) => (t.get(next).and_then(|t| pixels(t)).ok_or_else(unknown)?, *c == '<'),
+                    (false, Some(x)) => (x, *c == '>'),
+                    _ => return Err(unknown()),
+                };
+                match (is_less, or_same) {
+                    (true, false) => when.to = when.to.min(x),
+                    (true, true) => when.to = when.to.min(above(x)),
+                    (false, true) => when.from = when.from.max(x),
+                    (false, false) => when.from = when.from.max(above(x)),
+                }
+                i += usize::from(or_same);
+            }
+            x => before = pixels(x),
+        }
+        i += 1;
+    }
+    Ok(when)
+}
+
+/// `@supports`: what this reads it says yes to. Tailwind asks for what old browsers lack.
+fn supports(head: &[Token]) -> bool {
+    let t = trim(head);
+    match t.first() {
+        Some(Token::Ident(n)) if n == "not" => !supports(&t[1..]),
+        Some(Token::Function(n)) if n == "selector" => false,
+        Some(Token::Open('(')) => {
+            let end = closing(t, 0);
+            let inside = trim(&t[1..end]);
+            let first = if matches!(inside.first(), Some(Token::Open('('))) || matches!(inside.first(), Some(Token::Ident(n)) if n == "not") {
+                supports(inside)
+            } else {
+                // Prefixes of one browser are what this is not.
+                !matches!(inside.first(), Some(Token::Ident(n)) if n.starts_with('-') && !n.starts_with("--"))
+            };
+            let rest = trim(t.get(end + 1..).unwrap_or(&[]));
+            match rest.first() {
+                Some(Token::Ident(n)) if n == "and" => first && supports(&rest[1..]),
+                Some(Token::Ident(n)) if n == "or" => first || supports(&rest[1..]),
+                _ => first,
+            }
+        }
+        _ => false,
+    }
+}

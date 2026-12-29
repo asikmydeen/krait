@@ -67,6 +67,8 @@ fn fraction(least: Size, share: i64) -> Track { Track { least: least, most: auto
 struct Style {
     flow: i64,
     is_absolute: bool,
+    /// Whether its edges move it from its place, when it is not `absolute`.
+    is_relative: bool,
     /// Whether what is too large for it can be scrolled or is cut off, so that it may be
     /// smaller than what is in it.
     clips: bool,
@@ -110,8 +112,11 @@ struct Style {
     content: [i64; 2],
     font_size: i64,
     line_height: i64,
+    /// In 1/4096 of a pixel, since it adds up.
     letter_spacing: i64,
     white_space: i64,
+    /// How many lines of a text count for its height, or 0 for all.
+    most_lines: i64,
     /// Whether something in it is in percent. `seal` finds that.
     has_parts: bool,
     // More that `seal` finds, since layout asks for it again and again. The next is whether
@@ -124,6 +129,8 @@ struct Style {
     autos: [i64; 2],
     has_limits: [bool; 2],
     has_insets: bool,
+    /// Whether a percentage of the height around it is in it.
+    has_height_parts: bool,
 }
 
 impl Style {
@@ -134,6 +141,7 @@ impl Style {
                 || self.margin_before[a].kind == PART || self.margin_after[a].kind == PART || self.inset_before[a].kind == PART || self.inset_after[a].kind == PART || self.gap[a].kind == PART;
         }
         self.has_parts = parts;
+        self.has_height_parts = self.size[1].kind == PART || self.least[1].kind == PART || self.most[1].kind == PART || self.inset_before[1].kind == PART || self.inset_after[1].kind == PART;
         self.has_parts_around = false;
         self.has_insets = false;
         for a in 0..2 {
@@ -150,7 +158,7 @@ impl Style {
 
 fn style() -> Style {
     Style {
-        flow: COLUMN, is_absolute: false, clips: false, wraps: false,
+        flow: COLUMN, is_absolute: false, is_relative: false, clips: false, wraps: false,
         grow: 0, shrink: 1000, basis: auto(), order: 0,
         size: [auto(), auto()], least: [auto(), auto()], most: [auto(), auto()], ratio: [0; 2],
         before: [length(0), length(0)], after: [length(0), length(0)],
@@ -160,8 +168,8 @@ fn style() -> Style {
         gap: [length(0), length(0)],
         align_items: NORMAL, align_self: NORMAL, align_content: NORMAL, justify_content: NORMAL, justify_items: NORMAL, justify_self: NORMAL,
         columns: Vec::new(), rows: Vec::new(), more_columns: track(auto()), more_rows: track(auto()), start: [0; 2], span: [1; 2], content: [0; 2],
-        font_size: 16 * PIXEL, line_height: 24 * PIXEL, letter_spacing: 0, white_space: WRAP,
-        has_parts: false, has_parts_around: false, edges: [0; 2], edge: [0; 2], margins: [0; 2], autos: [0; 2], has_limits: [false; 2], has_insets: false,
+        font_size: 16 * PIXEL, line_height: 24 * PIXEL, letter_spacing: 0, white_space: WRAP, most_lines: 0,
+        has_parts: false, has_parts_around: false, edges: [0; 2], edge: [0; 2], margins: [0; 2], autos: [0; 2], has_limits: [false; 2], has_insets: false, has_height_parts: false,
     }
 }
 
@@ -205,6 +213,8 @@ struct Item {
     most: i64,
     /// Whether `least` is not looked up yet: it is what is in the box, and takes time.
     is_open: bool,
+    /// Whether `base` is the height of what is in it, which is also the least then.
+    is_content: bool,
     main: i64,
     cross: i64,
     /// Margins on both sides, and padding and border.
@@ -216,7 +226,7 @@ struct Item {
     baseline: i64,
 }
 
-fn item() -> Item { Item { n: 0, base: 0, least: 0, most: 0, is_open: false, main: 0, cross: 0, outside: 0, outside_cross: 0, edges: 0, is_fixed: false, wrong_by: 0, baseline: 0 } }
+fn item() -> Item { Item { n: 0, base: 0, least: 0, most: 0, is_open: false, is_content: false, main: 0, cross: 0, outside: 0, outside_cross: 0, edges: 0, is_fixed: false, wrong_by: 0, baseline: 0 } }
 
 struct Line { start: i64, end: i64, cross: i64, baseline: i64 }
 
@@ -244,6 +254,9 @@ struct Boxes {
     /// its place.
     free: Vec<Known>,
     placed: Vec<Known>,
+    /// Whether something in it depends on whether its height is known for percentages. If not,
+    /// it does not have to be laid out again for that. True as long as nobody has looked.
+    wants_height: Vec<bool>,
 
     // The rows and columns that are being laid out, the inner ones behind those around them.
     items: Vec<Item>,
@@ -258,7 +271,7 @@ fn boxes() -> Boxes {
     Boxes {
         styles: Vec::new(), first: Vec::new(), next: Vec::new(), parent: Vec::new(), style: Vec::new(), is_gone: Vec::new(), is_text: Vec::new(), text: Vec::new(),
         x: Vec::new(), y: Vec::new(), w: Vec::new(), h: Vec::new(),
-        has_widths: Vec::new(), narrow: Vec::new(), wide: Vec::new(), free: Vec::new(), placed: Vec::new(),
+        has_widths: Vec::new(), narrow: Vec::new(), wide: Vec::new(), free: Vec::new(), placed: Vec::new(), wants_height: Vec::new(),
         items: Vec::new(), item_count: 0, lines: Vec::new(), line_count: 0, visits: 0,
     }
 }
@@ -281,6 +294,7 @@ impl Boxes {
         self.wide.push(0);
         self.free.push(nothing());
         self.placed.push(nothing());
+        self.wants_height.push(true);
         self.first.len() - 1
     }
 
@@ -499,9 +513,10 @@ impl Boxes {
     // --- what is in a box --------------------------------------------------------
 
     /// Lays out what is in `n`, which is `w` wide, and returns its height: `h`, or what comes
-    /// out if that is -1. `is_definite` says whether percentages of `h` count. Percentages
+    /// out if that is -1. `is_known` says whether percentages of `h` count. Percentages
     /// of `n` itself are of `all_w` and `all_h`. Only with `to_place` do its places count.
-    fn lay(&mut self, n: i64, to_place: bool, w: i64, h: i64, is_definite: bool, all_w: i64, all_h: i64) -> i64 {
+    fn lay(&mut self, n: i64, to_place: bool, w: i64, h: i64, is_known: bool, all_w: i64, all_h: i64) -> i64 {
+        let mut is_definite = is_known && self.wants_height[n];
         let whole_w = if self.styles[self.style[n]].has_parts { all_w } else { 0 };
         let whole_h = if self.styles[self.style[n]].has_parts { all_h } else { 0 };
         if h < 0 && !to_place {
@@ -510,7 +525,13 @@ impl Boxes {
             return self.placed[n].height;
         }
         self.visits += 1;
-        let (inside, baseline) = if self.is_text[n] { self.lay_text(n, w, whole_w) } else if self.styles[self.style[n]].flow >= GRID { self.lay_grid(n, w, h, is_definite, whole_w, whole_h) } else { self.lay_flex(n, w, h, is_definite, whole_w, whole_h) };
+        let (inside, baseline) = if self.is_text[n] { self.lay_text(n, w, whole_w) } else if self.styles[self.style[n]].flow >= GRID { self.lay_grid(n, w, h, is_known, whole_w, whole_h) } else { self.lay_flex(n, w, h, is_known, whole_w, whole_h) };
+        if !self.is_text[n] {
+            self.wants_height[n] = self.finds_height(n);
+        } else {
+            self.wants_height[n] = false;
+        }
+        is_definite = is_known && self.wants_height[n];
         let content = max(inside, self.styles[self.style[n]].content[1] + self.edges(n, 1, whole_w));
         let height = if h >= 0 { h } else { self.clamped(n, 1, content, whole_h, whole_w) };
         if !self.is_text[n] { self.lay_absolute(n, w, height, whole_w); }
@@ -520,10 +541,25 @@ impl Boxes {
         height
     }
 
+    /// After `lay`: whether percentages of the height of `n` are anywhere in it.
+    fn finds_height(&self, n: i64) -> bool {
+        let s = self.style[n];
+        if self.styles[s].gap[1].kind == PART || self.styles[s].flow >= GRID || self.styles[s].wraps { return true; }
+        let mut k = self.first[n];
+        while k >= 0 {
+            let t = self.style[k];
+            if self.styles[t].has_height_parts || self.styles[t].basis.kind == PART && self.styles[s].flow == COLUMN || self.styles[t].ratio[1] > 0 || self.styles[t].is_absolute { return true; }
+            // The height of what is in a column is known when that of the column is.
+            if self.styles[s].flow == COLUMN && self.wants_height[k] { return true; }
+            k = self.next[k];
+        }
+        false
+    }
+
     /// How far something is moved from its place that is not `absolute`, but has an edge.
     fn moved(&self, n: i64, a: i64, whole: i64) -> i64 {
         let s = self.style[n];
-        if !self.styles[s].has_insets || self.styles[s].is_absolute { return 0; }
+        if !self.styles[s].has_insets || !self.styles[s].is_relative || self.styles[s].is_absolute { return 0; }
         let is_known = |z: &Size, whole: i64| -> bool { z.kind == LENGTH || z.kind == PART && whole >= 0 };
         if is_known(&self.styles[s].inset_before[a], whole) { return given(&self.styles[s].inset_before[a], whole); }
         if is_known(&self.styles[s].inset_after[a], whole) { return -given(&self.styles[s].inset_after[a], whole); }
@@ -744,6 +780,7 @@ impl Boxes {
         self.items[i].most = self.limit(c, a, true, whole);
         self.items[i].least = max(self.limit(c, a, false, whole), edges);
         self.items[i].is_open = self.styles[s].least[a].kind == AUTO && !self.styles[s].clips;
+        self.items[i].is_content = false;
         if !is_row { self.items[i].cross = self.width_in_column(n, c, room_w, part_h); }
         let mut own = if self.styles[s].basis.kind == AUTO { if is_row { self.own_width(c, room_w, self.known_height(n, c, room_w, part_h, room_h)) } else { known(&self.styles[s].size[1], whole) } } else { known(&self.styles[s].basis, whole) };
         let has_basis = self.styles[s].basis.kind != AUTO && own >= 0;
@@ -760,6 +797,7 @@ impl Boxes {
             } else {
                 self.lay(c, false, self.items[i].cross, -1, false, room_w, part_h);
                 own = if self.has_ratio(c) { self.height_by_ratio(c, self.items[i].cross) } else if self.has_columns(c) { self.height_in_columns(c, self.items[i].cross, room_w, part_h) } else { self.free[c].content };
+                self.items[i].is_content = !self.has_ratio(c) && self.styles[s].size[1].kind != LENGTH && self.styles[s].size[1].kind != PART;
             }
         }
         self.items[i].base = max(own, edges);
@@ -801,6 +839,10 @@ impl Boxes {
     /// in it, or as its own size if that is less.
     fn find_least(&mut self, i: i64, is_row: bool, room_w: i64, part_h: i64, room_h: i64) {
         self.items[i].is_open = false;
+        if self.items[i].is_content {
+            self.items[i].least = max(in_range(self.items[i].base, 0, self.items[i].most), self.items[i].edges);
+            return;
+        }
         let c = self.items[i].n;
         let s = self.style[c];
         let a = if is_row { 0 } else { 1 };
@@ -1121,7 +1163,8 @@ impl Boxes {
         let above = (size * 4 / 5 + PIXEL / 2) / PIXEL * PIXEL;
         let below = (size / 5 + PIXEL / 2) / PIXEL * PIXEL;
         let baseline = if lines == 0 { NONE } else { self.edge(n, 1, whole_w) + (high - above - below) / 2 + above };
-        (lines * high + self.edges(n, 1, whole_w), baseline)
+        let shown = if self.styles[s].most_lines > 0 { min(lines, self.styles[s].most_lines) } else { lines };
+        (shown * high + self.edges(n, 1, whole_w), baseline)
     }
 }
 
@@ -1663,14 +1706,20 @@ fn char_at(s: str, i: i64) -> (i64, i64) {
 /// A line that is being filled: how many there are, and what is in the last one.
 struct Filled { lines: i64, used: i64, has_some: bool }
 
+/// The same for a room and widths in 1/64 of a pixel. What comes out is rounded up, so that it fits.
+fn break_text(s: str, size: i64, spacing: i64, white_space: i64, room: i64) -> (i64, i64, i64) {
+    let (lines, narrow, wide) = break_finely(s, size, spacing, white_space, if room < 0 { -1 } else { room * 64 });
+    (lines, (narrow + 63) / 64, (wide + 63) / 64)
+}
+
 /// Breaks a text into lines that are at most `room` wide, or only at its own ends of lines when
 /// that is -1. Returns how many there are, the widest word and the widest line without breaks.
-fn break_text(s: str, size: i64, spacing: i64, white_space: i64, room: i64) -> (i64, i64, i64) {
+fn break_finely(s: str, size: i64, spacing: i64, white_space: i64, room: i64) -> (i64, i64, i64) {
     let mut f = Filled { lines: 0, used: 0, has_some: false };
     let end = str_len(s);
     let keeps = white_space == KEEP_SPACES;
     // Shares and percentages are rounded down, so a line can be 1/64 longer than there is room.
-    let limit = if white_space == NO_WRAP || room < 0 { -1 } else { room + 1 };
+    let limit = if white_space == NO_WRAP || room < 0 { -1 } else { room + 64 };
     let mut space = 0;
     let mut word = 0;
     let mut from = 0;
@@ -1680,7 +1729,7 @@ fn break_text(s: str, size: i64, spacing: i64, white_space: i64, room: i64) -> (
     let mut i = 0;
     while i < end {
         let (c, bytes) = char_at(s, i);
-        let mut w = advance(c, size);
+        let mut w = advance(c, size) * 64;
         if w > 0 { w += spacing; }
         let is_space = c == 32 || c == 9 || c == 10 || c == 13;
         if is_space || is_wide(c) {
@@ -1740,7 +1789,7 @@ impl Filled {
         let mut i = from;
         while i < to {
             let (c, bytes) = char_at(s, i);
-            let w = advance(c, size);
+            let w = advance(c, size) * 64;
             if w > 0 {
                 if used > 0 && used + w + spacing > room { self.lines += 1; used = 0; }
                 used += w + spacing;

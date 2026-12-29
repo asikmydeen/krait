@@ -1,0 +1,30 @@
+error[E_UI_STYLE]: no CSS has a class `bg-blue-50O`; did you mean `bg-blue-50`?
+  --> wrong.kr:7:27
+  |
+7 |         text("a", class = "p-4 bg-blue-50O")
+  |                           ^
+error[E_UI_STYLE]: the class `floats` cannot be used: `float`: this property is not supported (own.css:10)
+  --> wrong.kr:8:27
+  |
+8 |         text("b", class = "floats")
+  |                           ^
+error[E_UI_STYLE]: the class `item` cannot be used: it depends on other elements around it (own.css:12)
+  --> wrong.kr:9:37
+  |
+9 |         text("c", class = if true { "item" } else { "before" })
+  |                                     ^
+error[E_UI_STYLE]: the class `before` cannot be used: `::before` is not supported (own.css:13)
+  --> wrong.kr:9:53
+  |
+9 |         text("c", class = if true { "item" } else { "before" })
+  |                                                     ^
+error[E_UI_STYLE]: the class `spins` cannot be used: `animation`: this property is not supported (own.css:14)
+  --> wrong.kr:10:27
+   |
+10 |         text("d", class = "spins")
+   |                           ^
+error[E_UI_STYLE]: no CSS has a class `nothing-like-it`
+  --> wrong.kr:11:27
+   |
+11 |         text("e", class = "p-4 nothing-like-it")
+   |                           ^

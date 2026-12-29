@@ -1,0 +1,63 @@
+// Properties with the names of CSS: constants, computed ones, and texts in an `if`. Buttons, inputs
+// and checkboxes have a look of their own as long as they have no classes.
+mod std;
+use std::ui::{Style, Ui};
+
+struct Model { wide: i64, done: bool, part: f64 }
+enum Msg { Wider, Done(bool) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Wider => { m.wide += 30; m.part += 0.25; }
+        Msg::Done(on) => { m.done = on; }
+    }
+}
+
+fn size(m: &Model) -> i64 { m.wide / 10 }
+
+// Without classes a style is empty.
+fn boxed<M>(look: Style, inside: Ui<M>) -> Ui<M> { ui { column(style = look, padding = 2) { inside } } }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(color = "white", background = "#1e293b", padding = "8px 1rem", gap = rem(0.5), font_size = 20) {
+            row(width = percent(m.wide), height = 40, align_items = "center", border = "1px solid red") {
+                text("inherits", flex_grow = 1, font_weight = if m.done { "bold" } else { "normal" })
+                text("own", color = rgb(m.wide * 65536), font_size = size(m), line_height = 1.0, letter_spacing = "0.1em")
+            }
+            row(gap = "4px", opacity = m.part, min_width = m.wide, margin_top = -4, border_radius = m.wide) {
+                button(on_click = Msg::Wider) { text("wider") }
+                button(label = "small", on_click = Msg::Wider, padding = "0", background = rgba(0x11223380), width = 20)
+                checkbox(label = "done", checked = m.done, on_change = Msg::Done)
+                input(label = "name", value = "", width = if m.done { "50%" } else { "auto" })
+            }
+            boxed(style("")) { text("in a box", background = "linear-gradient(to right, red, blue 80%)", box_shadow = "0 1px 2px #0008, inset 0 0 4px red") }
+            text("not there", display = if m.done { "none" } else { "block" })
+        }
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { wide: 50, done: false, part: 0.25 }, update, view);
+    w.resize(400, 300);
+    print(w.places());
+    print(w.looks());
+    w.click("wider");
+    w.click("done");
+    print(w.places());
+    print(w.looks());
+    // The view does not run for these.
+    let before = w.look("wider");
+    w.hover("wider");
+    println(before != w.look("wider"), w.look("wider"));
+    w.focus("name");
+    println(w.look("name"));
+    w.hold("wider");
+    println(w.look("wider"));
+    w.hover("");
+    w.hold("");
+    println(before == w.look("wider"));
+    w.set_system(true, false);
+    println(w.look("wider"));
+    println(w.look("done"));
+}

@@ -1,6 +1,6 @@
 # Design: user interfaces in Krait, steps 1 and 2
 
-Status: a design from December 2026. Parts 1.1 to 1.3 of the [order of work](#order-of-work) are in the compiler:
+Status: a design from December 2026. Parts 1.1 to 1.4 of the [order of work](#order-of-work) are in the compiler:
 [SPEC](SPEC.md#elements-of-a-window) and [STDLIB](STDLIB.md#stdui) say what works. The programs in
 [benchmarks/ui](../benchmarks/ui) are what the design was measured with.
 
@@ -416,6 +416,8 @@ There are two ways, and both are gone when the program runs.
 styles = ["src/app.css"]
 ```
 
+A package has its own files, and its modules use only these.
+
 The value of `class` is a text in the program, or an `if` or `match` that gives such texts, because the compiler has to
 see it. A class that no file has is an error with the closest name.
 
@@ -431,6 +433,8 @@ States such as `:hover` are bits. For each combination that can make a differenc
 row = table[class][hover | focus | pressed | disabled | checked | dark | less motion | widths]
 ```
 
+A row is three: what layout needs, what texts inherit, and what is only drawn. So a new color lays out nothing.
+
 - When the pointer enters a button, the program looks up another row. No CSS is matched, no `view` runs.
 - Rows that are equal are stored once. An element may have at most 1,024 combinations; more is an error
   that names the states.
@@ -443,10 +447,10 @@ row = table[class][hover | focus | pressed | disabled | checked | dark | less mo
 
 | | Supported | Error |
 |---|---|---|
-| Selectors | `.name`, with the states `:hover`, `:focus`, `:focus-visible`, `:focus-within`, `:active`, `:disabled`, `:checked`, `:placeholder-shown`; `:is` and `:where` around these | descendants, siblings, `:nth-child`, `:has`, attributes, `::before` |
+| Selectors | `.name`, with the states `:hover`, `:focus`, `:focus-visible`, `:focus-within`, `:active`, `:disabled`, `:enabled`, `:checked`, `:placeholder-shown`; `:not` with one of these, `:is` and `:where` around them | descendants, siblings, `:nth-child`, `:has`, attributes, `::before` |
 | Conditions | `width` of the window, `prefers-color-scheme`, `prefers-reduced-motion`, `hover`; `@supports` is decided by the compiler | `@container`, others |
 | Structure | nesting, `@layer`, `@property`, custom properties on `:root` and in a class | `@import` of an address, `@font-face` |
-| Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` of constants, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex` |
+| Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |
 | Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative` and `absolute`, `inset`, `overflow` | `float`, `inline-*`, `table`, `sticky`, `fixed` |
 | Text | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration-line`, `text-overflow`, `white-space` (`normal`, `nowrap`, `pre-wrap`), `line-clamp` | `columns`, `writing-mode` |
 | Drawing | `background-color`, `linear-gradient`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor` | images, `filter`, `backdrop-filter`, `clip-path`, `mask` |
@@ -457,6 +461,27 @@ Nothing is left out silently. Rules that no element uses are not looked at.
 
 Colors are stored in sRGB with 8 bits. A color outside of sRGB is moved into it by lowering its chroma. Wider colors
 wait for step 3.
+
+### Compared with a browser
+
+`tests/ui/class_compare.py` makes random elements with random classes out of 1,494 that Tailwind 4.3.5 wrote, some in a window that is
+dark, some with a button that the pointer is on, that is pressed, has the focus or is disabled. Krait and Chrome then have to agree about places, colors,
+borders, corners, shadows, outlines, opacity and all of the text but its glyphs. In 12,000 trees they did (Chrome 159). Not compared are gradients, the cursor and
+[what layout does in its own way](#layout).
+
+Three things are different on purpose. An element is laid out as a `column` or a `row`, whatever `display: flex` would make of it.
+`absolute` is always about the element around it. And `button`, `input` and `checkbox` have a look of the system until they get a class.
+
+What it takes, for a table whose rows have 11 elements with classes, from the run of `view` to all places, on an Apple M5 Pro
+([benchmarks/ui/styles](../benchmarks/ui/styles)), in microseconds:
+
+| | 1,002 elements | 10,002 | 30,002 |
+|---|---|---|---|
+| a new window | 275 | 3,484 | 10,594 |
+| nothing changed | 1 | 13 | 38 |
+| one row gets other classes | 13 | 130 | 393 |
+| one text is longer | 13 | 123 | 402 |
+| the pointer moves to another button | 0.2 | 0.2 | 0.3 |
 
 ### Tailwind
 
@@ -501,14 +526,14 @@ system. With layout, `open` gets the size of the window too. `krait test` needs 
 | `src/ast.rs`, `parser.rs` | `ExprKind::Ui`, which exists only up to `ui.rs` |
 | `src/loader.rs` | done: names in it; `ui` in `STD` and `ON_DEMAND`, so that other programs do not get slower |
 | `src/ui.rs` | done: the rewriting, labels, and errors in the words of the program, never with `Frame`. It runs before `prune` |
-| `src/ui/css.rs`, `style.rs` (new) | the parser for CSS and the tables, without dependencies |
+| `src/ui/css.rs`, `style.rs` | done: the parser for CSS and the tables, without dependencies |
 | `src/ui/derive.rs` (new) | reads and writes. It needs types, so it looks at the program after the last draft of the check. It fills in masks before `apply_rewrites` |
 | `src/effects.rs` (new) | `compute_impure` from `codegen_c.rs`, used by both |
 | `src/manifest.rs` | `[ui]` |
 | `src/fmt.rs`, `lsp.rs` | to print and to look into `ui { }` |
 | `src/flags.rs`, `main.rs` | `krait ui`, `krait ui css`, the codes `E_UI` and `E_UI_STYLE` |
 | `src/lock.rs` | the CSS files are inputs of a build |
-| `std/ui/` | done: `Frame`, `test`, `layout` |
+| `std/ui/` | done: `Frame`, `test`, `layout`, `style` |
 
 Nothing changes in `check.rs`, `proof.rs`, `logic.rs`, the interpreter or the C backend, but a line for an `ExprKind` that
 never gets there. If one of them needs more for `ui { }`, the rewriting is wrong.
@@ -561,7 +586,7 @@ built, because each skip is something that can be wrong.
 | 1.1 | `ui { }`, `Frame`, all elements but `grid`, `stack`, `scroll` and `list`, components, `test` | done: the program above without its classes is `tests/pass/ui_tasks.kr` |
 | 1.2 | `view` without effects, `on_key`, two rows with one key, random whole programs | done: `tests/ui_fuzz.py`, `tests/fail/ui_*` |
 | 1.3 | Layout | done: `css_compare.py` finds fewer than 1 in 1,000 trees that differ from Chrome, see [Layout](#layout) |
-| 1.4 | Properties, CSS, tables of styles | the same with random classes; hover without a run of `view` |
+| 1.4 | Properties, CSS, tables of styles | done: `class_compare.py`, random classes of Tailwind in random states, finds fewer than 1 in 200 trees that differ from Chrome |
 | 1.5 | `krait ui css`, editor, docs | a page with Tailwind has the places it has in a browser |
 | 2.1 | The benchmark and its counts, with comparing everywhere | a decision about blocks, from numbers |
 | 2.2 | `derive`, `krait ui`, the random tests | wrong masks made on purpose are found |

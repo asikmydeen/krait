@@ -1,0 +1,19 @@
+/* What the table of `main.kr` uses, as Tailwind writes it. */
+@layer theme, utilities;
+@layer theme { :root { --spacing: 0.25rem; --color-slate-50: oklch(98.4% 0.003 247.858); --color-slate-500: oklch(55.4% 0.046 257.417); --color-blue-500: oklch(62.3% 0.214 259.815); --color-blue-600: oklch(54.6% 0.245 262.881); } }
+@layer utilities {
+  .flex-1 { flex: 1; }
+  .items-center { align-items: center; }
+  .gap-3 { gap: calc(var(--spacing) * 3); }
+  .p-2 { padding: calc(var(--spacing) * 2); }
+  .px-2 { padding-inline: calc(var(--spacing) * 2); }
+  .rounded { border-radius: 0.25rem; }
+  .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .text-sm { font-size: 0.875rem; line-height: calc(1.25 / 0.875); }
+  .text-white { color: #fff; }
+  .text-slate-500 { color: var(--color-slate-500); }
+  .bg-blue-500 { background-color: var(--color-blue-500); }
+  .font-bold { font-weight: 700; }
+  .hover\:bg-slate-50 { &:hover { @media (hover: hover) { background-color: var(--color-slate-50); } } }
+  .hover\:bg-blue-600 { &:hover { @media (hover: hover) { background-color: var(--color-blue-600); } } }
+}

@@ -6,8 +6,9 @@ works out by itself what the window has to show after each of them, and which me
 event sends. The program does the same with `std::ui::test`, interpreted and as native code
 with AddressSanitizer and UBSan. So it finds an element that is not updated, a branch or a
 row that is taken for another one, an event that reaches the wrong element, and a difference
-between the two backends. Most programs also ask for places: then the window compares those with
-the places in a new window after each event, and both backends have to give the same ones at the end. An event that leaves the model as it was must change no element.
+between the two backends. Elements also have random classes and properties of CSS, and the
+pointer and the focus move. The window compares all places and looks with those in a new window after
+each event, and both backends have to give the same ones at the end. An event that leaves the model as it was must change no element.
 
 usage: python3 tests/ui_fuzz.py [--runs N] [--seed S] [--keep DIR] [--krait FILE]
 """
@@ -24,6 +25,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORDS = ["", "a", "bee", "say \"hi\"", "é", "x y"]
+
+CSS = """.a { padding: 4px; color: red } .b { font-size: 20px; line-height: 1.2 } .c { background: #123456; flex: 1 }
+.d:hover { width: 60px; color: blue } .e:focus-within { border: 3px solid lime; font-weight: 700 } .f:active { gap: 9px }
+.g { letter-spacing: 0.1em } .g:disabled { opacity: 0.5 } .h:checked { margin: 5px } .i:placeholder-shown { height: 50px }
+@media (width >= 200px) { .j { display: grid; grid-template-columns: 1fr 2fr } } @media (prefers-color-scheme: dark) { .k { color: white; padding: 1px } }
+.l { min-height: 10vh; max-width: 50vw } .m { position: absolute; inset: 3px }
+"""
+LETTERS = "abcdefghijklm"
 
 HEAD = """mod std;
 use std::result::Maybe;
@@ -318,6 +327,13 @@ class Gen:
                     m = self.message(scope)
                     args.append("on_submit = " + m[0])
                     events["submit"] = m[1]
+        # How things look is no part of what this script works out, but a window compares that too.
+        if r.random() < 0.4:
+            some = lambda: '"%s"' % " ".join(r.sample(LETTERS, r.randrange(4)))
+            args.append("class = " + (some() if r.random() < 0.5 else "if %s { %s } else { %s }" % (self.bool(scope, 1)[0], some(), some())))
+        for text in ("width = %s * 10", "opacity = %s as f64 / 9.0", "color = rgb(%s * 1000)", "margin_left = percent(%s)", 'font_size = 12', 'text_align = if %s > 2 { "center" } else { "right" }'):
+            if r.random() < 0.05:
+                args.append(text % self.int(scope, 1)[0] if "%s" in text else text)
         if r.random() < 0.12:
             prop("hidden", self.bool(scope))
         if kind != "text" and r.random() < 0.3:
@@ -465,8 +481,8 @@ def program(seed, steps):
     rng = random.Random(seed)
     while True:
         made = attempt(rng, steps)
-        # The interpreter takes 30 ms for each element of a window in 30 events.
-        if max(map(len, made[1])) <= 150:
+        # The interpreter takes 0.1 s for each element of a window in 30 events.
+        if max(map(len, made[1])) <= 100:
             return made
 
 
@@ -506,6 +522,13 @@ def attempt(rng, steps):
         usable = [(n, path) for n, path in there if not n.props.get("disabled")]
         pick = rng.randrange(10)
         msg = None
+        if rng.random() < 0.3:
+            # Neither the model nor the elements change for these.
+            only = [n for n, _ in there if names.count(n.name()) == 1 and n.name()]
+            name = quote(rng.choice(only).name()) if only and rng.random() < 0.8 else '""'
+            lines.append(rng.choice(["w.hover(%s);", "w.focus(%s);", "w.hold(%s);"]) % name)
+        if rng.random() < 0.05:
+            lines.append("w.set_system(%s, false);" % rng.choice(["true", "false"]))
         if has_places and rng.random() < 0.1:
             lines.append("w.resize(%d, 600);" % rng.choice([0, 50, 300, 800]))
         elif pick < 2 or not usable:
@@ -546,7 +569,7 @@ def attempt(rng, steps):
             update(m, msg)
         nodes = look(m == before)
     if has_places:
-        lines.append('println("@@"); print(w.places());')
+        lines.append('println("@@"); print(w.places()); print(w.looks());')
     if g.equal_keys:
         # `open` compares keys too, so the rows come after it.
         rows = start[1:-2]
@@ -561,9 +584,9 @@ def attempt(rng, steps):
 
 def run(cmd):
     try:
-        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
     except subprocess.TimeoutExpired:
-        return -1, "it did not end within 60 s"
+        return -1, "it did not end within 240 s"
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 
@@ -619,6 +642,9 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         if args.keep:
             os.makedirs(args.keep, exist_ok=True)
+        for name, text in (("krait.toml", '[package]\nname = "f"\n\n[ui]\nstyles = ["f.css"]\n'), ("f.css", CSS)):
+            with open(os.path.join(args.keep or tmp, name), "w") as f:
+                f.write(text)
         with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
             results = list(pool.map(lambda s: one(s, args, args.keep or tmp), range(args.seed, args.seed + args.runs)))
     bad = [r for r in results if r]

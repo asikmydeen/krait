@@ -19,6 +19,7 @@ krait/
     parser.rs           recursive-descent parser (+ desugars for loops and let tuples)
     loader.rs           module loading, imports, name qualification
     ui.rs               `ui { }`, turned into calls of `std::ui::Frame` right after loading
+    ui/                 css.rs reads CSS; style.rs makes rows of numbers of classes and properties
     effects.rs          that functions with a `ui { }` only compute, after the last check
     sugar.rs            rewrites shorter spellings, before anything looks at types
     decreases.rs        `decreases` clauses, turned into asserts
@@ -266,6 +267,10 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
 - `tests/pass/ui_blocks.kr` changes a window 400 times at random. `std::ui::test` compares it with
   a new one each time.
 - Closures that `ui.rs` makes, and handlers, have `lends`: what they capture does not count as moved.
+- Classes: `Looks` in `ui.rs` reads the CSS of a package when a class of it comes up. `style::look`
+  gives a row for each combination of states and widths, and `lower` puts the table into
+  `std::ui::style::table_text`. An error of the checker about a computed property is named by its
+  place (`names`), since `set_pixels` is for many of them.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
   `is_pure_builtin` knows it.
@@ -797,6 +802,9 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/ui/css_compare.py`**: random trees of boxes, laid out by `std/ui/layout.kr` and by Chrome or
   Chromium, with a font that `font.py` makes. A tree that differs is made smaller first. With `--save` it keeps
   the trees that are right for `tests/run.sh`, which needs no browser.
+- **`tests/ui/class_compare.py`**: random elements with random classes of `tests/ui/tailwind.css`, as a
+  program and as a page in Chrome or Chromium: places, colors, borders, corners, shadows and texts,
+  also in states such as `:hover`. `tailwind_classes.py` says how that file was made.
 - **`tests/fault_test.py`**: the test programs and random ones, where one check, call or wait after
   the other fails although nothing is wrong. After each error the bytes in use, the open files and the
   objects of Python or JavaScript have to be what they were. `--keep DIR` keeps the C, with the questions

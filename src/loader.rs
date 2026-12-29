@@ -50,6 +50,7 @@ const STD: &[(&str, &str)] = &[
     ("tls", include_str!("../std/tls.kr")),
     ("ui/mod", include_str!("../std/ui/mod.kr")),
     ("ui/layout", include_str!("../std/ui/layout.kr")),
+    ("ui/style", include_str!("../std/ui/style.kr")),
     ("ui/test", include_str!("../std/ui/test.kr")),
     ("vec", include_str!("../std/vec.kr")),
     ("wire", include_str!("../std/wire.kr")),
@@ -1225,7 +1226,7 @@ impl<'a> Rewriter<'a, '_> {
                 return q.clone();
             }
         }
-        if self.in_ui && crate::ui::is_element(n) {
+        if self.in_ui && crate::ui::is_known(n) {
             return format!("std::ui::{}", n);
         }
         // Left as it is, the name would mean what the program has under it.

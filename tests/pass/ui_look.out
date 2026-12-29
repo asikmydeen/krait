@@ -1,0 +1,56 @@
+column 0 0 400 180
+  row 16 8 184 40
+    text "inherits" 17 13 173 30
+    text "own" 190 25.5 9 5
+  row 16 52 368 40
+    button 16 52 74 40
+      text "wider" 28 57 50 30
+    button "small" 94 52 20 40
+    checkbox "done" 118 52 16 16
+    input "name" 138 52 218 40
+  column 16 100 368 34
+    text "in a box" 18 102 364 30
+  text "not there" 16 142 368 30
+column background-color: #1e293b; color: #ffffff; font-size: 20px
+  row border-color: #ff0000; color: #ffffff; font-size: 20px
+    text "inherits" color: #ffffff; font-size: 20px
+    text "own" color: #320000; font-size: 5px; line-height: 5px; letter-spacing: 0.5px
+  row border-radius: 50px; opacity: 0.25; color: #ffffff; font-size: 20px
+    button background-color: #f1f5f9; border-radius: 6px; font-size: 20px
+      text "wider" font-size: 20px
+    button "small" background-color: #11223380; border-radius: 6px; font-size: 20px
+    checkbox "done" background-color: #ffffff; border-color: #cbd5e1; border-radius: 4px; font-size: 20px
+    input "name" background-color: #ffffff; border-color: #cbd5e1; border-radius: 6px; font-size: 20px
+  column color: #ffffff; font-size: 20px
+    text "in a box" linear-gradient: 90deg, #ff0000, #0000ff 80%; box-shadow: 0px 1px 2px 0px #00000088; box-shadow: inset 0px 0px 4px 0px #ff0000; color: #ffffff; font-size: 20px
+  text "not there" color: #ffffff; font-size: 20px
+column 0 0 400 142
+  row 16 8 294.390625 40
+    text "inherits" 17 13 277.984375 30
+    text "own" 294.984375 24 14.40625 8
+  row 16 52 368 40
+    button 16 52 74 40
+      text "wider" 28 57 50 30
+    button "small" 94 52 20 40
+    checkbox "done" 118 52 16 16
+    input "name" 138 52 184 40
+  column 16 100 368 34
+    text "in a box" 18 102 364 30
+column background-color: #1e293b; color: #ffffff; font-size: 20px
+  row border-color: #ff0000; color: #ffffff; font-size: 20px
+    text "inherits" color: #ffffff; font-size: 20px; font-weight: 700
+    text "own" color: #500000; font-size: 8px; line-height: 8px; letter-spacing: 0.8px
+  row border-radius: 80px; opacity: 0.5; color: #ffffff; font-size: 20px
+    button background-color: #f1f5f9; border-radius: 6px; font-size: 20px
+      text "wider" font-size: 20px
+    button "small" background-color: #11223380; border-radius: 6px; font-size: 20px
+    checkbox "done" background-color: #2563eb; border-color: #2563eb; border-radius: 4px; font-size: 20px
+    input "name" background-color: #ffffff; border-color: #cbd5e1; border-radius: 6px; font-size: 20px
+  column color: #ffffff; font-size: 20px
+    text "in a box" linear-gradient: 90deg, #ff0000, #0000ff 80%; box-shadow: 0px 1px 2px 0px #00000088; box-shadow: inset 0px 0px 4px 0px #ff0000; color: #ffffff; font-size: 20px
+true background-color: #e2e8f0; border-radius: 6px; font-size: 20px
+background-color: #ffffff; border-color: #cbd5e1; border-radius: 6px; outline: 2px #3b82f6; font-size: 20px
+background-color: #cbd5e1; border-radius: 6px; font-size: 20px
+true
+background-color: #334155; border-radius: 6px; color: #e2e8f0; font-size: 20px
+background-color: #2563eb; border-color: #2563eb; border-radius: 4px; color: #e2e8f0; font-size: 20px

@@ -1,0 +1,6 @@
+[package]
+name = "styles"
+entry = "main.kr"
+
+[ui]
+styles = ["app.css"]
