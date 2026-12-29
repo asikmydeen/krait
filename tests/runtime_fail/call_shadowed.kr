@@ -1,0 +1,13 @@
+// The contract of `low` says nothing about the parameter `low`: the check of the index stays.
+fn low(x: i64) -> i64
+    ensures { result >= 0 && result < 4 }
+{ return 1; }
+fn far(x: i64) -> i64 { return 100000000; }
+fn pick(low: fn(i64) -> i64) -> i64 {
+    let b = buffer_filled(4, 7);
+    return buffer_get(b, low(3));
+}
+fn main() {
+    println(pick(low));
+    println(pick(far));
+}

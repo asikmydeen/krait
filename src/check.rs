@@ -192,6 +192,10 @@ pub enum Rewrite {
     Around(String),
     /// The same for a function that only looks at the value.
     Lent(String),
+    /// A call of a variable, `f(x)`, becomes one of its value. Where a function has the name of the
+    /// variable, nothing after the checker may take one for the other: the kernel would believe
+    /// the contract of the wrong one.
+    Indirect,
 }
 
 #[derive(Clone)]
@@ -1494,6 +1498,11 @@ impl<'a> FnCtx<'a> {
                 if self.view_call(e) && self.view_site != e as *const Expr as usize {
                     self.err(e.span, "a returned borrow needs a direct `let` binding or a forwarding `return`");
                 }
+                let called = self.lookup(name).map(|v| &v.ty);
+                let by_reference = matches!(called, Some(Type::Ref(to, _)) if matches!(**to, Type::Fn(..)));
+                if by_reference || matches!(called, Some(Type::Fn(..))) && (is_builtin(name) || self.checked.fns.contains_key(name)) {
+                    self.rewrites.insert(e as *const Expr as usize, Rewrite::Indirect);
+                }
                 if self.refinements.contains_key(name) && self.lookup(name).is_none() {
                     self.refined_calls.push((name.clone(), e as *const Expr as usize, e.span));
                 }
@@ -1753,8 +1762,9 @@ impl<'a> FnCtx<'a> {
                 sig
             }
             ExprKind::CallValue(callee, args) => {
-                let ct = self.expr(callee);
-                match ct {
+                // A variable keeps the function: see `Rewrite::Indirect`.
+                let ct = if matches!(callee.kind, ExprKind::Var(_)) { self.place_expr(callee) } else { self.expr(callee) };
+                match function_of(ct) {
                     Type::Fn(params, ret) => {
                         if params.len() != args.len() {
                             self.err(
@@ -2029,7 +2039,7 @@ impl<'a> FnCtx<'a> {
             }
         }
         // A local variable of function type is an indirect call.
-        if let Some(Type::Fn(params, ret)) = self.lookup(name).map(|v| v.ty.clone()) {
+        if let Some(Type::Fn(params, ret)) = self.lookup(name).map(|v| function_of(v.ty.clone())) {
             if params.len() != args.len() {
                 self.err(span, format!("function expects {} argument(s), found {}", params.len(), args.len()));
             }
@@ -4052,12 +4062,27 @@ fn rewrite_expr(e: &mut Expr, rw: &Changes) {
             Rewrite::Cast(t) => ExprKind::Cast(inner, t.clone()),
             Rewrite::Answer(yes) => ExprKind::Bool(*yes),
             Rewrite::Zero => ExprKind::Int(0),
+            Rewrite::Indirect => {
+                let span = inner.span;
+                match inner.kind {
+                    ExprKind::Call(name, args) => ExprKind::CallValue(Box::new(Expr { kind: ExprKind::Var(name), span }), args),
+                    kind => kind,
+                }
+            }
             Rewrite::Around(f) => ExprKind::Call(f.clone(), vec![*inner]),
             Rewrite::Lent(f) => {
                 let span = inner.span;
                 ExprKind::Call(f.clone(), vec![Expr { kind: ExprKind::Borrow(inner, false), span }])
             }
         };
+    }
+}
+
+/// What is called by a value of type `t`: a reference to a function as well as a function.
+pub fn function_of(t: Type) -> Type {
+    match t {
+        Type::Ref(to, _) if matches!(*to, Type::Fn(..)) => *to,
+        t => t,
     }
 }
 

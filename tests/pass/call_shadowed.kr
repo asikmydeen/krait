@@ -1,0 +1,31 @@
+// A variable that is a function is called, and no function of the program or builtin with its name.
+// A contract of that function says nothing about the variable.
+fn view(x: i64) -> i64 { return x + 1000; }
+fn double(x: i64) -> i64 { return x * 2; }
+fn low(x: i64) -> i64
+    ensures { result >= 0 && result < 4 }
+{ return 1; }
+fn far(x: i64) -> i64 { return 100000000; }
+fn least(a: i64, b: i64) -> i64 { return a * 10 + b; }
+
+fn by_ref(view: &fn(i64) -> i64) -> i64 { return view(5) + view(6); }
+fn by_mut(f: &mut fn(i64) -> i64) -> i64 { return f(5); }
+fn by_value(view: fn(i64) -> i64) -> i64 { return view(5) + view(6); }
+fn by_local() -> i64 { let view = double; return view(5); }
+fn by_closure(n: i64) -> i64 { let view = |x: i64| -> i64 { x * n }; return view(5) + view(1); }
+fn in_closure(view: fn(i64) -> i64) -> i64 { let g = |x: i64| -> i64 { view(x) + 1 }; return g(view(5)); }
+fn builtins(max: fn(i64, i64) -> i64, abs: &fn(i64) -> i64) -> i64 { return max(3, 4) + abs(-7); }
+fn text(len: fn(&String) -> i64) -> i64 { let s = str_from("abc"); return len(&s); }
+
+fn is_inside(low: fn(i64) -> i64, i: i64) -> bool {
+    let at = low(i);
+    return at >= 0 && at < 4;
+}
+
+fn main() {
+    let mut f = double;
+    println(by_ref(&f), by_mut(&mut f), by_value(double), by_local(), by_closure(3), in_closure(double));
+    println(builtins(least, &f));
+    println(text(|s: &String| -> i64 { s.len() * 100 }));
+    println(is_inside(low, 3), is_inside(far, 3));
+}

@@ -13,7 +13,7 @@ mod fork;
 mod gpu;
 
 use crate::ast::*;
-use crate::check::{arith_result, Checked};
+use crate::check::{arith_result, function_of, Checked};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -2956,7 +2956,7 @@ impl<'a> CGen<'a> {
             ExprKind::Closure(cl) => {
                 Type::Fn(cl.params.iter().map(|(_, t)| t.clone()).collect(), Box::new(cl.ret.clone()))
             }
-            ExprKind::CallValue(callee, _) => match self.type_of(callee) {
+            ExprKind::CallValue(callee, _) => match function_of(self.type_of(callee)) {
                 Type::Fn(_, ret) => *ret,
                 _ => Type::Never,
             },
@@ -4341,7 +4341,7 @@ impl<'a> CGen<'a> {
                 Some(Type::Fn(params, _)) => Some(params),
                 _ => self.checked.fns.get(name).map(|f| f.params.clone()),
             },
-            ExprKind::CallValue(f, _) => match self.type_of(f) {
+            ExprKind::CallValue(f, _) => match function_of(self.type_of(f)) {
                 Type::Fn(params, _) => Some(std::iter::once(Type::Unit).chain(params).collect()),
                 _ => None,
             },
@@ -4584,7 +4584,7 @@ impl<'a> CGen<'a> {
             }
             ExprKind::Closure(cl) => self.closure_expr(cl, false)?,
             ExprKind::CallValue(callee, args) => {
-                let ft = self.type_of(callee);
+                let ft = function_of(self.type_of(callee));
                 // The call only borrows it: in `pick(true)(4)` somebody has to give it back.
                 let callee_c = self.borrowed_expr(callee, Some(&ft))?;
                 self.indirect_call(callee_c, &ft, args, e.span)?
