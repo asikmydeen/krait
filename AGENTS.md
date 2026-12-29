@@ -68,7 +68,8 @@ Program + Checked
    overflow check from native code, so a mistake there corrupts memory. A mistake in the search
    only costs a check. Search stays outside; the kernel asks for it through the trait `Evidence`.
    It must forget what it does not understand: whatever can write to a variable has to show in
-   `written` and `aliased_in`. It uses an invariant only if it has proved it, whatever a solver
+   `written` and `aliased_in`. It takes `Call(name)` for the function of that name, so the checker makes a
+   `CallValue` of a call of a variable. It uses an invariant only if it has proved it, whatever a solver
    says. The interpreter keeps every check, and an error that starts with `wrong proof:` is a
    soundness bug.
 4. **Nothing checks a loop invariant at run time.** One that is not proved is a compile error.

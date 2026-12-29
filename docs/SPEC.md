@@ -500,7 +500,8 @@ fn main() {
   direct call: `f(&c)`, `f(&mut c)`, or `f(r)` for a variable that is a
   reference. A closure cannot return a reference or a struct that holds one.
 - Function values are Copy, passable as arguments and stored in variables.
-  Calling `f(x)` where `f` is a variable of function type is an indirect call.
+  Calling `f(x)` where `f` is a variable of function type, or a reference to one, is an indirect call,
+  also where a function or builtin has the same name. Its contracts then say nothing about the call.
 - There is no trait-object-style dynamic dispatch: closures are concrete values.
 
 ### Tasks

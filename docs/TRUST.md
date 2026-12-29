@@ -133,6 +133,10 @@ What this does not cover:
   checker, the rules of borrowing it relies on, code generation and the C compiler.
 - Contracts of callees are taken as true, since each is proved or checked when the
   callee returns. Those of `extern` functions are not taken as true.
+- Which function a call means is for the type checker to say. A call of a variable is another kind of
+  expression when the proof checker reads it (`Rewrite::Indirect` in `src/check.rs`), and it knows nothing of
+  what such a call returns. Up to 0.3.2 it went by the name alone, and believed the contract of a
+  function that had the name of the variable. `tests/runtime_fail/call_shadowed.kr` shows what that did.
 - Operations the checker cannot express, such as an index into a `Vec`, are always
   checked at run time and are not in the list. `krait audit` lists all that may stop.
 
