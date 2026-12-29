@@ -37,7 +37,7 @@ EACH = 60
 
 def names(css):
     """The classes in a file as Tailwind writes it."""
-    found = re.findall(r"^ {2}\.((?:\\.|[\w-])+)", open(css, encoding="utf-8").read(), re.M)
+    found = re.findall(r"^ {2,}\.((?:\\.|[\w-])+)", open(css, encoding="utf-8").read(), re.M)
     return sorted({re.sub(r"\\(.)", r"\1", re.sub(r"\\3(\d) ", r"\1", n)) for n in found})
 
 

@@ -457,20 +457,46 @@ A row is three: what layout needs, what texts inherit, and what is only drawn. S
 | Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |
 | Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative` and `absolute`, `inset`, `overflow` | `float`, `inline-*`, `table`, `sticky`, `fixed` |
 | Text | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration-line`, `text-overflow`, `white-space` (`normal`, `nowrap`, `pre-wrap`), `line-clamp` | `columns`, `writing-mode` |
-| Drawing | `background-color`, `linear-gradient`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor` | images, `filter`, `backdrop-filter`, `clip-path`, `mask` |
-| Later | | `transform`, `transition`, `animation`: step 4 |
+| Drawing | `background-color`, `linear-gradient`, `radial-gradient`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `pointer-events` (`auto`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | images, `conic-gradient`, `url()` in a filter, `clip-path`, `mask` |
+| Transforms | `translate`, `rotate`, `scale`, `transform`, `transform-origin`, `transform-style`, `perspective`, `perspective-origin`, `backface-visibility` | `matrix()`, `matrix3d()`, turns around an axis that is not x, y or z, a third length of `transform-origin` |
+| Time | `transition` and `animation` with all their parts, `@keyframes`, `cubic-bezier()`, `steps()`, `linear()` | in `@keyframes`: what is for layout, a text but its `color`, custom properties; `@keyframes` in an `@media`; `animation-composition`, timelines |
 
 **What is not supported is an error where a program uses the class**, `E_UI_STYLE`, with the class, the property and the place in the CSS.
 Nothing is left out silently. Rules that no element uses are not looked at.
 
+`-krait-refraction: 24px` is the only property of our own: how far the edge of an element with a `backdrop-filter` bends what is behind it.
+In `ui { }` it is `refraction = 24`.
+
+A name in `transition-property` that nothing here has, or that never changes step by step (`fill`, `--tw-gradient-from`, `font-size`), is
+left out without an error. The times of the others stay those of their place in the list. A property can take part when it is
+drawn, or is a length or a factor of layout.
+
 Colors are stored in sRGB with 8 bits. A color outside of sRGB is moved into it by lowering its chroma. Wider colors
 wait for step 3.
 
+### Between two looks
+
+`std/ui/motion.kr` says what is between two looks or two places, and where an animation is at a time. `std/ui/matrix.kr` says where the points
+of a box are after its transforms. Both only compute: they know no clock and no window.
+
+The rules are those of CSS, with these differences:
+
+- Colors go over as `rgb()` does in browsers, with what can be seen of each. Browsers mix those that were written as `oklch()` in
+  OKLab, which is a little different on the way.
+- Lists of moves with the same functions go over one by one, and the shorter one goes on with moves that move nothing. Between different
+  ones, such as `rotateX()` and `skewX()`, the first go away while the others come. Browsers take the matrices apart.
+- Lists of filters with other functions, gradients, turns around another axis in `rotate`, and `perspective` from or to `none` have nothing in
+  between. They change in the middle, but `rotate` goes over as different moves do.
+- There is nothing between `auto` and a length. The size changes at once.
+- A `var()` in `@keyframes` has the value of the element that has the animation, as in browsers. So one `@keyframes` can be in the table
+  more than once.
+
 ### Compared with a browser
 
-`tests/ui/class_compare.py` makes random elements with random classes out of 1,494 that Tailwind 4.3.5 wrote, some in a window that is
+`tests/ui/class_compare.py` makes random elements with random classes out of 1,925 that Tailwind 4.3.5 wrote, some in a window that is
 dark, some with a button that the pointer is on, that is pressed, has the focus or is disabled. Krait and Chrome then have to agree about places, colors,
-borders, corners, shadows, outlines, opacity and all of the text but its glyphs. In 12,000 trees they did (Chrome 159). Not compared are gradients, the cursor and
+borders, corners, shadows, outlines, opacity, filters, transitions, animations and all of the text but its glyphs. Transforms and `perspective` have to
+come to the same matrix, also those that `@keyframes` make after 0.3 of their time. In 3,000 trees they did (Chrome 159). Not compared are gradients, the cursor and
 [what layout does in its own way](#layout).
 
 Three things are different on purpose. An element is laid out as a `column` or a `row`, whatever `display: flex` would make of it.
@@ -504,7 +530,8 @@ Rules of the layer `base` with selectors for HTML elements are left out: the ele
 properties of `theme` count.
 
 These common classes do not work in steps 1 and 2: `space-x-*` and `space-y-*` (use `gap-*`), `group-*` and `peer-*`, `first:`, `last:`,
-`odd:`, `sticky`, `inline-flex`, `backdrop-blur`, `transition-*`, `animate-*`.
+`odd:`, `sticky`, `inline-flex`, `bg-conic-*`, `mask-*`, `transform-[matrix(...)]`, and `translate-[10px_20px]` with two values, which is no CSS either:
+write `translate-x-[10px] translate-y-[20px]`.
 
 ## The window on macOS
 
