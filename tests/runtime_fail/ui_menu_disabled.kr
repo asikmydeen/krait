@@ -1,0 +1,7 @@
+// Nobody can choose what is disabled.
+mod std;
+use std::ui::Ui;
+
+fn view(m: &i64) -> Ui<i64> { ui { menu("File") { item("New", disabled = true, on_click = 1) } } }
+fn update(m: &mut i64, n: i64) { m = n; }
+fn main() { let mut w = std::ui::test::open(0, update, view); w.choose_menu("File/New"); }

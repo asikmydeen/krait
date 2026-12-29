@@ -1,0 +1,46 @@
+wait 200
+menu
+click 60 40
+pick Very very large
+key 6
+pick Tiny
+type
+pick
+click 230 40
+pick violet
+menu Close last
+menu New
+key 0 8 n
+key 0 9 W
+stroke 8 n
+stroke 9 W
+stroke 4 #6
+stroke 8 k
+key 0 8 k
+right 60 160
+pick Delete
+menu New
+menu
+menu 1.txt
+menu New
+right 60 40
+key 103
+key 6 4
+key 0 8 c
+click 60 100
+type ab
+stroke 8 a
+stroke 8 c
+key 0 8 c
+stroke 4 #6
+key 6 4
+stroke 0 #103
+key 103
+stroke 8 n
+menu Copy the version
+key 3
+key 1
+pick Medium
+wait 100
+shot SHOT.png
+quit

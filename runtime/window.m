@@ -12,7 +12,7 @@
 #include <simd/simd.h>
 #include <sys/stat.h>
 
-enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_PICTURE, EV_BLINK = 17, EV_TICK, EV_ANSWER = 20 };
+enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_PICTURE, EV_BLINK = 17, EV_TICK, EV_MENU, EV_ANSWER };
 
 typedef struct {
     int kind;
@@ -78,10 +78,10 @@ static NSPasteboard* kw_board(void) {
 
 /* ---- Screen readers and others that use the window for its user. The program hands out what is
    in the window after each frame, but only while somebody asks for it: see `kw_is_read`. */
-enum { IT_GROUP = 2, IT_TEXT = 4, IT_BUTTON, IT_INPUT, IT_CHECKBOX, IT_SCROLL = 10, IT_LIST, IT_IMAGE = 13, IT_AREA = 14 };
+enum { IT_GROUP = 2, IT_TEXT = 4, IT_BUTTON, IT_INPUT, IT_CHECKBOX, IT_SCROLL = 10, IT_LIST, IT_IMAGE = 13, IT_AREA, IT_SELECT, IT_MENU = 17, IT_ITEM, IT_SEPARATOR };
 static bool kw_is_typed_in(int64_t kind) { return kind == IT_INPUT || kind == IT_AREA; }
-enum { DO_PRESS = 1, DO_FOCUS, DO_LEAVE, DO_SHOW, DO_WRITE, DO_SELECT };
-@interface KWItem : NSObject { @public int64_t node, ident, around, kind; bool checked, disabled, focused; NSRect box; NSString* texts[3]; }
+enum { DO_PRESS = 1, DO_FOCUS, DO_LEAVE, DO_SHOW, DO_WRITE, DO_SELECT, DO_MENU };
+@interface KWItem : NSObject { @public int64_t node, ident, around, kind; bool checked, disabled, focused, has_menu; NSRect box; NSString* texts[3]; }
 @end
 @implementation KWItem
 @end
@@ -197,7 +197,7 @@ void kw_item_is(int64_t node, int64_t ident, int64_t around, int64_t kind, int64
     if (!kw_next_items) kw_next_items = [NSMutableArray new];
     KWItem* i = [KWItem new];
     i->node = node; i->ident = ident; i->around = around; i->kind = kind;
-    i->checked = state & 1; i->disabled = state & 2; i->focused = state & 4;
+    i->checked = state & 1; i->disabled = state & 2; i->focused = state & 4; i->has_menu = state & 8;
     [kw_next_items addObject:i];
 }
 void kw_item_place(int64_t x, int64_t y, int64_t w, int64_t h) { kw_next_items.lastObject->box = NSMakeRect((double)x / 64, (double)y / 64, (double)w / 64, (double)h / 64); }
@@ -234,7 +234,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (void)want:(int)what text:(NSString*)s from:(int64_t)a to:(int64_t)b {
     kw_push((kw_event){ .kind = EV_DO, .key = item->node, .mods = item->ident, .clicks = what, .x = (double)a / 64, .y = (double)b / 64, .text = s ? strdup(s.UTF8String ?: "") : NULL });
 }
-- (bool)controls { return item->kind == IT_BUTTON || item->kind == IT_CHECKBOX || kw_is_typed_in(item->kind); }
+- (bool)controls { return item->kind == IT_BUTTON || item->kind == IT_CHECKBOX || item->kind == IT_SELECT || kw_is_typed_in(item->kind); }
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSAccessibilityRole)accessibilityRole {
     switch (item->kind) {
@@ -246,6 +246,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     case IT_SCROLL: return NSAccessibilityScrollAreaRole;
     case IT_LIST: return NSAccessibilityListRole;
     case IT_IMAGE: return NSAccessibilityImageRole;
+    case IT_SELECT: return NSAccessibilityPopUpButtonRole;
     }
     return NSAccessibilityGroupRole;
 }
@@ -253,7 +254,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (NSString*)accessibilityLabel { kw_look_again(); return item->kind == IT_TEXT ? nil : item->texts[0]; }
 - (id)accessibilityValue {
     kw_look_again();
-    return item->kind == IT_TEXT ? item->texts[0] : kw_is_typed_in(item->kind) ? item->texts[1] : item->kind == IT_CHECKBOX ? @(item->checked ? 1 : 0) : nil;
+    return item->kind == IT_TEXT ? item->texts[0] : kw_is_typed_in(item->kind) || item->kind == IT_SELECT ? item->texts[1] : item->kind == IT_CHECKBOX ? @(item->checked ? 1 : 0) : nil;
 }
 - (NSString*)accessibilityPlaceholderValue { return item->texts[2].length ? item->texts[2] : nil; }
 - (BOOL)isAccessibilityEnabled { return !item->disabled; }
@@ -268,6 +269,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (id)accessibilityWindow { return kw_window; }
 - (id)accessibilityTopLevelUIElement { return kw_window; }
 - (BOOL)accessibilityPerformPress { [self want:DO_PRESS]; return YES; }
+- (BOOL)accessibilityPerformShowMenu { [self want:DO_MENU]; return YES; }
 - (void)setAccessibilityFocused:(BOOL)on { [self want:on ? DO_FOCUS : DO_LEAVE]; }
 - (void)setAccessibilityValue:(id)v { if ([v isKindOfClass:NSString.class]) [self want:DO_WRITE text:v from:0 to:0]; }
 /* Of an input. Without the focus nothing is selected there. */
@@ -317,10 +319,11 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 }
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)s {
     bool is_input = kw_is_typed_in(item->kind);
-    if (s == @selector(accessibilityPerformPress)) return !item->disabled && (item->kind == IT_BUTTON || item->kind == IT_CHECKBOX);
+    if (s == @selector(accessibilityPerformPress)) return !item->disabled && (item->kind == IT_BUTTON || item->kind == IT_CHECKBOX || item->kind == IT_SELECT);
+    if (s == @selector(accessibilityPerformShowMenu)) return item->has_menu;
     if (s == @selector(setAccessibilityFocused:)) return !item->disabled && [self controls];
     if (s == @selector(setAccessibilityValue:) || s == @selector(setAccessibilitySelectedTextRange:) || s == @selector(setAccessibilitySelectedText:)) return is_input && !item->disabled;
-    if (s == @selector(accessibilityValue)) return is_input || item->kind == IT_TEXT || item->kind == IT_CHECKBOX;
+    if (s == @selector(accessibilityValue)) return is_input || item->kind == IT_TEXT || item->kind == IT_CHECKBOX || item->kind == IT_SELECT;
     if (s == @selector(accessibilityLabel)) return item->kind != IT_TEXT;
     if (s == @selector(accessibilityEnabled) || s == @selector(isAccessibilityEnabled) || s == @selector(isAccessibilityFocused)) return [self controls];
     static NSSet<NSString*>* of_inputs;
@@ -333,12 +336,14 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (NSArray*)accessibilityActionNames {
     NSMutableArray* all = [NSMutableArray new];
     if ([self isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)]) [all addObject:NSAccessibilityPressAction];
+    if (item->has_menu) [all addObject:NSAccessibilityShowMenuAction];
     [all addObject:@"AXScrollToVisible"];
     return all;
 }
 - (NSString*)accessibilityActionDescription:(NSString*)a { return NSAccessibilityActionDescription(a); }
 - (void)accessibilityPerformAction:(NSString*)a {
     if ([a isEqualToString:NSAccessibilityPressAction]) [self want:DO_PRESS];
+    if ([a isEqualToString:NSAccessibilityShowMenuAction]) [self want:DO_MENU];
     if ([a isEqualToString:@"AXScrollToVisible"]) [self want:DO_SHOW];
 }
 @end
@@ -387,6 +392,11 @@ static NSEvent* kw_last_down;
 - (void)mouseExited:(NSEvent*)e { [self tell:EV_LEAVE with:e]; }
 - (void)mouseDown:(NSEvent*)e { kw_last_down = e; [self tell:EV_DOWN with:e]; }
 - (void)mouseUp:(NSEvent*)e { [self tell:EV_UP with:e]; }
+/* The program knows what menu is there. With Control and the left button it is the same. */
+- (void)rightMouseDown:(NSEvent*)e {
+    NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
+    kw_push((kw_event){ .kind = EV_DOWN, .x = p.x, .y = p.y, .key = 1 });
+}
 - (void)scrollWheel:(NSEvent*)e {
     double by = e.hasPreciseScrollingDeltas ? 1 : 24;
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
@@ -414,8 +424,24 @@ static NSEvent* kw_last_down;
     }
     return c >= NSF1FunctionKey && c <= NSF35FunctionKey ? 100 + c - NSF1FunctionKey + 1 : 0;
 }
+/* Whether the text that has the focus needs this key itself, so that no shortcut gets it: `is_for_text`
+   in std/ui/menu.kr. */
+- (bool)isForText:(NSEvent*)e {
+    pthread_mutex_lock(&kw_lock);
+    bool is_typing = kw_can_do & 8;
+    pthread_mutex_unlock(&kw_lock);
+    if (!is_typing) return false;
+    int64_t code = [self code:e], mods = [self mods:e];
+    if (code) return code < 100 && code != 2;
+    if (!(mods & (2 | 8))) return true;
+    NSString* s = e.charactersIgnoringModifiers.lowercaseString;
+    NSString* keys = mods == 8 ? @"acvxz" : mods == 9 ? @"z" : (mods & ~1) == 2 ? @"abdefhknp" : @"";
+    return s.length && [keys containsString:s];
+}
 - (void)keyDown:(NSEvent*)e {
     int64_t code = [self code:e], mods = [self mods:e];
+    /* A shortcut without Command does not come by itself. */
+    if (!marked.length && !(mods & 8) && ![self isForText:e] && [NSApp.mainMenu performKeyEquivalent:e]) return;
     /* While an input method is at work, it gets everything. */
     if (marked.length || (!code && !(mods & (2 | 8)))) { [self interpretKeyEvents:@[ e ]]; return; }
     kw_push((kw_event){ .kind = EV_KEY, .key = code, .mods = mods, .text = strdup(code ? "" : e.charactersIgnoringModifiers.UTF8String ?: "") });
@@ -423,7 +449,7 @@ static NSEvent* kw_last_down;
 /* With Command keys come here first. The menu has had its chance when this says no. */
 - (BOOL)performKeyEquivalent:(NSEvent*)e {
     if (e.type != NSEventTypeKeyDown || !([self mods:e] & 8)) return NO;
-    if ([NSApp.mainMenu performKeyEquivalent:e]) return YES;
+    if (![self isForText:e] && [NSApp.mainMenu performKeyEquivalent:e]) return YES;
     [self keyDown:e];
     return YES;
 }
@@ -512,9 +538,17 @@ static NSEvent* kw_last_down;
 }
 @end
 
-@interface KWDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
+/* A line of a menu, as the program has it. */
+@interface KWEntry : NSObject { @public int64_t node, ident, around, kind, key, held; bool checked, disabled; NSString* title; }
+@end
+@implementation KWEntry
+@end
+
+@interface KWDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation>
 @end
 @implementation KWDelegate
+- (void)chose:(NSMenuItem*)i { KWEntry* e = i.representedObject; kw_push((kw_event){ .kind = EV_MENU, .key = e->node, .mods = e->ident }); }
+- (BOOL)validateMenuItem:(NSMenuItem*)i { KWEntry* e = i.representedObject; return !e || !e->disabled; }
 - (BOOL)windowShouldClose:(NSWindow*)w { kw_push((kw_event){ .kind = EV_CLOSE }); return NO; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)a { kw_push((kw_event){ .kind = EV_CLOSE }); return NSTerminateCancel; }
 - (void)windowDidBecomeKey:(NSNotification*)n { kw_push((kw_event){ .kind = EV_FOCUS, .key = 1 }); }
@@ -531,7 +565,56 @@ static NSEvent* kw_last_down;
 
 static KWDelegate* kw_delegate;
 
-static void kw_menu(NSString* name) {
+/* The key of `KeyCode` with this number, or a sign from 1000 on, as a menu has it. */
+static NSString* kw_key_of(int64_t key) {
+    static const unichar keys[] = { 0, NSCarriageReturnCharacter, 27, NSTabCharacter, NSBackspaceCharacter, NSDeleteFunctionKey, NSUpArrowFunctionKey, NSDownArrowFunctionKey, NSLeftArrowFunctionKey, NSRightArrowFunctionKey,
+        NSHomeFunctionKey, NSEndFunctionKey, NSPageUpFunctionKey, NSPageDownFunctionKey };
+    if (key >= 1000) { UTF32Char c = CFSwapInt32HostToLittle((uint32_t)(key - 1000)); return [[NSString alloc] initWithBytes:&c length:4 encoding:NSUTF32LittleEndianStringEncoding] ?: @""; }
+    unichar c = key > 100 ? (unichar)(NSF1FunctionKey + key - 101) : key > 0 && key < 14 ? keys[key] : 0;
+    return c ? [NSString stringWithCharacters:&c length:1] : @"";
+}
+static NSMenu* kw_menu_named(NSMenu* bar, NSString* title) {
+    for (NSMenuItem* i in bar.itemArray) if ([i.submenu.title isEqualToString:title]) return i.submenu;
+    return nil;
+}
+/* Adds what is in `around` to `to`. The outermost go into `bar`, if there is one: to a menu of the system with their name,
+   first for File, last for Help, and else in front of Window. Returns the item for `wanted`. */
+static NSMenuItem* kw_add_entries(NSArray<KWEntry*>* all, int64_t around, NSMenu* to, NSMenu* bar, int64_t wanted) {
+    NSMenuItem* found = nil;
+    for (NSUInteger k = 0; k < all.count; k++) {
+        KWEntry* e = all[k];
+        if (e->around != around) continue;
+        if (e->kind == IT_SEPARATOR) { [to addItem:NSMenuItem.separatorItem]; continue; }
+        NSMenuItem* i = nil;
+        if (e->kind == IT_MENU) {
+            NSMenu* inner = bar ? kw_menu_named(bar, e->title) : nil;
+            if (inner) [inner addItem:NSMenuItem.separatorItem];
+            else {
+                inner = [[NSMenu alloc] initWithTitle:e->title];
+                i = [[NSMenuItem alloc] initWithTitle:e->title action:nil keyEquivalent:@""];
+                i.submenu = inner;
+                i.representedObject = e;
+                if (!bar) [to addItem:i];
+                else if ([e->title isEqualToString:@"File"]) [bar insertItem:i atIndex:1];
+                else if ([e->title isEqualToString:@"Help"]) { [bar addItem:i]; NSApp.helpMenu = inner; }
+                else [bar insertItem:i atIndex:[bar indexOfItemWithSubmenu:kw_menu_named(bar, @"Window")]];
+            }
+            NSMenuItem* one = kw_add_entries(all, (int64_t)k, inner, nil, wanted);
+            if (one) found = one;
+        } else {
+            i = [[NSMenuItem alloc] initWithTitle:e->title action:@selector(chose:) keyEquivalent:kw_key_of(e->key)];
+            i.keyEquivalentModifierMask = (e->held & 1 ? NSEventModifierFlagShift : 0) | (e->held & 2 ? NSEventModifierFlagControl : 0) | (e->held & 4 ? NSEventModifierFlagOption : 0) | (e->held & 8 ? NSEventModifierFlagCommand : 0);
+            i.target = kw_delegate;
+            i.representedObject = e;
+            i.state = e->checked ? NSControlStateValueOn : NSControlStateValueOff;
+            [to addItem:i];
+            if ((int64_t)k == wanted) found = i;
+        }
+    }
+    return found;
+}
+
+static void kw_menu(NSString* name, NSArray<KWEntry*>* more) {
     NSMenu* bar = [NSMenu new];
     NSMenuItem* first = [bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
     NSMenu* app = [NSMenu new];
@@ -559,8 +642,97 @@ static void kw_menu(NSString* name) {
     NSMenuItem* full = [window addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
     full.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
     second.submenu = window;
+    kw_add_entries(more, -1, nil, bar, -1);
     NSApp.mainMenu = bar;
     NSApp.windowsMenu = window;
+}
+
+/* Only for the program: the lines of the next menu. */
+static NSMutableArray<KWEntry*>* kw_next_entries;
+void kw_entry(int64_t node, int64_t ident, int64_t around, int64_t kind, int64_t state, int64_t key, int64_t held, const char* p, int64_t n) {
+    @autoreleasepool {
+        if (!kw_next_entries) kw_next_entries = [NSMutableArray new];
+        KWEntry* e = [KWEntry new];
+        e->node = node; e->ident = ident; e->around = around; e->kind = kind; e->key = key; e->held = held;
+        e->checked = state & 1; e->disabled = state & 2;
+        e->title = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: @"";
+        [kw_next_entries addObject:e];
+    }
+}
+static NSArray<KWEntry*>* kw_take_entries(void) { NSArray* all = kw_next_entries ?: @[]; kw_next_entries = nil; return all; }
+
+/* Only for the main thread: menus for the bar that wait until the user has closed the one that is open. */
+static NSArray<KWEntry*>* kw_new_bar;
+static void kw_take_bar(void) {
+    if (!kw_new_bar) return;
+    if ([NSRunLoop.currentRunLoop.currentMode isEqualToString:NSEventTrackingRunLoopMode]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{ kw_take_bar(); });
+        return;
+    }
+    NSArray<KWEntry*>* all = kw_new_bar;
+    kw_new_bar = nil;
+    kw_menu(@(kw_title), all);
+}
+void kw_bar(void) {
+    @autoreleasepool {
+        NSArray<KWEntry*>* all = kw_take_entries();
+        dispatch_async(dispatch_get_main_queue(), ^{ kw_new_bar = all; kw_take_bar(); });
+    }
+}
+
+static NSArray<KWEntry*>* kw_open_menu;         /* where nothing is shown */
+static void kw_say_entries(NSArray<KWEntry*>* all) {
+    for (KWEntry* e in all) {
+        for (int64_t a = e->around; a >= -1; a = a < 0 ? -2 : all[(NSUInteger)a]->around) printf("  ");
+        if (e->kind == IT_SEPARATOR) printf("---\n");
+        else printf("%s%s%s\n", e->title.UTF8String, e->checked ? " (checked)" : "", e->disabled ? " (disabled)" : "");
+    }
+}
+/* Opens a menu with these lines at `x` and `y`. Of a dropdown that is the text that shows the line `checked`, in letters of
+   `size`, and the middle of its height. */
+void kw_pop(int64_t checked, int64_t x, int64_t y, int64_t w, int64_t size, bool is_select) {
+    @autoreleasepool {
+        NSArray<KWEntry*>* all = kw_take_entries();
+        /* Not on the queue of the main thread, which would do nothing else until the menu is closed. */
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+            if (getenv("KRAIT_UI_PLAY")) { printf("opens\n"); kw_say_entries(all); kw_open_menu = all; return; }
+            NSMenu* m = [NSMenu new];
+            NSPoint at = NSMakePoint((double)x / 64, (double)y / 64);
+            NSMenuItem* over = kw_add_entries(all, -1, m, nil, checked);
+            if (is_select) {
+                m.font = [NSFont menuFontOfSize:MIN(MAX((double)size / 64, 11), 24)];
+                m.minimumWidth = (double)w / 64;
+                /* The title of an item is this far inside, and an item higher than its letters. */
+                at.x -= 24;
+                at.y -= over ? ceil(m.font.ascender - m.font.descender + m.font.leading + 6) / 2 : 0;
+            }
+            [m popUpMenuPositioningItem:over ?: (is_select ? m.itemArray.firstObject : nil) atLocation:at inView:kw_view];
+            NSPoint p = [kw_view convertPoint:kw_window.mouseLocationOutsideOfEventStream fromView:nil];
+            kw_push((kw_event){ .kind = NSPointInRect(p, kw_view.bounds) ? EV_MOVE : EV_LEAVE, .x = p.x, .y = p.y });
+        });
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    }
+}
+/* The first item with this title, also in the menus in there. */
+static NSMenuItem* kw_item_titled(NSMenu* m, NSString* title) {
+    for (NSMenuItem* i in m.itemArray) {
+        if (!i.submenu && [i.title isEqualToString:title]) return i;
+        NSMenuItem* found = i.submenu ? kw_item_titled(i.submenu, title) : nil;
+        if (found) return found;
+    }
+    return nil;
+}
+static void kw_say_bar(NSMenu* m, int depth) {
+    for (NSMenuItem* i in m.itemArray) {
+        if (i == NSApp.mainMenu.itemArray.firstObject) continue;
+        if (!depth) { printf("%s\n", i.submenu.title.UTF8String); kw_say_bar(i.submenu, 1); continue; }
+        /* The rest is of the system, and not the same everywhere. */
+        if (![i.representedObject isKindOfClass:KWEntry.class]) continue;
+        printf("%*s%s%s%s", depth * 2, "", i.title.UTF8String, i.state ? " (checked)" : "", i.action && ![kw_delegate validateMenuItem:i] ? " (disabled)" : "");
+        if (i.keyEquivalent.length) printf(" %lx+%x", (unsigned long)i.keyEquivalentModifierMask >> 17, [i.keyEquivalent characterAtIndex:0]);
+        printf("\n");
+        if (i.submenu) kw_say_bar(i.submenu, depth + 1);
+    }
 }
 
 /* What another program finds in this one, in the words of the system: for tests. */
@@ -700,6 +872,13 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     } else if ([what isEqualToString:@"type"]) { [kw_view insertText:w.count == 1 ? @" " : [[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "] replacementRange:NSMakeRange(NSNotFound, 0)];
     } else if ([what isEqualToString:@"mark"]) { [kw_view setMarkedText:w[1] selectedRange:NSMakeRange(0, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
     } else if ([what isEqualToString:@"key"]) { kw_push((kw_event){ .kind = EV_KEY, .key = w[1].longLongValue, .mods = w.count > 2 ? w[2].longLongValue : 0, .text = strdup(w.count > 3 ? w[3].UTF8String : "") });
+    } else if ([what isEqualToString:@"stroke"]) {
+        /* `stroke 8 n`, or `stroke 4 #6` for a key with a number: as the keyboard sends it, so that the menu bar gets it first. */
+        NSString* key = [w[2] hasPrefix:@"#"] ? kw_key_of([w[2] substringFromIndex:1].longLongValue) : w[2];
+        int64_t held = w[1].longLongValue;
+        NSEventModifierFlags flags = (held & 1 ? NSEventModifierFlagShift : 0) | (held & 2 ? NSEventModifierFlagControl : 0) | (held & 4 ? NSEventModifierFlagOption : 0) | (held & 8 ? NSEventModifierFlagCommand : 0);
+        NSEvent* e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:kw_window.windowNumber context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:0];
+        if (!(held & 8) || ![kw_window performKeyEquivalent:e]) [kw_view keyDown:e];
     } else if ([what isEqualToString:@"size"]) { [kw_window setContentSize:NSMakeSize(w[1].doubleValue, w[2].doubleValue)];
     } else if ([what isEqualToString:@"dark"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     } else if ([what isEqualToString:@"light"]) { NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
@@ -719,14 +898,24 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
         kw_open_question = -1;
     } else if ([what isEqualToString:@"blink"]) { kw_can_blink = true;
     } else if ([what isEqualToString:@"menu"]) {
-        /* `menu Undo`: chooses it, or says that it cannot be chosen. */
-        for (NSMenuItem* top in NSApp.mainMenu.itemArray) {
-            NSInteger at = [top.submenu indexOfItemWithTitle:[[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "]];
-            if (at < 0) continue;
-            /* The system would ask the window with the focus, which this one is not. */
-            NSMenuItem* item = [top.submenu itemAtIndex:at];
-            if ([kw_view validateMenuItem:item]) [NSApp sendAction:item.action to:kw_view from:item]; else printf("menu: disabled\n");
-        }
+        /* `menu Undo`: chooses it, or says that it cannot be chosen. `menu` says what is in the menu bar. */
+        NSString* title = [[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "];
+        NSMenuItem* item = title.length ? kw_item_titled(NSApp.mainMenu, title) : nil;
+        /* The system would ask the window with the focus, which this one is not. */
+        id to = item.target ?: kw_view;
+        if (!title.length) kw_say_bar(NSApp.mainMenu, 0);
+        else if (!item) printf("menu: no %s\n", title.UTF8String);
+        else if ([to validateMenuItem:item]) [NSApp sendAction:item.action to:to from:item]; else printf("menu: disabled\n");
+    } else if ([what isEqualToString:@"right"]) { [kw_view rightMouseDown:mouse(NSEventTypeRightMouseDown)];
+    } else if ([what isEqualToString:@"pick"]) {
+        /* `pick Large`: chooses it in the menu that is open, and `pick` alone closes that. */
+        NSString* title = [[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "];
+        KWEntry* found = nil;
+        for (KWEntry* e in kw_open_menu) if (!found && e->kind == IT_ITEM && [e->title isEqualToString:title]) found = e;
+        if (!kw_open_menu) printf("pick: no menu is open\n");
+        else if (found && !found->disabled) kw_push((kw_event){ .kind = EV_MENU, .key = found->node, .mods = found->ident });
+        else if (title.length) printf(found ? "pick: disabled\n" : "pick: no %s\n", title.UTF8String);
+        kw_open_menu = nil;
     } else if ([what isEqualToString:@"wait"]) { wait = w[1].doubleValue / 1000;
     } else if ([what isEqualToString:@"settle"]) {
         if (!kw_is_settled()) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 50), dispatch_get_main_queue(), ^{ kw_play(steps, i); }); return; }
@@ -742,7 +931,7 @@ typedef struct {
 } kw_shape;
 typedef struct { simd_float4 color, place; } kw_stop_of;    /* of a gradient: those of a shape follow each other */
 
-enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL, SH_PHOTO = 20 };
+enum { SH_BOX, SH_SHADOW, SH_INSET, SH_GLYPH, SH_PICTURE, SH_GRADIENT, SH_RADIAL, SH_LINE, SH_PHOTO = 20 };
 
 static NSString* const kw_shader = @"\n\
 #include <metal_stdlib>\n\
@@ -781,6 +970,7 @@ fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer
   float2 mid = (s.clip.xy + s.clip.zw) / 2; float shown = any(s.clip_radius > 0) ? cover(edge(in.p - mid, (s.clip.zw - s.clip.xy) / 2, s.clip_radius)) : 1;\n\
   float4 out = 0;\n\
   if (kind == 3) out = ready(s.color) * gray.sample(near, in.uv).r;\n\
+  else if (kind == 7) { float2 a = s.uv.xy, b = s.uv.zw - a, q = in.p - a; out = ready(s.color) * cover(length(q - b * saturate(dot(q, b) / max(dot(b, b), 1e-4))) - s.more.z); }\n\
   else if (kind == 4) out = picture.sample(near, in.uv) * s.color.a;\n\
   else if (kind == 20) { constexpr sampler soft(filter::linear, mip_filter::linear); float4 b = s.sides[0]; out = photo.sample(soft, in.uv) * s.color.a * cover(edge(in.p - b.xy - b.zw / 2, b.zw / 2, s.radius)); }\n\
   else if (kind == 1) { float2 c = float2(s.uv.x, s.uv.y); out = ready(s.color) * blurred(p - c, h + s.uv.z, max(s.radius + (s.uv.z > 0 ? select(float4(0), float4(s.uv.z), s.radius > 0) : float4(s.uv.z)), 0.0), s.more.z) * (1 - cover(edge(p, h, s.radius))); }\n\
@@ -1026,6 +1216,16 @@ void kw_shadow(int64_t x, int64_t y, int64_t w, int64_t h, int64_t dx, int64_t d
     s->uv = (simd_float4){ kw_len(dx), kw_len(dy), kw_len(spread), 0 };
     s->more.z = kw_len(blur) / 2;
     s->more.y = is_inside ? 0 : ceilf(kw_len(blur) * 1.5f + fmaxf(kw_len(spread), 0) + fmaxf(fabsf(kw_len(dx)), fabsf(kw_len(dy)))) + 1;
+}
+
+/* From one point to another, with round ends. */
+void kw_line_to(int64_t x0, int64_t y0, int64_t x1, int64_t y1, int64_t width, int64_t color) {
+    kw_shape* s = kw_add(SH_LINE);
+    s->uv = (simd_float4){ kw_len(x0), kw_len(y0), kw_len(x1), kw_len(y1) };
+    s->box = (simd_float4){ fminf(s->uv.x, s->uv.z), fminf(s->uv.y, s->uv.w), fabsf(s->uv.z - s->uv.x), fabsf(s->uv.w - s->uv.y) };
+    s->color = kw_rgba(color);
+    s->more.z = fmaxf(kw_len(width), 1) / 2;
+    s->more.y = s->more.z + 1;
 }
 
 /* A line around a box, outside of it. */
@@ -2723,7 +2923,7 @@ int kw_main(int (*run)(void), size_t stack) {
         NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
         kw_delegate = [KWDelegate new];
         NSApp.delegate = kw_delegate;
-        kw_menu(@(kw_title));
+        kw_menu(@(kw_title), @[]);
         kw_device = MTLCreateSystemDefaultDevice();
         if (!kw_device) { fprintf(stderr, "error: the window needs Metal, which this computer does not have\n"); exit(2); }
         kw_commands = [kw_device newCommandQueue];

@@ -50,6 +50,10 @@ extern fn krait_win_item(node: i64, id: i64, around: i64, kind: i64, state: i64)
 extern fn krait_win_item_place(x: i64, y: i64, w: i64, h: i64);
 extern fn krait_win_item_texts(name: str, value: str, placeholder: str);
 extern fn krait_win_items_end(from: i64, to: i64);
+extern fn krait_win_entry(node: i64, id: i64, around: i64, kind: i64, state: i64, key: i64, held: i64, title: str);
+extern fn krait_win_bar();
+extern fn krait_win_pop(checked: i64, x: i64, y: i64, w: i64, size: i64, is_select: bool);
+extern fn krait_win_line(x0: i64, y0: i64, x1: i64, y1: i64, width: i64, color: i64);
 extern fn krait_win_paste() -> String;
 extern fn krait_win_blink(on: bool);
 extern fn krait_win_now() -> i64;
@@ -92,6 +96,7 @@ const DO: i64 = 15;
 const PICTURE: i64 = 16;
 const BLINK: i64 = 17;
 const TICK: i64 = 18;
+const MENU: i64 = 19;
 const ANSWER: i64 = 20;
 
 const PIXEL: i64 = 64;
@@ -143,6 +148,8 @@ struct App<S, M> {
     held: i64,
     is_selecting: bool,
     is_dirty: bool,
+    /// What the system has in the menu bar for the program.
+    menus: String,
 }
 
 fn run<S, M>(title: str, model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) {
@@ -161,7 +168,7 @@ fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, 
     let mut a = App<S, M> {
         model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, edit: std::ui::edit::editing(-1, ""),
         kept: Vec::new(), is_lit: true, has_moved: false, is_active: true, bar: no_bar(), bar_under: -1, dialog: -1, before: Vec::new(), asked: Vec::new(), numbers: Vec::new(), count: 0, has_glass: glass > 0, has_bar: options.has_title_bar,
-        x: -1, y: -1, held: -1, is_selecting: false, is_dirty: true,
+        x: -1, y: -1, held: -1, is_selecting: false, is_dirty: true, menus: str_from(""),
     };
     a.frame.boxes.is_measured = true;
     a.frame.is_timed = true;
@@ -306,7 +313,7 @@ impl<S, M> App<S, M> {
             2 => {
                 self.x = krait_win_event_x();
                 self.y = krait_win_event_y();
-                self.press(krait_win_event_mods() % 2 == 1, krait_win_event_clicks());
+                if krait_win_event_key() == 1 || krait_win_event_mods() / 2 % 2 == 1 { self.open_context(); } else { self.press(krait_win_event_mods() % 2 == 1, krait_win_event_clicks()); }
             }
             3 => {
                 self.x = krait_win_event_x();
@@ -325,6 +332,7 @@ impl<S, M> App<S, M> {
             9 => { self.frame.set_settings(system()); self.arrange(); self.is_dirty = true; }
             14 => { self.hand_out(); }
             15 => { self.obey(krait_win_event_key(), krait_win_event_mods(), krait_win_event_clicks()); }
+            19 => { self.choose(krait_win_event_key(), krait_win_event_mods()); }
             11 => { self.x = -1; self.y = -1; self.point(); }
             16 => { self.look_at_pictures(true); self.is_dirty = true; }
             _ => { self.is_dirty = true; }
@@ -421,6 +429,7 @@ impl<S, M> App<S, M> {
         let is_input = c >= 0 && std::ui::is_typed_in(self.frame.kind[c]);
         let was = self.frame.focused;
         if c != was { self.focus(c, is_input); }
+        if c >= 0 && self.frame.kind[c] == std::ui::SELECT { self.activate(c); return; }
         if !is_input { return; }
         let at = self.byte_under();
         let leans = self.edit.leans;
@@ -448,7 +457,63 @@ impl<S, M> App<S, M> {
 
     fn activate(&mut self, c: i64) {
         if self.frame.kind[c] == std::ui::BUTTON { self.send(c, std::ui::CLICK, str_from(""), false); }
+        if self.frame.kind[c] == std::ui::SELECT { self.open_select(c); }
         if self.frame.kind[c] == std::ui::CHECKBOX { self.send(c, std::ui::CHANGE, str_from(""), !self.frame.is_checked[c]); }
+    }
+
+    // Menus. The system shows them, and says what the user chose.
+
+    /// Opens a dropdown, with the item that is checked over the text that shows it.
+    fn open_select(&mut self, c: i64) {
+        // The system takes the pointer until the menu is closed.
+        self.held = -1;
+        self.frame.press_on(-1);
+        self.arrange();
+        let all = std::ui::menu::choices(&self.frame, c);
+        if all.len() == 0 { return; }
+        let (x, y, w, h) = self.content(c);
+        let e = self.frame.edges(c);
+        let s = std::ui::space::upto(&self.frame, c);
+        let mut left = x;
+        let mut middle = y + h / 2;
+        if !s.is_same {
+            let (u, v, z) = std::ui::matrix::point(&s.m, std::ui::space::px(left), std::ui::space::px(middle));
+            left = std::ui::space::whole(u);
+            middle = std::ui::space::whole(v);
+        }
+        hand_entries(&all);
+        krait_win_pop(std::ui::menu::checked(&all), left, middle, e[2] - e[0], self.frame.fonts[self.frame.font_of[c]].size, true);
+    }
+
+    /// Opens the innermost context menu under the pointer.
+    fn open_context(&mut self) {
+        self.point();
+        self.open_menu_of(std::ui::menu::owner(&self.frame, self.frame.hovered), self.x, self.y);
+    }
+
+    fn open_menu_of(&mut self, n: i64, x: i64, y: i64) {
+        if n < 0 { return; }
+        hand_entries(&std::ui::menu::context(&self.frame, n));
+        krait_win_pop(-1, x, y, 0, 0, false);
+    }
+
+    /// An item was chosen, or its shortcut pressed. It may be gone or disabled since.
+    fn choose(&mut self, n: i64, id: i64) {
+        if n < 0 || n >= self.frame.kind.len() || self.frame.id_of(n) != id || self.frame.is_disabled[n] { return; }
+        self.send(n, std::ui::CLICK, str_from(""), false);
+    }
+
+    /// Gives the system the menus of the program for the menu bar, if they are others than before.
+    fn hand_menus(&mut self) {
+        self.frame.has_new_menus = false;
+        if !self.frame.has_menus { return; }
+        let all = std::ui::menu::bar(&self.frame);
+        let mut said = std::ui::menu::written(&all);
+        for e in &all { str_push(said, format(" {}", [int_to_str(e.id)])); }
+        if said == self.menus { return; }
+        self.menus = said;
+        hand_entries(&all);
+        krait_win_bar();
     }
 
     fn focus(&mut self, n: i64, is_visible: bool) {
@@ -612,6 +677,8 @@ impl<S, M> App<S, M> {
 
     /// A key that is no text, or one with Control or Command.
     fn key(&mut self, code: i64, mods: i64, text: String) {
+        let item = std::ui::menu::with_shortcut(&self.frame, &pressed(key_code(code, text.clone()), mods), self.frame.focused);
+        if item >= 0 { self.choose(item, self.frame.id_of(item)); return; }
         if self.is_typing() && self.edits(code, mods, text.clone()) { return; }
         let f = self.frame.focused;
         if code == 3 && mods / 2 == 0 {
@@ -620,6 +687,7 @@ impl<S, M> App<S, M> {
             return;
         }
         if code == 1 && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::BUTTON { self.activate(f); return; }
+        if (code == 1 || code == 6 || code == 7) && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::SELECT { self.activate(f); return; }
         if self.tell(key_code(code, text), mods) { return; }
         let modal = self.frame.modal();
         if code == 2 && modal >= 0 { self.send(modal, std::ui::CLOSE, str_from(""), false); return; }
@@ -637,7 +705,7 @@ impl<S, M> App<S, M> {
             self.frame.key_path.push(n);
             n = self.frame.around(n);
         }
-        self.frame.key = Key { code: code, shift: mods % 2 == 1, control: mods / 2 % 2 == 1, alt: mods / 4 % 2 == 1, command: mods / 8 % 2 == 1 };
+        self.frame.key = pressed(code, mods);
         let has_message = self.send(-1, std::ui::KEY, str_from(""), false);
         self.frame.key_path.clear();
         has_message
@@ -660,7 +728,7 @@ impl<S, M> App<S, M> {
         let all = std::ui::reader::items(&self.frame);
         for i in 0..all.len() {
             let n = all[i].node;
-            krait_win_item(n, all[i].id, all[i].around, all[i].kind, (if all[i].is_checked { 1 } else { 0 }) + (if all[i].is_disabled { 2 } else { 0 }) + (if all[i].has_focus { 4 } else { 0 }));
+            krait_win_item(n, all[i].id, all[i].around, all[i].kind, (if all[i].is_checked { 1 } else { 0 }) + (if all[i].is_disabled { 2 } else { 0 }) + (if all[i].has_focus { 4 } else { 0 }) + (if all[i].has_menu { 8 } else { 0 }));
             let e = std::ui::space::seen(&self.frame, n);
             krait_win_item_place(e[0], e[1], e[2] - e[0], e[3] - e[1]);
             krait_win_item_texts(all[i].name, all[i].value, all[i].placeholder);
@@ -672,6 +740,11 @@ impl<S, M> App<S, M> {
     fn obey(&mut self, n: i64, id: i64, what: i64) {
         if n < 0 || n >= self.frame.kind.len() || self.frame.id_of(n) != id || !self.frame.is_shown(n) { return; }
         if what == 4 { self.show(n); self.is_dirty = true; return; }
+        if what == 7 {
+            let e = std::ui::space::seen(&self.frame, n);
+            self.open_menu_of(std::ui::menu::owner(&self.frame, n), (e[0] + e[2]) / 2, (e[1] + e[3]) / 2);
+            return;
+        }
         if self.control(n) != n { return; }
         match what {
             1 => self.activate(n),
@@ -920,6 +993,7 @@ impl<S, M> App<S, M> {
         if self.is_typing() { self.keep_caret_in_sight(); }
         self.has_moved = false;
         krait_win_can(self.can());
+        if self.frame.has_new_menus { self.hand_menus(); }
         // Letters that found no place get one the second time.
         for i in 0..2 {
             krait_win_begin();
@@ -991,7 +1065,7 @@ impl<S, M> App<S, M> {
         let color = self.frame.fonts[self.frame.font_of[n]].color;
         let paints = if i < 0 { tint } else { (color, self.frame.movers[i].color) };
         // An element whose parts lie on each other is faded as one, and so is one with filters.
-        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.kind[n] == std::ui::TEXT || std::ui::is_typed_in(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
+        let is_group = is_turned || self.frame.looks[l].filters.len() > 0 || opacity < 1.0 && (self.frame.boxes.first[b] >= 0 || self.frame.kind[n] == std::ui::TEXT || self.frame.kind[n] == std::ui::SELECT || std::ui::is_typed_in(self.frame.kind[n]) || self.frame.kind[n] == std::ui::IMAGE && self.frame.looks[l].background % 256 > 0);
         let is_seen = !self.frame.fonts[self.frame.font_of[n]].is_invisible;
         if is_seen && (self.frame.looks[l].backdrop.len() > 0 || self.frame.looks[l].refraction > 0) { self.paint_glass(n, x, y, faded * opacity, &own); }
         if self.frame.has_moves && std::ui::space::is_deep(&self.frame, n) && self.frame.boxes.first[b] >= 0 {
@@ -1077,6 +1151,7 @@ impl<S, M> App<S, M> {
         if kind == std::ui::TEXT { self.paint_text(n, x, y, w, self.frame.looks[l].has_ellipsis, tint); }
         if kind == std::ui::INPUT { self.paint_input(n, x, y, tint); }
         if kind == std::ui::ICON || kind == std::ui::IMAGE { self.paint_picture(n, x, y, w, h, tint); }
+        if kind == std::ui::SELECT { self.paint_select(n, x, y, tint); }
         if kind == std::ui::CHECKBOX && self.frame.is_checked[n] {
             krait_win_font(h * 3 / 4, 800, 0, 0, 0, 1);
             krait_win_text("✓", x, y, w, h, if self.frame.looks[l].background % 256 > 127 { 0xffffffff } else { self.color_of(n, tint) }, 2, 0, 0, false);
@@ -1096,6 +1171,25 @@ impl<S, M> App<S, M> {
         self.set_font(n);
         write(self.frame.text[n], &self.frame.fonts[self.frame.font_of[n]], self.color_of(n, tint), x + self.frame.boxes.edge(b, 0, whole), y + self.frame.boxes.edge(b, 1, whole),
             max(w - self.frame.boxes.edges(b, 0, whole), 0), self.frame.boxes.styles[self.frame.boxes.style[b]].most_lines, has_ellipsis);
+    }
+
+    /// The chosen item, and two arrows in the room behind it.
+    fn paint_select(&self, n: i64, left: i64, top: i64, tint: (i64, i64)) {
+        let color = self.color_of(n, tint);
+        let f = self.frame.font_of[n];
+        let (x, y, w, h) = self.content_at(n, left, top);
+        let high = self.frame.fonts[f].line_height();
+        self.set_font(n);
+        write(self.frame.text[n], &self.frame.fonts[f], color, x, y + (h - high) / 2, w, 1, true);
+        let em = self.frame.fonts[f].size;
+        let right = x + w + em;
+        let middle = y + h / 2;
+        for way in [-1, 1] {
+            let tip = middle + way * em * 3 / 8;
+            let base = middle + way * em / 8;
+            krait_win_line(right - em / 2, base, right - em / 4, tip, em / 10, color);
+            krait_win_line(right - em / 4, tip, right, base, em / 10, color);
+        }
     }
 
     fn paint_input(&self, n: i64, left: i64, top: i64, tint: (i64, i64)) {
@@ -1218,6 +1312,13 @@ impl<S, M> App<S, M> {
         }
     }
 }
+
+/// Hands the lines of a menu to the system, for what is called next.
+fn hand_entries(all: &Vec<std::ui::menu::Entry>) {
+    for e in all { krait_win_entry(e.node, e.id, e.around, e.kind, (if e.is_checked { 1 } else { 0 }) + (if e.is_disabled { 2 } else { 0 }), e.shortcut / 16, e.shortcut % 16, e.title); }
+}
+
+fn pressed(code: KeyCode, mods: i64) -> Key { Key { code: code, shift: mods % 2 == 1, control: mods / 2 % 2 == 1, alt: mods / 4 % 2 == 1, command: mods / 8 % 2 == 1 } }
 
 fn in_between(x: i64, least: i64, most: i64) -> i64 { max(min(x, most), least) }
 

@@ -13,6 +13,7 @@ use std::vec::Vec;
 mod edit;
 mod layout;
 mod matrix;
+mod menu;
 mod motion;
 mod moving;
 mod pictures;
@@ -71,6 +72,11 @@ const AREA: i64 = 14;
 const DIALOG: i64 = 20;
 const ICON: i64 = 12;
 const IMAGE: i64 = 13;
+const SELECT: i64 = 15;
+// These have no box: the system shows them. See `std/ui/menu.kr`.
+const MENU: i64 = 17;
+const ITEM: i64 = 18;
+const SEPARATOR: i64 = 19;
 
 /// Rows of a `list` come and go this many at a time, so that not each step of scrolling needs
 /// a run of the view.
@@ -365,6 +371,11 @@ struct Frame<M> {
     /// Each `textarea` that is there, and its lines.
     areas: Vec<i64>,
     papers: Vec<Paper>,
+    /// Whether there was ever a menu or a `select`, whether those of the menu bar may be others than
+    /// before, and each `select` whose items may be.
+    has_menus: bool,
+    has_new_menus: bool,
+    new_selects: Vec<i64>,
     /// How many more rows a `list` has on each side, for who goes from one element to the next
     /// without looking.
     rows_more: i64,
@@ -400,7 +411,7 @@ fn frame<M>() -> Frame<M> {
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false,
-        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, wants_rows: false, has_images: false,
+        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
     }
 }
@@ -498,6 +509,7 @@ impl<M> Frame<M> {
         self.parent[n] = parent;
         if kind == ROLL { self.rolls.push(n); }
         if kind == DIALOG { self.dialogs.push(n); self.relinked.push(-1); }
+        if kind == SELECT || std::ui::menu::is_part(kind) { self.has_menus = true; }
         if kind == AREA { self.columns[n] = 3; self.areas.push(n); self.papers.push(std::ui::edit::paper()); }
         if kind == IMAGE { self.has_images = true; }
         self.changed.push(n);
@@ -893,6 +905,9 @@ impl<M> Frame<M> {
         if self.columns[n] != count { self.columns[n] = count; self.changed.push(n); }
     }
 
+    /// The key of an `item`, as `std/ui/menu.kr` has it.
+    fn set_shortcut(&mut self, n: i64, key: i64) { self.set_columns(n, key); }
+
     fn set_checked(&mut self, n: i64, on: bool) {
         if self.is_checked[n] != on { self.is_checked[n] = on; self.changed.push(n); }
     }
@@ -971,6 +986,7 @@ impl<M> Frame<M> {
         }
         for i in 0..self.relinked.len() { self.is_linked[self.relinked[i] + 1] = false; }
         self.relinked.clear();
+        if self.new_selects.len() > 0 { std::ui::menu::fit(self); }
         self.boxes.arrange(0, w * std::ui::layout::PIXEL, h * std::ui::layout::PIXEL);
         let mut there = 0;
         while there < self.scrollers.len() {
@@ -1034,6 +1050,8 @@ impl<M> Frame<M> {
     /// to is made once for all elements that have the same.
     fn dress(&mut self, n: i64) {
         let kind = self.kind[n];
+        if std::ui::menu::is_part(kind) { std::ui::menu::note(self, n); return; }
+        if kind == SELECT { std::ui::menu::note(self, n); }
         let b = n + 1;
         let width = self.width * std::ui::layout::PIXEL;
         let states = self.states_of(n);
@@ -1097,7 +1115,7 @@ impl<M> Frame<M> {
         self.look_of[n] = look;
         self.shown[n] = look;
 
-        let has_font = kind == TEXT || is_typed_in(kind) || kind == ICON;
+        let has_font = kind == TEXT || is_typed_in(kind) || kind == ICON || kind == SELECT;
         let key = (kind * 2 + (if has_class { 1 } else { 0 }), self.gap[n], self.padding[n], if kind == IMAGE { self.natural[n][0] * 2 * MOST_WIDE + self.natural[n][1] } else { self.columns[n] }, rows[0], rows[3], rows[6], own, if has_font { font } else { 0 });
         let mut s = self.style_ids.get_or(key, -1);
         if s < 0 {
@@ -1128,19 +1146,21 @@ impl<M> Frame<M> {
             if kind == AREA { z.white_space = std::ui::layout::KEEP_SPACES; }
             if kind == ROLL { z.flow = std::ui::layout::ROWS; }
             if kind == IMAGE { z.set_picture(self.natural[n]); }
+            if kind == SELECT { std::ui::menu::style_select(&mut z); }
             z.seal();
             s = self.boxes.styles.len();
             self.boxes.styles.push(z);
             self.is_there.push(there);
             self.style_ids.insert(key, s);
         }
-        let is_text = kind == TEXT;
+        // A `select` gets its text once all its items are known.
+        let is_text = kind == TEXT || kind == SELECT;
         let is_gone = self.is_hidden[n] || !self.is_there[s];
-        if self.boxes.style[b] != s || self.boxes.is_text[b] != is_text || self.boxes.is_gone[b] != is_gone || is_text && self.boxes.text[b] != self.text[n] {
+        if self.boxes.style[b] != s || self.boxes.is_text[b] != is_text || self.boxes.is_gone[b] != is_gone || kind == TEXT && self.boxes.text[b] != self.text[n] {
             self.boxes.style[b] = s;
             self.boxes.is_text[b] = is_text;
             self.boxes.is_gone[b] = is_gone;
-            if is_text { self.boxes.text[b] = self.text[n].clone(); }
+            if kind == TEXT { self.boxes.text[b] = self.text[n].clone(); }
             self.boxes.touch(b);
         }
         if kind == ROLL && (self.boxes.total[b] != self.total[n] || self.boxes.from[b] != self.row_from[n] || self.boxes.row_height[b] != self.row_height[n] * std::ui::layout::PIXEL) {
@@ -1257,7 +1277,8 @@ impl<M> Frame<M> {
 
     /// Puts the boxes of what is in `n` behind each other, or those of the outermost elements.
     fn relink(&mut self, n: i64) {
-        let all = if n < 0 { self.on_top() } else { self.without_dialogs(self.inside(n)) };
+        let mut all = if n < 0 { self.on_top() } else { self.without_dialogs(self.inside(n)) };
+        if self.has_menus { all = std::ui::menu::with_box(self, n, all); }
         let b = n + 1;
         let mut before = -1;
         for i in 0..all.len() {
@@ -1375,7 +1396,7 @@ impl<M> Frame<M> {
 fn in_between(x: i64, least: i64, most: i64) -> i64 { max(min(x, most), least) }
 
 /// Whether it can have the focus.
-fn is_control(kind: i64) -> bool { kind == BUTTON || kind == CHECKBOX || is_typed_in(kind) }
+fn is_control(kind: i64) -> bool { kind == BUTTON || kind == CHECKBOX || kind == SELECT || is_typed_in(kind) }
 
 fn is_typed_in(kind: i64) -> bool { kind == INPUT || kind == AREA }
 
@@ -1412,6 +1433,7 @@ fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Sty
             if columns != 1 || !has_class { for i in 0..max(columns, 1) { s.columns.push(std::ui::layout::fraction(px(0), 1000)); } }
         }
         9 => { s.flow = std::ui::layout::STACK; }
+        15 => { if !has_class { s.before = [px(12), px(4)]; s.after = [px(12), px(4)]; } }
         10 => {
             s.clips = true;
             s.is_endless = true;
@@ -1438,7 +1460,7 @@ fn base_state(kind: i64, states: i64) -> i64 {
     has(std::ui::style::HOVER) + has(std::ui::style::FOCUS) + has(std::ui::style::ACTIVE) + has(std::ui::style::DISABLED) + has(std::ui::style::CHECKED) + has(std::ui::style::DARK)
 }
 
-/// How buttons, inputs and checkboxes look without classes.
+/// How buttons, inputs, checkboxes and dropdowns look without classes.
 fn base_look(kind: i64, states: i64, color: i64) -> Look {
     let mut l = std::ui::style::look(color);
     if kind == DIALOG { l.background = 0x00000066; }
@@ -1447,7 +1469,7 @@ fn base_look(kind: i64, states: i64, color: i64) -> Look {
     let dark = has(std::ui::style::DARK);
     let corner = std::ui::layout::length(if kind == CHECKBOX { 4 * 64 } else { 6 * 64 });
     l.radius = [corner.clone(), corner.clone(), corner.clone(), corner];
-    if kind == BUTTON {
+    if kind == BUTTON || kind == SELECT {
         l.background = if has(std::ui::style::ACTIVE) { if dark { 0x64748bff } else { 0xcbd5e1ff } } else if has(std::ui::style::HOVER) { if dark { 0x475569ff } else { 0xe2e8f0ff } } else if dark { 0x334155ff } else { 0xf1f5f9ff };
     } else {
         let line = if dark { 0x475569ff } else { 0xcbd5e1ff };

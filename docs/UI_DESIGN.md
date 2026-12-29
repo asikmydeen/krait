@@ -170,13 +170,17 @@ fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
 | `checkbox` | | `label`, `checked`, `disabled`, `on_change` |
 | `icon` | its name | |
 | `image` | a path or a picture | `label` |
+| `select` | | `label`, `disabled`; its block has `item`s |
+| `menu` | the title | |
+| `item` | the text | `checked`, `disabled`, `shortcut`, `on_click` |
+| `separator` | | |
 | `scroll` | | `horizontal` |
 | `list` | | `row_height`; its block is one `for`, of which only the visible rows exist |
 
 A name that the program does not have is looked for in `std::ui`. All elements take `class`, `style`,
 `label`, `hidden`, `on_key`, and [properties of style](#styles).
 
-`input` and `checkbox` need a `label`, and a `button` needs a text in it or a `label`. A program without
+`input`, `checkbox` and `select` need a `label`, and a `button` needs a text in it or a `label`. A program without
 them does not compile (`E_UI`). Screen readers say this name, and tests find elements by it.
 
 ### Events
@@ -571,6 +575,11 @@ keeps it in its cache. Nothing of a browser is in there.
   rows move. A `list` has at least 8 more rows on each side then, and gets new ones when one of these is scrolled to.
 - **Texts that are typed** are in `std/ui/edit.kr`: the caret, what is selected, and what can be undone, which is a change for each word. A `textarea` is measured
   paragraph by paragraph, so after a letter only one of them is measured again. Nothing blinks or redraws while the window has no focus.
+- **Menus** are those of the system, so keys, search by letters and VoiceOver work in them as everywhere. `menu`, `item` and `separator` are nodes of the `Frame` as other elements
+  are, but without a box (`std/ui/menu.kr`). The menu bar is made anew when something in it changed, a context menu and a dropdown when they open. A choice is a click
+  on the item, for which the view is asked as for a button. Lines at the start or the end of a menu, or next to each other, are left out, so an `if` around a group needs no more. A `select` is laid out as a
+  text of all its items, one below the other, of which one line counts: so its width is that of the widest.
+- **Shortcuts** go to the menu bar of the system first, and to `std/ui/menu.kr` if that has none. What a text needs that is being typed in goes there before both.
 - **Scrolling**: a wheel or two fingers scroll the innermost element that can still go that way, for each direction by itself. A bar can be dragged,
   and comes to the pointer when that is pressed beside it. Keys that nobody takes scroll what is around the focus or the pointer.
 - `KRAIT_UI_TIMES=1` says at the end how long frames took. `KRAIT_UI_PLAY` plays events, see `tests/ui/window/`.
@@ -587,6 +596,8 @@ Missing in this step:
 - For VoiceOver: headings and links, how many rows a `list` has in all, and saying something by itself, as `aria-live` does. The tests
   ask the system what another program would find (`tests/ui/window/reader.txt`). Nobody who uses VoiceOver every day has tried it yet.
 - Selecting a `text`.
+- A context menu for an `input` or `textarea` that has no `menu` itself, with Copy and Paste.
+- With a keyboard that needs Shift for a digit, `cmd+shift+1` works in the menu bar, but not in a context menu.
 
 ### Compared with Chrome
 

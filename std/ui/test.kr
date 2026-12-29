@@ -78,10 +78,51 @@ impl<S, M> Window<S, M> {
         self.send(self.input(name), std::ui::SUBMIT, "", false);
     }
 
-    /// Presses a key while the button, checkbox or input with this name has the focus, or,
-    /// for `""`, while none has it. It goes to the innermost `on_key` that takes it.
+    /// Chooses an item of the `select` with this name: `w.choose("Size", "Large")`.
+    fn choose(&mut self, name: str, item: str) {
+        let n = self.dropdown(name);
+        self.enabled(n, name);
+        self.pick(&std::ui::menu::choices(&self.frame, n), item, format("the `select` `{}`", [str_from(name)]));
+    }
+
+    /// Chooses something in the menu bar: `w.choose_menu("File/Recent/a.txt")`.
+    fn choose_menu(&mut self, path: str) { self.pick(&std::ui::menu::bar(&self.frame), path, str_from("the menu bar")); }
+
+    /// Chooses something in the context menu that the element or text with this name has, or the
+    /// innermost one around it.
+    fn open_menu(&mut self, name: str, path: str) {
+        let n = std::ui::menu::owner(&self.frame, self.find(name));
+        assert(n >= 0, format("neither `{}` nor anything around it has a `menu`", [str_from(name)]));
+        self.pick(&std::ui::menu::context(&self.frame, n), path, format("the menu of `{}`", [str_from(name)]));
+    }
+
+    fn pick(&mut self, all: &Vec<std::ui::menu::Entry>, path: str, place: String) {
+        let mut found: Vec<i64> = Vec::new();
+        let mut paths: Vec<String> = Vec::new();
+        for i in 0..all.len() {
+            if all[i].kind != std::ui::ITEM { continue; }
+            let own = std::ui::menu::path(all, i);
+            if own == path { found.push(i); }
+            paths.push(format("`{}`", [own]));
+        }
+        assert(found.len() == 1, format("{} items in {} are called `{}`; there are: {}", [int_to_str(found.len()), place, str_from(path), if paths.len() == 0 { str_from("none") } else { paths.join(", ") }]));
+        assert(!all[found[0]].is_disabled, format("`{}` in {} is disabled", [str_from(path), place]));
+        self.send(all[found[0]].node, std::ui::CLICK, "", false);
+    }
+
+    fn dropdown(&self, name: str) -> i64 {
+        let mut found: Vec<i64> = Vec::new();
+        for n in visible(&self.frame) { if self.frame.kind[n] == std::ui::SELECT && self.frame.label[n] == name { found.push(n); } }
+        assert(found.len() == 1, format("{} `select`s are called `{}`", [int_to_str(found.len()), str_from(name)]));
+        found[0]
+    }
+
+    /// Presses a key while the button, checkbox, `select` or input with this name has the focus, or,
+    /// for `""`, while none has it. An item with this `shortcut` comes first. Otherwise it goes to
+    /// the innermost `on_key` that takes it.
     fn press(&mut self, name: str, key: Key) {
         self.frame.key_path.clear();
+        let mut focused = -1;
         if name == "" {
             for n in self.frame.roots() { if !self.frame.is_hidden[n] { self.frame.key_path.push(n); } }
         } else {
@@ -89,12 +130,15 @@ impl<S, M> Window<S, M> {
             all.extend(&self.named(name, false));
             assert(all.len() == 1, format("{} elements that can have the focus are called `{}`; there are: {}, {}", [int_to_str(all.len()), str_from(name), self.names(true), self.names(false)]));
             self.enabled(all[0], name);
+            focused = all[0];
             let mut n = all[0];
             while n >= 0 {
                 self.frame.key_path.push(n);
                 n = self.frame.around(n);
             }
         }
+        let item = std::ui::menu::with_shortcut(&self.frame, &key, focused);
+        if item >= 0 { self.frame.key_path.clear(); self.send(item, std::ui::CLICK, "", false); return; }
         self.frame.key = key;
         self.send(-1, std::ui::KEY, "", false);
         self.frame.key_path.clear();
@@ -102,7 +146,8 @@ impl<S, M> Window<S, M> {
 
     fn input(&self, name: str) -> i64 {
         let all = self.named(name, false);
-        assert(all.len() == 1, format("{} inputs are called `{}`; there are: {}", [int_to_str(all.len()), str_from(name), self.names(false)]));
+        assert(all.len() == 1, format("{} inputs and dropdowns are called `{}`; there are: {}", [int_to_str(all.len()), str_from(name), self.names(false)]));
+        assert(self.frame.kind[all[0]] != std::ui::SELECT, format("`{}` is a `select`, in which nobody types; use `w.choose`", [str_from(name)]));
         self.enabled(all[0], name);
         all[0]
     }
@@ -300,10 +345,10 @@ impl<S, M> Window<S, M> {
         false
     }
 
-    /// What is in the input with this name.
+    /// What is in the input with this name, or what the `select` shows.
     fn value(&self, name: str) -> String {
         let all = self.named(name, false);
-        assert(all.len() == 1, format("{} inputs are called `{}`; there are: {}", [int_to_str(all.len()), str_from(name), self.names(false)]));
+        assert(all.len() == 1, format("{} inputs and dropdowns are called `{}`; there are: {}", [int_to_str(all.len()), str_from(name), self.names(false)]));
         self.frame.text[all[0]].clone()
     }
 
@@ -464,7 +509,7 @@ fn give_up() {
 }
 
 fn is_wanted<M>(f: &Frame<M>, n: i64, buttons: bool) -> bool {
-    if buttons { f.kind[n] == std::ui::BUTTON || f.kind[n] == std::ui::CHECKBOX } else { std::ui::is_typed_in(f.kind[n]) }
+    if buttons { f.kind[n] == std::ui::BUTTON || f.kind[n] == std::ui::CHECKBOX } else { f.kind[n] == std::ui::SELECT || std::ui::is_typed_in(f.kind[n]) }
 }
 
 /// All elements that are not hidden, each before those in it.
@@ -518,11 +563,19 @@ fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
     for n in level {
         let kind = f.kind[n];
         str_push(out, str_from("  ").repeat(depth));
+        if std::ui::menu::is_part(kind) {
+            let title = if kind == std::ui::MENU { f.label[n].clone() } else { f.text[n].clone() };
+            let shortcut = if kind == std::ui::ITEM { std::ui::menu::shortcut_of(f, n) } else { 0 };
+            str_push(out, std::ui::menu::line(&std::ui::menu::Entry { node: n, id: 0, around: -1, kind: kind, title: title, shortcut: shortcut, is_checked: f.is_checked[n], is_disabled: f.is_disabled[n] }));
+            str_push(out, "\n");
+            lines(f, f.inside(n), depth + 1, out);
+            continue;
+        }
         str_push(out, kind_name(kind));
         if kind == std::ui::TEXT { str_push(out, format(" {}", [std::json::quote(f.text[n])])); }
         if kind == std::ui::ICON || kind == std::ui::IMAGE { str_push(out, format(" {}", [std::json::quote(drawn(f, n))])); }
         if f.label[n] != "" { str_push(out, format(" label={}", [std::json::quote(f.label[n])])); }
-        if std::ui::is_typed_in(kind) { str_push(out, format(" value={}", [std::json::quote(f.text[n])])); }
+        if std::ui::is_typed_in(kind) || kind == std::ui::SELECT { str_push(out, format(" value={}", [std::json::quote(f.text[n])])); }
         if f.placeholder[n] != "" { str_push(out, format(" placeholder={}", [std::json::quote(f.placeholder[n])])); }
         if f.gap[n] != 0 { str_push(out, format(" gap={}", [int_to_str(f.gap[n])])); }
         if kind == std::ui::SCROLL { if f.columns[n] == 2 { str_push(out, " horizontal"); } } else if kind == std::ui::AREA { str_push(out, format(" rows={}", [int_to_str(f.columns[n])])); } else if f.columns[n] != 1 { str_push(out, format(" columns={}", [int_to_str(f.columns[n])])); }
@@ -555,7 +608,7 @@ fn place_lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
     }
 }
 
-/// All elements, also those that are hidden.
+/// All elements that have a box, also those that are hidden.
 fn every<M>(f: &Frame<M>) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::new();
     collect_all(f, f.roots(), &mut out);
@@ -564,6 +617,7 @@ fn every<M>(f: &Frame<M>) -> Vec<i64> {
 
 fn collect_all<M>(f: &Frame<M>, level: Vec<i64>, out: &mut Vec<i64>) {
     for n in level {
+        if std::ui::menu::is_part(f.kind[n]) { continue; }
         out.push(n);
         collect_all(f, f.inside(n), out);
     }
@@ -618,6 +672,10 @@ fn kind_name(kind: i64) -> str {
         12 => "icon",
         13 => "image",
         14 => "textarea",
+        15 => "select",
+        17 => "menu",
+        18 => "item",
+        19 => "separator",
         20 => "dialog",
         _ => "?",
     }

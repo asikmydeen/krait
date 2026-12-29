@@ -197,6 +197,7 @@ ui_list E_UI
 ui_look E_UI E_UI_STYLE
 ui_look_types E_TYPE_MISMATCH
 ui_loop E_SYNTAX
+ui_menu E_UI
 ui_misuse E_UI E_UI_STYLE
 ui_on_key E_UI
 ui_on_key_type E_TYPE_MISMATCH

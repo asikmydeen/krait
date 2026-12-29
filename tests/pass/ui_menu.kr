@@ -1,0 +1,122 @@
+// Menus and dropdowns: what is in them, what a choice sends, shortcuts, and that they take no room.
+mod std;
+use std::result::Maybe;
+use std::ui::{Key, KeyCode, Ui};
+use std::vec::Vec;
+
+struct Size { id: i64, name: String }
+struct Model { files: Vec<String>, recent: Vec<String>, sizes: Vec<Size>, size: i64, name: String, is_expert: bool, said: String }
+enum Msg { New, Open(i64), Close, Delete(String), Size(i64), Name(String), Expert, More, Key(String) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::New => { m.files.push(format("{}.txt", [int_to_str(m.files.len() + 1)])); m.said = str_from("new"); }
+        Msg::Open(i) => { m.said = format("open {}", [m.recent[i]]); }
+        Msg::Close => { m.said = format("close {}", [m.files.pop()]); }
+        Msg::Delete(name) => {
+            let mut rest: Vec<String> = Vec::new();
+            for f in m.files { if f != name { rest.push(f); } }
+            m.files = rest;
+            m.said = format("delete {}", [name]);
+        }
+        Msg::Size(id) => { m.size = id; m.said = format("size {}", [int_to_str(id)]); }
+        Msg::Name(s) => { m.name = s; }
+        Msg::Expert => { m.is_expert = !m.is_expert; m.said = str_from("expert"); }
+        Msg::More => { m.sizes.push(Size { id: 9, name: str_from("Extra extra large") }); m.said = str_from("more"); }
+        Msg::Key(k) => { m.said = format("key {}", [k]); }
+    }
+}
+
+/// Items from a component, which can stand in any menu.
+fn edits(name: &String) -> Ui<Msg> {
+    ui {
+        item("Delete", shortcut = "backspace", on_click = Msg::Delete(name.clone()))
+        separator()
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        menu("File") {
+            item("New", shortcut = "cmd+n", on_click = Msg::New)
+            menu("Recent") { for i in 0..m.recent.len() { item(m.recent[i], on_click = Msg::Open(i)) } }
+            separator()
+            if m.is_expert { item("Format disk", disabled = true) separator() }
+            item("Close", shortcut = "Cmd+Shift+W", disabled = m.files.is_empty(), on_click = Msg::Close)
+        }
+        menu("View") { item("Expert", checked = m.is_expert, shortcut = "cmd+?", on_click = Msg::Expert) }
+        column(gap = 10, on_key = |k: Key| -> Maybe<Msg> { match k.code { KeyCode::Text(s) => Maybe::Yes(Msg::Key(s)), _ => Maybe::No } }) {
+            row(gap = 8) {
+                select(label = "Size", disabled = m.sizes.is_empty()) {
+                    for s in m.sizes key s.id { item(s.name, checked = s.id == m.size, on_click = Msg::Size(s.id)) }
+                    separator()
+                    item("More", on_click = Msg::More)
+                }
+                input(label = "Name", value = m.name, on_input = Msg::Name)
+            }
+            for f in m.files key f {
+                row(gap = 4, label = f) {
+                    menu("File") { edits(&f) }
+                    text(f)
+                    button(label = format("Go {}", [f]), on_click = Msg::New) {}
+                    menu("More") { item("Close all", on_click = Msg::Close) separator() }
+                }
+            }
+            text(m.said)
+        }
+    }
+}
+
+fn held(s: str, shift: bool, command: bool) -> Key { Key { code: KeyCode::Text(str_from(s)), shift: shift, control: false, alt: false, command: command } }
+
+fn main() {
+    let mut sizes: Vec<Size> = Vec::new();
+    for i in 0..3 { sizes.push(Size { id: i, name: str_from(["Small", "Medium", "Quite large"][i]) }); }
+    let mut recent: Vec<String> = Vec::new();
+    recent.push(str_from("a.txt"));
+    recent.push(str_from("b/c.txt"));
+    let m = Model { files: Vec::new(), recent: recent, sizes: sizes, size: 1, name: str_from(""), is_expert: false, said: str_from("") };
+    let mut w = std::ui::test::open(m, update, view);
+    print(w.show());
+    print(w.places());
+    println("value", w.value("Size"));
+
+    w.choose_menu("File/New");
+    w.choose_menu("File/New");
+    println(w.model.said, w.changes());
+    print(w.spoken());
+    w.choose_menu("File/Recent/b/c.txt");
+    println(w.model.said);
+    w.open_menu("1.txt", "Delete");
+    println(w.model.said);
+    w.open_menu("Go 2.txt", "Close all");
+    println(w.model.said);
+
+    // The width is that of the widest item, whichever is chosen.
+    let before = w.place("Size").width;
+    w.choose("Size", "Quite large");
+    println(w.model.said, w.value("Size"), w.place("Size").width == before);
+    w.choose("Size", "More");
+    println(w.model.said, w.place("Size").width - before);
+
+    // A shortcut comes before `on_key`, but not where one types.
+    w.press("", held("n", false, true));
+    println(w.model.said);
+    w.press("Name", held("N", false, true));
+    println(w.model.said);
+    w.press("", held("?", true, true));
+    println(w.model.said);
+    w.press("", held("w", true, true));
+    println(w.model.said);
+    w.press("Go 1.txt", std::ui::key(KeyCode::Backspace));
+    println(w.model.said);
+    w.press("", held("n", true, true));
+    println(w.model.said);
+    print(w.show());
+    print(w.spoken());
+
+    let f = &w.frame;
+    print(std::ui::menu::written(&std::ui::menu::bar(f)));
+    for text in ["é", "€", "😀"] { let (c, n) = std::ui::layout::char_at(text, 0); print(std::ui::menu::sign(c) == text, ""); }
+    println("");
+}

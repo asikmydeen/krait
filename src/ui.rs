@@ -60,6 +60,10 @@ const ELEMENTS: &[Element] = &[
     Element { name: "checkbox", kind: "CHECKBOX", first: None, properties: &["checked", "disabled"], events: &[("on_change", "CHANGE")], has_children: false },
     Element { name: "icon", kind: "ICON", first: Some("name"), properties: &["name"], events: &[], has_children: false },
     Element { name: "image", kind: "IMAGE", first: Some("src"), properties: &["src"], events: &[], has_children: false },
+    Element { name: "select", kind: "SELECT", first: None, properties: &["disabled"], events: &[], has_children: true },
+    Element { name: "menu", kind: "MENU", first: Some("label"), properties: &["label"], events: &[], has_children: true },
+    Element { name: "item", kind: "ITEM", first: Some("text"), properties: &["text", "shortcut", "checked", "disabled"], events: &[("on_click", "CLICK")], has_children: false },
+    Element { name: "separator", kind: "SEPARATOR", first: None, properties: &[], events: &[], has_children: false },
 ];
 const NESTED: &str = "a `ui { }` cannot stand in another one; its elements can, without the `ui { }` around them";
 /// Properties of every element.
@@ -122,6 +126,17 @@ struct Place {
     scope: Scope,
     /// The message type, in a function or closure that gives a `Ui`.
     message: Option<Type>,
+    within: Within,
+}
+
+/// What elements are directly in, as far as that says which can stand there.
+#[derive(Clone, Copy, PartialEq)]
+enum Within {
+    /// The start of a `ui { }`, or of the block of a component: only the running program knows.
+    Any,
+    /// A `menu` or a `select`.
+    Menu,
+    Element,
 }
 
 struct Lower {
@@ -426,7 +441,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
             Item::Struct(s) if s.name != UI => s.fields.iter_mut().for_each(|(_, t)| l.kept(t, s.span)),
             Item::Enum(e) => e.variants.iter_mut().flat_map(|(_, held)| held).for_each(|t| l.kept(t, e.span)),
             Item::Const(c) => {
-                let place = Place { scope: Scope::new(), message: None };
+                let place = Place { scope: Scope::new(), message: None, within: Within::Any };
                 l.expr(&mut c.value, &place);
             }
             _ => {}
@@ -629,6 +644,47 @@ fn named(e: Expr) -> (Option<String>, Expr) {
     }
 }
 
+/// A key and those that are held with it, as `std/ui/menu.kr` has them: `cmd+shift+o`.
+fn shortcut(text: &str) -> Result<i64, String> {
+    // From 1 on they are the numbers of `KeyCode`.
+    const KEYS: [&str; 13] = ["enter", "escape", "tab", "backspace", "delete", "up", "down", "left", "right", "home", "end", "pageup", "pagedown"];
+    let low = text.to_ascii_lowercase();
+    // The last `+` can be the key itself.
+    let (held, key) = match low.strip_suffix("++") {
+        Some(held) => (Some(held), "+"),
+        None => low.rsplit_once('+').filter(|(_, key)| !key.is_empty()).map_or((None, low.as_str()), |(held, key)| (Some(held), key)),
+    };
+    let mut mods = 0;
+    for h in held.into_iter().flat_map(|h| h.split('+')) {
+        let bit = match h {
+            "shift" => 1,
+            "ctrl" => 2,
+            "alt" => 4,
+            "cmd" => 8,
+            _ => return Err(format!("`{}` in the shortcut `{}` is no key that is held; there are `cmd`, `shift`, `alt` and `ctrl`", h, text)),
+        };
+        if mods & bit != 0 {
+            return Err(format!("`{}` is twice in the shortcut `{}`", h, text));
+        }
+        mods |= bit;
+    }
+    let mut signs = key.chars();
+    let number = match (signs.next(), signs.next()) {
+        (Some(c), None) if !c.is_whitespace() && !c.is_control() => {
+            if mods & !1 == 0 {
+                return Err(format!("the shortcut `{}` is what one types; write `cmd+{}`, or another one with `cmd`, `ctrl` or `alt`", text, key));
+            }
+            1000 + i64::from(u32::from(c))
+        }
+        _ => match (KEYS.iter().position(|k| *k == key), key.strip_prefix('f').and_then(|n| n.parse::<i64>().ok())) {
+            (Some(i), _) => i as i64 + 1,
+            (None, Some(n @ 1..=20)) => 100 + n,
+            _ => return Err(format!("the shortcut `{}` has no key; that is a letter, a digit, a sign, `f1` to `f20`, or {}", text, listed(KEYS.iter().copied()))),
+        },
+    };
+    Ok(number * 16 + mods)
+}
+
 /// Whether an `icon` or `image` says what it shows.
 fn is_named(args: &[Expr]) -> bool {
     args.iter().any(|a| matches!(&a.kind, ExprKind::StructLit(n, _, fields) if n == NAMED && fields.len() == 1 && fields[0].0 == "label" && !matches!(&fields[0].1.kind, ExprKind::Str(s) if s.trim().is_empty())))
@@ -729,7 +785,7 @@ impl Lower {
         }
         let scope = parameters(&f.params);
         let message = self.signature_types(&mut f.params, &mut f.ret, f.span);
-        let mut place = Place { scope, message };
+        let mut place = Place { scope, message, within: Within::Any };
         self.body(&mut f.body, &mut place);
     }
 
@@ -746,7 +802,7 @@ impl Lower {
         let mut scope = place.scope.clone();
         scope.extend(parameters(&c.params));
         let message = self.signature_types(&mut c.params, &mut c.ret, c.span);
-        self.body(&mut c.body, &mut Place { scope, message });
+        self.body(&mut c.body, &mut Place { scope, message, within: Within::Any });
     }
 
     /// Statements of Krait. `return` gives the `Ui` of the function, if it has one.
@@ -976,7 +1032,7 @@ impl Lower {
         }
         let Some(message) = place.message.clone() else { return nothing(span) };
         let mut stmts = Vec::new();
-        self.render(e, var("__slot", span), place, &mut stmts);
+        self.render(e, var("__slot", span), &Place { within: Within::Any, ..place.clone() }, &mut stmts);
         let params = vec![("__ui".to_string(), frame(&message)), ("__slot".to_string(), Type::I64)];
         at(ExprKind::Closure(ClosureExpr { params, ret: Type::Unit, body: block(stmts, span), span, lends: true }), span)
     }
@@ -1101,6 +1157,13 @@ impl Lower {
 
     #[allow(clippy::too_many_arguments)]
     fn element(&mut self, el: &'static Element, args: Vec<Expr>, span: Span, parent: i64, site: &mut Site, out: &mut Vec<Stmt>, place: &Place) {
+        let is_entry = matches!(el.name, "menu" | "item" | "separator");
+        if place.within == Within::Menu && !is_entry {
+            self.error(span, format!("`{}` cannot stand in a menu, which the system shows; there are `item`, `menu` and `separator`, also in an `if`, `match` or `for`", el.name));
+        } else if place.within == Within::Element && is_entry && el.name != "menu" {
+            self.error(span, format!("`{}` can only stand in a `menu` or a `select`", el.name));
+        }
+        let within = &Place { within: if matches!(el.name, "menu" | "select") { Within::Menu } else { Within::Element }, ..place.clone() };
         let own = site.nodes;
         site.nodes += 1;
         site.make.push(run(ask("node", vec![plus("__n", own, span), above(parent, span), var(&format!("std::ui::{}", el.kind), span)], span)));
@@ -1121,7 +1184,18 @@ impl Lower {
                 self.error(here, format!("`{}` takes {} argument(s) without a name; its properties are written `name = value`", el.name, usize::from(el.first.is_some())));
                 continue;
             };
-            if property == KEY {
+            if is_entry && !el.properties.contains(&property.as_str()) && !el.events.iter().any(|(p, _)| *p == property) {
+                let has = el.properties.iter().copied().chain(el.events.iter().map(|(p, _)| *p));
+                self.error(here, format!("`{}` has no property `{}`; the system shows it, and it has {}", el.name, property, listed(has)));
+            } else if property == "shortcut" && is_entry {
+                match &value.kind {
+                    ExprKind::Str(text) => match shortcut(text) {
+                        Ok(key) => site.make.push(run(ask("set_shortcut", vec![plus("__n", own, here), int(key, here)], here))),
+                        Err(msg) => self.error(here, msg),
+                    },
+                    _ => self.error(here, "`shortcut` takes a text in the program, such as `\"cmd+shift+o\"`".to_string()),
+                }
+            } else if property == KEY {
                 let reply = self.reply(value, place);
                 let asked = ask("asks_key", vec![plus("__n", own, here)], here);
                 let then_block = block(vec![run(ask("replies", vec![reply], here))], here);
@@ -1191,7 +1265,7 @@ impl Lower {
             self.error(span, format!("`{}` needs its {}; write `{}(...)`", el.name, first, el.name));
         }
         let needs_name = match el.name {
-            "input" | "textarea" | "checkbox" | "dialog" => !is_named,
+            "input" | "textarea" | "checkbox" | "select" | "dialog" => !is_named,
             "button" => !is_named && !inside.as_ref().is_some_and(has_text),
             _ => false,
         };
@@ -1214,7 +1288,7 @@ impl Lower {
             match (nodes.next(), nodes.next()) {
                 (Some(Some(r)), None) => {
                     let slot = self.hole("list", own as i64, site, span);
-                    let stmt = self.rows(r, slot, Some(plus("__n", own, span)), span, place);
+                    let stmt = self.rows(r, slot, Some(plus("__n", own, span)), span, within);
                     out.push(stmt);
                 }
                 _ => self.error(span, "`list` takes one `for` with its rows, and nothing else; put other elements above or below it".to_string()),
@@ -1222,7 +1296,7 @@ impl Lower {
             return;
         }
         match inside {
-            Some(b) if el.has_children => self.children(b.stmts, own, site, out, place),
+            Some(b) if el.has_children => self.children(b.stmts, own, site, out, within),
             Some(b) => self.error(b.span, format!("`{}` takes no block; nothing can be in it", el.name)),
             None => {}
         }

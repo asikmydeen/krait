@@ -1,0 +1,8 @@
+// A component puts a text into a menu, which has only items.
+mod std;
+use std::ui::Ui;
+
+fn note() -> Ui<i64> { ui { text("a") } }
+fn view(m: &i64) -> Ui<i64> { ui { menu("File") { item("New", on_click = 1) note() } } }
+fn update(m: &mut i64, n: i64) { m = n; }
+fn main() { let w = std::ui::test::open(0, update, view); println(w.show()); }

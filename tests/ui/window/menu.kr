@@ -1,0 +1,59 @@
+// Menus and a dropdown on the screen: tests/run.sh plays `menu.txt`. No menu is shown there; what
+// would be in it is a line for each item.
+mod std;
+use std::result::Maybe;
+use std::ui::{Key, KeyCode, Ui};
+use std::vec::Vec;
+
+struct Model { files: Vec<String>, sizes: Vec<String>, size: i64, name: String }
+enum Msg { New, Close, Size(i64), Name(String), Delete(i64), Key(String), Shift }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::New => { println("new"); m.files.push(format("{}.txt", [int_to_str(m.files.len() + 1)])); }
+        Msg::Close => { println("close", m.files.pop()); }
+        Msg::Size(i) => { println("size", m.sizes[i]); m.size = i; }
+        Msg::Name(s) => { println("name", s); m.name = s; }
+        Msg::Delete(i) => { println("delete", m.files.remove(i)); }
+        Msg::Key(k) => println("key", k),
+        Msg::Shift => println("shifted"),
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        menu("File") {
+            item("New", shortcut = "cmd+n", on_click = Msg::New)
+            menu("Close") { for i in 0..m.files.len() { item(m.files[i], on_click = Msg::Delete(i)) } }
+            separator()
+            item("Close last", shortcut = "cmd+shift+w", disabled = m.files.is_empty(), on_click = Msg::Close)
+        }
+        menu("Edit") { item("Find", shortcut = "f3", on_click = Msg::Shift) }
+        menu("Help") { item("Copy the version", shortcut = "cmd+c", on_click = Msg::Shift) }
+        menu("Go") { item("Up", shortcut = "alt+up", on_click = Msg::Shift) }
+        column(height = "100%", padding = 20, gap = 20, on_key = |k: Key| -> Maybe<Msg> { match k.code { KeyCode::Text(s) => Maybe::Yes(Msg::Key(s)), _ => Maybe::No } }) {
+            row(gap = 20) {
+                select(label = "Size", height = 40) {
+                    for i in 0..m.sizes.len() { item(m.sizes[i], checked = i == m.size, disabled = i == 0, on_click = Msg::Size(i)) }
+                }
+                select(label = "Styled", height = 40, background = "#7c3aed", color = "white", border_radius = 20, padding = "0 16px", font_size = 20) { item("violet", checked = true) }
+                select(label = "Never", height = 40, disabled = true) { item("never", checked = true) }
+            }
+            input(label = "Name", value = m.name, on_input = Msg::Name, height = 40, width = 300)
+            for i in 0..m.files.len() {
+                row(label = m.files[i], height = 40, width = 300, background = rgb(0xe2e8f0)) {
+                    text(m.files[i])
+                    menu("File") { item("Delete", on_click = Msg::Delete(i)) separator() }
+                    menu("More") { item("New", on_click = Msg::New) }
+                }
+            }
+        }
+    }
+}
+
+fn main() {
+    let mut sizes: Vec<String> = Vec::new();
+    for s in ["Tiny", "Medium", "Very very large"] { sizes.push(str_from(s)); }
+    std::ui::run("Test", Model { files: Vec::new(), sizes: sizes, size: 1, name: str_from("") }, update, view);
+    println("closed");
+}

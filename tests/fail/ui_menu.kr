@@ -1,0 +1,40 @@
+// What cannot be in a menu, where its parts cannot stand, and shortcuts that are none.
+mod std;
+use std::ui::Ui;
+
+enum Msg { A, B(String) }
+
+fn view(on: bool, key: str) -> Ui<Msg> {
+    ui {
+        menu()
+        menu("File") {
+            text("a")
+            if on { button(on_click = Msg::A) { text("b") } }
+            item("a", class = "p-4")
+            item("a", hidden = on)
+            item("a", width = 3)
+            item("a", shortcut = key)
+            item("a", shortcut = "a")
+            item("a", shortcut = "shift+a")
+            item("a", shortcut = "command+a")
+            item("a", shortcut = "cmd+cmd+a")
+            item("a", shortcut = "cmd+space")
+            item("a", shortcut = "f21")
+            item("a", shortcut = "cmd+")
+            item("a") { item("b") }
+            item(on_click = Msg::A)
+            separator("a")
+            select(label = "b") { }
+        }
+        column {
+            item("a")
+            for i in 0..3 { separator() }
+            menu("b", padding = 3) { item("c", on_click = Msg::A) }
+        }
+        select { item("a") }
+        select(label = "Size") { column { } }
+        select(label = "Size", on_change = Msg::B) { }
+    }
+}
+
+fn main() {}

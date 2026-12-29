@@ -1089,6 +1089,13 @@ if [ "$(uname)" = Darwin ]; then
         echo "FAIL (dialog in a window)"
         fail=$((fail + 1))
     fi
+    # The menu bar, context menus, dropdowns and shortcuts. No menu is shown, only what would be in it.
+    total=$((total + 1))
+    if ! "$BIN" build tests/ui/window/menu.kr -o "$TMP/window" >/dev/null 2>&1 ||
+        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/menu#" tests/ui/window/menu.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/menu_expected.txt; then
+        echo "FAIL (menus of a window)"
+        fail=$((fail + 1))
+    fi
     total=$((total + 1))
     if ! "$BIN" build tests/ui/window/tasks.kr -o "$TMP/window" >/dev/null 2>&1 ||
         ! KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/tasks.txt)" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/tasks_expected.txt; then

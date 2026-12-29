@@ -572,7 +572,7 @@ open one in a [test](STDLIB.md#stdui).
 
 - `ui { }` is the result of a function or closure that returns a `std::ui::Ui<M>`, where `M` is the type of its messages.
   In the header of an `if`, `while`, `for` or `match`, `ui` is a variable.
-- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon` and `image`. A function of the program with such a name
+- Elements are `column`, `row`, `grid`, `stack`, `scroll`, `list`, `dialog`, `text`, `button`, `input`, `textarea`, `checkbox`, `icon`, `image`, `select`, `menu`, `item` and `separator`. A function of the program with such a name
   comes first. Properties are `name = value`, behind what has no name. There is no `;` between elements.
 - A function that returns a `Ui<M>` is a component. It can stand between elements and take a block, which goes to its last
   parameter of the type `Ui<M>`. Its arguments can have names, and one of the type `Maybe<T>` can be left out.
@@ -588,6 +588,9 @@ open one in a [test](STDLIB.md#stdui).
 - A `Ui` cannot be in a variable, a field or a `Vec`. A function that gives one cannot be `async` or `extern`, or have `ensures`.
 - `on_key` takes a function `fn(Key) -> Maybe<Msg>`. A key goes to the innermost element around the one with the focus
   for which that gives a message.
+- In a `menu` and a `select` are only `item`, `menu` and `separator`, also from `if`, `match`, `for` and components, and `item` and `separator` are
+  nowhere else. Where a component hides that from the compiler, the running program stops. They have no box and take no room. An
+  `item` whose `shortcut` is pressed is chosen, and the key does not go to `on_key`.
 - What a block or a handler uses stays where it is: the code around it can still use it.
 - How often such a function runs is not specified, so it and all it calls must do nothing but compute: no printing, files,
   clock, random numbers, threads, tasks or code of other languages. A function that is handed on as a value counts as
@@ -623,7 +626,7 @@ fn card<M>(title: str, look: std::ui::Style, inside: Ui<M>) -> Ui<M> {
   and then the order in the files, not that in the text.
 - `:hover` and other states, the width of the window and whether it is dark choose another look without a run of the function.
 - Texts inherit the color, the font and what belongs to it from the elements around them.
-- `button`, `input` and `checkbox` have a look of their own as long as they have neither `class` nor `style`.
+- `button`, `input`, `checkbox` and `select` have a look of their own as long as they have neither `class` nor `style`.
 - `absolute` goes by the edges of the element around it, whether that is `relative` or not. `display: flex` does not make a `column` a row;
   `flex-direction` does.
 

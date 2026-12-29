@@ -1,0 +1,8 @@
+// A component puts an item where no menu is.
+mod std;
+use std::ui::Ui;
+
+fn new() -> Ui<i64> { ui { item("New", on_click = 1) } }
+fn view(m: &i64) -> Ui<i64> { ui { column { new() } } }
+fn update(m: &mut i64, n: i64) { m = n; }
+fn main() { let w = std::ui::test::open(0, update, view); println(w.show()); }

@@ -13,12 +13,13 @@ struct Item {
     /// As in `std::ui`. `COLUMN` is a group, whatever its layout, and an icon is an `IMAGE`.
     kind: i64,
     name: String,
-    /// What is in an input.
+    /// What is in an input, and what a `select` shows.
     value: String,
     placeholder: String,
     is_checked: bool,
     is_disabled: bool,
     has_focus: bool,
+    has_menu: bool,
 }
 
 fn items<M>(f: &Frame<M>) -> Vec<Item> {
@@ -40,15 +41,15 @@ fn find<M>(f: &Frame<M>, n: i64, around: i64, out: &mut Vec<Item>) {
         inner = out.len();
         out.push(Item {
             node: n, id: f.id_of(n), around: around, kind: if is_control || kind == std::ui::ROLL || kind == std::ui::TEXT { kind } else if scrolls { std::ui::SCROLL } else if kind == std::ui::ICON || kind == std::ui::IMAGE { std::ui::IMAGE } else { std::ui::COLUMN }, name: name,
-            value: if std::ui::is_typed_in(kind) { f.text[n].clone() } else { str_from("") }, placeholder: f.placeholder[n].clone(),
-            is_checked: f.is_checked[n], is_disabled: f.is_disabled[n], has_focus: f.focused == n,
+            value: if std::ui::is_typed_in(kind) || kind == std::ui::SELECT { f.text[n].clone() } else { str_from("") }, placeholder: f.placeholder[n].clone(),
+            is_checked: f.is_checked[n], is_disabled: f.is_disabled[n], has_focus: f.focused == n, has_menu: f.has_menus && std::ui::menu::context(f, n).len() > 0,
         });
     }
     // What is in a button is its name.
     if is_control { return; }
     let all = f.inside(n);
     for i in 0..all.len() {
-        // A text next to a checkbox or an input that has it as its name would be read twice.
+        // A text next to a checkbox, a `select` or an input that has it as its name would be read twice.
         if f.kind[all[i]] == std::ui::TEXT && is_said(f, &all, f.text[all[i]]) { continue; }
         if f.kind[all[i]] != std::ui::DIALOG { find(f, all[i], inner, out); }
     }
@@ -57,7 +58,7 @@ fn find<M>(f: &Frame<M>, n: i64, around: i64, out: &mut Vec<Item>) {
 fn is_said<M>(f: &Frame<M>, all: &Vec<i64>, name: str) -> bool {
     for i in 0..all.len() {
         let kind = f.kind[all[i]];
-        if (kind == std::ui::CHECKBOX || std::ui::is_typed_in(kind)) && f.label[all[i]] == name && f.is_shown(all[i]) { return true; }
+        if (kind == std::ui::CHECKBOX || kind == std::ui::SELECT || std::ui::is_typed_in(kind)) && f.label[all[i]] == name && f.is_shown(all[i]) { return true; }
     }
     false
 }
@@ -78,9 +79,11 @@ fn written(all: &Vec<Item>) -> String {
             str_push(out, format(" value={}", [std::json::quote(all[i].value)]));
             if all[i].placeholder != "" { str_push(out, format(" placeholder={}", [std::json::quote(all[i].placeholder)])); }
         }
+        if kind == std::ui::SELECT { str_push(out, format(" value={}", [std::json::quote(all[i].value)])); }
         if all[i].is_checked { str_push(out, " checked"); }
         if all[i].is_disabled { str_push(out, " disabled"); }
         if all[i].has_focus { str_push(out, " focused"); }
+        if all[i].has_menu { str_push(out, " menu"); }
         str_push(out, "\n");
     }
     out

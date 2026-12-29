@@ -54,6 +54,7 @@ const STD: &[(&str, &str)] = &[
     ("ui/space", include_str!("../std/ui/space.kr")),
     ("ui/layout", include_str!("../std/ui/layout.kr")),
     ("ui/matrix", include_str!("../std/ui/matrix.kr")),
+    ("ui/menu", include_str!("../std/ui/menu.kr")),
     ("ui/motion", include_str!("../std/ui/motion.kr")),
     ("ui/style", include_str!("../std/ui/style.kr")),
     ("ui/pictures", include_str!("../std/ui/pictures.kr")),

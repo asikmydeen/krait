@@ -106,6 +106,12 @@ static void krait_win_ask(int64_t number, int64_t kind, krait_str title, krait_s
     int64_t lengths[4] = { title.len, text.len, yes.len, no.len };
     kw_ask(number, kind, parts, lengths);
 }
+extern void kw_entry(int64_t node, int64_t id, int64_t around, int64_t kind, int64_t state, int64_t key, int64_t held, const char* p, int64_t n), kw_bar(void);
+extern void kw_pop(int64_t checked, int64_t x, int64_t y, int64_t w, int64_t size, bool is_select), kw_line_to(int64_t x0, int64_t y0, int64_t x1, int64_t y1, int64_t width, int64_t color);
+static void krait_win_entry(int64_t node, int64_t id, int64_t around, int64_t kind, int64_t state, int64_t key, int64_t held, krait_str title) { kw_entry(node, id, around, kind, state, key, held, title.ptr, title.len); }
+static void krait_win_bar(void) { kw_bar(); }
+static void krait_win_pop(int64_t checked, int64_t x, int64_t y, int64_t w, int64_t size, bool is_select) { kw_pop(checked, x, y, w, size, is_select); }
+static void krait_win_line(int64_t x0, int64_t y0, int64_t x1, int64_t y1, int64_t width, int64_t color) { kw_line_to(x0, y0, x1, y1, width, color); }
 static int64_t krait_win_now(void) { return kw_now_is(); }
 static void krait_win_tick(bool on) { kw_tick(on); }
 static void krait_win_radial(int64_t x, int64_t y, int64_t wide, int64_t high) { kw_radial(x, y, wide, high); }

@@ -510,8 +510,12 @@ text "saved 1 times"
 | `checkbox` | | `checked`, `disabled`, `on_change`; needs a `label` |
 | `icon` | its name | as large as the letters around it, and in their color, [see below](#icons-and-images) |
 | `image` | a path or a `&Picture` | needs a `label`, which is `""` for one that only decorates |
+| `select` | | `disabled`; needs a `label`. A dropdown with `item`s in it, which shows the text of the one that is `checked` |
+| `menu` | the title | `item`, `separator` and more `menu`s in it; see below |
+| `item` | the text | `checked`, `disabled`, `shortcut`, `on_click` |
+| `separator` | | a line between items |
 
-All have [`class`, `style` and the properties of CSS](SPEC.md#classes-and-properties-of-css), such as `width` and `background`. All have `label`, which is what a screen reader says and what tests find them by, and `hidden`. All but `text` are also
+All that are in the window have [`class`, `style` and the properties of CSS](SPEC.md#classes-and-properties-of-css), such as `width` and `background`. All have `label`, which is what a screen reader says and what tests find them by, and `hidden`. All but `text` are also
 useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` for keys that it does not take. A `Key` has a
 `code` and the flags `shift`, `control`, `alt` and `command`. The `KeyCode` is `Text(String)`, `Enter`, `Escape`, `Tab`,
 `Backspace`, `Delete`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown` or `Function(n)`.
@@ -519,6 +523,47 @@ useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` fo
 
 Every element with `overflow: auto`, or `overflow-x` or `overflow-y`, can be scrolled too. As in a browser, what is in it
 gets smaller first, unless it has `flex_shrink = 0.0`.
+
+A `menu` that is one of the outermost elements is in the menu bar of the program. One called File is the first, what is in an Edit, Window or Help
+comes to that of the system, and the others are between Edit and Window. A `menu` in any other element is its context menu: it opens with the right button, or
+with Control and a click, on that element or on something in it. The system shows all menus and dropdowns.
+
+```krait
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { files: Vec<String>, sizes: Vec<String>, size: i64 }
+enum Msg { New, Close, Delete(i64), Size(i64) }
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        menu("File") {
+            item("New", shortcut = "cmd+n", on_click = Msg::New)
+            separator()
+            item("Close", shortcut = "cmd+shift+w", disabled = m.files.is_empty(), on_click = Msg::Close)
+        }
+        select(label = "Size") {
+            for i in 0..m.sizes.len() { item(m.sizes[i], checked = i == m.size, on_click = Msg::Size(i)) }
+        }
+        for i in 0..m.files.len() {
+            row {
+                text(m.files[i])
+                menu("File") { item("Delete", on_click = Msg::Delete(i)) }
+            }
+        }
+    }
+}
+
+fn main() {}
+```
+
+A `shortcut` is a text in the program: a letter, a digit or a sign with `cmd`, `ctrl` or `alt`, or one of `enter`, `escape`, `tab`, `backspace`, `delete`, `up`,
+`down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown` and `f1` to `f20`, also with `shift`. It works while the menu is closed: one in the menu bar always, and one in
+a context menu while something in that element has the focus. While one types, a text keeps the keys that it needs itself, such as `cmd+c`,
+`cmd+z`, `backspace` and the arrows.
+
+A `select` is as wide as its widest item, so it does not jump. It opens with a click, Space, Enter, Up or Down.
 
 In an `input` and a `textarea` the keys, the Edit menu, the mouse and input methods work as the system does it. What was typed can be undone, also after
 another one had the focus, until the program itself changes the text.
@@ -674,9 +719,11 @@ model, give it to the task, and compare it with that in the message.
 | `open(model, update, view) -> Window` | a window for this model |
 | `open_with(model, inbox, update, view) -> Window`, `w.wait()` | the same for an `update` with an `Inbox`; waits until a task has sent a message, and gives it to `update`. If no task can send one, that is an error (`E_RUNTIME_DEADLOCK`) |
 | `w.click(name)`, `w.click_nth(name, i)` | clicks the button or checkbox with this name, or that at place `i` of several |
+| `w.choose(name, item)` | chooses an item of the `select` with this name |
+| `w.choose_menu(path)`, `w.open_menu(name, path)` | chooses an item in the menu bar, such as `"File/Recent/a.txt"`, or in the context menu of the element or text with this name |
 | `w.type_into(name, text)`, `w.submit(name)` | puts a text into an input; presses Enter in it |
-| `w.press(name, key)` | presses a key while this element has the focus, or none for `""`; only `on_key` gets it |
-| `w.has_text(text) -> bool`, `w.value(name) -> String` | whether a `text` is exactly this; what is in an input |
+| `w.press(name, key)` | presses a key while this element has the focus, or none for `""`; an item with this `shortcut` gets it, or else `on_key` |
+| `w.has_text(text) -> bool`, `w.value(name) -> String` | whether a `text` is exactly this; what is in an input, or what a `select` shows |
 | `w.show() -> String` | a line for each element, with what it is and its properties |
 | `w.spoken() -> String` | what a screen reader finds: a line for each element that says something, with its name and state |
 | `w.places() -> String` | a line for each element that is not hidden, with its `x y width height` in the window, in pixels |

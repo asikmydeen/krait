@@ -1,0 +1,83 @@
+menu "File"
+  item "New" shortcut=cmd+n
+  menu "Recent"
+    item "a.txt"
+    item "b/c.txt"
+  separator
+  item "Close" shortcut=cmd+shift+w disabled
+menu "View"
+  item "Expert" shortcut=cmd+?
+column gap=10
+  row gap=8
+    select label="Size" value="Medium"
+      item "Small"
+      item "Medium" checked
+      item "Quite large"
+      separator
+      item "More"
+    input label="Name" value=""
+  text ""
+column 0 0 800 44
+  row 0 0 800 34
+    select "Size" 0 0 128 34
+    input "Name" 136 0 178 34
+  text 0 44 800 0
+value Medium
+new 11
+select "Size" value="Medium"
+input "Name" value=""
+group "1.txt" menu
+  text "1.txt"
+  button "Go 1.txt"
+group "2.txt" menu
+  text "2.txt"
+  button "Go 2.txt"
+text "new"
+open b/c.txt
+delete 1.txt
+close 2.txt
+size 2 Quite large true
+more 48.000000
+new
+new
+expert
+close 2.txt
+delete 1.txt
+key n
+menu "File"
+  item "New" shortcut=cmd+n
+  menu "Recent"
+    item "a.txt"
+    item "b/c.txt"
+  separator
+  item "Format disk" disabled
+  separator
+  item "Close" shortcut=cmd+shift+w disabled
+menu "View"
+  item "Expert" shortcut=cmd+? checked
+column gap=10
+  row gap=8
+    select label="Size" value="Quite large"
+      item "Small"
+      item "Medium"
+      item "Quite large" checked
+      item "Extra extra large"
+      separator
+      item "More"
+    input label="Name" value=""
+  text "key n"
+select "Size" value="Quite large"
+input "Name" value=""
+text "key n"
+menu "File"
+  item "New" shortcut=cmd+n
+  menu "Recent"
+    item "a.txt"
+    item "b/c.txt"
+  separator
+  item "Format disk" disabled
+  separator
+  item "Close" shortcut=cmd+shift+w disabled
+menu "View"
+  item "Expert" shortcut=cmd+? checked
+true true true 
