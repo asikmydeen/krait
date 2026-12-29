@@ -12,7 +12,7 @@
 SIZES = "0 px 0.5 1 2 3 4 6 8 12".split()
 HUES = "slate gray zinc red orange amber yellow lime green emerald teal cyan sky blue indigo violet purple fuchsia pink rose".split()
 STATES = "hover focus focus-visible focus-within active disabled checked dark md lg max-md sm motion-reduce dark:hover md:hover md:max-lg min-[500px] max-[600px] not-hover dark:md enabled placeholder-shown".split()
-IN_STATES = "p-2 p-8 m-1 gap-4 w-16 w-full hidden flex-row flex-col grid-cols-3 text-xl text-red-500 bg-blue-700 bg-slate-900 underline font-bold border-2 rounded-xl shadow-lg ring-2 opacity-50 items-center justify-between leading-8 tracking-wide outline-2 border-green-600".split()
+IN_STATES = "p-2 p-8 m-1 gap-4 w-16 w-full hidden flex-row flex-col grid-cols-3 text-xl text-red-500 bg-blue-700 bg-slate-900 underline font-bold border-2 rounded-xl shadow-lg ring-2 opacity-50 items-center justify-between leading-8 tracking-wide outline-2 border-green-600 scale-105 -translate-y-1 rotate-6 blur-sm grayscale transition duration-300 animate-none animate-pulse".split()
 
 
 def with_all(name, values):
@@ -56,6 +56,25 @@ def classes():
     out += "invisible visible outline outline-2 outline-hidden outline-none outline-offset-2 outline-red-500 select-none".split()
     out += with_all("cursor", "pointer default text not-allowed move wait grab")
     out += "bg-linear-to-r bg-linear-to-b bg-linear-to-tr bg-linear-45 from-red-500 via-green-500 to-blue-500 from-10% to-90% bg-none".split()
+    out += "bg-radial bg-radial-[at_50%_75%] bg-radial-[circle_at_25%_25%]".split()
+    for name in ("translate", "translate-x", "translate-y"):
+        out += with_all(name, "0 px 2 4 1/2 full") + ["-%s-%s" % (name, s) for s in ("1", "4", "1/2", "full")]
+    out += "translate-z-4 -translate-z-px translate-3d translate-none translate-x-[13px] translate-y-[10%]".split()
+    out += with_all("rotate", "0 1 3 6 12 45 90 180 none [17deg] [0.2turn]") + "-rotate-6 -rotate-90 rotate-x-45 -rotate-x-30 rotate-y-60 rotate-y-180 rotate-z-12".split()
+    out += with_all("scale", "0 50 95 105 150 none 3d [1.7] [1.2_0.8]") + "scale-x-50 -scale-x-100 scale-y-75 scale-y-125 scale-z-50".split()
+    out += "skew-x-12 -skew-y-6 skew-3 skew-x-[7deg] transform transform-gpu transform-cpu transform-none transform-3d transform-flat transform-[rotate(10deg)_skewX(5deg)] transform-[skew(10deg,20deg)_translateX(5px)]".split()
+    out += with_all("origin", "center top top-right right bottom-right bottom bottom-left left top-left [33%_75%] [5px_1rem]")
+    out += with_all("perspective", "dramatic near normal midrange distant none [750px]") + with_all("perspective-origin", "center top bottom-right left [30%_40px]")
+    out += "backface-hidden backface-visible".split()
+    for before in ("", "backdrop-"):
+        out += with_all(before + "blur", "none xs sm md lg xl 2xl 3xl [2px]") + with_all(before + "brightness", "0 50 100 125") + with_all(before + "contrast", "0 50 150")
+        out += with_all(before + "hue-rotate", "15 90 180") + ["-%shue-rotate-60" % before] + with_all(before + "saturate", "0 50 150")
+        out += [before + c for c in "blur grayscale grayscale-0 grayscale-50 invert invert-0 invert-20 sepia sepia-0 sepia-50".split()]
+    out += with_all("drop-shadow", "xs sm md lg xl 2xl none red-500 blue-500/50 [0_2px_3px_red]") + "drop-shadow filter filter-none filter-[blur(2px)_invert(20%)] backdrop-filter backdrop-filter-none".split() + with_all("backdrop-opacity", "20 50 95")
+    out += "transition transition-all transition-colors transition-opacity transition-shadow transition-transform transition-none transition-[width,height] transition-[left] transition-discrete".split()
+    out += with_all("duration", "0 75 150 300 700 1000 initial [2.5s]") + with_all("delay", "0 75 150 1000 [2s]")
+    out += with_all("ease", "linear in out in-out initial [steps(4,start)] [cubic-bezier(0.95,0.05,0.795,0.035)] [linear(0,0.25_30%,1)]")
+    out += with_all("animate", "spin ping pulse bounce none [spin_3s_ease-in_2_reverse_both]") + "pointer-events-none pointer-events-auto will-change-transform".split()
     out += ["%s:%s" % (s, c) for s in STATES for c in IN_STATES]
     out += "!p-2 p-2! !hidden bg-red-500! dark:text-slate-300 size-4".split()
     return list(dict.fromkeys(out))

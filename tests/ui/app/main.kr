@@ -51,6 +51,34 @@ fn show(w: &std::ui::test::Window<Model, Msg>) {
     println("");
 }
 
+/// Looks that move: from both files, and from a class and a property that say parts of one thing.
+fn moving(m: &i64) -> Ui<i64> {
+    ui {
+        button(label = "lift", class = "lift rounded", on_click = 1) { text("up") }
+        text("glass", class = "glass bg-black/10 hover:blur-sm")
+        text("ping", class = "animate-ping duration-300", style = style("transition-opacity"), transition_delay = "0.1s")
+        text("near", class = "appears")
+        text("far", class = "appears far", scale = 0.5)
+    }
+}
+
+fn set(m: &mut i64, n: i64) { m = n; }
+
+fn show_moving() {
+    let mut w = std::ui::test::open(0, set, moving);
+    print(w.looks());
+    w.hover("lift");
+    println(w.look("lift"));
+    // What the keyframes make of the last three, halfway to their second step.
+    let f = &w.frame;
+    for l in f.looks {
+        if l.animations.len() > 0 {
+            let (now, color) = std::ui::motion::at_frame(&l, 255, &f.table, &l.animations[0], 0.25, 0, 0);
+            println(std::ui::style::color_text(color), std::ui::style::describe(&std::ui::style::font(), &now, 255));
+        }
+    }
+}
+
 fn main() {
     let mut w = std::ui::test::open(Model { tasks: Vec::new(), draft: str_from("") }, update, view);
     show(&w);
@@ -67,4 +95,5 @@ fn main() {
     w.set_system(true, false);
     println(w.look("Add"));
     print(w.looks());
+    show_moving();
 }

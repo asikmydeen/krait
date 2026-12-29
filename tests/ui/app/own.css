@@ -11,4 +11,13 @@
 }
 .list > .item { color: red }
 .before::before { content: "x" }
-.spins { animation: spin 1s }
+.spins { animation: spun 1s }
+
+.lift { transition: translate 200ms ease-out, box-shadow 200ms }
+.lift:hover { translate: 0 -2px; box-shadow: 0 2px 4px red }
+.glass { backdrop-filter: blur(12px) saturate(1.5); -krait-refraction: 1rem }
+@keyframes appear { from { opacity: 0; translate: 0 var(--from, 10px) } 50% { opacity: 1; color: red } }
+.appears { animation: appear 400ms ease-out both }
+.far { --from: 40px }
+@keyframes wider { to { width: 100% } }
+.grows { animation: wider 1s }

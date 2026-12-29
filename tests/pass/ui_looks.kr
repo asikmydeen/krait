@@ -1,0 +1,177 @@
+// Transforms, filters, transitions and animations as values: what properties come to, the matrices of moves,
+// and what is between two looks. `tests/ui/app` has the same from a CSS file.
+mod std;
+use std::result::Maybe;
+use std::ui::Ui;
+use std::ui::motion::Part;
+use std::ui::style::{Animation, Ease, Keyframes, Look, Step};
+use std::vec::Vec;
+
+struct Model { angle: f64, size: f64, near: i64, edge: i64 }
+
+fn update(m: &mut Model, msg: i64) { m.near = msg; }
+
+fn view(m: &Model) -> Ui<i64> {
+    ui {
+        text("moved", translate = "10px 50% 3px", rotate = "-0.25turn", scale = "150% 0.5", transform = "translateX(calc(100% - 4px)) skew(10deg, 20deg) perspective(500px)")
+        text("axis", rotate = "0 -1 0 30deg", transform = "rotate3d(1, 0, 0, 1rad) scaleZ(2)", transform_origin = "right 5px", perspective_origin = "top")
+        text("flat", translate = "none", transform = "none", filter = "none", transform_origin = "center")
+        text("depth", transform_style = "preserve-3d", backface_visibility = "hidden", pointer_events = "none")
+        text("drawn", filter = "blur(4px) brightness(120%) hue-rotate(90deg) drop-shadow(0 1px 2px red)", backdrop_filter = "blur(1rem) saturate(1.8) invert()", refraction = "24px")
+        text("glow", background_image = "radial-gradient(circle closest-side at 25% top, red, blue 50%)")
+        text("ring", background_image = "radial-gradient(20px 30% at left, red, transparent)")
+        text("fades", transition = "opacity 0.2s ease-in, transform 1s steps(3, jump-none) 100ms, nothing 5s")
+        text("all", transition_duration = "150ms, 1s", transition_timing_function = "linear(0, 0.2, 1 80%, 1)")
+        text("same", transition_property = "width, border-color, --x, height", transition_duration = "1s, 2s, 3s")
+        text("computed", rotate = m.angle, scale = m.size, perspective = m.near, refraction = m.edge)
+        text("numbers", rotate = 45, scale = 1.5, perspective = 300)
+    }
+}
+
+/// With six digits at most, and no `-0`.
+fn number(x: f64) -> String { std::ui::test::short(if abs(x) < 0.0000005 { 0.0 } else { x }) }
+
+fn row(name: str, m: &[f64; 16]) {
+    let mut out: Vec<String> = Vec::new();
+    for i in 0..16 { out.push(number(m[i])); }
+    println(name, out.join(" "));
+}
+
+fn spot(p: Maybe<(f64, f64)>) -> String {
+    match p {
+        Maybe::Yes(at) => {
+            let (x, y) = at;
+            format("{} {}", [number(x), number(y)])
+        }
+        Maybe::No => str_from("nowhere"),
+    }
+}
+
+fn matrices() {
+    let box = 100 * 64;
+    let mut l = std::ui::style::look(255);
+    row("same", &std::ui::matrix::of(&l, box, box));
+    // A quarter around the middle: the upper left corner is the upper right one.
+    l.apply(&numbers([111, 1, 0, 0, 114, 7, 90000000, 0]), 255, 0, 0);
+    let quarter = std::ui::matrix::of(&l, box, box);
+    row("quarter", &quarter);
+    let (x, y, z) = std::ui::matrix::point(&quarter, 0.0, 0.0);
+    println("corner", number(x), number(y), number(z));
+    println("back", spot(std::ui::matrix::back(&quarter, 100.0, 0.0)));
+    println("only moved", std::ui::matrix::is_only_moved(&quarter), std::ui::matrix::is_only_moved(&std::ui::matrix::moved(&std::ui::matrix::same(), 3.0, 4.0)));
+
+    // Seen from 200 pixels away, and turned like a door.
+    let mut around = std::ui::style::look(255);
+    around.apply(&numbers([119, 1, 200 * 64, 0]), 255, 0, 0);
+    let depth = std::ui::matrix::depth_of(&around, box, box);
+    row("depth", &depth);
+    for angle in [30, 90, 150, 180] {
+        let mut door = std::ui::style::look(255);
+        door.apply(&numbers([111, 1, 0, 0, 114, 6, angle * 1000000, 0]), 255, 0, 0);
+        let m = std::ui::matrix::times(&depth, &std::ui::matrix::of(&door, box, box));
+        let (x, y, z) = std::ui::matrix::point(&m, 100.0, 0.0);
+        println("door", angle, number(x), number(y), number(z), std::ui::matrix::shows_back(&m), spot(std::ui::matrix::back(&m, x, y)), spot(std::ui::matrix::back(&m, 50.0, 50.0)));
+    }
+    let mut mirror = std::ui::style::look(255);
+    mirror.apply(&numbers([112, 1, 0, 0, 114, 2, -1000000, 0, 114, 3, 1000000, 0]), 255, 0, 0);
+    println("mirror shows its back", std::ui::matrix::shows_back(&std::ui::matrix::of(&mirror, box, box)));
+}
+
+/// Entries as in a row of the table, four numbers each.
+fn numbers<N>(all: N) -> Vec<i64> {
+    let mut out: Vec<i64> = Vec::new();
+    for x in all { out.push(x); }
+    out
+}
+
+fn easing() {
+    let z = std::ui::test::short;
+    let ease = |kind: i64, x1: f64, y1: f64, x2: f64, y2: f64| -> Ease { Ease { kind: kind, x1: x1, y1: y1, x2: x2, y2: y2, points: Vec::new() } };
+    let mut points = ease(2, 0.0, 0.0, 0.0, 0.0);
+    for x in [0.0, 0.0, 1.2, 0.5, 0.8, 0.5, 1.0, 1.0] { points.points.push(x); }
+    let all = [std::ui::style::ease(), ease(0, 0.0, 0.0, 1.0, 1.0), ease(0, 0.5, -1.0, 0.5, 2.0), ease(1, 4.0, 0.0, 0.0, 0.0), ease(1, 4.0, 1.0, 0.0, 0.0), ease(1, 4.0, 2.0, 0.0, 0.0), ease(1, 4.0, 3.0, 0.0, 0.0), points];
+    for e in all {
+        let mut out: Vec<String> = Vec::new();
+        for i in 0..5 { out.push(z(std::ui::motion::eased(&e, i as f64 / 4.0))); }
+        println("ease", out.join(" "));
+    }
+}
+
+fn parts(what: i64, t: f64) -> Vec<Part> {
+    let mut out: Vec<Part> = Vec::new();
+    out.push(Part { what: what, t: t });
+    out
+}
+
+fn show(name: str, l: &Look) { println(name, std::ui::style::describe(&std::ui::style::font(), l, 255)); }
+
+fn between() {
+    let mut a = std::ui::style::look(255);
+    let mut b = std::ui::style::look(255);
+    a.apply(&numbers([80, 0, 0xff000000, 0, 90, 0, 0, 0, 113, 1, 0, 0, 114, 1, 0, 0, 115, 1, 0, 0, 116, 1, 0, 0, 124, 1, 0, 0, 126, 1, 8000000, 0]), 255, 0, 0);
+    b.apply(&numbers([80, 0, 0x0000ffff, 0, 85, 1, 640, 0, 96, 8, 0, 64, 97, 0, 128, 0, 98, 0, 0x00000080, 0, 113, 1, 0, 0, 114, 1, 0, 0, 115, 5, 0, 50000000, 116, 1, 640, 0, 114, 7, 90000000, 0, 129, 1, 1280, 0]), 255, 0, 0);
+    for t in [0.0, 0.25, 0.5, 1.0, 1.2, -0.2] { show(number(t), &std::ui::motion::mixed(&a, &b, &parts(0, t))); }
+    // Only one property goes over; the others are there at once.
+    show("opacity", &std::ui::motion::mixed(&a, &b, &parts(90, 0.5)));
+    println("differs", std::ui::motion::differs(&a, &b, 0), std::ui::motion::differs(&a, &a, 0), std::ui::motion::differs(&a, &b, 113), std::ui::motion::differs(&a, &b, 110));
+    // Other moves: one goes while the other comes. `translateZ(0)` is no move.
+    let mut turn = std::ui::style::look(255);
+    let mut large = std::ui::style::look(255);
+    turn.apply(&numbers([113, 1, 0, 0, 114, 5, 40000000, 0]), 255, 0, 0);
+    large.apply(&numbers([113, 1, 0, 0, 114, 1, 0, 0, 115, 1, 0, 0, 116, 1, 0, 0, 114, 2, 2000000, 0]), 255, 0, 0);
+    show("other moves", &std::ui::motion::mixed(&turn, &large, &parts(0, 0.25)));
+    println("colors", std::ui::style::color_text(std::ui::motion::mixed_color(0xff0000ff, 0, 0.5)), std::ui::style::color_text(std::ui::motion::mixed_color(0xff0000ff, 0x0000ffff, 0.5)), std::ui::motion::colors_differ(0), std::ui::motion::colors_differ(64), std::ui::motion::colors_differ(80));
+
+    let mut from = std::ui::layout::style();
+    let mut to = std::ui::layout::style();
+    from.size[0] = std::ui::layout::length(6400);
+    to.size[0] = std::ui::layout::part(std::ui::layout::WHOLE);
+    to.size[1] = std::ui::layout::length(640);
+    to.margin_before[1] = std::ui::layout::length(-640);
+    to.border_after[1] = 128;
+    let s = std::ui::motion::mixed_style(&from, &to, &parts(0, 0.25));
+    println("style", s.size[0].kind, s.size[0].px, s.size[0].part, s.size[1].px, s.margin_before[1].px, s.border_after[1], s.has_parts);
+    println("style differs", std::ui::motion::style_differs(&from, &to, 10), std::ui::motion::style_differs(&from, &to, 11), std::ui::motion::style_differs(&from, &to, 22), std::ui::motion::style_differs(&from, &to, 0), std::ui::motion::style_differs(&to, &to, 0));
+}
+
+fn animations() {
+    let linear = Ease { kind: 0, x1: 0.0, y1: 0.0, x2: 1.0, y2: 1.0, points: Vec::new() };
+    let of = |count: f64, direction: i64, fill: i64| -> Animation { Animation { frames: 0, time: 1000, delay: 500, count: count, direction: direction, fill: fill, is_paused: false, ease: std::ui::style::ease() } };
+    for a in [of(1.0, 0, 0), of(2.5, 2, 3), of(-1.0, 3, 2), of(2.0, 1, 1), of(0.0, 0, 3)] {
+        let mut out: Vec<String> = Vec::new();
+        for now in [0, 500, 750, 1500, 1750, 2500, 3000, 9750] {
+            let (is_on, t) = std::ui::motion::phase(&a, now);
+            out.push(if is_on { number(t) } else { str_from("-") });
+        }
+        println("phase", out.join(" "), std::ui::motion::is_over(&a, 9750));
+    }
+
+    // Opacity at 0, 0.5 and 1, a turn only in the middle, and a color only at the end.
+    let mut table = std::ui::style::no_table();
+    table.text.push(Vec::new());
+    table.text.push(numbers([64, 0, 0xff0000ff, 0]));
+    table.look.push(numbers([90, 0, 0, 0]));
+    table.look.push(numbers([90, 0, 1000, 0, 113, 1, 0, 0, 114, 7, 100000000, 0]));
+    table.look.push(numbers([90, 0, 500, 0]));
+    let mut steps: Vec<Step> = Vec::new();
+    steps.push(Step { at: 0, look: 0, text: 0, has_ease: true, ease: Ease { kind: 1, x1: 2.0, y1: 0.0, x2: 0.0, y2: 0.0, points: Vec::new() } });
+    steps.push(Step { at: 50000000, look: 1, text: 0, has_ease: false, ease: std::ui::style::ease() });
+    steps.push(Step { at: 100000000, look: 2, text: 1, has_ease: false, ease: std::ui::style::ease() });
+    table.frames.push(Keyframes { steps: steps });
+    let mut a = of(1.0, 0, 0);
+    a.ease = linear;
+    let base = std::ui::style::look(255);
+    for t in [0.0, 0.125, 0.25, 0.5, 0.75, 1.0] {
+        let (l, color) = std::ui::motion::at_frame(&base, 255, &table, &a, t, 0, 0);
+        println("frame", number(t), std::ui::style::color_text(color), std::ui::style::describe(&std::ui::style::font(), &l, 255));
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { angle: 12.5, size: 0.0, near: 800, edge: 7 }, update, view);
+    print(w.looks());
+    matrices();
+    easing();
+    between();
+    animations();
+}

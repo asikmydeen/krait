@@ -1,7 +1,9 @@
 //! What is between two looks, and where an animation is. Nothing here knows a clock or a window.
 //!
 //! Lengths, numbers and colors go over step by step, as CSS says. What has nothing in between goes over in
-//! the middle: gradients, lists of moves or filters of different kinds, `perspective` from or to none.
+//! the middle: gradients, lists of filters of different kinds, `perspective` from or to none. Between
+//! different moves, such as a turn and a skew, the first go away while the others come. A browser takes
+//! their matrices apart there, which looks a little different on the way.
 
 use std::ui::layout::{Size, Style};
 use std::ui::style::{Animation, Ease, Filter, Keyframes, Look, Move, Shadow, Step, Table};
@@ -106,9 +108,30 @@ fn still(kind: i64) -> Move {
     Move { kind: kind, x: std::ui::layout::length(0), y: std::ui::layout::length(0), amount: if is_factor { 1.0 } else { 0.0 } }
 }
 
+/// Without moves that move nothing, such as the `translateZ(0)` that makes browsers use the GPU.
+fn moving(all: &Vec<Move>) -> Vec<Move> {
+    let mut out: Vec<Move> = Vec::new();
+    for m in all { if !is_same_move(&m, &still(m.kind)) { out.push(m); } }
+    out
+}
+
+fn have_same_kinds(a: &Vec<Move>, b: &Vec<Move>) -> bool {
+    for i in 0..min(a.len(), b.len()) { if a[i].kind != b[i].kind { return false; } }
+    true
+}
+
 fn mix_moves(a: &Vec<Move>, b: &Vec<Move>, t: f64) -> Vec<Move> {
-    let shared = min(a.len(), b.len());
-    for i in 0..shared { if a[i].kind != b[i].kind { return if t < 0.5 { a.clone() } else { b.clone() }; } }
+    if have_same_kinds(a, b) { return mix_pairs(a, b, t); }
+    let from = moving(a);
+    let to = moving(b);
+    if have_same_kinds(&from, &to) { return mix_pairs(&from, &to, t); }
+    let mut out = mix_pairs(&from, &Vec::new(), t);
+    out.extend(&mix_pairs(&Vec::new(), &to, t));
+    out
+}
+
+/// Moves of the same kinds one by one. Those that only one list has come from, or go to, no move.
+fn mix_pairs(a: &Vec<Move>, b: &Vec<Move>, t: f64) -> Vec<Move> {
     let mut out: Vec<Move> = Vec::new();
     for i in 0..max(a.len(), b.len()) {
         let from = if i < a.len() { a[i].clone() } else { still(b[i].kind) };

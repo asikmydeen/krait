@@ -1,0 +1,54 @@
+text "moved" translate: 10px 50% 3px; rotate: -90deg; scale: 1.5 0.5; transform: translate3d(calc(100% - 4px), 0px, 0px) skewY(20deg) scaleX(1) scaleY(0.935822) skewX(10deg) perspective(500px)
+text "axis" rotate: y -30deg; transform: rotateX(57.29578deg) scaleZ(2); transform-origin: 100% 5px; perspective-origin: 50% 0%
+text "flat"
+text "depth" transform-style: preserve-3d; backface-visibility: hidden; pointer-events: none
+text "drawn" filter: blur(4px) brightness(1.2) hue-rotate(90deg) drop-shadow(0px 1px 2px #ff0000); backdrop-filter: blur(16px) saturate(1.8) invert(1); -krait-refraction: 24px
+text "glow" radial-gradient: circle closest-side at 25% 0%, #ff0000, #0000ff 50%
+text "ring" radial-gradient: ellipse 20px 30% at 0% 50%, #ff0000, #00000000
+text "fades" transition: opacity 0.2s cubic-bezier(0.42, 0, 1, 1) 0s, transform 1s steps(3, jump-none) 0.1s
+text "all" transition: all 0.15s linear(0 0%, 0.2 40%, 1 80%, 1 100%) 0s
+text "same" transition: width 1s cubic-bezier(0.25, 0.1, 0.25, 1) 0s, border-left-color 2s cubic-bezier(0.25, 0.1, 0.25, 1) 0s, border-top-color 2s cubic-bezier(0.25, 0.1, 0.25, 1) 0s, border-right-color 2s cubic-bezier(0.25, 0.1, 0.25, 1) 0s, border-bottom-color 2s cubic-bezier(0.25, 0.1, 0.25, 1) 0s, height 1s cubic-bezier(0.25, 0.1, 0.25, 1) 0s
+text "computed" rotate: 12.5deg; scale: 0 0; perspective: 800px; -krait-refraction: 7px
+text "numbers" rotate: 45deg; scale: 1.5 1.5; perspective: 300px
+same 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1
+quarter 0 -1 0 100 1 0 0 0 0 0 1 0 0 0 0 1
+corner 100 0 0
+back 0 0
+only moved false true
+depth 1 0 -0.25 0 0 1 -0.25 0 0 0 1 0 0 0 -0.005 1
+door 30 88.490018 5.555556 -22.222222 false 100 0 50 50
+door 90 50 10 -40 false nowhere nowhere
+door 150 11.509982 5.555556 -22.222222 true 100 0 50 50
+door 180 0 0 0 true 100 0 50 50
+mirror shows its back false
+ease 0 0.408511 0.802403 0.960459 1
+ease 0 0.25 0.5 0.75 1
+ease 0 -0.182322 0.5 1.182322 1
+ease 0 0.25 0.5 0.75 1
+ease 0.25 0.5 0.75 1 1
+ease 0 0.333333 0.666667 1 1
+ease 0.2 0.4 0.6 0.8 1
+ease 0 0.6 0.8 0.9 1
+0 box-shadow: 0px 0px 0px 0px #00000000; opacity: 0; transform: translate3d(0%, 0px, 0px) rotateZ(0deg); filter: blur(8px)
+0.25 background-color: #0000ff40; border-radius: 2.5px 0px 0px 0px; box-shadow: 0px 0.25px 0.5px 0px #00000020; opacity: 0.25; transform: translate3d(12.5%, 2.5px, 0px) rotateZ(22.5deg); filter: blur(6px); -krait-refraction: 5px
+0.5 background-color: #0000ff80; border-radius: 5px 0px 0px 0px; box-shadow: 0px 0.5px 1px 0px #00000040; opacity: 0.5; transform: translate3d(25%, 5px, 0px) rotateZ(45deg); filter: blur(4px); -krait-refraction: 10px
+1 background-color: #0000ff; border-radius: 10px 0px 0px 0px; box-shadow: 0px 1px 2px 0px #00000080; transform: translate3d(50%, 10px, 0px) rotateZ(90deg); filter: blur(0px); -krait-refraction: 20px
+1.2 background-color: #0000ff; border-radius: 12px 0px 0px 0px; box-shadow: 0px 1.203125px 2.40625px 0px #0000009a; transform: translate3d(60%, 12px, 0px) rotateZ(108deg); filter: blur(0px); -krait-refraction: 24px
+-0.2 box-shadow: 0px -0.203125px 0px 0px #00000000; opacity: 0; transform: translate3d(-10%, -2px, 0px) rotateZ(-18deg); filter: blur(9.6px)
+opacity background-color: #0000ff; border-radius: 10px 0px 0px 0px; box-shadow: 0px 1px 2px 0px #00000080; opacity: 0.5; transform: translate3d(50%, 10px, 0px) rotateZ(90deg); -krait-refraction: 20px
+differs true false true false
+other moves transform: rotateX(30deg) scaleX(1.25)
+colors #ff000080 #800080 true true false
+style 5 4800 25000000 640 -160 32 true
+style differs true false true true false
+phase - 0 0.25 - - - - - true
+phase 0 0 0.25 1 0.75 0 0.5 0.5 true
+phase 1 1 0.75 0 0.25 1 0.5 0.25 false
+phase - 1 0.75 1 0.75 0 0 0 true
+phase 0 0 0 0 0 0 0 0 true
+frame 0 #000000 opacity: 0; transform: rotateZ(0deg)
+frame 0.125 #200000 opacity: 0; transform: rotateZ(25deg)
+frame 0.25 #400000 opacity: 0.5; transform: rotateZ(50deg)
+frame 0.5 #800000 transform: rotateZ(100deg)
+frame 0.75 #bf0000 opacity: 0.75; transform: rotateZ(50deg)
+frame 1 #ff0000 opacity: 0.5; transform: rotateZ(0deg)

@@ -2293,6 +2293,80 @@ mod tests {
         assert_eq!(first(css, "w m"), [[10, 5, -128, 100000000], [22, 1, 192, 0]]);
     }
 
+    /// The entries of one property on an element.
+    fn one(name: &str, value: &str) -> Result<Vec<Entry>, String> {
+        own(&Sheet::default(), &[(name.to_string(), value.to_string())]).map(|mut l| l.rows.swap_remove(0)).map_err(|e| e.1)
+    }
+
+    #[test]
+    fn moves_of_a_transform() {
+        assert_eq!(one("translate", "10px 50%").unwrap(), [[110, 1, 0, 0], [114, 1, 0, 0], [115, 1, 640, 0], [116, 5, 0, 50000000]]);
+        assert_eq!(one("rotate", "calc(12deg * -1)").unwrap(), [[111, 1, 0, 0], [114, 7, -12000000, 0]]);
+        assert_eq!(one("rotate", "0 0 -2 0.5turn").unwrap(), [[111, 1, 0, 0], [114, 7, -180000000, 0]]);
+        assert_eq!(one("scale", "50%").unwrap(), [[112, 1, 0, 0], [114, 2, 500000, 0], [114, 3, 500000, 0]]);
+        assert_eq!(one("transform", "rotateX(1rad) perspective(0)").unwrap(), [[113, 1, 0, 0], [114, 5, 57295780, 0], [114, 10, 1000000, 0]]);
+        assert_eq!(one("transform", "none").unwrap(), [[113, 1, 0, 0]]);
+        assert_eq!(one("transform-origin", "top right").unwrap(), [[117, 5, 0, 100000000], [118, 5, 0, 0]]);
+        for (name, value, says) in [
+            ("transform", "matrix(1, 0, 0, 1, 0, 0)", "`matrix()` is not supported"), ("transform", "rotate3d(1, 1, 0, 9deg)", "x, y or z only"), ("transform", "rotate(3)", "`3` is no angle"),
+            ("transform", "scale(1px)", "a number or a percentage"), ("rotate", "3px", "no angle"), ("translate", "3deg", "no length"), ("transform", "translateX()", "a number is missing"),
+            ("transform", "translateX(1px, 2px)", "another number of values"), ("transform-origin", "left right", "`left`"), ("filter", "blur(-1px)", "less than 0"), ("filter", "url(#a)", "`url()` is not supported"),
+            ("perspective", "50%", "fixed lengths"), ("filter", "brightness(1px)", "a number or a percentage"),
+        ] {
+            let e = one(name, value).unwrap_err();
+            assert!(e.contains(says), "{}: {}: {}", name, value, e);
+        }
+    }
+
+    #[test]
+    fn filters_and_places_that_can_be_empty() {
+        let css = "@property --c { syntax: '*'; inherits: false } .a { --b: blur(8px); filter: var(--a,) var(--b,) var(--c,) } .b { --b: ; } .c { filter: drop-shadow(0 1px 2px) opacity(150%) }";
+        assert_eq!(first(css, "a"), [[124, 1, 0, 0], [126, 1, 8000000, 0]]);
+        assert_eq!(first(css, "a b"), [[124, 1, 0, 0]]);
+        assert_eq!(first(css, "c"), [[124, 1, 0, 0], [126, 10, 2000000, 0], [127, 0, 0, 64], [128, 1, 255, 0], [126, 9, 1000000, 0]]);
+    }
+
+    #[test]
+    fn times_and_easings() {
+        // What nothing here has is left out, and the others keep their place in the list.
+        assert_eq!(one("transition-property", "opacity, --x, fill, scale").unwrap(), [[130, 0, 0, 0], [145, 0, 90, 0], [145, 3, 112, 0]]);
+        assert_eq!(one("transition-duration", "150ms, 1.5s").unwrap(), [[131, 0, 0, 0], [145, 0, 150000, 0], [145, 0, 1500000, 0]]);
+        assert_eq!(one("transition-timing-function", "steps(4, start)").unwrap(), [[132, 0, 0, 0], [146, 1, 4000000, 1000000], [147, 0, 0, 0]]);
+        assert_eq!(one("transition-timing-function", "linear(0, 0.2, 1 80%, 1)").unwrap()[2..], [[147, 0, 0, 0], [148, 0, 0, 0], [148, 0, 200000, 400000], [148, 0, 1000000, 800000], [148, 0, 1000000, 1000000]]);
+        assert_eq!(one("transition", "none").unwrap()[0..2], [[130, 0, 0, 0], [131, 0, 0, 0]]);
+        for (name, value) in [("transition", "opacity 1s cubic-bezier(2, 0, 0, 1)"), ("transition-duration", "-1s"), ("transition-duration", "3"), ("transition-timing-function", "steps(0)"), ("animation-iteration-count", "-1"), ("animation-direction", "back")] {
+            assert!(one(name, value).is_err(), "{}: {}", name, value);
+        }
+    }
+
+    #[test]
+    fn keyframes_become_rows() {
+        let css = "@layer a { @keyframes turn { to { opacity: 0 } } @keyframes grow { from { width: 1px } } @keyframes text { to { font-size: 3px } } }
+            @keyframes turn { from, 50% { rotate: var(--by, 1deg); animation-timing-function: linear } 50% { color: red } 100% { opacity: 0.5 !important; scale: 2 } }
+            @keyframes bad { 10px { opacity: 0 } }
+            .a { animation: turn 1s infinite } .b { --by: 2deg } .c { animation-name: grow } .d { animation-name: none, turm } .e { animation-name: text } .f { animation-name: bad }";
+        let s = sheet(css);
+        let l = look(&s, "a").unwrap();
+        assert_eq!(l.rows[0][..2], [[134, 0, 0, 0], [145, 0, 0, 0]]);
+        let steps = &l.frames[0].steps;
+        let turn = |x: i64| [[111, 1, 0, 0], [114, 7, x, 0]];
+        assert_eq!(steps.iter().map(|s| (s.at, s.ease.is_some())).collect::<Vec<_>>(), [(0, true), (50000000, true), (100000000, false)]);
+        assert_eq!(steps[0].entries, turn(1000000));
+        assert_eq!(steps[1].entries, [vec![[64, 0, 0xff0000ff, 0]], turn(1000000).to_vec()].concat());
+        assert_eq!(steps[2].entries, [[112, 1, 0, 0], [114, 2, 2000000, 0], [114, 3, 2000000, 0]]);
+        // A `var()` in there is that of the element, so these are others.
+        let mut t = Table::new();
+        for class in ["a", "a b", "b a"] {
+            t.add(look(&s, class).unwrap());
+        }
+        assert_eq!((t.looks.len(), t.frames.len()), (3, 2));
+        assert_eq!(t.rows[2].iter().filter(|r| r.contains(&[145, 0, 1, 0])).count(), 1);
+        for (class, says) in [("c", "`width` in `@keyframes grow`: this is for layout"), ("d", "no CSS has `@keyframes turm`; did you mean `turn`?"), ("e", "of a text only its `color`"), ("f", "the steps of `@keyframes` are")] {
+            let e = look(&s, class).err().unwrap();
+            assert!(e.message.contains(says), "{}", e.message);
+        }
+    }
+
     #[test]
     fn who_wins() {
         // Layers, then `!important`, then the order in the file. That of the classes means nothing.
@@ -2357,6 +2431,7 @@ mod tests {
         let ids: Vec<i64> = ["a", "b", "c"].iter().map(|c| t.add(look(&s, c).unwrap())).collect();
         assert_eq!(ids, [1, 2, 1]);
         assert_eq!(t.rows.each_ref().map(Vec::len), [2, 3, 1]);
+        assert!(t.text().ends_with(" 1 0 0"));
     }
 
     #[test]

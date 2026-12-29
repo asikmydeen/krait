@@ -2,7 +2,9 @@
 """Random elements with random classes of Tailwind: a program of Krait against a browser.
 
 Both get the same CSS, which Tailwind wrote. Then every element has to be at the same place, and
-to have the same colors, borders, corners, shadows and texts. `font.py` has the font. In some trees
+to have the same colors, borders, corners, shadows, texts, filters and transitions, and its transforms have
+to come to the same matrix, also those of its keyframes in the middle of an animation. Places are
+compared without transforms. `font.py` has the font. In some trees
 is a button that the pointer is on, that is pressed, that has the focus or that is disabled. In the
 browser classes such as `is-hover` stand for these states, since a page cannot be given them.
 
@@ -42,9 +44,11 @@ def names(css):
 BOX = r"(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y)-|-m|(w|h|min-w|min-h|max-w|max-h|size)-|(grow|shrink)|flex-(1|auto|none|wrap|nowrap|row|col)|(items|self|justify|content|place)-|(grid|col|row|auto-rows|auto-cols)-?|(flex|hidden|absolute)$|(top|left|right|bottom|inset)-|overflow-"
 INHERITED = r"text-|leading-|tracking-|font-|italic|not-italic"
 DRAWN = r"bg-|border|rounded|shadow|ring|opacity-|outline|inset-shadow|from-|to-|via-"
+MOVED = r"-?(translate|rotate|scale|skew|origin|perspective|backface|transform|hue-rotate|backdrop)-?|(blur|brightness|contrast|drop-shadow|grayscale|invert|saturate|sepia|filter)(-|$)"
+TIMED = r"(transition|duration|delay|ease|animate|will-change|pointer-events)(-|$)"
 TEXT = r"underline|overline|line-through|no-underline|truncate|line-clamp-|whitespace-"
 # What `std/ui/layout.kr` does in its own way (docs/UI_DESIGN.md), and gradients, which are not compared.
-NOT = r"baseline|aspect-|(^|:)(block|sticky)$|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|none)|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
+NOT = r"baseline|aspect-|(^|:)(block|sticky)$|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|radial|none)|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
 
 
 def pick(r, all, pattern, most):
@@ -93,7 +97,7 @@ class Node:
 
 def with_button(r, classes, t):
     """One of the boxes in the tree gets a button, in some state."""
-    b = Node("button", pick(r, classes, BOX, 3) + pick(r, classes, INHERITED, 2) + pick(r, classes, DRAWN, 5), [], "push it")
+    b = Node("button", pick(r, classes, BOX, 3) + pick(r, classes, INHERITED, 2) + pick(r, classes, DRAWN, 5) + pick(r, classes, MOVED, 3) + pick(r, classes, TIMED, 3), [], "push it")
     b.classes = [c for c in b.classes if not re.search(r"(^|:)!?(hidden|absolute|grid.*|flex.*)$", c)] + ["relative"]
     b.state = r.choice(["hover", "active", "focus", "disabled", "none"])
     boxes = [n for n in t.all() if n.kind != "text"]
@@ -108,8 +112,8 @@ def with_button(r, classes, t):
 def make(r, classes, depth, is_top=False):
     if depth == 0 or not is_top and r.random() < 0.4:
         words = " ".join("".join(r.choice("abc") for _ in range(r.choice([1, 3, 5, 9]))) for _ in range(r.randrange(1, 6)))
-        return Node("text", pick(r, classes, INHERITED, 3) + pick(r, classes, TEXT, 1) + pick(r, classes, DRAWN, 2) + [c for c in pick(r, classes, BOX, 2) if not re.search(r"(^|:)!?(flex|grid)$", c)], [], words)
-    own = pick(r, classes, BOX, 5) + pick(r, classes, INHERITED, 2) + pick(r, classes, DRAWN, 4)
+        return Node("text", pick(r, classes, INHERITED, 3) + pick(r, classes, TEXT, 1) + pick(r, classes, DRAWN, 2) + pick(r, classes, MOVED, 2) + [c for c in pick(r, classes, BOX, 2) if not re.search(r"(^|:)!?(flex|grid)$", c)], [], words)
+    own = pick(r, classes, BOX, 5) + pick(r, classes, INHERITED, 2) + pick(r, classes, DRAWN, 4) + pick(r, classes, MOVED, 4) + pick(r, classes, TIMED, 3)
     if is_top:
         own = [c for c in own if not re.search(r"(^|:)!?(hidden|absolute|m\w?-.*|-m.*|(w|h|min-w|min-h|max-w|max-h|size)-.*)$", c)]
     children = [make(r, classes, depth - 1) for _ in range(r.randrange(1, 4))]
@@ -120,12 +124,41 @@ def make(r, classes, depth, is_top=False):
 
 
 def program(trees):
-    out = ["mod std;\nuse std::ui::Ui;\n"]
+    out = ["mod std;\nuse std::ui::Ui;\nuse std::vec::Vec;\n"]
     for i, t in enumerate(trees):
         out.append("fn t%d() -> Ui<i64> {\n    ui {\n%s    }\n}\n" % (i, t.krait(2)))
     arms = "\n".join("        %d => t%d()," % (i, i) for i in range(len(trees)))
     out.append("fn view(m: &i64) -> Ui<i64> {\n    match m {\n%s\n        _ => ui {},\n    }\n}\n" % arms)
     out.append("""fn update(m: &mut i64, n: i64) { m = n; }
+
+fn numbers(m: &[f64; 16]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for i in 0..16 { out.push(float_to_str(m[i], 9)); }
+    out.join(" ")
+}
+
+/// For each element its matrix, that of its perspective, and what its animation makes of `transform` and
+/// `opacity` after 0.3 of its time.
+fn moves(f: &std::ui::Frame<i64>, level: Vec<i64>) {
+    for n in level {
+        if !f.is_shown(n) { continue; }
+        let e = f.edges(n);
+        let l = f.looks[f.look_of[n]].clone();
+        print(numbers(&std::ui::matrix::of(&l, e[2] - e[0], e[3] - e[1])), numbers(&std::ui::matrix::depth_of(&l, e[2] - e[0], e[3] - e[1])));
+        if l.animations.len() > 0 {
+            let a = l.animations[0].clone();
+            let (is_on, t) = std::ui::motion::phase(&a, a.delay + a.time * 3 / 10);
+            let color = f.fonts[f.font_of[n]].color;
+            let (now, c) = std::ui::motion::at_frame(&l, color, &f.table, &a, t, 0, 0);
+            let mut only = now.clone();
+            for i in 0..3 { only.set_moves(i, &Vec::new()); }
+            only.origin = [std::ui::layout::length(0), std::ui::layout::length(0)];
+            if is_on { print("", numbers(&std::ui::matrix::of(&only, e[2] - e[0], e[3] - e[1])), now.opacity); }
+        }
+        println("");
+        moves(f, f.inside(n));
+    }
+}
 
 fn states() -> [i64; %d] { [%s] }
 
@@ -145,6 +178,8 @@ fn main() {
         print(w.places());
         println("--");
         print(w.looks());
+        println("--");
+        moves(&w.frame, w.frame.roots());
         println("==");
     }
 }
@@ -162,13 +197,37 @@ function rgba(c){ if(!(c in known)){ const p=/\\/ ([\\d.]+)\\)|rgba\\(.*, ([\\d.
 const px=v=>v.endsWith("%%")?v:parseFloat(v)
 function shadows(v){ if(v=="none")return []; const out=[];let depth=0,one="";for(const ch of v+","){ if(ch=="(")depth++; if(ch==")")depth--; if(ch==","&&!depth){out.push(one.trim());one=""}else one+=ch }
  return out.map(s=>{const inset=/ inset$/.test(s); s=s.replace(/ inset$/,""); const m=/^(.*?) (-?[\\d.e-]+)px (-?[\\d.e-]+)px (-?[\\d.e-]+)px (-?[\\d.e-]+)px$/.exec(s); return [inset,+m[2],+m[3],+m[4],+m[5],rgba(m[1])]}).filter(s=>s[5][3]) }
+const rows=m=>[m.m11,m.m21,m.m31,m.m41,m.m12,m.m22,m.m32,m.m42,m.m13,m.m23,m.m33,m.m43,m.m14,m.m24,m.m34,m.m44]
+function pieces(v){ const out=[];let depth=0,one="";for(const ch of v+" "){ if(ch=="(")depth++; if(ch==")")depth--; if(ch==" "&&!depth){out.push(one);one=""}else one+=ch } return out }
+function filters(v){ return v=="none"?[]:pieces(v).map(p=>{ const m=/^([a-z-]+)\\((.*)\\)$/.exec(p); if(m[1]!="drop-shadow")return [m[1],parseFloat(m[2])]; const w=pieces(m[2]); return [m[1],...w.slice(1).map(parseFloat),rgba(w[0])] }) }
+const around=(m,o)=>{ const [x,y]=o.split(" ").map(parseFloat); return new DOMMatrix().translate(x,y).multiply(m).translate(-x,-y) }
+// `translate`, `rotate` and `scale` as functions, so that the browser says what they come to together.
+function single(c){ let out=""
+ if(c.translate!="none"){ const w=pieces(c.translate); out+="translate3d("+w[0]+","+(w[1]??"0px")+","+(w[2]??"0px")+") " }
+ if(c.rotate!="none"){ const w=pieces(c.rotate); out+=w.length==1?"rotate("+w[0]+") ":w.length==2?"rotate"+w[0].toUpperCase()+"("+w[1]+") ":"rotate3d("+w.join(",")+") " }
+ if(c.scale!="none"){ const w=pieces(c.scale); out+="scale3d("+w[0]+","+(w[1]??w[0])+","+(w[2]??1)+") " }
+ return out+(c.transform=="none"?"":c.transform) }
+function important(e,all){ for(const k in all)e.style.setProperty(k,all[k],"important") }
 d.fonts.load("16px T").then(()=>{
  d.body.innerHTML=trees.map(t=>"<section>"+t+"</section>").join("")
+ const every=[...d.querySelectorAll("section div")], timed=new Map(), moved=new Map()
+ for(const e of every){ const c=f.contentWindow.getComputedStyle(e); if(!e.checkVisibility())continue
+  const t={transition:[c.transitionProperty,c.transitionDuration,c.transitionTimingFunction,c.transitionDelay],animation:[c.animationName,c.animationDuration,c.animationTimingFunction,c.animationDelay,c.animationIterationCount,c.animationDirection,c.animationFillMode,c.animationPlayState]}
+  const a=e.getAnimations()[0]
+  if(a){ const g=a.effect.getTiming(); a.pause(); a.currentTime=g.delay+g.duration*0.3; t.now=[...rows(new DOMMatrix(c.transform)),+c.opacity*1000] }
+  timed.set(e,t) }
+ every.forEach(e=>important(e,{transition:"none",animation:"none"}))
+ for(const e of every){ const c=f.contentWindow.getComputedStyle(e); if(!e.checkVisibility())continue
+  const m={filter:filters(c.filter),"backdrop-filter":filters(c.backdropFilter),"transform-style":c.transformStyle,"backface-visibility":c.backfaceVisibility,"pointer-events":c.pointerEvents,"is-plain":c.transform=="none"}
+  m.depth=rows(c.perspective=="none"?new DOMMatrix():around(new DOMMatrix("perspective("+c.perspective+")"),c.perspectiveOrigin))
+  important(e,{transform:single(c)||"none",translate:"none",rotate:"none",scale:"none"})
+  m.matrix=rows(around(new DOMMatrix(c.transform),c.transformOrigin)); moved.set(e,m) }
+ every.forEach(e=>important(e,{transform:"none"}))
  const all=[...d.querySelectorAll("section")].map(s=>[...s.querySelectorAll("div")].map(e=>{
   const r=e.getBoundingClientRect(), o=s.getBoundingClientRect(), c=f.contentWindow.getComputedStyle(e)
   const there=e.checkVisibility()
   const w=["Top","Right","Bottom","Left"].map(x=>parseFloat(c["border"+x+"Width"]))
-  return {there,place:[r.x-o.x,r.y-o.y,r.width,r.height],"background-color":rgba(c.backgroundColor),color:rgba(c.color),"font-size":px(c.fontSize),"line-height":px(c.lineHeight),"letter-spacing":c.letterSpacing=="normal"?0:px(c.letterSpacing),
+  return {...timed.get(e),...moved.get(e),there,place:[r.x-o.x,r.y-o.y,r.width,r.height],"background-color":rgba(c.backgroundColor),color:rgba(c.color),"font-size":px(c.fontSize),"line-height":px(c.lineHeight),"letter-spacing":c.letterSpacing=="normal"?0:px(c.letterSpacing),
    "font-weight":+c.fontWeight,"font-style":c.fontStyle,"text-align":c.textAlign,opacity:+c.opacity,"border-color":["Top","Right","Bottom","Left"].map(x=>rgba(c["border"+x+"Color"])),
    "border-radius":[c.borderTopLeftRadius,c.borderTopRightRadius,c.borderBottomRightRadius,c.borderBottomLeftRadius].map(x=>px(x.split(" ")[0])),shadows:shadows(c.boxShadow),outline:c.outlineStyle=="none"?0:px(c.outlineWidth),"outline-color":rgba(c.outlineColor),"outline-offset":px(c.outlineOffset),ellipsis:c.textOverflow=="ellipsis"}}))
  document.body.textContent="PLACES"+JSON.stringify(all)+"END"})
@@ -202,7 +261,7 @@ def length(t):
 
 
 def looks(line):
-    out = {"shadows": []}
+    out = {"shadows": [], "filter": [], "backdrop-filter": [], "transition": []}
     for part in filter(None, line.split("; ")):
         k, v = part.split(": ", 1)
         if k == "box-shadow":
@@ -223,6 +282,17 @@ def looks(line):
             out[k] = length(v)
         elif k in ("font-weight", "opacity"):
             out[k] = float(v)
+        elif k in ("filter", "backdrop-filter"):
+            for name, inside in re.findall(r"([a-z-]+)\(([^()]*)\)", v):
+                w = inside.split(" ")
+                out[k].append([name] + [length(x) for x in w[:3]] + [color(w[3])] if name == "drop-shadow" else [name, float(re.sub("[a-z]+$", "", inside))])
+        elif k == "transition":
+            for one in re.split(r", (?![^()]*\))", v):
+                m = re.match(r"(.*?) ([\d.e-]+)s (.*) ([\d.e-]+)s$", one)
+                out[k] += [[name, float(m.group(2)), m.group(3), float(m.group(4))] for name in m.group(1).split(" ")]
+        elif k == "animation":
+            m = re.match(r"([\d.e-]+)s (.*\)) ([\d.e-]+)s (\S+) (\S+) (\S+) (\S+) @\d+$", v)
+            out[k] = [float(m.group(1)), m.group(2), float(m.group(3)), m.group(4), m.group(5), m.group(6), m.group(7)]
         elif k == "text-overflow":
             out["ellipsis"] = True
         else:
@@ -252,12 +322,13 @@ def in_krait(trees, css, size, dark, args, tmp, number):
         sys.exit("%s\n%s" % (path, ran.stderr.decode()[:4000]))
     out = []
     for part in ran.stdout.decode().split("==\n")[:-1]:
-        places, look = part.split("--\n")
+        places, look, moves = part.split("--\n")
         rows = []
-        for a, b in zip(places.splitlines(), look.splitlines()):
+        for a, b, c in zip(places.splitlines(), look.splitlines(), moves.splitlines()):
             numbers = [float(x) for x in a.rsplit(" ", 4)[1:]]
             kind = re.match(r'\s*\w+(?: "(?:\\.|[^"\\])*")? ?(.*)$', b)
-            rows.append((numbers, looks(kind.group(1))))
+            m = [float(x) for x in c.split()]
+            rows.append((numbers, {**looks(kind.group(1)), "matrix": m[:16], "depth": m[16:32], "now": m[32:]}))
         out.append(rows)
     return out
 
@@ -268,6 +339,53 @@ def near(a, b, most):
 
 def same_color(a, b):
     return a[3] == b[3] == 0 or abs(a[3] - b[3]) <= 1 and all(abs(x - y) <= 1 for x, y in zip(a[:3], b[:3]))
+
+
+EASES = {"linear": "cubic-bezier(0, 0, 1, 1)", "ease": "cubic-bezier(0.25, 0.1, 0.25, 1)", "ease-in": "cubic-bezier(0.42, 0, 1, 1)", "ease-out": "cubic-bezier(0, 0, 0.58, 1)", "ease-in-out": "cubic-bezier(0.42, 0, 0.58, 1)"}
+SIDES = ["border-%s-color" % side for side in ("left", "top", "right", "bottom")]
+# What `transition` of Tailwind names, and a transition here can change.
+CHANGES = "all color background-color outline-color opacity box-shadow transform translate scale rotate filter backdrop-filter width height left".split()
+
+
+def parts(text):
+    return re.split(r", (?![^()]*\))", text)
+
+
+def ease(text):
+    text = EASES.get(text, text)
+    m = re.match(r"steps\((\d+)(?:, (?:jump-)?(\w+))?\)$", text)
+    return "steps(%s, jump-%s)" % (m.group(1), m.group(2) or "end") if m else text
+
+
+def transitions(theirs):
+    """What a browser says about them, as `std/ui/style.kr` has it."""
+    names, times, eases, delays = map(parts, theirs)
+    out = {}
+    for i, name in enumerate(names):
+        name = name.replace("-webkit-backdrop", "backdrop")
+        for one in SIDES if name == "border-color" else [name] if name in CHANGES else []:
+            out.pop(one, None)
+            out[one] = [one, float(times[i % len(times)][:-1]), ease(eases[i % len(eases)]), float(delays[i % len(delays)][:-1])]
+    return list(out.values()) if any(t[1] + t[3] > 0 for t in out.values()) else []
+
+
+def animation(theirs):
+    name, time, easing, delay, count, way, fill, state = theirs
+    return None if name == "none" else [float(time[:-1]), ease(easing), float(delay[:-1]), count, way, fill, state]
+
+
+def same_filters(a, b):
+    return len(a) == len(b) and all(x[0] == y[0] and all(same_color(p, q) if isinstance(p, list) else near(p, q, 0.02) for p, q in zip(x[1:], y[1:])) for x, y in zip(a, b))
+
+
+def same_numbers(a, b):
+    return len(a) == len(b) and all(abs(x - y) <= 0.02 + abs(y) * 1e-4 for x, y in zip(a, b))
+
+
+def same_now(ours, want):
+    """Between lists of different moves a browser goes by their matrices, and `std/ui/motion.kr` does not."""
+    theirs = want.get("now", [])
+    return len(ours) == len(theirs) and (not ours or near(ours[-1], theirs[-1], 0.6) and (not want["is-plain"] or same_numbers(ours[:-1], theirs[:-1])))
 
 
 def differs(ours, theirs):
@@ -291,6 +409,11 @@ def differs(ours, theirs):
             ("border-radius", all(near(a, b, 0.02) or isinstance(b, float) and b > 1e6 and a > 1e6 or isinstance(b, int) and b > 1e6 and a > 1e6 for a, b in zip(at("border-radius", [0] * 4), want["border-radius"]))),
             ("box-shadow", len(look["shadows"]) == len(want["shadows"]) and all(a[0] == b[0] and all(near(x, y, 0.02) for x, y in zip(a[1:5], b[1:5])) and same_color(a[5], b[5]) for a, b in zip(look["shadows"], want["shadows"]))),
             ("outline", near(at("outline", 0), want["outline"], 0.02) and (not at("outline", 0) or same_color(at("outline-color", text), want["outline-color"]))),
+            ("matrix", same_numbers(look["matrix"], want["matrix"])), ("depth", same_numbers(look["depth"], want["depth"])),
+            ("filter", same_filters(look["filter"], want["filter"])), ("backdrop-filter", same_filters(look["backdrop-filter"], want["backdrop-filter"])),
+            ("transform-style", at("transform-style", "flat") == want["transform-style"]), ("backface-visibility", at("backface-visibility", "visible") == want["backface-visibility"]),
+            ("pointer-events", at("pointer-events", "auto") == want["pointer-events"]), ("transition", look["transition"] == transitions(want["transition"])),
+            ("animation", at("animation", None) == animation(want["animation"])), ("now", same_now(look["now"], want)),
             ("text-overflow", at("ellipsis", False) == want["ellipsis"]),
         ]
         for name, ok in checks:

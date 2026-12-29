@@ -655,7 +655,7 @@ fn color_text(c: i64) -> String {
 }
 
 fn size_text(s: &Size) -> String {
-    if s.kind == std::ui::layout::PART && s.px != 0 { return format("calc({}% + {}px)", [std::ui::test::short(s.part as f64 / 1000000.0), std::ui::test::pixel_text(s.px)]); }
+    if s.kind == std::ui::layout::PART && s.px != 0 { return format("calc({}% {} {}px)", [std::ui::test::short(s.part as f64 / 1000000.0), str_from(if s.px < 0 { "-" } else { "+" }), std::ui::test::pixel_text(abs(s.px))]); }
     if s.kind == std::ui::layout::PART { return format("{}%", [std::ui::test::short(s.part as f64 / 1000000.0)]); }
     format("{}px", [std::ui::test::pixel_text(s.px)])
 }
@@ -748,9 +748,19 @@ fn describe_moving(l: &Look, out: &mut Vec<String>) {
     if l.backdrop.len() > 0 { out.push(format("backdrop-filter: {}", [filters_text(&l.backdrop)])); }
     if l.refraction != 0 { out.push(format("-krait-refraction: {}px", [std::ui::test::pixel_text(l.refraction)])); }
     if l.transitions.len() > 0 {
+        let mut names: Vec<String> = Vec::new();
         let mut all: Vec<String> = Vec::new();
-        for t in l.transitions { all.push(format("{} {} {} {}", [property_name(t.what), time_text(t.time), ease_text(&t.ease), time_text(t.delay)])); }
-        out.push(format("transition: {}", [all.join(", ")]));
+        let mut is_one = true;
+        for t in l.transitions {
+            names.push(property_name(t.what));
+            all.push(format("{} {} {}", [time_text(t.time), ease_text(&t.ease), time_text(t.delay)]));
+            if all[all.len() - 1] != all[0] { is_one = false; }
+        }
+        // Mostly many properties change in the same way.
+        if is_one { out.push(format("transition: {} {}", [names.join(" "), all[0].clone()])); } else {
+            for i in 0..all.len() { all[i] = format("{} {}", [names[i].clone(), all[i].clone()]); }
+            out.push(format("transition: {}", [all.join(", ")]));
+        }
     }
     if l.animations.len() > 0 {
         let mut all: Vec<String> = Vec::new();

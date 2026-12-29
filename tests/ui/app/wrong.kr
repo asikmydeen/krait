@@ -8,6 +8,7 @@ fn view() -> Ui<i64> {
         text("b", class = "floats")
         text("c", class = if true { "item" } else { "before" })
         text("d", class = "spins")
+        text("f", class = "grows")
         text("e", class = "p-4 nothing-like-it")
     }
 }

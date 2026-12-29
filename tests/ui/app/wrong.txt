@@ -18,13 +18,18 @@ error[E_UI_STYLE]: the class `before` cannot be used: `::before` is not supporte
   |
 9 |         text("c", class = if true { "item" } else { "before" })
   |                                                     ^
-error[E_UI_STYLE]: the class `spins` cannot be used: `animation`: this property is not supported (own.css:14)
+error[E_UI_STYLE]: the class `spins` cannot be used: `animation`: no CSS has `@keyframes spun`; did you mean `spin`? (own.css:14)
   --> wrong.kr:10:27
    |
 10 |         text("d", class = "spins")
    |                           ^
-error[E_UI_STYLE]: no CSS has a class `nothing-like-it`
+error[E_UI_STYLE]: the class `grows` cannot be used: `animation`: `width` in `@keyframes wider`: this is for layout, which an animation cannot change; there are `translate`, `scale` and what is only drawn (own.css:22)
   --> wrong.kr:11:27
    |
-11 |         text("e", class = "p-4 nothing-like-it")
+11 |         text("f", class = "grows")
+   |                           ^
+error[E_UI_STYLE]: no CSS has a class `nothing-like-it`
+  --> wrong.kr:12:27
+   |
+12 |         text("e", class = "p-4 nothing-like-it")
    |                           ^
