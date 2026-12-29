@@ -45,7 +45,7 @@ BOX = r"(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y)-|-m|(w|h|min-w
 INHERITED = r"text-|leading-|tracking-|font-|italic|not-italic"
 DRAWN = r"bg-|border|rounded|shadow|ring|opacity-|outline|inset-shadow|from-|to-|via-"
 MOVED = r"-?(translate|rotate|scale|skew|origin|perspective|backface|transform|hue-rotate|backdrop)-?|(blur|brightness|contrast|drop-shadow|grayscale|invert|saturate|sepia|filter)(-|$)"
-TIMED = r"(transition|duration|delay|ease|animate|will-change|pointer-events)(-|$)"
+TIMED = r"(transition|duration|delay|ease|animate|will-change|pointer-events|select)(-|$)"
 TEXT = r"underline|overline|line-through|no-underline|truncate|line-clamp-|whitespace-"
 # What `std/ui/layout.kr` does in its own way (docs/UI_DESIGN.md), and gradients, which are not compared.
 NOT = r"baseline|aspect-|(^|:)(block|sticky)$|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|radial|none)|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
@@ -412,7 +412,7 @@ def differs(ours, theirs):
             ("matrix", same_numbers(look["matrix"], want["matrix"])), ("depth", same_numbers(look["depth"], want["depth"])),
             ("filter", same_filters(look["filter"], want["filter"])), ("backdrop-filter", same_filters(look["backdrop-filter"], want["backdrop-filter"])),
             ("transform-style", at("transform-style", "flat") == want["transform-style"]), ("backface-visibility", at("backface-visibility", "visible") == want["backface-visibility"]),
-            ("pointer-events", at("pointer-events", "auto") == want["pointer-events"]), ("transition", look["transition"] == transitions(want["transition"])),
+            ("pointer-events", at("pointer-events", "auto") == want["pointer-events"]), ("user-select", at("user-select", "auto") == want["user-select"]), ("transition", look["transition"] == transitions(want["transition"])),
             ("animation", at("animation", None) == animation(want["animation"])), ("now", same_now(look["now"], want)),
             ("text-overflow", at("ellipsis", False) == want["ellipsis"]),
         ]

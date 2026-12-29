@@ -6,6 +6,7 @@ use std::result::Maybe;
 use std::ui::{Frame, Glass, Inbox, Key, KeyCode, Options, Question, Ui};
 use std::ui::edit::Editing;
 use std::ui::layout::{Size, Style};
+use std::ui::select::Selection;
 use std::ui::space::Space;
 use std::ui::style::{Filter, Font, Look, Shadow};
 use std::vec::Vec;
@@ -51,6 +52,7 @@ extern fn krait_win_item_place(x: i64, y: i64, w: i64, h: i64);
 extern fn krait_win_item_texts(name: str, value: str, placeholder: str);
 extern fn krait_win_items_end(from: i64, to: i64);
 extern fn krait_win_entry(node: i64, id: i64, around: i64, kind: i64, state: i64, key: i64, held: i64, title: str);
+extern fn krait_win_entry_icon(icon: i64);
 extern fn krait_win_bar();
 extern fn krait_win_pop(checked: i64, x: i64, y: i64, w: i64, size: i64, is_select: bool);
 extern fn krait_win_line(x0: i64, y0: i64, x1: i64, y1: i64, width: i64, color: i64);
@@ -73,6 +75,12 @@ extern fn krait_win_place_line() -> i64;
 extern fn krait_win_byte_in(text: str, line: i64, x: i64, room: i64) -> i64;
 extern fn krait_win_leans() -> bool;
 extern fn krait_win_select(text: str, from: i64, to: i64, goes_on: bool, is_mark: bool, x: i64, y: i64, w: i64, line_height: i64, color: i64);
+extern fn krait_win_kind() -> i64;
+extern fn krait_win_byte_under(text: str, line: i64, x: i64, w: i64, align: i64, most: i64, has_ellipsis: bool) -> i64;
+extern fn krait_win_is_over() -> bool;
+extern fn krait_win_select_text(text: str, from: i64, to: i64, x: i64, y: i64, w: i64, line_height: i64, color: i64, align: i64, most: i64, has_ellipsis: bool);
+extern fn krait_win_primary(text: str);
+extern fn krait_win_primary_text() -> String;
 extern fn krait_win_icons(shapes: str);
 extern fn krait_win_icon(icon: i64, x: i64, y: i64, w: i64, h: i64, color: i64);
 extern fn krait_win_picture_size(source: str, id: i64) -> i64;
@@ -98,6 +106,11 @@ const BLINK: i64 = 17;
 const TICK: i64 = 18;
 const MENU: i64 = 19;
 const ANSWER: i64 = 20;
+
+/// The Insert key, which `KeyCode` does not have.
+const INSERT: i64 = 14;
+/// `cmd+a` as a shortcut.
+const SELECT_ALL: i64 = (1000 + 97) * 16 + 8;
 
 const PIXEL: i64 = 64;
 
@@ -147,9 +160,20 @@ struct App<S, M> {
     /// What the button of the mouse went down on, or -1.
     held: i64,
     is_selecting: bool,
+    /// What is selected of the texts that nobody types in, and whether the pointer does that now: by letters (1),
+    /// words (2) or paragraphs (3), and else 0.
+    picked: Selection,
+    marks: i64,
+    /// What scrolls when the pointer leaves it then, and its number; whether it does, and since when.
+    puller: i64,
+    puller_id: i64,
+    is_pulling: bool,
+    pulled_at: i64,
     is_dirty: bool,
     /// What the system has in the menu bar for the program.
     menus: String,
+    /// Whether the program has an item for `cmd+a` in there.
+    has_own_all: bool,
 }
 
 fn run<S, M>(title: str, model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) {
@@ -168,10 +192,11 @@ fn run_as<S, M>(options: Options, model: S, inbox: Inbox<M>, update: fn(&mut S, 
     let mut a = App<S, M> {
         model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, edit: std::ui::edit::editing(-1, ""),
         kept: Vec::new(), is_lit: true, has_moved: false, is_active: true, bar: no_bar(), bar_under: -1, dialog: -1, before: Vec::new(), asked: Vec::new(), numbers: Vec::new(), count: 0, has_glass: glass > 0, has_bar: options.has_title_bar,
-        x: -1, y: -1, held: -1, is_selecting: false, is_dirty: true, menus: str_from(""),
+        x: -1, y: -1, held: -1, is_selecting: false, picked: std::ui::select::selection(), marks: 0, puller: -1, puller_id: -1, is_pulling: false, pulled_at: 0, is_dirty: true, menus: str_from(""), has_own_all: false,
     };
     a.frame.boxes.is_measured = true;
     a.frame.is_timed = true;
+    a.frame.is_linux = krait_win_kind() == 1;
     a.frame.now = krait_win_now();
     a.frame.then = a.frame.now;
     krait_win_icons(std::ui::pictures::icon_shapes());
@@ -208,6 +233,7 @@ impl<S, M> App<S, M> {
         self.mind_dialogs();
         self.point();
         self.arrange();
+        self.picked.is_known = false;
         self.is_dirty = true;
     }
 
@@ -308,32 +334,33 @@ impl<S, M> App<S, M> {
             1 => {
                 self.x = krait_win_event_x();
                 self.y = krait_win_event_y();
-                if self.bar.node >= 0 { self.drag_bar(); } else if self.is_selecting { self.edit.caret = self.byte_under(); self.move_caret(); } else { self.point(); }
+                if self.bar.node >= 0 { self.drag_bar(); } else if self.is_selecting { self.edit.caret = self.byte_under(); self.move_caret(); } else if self.marks > 0 { self.mark(); } else { self.point(); }
             }
             2 => {
                 self.x = krait_win_event_x();
                 self.y = krait_win_event_y();
-                if krait_win_event_key() == 1 || krait_win_event_mods() / 2 % 2 == 1 { self.open_context(); } else { self.press(krait_win_event_mods() % 2 == 1, krait_win_event_clicks()); }
+                let button = krait_win_event_key();
+                if button == 2 { self.paste_here(); } else if button == 1 || !self.frame.is_linux && krait_win_event_mods() / 2 % 2 == 1 { self.open_context(); } else { self.press(krait_win_event_mods() % 2 == 1, krait_win_event_clicks()); }
             }
             3 => {
                 self.x = krait_win_event_x();
                 self.y = krait_win_event_y();
                 self.release();
             }
-            4 => { self.scroll(krait_win_event_x(), krait_win_event_y(), krait_win_event_key(), krait_win_event_mods()); }
+            4 => { self.scroll(krait_win_event_x(), krait_win_event_y(), krait_win_event_key(), krait_win_event_mods()); if self.marks > 0 { self.mark(); } }
             5 => { self.key(krait_win_event_key(), krait_win_event_mods(), krait_win_event_text()); }
             6 => { self.typed(krait_win_event_text()); }
             7 => { self.edit.marked = krait_win_event_text(); self.move_caret(); }
             8 => { self.bring(); }
             13 => { self.is_active = krait_win_event_key() == 1; self.move_caret(); }
             20 => { self.take_answer(krait_win_event_key(), krait_win_event_mods() == 1, krait_win_event_text()); }
-            18 => { self.arrange(); self.is_dirty = true; self.point(); }
+            18 => { self.arrange(); self.is_dirty = true; if self.is_pulling { self.pull(); } else { self.point(); } }
             17 => { if self.is_typing() { self.is_lit = !self.is_lit; self.is_dirty = true; } }
             9 => { self.frame.set_settings(system()); self.arrange(); self.is_dirty = true; }
             14 => { self.hand_out(); }
             15 => { self.obey(krait_win_event_key(), krait_win_event_mods(), krait_win_event_clicks()); }
             19 => { self.choose(krait_win_event_key(), krait_win_event_mods()); }
-            11 => { self.x = -1; self.y = -1; self.point(); }
+            11 => { if self.marks == 0 { self.x = -1; self.y = -1; self.point(); } }
             16 => { self.look_at_pictures(true); self.is_dirty = true; }
             _ => { self.is_dirty = true; }
         }
@@ -348,9 +375,10 @@ impl<S, M> App<S, M> {
         let under = if bar.node < 0 { -1 } else { bar.node * 2 + bar.axis };
         if under != self.bar_under { self.bar_under = under; self.is_dirty = true; }
         if under >= 0 { krait_win_cursor(0); return; }
+        if self.marks > 0 { krait_win_cursor(2); return; }
         if n < 0 { krait_win_cursor(0); return; }
         let c = self.frame.fonts[self.frame.font_of[n]].cursor;
-        krait_win_cursor(if c > 0 { c } else if self.control(n) >= 0 && std::ui::is_typed_in(self.frame.kind[n]) { 2 } else { 0 });
+        krait_win_cursor(if c > 0 { c } else if self.control(n) >= 0 && std::ui::is_typed_in(self.frame.kind[n]) || self.is_on_letters(n) { 2 } else { 0 });
     }
 
     /// The innermost element at a place, or -1. Of several the one that is drawn last.
@@ -425,11 +453,13 @@ impl<S, M> App<S, M> {
         self.held = c;
         // Beside what is in a `dialog`, that is closed. Below the upper edge without a bar, the window goes with the pointer.
         if n >= 0 && n == self.frame.modal() { self.send(n, std::ui::CLOSE, str_from(""), false); return; }
-        if c < 0 && !self.has_bar && self.y < 40 * PIXEL { krait_win_drag(); }
+        let is_handle = c < 0 && !self.has_bar && self.y < 40 * PIXEL;
+        if is_handle { krait_win_drag(); }
         let is_input = c >= 0 && std::ui::is_typed_in(self.frame.kind[c]);
         let was = self.frame.focused;
         if c != was { self.focus(c, is_input); }
         if c >= 0 && self.frame.kind[c] == std::ui::SELECT { self.activate(c); return; }
+        if c < 0 { if is_handle { self.forget_picked(); } else { self.start_marks(has_shift, clicks); } }
         if !is_input { return; }
         let at = self.byte_under();
         let leans = self.edit.leans;
@@ -446,7 +476,10 @@ impl<S, M> App<S, M> {
     }
 
     fn release(&mut self) {
+        if self.is_selecting || self.marks > 0 { self.offer(); }
         self.is_selecting = false;
+        self.marks = 0;
+        self.is_pulling = false;
         if self.bar.node >= 0 { self.bar = no_bar(); self.point(); return; }
         let c = self.held;
         self.held = -1;
@@ -459,6 +492,145 @@ impl<S, M> App<S, M> {
         if self.frame.kind[c] == std::ui::BUTTON { self.send(c, std::ui::CLICK, str_from(""), false); }
         if self.frame.kind[c] == std::ui::SELECT { self.open_select(c); }
         if self.frame.kind[c] == std::ui::CHECKBOX { self.send(c, std::ui::CHANGE, str_from(""), !self.frame.is_checked[c]); }
+    }
+
+    // Texts that nobody types in, which can be selected.
+
+    fn forget_picked(&mut self) { if self.picked.is_begun() { self.picked.clear(); self.is_dirty = true; } }
+
+    /// The byte of text `n` that is nearest to the pointer. `krait_win_is_over` is right for it then.
+    fn byte_of(&self, n: i64) -> i64 {
+        let (px, py) = std::ui::space::back(&self.frame, n, self.x, self.y);
+        let (left, top, w, h) = self.content(n);
+        self.set_font(n);
+        let line = if py < top { -1 } else { (py - top) / max(self.frame.fonts[self.frame.font_of[n]].line_height(), 1) };
+        krait_win_byte_under(self.frame.text[n], line, px - left, w, self.frame.fonts[self.frame.font_of[n]].align, self.frame.boxes.styles[self.frame.boxes.style[n + 1]].most_lines, self.frame.looks[self.frame.shown[n]].has_ellipsis)
+    }
+
+    /// Whether the pointer is on letters of `n` that can be selected.
+    fn is_on_letters(&self, n: i64) -> bool {
+        if !std::ui::select::can_select(&self.frame, n) { return false; }
+        let at = self.byte_of(n);
+        krait_win_is_over()
+    }
+
+    /// The button went down where nothing else wants it: a selection begins there, or with the Shift key the one that
+    /// is there goes on to there.
+    fn start_marks(&mut self, has_shift: bool, clicks: i64) {
+        let n = self.frame.hovered;
+        self.is_dirty = true;
+        self.picked.learn(&self.frame);
+        let is_text = n >= 0 && std::ui::select::can_select(&self.frame, n);
+        if n >= 0 && (!std::ui::select::allows(&self.frame, n) || std::ui::select::is_in_control(&self.frame, n) || self.frame.kind[n] == std::ui::TEXT && !is_text) { self.picked.clear(); return; }
+        let r = self.picked.near(&self.frame, n, self.x, self.y);
+        if r < 0 { self.picked.clear(); return; }
+        let byte = self.byte_of(self.picked.texts[r].node);
+        // Words and paragraphs only where some are.
+        self.marks = if is_text && krait_win_is_over() { in_between(clicks, 1, 3) } else { 1 };
+        self.pick(r, byte, has_shift && self.picked.is_begun() && !self.picked.is_all);
+        // Not the text itself: that can be in a row which goes out of sight.
+        let mut around = n;
+        while around >= 0 && !self.frame.can_scroll(around) { around = self.frame.around(around); }
+        self.puller = around;
+        self.puller_id = if around < 0 { -1 } else { self.frame.id_of(around) };
+        krait_win_cursor(2);
+    }
+
+    /// The selection goes to where the pointer is now.
+    fn mark(&mut self) {
+        self.picked.learn(&self.frame);
+        let (n, axis, by) = self.pulled();
+        // What scrolls keeps the end in it. Outside of the window it is the nearest place in there.
+        let under = if n >= 0 { n } else { self.at(in_between(self.x, 0, krait_win_width() * PIXEL - 1), in_between(self.y, 0, krait_win_height() * PIXEL - 1)) };
+        let r = self.picked.near(&self.frame, under, self.x, self.y);
+        if r >= 0 { let byte = self.byte_of(self.picked.texts[r].node); self.pick(r, byte, true); }
+        self.is_dirty = true;
+        if n >= 0 && !self.is_pulling { self.pulled_at = self.frame.now; }
+        self.is_pulling = n >= 0;
+    }
+
+    /// Selects what is at this byte of text `r`: a place, its word or its paragraph, or all of an element with `user-select: all`.
+    fn pick(&mut self, r: i64, byte: i64, goes_on: bool) {
+        let n = self.picked.texts[r].node;
+        let all = std::ui::select::unit_of(&self.frame, n);
+        if all >= 0 {
+            let (a, b) = self.picked.within(&self.frame, all, r);
+            self.picked.select(&self.frame, a, 0, b, self.frame.text[self.picked.texts[b].node].len(), goes_on);
+            return;
+        }
+        let mut from = byte;
+        let mut to = byte;
+        let text = std::ui::select::shown(&self.frame, n);
+        if self.marks == 2 {
+            from = krait_win_step(text, krait_win_step(text, byte, 1, false), -1, true);
+            to = krait_win_step(text, from, 1, true);
+            // Between two words it is that room.
+            if to <= byte && byte < text.len() { from = to; to = krait_win_step(text, krait_win_step(text, to, 1, true), -1, true); }
+        }
+        if self.marks == 3 {
+            while from > 0 && str_byte(text, from - 1) != 10 { from -= 1; }
+            while to < text.len() && str_byte(text, to) != 10 { to += 1; }
+        }
+        self.picked.select(&self.frame, r, from, r, to, goes_on);
+    }
+
+    /// The innermost thing around where the selection began that the pointer has left and that can go on that way: which, in which
+    /// direction, and how far the pointer is from it. At the edge of the screen it cannot get out, so the last pixel counts.
+    fn pulled(&self) -> (i64, i64, i64) {
+        let mut n = self.puller;
+        if n < 0 || self.frame.id_of(n) != self.puller_id { return (-1, 0, 0); }
+        while n >= 0 {
+            if self.frame.can_scroll(n) {
+                let e = self.frame.edges(n);
+                let (px, py) = std::ui::space::back(&self.frame, n, self.x, self.y);
+                for axis in [1, 0] {
+                    let at = if axis == 0 { px } else { py };
+                    let by = if at < e[axis] + PIXEL { at - e[axis] - PIXEL } else if at >= e[axis + 2] - PIXEL { at - e[axis + 2] + 2 * PIXEL } else { 0 };
+                    let is = if axis == 0 { self.frame.left[n] } else { self.frame.top[n] };
+                    let most = if axis == 0 { self.frame.most_left(n) } else { self.frame.most_top(n) };
+                    if by < 0 && is > 0 || by > 0 && is < most { return (n, axis, by); }
+                }
+            }
+            n = self.frame.around(n);
+        }
+        (-1, 0, 0)
+    }
+
+    /// Scrolls while the pointer is held outside, the faster the farther away it is.
+    fn pull(&mut self) {
+        let (n, axis, by) = self.pulled();
+        let passed = min(self.frame.now - self.pulled_at, 100000);
+        self.pulled_at = self.frame.now;
+        if n >= 0 && self.scroll_by(n, axis, in_between(by * 12 + (if by < 0 { -100 } else { 100 }) * PIXEL, -4000 * PIXEL, 4000 * PIXEL) * passed / 1000000) { self.after_scroll(); }
+        self.mark();
+    }
+
+    fn copy_picked(&mut self) {
+        self.picked.learn(&self.frame);
+        let text = self.picked_text();
+        if text != "" { krait_win_copy(text); }
+    }
+
+    fn picked_text(&self) -> String { std::ui::select::copied(&self.frame, &self.picked, |f: &mut Frame<M>| { (self.view)(f, 0, &self.model); }) }
+
+    /// On Linux what is selected can be pasted with the middle button at once.
+    fn offer(&mut self) {
+        if !self.frame.is_linux { return; }
+        let text = if self.is_typing() { str_from(self.frame.text[self.frame.focused].slice(self.edit.from(), self.edit.to())) } else { self.picked.learn(&self.frame); self.picked_text() };
+        if text != "" { krait_win_primary(text); }
+    }
+
+    /// The middle button.
+    fn paste_here(&mut self) {
+        self.point();
+        let c = self.control(self.frame.hovered);
+        if c < 0 || !std::ui::is_typed_in(self.frame.kind[c]) { return; }
+        if self.frame.focused != c { self.focus(c, true); }
+        let at = self.byte_under();
+        self.edit.go(at, false);
+        let text = krait_win_primary_text();
+        if text != "" { self.replace(text); }
+        self.move_caret();
     }
 
     // Menus. The system shows them, and says what the user chose.
@@ -485,20 +657,55 @@ impl<S, M> App<S, M> {
         krait_win_pop(std::ui::menu::checked(&all), left, middle, e[2] - e[0], self.frame.fonts[self.frame.font_of[c]].size, true);
     }
 
-    /// Opens the innermost context menu under the pointer.
+    /// Opens the innermost context menu under the pointer. On a text that is typed in the caret goes there first, unless
+    /// that is in what is selected.
     fn open_context(&mut self) {
         self.point();
-        self.open_menu_of(std::ui::menu::owner(&self.frame, self.frame.hovered), self.x, self.y);
+        let n = self.frame.hovered;
+        let c = self.control(n);
+        if c >= 0 && std::ui::is_typed_in(self.frame.kind[c]) {
+            if self.frame.focused != c { self.focus(c, true); }
+            let at = self.byte_under();
+            let leans = self.edit.leans;
+            if !self.edit.has_selection() || at < self.edit.from() || at > self.edit.to() { self.edit.go(at, false); self.edit.leans = leans; self.move_caret(); }
+        }
+        let mut is_picked = false;
+        if c < 0 && n >= 0 && self.frame.kind[n] == std::ui::TEXT && self.picked.is_begun() {
+            self.picked.learn(&self.frame);
+            let (from, to) = self.picked.part(&self.frame, n);
+            let at = self.byte_of(n);
+            is_picked = to > from && krait_win_is_over() && at >= from && at <= to;
+        }
+        self.open_menu_of(n, is_picked, self.x, self.y);
     }
 
-    fn open_menu_of(&mut self, n: i64, x: i64, y: i64) {
-        if n < 0 { return; }
-        hand_entries(&std::ui::menu::context(&self.frame, n));
+    /// The menu around `n`, and under it what the system has for a text: for `n` when that has the focus and is typed in, or for what is
+    /// selected.
+    fn open_menu_of(&mut self, n: i64, is_picked: bool, x: i64, y: i64) {
+        let owner = std::ui::menu::owner(&self.frame, n);
+        let mut all: Vec<std::ui::menu::Entry> = if owner < 0 { Vec::new() } else { std::ui::menu::context(&self.frame, owner) };
+        let mut more: Vec<std::ui::menu::Entry> = Vec::new();
+        if n >= 0 && n == self.frame.focused && self.is_typing() { more = std::ui::menu::of_text(self.can(), self.frame.id_of(n)); }
+        if is_picked { more.push(std::ui::menu::own_entry(std::ui::menu::COPY, 0, true)); }
+        if all.len() > 0 && more.len() > 0 { all.push(std::ui::menu::line_between(-1)); }
+        all.extend(&more);
+        if all.len() == 0 { return; }
+        hand_entries(&all);
         krait_win_pop(-1, x, y, 0, 0, false);
+    }
+
+    /// What the system has in the menu of a text was chosen, for the element with this number.
+    fn choose_own(&mut self, what: i64, id: i64) {
+        if id == 0 { self.copy_picked(); return; }
+        if !self.is_typing() || self.frame.id_of(self.frame.focused) != id { return; }
+        let i = std::ui::menu::UNDO - what;
+        if i < 0 || i > 5 { return; }
+        let was = self.edits(0, if what == std::ui::menu::REDO { 9 } else { 8 }, str_from(["z", "z", "x", "c", "v", "a"][i]));
     }
 
     /// An item was chosen, or its shortcut pressed. It may be gone or disabled since.
     fn choose(&mut self, n: i64, id: i64) {
+        if n < -1 { self.choose_own(n, id); return; }
         if n < 0 || n >= self.frame.kind.len() || self.frame.id_of(n) != id || self.frame.is_disabled[n] { return; }
         self.send(n, std::ui::CLICK, str_from(""), false);
     }
@@ -508,6 +715,7 @@ impl<S, M> App<S, M> {
         self.frame.has_new_menus = false;
         if !self.frame.has_menus { return; }
         let all = std::ui::menu::bar(&self.frame);
+        self.has_own_all = std::ui::menu::among(&all, SELECT_ALL) >= 0;
         let mut said = std::ui::menu::written(&all);
         for e in &all { str_push(said, format(" {}", [int_to_str(e.id)])); }
         if said == self.menus { return; }
@@ -533,6 +741,8 @@ impl<S, M> App<S, M> {
             }
         }
         if n >= 0 { self.show(n); }
+        // Only one text has a selection.
+        if self.is_typing() { self.forget_picked(); }
         self.move_caret();
     }
 
@@ -580,6 +790,8 @@ impl<S, M> App<S, M> {
     /// A key that nobody wants scrolls what is around the focus or the pointer.
     fn scroll_with(&mut self, code: i64, mods: i64) {
         if mods != 0 && mods != 8 || code < 6 || code > 13 { return; }
+        // There it is only for the Home and the End key.
+        if self.frame.is_linux && mods == 8 && code != 10 && code != 11 { return; }
         let mut n = if self.frame.focused >= 0 { self.frame.focused } else { self.frame.hovered };
         let axis = if code == 8 || code == 9 { 0 } else { 1 };
         while n >= 0 && (if axis == 0 { self.frame.most_left(n) } else { self.frame.most_top(n) }) == 0 { n = self.frame.around(n); }
@@ -677,9 +889,19 @@ impl<S, M> App<S, M> {
 
     /// A key that is no text, or one with Control or Command.
     fn key(&mut self, code: i64, mods: i64, text: String) {
+        // The same key of a Mac, where the text wants it.
+        let (own, held, sign) = if self.frame.is_linux { std::ui::edit::from_linux(code, mods, text) } else { (code, mods, text.clone()) };
+        if !self.is_typing() && own == 0 && held == 8 && sign == "c" && self.has_picked() { self.copy_picked(); return; }
         let item = std::ui::menu::with_shortcut(&self.frame, &pressed(key_code(code, text.clone()), mods), self.frame.focused);
         if item >= 0 { self.choose(item, self.frame.id_of(item)); return; }
-        if self.is_typing() && self.edits(code, mods, text.clone()) { return; }
+        if self.is_typing() && own >= 0 {
+            let (caret, anchor) = (self.edit.caret, self.edit.anchor);
+            if self.edits(own, held, sign.clone()) {
+                if self.edit.has_selection() && (caret != self.edit.caret || anchor != self.edit.anchor) { self.offer(); }
+                return;
+            }
+        }
+        if code == INSERT { return; }
         let f = self.frame.focused;
         if code == 3 && mods / 2 == 0 {
             self.focus(self.next_control(if mods % 2 == 1 { -1 } else { 1 }), true);
@@ -689,6 +911,7 @@ impl<S, M> App<S, M> {
         if code == 1 && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::BUTTON { self.activate(f); return; }
         if (code == 1 || code == 6 || code == 7) && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::SELECT { self.activate(f); return; }
         if self.tell(key_code(code, text), mods) { return; }
+        if !self.is_typing() && own == 0 && held == 8 && sign == "a" { self.picked.learn(&self.frame); self.picked.select_all(&self.frame); self.is_dirty = true; self.offer(); return; }
         let modal = self.frame.modal();
         if code == 2 && modal >= 0 { self.send(modal, std::ui::CLOSE, str_from(""), false); return; }
         self.scroll_with(code, mods);
@@ -742,7 +965,8 @@ impl<S, M> App<S, M> {
         if what == 4 { self.show(n); self.is_dirty = true; return; }
         if what == 7 {
             let e = std::ui::space::seen(&self.frame, n);
-            self.open_menu_of(std::ui::menu::owner(&self.frame, n), (e[0] + e[2]) / 2, (e[1] + e[3]) / 2);
+            if self.control(n) == n && std::ui::is_typed_in(self.frame.kind[n]) && self.frame.focused != n { self.focus(n, true); }
+            self.open_menu_of(n, false, (e[0] + e[2]) / 2, (e[1] + e[3]) / 2);
             return;
         }
         if self.control(n) != n { return; }
@@ -832,7 +1056,7 @@ impl<S, M> App<S, M> {
                 if self.edit.has_selection() { self.replace(str_from("")); }
             }
             6 | 7 => {
-                if is_area && !has_command { self.go_lines(if code == 6 { -1 } else { 1 }, has_shift); } else { self.edit.go(if code == 6 { 0 } else { all.len() }, has_shift); }
+                if is_area && is_word && !has_command { self.edit.go(self.edge_of_paragraph(code == 7), has_shift); } else if is_area && !has_command { self.go_lines(if code == 6 { -1 } else { 1 }, has_shift); } else { self.edit.go(if code == 6 { 0 } else { all.len() }, has_shift); }
             }
             8 | 9 => {
                 let is_back = code == 8;
@@ -948,6 +1172,15 @@ impl<S, M> App<S, M> {
         self.byte_in(row, if is_end { 1000000000 } else { -1 })
     }
 
+    /// The start or the end of the paragraph, or of the next one when the caret is there.
+    fn edge_of_paragraph(&self, is_end: bool) -> i64 {
+        let i = self.frame.paper_of(self.frame.focused);
+        let at = self.edit.caret;
+        let p = self.frame.papers[i].at(at);
+        if is_end { return if at < self.frame.papers[i].end(p) || p + 1 == self.frame.papers[i].count() { self.frame.papers[i].end(p) } else { self.frame.papers[i].end(p + 1) }; }
+        if at > self.frame.papers[i].starts[p] || p == 0 { self.frame.papers[i].starts[p] } else { self.frame.papers[i].starts[p - 1] }
+    }
+
     fn length(&self) -> i64 { if self.is_typing() { self.frame.text[self.frame.focused].len() } else { 0 } }
 
     fn byte_under(&mut self) -> i64 {
@@ -992,8 +1225,9 @@ impl<S, M> App<S, M> {
         self.is_dirty = false;
         if self.is_typing() { self.keep_caret_in_sight(); }
         self.has_moved = false;
-        krait_win_can(self.can());
+        if !self.picked.is_empty { self.picked.learn(&self.frame); }
         if self.frame.has_new_menus { self.hand_menus(); }
+        krait_win_can(self.can());
         // Letters that found no place get one the second time.
         for i in 0..2 {
             krait_win_begin();
@@ -1001,13 +1235,19 @@ impl<S, M> App<S, M> {
             for n in self.frame.on_top() { self.paint(n, 0, 0, 0, high, 1.0, &std::ui::space::same(), (-1, 0)); }
             if krait_win_end(if self.has_glass { 0 } else if krait_win_dark() { 0x0f172aff } else { 0xffffffff }) { break; }
         }
-        krait_win_tick(self.frame.is_moving);
+        krait_win_tick(self.frame.is_moving || self.is_pulling);
         if krait_win_is_read() { self.hand_out(); }
     }
 
-    /// What the menu can offer: 1 undo, 2 redo, 4 copy and cut, 8 paste and select all.
+    fn has_picked(&mut self) -> bool {
+        if !self.picked.is_begun() { return false; }
+        self.picked.learn(&self.frame);
+        !self.picked.is_empty
+    }
+
+    /// What the menu can offer: 1 undo, 2 redo, 4 copy and cut, 8 paste and select all. While nobody types: 16 copy, 32 select all.
     fn can(&self) -> i64 {
-        if !self.is_typing() { return 0; }
+        if !self.is_typing() { return (if self.picked.is_empty { 0 } else { 16 }) + (if self.has_own_all { 0 } else { 32 }); }
         let n = self.frame.focused;
         8 + (if self.edit.can_undo(self.frame.text[n]) { 1 } else { 0 }) + (if self.edit.can_redo(self.frame.text[n]) { 2 } else { 0 }) + (if self.edit.has_selection() { 4 } else { 0 })
     }
@@ -1169,8 +1409,16 @@ impl<S, M> App<S, M> {
         let b = n + 1;
         let whole = self.whole(n);
         self.set_font(n);
-        write(self.frame.text[n], &self.frame.fonts[self.frame.font_of[n]], self.color_of(n, tint), x + self.frame.boxes.edge(b, 0, whole), y + self.frame.boxes.edge(b, 1, whole),
-            max(w - self.frame.boxes.edges(b, 0, whole), 0), self.frame.boxes.styles[self.frame.boxes.style[b]].most_lines, has_ellipsis);
+        let left = x + self.frame.boxes.edge(b, 0, whole);
+        let top = y + self.frame.boxes.edge(b, 1, whole);
+        let room = max(w - self.frame.boxes.edges(b, 0, whole), 0);
+        let most = self.frame.boxes.styles[self.frame.boxes.style[b]].most_lines;
+        let i = self.frame.font_of[n];
+        if !self.picked.is_empty {
+            let (from, to) = self.picked.part(&self.frame, n);
+            if to > from { krait_win_select_text(self.frame.text[n], from, to, left, top, room, self.frame.fonts[i].line_height(), self.selection(), self.frame.fonts[i].align, most, has_ellipsis); }
+        }
+        write(self.frame.text[n], &self.frame.fonts[i], self.color_of(n, tint), left, top, room, most, has_ellipsis);
     }
 
     /// The chosen item, and two arrows in the room behind it.
@@ -1180,8 +1428,13 @@ impl<S, M> App<S, M> {
         let (x, y, w, h) = self.content_at(n, left, top);
         let high = self.frame.fonts[f].line_height();
         self.set_font(n);
-        write(self.frame.text[n], &self.frame.fonts[f], color, x, y + (h - high) / 2, w, 1, true);
         let em = self.frame.fonts[f].size;
+        let room = if self.frame.columns[n] == std::ui::menu::WITH_ICONS { std::ui::menu::icon_room(em) } else { 0 };
+        let icon = self.frame.drawing[n];
+        if icon > 0 { krait_win_icon(icon - 1, x - room, y + (h - em * 5 / 4) / 2, em * 5 / 4, em * 5 / 4, color); }
+        // Without an icon it begins where the others have one.
+        let before = if icon > 0 { 0 } else { room };
+        write(self.frame.text[n], &self.frame.fonts[f], color, x - before, y + (h - high) / 2, w + before, 1, true);
         let right = x + w + em;
         let middle = y + h / 2;
         for way in [-1, 1] {
@@ -1315,7 +1568,10 @@ impl<S, M> App<S, M> {
 
 /// Hands the lines of a menu to the system, for what is called next.
 fn hand_entries(all: &Vec<std::ui::menu::Entry>) {
-    for e in all { krait_win_entry(e.node, e.id, e.around, e.kind, (if e.is_checked { 1 } else { 0 }) + (if e.is_disabled { 2 } else { 0 }), e.shortcut / 16, e.shortcut % 16, e.title); }
+    for e in all {
+        krait_win_entry(e.node, e.id, e.around, e.kind, (if e.is_checked { 1 } else { 0 }) + (if e.is_disabled { 2 } else { 0 }), e.shortcut / 16, e.shortcut % 16, e.title);
+        if e.icon > 0 { krait_win_entry_icon(e.icon - 1); }
+    }
 }
 
 fn pressed(code: KeyCode, mods: i64) -> Key { Key { code: code, shift: mods % 2 == 1, control: mods / 2 % 2 == 1, alt: mods / 4 % 2 == 1, command: mods / 8 % 2 == 1 } }

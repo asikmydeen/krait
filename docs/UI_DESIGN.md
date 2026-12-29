@@ -172,7 +172,7 @@ fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
 | `image` | a path or a picture | `label` |
 | `select` | | `label`, `disabled`; its block has `item`s |
 | `menu` | the title | |
-| `item` | the text | `checked`, `disabled`, `shortcut`, `on_click` |
+| `item` | the text | `icon`, `checked`, `disabled`, `shortcut`, `on_click` |
 | `separator` | | |
 | `scroll` | | `horizontal` |
 | `list` | | `row_height`; its block is one `for`, of which only the visible rows exist |
@@ -465,7 +465,7 @@ A row is three: what layout needs, what texts inherit, and what is only drawn. S
 | Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |
 | Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative` and `absolute`, `inset`, `z-index` (among the elements in one), `overflow` | `float`, `inline-*`, `table`, `sticky`, `fixed` |
 | Text | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration-line`, `text-overflow`, `white-space` (`normal`, `nowrap`, `pre-wrap`), `line-clamp` | `columns`, `writing-mode` |
-| Drawing | `background-color`, `linear-gradient`, `radial-gradient`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `object-fit`, `object-position`, `pointer-events` (`auto`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | images in the background, `conic-gradient`, `url()` in a filter, `clip-path`, `mask` |
+| Drawing | `background-color`, `linear-gradient`, `radial-gradient`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `object-fit`, `object-position`, `pointer-events` (`auto`, `none`), `user-select` (`auto`, `text`, `all`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | images in the background, `conic-gradient`, `url()` in a filter, `clip-path`, `mask` |
 | Transforms | `translate`, `rotate`, `scale`, `transform`, `transform-origin`, `transform-style`, `perspective`, `perspective-origin`, `backface-visibility` | `matrix()`, `matrix3d()`, turns around an axis that is not x, y or z, a third length of `transform-origin` |
 | Time | `transition` and `animation` with all their parts, `@keyframes`, `cubic-bezier()`, `steps()`, `linear()` | in `@keyframes`: what is for layout, a text but its `color`, custom properties; `@keyframes` in an `@media`; `animation-composition`, timelines |
 
@@ -579,6 +579,15 @@ keeps it in its cache. Nothing of a browser is in there.
   are, but without a box (`std/ui/menu.kr`). The menu bar is made anew when something in it changed, a context menu and a dropdown when they open. A choice is a click
   on the item, for which the view is asked as for a button. Lines at the start or the end of a menu, or next to each other, are left out, so an `if` around a group needs no more. A `select` is laid out as a
   text of all its items, one below the other, of which one line counts: so its width is that of the widest.
+- **What is selected of texts** is in `std/ui/select.kr`: two ends, each a text by its number and a byte in it. For comparing them each `text` has a place: its number in the order of the
+  program, where a `list` counts as one, then the row and the number in there. So an end can be in a row that is not there now. Who is where is found out only while something is selected, once after each run of
+  the view, and drawing then looks up one number for each `text`. To copy rows that are out of sight, the view runs for a second `Frame` that nobody sees, which has 64 rows at a time: 1,000,000 rows take 0.7 s
+  (Apple M5 Pro). The system knows where the letters are: `kw_byte_under` and `kw_select_text` get what `kw_text` gets, so all three break, align and cut the lines in the same way.
+- **Why a `text` can be selected** without saying so: whoever writes `ui { }` knows CSS, where `user-select: auto` means that. AppKit, GTK and Windows have labels that cannot be selected, and other views for content, but
+  `ui { }` has only one `text`. When someone wants to copy an error message and cannot, that is worse than when a title can be selected. Names of controls are the exception, since dragging there is an accident.
+- **The menu of a text** has the items of the system under those of the program, since an input in a row with a `menu` would else lose one of the two. In place of a node they have numbers below -1.
+- **Keys of Linux**: `krait_win_kind` says once whose keys there are. The system reports Control as the bit of Command and Super as that of Control, so `cmd+s` needs nothing more. In a text `from_linux` in `std/ui/edit.kr`
+  turns a key into the one that does the same on a Mac, so there is one editor. With `KRAIT_UI_KEYS=linux` a play on a Mac has these keys.
 - **Shortcuts** go to the menu bar of the system first, and to `std/ui/menu.kr` if that has none. What a text needs that is being typed in goes there before both.
 - **Scrolling**: a wheel or two fingers scroll the innermost element that can still go that way, for each direction by itself. A bar can be dragged,
   and comes to the pointer when that is pressed beside it. Keys that nobody takes scroll what is around the focus or the pointer.
@@ -595,8 +604,7 @@ Missing in this step:
 
 - For VoiceOver: headings and links, how many rows a `list` has in all, and saying something by itself, as `aria-live` does. The tests
   ask the system what another program would find (`tests/ui/window/reader.txt`). Nobody who uses VoiceOver every day has tried it yet.
-- Selecting a `text`.
-- A context menu for an `input` or `textarea` that has no `menu` itself, with Copy and Paste.
+- Selecting a `text` with the keyboard or by VoiceOver, and dragging what is selected to somewhere else.
 - With a keyboard that needs Shift for a digit, `cmd+shift+1` works in the menu bar, but not in a context menu.
 
 ### Compared with Chrome

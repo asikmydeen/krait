@@ -23,7 +23,6 @@ static KWView* kw_view;
 
 /* All that `kw_next` and frames need of a system is in the layer and in AppKit. */
 static void sys_own(kw_event* e) {}
-static void sys_next(void) {}
 static void sys_frame(double w, double h, double scale, int64_t size_number) {}
 static void sys_shows(int64_t size_number) {}
 static void sys_shown(void) {}
@@ -385,10 +384,10 @@ static NSEvent* kw_last_down;
    in std/ui/menu.kr. */
 - (bool)isForText:(NSEvent*)e {
     pthread_mutex_lock(&kw_lock);
-    bool is_typing = kw_can_do & 8;
+    bool is_typing = kw_can_do & 8, can_copy = kw_can_do & 16;
     pthread_mutex_unlock(&kw_lock);
-    if (!is_typing) return false;
     int64_t code = [self code:e], mods = [self mods:e];
+    if (!is_typing) return can_copy && mods == 8 && [e.charactersIgnoringModifiers.lowercaseString isEqualToString:@"c"];
     if (code) return code < 100 && code != 2;
     if (!(mods & (2 | 8))) return true;
     NSString* s = e.charactersIgnoringModifiers.lowercaseString;
@@ -434,9 +433,10 @@ static NSEvent* kw_last_down;
     SEL a = i.action;
     if (a == @selector(undo:)) return can & 1;
     if (a == @selector(redo:)) return can & 2;
-    if (a == @selector(cut:) || a == @selector(copy:)) return can & 4;
+    if (a == @selector(cut:)) return can & 4;
+    if (a == @selector(copy:)) return can & (4 | 16);
     if (a == @selector(paste:)) return can & 8 && [kw_board() availableTypeFromArray:@[ NSPasteboardTypeString ]];
-    if (a == @selector(selectAll:)) return can & 8;
+    if (a == @selector(selectAll:)) return can & (8 | 32);
     return YES;
 }
 - (void)unmarkText { if (marked.length) [self insertText:marked replacementRange:NSMakeRange(NSNotFound, 0)]; }
@@ -490,7 +490,7 @@ static NSEvent* kw_last_down;
 @end
 
 /* A line of a menu, as the program has it. */
-@interface KWEntry : NSObject { @public int64_t node, ident, around, kind, key, held; bool checked, disabled; NSString* title; }
+@interface KWEntry : NSObject { @public int64_t node, ident, around, kind, key, held, icon; bool checked, disabled; NSString* title; }
 @end
 @implementation KWEntry
 @end
@@ -516,6 +516,24 @@ static NSEvent* kw_last_down;
 
 static KWDelegate* kw_delegate;
 
+/* An icon for a menu, whose letters are `size` high. The system gives one without colors of its own that of the item. */
+static void kw_draw_icon(CGContextRef c, const int64_t* v, double w, double h, int64_t color);
+static NSImage* kw_icon_image(int64_t icon, double size) {
+    if (icon < 0 || icon >= kw_icon_count) return nil;
+    const int64_t* v = kw_icon_numbers + kw_icon_at[icon];
+    bool has_color = v[2];
+    double by = size * 1.2 / (double)MAX(v[0], v[1]);
+    NSImage* image = [NSImage imageWithSize:NSMakeSize((double)v[0] * by, (double)v[1] * by) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        NSColor* c = [NSColor.labelColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        int64_t color = 0xff;
+        if (has_color && c) for (int i = 0; i < 4; i++) color = (i ? color << 8 : 0) | llround((i == 0 ? c.redComponent : i == 1 ? c.greenComponent : i == 2 ? c.blueComponent : c.alphaComponent) * 255);
+        kw_draw_icon(NSGraphicsContext.currentContext.CGContext, v, r.size.width, r.size.height, color);
+        return YES;
+    }];
+    image.template = !has_color;
+    return image;
+}
+
 /* The key of `KeyCode` with this number, or a sign from 1000 on, as a menu has it. */
 static NSString* kw_key_of(int64_t key) {
     static const unichar keys[] = { 0, NSCarriageReturnCharacter, 27, NSTabCharacter, NSBackspaceCharacter, NSDeleteFunctionKey, NSUpArrowFunctionKey, NSDownArrowFunctionKey, NSLeftArrowFunctionKey, NSRightArrowFunctionKey,
@@ -531,6 +549,7 @@ static NSMenu* kw_menu_named(NSMenu* bar, NSString* title) {
 /* Adds what is in `around` to `to`. The outermost go into `bar`, if there is one: to a menu of the system with their name,
    first for File, last for Help, and else in front of Window. Returns the item for `wanted`. */
 static NSMenuItem* kw_add_entries(NSArray<KWEntry*>* all, int64_t around, NSMenu* to, NSMenu* bar, int64_t wanted) {
+    double size = to.font.pointSize ?: [NSFont menuFontOfSize:0].pointSize;
     NSMenuItem* found = nil;
     for (NSUInteger k = 0; k < all.count; k++) {
         KWEntry* e = all[k];
@@ -558,6 +577,7 @@ static NSMenuItem* kw_add_entries(NSArray<KWEntry*>* all, int64_t around, NSMenu
             i.target = kw_delegate;
             i.representedObject = e;
             i.state = e->checked ? NSControlStateValueOn : NSControlStateValueOff;
+            i.image = kw_icon_image(e->icon, size);
             [to addItem:i];
             if ((int64_t)k == wanted) found = i;
         }
@@ -605,11 +625,13 @@ void kw_entry(int64_t node, int64_t ident, int64_t around, int64_t kind, int64_t
         if (!kw_next_entries) kw_next_entries = [NSMutableArray new];
         KWEntry* e = [KWEntry new];
         e->node = node; e->ident = ident; e->around = around; e->kind = kind; e->key = key; e->held = held;
-        e->checked = state & 1; e->disabled = state & 2;
+        e->checked = state & 1; e->disabled = state & 2; e->icon = -1;
         e->title = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: @"";
         [kw_next_entries addObject:e];
     }
 }
+/* The one that was given last has this icon. */
+void kw_entry_icon(int64_t icon) { kw_next_entries.lastObject->icon = icon; }
 static NSArray<KWEntry*>* kw_take_entries(void) { NSArray* all = kw_next_entries ?: @[]; kw_next_entries = nil; return all; }
 
 /* Only for the main thread: menus for the bar that wait until the user has closed the one that is open. */
@@ -636,7 +658,9 @@ static void kw_say_entries(NSArray<KWEntry*>* all) {
     for (KWEntry* e in all) {
         for (int64_t a = e->around; a >= -1; a = a < 0 ? -2 : all[(NSUInteger)a]->around) printf("  ");
         if (e->kind == IT_SEPARATOR) printf("---\n");
-        else printf("%s%s%s\n", e->title.UTF8String, e->checked ? " (checked)" : "", e->disabled ? " (disabled)" : "");
+        else printf("%s%s%s", e->title.UTF8String, e->checked ? " (checked)" : "", e->disabled ? " (disabled)" : "");
+        if (e->icon >= 0) printf(" (icon %lld)", e->icon);
+        if (e->kind != IT_SEPARATOR) printf("\n");
     }
 }
 /* Opens a menu with these lines at `x` and `y`. Of a dropdown that is the text that shows the line `checked`, in letters of
@@ -649,9 +673,9 @@ void kw_pop(int64_t checked, int64_t x, int64_t y, int64_t w, int64_t size, bool
             if (getenv("KRAIT_UI_PLAY")) { printf("opens\n"); kw_say_entries(all); kw_open_menu = all; return; }
             NSMenu* m = [NSMenu new];
             NSPoint at = NSMakePoint((double)x / 64, (double)y / 64);
+            if (is_select) m.font = [NSFont menuFontOfSize:MIN(MAX((double)size / 64, 11), 24)];
             NSMenuItem* over = kw_add_entries(all, -1, m, nil, checked);
             if (is_select) {
-                m.font = [NSFont menuFontOfSize:MIN(MAX((double)size / 64, 11), 24)];
                 m.minimumWidth = (double)w / 64;
                 /* The title of an item is this far inside, as measured on macOS 27, and an item higher than its letters. */
                 at.x -= 18 + 0.875 * m.font.pointSize;
@@ -680,6 +704,7 @@ static void kw_say_bar(NSMenu* m, int depth) {
         /* The rest is of the system, and not the same everywhere. */
         if (![i.representedObject isKindOfClass:KWEntry.class]) continue;
         printf("%*s%s%s%s", depth * 2, "", i.title.UTF8String, i.state ? " (checked)" : "", i.action && ![kw_delegate validateMenuItem:i] ? " (disabled)" : "");
+        if (((KWEntry*)i.representedObject)->icon >= 0 && i.image) printf(" (icon %lld%s)", ((KWEntry*)i.representedObject)->icon, i.image.template ? "" : " in color");
         if (i.keyEquivalent.length) printf(" %lx+%x", (unsigned long)i.keyEquivalentModifierMask >> 17, [i.keyEquivalent characterAtIndex:0]);
         printf("\n");
         if (i.submenu) kw_say_bar(i.submenu, depth + 1);
@@ -794,16 +819,19 @@ static int64_t kw_open_question = -1;           /* where nothing is shown */
 static void kw_answer(int64_t number, bool is_yes, NSString* text);
 /* Events for tests, as if a user had made them: `click 20 40;type tea;key 1;wait 100;shot a.png;quit`.
    `type` alone is a space, and `settle` waits until all pictures are there. */
+static int64_t kw_cursor_now = -1;              /* what the pointer looks like, only for the main thread */
 static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     if (i >= steps.count) return;
     NSArray<NSString*>* w = [[steps[i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] componentsSeparatedByString:@" "];
     NSString* what = w[0];
     double wait = 0.03;
     NSPoint p = w.count > 2 ? [kw_view convertPoint:NSMakePoint(w[1].doubleValue, w[2].doubleValue) toView:nil] : NSZeroPoint;
+    /* `clicks 20 40 2`: the second click of a double one. */
+    NSInteger clicks = [what isEqualToString:@"clicks"] && w.count > 3 ? w[3].integerValue : 1;
     NSEvent* (^mouse)(NSEventType) = ^(NSEventType t) {
-        return [NSEvent mouseEventWithType:t location:p modifierFlags:w.count > 3 && t != NSEventTypeMouseMoved ? NSEventModifierFlagShift : 0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:kw_window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+        return [NSEvent mouseEventWithType:t location:p modifierFlags:w.count > 3 && clicks == 1 && t != NSEventTypeMouseMoved ? NSEventModifierFlagShift : 0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:kw_window.windowNumber context:nil eventNumber:0 clickCount:clicks pressure:1];
     };
-    if ([what isEqualToString:@"click"]) {
+    if ([what isEqualToString:@"click"] || [what isEqualToString:@"clicks"]) {
         [kw_view mouseMoved:mouse(NSEventTypeMouseMoved)];
         [kw_window sendEvent:mouse(NSEventTypeLeftMouseDown)];
         [kw_window sendEvent:mouse(NSEventTypeLeftMouseUp)];
@@ -856,6 +884,9 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
         if (!title.length) kw_say_bar(NSApp.mainMenu, 0);
         else if (!item) printf("menu: no %s\n", title.UTF8String);
         else if ([to validateMenuItem:item]) [NSApp sendAction:item.action to:to from:item]; else printf("menu: disabled\n");
+    } else if ([what isEqualToString:@"middle"]) { kw_push((kw_event){ .kind = EV_DOWN, .x = w[1].doubleValue, .y = w[2].doubleValue, .key = 2, .clicks = 1 });
+    } else if ([what isEqualToString:@"cursor"]) { printf("cursor %lld\n", kw_cursor_now);
+    } else if ([what isEqualToString:@"copied"]) { printf("copied %s\n", ([kw_board() stringForType:NSPasteboardTypeString] ?: @"").UTF8String);
     } else if ([what isEqualToString:@"right"]) { [kw_view rightMouseDown:mouse(NSEventTypeRightMouseDown)];
     } else if ([what isEqualToString:@"pick"]) {
         /* `pick Large`: chooses it in the menu that is open, and `pick` alone closes that. */
@@ -1150,41 +1181,135 @@ static void kw_draw_line(CTLineRef line, double x, double y, int64_t color) {
     }
 }
 
+/* A line of a text as it is drawn: `left` from the edge of its room, and `wide`. One that is cut has an ellipsis behind the
+   first `kept` of `all`, which is the line with the rest of the text. */
+typedef struct { CTLineRef line, all; double left, wide, kept; bool is_cut; } kw_drawn_line;
+static NSUInteger kw_lines_drawn(KWText* t, int64_t most) { return most > 0 ? MIN(t->lines.count, (NSUInteger)most) : t->lines.count; }
+static kw_drawn_line kw_drawn_at(KWText* t, NSUInteger i, double room, int64_t align, int64_t most, bool has_ellipsis) {
+    kw_drawn_line d = { .line = (CTLineRef)CFRetain((__bridge CTLineRef)t->lines[i]) };
+    NSUInteger count = kw_lines_drawn(t, most);
+    d.wide = kw_width_of(d.line);
+    if ((has_ellipsis && d.wide > room + 0.02) || (i + 1 == count && count < t->lines.count)) {
+        NSMutableDictionary* how = [@{ (id)kCTFontAttributeName : (__bridge id)kw_font_of(kw_now), (id)kCTForegroundColorFromContextAttributeName : @YES } mutableCopy];
+        NSString* rest = [t->text substringFromIndex:kw_line_start(t, i)];
+        d.all = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:rest attributes:how]);
+        CTLineRef dots = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:@"\u2026" attributes:how]);
+        CTLineRef cut = CTLineCreateTruncatedLine(d.all, room, kCTLineTruncationEnd, dots);
+        if (cut) {
+            CFRelease(d.line);
+            d.line = cut;
+            d.wide = kw_width_of(cut);
+            d.is_cut = kw_width_of(d.all) > room;
+            d.kept = MAX(d.wide - kw_width_of(dots), 0);
+        }
+        CFRelease(dots);
+    }
+    d.left = MAX(align == 2 ? (room - d.wide) / 2 : align == 3 ? room - d.wide : 0, 0);
+    return d;
+}
+static void kw_drop_line(kw_drawn_line d) { CFRelease(d.line); if (d.all) CFRelease(d.all); }
+
 /* `align` is 1 for left, 2 for the middle, 3 for right; `under` has 1 for a line under it,
    2 through it and 4 over it. More lines than `most` are left out, with an ellipsis. */
 void kw_text(const char* p, int64_t n, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t under, int64_t most, bool has_ellipsis) {
     @autoreleasepool {
         KWText* t = kw_text_of(p, n, kw_now, w);
         double above = round(t->above * kw_px) / kw_px, below = round(t->below * kw_px) / kw_px, high = (double)line_height / 64;
-        NSUInteger count = t->lines.count;
-        if (most > 0 && (NSUInteger)most < count) count = (NSUInteger)most;
-        for (NSUInteger i = 0; i < count; i++) {
-            CTLineRef l = (__bridge CTLineRef)t->lines[i];
-            CTLineRef cut = NULL;
-            double room = (double)w / 64, wide = kw_width_of(l);
-            bool is_last = most > 0 && i + 1 == count && count < t->lines.count;
-            if ((has_ellipsis && wide > room + 0.02) || is_last) {
-                NSMutableDictionary* how = [@{ (id)kCTFontAttributeName : (__bridge id)kw_font_of(kw_now), (id)kCTForegroundColorFromContextAttributeName : @YES } mutableCopy];
-                NSString* rest = [t->text substringFromIndex:t->starts[i].unsignedIntegerValue];
-                CTLineRef all = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:rest attributes:how]);
-                CTLineRef dots = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:@"\u2026" attributes:how]);
-                cut = CTLineCreateTruncatedLine(all, room, kCTLineTruncationEnd, dots);
-                CFRelease(all);
-                CFRelease(dots);
-                if (cut) { l = cut; wide = kw_width_of(l); }
-            }
-            double left = align == 2 ? (room - wide) / 2 : align == 3 ? room - wide : 0;
-            if (left < 0) left = 0;
+        for (NSUInteger i = 0; i < kw_lines_drawn(t, most); i++) {
             double top = (double)y / 64 + high * (double)i, base = top + floor((high - above - below) / 2 * kw_px) / kw_px + above;
-            double px = ((double)x / 64 + left) * kw_px;
             if ((top + high + 20) * kw_px >= kw_clip.y && (top - 20) * kw_px <= kw_clip.w) {
-                kw_draw_line(l, px, round(base * kw_px), color);
+                kw_drawn_line d = kw_drawn_at(t, i, (double)w / 64, align, most, has_ellipsis);
+                double px = ((double)x / 64 + d.left) * kw_px;
+                kw_draw_line(d.line, px, round(base * kw_px), color);
                 CTFontRef font = kw_font_of(kw_now);
                 double thick = MAX(round(CTFontGetUnderlineThickness(font) * kw_px), 1), size = (double)kw_now.size / 64;
                 double ys[3] = { base - CTFontGetUnderlinePosition(font), base - size * 0.28, base - above };
-                for (int k = 0; k < 3; k++) if (under >> k & 1) kw_add_line(px, ys[k] * kw_px, wide * kw_px, thick, color);
+                for (int k = 0; k < 3; k++) if (under >> k & 1) kw_add_line(px, ys[k] * kw_px, d.wide * kw_px, thick, color);
+                kw_drop_line(d);
             }
-            if (cut) CFRelease(cut);
+        }
+    }
+}
+
+/* The byte at `x` in such a text, drawn with the same room and the rest, in this line of it. Above it that is the start, and below it
+   or behind an ellipsis the end of the whole text. `kw_is_over` says whether there are letters. */
+static bool kw_found_letters;
+bool kw_is_over(void) { return kw_found_letters; }
+int64_t kw_byte_under(const char* p, int64_t n, int64_t line, int64_t x, int64_t w, int64_t align, int64_t most, bool has_ellipsis) {
+    @autoreleasepool {
+        KWText* t = kw_text_of(p, n, kw_now, w);
+        kw_found_letters = false;
+        if (line < 0) return 0;
+        if ((NSUInteger)line >= kw_lines_drawn(t, most)) return kw_chars_to_bytes(t->text, t->text.length);
+        kw_drawn_line d = kw_drawn_at(t, (NSUInteger)line, (double)w / 64, align, most, has_ellipsis);
+        double at = (double)x / 64 - d.left;
+        kw_found_letters = at >= 0 && at < d.wide;
+        CFIndex i;
+        if (d.is_cut) {
+            /* From right to left the ellipsis is on the left. */
+            bool is_rtl = CTLineGetOffsetForStringIndex(d.all, 0, NULL) > 0;
+            if (is_rtl ? at <= d.wide - d.kept : at >= d.kept) i = (CFIndex)t->text.length;
+            else i = (CFIndex)kw_line_start(t, (NSUInteger)line) + CTLineGetStringIndexForPosition(d.all, CGPointMake(is_rtl ? at + kw_width_of(d.all) - d.wide : at, 0));
+        } else i = CTLineGetStringIndexForPosition(d.line, CGPointMake(at, 0));
+        kw_drop_line(d);
+        return i == kCFNotFound ? 0 : kw_chars_to_bytes(t->text, (NSUInteger)i);
+    }
+}
+
+/* Calls `with` for each stretch of a line that has characters from `a` to `b`: several where it goes both ways. */
+static void kw_stretches(CTLineRef line, CFIndex a, CFIndex b, void (^with)(double left, double right)) {
+    NSArray* runs = (__bridge NSArray*)CTLineGetGlyphRuns(line);
+    bool is_rtl = false;
+    for (id r in runs) is_rtl |= (CTRunGetStatus((__bridge CTRunRef)r) & kCTRunStatusRightToLeft) != 0;
+    if (!is_rtl) { with(CTLineGetOffsetForStringIndex(line, a, NULL), CTLineGetOffsetForStringIndex(line, b, NULL)); return; }
+    for (id r in runs) {
+        CTRunRef run = (__bridge CTRunRef)r;
+        double left = INFINITY, right = -INFINITY;
+        for (CFIndex i = 0; i < CTRunGetGlyphCount(run); i++) {
+            CFIndex c;
+            CGPoint at;
+            CGSize size;
+            CTRunGetStringIndices(run, CFRangeMake(i, 1), &c);
+            if (c < a || c >= b) continue;
+            CTRunGetPositions(run, CFRangeMake(i, 1), &at);
+            CTRunGetAdvances(run, CFRangeMake(i, 1), &size);
+            left = MIN(left, at.x);
+            right = MAX(right, at.x + size.width);
+        }
+        if (right > left) with(left, right);
+    }
+}
+
+/* What is selected of such a text, only behind the letters, before the text itself is drawn. */
+void kw_select_text(const char* p, int64_t n, int64_t from, int64_t to, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t most, bool has_ellipsis) {
+    @autoreleasepool {
+        KWText* t = kw_text_of(p, n, kw_now, w);
+        NSUInteger a = kw_bytes_to_chars(t->text, from), b = kw_bytes_to_chars(t->text, to);
+        for (NSUInteger i = 0; i < kw_lines_drawn(t, most); i++) {
+            NSUInteger start = kw_line_start(t, i), end = kw_line_start(t, i + 1);
+            int64_t top = y + line_height * (int64_t)i;
+            double room = (double)w / 64, high = (double)line_height / 64;
+            if (((double)top / 64 + high) * kw_px < kw_clip.y || (double)top / 64 * kw_px > kw_clip.w || b <= start) continue;
+            kw_drawn_line d = kw_drawn_at(t, i, room, align, most, has_ellipsis);
+            void (^fill)(double, double) = ^(double left, double right) {
+                left = MAX(left, 0);
+                right = MIN(right, d.wide);
+                if (right <= left) return;
+                kw_radius(0, 0, 0, 0);
+                kw_fill(x + (int64_t)llround((d.left + left) * 64), top, (int64_t)llround((right - left) * 64), line_height, color, 0);
+            };
+            if (d.is_cut) {
+                /* Where `all` begins in what is drawn, and between which edges that shows it. */
+                bool is_rtl = CTLineGetOffsetForStringIndex(d.all, 0, NULL) > 0;
+                double by = is_rtl ? d.wide - kw_width_of(d.all) : 0, least = is_rtl ? d.wide - d.kept : 0, last = is_rtl ? d.wide : d.kept;
+                __block bool is_hidden = false;
+                kw_stretches(d.all, (CFIndex)(MAX(a, start) - start), (CFIndex)(b - start), ^(double left, double right) {
+                    is_hidden |= left + by < least - 0.01 || right + by > last + 0.01;
+                    fill(MAX(left + by, least), MIN(right + by, last));
+                });
+                if (is_hidden) fill(is_rtl ? 0 : d.kept, is_rtl ? least : d.wide);
+            } else if (a < end) kw_stretches(d.line, (CFIndex)MAX(a, start), (CFIndex)MIN(b, end), fill);
+            kw_drop_line(d);
         }
     }
 }
@@ -1424,10 +1549,18 @@ void kw_cursor(int64_t c) {
     if (c == last) return;
     last = c;
     dispatch_async(dispatch_get_main_queue(), ^{
+        kw_cursor_now = c;
         NSCursor* all[] = { NSCursor.arrowCursor, NSCursor.pointingHandCursor, NSCursor.IBeamCursor, NSCursor.operationNotAllowedCursor, NSCursor.openHandCursor, NSCursor.closedHandCursor, NSCursor.openHandCursor, NSCursor.arrowCursor, NSCursor.resizeLeftRightCursor, NSCursor.resizeUpDownCursor, NSCursor.crosshairCursor };
         [(c >= 0 && c < 11 ? all[c] : NSCursor.arrowCursor) set];
     });
 }
+
+/* Whose keys it has: 0 those of a Mac, 1 those of Linux. */
+int64_t kw_kind(void) { return 0; }
+/* What the middle button pastes. No Mac has that, so this is only for a test with the keys of Linux. */
+static char* kw_held;
+void kw_primary(const char* p, int64_t n) { free(kw_held); kw_held = strndup(p, (size_t)n); }
+const char* kw_primary_text(void) { return kw_held ?: ""; }
 
 void kw_copy(const char* p, int64_t n) {
     @autoreleasepool {

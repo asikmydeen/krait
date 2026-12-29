@@ -1,0 +1,76 @@
+// Selecting texts with the mouse and the keys, menus of texts, and the keys of Linux: tests/run.sh plays
+// `select.txt` and `select_linux.txt`. The program knows nothing of what is selected.
+mod std;
+use std::result::Maybe;
+use std::ui::{Key, KeyCode, Ui};
+use std::vec::Vec;
+
+struct Model { note: String, line: String, rows: i64, is_new: bool }
+enum Msg { Note(String), Line(String), Send, Rows(i64), New, Row(i64), Key(String), Check(bool) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Note(s) => { println("note", std::json::quote(s)); m.note = s; }
+        Msg::Line(s) => { println("line", std::json::quote(s)); m.line = s; }
+        Msg::Send => println("send"),
+        Msg::Rows(n) => { m.rows = n; }
+        Msg::New => { println("new"); m.is_new = !m.is_new; }
+        Msg::Row(i) => println("row", i),
+        Msg::Key(k) => println("key", k),
+        Msg::Check(on) => println("check", on),
+    }
+}
+
+fn named(k: Key) -> Maybe<Msg> {
+    let name = match k.code { KeyCode::Text(s) => { if s == "a" { return Maybe::No; } s }, KeyCode::PageUp => str_from("page up"), KeyCode::Left => str_from("left"), _ => { return Maybe::No; } };
+    Maybe::Yes(Msg::Key(format("{}{}{}{}", [str_from(if k.command { "command " } else { "" }), str_from(if k.control { "control " } else { "" }), str_from(if k.alt { "alt " } else { "" }), name])))
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        menu("File") { item("Save", icon = "download", shortcut = "cmd+s", on_click = Msg::Send) item("Find", shortcut = "ctrl+f", on_click = Msg::New) }
+        row(padding = 20, gap = 20, height = "100%", on_key = named) {
+            column(width = 400) {
+                text("The first text, which one can select", height = 30)
+                text("A paragraph that is too long for its line, so that it goes on in the next one and then in another one below that.", height = 80)
+                text("in the middle", height = 30, text_align = "center")
+                text("at the right", height = 30, text_align = "right")
+                text("This one is much too long for the room that it has here, and ends with dots", height = 30, class = "", white_space = "nowrap", overflow = "hidden", text_overflow = "ellipsis")
+                text("Two lines of this are to be seen, and what comes after them is only there for who copies it from here, as in a browser, down to the last word", height = 60, line_clamp = 2)
+                text("  many   spaces\n and  lines ", height = 30)
+                text("Shalom שלום עולם and مرحبا", height = 30)
+                row(height = 30, gap = 8) {
+                    button(on_click = Msg::New) { text("Button") }
+                    checkbox(label = "Name", checked = m.is_new, on_change = Msg::Check)
+                    text("Name")
+                }
+                row(height = 30, gap = 20) {
+                    text("nobody", user_select = "none", width = 80)
+                    row(user_select = "all", width = 120, gap = 4) { text("all") text("of it") }
+                    text(if m.is_new { "changed" } else { "as it was" })
+                }
+                input(label = "Line", value = m.line, on_input = Msg::Line, on_submit = Msg::Send, height = 30)
+                textarea(label = "Note", value = m.note, on_input = Msg::Note, on_submit = Msg::Send, height = 80)
+            }
+            column(width = 400, gap = 10) {
+                list(label = "Rows", row_height = 25, height = 250) {
+                    for i in 0..m.rows {
+                        row(gap = 20) { text(format("row {}", [int_to_str(i)]), width = 100) text("cell") menu("Row") { item("Show", icon = "eye", on_click = Msg::Row(i)) } }
+                    }
+                }
+                column(height = 150, perspective = 500, justify_content = "center", background = "#1e293b", color = "white") {
+                    column(transform = "rotateY(40deg)", background = "#334155", padding = 20) {
+                        text("Turned in space")
+                        text("and its second line")
+                    }
+                }
+                select(label = "Way", height = 30) { item("Up", icon = "arrow-up", checked = !m.is_new) item("Down", icon = "arrow-down", checked = m.is_new, on_click = Msg::New) item("None") }
+            }
+        }
+    }
+}
+
+fn main() {
+    std::ui::run("Selecting", Model { note: str_from(""), line: str_from(""), rows: 40, is_new: false }, update, view);
+    println("closed");
+}

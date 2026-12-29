@@ -38,6 +38,9 @@ typedef struct {
 } kw_event;
 static void kw_push(kw_event e);                /* from any thread */
 static bool kw_has_event(int kind);             /* whether one of this kind waits */
+/* From any thread: from now on events wait, since the screen does not have the last frame yet, or no more. The program
+   waits with them, but its tasks go on, and `kw_call` wakes it all the same. Nobody needs this on the Mac. */
+static void kw_hold(bool on);
 static double kw_clock(void);                   /* in seconds; a test can stop it */
 static double kw_real_clock(void);              /* the same, but nobody can stop it */
 static void kw_stop_clock(double at);           /* the time is this from now on */
@@ -67,7 +70,6 @@ static void kw_say_times(void);
 /* ---- What a system does around events and frames (wayland.c; nothing on the Mac). All on the thread of the program. */
 enum { EV_OWN = 64 };                           /* from here on events are of the system: `kw_next` gives them to `sys_own`, not to the program */
 static void sys_own(kw_event* e);               /* between two frames; may take the text, and then sets it to NULL */
-static void sys_next(void);                     /* `kw_next` calls it first, without the lock */
 /* `kw_begin` calls it when it knows these, and before anything is drawn. */
 static void sys_frame(double w, double h, double scale, int64_t size_number);
 static void sys_shows(int64_t size_number), sys_shown(void);        /* right before and after a `gpu_end` that shows something */

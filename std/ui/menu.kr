@@ -13,13 +13,26 @@ struct Entry {
     around: i64,
     kind: i64,
     title: String,
+    /// One more than the number of its icon, or 0.
+    icon: i64,
     shortcut: i64,
     is_checked: bool,
     is_disabled: bool,
+    /// Whether its shortcut is for the keys of Linux.
+    is_linux: bool,
 }
 
+// What the system does with a text, in place of the node: numbers that no element has.
+const UNDO: i64 = -2;
+const REDO: i64 = -3;
+const CUT: i64 = -4;
+const COPY: i64 = -5;
+const PASTE: i64 = -6;
+const SELECT_ALL: i64 = -7;
+
 // Keys that are held, as the window has them. A shortcut is these and 16 times its key: a number
-// of `KeyCode` from 1 on, 100 and more for F1 and the next ones, or 1000 and more for a sign.
+// of `KeyCode` from 1 on, 100 and more for F1 and the next ones, or 1000 and more for a sign. On Linux
+// the Control key is `COMMAND`, so that `cmd+c` is what one expects there, and the Super key `CONTROL`.
 const SHIFT: i64 = 1;
 const CONTROL: i64 = 2;
 const ALT: i64 = 4;
@@ -66,27 +79,41 @@ fn with_box<M>(f: &mut Frame<M>, n: i64, all: Vec<i64>) -> Vec<i64> {
 /// Gives each `select` whose items are new the text that it shows, and to its box all of them, one
 /// below the other, so that it is as wide as the widest and as high as one.
 fn fit<M>(f: &mut Frame<M>) {
-    for n in f.new_selects {
+    let selects = f.new_selects;
+    f.new_selects = Vec::new();
+    for n in selects {
         let all = choices(f, n);
         let mut texts: Vec<String> = Vec::new();
-        for e in &all { if e.kind == std::ui::ITEM { texts.push(e.title.replace(" ", " ")); } }
+        let mut has_icons = false;
+        for e in &all { if e.kind == std::ui::ITEM { texts.push(e.title.replace(" ", " ")); has_icons = has_icons || e.icon > 0; } }
         let text = texts.join("\n");
         let i = checked(&all);
         f.text[n] = if i < 0 { str_from("") } else { all[i].title.clone() };
+        f.drawing[n] = if i < 0 { 0 } else { all[i].icon };
+        // There is room for an icon as soon as one item has one.
+        if (f.columns[n] == WITH_ICONS) != has_icons { f.columns[n] = if has_icons { WITH_ICONS } else { 1 }; f.dress(n); }
         if f.boxes.text[n + 1] != text {
             f.boxes.text[n + 1] = text;
             f.boxes.touch(n + 1);
         }
     }
+    // Those that got another style are in there again.
     f.new_selects.clear();
 }
 
-/// How a `select` is laid out: one line of text, and the arrows behind it.
-fn style_select(z: &mut Style) {
+/// `columns` of a `select` of which an item has an icon.
+const WITH_ICONS: i64 = 2;
+
+/// How a `select` is laid out: the icon, one line of text, and the arrows behind it.
+fn style_select(z: &mut Style, has_icons: bool) {
     z.white_space = std::ui::layout::KEEP_SPACES;
     z.most_lines = 1;
+    if has_icons { z.before[0].px += icon_room(z.font_size); }
     z.after[0].px += z.font_size;
 }
+
+/// How much room an icon as large as the letters takes before a text.
+fn icon_room(font_size: i64) -> i64 { font_size * 3 / 2 }
 
 // --- what is in a menu -------------------------------------------------------
 
@@ -131,6 +158,29 @@ fn owner<M>(f: &Frame<M>, n: i64) -> i64 {
     -1
 }
 
+/// What the menu of a text that is typed in has, in the order of the system. `can` is what the window
+/// says of it, and `id` the number of that element.
+fn of_text(can: i64, id: i64) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    let has = |bit: i64| -> bool { can / bit % 2 == 1 };
+    for what in [UNDO, REDO, 0, CUT, COPY, PASTE, 0, SELECT_ALL] {
+        if what == 0 { out.push(line_between(-1)); continue; }
+        let is_on = if what == UNDO { has(1) } else if what == REDO { has(2) } else if what == PASTE || what == SELECT_ALL { has(8) } else { has(4) };
+        out.push(own_entry(what, id, is_on));
+    }
+    out
+}
+
+/// One of `UNDO` and so on.
+fn own_entry(what: i64, id: i64, is_on: bool) -> Entry {
+    let title = ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"][UNDO - what];
+    Entry { node: what, id: id, around: -1, kind: std::ui::ITEM, title: str_from(title), icon: 0, shortcut: 0, is_checked: false, is_disabled: !is_on, is_linux: false }
+}
+
+fn line_between(around: i64) -> Entry {
+    Entry { node: -1, id: 0, around: around, kind: std::ui::SEPARATOR, title: str_from(""), icon: 0, shortcut: 0, is_checked: false, is_disabled: false, is_linux: false }
+}
+
 /// Lines between items stay only where there is something on both sides.
 fn add<M>(f: &Frame<M>, level: &Vec<i64>, around: i64, out: &mut Vec<Entry>) {
     let mut has_some = false;
@@ -138,21 +188,30 @@ fn add<M>(f: &Frame<M>, level: &Vec<i64>, around: i64, out: &mut Vec<Entry>) {
     for i in 0..level.len() {
         let n = level[i];
         if n < 0 || f.kind[n] == std::ui::SEPARATOR { has_line = has_some; continue; }
-        if has_line { out.push(Entry { node: -1, id: 0, around: around, kind: std::ui::SEPARATOR, title: str_from(""), shortcut: 0, is_checked: false, is_disabled: false }); }
+        if has_line { out.push(line_between(around)); }
         has_line = false;
         has_some = true;
         let is_menu = f.kind[n] == std::ui::MENU;
         let at = out.len();
-        out.push(Entry {
-            node: n, id: f.id_of(n), around: around, kind: f.kind[n], title: if is_menu { f.label[n].clone() } else { f.text[n].clone() },
-            shortcut: if is_menu { 0 } else { shortcut_of(f, n) }, is_checked: f.is_checked[n], is_disabled: f.is_disabled[n],
-        });
+        out.push(entry(f, n, around));
         if is_menu { add(f, &f.inside(n), at, out); }
     }
 }
 
-/// It is where other elements have their columns, of which each has at least 1.
-fn shortcut_of<M>(f: &Frame<M>, n: i64) -> i64 { if f.columns[n] < 16 { 0 } else { f.columns[n] } }
+fn entry<M>(f: &Frame<M>, n: i64, around: i64) -> Entry {
+    let is_item = f.kind[n] == std::ui::ITEM;
+    Entry {
+        node: n, id: f.id_of(n), around: around, kind: f.kind[n], title: if is_item { f.text[n].clone() } else { f.label[n].clone() }, icon: if is_item { f.drawing[n] } else { 0 },
+        shortcut: if is_item { shortcut_of(f, n) } else { 0 }, is_checked: f.is_checked[n], is_disabled: f.is_disabled[n], is_linux: f.is_linux,
+    }
+}
+
+/// It is where other elements have their columns, of which each has at least 1. `ctrl` in it is the same
+/// key as `cmd` on Linux, unless it has both.
+fn shortcut_of<M>(f: &Frame<M>, n: i64) -> i64 {
+    let s = f.columns[n];
+    if s < 16 { 0 } else if f.is_linux && s / CONTROL % 2 == 1 && s / COMMAND % 2 == 0 { s - CONTROL + COMMAND } else { s }
+}
 
 /// The first item that is checked, or -1.
 fn checked(all: &Vec<Entry>) -> i64 {
@@ -182,7 +241,8 @@ fn line(e: &Entry) -> String {
     let mut out = str_from(std::ui::test::kind_name(e.kind));
     if e.kind == std::ui::SEPARATOR { return out; }
     str_push(out, format(" {}", [std::json::quote(e.title)]));
-    if e.shortcut > 0 { str_push(out, format(" shortcut={}", [shortcut_text(e.shortcut)])); }
+    if e.icon > 0 { str_push(out, format(" icon={}", [std::json::quote(std::ui::pictures::icon_name(e.icon - 1))])); }
+    if e.shortcut > 0 { str_push(out, format(" shortcut={}", [shortcut_text(e.shortcut, e.is_linux)])); }
     if e.is_checked { str_push(out, " checked"); }
     if e.is_disabled { str_push(out, " disabled"); }
     out
@@ -190,10 +250,10 @@ fn line(e: &Entry) -> String {
 
 // --- shortcuts ---------------------------------------------------------------
 
-fn shortcut_text(s: i64) -> String {
+fn shortcut_text(s: i64, is_linux: bool) -> String {
     let mut out = str_from("");
-    if s / COMMAND % 2 == 1 { str_push(out, "cmd+"); }
-    if s / CONTROL % 2 == 1 { str_push(out, "ctrl+"); }
+    if s / COMMAND % 2 == 1 { str_push(out, if is_linux { "ctrl+" } else { "cmd+" }); }
+    if s / CONTROL % 2 == 1 { str_push(out, if is_linux { "super+" } else { "ctrl+" }); }
     if s / ALT % 2 == 1 { str_push(out, "alt+"); }
     if s % 2 == 1 { str_push(out, "shift+"); }
     let key = s / 16;
@@ -246,9 +306,14 @@ fn number_of(k: &Key) -> i64 {
 
 /// Whether a text that is being typed in needs this key itself. `kw_is_for_text` in `runtime/window.m`
 /// says the same.
-fn is_for_text(s: i64) -> bool {
+fn is_for_text(s: i64, is_linux: bool) -> bool {
     let key = s / 16;
     let held = s % 16;
+    if is_linux {
+        if key >= 1000 && held <= SHIFT { return true; }
+        let (code, mods, text) = std::ui::edit::from_linux(if key < 1000 { key } else { 0 }, held, if key < 1000 { str_from("") } else { sign(key - 1000) });
+        return code >= 0;
+    }
     if key < 100 { return key != 2; }
     if key < 1000 { return false; }
     if held / CONTROL % 2 == 0 && held / COMMAND % 2 == 0 { return true; }
@@ -264,7 +329,7 @@ fn is_for_text(s: i64) -> bool {
 fn with_shortcut<M>(f: &Frame<M>, k: &Key, focused: i64) -> i64 {
     if !f.has_menus { return -1; }
     let s = number_of(k);
-    if s == 0 || focused >= 0 && std::ui::is_typed_in(f.kind[focused]) && is_for_text(s) { return -1; }
+    if s == 0 || focused >= 0 && std::ui::is_typed_in(f.kind[focused]) && is_for_text(s, f.is_linux) { return -1; }
     let mut at = focused;
     while at >= 0 {
         let found = among(&context(f, at), s);

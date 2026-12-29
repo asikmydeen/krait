@@ -18,6 +18,7 @@ mod motion;
 mod moving;
 mod pictures;
 mod reader;
+mod select;
 mod space;
 mod style;
 mod test;
@@ -379,6 +380,11 @@ struct Frame<M> {
     /// How many more rows a `list` has on each side, for who goes from one element to the next
     /// without looking.
     rows_more: i64,
+    /// The rows that each `list` has in place of those that can be seen, from the first number to before the
+    /// second, unless both are 0. One in a row of another has all.
+    rows_only: [i64; 2],
+    /// Whether the keys are those of Linux.
+    is_linux: bool,
     /// Whether a `list` has to have other rows, so that the view has to run again.
     wants_rows: bool,
     /// Whether there ever was an image.
@@ -411,7 +417,7 @@ fn frame<M>() -> Frame<M> {
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false,
-        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
+        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
     }
 }
@@ -625,6 +631,11 @@ impl<M> Frame<M> {
     /// The rows of `list` `n` that can be seen where it was the last time. Before that it could
     /// be as high as the window.
     fn rows_in_sight(&self, n: i64) -> (i64, i64) {
+        if self.rows_only[1] > 0 {
+            let mut at = self.around(n);
+            while at >= 0 && self.kind[at] != ROLL { at = self.around(at); }
+            return if at >= 0 { (0, self.total[n]) } else { (min(self.rows_only[0], self.total[n]), min(self.rows_only[1], self.total[n])) };
+        }
         let high = max(self.row_height[n], 1) * std::ui::layout::PIXEL;
         let mut from = 0;
         let mut to = self.height * std::ui::layout::PIXEL;
@@ -817,6 +828,9 @@ impl<M> Frame<M> {
     }
 
     fn set_icon(&mut self, n: i64, icon: i64) { if self.drawing[n] != icon { self.drawing[n] = icon; self.changed.push(n); } }
+
+    /// The icon of an `item`: one more than its number, or 0 for none.
+    fn set_item_icon(&mut self, n: i64, icon: i64) { self.set_icon(n, icon); }
 
     /// The path or the `Picture` of an image. Bytes are compared by their number only.
     fn set_src<T: std::ui::pictures::Source>(&mut self, n: i64, source: Lent<T>) {
@@ -1086,6 +1100,8 @@ impl<M> Frame<M> {
                 let more = self.own_rows(n, 1);
                 for i in 0..more.len() { f.apply(&more[i]); }
                 f.settle();
+                // `auto` is what the element around it says.
+                if f.select == std::ui::select::AUTO { f.select = self.fonts[around].select; }
                 font = self.fonts.len();
                 self.fonts.push(f);
                 self.font_ids.insert(key, font);
@@ -1146,7 +1162,7 @@ impl<M> Frame<M> {
             if kind == AREA { z.white_space = std::ui::layout::KEEP_SPACES; }
             if kind == ROLL { z.flow = std::ui::layout::ROWS; }
             if kind == IMAGE { z.set_picture(self.natural[n]); }
-            if kind == SELECT { std::ui::menu::style_select(&mut z); }
+            if kind == SELECT { std::ui::menu::style_select(&mut z, self.columns[n] == std::ui::menu::WITH_ICONS); }
             z.seal();
             s = self.boxes.styles.len();
             self.boxes.styles.push(z);
@@ -1289,16 +1305,22 @@ impl<M> Frame<M> {
         }
         if before < 0 { self.boxes.first[b] = -1; } else { self.boxes.next[before] = -1; }
         if n >= 0 && self.kind[n] == ROLL {
-            let l = self.held[self.hole_slot[self.first[n]]];
-            // One that is gone has no rows.
-            let count = if l < 0 { 0 } else { self.lists[l].blocks.len() };
-            for i in 0..count {
-                let mut level: Vec<i64> = Vec::new();
-                self.level_of(self.lists[l].blocks[i], &mut level);
+            for i in 0..self.row_count(n) {
+                let level = self.row_at(n, i);
                 for j in 0..level.len() { self.boxes.row[level[j] + 1] = i; }
             }
         }
         self.boxes.touch(b);
+    }
+
+    /// How many rows of the `list` `n` are there. One that is gone has none.
+    fn row_count(&self, n: i64) -> i64 { let l = self.held[self.hole_slot[self.first[n]]]; if l < 0 { 0 } else { self.lists[l].blocks.len() } }
+
+    /// The elements in row `i` of those.
+    fn row_at(&self, n: i64, i: i64) -> Vec<i64> {
+        let mut level: Vec<i64> = Vec::new();
+        self.level_of(self.lists[self.held[self.hole_slot[self.first[n]]]].blocks[i], &mut level);
+        level
     }
 
     /// The left, upper, right and lower edge of `n` in the window, in 1/64 of a pixel.

@@ -62,7 +62,7 @@ const ELEMENTS: &[Element] = &[
     Element { name: "image", kind: "IMAGE", first: Some("src"), properties: &["src"], events: &[], has_children: false },
     Element { name: "select", kind: "SELECT", first: None, properties: &["disabled"], events: &[], has_children: true },
     Element { name: "menu", kind: "MENU", first: Some("label"), properties: &["label"], events: &[], has_children: true },
-    Element { name: "item", kind: "ITEM", first: Some("text"), properties: &["text", "shortcut", "checked", "disabled"], events: &[("on_click", "CLICK")], has_children: false },
+    Element { name: "item", kind: "ITEM", first: Some("text"), properties: &["text", "icon", "shortcut", "checked", "disabled"], events: &[("on_click", "CLICK")], has_children: false },
     Element { name: "separator", kind: "SEPARATOR", first: None, properties: &[], events: &[], has_children: false },
 ];
 const NESTED: &str = "a `ui { }` cannot stand in another one; its elements can, without the `ui { }` around them";
@@ -1209,6 +1209,10 @@ impl Lower {
             } else if el.name == "icon" && property == "name" {
                 self.leaves(&mut value, &mut |l, text, span| l.icons.find(text, span), "`icon` takes its name as a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `icon(if m.done { \"check\" } else { \"x\" })`");
                 self.set("set_icon", own, value, here, site, out, place);
+            } else if el.name == "item" && property == "icon" {
+                // One more than its number: an item can have none, which is 0.
+                self.leaves(&mut value, &mut |l, text, span| if text.is_empty() { Ok(0) } else { l.icons.find(text, span).map(|i| i + 1) }, "`icon` of an `item` takes a name as a text, or an `if` or `match` that gives texts: the compiler has to see them all; write `icon = \"trash\"`, or `icon = if m.done { \"check\" } else { \"\" }`");
+                self.set("set_item_icon", own, value, here, site, out, place);
             } else if el.name == "image" && property == "src" {
                 // It is only looked at, whether it is a text or a picture.
                 if !matches!(value.kind, ExprKind::Str(_)) {

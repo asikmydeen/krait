@@ -1,0 +1,21 @@
+// What `user-select` cannot be, and icons that an item cannot have.
+mod std;
+use std::ui::Ui;
+
+struct Model { name: String }
+
+fn view(m: &Model) -> Ui<i64> {
+    ui {
+        text("a", user_select = "contain")
+        text("a", user_select = m.name)
+        menu("File") {
+            item("a", icon = "trsh")
+            item("a", icon = m.name)
+            item("a", icon = 3)
+            separator(icon = "trash")
+        }
+        select(label = "b", icon = "trash") { item("a", icon = "trash") }
+    }
+}
+
+fn main() {}

@@ -43,7 +43,7 @@ mod p {
     pub const WHITE_SPACE: i64 = 63; pub const COLOR: i64 = 64; pub const WEIGHT: i64 = 65; pub const ITALIC: i64 = 66;
     pub const TEXT_ALIGN: i64 = 67; pub const LINES: i64 = 68; pub const FAMILY: i64 = 69; pub const ELLIPSIS: i64 = 70;
     pub const CURSOR: i64 = 71; pub const INVISIBLE: i64 = 72;
-    pub const NO_POINTER: i64 = 73;
+    pub const NO_POINTER: i64 = 73; pub const SELECT: i64 = 74;
     pub const BACKGROUND: i64 = 80; pub const BORDER_COLOR: i64 = 81; pub const RADIUS: i64 = 85;
     pub const OPACITY: i64 = 90;
     pub const OUTLINE: i64 = 93; pub const OUTLINE_COLOR: i64 = 94; pub const OUTLINE_OFFSET: i64 = 95;
@@ -289,7 +289,7 @@ pub fn is_property(name: &str) -> bool {
 }
 
 /// Those that `computed` does not have.
-const PROPERTIES: [&str; 82] = [
+const PROPERTIES: [&str; 83] = [
     "display", "flex-direction", "flex-wrap", "flex-flow", "flex", "aspect-ratio", "align-items", "align-self", "align-content", "justify-content",
     "justify-items", "justify-self", "place-items", "place-self", "place-content", "grid-template-columns", "grid-template-rows", "grid-auto-columns",
     "grid-auto-rows", "grid-auto-flow", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end", "position",
@@ -300,7 +300,7 @@ const PROPERTIES: [&str; 82] = [
     "perspective-origin", "backface-visibility", "filter", "backdrop-filter", "transition", "transition-property", "transition-duration",
     "transition-timing-function", "transition-delay", "transition-behavior", "animation", "animation-name", "animation-duration",
     "animation-timing-function", "animation-delay", "animation-iteration-count", "animation-direction", "animation-fill-mode",
-    "animation-play-state", "pointer-events", "object-fit", "object-position",
+    "animation-play-state", "pointer-events", "user-select", "object-fit", "object-position",
 ];
 
 /// The numbers of what changes with a property that `transition-property` names. None for one that never
@@ -1630,9 +1630,10 @@ impl<'s> Row<'s> {
             "animation-fill-mode" => self.set_list(p::FRAMES_FILL, t, fill_mode)?,
             "animation-play-state" => self.set_list(p::FRAMES_PAUSED, t, play_state)?,
             "pointer-events" => self.number(p::NO_POINTER, match word.as_str() { "none" => 1, "auto" => 0, _ => return not("`auto` and `none`") }),
+            "user-select" | "-webkit-user-select" => self.number(p::SELECT, match word.as_str() { "auto" => 0, "text" => 1, "all" => 2, "none" => 3, _ => return not("`auto`, `text`, `all` and `none`") }),
             // Tailwind writes these next to others. They change nothing here.
             "transition-behavior" | "will-change" => {}
-            "-webkit-box-orient" | "-webkit-font-smoothing" | "-moz-osx-font-smoothing" | "--tw" | "user-select" | "-webkit-user-select" => {}
+            "-webkit-box-orient" | "-webkit-font-smoothing" | "-moz-osx-font-smoothing" | "--tw" => {}
             _ => return Err("this property is not supported".to_string()),
         }
         Ok(())

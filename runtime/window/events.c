@@ -13,6 +13,7 @@ static kw_options_of kw_how = { 200, 120, 0, true };
 static kw_event* kw_queue;
 static size_t kw_count, kw_room;
 static void (*kw_waits)(void);                  /* what to call for a program that waits for an event */
+static bool kw_is_held;
 static double kw_stopped_at;
 /* Only for the program: */
 static kw_event kw_e;
@@ -47,7 +48,12 @@ static void kw_push(kw_event e) {
     }
     kw_queue = kw_grown(kw_queue, kw_count, &kw_room, sizeof *kw_queue);
     kw_queue[kw_count++] = e;
-    kw_go_on();
+    if (kw_is_held) pthread_mutex_unlock(&kw_lock); else kw_go_on();
+}
+static void kw_hold(bool on) {
+    pthread_mutex_lock(&kw_lock);
+    kw_is_held = on;
+    if (!on && kw_count) kw_go_on(); else pthread_mutex_unlock(&kw_lock);
 }
 
 static bool kw_has_event(int kind) {
@@ -127,11 +133,11 @@ static void kw_say_times(void) {
 }
 
 /* ---- What the program calls for events. */
-/* `call` is called once, from any thread, when an event comes or `kw_call` is; false if there
-   is one already. */
+/* `call` is called once, from any thread, when there is an event to take or `kw_call` is; false if
+   there is one already. */
 bool kw_await(void (*call)(void)) {
     pthread_mutex_lock(&kw_lock);
-    bool waits = !kw_count;
+    bool waits = !kw_count || kw_is_held;
     if (waits) kw_waits = call;
     pthread_mutex_unlock(&kw_lock);
     return waits;
@@ -139,12 +145,11 @@ bool kw_await(void (*call)(void)) {
 void kw_call(void) { pthread_mutex_lock(&kw_lock); kw_go_on(); }
 /* Takes the next event and says what it is, or 0. */
 int64_t kw_next(void) {
-    sys_next();
     do {
         free(kw_e.text);
         kw_e = (kw_event){ 0 };
         pthread_mutex_lock(&kw_lock);
-        if (kw_count) {
+        if (kw_count && !kw_is_held) {
             kw_e = kw_queue[0];
             memmove(kw_queue, kw_queue + 1, --kw_count * sizeof *kw_queue);
         }

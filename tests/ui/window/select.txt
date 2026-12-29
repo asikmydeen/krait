@@ -1,0 +1,108 @@
+wait 200
+stop
+move 60 30
+cursor
+move 350 30
+cursor
+move 220 325
+cursor
+click 45 30
+menu Copy
+clicks 105 30 2
+menu Cut
+menu Copy
+copied
+down 105 65
+drag 210 90
+up 210 90
+key 0 8 c
+copied
+clicks 105 65 2
+clicks 105 65 3
+key 0 8 c
+copied
+click 45 30
+click 180 200 shift
+key 0 8 c
+copied
+shot SHOT1.png
+down 60 320
+drag 110 320
+up 110 320
+stroke 8 c
+copied
+down 150 385
+drag 290 385
+up 290 385
+key 0 8 c
+copied
+down 40 350
+drag 60 60
+up 60 60
+key 0 8 c
+down 470 335
+drag 530 370
+shot SHOT2.png
+up 530 370
+key 0 8 c
+copied
+down 470 60
+drag 480 700
+pass 50
+pass 50
+up 480 700
+shot SHOT3.png
+click 60 350
+key 0 8 c
+copied
+scroll 480 100 -100000
+wait 50
+right 465 85
+pick Copy
+copied
+right 480 35
+pick Show
+key 0 8 a
+menu Copy
+copied
+click 60 420
+menu Copy
+type hello there you
+key 8 5
+right 130 420
+pick Copy
+copied
+right 60 420
+pick Copy
+key 0 8 a
+right 80 420
+pick Cut
+right 60 420
+pick Undo
+right 60 420
+pick Paste
+click 60 480
+type one
+key 1
+type two
+right 60 460
+pick Select All
+right 60 460
+pick Cut
+key 0 8 v
+click 480 455
+pick Down
+wait 100
+shot SHOT4.png
+menu
+click 45 30
+clicks 280 385 3
+click 60 350
+key 0 8 c
+copied
+click 170 385
+key 0 8 c
+copied
+click 45 385
+menu Copy
+quit

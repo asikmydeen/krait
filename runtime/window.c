@@ -112,6 +112,22 @@ static void krait_win_entry(int64_t node, int64_t id, int64_t around, int64_t ki
 static void krait_win_bar(void) { kw_bar(); }
 static void krait_win_pop(int64_t checked, int64_t x, int64_t y, int64_t w, int64_t size, bool is_select) { kw_pop(checked, x, y, w, size, is_select); }
 static void krait_win_line(int64_t x0, int64_t y0, int64_t x1, int64_t y1, int64_t width, int64_t color) { kw_line_to(x0, y0, x1, y1, width, color); }
+extern void kw_entry_icon(int64_t icon), kw_primary(const char* p, int64_t n);
+extern int64_t kw_kind(void), kw_byte_under(const char* p, int64_t n, int64_t line, int64_t x, int64_t w, int64_t align, int64_t most, bool has_ellipsis);
+extern bool kw_is_over(void);
+extern const char* kw_primary_text(void);
+extern void kw_select_text(const char* p, int64_t n, int64_t from, int64_t to, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t most, bool has_ellipsis);
+static void krait_win_entry_icon(int64_t icon) { kw_entry_icon(icon); }
+/* A test can have the keys of another system. */
+static int64_t krait_win_kind(void) {
+    const char* keys = getenv("KRAIT_UI_PLAY") ? getenv("KRAIT_UI_KEYS") : NULL;
+    return keys ? !strcmp(keys, "linux") : kw_kind();
+}
+static int64_t krait_win_byte_under(krait_str t, int64_t line, int64_t x, int64_t w, int64_t align, int64_t most, bool has_ellipsis) { return kw_byte_under(t.ptr, t.len, line, x, w, align, most, has_ellipsis); }
+static bool krait_win_is_over(void) { return kw_is_over(); }
+static void krait_win_select_text(krait_str t, int64_t from, int64_t to, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t most, bool has_ellipsis) { kw_select_text(t.ptr, t.len, from, to, x, y, w, line_height, color, align, most, has_ellipsis); }
+static void krait_win_primary(krait_str t) { kw_primary(t.ptr, t.len); }
+static krait_string krait_win_primary_text(void) { return krait_win_text_of(kw_primary_text()); }
 static int64_t krait_win_now(void) { return kw_now_is(); }
 static void krait_win_tick(bool on) { kw_tick(on); }
 static void krait_win_radial(int64_t x, int64_t y, int64_t wide, int64_t high) { kw_radial(x, y, wide, high); }

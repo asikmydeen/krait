@@ -1,0 +1,510 @@
+//! What is selected of the texts in a window. That belongs to the window, not to the model: it goes from
+//! one place to another in the order of the program, through every `text` between them. Bytes are
+//! those of a text as it is shown, where spaces next to each other are one.
+
+use std::ui::Frame;
+use std::vec::Vec;
+
+// `user-select`. With `AUTO` a text can be selected, unless it is the name of a control next to it.
+const AUTO: i64 = 0;
+const TEXT: i64 = 1;
+const ALL: i64 = 2;
+const NONE: i64 = 3;
+
+/// A `text` in the window. `at` is where it is among all, so that places can be compared, also with
+/// one in a row that is not there now: its number among the texts, where a `list` counts as one, then the
+/// row in that `list` and the number in there, and the same for a `list` in this row.
+struct Found {
+    node: i64,
+    id: i64,
+    at: [i64; 5],
+    /// The outermost `list` that it is in, or -1.
+    list: i64,
+    /// Whether it is hidden with something around it.
+    is_out: bool,
+    /// Whether a checkbox, a dropdown or an input beside it has it as its `label`.
+    is_name: bool,
+}
+
+/// A `list` that is in no other one.
+struct Roll { node: i64, id: i64, at: i64, is_out: bool }
+
+/// A place in a text.
+struct Spot {
+    node: i64,
+    id: i64,
+    at: [i64; 5],
+    byte: i64,
+    /// What the text was then.
+    text: String,
+    list: i64,
+    list_id: i64,
+    /// Whether the text is there. If not, its row is out of sight, and stays the one with this number.
+    is_there: bool,
+}
+
+struct Selection {
+    /// Where it began, and where it goes to. Each is two places: with a double click a whole word.
+    spots: Vec<Spot>,
+    /// Everything, whatever comes and goes.
+    is_all: bool,
+    /// The `dialog` that it is in, by its number, or -1.
+    inside: i64,
+    /// All texts in their order, and for each node which of these it is, or -1.
+    texts: Vec<Found>,
+    rolls: Vec<Roll>,
+    rank: Vec<i64>,
+    /// Whether these are still right.
+    is_known: bool,
+    /// The first and the last of `texts` in it, and which of `spots` are its ends.
+    first: i64,
+    last: i64,
+    low: i64,
+    high: i64,
+    is_empty: bool,
+}
+
+fn selection() -> Selection {
+    Selection { spots: Vec::new(), is_all: false, inside: -1, texts: Vec::new(), rolls: Vec::new(), rank: Vec::new(), is_known: false, first: 0, last: -1, low: 0, high: 0, is_empty: true }
+}
+
+/// -1, 0 or 1.
+fn compared(a: &[i64; 5], b: &[i64; 5]) -> i64 {
+    for i in 0..5 { if a[i] != b[i] { return if a[i] < b[i] { -1 } else { 1 }; } }
+    0
+}
+
+fn is_before(a: &Spot, b: &Spot) -> bool { let c = compared(&a.at, &b.at); c < 0 || c == 0 && a.byte < b.byte }
+
+/// The text of `n` as it is shown.
+fn shown<M>(f: &Frame<M>, n: i64) -> String {
+    if f.fonts[f.font_of[n]].white_space == std::ui::layout::KEEP_SPACES { f.text[n].clone() } else { collapsed(f.text[n]) }
+}
+
+fn is_space(b: u8) -> bool { b == 32 || b == 9 || b == 10 || b == 13 }
+
+/// With one space for several, and none at both ends.
+fn collapsed(s: str) -> String {
+    let mut was_space = true;
+    let mut is_plain = true;
+    for i in 0..s.len() {
+        let b = str_byte(s, i);
+        let now = is_space(b);
+        if now && (was_space || b != 32) { is_plain = false; break; }
+        was_space = now;
+    }
+    if is_plain && (s.len() == 0 || !was_space) { return str_from(s); }
+    let mut words: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < s.len() {
+        while i < s.len() && is_space(str_byte(s, i)) { i += 1; }
+        let from = i;
+        while i < s.len() && !is_space(str_byte(s, i)) { i += 1; }
+        if i > from { words.push(str_from(s.slice(from, i))); }
+    }
+    words.join(" ")
+}
+
+/// Where a place in `old` is in `new`: as far from the start when what is before it is the same, or
+/// else from the end, or where the two begin to differ.
+fn moved(old: str, new: str, byte: i64) -> i64 {
+    let most = min(old.len(), new.len());
+    let mut head = 0;
+    while head < most && str_byte(old, head) == str_byte(new, head) { head += 1; }
+    if byte <= head && byte < old.len() { return byte; }
+    let mut tail = 0;
+    while tail < most - head && str_byte(old, old.len() - 1 - tail) == str_byte(new, new.len() - 1 - tail) { tail += 1; }
+    if old.len() - byte <= tail { return new.len() - (old.len() - byte); }
+    // Not within a letter of several bytes.
+    while head > 0 && head < new.len() && str_byte(new, head) / 64 == 2 { head -= 1; }
+    head
+}
+
+/// Whether the text at `i` among its neighbors is the name of a control beside it.
+fn is_name<M>(f: &Frame<M>, all: &Vec<i64>, i: i64) -> bool {
+    for j in [i - 1, i + 1] {
+        if j < 0 || j >= all.len() { continue; }
+        let kind = f.kind[all[j]];
+        if (kind == std::ui::CHECKBOX || kind == std::ui::SELECT || std::ui::is_typed_in(kind)) && f.label[all[j]] == f.text[all[i]] { return true; }
+    }
+    false
+}
+
+/// Whether the text `n` can be selected, for one that is not looked for among all.
+fn can_select<M>(f: &Frame<M>, n: i64) -> bool {
+    if f.kind[n] != std::ui::TEXT || is_in_control(f, n) || !allows(f, n) { return false; }
+    let up = f.around(n);
+    if f.fonts[f.font_of[n]].select != AUTO { return true; }
+    let all = if up < 0 { f.roots() } else { f.inside(up) };
+    !is_name(f, &all, all.index_of(n))
+}
+
+fn allows<M>(f: &Frame<M>, n: i64) -> bool { let i = f.font_of[n]; f.fonts[i].select != NONE && !f.fonts[i].is_invisible }
+
+fn is_in_control<M>(f: &Frame<M>, n: i64) -> bool {
+    let mut at = n;
+    while at >= 0 { if std::ui::is_control(f.kind[at]) { return true; } at = f.around(at); }
+    false
+}
+
+/// The outermost element with `user-select: all` around `n`, or -1.
+fn unit_of<M>(f: &Frame<M>, n: i64) -> i64 {
+    let mut found = -1;
+    let mut at = n;
+    while at >= 0 && f.fonts[f.font_of[at]].select == ALL { found = at; at = f.around(at); }
+    found
+}
+
+fn is_inside<M>(f: &Frame<M>, n: i64, outer: i64) -> bool {
+    let mut at = n;
+    while at >= 0 && at != outer { at = f.around(at); }
+    at == outer
+}
+
+/// How far a place is from what is between two others.
+fn gap(x: i64, from: i64, to: i64) -> i64 { if x < from { from - x } else if x > to { x - to } else { 0 } }
+
+/// The nearest text so far, by its place in `texts`.
+struct Near { rank: i64, down: i64, aside: i64 }
+
+impl Selection {
+    fn clear(&mut self) { self.spots.clear(); self.is_all = false; self.is_empty = true; self.first = 0; self.last = -1; }
+
+    /// Whether there is one, or a place where one can begin with the Shift key.
+    fn is_begun(&self) -> bool { self.is_all || self.spots.len() > 0 }
+
+    /// Finds out where all texts are now, and what of them is still selected. Until the view runs again
+    /// that stays so.
+    fn learn<M>(&mut self, f: &Frame<M>) {
+        if self.is_known { return; }
+        let old = self.texts;
+        self.texts = Vec::new();
+        self.rolls = Vec::new();
+        self.rank = Vec::new();
+        for i in 0..f.kind.len() { self.rank.push(-1); }
+        let m = f.modal();
+        let mut at = [0; 5];
+        let all = if m >= 0 { f.inside(m) } else { f.roots() };
+        self.find_all(f, &all, 0, -1, false, &mut at);
+        self.is_known = true;
+        let inside = if m < 0 { -1 } else { f.id_of(m) };
+        if inside != self.inside { self.clear(); self.inside = inside; }
+        if self.spots.len() > 0 { self.keep(f, &old); }
+        self.settle(f);
+    }
+
+    fn find_all<M>(&mut self, f: &Frame<M>, all: &Vec<i64>, level: i64, list: i64, is_out: bool, at: &mut [i64; 5]) {
+        for i in 0..all.len() {
+            let n = all[i];
+            let kind = f.kind[n];
+            if kind == std::ui::TEXT {
+                self.rank[n] = self.texts.len();
+                self.texts.push(Found { node: n, id: f.id_of(n), at: at.clone(), list: list, is_out: is_out || !f.is_shown(n), is_name: is_name(f, all, i) });
+                at[level] += 1;
+                continue;
+            }
+            if kind == std::ui::DIALOG || std::ui::is_control(kind) || std::ui::menu::is_part(kind) || f.first[n] < 0 { continue; }
+            let is_gone = is_out || !f.is_shown(n);
+            if kind != std::ui::ROLL || level == 4 { self.find_all(f, &f.inside(n), level, list, is_gone, at); continue; }
+            if list < 0 { self.rolls.push(Roll { node: n, id: f.id_of(n), at: at[level], is_out: is_gone }); }
+            let mut inner = at.clone();
+            let count = f.row_count(n);
+            for row in 0..count {
+                inner[level + 1] = f.row_from[n] + row;
+                inner[level + 2] = 0;
+                self.find_all(f, &f.row_at(n, row), level + 2, if list < 0 { n } else { list }, is_gone, &mut inner);
+            }
+            at[level] += 1;
+        }
+    }
+
+    /// Whether text `r` can be selected.
+    fn can<M>(&self, f: &Frame<M>, r: i64) -> bool {
+        let n = self.texts[r].node;
+        !self.texts[r].is_out && f.is_shown(n) && allows(f, n) && !(self.texts[r].is_name && f.fonts[f.font_of[n]].select == AUTO)
+    }
+
+    /// The first text that is not before `at`.
+    fn from_place(&self, at: &[i64; 5]) -> i64 {
+        let mut low = 0;
+        let mut high = self.texts.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if compared(&self.texts[mid].at, at) < 0 { low = mid + 1; } else { high = mid; }
+        }
+        low
+    }
+
+    fn is_at(&self, r: i64, at: &[i64; 5]) -> bool { r < self.texts.len() && compared(&self.texts[r].at, at) == 0 }
+
+    /// The view has run: finds each end again.
+    fn keep<M>(&mut self, f: &Frame<M>, old: &Vec<Found>) {
+        let low = self.spots[self.low].clone();
+        let high = self.spots[self.high].clone();
+        for i in 0..self.spots.len() {
+            let s = self.spots[i].clone();
+            if s.node < self.rank.len() && self.rank[s.node] >= 0 && self.texts[self.rank[s.node]].id == s.id {
+                self.put(f, i, self.rank[s.node]);
+                continue;
+            }
+            let k = self.roll_of(f, s.list, s.list_id);
+            let is_in_sight = k >= 0 && s.at[1] >= f.row_from[s.list] && s.at[1] < f.row_to[s.list];
+            if k >= 0 && !(s.is_there && is_in_sight) {
+                // Its row went out of sight, is there, or comes back.
+                self.spots[i].at[0] = self.rolls[k].at;
+                self.spots[i].is_there = false;
+                if s.at[1] >= f.total[s.list] { self.spots[i].at = [self.rolls[k].at, f.total[s.list], 0, 0, 0]; self.spots[i].byte = 0; }
+                let r = self.from_place(&self.spots[i].at);
+                if self.is_at(r, &self.spots[i].at) { self.put(f, i, r); }
+                continue;
+            }
+            // It is gone. What is next to it on the way to the other end takes its place.
+            let is_low = is_before(&s, &high);
+            let mut r = 0;
+            while r < old.len() && compared(&old[r].at, &s.at) != 0 { r += 1; }
+            let step = if is_low { 1 } else { -1 };
+            let end = if is_low { high.at.clone() } else { low.at.clone() };
+            let mut found = -1;
+            r += step;
+            while r >= 0 && r < old.len() && compared(&old[r].at, &end) * step <= 0 {
+                let n = old[r].node;
+                if n < self.rank.len() && self.rank[n] >= 0 && self.texts[self.rank[n]].id == old[r].id { found = self.rank[n]; break; }
+                r += step;
+            }
+            if found < 0 { self.clear(); return; }
+            self.spots[i] = self.spot(f, found, if is_low { 0 } else { shown(f, self.texts[found].node).len() });
+        }
+    }
+
+    fn roll_of<M>(&self, f: &Frame<M>, n: i64, id: i64) -> i64 {
+        for k in 0..self.rolls.len() { if self.rolls[k].node == n && self.rolls[k].id == id { return k; } }
+        -1
+    }
+
+    /// Spot `i` is in text `r`, which may be another one than before.
+    fn put<M>(&mut self, f: &Frame<M>, i: i64, r: i64) {
+        let text = shown(f, self.texts[r].node);
+        let byte = if text == self.spots[i].text { self.spots[i].byte } else { moved(self.spots[i].text, text, self.spots[i].byte) };
+        self.spots[i] = self.spot(f, r, byte);
+    }
+
+    fn spot<M>(&self, f: &Frame<M>, r: i64, byte: i64) -> Spot {
+        let list = self.texts[r].list;
+        let text = shown(f, self.texts[r].node);
+        Spot { node: self.texts[r].node, id: self.texts[r].id, at: self.texts[r].at.clone(), byte: max(min(byte, text.len()), 0), text: text, list: list, list_id: if list < 0 { -1 } else { f.id_of(list) }, is_there: true }
+    }
+
+    /// Which texts are between the ends.
+    fn settle<M>(&mut self, f: &Frame<M>) {
+        self.first = 0;
+        self.last = -1;
+        self.is_empty = true;
+        if self.is_all {
+            self.last = self.texts.len() - 1;
+            for r in 0..self.texts.len() { if self.can(f, r) { self.is_empty = false; break; } }
+            return;
+        }
+        if self.spots.len() == 0 { return; }
+        self.low = 0;
+        self.high = 0;
+        for i in 1..self.spots.len() {
+            if is_before(&self.spots[i], &self.spots[self.low]) { self.low = i; }
+            if is_before(&self.spots[self.high], &self.spots[i]) { self.high = i; }
+        }
+        if !is_before(&self.spots[self.low], &self.spots[self.high]) { return; }
+        self.is_empty = false;
+        self.first = self.from_place(&self.spots[self.low].at);
+        self.last = self.from_place(&self.spots[self.high].at);
+        if !self.is_at(self.last, &self.spots[self.high].at) { self.last -= 1; }
+    }
+
+    /// From byte `a` of text `r` to byte `b` of text `q`: another selection begins there, or, with
+    /// `goes_on`, the one that is there goes there now.
+    fn select<M>(&mut self, f: &Frame<M>, r: i64, a: i64, q: i64, b: i64, goes_on: bool) {
+        self.is_all = false;
+        let mut all: Vec<Spot> = Vec::new();
+        if goes_on && self.spots.len() == 4 { all.push(self.spots[0].clone()); all.push(self.spots[1].clone()); }
+        all.push(self.spot(f, r, a));
+        all.push(self.spot(f, q, b));
+        if all.len() == 2 { all.push(all[0].clone()); all.push(all[1].clone()); }
+        self.spots = all;
+        self.settle(f);
+    }
+
+    fn select_all<M>(&mut self, f: &Frame<M>) {
+        self.clear();
+        self.is_all = true;
+        self.settle(f);
+    }
+
+    /// From which byte to which one the text `n` is selected. The end can be behind that of the text.
+    fn part<M>(&self, f: &Frame<M>, n: i64) -> (i64, i64) {
+        let r = self.rank[n];
+        if r < self.first || r > self.last || !self.can(f, r) { return (0, 0); }
+        if self.is_all { return (0, FAR); }
+        (if self.is_at(r, &self.spots[self.low].at) { self.spots[self.low].byte } else { 0 }, if self.is_at(r, &self.spots[self.high].at) { self.spots[self.high].byte } else { FAR })
+    }
+
+    /// The first and the last text in element `n`, which has text `r`.
+    fn within<M>(&self, f: &Frame<M>, n: i64, r: i64) -> (i64, i64) {
+        let mut a = r;
+        let mut b = r;
+        while a > 0 && is_inside(f, self.texts[a - 1].node, n) { a -= 1; }
+        while b + 1 < self.texts.len() && is_inside(f, self.texts[b + 1].node, n) { b += 1; }
+        (a, b)
+    }
+
+    // --- where the pointer is ------------------------------------------------------
+
+    /// The text at `x` and `y`, where `under` is the innermost element, or else the nearest one in the
+    /// innermost element that has any: first by how far up or down it is, then to the side. -1 for none.
+    fn near<M>(&self, f: &Frame<M>, under: i64, x: i64, y: i64) -> i64 {
+        if under >= 0 && self.rank[under] >= 0 && self.can(f, self.rank[under]) { return self.rank[under]; }
+        let window = [0, 0, f.width * std::ui::layout::PIXEL, f.height * std::ui::layout::PIXEL];
+        let mut best = Near { rank: -1, down: FAR, aside: FAR };
+        let mut at = under;
+        while at >= 0 {
+            let e = f.edges(at);
+            self.look(f, at, e[0] - f.boxes.x[at + 1], e[1] - f.boxes.y[at + 1], &window, x, y, &mut best);
+            if best.rank >= 0 { return best.rank; }
+            at = f.around(at);
+        }
+        let m = f.modal();
+        if m >= 0 { self.look(f, m, 0, 0, &window, x, y, &mut best); } else { for n in f.roots() { self.look(f, n, 0, 0, &window, x, y, &mut best); } }
+        best.rank
+    }
+
+    fn look<M>(&self, f: &Frame<M>, n: i64, left: i64, top: i64, sight: &[i64; 4], x: i64, y: i64, best: &mut Near) {
+        let b = n + 1;
+        let kind = f.kind[n];
+        if std::ui::menu::is_part(kind) || std::ui::is_control(kind) || f.boxes.is_gone[b] { return; }
+        let x0 = left + f.boxes.x[b];
+        let y0 = top + f.boxes.y[b];
+        let e = if f.has_moves { std::ui::space::seen(f, n) } else { [x0, y0, x0 + f.boxes.w[b], y0 + f.boxes.h[b]] };
+        let part = [max(e[0], sight[0]), max(e[1], sight[1]), min(e[2], sight[2]), min(e[3], sight[3])];
+        if kind == std::ui::TEXT {
+            let r = self.rank[n];
+            if part[0] >= part[2] || part[1] >= part[3] || r < 0 || !self.can(f, r) { return; }
+            let down = gap(y, part[1], part[3] - 1);
+            let aside = gap(x, part[0], part[2] - 1);
+            if down < best.down || down == best.down && aside < best.aside { best.rank = r; best.down = down; best.aside = aside; }
+            return;
+        }
+        let clips = f.boxes.styles[f.boxes.style[b]].clips;
+        if clips && (part[0] >= part[2] || part[1] >= part[3]) { return; }
+        let inner = if clips { part } else { sight.clone() };
+        for c in f.inside(n) {
+            if f.kind[c] == std::ui::DIALOG { continue; }
+            // Rows that are farther away than what is found cannot be nearer in it, unless they are turned.
+            if !f.has_moves && best.rank >= 0 && f.boxes.first[c + 1] < 0 && gap(y, y0 - f.top[n] + f.boxes.y[c + 1], y0 - f.top[n] + f.boxes.y[c + 1] + f.boxes.h[c + 1]) > best.down { continue; }
+            self.look(f, c, x0 - f.left[n], y0 - f.top[n], &inner, x, y, best);
+        }
+    }
+}
+
+const FAR: i64 = 1000000000000;
+
+// --- the text of it ------------------------------------------------------------
+
+/// So many rows of a `list` are there at a time while their texts are copied.
+const PAGE: i64 = 64;
+
+/// A text that is copied. `at` is its number among all, where a `list` counts as one, and `node` it or that `list`.
+struct Piece { at: i64, node: i64, text: String, before: String }
+
+/// All that is selected as one text, with a tab between what is side by side and a line for each
+/// of what is one below the other. Rows of a `list` that are out of sight are made for this in a window of their
+/// own, some at a time: `fill` runs the view for it.
+fn copied<M>(f: &Frame<M>, s: &Selection, fill: fn(&mut Frame<M>)) -> String {
+    if s.is_empty { return str_from(""); }
+    let low = if s.is_all { [-1; 5] } else { s.spots[s.low].at.clone() };
+    let high = if s.is_all { [FAR; 5] } else { s.spots[s.high].at.clone() };
+    let mut least = FAR;
+    let mut most = 0;
+    let mut is_missing = false;
+    for r in s.rolls {
+        if r.at < low[0] || r.at > high[0] || r.is_out { continue; }
+        let from = if r.at == low[0] { low[1] } else { 0 };
+        let to = min(if r.at == high[0] { high[1] + 1 } else { FAR }, f.total[r.node]);
+        if from >= to { continue; }
+        is_missing = is_missing || from < f.row_from[r.node] || to > f.row_to[r.node];
+        least = min(least, from);
+        most = max(most, to);
+    }
+    // One in the row of another may have rows that nobody sees as well.
+    for n in f.rolls { if s.roll_of(f, n, f.id_of(n)) < 0 && f.row_to[n] - f.row_from[n] < f.total[n] { is_missing = true; } }
+    let mut all: Vec<Piece> = Vec::new();
+    if !is_missing { gather(f, s, s, &low, &high, &mut all); return joined(f, &all); }
+    let mut again: Frame<M> = std::ui::frame();
+    again.settings = f.settings;
+    again.table = f.table.clone();
+    let mut page = least / PAGE;
+    let mut is_first = true;
+    while is_first || page * PAGE < most {
+        again.rows_only = [page * PAGE, (page + 1) * PAGE];
+        fill(&mut again);
+        again.arrange(f.width, f.height);
+        again.changed.clear();
+        let mut there = selection();
+        there.learn(&again);
+        let mut more: Vec<Piece> = Vec::new();
+        gather(&again, &there, s, &low, &high, &mut more);
+        for p in more { if is_first || again.kind[p.node] == std::ui::ROLL { all.push(p); } }
+        is_first = false;
+        page += 1;
+    }
+    joined(&again, &in_order(&all))
+}
+
+/// The pieces of several pages. Those of one `list` follow each other then.
+fn in_order(all: &Vec<Piece>) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::new();
+    let mut now = -1;
+    loop {
+        let mut next = FAR;
+        for p in all { if p.at > now && p.at < next { next = p.at; } }
+        if next == FAR { return out; }
+        for p in all { if p.at == next { out.push(p.clone()); } }
+        now = next;
+    }
+}
+
+/// The texts of `f` from `low` to `high`. `there` knows where they are, and `s` what of the first and the last is selected.
+fn gather<M>(f: &Frame<M>, there: &Selection, s: &Selection, low: &[i64; 5], high: &[i64; 5], out: &mut Vec<Piece>) {
+    let mut before = -1;
+    let mut r = there.from_place(low);
+    while r < there.texts.len() && compared(&there.texts[r].at, high) <= 0 {
+        if there.can(f, r) {
+            let n = there.texts[r].node;
+            let text = shown(f, n);
+            let from = if there.is_at(r, low) { min(s.spots[s.low].byte, text.len()) } else { 0 };
+            let to = if there.is_at(r, high) { min(s.spots[s.high].byte, text.len()) } else { text.len() };
+            let is_same = before >= 0 && there.texts[before].at[0] == there.texts[r].at[0];
+            // One of which nothing is selected adds no line.
+            if to > from {
+                out.push(Piece { at: there.texts[r].at[0], node: if there.texts[r].list < 0 { n } else { there.texts[r].list }, text: str_from(text.slice(from, max(to, from))), before: str_from(if is_same { between(f, there.texts[before].node, n) } else { "" }) });
+                before = r;
+            }
+        }
+        r += 1;
+    }
+}
+
+fn joined<M>(f: &Frame<M>, all: &Vec<Piece>) -> String {
+    let mut out = str_from("");
+    for i in 0..all.len() {
+        if i > 0 {
+            let before = if all[i].at != all[i - 1].at { str_from(between(f, all[i - 1].node, all[i].node)) } else if all[i].before == "" { str_from("\n") } else { all[i].before.clone() };
+            str_push(out, before);
+        }
+        str_push(out, all[i].text);
+    }
+    out
+}
+
+/// A tab when `b` is to the right of `a`, and else a new line.
+fn between<M>(f: &Frame<M>, a: i64, b: i64) -> str {
+    let e = f.edges(a);
+    let o = f.edges(b);
+    if f.kind[a] != std::ui::ROLL && f.kind[b] != std::ui::ROLL && o[0] >= e[2] && o[1] < e[3] && e[1] < o[3] { "\t" } else { "\n" }
+}

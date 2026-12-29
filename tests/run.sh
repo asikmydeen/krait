@@ -1096,6 +1096,17 @@ if [ "$(uname)" = Darwin ]; then
         echo "FAIL (menus of a window)"
         fail=$((fail + 1))
     fi
+    # Selecting texts with the mouse, the menus of texts, and icons in menus; and the keys of Linux, which a test can have here.
+    total=$((total + 2))
+    if ! "$BIN" build tests/ui/window/select.kr -o "$TMP/window" >/dev/null 2>&1 ||
+        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/select#" tests/ui/window/select.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/select_expected.txt; then
+        echo "FAIL (selecting texts in a window)"
+        fail=$((fail + 1))
+    fi
+    if ! KRAIT_UI_KEYS=linux KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/select_linux.txt)" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/select_linux_expected.txt; then
+        echo "FAIL (keys of Linux in a window)"
+        fail=$((fail + 1))
+    fi
     total=$((total + 1))
     if ! "$BIN" build tests/ui/window/tasks.kr -o "$TMP/window" >/dev/null 2>&1 ||
         ! KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/tasks.txt)" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/tasks_expected.txt; then

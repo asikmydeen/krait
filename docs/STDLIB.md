@@ -512,14 +512,14 @@ text "saved 1 times"
 | `image` | a path or a `&Picture` | needs a `label`, which is `""` for one that only decorates |
 | `select` | | `disabled`; needs a `label`. A dropdown with `item`s in it, which shows the text of the one that is `checked` |
 | `menu` | the title | `item`, `separator` and more `menu`s in it; see below |
-| `item` | the text | `checked`, `disabled`, `shortcut`, `on_click` |
+| `item` | the text | `icon`, `checked`, `disabled`, `shortcut`, `on_click` |
 | `separator` | | a line between items |
 
 All that are in the window have [`class`, `style` and the properties of CSS](SPEC.md#classes-and-properties-of-css), such as `width` and `background`. All have `label`, which is what a screen reader says and what tests find them by, and `hidden`. All but `text` are also
 useful with `on_key = |k: Key| -> Maybe<Msg> { .. }`, which gives `Maybe::No` for keys that it does not take. A `Key` has a
 `code` and the flags `shift`, `control`, `alt` and `command`. The `KeyCode` is `Text(String)`, `Enter`, `Escape`, `Tab`,
 `Backspace`, `Delete`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown` or `Function(n)`.
-`std::ui::key(code)` is that key alone.
+`std::ui::key(code)` is that key alone. On Linux `command` is the Control key, and `control` the Super key.
 
 Every element with `overflow: auto`, or `overflow-x` or `overflow-y`, can be scrolled too. As in a browser, what is in it
 gets smaller first, unless it has `flex_shrink = 0.0`.
@@ -563,10 +563,33 @@ A `shortcut` is a text in the program: a letter, a digit or a sign with `cmd`, `
 a context menu while something in that element has the focus. While one types, a text keeps the keys that it needs itself, such as `cmd+c`,
 `cmd+z`, `backspace` and the arrows.
 
-A `select` is as wide as its widest item, so it does not jump. It opens with a click, Space, Enter, Up or Down.
+On Linux `cmd` and `ctrl` in a `shortcut` are both the Control key, and are shown so. With both in one, `ctrl` is the Super key.
+
+An `item` can have an `icon`, one of [those that `icon` has](#icons-and-images): `item("Delete", icon = "trash", on_click = ..)`. That is a text in the program, or an `if`
+or `match` that gives such texts, where `""` is none. Without colors of its own it has the color of the item.
+
+A `select` is as wide as its widest item, so it does not jump. It opens with a click, Space, Enter, Up or Down. It also shows the icon of the item that is `checked`.
 
 In an `input` and a `textarea` the keys, the Edit menu, the mouse and input methods work as the system does it. What was typed can be undone, also after
-another one had the focus, until the program itself changes the text.
+another one had the focus, until the program itself changes the text. The right button opens a menu with Undo, Redo, Cut, Copy, Paste and Select All. When something around it has a `menu`,
+that comes first, and these below it after a line. On Linux the keys are those of Linux: Control and an arrow goes by words, Control and Home to the
+start, Shift and Insert pastes, and the middle button pastes what was selected last.
+
+#### Selecting texts
+
+The words of a `text` can be selected with the mouse, also from one `text` to another: with a double click by words, with three by paragraphs, and with Shift from where the
+selection began. When the pointer leaves something that scrolls, that scrolls on. `cmd+c` copies, as does the menu of the right button on what is selected, and `cmd+a` selects all texts while
+no input has the focus. A click elsewhere ends it, but one on a button, a checkbox or a `select` does not.
+
+- **What can be selected** says `user_select`, as in CSS: `"auto"`, `"text"`, `"all"` for something that is only selected as a whole, such as a key to copy, and `"none"`. What is in an
+  element has it too, unless it says something else. `"auto"`, which everything has at first, is what a browser does: a `text` can be selected.
+  Programs of the system do that for content only, and not for the names of things. So a `text` directly beside a checkbox, a `select` or an input that has it as its `label` cannot,
+  unless it says `"text"`. What is in a button never can. For toolbars and sidebars write `user_select = "none"` on what is around them.
+- **The order** is that of the program, also where the window shows it in another one. A dialog that is open is on its own.
+- **What is copied** is the text as it is shown: spaces next to each other are one, but what `line_clamp` or an ellipsis hides is in it. A tab is between texts that are side by side, and else a new
+  line, so rows can be pasted into a table. Rows of a `list` that are out of sight are copied too.
+- **The model does not know** what is selected, and no message says it. When the view runs again, the ends stay in their texts, as far as these are the same. When a text goes that has an end in it, the
+  next one that is selected has that end. An end in a row of a `list` that is out of sight stays in the row with this number.
 
 A `dialog` is there as long as the view has it: `if m.is_asking { dialog(label = "Rename", on_close = Msg::Close) { .. } }`. The Escape key and a click beside
 its content send `on_close`. It takes the focus, and gives it back when it goes. Without classes the window behind it is darker; with
@@ -723,6 +746,7 @@ model, give it to the task, and compare it with that in the message.
 | `w.choose_menu(path)`, `w.open_menu(name, path)` | chooses an item in the menu bar, such as `"File/Recent/a.txt"`, or in the context menu of the element or text with this name |
 | `w.type_into(name, text)`, `w.submit(name)` | puts a text into an input; presses Enter in it |
 | `w.press(name, key)` | presses a key while this element has the focus, or none for `""`; an item with this `shortcut` gets it, or else `on_key` |
+| `w.select(from, to)`, `w.select_all()`, `w.selected() -> String` | selects from the start of one `text` to the end of another one, or of the same; `from` and `to` are the whole text, or a part that only one has. Or all of them; and what `cmd+c` would copy |
 | `w.has_text(text) -> bool`, `w.value(name) -> String` | whether a `text` is exactly this; what is in an input, or what a `select` shows |
 | `w.show() -> String` | a line for each element, with what it is and its properties |
 | `w.spoken() -> String` | what a screen reader finds: a line for each element that says something, with its name and state |

@@ -1,0 +1,91 @@
+// Icons of items in menus and dropdowns, and what keys do on Linux: shortcuts, and in a text.
+mod std;
+use std::result::Maybe;
+use std::ui::{Key, KeyCode, Ui};
+
+struct Model { way: i64, is_on: bool, name: String, said: String }
+enum Msg { Way(i64), Switch, Save, Name(String), Say(String) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Way(i) => { m.way = i; }
+        Msg::Switch => { m.is_on = !m.is_on; }
+        Msg::Save => { m.said = str_from("saved"); }
+        Msg::Name(s) => { m.name = s; }
+        Msg::Say(s) => { m.said = s; }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        menu("File") {
+            item("Save", icon = "download", shortcut = "cmd+s", on_click = Msg::Save)
+            item("Wrap", icon = if m.is_on { "check" } else { "" }, shortcut = "ctrl+shift+w", on_click = Msg::Switch)
+            item("Both", shortcut = "cmd+ctrl+b", on_click = Msg::Switch)
+            item("Back", shortcut = "alt+left", on_click = Msg::Say(str_from("back")))
+            item("Tab", shortcut = "cmd+pageup", on_click = Msg::Say(str_from("tab")))
+            item("Line", shortcut = "ctrl+e", on_click = Msg::Say(str_from("line")))
+        }
+        row {
+            select(label = "Way") {
+                item("Up", icon = "arrow-up", checked = m.way == 0, on_click = Msg::Way(0))
+                item("Nowhere", checked = m.way == 1, on_click = Msg::Way(1))
+            }
+            select(label = "Plain") { item("Up", checked = true) item("Nowhere", icon = if m.is_on { "x" } else { "" }) }
+        }
+        input(label = "Name", value = m.name, on_input = Msg::Name)
+        text(m.said)
+    }
+}
+
+fn pressed(code: KeyCode, control: bool, alt: bool, command: bool) -> Key { Key { code: code, shift: false, control: control, alt: alt, command: command } }
+
+fn letter(s: str) -> KeyCode { KeyCode::Text(str_from(s)) }
+
+fn say_keys(w: &mut std::ui::test::Window<Model, Msg>) {
+    for i in 0..5 {
+        w.model.said = str_from("nothing");
+        w.refresh();
+        w.press("Name", match i {
+            0 => pressed(KeyCode::Left, false, true, false),
+            1 => pressed(KeyCode::PageUp, false, false, true),
+            2 => pressed(letter("e"), true, false, false),
+            3 => pressed(letter("e"), false, false, true),
+            _ => pressed(letter("s"), false, false, true),
+        });
+        println(i, w.model.said);
+    }
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { way: 0, is_on: false, name: str_from(""), said: str_from("") }, update, view);
+    print(w.show());
+    print(w.places());
+    // A place for icons is there as soon as one item has one, whichever is chosen.
+    let wide = w.place("Way").width;
+    w.choose("Way", "Nowhere");
+    println(w.place("Way").width == wide, w.place("Plain").width);
+    w.choose_menu("File/Wrap");
+    println(w.place("Way").width == wide, w.place("Plain").width);
+    print(w.show());
+    say_keys(&mut w);
+
+    // The same window with the keys of Linux: Control is Command, and Super is Control.
+    w.frame.is_linux = true;
+    print(std::ui::menu::written(&std::ui::menu::bar(&w.frame)));
+    say_keys(&mut w);
+    // What a key does in a text, as a Mac has it: shift 1, super 2, alt 4 and control 8.
+    let names = ["text", "enter", "escape", "tab", "backspace", "delete", "up", "down", "left", "right", "home", "end", "page up", "page down", "insert"];
+    for code in 1..15 {
+        for mods in [0, 1, 2, 4, 8, 9, 12] {
+            let (own, held, sign) = std::ui::edit::from_linux(code, mods, "");
+            if own >= 0 { println(names[code], mods, "->", names[own], held, sign); }
+        }
+    }
+    for s in ["a", "c", "e", "k", "v", "x", "y", "z", "Z"] {
+        for mods in [2, 4, 8, 9] {
+            let (own, held, sign) = std::ui::edit::from_linux(0, mods, s);
+            if own >= 0 { println(s, mods, "->", held, sign); }
+        }
+    }
+}

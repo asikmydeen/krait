@@ -1,0 +1,149 @@
+// What is selected of the texts in a window: which can be, what is copied, and what becomes of it
+// when the view runs again.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Row { id: i64, name: String, size: i64 }
+struct Model { title: String, rows: Vec<Row>, is_long: bool, is_asking: bool, note: String }
+enum Msg { Title(String), Drop(i64), First, Long, Ask, Note(String), None }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Title(s) => { m.title = s; }
+        Msg::Drop(id) => { for i in 0..m.rows.len() { if m.rows[i].id == id { let was = m.rows.remove(i); break; } } }
+        Msg::First => {
+            let mut all: Vec<Row> = Vec::new();
+            all.push(Row { id: 100, name: str_from("new"), size: 0 });
+            for r in m.rows { all.push(r.clone()); }
+            m.rows = all;
+        }
+        Msg::Long => { m.is_long = !m.is_long; }
+        Msg::Ask => { m.is_asking = !m.is_asking; }
+        Msg::Note(s) => { m.note = s; }
+        Msg::None => {}
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        text(m.title)
+        input(label = "Title", value = m.title, on_input = Msg::Title)
+        row {
+            checkbox(label = "Longer", checked = m.is_long, on_change = |on: bool| -> Msg { Msg::Long })
+            text("Longer")
+            text("beside", user_select = "text")
+        }
+        button(on_click = Msg::Ask) { text("Ask") }
+        text("  several\n   spaces and   é ")
+        text("  as\n it is ", white_space = "pre-wrap")
+        text("hidden", hidden = true)
+        text("not there", visibility = "hidden")
+        column(user_select = "none") {
+            text("toolbar")
+            text("but this", user_select = "text")
+            column(user_select = "auto") { text("like toolbar") }
+        }
+        column(user_select = "all") { text("one") text("unit") }
+        grid(columns = 2) { text("a") text("b") text("c") text("d") }
+        for r in m.rows key r.id { row(label = r.name) { text(r.name) text(int_to_str(r.size)) button(label = format("Drop {}", [r.name]), on_click = Msg::Drop(r.id)) {} } }
+        if m.is_long { text("a longer one") }
+        if m.is_asking { dialog(label = "Sure?") { text("Really") text("really?") button(on_click = Msg::Ask) { text("No") } } }
+        text("the end")
+    }
+}
+
+/// A list whose rows have a list in them, and one below it.
+struct Lists { names: Vec<String>, count: i64 }
+
+fn rows_of(m: &Lists) -> Ui<i64> {
+    ui {
+        text("above")
+        list(label = "names", row_height = 20, height = 100) {
+            for i in 0..m.names.len() { row { text(m.names[i]) button(label = format("Go {}", [int_to_str(i)]), on_click = i) {} text("x") } }
+        }
+        text("between")
+        list(label = "outer", row_height = 60, height = 60) {
+            for i in 0..m.count {
+                column {
+                    text(format("part {}", [int_to_str(i)]))
+                    list(label = format("inner {}", [int_to_str(i)]), row_height = 10, height = 20) { for k in 0..12 { text(int_to_str(i * 100 + k)) } }
+                }
+            }
+        }
+        text("below")
+    }
+}
+
+fn say(s: String) { println(std::json::quote(s)); }
+
+fn lines_of(s: str) -> i64 { s.split("\n").len() }
+
+fn main() {
+    let mut rows: Vec<Row> = Vec::new();
+    for i in 0..4 { rows.push(Row { id: i, name: format("row {}", [int_to_str(i)]), size: i * 10 }); }
+    let mut w = std::ui::test::open(Model { title: str_from("Hello, world"), rows: rows, is_long: false, is_asking: false, note: str_from("") }, update, view);
+    say(w.selected());
+    w.select_all();
+    say(w.selected());
+    w.select("world", "spaces");
+    say(w.selected());
+    // Backwards it is the same.
+    w.select("several", "Hello");
+    say(w.selected());
+    w.select("c", "row 1");
+    say(w.selected());
+    println(w.look("toolbar"), "/", w.look("but this"), "/", w.look("like toolbar"), "/", w.look("unit"), "/", w.look("the end"));
+
+    // A text that changes: what is the same at its ends stays selected.
+    w.select("world", "world");
+    w.type_into("Title", "Hello, whole world");
+    say(w.selected());
+    w.type_into("Title", "Hello, you");
+    say(w.selected());
+    w.select("Hello, you", "Hello, you");
+    w.type_into("Title", "Bye");
+    say(w.selected());
+
+    // Rows come before it, change places and go.
+    w.select("row 1", "row 3");
+    w.click("Longer");
+    w.model.rows.push(Row { id: 9, name: str_from("row 9"), size: 9 });
+    w.refresh();
+    say(w.selected());
+    w.model.rows = { let mut all: Vec<Row> = Vec::new(); all.push(Row { id: 50, name: str_from("new"), size: 0 }); for r in w.model.rows { all.push(r.clone()); } all };
+    w.refresh();
+    say(w.selected());
+    w.click("Drop row 1");
+    say(w.selected());
+    w.click("Drop row 3");
+    say(w.selected());
+    w.click("Drop row 2");
+    say(w.selected());
+
+    // A dialog has its own.
+    w.select("a longer one", "the end");
+    w.click("Ask");
+    say(w.selected());
+    w.select_all();
+    say(w.selected());
+    w.click("No");
+    say(w.selected());
+
+    // Rows out of sight are copied, too.
+    let mut names: Vec<String> = Vec::new();
+    for i in 0..70 { names.push(format("n{}", [int_to_str(i)])); }
+    let mut l = std::ui::test::open(Lists { names: names, count: 3 }, |m: &mut Lists, i: i64| { m.names[i] = str_from("gone"); }, rows_of);
+    l.select("n2", "n4");
+    say(l.selected());
+    l.scroll("names", 1000);
+    println(l.has_text("n2"), l.selected());
+    l.scroll("names", 0);
+    println(l.has_text("n2"), l.selected());
+    l.select("above", "between");
+    let all = l.selected();
+    println(lines_of(all), hash(all) != 0, all.slice(0, 30), all.slice(all.len() - 30, all.len()));
+    l.select("above", "part 1");
+    let some = l.selected();
+    println(some.slice(some.len() - 80, some.len()));
+}

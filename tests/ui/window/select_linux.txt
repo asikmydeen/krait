@@ -1,0 +1,51 @@
+wait 200
+menu
+click 60 420
+type one two three
+key 8 8
+key 8 8
+type X
+key 10
+type A
+key 11
+type B
+key 4 8
+key 0 8 y
+key 0 8 z
+key 0 8 y
+key 0 9 Z
+key 8 1
+key 14 8
+copied
+key 14 1
+key 8 9
+key 5 1
+key 0 2 a
+key 0 8 e
+key 8 4
+key 12 8
+click 60 480
+type first line
+key 1
+type second one
+key 10 8
+type >
+key 11 8
+type <
+key 6 8
+type -
+key 1 8
+clicks 105 30 2
+key 14 8
+copied
+middle 380 420
+down 45 65
+drag 160 65
+up 160 65
+middle 300 460
+key 10
+key 11 1
+middle 300 420
+key 0 8 f
+key 0 8 s
+quit

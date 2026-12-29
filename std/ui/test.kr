@@ -14,6 +14,7 @@ use std::ui::Frame;
 use std::ui::Inbox;
 use std::ui::Key;
 use std::ui::Ui;
+use std::ui::select::Selection;
 use std::vec::Vec;
 
 struct Window<S, M> {
@@ -27,6 +28,7 @@ struct Window<S, M> {
     /// The size of the window in pixels.
     width: i64,
     height: i64,
+    picked: Selection,
 }
 
 /// Where an element is in the window, in pixels.
@@ -38,7 +40,7 @@ fn open<S, M>(model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) -> Window<
 
 /// The same for `std::ui::run_with`.
 fn open_with<S, M>(model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) -> Window<S, M> {
-    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, allow_equal_keys: false, width: 800, height: 600 };
+    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, allow_equal_keys: false, width: 800, height: 600, picked: std::ui::select::selection() };
     w.receive();
     w.refresh();
     w
@@ -273,11 +275,13 @@ impl<S, M> Window<S, M> {
     /// Brings the elements up to date after a change of `model` that no message made.
     fn refresh(&mut self) {
         self.frame.changed.clear();
+        self.picked.is_known = false;
         // A file can be another one by now.
         look_at_pictures(&mut self.frame, true);
         self.bring();
         let mut again: Frame<M> = std::ui::frame();
         again.settings = self.frame.settings;
+        again.is_linux = self.frame.is_linux;
         again.table = self.frame.table.clone();
         self.fill(&mut again);
         // The new window is scrolled as this one is. What is in a row that was not there
@@ -334,6 +338,43 @@ impl<S, M> Window<S, M> {
                 }
             }
         }
+    }
+
+    /// Selects with the mouse from the start of one `text` to the end of another one, or of the same.
+    /// Each is all of a text, or a part that only one has. They have to be in sight.
+    fn select(&mut self, from: str, to: str) {
+        self.picked.learn(&self.frame);
+        let (r, a, was) = self.selectable(from);
+        let (q, start, b) = self.selectable(to);
+        self.picked.select(&self.frame, r, a, q, b, false);
+    }
+
+    /// The text with this in it, and where that begins and ends.
+    fn selectable(&self, part: str) -> (i64, i64, i64) {
+        let mut found: Vec<(i64, i64)> = Vec::new();
+        for is_whole in [true, false] {
+            if found.len() > 0 { break; }
+            for r in 0..self.picked.texts.len() {
+                let n = self.picked.texts[r].node;
+                if self.picked.texts[r].is_out || !self.frame.is_shown(n) { continue; }
+                let text = std::ui::select::shown(&self.frame, n);
+                let at = text.index_of(part);
+                if text == part || !is_whole && at >= 0 { found.push((r, at)); }
+            }
+        }
+        assert(found.len() == 1, format("{} texts that are in no button have `{}` in them", [int_to_str(found.len()), str_from(part)]));
+        let (r, at) = found[0];
+        assert(self.picked.can(&self.frame, r), format("`{}` cannot be selected", [str_from(part)]));
+        (r, at, at + part.len())
+    }
+
+    /// Selects all texts, as `cmd+a` does while nobody types.
+    fn select_all(&mut self) { self.picked.learn(&self.frame); self.picked.select_all(&self.frame); }
+
+    /// What `cmd+c` copies of what is selected, or `""`.
+    fn selected(&mut self) -> String {
+        self.picked.learn(&self.frame);
+        std::ui::select::copied(&self.frame, &self.picked, |f: &mut Frame<M>| { (self.view)(f, 0, &self.model); })
     }
 
     /// Whether some text on the window is exactly this.
@@ -564,9 +605,7 @@ fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
         let kind = f.kind[n];
         str_push(out, str_from("  ").repeat(depth));
         if std::ui::menu::is_part(kind) {
-            let title = if kind == std::ui::MENU { f.label[n].clone() } else { f.text[n].clone() };
-            let shortcut = if kind == std::ui::ITEM { std::ui::menu::shortcut_of(f, n) } else { 0 };
-            str_push(out, std::ui::menu::line(&std::ui::menu::Entry { node: n, id: 0, around: -1, kind: kind, title: title, shortcut: shortcut, is_checked: f.is_checked[n], is_disabled: f.is_disabled[n] }));
+            str_push(out, std::ui::menu::line(&std::ui::menu::entry(f, n, -1)));
             str_push(out, "\n");
             lines(f, f.inside(n), depth + 1, out);
             continue;
@@ -576,9 +615,10 @@ fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
         if kind == std::ui::ICON || kind == std::ui::IMAGE { str_push(out, format(" {}", [std::json::quote(drawn(f, n))])); }
         if f.label[n] != "" { str_push(out, format(" label={}", [std::json::quote(f.label[n])])); }
         if std::ui::is_typed_in(kind) || kind == std::ui::SELECT { str_push(out, format(" value={}", [std::json::quote(f.text[n])])); }
+        if kind == std::ui::SELECT && f.drawing[n] > 0 { str_push(out, format(" icon={}", [std::json::quote(std::ui::pictures::icon_name(f.drawing[n] - 1))])); }
         if f.placeholder[n] != "" { str_push(out, format(" placeholder={}", [std::json::quote(f.placeholder[n])])); }
         if f.gap[n] != 0 { str_push(out, format(" gap={}", [int_to_str(f.gap[n])])); }
-        if kind == std::ui::SCROLL { if f.columns[n] == 2 { str_push(out, " horizontal"); } } else if kind == std::ui::AREA { str_push(out, format(" rows={}", [int_to_str(f.columns[n])])); } else if f.columns[n] != 1 { str_push(out, format(" columns={}", [int_to_str(f.columns[n])])); }
+        if kind == std::ui::SCROLL { if f.columns[n] == 2 { str_push(out, " horizontal"); } } else if kind == std::ui::AREA { str_push(out, format(" rows={}", [int_to_str(f.columns[n])])); } else if f.columns[n] != 1 && kind != std::ui::SELECT { str_push(out, format(" columns={}", [int_to_str(f.columns[n])])); }
         if f.padding[n] != 0 { str_push(out, format(" padding={}", [int_to_str(f.padding[n])])); }
         if f.is_checked[n] { str_push(out, " checked"); }
         if f.is_disabled[n] { str_push(out, " disabled"); }

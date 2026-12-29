@@ -580,7 +580,9 @@ open one in a [test](STDLIB.md#stdui).
   does, so it is not moved. `key` says which row is which when their order changes; without it, that is the place.
 - `icon` takes the name of an icon: a text, or an `if` or `match` that gives such texts. It is a file `NAME.svg` in the folder that
   [`krait.toml`](PACKAGES.md#what-kraittoml-can-say) names, or else one of those that [the compiler has](STDLIB.md#icons-and-images). A name that
-  neither has is an error. Only the icons that a program uses are in it.
+  neither has is an error. Only the icons that a program uses are in it. An `item` takes one as `icon`, where `""` is none.
+- What the user selects of the texts belongs to the window: `view` does not run for it, and no message says it. `user_select` says what can be selected, see
+  [STDLIB](STDLIB.md#selecting-texts).
 - `image` takes the path of a file, relative to the folder where the program runs, or a `&std::ui::Picture`. It needs a `label`, which is `""`
   for one that says nothing new.
 - An event property takes a message. `on_input` and `on_change` also take a variant with one value, or a function: they

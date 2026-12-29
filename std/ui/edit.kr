@@ -49,6 +49,34 @@ fn editing(id: i64, text: str) -> Editing {
 
 fn joined(a: str, b: str, c: str) -> String { format("{}{}{}", [str_from(a), str_from(b), str_from(c)]) }
 
+/// What a key does in a text on Linux, as the key and those held with it that do the same on a Mac, or
+/// -1 when a text there does not want it. Control is 8 on both sides, Alt 4, and Super 2. The Insert key
+/// is 14, which no Mac has.
+fn from_linux(code: i64, mods: i64, text: str) -> (i64, i64, String) {
+    let shift = mods % 2;
+    let held = mods - shift;
+    let nothing = (-1, 0, str_from(""));
+    if held != 0 && held != 8 { return nothing; }
+    let has_control = held == 8;
+    let sign = |s: str| -> (i64, i64, String) { (0, 8, str_from(s)) };
+    match code {
+        0 => {
+            let low = text.to_lower();
+            if has_control && low == "y" && shift == 0 { return (0, 9, str_from("z")); }
+            if has_control && (low == "z" || shift == 0 && low.len() == 1 && "acvx".contains(low)) { return (0, mods, low); }
+            nothing
+        }
+        1 => (1, mods, str_from("")),
+        3 | 12 | 13 => if has_control { nothing } else { (code, shift, str_from("")) },
+        // By words, and up and down by paragraphs, which is the Option key of a Mac.
+        4 | 5 | 6 | 7 | 8 | 9 => if code == 5 && shift == 1 && !has_control { sign("x") } else { (code, shift + held / 2, str_from("")) },
+        // To the start or the end of the text.
+        10 | 11 => if has_control { (code - 4, mods, str_from("")) } else { (code, shift, str_from("")) },
+        14 => if has_control && shift == 0 { sign("c") } else if !has_control && shift == 1 { sign("v") } else { nothing },
+        _ => nothing,
+    }
+}
+
 fn is_blank(s: str) -> bool { s.trim() == "" }
 
 fn ends_blank(s: str) -> bool { s.len() > 0 && str_byte(s, s.len() - 1) <= 32 }

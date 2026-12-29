@@ -165,10 +165,12 @@ struct Font {
     is_invisible: bool,
     /// Whether the pointer goes through it, to what is behind.
     takes_no_pointer: bool,
+    /// `user-select`, as `std/ui/select.kr` has it.
+    select: i64,
 }
 
 fn font() -> Font {
-    Font { size: 16 * 64, line_kind: TIMES, line: 1500000, spacing_kind: 1, spacing: 0, white_space: 0, color: 0x0f172aff, weight: 400, is_italic: false, align: 1, lines: 0, family: 0, cursor: 0, is_invisible: false, takes_no_pointer: false }
+    Font { size: 16 * 64, line_kind: TIMES, line: 1500000, spacing_kind: 1, spacing: 0, white_space: 0, color: 0x0f172aff, weight: 400, is_italic: false, align: 1, lines: 0, family: 0, cursor: 0, is_invisible: false, takes_no_pointer: false, select: std::ui::select::AUTO }
 }
 
 impl Font {
@@ -202,6 +204,7 @@ impl Font {
                 71 => { self.cursor = a; }
                 72 => { self.is_invisible = a == 1; }
                 73 => { self.takes_no_pointer = a == 1; }
+                74 => { self.select = a; }
                 _ => {}
             }
         }
@@ -736,6 +739,7 @@ fn describe(f: &Font, l: &Look, color: i64) -> String {
     if f.cursor != 0 { out.push(format("cursor: {}", [str_from(cursor_name(f.cursor))])); }
     if f.is_invisible { out.push(str_from("visibility: hidden")); }
     if f.takes_no_pointer { out.push(str_from("pointer-events: none")); }
+    if f.select != std::ui::select::AUTO { out.push(format("user-select: {}", [str_from(["auto", "text", "all", "none"][f.select])])); }
     out.join("; ")
 }
 
