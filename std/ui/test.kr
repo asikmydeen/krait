@@ -11,6 +11,7 @@
 
 use std::result::Maybe;
 use std::ui::Frame;
+use std::ui::Inbox;
 use std::ui::Key;
 use std::ui::Ui;
 use std::vec::Vec;
@@ -18,7 +19,8 @@ use std::vec::Vec;
 struct Window<S, M> {
     model: S,
     frame: Frame<M>,
-    update: fn(&mut S, M),
+    inbox: Inbox<M>,
+    update: fn(&mut S, M, &Inbox<M>),
     view: fn(&S) -> Ui<M>,
     /// Whether two rows of one `for` can have the same key, which is an error else.
     allow_equal_keys: bool,
@@ -31,7 +33,13 @@ struct Window<S, M> {
 struct Place { x: f64, y: f64, width: f64, height: f64 }
 
 fn open<S, M>(model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) -> Window<S, M> {
-    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), update: update, view: view, allow_equal_keys: false, width: 800, height: 600 };
+    open_with(model, Inbox::new<M>(), |m: &mut S, message: M, inbox: &Inbox<M>| { update(m, message); }, view)
+}
+
+/// The same for `std::ui::run_with`.
+fn open_with<S, M>(model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) -> Window<S, M> {
+    let mut w = Window<S, M> { model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, allow_equal_keys: false, width: 800, height: 600 };
+    w.receive();
     w.refresh();
     w
 }
@@ -114,9 +122,32 @@ impl<S, M> Window<S, M> {
         self.frame.event = 0;
         if let Maybe::Yes(message) = self.frame.answer {
             self.frame.answer = Maybe::No;
-            (self.update)(&mut self.model, message);
+            (self.update)(&mut self.model, message, &self.inbox);
         }
+        self.receive();
         self.refresh();
+    }
+
+    /// Waits until a task has sent a message, and gives it to `update`, with all others that
+    /// are there.
+    fn wait(&mut self) {
+        let was = self.inbox.bell.receive();
+        self.frame.changed.clear();
+        self.receive();
+        self.refresh();
+    }
+
+    /// Gives `update` the messages that are there.
+    fn receive(&mut self) {
+        for i in 0..1000 {
+            let all = self.inbox.take();
+            if all.is_empty() {
+                let was = self.inbox.bell.try_receive();
+                return;
+            }
+            for k in 0..all.len() { (self.update)(&mut self.model, all[k], &self.inbox); }
+        }
+        assert(false, "`update` sends itself messages without an end");
     }
 
     /// Scrolls the `scroll` or `list` with this `label` to this many pixels from its start, or
@@ -324,6 +355,10 @@ impl<S, M> Window<S, M> {
         look_lines(&self.frame, self.frame.roots(), 0, &mut out);
         out
     }
+
+    /// What a screen reader finds: a line for each element that says something, with its name and
+    /// its state. Those in a `scroll`, a `list` or something with a `label` are in there.
+    fn spoken(&self) -> String { std::ui::reader::written(&std::ui::reader::items(&self.frame)) }
 
     fn named(&self, name: str, buttons: bool) -> Vec<i64> {
         let mut out: Vec<i64> = Vec::new();

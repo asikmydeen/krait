@@ -1,0 +1,44 @@
+// What VoiceOver and other programs find in a window, and do with it: tests/run.sh plays
+// `reader.txt`.
+mod std;
+use std::ui::Ui;
+
+struct Model { name: String, count: i64, is_on: bool, has_more: bool }
+enum Msg { Name(String), Up, On(bool), Enter, Row(i64), More }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Name(s) => { println("name", s); m.name = s; }
+        Msg::Up => { m.count += 1; println("count", m.count); }
+        Msg::On(b) => { println("on", b); m.is_on = b; }
+        Msg::Enter => println("enter"),
+        Msg::Row(i) => println("row", i),
+        Msg::More => { m.has_more = !m.has_more; }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(height = "100%", width = 400) {
+            text(format("Count: {}", [int_to_str(m.count)]), height = 20)
+            row(label = "Person", height = 40) {
+                input(label = "Name", value = m.name, placeholder = "Who?", on_input = Msg::Name, on_submit = Msg::Enter, width = 300)
+            }
+            button(on_click = Msg::Up, height = 40, width = 100) { text("Up") }
+            button(label = "Never", on_click = Msg::Up, height = 40, width = 100, disabled = true) {}
+            checkbox(label = "On", checked = m.is_on, on_change = Msg::On, height = 40, width = 40)
+            button(on_click = Msg::More, height = 40, width = 100) { text("More") }
+            if m.has_more { text("There is more", height = 20) }
+            text("Hidden", hidden = true)
+            text("Unseen", visibility = "hidden", height = 20)
+            list(label = "Rows", row_height = 40, height = 80) {
+                for i in 0..1000000 { button(on_click = Msg::Row(i)) { text(format("Row {}", [int_to_str(i)])) } }
+            }
+        }
+    }
+}
+
+fn main() {
+    std::ui::run("Reader", Model { name: str_from(""), count: 0, is_on: false, has_more: false }, update, view);
+    println("closed");
+}

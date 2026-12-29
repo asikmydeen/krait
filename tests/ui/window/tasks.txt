@@ -1,0 +1,11 @@
+wait 300
+click 50 20
+wait 300
+click 50 60
+wait 600
+click 50 60
+glide 50 200 30 60
+wait 1
+click 50 20
+wait 300
+quit

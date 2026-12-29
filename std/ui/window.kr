@@ -3,14 +3,17 @@
 //! pixel, and places in a text are bytes.
 
 use std::result::Maybe;
-use std::ui::{Frame, Key, KeyCode, Ui};
+use std::ui::{Frame, Inbox, Key, KeyCode, Ui};
 use std::ui::layout::{Size, Style};
 use std::ui::style::{Font, Look, Shadow};
 use std::vec::Vec;
 
 extern fn krait_win_open(title: str, w: i64, h: i64);
 extern fn krait_win_show();
-extern fn krait_win_next(waits: bool) -> i64;
+extern fn krait_win_next() -> i64;
+extern fn krait_win_wait();
+extern fn krait_win_call();
+extern fn krait_win_pause();
 extern fn krait_win_event_x() -> i64;
 extern fn krait_win_event_y() -> i64;
 extern fn krait_win_event_key() -> i64;
@@ -40,6 +43,11 @@ extern fn krait_win_text(text: str, x: i64, y: i64, w: i64, line_height: i64, co
 extern fn krait_win_caret_is(x: i64, y: i64, w: i64, h: i64);
 extern fn krait_win_cursor(c: i64);
 extern fn krait_win_copy(text: str);
+extern fn krait_win_is_read() -> bool;
+extern fn krait_win_item(node: i64, id: i64, around: i64, kind: i64, state: i64);
+extern fn krait_win_item_place(x: i64, y: i64, w: i64, h: i64);
+extern fn krait_win_item_texts(name: str, value: str, placeholder: str);
+extern fn krait_win_items_end(from: i64, to: i64);
 extern fn krait_win_paste() -> String;
 
 // What `krait_win_next` gives.
@@ -54,6 +62,8 @@ const SIZE: i64 = 8;
 const LOOK: i64 = 9;
 const CLOSE: i64 = 10;
 const LEAVE: i64 = 11;
+const READ: i64 = 14;
+const DO: i64 = 15;
 
 const PIXEL: i64 = 64;
 
@@ -71,7 +81,8 @@ struct Editing {
 struct App<S, M> {
     model: S,
     frame: Frame<M>,
-    update: fn(&mut S, M),
+    inbox: Inbox<M>,
+    update: fn(&mut S, M, &Inbox<M>),
     view: fn(&S) -> Ui<M>,
     edit: Editing,
     /// Where the pointer is, or -1 when it is not over the window.
@@ -84,9 +95,14 @@ struct App<S, M> {
 }
 
 fn run<S, M>(title: str, model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) {
+    run_with(title, model, Inbox::new<M>(), |m: &mut S, message: M, inbox: &Inbox<M>| { update(m, message); }, view);
+}
+
+fn run_with<S, M>(title: str, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) {
     krait_win_open(title, 900, 640);
+    inbox.call.set(|| { krait_win_call(); });
     let mut a = App<S, M> {
-        model: model, frame: std::ui::frame(), update: update, view: view, edit: Editing { caret: 0, anchor: 0, shift: 0, marked: str_from("") },
+        model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, edit: Editing { caret: 0, anchor: 0, shift: 0, marked: str_from("") },
         x: -1, y: -1, held: -1, is_selecting: false, is_dirty: true,
     };
     a.frame.boxes.is_measured = true;
@@ -96,9 +112,14 @@ fn run<S, M>(title: str, model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>)
     krait_win_show();
     loop {
         // Everything that came is handled before the next frame.
-        let kind = krait_win_next(!a.is_dirty);
+        let kind = krait_win_next();
         if kind == CLOSE { return; }
-        if kind == 0 { a.draw(); } else { a.handle(kind); }
+        if kind != 0 {
+            a.handle(kind);
+        } else {
+            a.receive();
+            if a.is_dirty { a.draw(); krait_win_pause(); } else { krait_win_wait(); }
+        }
     }
 }
 
@@ -140,8 +161,17 @@ impl<S, M> App<S, M> {
         self.frame.event = 0;
         if let Maybe::Yes(message) = self.frame.answer {
             self.frame.answer = Maybe::No;
-            (self.update)(&mut self.model, message);
+            (self.update)(&mut self.model, message, &self.inbox);
         }
+        self.bring();
+    }
+
+    /// Gives `update` the messages that tasks have sent. What it sends itself then is for after
+    /// the next frame.
+    fn receive(&mut self) {
+        let all = self.inbox.take();
+        if all.is_empty() { return; }
+        for i in 0..all.len() { (self.update)(&mut self.model, all[i], &self.inbox); }
         self.bring();
     }
 
@@ -170,6 +200,8 @@ impl<S, M> App<S, M> {
             7 => { self.edit.marked = krait_win_event_text(); self.is_dirty = true; }
             8 => { self.bring(); }
             9 => { self.frame.set_settings(system()); self.arrange(); self.is_dirty = true; }
+            14 => { self.hand_out(); }
+            15 => { self.obey(krait_win_event_key(), krait_win_event_mods(), krait_win_event_clicks()); }
             11 => { self.x = -1; self.y = -1; self.point(); }
             _ => { self.is_dirty = true; }
         }
@@ -369,6 +401,47 @@ impl<S, M> App<S, M> {
         self.tell(KeyCode::Text(text), 0);
     }
 
+    // Screen readers and others that use the window for its user.
+
+    /// Tells the system what is in the window now.
+    fn hand_out(&mut self) {
+        if self.frame.rows_more == 0 { self.frame.rows_more = std::ui::ROWS_AT_ONCE; self.bring(); }
+        let all = std::ui::reader::items(&self.frame);
+        for i in 0..all.len() {
+            let n = all[i].node;
+            krait_win_item(n, all[i].id, all[i].around, all[i].kind, (if all[i].is_checked { 1 } else { 0 }) + (if all[i].is_disabled { 2 } else { 0 }) + (if all[i].has_focus { 4 } else { 0 }));
+            let e = self.frame.edges(n);
+            krait_win_item_place(e[0], e[1], e[2] - e[0], e[3] - e[1]);
+            krait_win_item_texts(all[i].name, all[i].value, all[i].placeholder);
+        }
+        krait_win_items_end(min(self.edit.anchor, self.edit.caret), max(self.edit.anchor, self.edit.caret));
+    }
+
+    /// Does what one of these wants of an element, if that is still there.
+    fn obey(&mut self, n: i64, id: i64, what: i64) {
+        if n < 0 || n >= self.frame.kind.len() || self.frame.id_of(n) != id || !self.frame.is_shown(n) { return; }
+        if what == 4 { self.show(n); self.is_dirty = true; return; }
+        if self.control(n) != n { return; }
+        match what {
+            1 => self.activate(n),
+            2 => { if self.frame.focused != n { self.focus(n, true); } }
+            3 => { if self.frame.focused == n { self.focus(-1, false); } }
+            _ => {
+                if self.frame.kind[n] != std::ui::INPUT { return; }
+                self.is_dirty = true;
+                if what == 5 {
+                    self.send(n, std::ui::INPUT_TEXT, one_line(krait_win_event_text()), false);
+                    if self.frame.focused == n { self.go(self.length(), false); }
+                } else {
+                    if self.frame.focused != n { self.focus(n, true); }
+                    // Places in a text are what an event else has as the place of the pointer.
+                    self.edit.anchor = max(min(krait_win_event_x(), self.length()), 0);
+                    self.edit.caret = max(min(krait_win_event_y(), self.length()), 0);
+                }
+            }
+        }
+    }
+
     // The input that has the focus.
 
     fn select_all(&mut self) { self.edit.anchor = 0; self.edit.caret = self.frame.text[self.frame.focused].len(); self.is_dirty = true; }
@@ -379,8 +452,7 @@ impl<S, M> App<S, M> {
         let old = self.frame.text[n].clone();
         let from = min(min(self.edit.caret, self.edit.anchor), old.len());
         let to = min(max(self.edit.caret, self.edit.anchor), old.len());
-        // An input has one line.
-        let new = text.replace("\r", "").replace("\n", " ");
+        let new = one_line(text);
         self.edit.caret = from + new.len();
         self.edit.anchor = self.edit.caret;
         self.send(n, std::ui::INPUT_TEXT, joined(old.slice(0, from), new, old.slice(to, old.len())), false);
@@ -474,8 +546,9 @@ impl<S, M> App<S, M> {
             krait_win_begin();
             let high = krait_win_height() * PIXEL;
             for n in self.frame.roots() { self.paint(n, 0, 0, 0, high, 1.0); }
-            if krait_win_end(if krait_win_dark() { 0x0f172aff } else { 0xffffffff }) { return; }
+            if krait_win_end(if krait_win_dark() { 0x0f172aff } else { 0xffffffff }) { break; }
         }
+        if krait_win_is_read() { self.hand_out(); }
     }
 
     fn keep_caret_in_sight(&mut self) {
@@ -595,6 +668,9 @@ impl<S, M> App<S, M> {
         krait_win_fill(x + w - 9 * PIXEL, y + 2 * PIXEL + (room - size) * self.frame.top[n] / most, 6 * PIXEL, size, 0x94a3b899, 0.0);
     }
 }
+
+/// An input has one line.
+fn one_line(text: String) -> String { text.replace("\r", "").replace("\n", " ") }
 
 fn joined(a: str, b: str, c: str) -> String { format("{}{}{}", [str_from(a), str_from(b), str_from(c)]) }
 

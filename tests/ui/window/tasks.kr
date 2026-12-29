@@ -1,0 +1,71 @@
+// Tasks go on while the window waits for its user, and while there is always something new to
+// draw. tests/run.sh plays `tasks.txt`.
+mod std;
+use std::result::{Maybe, Result};
+use std::ui::{Inbox, Ui};
+
+struct Model { ticks: i64, wanted: i64, answer: String, port: i64 }
+enum Msg { Began, Ask, Answer(String), Tick, Count(i64) }
+
+fn serve(listener: std::net::Listener) -> Result<(), String> {
+    loop {
+        let c = listener.accept()?;
+        async { let asked = c.read(100)?; sleep_ms(20); c.write(format("answer to {}", [asked])) };
+    }
+    Result::Ok(())
+}
+
+fn ask(port: i64, text: str) -> Result<String, String> {
+    let c = std::net::connect(format("127.0.0.1:{}", [int_to_str(port)]))?;
+    c.write(text)?;
+    c.read(100)
+}
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Began => println("began"),
+        Msg::Ask => {
+            println("ask");
+            let port = m.port;
+            inbox.send_later(async { Msg::Answer(ask(port, "tea").unwrap_or(str_from("nothing"))) });
+        }
+        Msg::Answer(text) => { println(text); m.answer = text; }
+        Msg::Count(n) => {
+            println("count");
+            m.ticks = 0;
+            m.wanted = n;
+            let inbox = inbox.clone();
+            async { for i in 0..n { sleep_ms(10); inbox.send(Msg::Tick); } };
+        }
+        Msg::Tick => {
+            m.ticks += 1;
+            if m.ticks == m.wanted { println("ticks", m.ticks); }
+        }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        button(label = "Ask", on_click = Msg::Ask, height = 40, width = 100) {}
+        button(label = "Count", on_click = Msg::Count(20), height = 40, width = 100) {}
+        text(m.answer)
+        text(int_to_str(m.ticks))
+        list(label = "Rows", row_height = 40, height = 200) {
+            for i in 0..1000000 { text(int_to_str(i)) }
+        }
+    }
+}
+
+fn main() -> Result<(), String> {
+    let listener = std::net::listen("127.0.0.1:0")?;
+    let m = Model { ticks: 0, wanted: 0, answer: str_from(""), port: listener.port() };
+    async { serve(listener) };
+    let inbox: Inbox<Msg> = Inbox::new();
+    inbox.send_later(async { sleep_ms(50); Msg::Began });
+    std::ui::run_with("Tasks", m, inbox, update, view);
+    println("closed");
+    // What is left of the program can wait, too.
+    let after = async { sleep_ms(5); "after" };
+    println(after.await);
+    Result::Ok(())
+}

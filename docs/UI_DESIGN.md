@@ -516,6 +516,12 @@ keeps it in its cache. Nothing of a browser is in there.
 - **A frame** is one draw call: each box, shadow and letter is an instance of the same rectangle, and the shader rounds corners, blurs
   shadows and draws borders and gradients. Letters are drawn once by Core Text for each quarter of a pixel, and then copied.
 - **Without events nothing runs.** Everything that came is handled before the next frame.
+- **Tasks go on** while the window waits, and get a turn after each frame. For the scheduler of `runtime/task.c` the window is one more
+  thing that a task waits for: AppKit calls it from the other thread as an errand does. What a task found out is a message in the `Inbox`.
+- **VoiceOver, Voice Control and Switch Control** find the texts, buttons, inputs, checkboxes, scrolls and lists, with their names and states, and
+  can press, focus, scroll to and write what they find. `std/ui/reader.kr` says what is there, and the system gets that after each frame, but only
+  while such a program runs, or for a minute after another one has asked. An element keeps its identity as long as it is there, also when
+  rows move. A `list` has at least 8 more rows on each side then, and gets new ones when one of these is scrolled to.
 - `KRAIT_UI_TIMES=1` says at the end how long frames took. `KRAIT_UI_PLAY` plays events, see `tests/ui/window/`.
 
 On an Apple M5 Pro, a window of 900 x 640 points with a `list` of 1,000,000 rows took 0.36 ms from event to drawn frame (median of 607
@@ -527,8 +533,8 @@ more than 8 of 255. The rest is the edges of letters.
 
 Missing in this step:
 
-- **Accessibility.** VoiceOver finds nothing in the window yet.
-- Tasks (`async`) do not go on while the window waits for an event.
+- For VoiceOver: headings and links, how many rows a `list` has in all, and saying something by itself, as `aria-live` does. The tests
+  ask the system what another program would find (`tests/ui/window/reader.txt`). Nobody who uses VoiceOver every day has tried it yet.
 - `opacity` counts for each box in an element, not for all together, so what is below another one shows through.
 - Horizontal scrolling, dragging the bar at the side, undo in an input, a caret that blinks, selecting a `text`.
 
@@ -630,8 +636,6 @@ over 33,002 nodes, 3,000 rows as in the table at the top, takes 105 µs on the s
 
 ## Not in steps 1 and 2
 
-- Work that takes time, such as loading a file. `update` will get a third parameter that starts a task whose value is a
-  message. It belongs to the event loop of step 3.
 - Several windows, menus, dialogs, dragging, images, icons, text with several styles, right-to-left text.
 - State that belongs to a component, such as whether a menu is open. Until step 4 it is in the model.
 - Rows of different heights in a `list`.

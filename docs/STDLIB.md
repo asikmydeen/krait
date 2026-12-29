@@ -534,17 +534,73 @@ fn main() {}
 ```
 
 `std::ui::run(title, model, update, view)` shows the window until the user closes it, and then returns. It works in native code on
-macOS. [What is missing there](UI_DESIGN.md#the-window-on-macos) includes accessibility, and tasks that go on while the window is open. An
-example is in [examples/ui/tasks](../examples/ui/tasks/src/main.kr).
+macOS. Screen readers such as VoiceOver find and use what is in it. [What is missing there](UI_DESIGN.md#the-window-on-macos) is in the design. An example is in [examples/ui/tasks](../examples/ui/tasks/src/main.kr).
+
+Work that takes time, such as asking a server, belongs into a [task](#stdtask). `std::ui::run_with(title, model, inbox, update, view)` gives
+`update` a third parameter, an `Inbox` for messages that no element sends. The window can be used while a task runs:
+
+```krait
+mod std;
+use std::result::Result;
+use std::ui::{Inbox, Ui};
+
+struct Model { url: String, page: String, is_loading: bool }
+enum Msg { Url(String), Load, Loaded(Result<String, String>) }
+
+async fn load(url: String) -> Result<String, String> {
+    sleep_ms(100);                          // or `Result::Ok(std::http::get(url)?.text())`
+    Result::Ok(format("what is at {}", [url]))
+}
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Url(url) => { m.url = url; }
+        Msg::Load => {
+            m.is_loading = true;
+            let page = load(m.url.clone());
+            inbox.send_later(async { Msg::Loaded(page.await) });
+        }
+        Msg::Loaded(page) => {
+            m.is_loading = false;
+            m.page = match page { Result::Ok(text) => text, Result::Err(why) => why };
+        }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        input(label = "Address", value = m.url, on_input = Msg::Url, on_submit = Msg::Load)
+        if m.is_loading { text("Loading") } else { text(m.page) }
+    }
+}
+
+fn main() {
+    let m = Model { url: str_from("a.org"), page: str_from(""), is_loading: false };
+    let mut w = std::ui::test::open_with(m, Inbox::new(), update, view);
+    w.submit("Address");
+    assert(w.has_text("Loading"), "it has begun");
+    w.wait();
+    assert(w.has_text("what is at a.org"), "and is there");
+}
+```
+
+`inbox.send_later(task)` sends the value of a task once it is there, and `inbox.send(message)` a message at once: a task that has a
+`clone()` of the inbox can send several, such as how far it is. They are handled in this order, before the next frame. A task that is
+started before `run_with` can send some, too. When the window is closed, `run_with` returns, and the tasks go on as those of any program: until `main`
+returns. An error in a task ends the program, unless in an [`attempt`](#stdtask). Computing that takes long stops the window, also in a
+task: let it `std::task::pause()` now and then. An answer may come when nobody wants it any more. For that keep a number in the
+model, give it to the task, and compare it with that in the message.
 
 | Function of `std::ui::test` | Meaning |
 |---|---|
 | `open(model, update, view) -> Window` | a window for this model |
+| `open_with(model, inbox, update, view) -> Window`, `w.wait()` | the same for an `update` with an `Inbox`; waits until a task has sent a message, and gives it to `update`. If no task can send one, that is an error (`E_RUNTIME_DEADLOCK`) |
 | `w.click(name)`, `w.click_nth(name, i)` | clicks the button or checkbox with this name, or that at place `i` of several |
 | `w.type_into(name, text)`, `w.submit(name)` | puts a text into an input; presses Enter in it |
 | `w.press(name, key)` | presses a key while this element has the focus, or none for `""`; only `on_key` gets it |
 | `w.has_text(text) -> bool`, `w.value(name) -> String` | whether a `text` is exactly this; what is in an input |
 | `w.show() -> String` | a line for each element, with what it is and its properties |
+| `w.spoken() -> String` | what a screen reader finds: a line for each element that says something, with its name and state |
 | `w.places() -> String` | a line for each element that is not hidden, with its `x y width height` in the window, in pixels |
 | `w.place(name) -> Place` | the same for the one element or text with this name, in `x`, `y`, `width` and `height` |
 | `w.resize(width, height)` | another size for the window, which has 800 x 600 at first |

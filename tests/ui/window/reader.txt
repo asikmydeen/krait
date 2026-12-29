@@ -1,0 +1,23 @@
+wait 300
+read
+read at 10 30
+read at 10 330
+read at 10 250
+read watch
+read press Up
+read press Never
+read press On
+read write Name=Ada 👋é
+read select Name=1+4
+read select Name=3+3
+read focus More
+read press More
+read
+key 3 1
+read show Row 15
+read press Row 23
+read show Row 23
+read press Row 31
+read press Row 0
+read
+quit

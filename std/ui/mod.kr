@@ -3,11 +3,13 @@
 
 use std::map::Map;
 use std::result::Maybe;
+use std::task::{Channel, Shared, Task};
 use std::ui::layout::Boxes;
 use std::ui::style::{Font, Look, Table};
 use std::vec::Vec;
 
 mod layout;
+mod reader;
 mod style;
 mod test;
 mod window;
@@ -15,6 +17,12 @@ mod window;
 /// Shows a window until the user closes it. `update` changes the model as a message says, and
 /// `view` gives what the window shows for it.
 fn run<S, M>(title: str, model: S, update: fn(&mut S, M), view: fn(&S) -> Ui<M>) { std::ui::window::run(title, model, update, view); }
+
+/// The same for a program with work that takes time: `update` gets `inbox` as well, and gives it
+/// tasks whose values are messages. A task that is started before can send some, too.
+fn run_with<S, M>(title: str, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &Inbox<M>), view: fn(&S) -> Ui<M>) {
+    std::ui::window::run_with(title, model, inbox, update, view);
+}
 
 /// What a function that ends with `ui { }` gives. `M` is the type of the messages.
 struct Ui<M> { message: Maybe<M> }
@@ -76,6 +84,48 @@ struct Key { code: KeyCode, shift: bool, control: bool, alt: bool, command: bool
 /// This key alone.
 fn key(code: KeyCode) -> Key { Key { code: code, shift: false, control: false, alt: false, command: false } }
 
+/// Where messages come in that no element of the window sends: from tasks, such as one that
+/// loads something. `update` gets it as its third parameter. A copy made with `clone` is the
+/// same one.
+struct Inbox<M> {
+    messages: Shared<Vec<M>>,
+    /// Has a value while there are messages, for who waits for them.
+    bell: Channel<bool>,
+    /// Tells the window on the screen.
+    call: Shared<fn()>,
+}
+
+impl<M> Inbox<M> {
+    fn new() -> Inbox<M> {
+        Inbox<M> { messages: Shared::new(std::vec::empty<M>()), bell: Channel::new(1), call: Shared::new(|| {}) }
+    }
+
+    fn clone(&self) -> Inbox<M> { Inbox<M> { messages: self.messages.clone(), bell: self.bell.clone(), call: self.call.clone() } }
+
+    /// `update` gets this message, after those that are here already.
+    fn send(&self, message: M) {
+        let mut all = self.take();
+        all.push(message);
+        self.messages.set(all);
+        if self.bell.len() == 0 { self.bell.send(true); }
+        self.call.get()();
+    }
+
+    /// The same with the value of a task, once it is there:
+    /// `inbox.send_later(async { Msg::Loaded(load(path)) });`
+    fn send_later(&self, task: Task<M>) {
+        let inbox = self.clone();
+        async { inbox.send(task.await); };
+    }
+
+    /// The messages that are here, and leaves none.
+    fn take(&self) -> Vec<M> {
+        let all = self.messages.get();
+        self.messages.set(std::vec::empty());
+        all
+    }
+}
+
 /// The rows of one `for`: their keys, and the block of each.
 struct Rows {
     keys: Vec<i64>,
@@ -136,6 +186,9 @@ struct Frame<M> {
     slots: Vec<i64>,
     /// The slot that has it.
     home: Vec<i64>,
+    /// A number for its first node, which no other one gets, also when the block is used again.
+    born: Vec<i64>,
+    births: i64,
     /// The last node that is in no other one of its block.
     tail: Vec<i64>,
     /// By place in the program: blocks that are gone, for the next one from there.
@@ -187,6 +240,9 @@ struct Frame<M> {
     rolls: Vec<i64>,
     /// Those that are scrolled, and those that were.
     scrolled: Vec<i64>,
+    /// How many more rows a `list` has on each side, for who goes from one element to the next
+    /// without looking.
+    rows_more: i64,
     /// Whether a `list` has to have other rows, so that the view has to run again.
     wants_rows: bool,
 
@@ -210,13 +266,13 @@ fn frame<M>() -> Frame<M> {
         kind: Vec::new(), first: Vec::new(), last: Vec::new(), next: Vec::new(), parent: Vec::new(), block_of: Vec::new(), hole_slot: Vec::new(),
         text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(), columns: Vec::new(), row_height: Vec::new(), total: Vec::new(), row_from: Vec::new(), row_to: Vec::new(), top: Vec::new(), class: Vec::new(), style: Vec::new(), look: Vec::new(), own: Vec::new(), states: Vec::new(),
         is_checked: Vec::new(), is_disabled: Vec::new(), is_hidden: Vec::new(),
-        site: Vec::new(), base: Vec::new(), count: Vec::new(), slots: Vec::new(), home: Vec::new(), tail: Vec::new(),
+        site: Vec::new(), base: Vec::new(), count: Vec::new(), slots: Vec::new(), home: Vec::new(), born: Vec::new(), births: 1, tail: Vec::new(),
         spare: Vec::new(),
         held: held, holder: holder, lists: Vec::new(), spare_lists: Vec::new(),
         changed: Vec::new(), made: -1, was_made: false,
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
-        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), scrolled: Vec::new(), wants_rows: false,
+        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), scrolled: Vec::new(), rows_more: 0, wants_rows: false,
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
     }
 }
@@ -240,6 +296,8 @@ impl<M> Frame<M> {
     }
 
     fn block(&mut self, site: i64, nodes: i64, slots: i64) -> i64 {
+        let born = self.births;
+        self.births += nodes;
         while self.spare.len() <= site { self.spare.push(Vec::new()); }
         if self.spare[site].len() > 0 {
             let b = self.spare[site].pop();
@@ -248,6 +306,7 @@ impl<M> Frame<M> {
             // what it goes by while it does that starts anew.
             for n in base..base + nodes { self.last[n] = -1; }
             self.tail[b] = -1;
+            self.born[b] = born;
             return b;
         }
         let b = self.site.len();
@@ -256,6 +315,7 @@ impl<M> Frame<M> {
         self.count.push(nodes);
         self.slots.push(self.held.len());
         self.home.push(-1);
+        self.born.push(born);
         self.tail.push(-1);
         for n in 0..nodes {
             self.kind.push(HOLE);
@@ -433,9 +493,9 @@ impl<M> Frame<M> {
             from += start;
             to += start;
         }
-        let first = max(from, 0) / high / ROWS_AT_ONCE * ROWS_AT_ONCE;
+        let first = max(max(from, 0) / high / ROWS_AT_ONCE * ROWS_AT_ONCE - self.rows_more, 0);
         let last = (max(to, 0) + high - 1) / high;
-        let end = min((last + ROWS_AT_ONCE - 1) / ROWS_AT_ONCE * ROWS_AT_ONCE, self.total[n]);
+        let end = min((last + ROWS_AT_ONCE - 1) / ROWS_AT_ONCE * ROWS_AT_ONCE + self.rows_more, self.total[n]);
         (min(first, end), end)
     }
 
@@ -959,6 +1019,9 @@ impl<M> Frame<M> {
     }
 
     // What is there.
+
+    /// The number of an element, as long as it is there.
+    fn id_of(&self, n: i64) -> i64 { self.born[self.block_of[n]] + n - self.base[self.block_of[n]] }
 
     /// The element that `n` is directly in, or -1.
     fn around(&self, n: i64) -> i64 {

@@ -2867,7 +2867,7 @@ pub fn in_runtime(symbol: &str) -> bool {
 
 /// Whether it needs `task.c`, too.
 fn on_tasks(symbol: &str) -> bool {
-    ["krait_task_", "krait_net_", "krait_tls_"].iter().any(|p| symbol.starts_with(p))
+    ["krait_task_", "krait_net_", "krait_tls_", "krait_win_"].iter().any(|p| symbol.starts_with(p))
 }
 
 /// How C sees a type: an `extern type` is a pointer there.

@@ -1068,6 +1068,19 @@ if [ "$(uname)" = Darwin ]; then
         fail=$((fail + 1))
     fi
     total=$((total + 1))
+    if ! "$BIN" build tests/ui/window/tasks.kr -o "$TMP/window" >/dev/null 2>&1 ||
+        ! KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/tasks.txt)" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/tasks_expected.txt; then
+        echo "FAIL (window with tasks)"
+        fail=$((fail + 1))
+    fi
+    # What VoiceOver finds in a window, asked for as another program would.
+    total=$((total + 1))
+    if ! "$BIN" build tests/ui/window/reader.kr -o "$TMP/window" >/dev/null 2>&1 ||
+        ! KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/reader.txt)" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/reader_expected.txt; then
+        echo "FAIL (window for a screen reader)"
+        fail=$((fail + 1))
+    fi
+    total=$((total + 1))
     if ! (cd examples/ui/tasks && "$FULL" test) >/dev/null 2>&1; then
         echo "FAIL (example with a window)"
         fail=$((fail + 1))

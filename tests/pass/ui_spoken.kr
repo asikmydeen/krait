@@ -1,0 +1,71 @@
+// What a screen reader finds in a window, and that an element keeps its number while it is there.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Task { id: i64, title: String, is_done: bool }
+struct Model { tasks: Vec<Task>, draft: String }
+enum Msg { Draft(String), Add, Toggle(i64), Turn }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Draft(text) => { m.draft = text; }
+        Msg::Add => { m.tasks.push(Task { id: m.tasks.len(), title: m.draft.clone(), is_done: false }); m.draft = str_from(""); }
+        Msg::Toggle(id) => { for i in 0..m.tasks.len() { if m.tasks[i].id == id { m.tasks[i].is_done = !m.tasks[i].is_done; } } }
+        Msg::Turn => { let first = m.tasks[0].clone(); m.tasks.remove(0); m.tasks.push(first); }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(gap = 8) {
+            text("Tasks")
+            text(" ")
+            row(label = "New") {
+                input(label = "Title", value = m.draft, placeholder = "What?", on_input = Msg::Draft)
+                button(on_click = Msg::Add, disabled = m.draft == "") { text("Add") text("it") }
+            }
+            button(on_click = Msg::Turn, label = "Other way round") { text("⇅") }
+            scroll(label = "All", height = 200) {
+                for t in m.tasks key t.id {
+                    row(visibility = "hidden") {
+                        text(t.title)
+                        checkbox(label = t.title, checked = t.is_done, on_change = Msg::Toggle(t.id), visibility = "visible")
+                    }
+                }
+            }
+            text("✕", label = "Close")
+            text("Secret", hidden = true)
+        }
+    }
+}
+
+fn numbers(w: &std::ui::test::Window<Model, Msg>) -> String {
+    let all = std::ui::reader::items(&w.frame);
+    let mut out: Vec<String> = Vec::new();
+    for i in 0..all.len() { if all[i].kind == std::ui::CHECKBOX { out.push(format("{}:{}", [all[i].name.clone(), int_to_str(all[i].id)])); } }
+    out.sort();
+    out.join(" ")
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { tasks: Vec::new(), draft: str_from("") }, update, view);
+    print(w.spoken());
+    for name in ["Tea", "Walk"] {
+        w.type_into("Title", name);
+        w.click("Add it");
+    }
+    w.click("Walk");
+    w.focus("Title");
+    print(w.spoken());
+    let before = numbers(&w);
+    w.click("Other way round");
+    println(numbers(&w) == before);
+    // A row that takes the place of another one is not that one.
+    w.model.tasks.clear();
+    w.refresh();
+    w.type_into("Title", "Tea");
+    w.click("Add it");
+    println(before.contains(numbers(&w)));
+    print(w.spoken());
+}

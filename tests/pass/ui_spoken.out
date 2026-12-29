@@ -1,0 +1,26 @@
+text "Tasks"
+group "New"
+  input "Title" value="" placeholder="What?"
+  button "Add it" disabled
+button "Other way round"
+scroll "All"
+text "Close"
+text "Tasks"
+group "New"
+  input "Title" value="" placeholder="What?" focused
+  button "Add it" disabled
+button "Other way round"
+scroll "All"
+  checkbox "Tea"
+  checkbox "Walk" checked
+text "Close"
+true
+false
+text "Tasks"
+group "New"
+  input "Title" value="" placeholder="What?" focused
+  button "Add it" disabled
+button "Other way round"
+scroll "All"
+  checkbox "Tea"
+text "Close"

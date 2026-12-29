@@ -1,0 +1,86 @@
+// Work that takes time: `update` starts a task, and gets its value as a message.
+mod std;
+use std::result::{Maybe, Result};
+use std::ui::{Inbox, Ui};
+use std::vec::Vec;
+
+struct Model { query: String, asked: i64, state: State, ticks: i64, log: Vec<String> }
+enum State { Empty, Loading, Shown(String), Failed(String) }
+enum Msg { Query(String), Search, Found(i64, Result<String, String>), Tick, Count, Note(String) }
+
+async fn search(query: String, ms: i64) -> Result<String, String> {
+    sleep_ms(ms);
+    if query == "" { return Result::Err(str_from("nothing to search for")); }
+    Result::Ok(format("all about {}", [query]))
+}
+
+fn update(m: &mut Model, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Query(text) => { m.query = text; }
+        Msg::Search => {
+            m.asked += 1;
+            m.state = State::Loading;
+            // What was asked first takes longer, and is not wanted any more when it comes.
+            let number = m.asked;
+            let answer = search(m.query.clone(), 60 / number);
+            inbox.send_later(async { Msg::Found(number, answer.await) });
+        }
+        Msg::Found(number, answer) => {
+            if number != m.asked { m.log.push(format("old answer {}", [int_to_str(number)])); return; }
+            m.state = match answer { Result::Ok(text) => State::Shown(text), Result::Err(why) => State::Failed(why) };
+        }
+        Msg::Tick => { m.ticks += 1; }
+        Msg::Count => {
+            let inbox = inbox.clone();
+            async { for i in 0..3 { sleep_ms(1); inbox.send(Msg::Tick); } };
+        }
+        Msg::Note(text) => {
+            m.log.push(text);
+            if m.log.len() < 3 { inbox.send(Msg::Note(format("{}!", [m.log[m.log.len() - 1].clone()]))); }
+        }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        input(label = "Query", value = m.query, on_input = Msg::Query, on_submit = Msg::Search)
+        button(on_click = Msg::Count) { text("Count") }
+        match m.state {
+            State::Empty => {}
+            State::Loading => { text("Loading") }
+            State::Shown(found) => { text(found) }
+            State::Failed(why) => { text(why) }
+        }
+        text(int_to_str(m.ticks))
+    }
+}
+
+fn main() {
+    let inbox: Inbox<Msg> = Inbox::new();
+    // Before the window is there, and before the first message is handled.
+    inbox.send(Msg::Note(str_from("hello")));
+    inbox.send_later(async { sleep_ms(1); Msg::Tick });
+    let m = Model { query: str_from(""), asked: 0, state: State::Empty, ticks: 0, log: Vec::new() };
+    let mut w = std::ui::test::open_with(m, inbox, update, view);
+    println(w.model.log.join(" "), w.model.ticks);
+    w.wait();
+    println(w.model.ticks, w.has_text("1"));
+
+    w.submit("Query");
+    println(w.has_text("Loading"));
+    w.type_into("Query", "tea");
+    w.submit("Query");
+    while !w.has_text("all about tea") { w.wait(); }
+    while w.model.log.len() < 4 { w.wait(); }
+    println(w.has_text("all about tea"), w.model.log[3]);
+    w.type_into("Query", "");
+    w.submit("Query");
+    w.wait();
+    println(w.has_text("nothing to search for"));
+
+    w.click("Count");
+    w.wait();
+    let first = w.model.ticks;
+    while w.model.ticks < 4 { w.wait(); }
+    println(first >= 2, w.model.ticks, w.has_text("4"));
+}
