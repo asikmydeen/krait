@@ -203,6 +203,7 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
         }
     }
 
+    let templates = &mono.traits.templates;
     loop {
         // Types first, so impl templates can be instantiated for every
         // specialization before the functions that require their traits.
@@ -216,7 +217,7 @@ pub fn monomorphize(program: &Program, traits: &mut TraitRegistry) -> Result<Pro
         let mut progressed = false;
         let specs = mono.specialized.clone();
         for (base, targs) in specs {
-            for tpl in mono.traits.templates.clone() {
+            for tpl in templates {
                 if tpl.base != base || tpl.params.len() != targs.len() {
                     continue;
                 }
