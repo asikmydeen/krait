@@ -154,12 +154,22 @@ impl<S, M> Window<S, M> {
     /// as far as there is something. Of a `list` only the rows that can be seen are there, and
     /// a few more: `has_text` and `click` find no others.
     fn scroll(&mut self, name: str, pixels: i64) {
+        self.frame.scroll_to(self.scroller(name), pixels * std::ui::layout::PIXEL);
+        self.refresh();
+    }
+
+    fn scroller(&self, name: str) -> i64 {
         let mut found: Vec<i64> = Vec::new();
         for n in visible(&self.frame) {
-            if self.frame.label[n] == name && (self.frame.kind[n] == std::ui::SCROLL || self.frame.kind[n] == std::ui::ROLL) { found.push(n); }
+            if self.frame.label[n] == name && self.frame.can_scroll(n) { found.push(n); }
         }
         assert(found.len() == 1, format("{} elements that can be scrolled have the `label` `{}`", [int_to_str(found.len()), str_from(name)]));
-        self.frame.scroll_to(found[0], pixels * std::ui::layout::PIXEL);
+        found[0]
+    }
+
+    /// The same to the right.
+    fn scroll_aside(&mut self, name: str, pixels: i64) {
+        self.frame.scroll_aside(self.scroller(name), pixels * std::ui::layout::PIXEL);
         self.refresh();
     }
 
@@ -198,8 +208,9 @@ impl<S, M> Window<S, M> {
                 let nodes = every(&self.frame);
                 let others = every(&again);
                 for j in 0..min(nodes.len(), others.len()) {
-                    if self.frame.top[nodes[j]] > 0 && again.top[others[j]] != self.frame.top[nodes[j]] {
+                    if again.top[others[j]] != self.frame.top[nodes[j]] || again.left[others[j]] != self.frame.left[nodes[j]] {
                         again.scroll_to(others[j], self.frame.top[nodes[j]]);
+                        again.scroll_aside(others[j], self.frame.left[nodes[j]]);
                         break;
                     }
                 }
@@ -385,7 +396,7 @@ fn give_up() {
 }
 
 fn is_wanted<M>(f: &Frame<M>, n: i64, buttons: bool) -> bool {
-    if buttons { f.kind[n] == std::ui::BUTTON || f.kind[n] == std::ui::CHECKBOX } else { f.kind[n] == std::ui::INPUT }
+    if buttons { f.kind[n] == std::ui::BUTTON || f.kind[n] == std::ui::CHECKBOX } else { std::ui::is_typed_in(f.kind[n]) }
 }
 
 /// All elements that are not hidden, each before those in it.
@@ -429,10 +440,10 @@ fn lines<M>(f: &Frame<M>, level: Vec<i64>, depth: i64, out: &mut String) {
         str_push(out, kind_name(kind));
         if kind == std::ui::TEXT { str_push(out, format(" {}", [std::json::quote(f.text[n])])); }
         if f.label[n] != "" { str_push(out, format(" label={}", [std::json::quote(f.label[n])])); }
-        if kind == std::ui::INPUT { str_push(out, format(" value={}", [std::json::quote(f.text[n])])); }
+        if std::ui::is_typed_in(kind) { str_push(out, format(" value={}", [std::json::quote(f.text[n])])); }
         if f.placeholder[n] != "" { str_push(out, format(" placeholder={}", [std::json::quote(f.placeholder[n])])); }
         if f.gap[n] != 0 { str_push(out, format(" gap={}", [int_to_str(f.gap[n])])); }
-        if f.columns[n] != 1 { str_push(out, format(" columns={}", [int_to_str(f.columns[n])])); }
+        if kind == std::ui::SCROLL { if f.columns[n] == 2 { str_push(out, " horizontal"); } } else if kind == std::ui::AREA { str_push(out, format(" rows={}", [int_to_str(f.columns[n])])); } else if f.columns[n] != 1 { str_push(out, format(" columns={}", [int_to_str(f.columns[n])])); }
         if f.padding[n] != 0 { str_push(out, format(" padding={}", [int_to_str(f.padding[n])])); }
         if f.is_checked[n] { str_push(out, " checked"); }
         if f.is_disabled[n] { str_push(out, " disabled"); }
@@ -522,6 +533,7 @@ fn kind_name(kind: i64) -> str {
         9 => "stack",
         10 => "scroll",
         11 => "list",
+        14 => "textarea",
         _ => "?",
     }
 }

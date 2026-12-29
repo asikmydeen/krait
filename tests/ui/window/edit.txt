@@ -1,0 +1,60 @@
+wait 200
+click 40 40
+type The first line
+key 1
+type and a second one that is too long for its room, so it goes on
+key 6
+type X
+key 0 8 z
+key 6
+type Y
+key 7
+key 7
+key 11
+type !
+menu Undo
+menu Undo
+menu Redo
+key 0 9 z
+key 1 8
+key 6 8
+key 9 5
+key 4
+menu Undo
+key 0 2 e
+key 0 2 k
+key 0 8 a
+menu Copy
+click 40 190
+menu Undo
+menu Paste
+click 40 40
+menu Undo
+scroll 40 260 100
+click 60 260
+click 315 235
+click 60 260
+down 315 236
+drag 315 400
+up 315 400
+click 60 290
+scroll 60 360 0 500
+click 60 340
+down 200 370
+drag 1000 370
+up 1000 370
+click 280 340
+key 3
+click 40 40
+key 7 8
+key 1
+type more
+key 1
+type and more
+key 1
+type and more
+key 6 1
+shot SHOT
+wait 50
+key 0 8 x
+quit

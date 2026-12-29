@@ -166,6 +166,7 @@ fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
 | `text` | the text | `max_lines` |
 | `button` | | `disabled`, `on_click` |
 | `input` | | `label`, `value`, `placeholder`, `disabled`, `on_input`, `on_submit` |
+| `textarea` | | the same, and `rows` |
 | `checkbox` | | `label`, `checked`, `disabled`, `on_change` |
 | `scroll` | | `horizontal` |
 | `list` | | `row_height`; its block is one `for`, of which only the visible rows exist |
@@ -522,6 +523,10 @@ keeps it in its cache. Nothing of a browser is in there.
   can press, focus, scroll to and write what they find. `std/ui/reader.kr` says what is there, and the system gets that after each frame, but only
   while such a program runs, or for a minute after another one has asked. An element keeps its identity as long as it is there, also when
   rows move. A `list` has at least 8 more rows on each side then, and gets new ones when one of these is scrolled to.
+- **Texts that are typed** are in `std/ui/edit.kr`: the caret, what is selected, and what can be undone, which is a change for each word. A `textarea` is measured
+  paragraph by paragraph, so after a letter only one of them is measured again. Nothing blinks or redraws while the window has no focus.
+- **Scrolling**: a wheel or two fingers scroll the innermost element that can still go that way, for each direction by itself. A bar can be dragged,
+  and comes to the pointer when that is pressed beside it. Keys that nobody takes scroll what is around the focus or the pointer.
 - `KRAIT_UI_TIMES=1` says at the end how long frames took. `KRAIT_UI_PLAY` plays events, see `tests/ui/window/`.
 
 On an Apple M5 Pro, a window of 900 x 640 points with a `list` of 1,000,000 rows took 0.36 ms from event to drawn frame (median of 607
@@ -536,7 +541,7 @@ Missing in this step:
 - For VoiceOver: headings and links, how many rows a `list` has in all, and saying something by itself, as `aria-live` does. The tests
   ask the system what another program would find (`tests/ui/window/reader.txt`). Nobody who uses VoiceOver every day has tried it yet.
 - `opacity` counts for each box in an element, not for all together, so what is below another one shows through.
-- Horizontal scrolling, dragging the bar at the side, undo in an input, a caret that blinks, selecting a `text`.
+- Selecting a `text`.
 
 ## Tests
 

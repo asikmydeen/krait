@@ -46,11 +46,12 @@ const ELEMENTS: &[Element] = &[
     Element { name: "row", kind: "ROW", first: None, properties: &["gap", "padding"], events: &[], has_children: true },
     Element { name: "grid", kind: "GRID", first: None, properties: &["columns", "gap", "padding"], events: &[], has_children: true },
     Element { name: "stack", kind: "STACK", first: None, properties: &["padding"], events: &[], has_children: true },
-    Element { name: "scroll", kind: "SCROLL", first: None, properties: &["gap", "padding"], events: &[], has_children: true },
+    Element { name: "scroll", kind: "SCROLL", first: None, properties: &["horizontal", "gap", "padding"], events: &[], has_children: true },
     Element { name: "list", kind: "ROLL", first: None, properties: &["row_height", "padding"], events: &[], has_children: true },
     Element { name: "text", kind: "TEXT", first: Some("text"), properties: &["text"], events: &[], has_children: false },
     Element { name: "button", kind: "BUTTON", first: None, properties: &["disabled"], events: &[("on_click", "CLICK")], has_children: true },
     Element { name: "input", kind: "INPUT", first: None, properties: &["value", "placeholder", "disabled"], events: &[("on_input", "INPUT_TEXT"), ("on_submit", "SUBMIT")], has_children: false },
+    Element { name: "textarea", kind: "AREA", first: None, properties: &["value", "placeholder", "disabled", "rows"], events: &[("on_input", "INPUT_TEXT"), ("on_submit", "SUBMIT")], has_children: false },
     Element { name: "checkbox", kind: "CHECKBOX", first: None, properties: &["checked", "disabled"], events: &[("on_change", "CHANGE")], has_children: false },
 ];
 const NESTED: &str = "a `ui { }` cannot stand in another one; its elements can, without the `ui { }` around them";
@@ -1061,7 +1062,7 @@ impl Lower {
             self.error(span, format!("`{}` needs its {}; write `{}(...)`", el.name, first, el.name));
         }
         let needs_name = match el.name {
-            "input" | "checkbox" => !is_named,
+            "input" | "textarea" | "checkbox" => !is_named,
             "button" => !is_named && !inside.as_ref().is_some_and(has_text),
             _ => false,
         };

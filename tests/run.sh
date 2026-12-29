@@ -1067,6 +1067,13 @@ if [ "$(uname)" = Darwin ]; then
         echo "FAIL (window)"
         fail=$((fail + 1))
     fi
+    # Typing in several lines, undo, the Edit menu, and the bars at the side.
+    total=$((total + 1))
+    if ! "$BIN" build tests/ui/window/edit.kr -o "$TMP/window" >/dev/null 2>&1 ||
+        ! KRAIT_UI_PLAY="$(sed "s#SHOT#$TMP/edit.png#" tests/ui/window/edit.txt | tr '\n' ';')" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/edit_expected.txt; then
+        echo "FAIL (editing in a window)"
+        fail=$((fail + 1))
+    fi
     total=$((total + 1))
     if ! "$BIN" build tests/ui/window/tasks.kr -o "$TMP/window" >/dev/null 2>&1 ||
         ! KRAIT_UI_PLAY="$(tr '\n' ';' < tests/ui/window/tasks.txt)" "$TMP/window" 2>&1 | cmp -s - tests/ui/window/tasks_expected.txt; then

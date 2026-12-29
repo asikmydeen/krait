@@ -102,7 +102,7 @@ fn tab(title: str, filter: Filter, is_on: bool) -> Ui<Msg> {
 
 fn start() -> Model {
     let mut m = Model { tasks: Vec::new(), draft: str_from(""), filter: Filter::All, next: 1 };
-    m.add(str_from("Read about ui { }"), true);
+    m.add(str_from("Describe a window in Krait"), true);
     m.add(str_from("Lay out a window by the rules of CSS"), true);
     m.add(str_from("Draw it with Metal"), true);
     m.add(str_from("Add a task of your own"), false);

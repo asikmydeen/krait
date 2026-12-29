@@ -8,7 +8,7 @@
 #include <pthread.h>
 #include <simd/simd.h>
 
-enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO };
+enum { EV_NONE, EV_MOVE, EV_DOWN, EV_UP, EV_SCROLL, EV_KEY, EV_TEXT, EV_MARK, EV_SIZE, EV_LOOK, EV_CLOSE, EV_LEAVE, EV_SHOT, EV_FOCUS, EV_READ, EV_DO, EV_BLINK = 17 };
 
 typedef struct {
     int kind;
@@ -28,6 +28,7 @@ static double kw_w, kw_h, kw_scale = 2;
 static int64_t kw_asked_size, kw_shown_size;    /* how often the size was new, and which of these is drawn */
 static NSRect kw_caret;
 static char* kw_title;
+static int64_t kw_can_do;                       /* what the Edit menu can offer: see `can` in window.kr */
 
 /* ---- Only for the main thread. */
 @class KWView;
@@ -62,9 +63,18 @@ static void kw_push(kw_event e) {
     kw_go_on();
 }
 
+/* A test does not touch what the user has copied. */
+static NSPasteboard* kw_board(void) {
+    static NSPasteboard* own;
+    if (!getenv("KRAIT_UI_PLAY")) return NSPasteboard.generalPasteboard;
+    if (!own) own = [NSPasteboard pasteboardWithUniqueName];
+    return own;
+}
+
 /* ---- Screen readers and others that use the window for its user. The program hands out what is
    in the window after each frame, but only while somebody asks for it: see `kw_is_read`. */
-enum { IT_GROUP = 2, IT_TEXT = 4, IT_BUTTON, IT_INPUT, IT_CHECKBOX, IT_SCROLL = 10, IT_LIST };
+enum { IT_GROUP = 2, IT_TEXT = 4, IT_BUTTON, IT_INPUT, IT_CHECKBOX, IT_SCROLL = 10, IT_LIST, IT_AREA = 14 };
+static bool kw_is_typed_in(int64_t kind) { return kind == IT_INPUT || kind == IT_AREA; }
 enum { DO_PRESS = 1, DO_FOCUS, DO_LEAVE, DO_SHOW, DO_WRITE, DO_SELECT };
 @interface KWItem : NSObject { @public int64_t node, ident, around, kind; bool checked, disabled, focused; NSRect box; NSString* texts[3]; }
 @end
@@ -137,7 +147,7 @@ static void kw_take_items(void) {
     kw_elements = all;
     if (!old) { kw_focused_element = focused; }
     NSRange selected = NSMakeRange(0, 0);
-    if (focused && focused->item->kind == IT_INPUT) {
+    if (focused && kw_is_typed_in(focused->item->kind)) {
         NSString* s = focused->item->texts[1];
         NSUInteger a = kw_chars(s, from);
         selected = NSMakeRange(a, kw_chars(s, to) - a);
@@ -219,13 +229,14 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (void)want:(int)what text:(NSString*)s from:(int64_t)a to:(int64_t)b {
     kw_push((kw_event){ .kind = EV_DO, .key = item->node, .mods = item->ident, .clicks = what, .x = (double)a / 64, .y = (double)b / 64, .text = s ? strdup(s.UTF8String ?: "") : NULL });
 }
-- (bool)controls { return item->kind == IT_BUTTON || item->kind == IT_CHECKBOX || item->kind == IT_INPUT; }
+- (bool)controls { return item->kind == IT_BUTTON || item->kind == IT_CHECKBOX || kw_is_typed_in(item->kind); }
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSAccessibilityRole)accessibilityRole {
     switch (item->kind) {
     case IT_TEXT: return NSAccessibilityStaticTextRole;
     case IT_BUTTON: return NSAccessibilityButtonRole;
     case IT_INPUT: return NSAccessibilityTextFieldRole;
+    case IT_AREA: return NSAccessibilityTextAreaRole;
     case IT_CHECKBOX: return NSAccessibilityCheckBoxRole;
     case IT_SCROLL: return NSAccessibilityScrollAreaRole;
     case IT_LIST: return NSAccessibilityListRole;
@@ -236,7 +247,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 - (NSString*)accessibilityLabel { kw_look_again(); return item->kind == IT_TEXT ? nil : item->texts[0]; }
 - (id)accessibilityValue {
     kw_look_again();
-    return item->kind == IT_TEXT ? item->texts[0] : item->kind == IT_INPUT ? item->texts[1] : item->kind == IT_CHECKBOX ? @(item->checked ? 1 : 0) : nil;
+    return item->kind == IT_TEXT ? item->texts[0] : kw_is_typed_in(item->kind) ? item->texts[1] : item->kind == IT_CHECKBOX ? @(item->checked ? 1 : 0) : nil;
 }
 - (NSString*)accessibilityPlaceholderValue { return item->texts[2].length ? item->texts[2] : nil; }
 - (BOOL)isAccessibilityEnabled { return !item->disabled; }
@@ -266,9 +277,23 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     [self want:DO_WRITE text:[item->texts[1] stringByReplacingCharactersInRange:r withString:t ?: @""] from:0 to:0];
 }
 - (NSRange)accessibilityVisibleCharacterRange { return NSMakeRange(0, item->texts[1].length); }
-- (NSInteger)accessibilityInsertionPointLineNumber { return 0; }
-- (NSInteger)accessibilityLineForIndex:(NSInteger)i { return 0; }
-- (NSRange)accessibilityRangeForLine:(NSInteger)i { return NSMakeRange(0, i == 0 ? item->texts[1].length : 0); }
+/* A line ends where the text says so. */
+- (NSInteger)accessibilityInsertionPointLineNumber { return [self accessibilityLineForIndex:(NSInteger)self.accessibilitySelectedTextRange.location]; }
+- (NSInteger)accessibilityLineForIndex:(NSInteger)i {
+    NSString* s = item->texts[1];
+    NSInteger n = 0;
+    for (NSUInteger k = 0; k < s.length && (NSInteger)k < i; k++) n += [s characterAtIndex:k] == '\n';
+    return n;
+}
+- (NSRange)accessibilityRangeForLine:(NSInteger)i {
+    NSString* s = item->texts[1];
+    NSUInteger from = 0;
+    for (; i > 0 && from < s.length; from++) i -= [s characterAtIndex:from] == '\n';
+    if (i) return NSMakeRange(s.length, 0);
+    NSUInteger to = from;
+    while (to < s.length && [s characterAtIndex:to] != '\n') to++;
+    return NSMakeRange(from, to - from);
+}
 - (NSRange)accessibilityRangeForIndex:(NSInteger)i {
     NSString* s = item->texts[1];
     return i >= 0 && (NSUInteger)i < s.length ? [s rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)i] : NSMakeRange(0, 0);
@@ -285,7 +310,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     return kw_on_screen(item->focused && !r.length ? c : item->box);
 }
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)s {
-    bool is_input = item->kind == IT_INPUT;
+    bool is_input = kw_is_typed_in(item->kind);
     if (s == @selector(accessibilityPerformPress)) return !item->disabled && (item->kind == IT_BUTTON || item->kind == IT_CHECKBOX);
     if (s == @selector(setAccessibilityFocused:)) return !item->disabled && [self controls];
     if (s == @selector(setAccessibilityValue:) || s == @selector(setAccessibilitySelectedTextRange:) || s == @selector(setAccessibilitySelectedText:)) return is_input && !item->disabled;
@@ -313,7 +338,7 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
 @end
 
 /* ---- The view. */
-@interface KWView : NSView <NSTextInputClient, CALayerDelegate>
+@interface KWView : NSView <NSTextInputClient, NSMenuItemValidation, CALayerDelegate>
 @end
 
 @implementation KWView {
@@ -402,6 +427,26 @@ static KWElement* kw_element_at(NSArray<KWElement*>* all, NSPoint p) {
     marked = [s isKindOfClass:NSAttributedString.class] ? [s string] : s;
     kw_push((kw_event){ .kind = EV_MARK, .text = strdup(marked.UTF8String ?: "") });
 }
+/* What the Edit menu does is the key that does the same. */
+- (void)press:(const char*)key with:(int64_t)mods { kw_push((kw_event){ .kind = EV_KEY, .mods = mods, .text = strdup(key) }); }
+- (void)undo:(id)s { [self press:"z" with:8]; }
+- (void)redo:(id)s { [self press:"z" with:9]; }
+- (void)cut:(id)s { [self press:"x" with:8]; }
+- (void)copy:(id)s { [self press:"c" with:8]; }
+- (void)paste:(id)s { [self press:"v" with:8]; }
+- (void)selectAll:(id)s { [self press:"a" with:8]; }
+- (BOOL)validateMenuItem:(NSMenuItem*)i {
+    pthread_mutex_lock(&kw_lock);
+    int64_t can = kw_can_do;
+    pthread_mutex_unlock(&kw_lock);
+    SEL a = i.action;
+    if (a == @selector(undo:)) return can & 1;
+    if (a == @selector(redo:)) return can & 2;
+    if (a == @selector(cut:) || a == @selector(copy:)) return can & 4;
+    if (a == @selector(paste:)) return can & 8 && [kw_board() availableTypeFromArray:@[ NSPasteboardTypeString ]];
+    if (a == @selector(selectAll:)) return can & 8;
+    return YES;
+}
 - (void)unmarkText { if (marked.length) [self insertText:marked replacementRange:NSMakeRange(NSNotFound, 0)]; }
 - (void)doCommandBySelector:(SEL)s {}
 - (BOOL)hasMarkedText { return marked.length > 0; }
@@ -481,10 +526,23 @@ static void kw_menu(NSString* name) {
     NSMenu* bar = [NSMenu new];
     NSMenuItem* first = [bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
     NSMenu* app = [NSMenu new];
+    [app addItemWithTitle:[@"About " stringByAppendingString:name] action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:) keyEquivalent:@"h"].keyEquivalentModifierMask = NSEventModifierFlagOption | NSEventModifierFlagCommand;
+    [app addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
     [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"];
     first.submenu = app;
+    NSMenu* edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    [edit addItem:NSMenuItem.separatorItem];
+    [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    [bar addItemWithTitle:@"" action:nil keyEquivalent:@""].submenu = edit;
     NSMenuItem* second = [bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
     NSMenu* window = [[NSMenu alloc] initWithTitle:@"Window"];
     [window addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
@@ -595,6 +653,7 @@ static void kw_play_reader(NSArray<NSString*>* w, void (^then)(void)) {
     });
 }
 
+static bool kw_can_blink = true;
 /* Events for tests, as if a user had made them: `click 20 40;type tea;key 1;wait 100;shot a.png;quit`.
    `type` alone is a space. */
 static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
@@ -614,7 +673,7 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     } else if ([what isEqualToString:@"drag"]) { [kw_view mouseDragged:mouse(NSEventTypeLeftMouseDragged)];
     } else if ([what isEqualToString:@"up"]) { [kw_window sendEvent:mouse(NSEventTypeLeftMouseUp)];
     } else if ([what isEqualToString:@"move"]) { [kw_view mouseMoved:mouse(NSEventTypeMouseMoved)];
-    } else if ([what isEqualToString:@"scroll"]) { kw_push((kw_event){ .kind = EV_SCROLL, .x = w[1].doubleValue, .y = w[2].doubleValue, .mods = (int64_t)(w[3].doubleValue * 64) });
+    } else if ([what isEqualToString:@"scroll"]) { kw_push((kw_event){ .kind = EV_SCROLL, .x = w[1].doubleValue, .y = w[2].doubleValue, .key = w.count > 4 ? (int64_t)(w[4].doubleValue * 64) : 0, .mods = (int64_t)(w[3].doubleValue * 64) });
     } else if ([what isEqualToString:@"glide"]) {
         /* `glide x y by times`, 120 in a second. */
         int64_t left = w[4].longLongValue;
@@ -634,6 +693,16 @@ static void kw_play(NSArray<NSString*>* steps, NSUInteger i) {
     } else if ([what isEqualToString:@"read"]) {
         kw_play_reader(w, ^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20), dispatch_get_main_queue(), ^{ kw_play(steps, i + 1); }); });
         return;
+    } else if ([what isEqualToString:@"blink"]) { kw_can_blink = true;
+    } else if ([what isEqualToString:@"menu"]) {
+        /* `menu Undo`: chooses it, or says that it cannot be chosen. */
+        for (NSMenuItem* top in NSApp.mainMenu.itemArray) {
+            NSInteger at = [top.submenu indexOfItemWithTitle:[[w subarrayWithRange:NSMakeRange(1, w.count - 1)] componentsJoinedByString:@" "]];
+            if (at < 0) continue;
+            /* The system would ask the window with the focus, which this one is not. */
+            NSMenuItem* item = [top.submenu itemAtIndex:at];
+            if ([kw_view validateMenuItem:item]) [NSApp sendAction:item.action to:kw_view from:item]; else printf("menu: disabled\n");
+        }
     } else if ([what isEqualToString:@"wait"]) { wait = w[1].doubleValue / 1000;
     } else if ([what isEqualToString:@"shot"]) { kw_push((kw_event){ .kind = EV_SHOT, .text = strdup(w[1].UTF8String) }); wait = 0.2;
     } else if ([what isEqualToString:@"quit"]) { kw_push((kw_event){ .kind = EV_CLOSE }); }
@@ -654,13 +723,13 @@ static NSString* const kw_shader = @"\n\
 using namespace metal;\n\
 struct Shape { float4 box, radius, color, clip, clip_radius, widths, more, uv; float4 sides[4]; float4 stops[4]; float4 places; };\n\
 struct Out { float4 at [[position]]; float2 p; float2 uv; uint i [[flat]]; };\n\
-vertex Out kw_vertex(uint v [[vertex_id]], uint i [[instance_id]], constant Shape* shapes [[buffer(0)]], constant float2& size [[buffer(1)]]) {\n\
+vertex Out kw_vertex(uint v [[vertex_id]], uint i [[instance_id]], constant Shape* shapes [[buffer(0)]], constant float4& view [[buffer(1)]]) {\n\
   constant Shape& s = shapes[i]; float2 c = float2(v & 1, v >> 1); float out = s.more.y;\n\
   float2 lo = s.box.xy - out, hi = s.box.xy + s.box.zw + out;\n\
   lo = max(lo, s.clip.xy); hi = max(min(hi, s.clip.zw), lo);\n\
   float2 p = mix(lo, hi, c); Out o; o.p = p; o.i = i;\n\
   o.uv = mix(s.uv.xy, s.uv.zw, (p - s.box.xy) / max(s.box.zw, 1e-4));\n\
-  o.at = float4(p / size * float2(2, -2) + float2(-1, 1), 0, 1); return o; }\n\
+  o.at = float4((p - view.xy) / view.zw * float2(2, -2) + float2(-1, 1), 0, 1); return o; }\n\
 static float edge(float2 p, float2 half_size, float4 r) {\n\
   float2 q = p; float k = q.x < 0 ? (q.y < 0 ? r.x : r.w) : (q.y < 0 ? r.y : r.z);\n\
   float2 d = abs(q) - half_size + k; return min(max(d.x, d.y), 0.0) + length(max(d, 0.0)) - k; }\n\
@@ -704,11 +773,74 @@ fragment float4 kw_fragment(Out in [[stage_in]], constant Shape* shapes [[buffer
       int side = 0; for (int k = 1; k < 4; k++) if (far[k] < far[side]) side = k;\n\
       fill = above(ready(s.sides[side]) * (1 - inner), fill); }\n\
     out = fill * whole; }\n\
-  return out * shown; }\n";
+  return out * shown; }\n\
+struct Filter { float4 what, color; };\n\
+struct Put { float4x4 matrix; float4 box, uv, view, clip, clip_radius, more, radius; Filter filters[8]; };\n\
+struct PutOut { float4 at [[position]]; float2 q; float2 uv; };\n\
+struct Mixed { float4 color [[color(0), index(0)]]; float4 cover [[color(0), index(1)]]; };\n\
+static float4 filtered(float4 c, constant Filter* f, int n) {\n\
+  if (n == 0) return c; float3 x = c.a > 0 ? c.rgb / c.a : float3(0); float a = c.a;\n\
+  for (int k = 0; k < n; k++) {\n\
+    float v = f[k].what.y; float gray = dot(x, float3(0.2126, 0.7152, 0.0722));\n\
+    switch (int(f[k].what.x)) {\n\
+    case 2: x *= v; break;\n\
+    case 3: x = (x - 0.5) * v + 0.5; break;\n\
+    case 4: x = mix(x, float3(gray), saturate(v)); break;\n\
+    case 5: { float s = sin(v * M_PI_F / 180), o = cos(v * M_PI_F / 180);\n\
+      x = float3(dot(x, float3(0.213 + o * 0.787 - s * 0.213, 0.715 - o * 0.715 - s * 0.715, 0.072 - o * 0.072 + s * 0.928)),\n\
+        dot(x, float3(0.213 - o * 0.213 + s * 0.143, 0.715 + o * 0.285 + s * 0.140, 0.072 - o * 0.072 - s * 0.283)),\n\
+        dot(x, float3(0.213 - o * 0.213 - s * 0.787, 0.715 - o * 0.715 + s * 0.715, 0.072 + o * 0.928 + s * 0.072))); break; }\n\
+    case 6: x = mix(x, 1 - x, saturate(v)); break;\n\
+    case 7: x = mix(float3(dot(x, float3(0.213, 0.715, 0.072))), x, v); break;\n\
+    case 8: { float t = 1 - saturate(v);\n\
+      x = float3(dot(x, float3(0.393 + 0.607 * t, 0.769 - 0.769 * t, 0.189 - 0.189 * t)), dot(x, float3(0.349 - 0.349 * t, 0.686 + 0.314 * t, 0.168 - 0.168 * t)), dot(x, float3(0.272 - 0.272 * t, 0.534 - 0.534 * t, 0.131 + 0.869 * t))); break; }\n\
+    case 9: a *= saturate(v); break;\n\
+    }\n\
+    x = saturate(x); }\n\
+  return float4(x * a, a); }\n\
+vertex PutOut kw_put_vertex(uint v [[vertex_id]], constant Put& s [[buffer(0)]]) {\n\
+  float2 c = float2(v & 1, v >> 1), q = mix(s.box.xy, s.box.zw, c); float4 r = s.matrix * float4(q, 0, 1);\n\
+  PutOut o; o.q = q; o.uv = mix(s.uv.xy, s.uv.zw, c); float2 t = (r.xy - s.view.xy * r.w) / s.view.zw;\n\
+  o.at = float4(t.x * 2 - r.w, r.w - t.y * 2, 0, r.w); return o; }\n\
+static float clipped(constant Put& s, float2 p) {\n\
+  float2 mid = (s.clip.xy + s.clip.zw) / 2, h = (s.clip.zw - s.clip.xy) / 2; if (any(s.clip_radius > 0)) return cover(edge(p - mid, h, s.clip_radius)); return all(abs(p - mid) <= h) ? 1 : 0; }\n\
+/* A layer: `more` is its opacity and how many filters there are. */\n\
+fragment float4 kw_put_fragment(PutOut in [[stage_in]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]]) {\n\
+  constexpr sampler soft(filter::linear, address::clamp_to_edge);\n\
+  return filtered(t.sample(soft, in.uv), s.filters, int(s.more.y)) * s.more.x * clipped(s, in.at.xy + s.view.xy); }\n\
+/* Glass: what is behind it, bent at the edge as by a thick pane with a round rim, which also catches some light. */\n\
+fragment Mixed kw_glass_fragment(PutOut in [[stage_in]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]]) {\n\
+  constexpr sampler soft(filter::linear, address::clamp_to_edge);\n\
+  float2 mid = (s.box.xy + s.box.zw) / 2, h = (s.box.zw - s.box.xy) / 2, p = in.q - mid; float d = edge(p, h, s.radius), whole = cover(d) * clipped(s, in.at.xy + s.view.xy);\n\
+  float2 per = (s.uv.zw - s.uv.xy) / max(s.box.zw - s.box.xy, 1e-4); float4 c; float bend = s.more.z;\n\
+  if (bend > 0) {\n\
+    float wide = min(bend, min(h.x, h.y)); float k = saturate(1 + d / wide);\n\
+    float2 n = float2(edge(p + float2(0.5, 0), h, s.radius) - edge(p - float2(0.5, 0), h, s.radius), edge(p + float2(0, 0.5), h, s.radius) - edge(p - float2(0, 0.5), h, s.radius));\n\
+    n = length(n) > 1e-4 ? normalize(n) : float2(0);\n\
+    float far = (1 - sqrt(max(1 - k * k, 0.0))) * wide; float2 by = -n * far * per;\n\
+    float4 g = t.sample(soft, in.uv + by); c = float4(t.sample(soft, in.uv + by * 0.94).r, g.g, t.sample(soft, in.uv + by * 1.06).b, g.a);\n\
+    c = filtered(c, s.filters, int(s.more.y));\n\
+    float rim = saturate(1 + d / (1.5 * s.more.w)); float light = dot(n, normalize(float2(-0.6, -0.8)));\n\
+    float shine = rim * (0.12 + 0.55 * pow(max(light, 0.0), 1.5) + 0.3 * pow(max(-light, 0.0), 2.0)) + 0.05 * k * k;\n\
+    c = c * (1 - shine) + float4(shine);\n\
+  } else c = filtered(t.sample(soft, in.uv), s.filters, int(s.more.y));\n\
+  Mixed o; o.color = c * whole; o.cover = float4(whole); return o; }\n\
+/* One picture made from another: `more` is what to do, the direction of a blur in the picture and how wide it is. */\n\
+fragment float4 kw_pass_fragment(PutOut in [[stage_in]], constant Put& s [[buffer(0)]], texture2d<float> t [[texture(0)]], texture2d<float> shade [[texture(1)]]) {\n\
+  constexpr sampler soft(filter::linear, address::clamp_to_edge); int what = int(s.more.x); float2 lo = s.clip.xy, hi = s.clip.zw;\n\
+  if (what == 0) return filtered(t.sample(soft, clamp(in.uv, lo, hi)), s.filters, int(s.radius.x));\n\
+  if (what == 1) {\n\
+    float2 by = s.more.yz; float w = s.more.w; float4 sum = t.sample(soft, clamp(in.uv, lo, hi)); float all = 1; int n = int(ceil(w * 3));\n\
+    for (int k = 1; k <= n; k += 2) {\n\
+      float a = exp(-0.5 * k * k / (w * w)), b = exp(-0.5 * (k + 1) * (k + 1) / (w * w)), g = a + b, o = k + b / g; all += 2 * g;\n\
+      sum += g * (t.sample(soft, clamp(in.uv + by * o, lo, hi)) + t.sample(soft, clamp(in.uv - by * o, lo, hi))); }\n\
+    return sum / all; }\n\
+  float2 q = in.uv - s.more.yz; float a = all(q >= lo) && all(q <= hi) ? shade.sample(soft, s.radius.xy + (q - lo) / max(hi - lo, 1e-6) * s.radius.zw).a : 0; float4 c = s.filters[0].color;\n\
+  return above(t.sample(soft, in.uv), float4(c.rgb * c.a, c.a) * a); }\n";
 
 static id<MTLDevice> kw_device;
 static id<MTLCommandQueue> kw_commands;
-static id<MTLRenderPipelineState> kw_pipeline;
+static id<MTLRenderPipelineState> kw_pipeline, kw_put_pipeline, kw_glass_pipeline, kw_pass_pipeline;
 static dispatch_semaphore_t kw_free_buffers;
 static id<MTLBuffer> kw_buffers[3];
 static int kw_turn;
@@ -720,12 +852,76 @@ static double kw_px = 2;                        /* pixels for a point, for this 
 static int64_t kw_frame_size;
 static char* kw_shot;
 
+/* A frame is a tree of layers. What needs to be a picture of its own, to be turned, faded or
+   filtered as a whole, is drawn into a texture, and then put into the layer around it. */
+typedef struct { simd_float4 what, color; } kw_filter;                  /* kind, amount, x, y */
+enum { MOST_FILTERS = 8, MOST_PIXELS = 8192 };
+typedef struct {
+    simd_float4x4 matrix;
+    simd_float4 box, uv, view, clip, clip_radius, more, radius;
+    kw_filter filters[MOST_FILTERS];
+} kw_put;
+enum { OP_DRAW, OP_LAYER, OP_GLASS };
+typedef struct { int kind; size_t at, count; } kw_op;                    /* shapes, a layer, or a glass */
+typedef struct { kw_op* all; size_t count, room; } kw_ops;
+typedef struct {
+    kw_ops ops;
+    int around;
+    double px;                                                          /* pixels for a point in there */
+    float opacity;
+    bool is_moved;                                                      /* whether `matrix` is something */
+    simd_float4x4 matrix;                                               /* from its pixels to those around */
+    kw_filter filters[MOST_FILTERS];
+    int filter_count;
+    simd_float4 clip, clip_radius, box;                                 /* of what is around, and what is drawn: two corners */
+    size_t clip_count;
+    float around_opacity;
+    int texture;
+    simd_float4 uv;
+    int pending;                                                        /* the first filter that is left for the end */
+} kw_layer_of;
+typedef struct { simd_float4 box, radius, clip, clip_radius; kw_filter filters[MOST_FILTERS]; int filter_count; float bend; } kw_pane;
+static kw_layer_of* kw_layers;
+static size_t kw_layer_count, kw_layer_room;
+static int kw_in;                                                       /* the layer that is drawn into */
+static kw_pane* kw_panes;
+static size_t kw_pane_count, kw_pane_room;
+
+static void* kw_grown(void* all, size_t count, size_t* room, size_t each) {
+    if (count < *room) return all;
+    size_t old = *room;
+    *room = old ? old * 2 : 16;
+    all = realloc(all, *room * each);
+    if (!all) abort();
+    memset((char*)all + old * each, 0, (*room - old) * each);
+    return all;
+}
+static void kw_do(int kind, size_t at) {
+    kw_ops* o = &kw_layers[kw_in].ops;
+    kw_op* last = o->count ? &o->all[o->count - 1] : NULL;
+    if (kind == OP_DRAW && last && last->kind == OP_DRAW && last->at + last->count == at) { last->count++; return; }
+    o->all = kw_grown(o->all, o->count, &o->room, sizeof *o->all);
+    o->all[o->count++] = (kw_op){ kind, at, 1 };
+}
+static int kw_new_layer(void) {
+    kw_layers = kw_grown(kw_layers, kw_layer_count, &kw_layer_room, sizeof *kw_layers);
+    kw_layer_of* l = &kw_layers[kw_layer_count];
+    kw_ops ops = l->ops;
+    memset(l, 0, sizeof *l);
+    ops.count = 0;
+    l->ops = ops;
+    l->matrix = matrix_identity_float4x4;
+    l->texture = -1;
+    return (int)kw_layer_count++;
+}
+
 static kw_shape* kw_add(int kind) {
     if (kw_shape_count == kw_shape_room) {
         kw_shape_room = kw_shape_room ? kw_shape_room * 2 : 1024;
         kw_shapes = realloc(kw_shapes, kw_shape_room * sizeof *kw_shapes);
         if (!kw_shapes) abort();
     }
+    kw_do(OP_DRAW, kw_shape_count);
     kw_shape* s = &kw_shapes[kw_shape_count++];
     memset(s, 0, sizeof *s);
     s->more.x = kind;
@@ -835,6 +1031,125 @@ void kw_clip_to(int64_t x, int64_t y, int64_t w, int64_t h) {
 }
 void kw_unclip(void) { kw_kept k = kw_clips[--kw_clip_count]; kw_clip = k.clip; kw_clip_radius = k.radius; }
 void kw_fade(double by) { kw_opacity = (float)by; }
+
+/* The next layer or glass has this filter: see `Filter` in std/ui/style.kr. Lengths are in points. */
+static kw_filter kw_next_filters[MOST_FILTERS];
+static int kw_next_count;
+void kw_filter_by(int64_t kind, double amount, int64_t x, int64_t y, int64_t color) {
+    if (kw_next_count == MOST_FILTERS) return;
+    float opacity = kw_opacity;
+    kw_opacity = 1;
+    kw_next_filters[kw_next_count++] = (kw_filter){ { (float)kind, (float)amount, (float)((double)x / 64), (float)((double)y / 64) }, kw_rgba(color) };
+    kw_opacity = opacity;
+}
+static simd_float4x4 kw_next_matrix;
+static bool kw_has_matrix;
+/* The next layer is moved by this matrix, row by row, in points of what is around it. */
+void kw_matrix(int64_t i, double x) {
+    if (!kw_has_matrix) kw_next_matrix = matrix_identity_float4x4;
+    kw_has_matrix = true;
+    kw_next_matrix.columns[i % 4][i / 4 % 4] = (float)x;
+}
+
+/* What follows is a picture of its own, until `kw_layer_end`. It has `scale` times as many pixels. */
+void kw_layer_begin(double opacity, double scale) {
+    int around = kw_in, i = kw_new_layer();
+    kw_layer_of* l = &kw_layers[i];
+    l->around = around;
+    l->opacity = (float)opacity;
+    l->px = kw_px * scale;
+    l->is_moved = kw_has_matrix;
+    if (kw_has_matrix) {
+        simd_float4x4 out = matrix_identity_float4x4, in = matrix_identity_float4x4;
+        out.columns[0][0] = out.columns[1][1] = (float)kw_px;
+        in.columns[0][0] = in.columns[1][1] = (float)(1 / l->px);
+        l->matrix = matrix_multiply(matrix_multiply(out, kw_next_matrix), in);
+    }
+    memcpy(l->filters, kw_next_filters, sizeof l->filters);
+    l->filter_count = kw_next_count;
+    l->clip = kw_clip;
+    l->clip_radius = kw_clip_radius;
+    l->clip_count = kw_clip_count;
+    l->around_opacity = kw_opacity;
+    kw_has_matrix = false;
+    kw_next_count = 0;
+    kw_opacity = 1;
+    kw_in = i;
+    kw_px = l->px;
+    /* What is around cuts off the whole picture, not what is in it. If nothing moves, what is cut off is not drawn either. */
+    if (l->is_moved || l->filter_count) kw_clip = (simd_float4){ -1e6f, -1e6f, 1e6f, 1e6f };
+    kw_clip_radius = (simd_float4){ 0, 0, 0, 0 };
+}
+
+static simd_float4 kw_joined(simd_float4 a, simd_float4 b) {
+    if (b.x >= b.z || b.y >= b.w) return a;
+    if (a.x >= a.z || a.y >= a.w) return b;
+    return (simd_float4){ fminf(a.x, b.x), fminf(a.y, b.y), fmaxf(a.z, b.z), fmaxf(a.w, b.w) };
+}
+static simd_float4 kw_within(simd_float4 a, simd_float4 b) { return (simd_float4){ fmaxf(a.x, b.x), fmaxf(a.y, b.y), fminf(a.z, b.z), fminf(a.w, b.w) }; }
+
+void kw_layer_end(void) {
+    kw_layer_of* l = &kw_layers[kw_in];
+    simd_float4 box = { 0, 0, 0, 0 };
+    for (size_t k = 0; k < l->ops.count; k++) {
+        kw_op o = l->ops.all[k];
+        if (o.kind == OP_DRAW) {
+            for (size_t i = o.at; i < o.at + o.count; i++) {
+                kw_shape* s = &kw_shapes[i];
+                float out = s->more.y;
+                box = kw_joined(box, kw_within((simd_float4){ s->box.x - out, s->box.y - out, s->box.x + s->box.z + out, s->box.y + s->box.w + out }, s->clip));
+            }
+        } else if (o.kind == OP_GLASS) {
+            kw_pane* g = &kw_panes[o.at];
+            box = kw_joined(box, kw_within(g->box, g->clip));
+        } else {
+            kw_layer_of* c = &kw_layers[o.at];
+            simd_float4 b = { 1e9f, 1e9f, -1e9f, -1e9f };
+            for (int i = 0; i < 4; i++) {
+                simd_float4 q = matrix_multiply(c->matrix, (simd_float4){ i & 1 ? c->box.z : c->box.x, i & 2 ? c->box.w : c->box.y, 0, 1 });
+                /* Part of it is behind the eye, so it can be anywhere. */
+                if (q.w < 0.01f) { b = (simd_float4){ -4096, -4096, 4096, 4096 }; break; }
+                b = (simd_float4){ fminf(b.x, q.x / q.w), fminf(b.y, q.y / q.w), fmaxf(b.z, q.x / q.w), fmaxf(b.w, q.y / q.w) };
+            }
+            if (c->box.x < c->box.z) box = kw_joined(box, kw_within(b, c->clip));
+        }
+    }
+    /* A filter draws around it, and the edge of something that is turned needs a clear pixel. */
+    float more = l->is_moved ? 1 : 0;
+    for (int i = 0; i < l->filter_count; i++) {
+        if (l->filters[i].what.x == 1) more += ceilf(l->filters[i].what.y * 3 * (float)l->px);
+        if (l->filters[i].what.x == 10) more += ceilf((l->filters[i].what.y * 1.5f + fmaxf(fabsf(l->filters[i].what.z), fabsf(l->filters[i].what.w))) * (float)l->px);
+    }
+    if (box.x < box.z && box.y < box.w) box = (simd_float4){ floorf(box.x - more), floorf(box.y - more), ceilf(box.z + more), ceilf(box.w + more) };
+    if (!l->is_moved) { simd_float4 c = l->clip; box = kw_within(box, (simd_float4){ floorf(c.x - more), floorf(c.y - more), ceilf(c.z + more), ceilf(c.w + more) }); }
+    l->box = box;
+    int me = kw_in;
+    kw_in = l->around;
+    kw_px = kw_layers[kw_in].px;
+    kw_clip = l->clip;
+    kw_clip_radius = l->clip_radius;
+    kw_clip_count = l->clip_count;
+    kw_opacity = l->around_opacity;
+    if (box.x < box.z && box.y < box.w) kw_do(OP_LAYER, (size_t)me);
+}
+
+/* A pane of glass with the corners and filters that were said before. What was drawn until now is
+   seen through it. `bend` is how wide its round rim is. */
+void kw_glass(int64_t x, int64_t y, int64_t w, int64_t h, int64_t bend) {
+    kw_panes = kw_grown(kw_panes, kw_pane_count, &kw_pane_room, sizeof *kw_panes);
+    kw_pane* g = &kw_panes[kw_pane_count];
+    simd_float4 b = kw_box(x, y, w, h);
+    g->radius = kw_corners(kw_next_radius, b);
+    g->box = (simd_float4){ b.x, b.y, b.x + b.z, b.y + b.w };
+    g->clip = kw_clip;
+    g->clip_radius = kw_clip_radius;
+    memcpy(g->filters, kw_next_filters, sizeof g->filters);
+    g->filter_count = kw_next_count;
+    g->bend = kw_len(bend);
+    kw_next_count = 0;
+    simd_float4 seen = kw_within(g->box, g->clip);
+    if (seen.x < seen.z && seen.y < seen.w) kw_do(OP_GLASS, kw_pane_count++);
+}
 
 /* ---- Letters. Each is drawn once for each quarter of a pixel, and then copied. */
 enum { SHEET = 2048 };
@@ -1077,6 +1392,38 @@ int64_t kw_byte_at(const char* p, int64_t n, int64_t x) {
         return i == kCFNotFound ? 0 : kw_chars_to_bytes(t->text, (NSUInteger)i);
     }
 }
+/* The same in a text whose lines are at most `room` wide: how far from the left, and `kw_place_line`.
+   Where a line was broken for want of room, `leans` is for its end and not the start of the next. */
+static int64_t kw_found_line;
+static bool kw_found_leans;
+static NSUInteger kw_line_start(KWText* t, NSUInteger i) { return t->starts[i].unsignedIntegerValue; }
+int64_t kw_place_in(const char* p, int64_t n, int64_t byte, int64_t room, bool leans) {
+    @autoreleasepool {
+        KWText* t = kw_text_of(p, n, kw_now, room);
+        NSUInteger at = kw_bytes_to_chars(t->text, byte), line = 0;
+        kw_found_line = 0;
+        if (!t->lines.count) return 0;
+        while (line + 1 < t->lines.count && kw_line_start(t, line + 1) <= at) line++;
+        if (leans && line && kw_line_start(t, line) == at) line--;
+        kw_found_line = (int64_t)line;
+        return (int64_t)llround(CTLineGetOffsetForStringIndex((__bridge CTLineRef)t->lines[line], (CFIndex)at, NULL) * 64);
+    }
+}
+int64_t kw_place_line(void) { return kw_found_line; }
+int64_t kw_byte_in(const char* p, int64_t n, int64_t line, int64_t x, int64_t room) {
+    @autoreleasepool {
+        KWText* t = kw_text_of(p, n, kw_now, room);
+        kw_found_leans = false;
+        if (!t->lines.count) return 0;
+        NSUInteger i = MIN((NSUInteger)MAX(line, 0), t->lines.count - 1);
+        CFIndex c = CTLineGetStringIndexForPosition((__bridge CTLineRef)t->lines[i], CGPointMake((double)x / 64, 0));
+        NSUInteger at = c == kCFNotFound ? kw_line_start(t, i) : (NSUInteger)c;
+        kw_found_leans = i + 1 < t->lines.count && at >= kw_line_start(t, i + 1);
+        return kw_chars_to_bytes(t->text, at);
+    }
+}
+bool kw_leans(void) { return kw_found_leans; }
+
 /* The end of the sign or word before (-1) or after (1) a place, which can be several characters. */
 int64_t kw_step(const char* p, int64_t n, int64_t byte, int64_t by, bool is_word) {
     @autoreleasepool {
@@ -1169,7 +1516,233 @@ void kw_text(const char* p, int64_t n, int64_t x, int64_t y, int64_t w, int64_t 
     }
 }
 
+/* What is selected in such a text, or with `is_mark` a line under it, before the text itself is drawn.
+   With `goes_on` the end of the last line is in there. */
+void kw_select(const char* p, int64_t n, int64_t from, int64_t to, bool goes_on, bool is_mark, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color) {
+    @autoreleasepool {
+        KWText* t = kw_text_of(p, n, kw_now, w);
+        NSUInteger a = kw_bytes_to_chars(t->text, from), b = kw_bytes_to_chars(t->text, to), count = MAX(t->lines.count, 1);
+        for (NSUInteger i = 0; i < count; i++) {
+            bool is_last = i + 1 == count;
+            NSUInteger start = t->lines.count ? kw_line_start(t, i) : 0, end = is_last ? t->text.length : kw_line_start(t, i + 1);
+            if (b < start || a > end || (!is_last && a == end) || (i && b == start && !goes_on)) continue;
+            double left = 0, right = 0;
+            if (t->lines.count) {
+                CTLineRef l = (__bridge CTLineRef)t->lines[i];
+                left = CTLineGetOffsetForStringIndex(l, (CFIndex)MAX(a, start), NULL);
+                right = CTLineGetOffsetForStringIndex(l, (CFIndex)MIN(b, end), NULL);
+            }
+            if (!is_mark && (is_last ? goes_on : b > end || (b == end && goes_on))) right = (double)w / 64;
+            right = MIN(right, (double)w / 64);
+            if (right <= left) continue;
+            int64_t top = y + line_height * (int64_t)i;
+            kw_next_radius = (simd_float4){ 0, 0, 0, 0 };
+            kw_fill(x + (int64_t)llround(left * 64), is_mark ? top + line_height - 128 : top, (int64_t)llround((right - left) * 64), is_mark ? 64 : line_height, color, 0);
+        }
+    }
+}
+
+/* ---- Textures for layers. One that nobody needs any more is there for the next, and goes after a while. */
+@interface KWTarget : NSObject { @public id<MTLTexture> texture; bool is_used; int64_t last; }
+@end
+@implementation KWTarget
+@end
+static NSMutableArray<KWTarget*>* kw_targets;
+static int64_t kw_frame_number;
+static id<MTLTexture> kw_texture(int i) { return kw_targets[(NSUInteger)i]->texture; }
+static int kw_take(NSUInteger w, NSUInteger h) {
+    w = (MAX(w, 1) + 63) / 64 * 64;
+    h = (MAX(h, 1) + 63) / 64 * 64;
+    int best = -1;
+    for (NSUInteger i = 0; i < kw_targets.count; i++) {
+        KWTarget* t = kw_targets[i];
+        if (t->is_used || !t->texture || t->texture.width < w || t->texture.height < h || t->texture.width * t->texture.height > w * h * 2) continue;
+        if (best < 0 || t->texture.width * t->texture.height < kw_texture(best).width * kw_texture(best).height) best = (int)i;
+    }
+    if (best < 0) {
+        MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
+        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        d.storageMode = MTLStorageModePrivate;
+        for (NSUInteger i = 0; i < kw_targets.count && best < 0; i++) if (!kw_targets[i]->texture) best = (int)i;
+        if (best < 0) { [kw_targets addObject:[KWTarget new]]; best = (int)kw_targets.count - 1; }
+        kw_targets[(NSUInteger)best]->texture = [kw_device newTextureWithDescriptor:d];
+        if (!kw_texture(best)) { fprintf(stderr, "error: the window has no memory for a picture of %lu x %lu\n", (unsigned long)w, (unsigned long)h); exit(2); }
+    }
+    kw_targets[(NSUInteger)best]->is_used = true;
+    kw_targets[(NSUInteger)best]->last = kw_frame_number;
+    return best;
+}
+static void kw_give_back(int i) { if (i >= 0) kw_targets[(NSUInteger)i]->is_used = false; }
+static void kw_forget_targets(void) {
+    kw_frame_number++;
+    for (KWTarget* t in kw_targets) if (kw_frame_number - t->last > 120) t->texture = nil;
+}
+
 /* ---- Frames. */
+/* A part of a texture. */
+typedef struct { int texture; int w, h; } kw_image;
+static simd_float4 kw_part(id<MTLTexture> t, simd_float4 box) { float w = t.width, h = t.height; return box / (simd_float4){ w, h, w, h }; }
+
+/* Draws `from`, or its part `uv`, over the first pixels of `to`. */
+static void kw_pass(id<MTLCommandBuffer> c, id<MTLTexture> from, simd_float4 uv, id<MTLTexture> shade, kw_image to, simd_float4 more, simd_float4 radius, const kw_filter* filters, int count) {
+    kw_put s = { .matrix = matrix_identity_float4x4, .box = { 0, 0, to.w, to.h }, .uv = uv, .view = { 0, 0, to.w, to.h }, .more = more, .radius = radius };
+    float x = 0.5f / from.width, y = 0.5f / from.height;
+    s.clip = (simd_float4){ uv.x + x, uv.y + y, uv.z - x, uv.w - y };
+    if (more.x == 0) s.radius.x = count;
+    for (int i = 0; i < count; i++) s.filters[i] = filters[i];
+    MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = kw_texture(to.texture);
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> e = [c renderCommandEncoderWithDescriptor:pass];
+    [e setViewport:(MTLViewport){ 0, 0, to.w, to.h, 0, 1 }];
+    [e setRenderPipelineState:kw_pass_pipeline];
+    [e setVertexBytes:&s length:sizeof s atIndex:0];
+    [e setFragmentBytes:&s length:sizeof s atIndex:0];
+    [e setFragmentTexture:from atIndex:0];
+    [e setFragmentTexture:shade ?: from atIndex:1];
+    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    [e endEncoding];
+}
+
+/* `from` blurred, where `w` and `h` are the size of its part `uv`. A wide blur is done in a smaller
+   picture, which nobody can see in the end. */
+static kw_image kw_blurred(id<MTLCommandBuffer> c, id<MTLTexture> from, simd_float4 uv, int w, int h, float sigma) {
+    kw_image a = { -1, w, h };
+    while (sigma > 5 && a.w > 8 && a.h > 8) {
+        kw_image b = { kw_take((NSUInteger)(a.w + 1) / 2, (NSUInteger)(a.h + 1) / 2), (a.w + 1) / 2, (a.h + 1) / 2 };
+        kw_pass(c, a.texture < 0 ? from : kw_texture(a.texture), uv, nil, b, (simd_float4){ 0, 0, 0, 0 }, (simd_float4){ 0, 0, 0, 0 }, NULL, 0);
+        kw_give_back(a.texture);
+        a = b;
+        uv = kw_part(kw_texture(a.texture), (simd_float4){ 0, 0, a.w, a.h });
+        sigma /= 2;
+    }
+    for (int i = 0; i < 2; i++) {
+        id<MTLTexture> t = a.texture < 0 ? from : kw_texture(a.texture);
+        kw_image b = { kw_take((NSUInteger)a.w, (NSUInteger)a.h), a.w, a.h };
+        kw_pass(c, t, uv, nil, b, (simd_float4){ 1, i ? 0 : 1.0f / t.width, i ? 1.0f / t.height : 0, fmaxf(sigma, 0.05f) }, (simd_float4){ 0, 0, 0, 0 }, NULL, 0);
+        kw_give_back(a.texture);
+        a = b;
+        uv = kw_part(kw_texture(a.texture), (simd_float4){ 0, 0, a.w, a.h });
+    }
+    return a;
+}
+
+/* Does what `filters` say with the first pixels of a texture, and gives that back. Colors that are
+   changed last are left for who puts it down: these are the filters from `pending` on. */
+static kw_image kw_filtered(id<MTLCommandBuffer> c, kw_image a, const kw_filter* filters, int count, float px, int* pending) {
+    int w = a.w, h = a.h, from = 0;
+    for (int i = 0; i < count; i++) {
+        int kind = (int)filters[i].what.x;
+        if (kind != 1 && kind != 10) continue;
+        simd_float4 uv = kw_part(kw_texture(a.texture), (simd_float4){ 0, 0, a.w, a.h });
+        if (i > from || (kind == 10 && a.w != w)) {
+            kw_image b = { kw_take((NSUInteger)w, (NSUInteger)h), w, h };
+            kw_pass(c, kw_texture(a.texture), uv, nil, b, (simd_float4){ 0, 0, 0, 0 }, (simd_float4){ 0, 0, 0, 0 }, filters + from, i - from);
+            kw_give_back(a.texture);
+            a = b;
+            uv = kw_part(kw_texture(a.texture), (simd_float4){ 0, 0, a.w, a.h });
+        }
+        from = i + 1;
+        float sigma = filters[i].what.y * px * (kind == 10 ? 0.5f : 1) * (float)a.w / w;
+        kw_image b = kw_blurred(c, kw_texture(a.texture), uv, a.w, a.h, sigma);
+        if (kind == 10) {
+            kw_image out = { kw_take((NSUInteger)w, (NSUInteger)h), w, h };
+            id<MTLTexture> t = kw_texture(a.texture);
+            simd_float4 part = kw_part(kw_texture(b.texture), (simd_float4){ 0, 0, b.w, b.h });
+            kw_pass(c, t, uv, kw_texture(b.texture), out, (simd_float4){ 2, filters[i].what.z * px / t.width, filters[i].what.w * px / t.height, 0 }, part, filters + i, 1);
+            kw_give_back(b.texture);
+            b = out;
+        }
+        kw_give_back(a.texture);
+        a = b;
+    }
+    *pending = from;
+    return a;
+}
+
+static id<MTLRenderCommandEncoder> kw_encoder(id<MTLCommandBuffer> c, id<MTLTexture> target, const MTLClearColor* clear) {
+    MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = target;
+    pass.colorAttachments[0].loadAction = clear ? MTLLoadActionClear : MTLLoadActionLoad;
+    if (clear) pass.colorAttachments[0].clearColor = *clear;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    return [c renderCommandEncoderWithDescriptor:pass];
+}
+
+static void kw_put_down(id<MTLRenderCommandEncoder> e, id<MTLRenderPipelineState> how, const kw_put* s, id<MTLTexture> t) {
+    [e setRenderPipelineState:how];
+    [e setVertexBytes:s length:sizeof *s atIndex:0];
+    [e setFragmentBytes:s length:sizeof *s atIndex:0];
+    [e setFragmentTexture:t atIndex:0];
+    [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+}
+
+/* Draws layer `i` into `target`, whose first pixel is at `x`, `y` of the layer. */
+static void kw_encode(id<MTLCommandBuffer> c, int i, id<MTLTexture> target, float x, float y, float w, float h, MTLClearColor clear, id<MTLBuffer> shapes) {
+    kw_layer_of* l = &kw_layers[i];
+    /* First what is put into it, so that it is drawn in as few passes as can be. */
+    for (size_t k = 0; k < l->ops.count; k++) {
+        if (l->ops.all[k].kind != OP_LAYER) continue;
+        kw_layer_of* o = &kw_layers[l->ops.all[k].at];
+        /* No texture can be larger. What is beyond that is left out. */
+        o->box.z = fminf(o->box.z, o->box.x + MOST_PIXELS);
+        o->box.w = fminf(o->box.w, o->box.y + MOST_PIXELS);
+        kw_image a = { 0, (int)(o->box.z - o->box.x), (int)(o->box.w - o->box.y) };
+        a.texture = kw_take((NSUInteger)a.w, (NSUInteger)a.h);
+        kw_encode(c, (int)l->ops.all[k].at, kw_texture(a.texture), o->box.x, o->box.y, a.w, a.h, MTLClearColorMake(0, 0, 0, 0), shapes);
+        a = kw_filtered(c, a, o->filters, o->filter_count, (float)o->px, &o->pending);
+        o->texture = a.texture;
+        o->uv = kw_part(kw_texture(a.texture), (simd_float4){ 0, 0, a.w, a.h });
+    }
+    simd_float4 view = { x, y, w, h };
+    id<MTLRenderCommandEncoder> e = kw_encoder(c, target, &clear);
+    [e setViewport:(MTLViewport){ 0, 0, w, h, 0, 1 }];
+    for (size_t k = 0; k < l->ops.count; k++) {
+        kw_op o = l->ops.all[k];
+        if (o.kind == OP_DRAW) {
+            [e setRenderPipelineState:kw_pipeline];
+            [e setVertexBuffer:shapes offset:0 atIndex:0];
+            [e setVertexBytes:&view length:sizeof view atIndex:1];
+            [e setFragmentBuffer:shapes offset:0 atIndex:0];
+            [e setFragmentTexture:kw_sheets[0].texture atIndex:0];
+            [e setFragmentTexture:kw_sheets[1].texture atIndex:1];
+            [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:o.count baseInstance:o.at];
+        } else if (o.kind == OP_LAYER) {
+            kw_layer_of* n = &kw_layers[o.at];
+            kw_put s = { .matrix = n->matrix, .box = n->box, .uv = n->uv, .view = view, .clip = n->clip, .clip_radius = n->clip_radius, .more = { n->opacity, n->filter_count - n->pending, 0, 0 } };
+            memcpy(s.filters, n->filters + n->pending, (size_t)(n->filter_count - n->pending) * sizeof *s.filters);
+            kw_put_down(e, kw_put_pipeline, &s, kw_texture(n->texture));
+            kw_give_back(n->texture);
+            n->texture = -1;
+        } else {
+            kw_pane* g = &kw_panes[o.at];
+            /* What can be seen through it, with as much around it as the blur needs. */
+            float more = 2;
+            for (int j = 0; j < g->filter_count; j++) if (g->filters[j].what.x == 1) more += ceilf(g->filters[j].what.y * 3 * (float)l->px);
+            simd_float4 b = kw_within((simd_float4){ g->box.x - more, g->box.y - more, g->box.z + more, g->box.w + more }, (simd_float4){ x, y, x + w, y + h });
+            b = (simd_float4){ floorf(b.x), floorf(b.y), ceilf(b.z), ceilf(b.w) };
+            if (b.x >= b.z || b.y >= b.w) continue;
+            [e endEncoding];
+            kw_image a = { 0, (int)(b.z - b.x), (int)(b.w - b.y) };
+            a.texture = kw_take((NSUInteger)a.w, (NSUInteger)a.h);
+            kw_pass(c, target, kw_part(target, (simd_float4){ b.x - x, b.y - y, b.z - x, b.w - y }), nil, a, (simd_float4){ 0, 0, 0, 0 }, (simd_float4){ 0, 0, 0, 0 }, NULL, 0);
+            int pending = 0;
+            a = kw_filtered(c, a, g->filters, g->filter_count, (float)l->px, &pending);
+            e = kw_encoder(c, target, NULL);
+            [e setViewport:(MTLViewport){ 0, 0, w, h, 0, 1 }];
+            simd_float4 all = kw_part(kw_texture(a.texture), (simd_float4){ 0, 0, a.w, a.h });
+            simd_float2 per = { all.z / (b.z - b.x), all.w / (b.w - b.y) };
+            kw_put s = { .matrix = matrix_identity_float4x4, .box = g->box, .view = view, .clip = g->clip, .clip_radius = g->clip_radius, .more = { 1, g->filter_count - pending, g->bend, (float)l->px }, .radius = g->radius };
+            s.uv = (simd_float4){ (g->box.x - b.x) * per.x, (g->box.y - b.y) * per.y, (g->box.z - b.x) * per.x, (g->box.w - b.y) * per.y };
+            memcpy(s.filters, g->filters + pending, (size_t)(g->filter_count - pending) * sizeof *s.filters);
+            kw_put_down(e, kw_glass_pipeline, &s, kw_texture(a.texture));
+            kw_give_back(a.texture);
+        }
+    }
+    [e endEncoding];
+}
+
 static void kw_prepare(void) {
     NSError* why = nil;
     id<MTLLibrary> lib = [kw_device newLibraryWithSource:kw_shader options:nil error:&why];
@@ -1184,7 +1757,18 @@ static void kw_prepare(void) {
     d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     d.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     kw_pipeline = [kw_device newRenderPipelineStateWithDescriptor:d error:&why];
-    if (!kw_pipeline) { fprintf(stderr, "error: the window cannot draw: %s\n", why.localizedDescription.UTF8String); exit(2); }
+    d.vertexFunction = [lib newFunctionWithName:@"kw_put_vertex"];
+    d.fragmentFunction = [lib newFunctionWithName:@"kw_put_fragment"];
+    if (kw_pipeline) kw_put_pipeline = [kw_device newRenderPipelineStateWithDescriptor:d error:&why];
+    d.fragmentFunction = [lib newFunctionWithName:@"kw_glass_fragment"];
+    d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSource1Color;
+    d.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSource1Alpha;
+    if (kw_put_pipeline) kw_glass_pipeline = [kw_device newRenderPipelineStateWithDescriptor:d error:&why];
+    d.fragmentFunction = [lib newFunctionWithName:@"kw_pass_fragment"];
+    d.colorAttachments[0].blendingEnabled = NO;
+    if (kw_glass_pipeline) kw_pass_pipeline = [kw_device newRenderPipelineStateWithDescriptor:d error:&why];
+    kw_targets = [NSMutableArray new];
+    if (!kw_pass_pipeline) { fprintf(stderr, "error: the window cannot draw: %s\n", why.localizedDescription.UTF8String); exit(2); }
     for (int i = 0; i < 2; i++) {
         MTLTextureDescriptor* t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:i ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatR8Unorm width:SHEET height:SHEET mipmapped:NO];
         kw_sheets[i].texture = [kw_device newTextureWithDescriptor:t];
@@ -1205,6 +1789,11 @@ void kw_begin(void) {
     double w = kw_w, h = kw_h;
     pthread_mutex_unlock(&kw_lock);
     kw_shape_count = 0;
+    kw_layer_count = kw_pane_count = 0;
+    kw_in = kw_new_layer();
+    kw_layers[0].px = kw_px;
+    kw_next_count = 0;
+    kw_has_matrix = false;
     kw_clip = (simd_float4){ 0, 0, (float)round(w * kw_px), (float)round(h * kw_px) };
     kw_clip_radius = (simd_float4){ 0, 0, 0, 0 };
     kw_clip_count = 0;
@@ -1245,28 +1834,26 @@ bool kw_end(int64_t background) {
         if (kw_shot) {
             CGSize s = kw_layer.drawableSize;
             MTLTextureDescriptor* t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:(NSUInteger)s.width height:(NSUInteger)s.height mipmapped:NO];
-            t.usage = MTLTextureUsageRenderTarget;
+            t.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
             t.storageMode = MTLStorageModeShared;
             target = [kw_device newTextureWithDescriptor:t];
         }
         if (target) {
-            MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
-            pass.colorAttachments[0].texture = target;
-            pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-            pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-            pass.colorAttachments[0].clearColor = MTLClearColorMake((background >> 24 & 255) / 255.0, (background >> 16 & 255) / 255.0, (background >> 8 & 255) / 255.0, 1);
-            id<MTLRenderCommandEncoder> e = [commands renderCommandEncoderWithDescriptor:pass];
-            if (kw_shape_count) {
-                simd_float2 size = { target.width, target.height };
-                [e setRenderPipelineState:kw_pipeline];
-                [e setVertexBuffer:buffer offset:0 atIndex:0];
-                [e setVertexBytes:&size length:sizeof size atIndex:1];
-                [e setFragmentBuffer:buffer offset:0 atIndex:0];
-                [e setFragmentTexture:kw_sheets[0].texture atIndex:0];
-                [e setFragmentTexture:kw_sheets[1].texture atIndex:1];
-                [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:kw_shape_count];
+            MTLClearColor clear = MTLClearColorMake((background >> 24 & 255) / 255.0, (background >> 16 & 255) / 255.0, (background >> 8 & 255) / 255.0, 1);
+            /* What the window shows cannot be read again, so with glass the frame is made elsewhere. */
+            bool has_glass = false;
+            for (size_t i = 0; i < kw_layers[0].ops.count; i++) has_glass |= kw_layers[0].ops.all[i].kind == OP_GLASS;
+            int own = has_glass && !kw_shot ? kw_take(target.width, target.height) : -1;
+            kw_encode(commands, 0, own < 0 ? target : kw_texture(own), 0, 0, target.width, target.height, clear, buffer);
+            if (own >= 0) {
+                kw_put s = { .matrix = matrix_identity_float4x4, .box = { 0, 0, target.width, target.height }, .view = { 0, 0, target.width, target.height }, .clip = { 0, 0, target.width, target.height }, .more = { 1, 0, 0, 0 } };
+                s.uv = kw_part(kw_texture(own), s.box);
+                id<MTLRenderCommandEncoder> e = kw_encoder(commands, target, &clear);
+                kw_put_down(e, kw_put_pipeline, &s, kw_texture(own));
+                [e endEncoding];
+                kw_give_back(own);
             }
-            [e endEncoding];
+            kw_forget_targets();
         }
         kw_time_frame(commands);
         [commands commit];
@@ -1363,6 +1950,24 @@ void kw_caret_is(int64_t x, int64_t y, int64_t w, int64_t h) {
     pthread_mutex_unlock(&kw_lock);
 }
 
+/* What the Edit menu can offer. */
+void kw_can(int64_t what) { pthread_mutex_lock(&kw_lock); kw_can_do = what; pthread_mutex_unlock(&kw_lock); }
+
+/* The caret goes and comes from now on, or stays away. Not in a test, whose pictures would differ,
+   unless it says `blink`. */
+void kw_blink(bool on) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static NSTimer* timer;
+        if (timer && on) { timer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.53]; return; }
+        [timer invalidate];
+        timer = nil;
+        if (!on || !kw_can_blink) return;
+        timer = [NSTimer timerWithTimeInterval:0.53 repeats:YES block:^(NSTimer* t) { kw_push((kw_event){ .kind = EV_BLINK }); }];
+        timer.tolerance = 0.05;
+        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+    });
+}
+
 void kw_cursor(int64_t c) {
     static int64_t last = -1;
     if (c == last) return;
@@ -1373,13 +1978,6 @@ void kw_cursor(int64_t c) {
     });
 }
 
-/* A test does not touch what the user has copied. */
-static NSPasteboard* kw_board(void) {
-    static NSPasteboard* own;
-    if (!getenv("KRAIT_UI_PLAY")) return NSPasteboard.generalPasteboard;
-    if (!own) own = [NSPasteboard pasteboardWithUniqueName];
-    return own;
-}
 void kw_copy(const char* p, int64_t n) {
     @autoreleasepool {
         NSString* s = [[NSString alloc] initWithBytes:p length:(NSUInteger)n encoding:NSUTF8StringEncoding] ?: @"";
@@ -1416,6 +2014,7 @@ void kw_open(const char* title, int64_t n, int64_t w, int64_t h) {
 void kw_show(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         const char* play = getenv("KRAIT_UI_PLAY");
+        if (play) kw_can_blink = false;
         if (play) [kw_window orderFront:nil]; else { [kw_window makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; }
         [kw_window makeFirstResponder:kw_view];
         if (play) kw_play([@(play) componentsSeparatedByString:@";"], 0);

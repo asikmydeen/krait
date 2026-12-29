@@ -1,0 +1,158 @@
+// The text of an `input` and a `textarea`: undo, redo, and the lines of a long text, which are
+// measured again only where the text is new. Random changes against a simple model.
+mod std;
+use std::ui::Ui;
+use std::ui::edit::{Editing, Paper};
+use std::vec::Vec;
+
+fn random(s: &mut i64, below: i64) -> i64 {
+    s = (s * 1103515245 + 12345) % 2147483648;
+    s / 65536 % below
+}
+
+fn type_all(e: &mut Editing, text: String, keys: str) -> String {
+    let mut out = text;
+    for i in 0..keys.len() { out = e.replace(out, keys.slice(i, i + 1)); }
+    out
+}
+
+fn undo_by_words() {
+    let mut e = std::ui::edit::editing(1, "");
+    let mut t = type_all(&mut e, str_from(""), "buy green tea");
+    println(t, e.past.len());
+    t = e.undo(t);
+    println(std::json::quote(t), e.caret);
+    t = e.undo(t);
+    println(std::json::quote(t), e.can_redo(t));
+    t = e.redo(t);
+    println(std::json::quote(t), e.caret);
+    // Something else that is typed ends what could be redone.
+    t = type_all(&mut e, t, "x");
+    println(std::json::quote(t), e.can_redo(t));
+    // What is selected comes back with it.
+    e.go(0, false);
+    e.caret = 3;
+    t = e.replace(t, "sell");
+    println(t);
+    t = e.undo(t);
+    println(t, e.from(), e.to());
+    // The program changed the text: nothing can be taken back then.
+    println(e.can_undo("other"));
+    e.fit("other");
+    println(e.can_undo("other"), e.caret);
+}
+
+/// Every text that was there, by hand, against `undo` and `redo`.
+fn random_changes(seed: i64) {
+    let mut s = seed;
+    let mut e = std::ui::edit::editing(1, "");
+    let mut t = str_from("");
+    let parts = ["a", " ", "\n", "", "word", "é", "two words", "\n\n"];
+    let first = t.clone();
+    for i in 0..300 {
+        if random(&mut s, 3) == 0 { e.go(boundary(t, random(&mut s, t.len() + 1)), random(&mut s, 2) == 0); }
+        t = e.replace(t, parts[random(&mut s, 8)]);
+    }
+    let last = t.clone();
+    let mut steps = 0;
+    while e.can_undo(t) { t = e.undo(t); steps += 1; }
+    assert(t == first, "all of it is undone");
+    while e.can_redo(t) { t = e.redo(t); steps -= 1; }
+    assert(t == last && steps == 0, "and comes back");
+}
+
+fn boundary(t: str, at: i64) -> i64 {
+    let mut i = at;
+    while i > 0 && i < t.len() && str_byte(t, i) >= 128 && str_byte(t, i) < 192 { i -= 1; }
+    i
+}
+
+/// Lines that were brought up to date against those of the whole text.
+fn random_lines(seed: i64) {
+    let mut s = seed;
+    let mut z = std::ui::layout::style();
+    z.white_space = std::ui::layout::KEEP_SPACES;
+    let mut p = std::ui::edit::paper();
+    let mut t = str_from("");
+    let parts = ["a", " ", "\n", "", "long words here", "é", "\n\n\n", "x\ny"];
+    let mut measured = 0;
+    for i in 0..400 {
+        let from = boundary(t, random(&mut s, t.len() + 1));
+        let to = boundary(t, min(from + random(&mut s, 5), t.len()));
+        t = std::ui::edit::joined(t.slice(0, from), parts[random(&mut s, 8)], t.slice(to, t.len()));
+        p.update(t, &z, 1, false, 100 * 64);
+        let mut all = std::ui::edit::paper();
+        all.update(t, &z, 1, false, 100 * 64);
+        measured += all.count();
+        assert(p.starts.len() == all.starts.len() && p.lines() == all.lines(), "as many");
+        for k in 0..p.starts.len() { assert(p.starts[k] == all.starts[k] && p.rows[k] == all.rows[k], "at the same place"); }
+        for k in 0..3 {
+            let row = random(&mut s, p.lines());
+            let q = p.of_row(row);
+            assert(p.rows[q] <= row && row < p.rows[q + 1], "the paragraph of a line");
+            let at = random(&mut s, t.len() + 1);
+            assert(p.starts[p.at(at)] <= at && at <= p.end(p.at(at)), "the paragraph of a byte");
+        }
+    }
+    assert(p.measured < measured / 4, "and most of it stays");
+}
+
+struct Model { note: String, sent: i64 }
+enum Msg { Note(String), Send }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Note(t) => { m.note = t; }
+        Msg::Send => { m.sent += 1; m.note = str_from(""); }
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(padding = 10, gap = 10, align_items = "flex-start") {
+            textarea(label = "Note", value = m.note, placeholder = "Write\nsomething", rows = 4, on_input = Msg::Note, on_submit = Msg::Send, width = 200)
+            textarea(label = "Small", value = "one line", disabled = true, rows = 1)
+            text(int_to_str(m.sent))
+        }
+    }
+}
+
+fn wide(m: &i64) -> Ui<i64> {
+    ui {
+        column(width = 300) {
+            scroll(label = "to the side", horizontal = true, gap = 10, padding = 5, height = 60) {
+                for i in 0..m { text(format("number {}", [int_to_str(i)]), width = 100) }
+            }
+            row(label = "both", overflow = "auto", height = 50) { column(width = 500, height = 120, flex_shrink = 0.0) { text("large") } }
+            row(label = "cut off", overflow = "hidden", height = 20) { column(width = 500, height = 120, flex_shrink = 0.0) {} }
+        }
+    }
+}
+
+fn main() {
+    undo_by_words();
+    for i in 0..8 { random_changes(i * 7919 + 1); random_lines(i * 104729 + 1); }
+    let mut w = std::ui::test::open(Model { note: str_from(""), sent: 0 }, update, view);
+    print(w.show());
+    print(w.places());
+    w.type_into("Note", "first\nsecond\n\nand a line that is too long for the room");
+    println(w.value("Note").len(), w.frame.most_top(w.find("Note")) / 64, w.frame.papers[0].lines());
+    w.scroll("Note", 1000);
+    println(w.frame.top[w.find("Note")] / 64);
+    w.type_into("Note", "short");
+    println(w.frame.top[w.find("Note")]);
+    w.submit("Note");
+    println(w.value("Note") == "", w.has_text("1"));
+    print(w.spoken());
+    let mut v = std::ui::test::open(20, |m: &mut i64, x: i64| { m = x; }, wide);
+    print(v.show().slice(0, 60));
+    println();
+    v.scroll_aside("to the side", 250);
+    println(v.place("number 0").x, v.place("number 3").x, v.frame.most_left(v.find("to the side")) / 64, v.frame.most_top(v.find("to the side")));
+    v.scroll_aside("to the side", 100000);
+    println(v.place("number 19").x);
+    v.scroll("both", 1000);
+    v.scroll_aside("both", 1000);
+    println(v.place("large").x, v.place("large").y);
+    println(v.frame.can_scroll(v.find("cut off")));
+}

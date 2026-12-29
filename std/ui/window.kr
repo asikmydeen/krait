@@ -4,6 +4,7 @@
 
 use std::result::Maybe;
 use std::ui::{Frame, Inbox, Key, KeyCode, Ui};
+use std::ui::edit::Editing;
 use std::ui::layout::{Size, Style};
 use std::ui::style::{Font, Look, Shadow};
 use std::vec::Vec;
@@ -49,6 +50,13 @@ extern fn krait_win_item_place(x: i64, y: i64, w: i64, h: i64);
 extern fn krait_win_item_texts(name: str, value: str, placeholder: str);
 extern fn krait_win_items_end(from: i64, to: i64);
 extern fn krait_win_paste() -> String;
+extern fn krait_win_blink(on: bool);
+extern fn krait_win_can(what: i64);
+extern fn krait_win_place_in(text: str, byte: i64, room: i64, leans: bool) -> i64;
+extern fn krait_win_place_line() -> i64;
+extern fn krait_win_byte_in(text: str, line: i64, x: i64, room: i64) -> i64;
+extern fn krait_win_leans() -> bool;
+extern fn krait_win_select(text: str, from: i64, to: i64, goes_on: bool, is_mark: bool, x: i64, y: i64, w: i64, line_height: i64, color: i64);
 
 // What `krait_win_next` gives.
 const MOVE: i64 = 1;
@@ -62,21 +70,24 @@ const SIZE: i64 = 8;
 const LOOK: i64 = 9;
 const CLOSE: i64 = 10;
 const LEAVE: i64 = 11;
+const FOCUS: i64 = 13;
 const READ: i64 = 14;
 const DO: i64 = 15;
+const BLINK: i64 = 17;
 
 const PIXEL: i64 = 64;
 
-/// What the user typed into the input that has the focus, besides its text.
-struct Editing {
-    caret: i64,
-    /// The other end of what is selected.
-    anchor: i64,
-    /// How far the text is moved to the left.
-    shift: i64,
-    /// What an input method shows before it is a text.
-    marked: String,
-}
+/// A bar at the side that is dragged: of which element, `id` of it, in which direction, and
+/// where in the bar the pointer has it.
+struct Bar { node: i64, id: i64, axis: i64, grab: i64 }
+
+fn no_bar() -> Bar { Bar { node: -1, id: -1, axis: 0, grab: 0 } }
+
+/// How wide the bar at the side is with the pointer on it, and how far from the edge.
+const BAR: i64 = 8 * PIXEL;
+const BAR_GAP: i64 = 2 * PIXEL;
+/// So many texts that had the focus keep what can be undone.
+const KEPT: i64 = 16;
 
 struct App<S, M> {
     model: S,
@@ -85,6 +96,16 @@ struct App<S, M> {
     update: fn(&mut S, M, &Inbox<M>),
     view: fn(&S) -> Ui<M>,
     edit: Editing,
+    /// The same of those that had the focus before.
+    kept: Vec<Editing>,
+    /// Whether the caret can be seen now, as it blinks, and whether it has just moved.
+    is_lit: bool,
+    has_moved: bool,
+    /// Whether keys go to this window.
+    is_active: bool,
+    bar: Bar,
+    /// The element whose bar the pointer is on, twice, and one more for the lower one, or -1.
+    bar_under: i64,
     /// Where the pointer is, or -1 when it is not over the window.
     x: i64,
     y: i64,
@@ -102,7 +123,8 @@ fn run_with<S, M>(title: str, model: S, inbox: Inbox<M>, update: fn(&mut S, M, &
     krait_win_open(title, 900, 640);
     inbox.call.set(|| { krait_win_call(); });
     let mut a = App<S, M> {
-        model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, edit: Editing { caret: 0, anchor: 0, shift: 0, marked: str_from("") },
+        model: model, frame: std::ui::frame(), inbox: inbox, update: update, view: view, edit: std::ui::edit::editing(-1, ""),
+        kept: Vec::new(), is_lit: true, has_moved: false, is_active: true, bar: no_bar(), bar_under: -1,
         x: -1, y: -1, held: -1, is_selecting: false, is_dirty: true,
     };
     a.frame.boxes.is_measured = true;
@@ -150,7 +172,8 @@ impl<S, M> App<S, M> {
         if self.frame.wants_rows { self.bring(); }
     }
 
-    fn send(&mut self, n: i64, event: i64, typed: String, checked: bool) {
+    /// Returns whether the program has a message for this.
+    fn send(&mut self, n: i64, event: i64, typed: String, checked: bool) -> bool {
         self.frame.asked = n;
         self.frame.event = event;
         self.frame.typed_text = typed;
@@ -159,11 +182,14 @@ impl<S, M> App<S, M> {
         (self.view)(&mut self.frame, 0, &self.model);
         self.frame.asked = -1;
         self.frame.event = 0;
+        let mut has_message = false;
         if let Maybe::Yes(message) = self.frame.answer {
             self.frame.answer = Maybe::No;
             (self.update)(&mut self.model, message, &self.inbox);
+            has_message = true;
         }
         self.bring();
+        has_message
     }
 
     /// Gives `update` the messages that tasks have sent. What it sends itself then is for after
@@ -182,7 +208,7 @@ impl<S, M> App<S, M> {
             1 => {
                 self.x = krait_win_event_x();
                 self.y = krait_win_event_y();
-                if self.is_selecting { self.edit.caret = self.byte_under(); self.is_dirty = true; } else { self.point(); }
+                if self.bar.node >= 0 { self.drag_bar(); } else if self.is_selecting { self.edit.caret = self.byte_under(); self.move_caret(); } else { self.point(); }
             }
             2 => {
                 self.x = krait_win_event_x();
@@ -194,11 +220,13 @@ impl<S, M> App<S, M> {
                 self.y = krait_win_event_y();
                 self.release();
             }
-            4 => { self.scroll(krait_win_event_x(), krait_win_event_y(), krait_win_event_mods()); }
+            4 => { self.scroll(krait_win_event_x(), krait_win_event_y(), krait_win_event_key(), krait_win_event_mods()); }
             5 => { self.key(krait_win_event_key(), krait_win_event_mods(), krait_win_event_text()); }
             6 => { self.typed(krait_win_event_text()); }
-            7 => { self.edit.marked = krait_win_event_text(); self.is_dirty = true; }
+            7 => { self.edit.marked = krait_win_event_text(); self.move_caret(); }
             8 => { self.bring(); }
+            13 => { self.is_active = krait_win_event_key() == 1; self.move_caret(); }
+            17 => { if self.is_typing() { self.is_lit = !self.is_lit; self.is_dirty = true; } }
             9 => { self.frame.set_settings(system()); self.arrange(); self.is_dirty = true; }
             14 => { self.hand_out(); }
             15 => { self.obey(krait_win_event_key(), krait_win_event_mods(), krait_win_event_clicks()); }
@@ -212,9 +240,13 @@ impl<S, M> App<S, M> {
     fn point(&mut self) {
         let n = if self.x < 0 || self.y < 0 { -1 } else { self.at(self.x, self.y) };
         if n != self.frame.hovered { self.frame.point_at(n); }
+        let bar = self.bar_at();
+        let under = if bar.node < 0 { -1 } else { bar.node * 2 + bar.axis };
+        if under != self.bar_under { self.bar_under = under; self.is_dirty = true; }
+        if under >= 0 { krait_win_cursor(0); return; }
         if n < 0 { krait_win_cursor(0); return; }
         let c = self.frame.fonts[self.frame.font_of[n]].cursor;
-        krait_win_cursor(if c > 0 { c } else if self.control(n) >= 0 && self.frame.kind[n] == std::ui::INPUT { 2 } else { 0 });
+        krait_win_cursor(if c > 0 { c } else if self.control(n) >= 0 && std::ui::is_typed_in(self.frame.kind[n]) { 2 } else { 0 });
     }
 
     /// The innermost element at a place, or -1. Of several the one that is drawn last.
@@ -238,7 +270,7 @@ impl<S, M> App<S, M> {
             if self.frame.boxes.styles[self.frame.boxes.style[c]].is_absolute {
                 has_apart = true;
             } else {
-                let m = self.inside_at(c - 1, x0, y0 - self.frame.top[n], x, y);
+                let m = self.inside_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], x, y);
                 if m >= 0 { found = m; }
             }
             c = self.frame.boxes.next[c];
@@ -247,7 +279,7 @@ impl<S, M> App<S, M> {
             c = self.frame.boxes.first[b];
             while c >= 0 {
                 if self.frame.boxes.styles[self.frame.boxes.style[c]].is_absolute {
-                    let m = self.inside_at(c - 1, x0, y0 - self.frame.top[n], x, y);
+                    let m = self.inside_at(c - 1, x0 - self.frame.left[n], y0 - self.frame.top[n], x, y);
                     if m >= 0 { found = m; }
                 }
                 c = self.frame.boxes.next[c];
@@ -260,7 +292,7 @@ impl<S, M> App<S, M> {
     fn control(&self, n: i64) -> i64 {
         let mut at = n;
         while at >= 0 {
-            if is_control(self.frame.kind[at]) { return if self.frame.is_disabled[at] { -1 } else { at }; }
+            if std::ui::is_control(self.frame.kind[at]) { return if self.frame.is_disabled[at] { -1 } else { at }; }
             at = self.frame.around(at);
         }
         -1
@@ -268,28 +300,33 @@ impl<S, M> App<S, M> {
 
     fn press(&mut self, has_shift: bool, clicks: i64) {
         self.point();
+        self.bar = self.bar_at();
+        if self.bar.node >= 0 { self.drag_bar(); return; }
         let n = self.frame.hovered;
         let c = self.control(n);
         self.frame.press_on(n);
         self.held = c;
-        let is_input = c >= 0 && self.frame.kind[c] == std::ui::INPUT;
+        let is_input = c >= 0 && std::ui::is_typed_in(self.frame.kind[c]);
         let was = self.frame.focused;
         if c != was { self.focus(c, is_input); }
         if !is_input { return; }
-        self.edit.caret = self.byte_under();
-        if !has_shift || c != was { self.edit.anchor = self.edit.caret; }
+        let at = self.byte_under();
+        let leans = self.edit.leans;
+        self.edit.go(at, has_shift && c == was);
+        self.edit.leans = leans;
         self.is_selecting = clicks < 2;
         if clicks == 2 {
             let text = self.frame.text[c].clone();
             self.edit.anchor = krait_win_step(text, min(self.edit.caret + 1, text.len()), -1, true);
             self.edit.caret = krait_win_step(text, self.edit.anchor, 1, true);
         }
-        if clicks > 2 { self.select_all(); }
-        self.is_dirty = true;
+        if clicks > 2 { self.select_line(); }
+        self.move_caret();
     }
 
     fn release(&mut self) {
         self.is_selecting = false;
+        if self.bar.node >= 0 { self.bar = no_bar(); self.point(); return; }
         let c = self.held;
         self.held = -1;
         self.frame.press_on(-1);
@@ -304,9 +341,22 @@ impl<S, M> App<S, M> {
 
     fn focus(&mut self, n: i64, is_visible: bool) {
         self.frame.focus_on(n, is_visible);
-        self.edit = Editing { caret: 0, anchor: 0, shift: 0, marked: str_from("") };
+        if self.edit.past.len() + self.edit.future.len() > 0 {
+            self.kept.push(self.edit.clone());
+            if self.kept.len() > KEPT { self.kept.remove(0); }
+        }
+        let id = if n < 0 { -1 } else { self.frame.id_of(n) };
+        self.edit = if n < 0 { std::ui::edit::editing(-1, "") } else { std::ui::edit::editing(id, self.frame.text[n]) };
+        for i in 0..self.kept.len() {
+            if self.kept[i].id == id {
+                self.edit = self.kept.remove(i);
+                self.edit.fit(self.frame.text[n]);
+                self.edit.go(0, false);
+                break;
+            }
+        }
         if n >= 0 { self.show(n); }
-        self.is_dirty = true;
+        self.move_caret();
     }
 
     /// Scrolls what is around `n` until it can be seen.
@@ -314,32 +364,114 @@ impl<S, M> App<S, M> {
         self.arrange();
         let mut at = self.frame.around(n);
         while at >= 0 {
-            if self.scrolls(at) {
+            if self.frame.can_scroll(at) {
                 let e = self.frame.edges(n);
                 let o = self.frame.edges(at);
-                if e[1] < o[1] { self.frame.scroll_to(at, self.frame.top[at] + e[1] - o[1]); } else if e[3] > o[3] { self.frame.scroll_to(at, self.frame.top[at] + min(e[3] - o[3], e[1] - o[1])); }
+                self.frame.scroll_to(at, self.frame.top[at] + into_sight(e[1], e[3], o[1], o[3]));
+                self.frame.scroll_aside(at, self.frame.left[at] + into_sight(e[0], e[2], o[0], o[2]));
             }
             at = self.frame.around(at);
         }
     }
 
-    fn scrolls(&self, n: i64) -> bool { self.frame.kind[n] == std::ui::SCROLL || self.frame.kind[n] == std::ui::ROLL }
+    /// For each direction the innermost thing that can still go that way is scrolled.
+    fn scroll(&mut self, x: i64, y: i64, aside: i64, by: i64) {
+        let under = self.at(x, y);
+        let mut has_moved = false;
+        for axis in 0..2 {
+            let far = if axis == 0 { aside } else { by };
+            let mut n = under;
+            while n >= 0 && far != 0 {
+                if self.frame.can_scroll(n) && self.scroll_by(n, axis, far) { has_moved = true; break; }
+                n = self.frame.around(n);
+            }
+        }
+        if has_moved { self.after_scroll(); }
+    }
 
-    /// The innermost thing that can still go that way is scrolled.
-    fn scroll(&mut self, x: i64, y: i64, by: i64) {
-        let mut n = self.at(x, y);
+    fn scroll_by(&mut self, n: i64, axis: i64, by: i64) -> bool {
+        let before = self.frame.top[n] + self.frame.left[n];
+        if axis == 0 { self.frame.scroll_aside(n, self.frame.left[n] + by); } else { self.frame.scroll_to(n, self.frame.top[n] + by); }
+        self.frame.top[n] + self.frame.left[n] != before
+    }
+
+    fn after_scroll(&mut self) {
+        self.is_dirty = true;
+        if self.frame.wants_rows { self.bring(); } else if self.bar.node < 0 { self.point(); }
+    }
+
+    /// A key that nobody wants scrolls what is around the focus or the pointer.
+    fn scroll_with(&mut self, code: i64, mods: i64) {
+        if mods != 0 && mods != 8 || code < 6 || code > 13 { return; }
+        let mut n = if self.frame.focused >= 0 { self.frame.focused } else { self.frame.hovered };
+        let axis = if code == 8 || code == 9 { 0 } else { 1 };
+        while n >= 0 && (if axis == 0 { self.frame.most_left(n) } else { self.frame.most_top(n) }) == 0 { n = self.frame.around(n); }
+        if n < 0 { return; }
+        let page = max(self.frame.boxes.h[n + 1] - 40 * PIXEL, 20 * PIXEL);
+        let far = 1000000000000;
+        let by = match code { 6 | 8 => if mods == 8 { -far } else { -40 * PIXEL }, 7 | 9 => if mods == 8 { far } else { 40 * PIXEL }, 10 => -far, 11 => far, 12 => -page, _ => page };
+        if self.scroll_by(n, axis, by) { self.after_scroll(); }
+    }
+
+    // The bars at the side and below of what can be scrolled.
+
+    /// The part of the bar that moves, for `n` with these edges: `x y width height`, or nothing.
+    fn thumb(&self, n: i64, axis: i64, e: [i64; 4]) -> [i64; 4] {
+        let most = if axis == 0 { self.frame.most_left(n) } else { self.frame.most_top(n) };
+        let s = self.frame.boxes.style[n + 1];
+        let x = e[0] + self.frame.boxes.styles[s].border_before[0];
+        let y = e[1] + self.frame.boxes.styles[s].border_before[1];
+        let w = e[2] - self.frame.boxes.styles[s].border_after[0] - x;
+        let h = e[3] - self.frame.boxes.styles[s].border_after[1] - y;
+        let length = if axis == 0 { w } else { h };
+        if most <= 0 || length < 24 * PIXEL || (if axis == 0 { h } else { w }) < BAR + 2 * BAR_GAP { return [0; 4]; }
+        // Where both are, they leave the corner free.
+        let corner = if (if axis == 0 { self.frame.most_top(n) } else { self.frame.most_left(n) }) > 0 { BAR } else { 0 };
+        let room = length - 2 * BAR_GAP - corner;
+        let size = min(max(room * length / (length + most), 24 * PIXEL), room);
+        let at = (room - size) * (if axis == 0 { self.frame.left[n] } else { self.frame.top[n] }) / most;
+        if axis == 0 { [x + BAR_GAP + at, y + h - BAR - BAR_GAP, size, BAR] } else { [x + w - BAR - BAR_GAP, y + BAR_GAP + at, BAR, size] }
+    }
+
+    /// The bar under the pointer.
+    fn bar_at(&self) -> Bar {
+        let mut n = self.frame.hovered;
         while n >= 0 {
-            if self.scrolls(n) {
-                let before = self.frame.top[n];
-                self.frame.scroll_to(n, before + by);
-                if self.frame.top[n] != before {
-                    self.is_dirty = true;
-                    if self.frame.wants_rows { self.bring(); } else { self.point(); }
-                    return;
+            if self.frame.can_scroll(n) {
+                let e = self.frame.edges(n);
+                for axis in 0..2 {
+                    let t = self.thumb(n, axis, e);
+                    let is_beside = if axis == 0 { self.y >= t[1] && self.y < t[1] + BAR + BAR_GAP } else { self.x >= t[0] && self.x < t[0] + BAR + BAR_GAP };
+                    if t[2] > 0 && is_beside {
+                        let at = if axis == 0 { self.x - t[0] } else { self.y - t[1] };
+                        let size = if axis == 0 { t[2] } else { t[3] };
+                        // Beside it, the bar comes to the pointer.
+                        return Bar { node: n, id: self.frame.id_of(n), axis: axis, grab: if at >= 0 && at < size { at } else { size / 2 } };
+                    }
                 }
             }
             n = self.frame.around(n);
         }
+        no_bar()
+    }
+
+    fn drag_bar(&mut self) {
+        let n = self.bar.node;
+        if self.frame.id_of(n) != self.bar.id || !self.frame.can_scroll(n) { self.bar = no_bar(); return; }
+        let e = self.frame.edges(n);
+        let axis = self.bar.axis;
+        let t = self.thumb(n, axis, e);
+        let most = if axis == 0 { self.frame.most_left(n) } else { self.frame.most_top(n) };
+        let size = if axis == 0 { t[2] } else { t[3] };
+        let was = if axis == 0 { self.frame.left[n] } else { self.frame.top[n] };
+        let s = self.frame.boxes.style[n + 1];
+        let length = if axis == 0 { e[2] - e[0] } else { e[3] - e[1] };
+        let corner = if (if axis == 0 { self.frame.most_top(n) } else { self.frame.most_left(n) }) > 0 { BAR } else { 0 };
+        let room = length - self.frame.boxes.styles[s].border_before[axis] - self.frame.boxes.styles[s].border_after[axis] - 2 * BAR_GAP - corner - size;
+        if size == 0 || room <= 0 { return; }
+        let start = e[axis] + self.frame.boxes.styles[s].border_before[axis] + BAR_GAP;
+        let to = in_between((if axis == 0 { self.x } else { self.y }) - self.bar.grab - start, 0, room) * most / room;
+        if self.scroll_by(n, axis, to - was) { self.after_scroll(); }
     }
 
     /// The next control after the one with the focus, or the one before it.
@@ -354,14 +486,14 @@ impl<S, M> App<S, M> {
 
     fn controls(&self, n: i64, out: &mut Vec<i64>) {
         if self.frame.boxes.is_gone[n + 1] { return; }
-        if is_control(self.frame.kind[n]) {
+        if std::ui::is_control(self.frame.kind[n]) {
             if !self.frame.is_disabled[n] && !self.frame.fonts[self.frame.font_of[n]].is_invisible { out.push(n); }
             return;
         }
         for c in self.frame.inside(n) { self.controls(c, out); }
     }
 
-    fn is_typing(&self) -> bool { self.frame.focused >= 0 && self.frame.kind[self.frame.focused] == std::ui::INPUT }
+    fn is_typing(&self) -> bool { self.frame.focused >= 0 && std::ui::is_typed_in(self.frame.kind[self.frame.focused]) }
 
     /// A key that is no text, or one with Control or Command.
     fn key(&mut self, code: i64, mods: i64, text: String) {
@@ -373,11 +505,11 @@ impl<S, M> App<S, M> {
             return;
         }
         if code == 1 && mods == 0 && f >= 0 && self.frame.kind[f] == std::ui::BUTTON { self.activate(f); return; }
-        self.tell(key_code(code, text), mods);
+        if !self.tell(key_code(code, text), mods) { self.scroll_with(code, mods); }
     }
 
     /// Gives a key to `on_key` of what has the focus and of all around it.
-    fn tell(&mut self, code: KeyCode, mods: i64) {
+    fn tell(&mut self, code: KeyCode, mods: i64) -> bool {
         self.frame.key_path.clear();
         if self.frame.focused < 0 {
             for n in self.frame.roots() { if !self.frame.is_hidden[n] { self.frame.key_path.push(n); } }
@@ -388,8 +520,9 @@ impl<S, M> App<S, M> {
             n = self.frame.around(n);
         }
         self.frame.key = Key { code: code, shift: mods % 2 == 1, control: mods / 2 % 2 == 1, alt: mods / 4 % 2 == 1, command: mods / 8 % 2 == 1 };
-        self.send(-1, std::ui::KEY, str_from(""), false);
+        let has_message = self.send(-1, std::ui::KEY, str_from(""), false);
         self.frame.key_path.clear();
+        has_message
     }
 
     fn typed(&mut self, text: String) {
@@ -427,91 +560,214 @@ impl<S, M> App<S, M> {
             2 => { if self.frame.focused != n { self.focus(n, true); } }
             3 => { if self.frame.focused == n { self.focus(-1, false); } }
             _ => {
-                if self.frame.kind[n] != std::ui::INPUT { return; }
+                if !std::ui::is_typed_in(self.frame.kind[n]) { return; }
                 self.is_dirty = true;
                 if what == 5 {
-                    self.send(n, std::ui::INPUT_TEXT, one_line(krait_win_event_text()), false);
-                    if self.frame.focused == n { self.go(self.length(), false); }
+                    self.send(n, std::ui::INPUT_TEXT, if self.frame.kind[n] == std::ui::INPUT { one_line(krait_win_event_text()) } else { krait_win_event_text() }, false);
+                    if self.frame.focused == n { self.edit.fit(self.frame.text[n]); self.edit.go(self.length(), false); self.move_caret(); }
                 } else {
                     if self.frame.focused != n { self.focus(n, true); }
                     // Places in a text are what an event else has as the place of the pointer.
                     self.edit.anchor = max(min(krait_win_event_x(), self.length()), 0);
                     self.edit.caret = max(min(krait_win_event_y(), self.length()), 0);
+                    self.move_caret();
                 }
             }
         }
     }
 
-    // The input that has the focus.
+    // The text that has the focus.
 
-    fn select_all(&mut self) { self.edit.anchor = 0; self.edit.caret = self.frame.text[self.frame.focused].len(); self.is_dirty = true; }
+    /// The caret stops blinking for a moment, and has to be in sight.
+    fn move_caret(&mut self) {
+        self.is_lit = true;
+        self.has_moved = true;
+        self.is_dirty = true;
+        krait_win_blink(self.is_typing() && self.is_active);
+    }
 
-    /// What is selected gives way to `text`. The model decides what the input shows then.
+    fn is_area(&self) -> bool { self.is_typing() && self.frame.kind[self.frame.focused] == std::ui::AREA }
+
+    fn select_all(&mut self) { self.edit.go(0, false); self.edit.caret = self.length(); self.move_caret(); }
+
+    /// All of an `input`, and a paragraph of a `textarea`.
+    fn select_line(&mut self) {
+        if !self.is_area() { self.select_all(); return; }
+        let i = self.frame.paper_of(self.frame.focused);
+        let p = self.frame.papers[i].at(self.edit.caret);
+        self.edit.go(self.frame.papers[i].starts[p], false);
+        self.edit.caret = min(self.frame.papers[i].end(p) + 1, self.length());
+    }
+
+    /// What is selected gives way to `text`. The model decides what is shown then.
     fn replace(&mut self, text: String) {
         let n = self.frame.focused;
         let old = self.frame.text[n].clone();
-        let from = min(min(self.edit.caret, self.edit.anchor), old.len());
-        let to = min(max(self.edit.caret, self.edit.anchor), old.len());
-        let new = one_line(text);
-        self.edit.caret = from + new.len();
-        self.edit.anchor = self.edit.caret;
-        self.send(n, std::ui::INPUT_TEXT, joined(old.slice(0, from), new, old.slice(to, old.len())), false);
-        if self.is_typing() {
-            let end = self.frame.text[self.frame.focused].len();
-            self.edit.caret = min(self.edit.caret, end);
-            self.edit.anchor = self.edit.caret;
-        }
+        let new = self.edit.replace(old, if self.frame.kind[n] == std::ui::INPUT { one_line(text) } else { text.replace("\r\n", "\n").replace("\r", "\n") });
+        self.write(new);
     }
 
-    /// Whether the key does something in an input.
+    fn write(&mut self, text: String) {
+        self.send(self.frame.focused, std::ui::INPUT_TEXT, text, false);
+        if self.is_typing() { self.edit.fit(self.frame.text[self.frame.focused]); }
+        self.move_caret();
+    }
+
+    /// Whether the key does something in a text.
     fn edits(&mut self, code: i64, mods: i64, text: String) -> bool {
         let n = self.frame.focused;
         let all = self.frame.text[n].clone();
         let has_shift = mods % 2 == 1;
+        let has_control = mods / 2 % 2 == 1;
         let has_command = mods / 8 % 2 == 1;
         let is_word = mods / 4 % 2 == 1;
-        let has_selection = self.edit.caret != self.edit.anchor;
-        let first = min(self.edit.caret, self.edit.anchor);
-        let last = max(self.edit.caret, self.edit.anchor);
-        self.is_dirty = true;
+        let is_area = self.is_area();
+        self.edit.fit(all);
         match code {
-            1 => { self.send(n, std::ui::SUBMIT, str_from(""), false); self.edit.caret = min(self.edit.caret, self.length()); self.edit.anchor = min(self.edit.anchor, self.length()); }
-            4 | 5 => {
-                if !has_selection { self.edit.anchor = if has_command { if code == 4 { 0 } else { all.len() } } else { krait_win_step(all, self.edit.caret, if code == 4 { -1 } else { 1 }, is_word) }; }
-                if self.edit.caret != self.edit.anchor { self.replace(str_from("")); }
+            1 => {
+                if is_area && !has_command {
+                    self.replace(str_from("\n"));
+                } else {
+                    self.send(n, std::ui::SUBMIT, str_from(""), false);
+                    if self.is_typing() { self.edit.fit(self.frame.text[self.frame.focused]); }
+                }
             }
-            6 | 10 => self.go(0, has_shift),
-            7 | 11 => self.go(all.len(), has_shift),
-            8 => self.go(if has_command { 0 } else if has_selection && !has_shift { first } else { krait_win_step(all, self.edit.caret, -1, is_word) }, has_shift),
-            9 => self.go(if has_command { all.len() } else if has_selection && !has_shift { last } else { krait_win_step(all, self.edit.caret, 1, is_word) }, has_shift),
+            4 | 5 => {
+                if !self.edit.has_selection() {
+                    let is_open = self.edit.is_open;
+                    self.edit.anchor = if has_command { self.edge_of_line(code == 5) } else { self.step(all, if code == 4 { -1 } else { 1 }, is_word) };
+                    self.edit.is_open = is_open && !is_word && !has_command;
+                }
+                if self.edit.has_selection() { self.replace(str_from("")); }
+            }
+            6 | 7 => {
+                if is_area && !has_command { self.go_lines(if code == 6 { -1 } else { 1 }, has_shift); } else { self.edit.go(if code == 6 { 0 } else { all.len() }, has_shift); }
+            }
+            8 | 9 => {
+                let is_back = code == 8;
+                if has_command {
+                    let to = self.edge_of_line(!is_back);
+                    let leans = !is_back && self.edit.leans;
+                    self.edit.go(to, has_shift);
+                    self.edit.leans = leans;
+                } else {
+                    self.edit.go(if self.edit.has_selection() && !has_shift { if is_back { self.edit.from() } else { self.edit.to() } } else { self.step(all, if is_back { -1 } else { 1 }, is_word) }, has_shift);
+                }
+            }
+            10 | 11 => { let to = self.edge_of_line(code == 11); let leans = code == 11 && self.edit.leans; self.edit.go(to, has_shift); self.edit.leans = leans; }
+            12 | 13 => {
+                if !is_area { return false; }
+                let (x, y, w, h) = self.content(n);
+                let page = max(h / max(self.frame.fonts[self.frame.font_of[n]].line_height(), 1) - 1, 1);
+                self.go_lines(if code == 12 { -page } else { page }, has_shift);
+            }
             0 => {
-                if !has_command || mods % 8 != 0 { return false; }
-                if text == "a" {
+                if has_control && !has_command && !is_word { return self.edits_as_emacs(text, all, has_shift); }
+                if !has_command || has_control || is_word { return false; }
+                if text == "a" && !has_shift {
                     self.select_all();
-                } else if text == "c" || text == "x" {
-                    if has_selection { krait_win_copy(all.slice(first, last)); if text == "x" { self.replace(str_from("")); } }
-                } else if text == "v" {
+                } else if (text == "c" || text == "x") && !has_shift {
+                    if self.edit.has_selection() { krait_win_copy(all.slice(self.edit.from(), self.edit.to())); if text == "x" { self.replace(str_from("")); } }
+                } else if text == "v" && !has_shift {
                     self.replace(krait_win_paste());
+                } else if text == "z" && !has_shift {
+                    if self.edit.can_undo(all) { let new = self.edit.undo(all); self.write(new); }
+                } else if text == "z" || text == "Z" {
+                    if self.edit.can_redo(all) { let new = self.edit.redo(all); self.write(new); }
                 } else {
                     return false;
                 }
             }
             _ => { return false; }
         }
+        self.move_caret();
         true
+    }
+
+    /// The keys that work in every text on a Mac, with Control.
+    fn edits_as_emacs(&mut self, text: String, all: String, has_shift: bool) -> bool {
+        let code = match text.to_lower() { "a" => 10, "e" => 11, "b" => 8, "f" => 9, "p" => 6, "n" => 7, "h" => 4, "d" => 5, _ => 0 };
+        if code > 0 { return self.edits(code, if has_shift { 1 } else { 0 }, str_from("")); }
+        if text != "k" { return false; }
+        // To the end of the paragraph, or that end itself.
+        let end = if self.is_area() { let i = self.frame.paper_of(self.frame.focused); self.frame.papers[i].end(self.frame.papers[i].at(self.edit.caret)) } else { all.len() };
+        self.edit.go(self.edit.caret, false);
+        self.edit.anchor = if end == self.edit.caret { min(end + 1, all.len()) } else { end };
+        if self.edit.has_selection() { self.replace(str_from("")); }
+        true
+    }
+
+    /// The end of the sign or word before or after the caret.
+    fn step(&self, all: str, by: i64, is_word: bool) -> i64 {
+        let at = self.edit.caret;
+        if !self.is_area() { return krait_win_step(all, at, by, is_word); }
+        let i = self.frame.paper_of(self.frame.focused);
+        let p = self.frame.papers[i].at(at);
+        let start = self.frame.papers[i].starts[p];
+        let end = self.frame.papers[i].end(p);
+        if by < 0 && at == start { return max(at - 1, 0); }
+        if by > 0 && at == end { return min(at + 1, all.len()); }
+        start + krait_win_step(all.slice(start, end), at - start, by, is_word)
+    }
+
+    /// Where the caret is in a `textarea`: how far from the left, and in which line.
+    fn place(&self) -> (i64, i64) {
+        let n = self.frame.focused;
+        let i = self.frame.paper_of(n);
+        self.set_font(n);
+        let at = min(self.edit.caret + self.edit.marked.len(), self.frame.papers[i].text.len());
+        let p = self.frame.papers[i].at(at);
+        let start = self.frame.papers[i].starts[p];
+        let x = krait_win_place_in(self.frame.papers[i].text.slice(start, self.frame.papers[i].end(p)), at - start, self.frame.papers[i].room, self.edit.leans);
+        (x, self.frame.papers[i].rows[p] + krait_win_place_line())
+    }
+
+    /// The byte at `x` in a line of a `textarea`. `leans` is right for it then.
+    fn byte_in(&mut self, row: i64, x: i64) -> i64 {
+        let n = self.frame.focused;
+        let i = self.frame.paper_of(n);
+        self.set_font(n);
+        let p = self.frame.papers[i].of_row(row);
+        let start = self.frame.papers[i].starts[p];
+        let at = krait_win_byte_in(self.frame.papers[i].text.slice(start, self.frame.papers[i].end(p)), row - self.frame.papers[i].rows[p], x, self.frame.papers[i].room);
+        self.edit.leans = krait_win_leans();
+        start + at
+    }
+
+    fn go_lines(&mut self, by: i64, has_shift: bool) {
+        let i = self.frame.paper_of(self.frame.focused);
+        let (x, row) = self.place();
+        let goal = if self.edit.goal < 0 { x } else { self.edit.goal };
+        let last = self.frame.papers[i].lines() - 1;
+        let to = row + by;
+        if to < 0 && row == 0 || to > last && row == last {
+            self.edit.go(if by < 0 { 0 } else { self.length() }, has_shift);
+        } else {
+            let at = self.byte_in(in_between(to, 0, last), goal);
+            let leans = self.edit.leans;
+            self.edit.go(at, has_shift);
+            self.edit.leans = leans;
+        }
+        self.edit.goal = goal;
+    }
+
+    fn edge_of_line(&mut self, is_end: bool) -> i64 {
+        if !self.is_area() { return if is_end { self.length() } else { 0 }; }
+        let (x, row) = self.place();
+        self.byte_in(row, if is_end { 1000000000 } else { -1 })
     }
 
     fn length(&self) -> i64 { if self.is_typing() { self.frame.text[self.frame.focused].len() } else { 0 } }
 
-    fn go(&mut self, to: i64, keeps_anchor: bool) {
-        self.edit.caret = to;
-        if !keeps_anchor { self.edit.anchor = to; }
-    }
-
-    fn byte_under(&self) -> i64 {
+    fn byte_under(&mut self) -> i64 {
         let n = self.frame.focused;
         self.set_font(n);
         let (left, top, w, h) = self.content(n);
+        if self.is_area() {
+            let i = self.frame.paper_of(n);
+            let row = in_between((self.y - top + self.frame.top[n]) / max(self.frame.fonts[self.frame.font_of[n]].line_height(), 1), 0, self.frame.papers[i].lines() - 1);
+            return self.byte_in(row, self.x - left);
+        }
         krait_win_byte_at(self.frame.text[n], self.x - left + self.edit.shift)
     }
 
@@ -533,7 +789,7 @@ impl<S, M> App<S, M> {
 
     fn set_font(&self, n: i64) {
         let white_space = self.frame.fonts[self.frame.font_of[n]].white_space;
-        use_font(&self.frame.fonts[self.frame.font_of[n]], if self.frame.kind[n] == std::ui::INPUT { std::ui::layout::KEEP_SPACES } else { white_space });
+        use_font(&self.frame.fonts[self.frame.font_of[n]], if std::ui::is_typed_in(self.frame.kind[n]) { std::ui::layout::KEEP_SPACES } else { white_space });
     }
 
     // Drawing.
@@ -541,6 +797,8 @@ impl<S, M> App<S, M> {
     fn draw(&mut self) {
         self.is_dirty = false;
         if self.is_typing() { self.keep_caret_in_sight(); }
+        self.has_moved = false;
+        krait_win_can(self.can());
         // Letters that found no place get one the second time.
         for i in 0..2 {
             krait_win_begin();
@@ -551,10 +809,26 @@ impl<S, M> App<S, M> {
         if krait_win_is_read() { self.hand_out(); }
     }
 
+    /// What the menu can offer: 1 undo, 2 redo, 4 copy and cut, 8 paste and select all.
+    fn can(&self) -> i64 {
+        if !self.is_typing() { return 0; }
+        let n = self.frame.focused;
+        8 + (if self.edit.can_undo(self.frame.text[n]) { 1 } else { 0 }) + (if self.edit.can_redo(self.frame.text[n]) { 2 } else { 0 }) + (if self.edit.has_selection() { 4 } else { 0 })
+    }
+
     fn keep_caret_in_sight(&mut self) {
         let n = self.frame.focused;
         self.set_font(n);
         let (x, y, w, h) = self.content(n);
+        if self.is_area() {
+            let at = min(self.edit.caret, self.length());
+            self.frame.write_area(n, if self.edit.marked == "" { self.frame.text[n].clone() } else { std::ui::edit::joined(self.frame.text[n].slice(0, at), self.edit.marked, self.frame.text[n].slice(at, self.length())) });
+            let high = self.frame.fonts[self.frame.font_of[n]].line_height();
+            let (left, row) = self.place();
+            if self.has_moved { self.frame.scroll_to(n, self.frame.top[n] + into_sight(row * high, (row + 1) * high, self.frame.top[n], self.frame.top[n] + h)); }
+            krait_win_caret_is(x + left, y + row * high - self.frame.top[n], PIXEL, high);
+            return;
+        }
         let at = krait_win_caret_at(self.frame.text[n], self.edit.caret);
         let end = krait_win_caret_at(self.frame.text[n], self.frame.text[n].len());
         self.edit.shift = max(min(min(self.edit.shift, at), end - w + PIXEL), max(at - w + PIXEL, 0));
@@ -583,6 +857,8 @@ impl<S, M> App<S, M> {
             if is_seen { self.paint_text(n, x, y, w, self.frame.looks[l].has_ellipsis); }
         } else if kind == std::ui::INPUT {
             if is_seen { self.paint_input(n); }
+        } else if kind == std::ui::AREA {
+            if is_seen { self.paint_area(n, above, below); self.paint_bars(n, x, y, w, h); }
         } else if kind == std::ui::CHECKBOX {
             if is_seen && self.frame.is_checked[n] {
                 krait_win_font(h * 3 / 4, 800, 0, 0, 0, 1);
@@ -605,12 +881,12 @@ impl<S, M> App<S, M> {
                 while c >= 0 {
                     let is_apart = self.frame.boxes.styles[self.frame.boxes.style[c]].is_absolute;
                     if is_apart { has_apart = true; }
-                    if is_apart == (pass == 1) { self.paint(c - 1, x, y - self.frame.top[n], from, to, opacity); }
+                    if is_apart == (pass == 1) { self.paint(c - 1, x - self.frame.left[n], y - self.frame.top[n], from, to, opacity); }
                     c = self.frame.boxes.next[c];
                 }
             }
             krait_win_fade(opacity);
-            if self.scrolls(n) { self.paint_bar(n, x, y, w, h); }
+            if self.frame.can_scroll(n) { self.paint_bars(n, x, y, w, h); }
             if clips { krait_win_unclip(); }
         }
         if is_seen { paint_outline(&self.frame.looks[l], x, y, w, h); }
@@ -641,11 +917,11 @@ impl<S, M> App<S, M> {
         if has_focus && self.edit.caret != self.edit.anchor && !has_mark {
             let a = krait_win_caret_at(text, min(self.edit.caret, self.edit.anchor));
             let b = krait_win_caret_at(text, max(self.edit.caret, self.edit.anchor));
-            krait_win_fill(start + a, y, b - a, high, 0x3b82f666, 0.0);
+            krait_win_fill(start + a, y, b - a, high, self.selection(), 0.0);
         }
         if has_mark {
             let at = min(self.edit.caret, text.len());
-            let shown = joined(text.slice(0, at), self.edit.marked, text.slice(at, text.len()));
+            let shown = std::ui::edit::joined(text.slice(0, at), self.edit.marked, text.slice(at, text.len()));
             krait_win_text(shown, start, y, wide, high, color, 1, 0, 1, false);
             let a = krait_win_caret_at(shown, at);
             let b = krait_win_caret_at(shown, at + self.edit.marked.len());
@@ -653,26 +929,73 @@ impl<S, M> App<S, M> {
             paint_caret(start + b, y, high, color);
         } else {
             krait_win_text(text, start, y, wide, high, color, 1, 0, 1, false);
-            if has_focus && self.edit.caret == self.edit.anchor { paint_caret(start + krait_win_caret_at(text, self.edit.caret), y, high, color); }
+            if has_focus && self.shows_caret() { paint_caret(start + krait_win_caret_at(text, self.edit.caret), y, high, color); }
+        }
+        krait_win_unclip();
+    }
+
+    fn selection(&self) -> i64 { if self.is_active { 0x3b82f666 } else { 0x94a3b84d } }
+
+    fn shows_caret(&self) -> bool { self.is_lit && self.is_active && !self.edit.has_selection() }
+
+    /// The lines of a `textarea` between `above` and `below`.
+    fn paint_area(&self, n: i64, above: i64, below: i64) {
+        let i = self.frame.paper_of(n);
+        let f = self.frame.font_of[n];
+        let color = self.frame.fonts[f].color;
+        let high = self.frame.fonts[f].line_height();
+        let (x, y0, w, h) = self.content(n);
+        let has_focus = self.frame.focused == n;
+        let has_mark = has_focus && self.edit.marked != "";
+        krait_win_radius(0, 0, 0, 0);
+        krait_win_clip(x - PIXEL, y0, w + 2 * PIXEL, h);
+        self.set_font(n);
+        let start = y0 - self.frame.top[n];
+        if self.frame.papers[i].text == "" { krait_win_text(self.frame.placeholder[n], x, y0, w, high, color / 256 * 256 + color % 256 / 2, 1, 0, 0, false); }
+        let end = min(below, y0 + h);
+        for p in self.frame.papers[i].of_row(max(max(above, y0) - start, 0) / max(high, 1))..self.frame.papers[i].count() {
+            let y = start + self.frame.papers[i].rows[p] * high;
+            if y >= end { break; }
+            let from = self.frame.papers[i].starts[p];
+            let to = self.frame.papers[i].end(p);
+            let text = self.frame.papers[i].text.slice(from, to);
+            if has_mark {
+                let a = self.edit.caret;
+                let b = a + self.edit.marked.len();
+                if a <= to && b > from { krait_win_select(text, max(a - from, 0), min(b, to) - from, false, true, x, y, w, high, color); }
+            } else if has_focus && self.edit.from() <= to && self.edit.to() > from {
+                krait_win_select(text, max(self.edit.from() - from, 0), min(self.edit.to(), to) - from, self.edit.to() > to, false, x, y, w, high, self.selection());
+            }
+            krait_win_text(text, x, y, w, high, color, 1, 0, 0, false);
+        }
+        if has_focus && (has_mark || self.shows_caret()) {
+            let (left, row) = self.place();
+            paint_caret(x + min(left, w), start + row * high, high, color);
         }
         krait_win_unclip();
     }
 
     /// How far it is scrolled, if there is more than can be seen.
-    fn paint_bar(&self, n: i64, x: i64, y: i64, w: i64, h: i64) {
-        let most = self.frame.most_top(n);
-        if most <= 0 || h < 24 * PIXEL { return; }
-        let room = h - 4 * PIXEL;
-        let size = max(room * h / (h + most), 24 * PIXEL);
-        krait_win_radius(3 * PIXEL, 3 * PIXEL, 3 * PIXEL, 3 * PIXEL);
-        krait_win_fill(x + w - 9 * PIXEL, y + 2 * PIXEL + (room - size) * self.frame.top[n] / most, 6 * PIXEL, size, 0x94a3b899, 0.0);
+    fn paint_bars(&self, n: i64, x: i64, y: i64, w: i64, h: i64) {
+        for axis in 0..2 {
+            let mut t = self.thumb(n, axis, [x, y, x + w, y + h]);
+            if t[2] == 0 { continue; }
+            let is_used = self.bar_under == n * 2 + axis || self.bar.node == n && self.bar.axis == axis;
+            if !is_used { t[1 - axis] += 2 * PIXEL; t[3 - axis] -= 2 * PIXEL; }
+            let round = t[3 - axis] / 2;
+            krait_win_radius(round, round, round, round);
+            krait_win_fill(t[0], t[1], t[2], t[3], if is_used { 0x64748bcc } else { 0x94a3b899 }, 0.0);
+        }
     }
 }
 
+fn in_between(x: i64, least: i64, most: i64) -> i64 { max(min(x, most), least) }
+
+/// How far to scroll until what is from `a` to `b` is between `from` and `to`, or its start.
+fn into_sight(a: i64, b: i64, from: i64, to: i64) -> i64 { if a < from { a - from } else if b > to { min(b - to, a - from) } else { 0 } }
+
 /// An input has one line.
 fn one_line(text: String) -> String { text.replace("\r", "").replace("\n", " ") }
-
-fn joined(a: str, b: str, c: str) -> String { format("{}{}{}", [str_from(a), str_from(b), str_from(c)]) }
 
 fn use_font(f: &Font, white_space: i64) { krait_win_font(f.size, f.weight, if f.is_italic { 1 } else { 0 }, f.family, f.letter_spacing(), white_space); }
 
@@ -723,8 +1046,6 @@ fn clip_box(l: &Look, z: &Style, x: i64, y: i64, w: i64, h: i64) -> (i64, i64) {
 fn set_corners(l: &Look, w: i64, a: i64, b: i64, c: i64, d: i64) {
     krait_win_radius(max(corner(&l.radius[0], w) - a, 0), max(corner(&l.radius[1], w) - b, 0), max(corner(&l.radius[2], w) - c, 0), max(corner(&l.radius[3], w) - d, 0));
 }
-
-fn is_control(kind: i64) -> bool { kind == std::ui::BUTTON || kind == std::ui::INPUT || kind == std::ui::CHECKBOX }
 
 fn corner(s: &Size, w: i64) -> i64 { max(std::ui::layout::given(s, w), 0) }
 

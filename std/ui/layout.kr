@@ -78,7 +78,10 @@ struct Style {
     /// Whether what is too large for it can be scrolled or is cut off, so that it may be
     /// smaller than what is in it.
     clips: bool,
-    /// Whether what is in this column never gets smaller for want of room, since one can scroll.
+    /// What happens to that, for each direction: 0 it can be seen, 1 it is cut off, 2 one can
+    /// scroll to it. `clips` says whether one of them is not 0, and then none is.
+    over: [i64; 2],
+    /// Whether what is in this row or column never gets smaller for want of room, since one can scroll.
     is_endless: bool,
     wraps: bool,
     /// In 1/1000.
@@ -175,7 +178,7 @@ impl Style {
 
 fn style() -> Style {
     Style {
-        flow: COLUMN, is_absolute: false, is_relative: false, clips: false, is_endless: false, wraps: false,
+        flow: COLUMN, is_absolute: false, is_relative: false, clips: false, over: [0; 2], is_endless: false, wraps: false,
         grow: 0, shrink: 1000, basis: auto(), order: 0,
         size: [auto(), auto()], least: [auto(), auto()], most: [auto(), auto()], ratio: [0; 2],
         before: [length(0), length(0)], after: [length(0), length(0)],
@@ -328,6 +331,22 @@ impl Boxes {
         self.row_height.push(0);
         self.row.push(0);
         self.first.len() - 1
+    }
+
+    /// How far what is in `n` goes to the right or down, from its corner and with its padding, for
+    /// who scrolls it. What something in there cuts off does not count.
+    fn reach(&self, n: i64, a: i64) -> i64 {
+        let mut far = 0;
+        let mut k = self.first[n];
+        while k >= 0 {
+            let z = self.style[k];
+            let at = (if a == 0 { self.x[k] } else { self.y[k] }) + (if a == 0 { self.w[k] } else { self.h[k] });
+            let mut end = at + (if self.styles[z].is_absolute { 0 } else { given(&self.styles[z].margin_after[a], 0) + given(&self.styles[self.style[n]].after[a], 0) });
+            if !self.styles[z].clips && self.first[k] >= 0 { end = max(end, (if a == 0 { self.x[k] } else { self.y[k] }) + self.reach(k, a)); }
+            if !self.is_gone[k] { far = max(far, end); }
+            k = self.next[k];
+        }
+        far
     }
 
     /// Something about `n` or what is in it is different.
@@ -773,13 +792,13 @@ impl Boxes {
         }
         let end_line = self.line_count;
         let mut content = 0;
-        if !is_row {
+        if !is_row || self.styles[s].is_endless {
             for l in first_line..end_line {
                 let mut used = 0;
                 for i in self.lines[l].start..self.lines[l].end { used += self.hypothetical(i) + self.items[i].outside; }
                 content = max(content, used + gap * max(self.lines[l].end - self.lines[l].start - 1, 0));
             }
-            if room < 0 { room = max(self.clamped(n, 1, content + edge_h, whole_h, whole_w) - edge_h, 0); }
+            if !is_row && room < 0 { room = max(self.clamped(n, 1, content + edge_h, whole_h, whole_w) - edge_h, 0); }
             if self.styles[s].is_endless { room = max(room, content); }
         }
         for l in first_line..end_line { self.stretch_line(self.lines[l].start, self.lines[l].end, room - gap * max(self.lines[l].end - self.lines[l].start - 1, 0), is_row, room_w, part_h, room_h); }

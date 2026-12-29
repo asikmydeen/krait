@@ -1,0 +1,37 @@
+// A `textarea`, undo, the Edit menu and the bars at the side in a window, with the events of
+// `edit.txt`. Prints what the program is told.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { note: String, name: String }
+enum Msg { Note(String), Name(String), Send, Click(i64) }
+
+fn update(m: &mut Model, msg: Msg) {
+    match msg {
+        Msg::Note(t) => { println("note", std::json::quote(t)); m.note = t; }
+        Msg::Name(t) => { println("name", std::json::quote(t)); m.name = t; }
+        Msg::Send => println("send"),
+        Msg::Click(i) => println("click", i),
+    }
+}
+
+fn view(m: &Model) -> Ui<Msg> {
+    ui {
+        column(padding = 20, gap = 10, height = "100%") {
+            textarea(label = "Note", value = m.note, placeholder = "Write something", rows = 5, on_input = Msg::Note, on_submit = Msg::Send, width = 300)
+            input(label = "Name", value = m.name, on_input = Msg::Name, width = 300)
+            scroll(label = "below", height = 100, width = 300, border = "1px solid #cbd5e1") {
+                for i in 0..50 { button(on_click = Msg::Click(i), flex_shrink = 0.0, height = 25) { text(int_to_str(i)) } }
+            }
+            scroll(label = "aside", horizontal = true, height = 60, width = 300, border = "1px solid #cbd5e1") {
+                for i in 100..150 { button(on_click = Msg::Click(i), width = 60) { text(int_to_str(i)) } }
+            }
+        }
+    }
+}
+
+fn main() {
+    std::ui::run("Editing", Model { note: str_from(""), name: str_from("") }, update, view);
+    println("closed");
+}

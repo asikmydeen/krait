@@ -38,7 +38,7 @@ mod p {
     pub const ALIGN_CONTENT: i64 = 37; pub const JUSTIFY_CONTENT: i64 = 38; pub const JUSTIFY_ITEMS: i64 = 39;
     pub const JUSTIFY_SELF: i64 = 40; pub const COLUMNS: i64 = 41; pub const ROWS: i64 = 44;
     pub const MORE_COLUMNS: i64 = 47; pub const MORE_ROWS: i64 = 50; pub const CELL: i64 = 53;
-    pub const WAY: i64 = 55; pub const CLAMP: i64 = 56;
+    pub const WAY: i64 = 55; pub const CLAMP: i64 = 56; pub const CLIPS_BELOW: i64 = 57;
     pub const FONT_SIZE: i64 = 60; pub const LINE_HEIGHT: i64 = 61; pub const SPACING: i64 = 62;
     pub const WHITE_SPACE: i64 = 63; pub const COLOR: i64 = 64; pub const WEIGHT: i64 = 65; pub const ITALIC: i64 = 66;
     pub const TEXT_ALIGN: i64 = 67; pub const LINES: i64 = 68; pub const FAMILY: i64 = 69; pub const ELLIPSIS: i64 = 70;
@@ -899,7 +899,9 @@ impl<'s> Row<'s> {
             "grid-row-start" => self.cell(1, t, Some(true))?,
             "grid-row-end" => self.cell(1, t, Some(false))?,
             "position" => self.number(p::ABSOLUTE, match word.as_str() { "absolute" => 1, "relative" => 2, "static" => 0, _ => return not("`relative` and `absolute`") }),
-            "overflow" | "overflow-x" | "overflow-y" => self.number(p::CLIPS, match word.as_str() { "visible" => 0, "hidden" | "clip" => 1, "auto" | "scroll" => 2, _ => return not("`visible`, `hidden`, `auto` and `scroll`") }),
+            "overflow" => self.both([p::CLIPS, p::CLIPS_BELOW], t, Self::set_overflow)?,
+            "overflow-x" => self.set_overflow(p::CLIPS, t)?,
+            "overflow-y" => self.set_overflow(p::CLIPS_BELOW, t)?,
             "box-sizing" => if word != "border-box" { return not("`border-box`") },
             "visibility" => self.number(p::INVISIBLE, match word.as_str() { "visible" => 0, "hidden" => 1, _ => return not("`visible` and `hidden`") }),
             "color" => self.set_color(p::COLOR, t)?,
@@ -1009,6 +1011,18 @@ impl<'s> Row<'s> {
             "-webkit-box-orient" | "-webkit-font-smoothing" | "-moz-osx-font-smoothing" | "--tw" | "user-select" | "-webkit-user-select" => {}
             _ => return Err("this property is not supported".to_string()),
         }
+        Ok(())
+    }
+
+    fn set_overflow(&mut self, id: i64, t: &[Token]) -> Value<()> {
+        let how = match t {
+            [Token::Ident(w)] => match w.as_str() { "visible" => 0, "hidden" | "clip" => 1, "auto" | "scroll" => 2, _ => 3 },
+            _ => 3,
+        };
+        if how == 3 {
+            return Err(format!("`{}` is not supported; there is `visible`, `hidden`, `auto` and `scroll`", text_of(t)));
+        }
+        self.number(id, how);
         Ok(())
     }
 

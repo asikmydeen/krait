@@ -4,10 +4,12 @@
 use std::map::Map;
 use std::result::Maybe;
 use std::task::{Channel, Shared, Task};
+use std::ui::edit::Paper;
 use std::ui::layout::Boxes;
 use std::ui::style::{Font, Look, Table};
 use std::vec::Vec;
 
+mod edit;
 mod layout;
 mod reader;
 mod style;
@@ -47,6 +49,8 @@ const STACK: i64 = 9;
 const SCROLL: i64 = 10;
 /// `list`: of its rows only those that can be seen exist.
 const ROLL: i64 = 11;
+/// `textarea`.
+const AREA: i64 = 14;
 
 /// Rows of a `list` come and go this many at a time, so that not each step of scrolling needs
 /// a run of the view.
@@ -167,6 +171,8 @@ struct Frame<M> {
     row_to: Vec<i64>,
     /// How far what is in a `scroll` or a `list` is moved up, in 1/64 of a pixel.
     top: Vec<i64>,
+    /// And how far to the left.
+    left: Vec<i64>,
     // Numbers of looks in the table: of `class`, of `style`, and of constant properties.
     class: Vec<i64>,
     style: Vec<i64>,
@@ -240,6 +246,14 @@ struct Frame<M> {
     rolls: Vec<i64>,
     /// Those that are scrolled, and those that were.
     scrolled: Vec<i64>,
+    /// The elements that one can scroll, and how far in each direction.
+    scrollers: Vec<i64>,
+    reaches: Vec<[i64; 2]>,
+    /// When these were last found out: `visits` of `boxes`.
+    reached: i64,
+    /// Each `textarea` that is there, and its lines.
+    areas: Vec<i64>,
+    papers: Vec<Paper>,
     /// How many more rows a `list` has on each side, for who goes from one element to the next
     /// without looking.
     rows_more: i64,
@@ -264,7 +278,7 @@ fn frame<M>() -> Frame<M> {
     holder.push(-1);
     Frame<M> {
         kind: Vec::new(), first: Vec::new(), last: Vec::new(), next: Vec::new(), parent: Vec::new(), block_of: Vec::new(), hole_slot: Vec::new(),
-        text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(), columns: Vec::new(), row_height: Vec::new(), total: Vec::new(), row_from: Vec::new(), row_to: Vec::new(), top: Vec::new(), class: Vec::new(), style: Vec::new(), look: Vec::new(), own: Vec::new(), states: Vec::new(),
+        text: Vec::new(), label: Vec::new(), placeholder: Vec::new(), gap: Vec::new(), padding: Vec::new(), columns: Vec::new(), row_height: Vec::new(), total: Vec::new(), row_from: Vec::new(), row_to: Vec::new(), top: Vec::new(), left: Vec::new(), class: Vec::new(), style: Vec::new(), look: Vec::new(), own: Vec::new(), states: Vec::new(),
         is_checked: Vec::new(), is_disabled: Vec::new(), is_hidden: Vec::new(),
         site: Vec::new(), base: Vec::new(), count: Vec::new(), slots: Vec::new(), home: Vec::new(), born: Vec::new(), births: 1, tail: Vec::new(),
         spare: Vec::new(),
@@ -272,7 +286,7 @@ fn frame<M>() -> Frame<M> {
         changed: Vec::new(), made: -1, was_made: false,
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
-        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), scrolled: Vec::new(), rows_more: 0, wants_rows: false,
+        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), rows_more: 0, wants_rows: false,
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No,
     }
 }
@@ -336,6 +350,7 @@ impl<M> Frame<M> {
             self.row_from.push(0);
             self.row_to.push(0);
             self.top.push(0);
+            self.left.push(0);
             self.class.push(0);
             self.style.push(0);
             self.look.push(0);
@@ -366,6 +381,7 @@ impl<M> Frame<M> {
         self.kind[n] = kind;
         self.parent[n] = parent;
         if kind == ROLL { self.rolls.push(n); }
+        if kind == AREA { self.columns[n] = 3; self.areas.push(n); self.papers.push(std::ui::edit::paper()); }
         self.changed.push(n);
         self.relinked.push(n);
         let before = if parent < 0 { self.tail[self.made] } else { self.last[parent] };
@@ -412,6 +428,13 @@ impl<M> Frame<M> {
                 self.states[n] = 0;
             }
             self.top[n] = 0;
+            self.left[n] = 0;
+            if self.can_scroll(n) { self.forget_scroller(self.scrollers.index_of(n)); }
+            if self.kind[n] == AREA {
+                let i = self.areas.index_of(n);
+                self.areas.remove(i);
+                self.papers.remove(i);
+            }
             if self.kind[n] == ROLL {
                 self.rolls.remove(self.rolls.index_of(n));
                 self.total[n] = 0;
@@ -479,7 +502,7 @@ impl<M> Frame<M> {
             let mut above = 0;
             let mut below = self.height * std::ui::layout::PIXEL;
             while at >= 0 {
-                if self.kind[at] == SCROLL || self.kind[at] == ROLL {
+                if self.can_scroll(at) {
                     let o = self.edges(at);
                     above = max(above, o[1]);
                     below = min(below, o[3]);
@@ -504,15 +527,75 @@ impl<M> Frame<M> {
     fn scroll_to(&mut self, n: i64, top: i64) {
         let to = in_between(top, 0, self.most_top(n));
         if to == self.top[n] { return; }
-        if self.top[n] == 0 { self.scrolled.push(n); }
+        if self.top[n] == 0 && self.left[n] == 0 { self.scrolled.push(n); }
         self.top[n] = to;
         self.look_for_rows();
     }
 
+    /// The same to the side.
+    fn scroll_aside(&mut self, n: i64, left: i64) {
+        let to = in_between(left, 0, self.most_left(n));
+        if to == self.left[n] { return; }
+        if self.top[n] == 0 && self.left[n] == 0 { self.scrolled.push(n); }
+        self.left[n] = to;
+        self.look_for_rows();
+    }
+
+    /// Whether what does not fit in `n` can be scrolled to.
+    fn can_scroll(&self, n: i64) -> bool {
+        if !self.has_boxes || n + 1 >= self.boxes.style.len() { return false; }
+        let s = self.boxes.style[n + 1];
+        self.boxes.styles[s].over[0] == 2 || self.boxes.styles[s].over[1] == 2
+    }
+
     /// How far it can be scrolled.
-    fn most_top(&self, n: i64) -> i64 {
-        if !self.has_boxes || n + 1 >= self.boxes.first.len() { return 0; }
-        max(self.boxes.placed[n + 1].content - self.boxes.h[n + 1], 0)
+    fn most_top(&self, n: i64) -> i64 { let i = self.scrollers.index_of(n); if i < 0 { 0 } else { self.reaches[i][1] } }
+
+    fn most_left(&self, n: i64) -> i64 { let i = self.scrollers.index_of(n); if i < 0 { 0 } else { self.reaches[i][0] } }
+
+    fn forget_scroller(&mut self, i: i64) {
+        if i < 0 { return; }
+        self.scrollers.remove(i);
+        self.reaches.remove(i);
+    }
+
+    /// The lines of the `textarea` `n`.
+    fn paper_of(&self, n: i64) -> i64 { self.areas.index_of(n) }
+
+    /// Finds out how far everything can be scrolled, after it was laid out.
+    fn find_reaches(&mut self) {
+        for i in 0..self.areas.len() {
+            let n = self.areas[i];
+            let text = self.text[n].clone();
+            self.write_area(n, text);
+        }
+        if self.reached == self.boxes.visits { return; }
+        self.reached = self.boxes.visits;
+        for i in 0..self.scrollers.len() {
+            let n = self.scrollers[i];
+            let b = n + 1;
+            let s = self.boxes.style[b];
+            if self.kind[n] == AREA { continue; }
+            self.reaches[i] = [0; 2];
+            if self.boxes.styles[s].over[0] == 2 { self.reaches[i][0] = max(self.boxes.reach(b, 0) - self.boxes.w[b] + self.boxes.styles[s].border_after[0], 0); }
+            if self.boxes.styles[s].over[1] == 2 {
+                self.reaches[i][1] = max((if self.kind[n] == SCROLL || self.kind[n] == ROLL { self.boxes.placed[b].content } else { self.boxes.reach(b, 1) + self.boxes.styles[s].border_after[1] }) - self.boxes.h[b], 0);
+            }
+        }
+    }
+
+    /// Breaks what the `textarea` `n` shows into lines. That is another text than its own while an
+    /// input method is at work.
+    fn write_area(&mut self, n: i64, text: String) {
+        let b = n + 1;
+        let i = self.areas.index_of(n);
+        let s = self.boxes.style[b];
+        if i < 0 || self.boxes.is_gone[b] { return; }
+        let around = self.boxes.parent[b];
+        let whole = if around < 0 { 0 } else { max(self.boxes.w[around] - self.boxes.edges(around, 0, 0), 0) };
+        self.papers[i].update(text, &self.boxes.styles[s], s, self.boxes.is_measured, max(self.boxes.w[b] - self.boxes.edges(b, 0, whole), 0));
+        let k = self.scrollers.index_of(n);
+        if k >= 0 { self.reaches[k] = [0, max(self.papers[i].lines() * self.boxes.styles[s].line_height + self.boxes.edges(b, 1, whole) - self.boxes.h[b], 0)]; }
     }
 
     fn look_for_rows(&mut self) {
@@ -666,6 +749,12 @@ impl<M> Frame<M> {
         self.changed.push(n);
     }
 
+    /// How many lines a `textarea` is high.
+    fn set_rows(&mut self, n: i64, count: i64) { self.set_columns(n, max(count, 1)); }
+
+    /// Whether what is in a `scroll` is next to each other, and one scrolls to the side.
+    fn set_horizontal(&mut self, n: i64, on: bool) { self.set_columns(n, if on { 2 } else { 1 }); }
+
     fn set_columns(&mut self, n: i64, count: i64) {
         if self.columns[n] != count { self.columns[n] = count; self.changed.push(n); }
     }
@@ -745,12 +834,18 @@ impl<M> Frame<M> {
         for i in 0..self.relinked.len() { self.is_linked[self.relinked[i] + 1] = false; }
         self.relinked.clear();
         self.boxes.arrange(0, w * std::ui::layout::PIXEL, h * std::ui::layout::PIXEL);
+        let mut there = 0;
+        while there < self.scrollers.len() {
+            if self.can_scroll(self.scrollers[there]) { there += 1; } else { self.forget_scroller(there); }
+        }
+        self.find_reaches();
         // There may be less to scroll than there was.
         let mut kept = 0;
         for i in 0..self.scrolled.len() {
             let n = self.scrolled[i];
             self.top[n] = min(self.top[n], self.most_top(n));
-            if self.top[n] > 0 { self.scrolled[kept] = n; kept += 1; }
+            self.left[n] = min(self.left[n], self.most_left(n));
+            if self.top[n] > 0 || self.left[n] > 0 { self.scrolled[kept] = n; kept += 1; }
         }
         while self.scrolled.len() > kept { self.scrolled.pop(); }
         self.look_for_rows();
@@ -776,9 +871,9 @@ impl<M> Frame<M> {
     /// All states of `n`, also those that are properties.
     fn states_of(&self, n: i64) -> i64 {
         let mut s = self.states[n] + self.settings;
-        if self.is_disabled[n] { s += std::ui::style::DISABLED; } else if self.kind[n] == BUTTON || self.kind[n] == INPUT || self.kind[n] == CHECKBOX { s += std::ui::style::ENABLED; }
+        if self.is_disabled[n] { s += std::ui::style::DISABLED; } else if is_control(self.kind[n]) { s += std::ui::style::ENABLED; }
         if self.is_checked[n] { s += std::ui::style::CHECKED; }
-        if self.kind[n] == INPUT && self.text[n] == "" && self.placeholder[n] != "" { s += std::ui::style::PLACEHOLDER; }
+        if is_typed_in(self.kind[n]) && self.text[n] == "" && self.placeholder[n] != "" { s += std::ui::style::PLACEHOLDER; }
         s
     }
 
@@ -822,7 +917,7 @@ impl<M> Frame<M> {
         let around = if outer < 0 { 0 } else { max(self.font_of[outer], 0) };
         let mut font = around;
         // The colors of what the system draws go together.
-        let has_base = !has_class && (kind == BUTTON || kind == INPUT || kind == CHECKBOX);
+        let has_base = !has_class && is_control(kind);
         if rows[1] != 0 || rows[4] != 0 || rows[7] != 0 || own != 0 || has_base || outer < 0 && self.settings != 0 {
             let key = (around, rows[1], rows[4], rows[7], own * 4 + (if outer < 0 { 1 } else { 0 }) + (if has_base { 2 } else { 0 }));
             font = self.font_ids.get_or(key, -1);
@@ -859,7 +954,7 @@ impl<M> Frame<M> {
         }
         self.look_of[n] = look;
 
-        let has_font = kind == TEXT || kind == INPUT;
+        let has_font = kind == TEXT || is_typed_in(kind);
         let key = (kind * 2 + (if has_class { 1 } else { 0 }), self.gap[n], self.padding[n], self.columns[n], rows[0], rows[3], rows[6], own, if has_font { font } else { 0 });
         let mut s = self.style_ids.get_or(key, -1);
         if s < 0 {
@@ -881,11 +976,9 @@ impl<M> Frame<M> {
             z.weight = self.fonts[font].weight;
             z.is_italic = self.fonts[font].is_italic;
             z.family = self.fonts[font].family;
-            if kind == INPUT { z.content = [10 * z.font_size, z.line_height]; }
-            if kind == ROLL {
-                z.flow = std::ui::layout::ROWS;
-                z.clips = true;
-            }
+            if is_typed_in(kind) { z.content = [10 * z.font_size, z.line_height * (if kind == AREA { self.columns[n] } else { 1 })]; }
+            if kind == AREA { z.white_space = std::ui::layout::KEEP_SPACES; }
+            if kind == ROLL { z.flow = std::ui::layout::ROWS; }
             z.seal();
             s = self.boxes.styles.len();
             self.boxes.styles.push(z);
@@ -906,6 +999,11 @@ impl<M> Frame<M> {
             self.boxes.from[b] = self.row_from[n];
             self.boxes.row_height[b] = self.row_height[n] * std::ui::layout::PIXEL;
             self.boxes.touch(b);
+        }
+        if self.can_scroll(n) && self.scrollers.index_of(n) < 0 {
+            self.scrollers.push(n);
+            self.reaches.push([0; 2]);
+            self.reached = -1;
         }
         // Texts inherit.
         if has_new_font && self.first[n] >= 0 {
@@ -1013,7 +1111,7 @@ impl<M> Frame<M> {
             x += self.boxes.x[b];
             y += self.boxes.y[b];
             b = self.boxes.parent[b];
-            if b > 0 { y -= self.top[b - 1]; }
+            if b > 0 { x -= self.left[b - 1]; y -= self.top[b - 1]; }
         }
         [x, y, x + self.boxes.w[n + 1], y + self.boxes.h[n + 1]]
     }
@@ -1071,6 +1169,11 @@ impl<M> Frame<M> {
 
 fn in_between(x: i64, least: i64, most: i64) -> i64 { max(min(x, most), least) }
 
+/// Whether it can have the focus.
+fn is_control(kind: i64) -> bool { kind == BUTTON || kind == CHECKBOX || is_typed_in(kind) }
+
+fn is_typed_in(kind: i64) -> bool { kind == INPUT || kind == AREA }
+
 /// How an element is laid out that says nothing itself. With classes it starts bare.
 fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Style {
     let px = |x: i64| -> std::ui::layout::Size { std::ui::layout::length(x * std::ui::layout::PIXEL) };
@@ -1082,7 +1185,8 @@ fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Sty
             s.justify_content = std::ui::layout::CENTER;
             if !has_class { s.before = [px(12), px(4)]; s.after = [px(12), px(4)]; }
         }
-        6 => {
+        6 | 14 => {
+            if kind == AREA { s.over = [1, 2]; s.clips = true; }
             if !has_class {
                 s.before = [px(8), px(4)];
                 s.after = [px(8), px(4)];
@@ -1100,7 +1204,12 @@ fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Sty
             if columns != 1 || !has_class { for i in 0..max(columns, 1) { s.columns.push(std::ui::layout::fraction(px(0), 1000)); } }
         }
         9 => { s.flow = std::ui::layout::STACK; }
-        10 => { s.clips = true; s.is_endless = true; }
+        10 => {
+            s.clips = true;
+            s.is_endless = true;
+            if columns == 2 { s.flow = std::ui::layout::ROW; s.over = [2, 1]; } else { s.over = [1, 2]; }
+        }
+        11 => { s.clips = true; s.over = [1, 2]; }
         _ => {}
     }
     s
@@ -1108,7 +1217,7 @@ fn start_style(kind: i64, columns: i64, has_class: bool) -> std::ui::layout::Sty
 
 /// The states that make a difference for an element without classes.
 fn base_state(kind: i64, states: i64) -> i64 {
-    if kind != BUTTON && kind != INPUT && kind != CHECKBOX { return 0; }
+    if !is_control(kind) { return 0; }
     let has = |bit: i64| -> i64 { if states / bit % 2 == 1 { bit } else { 0 } };
     has(std::ui::style::HOVER) + has(std::ui::style::FOCUS) + has(std::ui::style::ACTIVE) + has(std::ui::style::DISABLED) + has(std::ui::style::CHECKED) + has(std::ui::style::DARK)
 }
@@ -1116,7 +1225,7 @@ fn base_state(kind: i64, states: i64) -> i64 {
 /// How buttons, inputs and checkboxes look without classes.
 fn base_look(kind: i64, states: i64, color: i64) -> Look {
     let mut l = std::ui::style::look(color);
-    if kind != BUTTON && kind != INPUT && kind != CHECKBOX { return l; }
+    if !is_control(kind) { return l; }
     let has = |bit: i64| -> bool { states / bit % 2 == 1 };
     let dark = has(std::ui::style::DARK);
     let corner = std::ui::layout::length(if kind == CHECKBOX { 4 * 64 } else { 6 * 64 });

@@ -210,7 +210,8 @@ fn apply_layout(s: &mut Style, row: &Vec<i64>, w: i64, h: i64, is_there: bool) -
             }
             2 => { there = a == 0; }
             3 => { s.is_absolute = a == 1; s.is_relative = a == 2; }
-            4 => { s.clips = a > 0; }
+            4 => { s.over[0] = a; }
+            57 => { s.over[1] = a; }
             5 => { s.wraps = a == 1; }
             6 => { s.grow = max(a, 0); }
             7 => { s.shrink = max(a, 0); }
@@ -253,6 +254,7 @@ fn apply_layout(s: &mut Style, row: &Vec<i64>, w: i64, h: i64, is_there: bool) -
             if id <= 43 { s.columns = all; } else if id <= 46 { s.rows = all; } else if id <= 49 { s.more_columns = first_track(&all); } else { s.more_rows = first_track(&all); }
         }
     }
+    s.clips = s.over[0] > 0 || s.over[1] > 0;
     there
 }
 

@@ -1,0 +1,240 @@
+//! What a user does with the text of an `input` or a `textarea`, apart from the window: the caret,
+//! what is selected, what can be undone, and the lines of a long text. Places are bytes.
+
+use std::ui::layout::Style;
+use std::vec::Vec;
+
+/// A change of a text: at `at`, `new` stands where `old` was.
+struct Step {
+    at: i64,
+    old: String,
+    new: String,
+    caret: i64,
+    anchor: i64,
+}
+
+/// At most this many changes can be undone, and at most this many bytes are kept for them.
+const MOST_STEPS: i64 = 500;
+const MOST_BYTES: i64 = 4000000;
+
+/// What there is about one element, besides its text.
+struct Editing {
+    /// The number of the element, or -1.
+    id: i64,
+    caret: i64,
+    /// The other end of what is selected.
+    anchor: i64,
+    /// Whether the caret is behind the last sign of its line, where that line was broken for want of
+    /// room. The same place is the start of the next line.
+    leans: bool,
+    /// How far the text of an `input` is moved to the left.
+    shift: i64,
+    /// Where the caret wants to be while it goes up and down, or -1.
+    goal: i64,
+    /// What an input method shows before it is a text.
+    marked: String,
+    /// The text after the last change. When it is another one, the program has changed it, and what
+    /// was there before cannot come back.
+    seen: String,
+    past: Vec<Step>,
+    future: Vec<Step>,
+    bytes: i64,
+    /// Whether what is typed next belongs to the last change.
+    is_open: bool,
+}
+
+fn editing(id: i64, text: str) -> Editing {
+    Editing { id: id, caret: 0, anchor: 0, leans: false, shift: 0, goal: -1, marked: str_from(""), seen: str_from(text), past: Vec::new(), future: Vec::new(), bytes: 0, is_open: false }
+}
+
+fn joined(a: str, b: str, c: str) -> String { format("{}{}{}", [str_from(a), str_from(b), str_from(c)]) }
+
+fn is_blank(s: str) -> bool { s.trim() == "" }
+
+fn ends_blank(s: str) -> bool { s.len() > 0 && str_byte(s, s.len() - 1) <= 32 }
+
+impl Editing {
+    fn from(&self) -> i64 { min(self.caret, self.anchor) }
+
+    fn to(&self) -> i64 { max(self.caret, self.anchor) }
+
+    fn has_selection(&self) -> bool { self.caret != self.anchor }
+
+    fn go(&mut self, to: i64, keeps_anchor: bool) {
+        self.caret = to;
+        self.leans = false;
+        self.goal = -1;
+        self.is_open = false;
+        if !keeps_anchor { self.anchor = to; }
+    }
+
+    /// Keeps what is typed in `text`, which may be shorter than before.
+    fn fit(&mut self, text: str) {
+        self.caret = min(self.caret, text.len());
+        self.anchor = min(self.anchor, text.len());
+        if self.seen != text {
+            self.seen = str_from(text);
+            self.past.clear();
+            self.future.clear();
+            self.bytes = 0;
+            self.is_open = false;
+        }
+    }
+
+    /// `new` takes the place of what is selected in `text`. Returns what the text is then.
+    fn replace(&mut self, text: str, new: str) -> String {
+        self.fit(text);
+        let from = self.from();
+        let to = self.to();
+        self.note(Step { at: from, old: str_from(text.slice(from, to)), new: str_from(new), caret: self.caret, anchor: self.anchor });
+        let all = joined(text.slice(0, from), new, text.slice(to, text.len()));
+        self.go(from + new.len(), false);
+        self.is_open = true;
+        self.seen = all.clone();
+        all
+    }
+
+    /// Letters that are typed one after the other are one change for each word, and so are those
+    /// that are deleted.
+    fn note(&mut self, s: Step) {
+        self.future.clear();
+        self.bytes += s.old.len() + s.new.len();
+        if self.is_open && self.past.len() > 0 {
+            let last = self.past.len() - 1;
+            let end = self.past[last].at + self.past[last].new.len();
+            let starts_word = !is_blank(s.new) && ends_blank(self.past[last].new);
+            if s.old == "" && self.past[last].new != "" && s.at == end && s.new != "\n" && !starts_word {
+                self.past[last].new = joined(self.past[last].new, s.new, "");
+                return;
+            }
+            if s.new == "" && self.past[last].new == "" && s.at + s.old.len() == self.past[last].at {
+                self.past[last].old = joined(s.old, self.past[last].old, "");
+                self.past[last].at = s.at;
+                return;
+            }
+            if s.new == "" && self.past[last].new == "" && s.at == self.past[last].at {
+                self.past[last].old = joined(self.past[last].old, s.old, "");
+                return;
+            }
+        }
+        self.past.push(s);
+        while self.past.len() > 1 && (self.past.len() > MOST_STEPS || self.bytes > MOST_BYTES) {
+            self.bytes -= self.past[0].old.len() + self.past[0].new.len();
+            self.past.remove(0);
+        }
+    }
+
+    fn can_undo(&self, text: str) -> bool { self.past.len() > 0 && self.seen == text }
+
+    fn can_redo(&self, text: str) -> bool { self.future.len() > 0 && self.seen == text }
+
+    /// Takes the last change back. Ask `can_undo` first.
+    fn undo(&mut self, text: str) -> String {
+        let s = self.past.pop();
+        let all = joined(text.slice(0, s.at), s.old, text.slice(s.at + s.new.len(), text.len()));
+        self.go(s.caret, false);
+        self.anchor = s.anchor;
+        self.future.push(s);
+        self.seen = all.clone();
+        all
+    }
+
+    fn redo(&mut self, text: str) -> String {
+        let s = self.future.pop();
+        let all = joined(text.slice(0, s.at), s.new, text.slice(s.at + s.old.len(), text.len()));
+        self.go(s.at + s.new.len(), false);
+        self.past.push(s);
+        self.seen = all.clone();
+        all
+    }
+}
+
+/// The lines of the text in a `textarea`. It is measured paragraph by paragraph, so that after a
+/// letter only one of them is measured again, however long the text is.
+struct Paper {
+    text: String,
+    /// The room for a line, and the style that it was measured with, by its number.
+    room: i64,
+    style: i64,
+    /// The first byte of each paragraph.
+    starts: Vec<i64>,
+    /// How many lines are before each paragraph, and behind the last one.
+    rows: Vec<i64>,
+    /// How many paragraphs were measured, for tests.
+    measured: i64,
+}
+
+fn paper() -> Paper { Paper { text: str_from(""), room: -1, style: -1, starts: Vec::new(), rows: Vec::new(), measured: 0 } }
+
+impl Paper {
+    fn count(&self) -> i64 { self.starts.len() }
+
+    fn lines(&self) -> i64 { self.rows[self.rows.len() - 1] }
+
+    /// Where paragraph `p` ends, without its end of line.
+    fn end(&self, p: i64) -> i64 { if p + 1 < self.starts.len() { self.starts[p + 1] - 1 } else { self.text.len() } }
+
+    /// The paragraph that byte `at` is in.
+    fn at(&self, at: i64) -> i64 { last_up_to(&self.starts, self.starts.len(), at) }
+
+    /// The paragraph that line `row` is in.
+    fn of_row(&self, row: i64) -> i64 { last_up_to(&self.rows, self.starts.len(), row) }
+
+    /// Measures what is new.
+    fn update(&mut self, text: str, s: &Style, style: i64, by_system: bool, room: i64) {
+        let is_same = self.room == room && self.style == style && self.starts.len() > 0;
+        if is_same && self.text == text { return; }
+        let old = self.text.clone();
+        let count = self.starts.len();
+        // Paragraphs before the first byte that is different, and those behind the last one, stay.
+        let mut head = 0;
+        let mut tail = 0;
+        if is_same {
+            let most = min(old.len(), text.len());
+            let mut same = 0;
+            while same < most && str_byte(old, same) == str_byte(text, same) { same += 1; }
+            head = self.at(same);
+            let mut same_end = 0;
+            while same_end < most - same && str_byte(old, old.len() - 1 - same_end) == str_byte(text, text.len() - 1 - same_end) { same_end += 1; }
+            // The end of line before a paragraph has to be there as well.
+            while tail < count - head - 1 && old.len() - self.starts[count - 1 - tail] < same_end { tail += 1; }
+        }
+        let mut starts = self.starts.slice(0, head);
+        let mut rows = self.rows.slice(0, head);
+        let mut row = if head > 0 { self.rows[head] } else { 0 };
+        let mut at = if head > 0 { self.starts[head] } else { 0 };
+        let stop = if tail > 0 { text.len() - (old.len() - self.starts[count - tail]) } else { text.len() + 1 };
+        while at < stop {
+            let mut end = at;
+            while end < text.len() && str_byte(text, end) != 10 { end += 1; }
+            starts.push(at);
+            rows.push(row);
+            let (lines, narrow, wide) = std::ui::layout::measured(text.slice(at, end), s, by_system, room);
+            self.measured += 1;
+            row += max(lines, 1);
+            at = end + 1;
+        }
+        for i in count - tail..count {
+            starts.push(self.starts[i] + text.len() - old.len());
+            rows.push(row);
+            row += self.rows[i + 1] - self.rows[i];
+        }
+        rows.push(row);
+        self.text = str_from(text);
+        self.room = room;
+        self.style = style;
+        self.starts = starts;
+        self.rows = rows;
+    }
+}
+
+/// The last of the first `count` numbers that is not more than `x`. They go up, from 0 on.
+fn last_up_to(all: &Vec<i64>, count: i64, x: i64) -> i64 {
+    let mut low = 0;
+    let mut high = count;
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        if all[mid] <= x { low = mid; } else { high = mid; }
+    }
+    low
+}

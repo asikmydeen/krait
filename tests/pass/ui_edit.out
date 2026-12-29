@@ -1,0 +1,30 @@
+buy green tea 3
+"buy green " 10
+"buy " true
+"buy green " 10
+"buy green x" false
+sell green x
+buy green x 0 3
+false
+false 3
+column gap=10 padding=10
+  textarea label="Note" value="" placeholder="Write\nsomething" rows=4
+  textarea label="Small" value="one line" rows=1 disabled
+  text "0"
+column 0 0 800 204
+  textarea "Note" 10 10 200 106
+  textarea "Small" 10 126 178 34
+  text "0" 10 170 8 24
+54 24 5
+24
+0
+true true
+textarea "Note" value="" placeholder="Write\nsomething"
+textarea "Small" value="one line" disabled
+text "1"
+column
+  scroll label="to the side" gap=10 horizontal paddin
+-245.000000 85.000000 1900 0
+195.000000
+-200.000000 -10.000000
+false

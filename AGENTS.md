@@ -342,7 +342,8 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `foreign.rs`, `check/foreign.rs`, `raw.rs`, `runtime/{foreign,python,js,launch}.c`, `js_help.js` | the cases with `python` and `javascript` in their names in `native`, `native_fail` and `fail`; `tests/fault_test.py $K` with them; `tests/names_test.py $K`; `tests/sanitize_check.sh`; `benchmarks/foreign/` before and after |
 | `std/ui/layout.kr` | `tests/ui/css_compare.py --runs 10000` (3 min, needs Chrome), then with `--runs 400 --save` if places changed on purpose; `tests/ui_fuzz.py`; `benchmarks/ui/layout.kr` before and after |
 | `std/ui/reader.kr` | `tests/pass/ui_spoken.kr`; on a Mac `tests/ui/window/reader.kr` |
-| `runtime/window.{m,c}`, `std/ui/window.kr` | on a Mac the three programs of `tests/ui/window/` as `tests/run.sh` plays them, and look at the picture; `examples/ui/tasks`; `KRAIT_UI_TIMES=1` before and after. A new function is in `window.m`, `window.c` and `window.kr` |
+| `std/ui/edit.kr` | `tests/pass/ui_edit.kr`; on a Mac `tests/ui/window/edit.kr` |
+| `runtime/window.{m,c}`, `std/ui/window.kr` | on a Mac the programs of `tests/ui/window/` as `tests/run.sh` plays them, and look at the picture; `examples/ui/tasks`; `KRAIT_UI_TIMES=1` before and after. A new function is in `window.m`, `window.c` and `window.kr` |
 | `std/ui/mod.kr`, `src/ui.rs` | `tests/pass/ui_*.kr`; `tests/ui_fuzz.py`; `benchmarks/ui/bench.kr`, whose counts are in `bench.out`, and with `time` before and after |
 | `src/ui/css.rs`, `src/ui/style.rs`, `std/ui/style.kr` | `cargo test --release style`; `tests/ui/class_compare.py --runs 3000` (2 min, needs Chrome), and with `--page`; `tests/ui/app`; `tests/ui_fuzz.py`; `benchmarks/ui/styles` before and after |
 | `src/ui.rs`, `src/effects.rs`, `std/ui/` | `tests/pass/ui_*.kr`, `tests/fail/ui_*.kr`; `tests/names_test.py $K`; `tests/ui_fuzz.py --runs 400` |

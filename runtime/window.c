@@ -16,7 +16,11 @@ extern int64_t kw_measure(const char* p, int64_t n, int64_t room), kw_narrow(voi
 extern int64_t kw_caret_at(const char* p, int64_t n, int64_t byte), kw_byte_at(const char* p, int64_t n, int64_t x), kw_step(const char* p, int64_t n, int64_t byte, int64_t by, bool is_word);
 extern void kw_text(const char* p, int64_t n, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color, int64_t align, int64_t under, int64_t most, bool has_ellipsis);
 extern void kw_caret_is(int64_t x, int64_t y, int64_t w, int64_t h), kw_cursor(int64_t c), kw_copy(const char* p, int64_t n);
-extern bool kw_is_read(void);
+extern bool kw_is_read(void), kw_leans(void);
+extern void kw_filter_by(int64_t kind, double amount, int64_t x, int64_t y, int64_t color), kw_matrix(int64_t i, double x), kw_layer_begin(double opacity, double scale), kw_layer_end(void), kw_glass(int64_t x, int64_t y, int64_t w, int64_t h, int64_t bend);
+extern void kw_blink(bool on), kw_can(int64_t what);
+extern int64_t kw_place_in(const char* p, int64_t n, int64_t byte, int64_t room, bool leans), kw_place_line(void), kw_byte_in(const char* p, int64_t n, int64_t line, int64_t x, int64_t room);
+extern void kw_select(const char* p, int64_t n, int64_t from, int64_t to, bool goes_on, bool is_mark, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color);
 extern void kw_item_is(int64_t node, int64_t id, int64_t around, int64_t kind, int64_t state), kw_item_place(int64_t x, int64_t y, int64_t w, int64_t h);
 extern void kw_item_text(int which, const char* p, int64_t n), kw_items_end(int64_t from, int64_t to);
 
@@ -84,6 +88,18 @@ static void krait_win_text(krait_str t, int64_t x, int64_t y, int64_t w, int64_t
 static void krait_win_caret_is(int64_t x, int64_t y, int64_t w, int64_t h) { kw_caret_is(x, y, w, h); }
 static void krait_win_cursor(int64_t c) { kw_cursor(c); }
 static void krait_win_copy(krait_str t) { kw_copy(t.ptr, t.len); }
+static void krait_win_filter(int64_t kind, double amount, int64_t x, int64_t y, int64_t color) { kw_filter_by(kind, amount, x, y, color); }
+static void krait_win_matrix(int64_t i, double x) { kw_matrix(i, x); }
+static void krait_win_layer(double opacity, double scale) { kw_layer_begin(opacity, scale); }
+static void krait_win_layer_end(void) { kw_layer_end(); }
+static void krait_win_glass(int64_t x, int64_t y, int64_t w, int64_t h, int64_t bend) { kw_glass(x, y, w, h, bend); }
+static void krait_win_blink(bool on) { kw_blink(on); }
+static void krait_win_can(int64_t what) { kw_can(what); }
+static int64_t krait_win_place_in(krait_str t, int64_t byte, int64_t room, bool leans) { return kw_place_in(t.ptr, t.len, byte, room, leans); }
+static int64_t krait_win_place_line(void) { return kw_place_line(); }
+static int64_t krait_win_byte_in(krait_str t, int64_t line, int64_t x, int64_t room) { return kw_byte_in(t.ptr, t.len, line, x, room); }
+static bool krait_win_leans(void) { return kw_leans(); }
+static void krait_win_select(krait_str t, int64_t from, int64_t to, bool goes_on, bool is_mark, int64_t x, int64_t y, int64_t w, int64_t line_height, int64_t color) { kw_select(t.ptr, t.len, from, to, goes_on, is_mark, x, y, w, line_height, color); }
 static bool krait_win_is_read(void) { return kw_is_read(); }
 static void krait_win_item(int64_t node, int64_t id, int64_t around, int64_t kind, int64_t state) { kw_item_is(node, id, around, kind, state); }
 static void krait_win_item_place(int64_t x, int64_t y, int64_t w, int64_t h) { kw_item_place(x, y, w, h); }
