@@ -14,9 +14,9 @@ finished program.
 | 1 | The language, styles and layout, without a window | yes |
 | 2 | Updates that touch only what changed, and the benchmarks for them | yes |
 | 3 | macOS: Metal, text, keyboard and input methods, accessibility | [what works](#the-window-on-macos), and what is missing |
-| 4 | Widgets, animation, Tailwind in full | no |
+| 4 | Animation, glass and 3D, icons and images, dropdowns, Tailwind but for the classes [below](#tailwind) | [yes](#the-window-on-macos) |
 | 5 | Linux: Vulkan, Wayland | no |
-| 6 | Menus, dialogs, `krait bundle` | no |
+| 6 | Menus and dialogs | yes; `krait bundle`, no |
 
 After step 2 a program can be tested completely: a test opens it without a screen, clicks, types, and
 looks at the elements and their places. Step 3 puts it on the screen.

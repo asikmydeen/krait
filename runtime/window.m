@@ -1595,7 +1595,9 @@ void kw_select(const char* p, int64_t n, int64_t from, int64_t to, bool goes_on,
 }
 
 /* ---- Textures for layers. One that nobody needs any more is there for the next, and goes after a while. */
-@interface KWTarget : NSObject { @public id<MTLTexture> texture; bool is_used; int64_t last; }
+/* It also keeps what is in it: a layer that is the same in the next frame, only turned or faded
+   otherwise, is not drawn again. `key` says what that is, or 0. */
+@interface KWTarget : NSObject { @public id<MTLTexture> texture; bool is_used; int64_t last; uint64_t key; int w, h; }
 @end
 @implementation KWTarget
 @end
@@ -1610,7 +1612,7 @@ static int kw_take(NSUInteger w, NSUInteger h, bool is_fine) {
     int best = -1;
     for (NSUInteger i = 0; i < kw_targets.count; i++) {
         KWTarget* t = kw_targets[i];
-        if (t->is_used || !t->texture || t->texture.pixelFormat != format || t->texture.width < w || t->texture.height < h || t->texture.width * t->texture.height > w * h * 2) continue;
+        if (t->is_used || !t->texture || (t->key && kw_frame_number - t->last < 2) || t->texture.pixelFormat != format || t->texture.width < w || t->texture.height < h || t->texture.width * t->texture.height > w * h * 2) continue;
         if (best < 0 || t->texture.width * t->texture.height < kw_texture(best).width * kw_texture(best).height) best = (int)i;
     }
     if (best < 0) {
@@ -1623,6 +1625,7 @@ static int kw_take(NSUInteger w, NSUInteger h, bool is_fine) {
         if (!kw_texture(best)) { fprintf(stderr, "error: the window has no memory for a picture of %lu x %lu\n", (unsigned long)w, (unsigned long)h); exit(2); }
     }
     kw_targets[(NSUInteger)best]->is_used = true;
+    kw_targets[(NSUInteger)best]->key = 0;
     kw_targets[(NSUInteger)best]->last = kw_frame_number;
     return best;
 }
@@ -1842,6 +1845,12 @@ int64_t kw_picture_size(const char* p, int64_t n, int64_t ident) {
 }
 
 /* Draws `t` into `whole`, but only what is within `room`, whose corners are round. */
+/* Which picture a shape shows. */
+static uint64_t kw_photo_key(size_t shape) {
+    for (NSUInteger i = 0; i < kw_photos.count; i++) if (kw_photo_at[i] == shape) return (uint64_t)kw_photos[i].label.longLongValue;
+    return 0;
+}
+
 static void kw_photo(id<MTLTexture> t, simd_float4 whole, simd_float4 room, simd_float4 radius) {
     float x = fmaxf(whole.x, room.x), y = fmaxf(whole.y, room.y), r = fminf(whole.x + whole.z, room.x + room.z), b = fminf(whole.y + whole.w, room.y + room.w);
     if (r <= x || b <= y) return;
@@ -1850,6 +1859,9 @@ static void kw_photo(id<MTLTexture> t, simd_float4 whole, simd_float4 room, simd
         kw_photo_at = realloc(kw_photo_at, kw_photo_room * sizeof *kw_photo_at);
         if (!kw_photo_at) abort();
     }
+    /* An address can come back with another picture. */
+    static int64_t number;
+    if (!t.label) t.label = [NSString stringWithFormat:@"%lld", ++number];
     kw_photo_at[kw_photos.count] = kw_shape_count;
     [kw_photos addObject:t];
     kw_shape* s = kw_add(SH_PHOTO);
@@ -2167,6 +2179,39 @@ static void kw_put_down(id<MTLRenderCommandEncoder> e, id<MTLRenderPipelineState
     [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
 }
 
+/* A number for all that layer `i` draws, or 0 when that depends on what is behind it. */
+static uint64_t kw_mixed(uint64_t h, const void* p, size_t n) {
+    const uint32_t* w = p;
+    for (size_t i = 0; i < n / 4; i++) { h = (h ^ w[i]) * 0x9E3779B97F4A7C15ull; h ^= h >> 32; }
+    return h;
+}
+static uint64_t kw_key(int i) {
+    kw_layer_of* l = &kw_layers[i];
+    uint64_t h = kw_mixed(1469598103934665603ull, &l->box, sizeof l->box);
+    float px = (float)l->px;
+    h = kw_mixed(kw_mixed(h, &px, sizeof px), l->filters, (size_t)l->filter_count * sizeof *l->filters);
+    for (size_t k = 0; k < l->ops.count; k++) {
+        kw_op o = l->ops.all[k];
+        if (o.kind == OP_GLASS) return 0;
+        if (o.kind == OP_LAYER) {
+            kw_layer_of* c = &kw_layers[o.at];
+            uint64_t in = kw_key((int)o.at);
+            if (!in) return 0;
+            h = kw_mixed(kw_mixed(kw_mixed(kw_mixed(h, &in, sizeof in), &c->matrix, sizeof c->matrix), &c->clip, 2 * sizeof c->clip), &c->opacity, sizeof c->opacity);
+            continue;
+        }
+        for (size_t j = o.at; j < o.at + o.count; j++) {
+            /* Where the colors of a gradient are in this frame says nothing, but they do. */
+            kw_shape s = kw_shapes[j];
+            size_t from = (size_t)s.from.x, count = s.more.x == SH_GRADIENT || s.more.x == SH_RADIAL ? (size_t)s.more.w : 0;
+            s.from.x = 0;
+            h = kw_mixed(kw_mixed(h, &s, sizeof s), kw_stops + from, count * sizeof *kw_stops);
+            if (s.more.x == SH_PHOTO) { uint64_t t = kw_photo_key(j); h = kw_mixed(h, &t, sizeof t); }
+        }
+    }
+    return h ? h : 1;
+}
+
 static id<MTLBuffer> kw_stop_now;
 /* Draws layer `i` into `target`, whose first pixel is at `x`, `y` of the layer. */
 static void kw_encode(id<MTLCommandBuffer> c, int i, id<MTLTexture> target, float x, float y, float w, float h, MTLClearColor clear, id<MTLBuffer> shapes) {
@@ -2179,10 +2224,26 @@ static void kw_encode(id<MTLCommandBuffer> c, int i, id<MTLTexture> target, floa
         o->box.z = fminf(o->box.z, o->box.x + MOST_PIXELS);
         o->box.w = fminf(o->box.w, o->box.y + MOST_PIXELS);
         kw_image a = { 0, (int)(o->box.z - o->box.x), (int)(o->box.w - o->box.y) };
+        uint64_t key = kw_key((int)l->ops.all[k].at);
+        int kept = -1;
+        for (NSUInteger j = 0; key && j < kw_targets.count; j++) if (kw_targets[j]->key == key && !kw_targets[j]->is_used && kw_targets[j]->texture) kept = (int)j;
+        if (kept >= 0) {
+            KWTarget* t = kw_targets[(NSUInteger)kept];
+            t->is_used = true;
+            t->last = kw_frame_number;
+            o->pending = o->filter_count;
+            while (o->pending > 0 && o->filters[o->pending - 1].what.x != 1 && o->filters[o->pending - 1].what.x != 10) o->pending--;
+            o->texture = kept;
+            o->uv = kw_part(t->texture, (simd_float4){ 0, 0, t->w, t->h });
+            continue;
+        }
         a.texture = kw_take((NSUInteger)a.w, (NSUInteger)a.h, false);
         kw_encode(c, (int)l->ops.all[k].at, kw_texture(a.texture), o->box.x, o->box.y, a.w, a.h, MTLClearColorMake(0, 0, 0, 0), shapes);
         a = kw_filtered(c, a, o->filters, o->filter_count, (float)o->px, &o->pending);
         o->texture = a.texture;
+        kw_targets[(NSUInteger)a.texture]->key = key;
+        kw_targets[(NSUInteger)a.texture]->w = a.w;
+        kw_targets[(NSUInteger)a.texture]->h = a.h;
         o->uv = kw_part(kw_texture(a.texture), (simd_float4){ 0, 0, a.w, a.h });
     }
     simd_float4 view = { x, y, w, h };

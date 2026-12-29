@@ -1117,6 +1117,11 @@ if [ "$(uname)" = Darwin ]; then
         echo "FAIL (example with a window)"
         fail=$((fail + 1))
     fi
+    total=$((total + 1))
+    if ! (cd examples/ui/covers && "$FULL" test) >/dev/null 2>&1; then
+        echo "FAIL (example with covers)"
+        fail=$((fail + 1))
+    fi
 fi
 
 # A window with CSS of Tailwind, and the messages about classes that cannot be used.

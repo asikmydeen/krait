@@ -590,7 +590,8 @@ fn main() {
 - Tests know the size of a PNG, JPEG, GIF or WebP. For others, and for a file that is not there, it is 0.
 
 `std::ui::run(title, model, update, view)` shows the window until the user closes it, and then returns. It works in native code on
-macOS. Screen readers such as VoiceOver find and use what is in it. [What is missing there](UI_DESIGN.md#the-window-on-macos) is in the design. An example is in [examples/ui/tasks](../examples/ui/tasks/src/main.kr).
+macOS. Screen readers such as VoiceOver find and use what is in it. [What is missing there](UI_DESIGN.md#the-window-on-macos) is in the design. Examples are in [examples/ui/tasks](../examples/ui/tasks/src/main.kr) and, with glass, icons and covers in 3D, in
+[examples/ui/covers](../examples/ui/covers/src/main.kr).
 
 `std::ui::run_as(options, model, inbox, update, view)` shows a window with a size and a look of its own:
 
