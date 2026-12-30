@@ -180,7 +180,7 @@ fn card<M>(title: str, footer: Maybe<String>, inside: Ui<M>) -> Ui<M> {
 | `tabs`, `tab` | | of a `tab` `selected`, `disabled`, `on_click` |
 | `tray` | the name | `icon`, `on_click` |
 | `scroll` | | `horizontal` |
-| `list` | | `row_height`; its block is one `for`, of which only the visible rows exist |
+| `list` | | `row_height`, `header`; its block is one `for`, of which only the visible rows exist, and before that what is above all rows |
 
 A name that the program does not have is looked for in `std::ui`. All elements take `class`, `style`,
 `label`, `hidden`, `tip`, `on_key`, `on_drop`, the events that every element can hear of, and [properties of style](#styles).
@@ -407,8 +407,10 @@ The rules are those of CSS for what is supported, so that a Tailwind class does 
   can span several tracks.
 - **`stack`**: every child has the room of the stack. `position: absolute` with `inset` works in every element.
 - **`scroll`**: its content has no limit in the direction of scrolling, so it does not shrink either.
-- **`list`**: rows of one height, of which only those exist that the window and what scrolls around it show. They come and go eight at a
+- **`list`**: rows of one height, or of what a function says, of which only those exist that the window and what scrolls around it show. They come and go eight at a
   time, so `view` runs once for eight rows of scrolling. Which are there depends only on what is seen, not on what was seen before.
+  With several heights `std/ui/rows.kr` keeps where each 256th row begins, so a row or its place is found in a few steps. The functions are asked for all
+  rows after each message, since only that shows what changed, but not after scrolling. A header whose part is seen is there as one more row, and `std/ui/stuck.kr` moves it to where it stays.
 - `width` includes padding and border (`border-box`). An element is a `column` unless it says something else.
 - Margins never collapse, and there is no block or inline layout, `float` or table.
 - **Rounding**: percent and shares are rounded down to 1/64. What is left over goes to the first tracks or children, one unit each.
@@ -723,7 +725,8 @@ the same, so `std::ui::run` needs to know nothing. Layout, drawing and the editi
   All that is in `runtime/web_controls.js` and `web_controls.css`, which only a program with one of them gets.
 - **A finger scrolls** unless the program takes its `Down`: the answer is there when `touchstart` comes, and that is stopped then. `touch-action` would have to know before.
 - **`list`** has the rows that one sees, and eight more on each side. Browsers have a limit for heights, so one that is higher than 8,000,000 pixels
-  scrolls by pixels near both ends, and in the middle a pixel of its bar is more than one.
+  scrolls by pixels near both ends, and in the middle a pixel of its bar is more than one. The page only knows where the rows are that it has, so with several heights it asks the program
+  after each scrolling which it needs. A header is `position: sticky` in an element that is as high as its part.
 
 What is different from a window:
 
@@ -823,7 +826,7 @@ and 36,020 elements, all of them real, and once 1,000,000 rows in a `list`. Each
 | all rows in another order | 1 run, 0 texts measured | 1 ms | 0.34 ms |
 | another page instead of the table, and back | all of both pages laid out | 20 ms | 10.5 ms |
 | the window gets wider | 0 runs | 5 ms | 2.2 ms |
-| a `list` of 1,000,000 rows instead of an empty page, and back | 456 changes | 1 ms | 0.06 ms |
+| a `list` of 1,000,000 rows instead of an empty page, and back | 457 changes | 1 ms | 0.06 ms |
 | it is scrolled by 100 rows, one after the other | 26 runs | 10 ms | 0.29 ms |
 
 A new window with 36,020 elements takes 15 ms. To measure: `krait build benchmarks/ui/bench.kr -o /tmp/b && /tmp/b time`.
@@ -872,7 +875,6 @@ over 33,002 nodes, 3,000 rows as in the table at the top, takes 105 µs on the s
 
 - Menus, dragging, text with several styles, right-to-left text.
 - State that belongs to a component, such as whether a menu is open. Until step 4 it is in the model.
-- Rows of different heights in a `list`.
 - Themes that a user chooses while the program runs, other than light and dark.
 - Windows, since `krait build` does not work there.
 

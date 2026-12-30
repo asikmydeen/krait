@@ -9,6 +9,8 @@ fn view(n: &i64) -> Ui<i64> {
         list(row_height = 20) { if n > 0 { text("a") } }
         list(row_height = 20)
         column(row_height = 20) {}
+        list(row_height = 20, header = true) { for i in 0..n { text("a") } }
+        list(row_height = 20) { for i in 0..n { text("a") } text("below") }
     }
 }
 

@@ -382,9 +382,9 @@ fn follow<M>(f: &mut Frame<M>) -> bool {
         let old = (f.top[n], f.left[n]);
         if f.kind[n] == std::ui::ROLL {
             let (left, top, width, height) = inner(f, n);
-            let high = f.row_height[n] * std::ui::layout::PIXEL;
-            let from = f.boxes.edge(n + 1, 1, 0) + what * high - f.top[n];
-            f.scroll_to(n, f.top[n] + into_sight(from, from + high, top, top + height));
+            let high = std::ui::rows::high(f, n, what) * std::ui::layout::PIXEL;
+            let from = f.boxes.edge(n + 1, 1, 0) + f.boxes.header_high(n + 1) + std::ui::rows::top(f, n, what) * std::ui::layout::PIXEL - f.top[n];
+            f.scroll_to(n, f.top[n] + into_sight(from, from + high, top + std::ui::stuck::cover(f, n, what), top + height));
         } else {
             let mut at = what;
             while at != n {
@@ -393,7 +393,7 @@ fn follow<M>(f: &mut Frame<M>) -> bool {
                 let e = f.edges(what);
                 let o = f.edges(at);
                 let (left, top, width, height) = inner(f, at);
-                f.scroll_to(at, f.top[at] + into_sight(e[1], e[3], o[1] + top, o[1] + top + height));
+                f.scroll_to(at, f.top[at] + into_sight(e[1], e[3], o[1] + top + std::ui::stuck::cover_for(f, at, what), o[1] + top + height));
                 f.scroll_aside(at, f.left[at] + into_sight(e[0], e[2], o[0] + left, o[0] + left + width));
             }
         }

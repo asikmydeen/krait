@@ -524,6 +524,11 @@ def touched(chrome, args, tmp):
     played(chrome, "touch", os.path.join(folder, "main.kr"), (500, 400), args, tmp, os.path.join(folder, "touch"), touches=True)
 
 
+def scrolled(chrome, args, tmp):
+    """A list with rows of several heights, and headers."""
+    played(chrome, "rows", os.path.join(ROOT, "tests/ui/window/rows.kr"), (300, 400), args, tmp)
+
+
 def looked_at(what, script, shots):
     looked = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tests/ui/window", script), *shots], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     check(what, looked.returncode and looked.stdout.decode())
@@ -734,7 +739,7 @@ def main():
             if args.measure:
                 return measure(chrome, args, tmp)
             refused(args, tmp)
-            for name, of in [("told", told), ("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched)]:
+            for name, of in [("told", told), ("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched), ("rows", scrolled)]:
                 if not args.only or args.only == name:
                     of(chrome, args, tmp)
             for name, folder, steps, size in [("tasks", "examples/ui/tasks", TASKS, (900, 640)), ("covers", "examples/ui/covers", COVERS, (860, 560)), ("all", "tests/web/ui", ALL, (800, 600))]:

@@ -41,8 +41,13 @@ const COLUMN: i64 = 1;
 const GRID: i64 = 2;
 /// Everything in it has all the room, one over the other: a grid with one cell.
 const STACK: i64 = 3;
-/// Rows of one height, of which only some are there. No CSS has this.
+/// The rows of a `list`, of which only some are there, and above them its header. No CSS has this.
 const ROWS: i64 = 4;
+
+// What something in such a box is: a row, a row that stays at the top while its part scrolls, or above all rows.
+const PLAIN: i64 = 0;
+const HEAD: i64 = 1;
+const HEADER: i64 = 2;
 
 // Where things go. `NORMAL` is `stretch` for what can get larger.
 const NORMAL: i64 = 0;
@@ -75,6 +80,8 @@ struct Style {
     is_absolute: bool,
     /// Whether its edges move it from its place, when it is not `absolute`.
     is_relative: bool,
+    /// Whether they say how near it can come to the edges of what scrolls: `stuck.kr` moves it then.
+    is_sticky: bool,
     /// Whether what is too large for it can be scrolled or is cut off, so that it may be
     /// smaller than what is in it.
     clips: bool,
@@ -193,7 +200,7 @@ impl Style {
 
 fn style() -> Style {
     Style {
-        flow: COLUMN, is_absolute: false, is_relative: false, clips: false, over: [0; 2], is_endless: false, wraps: false,
+        flow: COLUMN, is_absolute: false, is_relative: false, is_sticky: false, clips: false, over: [0; 2], is_endless: false, wraps: false,
         grow: 0, shrink: 1000, basis: auto(), order: 0,
         size: [auto(), auto()], least: [auto(), auto()], most: [auto(), auto()], ratio: [0; 2],
         before: [length(0), length(0)], after: [length(0), length(0)],
@@ -302,13 +309,14 @@ struct Boxes {
     visits: i64,
     /// The same for texts only, whose lines have to be broken.
     texts: i64,
-    /// Of a box with the flow `ROWS`: how many rows it has, of which only some are boxes, the
-    /// number of the first of these, and how high each is.
-    total: Vec<i64>,
+    /// Of a box with the flow `ROWS`: how high all its rows are, of which only some are boxes, and the
+    /// number of the first of these.
+    rows_high: Vec<i64>,
     from: Vec<i64>,
-    row_height: Vec<i64>,
-    /// Of something in such a box: which of the rows that are there it belongs to.
+    /// Of something in such a box: what it is, where its row begins, from the first one on, and how high that is.
+    rank: Vec<i64>,
     row: Vec<i64>,
+    row_high: Vec<i64>,
     /// Whether the system measures texts, with its own fonts. It does so in a window.
     is_measured: bool,
 }
@@ -318,7 +326,7 @@ fn boxes() -> Boxes {
         styles: Vec::new(), first: Vec::new(), next: Vec::new(), parent: Vec::new(), style: Vec::new(), is_gone: Vec::new(), is_text: Vec::new(), text: Vec::new(),
         x: Vec::new(), y: Vec::new(), w: Vec::new(), h: Vec::new(),
         has_widths: Vec::new(), narrow: Vec::new(), wide: Vec::new(), free: Vec::new(), placed: Vec::new(), wants_height: Vec::new(),
-        items: Vec::new(), item_count: 0, lines: Vec::new(), line_count: 0, visits: 0, texts: 0, total: Vec::new(), from: Vec::new(), row_height: Vec::new(), row: Vec::new(), is_measured: false,
+        items: Vec::new(), item_count: 0, lines: Vec::new(), line_count: 0, visits: 0, texts: 0, rows_high: Vec::new(), from: Vec::new(), rank: Vec::new(), row: Vec::new(), row_high: Vec::new(), is_measured: false,
     }
 }
 
@@ -341,23 +349,28 @@ impl Boxes {
         self.free.push(nothing());
         self.placed.push(nothing());
         self.wants_height.push(true);
-        self.total.push(0);
+        self.rows_high.push(0);
         self.from.push(0);
-        self.row_height.push(0);
+        self.rank.push(PLAIN);
         self.row.push(0);
+        self.row_high.push(0);
         self.first.len() - 1
     }
 
     /// How far what is in `n` goes to the right or down, from its corner and with its padding, for
     /// who scrolls it. What something in there cuts off does not count.
-    fn reach(&self, n: i64, a: i64) -> i64 {
+    fn reach(&self, n: i64, a: i64) -> i64 { self.reach_in(n, a, true) }
+
+    /// Margins and padding only count for what is directly in the box that scrolls.
+    fn reach_in(&self, n: i64, a: i64, is_own: bool) -> i64 {
         let mut far = 0;
         let mut k = self.first[n];
         while k >= 0 {
             let z = self.style[k];
             let at = (if a == 0 { self.x[k] } else { self.y[k] }) + (if a == 0 { self.w[k] } else { self.h[k] });
-            let mut end = at + (if self.styles[z].is_absolute { 0 } else { given(&self.styles[z].margin_after[a], 0) + given(&self.styles[self.style[n]].after[a], 0) });
-            if !self.styles[z].clips && self.first[k] >= 0 { end = max(end, (if a == 0 { self.x[k] } else { self.y[k] }) + self.reach(k, a)); }
+            let mut end = at;
+            if is_own && !self.styles[z].is_absolute { end = max(at, at + given(&self.styles[z].margin_after[a], 0) + given(&self.styles[self.style[n]].after[a], 0)); }
+            if !self.styles[z].clips && self.first[k] >= 0 { end = max(end, (if a == 0 { self.x[k] } else { self.y[k] }) + self.reach_in(k, a, false)); }
             if !self.is_gone[k] { far = max(far, end); }
             k = self.next[k];
         }
@@ -630,18 +643,36 @@ impl Boxes {
         height
     }
 
-    /// Rows that all have the same height, one below the other. What is in one fills it.
+    /// Rows one below the other, each as high as it says. What is in one fills it. The header above them is as high as what is in it.
     fn lay_rows(&mut self, n: i64, w: i64, whole_w: i64) -> (i64, i64) {
         let wide = max(w - self.edges(n, 0, whole_w), 0);
-        let high = self.row_height[n];
         let start_x = self.edge(n, 0, whole_w);
-        let start_y = self.edge(n, 1, whole_w) + self.from[n] * high;
+        let mut start_y = self.edge(n, 1, whole_w);
         let mut k = self.first[n];
-        while k >= 0 {
-            if self.is_there(k) { self.settle(k, start_x, start_y + self.row[k] * high, wide, high, false, true, wide, high); }
+        while k >= 0 && self.rank[k] == HEADER {
+            if self.is_there(k) {
+                let high = self.height_for(k, wide, wide, -1);
+                self.settle(k, start_x, start_y, wide, high, !self.has_height(k, -1), self.has_height(k, -1), wide, -1);
+                start_y += high;
+            }
             k = self.next[k];
         }
-        (self.total[n] * high + self.edges(n, 1, whole_w), NONE)
+        while k >= 0 {
+            if self.is_there(k) { let high = self.row_high[k]; self.settle(k, start_x, start_y + self.row[k], wide, high, false, true, wide, high); }
+            k = self.next[k];
+        }
+        (start_y + self.rows_high[n] + self.edges(n, 1, whole_w) - self.edge(n, 1, whole_w), NONE)
+    }
+
+    /// How high the header of such a box is.
+    fn header_high(&self, n: i64) -> i64 {
+        let mut high = 0;
+        let mut k = self.first[n];
+        while k >= 0 && self.rank[k] == HEADER {
+            if self.is_there(k) { high += self.h[k]; }
+            k = self.next[k];
+        }
+        high
     }
 
     /// Whether `n` is a column that only puts one thing below the other.

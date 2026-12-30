@@ -1,0 +1,103 @@
+// A `list` with rows of several heights, headers that stay at its top, and one above all rows. Random events against sums over
+// all rows. `std::ui::test` compares each window with a new one as well. An argument is the number of events.
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Model { high: Vec<i64>, heads: Vec<bool>, has_top: bool, has_heads: bool, show: i64 }
+
+fn view(m: &Model) -> Ui<i64> {
+    ui {
+        column {
+            if m.has_heads {
+                list(label = "rows", height = 200, show = m.show, row_height = |i: i64| -> i64 { m.high[i] }, header = |i: i64| -> bool { m.heads[i] }) {
+                    if m.has_top { text("top", height = 25) }
+                    for i in 0..m.high.len() { text(format("row {}", [int_to_str(i)])) }
+                }
+            } else {
+                list(label = "rows", height = 200, show = m.show, row_height = |i: i64| -> i64 { m.high[i] }) {
+                    if m.has_top { text("top", height = 25) }
+                    for i in 0..m.high.len() { text(format("row {}", [int_to_str(i)])) }
+                }
+            }
+        }
+    }
+}
+
+/// The first and last row that can be seen between the headers and the end, the header that is over them and where it is, or -1.
+fn wanted(m: &Model, top: i64) -> String {
+    let edge = if m.has_top { 25 } else { 0 };
+    let mut out = str_from("");
+    let mut y = edge - top;
+    let mut over = -1;
+    let mut next = 1000000000;
+    for i in 0..m.high.len() {
+        if m.has_heads && m.heads[i] {
+            if y <= edge { over = i; } else { next = min(next, y); }
+        }
+        y += m.high[i];
+    }
+    let mut is_first = true;
+    y = edge - top;
+    for i in 0..m.high.len() {
+        let mut at = y;
+        if i == over { at = max(y, min(edge, next - m.high[i])); }
+        if at < 200 && at + m.high[i] > 0 { out = format("{}{} at {}, ", [out, int_to_str(i), int_to_str(at)]); }
+        y += m.high[i];
+    }
+    out
+}
+
+fn found(w: &std::ui::test::Window<Model, i64>) -> String {
+    let mut out = str_from("");
+    for line in w.places().split("\n") {
+        let parts = str_trim(line).split(" ");
+        if parts.len() < 7 || !line.contains("text \"row") { continue; }
+        let at = str_parse_int(parts[4]);
+        if at < 200 && at + str_parse_int(parts[6]) > 0 { out = format("{}{} at {}, ", [out, parts[2].replace("\"", ""), int_to_str(at)]); }
+    }
+    out
+}
+
+fn main() {
+    let mut w = std::ui::test::open(Model { high: Vec::new(), heads: Vec::new(), has_top: false, has_heads: true, show: -1 }, |m: &mut Model, x: i64| {}, view);
+    let mut seed = 11;
+    let mut top = 0;
+    let steps = if arg_count() > 1 { str_parse_int(arg(1)) } else { 14 };
+    for step in 0..steps {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        let r = seed / 65536;
+        let count = w.model.high.len();
+        let mut show = -1;
+        match r % 8 {
+            0 => { for i in 0..r / 8 % 400 { w.model.high.push(5 + (r + i * 7919) % 53); w.model.heads.push((r + i * 31) % 37 == 0); } }
+            1 => { for i in 0..r / 8 % 300 { if w.model.high.len() > 0 { w.model.high.pop(); w.model.heads.pop(); } } }
+            2 => { if count > 0 { w.model.high[r / 8 % count] = 1 + r % 299; } }
+            3 => { w.model.has_top = !w.model.has_top; }
+            4 => { if count > 0 { let i = r / 8 % count; w.model.heads[i] = !w.model.heads[i]; } }
+            5 => { if r % 5 == 0 { w.model.has_heads = !w.model.has_heads; top = 0; } }
+            6 => { if count > 0 { show = r / 8 % count; } }
+            _ => { top = r * 5 % 20000; w.scroll("rows", top); }
+        }
+        w.model.show = show;
+        w.refresh();
+        let mut all = if w.model.has_top { 25 } else { 0 };
+        let edge = all;
+        let mut at = 0;
+        let mut over = 0;
+        for i in 0..w.model.high.len() {
+            if w.model.has_heads && w.model.heads[i] && i < show { over = w.model.high[i]; }
+            if i == show { at = all; }
+            all += w.model.high[i];
+        }
+        if show >= 0 {
+            if w.model.has_heads && w.model.heads[show] { over = 0; }
+            if top > at - edge - over { top = at - edge - over; } else if top < at + w.model.high[show] - 200 { top = min(at + w.model.high[show] - 200, at - edge - over); }
+        }
+        top = max(min(top, all - 200), 0);
+        let want = wanted(&w.model, top);
+        let there = found(&w);
+        assert(want == there, format("step {}, kind {}, top {}:\n{}\n{}", [int_to_str(step), int_to_str(r % 8), int_to_str(top), want, there]));
+    }
+    println("all steps");
+}

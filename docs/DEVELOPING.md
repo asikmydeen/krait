@@ -332,6 +332,8 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
 - What the system and the program say to each other outside of the windows is in `std/ui/app.kr`. The `Inbox` has it as `ties`: who wants to hear something, and functions that tell the system something. A window, a
   page and a test each put their own there, so a test sees it all. `runtime/window/told.c` has what is the same on both systems, `system.m` the side of macOS, and `session.c` all of it on Linux, which is D-Bus: notifications,
   `StatusNotifierItem` with `com.canonical.dbusmenu`, and `org.freedesktop.Application` for a second start. A `tray` is a node like a `menu` (`std/ui/menu.kr`), and a choice in it is the event of a menu.
+- Rows of a `list` with several heights, and headers: `rows.kr` finds them and says where they are, and `stuck.kr` moves what stays at an edge after everything has its place. `lower` puts `false` into
+  the `is_used` of both when no element needs them, so other programs do not have that code.
 - `src/effects.rs` goes through the calls of such functions after the last check, with
   `Checked::methods`. A builtin that is not listed in its `builtin` counts as an effect unless
   `is_pure_builtin` knows it.

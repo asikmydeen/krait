@@ -224,6 +224,7 @@ ui_hears_types E_TYPE_MISMATCH
 ui_icon E_UI E_UI_STYLE
 ui_image E_MONO
 ui_list E_UI
+ui_list_types E_TYPE_MISMATCH
 ui_look E_UI E_UI_STYLE
 ui_look_types E_TYPE_MISMATCH
 ui_loop E_SYNTAX

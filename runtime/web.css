@@ -1,7 +1,7 @@
 /* How the elements of `ui { }` start in a page. The numbers are those of `start_style` and `base_look` in
    `std/ui/mod.kr`. No rule here counts more than one class, so what a program says wins.
    Classes: `r` row, `g` grid, `n` one with columns of its own, `k` stack, `v` and `h` what scrolls down or aside, `l` list,
-   `b` all its rows, `i` one of them, `a` what has something `absolute` in it, `f` one with a `position`, `w` canvas, `d` a look of the system. Then `m` menu, `q` question, `e` error. */
+   `b` all its rows, `i` one of them, `t` what is above them, `j` the part of a row that is a header, `a` what has something `absolute` in it, `f` one with a `position`, `w` canvas, `d` a look of the system. Then `m` menu, `q` question, `e` error. */
 *, ::before, ::after { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; outline: 0 solid }
 :root { color-scheme: light dark; background: #fff; color: #0f172a; font: 16px/1.5 system-ui, sans-serif; overflow-wrap: break-word; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent }
 #app { height: 100dvh; overflow: clip; position: relative }
@@ -33,6 +33,9 @@ dialog:not([open]), [hidden] { display: none !important }
 .w { overflow: clip }
 .w > canvas { flex: 1 1 0; align-self: stretch; min-width: 0; min-height: 0; contain: size }
 .i { position: absolute; left: 0; right: 0; display: grid; grid-template: 100%/100%; contain: layout style }
+.t { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 100% }
+.j { position: absolute; left: 0; right: 0; z-index: 1; pointer-events: none }
+.j > .i { position: sticky; top: var(--t, 0px); pointer-events: auto }
 :where(.a), :where(.a) > :where(*) { position: relative }
 .d { color: #0f172a }
 :where(button, select).d { padding: 4px 12px; border-radius: 6px; background-color: #f1f5f9 }

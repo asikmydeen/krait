@@ -1,0 +1,202 @@
+//! Where the rows of a `list` are when they have several heights, and which of them are headers, that stay at its top while their part
+//! scrolls (`stuck.kr`). The functions of the program that say this are asked for all rows after each message, but not while the user only
+//! scrolls. Where rows begin is kept for one in 256, so to find a row, or its place, takes few steps however many there are.
+
+use std::ui::Frame;
+use std::ui::layout::PIXEL;
+use std::vec::Vec;
+
+/// So many rows are one block.
+const BLOCK: i64 = 256;
+
+/// A `list` with one of these functions. Heights are in pixels.
+struct Tall {
+    node: i64,
+    /// Of each row, or empty if all have the same.
+    high: Vec<i64>,
+    /// Where each block begins, and behind the last one how high all rows are.
+    starts: Vec<i64>,
+    /// How many rows there were when somebody asked which are headers, or -1, and those that are, in order.
+    asked: i64,
+    heads: Vec<i64>,
+    /// The header that is there although it is above the rows that can be seen, or -1.
+    lead: i64,
+    /// In a page, which alone knows it: where in the rows the part begins that no header above all rows covers.
+    line: i64,
+}
+
+/// `src/ui.rs` puts `false` here for a program in which no `list` has one of these functions. Then nothing of this is in it.
+fn is_used() -> bool { true }
+
+/// The place of `list` `n` in `talls`, or -1.
+fn at_of<M>(f: &Frame<M>, n: i64) -> i64 {
+    if !is_used() { return -1; }
+    for i in 0..f.talls.len() { if f.talls[i].node == n { return i; } }
+    -1
+}
+
+fn entry<M>(f: &mut Frame<M>, n: i64) -> i64 {
+    let i = at_of(f, n);
+    if i >= 0 { return i; }
+    f.talls.push(Tall { node: n, high: Vec::new(), starts: Vec::new(), asked: -1, heads: Vec::new(), lead: -1, line: 0 });
+    f.talls.len() - 1
+}
+
+fn forget<M>(f: &mut Frame<M>, n: i64) {
+    let i = at_of(f, n);
+    if i >= 0 { f.talls.remove(i); }
+}
+
+/// The heights of the `total` rows of `n`. With the same model as the last time they are the same.
+fn set_heights<M>(f: &mut Frame<M>, n: i64, total: i64, of: fn(i64) -> i64) {
+    let count = max(total, 0);
+    let t = entry(f, n);
+    if f.is_same_model && f.talls[t].starts.len() > 0 && f.talls[t].high.len() == count { return; }
+    let mut high = f.talls[t].high;
+    let mut is_other = high.len() != count || f.talls[t].starts.len() == 0;
+    while high.len() > count { high.pop(); }
+    let shared = high.len();
+    let mut starts: Vec<i64> = Vec::new();
+    let mut at = 0;
+    for i in 0..count {
+        if i % BLOCK == 0 { starts.push(at); }
+        let h = of(i);
+        if h <= 0 { assert(false, format("`row_height` of a `list` is {} for row {}, and has to be more than 0", [int_to_str(h), int_to_str(i)])); }
+        if i >= shared { high.push(h); } else if high[i] != h { high[i] = h; is_other = true; }
+        at += h;
+    }
+    starts.push(at);
+    f.talls[t].high = high;
+    f.talls[t].starts = starts;
+    if is_other { f.mark_new(n, std::ui::NEW_ROWS); }
+}
+
+/// The same for which of them are headers.
+fn set_heads<M>(f: &mut Frame<M>, n: i64, total: i64, is: fn(i64) -> bool) {
+    let count = max(total, 0);
+    let t = entry(f, n);
+    if f.is_same_model && f.talls[t].asked == count { return; }
+    f.talls[t].asked = count;
+    let mut heads: Vec<i64> = Vec::new();
+    for i in 0..count { if is(i) { heads.push(i); } }
+    let mut is_same = heads.len() == f.talls[t].heads.len();
+    for i in 0..heads.len() { if !is_same { break; } is_same = heads[i] == f.talls[t].heads[i]; }
+    if is_same { return; }
+    f.talls[t].heads = heads;
+    f.mark_new(n, std::ui::NEW_ROWS);
+}
+
+fn high<M>(f: &Frame<M>, n: i64, row: i64) -> i64 {
+    let t = at_of(f, n);
+    if t < 0 || f.talls[t].high.len() == 0 { f.row_height[n] } else { f.talls[t].high[row] }
+}
+
+/// Where row `row` begins, or for the number of rows how high all of them are.
+fn top<M>(f: &Frame<M>, n: i64, row: i64) -> i64 {
+    let t = at_of(f, n);
+    if t < 0 || f.talls[t].high.len() == 0 { return row * f.row_height[n]; }
+    let block = row / BLOCK;
+    // Behind the last row, which can be where a block ends.
+    if row == f.talls[t].high.len() { return f.talls[t].starts[f.talls[t].starts.len() - 1]; }
+    let mut more = 0;
+    for i in block * BLOCK..row { more += f.talls[t].high[i]; }
+    f.talls[t].starts[block] + more
+}
+
+/// The row that `at` is in, both from 0 on. Behind the last one it is the number of rows or more.
+fn row_at<M>(f: &Frame<M>, n: i64, at: i64) -> i64 {
+    let t = at_of(f, n);
+    if t < 0 || f.talls[t].high.len() == 0 { return at / max(f.row_height[n], 1); }
+    let count = f.talls[t].high.len();
+    let blocks = f.talls[t].starts.len() - 1;
+    if at >= f.talls[t].starts[blocks] { return count; }
+    let mut low = 0;
+    let mut end = blocks;
+    while end - low > 1 {
+        let middle = low + (end - low) / 2;
+        if f.talls[t].starts[middle] <= at { low = middle; } else { end = middle; }
+    }
+    let mut row = low * BLOCK;
+    let mut next = f.talls[t].starts[low] + f.talls[t].high[row];
+    while next <= at { row += 1; next += f.talls[t].high[row]; }
+    row
+}
+
+/// The last header that is not after `row`, by its place among them, or -1.
+fn head_of(heads: &Vec<i64>, row: i64) -> i64 {
+    let mut low = -1;
+    let mut end = heads.len();
+    while end - low > 1 {
+        let middle = low + (end - low) / 2;
+        if heads[middle] <= row { low = middle; } else { end = middle; }
+    }
+    low
+}
+
+/// The header of the part that `row` is in, or -1.
+fn head_before<M>(f: &Frame<M>, n: i64, row: i64) -> i64 {
+    let t = at_of(f, n);
+    if t < 0 { return -1; }
+    let i = head_of(&f.talls[t].heads, row);
+    if i < 0 { -1 } else { f.talls[t].heads[i] }
+}
+
+/// The row where the part ends that `row` is in: the next header, or the number of rows.
+fn end_of<M>(f: &Frame<M>, n: i64, row: i64) -> i64 {
+    let t = at_of(f, n);
+    if t < 0 { return f.total[n]; }
+    let i = head_of(&f.talls[t].heads, row) + 1;
+    if i < f.talls[t].heads.len() { f.talls[t].heads[i] } else { f.total[n] }
+}
+
+fn is_head<M>(f: &Frame<M>, n: i64, row: i64) -> bool { head_before(f, n, row) == row }
+
+/// The header that is there although the rows from `from` on are the first that can be seen. `line` is where in the rows they begin
+/// to be seen.
+fn lead_for<M>(f: &Frame<M>, n: i64, line: i64, from: i64) -> i64 {
+    let t = at_of(f, n);
+    if t < 0 || f.talls[t].heads.len() == 0 { return -1; }
+    let row = min(row_at(f, n, max(line, 0)), f.total[n] - 1);
+    let head = head_before(f, n, row);
+    if head < from { head } else { -1 }
+}
+
+fn lead_of<M>(f: &Frame<M>, n: i64) -> i64 { let t = at_of(f, n); if t < 0 { -1 } else { f.talls[t].lead } }
+
+/// The number of row `i` of those that are there.
+fn number<M>(f: &Frame<M>, n: i64, i: i64) -> i64 {
+    let lead = lead_of(f, n);
+    if lead < 0 { f.row_from[n] + i } else if i == 0 { lead } else { f.row_from[n] + i - 1 }
+}
+
+/// Tells the boxes of what is in these rows where they are. Returns whether something is somewhere else than before.
+fn place<M>(f: &mut Frame<M>, n: i64) -> bool {
+    let b = n + 1;
+    let total = f.total[n];
+    let all = top(f, n, total) * PIXEL;
+    let mut is_other = f.boxes.rows_high[b] != all || f.boxes.from[b] != f.row_from[n];
+    f.boxes.rows_high[b] = all;
+    f.boxes.from[b] = f.row_from[n];
+    let mut at = 0;
+    let mut before = -2;
+    for i in 0..f.row_count(n) {
+        let row = number(f, n, i);
+        if row != before + 1 { at = top(f, n, row) * PIXEL; }
+        before = row;
+        let h = high(f, n, row) * PIXEL;
+        let rank = if is_used() && is_head(f, n, row) { std::ui::layout::HEAD } else { std::ui::layout::PLAIN };
+        for c in f.row_at(n, i) {
+            let k = c + 1;
+            if f.boxes.row[k] == at && f.boxes.row_high[k] == h && f.boxes.rank[k] == rank { continue; }
+            f.boxes.row[k] = at;
+            f.boxes.row_high[k] = h;
+            f.boxes.rank[k] = rank;
+            is_other = true;
+        }
+        at += h;
+    }
+    for c in f.header_of(n) {
+        if f.boxes.rank[c + 1] != std::ui::layout::HEADER { f.boxes.rank[c + 1] = std::ui::layout::HEADER; is_other = true; }
+    }
+    is_other
+}

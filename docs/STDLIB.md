@@ -553,7 +553,7 @@ text "saved 1 times"
 | `grid` | | `columns`, all of the same width, `gap`, `padding` |
 | `stack` | | `padding`; what is in it lies one over the other |
 | `scroll` | | `horizontal`, `gap`, `padding`, `show`; may be smaller than what is in it, which keeps its size. With `horizontal = true` things are next to each other, as in a `row` |
-| `list` | | `row_height`, `padding`, `show`; one `for` with rows of that height in pixels, which can be a million, see below |
+| `list` | | `row_height`, `header`, `padding`, `show`; one `for` with rows of that height in pixels, which can be a million, see below |
 | `dialog` | | `gap`, `padding`, `on_close`; needs a `label`. It lies over the whole window, wherever the view has it, with what is in it in the middle, and nothing else can be used until it goes. See below |
 | `window` | the title | `width`, `height`, `min_width`, `min_height`, `glass`, `has_title_bar`, `resizable`, `gap`, `padding`, `on_close`. Another window, [see below](#more-windows) |
 | `text` | the text | |
@@ -773,6 +773,35 @@ fn view(names: &Vec<String>) -> Ui<i64> {
 
 fn main() {}
 ```
+
+- **Several heights**: `row_height` also takes a function that gives the pixels for the place of a row.
+- **Headers**: `header` takes a function that says which rows are one. Such a row stays at the top while the rows up to the next header scroll, and that one pushes it out.
+- **A header above all rows**, for a table: elements before the `for`. They stay at the top, and are as high as they want. `show` brings a row to where no header covers it.
+
+```krait
+mod std;
+use std::ui::Ui;
+use std::vec::Vec;
+
+struct Song { title: String, album: String, length: String }
+
+fn view(songs: &Vec<Song>) -> Ui<i64> {
+    let is_first = |i: i64| -> bool { i == 0 || songs[i].album != songs[i - 1].album };
+    ui {
+        list(label = "Songs", height = 400, header = is_first, row_height = |i: i64| -> i64 { if is_first(i) { 60 } else { 28 } }) {
+            row(padding = 4, background = "#e2e8f0") { text("Title", flex_grow = 1.0) text("Length") }
+            for i in 0..songs.len() {
+                row(padding = 4, background = "white") { text(songs[i].title, flex_grow = 1.0) text(songs[i].length) }
+            }
+        }
+    }
+}
+
+fn main() {}
+```
+
+Both functions are asked for all rows after each message, which takes about 1 ms for a million of them, and not while the user scrolls. A header needs a
+`background`, or the rows below it show through.
 
 ### Icons and images
 

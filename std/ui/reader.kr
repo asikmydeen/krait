@@ -86,7 +86,8 @@ fn find<M>(f: &Frame<M>, n: i64, around: i64, row: i64, rows: i64, is_name: bool
     if is_control { return; }
     if kind != std::ui::ROLL { find_all(f, &f.inside(n), inner, inner_row, inner_rows, out); return; }
     if f.first[n] < 0 { return; }
-    for i in 0..f.row_count(n) { find_all(f, &f.row_at(n, i), inner, f.row_from[n] + i + 1, f.total[n], out); }
+    find_all(f, &f.header_of(n), inner, inner_row, inner_rows, out);
+    for i in 0..f.row_count(n) { find_all(f, &f.row_at(n, i), inner, std::ui::rows::number(f, n, i) + 1, f.total[n], out); }
 }
 
 fn has_name<M>(f: &Frame<M>, n: i64) -> bool { let kind = f.kind[n]; kind == std::ui::CHECKBOX || kind == std::ui::SELECT || std::ui::is_typed_in(kind) || std::ui::gauge::is_gauge(kind) }

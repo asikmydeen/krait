@@ -12,7 +12,7 @@ use std::ui::{Frame, Ui};
 use std::vec::Vec;
 
 struct Item { id: i64, title: String, owner: String, amount: i64, done: bool }
-struct Model { items: Vec<Item>, shown: Vec<i64>, search: String, page: i64 }
+struct Model { items: Vec<Item>, shown: Vec<i64>, search: String, page: i64, tall: i64 }
 enum Msg { Search(String), Toggle(i64), Edit(i64), Remove(i64), Page(i64) }
 
 fn view(m: &Model) -> Ui<Msg> {
@@ -30,6 +30,10 @@ fn view(m: &Model) -> Ui<Msg> {
                     list(row_height = 40, flex_grow = 1.0, flex_basis = 0) {
                         for i in 0..1000000 { line(&m.items[i % m.items.len()]) }
                     }
+                } else if m.page == 4 {
+                    list(row_height = |i: i64| -> i64 { high(i, m.tall) }, header = |i: i64| -> bool { i % 50 == 0 }, flex_grow = 1.0, flex_basis = 0) {
+                        for i in 0..1000000 { line(&m.items[i % m.items.len()]) }
+                    }
                 } else if m.page != 3 {
                     scroll(flex_grow = 1.0, flex_basis = 0) {
                         if m.page == 0 {
@@ -43,6 +47,9 @@ fn view(m: &Model) -> Ui<Msg> {
         }
     }
 }
+
+/// Rows of several heights, and one of them that changes.
+fn high(i: i64, tall: i64) -> i64 { if i == tall { 90 } else { 30 + i * 7919 % 41 } }
 
 /// 11 elements.
 fn line(t: &Item) -> Ui<Msg> {
@@ -94,7 +101,7 @@ fn item(i: i64) -> Item { Item { id: i, title: format("Task number {}", [int_to_
 struct App { f: Frame<Msg>, m: Model, view: fn(&Model) -> Ui<Msg>, width: i64, runs: i64, changed: i64, new_nodes: i64 }
 
 fn app(rows: i64) -> App {
-    let mut m = Model { items: Vec::new(), shown: Vec::new(), search: str_from(""), page: 0 };
+    let mut m = Model { items: Vec::new(), shown: Vec::new(), search: str_from(""), page: 0, tall: -1 };
     for i in 0..rows { m.items.push(item(i)); }
     m.shown = matching(&m.items, "");
     let mut a = App { f: std::ui::frame(), m: m, view: view, width: 1200, runs: 0, changed: 0, new_nodes: 0 };
@@ -109,6 +116,13 @@ impl App {
         self.draw();
     }
 
+    /// After the user scrolled: the model is the same.
+    fn show_again(&mut self) {
+        self.f.is_same_model = true;
+        self.show();
+        self.f.is_same_model = false;
+    }
+
     fn run(&mut self) {
         let before = self.f.kind.len();
         (self.view)(&mut self.f, 0, &self.m);
@@ -119,7 +133,7 @@ impl App {
     fn draw(&mut self) {
         self.changed += self.f.changed.len();
         self.f.arrange(self.width, 800);
-        if self.f.wants_rows { self.show(); }
+        if self.f.wants_rows { self.show_again(); }
     }
 
     /// As the loop of a window has it: the view is asked for the message, and runs again after it.
@@ -220,7 +234,36 @@ fn cases() -> Vec<Case> {
         for i in 0..100 {
             a.f.scroll_to(list, (r * 100 + i) % 900000 * 40 * 64);
             a.f.changed.clear();
-            if a.f.wants_rows { a.show(); }
+            if a.f.wants_rows { a.show_again(); }
+        }
+    } });
+    // The same with rows of several heights, some of which are headers. After a message all heights are asked for.
+    all.push(Case { name: "one with several heights appears", limit: 20.0, work: |a: &mut App, r: i64| {
+        a.m.page = 4;
+        a.show();
+        a.m.page = 3;
+        a.show();
+    } });
+    all.push(Case { name: "one of these heights changes", limit: 10.0, work: |a: &mut App, r: i64| {
+        a.m.page = 4;
+        a.m.tall = 5 + r * 7919 % 900000;
+        a.show();
+    } });
+    all.push(Case { name: "it is scrolled to its end, and back", limit: 1.0, work: |a: &mut App, r: i64| {
+        if a.m.page != 4 { a.m.page = 4; a.show(); }
+        for y in [1000000000, 0] {
+            a.f.scroll_to(a.f.rolls[0], y * 64);
+            a.f.changed.clear();
+            if a.f.wants_rows { a.show_again(); }
+        }
+    } });
+    all.push(Case { name: "100 of its rows are looked for", limit: 20.0, work: |a: &mut App, r: i64| {
+        if a.m.page != 4 { a.m.page = 4; a.show(); }
+        let list = a.f.rolls[0];
+        for i in 0..100 {
+            a.f.scroll_to(list, std::ui::rows::top(&a.f, list, (r * 100 + i) * 7919 % 1000000) * 64);
+            a.f.changed.clear();
+            if a.f.wants_rows { a.show_again(); }
         }
     } });
     all

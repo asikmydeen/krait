@@ -474,16 +474,21 @@ impl<S, M> App<S, M> {
     fn bring(&mut self) {
         for i in 0..8 {
             (self.view)(&mut self.frame, 0, &self.model);
+            self.frame.is_same_model = true;
             self.meet_windows();
             self.arrange();
             if self.frame.ears.any != 0 && std::ui::pointer::follow(&mut self.frame) { self.dirty_all(); }
             if !self.frame.wants_rows { break; }
         }
+        self.frame.is_same_model = false;
         if self.others.len() == 0 { self.look_around(); self.pane.is_dirty = true; return; }
         let now = self.pane.number;
         for number in self.all_numbers() { self.turn_to(number); self.look_around(); }
         self.turn_to(now);
     }
+
+    /// The same when the model is as it was: only other rows can be seen.
+    fn bring_rows(&mut self) { self.frame.is_same_model = true; self.bring(); }
 
     fn look_around(&mut self) {
         self.mind_dialogs();
@@ -549,7 +554,7 @@ impl<S, M> App<S, M> {
     /// After something that only the window knows of, such as what the pointer is on.
     fn settle(&mut self) {
         if self.frame.changed.len() > 0 { self.arrange(); self.pane.is_dirty = true; }
-        if self.frame.wants_rows { self.bring(); }
+        if self.frame.wants_rows { self.bring_rows(); }
     }
 
     /// Returns whether the program has a message for this.
@@ -559,7 +564,9 @@ impl<S, M> App<S, M> {
         self.frame.typed_text = typed;
         self.frame.checked_value = checked;
         self.frame.answer = Maybe::No;
+        self.frame.is_same_model = true;
         (self.view)(&mut self.frame, 0, &self.model);
+        self.frame.is_same_model = false;
         self.frame.asked = -1;
         self.frame.event = 0;
         let mut has_message = false;
@@ -1426,7 +1433,7 @@ impl<S, M> App<S, M> {
             if self.frame.can_scroll(at) {
                 let e = self.frame.edges(n);
                 let o = self.frame.edges(at);
-                self.frame.scroll_to(at, self.frame.top[at] + into_sight(e[1], e[3], o[1], o[3]));
+                self.frame.scroll_to(at, self.frame.top[at] + into_sight(e[1], e[3], o[1] + std::ui::stuck::cover_for(&self.frame, at, n), o[3]));
                 self.frame.scroll_aside(at, self.frame.left[at] + into_sight(e[0], e[2], o[0], o[2]));
             }
             at = self.frame.around(at);
@@ -1456,7 +1463,7 @@ impl<S, M> App<S, M> {
 
     fn after_scroll(&mut self) {
         self.pane.is_dirty = true;
-        if self.frame.wants_rows { self.bring(); } else if self.pane.bar.node < 0 { self.point(); }
+        if self.frame.wants_rows { self.bring_rows(); } else if self.pane.bar.node < 0 { self.point(); }
     }
 
     /// A key that nobody wants scrolls what is around the focus or the pointer.
@@ -1468,7 +1475,7 @@ impl<S, M> App<S, M> {
         let axis = if code == 8 || code == 9 { 0 } else { 1 };
         while n >= 0 && (if axis == 0 { self.frame.most_left(n) } else { self.frame.most_top(n) }) == 0 { n = self.frame.around(n); }
         if n < 0 { return; }
-        let page = max(self.frame.boxes.h[n + 1] - 40 * PIXEL, 20 * PIXEL);
+        let page = max(self.frame.boxes.h[n + 1] - self.frame.boxes.header_high(n + 1) - 40 * PIXEL, 20 * PIXEL);
         let far = 1000000000000;
         let by = match code { 6 | 8 => if mods == 8 { -far } else { -40 * PIXEL }, 7 | 9 => if mods == 8 { far } else { 40 * PIXEL }, 10 => -far, 11 => far, 12 => -page, _ => page };
         if self.scroll_by(n, axis, by) { self.after_scroll(); }

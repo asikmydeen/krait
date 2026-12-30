@@ -1492,6 +1492,8 @@ if [ "$windows" != no ]; then
     fi
     if [ "$SYSTEM" = Linux ]; then window "a finger in a window" controls/main controls/touch; fi
     seen "controls in a window for tests" sh -c "'$FULL' run $W/controls/main.kr -- test 2>&1 | cmp - $W/controls/events_expected.txt && '$FULL' run --interp $W/controls/main.kr -- test 2>&1 | cmp - $W/controls/events_expected.txt"
+    # A million rows of several heights with headers. `tests/web/ui.py` plays the same in a page.
+    window "rows of several heights in a window" rows rows
     # Several windows: each with its own size, focus, dialog, menu and question, and closed while something is open in it.
     if LANE=screen on "several windows" "pictures of several windows"; then
         window "several windows" windows windows

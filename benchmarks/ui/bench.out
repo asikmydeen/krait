@@ -8,8 +8,12 @@
    all rows the other way : 1 runs, 0 new, 1 changed, 6 laid out, 0 texts
    another page and back : 2 runs, 0 new, 200 changed, 212 laid out, 128 texts
    window gets wider : 0 runs, 0 new, 0 changed, 78 laid out, 40 texts
-   a list of 1,000,000 rows appears : 2 runs, 0 new, 456 changed, 390 laid out, 248 texts
+   a list of 1,000,000 rows appears : 2 runs, 0 new, 457 changed, 390 laid out, 248 texts
    it is scrolled by 100 rows, one at a time : 26 runs, 0 new, 2014 changed, 1710 laid out, 1040 texts
+   one with several heights appears : 3 runs, 0 new, 445 changed, 396 laid out, 248 texts
+   one of these heights changes : 1 runs, 0 new, 2 changed, 7 laid out, 0 texts
+   it is scrolled to its end, and back : 2 runs, 0 new, 593 changed, 507 laid out, 330 texts
+   100 of its rows are looked for : 100 runs, 0 new, 41988 changed, 35040 laid out, 22960 texts
 1100 elements: 2593 changed, 1472 laid out, 912 texts
    view, and nothing changed : 1 runs, 0 new, 0 changed, 0 laid out, 0 texts
    pointer moves to another row : 0 runs, 0 new, 10 changed, 0 laid out, 0 texts
@@ -20,5 +24,9 @@
    all rows the other way : 1 runs, 0 new, 1 changed, 6 laid out, 0 texts
    another page and back : 2 runs, 0 new, 1970 changed, 1652 laid out, 1088 texts
    window gets wider : 0 runs, 0 new, 0 changed, 638 laid out, 360 texts
-   a list of 1,000,000 rows appears : 2 runs, 0 new, 486 changed, 390 laid out, 248 texts
+   a list of 1,000,000 rows appears : 2 runs, 0 new, 487 changed, 390 laid out, 248 texts
    it is scrolled by 100 rows, one at a time : 26 runs, 0 new, 1996 changed, 1710 laid out, 1040 texts
+   one with several heights appears : 3 runs, 0 new, 429 changed, 396 laid out, 248 texts
+   one of these heights changes : 1 runs, 0 new, 2 changed, 7 laid out, 0 texts
+   it is scrolled to its end, and back : 2 runs, 0 new, 625 changed, 507 laid out, 330 texts
+   100 of its rows are looked for : 100 runs, 0 new, 42956 changed, 35040 laid out, 22960 texts

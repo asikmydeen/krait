@@ -1,0 +1,32 @@
+light
+click 150 40
+click 60 15
+click 60 240
+scroll 150 150 700
+click 150 40
+click 150 100
+scroll 150 150 700
+click 150 40
+click 150 62
+key 103
+click 150 40
+click 150 62
+key 102
+click 150 40
+click 150 62
+click 150 290
+key 104
+click 150 100
+scroll 150 150 100000000
+click 150 40
+click 150 290
+scroll 150 150 -900
+click 150 40
+click 150 150
+key 106
+click 150 290
+shot SHOT
+scroll 150 150 -100000000
+click 150 40
+click 150 180
+quit

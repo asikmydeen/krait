@@ -192,7 +192,7 @@ export function page(tables) {
       const top = el.scrollTop + (el.$shift || 0), left = el.scrollLeft
       if (el.$told[0] == top && el.$told[1] == left) return
       el.$told = [top, left]
-      send(SCROLLED, el, [top, left, el.clientWidth, el.clientHeight, el.scrollWidth, el.scrollHeight + (el.$k == ROLL ? el.$total * el.$high - el.$size : 0)])
+      send(SCROLLED, el, [top, left, el.clientWidth, el.clientHeight, el.scrollWidth, el.$k == ROLL ? Math.max(whole(el), el.clientHeight) : el.scrollHeight])
     }
 
     // The frames of the screen, as long as somebody who hears of them can be seen.
@@ -218,14 +218,22 @@ export function page(tables) {
       })
     }
 
-    // Scrolls `list` to a row, or `el` until one that is in it can be seen, as far as it needs.
-    function bring(el, what) {
+    function show(i) {
+      const el = els[words[i]], isList = el.$k == ROLL
+      shows.push([el, words[i + 1], isList ? [large(i + 2), words[i + 4], words[i + 5]] : null])
+      return i + (isList ? 6 : 2)
+    }
+    const large = i => words[i] * 16777216 + words[i + 1]
+
+    // Scrolls `list` to a row, or `el` until one that is in it can be seen, as far as it needs. Of a row there is where it begins, how high it is, and
+    // how high the header is that is over it.
+    function bring(el, what, row) {
       const into = (a, b, from, to) => a < from ? a - from : b > to ? Math.min(b - to, a - from) : 0
       if (el.$k == ROLL) {
-        const top = el.scrollTop + el.$shift, a = parseFloat(getComputedStyle(el).paddingTop) + what * el.$high - top
-        const to = Math.max(0, Math.min(top + into(a, a + el.$high, 0, el.clientHeight), el.scrollHeight - el.$size + el.$total * el.$high - el.clientHeight))
+        const over = headerOf(el), top = el.scrollTop + el.$shift, a = parseFloat(getComputedStyle(el).paddingTop) + over + row[0] - top
+        const to = Math.max(0, Math.min(top + into(a, a + row[1], over + row[2], el.clientHeight), whole(el) - el.clientHeight))
         if (to == top) return
-        if (el.$total * el.$high <= HIGHEST) { el.scrollTop = to; return }
+        if (el.$all <= HIGHEST) { el.scrollTop = to; return }
         el.scrollTop = bar(el, to)
         el.$at = el.scrollTop
         el.$shift = to - el.$at
@@ -318,7 +326,7 @@ export function page(tables) {
       let i = at >> 2
       for (const end = i + count; i < end;) {
         const what = words[i]
-        i = what == NODE ? node(i + 1) : what == INSIDE ? inside(i + 1) : what == ROWS ? rows(i + 1) : what == DIALOGS ? leave(i + 1) : what == SHOW ? shows.push([els[words[i + 1]], words[i + 2]]) && i + 3 : read(i + 1)
+        i = what == NODE ? node(i + 1) : what == INSIDE ? inside(i + 1) : what == ROWS ? rows(i + 1) : what == DIALOGS ? leave(i + 1) : what == SHOW ? show(i + 1) : read(i + 1)
       }
       if (touched) { settle(touched); touched = null }
       for (const el of dirty) settle(el)
@@ -326,7 +334,7 @@ export function page(tables) {
       if (more) more.after()
       if (dialogs.length) open()
       if (entries) menu()
-      for (const [el, what] of shows) bring(el, what)
+      for (const one of shows) bring(...one)
       shows.length = 0
       if (films.size) turn()
       // One that is gone has said nothing about the focus.
@@ -356,7 +364,7 @@ export function page(tables) {
         el.setAttribute("role", "list")
         el.append(el.$b = doc.createElement("div"))
         el.$b.className = "b"
-        el.$from = el.$total = el.$shift = el.$at = 0
+        el.$from = el.$total = el.$shift = el.$at = el.$all = 0
         el.$high = 1
         lists.add(el)
       }
@@ -423,10 +431,17 @@ export function page(tables) {
       if (what & NEW_LABEL) { name(el, text(words[i], words[i + 1])); i += 2 }
       if (what & NEW_HINT) { const s = text(words[i], words[i + 1]); i += 2; if (isTyped(el)) el.placeholder = s }
       if (what & NEW_ROWS) {
-        el.$total = words[i] * 16777216 + words[i + 1]
-        el.$high = words[i + 2]
-        el.$from = words[i + 3]
+        el.$total = large(i)
+        el.$from = words[i + 2]
+        el.$high = words[i + 3]
         i += 4
+        el.$all = el.$total * el.$high
+        if (!el.$high) {
+          // Of each row its number, where it begins, how high it is, and where the part of a header ends.
+          el.$all = large(i)
+          el.$each = []
+          for (let count = words[i + 2], k = (i += 3); count--; k = i += 7) el.$each.push([large(k), large(k + 2), words[k + 4], large(k + 5)])
+        }
         size(el)
       }
       if (what & NEW_RANGE) i = more.range(el, words, i)
@@ -576,7 +591,10 @@ export function page(tables) {
     // ---- Lists, of whose rows only some are there.
 
     function rows(i) {
-      const el = els[words[i++]], count = words[i++], old = el.$rows || [], all = [], spare = []
+      const el = els[words[i++]], heads = []
+      for (let n = words[i++]; n--;) heads.push(els[words[i++]])
+      if (heads.length || el.$t) header(el, heads)
+      const count = words[i++], old = el.$rows || [], all = [], spare = []
       const groups = []
       for (let k = 0; k < count; k++) { const n = words[i++], kids = []; for (let j = 0; j < n; j++) kids.push(els[words[i++]]); groups.push(kids) }
       const wanted = new Set()
@@ -596,47 +614,71 @@ export function page(tables) {
       }
       el.$rows = all
       put(el)
-      place(el.$b, all)
       return i
     }
 
+    // What is above all rows. Headers among them stay below it.
+    function header(el, all) {
+      if (!el.$t) { el.prepend(el.$t = doc.createElement("div")); el.$t.className = "t"; tops.observe(el.$t) }
+      for (const kid of all) if (kid.$free) hold(el.$t)
+      place(el.$t, all)
+    }
+    const headerOf = el => el.$t ? el.$t.offsetHeight : 0
+    // How high all is that is in it. The browser does not know, as rows that are still to go can be anywhere.
+    const whole = el => { const s = getComputedStyle(el); return parseFloat(s.paddingTop) + headerOf(el) + el.$all + parseFloat(s.paddingBottom) }
+    const tops = new ResizeObserver(all => { for (const o of all) o.target.parentNode.style.setProperty("--t", o.target.offsetHeight + "px"); measure() })
+
     // Where the rows are.
     function put(el) {
-      const all = el.$rows || []
+      const all = el.$rows || [], kids = []
       for (let k = 0; k < all.length; k++) {
-        const box = all[k], top = (el.$from + k) * el.$high - el.$shift
-        if (box.$top != top) box.style.top = (box.$top = top) + "px"
-        if (box.$high != el.$high) box.style.height = (box.$high = el.$high) + "px"
-        if (box.$i != el.$from + k) { box.$i = el.$from + k; box.setAttribute("aria-posinset", box.$i + 1) }
+        const box = all[k], [n, at, high, end] = el.$high ? [el.$from + k, (el.$from + k) * el.$high, el.$high, 0] : el.$each[k], top = at - el.$shift
+        if (end) {
+          // Its part is an element around it, in which it is `sticky`. That is no higher than browsers can have it.
+          const part = box.$part ||= doc.createElement("div"), from = Math.max(top, -HIGHEST)
+          part.className = "j"
+          part.style.top = from + "px"
+          part.style.height = Math.min(end - el.$shift, 2 * HIGHEST) - from + "px"
+          if (box.parentNode != part) part.append(box)
+          if (box.$top != null) { box.$top = null; box.style.top = "" }
+          kids.push(part)
+        } else {
+          if (box.$top != top) box.style.top = (box.$top = top) + "px"
+          kids.push(box)
+        }
+        if (box.$high != high) box.style.height = (box.$high = high) + "px"
+        if (box.$i != n) { box.$i = n; box.setAttribute("aria-posinset", n + 1) }
         if (box.$of != el.$total) { box.$of = el.$total; box.setAttribute("aria-setsize", el.$total) }
       }
+      place(el.$b, kids)
     }
 
     function size(el) {
-      const high = Math.min(el.$total * el.$high, HIGHEST)
+      const high = Math.min(el.$all, HIGHEST)
       if (el.$size != high) { el.$size = high; el.$b.style.height = high + "px" }
-      put(el)
+      // With other heights the rows come right after this.
+      if (el.$high || el.$each.length == (el.$rows || []).length) put(el)
     }
 
     // A list that is higher than a browser can have it: `$shift` pixels are left out above what is there now. Near both ends
     // nothing is between what one scrolls and what one sees, and in the middle a pixel of the bar is more than one.
     function bar(el, top) {
-      const whole = el.$total * el.$high, q = HIGHEST / 4
-      return top < q ? top : top > whole - q ? HIGHEST - (whole - top) : q + (top - q) * (HIGHEST - 2 * q) / (whole - 2 * q)
+      const all = el.$all, q = HIGHEST / 4
+      return top < q ? top : top > all - q ? HIGHEST - (all - top) : q + (top - q) * (HIGHEST - 2 * q) / (all - 2 * q)
     }
     function under(el, at) {
-      const whole = el.$total * el.$high, q = HIGHEST / 4
-      return at < q ? at : at > HIGHEST - q ? whole - (HIGHEST - at) : q + (at - q) * (whole - 2 * q) / (HIGHEST - 2 * q)
+      const all = el.$all, q = HIGHEST / 4
+      return at < q ? at : at > HIGHEST - q ? all - (HIGHEST - at) : q + (at - q) * (all - 2 * q) / (HIGHEST - 2 * q)
     }
     function slide(el) {
-      if (el.$total * el.$high <= HIGHEST) { el.$shift = 0; return }
+      if (el.$all <= HIGHEST) { if (el.$shift) { el.$shift = 0; put(el) } return }
       const at = el.scrollTop, by = at - el.$at, was = el.$shift
       // Whoever drags the bar goes farther at once than a wheel does.
       let top = Math.abs(by) > 4 * el.clientHeight ? under(el, at) : at + was
-      top = Math.max(0, Math.min(top, el.$total * el.$high - el.clientHeight))
+      top = Math.max(0, Math.min(top, whole(el) - el.clientHeight))
       const to = bar(el, top)
       el.$at = at
-      if (Math.abs(to - at) > HIGHEST / 16 || top < HIGHEST / 8 && to != at || top > el.$total * el.$high - HIGHEST / 8 && to != at) { el.scrollTop = to; el.$at = el.scrollTop }
+      if (Math.abs(to - at) > HIGHEST / 16 || top < HIGHEST / 8 && to != at || top > el.$all - HIGHEST / 8 && to != at) { el.scrollTop = to; el.$at = el.scrollTop }
       el.$shift = top - el.$at
       if (el.$shift != was) put(el)
     }
@@ -654,10 +696,11 @@ export function page(tables) {
           below = Math.min(below, o.bottom)
         }
         const high = Math.max(Math.round(below - above), 0), from = Math.max(Math.floor(above - el.$b.getBoundingClientRect().top + el.$shift), 0)
-        const first = Math.floor(from / el.$high / ROWS_AT_ONCE), last = Math.ceil((from + high) / el.$high / ROWS_AT_ONCE)
+        // Only the program knows where rows of several heights are.
+        const first = el.$high ? Math.floor(from / el.$high / ROWS_AT_ONCE) : from, last = el.$high ? Math.ceil((from + high) / el.$high / ROWS_AT_ONCE) : from + high
         if (el.$rowsSeen && el.$rowsSeen[0] == first && el.$rowsSeen[1] == last) continue
         el.$rowsSeen = [first, last]
-        send(SIGHT, el, [from, high])
+        send(SIGHT, el, [from, high, el.$high ? 0 : Math.floor(own.top + el.clientTop + headerOf(el) - el.$b.getBoundingClientRect().top + el.$shift)])
       }
     }
 

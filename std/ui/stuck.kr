@@ -1,0 +1,167 @@
+//! What stays in sight while what is around it scrolls: elements with `position: sticky`, by the rules of CSS Positioned Layout, and the
+//! headers of a `list`. Layout knows nothing of this. After it, and with each step of scrolling, their boxes are moved from the place that they have
+//! there, so all that asks where something is finds them where one sees them.
+
+use std::ui::Frame;
+use std::ui::layout::PIXEL;
+use std::vec::Vec;
+
+/// How far a box is from its place.
+struct Moved { b: i64, x: i64, y: i64 }
+
+/// `src/ui.rs` puts `false` here for a program in which nothing is `sticky` and no `list` has a header.
+fn is_used() -> bool { true }
+
+/// Puts all of them where layout wants them, before that looks again.
+fn loosen<M>(f: &mut Frame<M>) {
+    for i in 0..f.moved.len() {
+        let b = f.moved[i].b;
+        f.boxes.x[b] -= f.moved[i].x;
+        f.boxes.y[b] -= f.moved[i].y;
+    }
+    f.moved.clear();
+}
+
+/// After layout: finds out which elements are `sticky`, and moves them.
+fn arrange<M>(f: &mut Frame<M>) {
+    let mut depths: Vec<i64> = Vec::new();
+    let mut all: Vec<i64> = Vec::new();
+    for n in f.sticky {
+        if !f.boxes.styles[f.boxes.style[n + 1]].is_sticky { continue; }
+        let mut depth = 0;
+        let mut at = f.boxes.parent[n + 1];
+        while at >= 0 { depth += 1; at = f.boxes.parent[at]; }
+        // One that is in another one goes with that first.
+        let mut i = all.len();
+        all.push(n);
+        depths.push(depth);
+        while i > 0 && depths[i - 1] > depth { all[i] = all[i - 1]; depths[i] = depths[i - 1]; i -= 1; }
+        all[i] = n;
+        depths[i] = depth;
+    }
+    f.sticky = all;
+    stick(f);
+}
+
+/// Moves them to where they are now.
+fn stick<M>(f: &mut Frame<M>) {
+    loosen(f);
+    for i in 0..f.rolls.len() { let n = f.rolls[i]; stick_rows(f, n); }
+    for i in 0..f.sticky.len() {
+        let b = f.sticky[i] + 1;
+        if f.boxes.is_gone[b] || f.boxes.parent[b] < 0 { continue; }
+        let (x, y) = (way(f, b, 0), way(f, b, 1));
+        move_by(f, b, x, y);
+    }
+}
+
+fn move_by<M>(f: &mut Frame<M>, b: i64, x: i64, y: i64) {
+    if x == 0 && y == 0 { return; }
+    f.boxes.x[b] += x;
+    f.boxes.y[b] += y;
+    f.moved.push(Moved { b: b, x: x, y: y });
+}
+
+/// The header of a `list` stays at its top, and below it that of the part which is there, until the next one pushes it away.
+fn stick_rows<M>(f: &mut Frame<M>, n: i64) {
+    let b = n + 1;
+    if f.top[n] == 0 || f.boxes.is_gone[b] { return; }
+    let gone = f.top[n] - (f.boxes.edge(b, 1, 0) - f.boxes.styles[f.boxes.style[b]].border_before[1]);
+    if gone <= 0 { return; }
+    let room = f.boxes.rows_high[b];
+    let mut c = f.boxes.first[b];
+    while c >= 0 {
+        if f.boxes.rank[c] == std::ui::layout::HEADER { move_by(f, c, 0, min(gone, room)); }
+        if f.boxes.rank[c] == std::ui::layout::HEAD {
+            let at = f.boxes.row[c];
+            let row = std::ui::rows::row_at(f, n, at / PIXEL);
+            let next = std::ui::rows::end_of(f, n, row);
+            let end = std::ui::rows::top(f, n, next) * PIXEL;
+            let by = max(min(gone - at, end - at - f.boxes.row_high[c]), 0);
+            move_by(f, c, 0, by);
+        }
+        c = f.boxes.next[c];
+    }
+}
+
+/// How much of the upper edge of the `list` `n` is covered while row `row` is at its top.
+fn cover<M>(f: &Frame<M>, n: i64, row: i64) -> i64 {
+    if !is_used() { return 0; }
+    let head = std::ui::rows::head_before(f, n, row);
+    f.boxes.header_high(n + 1) + (if head < 0 || head == row { 0 } else { std::ui::rows::high(f, n, head) * PIXEL })
+}
+
+/// The same for `n` in what scrolls around it, which is `at`: only a `list` has something there.
+fn cover_for<M>(f: &Frame<M>, at: i64, n: i64) -> i64 {
+    if !is_used() || f.kind[at] != std::ui::ROLL { return 0; }
+    let mut c = n;
+    while f.around(c) != at { c = f.around(c); }
+    // Headers are in sight already.
+    if f.boxes.rank[c + 1] != std::ui::layout::PLAIN { return 0; }
+    cover(f, at, std::ui::rows::row_at(f, at, f.boxes.row[c + 1] / PIXEL))
+}
+
+/// How far box `b` is moved along `a` to be as far as it says from the edges of what cuts off or scrolls around it, but not out of the
+/// box that it is in.
+fn way<M>(f: &Frame<M>, b: i64, a: i64) -> i64 {
+    let s = f.boxes.style[b];
+    let has_before = f.boxes.styles[s].inset_before[a].kind != std::ui::layout::AUTO;
+    let has_after = f.boxes.styles[s].inset_after[a].kind != std::ui::layout::AUTO;
+    if !has_before && !has_after { return 0; }
+    let around = f.boxes.parent[b];
+    // From the corner of what scrolls.
+    let mut start = 0;
+    let mut port = around;
+    while !f.boxes.styles[f.boxes.style[port]].clips && f.boxes.parent[port] >= 0 && !is_window(f, port) {
+        start += place(f, port, a);
+        port = f.boxes.parent[port];
+    }
+    // Browsers count from within its padding.
+    let edge = f.boxes.edge(port, a, whole_of(f, port));
+    let view = max(size_of(f, port, a) - f.boxes.edges(port, a, whole_of(f, port)), 0);
+    let by = if port == 0 { 0 } else if a == 0 { f.left[port - 1] } else { f.top[port - 1] };
+    // Where it may be: in what is within the padding around it, and of what scrolls in all that is in there.
+    let whole = whole_of(f, around);
+    let p = f.boxes.style[around];
+    let mut from = start + f.boxes.edge(around, a, whole);
+    let mut to = start + size_of(f, around, a) + f.boxes.edge(around, a, whole) - f.boxes.edges(around, a, whole);
+    if port == around && port > 0 { to += more_in(f, port, a); }
+    let own = max(size_of(f, around, 0) - f.boxes.edges(around, 0, whole), 0);
+    from += std::ui::layout::given(&f.boxes.styles[s].margin_before[a], own);
+    to -= std::ui::layout::given(&f.boxes.styles[s].margin_after[a], own);
+    let rest = start + place(f, b, a);
+    let mut at = rest;
+    let long = size_of(f, b, a);
+    let before = std::ui::layout::given(&f.boxes.styles[s].inset_before[a], view);
+    if has_after {
+        let mut after = std::ui::layout::given(&f.boxes.styles[s].inset_after[a], view);
+        // Too large for both: then the one before it counts.
+        if has_before { after = min(after, view - before - long); }
+        let limit = by + edge + view - after;
+        at += max(min(limit - at - long, 0), min(from - at, 0));
+    }
+    if has_before {
+        let limit = by + edge + before;
+        at += min(max(limit - at, 0), max(to - at - long, 0));
+    }
+    at - rest
+}
+
+/// A `window` or `dialog` is around everything in it.
+fn is_window<M>(f: &Frame<M>, b: i64) -> bool { b > 0 && (f.kind[b - 1] == std::ui::WINDOW || f.kind[b - 1] == std::ui::DIALOG) }
+
+fn place<M>(f: &Frame<M>, b: i64, a: i64) -> i64 { if a == 0 { f.boxes.x[b] } else { f.boxes.y[b] } }
+
+fn size_of<M>(f: &Frame<M>, b: i64, a: i64) -> i64 { if a == 0 { f.boxes.w[b] } else { f.boxes.h[b] } }
+
+/// What percentages of the padding of `b` are of.
+fn whole_of<M>(f: &Frame<M>, b: i64) -> i64 {
+    let around = f.boxes.parent[b];
+    if around < 0 { 0 } else { max(f.boxes.w[around] - f.boxes.edges(around, 0, 0), 0) }
+}
+
+/// How much more is in `b` than its size.
+fn more_in<M>(f: &Frame<M>, b: i64, a: i64) -> i64 {
+    if f.scrollers.index_of(b - 1) >= 0 { return if a == 0 { f.most_left(b - 1) } else { f.most_top(b - 1) }; }
+    max(f.boxes.reach(b, a) + f.boxes.styles[f.boxes.style[b]].border_after[a] - size_of(f, b, a), 0)
+}

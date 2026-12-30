@@ -488,6 +488,7 @@ impl<S, M> Window<S, M> {
     fn bring(&mut self) {
         for i in 0..8 {
             (self.view)(&mut self.frame, 0, &self.model);
+            self.frame.is_same_model = true;
             look_at_pictures(&mut self.frame, false);
             self.settle();
             if self.frame.ears.any != 0 { std::ui::pointer::follow(&mut self.frame); }
@@ -496,6 +497,7 @@ impl<S, M> Window<S, M> {
                     for k in 0..self.frame.panes.len() { self.frame.choose(k); std::ui::pointer::watch(&mut self.frame, false); }
                     self.frame.choose(0);
                 }
+                self.frame.is_same_model = false;
                 return;
             }
         }
@@ -506,6 +508,7 @@ impl<S, M> Window<S, M> {
     fn fill(&self, f: &mut Frame<M>) {
         for i in 0..8 {
             (self.view)(f, 0, &self.model);
+            f.is_same_model = true;
             look_at_pictures(f, false);
             arrange_all(f, &self.sizes());
             if !f.wants_rows { return; }

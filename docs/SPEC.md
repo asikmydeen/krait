@@ -662,6 +662,9 @@ open one in a [test](STDLIB.md#stdui).
   since the last frame, as long as some of the element can be seen. Each takes a message, a variant with one value, or a function, as `on_input` does. A `menu`, `item`, `separator` and `tray` have none of these.
 - `show` of a `list` is the place of a row, and of a `scroll` the `label` of an element in it. When that is another one than before, the `list` or `scroll` moves as far as it needs until one can see it. A row
   that is not there, or `""`, shows nothing.
+- `row_height` of a `list` is a number of pixels for all rows, or a function `fn(i64) -> i64` that says it for the row with this place, from 0 on. A height that is not more than 0 stops the program.
+  `header` takes a function `fn(i64) -> bool`: such a row stays at the top of the `list` while a row of its part can be seen, which ends at the next header. The functions are asked for all rows after
+  each message, and see what the view sees. What stands before the `for` of a `list` is above all rows, and stays there.
 - `std::ui::is_dark()` and `std::ui::less_motion()` say what the system wants. Only a function or closure that gives a `Ui` can ask, also in the closures in it. It runs again when the answer changes.
 - `on_drop` takes files that the user drops on the element or on what is in it, unless something in there takes them itself. A variant with one value
   or a function gets their paths, a `Vec<String>`. An element that is disabled takes none.

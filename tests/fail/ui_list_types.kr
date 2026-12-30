@@ -1,0 +1,13 @@
+// What the functions of a `list` have to give.
+mod std;
+use std::ui::Ui;
+
+fn view(n: &i64) -> Ui<i64> {
+    ui {
+        list(row_height = |i: i64| -> bool { i > 3 }) { for i in 0..n { text("a") } }
+        list(row_height = 20, header = |i: i64| -> i64 { i }) { for i in 0..n { text("a") } }
+        list(row_height = |s: String| -> i64 { 3 }) { for i in 0..n { text("a") } }
+    }
+}
+
+fn main() { std::ui::run("List", 0, |m: &mut i64, msg: i64| {}, view); }

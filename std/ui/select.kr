@@ -209,11 +209,14 @@ impl Selection {
             if kind == std::ui::DIALOG || std::ui::is_control(kind) || std::ui::menu::is_part(kind) || f.first[n] < 0 { continue; }
             let is_gone = is_out || !f.is_shown(n);
             if kind != std::ui::ROLL || level == 4 { self.find_all(f, &f.inside(n), level, list, is_gone, at); continue; }
+            // What is above the rows is none of them.
+            let header = f.header_of(n);
+            if header.len() > 0 { self.find_all(f, &header, level, list, is_gone, at); }
             if list < 0 { self.rolls.push(Roll { node: n, id: f.id_of(n), at: at[level], is_out: is_gone }); }
             let mut inner = at.clone();
             let count = f.row_count(n);
             for row in 0..count {
-                inner[level + 1] = f.row_from[n] + row;
+                inner[level + 1] = std::ui::rows::number(f, n, row);
                 inner[level + 2] = 0;
                 self.find_all(f, &f.row_at(n, row), level + 2, if list < 0 { n } else { list }, is_gone, &mut inner);
             }

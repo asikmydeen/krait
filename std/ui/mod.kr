@@ -23,8 +23,10 @@ mod moving;
 mod pictures;
 mod pointer;
 mod reader;
+mod rows;
 mod select;
 mod space;
+mod stuck;
 mod style;
 mod tabs;
 mod test;
@@ -645,6 +647,13 @@ struct Frame<M> {
     is_linked: Vec<bool>,
     /// The `list`s that are there.
     rolls: Vec<i64>,
+    /// Those with rows of several heights or with headers among them: see `rows.kr`.
+    talls: Vec<std::ui::rows::Tall>,
+    /// Whether the view only runs again for the model that it had the last time, as to say what an event means.
+    is_same_model: bool,
+    /// The elements with `position: sticky`, the outer ones first, and how far what `stuck.kr` has moved is from its place.
+    sticky: Vec<i64>,
+    moved: Vec<std::ui::stuck::Moved>,
     /// The `dialog`s, the last one above the others.
     dialogs: Vec<i64>,
     /// Those that are scrolled, and those that were.
@@ -718,7 +727,7 @@ fn frame<M>() -> Frame<M> {
         boxes: std::ui::layout::boxes(), has_boxes: false, width: 0, height: 0, table: std::ui::style::no_table(), settings: 0,
         hovered: -1, focused: -1, pressed_on: -1, fonts: Vec::new(), font_ids: Map::new(), font_of: Vec::new(), looks: Vec::new(), look_ids: Map::new(), look_of: Vec::new(),
         shown: Vec::new(), movers: Vec::new(), spare_looks: Vec::new(), spare_styles: Vec::new(), now: 0, then: 0, is_timed: false, is_moving: false, has_moves: false, has_blends: false,
-        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), canvases: Vec::new(), gauges: Vec::new(), sliding: -1, sliding_id: 0, tips: Map::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
+        style_ids: Map::new(), is_there: Vec::new(), own_ids: Map::new(), relinked: Vec::new(), is_linked: Vec::new(), rolls: Vec::new(), talls: Vec::new(), is_same_model: false, sticky: Vec::new(), moved: Vec::new(), dialogs: Vec::new(), scrolled: Vec::new(), scrollers: Vec::new(), reaches: Vec::new(), reached: -1, areas: Vec::new(), papers: Vec::new(), canvases: Vec::new(), gauges: Vec::new(), sliding: -1, sliding_id: 0, tips: Map::new(), rows_more: 0, rows_only: [0, 0], is_linux: false, wants_rows: false, has_images: false, has_menus: false, has_new_menus: false, new_selects: Vec::new(),
         asked: -1, event: 0, typed_text: str_from(""), checked_value: false, slid: 0.0, key_path: Vec::new(), key: key(KeyCode::Escape), answer: Maybe::No, takers: Vec::new(), carried: -1, ears: std::ui::pointer::ears(),
     }
 }
@@ -880,6 +889,7 @@ impl<M> Frame<M> {
             }
             if self.takers.len() > 0 { let i = self.takers.index_of(n); if i >= 0 { self.takers.remove(i); } }
             if std::ui::canvas::is_used() && self.kind[n] == CANVAS { self.canvases.remove(std::ui::canvas::of(self, n)); }
+            if self.sticky.len() > 0 { let i = self.sticky.index_of(n); if i >= 0 { self.sticky.remove(i); } }
             if self.kind[n] == DIALOG { self.dialogs.remove(self.dialogs.index_of(n)); self.relinked.push(self.window_of(n)); }
             if self.kind[n] == WINDOW { self.drop_window(n); }
             if std::ui::gauge::is_gauge(self.kind[n]) { std::ui::gauge::remove(self, n); }
@@ -887,6 +897,7 @@ impl<M> Frame<M> {
             if self.kind[n] == ROLL {
                 self.rolls.remove(self.rolls.index_of(n));
                 self.total[n] = 0;
+                if std::ui::rows::is_used() { std::ui::rows::forget(self, n); }
             }
             // Bytes do not wait for the next one from here.
             if self.kind[n] == IMAGE && self.drawing[n] != 0 { self.drawing[n] = 0; self.text[n] = str_from(""); }
@@ -944,14 +955,27 @@ impl<M> Frame<M> {
     fn rows_from(&mut self, n: i64, total: i64) -> i64 {
         let has_new_total = self.total[n] != max(total, 0);
         self.total[n] = max(total, 0);
-        let (from, to) = self.rows_in_sight(n);
-        if from != self.row_from[n] || to != self.row_to[n] || (if std::ui::window::IS_PAGE { has_new_total } else { !self.has_boxes || n + 1 >= self.boxes.total.len() || self.boxes.total[n + 1] != self.total[n] }) { self.mark_new(n, NEW_ROWS); }
+        let (from, to, lead) = self.rows_in_sight(n);
+        let was = std::ui::rows::lead_of(self, n);
+        let count = self.total[n];
+        let high = std::ui::rows::top(self, n, count) * std::ui::layout::PIXEL;
+        if from != self.row_from[n] || to != self.row_to[n] || lead != was || (if std::ui::window::IS_PAGE { has_new_total } else { !self.has_boxes || n + 1 >= self.boxes.rows_high.len() || self.boxes.rows_high[n + 1] != high }) { self.mark_new(n, NEW_ROWS); }
         self.row_from[n] = from;
         self.row_to[n] = to;
-        from
+        if lead == was { return if lead < 0 { from } else { lead }; }
+        let i = std::ui::rows::at_of(self, n);
+        self.talls[i].lead = lead;
+        if lead < 0 { from } else { lead }
     }
 
     fn rows_to(&self, n: i64) -> i64 { self.row_to[n] }
+
+    /// In a `list` with headers: the row after `row` of those that are there. The first one can be farther up.
+    fn row_after(&self, n: i64, row: i64) -> i64 { if row < self.row_from[n] { self.row_from[n] } else { row + 1 } }
+
+    fn set_row_heights(&mut self, n: i64, total: i64, of: fn(i64) -> i64) { std::ui::rows::set_heights(self, n, total, of); }
+
+    fn set_row_headers(&mut self, n: i64, total: i64, is: fn(i64) -> bool) { std::ui::rows::set_heads(self, n, total, is); }
 
     // The windows of the program. With only the main one, nothing here goes through anything.
 
@@ -1042,20 +1066,23 @@ impl<M> Frame<M> {
         if i == self.pane || i < 0 { self.height } else { self.panes[i].height }
     }
 
-    /// The rows of `list` `n` that can be seen where it was the last time. Before that it could
+    /// The rows of `list` `n` that can be seen where it was the last time, and the header above them that stays, or -1. Before that it could
     /// be as high as the window.
-    fn rows_in_sight(&self, n: i64) -> (i64, i64) {
+    fn rows_in_sight(&self, n: i64) -> (i64, i64, i64) {
         if self.rows_only[1] > 0 {
             let mut at = self.around(n);
             while at >= 0 && self.kind[at] != ROLL { at = self.around(at); }
-            return if at >= 0 { (0, self.total[n]) } else { (min(self.rows_only[0], self.total[n]), min(self.rows_only[1], self.total[n])) };
+            return if at >= 0 { (0, self.total[n], -1) } else { (min(self.rows_only[0], self.total[n]), min(self.rows_only[1], self.total[n]), -1) };
         }
-        let high = max(self.row_height[n], 1) * std::ui::layout::PIXEL;
         let window = self.height_of(n) * std::ui::layout::PIXEL;
         let mut from = 0;
         let mut to = window;
+        // Where the first row is that no header covers.
+        let mut line = 0;
         if std::ui::window::IS_PAGE {
             if self.left[n] > 0 { from = self.top[n] * std::ui::layout::PIXEL; to = from + (self.left[n] - 1) * std::ui::layout::PIXEL; }
+            let i = std::ui::rows::at_of(self, n);
+            if i >= 0 { line = self.talls[i].line; }
         } else if self.has_boxes && n + 1 < self.boxes.first.len() && self.boxes.placed[n + 1].is_known {
             let e = self.edges(n);
             from = 0;
@@ -1074,15 +1101,18 @@ impl<M> Frame<M> {
             }
             from = max(from, above - e[1]);
             to = min(to, below - e[1]);
-            if from >= to || !self.is_shown(n) { return (0, 0); }
-            let start = self.top[n] - self.boxes.edge(n + 1, 1, 0);
+            if from >= to || !self.is_shown(n) { return (0, 0, -1); }
+            let start = self.top[n] - self.boxes.edge(n + 1, 1, 0) - self.boxes.header_high(n + 1);
             from += start;
             to += start;
+            line = (self.top[n] - self.boxes.edge(n + 1, 1, 0) + self.boxes.styles[self.boxes.style[n + 1]].border_before[1]) / std::ui::layout::PIXEL;
         }
-        let first = max(max(from, 0) / high / ROWS_AT_ONCE * ROWS_AT_ONCE - self.rows_more, 0);
-        let last = (max(to, 0) + high - 1) / high;
+        let first = max(std::ui::rows::row_at(self, n, max(from, 0) / std::ui::layout::PIXEL) / ROWS_AT_ONCE * ROWS_AT_ONCE - self.rows_more, 0);
+        // The one that the last pixel is in, and one more.
+        let last = if to <= 0 { 0 } else { std::ui::rows::row_at(self, n, (to - 1) / std::ui::layout::PIXEL) + 1 };
         let end = min((last + ROWS_AT_ONCE - 1) / ROWS_AT_ONCE * ROWS_AT_ONCE + self.rows_more, self.total[n]);
-        (min(first, end), end)
+        let start = min(first, end);
+        (start, end, if start < end { std::ui::rows::lead_for(self, n, line, start) } else { -1 })
     }
 
     /// Scrolls the `scroll` or `list` `n` to `top`, in 1/64 of a pixel, as far as there is
@@ -1092,6 +1122,7 @@ impl<M> Frame<M> {
         if to == self.top[n] { return; }
         if self.top[n] == 0 && self.left[n] == 0 { self.scrolled.push(n); }
         self.top[n] = to;
+        self.stick();
         self.look_for_rows();
     }
 
@@ -1101,6 +1132,7 @@ impl<M> Frame<M> {
         if to == self.left[n] { return; }
         if self.top[n] == 0 && self.left[n] == 0 { self.scrolled.push(n); }
         self.left[n] = to;
+        self.stick();
         self.look_for_rows();
     }
 
@@ -1165,11 +1197,14 @@ impl<M> Frame<M> {
         self.wants_rows = false;
         for i in 0..self.rolls.len() {
             let n = self.rolls[i];
-            let (from, to) = self.rows_in_sight(n);
-            if from != self.row_from[n] || to != self.row_to[n] { self.wants_rows = true; }
+            let (from, to, lead) = self.rows_in_sight(n);
+            if from != self.row_from[n] || to != self.row_to[n] || lead != std::ui::rows::lead_of(self, n) { self.wants_rows = true; }
         }
         if std::ui::canvas::is_used() && !std::ui::window::IS_PAGE && std::ui::canvas::wants_view(self) { self.wants_rows = true; }
     }
+
+    /// Moves what is `sticky`, and the headers of each `list`, to where they are now that something is scrolled.
+    fn stick(&mut self) { if std::ui::stuck::is_used() { std::ui::stuck::stick(self); } }
 
     /// The slot for the next row. The row that had this key is in there.
     fn row(&mut self, l: i64, key: i64) -> i64 {
@@ -1517,6 +1552,7 @@ impl<M> Frame<M> {
         for i in 0..self.relinked.len() { self.is_linked[self.relinked[i] + 1] = false; }
         if is_alone { self.relinked.clear(); }
         if self.new_selects.len() > 0 { std::ui::menu::fit(self); }
+        if std::ui::stuck::is_used() { std::ui::stuck::loosen(self); }
         self.boxes.arrange(self.window + 1, w * std::ui::layout::PIXEL, h * std::ui::layout::PIXEL);
         let mut there = 0;
         while there < self.scrollers.len() {
@@ -1532,6 +1568,7 @@ impl<M> Frame<M> {
             if self.top[n] > 0 || self.left[n] > 0 { self.scrolled[kept] = n; kept += 1; }
         }
         while self.scrolled.len() > kept { self.scrolled.pop(); }
+        if std::ui::stuck::is_used() { std::ui::stuck::arrange(self); }
         self.look_for_rows();
     }
 
@@ -1696,12 +1733,8 @@ impl<M> Frame<M> {
             if kind == TEXT { self.boxes.text[b] = self.text[n].clone(); }
             self.boxes.touch(b);
         }
-        if kind == ROLL && (self.boxes.total[b] != self.total[n] || self.boxes.from[b] != self.row_from[n] || self.boxes.row_height[b] != self.row_height[n] * std::ui::layout::PIXEL) {
-            self.boxes.total[b] = self.total[n];
-            self.boxes.from[b] = self.row_from[n];
-            self.boxes.row_height[b] = self.row_height[n] * std::ui::layout::PIXEL;
-            self.boxes.touch(b);
-        }
+        if kind == ROLL && std::ui::rows::place(self, n) { self.boxes.touch(b); }
+        if self.boxes.styles[s].is_sticky && self.sticky.index_of(n) < 0 { self.sticky.push(n); }
         if self.is_timed && (self.looks[look].transitions.len() + self.looks[look].animations.len() > 0 || self.movers.len() > 0 && std::ui::moving::mover_of(self, n) >= 0) {
             let is_new = old_look < 0;
             let k = if is_new { look } else { old_look };
@@ -1821,27 +1854,34 @@ impl<M> Frame<M> {
         for i in 0..all.len() {
             let c = all[i] + 1;
             self.boxes.parent[c] = b;
+            if n < 0 || self.kind[n] != ROLL { self.boxes.rank[c] = std::ui::layout::PLAIN; }
             if before < 0 { self.boxes.first[b] = c; } else { self.boxes.next[before] = c; }
             before = c;
         }
         if before < 0 { self.boxes.first[b] = -1; } else { self.boxes.next[before] = -1; }
-        if n >= 0 && self.kind[n] == ROLL {
-            for i in 0..self.row_count(n) {
-                let level = self.row_at(n, i);
-                for j in 0..level.len() { self.boxes.row[level[j] + 1] = i; }
-            }
-        }
+        if n >= 0 && self.kind[n] == ROLL { std::ui::rows::place(self, n); }
         self.boxes.touch(b);
     }
 
     /// How many rows of the `list` `n` are there. One that is gone has none.
-    fn row_count(&self, n: i64) -> i64 { let l = self.held[self.hole_slot[self.first[n]]]; if l < 0 { 0 } else { self.lists[l].blocks.len() } }
+    fn row_count(&self, n: i64) -> i64 { let l = self.held[self.hole_slot[self.last[n]]]; if l < 0 { 0 } else { self.lists[l].blocks.len() } }
 
     /// The elements in row `i` of those.
     fn row_at(&self, n: i64, i: i64) -> Vec<i64> {
         let mut level: Vec<i64> = Vec::new();
-        self.level_of(self.lists[self.held[self.hole_slot[self.first[n]]]].blocks[i], &mut level);
+        self.level_of(self.lists[self.held[self.hole_slot[self.last[n]]]].blocks[i], &mut level);
         level
+    }
+
+    /// The elements above the rows of the `list` `n`. Its rows are the last thing in it.
+    fn header_of(&self, n: i64) -> Vec<i64> {
+        let mut all: Vec<i64> = Vec::new();
+        let mut at = self.first[n];
+        while at >= 0 && at != self.last[n] {
+            if self.kind[at] == HOLE { self.level_of(self.held[self.hole_slot[at]], &mut all); } else if self.kind[at] == LIST { self.level_in(at, &mut all); } else { all.push(at); }
+            at = self.next[at];
+        }
+        all
     }
 
     /// The left, upper, right and lower edge of `n` in the window, in 1/64 of a pixel.
@@ -1946,15 +1986,19 @@ impl<M> Frame<M> {
             if self.kind[at] == HOLE {
                 self.level_of(self.held[self.hole_slot[at]], out);
             } else if self.kind[at] == LIST {
-                let l = self.held[self.hole_slot[at]];
-                if l >= 0 {
-                    for i in 0..self.lists[l].blocks.len() { self.level_of(self.lists[l].blocks[i], out); }
-                }
+                self.level_in(at, out);
             } else {
                 out.push(at);
             }
             at = self.next[at];
         }
+    }
+
+    /// What is in the rows of the `for` at `n`.
+    fn level_in(&self, n: i64, out: &mut Vec<i64>) {
+        let l = self.held[self.hole_slot[n]];
+        if l < 0 { return; }
+        for i in 0..self.lists[l].blocks.len() { self.level_of(self.lists[l].blocks[i], out); }
     }
 }
 

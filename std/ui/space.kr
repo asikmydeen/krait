@@ -55,7 +55,7 @@ fn is_in_space<M>(f: &Frame<M>, n: i64) -> bool {
 /// Whether what is in `n` is ordered, and mixed with what is behind it, only within `n`: a stacking context of CSS.
 fn is_context<M>(f: &Frame<M>, n: i64) -> bool {
     let l = f.shown[n];
-    if f.looks[l].has_level || f.looks[l].opacity < 1000 || f.looks[l].blend > 0 || f.looks[l].is_isolated || f.kind[n] == std::ui::DIALOG { return true; }
+    if f.looks[l].has_level || f.looks[l].opacity < 1000 || f.looks[l].blend > 0 || f.looks[l].is_isolated || f.kind[n] == std::ui::DIALOG || f.boxes.styles[f.boxes.style[n + 1]].is_sticky { return true; }
     f.looks[l].moves.len() > 0 || f.looks[l].filters.len() > 0 || f.looks[l].backdrop.len() > 0 || f.looks[l].refraction > 0 || f.looks[l].perspective > 0 || f.looks[l].keeps_depth
 }
 
@@ -73,11 +73,13 @@ fn has_blend_in<M>(f: &Frame<M>, n: i64) -> bool {
 /// then what is only laid out (0), then what CSS calls positioned and what is a layer (1), and then
 /// those with a `z-index` above 0. Only the boxes of one element are compared.
 fn level_of<M>(f: &Frame<M>, c: i64) -> i64 {
+    // Headers of a `list` are above its rows.
+    if f.boxes.rank[c] != std::ui::layout::PLAIN { return NO_LEVEL - 4 + f.boxes.rank[c]; }
     let l = f.shown[c - 1];
     if f.looks[l].has_level && f.looks[l].level != 0 && f.kind[c - 1] != std::ui::DIALOG { return if f.looks[l].level < 0 { f.looks[l].level } else { f.looks[l].level + 1 }; }
     let s = f.boxes.style[c];
     // In a `window` too, a `dialog` is above everything.
-    if f.boxes.styles[s].is_absolute || f.boxes.styles[s].is_relative { return if f.kind[c - 1] == std::ui::DIALOG { NO_LEVEL - 1 } else { 1 }; }
+    if f.boxes.styles[s].is_absolute || f.boxes.styles[s].is_relative || f.boxes.styles[s].is_sticky { return if f.kind[c - 1] == std::ui::DIALOG { NO_LEVEL - 1 } else { 1 }; }
     if is_context(f, c - 1) { 1 } else { 0 }
 }
 

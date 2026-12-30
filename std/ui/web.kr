@@ -42,7 +42,7 @@ const CHECK: i64 = 4;
 /// The key, those that are held, and whether a text wants it itself. The element is that with the focus, or -1.
 const KEY: i64 = 5;
 const CLOSE: i64 = 6;
-/// Of a `list`: where the part begins that one can see, and how high that is.
+/// Of a `list`: where in its rows the part begins that one can see, how high that is, and where it begins below the header above all rows.
 const SIGHT: i64 = 7;
 /// How high the page is, in place of an element.
 const SIZE: i64 = 8;
@@ -79,7 +79,7 @@ const INSIDE: i64 = 2;
 const ROWS: i64 = 3;
 const DIALOGS: i64 = 4;
 const ENTRIES: i64 = 5;
-/// A `list` or a `scroll`, and which row or element it has to show.
+/// A `list` or a `scroll`, and which row or element it has to show. Of a row also where it begins, how high it is, and how high the header is that is over it.
 const SHOW: i64 = 6;
 
 // More of what can be new about a node, while the commands are written.
@@ -155,7 +155,9 @@ impl<S, M> App<S, M> {
         self.frame.checked_value = checked;
         self.frame.answer = Maybe::No;
         self.frame.ask_rows(n, true);
+        self.frame.is_same_model = true;
         self.bring();
+        self.frame.is_same_model = false;
         self.frame.ask_rows(n, false);
         self.frame.asked = -1;
         self.frame.event = 0;
@@ -236,6 +238,8 @@ impl<S, M> App<S, M> {
             7 => {
                 self.frame.top[n] = x;
                 self.frame.left[n] = krait_page_number(3) + 1;
+                let i = std::ui::rows::at_of(&self.frame, n);
+                if i >= 0 { self.frame.talls[i].line = krait_page_number(4); }
                 self.look_for_rows();
             }
             9 => { self.open_menu(n); }
@@ -325,7 +329,10 @@ impl<S, M> App<S, M> {
 
     fn look_for_rows(&mut self) {
         self.frame.look_for_rows();
-        if self.frame.wants_rows { self.bring(); }
+        if !self.frame.wants_rows { return; }
+        self.frame.is_same_model = true;
+        self.bring();
+        self.frame.is_same_model = false;
     }
 
     /// First come the shortcuts of items, then `on_key` of what has the focus and of all around it, and then what
@@ -392,6 +399,12 @@ impl<S, M> App<S, M> {
                 krait_page_put(SHOW);
                 krait_page_put(n);
                 krait_page_put(what);
+                if self.frame.kind[n] == std::ui::ROLL {
+                    let head = std::ui::rows::head_before(&self.frame, n, what);
+                    put_large(std::ui::rows::top(&self.frame, n, what));
+                    krait_page_put(std::ui::rows::high(&self.frame, n, what));
+                    krait_page_put(if head < 0 || head == what { 0 } else { std::ui::rows::high(&self.frame, n, head) });
+                }
             }
         }
         for i in 0..self.frame.changed.len() { self.frame.news[self.frame.changed[i]] = 0; }
@@ -437,10 +450,23 @@ impl<S, M> App<S, M> {
         if what & std::ui::NEW_LABEL != 0 { krait_page_put_text(self.frame.label[n]); }
         if what & std::ui::NEW_HINT != 0 { krait_page_put_text(self.frame.placeholder[n]); }
         if what & std::ui::NEW_ROWS != 0 {
-            krait_page_put(self.frame.total[n] / 16777216);
-            krait_page_put(self.frame.total[n] % 16777216);
-            krait_page_put(self.frame.row_height[n]);
+            put_large(self.frame.total[n]);
             krait_page_put(self.frame.row_from[n]);
+            // One with rows of several heights, or headers, says where each of them is, and where the part ends that a header has.
+            let is_tall = std::ui::rows::at_of(&self.frame, n) >= 0;
+            krait_page_put(if is_tall { 0 } else { self.frame.row_height[n] });
+            if is_tall {
+                put_large(std::ui::rows::top(&self.frame, n, self.frame.total[n]));
+                let count = self.frame.row_count(n);
+                krait_page_put(count);
+                for i in 0..count {
+                    let row = std::ui::rows::number(&self.frame, n, i);
+                    put_large(row);
+                    put_large(std::ui::rows::top(&self.frame, n, row));
+                    krait_page_put(std::ui::rows::high(&self.frame, n, row));
+                    put_large(if std::ui::rows::is_head(&self.frame, n, row) { std::ui::rows::top(&self.frame, n, std::ui::rows::end_of(&self.frame, n, row)) } else { 0 });
+                }
+            }
         }
         if std::ui::gauge::is_used() && what & std::ui::NEW_RANGE != 0 {
             let numbers = std::ui::gauge::written_out(&self.frame, n);
@@ -479,11 +505,13 @@ impl<S, M> App<S, M> {
         if self.frame.kind[n] == std::ui::ROLL {
             krait_page_put(ROWS);
             krait_page_put(n);
+            self.level = self.frame.header_of(n);
+            self.put_level(n);
             let count = self.frame.row_count(n);
             krait_page_put(count);
             for i in 0..count {
                 self.level.clear();
-                self.frame.level_of(self.frame.lists[self.frame.held[self.frame.hole_slot[self.frame.first[n]]]].blocks[i], &mut self.level);
+                self.frame.level_of(self.frame.lists[self.frame.held[self.frame.hole_slot[self.frame.last[n]]]].blocks[i], &mut self.level);
                 self.put_level(n);
             }
             return;
@@ -513,6 +541,12 @@ impl<S, M> App<S, M> {
         }
         krait_page_end();
     }
+}
+
+/// A number that can be too large for one.
+fn put_large(x: i64) {
+    krait_page_put(x / 16777216);
+    krait_page_put(x % 16777216);
 }
 
 /// As much of the number of an element as the page has. Two that are the same in this are 2,000,000,000 elements apart.
