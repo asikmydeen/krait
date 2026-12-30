@@ -84,6 +84,7 @@ krait/
     disk.c              files and folders as wholes: `replace`, `copy`, `rename`; src/interp/disk.rs does the same
     input.c             `std::io::Reader`, `read_line` and `stdin_read_all`: one buffer for each input
     task.c              tasks: stacks, who is next, timers and descriptors
+    cpu/loop.c          loops that several threads run (`--parallel`), with the sums and errors of one thread
     port.c              queues between threads, and what C calls of them: `include/krait_port.h`
     net.c tls.c         sockets, files to send, signals; TLS with the OpenSSL of the system
     web.js              what a page and Node.js give a program for the web: its start, clock, files and the stacks of tasks

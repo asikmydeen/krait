@@ -3,7 +3,8 @@
 
 Each is run by the interpreter, which has one thread, and natively under
 ThreadSanitizer: the results must be equal and no data race may be reported.
-Half are loops for `--parallel` instead, over buffers that may be the same.
+Half are loops for `--parallel` instead, over buffers that may be the same, or
+with sums that start anywhere and may overflow; an error has to be the same, too.
 
 usage: python3 tests/race_fuzz.py [--runs N] [--seed S] [--plain]
 """
@@ -165,10 +166,48 @@ def loops(r):
     return text
 
 
+BIG = 2 ** 63 - 1
+
+
+def sums(r):
+    """Loops with sums and products that start anywhere, may overflow on the way, and may stop with another error."""
+    n = r.randrange(64, 900)
+    fns, calls = [], []
+    for k in range(r.randrange(1, 4)):
+        lines, starts = [], []
+        for x in range(r.randrange(1, 3)):
+            op = r.choice("+++*&|")
+            size = r.choice([1, 7, 1000, BIG // n, BIG // 40])
+            part = r.choice(["v[i]", "i", "v[i] % 7", f"(1 - i / {r.randrange(9, 200)} % 2 * 2) * {size}", f"(i % 3 - 1) * {size}", f"v[i] - {size}"])
+            if op == "*":
+                part = r.choice(["1", "(1 - i % 2 * 2)", "(1 + (i + 1) / n)", "(1 + i / 60 % 2)", "(v[i] / (v[i] + 1) + 1)"])
+            lines.append(f"s{x} = s{x} {op} {part if op in '*' else '(' + part + ')'};")
+            starts.append(r.choice(["0", "1", "v[3]", "-9", str(BIG), f"-{BIG}", str(BIG // 3), "from"]))
+        if r.random() < 0.35:
+            lines.append(r.choice([f"let q = 100 / (i - {r.randrange(n + 20)});", f"let q = v[i + {r.randrange(20)}];", f"assert(i != {r.randrange(n + 50)}, \"no such\");", f"let q = i * {BIG // r.randrange(1, n + 60)};"]))
+        if r.random() < 0.3:
+            lines.append(r.choice(["buffer_set(w, i, v[i] + 1);", "buffer_set(w, i, buffer_get(w, i) + v[i]);", "if i % 3 == 0 { buffer_set(w, i, i); }"]))
+        r.shuffle(lines)
+        lets = "".join(f"let mut s{x} = {start}; " for x, start in enumerate(starts))
+        loop = f"let mut i = {r.choice(['0', '0', '1', 'from % 5'])};\n    while i < n {{\n        " + "\n        ".join(lines) + "\n        i += 1;\n    }"
+        body = f"{lets}{loop}\n    println(i, {', '.join(f's{x}' for x in range(len(starts)))});"
+        if r.random() < 0.25:
+            body = "let work = || {\n    " + body + "\n    };\n    work();"
+        fns.append(f"fn f{k}(v: &Vec<i64>, w: &mut Buffer<i64>, n: i64, from: i64) {{\n    {body}\n}}\n")
+        calls.append(f"    f{k}(&v, &mut w, n, {r.randrange(-5, 50)});\n")
+    return "mod std;\nuse std::vec::Vec;\n" + "".join(fns) + f"fn main() {{\n    let n = {n};\n    let mut v: Vec<i64> = Vec::new();\n    for i in 0..n {{ v.push(i * 7 % 101); }}\n    let mut w = buffer_filled(n, 5);\n" + "".join(calls) + "    let mut h = 0;\n    for i in 0..n { h = (h * 31 + buffer_get(w, i)) % 1000003; }\n    println(h);\n}\n"
+
+
+def error(said):
+    """An error and its place: only the interpreter shows the line of the program, and a sanitizer has its own to say."""
+    lines = said.splitlines()
+    return next((lines[i:i + 2] for i, line in enumerate(lines) if line.startswith("runtime error")), [])
+
+
 def one(seed, tmp, plain):
     r = random.Random(seed)
     parallel = seed % 2 == 1
-    text = loops(r) if parallel else threads(r)
+    text = (sums(r) if seed % 4 == 3 else loops(r)) if parallel else threads(r)
     src, exe = Path(tmp) / f"p{seed}.kr", Path(tmp) / f"p{seed}"
     src.write_text(text)
     want = subprocess.run([BIN, "run", "--interp", src], capture_output=True, text=True)
@@ -179,10 +218,10 @@ def one(seed, tmp, plain):
     if built.returncode:
         return "FAIL", "does not build: " + built.stderr[:800] + "\n" + text
     for _ in range(3 if plain else 1):
-        got = subprocess.run([exe], capture_output=True, text=True, timeout=120, env={"KRAIT_THREADS": "4"})
+        got = subprocess.run([exe], capture_output=True, text=True, timeout=120, env={"KRAIT_THREADS": str(r.choice([2, 3, 4, 9])) if parallel else "4"})
         if "data race" in got.stderr:
             return "FAIL", got.stderr[:1500] + "\n" + text
-        if (got.returncode, got.stdout) != (want.returncode, want.stdout):
+        if (got.returncode, got.stdout) != (want.returncode, want.stdout) or parallel and error(got.stderr) != error(want.stderr):
             return "FAIL", f"wanted {want.stdout!r}\ngot {got.returncode} {got.stdout!r} {got.stderr[:500]}\n{text}"
     exe.unlink()
     return "parallel" if parallel else "threads", ""

@@ -357,7 +357,7 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `runtime/disk.c`, `interp/disk.rs`, which take the same steps, `std/{fs,dirs,settings,settings_disk}.kr` | `tests/pass/file_moves.kr`; `tests/files_test.py $K`, also with `--runs 1000` and a new seed |
 | `std/settings_page.kr`, `runtime/web_store.{c,js}`, the files in `runtime/web.js` | with `WASI_SDK_PATH` and Node.js 24: `tests/web/files.py $K` |
 | `runtime/input.c`, `interp/input.rs`, `std/io.kr` | `tests/pass/io_reader.kr`; `tests/stream_test.py $K --runs 1000 --large 100` |
-| `share.rs`, `fork.rs`, `--parallel` | `tests/race_fuzz.py`, `tests/recursion/fuzz.py $K` |
+| `share.rs`, `fork.rs`, `runtime/cpu/`, `--parallel` | `tests/race_fuzz.py`, `tests/recursion/fuzz.py $K` |
 | `gpu.rs`, `runtime/gpu/` | `tests/gpu/fuzz.py $K`; `sh tests/gpu/float.sh $K` |
 | `src/compute/`, `runtime/`, laws, locks, agent edits | `sh tests/compute/suite.sh $K`, with `--metal` on a Mac |
 | `audit.rs`, helpers in generated C | `tests/audit_check.py` |

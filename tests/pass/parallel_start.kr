@@ -1,0 +1,42 @@
+// `--parallel`: loops whose sums do not start at 0, overflow only in a part of the loop, or stop with an error.
+mod std;
+use std::vec::Vec;
+
+fn sum(v: &Vec<i64>, from: i64) -> i64 {
+    let mut at = v[3];
+    for i in from..from + 200 { at += v[i]; }
+    at
+}
+
+fn product(n: i64) -> i64 {
+    let mut p = -7;
+    let mut i = 0;
+    while i < n { p = p * (1 - i % 2 * 2); i += 1; }
+    p
+}
+
+fn bits(n: i64) -> (i64, i64) {
+    let mut all = 255;
+    let mut any = 256;
+    let mut i = 0;
+    while i < n { all = all & (i | 240); any = any | i; i += 1; }
+    (all, any)
+}
+
+// Stays in range, but a part of it that starts at 0 would not.
+fn wave(n: i64, step: i64) -> i64 {
+    let mut s = 9;
+    let mut i = 0;
+    while i < n { s = s + ((i + 50) / 100 % 2 * 2 - 1) * step; i += 1; }
+    s
+}
+
+fn main() {
+    let mut v: Vec<i64> = Vec::new();
+    for i in 0..400 { v.push(i); }
+    println(sum(&v, 100), product(201), bits(500).0, bits(500).1);
+    println(wave(400, 153722867280912930));
+    // In a closure.
+    let work = |n: i64| -> i64 { let mut s = 5; let mut i = 0; while i < n { s = s + i; i += 1; } s };
+    println(work(100));
+}

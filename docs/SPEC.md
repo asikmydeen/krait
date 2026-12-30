@@ -1325,7 +1325,10 @@ the loop writes. Each thread accumulates reductions privately and the results
 are combined in the original order-independent operator; `KRAIT_THREADS`
 overrides the thread count (default: online CPUs, capped at 64), and loops
 under 64 iterations run serially. Anything not provably independent runs
-serially.
+serially. An error is the one that a single thread finds first. When a sum or product
+comes so near the ends of `i64` that a single thread might have an overflow on the way, the loop
+runs again on one thread to find out; so a loop with such a sum that also computes
+elements from what they were, as in `a[i] = a[i] + 1`, runs serially, unless it is proved that nothing overflows.
 
 `--parallel` also runs recursion on several threads. No annotation is needed:
 

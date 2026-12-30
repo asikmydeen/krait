@@ -385,6 +385,8 @@ pub struct CGen<'a> {
     workers: String,
     par_counter: usize,
     in_parallel_body: bool,
+    /// The sums and products of the loop that several threads run now, and whether they may overflow.
+    shared_sums: HashMap<String, bool>,
     /// Functions with a parallel version, and whether one is being generated.
     forked: HashMap<String, Rc<Vec<String>>>,
     forking: bool,
@@ -561,6 +563,7 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
         workers: String::new(),
         par_counter: 0,
         in_parallel_body: false,
+        shared_sums: HashMap::new(),
         forked: HashMap::new(),
         forking: false,
         lone: HashSet::new(),
@@ -761,7 +764,8 @@ pub fn generate(program: &Program, checked: &Checked, opts: COptions) -> Result<
     let sole = blocks && externs(program).all(in_runtime);
     let mentions = |name: &str| [&gen.protos, &gen.closures, &gen.workers, &gen.bodies].iter().any(|c| c.contains(name));
     let has_window = mentions("krait_win_");
-    out.push_str(&prelude(&gen.opts, threads, tasks, gen.unwinds, &gen.reg.langs, blocks, sole, has_window));
+    out.push_str(&prelude(&gen.opts, threads, tasks, gen.unwinds, &gen.reg.langs, blocks, sole, has_window, gen.par_counter > 0));
+    if gen.par_counter > 0 { out.push_str(LOOP_FAIL); }
     out.push('\n');
     if threads {
         let _ = writeln!(out, "#define KRAIT_RUN_STACK ((size_t)256 << 20)\n#define KRAIT_THREAD_STACK {}", if own_stack { "KRAIT_RUN_STACK" } else { "krait_main_stack()" });
@@ -1033,7 +1037,7 @@ fn externs(program: &Program) -> impl Iterator<Item = &str> {
 }
 
 /// `blocks` says that all values stay on one thread, and `sole` that nobody else prints.
-fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[Lang], blocks: bool, sole: bool, has_window: bool) -> String {
+fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[Lang], blocks: bool, sole: bool, has_window: bool, loops: bool) -> String {
     let src = c_string(&opts.source_name);
     let mut s = String::new();
     // POSIX functions (popen, strdup, opendir, clock_gettime, ...) are hidden
@@ -1256,10 +1260,16 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
     }
     s.push_str(TEST_RESULT);
     s.push_str(REPORT);
+    if loops {
+        if tasks { s.push_str("#define KRAIT_LOOP_POOL kr_pool_inside\n"); }
+        s.push_str(LOOPS);
+    }
+    s.push_str(if loops { "#define KRAIT_LEAVE_LOOP(kind, fn, msg, line) if (krait_loop_part) krait_loop_leave(kind, fn, msg, line)\n" } else { "#define KRAIT_LEAVE_LOOP(kind, fn, msg, line) ((void)0)\n" });
     s.push_str(
         "/* Comes back unless the error ends only a task. */\n\
          static void (*krait_fail_in_task)(const char* kind, const char* fn, const char* msg, int line);\n\
          __attribute__((noreturn)) static void krait_fail(const char* kind, const char* fn, const char* msg, int line) {\n\
+         \x20   KRAIT_LEAVE_LOOP(kind, fn, msg, line);\n\
          #ifdef KRAIT_LIBRARY\n\
          \x20   if (krait_catch) {\n\
          \x20       snprintf(krait_error_text, sizeof krait_error_text, \"%s in `%s`: %s (%s:%d)\", kind, fn, msg, krait_files[krait_sites[line].file], krait_sites[line].line);\n\
@@ -2980,6 +2990,8 @@ const FILES: &str = include_str!("../runtime/files.c");
 const INPUT: &str = include_str!("../runtime/input.c");
 const POSITIONS: &str = include_str!("../runtime/positions.c");
 const TASKS: &str = include_str!("../runtime/task.c");
+const LOOPS: &str = include_str!("../runtime/cpu/loop.c");
+const LOOP_FAIL: &str = "/* The error of a part, which nothing before it had. */\n__attribute__((noreturn)) static void krait_loop_fail(krait_loop_error* e) { if (!e->message) krait_no_memory(); krait_fail_with(e->kind, e->fn, e->message, e->line); }\n";
 const NET: &str = include_str!("../runtime/net.c");
 const TLS: &str = include_str!("../runtime/tls.c");
 /// What `NET` does not have for a page. Its other half is `runtime/web_net.js`.
@@ -2994,7 +3006,7 @@ pub const WINDOW: &str = include_str!("../runtime/window.c");
 
 /// `c` without the parts of the runtime of which `audit` knows what they do.
 pub fn without_runtimes(c: &str) -> String {
-    [TASKS, port::HEADER, port::RUNTIME, INPUT, DIRECTORY, DISK, NET, PAGE_NET, PAGE_STORE, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
+    [TASKS, LOOPS, LOOP_FAIL, port::HEADER, port::RUNTIME, INPUT, DIRECTORY, DISK, NET, PAGE_NET, PAGE_STORE, TLS, UI, WINDOW, PAGE, foreign::PYTHON, foreign::JS, foreign::LAUNCHER, foreign::RUST].iter().fold(c.to_string(), |c, part| c.replacen(part, "", 1))
 }
 
 /// Whether a C function comes with the runtime, in the file that calls it. Such a function
@@ -3700,6 +3712,11 @@ impl<'a> CGen<'a> {
                     let code = self.coerce(code, &vt, &tt);
                     let place = self.lvalue(target)?;
                     let _ = writeln!(out, "        {} = {};", place, code);
+                    if let ExprKind::Var(n) = &target.kind {
+                        if self.shared_sums.get(n) == Some(&true) {
+                            let _ = writeln!(out, "        __seen_{n} |= krait_loop_far(v_{n});");
+                        }
+                    }
                 }
             }
             StmtKind::Expr(e) => {
@@ -5160,6 +5177,10 @@ impl<'a> CGen<'a> {
                         };
                         let lc = self.expr(l, Some(&Type::I64))?;
                         let rc = self.expr(r, Some(&Type::I64))?;
+                        // The sum of all is in range, but that of a part need not be.
+                        if matches!(&l.kind, ExprKind::Var(n) if self.shared_sums.contains_key(n)) {
+                            return Ok(self.elided(ptr, "arithmetic", format!("((int64_t)((uint64_t)({}) {} (uint64_t)({})))", lc, sym, rc)));
+                        }
                         return Ok(self.elided(ptr, "arithmetic", format!("((int64_t)({}) {} (int64_t)({}))", lc, sym, rc)));
                     }
                     let operand_ty = Type::I64;
@@ -7049,6 +7070,8 @@ struct Facts {
 struct Shape {
     var: String,
     op: Option<BinOp>,
+    /// The expression with this operation, as a key of `Checked`.
+    key: usize,
     rhs_reads: bool,
     rhs_one: bool,
 }
@@ -7059,7 +7082,8 @@ struct Plan<'x> {
     cond: &'x Expr,
     body: &'x Block,
     captured: Vec<(String, Type)>,
-    reductions: Vec<(String, BinOp, Type)>,
+    /// Whether it is a sum or a product that may overflow, too.
+    reductions: Vec<(String, BinOp, bool)>,
     /// Whose elements each iteration writes at its own index.
     written: Vec<String>,
 }
@@ -7147,21 +7171,12 @@ fn root_var(e: &Expr) -> Option<&str> {
     }
 }
 
+/// Where each part of a loop starts.
 fn red_identity(op: BinOp) -> &'static str {
     match op {
-        BinOp::Mul => "((int64_t)1)",
-        BinOp::And => "((int64_t)-1)",
-        _ => "((int64_t)0)",
-    }
-}
-
-fn red_combine(op: BinOp, a: &str, b: &str, fn_name: &str, line: usize) -> String {
-    match op {
-        BinOp::Add => format!("krait_add_i({}, {}, \"{}\", {})", a, b, fn_name, line),
-        BinOp::Mul => format!("krait_mul_i({}, {}, \"{}\", {})", a, b, fn_name, line),
-        BinOp::And => format!("(({}) & ({}))", a, b),
-        BinOp::Or => format!("(({}) | ({}))", a, b),
-        _ => a.to_string(),
+        BinOp::Mul => "INT64_C(1)",
+        BinOp::BitAnd => "INT64_C(-1)",
+        _ => "INT64_C(0)",
     }
 }
 
@@ -7379,7 +7394,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
                             }
                             _ => (None, expr_mentions(value, v), false),
                         };
-                        facts.shapes.push(Shape { var: v.clone(), op, rhs_reads, rhs_one });
+                        facts.shapes.push(Shape { var: v.clone(), op, key: value as *const Expr as usize, rhs_reads, rhs_one });
                         *facts.writes.entry(v.clone()).or_insert(0) += 1;
                     }
                     _ => {
@@ -7507,8 +7522,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
                 disjoint_roots.push(v.clone());
                 continue;
             }
-            let ty = self.local_ty(v)?;
-            if !counts(&ty) {
+            if self.local_ty(v)? != Type::I64 {
                 return None;
             }
             let shapes: Vec<&Shape> = facts.shapes.iter().filter(|s| s.var == *v).collect();
@@ -7516,7 +7530,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
                 return None;
             }
             let op = shapes[0].op?;
-            if !matches!(op, BinOp::Add | BinOp::Mul | BinOp::And | BinOp::Or) {
+            if !matches!(op, BinOp::Add | BinOp::Mul | BinOp::BitAnd | BinOp::BitOr) {
                 return None;
             }
             if shapes.iter().any(|s| s.op != Some(op) || s.rhs_reads) {
@@ -7527,7 +7541,13 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             if *facts.reads.get(v).unwrap_or(&0) != shapes.len() {
                 return None;
             }
-            reductions.push((v.clone(), op, ty));
+            let checks = self.opts.check_contracts || self.opts.bounds_checks;
+            let open = checks && matches!(op, BinOp::Add | BinOp::Mul) && shapes.iter().any(|s| !self.checked.proved_arith.contains(&s.key));
+            // One thread may have to run the loop again, so an element must not come from what it was.
+            if open && disjoint_roots.iter().any(|root| facts.index_reads.iter().any(|(r, _)| r == root)) {
+                return None;
+            }
+            reductions.push((v.clone(), op, open));
         }
 
         // The bound is evaluated once, so it must not depend on anything the
@@ -7599,6 +7619,7 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
 
         // Body, generated once and reused by the worker and the serial path.
         self.in_parallel_body = true;
+        self.shared_sums = plan.reductions.iter().map(|(name, _, open)| (name.clone(), *open)).collect();
         let forking = std::mem::replace(&mut self.forking, false);
         let mut body_code = String::new();
         self.push_scope();
@@ -7610,43 +7631,48 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
         }
         self.pop_scope();
         self.in_parallel_body = false;
+        self.shared_sums.clear();
         self.forking = forking;
 
         let ind = plan.ind.clone();
-        let mut w = String::new();
-        w.push_str("typedef struct {\n    int64_t start;\n    int64_t end;\n");
+        let again = plan.reductions.iter().any(|(_, _, open)| *open);
+        // Before all that uses it, which may be a closure.
+        let mut w = String::from("typedef struct {\n    int64_t start;\n    int64_t end;\n");
         for (name, ty) in &plan.captured {
             let ct = self.reg.ctype(ty);
             w.push_str(&format!("    {}{} cap_{};\n", ct, if is_wide(ty) { "*" } else { "" }, name));
         }
-        for (name, _, ty) in &plan.reductions {
-            let ct = self.reg.ctype(ty);
-            w.push_str(&format!("    {} acc_{};\n", ct, name));
+        for (name, _, open) in &plan.reductions {
+            let _ = writeln!(w, "    int64_t acc_{name};");
+            if *open { let _ = writeln!(w, "    uint64_t seen_{name};"); }
         }
-        w.push_str(&format!("}} krait_par_{}_task;\n\n", k));
-        w.push_str(&format!("static void* krait_par_{}_worker(void* arg) {{\n    KRAIT_THREAD_GUARD();\n", k));
+        w.push_str("    krait_loop_error error;\n");
+        w.push_str(&format!("}} krait_par_{}_task;\n", k));
+        let _ = writeln!(w, "static void krait_par_{k}_part(void* arg);\nstatic void* krait_par_{k}_worker(void* arg);");
+        self.protos.push_str(&w);
+        w.clear();
+        w.push_str(&format!("static void krait_par_{}_part(void* arg) {{\n", k));
         w.push_str(&format!("    krait_par_{0}_task* t = (krait_par_{0}_task*)arg;\n", k));
         w.push_str(&format!("    int64_t v_{} = t->start;\n", ind));
         for (name, ty) in &plan.captured {
             w.push_str(&format!("    {} v_{} = {}t->cap_{};\n", self.reg.ctype(ty), name, if is_wide(ty) { "*" } else { "" }, name));
         }
-        for (name, op, ty) in &plan.reductions {
-            w.push_str(&format!("    {} v_{} = {};\n", self.reg.ctype(ty), name, red_identity(*op)));
+        for (name, op, open) in &plan.reductions {
+            let _ = writeln!(w, "    int64_t v_{} = {};", name, red_identity(*op));
+            if *open { let _ = writeln!(w, "    uint64_t __seen_{name} = 0;"); }
         }
         w.push_str(&format!("    while (v_{} < t->end) {{\n", ind));
         w.push_str(&body_code);
         w.push_str("    }\n");
-        for (name, _, _) in &plan.reductions {
+        for (name, _, open) in &plan.reductions {
             w.push_str(&format!("    t->acc_{} = v_{};\n", name, name));
+            if *open { let _ = writeln!(w, "    t->seen_{name} = __seen_{name};"); }
         }
-        w.push_str("    return NULL;\n}\n\n");
+        let _ = writeln!(w, "}}\nstatic void* krait_par_{k}_worker(void* arg) {{\n    KRAIT_THREAD_GUARD();\n    krait_loop_run(krait_par_{k}_part, arg, &((krait_par_{k}_task*)arg)->error);\n    return NULL;\n}}\n");
         self.workers.push_str(&w);
 
         let bound_code = self.self_contained(plan.bound, &Type::I64)?;
         let cond_code = self.self_contained(plan.cond, &Type::Bool)?;
-        let line = plan.cond.span.code();
-        let fname = self.cur_fn.clone();
-
         out.push_str("        {\n");
         out.push_str(&format!("            int64_t __start_{0} = v_{1};\n", k, ind));
         out.push_str(&format!("            int64_t __end_{0} = {1};\n", k, bound_code));
@@ -7672,7 +7698,8 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             k
         ));
         out.push_str("            }\n");
-        out.push_str(&format!("            if (__t_{} > 1) {{\n", k));
+        let _ = writeln!(out, "            bool __alone_{k} = __t_{k} <= 1;");
+        let _ = writeln!(out, "            if (!__alone_{k}) {{");
         out.push_str(&format!(
             "                krait_par_{0}_task __tasks_{0}[KRAIT_MAX_THREADS];\n",
             k
@@ -7693,17 +7720,8 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
         for (name, ty) in &plan.captured {
             out.push_str(&format!("                    __tasks_{}[__j_{}].cap_{} = {}v_{};\n", k, k, name, if is_wide(ty) { "&" } else { "" }, name));
         }
-        for (name, op, _) in &plan.reductions {
-            out.push_str(&format!(
-                "                    __tasks_{}[__j_{}].acc_{} = {};\n",
-                k,
-                k,
-                name,
-                red_identity(*op)
-            ));
-        }
         out.push_str(&format!(
-            "                    __ran_{0}[__j_{0}] = krait_thread_new(&__threads_{0}[__j_{0}], krait_par_{0}_worker, &__tasks_{0}[__j_{0}]) != 0;\n                    if (__ran_{0}[__j_{0}]) krait_par_{0}_worker(&__tasks_{0}[__j_{0}]);\n",
+            "                    __ran_{0}[__j_{0}] = krait_thread_new(&__threads_{0}[__j_{0}], krait_par_{0}_worker, &__tasks_{0}[__j_{0}]) != 0;\n                    if (__ran_{0}[__j_{0}]) krait_loop_run(krait_par_{0}_part, &__tasks_{0}[__j_{0}], &__tasks_{0}[__j_{0}].error);\n",
             k
         ));
         out.push_str("                }\n");
@@ -7711,20 +7729,41 @@ fn emit_loop_exit_drops(&mut self, out: &mut String) -> Result<(), String> {
             "                for (int64_t __j_{0} = 0; __j_{0} < __t_{0}; __j_{0}++) if (!__ran_{0}[__j_{0}]) pthread_join(__threads_{0}[__j_{0}], NULL);\n",
             k
         ));
-        for (name, op, ty) in &plan.reductions {
-            let ct = self.reg.ctype(ty);
-            let id = red_identity(*op);
-            out.push_str(&format!("                {} __acc_{} = {};\n", ct, name, id));
-            out.push_str(&format!(
-                "                for (int64_t __j_{0} = 0; __j_{0} < __t_{0}; __j_{0}++) __acc_{1} = {2};\n",
-                k,
-                name,
-                red_combine(*op, &format!("__acc_{}", name), &format!("__tasks_{}[__j_{}].acc_{}", k, k, name), &fname, line)
-            ));
-            out.push_str(&format!("                v_{} = __acc_{};\n", name, name));
+        for (name, ..) in &plan.reductions {
+            let _ = writeln!(out, "                int64_t __acc_{name} = v_{name};");
         }
-        out.push_str(&format!("                v_{} = __end_{};\n", ind, k));
-        out.push_str("            } else {\n");
+        let _ = writeln!(out, "                for (int64_t __j_{k} = 0; __j_{k} < __t_{k}{}; __j_{k}++) {{", if again { format!(" && !__alone_{k}") } else { String::new() });
+        let task = format!("__tasks_{k}[__j_{k}]");
+        // Without sums that is the error that one thread would have found first. With them, that one may be an overflow.
+        if again {
+            let _ = writeln!(out, "                    if ({task}.error.failed) __alone_{k} = true;");
+        } else {
+            let _ = writeln!(out, "                    if ({task}.error.failed) krait_loop_fail(&{task}.error);");
+        }
+        for (name, op, open) in &plan.reductions {
+            let _ = if *open {
+                let add = if *op == BinOp::Mul { "krait_loop_mul" } else { "krait_loop_add" };
+                writeln!(out, "                    if (!__alone_{k} && !{add}(&__acc_{name}, {task}.acc_{name}, {task}.seen_{name})) __alone_{k} = true;")
+            } else {
+                let sign = match op { BinOp::Mul => "*", BinOp::BitAnd => "&", BinOp::BitOr => "|", _ => "+" };
+                writeln!(out, "                    __acc_{name} = (int64_t)((uint64_t)__acc_{name} {sign} (uint64_t){task}.acc_{name});")
+            };
+        }
+        out.push_str("                }\n");
+        if again {
+            let _ = writeln!(out, "                for (int64_t __j_{k} = 0; __j_{k} < __t_{k}; __j_{k}++) if ({task}.error.failed) free({task}.error.message);");
+            let _ = writeln!(out, "                if (!__alone_{k}) {{");
+        } else {
+            out.push_str("                {\n");
+        }
+        for (name, ..) in &plan.reductions {
+            let _ = writeln!(out, "                    v_{name} = __acc_{name};");
+        }
+        let _ = writeln!(out, "                    v_{ind} = __end_{k};\n                }}");
+        let _ = writeln!(out, "            }}\n            if (__alone_{k}) {{");
+        for (name, _, open) in &plan.reductions {
+            if *open { let _ = writeln!(out, "                uint64_t __seen_{name} = 0; (void)__seen_{name};"); }
+        }
         let _ = writeln!(out, "                while ({}) {{", cond_code);
         out.push_str(&body_code);
         out.push_str("                }\n");

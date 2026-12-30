@@ -1844,7 +1844,7 @@ if command -v python3 >/dev/null 2>&1; then
         "$BIN" test tests/proofs_must_trap.kr $how >"$TMP/note" 2>&1
         check "programs that must stop do ($how)" "0 same" "$(grep -cE 'wrong proof|\.\.\. ok' "$TMP/note") $(sed -n 's/^\([0-9]*\) test(s), \([0-9]*\) failed$/\1 \2/p' "$TMP/note" | awk '{ print ($1 == $2 && $1 > 20) ? "same" : "different" }')"
     done
-    SLOW=1 on "threads and shared storage" && check 0 "$(python3 tests/race_fuzz.py --plain --runs 40 >"$TMP/note" 2>&1; echo $?)"
+    SLOW=1 on "threads and shared storage" && check 0 "$(python3 tests/race_fuzz.py --plain --runs 80 >"$TMP/note" 2>&1; echo $?)"
     SLOW=1 on "tasks take the same turns in both backends" && check 0 "$(python3 tests/task_fuzz.py --runs 80 >"$TMP/note" 2>&1; echo $?)"
     for name in values serial family; do
         on "parallel recursion ($name, 1 threads)" "parallel recursion ($name, 2 threads)" "parallel recursion ($name, 8 threads)" || continue
@@ -1869,6 +1869,9 @@ KR
 true
 4.000000 true" "$("$BIN" build "$TMP/sure.kr" --parallel -o "$TMP/sure" --emit-c "$TMP/sure.c" >"$TMP/note" 2>&1
         echo "$(grep -c '= krait_threads(true);' "$TMP/sure.c") $(grep -c '= krait_thread_count();' "$TMP/sure.c")"; KRAIT_THREADS=8 "$TMP/sure" 2>&1)"
+    on "the first error of a parallel loop" && check "$("$BIN" run --interp tests/runtime_fail/parallel_first.kr 2>&1 | head -2; echo "exit ${PIPESTATUS[0]}")" "$(
+        "$BIN" build tests/runtime_fail/parallel_first.kr --parallel -o "$TMP/first" >"$TMP/note" 2>&1
+        KRAIT_THREADS=8 "$TMP/first" 2>&1; echo "exit $?")"
     # `metal` falls back to the normal version where there is no GPU.
     for job in programs:trees,span,even,walk,ack,ways,chain,swing,lent,low,high,deep threads:fib stops:grow; do
         name=${job%%:*}

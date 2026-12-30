@@ -1,0 +1,12 @@
+// With `--parallel` other parts of the loop find an error as well, and this one is the first: tests/race_fuzz.py has more.
+mod std;
+use std::vec::Vec;
+
+fn main() {
+    let mut v: Vec<i64> = Vec::new();
+    for i in 0..300 { v.push(i); }
+    let mut s = 9223372036854775000;
+    let mut i = 0;
+    while i < 400 { s = s + v[i] / (i - 200); i += 1; }
+    println(s);
+}
