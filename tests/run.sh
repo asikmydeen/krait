@@ -74,14 +74,14 @@ fail=0
 total=0
 index=0
 found=0
-names=()
+names=() known="0 0"
 turn_slow=0 turn_short=0 turn_files=0 turn_time=0 turn_net=0 turn_screen=0
 if [ -n "$worker" ]; then TMP="$RUN/$worker"; mkdir -p "$TMP"; else TMP=$(mktemp -d); fi
 trap 'rm -rf "$TMP"' EXIT
 export KRAIT_CACHE="$TMP/cache"
 
 on() { # the names of cases that run together
-    finish
+    finish "the case: $1"
     local kind="${LANE:-${SLOW:+slow}}" name like turn mine=no
     kind=${kind:-short}
     LANE= SLOW=
@@ -120,8 +120,11 @@ on() { # the names of cases that run together
     total=$((total + $#))
 }
 # Ends the case that is open. A worker says what it found in one piece.
-finish() {
-    [ ${#names[@]} -gt 0 ] || return 0
+finish() { # what comes next
+    if [ ${#names[@]} -eq 0 ]; then
+        [ "$total $fail" = "$known" ] || no_on "what comes before ${1:-the end}"
+        return 0
+    fi
     if [ -n "$worker" ]; then
         exec >&3 2>&4 3>&- 4>&-
         if [ -s "$RUN/said.$worker" ]; then
@@ -136,7 +139,12 @@ finish() {
         local IFS=';'
         printf '%s\t%s\t%s\n' $((SECONDS - case_began)) "$case_kind" "${names[*]}" >>"$times"
     fi
-    names=()
+    names=() known="$total $fail"
+}
+# A test that is not behind an `on` would run in every process, and nobody would hear of its failure.
+no_on() {
+    echo "error: tests/run.sh: there is no \`on\` before $1" >&2
+    exit 2
 }
 # Whether the open case has this name.
 open_is() {
@@ -1597,10 +1605,8 @@ fi
 # like the interpreter, down to the text of runtime errors.
 check() { # name if several cases are open, expected, actual
     [ $# -eq 3 ] || set -- "${names[0]:-}" "$@"
-    if ! open_is "$1"; then
-        echo "FAIL (tests/run.sh: no \`on\` before the check: $1)"
-        fail=$((fail + 1))
-    elif [ "$2" != "$3" ]; then
+    open_is "$1" || no_on "the check: $1"
+    if [ "$2" != "$3" ]; then
         echo "FAIL (cached run: $1)"
         diff <(printf '%s\n' "$2") <(printf '%s\n' "$3") | head -10 | sed 's/^/    /'
         # What a command has said of which `actual` has only the status.
