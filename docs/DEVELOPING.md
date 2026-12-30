@@ -49,6 +49,9 @@ krait/
     cache.rs            compiled programs kept for `krait run`
     cores.rs            questions about many functions, answered on all cores
     bundle.rs           `krait bundle`, and what `[app]` in krait.toml says
+    link.rs             `[link]` of krait.toml, and the commands that link a program
+    objects.rs          sources of packages and the window, compiled alone and kept
+    inputs.rs           the files that something in the cache was made from
     cc.rs               finds the C compiler, or says what to install
     packages/           npm, pip and Cargo installation, which Python and Node.js to use;
                         rust.rs: building with Cargo; crates.rs: modules for crates;
@@ -128,6 +131,7 @@ krait/
     registry_test.py    packages: versions, the lock, git, publishing, what is refused
     cli_test.py         flags, arguments of the program, and notes about the interpreter
     bundle_test.py      what users install: its files, libraries, signature, and how it starts
+    link_fuzz.py        random changes of the files that a program with `[link]` is made of
     names_test.py       what wrong names and uses that disagree are answered with
     net_test.py net/    sockets, TLS, web server and clients against those of Python
     stream_test.py      files, stdin and pipes piece by piece, and the memory for a large log
@@ -286,7 +290,7 @@ returns nothing; the types of functions change in the same way. `ExprKind::Ui` i
   `std::ui::style::table_text`. An error of the checker about a computed property is named by its
   place (`names`), since `set_pixels` is for many of them.
 - The window: `std/ui/window.kr` has the loop and draws, `runtime/window.m` is the system on macOS and `runtime/window/linux.c` on Linux. `runtime/window/shared.h` says which part does what. A program that mentions `krait_win_`
-  gets `window.c`, starts through `kw_main`, and is linked with the object that `src/packages/window.rs` keeps in the cache.
+  gets `window.c`, starts through `kw_main`, and is linked with the object of `src/packages/window.rs`, which `src/objects.rs` keeps in the cache.
 - Several windows: what is about one of them is in a `Pane` of the `Frame`, a `Pane` of `window.kr`, and a `kw_win` of `shared.h` with a `KWOwn` or `sys_window` of the system. In all four one is chosen, and what follows is
   about that. Code that goes through all elements has to ask `is_here`, or it lays them out for a window that is not theirs.
 - What every element can hear of (`HEARD` in `ui.rs`) goes through `std/ui/pointer.kr`. A window, a page and a test put what happened into the `Frame` (`hovered`, `focused`, `top`, the pointer), and
@@ -547,7 +551,15 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
 - `src/raw.rs`: `length` finds the brace that closes code of another language. `give_bodies` in
   `loader.rs` puts the code of a file together, each piece at its own line, and gives an
   `extern python fn` a body that calls it.
-- `src/cache.rs`: `executable` builds or finds the program that `krait run` starts.
+- `src/cache.rs`: `executable` builds or finds the program that `krait run` starts. One that is nothing but its C
+  fits as long as the compiler and the C are the same. Any other also has a file `inputs` next to it.
+- `src/link.rs`: `Link` is `[link]` of one package, `Linked` what all packages of a program come to on one system.
+  `Make` has the commands of the last step for `run` and `build`. `traced` reads what a linker says with `-t`, and `watched` adds
+  the places where it would have found a library earlier. `missing_frameworks` looks into the `.tbd` files of the SDK.
+- `src/objects.rs`: `compile` gives an object file, from the cache or a new one. What Krait offers to C is in the table
+  `HEADERS`: a new header is a file in `runtime/include/` and a line there, and every source file can include it.
+- `src/inputs.rs`: `Inputs` collects files, and `same` says whether they are as they were. It goes by size and times, and by
+  the content for files that were younger than two seconds. A build whose files change meanwhile is not kept.
 - `src/audit.rs` reads the generated C. It relies on the names `krait_f_*`,
   `krait_clo_*` and `krait_c_*`, on `krait_fail("kind", "function", message, place)` and on calls of
   helpers that end in `"function", place`.
@@ -574,7 +586,7 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
 
 - `graph.rs`: `of(file)` gives the packages that a program can use, and for each the names it
   has for others. `installed(root)` lists them all. Both only read. Next to an installed
-  package is a file `NAME-VERSION.sha256`; it has to be what the lock says.
+  package is a file `NAME-VERSION.sha256`; it has to be what the lock says. `linked` joins their `[link]`.
 - `version.rs`: `Version`, and `Requirement` as a list of limits.
 - `resolve.rs`: the search for one version of each package, with a jump back to the last choice
   that had to do with a conflict. It gets versions from the trait `Offer`.
@@ -586,7 +598,7 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
   is checked out, so attributes, filters and links in a repository have no effect.
 - `files.rs`: what a package may hold, and its hash. Everything foreign goes through `admit`
   and `no_twins`.
-- `publish.rs`: the checks, the list of files, and the copy or the commit.
+- `publish.rs`: the checks, the list of files, and the copy or the commit. It compiles the sources of `[link]` once.
 - `lock.rs`: `packages.lock`. `edit.rs`: changes one dependency in the text of a manifest.
 - `src/packages/needs.rs`: what the packages need of npm, PyPI and crates.io. `settle` compares
   that with the files of the project and with `interop/packages.toml`, changes them with the
@@ -869,6 +881,10 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
 - **`tests/cli_test.py`**: every command refuses flags it does not know and values that are
   missing, the usage text lists the flags there are, arguments reach the program byte for byte,
   names that are not UTF-8 are refused, and `krait run` says why it interprets.
+  `linked_programs` changes everything that goes into a program with `[link]`, and counts the calls of
+  the C compiler.
+- **`tests/link_fuzz.py`**: `krait run` prints what the files say now after each random change of a source file, a header, a
+  library or a flag, also when the new file has the length and the time of the old one. Without a change it needs no C compiler.
 - **`tests/names_test.py`**: the signatures of the builtins hold, a wrong name gets the
   closest ones, names and syntax of other languages get advice that compiles (`ELSEWHERE`
   and `syntax` in `suggest.rs`), and a collection whose uses disagree gets both places.

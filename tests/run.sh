@@ -607,6 +607,15 @@ if SLOW=1 on "bundles"; then
     fi
 fi
 
+# Programs that are linked with more than their own C are built again when one of the files changes, and only then.
+if command -v cc >/dev/null 2>&1 && SLOW=1 on "linked programs"; then
+    if ! python3 -B tests/link_fuzz.py "$BIN" --runs 40 >"$TMP/w.log" 2>&1; then
+        echo "FAIL (linked programs)"
+        sed 's/^/    /' "$TMP/w.log"
+        fail=$((fail + 1))
+    fi
+fi
+
 # Workspace member operations, toolchain constraints and package effect ceilings.
 if SLOW=1 on "workspace packages and effects"; then
     if ! python3 -B tests/workspace_test.py "$BIN" >"$TMP/w.log" 2>&1; then

@@ -8,7 +8,7 @@ interface, in its own process. It can also be a library for other languages.
 | Python | `use python::numpy as np;`, `extern python fn` | [below](#python-and-javascript) |
 | JavaScript | `use npm::lodash;`, `use node::fs;`, `extern js fn` | [below](#python-and-javascript) |
 | Rust | `use rust::regex::Regex;`, `extern rust fn` | [below](#rust) |
-| C, and what has a C interface: C++, Zig, Swift, Go | `extern fn`, `--link`, `[link] libs` | [FFI.md](FFI.md) |
+| C, and what has a C interface: C++, Zig, Swift, Go | `extern fn`; `[link]` with libraries, frameworks and source files, or `--link` | [FFI.md](FFI.md) |
 | any program | `exec`, `std::py::run`, `std::node::run` | [below](#other-processes) |
 
 In one program, after `krait install rust regex`:

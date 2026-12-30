@@ -108,13 +108,17 @@ impl Project {
 
     /// What each package says that it needs of other languages.
     fn needs(&self, chosen: &[Chosen]) -> Vec<needs::Package> {
-        let text = |l: &Locked, files: &Option<Files>, path: &str| match (files, &l.source) {
+        let folder = |l: &Locked| if let Source::Path(p) = &l.source { Some(self.dir.join(p)) } else { None };
+        chosen.iter().map(|(l, files)| needs::Package { name: l.name.clone(), folder: folder(l), texts: needs::FILES.map(|path| self.text_of(l, files, path)) }).collect()
+    }
+
+    /// A file of a package, wherever that is now.
+    fn text_of(&self, l: &Locked, files: &Option<Files>, path: &str) -> Option<String> {
+        match (files, &l.source) {
             (Some(files), _) => files.iter().find(|(p, _)| p == path).and_then(|(_, b)| String::from_utf8(b.clone()).ok()),
             (None, Source::Path(folder)) => fs::read_to_string(self.dir.join(folder).join(path)).ok(),
             (None, _) => fs::read_to_string(self.dir.join(INSTALLED).join(l.folder()).join(path)).ok(),
-        };
-        let folder = |l: &Locked| if let Source::Path(p) = &l.source { Some(self.dir.join(p)) } else { None };
-        chosen.iter().map(|(l, files)| needs::Package { name: l.name.clone(), folder: folder(l), texts: needs::FILES.map(|path| text(l, files, path)) }).collect()
+        }
     }
 
     fn apply(&self, text: &str, chosen: &[Chosen], staging: &Path) -> Result<(), String> {
@@ -164,11 +168,12 @@ impl Project {
         Ok(())
     }
 
-    /// A line for each package that is not as it was.
+    /// A line for each package that is not as it was, and what it is linked with.
     fn report(&self, chosen: &[Chosen]) {
         let old = self.lock.as_deref().unwrap_or_default();
         let mut lines = Vec::new();
         for (l, files) in chosen {
+            let shown = lines.len();
             let before = old.iter().find(|o| o.name == l.name);
             match (before, &l.source) {
                 (Some(o), _) if o.version != l.version => lines.push(format!("updated {} {} to {}", l.name, o.version, l.version)),
@@ -176,6 +181,10 @@ impl Project {
                 (None, Source::Path(path)) => lines.push(format!("added {} {} from {}", l.name, l.version, path)),
                 _ if files.is_some() || before.is_none() => lines.push(format!("installed {} {}", l.name, l.version)),
                 _ => {}
+            }
+            if lines.len() > shown {
+                let m = self.text_of(l, files, "krait.toml").and_then(|t| manifest::parse(&t, Path::new("krait.toml")).ok());
+                lines.extend(m.iter().flat_map(|m| m.link.told()).map(|what| format!("  {what}")));
             }
         }
         let gone = old.iter().filter(|o| !chosen.iter().any(|(l, _)| l.name == o.name));

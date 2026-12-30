@@ -33,7 +33,8 @@ behaves exactly like the interpreter.
 Program + Checked
   |- interp.rs     `run --interp`: the reference semantics; interp/tasks.rs: what may have to wait
   |- codegen_c.rs  C11 for `build`, `run` and `test`, then the C compiler
-  |                  fork.rs: --parallel recursion, gpu.rs: --gpu, export.rs: --lib, cache.rs: `run`
+  |                  fork.rs: --parallel recursion, gpu.rs: --gpu, export.rs: --lib, cache.rs: `run`,
+  |                  link.rs: `[link]` of packages, whose sources objects.rs compiles
   |                  foreign.rs: objects of Python and JavaScript, and conversions
   |- glue.rs       what rustc gets for `extern rust`: the code of the program, and what C calls
   `- audit.rs      reads the generated C for `audit`, `--no-traps` and `--allow-effects`
@@ -135,7 +136,8 @@ Program + Checked
 | Function or method of `std` | STDLIB, and its topic in `docs/guide/` if agents will look for it |
 | Fields or methods of `std::vec::Vec` | Their names are fixed in `check.rs`, `interp.rs`, `export.rs`, `gpu.rs`, `compute/core.rs` and `compute/locals.rs` |
 | `Lin` or `View` in `proof.rs` | Review the equations in `formal/check.py`, then update its hashes |
-|Key of `krait.toml`|`manifest.rs`, for `[app]` `bundle.rs`, and `registry/edit.rs` if a command writes it; PACKAGES, or CLI for `[app]`|
+| Key of `krait.toml` | `manifest.rs`, and `registry/edit.rs` if a command writes it; PACKAGES. Those of `[link]` are in `link.rs`, and in `lock.rs`; FFI. Those of `[app]` are in `bundle.rs`; CLI |
+| Header that Krait offers to C sources | A file in `runtime/include/` and a line in `HEADERS` of `objects.rs`; FFI |
 | What a package may hold, or its hash | `registry/files.rs`. Locks in use have the old hash, so a change needs a new `FORMAT` in `registry/lock.rs` |
 | Version | `Cargo.toml`, `Cargo.lock`, `docs/CLI.md` and `docs/INSTALL.md`. A release is a tag `v` + that version. Before it, `gh workflow run release.yml` tries the binaries for all systems |
 
@@ -270,8 +272,8 @@ Records, not references, so do not rewrite them to match the code: `docs/AGENT_F
 | `KRAIT_SMT` | the solver to use |
 | `KRAIT_UI_PLAY`, `KRAIT_UI_KEYS=linux`, `KRAIT_UI_TIMES=1` | in programs with a window: events to play, as in `tests/ui/window/events.txt`, and these with the keys of Linux; how long frames took |
 | `KRAIT_UI_SYSTEM`, `KRAIT_UI_FONT`, `KRAIT_VULKAN_DEVICE` | in the same on Linux: `wayland` or `x11`; the font; a part of the name of the device |
-|`KRAIT_THREADS`|in built programs and in the compiler: number of threads|
-|`KRAIT_GPU`|in built programs: `off`, `host` or `metal`|
+| `KRAIT_THREADS` | in built programs and in the compiler: number of threads |
+| `KRAIT_GPU` | in built programs: `off`, `host` or `metal` |
 | `KRAIT_PYTHON`, `KRAIT_NODE` | the `python3` and `node` to build with; `KRAIT_NODE` also in built programs |
 | `KRAIT_LIBPYTHON` | in built programs: the library of Python to open |
 | `KRAIT_OPENSSL` | in built programs: the folder with `libssl` and `libcrypto` for `std::tls` |
@@ -357,8 +359,9 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | `audit.rs`, helpers in generated C | `tests/audit_check.py` |
 | `libc.rs`, `extern fn` | `tests/libc_check.py`, with `CC=gcc` and `CC=clang` on Linux |
 | `benchmarks/real/` | `tests/real_test.py`; then `benchmarks/real/bench.py`, and the numbers in `docs/REAL_TASKS.md` |
-|`flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs`|`tests/cli_test.py $K`|
-|`bundle.rs`, `std/ui/app.kr`, `runtime/app.c`|`tests/bundle_test.py $K` on macOS and Linux, and with `--window`|
+| `bundle.rs`, `std/ui/app.kr`, `runtime/app.c` | `tests/bundle_test.py $K` on macOS and Linux, and with `--window` |
+| `flags.rs`, `cache.rs`, `cc.rs`, commands in `main.rs` | `tests/cli_test.py $K` |
+| `link.rs`, `objects.rs`, `inputs.rs` | the same, on macOS and on Linux with `CC=gcc` and `CC=clang`; `tests/link_fuzz.py $K --runs 500`; `tests/registry_test.py $K`; `tests/locks/check.py $K` |
 | `runtime/net.c`, `runtime/tls.c`, `std/{net,tls,http,wire}.kr` | `tests/net_test.py`, also with `--cc-flags "-fsanitize=address,undefined"` |
 | `runtime/task.c`, `interp/tasks.rs`, `std/task.kr` | `tests/pass/task_*.kr`, `tests/runtime_fail/{deadlock,task,thread}_*.kr`; `tests/task_fuzz.py --runs 1000` (1 min); `tests/fault_test.py $K`; `tests/net_test.py`; `benchmarks/tasks.kr` before and after; what is for `__wasi__` as in the next row |
 | `runtime/web.js`, `src/wasi.rs`, `WEB_STACK` in `codegen_c.rs`, `WEB_UNWINDING` in `cc.rs` | with `WASI_SDK_PATH` and Node.js 24: `tests/web/tasks.py $K`; `tests/task_fuzz.py --runs 300 --web`. The C of a program with `attempt` is compiled as C++ for the web, so all that is generated and all in `runtime/` that a page can have is valid as both |

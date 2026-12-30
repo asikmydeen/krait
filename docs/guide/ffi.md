@@ -1,7 +1,7 @@
 # Calling C
 
 Declare the functions, and link the library or its source file. For a whole header
-`krait bind shop.h --out shop.kr` does it, then `mod shop;`. It finds `sqlite3.h`, too.
+`krait bind shop.h --out shop.kr` does it, then `mod shop;`. It finds `sqlite3.h` too.
 
 ```krait
 extern fn shop_open(name: CStr, out: &mut Ptr) -> i32;        // struct shop **out
@@ -33,8 +33,10 @@ fn main() {
 }
 ```
 
-    krait run f.kr --cc-flags "shop.c"              with a source file
-    krait build f.kr -o f --link shop --cc-flags "-L/opt/lib"    with libshop
+    krait run f.kr --cc-flags "shop.c"         or: --link shop --cc-flags "-L/opt/lib"
+
+In a project, `[link]` in `krait.toml` has it: `sources = ["interop/shop.c"]`,
+`libs`, `flags`; in `[link.macos]` also `frameworks`.
 
 | C | Krait |
 |---|---|
@@ -47,8 +49,8 @@ fn main() {
 | returned `char *` | `Ptr`; `str_from(ptr_read_str(p))` copies the text |
 | `int (*f)(void *)` | `fn(Ptr) -> i32`; pass a closure |
 
-- What C must not touch after the call: closures and `CStr`s. Nothing frees what C allocated.
+- C must not touch closures and `CStr`s after the call. Nothing frees what C allocated.
 - To read memory: `ptr_offset(p, bytes)`, `ptr_read_i64`, `ptr_read_ptr`.
-- Functions of the C library (`open`, `read`, `snprintf`) are known: a wrong declaration is
-  refused, with the right one. Others are trusted; wrap one that has `...` in a C function.
+- Functions of the C library (`open`, `read`) are known: a wrong declaration is refused, with
+  the right one. Others are trusted; wrap one with `...` in a C function.
 - Only native code can do this, not `--interp`.

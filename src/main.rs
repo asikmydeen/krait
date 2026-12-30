@@ -31,14 +31,18 @@ mod export;
 mod flags;
 mod fmt;
 mod guide;
+#[cfg_attr(not(unix), allow(dead_code))]
+mod inputs;
 mod lexer;
 mod libc;
+mod link;
 mod loader;
 mod watch;
 mod workspace;
 mod lsp;
 mod manifest;
 mod mono;
+mod objects;
 mod parser;
 mod raw;
 mod glue;
@@ -443,7 +447,7 @@ fn main() -> ExitCode {
 
     let mut audited = None;
     if cmd == "audit" || cmd == "build" && policies.need_audit() {
-        match audit_program(&file, &program, &checked) {
+        match audit_program(&file, &program, &checked, line.value("--target")) {
             Ok(a) => audited = Some(a),
             Err(e) => {
                 emit(json, &file, 0, 0, "codegen", &e);
@@ -493,7 +497,7 @@ fn main() -> ExitCode {
                 }
             }
             let records = if line.has("--reuse") {
-                test_cache::records(&file, &program, &checked, &names, false)
+                test_cache::records(&file, &program, &checked, &names, None)
             } else { Vec::new() };
             let opts = RunOptions::default();
             let root = file.clone();
@@ -728,6 +732,7 @@ fn main() -> ExitCode {
                 run: None,
                 tests: None,
                 test_records: Vec::new(),
+                tests_linked: false,
                 wasm: wasi,
                 wasm_imports,
                 only: for_page.then(|| effects::reached(&program, &checked)),
@@ -761,15 +766,16 @@ fn main() -> ExitCode {
             };
             c_src.insert_str(0, &packages.defines);
             let out = std::path::Path::new(&out_path);
-            let (c_path, _scratch) = match &emit_c_path {
-                Some(p) => (std::path::PathBuf::from(p), None),
-                None => match Scratch::beside(out, "build") {
-                    Ok(dir) => (dir.0.join(format!("{}.c", out.file_name().unwrap_or_default().to_string_lossy())), Some(dir)),
-                    Err(e) => {
-                        eprintln!("error: {}", e);
-                        return ExitCode::from(1);
-                    }
-                },
+            let scratch = match Scratch::beside(out, "build") {
+                Ok(dir) => dir,
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    return ExitCode::from(1);
+                }
+            };
+            let c_path = match &emit_c_path {
+                Some(p) => std::path::PathBuf::from(p),
+                None => scratch.0.join(format!("{}.c", out.file_name().unwrap_or_default().to_string_lossy())),
             };
             if let Err(e) = std::fs::write(&c_path, &c_src) {
                 eprintln!("error: cannot write {}: {}", c_path.display(), e);
@@ -783,54 +789,14 @@ fn main() -> ExitCode {
                 }
             };
             let opt_level = line.value("--opt-level").unwrap_or("2");
-            let native = line.has("--native");
-            let lto = line.has("--lto");
-            let extra = line.value("--cc-flags").unwrap_or_default();
+            let extra: Vec<String> = line.value("--cc-flags").unwrap_or_default().split_whitespace().map(str::to_string).collect();
             let linux = line.value("--target").map_or(cfg!(target_os = "linux"), |t| t.contains("linux"));
-            let links = link_libs(&file, &line);
-            let mut cmd = std::process::Command::new(&cc);
-            // The last two are about functions of C that the program chose to call.
-            let quiet = ["-Wno-parentheses-equality", "-Wno-format-security", "-Wno-deprecated-declarations"];
-            let addon = c_path.with_extension("node");
-            cmd.arg("-std=c11").args(quiet).args([&format!("-O{}", opt_level), "-o"]);
-            cmd.arg(if packages.addon { addon.as_path() } else { out }).arg(&c_path);
-            if packages.addon {
-                cmd.args(cc::addon_flags(!linux));
-            }
-            if native {
-                cmd.arg("-march=native");
-            }
-            if library {
-                cmd.args(["-shared", "-fPIC", "-fvisibility=hidden"]);
-            }
-            if library && apple {
-                // Programs linked with the library look for it under this name, by default
-                // the `-o` above: relative, it is only found from the folder of this build.
-                // Another one in --cc-flags comes later and counts.
-                let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-                let full = dir.canonicalize().map(|d| d.join(out.file_name().unwrap_or_default()));
-                cmd.arg("-install_name").arg(full.unwrap_or_else(|_| out.to_path_buf()));
-            }
-            // pthreads back --parallel and spawn(); harmless on macOS.
-            cmd.arg("-pthread");
-            if lto {
-                cmd.arg("-flto");
-            }
-            if no_check {
-                // Fast mode: signed overflow wraps instead of being undefined.
-                cmd.arg("-fwrapv");
-            }
-            if on_gpu && apple {
-                let metal_path = c_path.with_extension("metal.m");
-                if let Err(e) = std::fs::write(&metal_path, include_str!("../runtime/gpu/metal.m")) {
-                    eprintln!("error: cannot write {}: {}", metal_path.display(), e);
-                    return ExitCode::from(1);
-                }
-                cmd.arg("-fobjc-arc").arg(&metal_path).args(["-framework", "Metal", "-framework", "Foundation"]);
-            }
-            cmd.args(cc::unused_sections(linux, opt_level, extra.split_whitespace())).args(cc::stack_guard(linux)).args(cc::unwinding(&c_src));
-            for f in extra.split_whitespace() {
-                cmd.arg(f);
+            let linked = linked(&file, &line, apple);
+            // What the C of the program and the sources of packages have in common. pthreads back --parallel and
+            // spawn(); harmless on macOS.
+            let mut machine: Vec<String> = vec![format!("-O{}", opt_level), "-pthread".to_string()];
+            if line.has("--native") {
+                machine.push("-march=native".to_string());
             }
             if let Some(target) = line.value("--target") {
                 let host_macos = cfg!(target_os = "macos");
@@ -840,20 +806,17 @@ fn main() -> ExitCode {
                             eprintln!("error: `-arch arm64` needs a macOS host; use a cross toolchain via CC/--cc-flags");
                             return ExitCode::from(1);
                         }
-                        cmd.args(["-arch", "arm64"]);
+                        machine.extend(["-arch", "arm64"].map(str::to_string));
                     }
                     "x86_64-apple-darwin" => {
                         if !host_macos {
                             eprintln!("error: `-arch x86_64` needs a macOS host; use a cross toolchain via CC/--cc-flags");
                             return ExitCode::from(1);
                         }
-                        cmd.args(["-arch", "x86_64"]);
+                        machine.extend(["-arch", "x86_64"].map(str::to_string));
                     }
                     "x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu" | "x86_64-unknown-linux-musl" | "aarch64-unknown-linux-musl" => {
-                        cmd.arg(format!("--target={}", target));
-                        if line.has("--static") {
-                            cmd.arg("-static");
-                        }
+                        machine.push(format!("--target={}", target));
                     }
                     other => {
                         eprintln!("error: unsupported target `{}` (known: aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl, wasm32-wasip1)", other);
@@ -861,12 +824,75 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            cmd.args(&packages.flags);
-            for l in &links {
-                cmd.arg(format!("-l{}", l));
+            if library {
+                machine.extend(["-fPIC", "-fvisibility=hidden"].map(str::to_string));
+            } else if packages.addon {
+                machine.push("-fPIC".to_string());
             }
-            cmd.args(cc::system_libraries(linux, &c_src));
-            let mut built = cmd.status();
+            let toolchain = cc::fingerprint(&cc).filter(|_| link::take_sources(&extra).is_some());
+            let theirs: Vec<String> = machine.iter().cloned().chain(cc::unwinding(&c_src).iter().map(|f| f.to_string())).collect();
+            let objects = match linked.compile(&cc, toolchain.as_deref(), &theirs, &extra) {
+                Ok(objects) => objects,
+                Err(e) => { emit(json, &file, 0, 0, "codegen", &e); return ExitCode::FAILURE; }
+            };
+            objects.iter().for_each(|o| eprint!("{}", o.said));
+            // The last two are about functions of C that the program chose to call.
+            let quiet = ["-Wno-parentheses-equality", "-Wno-format-security", "-Wno-deprecated-declarations"];
+            let addon = c_path.with_extension("node");
+            let mut how: Vec<OsString> = vec!["-std=c11".into()];
+            how.extend(quiet.map(OsString::from));
+            how.extend(machine.iter().map(OsString::from));
+            // Not for the sources of packages: the linker of macOS does not see that the program uses them then.
+            if line.has("--lto") {
+                how.push("-flto".into());
+            }
+            if packages.addon {
+                how.extend(cc::addon_flags(!linux).iter().map(OsString::from));
+            }
+            if library {
+                how.push("-shared".into());
+            }
+            if library && apple {
+                // Programs linked with the library look for it under this name, by default
+                // the `-o` above: relative, it is only found from the folder of this build.
+                // Another one in --cc-flags comes later and counts.
+                let dir = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+                let full = dir.canonicalize().map(|d| d.join(out.file_name().unwrap_or_default()));
+                how.extend(["-install_name".into(), full.unwrap_or_else(|_| out.to_path_buf()).into()]);
+            }
+            if no_check {
+                // Fast mode: signed overflow wraps instead of being undefined.
+                how.push("-fwrapv".into());
+            }
+            if line.has("--static") {
+                how.push("-static".into());
+            }
+            let mut last = Vec::new();
+            if on_gpu && apple {
+                let metal_path = c_path.with_extension("metal.m");
+                if let Err(e) = std::fs::write(&metal_path, include_str!("../runtime/gpu/metal.m")) {
+                    eprintln!("error: cannot write {}: {}", metal_path.display(), e);
+                    return ExitCode::from(1);
+                }
+                how.push("-fobjc-arc".into());
+                last.push(metal_path.display().to_string());
+                last.extend(["-framework", "Metal", "-framework", "Foundation"].map(str::to_string));
+            }
+            how.extend([cc::unused_sections(linux, opt_level, extra.iter().map(String::as_str)), cc::stack_guard(linux), cc::unwinding(&c_src)].concat().iter().map(OsString::from));
+            last.extend(packages.flags.iter().cloned().chain(linked.libraries()));
+            last.extend(cc::system_libraries(linux, &c_src).iter().map(|l| l.to_string()));
+            let make = link::Make {
+                cc: &cc,
+                c: Some(&c_path),
+                out: if packages.addon { &addon } else { out },
+                object: scratch.0.join("program.o"),
+                how,
+                linked: &linked,
+                objects: &objects,
+                cc_flags: &extra,
+                last,
+            };
+            let mut built = make.run_aloud();
             if packages.addon && built.as_ref().is_ok_and(|s| s.success()) {
                 built = cc::launcher(&cc, &c_path, &addon, out).status();
                 let _ = std::fs::remove_file(&addon);
@@ -1044,12 +1070,12 @@ impl Drop for Scratch {
     }
 }
 
-/// Libraries from the manifests of the package and of those it uses, and from `--link`.
-fn link_libs(file: &str, line: &flags::Line) -> Vec<String> {
+/// `[link]` of the project and of the packages that the program uses, and `--link`.
+fn linked(file: &str, line: &flags::Line, apple: bool) -> link::Linked {
     // The program was loaded with the same packages before.
-    let mut links = registry::graph::of(std::path::Path::new(file)).map(|g| g.links()).unwrap_or_default();
-    links.extend(line.values("--link").map(str::to_string));
-    links
+    let mut linked = registry::graph::of(std::path::Path::new(file)).map_or_else(|_| link::Linked::new(apple), |g| g.linked(apple));
+    linked.libs.extend(line.values("--link").map(str::to_string));
+    linked
 }
 
 /// Says on stderr that the interpreter runs the program, and why: it is slower, and
@@ -1097,18 +1123,21 @@ fn run_native(
         checked.proved_bounds.clear();
         checked.proved_arith.clear();
     }
+    let linked = linked(file, line, cfg!(target_os = "macos"));
     let opts = codegen_c::COptions {
         check_contracts: !no_check,
         source_name: file.to_string(),
         run: Some(json),
         test_records: match &tests {
-            Some(names) if line.has("--reuse") && line.value("--cc-flags").is_none() && link_libs(file, line).is_empty()
-                && !program.foreign => test_cache::records(file, program, checked, names, true),
+            Some(names) if line.has("--reuse") && line.value("--cc-flags").is_none() && !program.foreign =>
+                test_cache::records(file, program, checked, names, Some(&linked)),
             _ => Vec::new(),
         },
+        tests_linked: !linked.is_empty(),
         tests,
         ..Default::default()
     };
+    let keeps_results = !opts.test_records.is_empty();
     let mut c = codegen_c::generate(program, checked, opts);
     let roots = ["krait_main".to_string()];
     let packages = match &mut c {
@@ -1127,18 +1156,19 @@ fn run_native(
             c,
             cc_flags,
             packages: &packages,
-            links: link_libs(file, line),
+            linked: &linked,
         };
         cache::executable(&build)
     });
     drop(packages); // exec replaces this process, so remove the compiler's temporary inputs now.
     let problem = match native {
-        Ok(exe) => format!("cannot start {}: {}", exe.display(), cache::exec(&exe, program_args)),
+        Ok(built) => format!("cannot start {}: {}", built.exe.display(), cache::exec(&built, program_args, keeps_results)),
         Err(msg) => msg,
     };
     // The interpreter has no other languages, and few functions of C. Those that a module
-    // declares and the program does not call do not matter.
-    if program.foreign || c.as_ref().is_ok_and(|c| audit::native_imports(program, c, &roots).iter().any(|s| !interp::knows_extern(s))) {
+    // declares and the program does not call do not matter. A source file does: it may do something
+    // before `main`.
+    if program.foreign || !linked.sources.is_empty() || c.as_ref().is_ok_and(|c| audit::native_imports(program, c, &roots).iter().any(|s| !interp::knows_extern(s))) {
         if json {
             emit(true, file, 0, 0, "codegen", &problem);
         } else {
@@ -1235,9 +1265,23 @@ fn is_entry(f: &ast::FnDecl) -> bool {
     f.name == "main" || f.params.is_empty() && f.name.rsplit("::").next().is_some_and(|n| n.starts_with("test_"))
 }
 
-fn audit_program(file: &str, program: &ast::Program, checked: &check::Checked) -> Result<audit::Audit, String> {
+fn audit_program(file: &str, program: &ast::Program, checked: &check::Checked, target: Option<&str>) -> Result<audit::Audit, String> {
     let c = audit_source(file, program, checked)?;
-    Ok(audit::audit(program, &checked.reports, &c))
+    let mut found = audit::audit(program, &checked.reports, &c);
+    // WebAssembly gets nothing of `[link]`.
+    if !matches!(target, Some("wasm32-wasip1" | "web")) {
+        let apple = target.map_or(cfg!(target_os = "macos"), |t| t.contains("apple"));
+        let sources = registry::graph::of(std::path::Path::new(file)).map(|g| g.linked(apple).sources).unwrap_or_default();
+        // C can run code before `main`, so a source file counts also if nobody calls it.
+        found.effects.extend(sources.into_iter().map(|s| audit::Effect {
+            effect: "extern",
+            fn_name: if s.package.is_empty() { "the project".to_string() } else { s.package },
+            through: s.name,
+            span: ast::Span { file: ast::file_id(&s.manifest.display().to_string()), line: s.line, col: 1 },
+        }));
+        found.effects.sort();
+    }
+    Ok(found)
 }
 
 fn audit_source(file: &str, program: &ast::Program, checked: &check::Checked) -> Result<String, String> {
@@ -1816,7 +1860,7 @@ fn check_once(file: &str, json: bool, need_main: bool, policies: &Policies, timi
     let mut audited = None;
     if policies.need_audit() {
         timings.stage(Some(Stage::Audit));
-        let result = audit_program(file, &program, &checked);
+        let result = audit_program(file, &program, &checked, None);
         timings.stage(None);
         match result {
             Ok(a) => audited = Some(a),

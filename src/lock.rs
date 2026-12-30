@@ -135,7 +135,9 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
             .collect::<Vec<_>>()
             .join("\n")
     })?;
-    links.splice(0..0, graph.links());
+    let linked = graph.linked(["apple", "macos", "darwin"].iter().any(|w| target.contains(w)));
+    links.splice(0..0, linked.libs);
+    files.extend(linked.sources.iter().map(|s| ("source", s.package.as_str(), s.manifest.with_file_name(&s.name))));
     // What classes of `ui { }` come to depends on these.
     for package in &graph.packages {
         files.extend(package.styles.iter().map(|(f, _)| ("styles", "", f.clone())));
@@ -207,6 +209,8 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
   "entry":{},
   "sources":[{}],
   "links":[{}],
+  "frameworks":[{}],
+  "link_flags":[{}],
   "externs":[{}],
   "adapter_candidates":[{}],
   "artifacts":[{}],
@@ -221,6 +225,8 @@ fn execute(args: &[String]) -> Result<(&'static str, PathBuf, String), String> {
         q(&relative(&base, &root)?),
         array(sources),
         array(links.iter().map(|s| q(s))),
+        array(linked.frameworks.iter().map(|s| q(s))),
+        array(linked.written.iter().map(|s| q(s))),
         array(imports),
         array(functions),
         array(extras),

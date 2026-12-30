@@ -27,11 +27,13 @@ with tempfile.TemporaryDirectory() as temp:
     environment = dict(os.environ, CC="./driver", KRAIT_PATH="")
     contents = {
         "krait.toml": '[package]\nname = "demo"\n[dependencies]\ndep = "vendor"\n'
-                      '[link]\nlibs = "m, z"\n',
+                      '[link]\nlibs = "m, z"\nsources = ["interop/a.c"]\nflags = ["-Iinterop"]\n'
+                      '[link.macos]\nframeworks = "Foundation"\n[link.linux]\nlibs = "pulse"\n',
         "src/main.kr": "mod dep;\nfn double(x: i64) -> i64 { x + x }\nfn main() {}\n",
         "vendor/src/lib.kr": "mod inner;\n",
         "vendor/src/inner.kr": "extern fn ceil(x: f64) -> f64;\n",
         "driver": "#!/bin/sh\nexit 1\n",
+        "interop/a.c": "int a(void) { return 1; }",
         "tool": "generator",
         'a"b.py': "pass",
         "lib.a": "x" * 56,
@@ -48,7 +50,10 @@ with tempfile.TemporaryDirectory() as temp:
     result = invoke(*options)["manifest"]
     original = lock.read_bytes()
     assert json.loads(original) == result
+    # Those for the system of the target, whatever this one is.
     assert result["links"] == ["m", "z", "m"]
+    assert (result["frameworks"], result["link_flags"]) == (["Foundation"], ["-Iinterop"])
+    assert {"kind": "source", "name": "demo"} in [{k: a[k] for k in ("kind", "name")} for a in result["artifacts"]]
     assert result["externs"][0]["symbol"] == "ceil"
     assert result["adapter_candidates"] == [{"name": "double", "params": ["i64"], "returns": "i64"}]
     assert result["target"] == options[-3]
@@ -64,6 +69,9 @@ with tempfile.TemporaryDirectory() as temp:
     root = moved
     lock = root / "krait.lock"
     invoke("--verify", *options)
+    linux = invoke("--out", "linux.lock", "--target", "x86_64-unknown-linux-gnu")["manifest"]
+    assert (linux["links"], linux["frameworks"]) == (["m", "z", "pulse"], [])
+    (root / "linux.lock").unlink()
     for name, text in contents.items():
         file = root / name
         file.write_text(text + "\n")

@@ -670,6 +670,7 @@ libx = "../libx"
 
 [link]
 libs = "sqlite3 m"
+sources = ["interop/shop.c"]
 ```
 
 `krait new demo` scaffolds one. With a manifest you can run `krait run` with no
@@ -787,7 +788,8 @@ fn main() {
 `krait bind sqlite3.h --out sqlite3.kr` writes the declarations for a C header, with the
 structs and callbacks they need ([FFI.md](FFI.md)).
 
-Link libraries with `--link m` or `[link] libs` in the manifest. `CStr` and
+Link libraries with `--link m` or `[link] libs` in the manifest, which can also have source files and frameworks
+([FFI.md](FFI.md#linking-libraries)). `CStr` and
 `Ptr` cross the boundary; C can call back into Krait closures. See
 `tests/native/` for sqlite3 examples (native only - the interpreter has no real
 pointers).

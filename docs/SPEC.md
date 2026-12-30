@@ -89,6 +89,11 @@ router = "1.2"        # a version from the registry, which `krait install` gets
 
 [link]
 libs = "sqlite3 m"    # C libraries passed to the compiler as -lsqlite3 -lm
+
+[link.macos]          # `[link.linux]` is the same for Linux
+frameworks = ["AVFoundation"]
+sources = ["interop/playback.m"]
+flags = ["-fobjc-arc"]
 ```
 
 `krait run`, `krait check` and `krait build` use `entry` when no file is given,
@@ -100,7 +105,11 @@ directory. `libx = { path = "../libx" }` is the same. Versions, git repositories
 other names and the registry are in [PACKAGES.md](PACKAGES.md). `KRAIT_PATH` is a
 colon-separated list of module roots searched after that. If `mod std;` is found
 nowhere, the copy of the standard library built into the compiler is used. Unknown
-sections and keys are accepted and ignored.
+sections and keys are accepted and ignored, but not in `[link]`: there they are errors.
+
+`[link]` counts for the program and for the packages that it loads. Its `sources` are files of C, C++ and Objective-C that become a part
+of the program, so they have the effect `extern`, whoever calls them. [FFI.md](FFI.md#linking-libraries) has all
+keys.
 
 A package looks up `mod NAME;` next to its files and in its own `[dependencies]`,
 and not in the working directory. Its names resolve inside of it, never in the

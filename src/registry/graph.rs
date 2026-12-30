@@ -2,6 +2,7 @@
 //! writes nothing and needs no network: what is missing is for `krait install`.
 
 use super::lock::{self, Locked, Source};
+use crate::link::{Link, Linked};
 use crate::loader::seen;
 use crate::manifest::{self, Dependency, Manifest, Origin};
 use std::collections::{HashMap, HashSet};
@@ -15,7 +16,7 @@ pub struct Package {
     pub dir: PathBuf,
     /// What `mod NAME;` leads to in this package, as an index into `Graph::packages`.
     pub deps: Vec<(String, usize)>,
-    pub links: Vec<String>,
+    pub link: Link,
     pub effects: Option<Vec<String>>,
     pub requires: Vec<String>,
     pub exports: Option<std::collections::BTreeSet<String>>,
@@ -65,7 +66,7 @@ pub fn seal(installed: &Path) -> PathBuf {
 /// The packages that the program in `file` can use.
 pub fn of(file: &Path) -> Result<Graph, Problem> {
     let Some(path) = manifest::find(file) else {
-        return Ok(Graph { packages: vec![Package { name: String::new(), dir: PathBuf::new(), deps: Vec::new(), links: Vec::new(), effects: None, requires: Vec::new(), exports: None, styles: Vec::new(), has_tailwind: false, icons: None }] });
+        return Ok(Graph { packages: vec![Package { name: String::new(), dir: PathBuf::new(), deps: Vec::new(), link: Link::default(), effects: None, requires: Vec::new(), exports: None, styles: Vec::new(), has_tailwind: false, icons: None }] });
     };
     let dir = path.parent().unwrap_or(Path::new("."));
     let project = project(dir).to_path_buf();
@@ -82,6 +83,7 @@ pub fn of(file: &Path) -> Result<Graph, Problem> {
         }
         next += 1;
     }
+    walk.sources_are_there()?;
     walk.one_of_each()?;
     walk.service_grants()?;
     Ok(Graph { packages: walk.packages })
@@ -112,7 +114,7 @@ impl Walk {
     fn add(&mut self, name: String, m: Manifest) -> usize {
         let at = self.packages.len();
         self.by_dir.insert(package_dir(&m.dir), at);
-        self.packages.push(Package { name, dir: m.dir.clone(), deps: Vec::new(), links: m.links.clone(), effects: m.effects.clone(),
+        self.packages.push(Package { name, dir: m.dir.clone(), deps: Vec::new(), link: m.link.clone(), effects: m.effects.clone(),
             requires: m.requires.clone(), exports: m.exports.clone(),
             styles: m.styles.iter().map(|(f, line)| (m.dir.join(f), *line)).collect(), has_tailwind: m.tailwind.is_some(),
             icons: m.icons.as_ref().map(|(f, line)| (m.dir.join(f), *line)) });
@@ -175,6 +177,16 @@ impl Walk {
             manifest::parse("", &path).map_err(|e| Problem { file: path.clone(), line: e.line, msg: e.msg })?
         };
         Ok(self.add(m.name.clone().unwrap_or_else(|| name.to_string()), m))
+    }
+
+    /// Also those for another system: whoever writes the name should hear of a mistake in it.
+    fn sources_are_there(&self) -> Result<(), Problem> {
+        for m in &self.manifests {
+            if let Some((file, line)) = m.link.sources().find(|(f, _)| !seen::exists(&m.dir.join(f))) {
+                return Err(Problem::new(m, *line, format!("cannot find `{file}`, which `sources` in `[link]` names")));
+            }
+        }
+        Ok(())
     }
 
     /// What a dependency requires has to be granted even if its code does not use it now.
@@ -246,17 +258,16 @@ impl Graph {
         if alias == name { name.to_owned() } else { format!("{alias} ({name})") }
     }
 
-    /// The C libraries that the packages need of which the program has a file.
-    pub fn links(&self) -> Vec<String> {
+    /// What a program is linked with on a Mac, or else on Linux: `[link]` of the project, and of the packages of
+    /// which the program has a file.
+    pub fn linked(&self, apple: bool) -> Linked {
         let files = crate::ast::module_files();
         let used = |p: &Package| files.iter().any(|f| Path::new(f).starts_with(&p.dir));
-        let mut links = self.packages[0].links.clone();
-        for link in self.packages[1..].iter().filter(|p| used(p)).flat_map(|p| &p.links) {
-            if !links.contains(link) {
-                links.push(link.clone());
-            }
+        let mut linked = Linked::new(apple);
+        for (at, p) in self.packages.iter().enumerate().filter(|(at, p)| *at == 0 || used(p)) {
+            linked.add(&p.name, &p.dir, &p.link, at == 0);
         }
-        links
+        linked
     }
 }
 

@@ -37,6 +37,8 @@ pub struct COptions {
     /// Built for `krait test`: functions to run, each in its own process.
     pub tests: Option<Vec<String>>,
     pub test_records: Vec<Option<String>>,
+    /// Whether these tests are linked with more than their own C, which their records depend on.
+    pub tests_linked: bool,
     /// Functions whose calls may run on the GPU.
     pub gpu: Vec<String>,
     /// For WebAssembly, whose addresses have 32 bits.
@@ -60,6 +62,7 @@ impl Default for COptions {
             run: None,
             tests: None,
             test_records: Vec::new(),
+            tests_linked: false,
             gpu: Vec::new(),
             wasm: false,
             wasm_imports: Vec::new(),
@@ -946,7 +949,7 @@ fn launcher(opts: &COptions) -> String {
     if let Some(tests) = &opts.tests {
         out.push_str("#include <signal.h>\n#include <sys/wait.h>\n");
         out.push_str(&run_mode(opts));
-        out.push_str(&test_names(tests, &opts.test_records));
+        out.push_str(&test_names(tests, opts));
         out.push_str(TEST_RESULT);
         out.push_str("static void krait_test_run(int argc, char** argv) {\n    char which[16];\n    snprintf(which, sizeof which, \"%d\", krait_test);\n    setenv(\"KRAIT_TEST\", which, 1);\n    krait_launch(argc, argv);\n}\n");
         if !opts.test_records.is_empty() { out.push_str(include_str!("../runtime/test_cache.c")); }
@@ -966,12 +969,13 @@ fn run_mode(opts: &COptions) -> &'static str {
     }
 }
 
-fn test_names(tests: &[String], records: &[Option<String>]) -> String {
+fn test_names(tests: &[String], opts: &COptions) -> String {
+    let records = &opts.test_records;
     let names: Vec<String> = tests.iter().map(|t| c_string(t) + ", ").collect();
     let mut prefix = String::new();
     if !records.is_empty() {
         let paths: Vec<_> = records.iter().map(|s| s.as_deref().map(c_string).unwrap_or_else(|| "NULL".into())).collect();
-        prefix = format!("#define KRAIT_TEST_REUSE 1\nstatic const char* const krait_test_records[] = {{ {} }};\n", paths.join(", "));
+        prefix = format!("#define KRAIT_TEST_REUSE 1\n#define KRAIT_TEST_LINKED {}\nstatic const char* const krait_test_records[] = {{ {} }};\n", i32::from(opts.tests_linked), paths.join(", "));
     }
     format!(
         "{prefix}#define KRAIT_TEST 1\nstatic const char* const krait_tests[] = {{ {}NULL }};\nstatic int krait_test;\nenum {{ KRAIT_TEST_OK = 96, KRAIT_TEST_FAILED = 97 }};\n",
@@ -1062,7 +1066,7 @@ fn prelude(opts: &COptions, threads: bool, tasks: bool, unwinds: bool, langs: &[
     s.push_str(" };\n");
     s.push_str(run_mode(opts));
     if let Some(tests) = &opts.tests {
-        s.push_str(&test_names(tests, &opts.test_records));
+        s.push_str(&test_names(tests, opts));
     }
     s.push_str(
         "__attribute__((noreturn)) static void krait_no_memory(void);\n\
@@ -1964,6 +1968,9 @@ static void krait_test_run(int argc, char** argv) {
 const TEST_MAIN: &str = r#"
 int main(int argc, char** argv) {
     int count = (int)(sizeof krait_tests / sizeof krait_tests[0]) - 1, failed = 0;
+#ifdef KRAIT_TEST_REUSE
+    krait_test_linked_with();
+#endif
     for (krait_test = 0; krait_test < count; krait_test++) {
 #ifdef KRAIT_TEST_REUSE
         const char *record = krait_test_records[krait_test];

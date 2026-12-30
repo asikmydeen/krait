@@ -6,6 +6,7 @@ use super::git::{self, Cache};
 use super::project::{here, location};
 use super::source::{inside, Location, Place, Registry};
 use super::version::Version;
+use crate::link::{Link, Linked};
 use crate::manifest::{self, Manifest, Origin};
 use crate::packages::needs;
 use std::collections::HashSet;
@@ -64,6 +65,36 @@ fn check(dir: &Path, packed: &HashSet<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// Checks that `[link]` names nothing which is not part of the package, and that its sources for this system can be
+/// compiled with what is. Without a C compiler nobody can say which headers they have.
+fn check_sources(dir: &Path, name: &str, link: &Link, packed: &HashSet<&str>) -> Result<(), String> {
+    const WHERE: &str = "is not part of the package: it is hidden, ignored by git, or in another folder than `interop` and `src`";
+    if let Some((file, line)) = link.sources().find(|(f, _)| !packed.contains(f.as_str())) {
+        return Err(format!("krait.toml:{line}: `{file}` {WHERE}"));
+    }
+    let mut own = Linked::new(cfg!(target_os = "macos"));
+    own.add(name, dir, link, true);
+    // The paths in flags that lead into this folder.
+    for flag in &own.flags {
+        let Some((_, path)) = flag.split_once(&*dir.display().to_string()) else { continue };
+        let path = path.split(',').next().unwrap_or(path).trim_matches('/');
+        if !packed.iter().any(|p| p.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))) {
+            return Err(format!("`{path}` in the `flags` of `[link]` {WHERE}"));
+        }
+    }
+    let Ok(cc) = crate::cc::compiler() else { return Ok(()) };
+    let objects = own.compile(&cc, None, &["-O1".to_string()], &[]).map_err(|e| format!("the sources of the package have errors, so it was not published: {e}"))?;
+    let here = fs::canonicalize(dir).map_err(|e| format!("cannot read {}: {}", dir.display(), e))?;
+    for (object, source) in objects.iter().zip(&own.sources) {
+        let files = object.files().into_iter().filter_map(|f| fs::canonicalize(f).ok());
+        let mut inside = files.filter_map(|f| Some(f.strip_prefix(&here).ok()?.to_str()?.to_string()));
+        if let Some(file) = inside.find(|f| !packed.contains(f.as_str())) {
+            return Err(format!("`{}` includes `{file}`, which {WHERE}", source.name));
+        }
+    }
+    Ok(())
+}
+
 fn size(bytes: u64) -> String {
     if bytes < 1024 { format!("{} bytes", bytes) } else { format!("{:.1} KB", bytes as f64 / 1024.0) }
 }
@@ -86,7 +117,9 @@ pub fn run(registry: Option<&str>, dry_run: bool, offline: bool) -> Result<(), S
     let files = files::read(&dir, all.into_iter().filter(|p| !ignored.contains(p)))?;
     let text = |path: &str| files.iter().find(|(p, _)| p == path).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
     let notes = needs::publishable(&needs::FILES.map(text), text("interop/rust/src/lib.rs").as_deref())?;
-    check(&dir, &files.iter().map(|(p, _)| p.as_str()).collect())?;
+    let packed = files.iter().map(|(p, _)| p.as_str()).collect();
+    check(&dir, &packed)?;
+    check_sources(&dir, &name, &m.link, &packed)?;
 
     notes.iter().for_each(|n| eprintln!("note: {}", n));
 

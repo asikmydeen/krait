@@ -54,6 +54,11 @@ pub fn is_offline(line: &flags::Line) -> bool {
     line.has("--offline") || std::env::var("KRAIT_OFFLINE").is_ok_and(|v| !v.is_empty() && v != "0")
 }
 
+/// Whether `path` leads to something inside of a package.
+pub fn is_inside(path: &str) -> bool {
+    files::admit(path).is_ok()
+}
+
 /// Runs one of the commands in this file.
 pub fn command(name: &str, args: &[OsString]) -> ExitCode {
     let line = match flags::read(name, args) {

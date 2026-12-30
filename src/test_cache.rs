@@ -3,7 +3,7 @@
 //! Any construct outside the allowlist executes normally.
 
 use crate::ast::{Block, Expr, ExprKind, FnDecl, Item, Program, StmtKind, Type};
-use crate::{cache, check::Checked, lock::sha256};
+use crate::{cache, check::Checked, link::Linked, lock::sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -105,23 +105,26 @@ impl Dependencies<'_> {
 /// A local test cache is an optimization requested by the developer. Records are
 /// scoped by project, compiler contents, backend and resolved test implementation.
 /// They never enter the checker or get published as evidence.
-pub fn records(file: &str, program: &Program, checked: &Checked, names: &[String], native: bool) -> Vec<Option<String>> {
+/// `native` is what a native program is linked with. The files that the linker reads for that are not known yet:
+/// `runtime/test_cache.c` compares them.
+pub fn records(file: &str, program: &Program, checked: &Checked, names: &[String], native: Option<&Linked>) -> Vec<Option<String>> {
     let prepare = || -> Option<(PathBuf, String)> {
         let root = cache::root()?;
         let dir = std::path::absolute(root).ok()?.join("test-verdicts-v1");
         let exe = std::env::current_exe().ok()?;
         let compiler = sha256(&std::fs::read(exe).ok()?);
         let project = Path::new(file).canonicalize().ok()?;
-        let mut identity = format!("{compiler} {project:?} native={native}");
-        if native {
+        let mut identity = format!("{compiler} {project:?} native={}", native.is_some());
+        if let Some(linked) = native {
             // Include environments that alter native translation. Custom build flags
-            // and libraries are handled by executing the selected tests normally.
+            // are handled by executing the selected tests normally.
             for n in ["CC", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT", "DEVELOPER_DIR",
                       "MACOSX_DEPLOYMENT_TARGET", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD"] {
                 if std::env::var_os(n).is_some_and(|v| !v.is_empty()) { return None; }
             }
             let cc = crate::cc::compiler().ok()?;
             identity.push_str(&crate::cc::fingerprint(&cc)?);
+            if !linked.is_empty() { identity.push_str(&format!(" {linked:?}")); }
         }
         cache::private_dir(&dir).ok()?;
         prune(&dir);

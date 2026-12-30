@@ -732,6 +732,73 @@ def libraries():
     expect("a package that the program does not load", 0, krait(p, "build")[0])
 
 
+def sources():
+    """`[link]` of a package: its own C, or on a Mac Objective-C, is compiled into the program that uses it."""
+    mac = sys.platform == "darwin"
+    dir, reg = TMP / "work/player", TMP / "reg sources"
+    reg.mkdir()
+    code = "extern fn player_version(text: CStr) -> i32;\nfn version() -> i64 { player_version(cstr_from(\"abc\")) as i64 }\n"
+    package(dir, "player", "1.0.0", code, **{
+        "interop/player.m": '#import <Foundation/Foundation.h>\n#include "player.h"\nint player_version(const char *s) { return (int)[NSString stringWithUTF8String:s].length + PLAYER; }\n',
+        "interop/player.c": '#include <string.h>\n#include "player.h"\nint player_version(const char *s) { return (int)strlen(s) + PLAYER; }\n',
+        "interop/include/player.h": "#define PLAYER 100\n", "more/player.h": "#define PLAYER 200\n", "more/x.c": "",
+    })
+    about = (dir / "krait.toml").read_text()
+    table = """
+[link]
+flags = ["-Iinterop/include"]
+[link.macos]
+frameworks = ["Foundation"]
+sources = ["interop/player.m"]
+[link.linux]
+libs = "m"
+sources = ["interop/player.c"]
+"""
+    file = "interop/player.m" if mac else "interop/player.c"
+
+    # What others would not get is refused.
+    for what, old, new, parts in (
+        ("a source file outside of the package", "interop/player.c", "more/x.c", ["krait.toml:14: `more/x.c` is not part of the package"]),
+        ("a folder outside of the package", "interop/include", "more", ["`more` in the `flags` of `[link]` is not part of the package"]),
+        ("a source file that is not there", "interop/player.c", "interop/none.c", ["cannot find `interop/none.c`"]),
+    ):
+        write(dir / "krait.toml", about + table.replace(old, new))
+        fails(f"publish {what}", parts, dir, "publish", KRAIT_REGISTRY=str(reg))
+    write(dir / "krait.toml", about + table)
+    good = (dir / file).read_text()
+    write(dir / file, good.replace('"player.h"', '"../more/player.h"'))
+    fails("publish a header outside of the package", f"`{file}` includes `more/player.h`, which is not part of the package", dir, "publish", KRAIT_REGISTRY=str(reg))
+    write(dir / file, good.replace("return", "retrun"))
+    fails("publish a source file with an error", ["the sources of the package have errors", f"{file}:3:"], dir, "publish", KRAIT_REGISTRY=str(reg))
+    write(dir / file, good)
+    expect("publish player", (0, True), (lambda r: (r[0], "interop/include/player.h" in r[1]))(krait(dir, "publish", KRAIT_REGISTRY=str(reg))))
+
+    p = project("sources", 'player = "1"', show("player"), "../../reg sources")
+    lines = ["installed player 1.0.0", "  gives the C compiler -Iinterop/include", "  compiles interop/player.m, links Foundation on macOS (effect `extern`)",
+             "  compiles interop/player.c, links m on Linux (effect `extern`)"]
+    ok("install player", "\n".join(lines) + "\n", p, "install")
+    ok("install player again", "nothing to do, 1 package(s) in use\n", p, "install")
+    ok("run it", "103\n", p, "run")
+    ok("run it from another folder", "103\n", TMP, "run", str(p / "src/main.kr"))
+    expect("build it", 0, krait(p, "build", "-o", "app")[0])
+    expect("what was built", "103\n", subprocess.run([p / "app"], capture_output=True, text=True).stdout)
+    # A package in a folder is compiled where it is, and a change in it counts at once.
+    q = project("sources near", 'player = "../../work/player"', show("player"))
+    krait(q, "install")
+    ok("a package in a folder", "103\n", q, "run")
+    write(dir / "interop/include/player.h", "#define PLAYER 300\n")
+    ok("a change in its header", "303\n", q, "run")
+    # What it does nobody knows, so whoever limits the effects has to allow it.
+    status, out, _ = krait(p, "audit", "src/main.kr", "--json")
+    effects = [json.loads(line) for line in out.splitlines()]
+    expect("its effect", (0, True), (status, any(e.get("fn") == "player" and e.get("through") == file and e["file"].endswith("player-1.0.0/krait.toml") for e in effects)))
+    write(p / "krait.toml", (p / "krait.toml").read_text() + '[capabilities]\nallow = ["print"]\n')
+    write(p / "src/main.kr", "fn main() { println(1); }\n")
+    fails("a project that allows printing", "package `player` requires service `extern`", p, "check", "src/main.kr")
+    write(p / "krait.toml", (p / "krait.toml").read_text().replace('["print"]', '["print", "extern"]'))
+    expect("a project that allows both", 0, krait(p, "check", "src/main.kr")[0])
+
+
 # ---- packages of npm, PyPI and crates.io ----
 
 LEFT = "exports.version = '%s';\nexports.pad = (text, n) => text.padStart(n);\n"
@@ -1157,6 +1224,7 @@ def main():
         together()
         without_manifest()
         libraries()
+        sources()
         watching()
         missing = missing_tools()
         if missing:

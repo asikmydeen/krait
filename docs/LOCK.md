@@ -48,7 +48,10 @@ The lock is UTF-8 JSON with schema `krait.lock.v1`.
   The compiler's normal module search includes the working directory,
   local path dependencies and `KRAIT_PATH`. Unused dependency trees are omitted.
 - `links` preserves manifest libraries followed by CLI libraries, including
-  duplicates. Use `--native` to pin actual library bytes. Krait does not
+  duplicates. `frameworks` and `link_flags` are those of `[link]`, for the system
+  that the target names. The files of `sources` appear in `artifacts` under
+  `kind: source` with the name of their package. Use `--native` for the headers that they
+  include, and to pin actual library bytes. Krait does not
   resolve linker search paths, SDKs or shared library dependencies.
 - `externs` records imported C symbols and Krait signatures.
   `adapter_candidates` lists non-generic root functions excluding main and

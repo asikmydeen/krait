@@ -332,7 +332,7 @@ fn execute(args: &[String]) -> Result<String> {
         let audit = baseline
             .as_ref()
             .ok()
-            .map(|c| crate::audit_program(file, &c.program, &c.checked))
+            .map(|c| crate::audit_program(file, &c.program, &c.checked, None))
             .transpose()
             .map_err(|m| ("audit", m))?;
         let analysis = baseline.as_ref().ok().zip(audit.as_ref());
@@ -377,7 +377,7 @@ fn execute(args: &[String]) -> Result<String> {
         diagnostics(&errors);
         ("check", "candidate rejected".into())
     })?;
-    let audit = crate::audit_program(file, &c.program, &c.checked).map_err(|m| ("audit", m))?;
+    let audit = crate::audit_program(file, &c.program, &c.checked, None).map_err(|m| ("audit", m))?;
     if edit
         .policies
         .enforce(file, true, &c.program, &c.checked, Some(&audit))

@@ -537,7 +537,7 @@ impl Report {
                 "no required law directly covers the edited function",
             );
         }
-        match audit_program(file, &program, &checked) {
+        match audit_program(file, &program, &checked, None) {
             Err(e) => self.error(file, Span::default(), e),
             Ok(a) => {
                 // Values are finite, so freeing one ends.

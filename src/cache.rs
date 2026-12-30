@@ -3,14 +3,20 @@
 //!
 //! An entry is a directory holding the executable and the exact C it came
 //! from. The C starts with a comment naming the compiler and its flags, so
-//! comparing that one file decides whether the entry still fits.
+//! comparing that one file decides whether the entry still fits. A program that is
+//! linked with more than its own C also has a list of the files that the linker read,
+//! as `inputs.rs` writes it.
 
+use crate::inputs::{self, Inputs};
+use crate::link::{self, Linked};
+use crate::objects::{self, Code};
 use std::collections::hash_map::DefaultHasher;
-#[cfg(unix)]
 use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 /// Entries kept; the least recently used go first.
@@ -20,9 +26,16 @@ const HOUR: Duration = Duration::from_secs(3600);
 pub struct Build<'a> {
     pub c: &'a str,
     pub cc_flags: Vec<String>,
-    pub links: Vec<String>,
+    /// `[link]` of the packages, and `--link`.
+    pub linked: &'a Linked,
     /// What it needs of other languages.
     pub packages: &'a crate::packages::Native,
+}
+
+pub struct Program {
+    pub exe: PathBuf,
+    /// The list of the files that it was linked with, if it has more than its own C and the linker says them.
+    record: Option<PathBuf>,
 }
 
 /// Where everything that Krait keeps between runs is.
@@ -57,13 +70,65 @@ fn age(path: &Path) -> Duration {
     SystemTime::now().duration_since(modified(path)).unwrap_or_default()
 }
 
+/// A name for a folder that no other build has.
+pub fn unique() -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    format!("{}-{}-{}", std::process::id(), nanos, NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+pub fn denied(root: &Path, e: &std::io::Error) -> String {
+    format!("cannot write the cache in {}: {} (KRAIT_CACHE sets another place)", root.display(), e)
+}
+
+/// The time of this file says when its entry was last used, give or take `about`.
+pub fn used(file: &Path, about: Duration) {
+    if age(file) > about {
+        if let Ok(f) = std::fs::File::options().append(true).open(file) {
+            let _ = f.set_modified(SystemTime::now());
+        }
+    }
+}
+
+/// Moves files that were made in `work` into `entry`. What links an old object meanwhile
+/// has that or the new one, and never none. The last file decides whether the entry fits, so it goes first and comes last.
+pub fn settle(work: &Path, entry: &Path, files: &[&str]) -> bool {
+    let Some(last) = files.last() else { return false };
+    if private_dir(entry).is_err() { return false; }
+    let _ = std::fs::remove_file(entry.join(last));
+    files.iter().all(|f| std::fs::rename(work.join(f), entry.join(f)).is_ok())
+}
+
+/// Several runs of a new program wait for the first one, which builds it. A Mac kills a program whose file gives way to
+/// another one while it starts.
+fn alone(entry: &Path) -> Option<std::fs::File> {
+    private_dir(entry).ok()?;
+    let lock = std::fs::File::options().create(true).truncate(false).write(true).open(entry.join("lock")).ok()?;
+    lock.lock().ok()?;
+    Some(lock)
+}
+
 /// Path of an executable for `b.c`, building it if the cache has none. The error is
 /// what the user should hear about.
-pub fn executable(b: &Build) -> Result<PathBuf, String> {
+pub fn executable(b: &Build) -> Result<Program, String> {
     let cc = crate::cc::compiler()?;
     let root = root().ok_or("no cache directory: set HOME or KRAIT_CACHE")?;
+    let (linux, apple) = (cfg!(target_os = "linux"), cfg!(target_os = "macos"));
 
     let toolchain = crate::cc::fingerprint(&cc);
+    // A program that is nothing but its C depends on that and on the compiler alone.
+    let plain = b.linked.is_empty() && b.cc_flags.is_empty();
+    // Of others the files count that the compiler and the linker read. Some flags make that a matter of luck.
+    let known = toolchain.as_ref().and_then(|_| link::take_sources(&b.cc_flags));
+    let mut lasting = toolchain.as_deref().filter(|_| known.is_some());
+    let (sources, cc_flags) = known.unwrap_or_else(|| (Vec::new(), b.cc_flags.clone()));
+    let mut how: Vec<String> = ["-std=c11", "-w", "-O2", "-pthread"].map(str::to_string).into();
+    let mut add = |flags: &[&str]| how.extend(flags.iter().map(|f| f.to_string()));
+    add(if b.packages.addon { crate::cc::addon_flags(apple) } else { &[] });
+    add(crate::cc::unused_sections(linux, "2", cc_flags.iter().map(String::as_str)));
+    add(crate::cc::stack_guard(linux));
+    add(crate::cc::unwinding(b.c));
+
     let mut stamp = format!("{} {}", env!("CARGO_PKG_VERSION"), toolchain.as_deref().unwrap_or("uncached"));
     // An archive can change while its name stays.
     for file in &b.packages.inputs {
@@ -72,116 +137,141 @@ pub fn executable(b: &Build) -> Result<PathBuf, String> {
     for flag in &b.packages.flags {
         stamp.push_str(&format!(" {:?}", flag));
     }
+    if !plain {
+        stamp.push_str(&format!(" {:?} {:?}", b.cc_flags, b.linked));
+    }
     let source = format!("/* krait {} */\n{}", stamp.replace("*/", "* /"), b.c);
     let mut h = DefaultHasher::new();
     source.hash(&mut h);
     let entry = root.join(format!("{:016x}", h.finish()));
     let exe = entry.join("program");
-    let fits = || exe.is_file() && std::fs::read(entry.join("program.c")).is_ok_and(|have| have == source.as_bytes());
-
-    // A linked library can change without the program changing, so programs
-    // with libraries or extra flags are linked every time.
-    let reusable = toolchain.is_some() && b.links.is_empty() && b.cc_flags.is_empty();
-    if reusable && fits() {
-        // The C file's time says when the entry was last used.
-        if age(&entry.join("program.c")) > HOUR {
-            if let Ok(f) = std::fs::File::options().append(true).open(entry.join("program.c")) {
-                let _ = f.set_modified(SystemTime::now());
-            }
+    let record = entry.join("inputs");
+    let fits = || {
+        exe.is_file() && std::fs::read(entry.join("program.c")).is_ok_and(|have| have == source.as_bytes()) && (plain || inputs::same(&record))
+    };
+    let found = |exe: PathBuf| Program { exe, record: (!plain).then(|| record.clone()) };
+    // It is looked for twice: another run may build it meanwhile.
+    let mut lock = None;
+    for waited in [false, true] {
+        if lasting.is_none() { break; }
+        if waited { lock = alone(&entry); }
+        if fits() {
+            used(&entry.join("program.c"), HOUR);
+            return Ok(found(exe));
         }
-        return Ok(exe);
     }
 
     // Build under a name nobody else uses, then move it into place, so that
     // another run never sees half an entry.
-    let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let work = root.join(format!("tmp-{}-{}", std::process::id(), nanos));
-    let denied = |e: std::io::Error| format!("cannot write the cache in {}: {} (KRAIT_CACHE sets another place)", root.display(), e);
-    crate::private_dir(&work, true).map_err(denied)?;
+    let work = root.join(format!("tmp-{}", unique()));
+    crate::private_dir(&work, true).map_err(|e| denied(&root, &e))?;
     let c_path = work.join("program.c");
     if let Err(e) = std::fs::write(&c_path, &source) {
         let _ = std::fs::remove_dir_all(&work);
-        return Err(denied(e));
+        return Err(denied(&root, &e));
     }
     let built = work.join("program");
     let addon = work.join("program.node");
-    let mut out = Command::new(&cc)
-        .args(["-std=c11", "-w", "-O2", "-o"])
-        .arg(if b.packages.addon { &addon } else { &built })
-        .arg(&c_path)
-        .args(if b.packages.addon { crate::cc::addon_flags(cfg!(target_os = "macos")) } else { &[] })
-        .arg("-pthread")
-        .args(crate::cc::unused_sections(cfg!(target_os = "linux"), "2", b.cc_flags.iter().map(String::as_str)))
-        .args(crate::cc::stack_guard(cfg!(target_os = "linux")))
-        .args(crate::cc::unwinding(b.c))
-        .args(&b.cc_flags)
-        .args(&b.packages.flags)
-        .args(b.links.iter().map(|l| format!("-l{}", l)))
-        .args(crate::cc::system_libraries(cfg!(target_os = "linux"), b.c))
-        .stdin(std::process::Stdio::null())
-        .output();
-    if b.packages.addon && out.as_ref().is_ok_and(|o| o.status.success()) {
-        out = crate::cc::launcher(&cc, &c_path, &addon, &built).stdin(std::process::Stdio::null()).output();
-        let _ = std::fs::remove_file(&addon);
-    }
-    let failure = match out {
-        Ok(o) if o.status.success() => None,
-        Ok(o) => Some(format!("`{}` failed with {}\n{}", cc.display(), o.status, String::from_utf8_lossy(&o.stderr).trim_end())),
-        Err(e) => Some(format!("cannot run `{}`: {}", cc.display(), e)),
-    };
-    if let Some(msg) = failure {
+    let mut inputs = Inputs::default();
+    b.packages.inputs.iter().for_each(|file| inputs.expect(file));
+    let since = if plain { SystemTime::UNIX_EPOCH } else { inputs::begin(&work) };
+    let made = (|| {
+        let mut objects = Vec::new();
+        if !plain && lasting.is_some() {
+            // A change in one of the files leaves the others as they are, and the C of the program too.
+            let flags: Vec<String> = how.iter().cloned().chain(link::for_sources(&cc_flags)).collect();
+            objects.push(objects::compile(&cc, lasting, &flags, &Code::Own(&[("program.c", b.c)]))?);
+            objects.extend(objects::compile_all(&cc, lasting, sources.into_iter().map(|f| (f, flags.clone())).collect())?);
+        }
+        let theirs: Vec<String> = ["-O2", "-pthread"].iter().chain(crate::cc::unwinding(b.c)).copied().chain(b.packages.addon.then_some("-fPIC")).map(str::to_string).collect();
+        objects.extend(b.linked.compile(&cc, lasting, &theirs, &cc_flags)?);
+        let make = link::Make {
+            cc: &cc,
+            c: (plain || lasting.is_none()).then_some(c_path.as_path()),
+            out: if b.packages.addon { &addon } else { &built },
+            object: work.join("program.o"),
+            how: how.iter().map(OsString::from).collect(),
+            linked: b.linked,
+            objects: &objects,
+            cc_flags: &cc_flags,
+            last: b.packages.flags.iter().cloned().chain(b.linked.libraries()).chain(crate::cc::system_libraries(linux, b.c).iter().map(|l| l.to_string())).collect(),
+        };
+        let asks = !plain && lasting.is_some();
+        let said = make.run(asks).or_else(|e| {
+            if !asks || !link::knows_no_trace(&e) { return Err(e); }
+            lasting = None;
+            make.run(false)
+        })?;
+        if asks && lasting.is_some() {
+            // Without a list of the files the program is linked every time, because one can change without it.
+            let read = link::traced(&said, &[&work, &objects::home(&root)]);
+            let sure = read.is_some_and(|read| {
+                link::watched(&make.arguments(), &read, apple).into_iter().chain(read).for_each(|f| inputs.add(f));
+                objects.iter().for_each(|o| inputs.add_all(o));
+                let (text, sure) = inputs.record(since);
+                sure && std::fs::write(work.join("inputs"), text).is_ok()
+            });
+            if !sure { lasting = None; }
+        }
+        if b.packages.addon {
+            link::output(crate::cc::launcher(&cc, &c_path, &addon, &built))?;
+            let _ = std::fs::remove_file(&addon);
+        }
+        objects.iter().for_each(|o| eprint!("{}", o.said));
+        Ok(())
+    })();
+    if let Err(why) = made {
         let _ = std::fs::remove_dir_all(&work);
-        return Err(msg);
+        if lock.is_some() && !entry.join("program.c").exists() {
+            let _ = std::fs::remove_dir_all(&entry);
+        }
+        return Err(why);
     }
-    prune(&root);
-    if !reusable {
-        return Ok(built);
-    }
-    if std::fs::rename(&work, &entry).is_ok() {
-        return Ok(exe);
-    }
-    // Another run got there first, or the old entry does not fit.
-    if fits() {
+    prune(&root, KEEP, "program.c", Duration::ZERO);
+    let files: &[&str] = if plain { &["program", "program.c"] } else { &["program", "inputs", "program.c"] };
+    if lasting.is_some() && settle(&work, &entry, files) {
         let _ = std::fs::remove_dir_all(&work);
-        return Ok(exe);
+        return Ok(found(exe));
     }
-    let _ = std::fs::remove_dir_all(&entry);
-    if std::fs::rename(&work, &entry).is_ok() {
-        return Ok(exe);
-    }
-    Ok(built)
+    Ok(Program { exe: if built.is_file() { built } else { exe }, record: None })
 }
 
-/// Drops the least recently used entries and leftovers of builds. Only names
-/// this module makes are touched, in case KRAIT_CACHE points somewhere shared.
-fn prune(root: &Path) {
+/// Drops the least recently used entries and leftovers of builds: `marker` is the file whose time counts, and an entry
+/// that was used less than `rest` ago stays. Only names this module and `objects.rs` make are touched, in case
+/// KRAIT_CACHE points somewhere shared.
+pub fn prune(root: &Path, keep: usize, marker: &str, rest: Duration) {
     let Ok(dir) = std::fs::read_dir(root) else { return };
     let mut entries = Vec::new();
     for path in dir.flatten().map(|e| e.path()) {
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if name.starts_with("tmp-") && path.join("program.c").exists() {
+        if name.starts_with("tmp-") && (marker != "program.c" || path.join(marker).exists()) {
             if age(&path) > HOUR {
                 let _ = std::fs::remove_dir_all(&path);
             }
-        } else if name.len() == 16 && name.bytes().all(|c| c.is_ascii_hexdigit()) {
-            entries.push((modified(&path.join("program.c")), path));
+        } else if [16, 64].contains(&name.len()) && name.bytes().all(|c| c.is_ascii_hexdigit()) {
+            entries.push((modified(&path.join(marker)), path));
         }
     }
-    if entries.len() > KEEP {
+    if entries.len() > keep {
         entries.sort();
-        for (_, path) in &entries[..entries.len() - KEEP] {
+        let now = SystemTime::now();
+        for (_, path) in entries[..entries.len() - keep].iter().filter(|(time, _)| now.duration_since(*time).unwrap_or_default() >= rest) {
             let _ = std::fs::remove_dir_all(path);
         }
     }
 }
 
-/// Replaces this process with the program; returns only when that failed.
+/// Replaces this process with the program; returns only when that failed. Tests whose results are kept hear
+/// what they are linked with: see `runtime/test_cache.c`.
 #[cfg(unix)]
-pub fn exec(exe: &Path, args: &[OsString]) -> std::io::Error {
+pub fn exec(program: &Program, args: &[OsString], keeps_results: bool) -> std::io::Error {
     use std::os::unix::process::CommandExt;
-    let mut cmd = Command::new(exe);
+    let mut cmd = Command::new(&program.exe);
     if let Some((name, rest)) = args.split_first() {
         cmd.arg0(name).args(rest);
+    }
+    if let Some(with) = program.record.as_ref().filter(|_| keeps_results).and_then(|r| inputs::digest(r)) {
+        cmd.env("KRAIT_TEST_LINKED", with);
     }
     cmd.exec()
 }

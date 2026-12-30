@@ -106,6 +106,40 @@ which comes before those in `styles`. Commit both.
 `icons` is a folder with SVG files: `icon("logo")` is `src/icons/logo.svg`. A file comes before an [icon of the compiler](STDLIB.md#icons-and-images) with
 the same name. The folder is for the modules of this package only, and only icons that a program uses are read, get into it and are in `krait.lock`.
 
+## C in a package
+
+A package can bring its own C, C++ or Objective-C, and the libraries that it needs:
+
+```toml
+[link]
+flags = ["-Iinterop/include"]
+
+[link.macos]
+frameworks = ["AVFoundation"]
+sources = ["interop/player.m"]
+
+[link.linux]
+libs = ["pulse"]
+sources = ["interop/player.c"]
+```
+
+Put the files into `interop/` or `src/`, which `krait publish` packs. Whoever loads the package needs nothing more than a C compiler: the
+sources are compiled into the program and kept in the cache. [FFI.md](FFI.md#linking-libraries) says what each key means.
+
+Nobody can see from outside what such a file does, and it can run before `main`. So it has the effect `extern`, in `krait audit` and
+for `--allow-effects`, whether a function of it is called or not. A package that depends on it and has an
+[allowance](#package-effects) has to grant `extern`. `krait install` shows what is linked:
+
+```
+installed player 1.0.0
+  gives the C compiler -Iinterop/include
+  compiles interop/player.m, links AVFoundation on macOS (effect `extern`)
+  compiles interop/player.c, links pulse on Linux (effect `extern`)
+```
+
+`krait publish` compiles the sources for the system that it runs on, and refuses the package if they have errors, or need a header
+or a library of the folder that others would not get.
+
 ## Workspaces and project compilers
 
 A workspace names its member directories in `krait.toml`. Each member has its own
@@ -150,7 +184,8 @@ A dependency can declare `requires = ["files"]` under `[capabilities]`. Every
 package with an explicit allowance that depends on it, directly or transitively,
 must grant that service. The requirement applies even to a version with an unused
 code path. A package whose consumer supplies a `std::services` provider can exercise
-its logic against a memory store without declaring native file access.
+its logic against a memory store without declaring native file access. A package with
+[`sources`](#c-in-a-package) requires `extern` without saying so.
 
 `krait workspace grants --json` lists the allowance and requirements for each package
 resolved by each member. A null allowance means the package declared no ceiling.
@@ -299,6 +334,7 @@ krait publish
 - It holds `krait.toml`, `README*`, `LICENSE*`, `src/`, `examples/`, `tests/` and `interop/`.
   Hidden files, symbolic links, `node_modules`, `target`, `__pycache__` and what git ignores stay
   out. Read the list that `krait publish` prints.
+- What `[link]` names has to be in it, and its sources for this system have to compile.
 - It cannot depend on a folder, which nobody else has.
 - A version never changes. Publish a new one.
 
@@ -351,6 +387,8 @@ you work on that package.
   Cargo. `krait install --offline NAME` leaves that out, so you can read the list first.
 - When you run your program, the code of its packages runs with it: `krait audit` lists what
   they do.
+- When you build it, the C compiler gets the `flags` of its packages, and some flags can make it load a file of
+  the package. `krait install` shows them, `krait check` and `krait audit` start no compiler.
 - Paths out of the package, symbolic links, names that differ only by case and packages of more
   than 20 MB are refused.
 - The lock notices a change. It does not tell you whether the first version you got was good,

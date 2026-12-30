@@ -96,7 +96,8 @@ interval|linear]` reports, `--json` diagnostics with stable codes.
   `krait bind` (declare the functions of a C header, such as `sqlite3.h`),
   `krait check --watch`, `krait new`.
 - **C interop**: `extern fn`, `extern struct`, `CStr`, `Ptr`, callbacks,
-  `[link] libs` / `--link`, `--target`/`--static`; sqlite3 bound and run.
+  `[link]` in `krait.toml` with libraries, frameworks and source files of C, C++ and Objective-C, `--link`,
+  `--target`/`--static`; sqlite3 bound and run.
   `extern type` is a handle that Krait frees.
 - **Packages of other languages**: `use python::numpy as np;`, `use npm::lodash;` and
   `use rust::regex::Regex;` work like modules, in the same process, with callbacks and arrays that are not

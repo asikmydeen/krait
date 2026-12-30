@@ -400,6 +400,238 @@ def native_cache_inputs():
         expect("wrapper opts out of verdicts", (0, False, ""), (status, '"cached":true' in out, err))
 
 
+def linked_programs():
+    """`[link]` counts for every command, and a program that is linked with more than its own C is kept as long as
+    nothing changes that went into it. A C compiler that counts its calls says so."""
+    if os.name != "posix":
+        return
+    from shutil import which
+    cc = which(os.environ.get("CC") or "cc")
+    if not cc:
+        return
+    mac = sys.platform == "darwin"
+    at = Path("linked").resolve()
+    # A space in a path must not matter anywhere.
+    app = at / "an app"
+    for folder in ("src", "interop/early", "interop/late", "vendor"):
+        (app / folder).mkdir(parents=True)
+    log = at / "calls"
+    wrapper = at / "cc"
+
+    def compiler(more=""):
+        wrapper.write_text("#!" + sys.executable + "\nimport os, sys\nargs = sys.argv[1:]\n"
+                           + f"with open({str(log)!r}, 'a') as f: f.write(' '.join(args) + '\\n')\n" + more
+                           + f"os.execv({cc!r}, [{cc!r}, *args])\n")
+        wrapper.chmod(0o755)
+
+    compiler()
+    env = {"CC": str(wrapper), "KRAIT_CACHE": str(at / "cache"), "KRAIT_CC_ID": ""}
+
+    def calls(*args, more=None):
+        """What the command says, and how often the C compiler was called."""
+        log.write_text("")
+        here = os.getcwd()
+        os.chdir(app)
+        try:
+            result = krait(*args, env={**env, **(more or {})})
+        finally:
+            os.chdir(here)
+        return result, len(log.read_text().splitlines())
+
+    def runs(what, want, *args, made=True, more=None):
+        """The program is built, and the next time it is there."""
+        command = args or ("run",)
+        got, first = calls(*command, more=more)
+        expect(what, ((0, want, ""), True), (got, first > 0) if made else (got, first == 0))
+        got, again = calls(*command, more=more)
+        expect(what + ", again", ((0, want, ""), 0), (got, again))
+
+    source = app / "interop" / ("length.m" if mac else "length.c")
+    lines = ["#import <Foundation/Foundation.h>\n" if mac else "#include <string.h>\n",
+             '#include "more.h"\n#include "late.h"\nint in_archive(void);\n',
+             "int length(const char *s) { int n = ", "(int)[NSString stringWithUTF8String:s].length" if mac else "(int)strlen(s)",
+             "; return n + MORE + LATE + EXTRA + in_archive(); }\n"]
+    # All have to be there, also those for the other system.
+    for name in ("length.m", "length.c"):
+        (app / "interop" / name).write_text("".join(lines) if name == source.name else "#error not this one\n")
+    (app / "interop/more.h").write_text("#define MORE 10\n")
+    (app / "interop/late/late.h").write_text("#define LATE 0\n")
+    manifest = app / "krait.toml"
+    text = f"""[package]
+name = "app"
+version = "0.1.0"
+
+[link]
+libs = ["sqlite3"]
+flags = ["-DEXTRA=100", "-Lvendor", "-Iinterop/early", "-I", "interop/late", "-Dint64_t=broken"]
+
+[link.macos]
+frameworks = ["Foundation"]
+sources = ["interop/length.m"]
+libs = "counted"
+
+[link.linux]
+sources = ["interop/length.c"]
+libs = "counted"
+"""
+    manifest.write_text(text)
+
+    def archive(value, name="counted"):
+        """Of the same length whatever the value is."""
+        file = app / "vendor/counted.c"
+        file.write_text(f"int in_archive(void) {{ return {value}; }}\n")
+        subprocess.run([cc, "-c", str(file), "-o", str(file.with_suffix(".o"))], check=True)
+        subprocess.run(["ar", "rcs", str(app / f"vendor/lib{name}.a"), str(file.with_suffix(".o"))], check=True)
+
+    archive(1000)
+    program = ("extern fn length(s: CStr) -> i32;\nextern fn sqlite3_libversion_number() -> i32;\n"
+               'fn main() { println(length(cstr_from("four")), sqlite3_libversion_number() > 3000000); }\n'
+               "fn twice(x: i64) -> i64 { x + length(cstr_from(\"ab\")) as i64 }\n"
+               'fn test_sum() -> bool { 1 + 1 == 2 }\nfn test_length() -> bool { length(cstr_from("a")) > 0 }\n')
+    (app / "src/main.kr").write_text(program)
+
+    # The C of the program would not compile with the last flag, which is for the sources alone.
+    runs("a library and a source file", "1114 true\n")
+    source.write_text(source.read_text().replace("+ MORE", "- MORE"))
+    runs("another source file", "1094 true\n")
+    (app / "interop/more.h").write_text("#define MORE 20\n")
+    runs("a header that it includes", "1084 true\n")
+    (app / "interop/early/late.h").write_text("#define LATE 5\n")
+    runs("a header in a folder that comes first", "1089 true\n")
+    manifest.write_text(text.replace("EXTRA=100", "EXTRA=200"))
+    runs("another flag", "1189 true\n")
+    archive(2000)
+    runs("another static library", "2189 true\n")
+    (app / "interop/early/late.h").unlink()
+    runs("a header that is gone", "2184 true\n")
+    source.write_text(source.read_text())
+    os.utime(source)
+    runs("a source file that was only touched", "2184 true\n")
+    calls("run")
+    expect("nothing is left of a build", [], [str(p) for p in (at / "cache").rglob("tmp-*")])
+
+    # The flags of the command come last, and files among them count in the same way.
+    extra = at / "extra.c"
+    extra.write_text("int extra(void) { return VALUE; }\n")
+    (at / "value.h").write_text("#define VALUE 1\n")
+    entry = app / "src/extra.kr"
+    entry.write_text("extern fn extra() -> i32;\nfn main() { println(extra()); }\n")
+    build = ("run", "src/extra.kr", "--cc-flags")
+    runs("a source file in --cc-flags", "1\n", *build, f"-include {at / 'value.h'} {extra}")
+    (at / "value.h").write_text("#define VALUE 2\n")
+    runs("a header in --cc-flags", "2\n", *build, f"-include {at / 'value.h'} {extra}")
+    extra.write_text("int extra(void) { return VALUE + 1; }\n")
+    runs("the source file in --cc-flags", "3\n", *build, f"-include {at / 'value.h'} {extra}")
+    subprocess.run([cc, "-c", "-DVALUE=7", str(extra), "-o", str(at / "extra.o")], check=True)
+    runs("an object file in --cc-flags", "8\n", *build, str(at / "extra.o"))
+    subprocess.run([cc, "-c", "-DVALUE=8", str(extra), "-o", str(at / "extra.o")], check=True)
+    runs("another object file in --cc-flags", "9\n", *build, str(at / "extra.o"))
+    for what, flags in (("flags that say what the compiler makes", f"-DVALUE=1 -xnone {extra}"), ("flags that are in a file", f"@{at / 'flags'} {extra}")):
+        (at / "flags").write_text("-DVALUE=1\n")
+        for _ in range(2):
+            got, n = calls(*build, flags)
+            expect(what, ((0, "2\n", ""), True), (got, n > 0))
+
+    for _ in range(2):
+        got, n = calls(*build, f"-DVALUE=5 {extra}", more={"KRAIT_CC_ID": "off"})
+        expect("a compiler that nobody can tell from another", ((0, "6\n", ""), True), (got, n > 0))
+
+    # Without a list from the linker the program is linked every time, as a library could be another one.
+    for what, more in (("a linker that names no files", "args = [a for a in args if a != '-Wl,-t']\n"),
+                       ("a linker without -t", "if '-Wl,-t' in args: sys.exit('ld: error: unknown option: -t')\n")):
+        compiler(more)
+        for _ in range(2):
+            got, n = calls("run")
+            expect(what, ((0, "2184 true\n", ""), True), (got, n > 0))
+    compiler()
+
+    # The other commands read the same table.
+    tested = "test test_sum ... ok\ntest test_length ... ok\n2 test(s), 0 failed\n"
+    runs("krait test", tested, "test")
+    # An explicit compiler always executes the tests, so this one is on the PATH.
+    first = {"CC": "", "PATH": f"{at}{os.pathsep}{os.environ['PATH']}", **dict.fromkeys(
+        ("CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD"), "")}
+    kept = tested.replace("test_sum ... ok", "test_sum ... ok (cached)")
+    for what, want in (("the first time", tested), ("the second time", kept), ("and the third", kept)):
+        expect(f"krait test --reuse, {what}", (0, want, ""), calls("test", "--reuse", more=first)[0])
+    archive(3000)
+    for what, want in (("with another library", tested), ("and again", kept)):
+        expect(f"krait test --reuse, {what}", (0, want, ""), calls("test", "--reuse", more=first)[0])
+    expect("krait build", (0, "built app\n", ""), calls("build", "src/main.kr", "-o", "app", "--emit-c", "kept.c")[0])
+    expect("what it built", "3184 true\n", subprocess.run([app / "app"], capture_output=True, text=True).stdout)
+    expect("krait build, faster", 0, calls("build", "src/main.kr", "-o", "app", "--lto", "--native", "--opt-level", "3")[0][0])
+    expect("what it built then", "3184 true\n", subprocess.run([app / "app"], capture_output=True, text=True).stdout)
+    expect("krait build --lib", 0, calls("build", "src/main.kr", "--lib", "-o", "shared")[0][0])
+    got = subprocess.run([sys.executable, "-B", "-c", "import shared; print(shared.twice(1))"], cwd=app, capture_output=True, text=True)
+    expect("a library with a source file", "3183\n", got.stdout)
+    expect("the files of the project", sorted(["krait.toml", "app", "kept.c", "interop", "src", "vendor", "shared.h", "shared.py", "libshared.so" if not mac else "shared.dylib"]),
+           sorted(p.name for p in app.iterdir()))
+
+    # What a source file does is not known, also if nobody calls it.
+    (app / "src/quiet.kr").write_text("fn main() { println(1); }\n")
+    status, out, _ = calls("audit", "src/quiet.kr", "--json")[0]
+    effects = [json.loads(line) for line in out.splitlines()]
+    want = {"event": "effect", "file": str(manifest), "line": 11 if mac else 15, "col": 1, "fn": "app", "effect": "extern", "through": f"interop/{source.name}"}
+    expect("the effect of a source file", (0, True, ["extern", "print"]), (status, want in effects, effects[-1]["effects"]))
+    status, out, _ = calls("check", "src/quiet.kr", "--json", "--allow-effects", "print")[0]
+    expect("a policy against it", (1, "E_EFFECT"), (status, json.loads(out.splitlines()[0])["code"]))
+    manifest.write_text(manifest.read_text() + '[capabilities]\nallow = ["print"]\n')
+    status, out, _ = calls("check", "src/quiet.kr", "--json")[0]
+    expect("a package that may not do it", (1, "E_EFFECT"), (status, json.loads(out.splitlines()[0])["code"]))
+    manifest.write_text(text)
+
+    # Mistakes are said where they are, by `check` as well.
+    for what, old, new, line, code, message in (
+        ("a wrong key", "\nsources", "\nsource", 11, "E_SYNTAX", "unknown key `source` in `[link.macos]`; did you mean `sources`?"),
+        ("a wrong system", "[link.linux]", "[link.windows]", 14, "E_SYNTAX", "unknown key `windows` in `[link]`; there are libs, frameworks, sources, flags, macos, linux"),
+        ("a source file that is not there", "interop/length.c", "interop/len.c", 15, "E_LOAD", "cannot find `interop/len.c`, which `sources` in `[link]` names"),
+    ):
+        manifest.write_text(text.replace(old, new))
+        for command in ("check", "run"):
+            status, out, _ = calls(command, "src/main.kr", "--json")[0]
+            got = json.loads(out.splitlines()[0])
+            expect(f"{what}, krait {command}", (1, line, code, message), (status, got["line"], got["code"], got["message"]))
+    manifest.write_text(text)
+    good = source.read_text()
+    source.write_text("int length(const char *s) { return }\n")
+    status, out, err = calls("run")[0]
+    # The interpreter could run this one, but the project is broken.
+    expect("a source file with an error", (1, "", True), (status, out, f"interop/{source.name}:1:" in err and "interpreter" not in err))
+    expect("the same with krait build", 1, calls("build", "src/main.kr")[0][0])
+    source.write_text(good.replace("int length", "#warning seen\nint length"))
+    expect("a warning that nobody asked for", (0, "3084 true\n", ""), calls("run")[0])
+    manifest.write_text(text.replace('"-Lvendor"', '"-Lvendor", "-Wall"'))
+    source.write_text(good.replace("int length", "#warning  seen\nint length"))
+    status, out, err = calls("run")[0]
+    expect("a warning that the package asked for", (0, "3084 true\n", True), (status, out, "seen" in err))
+    source.write_text(good)
+
+    # C++ needs its library, and a Mac has several frameworks.
+    (app / "interop/words.cpp").write_text('#include <string>\nextern "C" int words(void) { std::string s = "ab"; s += std::to_string(1234); return (int)s.size(); }\n')
+    names = ["interop/words.cpp"]
+    calling = "words()"
+    if mac:
+        (app / "interop/list.mm").write_text('#import <Foundation/Foundation.h>\n#include <vector>\nextern "C" int list(void) { std::vector<int> v(7); return (int)(v.size() + @"ab".length); }\n')
+        names.append("interop/list.mm")
+        calling += " + list()"
+    (app / "krait.toml").write_text(f'[package]\nname = "app"\n[link]\nsources = {json.dumps(names)}\n[link.macos]\nframeworks = ["Foundation"]\n')
+    (app / "src/words.kr").write_text("extern fn words() -> i32;\nextern fn list() -> i32;\nfn main() { println(" + calling + "); }\n")
+    runs("C++", "15\n" if mac else "6\n", "run", "src/words.kr")
+    if mac:
+        (app / "interop/play.m").write_text("#import <AVFoundation/AVFoundation.h>\nint loops(void) { CMTime t = CMTimeMake(3, 1); return (int)([[AVAudioPlayer alloc] init].numberOfLoops * 0 + t.value); }\n")
+        (app / "src/play.kr").write_text("extern fn loops() -> i32;\nfn main() { println(loops()); }\n")
+        table = '[package]\nname = "app"\n[link.macos]\nsources = "interop/play.m"\nflags = "-fobjc-arc"\n'
+        (app / "krait.toml").write_text(table)
+        for command in (["run", "src/play.kr"], ["build", "src/play.kr", "-o", "app"]):
+            status, out, err = calls(*command)[0]
+            said = err.splitlines()
+            line = next((l for l in said if l.startswith("the program is not linked with")), "")
+            expect(f"frameworks that are missing, krait {command[0]}", (1, "", ["`AVFoundation`, which has `AVAudioPlayer`", "`CoreMedia`, which has `CMTimeMake`"], True),
+                   (status, out, sorted(re.findall(r"`\w+`, which has `\w+`", line)), line.endswith("to `frameworks` under `[link.macos]` in krait.toml")))
+        (app / "krait.toml").write_text(table + 'frameworks = ["AVFoundation", "CoreMedia"]\n')
+        runs("frameworks", "3\n", "run", "src/play.kr")
+
+
 def test_reuse():
     src = Path("reuse.kr")
     original = ('const result: i64 = 7;\n'
@@ -793,6 +1025,7 @@ def main():
     on_any_number_of_threads()
     selective_check()
     native_cache_inputs()
+    linked_programs()
     test_reuse()
     dependency_path()
     package()

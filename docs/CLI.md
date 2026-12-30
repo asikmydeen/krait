@@ -159,7 +159,8 @@ These are about packages, and [PACKAGES.md](PACKAGES.md) explains them. They wor
 folder of a project. When something fails they exit with 1, and `krait.toml`, `packages.lock` and
 the files under `interop/` are as they were.
 
-- `krait install` installs what `packages.lock` has, or chooses versions and writes it.
+- `krait install` installs what `packages.lock` has, or chooses versions and writes it. Below a package that is new or
+  another version stands what it is linked with, if it has a `[link]`.
   `krait install router`, `router@">=1.2, <2"`, `../folder`, `https://host/x.git` and
   `https://host/x.git#tag` add a package to `[dependencies]` first. What the packages need of
   npm, PyPI and crates.io is added to the files under `interop/`
@@ -188,9 +189,9 @@ Flags:
   for a very short program that runs once; much slower for real work.
 - `--no-check` - skip run-time contract checks (`requires`/`ensures`). Bounds
   and overflow stay checked, unlike in `krait build --no-check`.
-- `--link`, `--cc-flags` - as for `krait build`. A program with linked
-  libraries (also from `krait.toml`) is compiled on every run, because a
-  library can change without the program changing.
+- `--link`, `--cc-flags` - as for `krait build`. A program with libraries, source files or
+  flags (also from `[link]` in `krait.toml`) is reused as well, until one of the files changes
+  that the compiler and the linker read for it.
 - `--stats` - print `stats: <calls> calls, <checks> contract checks, <ms> ms`
   on stderr. Only the interpreter counts, so this implies `--interp`.
 - `--json` - report run-time errors as a JSON object instead of text.
@@ -220,6 +221,13 @@ A wrapper that consults other build inputs can set `KRAIT_CC_ID` to an identity 
 those inputs, or to `off` to rebuild on every run. The cache keeps the 200 most recently used programs, and deleting it is
 always safe.
 
+For a program that is linked with more than its own C, Krait asks the linker which files it reads (`-Wl,-t`) and the compiler
+which headers. It keeps their size and time next to the program, and links again when one of them changes, goes, or
+is now found in a folder that comes earlier. The linkers of macOS and GNU ld, gold and lld answer. With one that does not,
+and with `--cc-flags` that make the compiler do something else (`-x`, `-M`, `-save-temps`, `--coverage`, `@file`), the program is built
+on every run. An SDK of Apple counts as one file, its `SDKSettings.json`. Not noticed is a header that `__has_include` looked for in
+vain and that is there now.
+
 ### `krait build [<file.kr>] [-o <output>] [--emit-c <path>] [--opt-level <0|1|2|3|s>] [--native] [--lto] [--cc-flags "<flags>"] [--no-check] [--memoize] [--parallel] [--gpu <fn,fn>] [--link <lib>] [--target <triple>] [--static] [--json]`
 
 Generates C11, compiles it with the C compiler and links a native executable.
@@ -232,15 +240,15 @@ in `krait.toml`, or that of the file if one is given.
 | `--emit-c <path>` | keep the generated C at this path; with `--gpu` on macOS, `x.c` comes with `x.metal.m`. Without the flag nothing but the output is left, and no other file next to it is touched |
 | `--opt-level <0..3|s>` | passed as `-O<level>` to the C compiler (default `2`) |
 | `--native` | add `-march=native` |
-| `--lto` | add `-flto` |
-| `--cc-flags "<flags>"` | extra flags, split on whitespace. They come after those of Krait, so they win over them |
+| `--lto` | add `-flto` for the C of the program, not for `[link] sources` |
+| `--cc-flags "<flags>"` | extra flags, split on whitespace. They come after those of Krait and of `[link]`, so they win over them. They are for the C of the program, the sources of packages and the linker |
 | `--no-check` | remove contract and overflow checks and the bounds checks of arrays, and add `-fwrapv` (overflow wraps). An index outside an array becomes undefined behaviour. Division by zero and the bounds of `Vec` and `Buffer` are still checked |
 | `--memoize` | cache pure, self-recursive, integer-parameter functions (purity is provable because Krait has no global mutable state) |
 | `--parallel` | run provably independent `while` loops and recursive calls on several threads (count from `KRAIT_THREADS`, default online CPUs, max 64; loops under 64 iterations run serially) |
 | `--gpu <fn,fn>` | run these functions, recursion included, on the Apple GPU when they have enough to do; see [GPU.md](GPU.md) |
 | `--lib` | build a shared library with a C header and a Python module instead of a program; see [INTEROP.md](INTEROP.md) |
 | `--strict-exports` | with `--lib`: fail when a function of the file cannot be exported |
-| `--link <lib>` | add `-l<lib>` (repeatable); `[link] libs` in `krait.toml` adds more |
+| `--link <lib>` | add `-l<lib>` (repeatable); `[link]` in `krait.toml` adds more, also frameworks and source files: see [FFI.md](FFI.md#linking-libraries) |
 | `--target <triple>` | select the target: `aarch64-apple-darwin` / `arm64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` |
 | `--static` | add `-static` (Linux targets) |
 | `--json` | report codegen errors as JSON |
@@ -527,11 +535,12 @@ functions. It checks source and contracts on every invocation. A hit prints
 `ok (cached)` or adds `"cached":true` to the test's JSON result. The key includes
 the compiler binary, project entry path, backend, function bodies and contracts,
 transitive callees and scalar constants. Moving source spans can cost a hit.
-Native keys include the same toolchain fingerprint as the executable cache.
+Native keys include the same toolchain fingerprint as the executable cache, and
+for a program with `[link]` or `--link` the files that it was linked with.
 
 Tests using recursion, external state, printing, foreign calls or unrecognized
-operations execute each time. Native runs with foreign code, linked libraries,
-custom C flags or compiler overrides also execute each time. A failure always
+operations execute each time. Native runs with code of other languages,
+`--cc-flags` or compiler overrides also execute each time. A failure always
 runs again. An ordinary `krait test` executes every selected test. Removing
 `test-verdicts-v1` under `KRAIT_CACHE` clears the saved results.
 

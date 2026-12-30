@@ -87,14 +87,47 @@ some systems pass those in another way, Apple Silicon among them, and nothing wo
 
 ## Linking libraries
 
-Three equivalent ways to add `-l<lib>`:
+`krait.toml` says once what a program is linked with, for all commands:
 
-1. `krait build file.kr --link sqlite3 --link m` (repeatable),
-2. `[link] libs = "sqlite3 m"` in the nearest `krait.toml`,
-3. `[link] libs` in the `krait.toml` of a package that the program loads.
+```toml
+[link]
+libs = ["sqlite3"]                                  # -lsqlite3
 
-Extra compiler flags go through `--cc-flags "-L/opt/lib -I/opt/include"`. The
-`CC` environment variable names another C compiler; it takes no flags.
+[link.macos]
+frameworks = ["AVFoundation", "AudioToolbox"]
+sources = ["interop/playback.m"]
+flags = ["-fobjc-arc"]
+
+[link.linux]
+libs = ["pulse"]
+sources = ["interop/playback.c"]
+```
+
+| Key | What it is |
+|---|---|
+| `libs` | libraries, each as `-l<lib>`. `"sqlite3 m"` is a list too |
+| `frameworks` | frameworks of macOS. On Linux those in `[link]` do nothing |
+| `sources` | files of C (`.c`), C++ (`.cpp`, `.cc`), Objective-C (`.m`) and Objective-C++ (`.mm`) |
+| `flags` | flags for these sources and for the linker. Each word is one string: `["-I", "include"]` or `["-Iinclude"]` |
+
+What stands in `[link]` counts on every system, and `[link.macos]` and `[link.linux]` come on top. With `--target` it is
+the system of the target. Any other key is an error, and so is a source file that is not there, also one for the other system.
+WebAssembly and pages get nothing of `[link]`.
+
+- **Sources** are compiled alone and kept in the cache. One is compiled again when it changes, or a header that it
+  includes, its flags or the compiler. Its functions need C linkage: in C++ write `extern "C"`. The library of C++
+  is linked when it is needed.
+- **Flags** are not for the C that Krait makes, because one such as `-ffast-math` would change what the program computes.
+  For that there is `--cc-flags`. Paths start in the folder of the `krait.toml`. Flags that say what is compiled and where it
+  goes (`-c`, `-o`, `-x`, `-M`, `@file`) are refused.
+- **Warnings** of a source are off, unless `flags` has one that begins with `-W`, such as `-Wall`. They come when the file is compiled,
+  not in later runs.
+- **A framework that nobody names**: when the link fails because a source imports it, the message says which one is missing.
+- **Packages** bring their own `[link]`. It counts when the program loads the package ([PACKAGES.md](PACKAGES.md#c-in-a-package)).
+
+For one command there are `--link sqlite3 --link m`, and `--cc-flags "-L/opt/lib -I/opt/include"`, which come after the flags of
+packages. `--cc-flags` is for everything: the C of the program, the sources and the linker. It can name files as well, such as
+`--cc-flags "shop.c"`. The `CC` environment variable names another C compiler; it takes no flags.
 
 ## Opaque handles: `Ptr`
 

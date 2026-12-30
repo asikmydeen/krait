@@ -195,6 +195,21 @@ SPEC, CLI and PACKAGES say it.
 
 Afterglow leaves out the long `--cc-flags`.
 
+**Built.** All six steps, on macOS and Linux: `src/link.rs` (the table, flags, the list of the linker), `src/objects.rs` (sources and the window, one
+object each), `src/inputs.rs` (files that something was made from). A second `krait run` of a program with `sqlite3` and an Objective-C file calls
+the C compiler 0 times; a changed source file, header, flag or static library is noticed (`tests/cli_test.py`, `tests/link_fuzz.py`). Such a start
+took 27 ms instead of 1,055 ms on the busy M5 Pro (median of 11, measured in turn), and 4 ms instead of 301 ms in the Linux VM.
+A copy of Afterglow builds and passes its tests with `[link]` alone. What differs from the plan:
+
+- Beyond the plan: the C of a linked program has an object of its own, so a change in a `.m` compiles and links only that. A library that would be found earlier than
+  the one that was linked counts as a change, and so does such a header. `krait test --reuse` keeps results of linked programs, but still not with
+  `--cc-flags`. `krait publish` compiles the sources once. `krait.lock` has frameworks, flags and sources. Several first runs wait for one build.
+- An SDK of Apple counts as one file, because a look at its 1,300 headers took 50 ms. The plan asks for each included file.
+- `flags` are for the sources and the linker, not for the C that Krait makes: `-ffast-math` would change what the program computes.
+- Sources can also be `.cc`. They have to be there for both systems, so that a mistake shows on either.
+- Afterglow does need `AudioToolbox` in its list with this SDK, and the message of step 5 says so.
+- Headers that Krait offers to C sources go into the table `HEADERS` in `src/objects.rs`. It is empty until P5.
+
 ### P3. The core library for every type
 
 `==` works on structs in generic code, also with a `String` in them, so most of this is Krait in `std/vec.kr`.

@@ -1,6 +1,8 @@
 //! `krait.toml` - a package manifest. `toml.rs` reads the file, this says what is in it.
-//! Unknown keys are accepted, so that a manifest written for a newer Krait still loads.
+//! Unknown keys are accepted, so that a manifest written for a newer Krait still loads. Only `[link]`
+//! refuses them: `link.rs` says why.
 
+use crate::link::Link;
 use crate::registry::version::{is_requirement, Requirement};
 use crate::toml::{self, Entry, Table, Value};
 use std::fmt;
@@ -24,8 +26,8 @@ pub struct Manifest {
     /// Native services a consumer must grant, also if this version does not call them.
     pub requires: Vec<String>,
     pub deps: Vec<Dependency>,
-    /// C libraries to link (`[link] libs = "sqlite3 m"`).
-    pub links: Vec<String>,
+    /// What programs with this package are linked with.
+    pub link: Link,
     /// `[registry] url`: where the packages of this project are, as it is written.
     pub registry: Option<String>,
     /// The CSS files with the classes of `ui { }`, each with the line that names it. What
@@ -226,17 +228,11 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, Error> {
             Ok(path.to_owned())
         }).collect::<Result<Vec<_>, Error>>()
     }).transpose()?;
-    let mut links: Vec<String> = Vec::new();
-    if let Some(entry) = section("link")?.get("libs") {
-        let lists = match &entry.value {
-            Value::List(all) => all.iter().map(Value::text).collect::<Option<Vec<_>>>(),
-            value => value.text().map(|t| vec![t]),
-        };
-        let Some(lists) = lists else {
-            return Err(Error { line: entry.line, msg: "`libs` takes the names of libraries, as in `libs = \"sqlite3 m\"`".to_string() });
-        };
-        let names = lists.into_iter().flat_map(|l| l.split(|c: char| c == ',' || c.is_whitespace()));
-        links.extend(names.filter(|l| !l.is_empty()).map(str::to_string));
+    let link = doc.root.get("link").map(Link::read).transpose()?.unwrap_or_default();
+    let mut requires = requires;
+    // A source file can do anything, and not only when somebody calls it.
+    if link.sources().next().is_some() && !requires.iter().any(|r| r == "extern") {
+        requires.push("extern".to_string());
     }
     let is_inside = |f: &&str| Path::new(f).is_relative() && !f.is_empty();
     let tailwind = section("ui")?.get("tailwind");
@@ -273,7 +269,7 @@ pub fn parse(src: &str, path: &Path) -> Result<Manifest, Error> {
         effects,
         requires,
         deps: section("dependencies")?.entries.iter().map(dependency).collect::<Result<_, _>>()?,
-        links,
+        link,
         registry: string(section("registry")?, "url")?,
         app: doc.root.get("app").map(|e| crate::bundle::app(section("app")?, e.line)).transpose()?,
     })
@@ -399,7 +395,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!((m.name.as_deref(), m.version.as_deref(), m.description.as_deref()), (Some("a"), None, Some("what \"it\" does")));
-        assert_eq!((m.links.join(" "), m.registry.as_deref(), m.entry_path()), ("m z q".to_string(), Some("../r"), PathBuf::from("p/src/main.kr")));
+        assert_eq!((m.link.told().join(" "), m.registry.as_deref(), m.entry_path()), ("links m, z, q".to_string(), Some("../r"), PathBuf::from("p/src/main.kr")));
+        assert_eq!(m.requires, Vec::<String>::new());
+        let m = parse("[link.linux]\nsources = [\"interop/a.c\"]\n", Path::new("p/krait.toml")).unwrap();
+        assert_eq!(m.requires, ["extern"]);
     }
 
     #[test]
