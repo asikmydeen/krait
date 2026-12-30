@@ -199,6 +199,8 @@ pub enum Rewrite {
     Answer(bool),
     /// What is not in a map of numbers.
     Zero,
+    /// A `let` whose pattern has been looked at: only the value of its `match` is left. See `LET`.
+    Matched,
     /// `&text` where a `str` is wanted, which is `text`.
     Lend,
     /// The value goes to this function, which gives what is wanted.
@@ -309,6 +311,8 @@ struct FnCtx<'a> {
     vacant: HashMap<usize, Type>,
     /// What the last `for` loop goes through, by address.
     looped: usize,
+    /// The `match` of a `let`, whose pattern has to take every value.
+    certain: usize,
 }
 
 /// What frees an `extern type` that keeps a function: `f as Name` puts it in, and
@@ -2640,7 +2644,7 @@ impl<'a> FnCtx<'a> {
                 agreed.unwrap_or_default()
             }
             // `shape` looks at these.
-            Pattern::Range { .. } | Pattern::Name(..) => Vec::new(),
+            Pattern::Range { .. } | Pattern::Name(..) | Pattern::Struct { .. } | Pattern::Tuple(_) => Vec::new(),
         }
     }
 
@@ -3080,6 +3084,13 @@ impl<'a> FnCtx<'a> {
         // returns whether this statement always transfers control (return/break/continue)
         match &s.kind {
             StmtKind::Let { name, ty, mutable, init } => {
+                // `let P { a, .. } = e;`: the names get their parts in what follows.
+                let whole = init;
+                let pattern = crate::ast::let_pattern(name, init).filter(|(_, arm)| arm.body.stmts.is_empty());
+                let init = pattern.map_or(init, |(e, _)| e);
+                if let (None, Some(_), ExprKind::Value(b)) = (pattern, crate::ast::let_pattern(name, init), &init.kind) {
+                    self.certain = b.stmts.first().map_or(0, |s| s as *const Stmt as usize);
+                }
                 if name == foreign::LOOP {
                     self.looped = init as *const Expr as usize;
                 }
@@ -3114,7 +3125,7 @@ impl<'a> FnCtx<'a> {
                 }
                 let source = origin.as_ref().map(|o| o.root.clone());
                 let before = self.errors.len();
-                let final_ty = match ty {
+                let mut final_ty = match ty {
                     Some(declared) => {
                         self.unify(&it, declared, init.span, &format!("`let {}`", name));
                         declared.clone()
@@ -3122,6 +3133,14 @@ impl<'a> FnCtx<'a> {
                     None => pinned(&it),
                 };
                 self.explain(before, init, init);
+                if let Some((_, arm)) = pattern {
+                    if self.takes_apart(arm, init, &final_ty) {
+                        self.rewrites.insert(whole as *const Expr as usize, Rewrite::Matched);
+                    } else {
+                        // What is wrong with the pattern has been said.
+                        final_ty = Type::Never;
+                    }
+                }
                 self.locals.lets.insert(s as *const Stmt as usize, final_ty.clone());
                 let borrows = self.has_ref(&final_ty) || self.keeps_borrow(init, &final_ty);
                 let shows = self.shows_text(init);
@@ -3402,15 +3421,12 @@ impl<'a> FnCtx<'a> {
                     st
                 };
                 // Where a `switch` cannot tell the arms apart, all are looked at together.
-                let flat = arms.iter().all(|a| a.pattern.is_flat());
+                let in_let = self.certain == s as *const Stmt as usize;
+                let flat = !in_let && !self.has_parts(&st) && arms.iter().all(|a| a.pattern.is_flat());
                 let enum_name = match &st {
                     _ if !flat => None,
                     _ if open.is_some() => Some(st.to_string()),
                     Type::Named(n) if self.checked.enums.contains_key(n) => Some(n.clone()),
-                    Type::Named(n) => {
-                        self.err(scrutinee.span, format!("cannot match on `{}`: only enums and scalars", n));
-                        None
-                    }
                     Type::Never => None,
                     other if other.is_integer() || *other == Type::Bool || *other == Type::Str || *other == Type::String => None,
                     other => {
@@ -3475,7 +3491,7 @@ impl<'a> FnCtx<'a> {
                 }
                 self.scopes = after.unwrap_or(before);
                 if fits && st != Type::Never {
-                    self.cases(arms, &st, s.span);
+                    self.cases(arms, &st, s.span, in_let);
                 } else if flat && !has_wildcard {
                     match &enum_name {
                         Some(_) => {
@@ -4189,6 +4205,13 @@ fn rewrite_expr(e: &mut Expr, rw: &Changes) {
             Rewrite::Cast(t) => ExprKind::Cast(inner, t.clone()),
             Rewrite::Answer(yes) => ExprKind::Bool(*yes),
             Rewrite::Zero => ExprKind::Int(0),
+            Rewrite::Matched => match inner.kind {
+                ExprKind::Value(mut b) => match b.stmts.pop() {
+                    Some(Stmt { kind: StmtKind::Match { scrutinee, .. }, .. }) => scrutinee.kind,
+                    _ => ExprKind::Bool(false),
+                },
+                kind => kind,
+            },
             Rewrite::Indirect => {
                 let span = inner.span;
                 match inner.kind {
@@ -4909,6 +4932,7 @@ fn typed(f: &FnDecl, whole: &Whole) -> Typed {
         unsure: false,
         vacant: HashMap::new(),
         looped: 0,
+        certain: 0,
     };
     for (pname, pty) in &f.params {
         let mutable = matches!(pty, Type::Ref(_, true));

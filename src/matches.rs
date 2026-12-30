@@ -1,5 +1,5 @@
 //! C for a `match` whose arms are tried one after the other, because a `switch` cannot do what
-//! they ask for: a guard, a range, or a name for the whole value.
+//! they ask for: a guard, a range, a name for the whole value, or a pattern in a pattern.
 //!
 //! Each arm is an `if`, and the one that ran jumps behind the last. A pattern only looks at the
 //! value. So does a guard, which gets what the pattern binds without owning any of it: where it
@@ -17,9 +17,24 @@ struct Bound {
     moves: bool,
 }
 
-/// Whether the arms are what `CGen::stmt_into_inner` does with a `switch` or a row of `if`s.
-pub(super) fn is_switch(arms: &[MatchArm]) -> bool {
-    arms.iter().all(|a| a.guard().is_none() && a.pattern.is_flat())
+/// The place and the type of what a value at `v` of type `t` shows, if that is a reference.
+fn shown(v: &str, t: &Type) -> (String, Type) {
+    if let Type::Ref(t, _) = t { (format!("*({v})"), (**t).clone()) } else { (v.to_string(), t.clone()) }
+}
+
+/// Whether the arms, for a value of type `t`, are what `CGen::stmt_into_inner` does with a `switch`
+/// or a row of `if`s.
+pub(super) fn is_switch(arms: &[MatchArm], t: &Type, checked: &Checked) -> bool {
+    let of = if let Type::Ref(t, _) = t { t } else { t };
+    let whole = match of {
+        Type::Unit | Type::Tuple(_) => true,
+        Type::Named(n) => checked.structs.contains_key(n),
+        _ => false,
+    };
+    // A `default` has the last word wherever it stands, and there can only be one.
+    let last = arms.len().saturating_sub(1);
+    let in_order = |i: usize, p: &Pattern| !p.takes_all() || i == last && matches!(p, Pattern::Wildcard);
+    !whole && arms.iter().enumerate().all(|(i, a)| a.guard().is_none() && a.pattern.is_flat() && in_order(i, &a.pattern))
 }
 
 impl<'a> CGen<'a> {
@@ -34,6 +49,7 @@ impl<'a> CGen<'a> {
 
     /// What has to hold for the value at `v`, of type `t`, to have the shape of `p`.
     fn fits(&mut self, p: &Pattern, v: &str, t: &Type, all: &mut Vec<String>) -> Result<(), String> {
+        let (v, t) = (&shown(v, t).0, &shown(v, t).1);
         match p {
             Pattern::Wildcard | Pattern::Name(_, None) => {}
             Pattern::Name(_, Some(p)) => self.fits(p, v, t, all)?,
@@ -46,7 +62,17 @@ impl<'a> CGen<'a> {
                 all.extend(low.filter(|n| *n > least).map(|n| format!("({ct})({v}) >= ({ct})({})", c_int(n))));
                 all.extend(high.filter(|n| *n < most).map(|n| format!("({ct})({v}) <= ({ct})({})", c_int(n))));
             }
-            Pattern::Variant { variant, .. } => all.push(format!("({v}).tag == krait_tag_{}_{}", mangle(&t.to_string()), mangle(variant))),
+            Pattern::Variant { variant, .. } => {
+                all.push(format!("({v}).tag == krait_tag_{}_{}", mangle(&t.to_string()), mangle(variant)));
+                for (p, at, t) in self.inside(p, v, t) {
+                    self.fits(p, &at, &t, all)?;
+                }
+            }
+            Pattern::Struct { .. } | Pattern::Tuple(_) => {
+                for (p, at, t) in self.inside(p, v, t) {
+                    self.fits(p, &at, &t, all)?;
+                }
+            }
             Pattern::Or(alts) => {
                 let mut any = Vec::new();
                 for alt in alts {
@@ -63,6 +89,25 @@ impl<'a> CGen<'a> {
         Ok(())
     }
 
+    /// The patterns in `p` for a value of type `t` at `v`, each with the place and the type of its part.
+    fn inside<'p>(&mut self, p: &'p Pattern, v: &str, t: &Type) -> Vec<(&'p Pattern, String, Type)> {
+        let (v, t) = shown(v, t);
+        match (p, &t) {
+            (Pattern::Variant { variant, parts, .. }, Type::Named(of)) => {
+                let payload = self.enums.get(of).and_then(|vs| vs.iter().find(|(n, _)| n == variant)).map(|(_, p)| p.clone()).unwrap_or_default();
+                parts.iter().zip(payload).enumerate().map(|(j, (p, t))| (p, self.payload_at(&format!("({v})"), of, variant, j, &t), t)).collect()
+            }
+            (Pattern::Struct { fields, .. }, Type::Named(of)) => {
+                let raw = if self.extern_structs.contains(of) { "" } else { "v_" };
+                let known = self.checked.structs.get(of);
+                let ty = |f: &str| known.and_then(|fs| fs.iter().find(|(g, _)| g == f)).map_or(Type::Never, |(_, t)| t.clone());
+                fields.iter().map(|(f, p)| (p, format!("({v}).{raw}{f}"), ty(f))).collect()
+            }
+            (Pattern::Tuple(parts), Type::Tuple(ts)) => parts.iter().zip(ts).enumerate().map(|(i, (p, t))| (p, format!("({v}).f{i}"), t.clone())).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The variables that `p` binds of a value of type `t`, which is at `v`, and `moves` if
     /// that can be taken from there.
     fn bound(&mut self, p: &Pattern, v: &str, t: &Type, moves: bool, out: &mut Vec<Bound>) {
@@ -75,12 +120,11 @@ impl<'a> CGen<'a> {
                     self.bound(p, v, t, moves, out);
                 }
             }
-            Pattern::Variant { variant, parts, .. } => {
-                let of = t.to_string();
-                let payload = self.enums.get(&of).and_then(|vs| vs.iter().find(|(n, _)| n == variant)).map(|(_, p)| p.clone()).unwrap_or_default();
-                for (j, (p, ty)) in parts.iter().zip(payload).enumerate() {
-                    let part = self.payload_at(v, &of, variant, j, &ty);
-                    self.bound(p, &part, &ty, moves && !self.is_boxed(&of, variant, j), out);
+            Pattern::Variant { .. } | Pattern::Struct { .. } | Pattern::Tuple(_) => {
+                for (j, (inside, part, ty)) in self.inside(p, v, t).into_iter().enumerate() {
+                    // What is behind a reference or a counted pointer stays there.
+                    let boxed = matches!((p, t), (Pattern::Variant { variant, .. }, Type::Named(of)) if self.is_boxed(of, variant, j));
+                    self.bound(inside, &part, &ty, moves && !boxed && !matches!(t, Type::Ref(..)), out);
                 }
             }
             // `Pattern::ways` leaves only alternatives without names.

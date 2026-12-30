@@ -1,0 +1,95 @@
+// `let` with a pattern that takes a struct or a tuple apart.
+mod std;
+use std::vec::Vec;
+use std::result::Maybe;
+
+struct Point { x: i64, y: i64 }
+struct Named { name: String, at: Point, tags: Vec<String> }
+struct Pair<A, B> { first: A, second: B }
+enum Only { One(String, i64) }
+
+fn say(what: str) -> i64 {
+    println("make", what);
+    what.len()
+}
+
+fn made(name: str) -> Named {
+    let mut tags = std::vec::empty();
+    tags.push(format("{}!", [str_from(name)]));
+    Named { name: str_from(name), at: Point { x: 3, y: 4 }, tags: tags }
+}
+
+fn norm(p: &Point) -> i64 {
+    let Point { x, y } = p;
+    x * x + y * y
+}
+
+fn title(n: &Named) -> i64 {
+    // Through a reference the parts are only looked at.
+    let Named { name, at: Point { x, .. }, tags } = n;
+    name.len() + tags.len() + x
+}
+
+fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
+    let Pair { first, second } = p;
+    Pair { first: second, second: first }
+}
+
+fn early(m: Maybe<Pair<String, i64>>) -> Maybe<i64> {
+    let Pair { first, second } = m?;
+    Maybe::Yes(first.len() + second)
+}
+
+fn share(n: i64) -> i64 {
+    let (a, Pair { first: b, .. }) = (n * 2, Pair { first: n + 1, second: "rest" });
+    if n > 0 {
+        let Pair { first: a, second: _ } = Pair { first: b, second: a };
+        return a * 100;
+    }
+    a + b
+}
+
+fn main() {
+    let Named { name, at: Point { x, y: up }, .. } = made("ann");
+    println(name, x, up);
+    let Named { tags, name: _, at } = made("bob");
+    println(tags[0], at.x, norm(&at), title(&made("cleo")));
+
+    // The value is made once, in the order it is written.
+    let Point { y, x: ex } = Point { x: say("x"), y: say("yy") };
+    println(ex, y);
+    let mut Point { x: a, y: b } = Point { x: 1, y: 2 };
+    a = a + 10;
+    b += a;
+    println(a, b);
+
+    let ((c, d), e) = ((1, str_from("two")), 3.5);
+    println(c, d, e);
+    let Pair { first, second: (_, last) } = Pair { first: 1 as u8, second: (true, str_from("z")) };
+    println(first, last);
+    let whole @ Point { x: part, .. } = Point { x: 5, y: 6 };
+    println(whole.x, part, whole.y);
+    let both @ Pair { first: one, .. } = Pair { first: str_from("copy"), second: 1 };
+    println(both.first, one);
+    // An enum with one variant takes every value too.
+    let Only::One(text, n) = Only::One(str_from("only"), 7);
+    println(text, n);
+    let Pair { first: Only::One(deep, _), second: sure @ (true | false) } = Pair { first: Only::One(str_from("deep"), 7), second: true };
+    println(deep, sure);
+    let Pair { first: nine, second } = swap(Pair { first: str_from("l"), second: 9 });
+    println(nine, second);
+    match early(Maybe::Yes(Pair { first: str_from("four"), second: 5 })) { Maybe::Yes(n) => println(n), Maybe::No => println("none") }
+    match early(Maybe::No) { Maybe::Yes(n) => println(n), Maybe::No => println("none") }
+    println(share(0), share(3));
+
+    let mut all: Vec<Named> = std::vec::empty();
+    for i in 0..3 {
+        if i == 1 { continue; }
+        all.push(made(if i == 0 { "first" } else { "third" }));
+    }
+    while all.len() > 0 {
+        let Named { name, tags: mut_tags, .. } = all.pop();
+        println(name, mut_tags.len());
+    }
+    let () = println("unit");
+}

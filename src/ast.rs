@@ -406,6 +406,21 @@ pub fn started(e: &Expr) -> Option<&ClosureExpr> {
     }
 }
 
+/// What a `let` with a pattern calls the value, before the names in the pattern get their parts.
+/// `let P { x, .. } = e;` is `let __let_0 = match e { P { x, .. } => {} }; let x = __let_0.x;`: the
+/// checker looks at the pattern and leaves `e` of the `match`. A pattern with a variant in it needs
+/// the `match`, whose arm then gives the names.
+pub const LET: &str = "__let_";
+
+/// The value and the arm of the `match` in such a `let`.
+pub fn let_pattern<'e>(name: &str, init: &'e Expr) -> Option<(&'e Expr, &'e MatchArm)> {
+    let ExprKind::Value(b) = &init.kind else { return None };
+    match b.stmts.as_slice() {
+        [Stmt { kind: StmtKind::Match { scrutinee, arms }, .. }] if name.starts_with(LET) && arms.len() == 1 => Some((scrutinee, &arms[0])),
+        _ => None,
+    }
+}
+
 /// What a `Try` binds the payload to; read exactly once.
 pub const TRY_BINDING: &str = "__try";
 
@@ -659,7 +674,8 @@ impl Pattern {
         match self {
             Pattern::Wildcard | Pattern::Lit(_) | Pattern::Range { .. } => Vec::new(),
             Pattern::Name(_, p) => p.iter().map(|p| &**p).collect(),
-            Pattern::Variant { parts, .. } | Pattern::Or(parts) => parts.iter().collect(),
+            Pattern::Variant { parts, .. } | Pattern::Tuple(parts) | Pattern::Or(parts) => parts.iter().collect(),
+            Pattern::Struct { fields, .. } => fields.iter().map(|(_, p)| p).collect(),
         }
     }
 
@@ -696,7 +712,7 @@ impl Pattern {
     pub fn is_flat(&self) -> bool {
         match self {
             Pattern::Wildcard | Pattern::Lit(_) => true,
-            Pattern::Range { .. } | Pattern::Name(..) => false,
+            Pattern::Range { .. } | Pattern::Name(..) | Pattern::Struct { .. } | Pattern::Tuple(_) => false,
             Pattern::Variant { parts, .. } => parts.iter().all(|p| p.plain_name().is_some()),
             Pattern::Or(alts) => alts.iter().all(Pattern::is_flat),
         }
@@ -707,6 +723,7 @@ impl Pattern {
         match self {
             Pattern::Wildcard => true,
             Pattern::Name(_, p) => p.as_ref().is_none_or(|p| p.takes_all()),
+            Pattern::Struct { .. } | Pattern::Tuple(_) => self.parts().into_iter().all(Pattern::takes_all),
             Pattern::Or(alts) => alts.iter().any(Pattern::takes_all),
             Pattern::Lit(_) | Pattern::Range { .. } | Pattern::Variant { .. } => false,
         }
@@ -749,6 +766,12 @@ impl Pattern {
             Pattern::Variant { enum_name, variant, parts } => {
                 each(parts).into_iter().map(|parts| Pattern::Variant { enum_name: enum_name.clone(), variant: variant.clone(), parts }).collect()
             }
+            Pattern::Tuple(parts) => each(parts).into_iter().map(Pattern::Tuple).collect(),
+            Pattern::Struct { name, fields, rest } => {
+                let (names, parts): (Vec<String>, Vec<Pattern>) = fields.iter().cloned().unzip();
+                let with = |parts: Vec<Pattern>| Pattern::Struct { name: name.clone(), fields: names.iter().cloned().zip(parts).collect(), rest: *rest };
+                each(&parts).into_iter().map(with).collect()
+            }
             Pattern::Wildcard | Pattern::Lit(_) | Pattern::Range { .. } | Pattern::Name(_, None) => vec![self.clone()],
         }
     }
@@ -770,6 +793,15 @@ impl Pattern {
             Pattern::Variant { enum_name, variant, parts } if parts.is_empty() => format!("{}::{}", enum_name, variant),
             Pattern::Variant { enum_name, variant, parts } => {
                 format!("{}::{}({})", enum_name, variant, parts.iter().map(|p| p.text(show)).collect::<Vec<_>>().join(", "))
+            }
+            Pattern::Tuple(parts) if parts.len() == 1 => format!("({},)", parts[0].text(show)),
+            Pattern::Tuple(parts) => format!("({})", parts.iter().map(|p| p.text(show)).collect::<Vec<_>>().join(", ")),
+            Pattern::Struct { name, fields, rest } => {
+                // `x` is short for `x: x`.
+                let field = |(n, p): &(String, Pattern)| if p.plain_name() == Some(n) { n.clone() } else { format!("{}: {}", n, p.text(show)) };
+                let mut all: Vec<String> = fields.iter().map(field).collect();
+                all.extend(rest.then(|| "..".to_string()));
+                if all.is_empty() { format!("{} {{}}", name) } else { format!("{} {{ {} }}", name, all.join(", ")) }
             }
             Pattern::Or(alts) => alts.iter().map(|p| p.text(show)).collect::<Vec<_>>().join(" | "),
         }
@@ -819,6 +851,10 @@ pub enum Pattern {
     Range { low: Option<Expr>, high: Option<Expr>, inclusive: bool },
     /// `n`, a name for the value, or `n @ P` for one that `P` takes.
     Name(String, Option<Box<Pattern>>),
+    /// `P { x, y: 0, .. }`: `rest` is the `..`, for fields that it does not name.
+    Struct { name: String, fields: Vec<(String, Pattern)>, rest: bool },
+    /// `(a, b)`, and `()` for the only value of its type.
+    Tuple(Vec<Pattern>),
     /// `Enum::Variant` or `Enum::Variant(a, b)`.
     Variant { enum_name: String, variant: String, parts: Vec<Pattern> },
     /// `P1 | P2 | ...`

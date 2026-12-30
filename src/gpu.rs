@@ -1374,13 +1374,16 @@ impl<'a> CGen<'a> {
                     self.gput(l, Ins { text: if stop { "break;" } else { "continue;" }.into(), ..Default::default() });
                 }
             }
-            StmtKind::Match { arms, .. } if arms.iter().any(|a| a.guard().is_some()) => return self.gno("a guard in a `match`", s.span),
-            StmtKind::Guard(_) => return self.gno("a guard in a `match`", s.span),
+            // The `match` has looked at it.
+            StmtKind::Guard(_) => {}
             StmtKind::Match { scrutinee, arms } => {
                 let t = self.type_of(scrutinee);
                 let t = if t == Type::IntLit { Type::I64 } else { t };
                 let v = self.gval(l, scrutinee, &t)?;
                 let v = self.gkeep(l, &t, &v, s.span)?;
+                if !super::matches::is_switch(arms, &t, self.checked) {
+                    return self.gturns(l, &v, &t, arms, cut, s.span);
+                }
                 let mut cases = Vec::new();
                 for arm in arms {
                     for p in pattern_alts(&arm.pattern) {
@@ -1402,7 +1405,7 @@ impl<'a> CGen<'a> {
         };
         match p {
             Pattern::Wildcard => self.gblock(l, body),
-            Pattern::Or(_) | Pattern::Range { .. } | Pattern::Name(..) => self.gno("this pattern", span),
+            Pattern::Or(_) | Pattern::Range { .. } | Pattern::Name(..) | Pattern::Struct { .. } | Pattern::Tuple(_) => self.gno("this pattern", span),
             Pattern::Lit(e) => {
                 let Some(text) = literal(e).map(|n| number(n, rep(t))).or(match e.kind {
                     ExprKind::Bool(b) => Some(b.to_string()),
@@ -1412,7 +1415,6 @@ impl<'a> CGen<'a> {
                 };
                 self.gif(l, format!("{v} == {text}"), cut, |s, l| s.gblock(l, body), |s, l| s.gcases(l, v, t, rest, cut, span))
             }
-            Pattern::Variant { .. } if !p.is_flat() => self.gno("this pattern", span),
             Pattern::Variant { variant, parts, .. } => {
                 let bindings: Vec<&'a str> = parts.iter().filter_map(Pattern::plain_name).collect();
                 let Type::Named(en) = t else { return self.gno("this pattern", span) };
@@ -1452,6 +1454,119 @@ impl<'a> CGen<'a> {
                 self.gif(l, format!("{v}.tag == {tag}u"), cut, bind, |s, l| s.gcases(l, v, t, rest, cut, span))
             }
         }
+    }
+
+    /// `match v { arms }` where the arms have guards or other patterns than `gcases` takes: each has
+    /// its turn until one has run.
+    fn gturns(&mut self, l: &mut Low<'a>, v: &str, t: &Type, arms: &'a [MatchArm], cut: bool, span: Span) -> Res<()> {
+        let ran = self.gkeep(l, &Type::Bool, "false", span)?;
+        for arm in arms {
+            for way in arm.pattern.ways() {
+                let run = |s: &mut Self, l: &mut Low<'a>| -> Res<()> {
+                    let body = |s: &mut Self, l: &mut Low<'a>| -> Res<()> {
+                        s.gset(l, &ran, "true");
+                        s.gblock(l, &arm.body)
+                    };
+                    match arm.guard() {
+                        None => body(s, l),
+                        Some(guard) => {
+                            let c = s.gval(l, guard, &Type::Bool)?;
+                            s.gif(l, c, cut, body, |_, _| Ok(()))
+                        }
+                    }
+                };
+                let turn = |s: &mut Self, l: &mut Low<'a>| -> Res<()> {
+                    s.gopen(l);
+                    let r = s.gfits(l, vec![(&way, v.to_string(), t.clone())], cut, span, &run);
+                    s.gclose(l);
+                    r
+                };
+                self.gif(l, format!("!{ran}"), cut, turn, |_, _| Ok(()))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs `then`, with the names that they bind, if all the patterns take their values.
+    #[allow(clippy::type_complexity)]
+    fn gfits(&mut self, l: &mut Low<'a>, mut todo: Vec<(&Pattern, String, Type)>, cut: bool, span: Span, then: &dyn Fn(&mut Self, &mut Low<'a>) -> Res<()>) -> Res<()> {
+        let Some((p, v, t)) = todo.pop() else { return then(self, l) };
+        // A shared reference is a copy here.
+        let t = if let Type::Ref(x, _) = t { *x } else { t };
+        match p {
+            Pattern::Wildcard => self.gfits(l, todo, cut, span, then),
+            Pattern::Name(name, inside) => {
+                let x = self.gname(l, name, &t, span)?;
+                self.gset(l, &x, &v);
+                todo.extend(inside.iter().map(|p| (&**p, v.clone(), t.clone())));
+                self.gfits(l, todo, cut, span, then)
+            }
+            Pattern::Tuple(_) | Pattern::Struct { .. } => {
+                let fields = self.gparts(&t).unwrap_or_default();
+                for (i, (name, t)) in fields.iter().enumerate() {
+                    let part = match p {
+                        Pattern::Struct { fields, .. } => fields.iter().find(|(f, _)| f == name).map(|(_, p)| p),
+                        _ => p.parts().get(i).copied(),
+                    };
+                    todo.extend(part.map(|p| (p, format!("({v}).f{i}"), t.clone())));
+                }
+                self.gfits(l, todo, cut, span, then)
+            }
+            Pattern::Variant { variant, parts, .. } => {
+                let Type::Named(en) = &t else { return self.gno("this pattern", span) };
+                let all = self.enums[en].clone();
+                let tag = all.iter().position(|(n, _)| n == variant).unwrap_or(0);
+                let payload = all[tag].1.clone();
+                let inside = |s: &mut Self, l: &mut Low<'a>| -> Res<()> {
+                    let (mut at, mut todo) = (0, todo.clone());
+                    for (j, (p, pt)) in parts.iter().zip(&payload).enumerate() {
+                        let boxed = s.is_boxed(en, variant, j);
+                        let n = if boxed { 1 } else { s.gwords(pt) };
+                        if !matches!(p, Pattern::Wildcard) {
+                            let words: Vec<String> = if boxed {
+                                (0..s.gwords(pt)).map(|i| format!("c->heap[({v}).w[{at}] + {i}u]")).collect()
+                            } else {
+                                (at..at + n).map(|i| format!("({v}).w[{i}]")).collect()
+                            };
+                            let value = s.gunpack(l, pt, &words, span)?;
+                            todo.push((p, s.gkeep(l, pt, &value, span)?, pt.clone()));
+                        }
+                        at += n;
+                    }
+                    s.gfits(l, todo, cut, span, then)
+                };
+                self.gif(l, format!("({v}).tag == {tag}u"), cut, inside, |_, _| Ok(()))
+            }
+            Pattern::Lit(_) | Pattern::Range { .. } => {
+                let c = self.gnumber(p, &v, &t, span)?;
+                self.gif(l, c, cut, |s, l| s.gfits(l, todo.clone(), cut, span, then), |_, _| Ok(()))
+            }
+            // Without names, so that one test will do.
+            Pattern::Or(alts) => {
+                let one = self.gkeep(l, &Type::Bool, "false", span)?;
+                for p in alts {
+                    self.gfits(l, vec![(p, v.clone(), t.clone())], cut, span, &|s, l| {
+                        s.gset(l, &one, "true");
+                        Ok(())
+                    })?;
+                }
+                self.gif(l, one, cut, |s, l| s.gfits(l, todo.clone(), cut, span, then), |_, _| Ok(()))
+            }
+        }
+    }
+
+    /// Whether the literal or range `p` takes the number or `bool` `v`.
+    fn gnumber(&self, p: &Pattern, v: &str, t: &Type, span: Span) -> Res<String> {
+        if let Pattern::Lit(Expr { kind: ExprKind::Bool(b), .. }) = p {
+            return Ok(format!("{v} == {b}"));
+        }
+        let Some((low, high)) = p.numbers() else { return self.gno("this pattern", span) };
+        let ends = [(low, ">="), (high, "<=")];
+        let tests: Vec<String> = match (low, high) {
+            (Some(a), Some(b)) if a == b => vec![format!("{v} == {}", number(a, rep(t)))],
+            _ => ends.into_iter().filter_map(|(n, op)| n.map(|n| format!("{v} {op} {}", number(n, rep(t))))).collect(),
+        };
+        Ok(tests.join(" && "))
     }
 
     // ---- functions ----

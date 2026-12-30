@@ -277,7 +277,9 @@ pub fn syntax(toks: &[Token], at: usize, msg: &str) -> Option<&'static str> {
         Tok::Ident(w) if w == "type" && wants("`fn`") => "there are no type aliases: write the type itself",
         Tok::Mut => match open() {
             (_, Some(Tok::Let | Tok::Mut)) => "write `let mut (a, b) = ...`",
-            _ => "a parameter cannot be `mut`: write `let mut m = n;` in the body",
+            // `let P { mut x } = p;`
+            _ if toks[..at].iter().rev().take_while(|t| !matches!(t.tok, Tok::Semi | Tok::Eq | Tok::FatArrow)).any(|t| t.tok == Tok::Let) => "write `let mut P { x } = ...`",
+            _ => "a parameter or a name in a pattern cannot be `mut`: write `let mut m = n;` in the body",
         },
         Tok::LParen if *tok(1) == Tok::For => "a loop has one variable: write `for i in 0..len(v) { let x = v[i]; ... }`",
         Tok::DotDot | Tok::DotDotEq => match open() {
@@ -285,7 +287,6 @@ pub fn syntax(toks: &[Token], at: usize, msg: &str) -> Option<&'static str> {
             (Tok::LParen, _) => "a range only follows `in`: to count down, write `while i > 0 { i -= 1; ... }`",
             _ => return None,
         },
-        Tok::LBrace if wants("`=`") => "take the fields one by one: `let x = p.x;`",
         Tok::LBrace if word(1) == "loop" => "a loop gives no value: declare a variable before it, and assign to that",
         Tok::LBrace if *tok(2) == Tok::Mod => "a module is a file of its own: `mod shapes;` loads `shapes.kr`",
         Tok::LBrace if word(1).starts_with(char::is_uppercase) => "a literal gives each field a value: `P { x: x }`",

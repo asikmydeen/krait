@@ -70,7 +70,12 @@ fn fits<'p>(p: &'p Pattern, v: &Value, out: &mut Vec<(&'p str, Value)>) -> bool 
             v.wide().zip(p.numbers()).is_some_and(|(n, (low, high))| low.is_none_or(|low| low <= n) && high.is_none_or(|high| n <= high))
         }
         (Pattern::Variant { variant, parts, .. }, Value::Enum(e)) => e.variant == *variant && parts.iter().zip(&e.payload).all(|(p, v)| fits(p, v, out)),
-        (Pattern::Variant { .. }, _) => false,
+        (Pattern::Struct { fields, .. }, Value::Struct(s)) => {
+            fields.iter().all(|(f, p)| s.fields.iter().find(|(g, _)| **g == **f).is_some_and(|(_, v)| fits(p, v, out)))
+        }
+        (Pattern::Tuple(parts), Value::Tuple(vs)) => parts.iter().zip(vs).all(|(p, v)| fits(p, v, out)),
+        (Pattern::Tuple(parts), Value::Unit) => parts.is_empty(),
+        (Pattern::Variant { .. } | Pattern::Struct { .. } | Pattern::Tuple(_), _) => false,
     }
 }
 
@@ -81,6 +86,12 @@ pub(super) fn take_bound(v: &mut Value, p: &Pattern) {
         (Value::Enum(e), Pattern::Variant { variant, parts, .. }) if e.variant == *variant => {
             Rc::make_mut(e).payload.iter_mut().zip(parts).for_each(|(v, p)| take_bound(v, p));
         }
+        (Value::Struct(s), Pattern::Struct { fields, .. }) => {
+            for (f, v) in Rc::make_mut(s).fields.iter_mut() {
+                fields.iter().filter(|(g, _)| **g == **f).for_each(|(_, p)| take_bound(v, p));
+            }
+        }
+        (Value::Tuple(vs), Pattern::Tuple(parts)) => vs.iter_mut().zip(parts).for_each(|(v, p)| take_bound(v, p)),
         (v, Pattern::Or(alts)) => {
             if let Some(p) = alts.iter().find(|p| fits(p, v, &mut Vec::new())) {
                 take_bound(v, p);

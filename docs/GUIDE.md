@@ -259,6 +259,28 @@ fn main() {
 ```
 
 A pattern can also be a range, `1..=5`, or a name for the value: `n => ...`, `n @ 1..=5 => ...`.
+It can look into structs, tuples and enums as deep as they go:
+
+```krait
+struct Point { x: i64, y: i64 }
+enum Shape { Dot(Point), Line(Point, Point) }
+
+fn about(s: &Shape) -> str {
+    match s {
+        Shape::Dot(Point { x: 0, y: 0 }) => "the origin",
+        Shape::Dot(_) => "a dot",
+        Shape::Line(Point { x: a, .. }, Point { x: b, .. }) if a == b => "upright",
+        Shape::Line(_, _) => "a line",
+    }
+}
+
+fn main() {
+    println(about(&Shape::Line(Point { x: 2, y: 0 }, Point { x: 2, y: 5 })));
+    let Point { x, y } = Point { x: 3, y: 4 };    // a `let` takes them, too
+    println(match (x, y) { (0, _) | (_, 0) => "on an axis", (a, b) if a == b => "diagonal", _ => "off" });
+}
+```
+
 A guard, `Shape::Line(n) if n > 9 => ...`, lets the next arm have its turn where it is false.
 Matching must be exhaustive: every variant without a guard, or a `_` arm. Structs, enums and
 arrays print as `[1, 2, 3]`, `Point { x: 1.000000, y: 2.000000 }` and

@@ -86,6 +86,15 @@ fn shape(program: &Program) -> String {
     out
 }
 
+/// Whether `e` is what a name in the pattern of a `let` stands for: see `LET`.
+fn is_part(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Var(n) => n.starts_with(LET),
+        ExprKind::Field(base, _) => is_part(base),
+        _ => false,
+    }
+}
+
 impl Formatter {
     fn line(&mut self, text: &str) {
         for _ in 0..self.indent {
@@ -837,6 +846,14 @@ impl Formatter {
                 let names = text.split('=').next().unwrap_or("");
                 let names = names.split_whitespace().collect::<Vec<_>>().join(" ");
                 let line = format!("{} = {};", names, self.expr(init, 0));
+                self.line(&line);
+            }
+            // The same for `let P { a, b } = e;`.
+            StmtKind::Let { init, .. } if is_part(init) => {}
+            StmtKind::Let { name, init, .. } if let_pattern(name, init).is_some() => {
+                let Some((value, arm)) = let_pattern(name, init) else { return };
+                let is_mut = self.tokens.get(self.token_at(s.span) + 1).is_some_and(|t| t.tok == Tok::Mut);
+                let line = format!("let {}{} = {};", if is_mut { "mut " } else { "" }, self.pattern(&arm.pattern), self.expr(value, 0));
                 self.line(&line);
             }
             StmtKind::Let { name, ty, mutable, init } => {

@@ -1583,6 +1583,13 @@ impl Analyzer {
     /// takes it.
     fn narrow(&self, st: &mut State, p: &Pattern, scrutinee: Option<&Expr>, value: Interval) {
         match p {
+            Pattern::Tuple(parts) => {
+                let Some(Expr { kind: ExprKind::TupleLit(each), .. }) = scrutinee else { return };
+                for (p, e) in parts.iter().zip(each) {
+                    let value = self.eval(e, st).unwrap_or(TOP);
+                    self.narrow(st, p, Some(e), value);
+                }
+            }
             Pattern::Name(name, inside) => {
                 if st.tracked(name) {
                     let known = scrutinee.map_or(Vec::new(), |e| st.after_assignment(name, e));

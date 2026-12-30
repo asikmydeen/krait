@@ -98,6 +98,8 @@ lend_temporary_moves E_MOVED_VALUE
 lend_temporary_mut E_CHECK
 lend_temporary_type E_TYPE_MISMATCH
 lent_argument_changed E_BORROW
+let_pattern E_CHECK E_DUPLICATE E_IMMUTABLE E_NOT_EXHAUSTIVE E_TYPE_MISMATCH
+let_pattern_moves E_MOVED_VALUE
 libc_types E_CHECK
 literal_branch_range E_LITERAL_RANGE
 literal_compared_range E_LITERAL_RANGE
@@ -114,6 +116,7 @@ map_struct_key E_TYPE_MISMATCH
 match_guard E_CHECK E_DUPLICATE E_NOT_EXHAUSTIVE
 match_guard_block E_SYNTAX
 match_guard_try E_SYNTAX
+match_nested E_CHECK E_DUPLICATE E_LITERAL_RANGE E_MOVED_VALUE E_NOT_EXHAUSTIVE E_TYPE_MISMATCH
 match_range E_CHECK E_DUPLICATE E_LITERAL_RANGE E_NOT_EXHAUSTIVE E_TYPE_MISMATCH
 method_errors E_SYNTAX
 move_error E_MOVED_VALUE
@@ -225,7 +228,6 @@ ui_unnamed_type E_UI
 ui_window E_UI
 unit_as_int E_TYPE_MISMATCH
 unit_order E_CHECK
-unit_pattern E_SYNTAX
 unknown_type E_CHECK
 use_names_empty E_SYNTAX
 use_names_star E_SYNTAX

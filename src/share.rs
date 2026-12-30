@@ -141,6 +141,21 @@ impl<'a> Sharing<'a> {
                 all.extend(self.bindings(p, t)?);
                 Some(all)
             }),
+            Pattern::Tuple(parts) => {
+                let Type::Tuple(ts) = strip(t) else { return parts.is_empty().then(Vec::new) };
+                parts.iter().enumerate().try_fold(Vec::new(), |mut all, (i, p)| {
+                    all.extend(self.bindings(p, ts.get(i)?)?);
+                    Some(all)
+                })
+            }
+            Pattern::Struct { fields, .. } => {
+                let Type::Named(n) = strip(t) else { return None };
+                let known = self.structs.get(n)?;
+                fields.iter().try_fold(Vec::new(), |mut all, (f, p)| {
+                    all.extend(self.bindings(p, &known.iter().find(|(g, _)| g == f)?.1)?);
+                    Some(all)
+                })
+            }
             Pattern::Variant { variant, parts, .. } => {
                 let Type::Named(n) = strip(t) else { return None };
                 let (_, payload) = self.enums.get(n)?.iter().find(|(v, _)| v == variant)?;

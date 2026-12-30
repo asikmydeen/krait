@@ -38,7 +38,7 @@ transfers control to the caller with the returned value (or unit). `if` and
 `while` conditions must be `bool`. `for i in a..b` and `for x in arr` are
 desugared into blocks and `while` loops with the counter advanced before the
 body. `let (a, b) = e;` is desugared into a hidden binding plus one `let` per
-element. `if`, `match` and blocks can be values: the branch that runs ends by
+element, and `let P { x, .. } = e;` in the same way into one per name. `if`, `match` and blocks can be values: the branch that runs ends by
 giving the result, or by leaving the expression through `return`, `break` or
 `continue`, in which case nothing after it in the statement is evaluated.
 `match` evaluates the scrutinee once and tries arms in order; the

@@ -425,6 +425,10 @@ class Case:
             lambda: f"match {self.enum(d)} {{ Kind::Two(y, w) => println(y, w), Kind::Text(y, w) => println(y, w), _ => println(\"other\"), }}": 2,
             lambda: f"match {self.enum(d)} {{ Kind::Two(y, w) if y {r.choice('<>')} w + {e()} => println(y, w), Kind::One(y) | Kind::Two(y, _) | Kind::Two(_, y) if y - {e()} > {e()} => println(y), Kind::Text(y, w) if {self.bool(d)} && y.len() > w => println(y, w), Kind::Text(y, _) if y.contains({self.text(d)}) => println(y), _ if {self.bool(d)} => println(\"other\"), _ => println(\"none\"), }}": 3,
             lambda: f"match {self.string(d)} {{ \"b0\" if {self.bool(d)} => println(\"b\"), k if k > {self.text(d)} => println(k), _ if {self.bool(d)} => println(\"some\"), k => println(k, {e()}), }}": 1,
+            lambda: f"match ({self.enum(d)}, {self.string(d)}) {{ (Kind::Text(y, 0..=9), w) if w > {self.text(d)} => println(y, w), (Kind::Two(y, _) | Kind::Text(_, y), _) if y - {e()} > 0 => println(y), (y @ Kind::Two(1.., _), \"b0\") => println(total(y)), (_, w) => println(w, {e()}), }}": 2,
+            lambda: f"match ({self.struct(d)}) {{ P {{ x: 0..=4, s: y, .. }} if {self.bool(d)} => println(y, {e()}), P {{ s: \"b0\", x: y, .. }} => println(y), P {{ a: y, .. }} => println(y), }}": 2,
+            lambda: f"let P {{ s: y, x: w, .. }} = {self.struct(d)}; println(y, w, {e()});": 1,
+            lambda: f"let (y, P {{ a: w, .. }}) = ({self.string(d)}, {self.struct(d)}); println(w, y);": 1,
             lambda: f"assert({self.bool(d)}, {self.string(d)});": 1,
             lambda: f"println(ends({e()}, {e()}), {any()});": 1,
         })

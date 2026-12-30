@@ -3802,7 +3802,7 @@ impl<'a> CGen<'a> {
                 let st = self.type_of(scrutinee);
                 let scrut = self.borrowed_expr(scrutinee, Some(&st))?;
                 self.match_counter += 1;
-                if !matches::is_switch(arms) {
+                if !matches::is_switch(arms, &st, self.checked) {
                     return self.match_in_turn(&scrut, &if st == Type::IntLit { Type::I64 } else { st }, arms, out);
                 }
                 let tmp = format!("__m_{}", self.match_counter);

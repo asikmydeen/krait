@@ -119,6 +119,7 @@ Program + Checked
 |---|---|
 | Builtin function | `check.rs` (`BUILTINS` with its signature, for several types also `BUILTINS_OF_ANY_TYPE`, and `call`), `sugar.rs` (`reads`), `interp.rs` (`call_or_builtin`, `coerce_str_args`), `codegen_c.rs` (`type_of`, `call`, `prelude`, `is_pure_builtin` or `is_effectful_builtin`), `audit.rs` (`effect_of`); SPEC, STDLIB, AGENT |
 | Kind of expression or statement | Rust finds only the exhaustive matches. These end in `_ =>` and need a look: `always_returns`, `may_leave`, `breaks` (`check.rs`), `collect_writes_expr` (`range.rs`), `written`, `aliased_in` (`proof.rs`), `stmt` (`share.rs`), `acts`, `expr_mentions`, `uses_root_outside_len` (`codegen_c.rs`), `expr` (`Walk` in `interp/tasks.rs`, which needs all that has parts). `Expr::children` gives nothing for `Closure` and `Value` |
+| Kind of pattern | `Pattern` in `ast.rs` with its methods, `parser.rs`, `check/patterns.rs` (`shape`, and `left` for what is missing), `interp/patterns.rs`, `matches.rs`, `gfits` in `gpu.rs`, `shape` and `fits` in `proof.rs`, `narrow` in `range.rs`, `bindings` in `share.rs`, `names` in `logic.rs`; `tests/pattern_model.py`; SPEC |
 | Function of the C library | Its header and types in `libc.rs`, where a `long` and a size have letters of their own for WebAssembly; `tests/libc_check.py` compares them with the headers, on macOS and on Linux |
 | Syntax | `parser.rs`, and `sugar` in `fmt.rs` to print it back. Prefer a word that is special only in its place (`where`, `loop`, `decreases`) to a new keyword; SPEC, AGENT |
 | Property of CSS | `set`, `computed` and the numbers in `mod p` of `src/ui/style.rs`, with the same numbers in `std/ui/style.kr`; `PROPERTIES` in `runtime/web_ui.js` if it can be computed, and `pairs` in `src/ui/page.rs` if browsers have it in another way; what `class_compare.py` reads; UI_DESIGN "Which CSS" |
@@ -346,9 +347,10 @@ cargo test --release linear_prover_is_sound                  # one unit test
 |---|---|
 | `parser.rs`, `fmt.rs` | the case; `$K fmt` on it, and again on the result |
 | `check.rs` | cases in `fail` and `pass`; `tests/state_fuzz.py`, `tests/literal_fuzz.py` |
+| `check/patterns.rs`, `matches.rs`, `interp/patterns.rs` | `tests/pattern_model.py 100 S`; `tests/pass/match_*.kr`, `tests/pass/let_patterns.kr`; `tests/gpu/fuzz.py` |
 | `range.rs`, `evidence.rs` | `cargo test --release`; `tests/prove_fuzz.py`, `tests/assign_fuzz.py`, `tests/assert_fuzz.py $K` |
 | `proof.rs`, `logic.rs` | the same, and `tests/proof_fuzz.py`, `tests/data_fuzz.py`, `formal/check.py`, `formal/test_guards.py` |
-| `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/order_fuzz.py $K`, `tests/state_fuzz.py`, `tests/literal_fuzz.py`, `tests/tree_model.py`, `tests/u64_model.py`, `tests/f32_model.py`, `tests/float_model.py`; `tests/sanitize_check.sh` (1 min) |
+| `interp.rs`, `codegen_c.rs` | `tests/fuzz.py`, `tests/order_fuzz.py $K`, `tests/state_fuzz.py`, `tests/literal_fuzz.py`, `tests/tree_model.py`, `tests/pattern_model.py`, `tests/u64_model.py`, `tests/f32_model.py`, `tests/float_model.py`; `tests/sanitize_check.sh` (1 min) |
 | ownership, `std/`, `runtime/blocks.c` | `tests/vec_model.py`, `tests/map_model.py`, `tests/text_model.py`; `tests/fault_test.py $K` (3 min, with `--few` 15 s); `tests/leak_check.sh` (macOS, 2.5 min) |
 | `std/hash.kr` | `tests/hash_test.py $K` |
 | `src/mono.rs`, `src/mono/copies.rs` | `tests/pass/impl_for_one_type.kr`, `tests/fail/vec_no_equal.kr`; `tests/state_fuzz.py`; `krait check --timings` of `examples/ui/tasks` before and after |
@@ -399,4 +401,5 @@ cargo test --release linear_prover_is_sound                  # one unit test
 | README, `skills/`, `docs/guide/`, most guides in `docs/` | `tests/guide_check.py` compiles their `krait` blocks, follows the topics `ffi` and `lib`, and checks how long the guide is. SPEC and the docs not in its list `DOCS` are not checked |
 
 Random tests take `--runs N --seed S`. Exceptions: `$K N S` for `assert_fuzz.py`, `recursion/fuzz.py`
-and `gpu/fuzz.py`, `N S` for `tree_model.py`, `text_model.py` and `map_model.py`.
+and `gpu/fuzz.py`, `N S` for `tree_model.py`,
+`pattern_model.py`, `text_model.py` and `map_model.py`.

@@ -1565,7 +1565,14 @@ impl<'a> Rewriter<'a, '_> {
                     self.rewrite_pattern(p, span);
                 }
             }
-            crate::ast::Pattern::Or(alts) => {
+            crate::ast::Pattern::Struct { name, fields, .. } => {
+                let segs: Vec<String> = name.split("::").map(|s| s.to_string()).collect();
+                *name = self.name(&segs, span, true);
+                for (_, p) in fields {
+                    self.rewrite_pattern(p, span);
+                }
+            }
+            crate::ast::Pattern::Or(alts) | crate::ast::Pattern::Tuple(alts) => {
                 for alt in alts {
                     self.rewrite_pattern(alt, span);
                 }

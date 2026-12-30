@@ -237,6 +237,12 @@ class Gen:
                 more = self.body({**trees, a: False, b: False}, ints + [x], records, depth - 1, pad + "        ")
                 less = self.body({**trees, c: False}, ints + [y], records, depth - 1, pad + "        ")
                 out.append(f"{pad}match {t}{'' if t == 'u' and r.random() < 0.5 else '.clone()'} {{")
+                if r.random() < 0.4:
+                    # An arm that looks further in, with names of its own.
+                    d, z, w = (self.name() for _ in range(3))
+                    inner, sees, knows = r.choice([(f"T::N({d}, {z}, _)", {d: False}, [z]), (f"T::U({z}, {d})", {d: False}, [z]), ("T::L", {}, []), (f"{d} @ T::N(_, {z}, T::L)", {d: False}, [z])])
+                    deep, own = r.choice([(f"T::N({inner}, {w}, _)", [w]), (f"T::N(_, {w}, {inner})", [w]), (f"T::N({inner}, {w} @ 0..=2, _)", [w]), (f"T::U(_, {inner})", [])])
+                    out += [f"{pad}    {deep} => {{"] + self.body({**trees, **sees}, ints + knows + own, records, depth - 1, pad + "        ") + [f"{pad}    }}"]
                 out += [f"{pad}    T::N({a}, {x}, {b}) => {{"] + more + [f"{pad}    }}"]
                 if r.random() < 0.6:
                     out += [f"{pad}    T::U({y}, {c}) => {{"] + less + [f"{pad}    }}", f"{pad}    T::L => {{"]

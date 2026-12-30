@@ -311,6 +311,14 @@ fn area(s: Shape) -> f64 {
   `P` takes: `n @ 1..=5`, `n @ (1 | 7)`, `some @ Maybe::Yes(_)`. The name gets the value as a
   payload does. It begins with a small letter and is no constant, since that would read as a
   comparison: write `n if n == LIMIT`.
+- A pattern can look into a struct, `Point { x: 0, y }`, where `y` is short for `y: y` and `..`
+  stands for the fields that are left out, and into a tuple, `(0, n)`. What is inside a variant, a
+  struct or a tuple is a pattern again: `Shape::Line(Point { x: 0, .. }, _)`,
+  `(Maybe::Yes(n @ 1..=9), true)`. A tuple and a variant need a pattern for each part, `_` if
+  nothing else. Through a reference a pattern sees what it refers to.
+- What an arm gives a name to comes out of the value, which is then gone, as with a payload.
+  Behind a reference (`let r = &p; match r { ... }`, `let Point { x, .. } = &p;`) it stays, and the
+  names get copies.
 - `if c` behind a pattern is a guard: `Shape::Line(n) if n > 9 => "long",`. The arm runs
   when the pattern fits and `c` is true. Otherwise the next arm has its turn with the same
   value, so an arm with a guard does not count for "all cases". A guard only looks at
@@ -319,8 +327,8 @@ fn area(s: Shape) -> f64 {
   alternatives of an or-pattern bind names, the guard is asked for each one that fits.
   In the arm, and where the pattern takes every value also in the arms behind it, the
   prover knows what the guard said (`tests/pass/match_facts.kr`).
-- Literals and ranges work on integer, bool, `str` and `String` values, variants on enums, and
-  names on values of every type. A `String` scrutinee matches `str` literals by text.
+- Literals and ranges work on integer, bool, `str` and `String` values, variants on enums,
+  fields on structs, `()` on `()`, and names on values of every type. A `String` scrutinee matches `str` literals by text.
 - `==` and `!=` compare numbers, bools, `str` and `String` (String and str
   literals compare by text) without consuming the operands, and compare
   structs, enums, arrays and tuples structurally (field by field / element by
@@ -330,8 +338,10 @@ fn area(s: Shape) -> f64 {
   their operands.
 - Matching must be exhaustive: some arm without a guard takes each value. That is every variant,
   `true` and `false`, every number of the type (`0..=127` and `128..=255` for a `u8`), or a
-  name or `_`. The error has examples of what is missing: `10..=19, Maybe::No`. An arm that no
-  value gets to is an error too, but for `_` and what comes after it.
+  name or `_`. The error has examples of what is missing: `10..=19, Maybe::No`, or
+  `(true, Maybe::No), Point { x: 1.., .. }`. An arm that no value gets to is an error too, but for
+  `_` and what comes after it. A `match` whose patterns can be combined in very many ways is
+  refused with the advice to split it.
 - An enum may hold values of its own type, directly or through structs, tuples,
   arrays and other enums: `enum Tree { Leaf(i64), Branch(Tree, Tree) }`. They are
   values like all others. A copy never changes with the original and no value can
@@ -500,7 +510,10 @@ fn main() {
 
 Tuples group values of any types, accessed with `.0`, `.1`, ... and
 destructured with `let (a, b) = e;` (each name may be made mutable with
-`let mut (a, b) = e;`). A one-element parenthesised type is just that type.
+`let mut (a, b) = e;`). A `let` takes every pattern of a `match` (§6) that all values fit:
+`let Point { x, .. } = p;`, `let (n, Pair { first, second: _ }) = e;`. The value is evaluated once,
+and the names get their parts from left to right. Where a value may not fit, the error says so and
+gives an example: write `if let`, or a `match`. A one-element parenthesised type is just that type.
 An inferred tuple literal type may contain up to 16,384 expanded type nodes,
 counting the tuple itself and each occurrence of its members. A named struct
 refers to its declaration in one node.

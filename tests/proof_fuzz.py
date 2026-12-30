@@ -30,6 +30,7 @@ import check_evidence  # noqa: E402
 
 MAX = 2**63 - 1
 HEAD = """struct Pair { p: i64, q: i32 }
+enum Num { One(i64), Two(Pair, i64), Off }
 const STEP: i64 = 3;
 const TOP: u64 = 18446744073709551615;
 fn bump(r: &mut i64) -> i64 { r = r / 2 + 1; r % 5 }
@@ -41,6 +42,7 @@ fn v(n: i64) -> i64 { n }
 fn change(p: &mut Pair, n: i64) { p.p = n; }
 fn renew(p: &mut Pair, n: i64) -> i64 { p = Pair { p: n, q: 3 }; 1 }
 fn both(n: i64) -> Pair ensures { result.p >= n } ensures { result.q == 4 } { Pair { p: max(n, 0), q: 4 } }
+fn num(n: i64) -> Num { if n % 3 == 0 { return Num::One(n); } if n % 3 == 1 { return Num::Two(Pair { p: n, q: 2 }, n / 2); } Num::Off }
 fn swap(b: &mut Buffer<i64>, n: i64) { b = buffer_filled(near(n) + 1, 7); }
 fn handed_on(b: &mut Buffer<i64>, n: i64) -> i64 { swap(b, n); buffer_len(b) }
 fn size(b: &Buffer<i64>) -> i64 ensures { result == buffer_len(b) } { buffer_len(b) }
@@ -215,12 +217,66 @@ class Gen:
         lent = [f"{{ let r = &mut {w}; let {f} = || -> bool {{ r = {r.choice(['r + 1', '9', '0 - 1', 'a'])}; r {r.choice('<>')} 2 }};", f"match {v} {{", *arms, "_ => {}", "} }"]
         return [f"{pad}if {w} >= 0 && {w} < 4 {{ {' '.join(lent)} y = arr[{w}]; }}"]
 
+    def parts(self, pad):
+        """The same for what is inside tuples, structs and enums, also in a `let`."""
+        r = self.r
+        of = lambda: r.choice(["x", "y", "a", "b", "p.p", "e.p", self.expr(1)])
+        ends = lambda: r.choice(["0..=3", "0..4", "1..=3", "-1..=3", "..4", "0..", "1..", "..=-1", "2", "0", "3 | 5"])
+
+        def part(names, sure):
+            """A pattern for a number, which takes them all if `sure`."""
+            if sure and r.random() < 0.3:
+                return "_"
+            n = r.choice([n for n in ("n", "k1", "k2", "x", "c") if n not in names])
+            if sure:
+                names.append(n)
+                return n
+            if r.random() < 0.4:
+                return ends()
+            names.append(n)
+            return f"{n} @ ({ends()})"
+
+        def pair(names, sure):
+            q = r.choice(["..", "..", "q: _", "q: 2..", "q: 7"] if not sure else ["..", "q: _"])
+            return f"Pair {{ p: {part(names, sure)}, {q} }}"
+
+        def tuple(names, sure):
+            k = r.randrange(3)
+            return f"({part(names, sure or k == 0)}, {part(names, sure or k == 1)})"
+
+        def num(names, sure):
+            if r.random() < 0.4:
+                return f"Num::One({part(names, r.random() < 0.5)})"
+            k = r.randrange(3)
+            return f"Num::Two({pair(names, k == 0)}, {part(names, k == 1)})"
+
+        def use(names):
+            n = r.choice(names) if names and r.random() < 0.85 else "x"
+            known = r.choice([f"y = arr[{n}];", f"y = 9 / {n};", f"arr[{n}] = y;", f"y = {n} - 1;", f"y = buffer_get(g, {n});", f"y = arr[p.p];", f"y = arr[y];"])
+            return r.choice(["", "", "", f"y = {self.atom()};", f"p.p = {self.atom()};", f"e.p = {self.atom()};", "bump(&mut y);", f"p = both({self.atom()});"]) + " " + known
+
+        shape, value = r.choice([(tuple, f"({of()}, {of()})"), (tuple, f"({of()}, {of()})"), (pair, "p.clone()"), (pair, "e.clone()"), (pair, f"(Pair {{ p: {of()}, q: {r.choice('27')} }})"),
+                                 (num, f"num({of()})"), (num, f"Num::Two(both({of()}), {of()})"), (num, f"Num::One({of()})")])
+        if shape != num and r.random() < 0.3:
+            names = []
+            p = shape(names, True)
+            return [f"{pad}{{ let {p} = {value}; {use(names)} {use(names)} }}"]
+        arms = []
+        for _ in range(r.randrange(1, 4)):
+            names = []
+            p = shape(names, False)
+            guard = r.choice(["", "", f" if {r.choice(names or ['x'])} {r.choice(['<', '>=', '!='])} {r.choice(['0', '4', 'y', 'a'])}"])
+            arms.append(f"{p}{guard} => {{ {use(names)} }}")
+        names = []
+        last = "_" if shape == num or r.random() < 0.3 else shape(names, True)
+        return [f"{pad}match {value} {{", *(f"{pad}    {a}" for a in arms), f"{pad}    {last} => {{ {use(names)} }}", f"{pad}}}"]
+
     def stmt(self, d, pad):
         r = self.r
         k = r.random()
         v = r.choice(["x", "y", "x", "y", "z", "m"])
-        if r.random() < 0.12:
-            return self.match(d, pad)
+        if r.random() < 0.18:
+            return self.match(d, pad) if r.random() < 0.5 else self.parts(pad)
         if r.random() < 0.12:
             # Something known, a write in the same expression or loop, and a use.
             w, o = r.sample(["x", "y"], 2)

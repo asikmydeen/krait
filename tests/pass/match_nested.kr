@@ -1,0 +1,171 @@
+// Patterns in patterns: variants, structs and tuples, as deep as the value goes.
+mod std;
+use std::vec::Vec;
+use std::result::{Maybe, Result};
+
+struct Point { x: i64, y: i64 }
+struct Pair<A, B> { first: A, second: B }
+
+enum Shape {
+    Dot(Point),
+    Line(Point, Point),
+    Label(String, Maybe<Point>),
+    Many(Vec<String>, bool),
+    Empty,
+}
+
+// `Tree` holds itself, so its parts are behind a pointer.
+enum Tree {
+    Leaf,
+    Node(i64, Tree, Tree),
+    Named(String, Tree),
+}
+
+fn seen(s: &Shape) -> String {
+    match s {
+        Shape::Dot(Point { x: 0, y: 0 }) => str_from("origin"),
+        Shape::Dot(Point { x, .. }) if x < 0 => str_from("left"),
+        Shape::Dot(p @ Point { x: 1..=9, y: 1..=9 }) => format("near {} {}", [int_to_str(p.x), int_to_str(p.y)]),
+        Shape::Dot(_) => str_from("dot"),
+        Shape::Line(Point { x: a, .. }, Point { x: b, .. }) if a == b => format("upright at {}", [int_to_str(a)]),
+        Shape::Line(_, _) => str_from("line"),
+        Shape::Label(t, Maybe::Yes(Point { x, y: y @ 1..=9 })) => format("{} at {}, {}", [t.clone(), int_to_str(x), int_to_str(y)]),
+        Shape::Label(t, Maybe::No) => format("only {}", [t.clone()]),
+        Shape::Label(_, Maybe::Yes(_)) => str_from("far"),
+        Shape::Many(all, true) => format("{} words", [int_to_str(all.len())]),
+        Shape::Many(_, false) | Shape::Empty => str_from("nothing"),
+    }
+}
+
+// The same with a value of its own, which the arms take apart.
+fn taken(s: Shape) -> String {
+    match s {
+        Shape::Label(t, Maybe::Yes(Point { x: 1..=5, .. })) => t,
+        Shape::Label(t, Maybe::Yes(p)) if p.y > 3 => format("{}!", [t]),
+        Shape::Label(t, _) => format("{}?", [t]),
+        Shape::Many(all, yes) if yes && all.len() > 1 => format("{}+", [all[1]]),
+        Shape::Many(all, _) => int_to_str(all.len()),
+        whole => seen(&whole),
+    }
+}
+
+fn sum(t: &Tree) -> i64 {
+    match t {
+        Tree::Leaf => 0,
+        Tree::Node(n, Tree::Leaf, Tree::Leaf) => n,
+        Tree::Node(n, Tree::Node(m, _, _), r) if m == n => 1000 + sum(&r),
+        Tree::Node(n, l, r) => n + sum(&l) + sum(&r),
+        Tree::Named(_, inner @ Tree::Named(_, _)) => sum(&inner) * 2,
+        Tree::Named(_, inner) => sum(&inner),
+    }
+}
+
+fn first_name(t: Tree) -> String {
+    match t {
+        Tree::Named(_, Tree::Named(name, _)) => name,
+        Tree::Named(name, Tree::Node(n, _, _)) => format("{}{}", [name, int_to_str(n)]),
+        Tree::Named(name, _) => name,
+        Tree::Node(_, Tree::Named(a, _), Tree::Named(b, _)) => format("{}{}", [a, b]),
+        Tree::Node(_, _, _) | Tree::Leaf => str_new(),
+    }
+}
+
+fn sort(a: i64, b: bool, c: Maybe<i64>) -> i64 {
+    match (a, b, c) {
+        (0, _, _) => 0,
+        (n, true, Maybe::Yes(m @ 1..)) => 100 / m + n,
+        (_, true, Maybe::Yes(_)) => 1,
+        (_, false, Maybe::Yes(_)) | (_, true, Maybe::No) if a > 5 => 2,
+        (_, _, _) => 3,
+    }
+}
+
+fn zip(a: Maybe<String>, b: Result<String, i64>) -> String {
+    match (a, b) {
+        (Maybe::Yes(a), Result::Ok(b)) => format("{}{}", [a, b]),
+        (Maybe::Yes(one), Result::Err(_)) => one,
+        (Maybe::No, Result::Ok(one)) => one,
+        (Maybe::No, Result::Err(n)) => int_to_str(n),
+    }
+}
+
+fn unwrap<T>(p: Pair<Maybe<T>, T>) -> T {
+    match p {
+        Pair { first: Maybe::Yes(t), .. } => t,
+        Pair { second, first: Maybe::No } => second,
+    }
+}
+
+// A shared reference shows what it is of; nothing moves.
+fn longest(a: &Pair<String, Point>, b: &Pair<String, Point>) -> i64 {
+    match (a, b) {
+        (Pair { first, second: Point { x: 7, .. } }, _) => first.len(),
+        (_, Pair { first, .. }) => first.len() * 100,
+    }
+}
+
+fn point(x: i64, y: i64) -> Point { Point { x: x, y: y } }
+
+fn words(s: str) -> Vec<String> {
+    let mut all = std::vec::empty();
+    for w in s.split(" ") { all.push(w); }
+    all
+}
+
+fn leaf(n: i64) -> Tree { Tree::Node(n, Tree::Leaf, Tree::Leaf) }
+
+fn queue(n: i64) -> Vec<Maybe<Point>> {
+    let mut all = std::vec::empty();
+    for i in 0..n {
+        all.push(if i == 2 { Maybe::No } else { Maybe::Yes(point(i, i * i)) });
+    }
+    all
+}
+
+// The first arm that fits has the value, also where that is a `_`.
+fn rest_first(n: i64) -> i64 { match n { _ => 0, 4 => 1 } }
+fn leaf_last(t: &Tree) -> i64 { match t { Tree::Named(_, _) => 0, _ | Tree::Leaf => 1, _ => 2 } }
+
+fn main() {
+    let shapes = [
+        Shape::Dot(point(0, 0)), Shape::Dot(point(-1, 2)), Shape::Dot(point(3, 4)), Shape::Dot(point(30, 4)),
+        Shape::Line(point(2, 0), point(2, 5)), Shape::Line(point(2, 0), point(3, 5)),
+        Shape::Label(str_from("a"), Maybe::Yes(point(2, 9))), Shape::Label(str_from("b"), Maybe::Yes(point(2, 90))),
+        Shape::Label(str_from("c"), Maybe::No), Shape::Empty,
+        Shape::Many(words("x y z"), true), Shape::Many(words("x y"), false),
+    ];
+    for s in shapes { println(seen(&s)); }
+    println(taken(Shape::Label(str_from("in"), Maybe::Yes(point(5, 0)))), taken(Shape::Label(str_from("up"), Maybe::Yes(point(6, 4)))));
+    println(taken(Shape::Label(str_from("so"), Maybe::Yes(point(6, 3)))), taken(Shape::Label(str_from("no"), Maybe::No)));
+    println(taken(Shape::Many(words("x y z"), true)), taken(Shape::Many(words("x y"), false)), taken(Shape::Dot(point(1, 1))));
+
+    println(sum(&Tree::Node(1, leaf(2), leaf(3))), sum(&Tree::Node(2, leaf(2), leaf(3))));
+    println(sum(&Tree::Named(str_from("a"), Tree::Named(str_from("b"), leaf(4)))), sum(&Tree::Named(str_from("a"), leaf(4))));
+    println(first_name(Tree::Named(str_from("a"), Tree::Named(str_from("b"), Tree::Leaf))), first_name(Tree::Named(str_from("c"), leaf(4))));
+    println(first_name(Tree::Named(str_from("d"), Tree::Leaf)), first_name(Tree::Node(1, Tree::Named(str_from("e"), Tree::Leaf), Tree::Named(str_from("f"), Tree::Leaf))));
+    println(first_name(leaf(1)).len());
+
+    println(sort(0, true, Maybe::No), sort(1, true, Maybe::Yes(5)), sort(1, true, Maybe::Yes(0)), sort(6, false, Maybe::Yes(1)), sort(6, true, Maybe::No), sort(6, false, Maybe::No));
+    println(zip(Maybe::Yes(str_from("l")), Result::Ok(str_from("r"))), zip(Maybe::Yes(str_from("l")), Result::Err(4)));
+    println(zip(Maybe::No, Result::Ok(str_from("r"))), zip(Maybe::No, Result::Err(4)));
+    println(unwrap(Pair { first: Maybe::Yes(str_from("own")), second: str_from("other") }), unwrap(Pair { first: Maybe::No, second: 4 }));
+    let (p, q) = (Pair { first: str_from("four"), second: point(7, 0) }, Pair { first: str_from("three"), second: point(8, 0) });
+    println(longest(&p, &q), longest(&q, &p), p.first, q.second.x);
+
+    // `if let`, `else if let` and `while let` take the same patterns.
+    let mut waiting = queue(5);
+    while let Maybe::Yes(Point { x, y }) = waiting.pop() { println("got", x, y); }
+    println(waiting.len());
+    if let Maybe::Yes(Point { x: 1, y }) = waiting.pop() {
+        println("one", y);
+    } else if let (2, n @ 0..=9) = (waiting.len() + 1, 4) {
+        println("two", n);
+    }
+    let word = match (waiting.len(), true) { (0, _) => "empty", (_, true) => "some", _ => "never" };
+    println(word);
+    println(rest_first(4), leaf_last(&Tree::Leaf), leaf_last(&leaf(1)));
+    let done: Result<(), i64> = Result::Ok(());
+    match done { Result::Ok(()) => println("done"), Result::Err(n) => println(n) }
+    match () { () => println("unit") }
+    if let _ = word { println("always"); } else { println("never"); }
+}

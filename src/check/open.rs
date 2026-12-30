@@ -299,6 +299,13 @@ impl FnCtx<'_> {
         }
     }
 
+    /// All fields of the struct `base<ts>`, if it is one.
+    pub(super) fn open_fields(&self, base: &str, ts: &[Type]) -> Option<Vec<(String, Type)>> {
+        let (params, Generic::Struct(fields)) = self.registry.generics.get(base)? else { return None };
+        let with = params.iter().cloned().zip(ts.iter().cloned()).collect();
+        Some(fields.iter().map(|(f, t)| (f.clone(), fill(t, &with, self.registry))).collect())
+    }
+
     /// The variants of the enum `base<ts>` before the program has that specialization.
     pub(super) fn open_variants(&self, base: &str, ts: &[Type]) -> Option<Vec<(String, Vec<Type>)>> {
         let (params, Generic::Enum(variants)) = self.registry.generics.get(base)? else { return None };

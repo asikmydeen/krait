@@ -98,14 +98,23 @@ class Gen:
         return self.r.choice([
             lambda: f'(match {sub("E")} {{ E::None => {sub(t)}, E::One({a}) => {sub(t, [(a, "u64", 0)])}, E::Two({a}, {b}) => {sub(t, [(a, "i32", 0), (b, "bool", 0)])} }})',
             lambda: f'(match {sub("u8")} {{ 0 | 1 => {sub(t)}, 7 => {sub(t)}, _ => {sub(t)} }})',
-            lambda: f'(match {sub("T")} {{ T::Leaf({a}) => {sub(t, [(a, "i64", 0)])}, T::Node({a}, _, {b}) => {sub(t, [(a, "T", 0), (b, "T", 0)])} }})'])()
+            lambda: f'(match {sub("T")} {{ T::Leaf({a}) => {sub(t, [(a, "i64", 0)])}, T::Node({a}, _, {b}) => {sub(t, [(a, "T", 0), (b, "T", 0)])} }})',
+            # Arms that are tried one after the other.
+            lambda: f'(match {sub("i32")} {{ {a} @ 0..=9 if {sub("bool", [(a, "i32", 0)])} => {sub(t, [(a, "i32", 0)])}, ..0 | 100.. => {sub(t)}, {a} => {sub(t, [(a, "i32", 0)])} }})',
+            lambda: f'(match ({sub("P")}) {{ P {{ a: 0..=99, b: {a}, .. }} => {sub(t, [(a, "i64", 0)])}, P {{ c: true, a: {a}, .. }} if {sub("bool", [(a, "u16", 0)])} => {sub(t, [(a, "u16", 0)])}, {b} => {sub(t, [(b, "P", 0)])} }})',
+            lambda: f'(match ({sub("E")}, {sub("u8")}) {{ (E::One({a} @ 1..), 0..=127) => {sub(t, [(a, "u64", 0)])}, (E::Two({a}, true) | E::Two({a}, _), _) if {sub("bool", [(a, "i32", 0)])} => {sub(t, [(a, "i32", 0)])}, (_, {b}) => {sub(t, [(b, "u8", 0)])} }})',
+            lambda: f'(match {sub("T")} {{ T::Node(T::Leaf({a}), _, {b}) | T::Node({b}, _, T::Leaf({a})) => {sub(t, [(a, "i64", 0), (b, "T", 0)])}, T::Node(_, 1.., T::Node({a}, {b}, _)) => {sub(t, [(a, "T", 0), (b, "u8", 0)])}, {a} => {sub(t, [(a, "T", 0)])} }})'])()
 
     def block(self, env, ret, depth, pad):
         r, out, env = self.r, [], list(env)
         for _ in range(r.randint(1, 3)):
             kind = r.random()
             change = [(n, t) for n, t, m in env if m]
-            if kind < .45:
+            if kind < .06:
+                a, b = self.name(), self.name()
+                out.append(f'let ({a}, P {{ b: {b}, .. }}) = ({self.expr("i32", env, 1)}, {self.expr("P", env, 1)});')
+                env += [(a, 'i32', 0), (b, 'i64', 0)]
+            elif kind < .45:
                 t, n, m = r.choice(self.types), self.name(), r.random() < .5
                 out.append(f'let {"mut " if m else ""}{n}: {t} = {self.expr(t, env)};')
                 env.append((n, t, m))

@@ -1,0 +1,26 @@
+// A `let` with a pattern has to take every value, and its names are names like others.
+mod std;
+use std::result::Maybe;
+
+struct Point { x: i64, y: i64 }
+struct Named { name: String, at: Point }
+enum Only { One(String, i64) }
+
+fn some() -> Maybe<i64> { Maybe::No }
+
+fn main() {
+    let Maybe::Yes(n) = some();
+    let Point { x: 0, y } = Point { x: 1, y: 2 };
+    let (a, Maybe::Yes(b)) = (1, some());
+    let Point { x } = Point { x: 1, y: 2 };
+    let Point { z, .. } = Point { x: 1, y: 2 };
+    let (c, (d, e)) = (1, 2);
+    let Named { name, .. } = Point { x: 1, y: 2 };
+    let Point { x: f, y: f } = Point { x: 1, y: 2 };
+    let whole @ 1..=5 = 3;
+    let Point { x: g, .. } = Point { x: 1, y: 2 };
+    g = 4;
+    let h: i64 = "text";
+    let Only::One(text, _) = Only::One(str_from("a"), 1);
+    println(n, y, a, b, x, z, c, d, e, name, f, whole, g, h, text);
+}

@@ -337,7 +337,8 @@ fn erase_block(b: &mut Block) {
             Pattern::Lit(e) => erase_places(e),
             Pattern::Range { low, high, .. } => low.iter_mut().chain(high).for_each(erase_places),
             Pattern::Name(_, p) => p.iter_mut().for_each(|p| pattern(p)),
-            Pattern::Or(ps) | Pattern::Variant { parts: ps, .. } => ps.iter_mut().for_each(pattern),
+            Pattern::Or(ps) | Pattern::Tuple(ps) | Pattern::Variant { parts: ps, .. } => ps.iter_mut().for_each(pattern),
+            Pattern::Struct { fields, .. } => fields.iter_mut().for_each(|(_, p)| pattern(p)),
             Pattern::Wildcard => {}
         }
     }

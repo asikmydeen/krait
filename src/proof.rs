@@ -1080,6 +1080,16 @@ impl<'a> Kernel<'a, '_> {
                 let given = fields.iter().map(|(n, _)| n.as_str()).zip(vals).collect();
                 self.record(name, given).unwrap_or(Val::Other)
             }
+            ExprKind::TupleLit(items) if self.program.logic.data && !items.is_empty() => {
+                let vals = self.operands(&e.children(), to);
+                // Without its type, only from parts that say what they are.
+                let known = vals.iter().all(|v| match v {
+                    Val::Int(_) | Val::Data(_) => true,
+                    Val::Bool(c) => is_whole(c),
+                    _ => false,
+                });
+                if known { Val::Data(Rc::new(Data::Made(String::new(), vals))) } else { Val::Other }
+            }
             _ => {
                 self.operands(&e.children(), to);
                 Val::Other
@@ -1593,6 +1603,7 @@ impl<'a> Kernel<'a, '_> {
             }
             StmtKind::Match { scrutinee, arms } => {
                 let seen = self.whole(scrutinee, to);
+                arms.iter().for_each(|a| self.open_up(&seen, &a.pattern));
                 let (depth, facts, dead) = (self.env.len(), self.facts.len(), self.dead);
                 let mut before = self.env.clone();
                 let mut paths = Vec::new();
@@ -1603,7 +1614,9 @@ impl<'a> Kernel<'a, '_> {
                     self.env = before.clone();
                     self.facts.truncate(facts);
                     self.dead = dead;
-                    for (c, span) in &missed {
+                    // That a number is not 0 says more once it is known on which side it can be.
+                    let (last, first): (Vec<_>, Vec<_>) = missed.iter().partition(|(c, _)| matches!(c, Claim::NonZero(_)));
+                    for (c, span) in first.into_iter().chain(last) {
                         self.assume(c, "another arm", *span);
                     }
                     let key = arm as *const MatchArm as usize;
@@ -1631,10 +1644,11 @@ impl<'a> Kernel<'a, '_> {
                             b.owned = false;
                         }
                     }
+                    self.told(&arm.pattern, arm.span);
                     if let Some(guard) = arm.guard() {
                         let c = self.whole(guard, to);
                         self.branch(&c, true, guard.span);
-                        miss = Claim::Any(vec![miss, c.claim().negate().unwrap_or(Claim::Unknown)]);
+                        miss = one_of(vec![miss, c.claim().negate().unwrap_or(Claim::Unknown)]);
                         // It ran also if another arm is the right one.
                         let mut w = Names::new();
                         self.written(guard, &mut w);
@@ -1878,6 +1892,12 @@ fn yes() -> Claim {
 }
 
 /// Whether nothing in it is left open.
+/// That one of the claims holds, without those that never do.
+fn one_of(mut all: Vec<Claim>) -> Claim {
+    all.retain(|c| !matches!(c, Claim::Any(none) if none.is_empty()));
+    if all.len() == 1 { all.remove(0) } else { Claim::Any(all) }
+}
+
 fn is_whole(c: &Claim) -> bool {
     match c {
         Claim::Unknown => false,
@@ -2010,7 +2030,37 @@ impl<'a> Kernel<'a, '_> {
         Some(v)
     }
 
-    /// What holds if the number or `bool` `v` has the shape of `p`, and what if not.
+    /// Gives values to the parts of the struct or tuple `v` that `p` looks at.
+    fn open_up(&mut self, v: &Val, p: &Pattern) {
+        let mut inside = |f: &str, p: &Pattern| {
+            if let Some(v) = self.field(v, f) {
+                self.open_up(&v, p);
+            }
+        };
+        match p {
+            Pattern::Struct { fields, .. } => fields.iter().for_each(|(f, p)| inside(f, p)),
+            Pattern::Tuple(parts) => parts.iter().enumerate().for_each(|(i, p)| inside(&i.to_string(), p)),
+            Pattern::Name(_, Some(p)) => self.open_up(v, p),
+            Pattern::Or(alts) => alts.iter().for_each(|p| self.open_up(v, p)),
+            _ => {}
+        }
+    }
+
+    /// The patterns inside `p`, for a struct or a tuple, each with its part of `v`.
+    fn each_part<'p>(&self, v: &Val, p: &'p Pattern) -> Option<Vec<(&'p Pattern, Val)>> {
+        let Val::Data(d) = v else { return None };
+        let Data::Made(name, vals) = &*self.seen(d) else { return None };
+        match p {
+            Pattern::Struct { fields, .. } => {
+                let known = self.program.structs.get(name)?;
+                fields.iter().map(|(f, p)| Some((p, vals.get(known.iter().position(|(n, _)| n == f)?)?.clone()))).collect()
+            }
+            Pattern::Tuple(parts) => parts.iter().enumerate().map(|(i, p)| Some((p, vals.get(i)?.clone()))).collect(),
+            _ => None,
+        }
+    }
+
+    /// What holds if the value `v` has the shape of `p`, and what if not.
     fn shape(&self, v: &Val, p: &Pattern) -> (Claim, Claim) {
         let known = |c: Option<(Claim, Claim)>| c.unwrap_or((Claim::Unknown, Claim::Unknown));
         match (v, p) {
@@ -2020,6 +2070,10 @@ impl<'a> Kernel<'a, '_> {
                 let (fit, miss) = alts.iter().map(|p| self.shape(v, p)).unzip();
                 (Claim::Any(fit), Claim::All(miss))
             }
+            (_, Pattern::Struct { .. } | Pattern::Tuple(_)) => known(self.each_part(v, p).map(|each| {
+                let (fit, miss) = each.iter().map(|(p, v)| self.shape(v, p)).unzip();
+                (Claim::All(fit), one_of(miss))
+            })),
             (Val::Bool(c), Pattern::Lit(Expr { kind: ExprKind::Bool(b), .. })) => {
                 known(c.negate().map(|n| if *b { (c.clone(), n) } else { (n, c.clone()) }))
             }
@@ -2058,32 +2112,71 @@ impl<'a> Kernel<'a, '_> {
                 Fits::Maybe(parts) => Fits::Maybe(with(parts)),
             };
         }
-        let (Val::Data(d), Pattern::Variant { enum_name, variant, parts: inside }) = (v, p) else {
-            return if matches!(p, Pattern::Wildcard) { Fits::Always(nothing()) } else { Fits::Maybe(nothing()) };
+        // The patterns inside with their values.
+        let each: Vec<(&Pattern, Val)> = match (v, p) {
+            (_, Pattern::Wildcard) => return Fits::Always(nothing()),
+            (Val::Data(d), Pattern::Variant { enum_name, variant, parts }) => {
+                let seen = self.seen(d);
+                match &*seen {
+                    Data::Made(name, vals) => match name.rsplit_once("::") {
+                        Some((_, v)) if v == variant => parts.iter().zip(vals.iter().cloned()).collect(),
+                        Some(_) => return Fits::Never,
+                        None => return Fits::Maybe(nothing()),
+                    },
+                    Data::Some(i) => {
+                        // By the type of the value: a pattern may use another name for it.
+                        let Type::Named(en) = self.values[*i].clone() else { return Fits::Maybe(nothing()) };
+                        let name = format!("{}::{}", en, variant);
+                        let Some(types) = crate::logic::payload(&name, self.program.enums) else { return Fits::Maybe(nothing()) };
+                        debug_assert!(!enum_name.is_empty());
+                        let names = parts.iter().map(|p| p.plain_name().unwrap_or("part")).chain(std::iter::repeat("part"));
+                        let vals: Option<Vec<Val>> = types.iter().zip(names).map(|(t, n)| self.definite(n, t, Val::Other)).collect();
+                        let Some(vals) = vals else { return Fits::Maybe(nothing()) };
+                        self.note(Note::Is(*i, Rc::new(Data::Made(name, vals.clone()))), span);
+                        // It may as well be another variant.
+                        return match self.all_fit(parts.iter().zip(vals).collect(), span) {
+                            Fits::Always(bound) => Fits::Maybe(bound),
+                            other => other,
+                        };
+                    }
+                }
+            }
+            (_, Pattern::Struct { fields, .. }) => fields.iter().map(|(f, p)| (p, self.field(v, f).unwrap_or(Val::Other))).collect(),
+            (_, Pattern::Tuple(parts)) => parts.iter().enumerate().map(|(i, p)| (p, self.field(v, &i.to_string()).unwrap_or(Val::Other))).collect(),
+            _ => return Fits::Maybe(nothing()),
         };
-        let bindings: Vec<&str> = inside.iter().filter_map(Pattern::plain_name).collect();
-        let bound = |vals: &[Val]| bindings.iter().map(|n| n.to_string()).zip(vals.iter().cloned()).filter(|(n, _)| n != "_").collect();
-        let seen = self.seen(d);
-        match &*seen {
-            Data::Made(name, vals) => match name.rsplit_once("::") {
-                Some((_, v)) if v == variant => Fits::Always(bound(vals)),
-                Some(_) => Fits::Never,
-                None => Fits::Maybe(nothing()),
-            },
-            Data::Some(i) => {
-                // By the type of the value: a pattern may use another name for it.
-                let Type::Named(en) = self.values[*i].clone() else { return Fits::Maybe(nothing()) };
-                let name = format!("{}::{}", en, variant);
-                let Some(types) = crate::logic::payload(&name, self.program.enums) else { return Fits::Maybe(nothing()) };
-                debug_assert!(!enum_name.is_empty());
-                let names = bindings.iter().copied().chain(std::iter::repeat("part"));
-                let vals: Option<Vec<Val>> = types.iter().zip(names).map(|(t, n)| self.definite(n, t, Val::Other)).collect();
-                let Some(vals) = vals else { return Fits::Maybe(nothing()) };
-                let parts = bound(&vals);
-                self.note(Note::Is(*i, Rc::new(Data::Made(name, vals))), span);
-                Fits::Maybe(parts)
+        self.all_fit(each, span)
+    }
+
+    /// The same for several patterns, each with its value.
+    fn all_fit(&mut self, each: Vec<(&Pattern, Val)>, span: Span) -> Fits {
+        let (mut all, mut sure) = (HashMap::new(), true);
+        for (p, v) in each {
+            match self.fits(&v, p, span) {
+                Fits::Never => return Fits::Never,
+                Fits::Always(bound) => all.extend(bound),
+                Fits::Maybe(bound) => {
+                    sure = false;
+                    all.extend(bound);
+                }
             }
         }
+        if sure { Fits::Always(all) } else { Fits::Maybe(all) }
+    }
+
+    /// Makes known what `p`, which has taken a value, says of the numbers that it has names for.
+    fn told(&mut self, p: &Pattern, span: Span) {
+        match p {
+            // Another alternative may have been the one.
+            Pattern::Or(_) => return,
+            Pattern::Name(name, Some(inside)) => {
+                let v = self.read(name);
+                let (fit, _) = self.shape(&v, inside);
+                self.assume(&fit, "pattern", span);
+            }
+            _ => {}
+        }
+        p.parts().into_iter().for_each(|p| self.told(p, span));
     }
 
     // --- definitions -------------------------------------------------------

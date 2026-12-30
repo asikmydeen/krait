@@ -1,0 +1,13 @@
+// The names of a `let` with a pattern take the parts out of the value.
+struct Point { x: i64, y: i64 }
+struct Named { name: String, at: Point }
+
+fn keep(s: String) { println(s); }
+
+fn main() {
+    let n = Named { name: str_from("a"), at: Point { x: 1, y: 2 } };
+    let Named { name, .. } = n;
+    keep(name);
+    println(name);
+    println(n.name);
+}

@@ -1040,23 +1040,52 @@ impl Parser {
             _ => {}
         }
         let path = self.parse_path()?;
-        let Some((variant, of)) = path.split_last().filter(|(_, of)| !of.is_empty()) else { return self.parse_name(&path[0], span) };
-        let mut parts = Vec::new();
-        if self.eat(&Tok::LParen) {
-            while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
-                let at = self.peek_span();
-                let part = self.parse_pattern()?;
-                if part.plain_name().is_none() {
-                    return Err(ParseError { span: at, msg: "a pattern cannot look inside a payload; use a name or `_`".to_string() });
-                }
-                parts.push(part);
-                if !self.eat(&Tok::Comma) {
-                    break;
-                }
-            }
-            self.expect(Tok::RParen)?;
+        if self.at(&Tok::LBrace) && path.last().is_some_and(|n| n.starts_with(char::is_uppercase)) {
+            return self.parse_struct_pattern(path.join("::"));
         }
+        let Some((variant, of)) = path.split_last().filter(|(_, of)| !of.is_empty()) else { return self.parse_name(&path[0], span) };
+        let parts = if self.eat(&Tok::LParen) { self.parse_parts()?.0 } else { Vec::new() };
         Ok(Pattern::Variant { enum_name: of.join("::"), variant: variant.clone(), parts })
+    }
+
+    /// The patterns up to the `)`, and whether there is a comma behind the last one.
+    fn parse_parts(&mut self) -> PResult<(Vec<Pattern>, bool)> {
+        let (mut parts, mut comma) = (Vec::new(), false);
+        while !self.at(&Tok::RParen) && !self.at(&Tok::Eof) {
+            if self.at(&Tok::DotDot) && matches!(self.toks.get(self.pos + 1).map(|t| &t.tok), Some(Tok::RParen | Tok::Comma)) {
+                return Err(ParseError { span: self.peek_span(), msg: "unexpected `..`; it stands for the fields of a struct, so write `_` for each part here".to_string() });
+            }
+            parts.push(self.parse_pattern()?);
+            comma = self.eat(&Tok::Comma);
+            if !comma {
+                break;
+            }
+        }
+        self.expect(Tok::RParen)?;
+        Ok((parts, comma))
+    }
+
+    /// `{ x, y: 0, .. }` behind the name of a struct.
+    fn parse_struct_pattern(&mut self, name: String) -> PResult<Pattern> {
+        self.expect(Tok::LBrace)?;
+        let (mut fields, mut rest) = (Vec::new(), false);
+        while !self.at(&Tok::RBrace) && !self.at(&Tok::Eof) {
+            rest = self.eat(&Tok::DotDot);
+            if rest {
+                break;
+            }
+            let (field, span) = self.expect_ident()?;
+            if fields.iter().any(|(f, _)| *f == field) {
+                return Err(ParseError { span, msg: format!("duplicate field `{}` in this pattern", field) });
+            }
+            let p = if self.eat(&Tok::Colon) { self.parse_pattern()? } else { Pattern::Name(field.clone(), None) };
+            fields.push((field, p));
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RBrace)?;
+        Ok(Pattern::Struct { name, fields, rest })
     }
 
     /// A literal that a pattern can be, or the end of a range.
@@ -1101,12 +1130,11 @@ impl Parser {
         }
     }
 
-    /// `(P)`, which keeps `n @ (1 | 2)` together.
+    /// `(P, Q)`, or `(P)`, which keeps `n @ (1 | 2)` together.
     fn parse_group(&mut self) -> PResult<Pattern> {
         self.expect(Tok::LParen)?;
-        let p = self.parse_pattern()?;
-        self.expect(Tok::RParen)?;
-        Ok(p)
+        let (mut parts, comma) = self.parse_parts()?;
+        Ok(if parts.len() == 1 && !comma { parts.remove(0) } else { Pattern::Tuple(parts) })
     }
 
     /// `n`, or `n @ P`.
@@ -1144,21 +1172,13 @@ impl Parser {
                 break;
             }
             // `let (a, b) = e;` expands to several statements in this scope.
-            let mut tuple_let = false;
-            if self.at(&Tok::Let) {
-                let save = self.pos;
-                self.bump();
-                let _ = self.eat(&Tok::Mut);
-                tuple_let = self.at(&Tok::LParen);
-                self.pos = save;
-            }
-            if tuple_let {
-                let span = self.peek_span();
-                self.bump();
-                let mutable = self.eat(&Tok::Mut);
-                stmts.extend(self.parse_let_tuple(mutable, span)?);
-            } else {
-                stmts.push(self.parse_stmt()?);
+            match self.at_let_pattern() {
+                Some(tuple) => {
+                    let span = self.bump().span;
+                    let mutable = self.eat(&Tok::Mut);
+                    stmts.extend(if tuple { self.parse_let_tuple(mutable, span)? } else { self.parse_let_pattern(mutable, span)? });
+                }
+                None => stmts.push(self.parse_stmt()?),
             }
         }
         self.expect(Tok::RBrace)?;
@@ -1284,10 +1304,10 @@ impl Parser {
                     } else {
                         Block { stmts: Vec::new(), span }
                     };
-                    let mut arms = vec![MatchArm { pattern: pattern.clone(), body: then_block, span }];
-                    if !matches!(pattern, Pattern::Wildcard) {
-                        arms.push(MatchArm { pattern: Pattern::Wildcard, body: else_block, span });
-                    }
+                    let arms = vec![
+                        MatchArm { pattern, body: then_block, span },
+                        MatchArm { pattern: Pattern::Wildcard, body: else_block, span },
+                    ];
                     return Ok(Stmt { kind: StmtKind::Match { scrutinee, arms }, span });
                 }
                 let cond = self.parse_header_expr()?;
@@ -1455,6 +1475,65 @@ impl Parser {
                 }
             }
         }
+    }
+
+    /// Whether a `let` with a pattern begins here: true for `let (a, b)`, which has only names.
+    fn at_let_pattern(&self) -> Option<bool> {
+        let tok = |i: usize| self.toks.get(self.pos + i).map_or(&Tok::Eof, |t| &t.tok);
+        if *tok(0) != Tok::Let {
+            return None;
+        }
+        let from = 1 + usize::from(*tok(1) == Tok::Mut);
+        match (tok(from), tok(from + 1)) {
+            (Tok::LParen, _) => {
+                let end = (from + 1..).find(|i| matches!(tok(*i), Tok::RParen | Tok::Eof))?;
+                // `mut` belongs in front of all, which `parse_let_tuple` says.
+                Some((from + 1..end).all(|i| matches!(tok(i), Tok::Ident(_) | Tok::Comma | Tok::Mut)))
+            }
+            (Tok::Ident(n), Tok::LBrace) => n.starts_with(char::is_uppercase).then_some(false),
+            (Tok::Ident(_), Tok::ColonColon | Tok::At) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// `let P { a, .. } = e;`: see `LET`.
+    fn parse_let_pattern(&mut self, mutable: bool, span: Span) -> PResult<Vec<Stmt>> {
+        let pattern = self.parse_pattern()?;
+        self.expect(Tok::Eq)?;
+        let scrutinee = self.parse_expr()?;
+        self.expect(Tok::Semi)?;
+        let hidden = format!("{}{}", LET, self.desugar_counter);
+        self.desugar_counter += 1;
+        // Where each name is in the value. The whole comes last, since that moves it.
+        fn places(p: &Pattern, at: Expr, out: &mut Vec<(String, Expr)>) -> bool {
+            let of = |name: String| Expr { kind: ExprKind::Field(Box::new(at.clone()), name), span: at.span };
+            let mut each = |parts: Vec<(String, &Pattern)>| parts.into_iter().all(|(n, p)| places(p, of(n), out));
+            match p {
+                Pattern::Name(n, inside) => {
+                    let found = inside.as_ref().is_none_or(|p| places(p, at.clone(), out));
+                    out.push((n.clone(), at));
+                    found
+                }
+                Pattern::Tuple(parts) => each(parts.iter().enumerate().map(|(i, p)| (i.to_string(), p)).collect()),
+                Pattern::Struct { fields, .. } => each(fields.iter().map(|(n, p)| (n.clone(), p)).collect()),
+                p => !matches!(p, Pattern::Variant { .. }) && p.binding_names().is_empty() && p.parts().is_empty(),
+            }
+        }
+        let expr = |kind| Expr { kind, span };
+        let (mut names, mut gives) = (Vec::new(), Vec::new());
+        if !places(&pattern, var(&hidden, span), &mut names) {
+            let each = pattern.binding_names();
+            let value = |mut all: Vec<Expr>| if all.len() == 1 { all.remove(0) } else { expr(ExprKind::TupleLit(all)) };
+            gives.push(Stmt { kind: StmtKind::Give(value(each.iter().map(|n| var(n, span)).collect())), span });
+            let part = |i: usize| if each.len() == 1 { var(&hidden, span) } else { expr(ExprKind::Field(Box::new(var(&hidden, span)), i.to_string())) };
+            names = each.iter().enumerate().map(|(i, n)| (n.clone(), part(i))).collect();
+        }
+        let arm = MatchArm { pattern, body: Block { stmts: gives, span }, span };
+        let choice = Stmt { kind: StmtKind::Match { scrutinee, arms: vec![arm] }, span };
+        let init = expr(ExprKind::Value(Box::new(Block { stmts: vec![choice], span })));
+        let mut stmts = vec![let_stmt(&hidden, false, init, span)];
+        stmts.extend(names.into_iter().map(|(n, at)| let_stmt(&n, mutable, at, span)));
+        Ok(stmts)
     }
 
     /// `let (a, b) = e;` becomes a hidden binding plus one `let` per element.

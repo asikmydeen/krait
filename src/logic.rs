@@ -52,7 +52,7 @@ pub struct Logic {
     /// Empty for most programs.
     pub functions: HashSet<String>,
     /// Whether to follow structs, enums and tuples: a claim names one of the functions,
-    /// or a field.
+    /// or a field, or an arm of a `match` looks into a struct or a tuple.
     pub data: bool,
 }
 
@@ -60,21 +60,27 @@ fn names_field(e: &Expr) -> bool {
     matches!(e.kind, E::Field(..)) || e.children().into_iter().any(names_field)
 }
 
+/// Whether a pattern names the parts of a struct or a tuple.
+fn names_part(p: &Pattern) -> bool {
+    matches!(p, Pattern::Struct { .. } | Pattern::Tuple(_)) || p.parts().into_iter().any(names_part)
+}
+
 /// Goes through all that a program claims.
 pub fn logic(fns: &Fns, structs: &Structs, enums: &Enums) -> Logic {
-    let mut claims: Vec<&Expr> = Vec::new();
+    let (mut claims, mut parts): (Vec<&Expr>, bool) = (Vec::new(), false);
     for f in fns.values() {
         claims.extend(f.requires.iter().chain(&f.ensures));
         crate::proof::each_stmt(&f.body, &mut |s| match &s.kind {
             S::While { invariants, .. } => claims.extend(invariants),
             S::Expr(Expr { kind: E::Call(n, args), .. }) if n == "assert" => claims.extend(args),
+            S::Match { arms, .. } => parts |= arms.iter().any(|a| names_part(&a.pattern)),
             _ => {}
         });
     }
     let mut todo = Vec::new();
     claims.iter().for_each(|e| calls(e, &mut todo));
     let functions = functions(todo, fns, structs, enums);
-    Logic { data: !functions.is_empty() || claims.into_iter().any(names_field), functions }
+    Logic { data: parts || !functions.is_empty() || claims.into_iter().any(names_field), functions }
 }
 
 fn functions(mut todo: Vec<String>, fns: &Fns, structs: &Structs, enums: &Enums) -> HashSet<String> {

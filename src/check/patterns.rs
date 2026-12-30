@@ -92,6 +92,42 @@ impl FnCtx<'_> {
                     self.shape(p, payload.get(i).unwrap_or(&Type::Never), None, at, out);
                 }
             }
+            Pattern::Struct { name, fields, rest } => {
+                let known = match self.kinds(inner) {
+                    Kind::Parts(Some(of), known) if is_of(&of, name) => known,
+                    _ => {
+                        self.err(at, format!("pattern for struct `{}` used on a value of `{}`", name, inner));
+                        Vec::new()
+                    }
+                };
+                for (field, p) in fields {
+                    let t = known.iter().find(|(f, _)| f == field).map(|(_, t)| t.clone());
+                    if t.is_none() && !known.is_empty() {
+                        self.err(at, format!("struct `{}` has no field `{}`", name, field));
+                    }
+                    self.shape(p, &t.unwrap_or(Type::Never), None, at, out);
+                }
+                let left: Vec<&str> = known.iter().map(|(f, _)| f.as_str()).filter(|f| !fields.iter().any(|(g, _)| g == f)).collect();
+                if !rest && !left.is_empty() {
+                    self.err(at, format!("this pattern leaves out `{}` of `{}`; write `..` behind the other fields", left.join("`, `"), name));
+                }
+            }
+            Pattern::Tuple(parts) => {
+                let known = match self.kinds(inner) {
+                    Kind::Parts(None, known) if known.len() == parts.len() => known,
+                    Kind::Parts(None, known) => {
+                        self.err(at, format!("pattern for {} value(s) used on a tuple of {}", parts.len(), known.len()));
+                        Vec::new()
+                    }
+                    _ => {
+                        self.err(at, format!("pattern for a tuple used on a value of `{}`", inner));
+                        Vec::new()
+                    }
+                };
+                for (i, p) in parts.iter().enumerate() {
+                    self.shape(p, known.get(i).map_or(&Type::Never, |(_, t)| t), None, at, out);
+                }
+            }
             Pattern::Or(alts) => {
                 let mut agreed: Option<Vec<(String, Type)>> = None;
                 for alt in alts {
@@ -110,7 +146,13 @@ impl FnCtx<'_> {
 
     /// What the variant has inside, in a pattern for a value of type `t`.
     fn variant_of(&mut self, enum_name: &str, variant: &str, t: &Type, of: Option<&Expr>, at: Span) -> Option<Vec<Type>> {
-        let Kind::Enum(name, variants) = self.kinds(t) else {
+        let payload_of = |all: &[(String, Vec<Type>)]| all.iter().find(|(v, _)| v == variant).map(|(_, payload)| payload.clone());
+        let known = match t {
+            Type::Named(n) => self.checked.enums.get(n).map(|all| (n.clone(), payload_of(all))),
+            Type::App(b, ts) => self.open_variants(b, ts).map(|all| (t.to_string(), payload_of(&all))),
+            _ => None,
+        };
+        let Some((name, payload)) = known else {
             self.err(at, format!("pattern for enum `{}` used on a value of `{}`", enum_name, t));
             return None;
         };
@@ -120,11 +162,20 @@ impl FnCtx<'_> {
             self.err(at, format!("pattern for enum `{}` used on a value of `{}`{}", enum_name, name, hint));
             return None;
         }
-        let payload = variants.into_iter().find(|(v, _)| v == variant).map(|(_, payload)| payload);
         if payload.is_none() {
             self.err(at, format!("enum `{}` has no variant `{}`", enum_name, variant));
         }
         payload
+    }
+
+    /// Whether `t` is a struct or a tuple, or a reference to one.
+    pub(super) fn has_parts(&self, t: &Type) -> bool {
+        match t {
+            Type::Ref(t, _) => self.has_parts(t),
+            Type::Named(n) => self.checked.structs.contains_key(n) && !self.checked.opaque.contains_key(n),
+            Type::App(b, _) => matches!(self.registry.generics.get(b), Some((_, crate::mono::Generic::Struct(_)))),
+            t => matches!(t, Type::Unit | Type::Tuple(_)),
+        }
     }
 
     /// What tells the values of type `t` apart.
@@ -135,15 +186,36 @@ impl FnCtx<'_> {
             Type::Bool => Kind::Bool,
             Type::Named(n) => match self.checked.enums.get(n) {
                 Some(variants) => Kind::Enum(n.clone(), variants.clone()),
-                None => Kind::Other,
+                None => match self.checked.structs.get(n).filter(|_| !self.checked.opaque.contains_key(n)) {
+                    Some(fields) => Kind::Parts(Some(n.clone()), fields.clone()),
+                    None => Kind::Other,
+                },
             },
-            Type::App(b, ts) => self.open_variants(b, ts).map_or(Kind::Other, |variants| Kind::Enum(t.to_string(), variants)),
+            Type::App(b, ts) => match (self.open_variants(b, ts), self.open_fields(b, ts)) {
+                (Some(variants), _) => Kind::Enum(t.to_string(), variants),
+                (_, Some(fields)) => Kind::Parts(Some(t.to_string()), fields),
+                _ => Kind::Other,
+            },
+            Type::Unit => Kind::Parts(None, Vec::new()),
+            Type::Tuple(ts) => Kind::Parts(None, ts.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect()),
             t => int_type_range(t).map_or(Kind::Other, |(low, high)| Kind::Numbers(low, high)),
         }
     }
 
+    /// Checks the pattern of `let P = e;`, where `e` has the type `t`. False if something is wrong, or
+    /// the type is not known yet.
+    pub(super) fn takes_apart(&mut self, arm: &MatchArm, e: &Expr, t: &Type) -> bool {
+        let errors = self.errors.len();
+        self.shape(&arm.pattern, t, Some(e), arm.span, &mut Vec::new());
+        let open = type_contains(t, &HashMap::new(), &HashMap::new(), &|t| matches!(t, Type::Never | Type::Open(_)));
+        if self.errors.len() == errors && !open {
+            self.cases(std::slice::from_ref(arm), t, arm.span, true);
+        }
+        self.errors.len() == errors && !open
+    }
+
     /// Reports the values of type `t` that no arm takes, and arms that no value gets to.
-    pub(super) fn cases(&mut self, arms: &[MatchArm], t: &Type, at: Span) {
+    pub(super) fn cases(&mut self, arms: &[MatchArm], t: &Type, at: Span, in_let: bool) {
         let alts = |p: &Pattern| if let Pattern::Or(alts) = p { alts.clone() } else { vec![p.clone()] };
         let each: Vec<(Vec<Pattern>, &MatchArm)> = arms.iter().map(|a| (alts(&a.pattern), a)).collect();
         let each: Vec<(&Pattern, &MatchArm)> = each.iter().flat_map(|(alts, a)| alts.iter().map(move |p| (p, *a))).collect();
@@ -158,7 +230,8 @@ impl FnCtx<'_> {
         if !missing.is_empty() {
             let more = if missing.len() > SHOWN { ", and more" } else { "" };
             let missing: Vec<String> = missing.into_iter().take(SHOWN).map(|mut w| w.remove(0)).collect();
-            self.err(at, format!("non-exhaustive match; missing: {}{}", missing.join(", "), more));
+            let (place, hint) = if in_let { (" in `let`", "; write `if let`, or a `match` that says what to do then") } else { ("", "") };
+            self.err(at, format!("non-exhaustive match{}; missing: {}{}{}", place, missing.join(", "), more, hint));
         }
         let mut rest = false;
         for (i, (p, a)) in each.iter().enumerate() {
@@ -198,6 +271,8 @@ fn short(name: &str) -> &str {
 /// See `FnCtx::kinds`.
 enum Kind {
     Enum(String, Vec<(String, Vec<Type>)>),
+    /// A struct with its name, or a tuple, whose fields are numbers. There is only one shape.
+    Parts(Option<String>, Vec<(String, Type)>),
     Bool,
     /// Whole numbers from the first to the last.
     Numbers(i128, i128),
@@ -281,6 +356,25 @@ impl<'p> Cases<'_, '_> {
                     let left = self.left(rows, payload.iter().chain(rest).cloned().collect());
                     out.extend(left.into_iter().map(|w| [vec![show(&w[..payload.len()])], w[payload.len()..].to_vec()].concat()));
                 }
+            }
+            Kind::Parts(name, fields) => {
+                let rows = taking(&|p| match p {
+                    Pattern::Struct { fields: some, .. } => Some(fields.iter().map(|(f, _)| some.iter().find(|(g, _)| f == g).map_or(&ANY, |(_, p)| p)).collect()),
+                    Pattern::Tuple(parts) if parts.len() == fields.len() => Some(parts.iter().collect()),
+                    Pattern::Wildcard => Some(fields.iter().map(|_| &ANY).collect()),
+                    _ => None,
+                });
+                let show = |parts: &[String]| match &name {
+                    None if parts.len() == 1 => format!("({},)", parts[0]),
+                    None => format!("({})", parts.join(", ")),
+                    Some(name) => {
+                        let mut some: Vec<String> = fields.iter().zip(parts).filter(|(_, p)| *p != "_").map(|((f, _), p)| format!("{}: {}", f, p)).collect();
+                        some.extend((some.len() < fields.len()).then(|| "..".to_string()));
+                        format!("{} {{ {} }}", short(name), some.join(", "))
+                    }
+                };
+                let left = self.left(rows, fields.iter().map(|(_, t)| t).chain(rest).cloned().collect());
+                out.extend(left.into_iter().map(|w| [vec![show(&w[..fields.len()])], w[fields.len()..].to_vec()].concat()));
             }
             Kind::Bool => {
                 for b in [true, false] {

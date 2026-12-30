@@ -148,7 +148,7 @@ fn unsupported(s: &Stmt, rest: &[Stmt], end: End) -> String {
         );
     }
     let (what, fix) = match &s.kind {
-        StmtKind::Let { name, .. } if name.starts_with("__tuple_let") => (
+        StmtKind::Let { name, .. } if name.starts_with("__tuple_let") || name.starts_with(crate::ast::LET) => (
             "a map has no tuples".into(),
             "bind each value with its own `let a: u32 = ...`".into(),
         ),

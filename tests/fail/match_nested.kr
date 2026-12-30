@@ -1,0 +1,39 @@
+// Patterns in patterns: what no arm takes, and parts that are not there.
+mod std;
+use std::result::{Maybe, Result};
+
+struct Point { x: i64, y: u8 }
+struct Pair<A, B> { first: A, second: B }
+enum Shape { Dot(Point), Line(Point, Point), Label(String, Maybe<Point>), Empty }
+enum Tree { Leaf, Node(Tree, Tree) }
+
+fn inner(s: &Shape) -> i64 {
+    match s { Shape::Dot(Point { x: 0, .. }) => 1, Shape::Line(_, _) => 2, Shape::Label(_, Maybe::No) => 3, Shape::Empty => 4 }
+}
+fn guards(m: Maybe<Point>) -> i64 { match m { Maybe::Yes(Point { y, .. }) if y > 1 => 1, Maybe::No => 2 } }
+fn both(a: bool, b: Maybe<bool>) -> i64 { match (a, b) { (true, Maybe::Yes(_)) => 1, (false, Maybe::No) => 2, (_, Maybe::Yes(true)) => 3 } }
+fn deep(t: &Tree) -> i64 { match t { Tree::Leaf => 1, Tree::Node(Tree::Leaf, _) => 2, Tree::Node(_, Tree::Leaf) => 3 } }
+fn ends(p: Point) -> i64 { match p { Point { x: ..0, .. } => 1, Point { x, y: 0..=9 } => x, Point { y: 11.., .. } => 2 } }
+fn dead(p: Point) -> i64 { match p { Point { x: 1, .. } => 1, Point { x, .. } => x, Point { y: 3, .. } => 2 } }
+fn covered(r: Result<Maybe<i64>, bool>) -> i64 { match r { Result::Ok(_) => 1, Result::Ok(Maybe::No) => 2, Result::Err(_) => 3 } }
+
+fn left_out(p: Point) -> i64 { match p { Point { x } => x } }
+fn unknown(p: Point) -> i64 { match p { Point { z, .. } => 1 } }
+fn other(p: Point) -> i64 { match p { Pair { first, .. } => 1 } }
+fn enum_on_struct(p: Point) -> i64 { match p { Maybe::Yes(_) => 1, _ => 2 } }
+fn struct_on_enum(s: Shape) -> i64 { match s { Point { x, .. } => x, _ => 2 } }
+fn length(a: i64) -> i64 { match (a, a) { (x, y, z) => x, (x,) => x } }
+fn tuple_on_number(a: i64) -> i64 { match a { (x, _) => x, _ => 0 } }
+fn unit(r: Result<i64, i64>) -> i64 { match r { Result::Ok(()) => 1, Result::Err(n) => n } }
+fn payloads(s: Shape) -> i64 { match s { Shape::Line(p) => p.x, _ => 0 } }
+fn part_type(p: Point) -> i64 { match p { Point { x: true, .. } => 1, Point { y: 256, .. } => 2, _ => 3 } }
+fn twice(p: Point) -> i64 { match p { Point { x: n, y: n } => 1 } }
+fn alike(m: Maybe<Point>) -> i64 { match m { Maybe::Yes(Point { x: n, .. } | Point { y: n, .. }) => 1, _ => 2 } }
+
+// What an arm takes out is gone, and a borrow stays one.
+fn moved(s: Shape) -> i64 {
+    let n = match s { Shape::Label(t, Maybe::Yes(_)) => t.len(), _ => 0 };
+    n + inner(&s)
+}
+
+fn main() { }

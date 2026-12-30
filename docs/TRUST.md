@@ -17,7 +17,7 @@ than a machine-checked proof, and it is the honest description.
 | The Krait compiler (front end, checker, C backend) | It is not verified | It is small, has no dependencies, and every backend output is diffed against the interpreter by `tests/run.sh` |
 | The C compiler and libc | All native binaries are C | Standard toolchains; `-fwrapv` in fast mode so signed overflow stays defined |
 | The interpreter (`krait run --interp`) | It defines the language's meaning | It is the reference for the C backend; the two must agree byte for byte |
-| The proof checker (`src/proof.rs`, `src/logic.rs`) | It decides which checks are removed and what is called proved | About 2,300 lines: see "How a proof is checked" |
+| The proof checker (`src/proof.rs`, `src/logic.rs`) | It decides which checks are removed and what is called proved | About 3,000 lines: see "How a proof is checked" |
 | z3 or cvc5, if installed, and the facts that `src/range.rs` gives it | A contract that only the solver proves is marked `smt`, and has no evidence. An invariant that only it proves is accepted | No other proof rests on one of these, and no check is left out because of them; not needed |
 | `krait audit` (`src/audit.rs`) | `--no-traps` and `--allow-effects` rest on it | It reads the generated C and reports what it does not know; `tests/audit_check.py` checks that every run-time error the tests hit was listed |
 | Contract checks at run time | They are the default assurance for `ensures` not proved statically | `krait contracts` reports which clauses are proved and which run |
@@ -103,6 +103,10 @@ round of a loop, is offered from outside too and has to be proved on each way in
 Without an accepted proof the check stays in the program, and an invariant is an
 error. If a solver believes the invariant it is accepted, but the checker starts over
 without it, so that nothing it proves rests on it.
+
+In an arm of a `match` the checker knows what the pattern says about the numbers in the value, and
+that the arms before did not take it. That one of those has a guard says only that the guard was
+false or the pattern did not fit. Which variant an arm asked for it does not use behind that arm.
 
 Claims about data use the definitions of functions. A call `size(&t)` in a program
 or clause stands for one number, the same for the same tree. When it is known that

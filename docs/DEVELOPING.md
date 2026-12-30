@@ -255,6 +255,10 @@ and `//!` become doc tokens.
   terminates).
 - `let (a, b) = e;` is desugared into a hidden binding plus one `let` per
   element (flattened into the enclosing scope).
+- A `let` with another pattern becomes a `match` with one arm in a hidden binding, plus one `let`
+  per name (`LET` in `ast.rs`). The checker looks at the pattern and leaves only the value
+  (`Rewrite::Matched`), so what comes after it sees fields. If there is a variant in the pattern, the
+  `match` stays and gives the names.
 - `|x: i64| -> i64 { ... }` closures; `||` is the empty parameter list.
 - The parser is speculative where syntax is ambiguous (`f<T>(...)` calls vs
   `Name<T> { ... }` literals, `a < b` comparisons).
@@ -560,7 +564,7 @@ buffers, checked arithmetic, file I/O, format, exec, time, threads, print).
   same symbol otherwise.
 
 ### More of native code
-- `src/matches.rs`: arms that are tried one after the other. A guard is the first statement of the
+- `src/matches.rs`: arms that are tried one after the other (`is_switch` says when). A guard is the first statement of the
   body of its arm (`StmtKind::Guard`), so that all that goes through statements sees it; who runs a
   `match` asks it before the arm takes anything (`MatchArm::guard`).
 - `src/fork.rs` and `src/gpu.rs` add to `CGen`: versions of recursive functions whose
@@ -892,6 +896,9 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   Python list, `Map` and `Set` with keys and values of many types against a dict, recursive
   enums against tuples. `vec_model.py --callbacks` is mostly about the methods that take a function.
 - **`tests/hash_test.py`**: `std::hash` against the hashlib of Python.
+- **`tests/pattern_model.py`**: random patterns for random enums, structs and tuples in `match`, `if let` and `let`
+  against a model in Python: the arm that runs, what its names stand for, the guards that are asked, the arms
+  that `check` calls unreachable, and the values that it calls missing.
 - **`tests/real_test.py`**: the programs of `benchmarks/real`. Their files, packed data and
   requests are random or broken, and the versions in C and Rust get the same ones.
 - **`tests/libc_check.py`**: asks the C compiler whether each type in `src/libc.rs` is the
