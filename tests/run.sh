@@ -127,6 +127,11 @@ finish() { # what comes next
     fi
     if [ -n "$worker" ]; then
         exec >&3 2>&4 3>&- 4>&-
+        # Without this, a check that this script does not have, or not yet, would count as passed.
+        if grep -qE '^tests/run\.sh: line [0-9]+: .*: command not found$' "$RUN/said.$worker"; then
+            echo "FAIL (tests/run.sh has no such command: ${names[0]})" >>"$RUN/said.$worker"
+            fail=$((fail + 1))
+        fi
         if [ -s "$RUN/said.$worker" ]; then
             until mkdir "$RUN/saying" 2>/dev/null; do sleep 0.1; done
             cat "$RUN/said.$worker"
@@ -152,6 +157,18 @@ open_is() {
     [ ${#names[@]} -gt 0 ] || return 1
     for name in "${names[@]}"; do [ "$name" = "$1" ] && return 0; done
     return 1
+}
+check() { # name if several cases are open, expected, actual
+    [ $# -eq 3 ] || set -- "${names[0]:-}" "$@"
+    open_is "$1" || no_on "the check: $1"
+    if [ "$2" != "$3" ]; then
+        echo "FAIL (cached run: $1)"
+        diff <(printf '%s\n' "$2") <(printf '%s\n' "$3") | head -10 | sed 's/^/    /'
+        # What a command has said of which `actual` has only the status.
+        [ -s "$TMP/note" ] && tail -n 10 "$TMP/note" | cut -c1-600 | sed 's/^/    | /'
+        fail=$((fail + 1))
+    fi
+    mv -f "$TMP/note" "$TMP/said" 2>/dev/null
 }
 # What this machine cannot test. It is listed at the end, and with
 # KRAIT_REQUIRE_ALL=1 (as in CI) it is a failure, except what starts with
@@ -1637,18 +1654,6 @@ fi
 
 # `krait run` on native code: built once, then reused. It must behave exactly
 # like the interpreter, down to the text of runtime errors.
-check() { # name if several cases are open, expected, actual
-    [ $# -eq 3 ] || set -- "${names[0]:-}" "$@"
-    open_is "$1" || no_on "the check: $1"
-    if [ "$2" != "$3" ]; then
-        echo "FAIL (cached run: $1)"
-        diff <(printf '%s\n' "$2") <(printf '%s\n' "$3") | head -10 | sed 's/^/    /'
-        # What a command has said of which `actual` has only the status.
-        [ -s "$TMP/note" ] && tail -n 10 "$TMP/note" | cut -c1-600 | sed 's/^/    | /'
-        fail=$((fail + 1))
-    fi
-    mv -f "$TMP/note" "$TMP/said" 2>/dev/null
-}
 entries() { find "$KRAIT_CACHE" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' '; }
 if command -v cc >/dev/null 2>&1; then
     for f in tests/pass/*.kr; do

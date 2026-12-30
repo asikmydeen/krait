@@ -58,12 +58,12 @@ const SCROLLED: i64 = 14;
 const FRAME: i64 = 15;
 /// `DARK` and `LESS_MOTION`, in place of an element.
 const LOOK: i64 = 16;
+/// Files, as `drop.kr` lists them.
+const DROP: i64 = 17;
 
 // Kinds of `krait_page_ask`, next to those of a `Question`.
 const COPY: i64 = 5;
 const PASTE: i64 = 6;
-/// Files, as `drop.kr` lists them.
-const DROP: i64 = 17;
 
 // Commands. Each has the element first.
 const NODE: i64 = 1;
