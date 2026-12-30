@@ -487,11 +487,15 @@ A row is three: what layout needs, what texts inherit, and what is only drawn. S
 | Conditions | `width` of the window, `prefers-color-scheme`, `prefers-reduced-motion`, `hover`; `@supports` is decided by the compiler | `@container`, others |
 | Structure | nesting, `@layer`, `@property`, custom properties on `:root` and in a class, `@font-face` with `src: url()`, `font-weight` and `font-style` | `@import` of an address, `unicode-range` and the rest of `@font-face`, WOFF |
 | Values | `px`, `rem`, `em`, `%`, `vw`, `vh`, `fr`; `calc`, `min`, `max`, `clamp` of constants and one `%`; `#hex`, `rgb`, `hsl`, `oklch`, `color-mix` in `oklab` or `srgb`, `currentcolor`, `transparent` | `attr`, `env`, `ch`, `ex`, `em` without a `font-size` in the same classes |
-| Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative` and `absolute`, `inset`, `z-index` (among the elements in one), `overflow` | `float`, `inline-*`, `table`, `sticky`, `fixed` |
+| Size and place | `display` (`flex`, `grid`, `none`, and `block` as a column), `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding`, `margin`, `gap`, `flex-*`, `order`, `align-*`, `justify-*`, `place-*`, `grid-template-*`, `grid-column`, `grid-row`, `position: relative`, `absolute` and `sticky`, `inset`, `z-index` (among the elements in one), `overflow` | `float`, `inline-*`, `table`, `fixed` |
 | Text | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration-line`, `text-overflow`, `white-space` (`normal`, `nowrap`, `pre-wrap`), `line-clamp` | `columns`, `writing-mode` |
 | Drawing | `background-color`, `background-image` and `background` with any number of `linear-gradient`, `radial-gradient` and `conic-gradient`, also `repeating-`, `border` (solid), `border-radius`, `box-shadow`, `outline`, `opacity`, `visibility`, `cursor`, `mix-blend-mode`, `isolation`, `background-blend-mode`, `object-fit`, `object-position`, `pointer-events` (`auto`, `none`), `user-select` (`auto`, `text`, `all`, `none`); `filter` and `backdrop-filter` with all their functions; `-krait-refraction` | images in the background and its size, place and repetition, `url()` in a filter, `clip-path`, `mask` |
 | Transforms | `translate`, `rotate`, `scale`, `transform`, `transform-origin`, `transform-style`, `perspective`, `perspective-origin`, `backface-visibility` | |
 | Time | `transition` and `animation` with all their parts, `@keyframes`, `cubic-bezier()`, `steps()`, `linear()` | in `@keyframes`: what is for layout, a text but its `color`, custom properties; `@keyframes` in an `@media`; `animation-composition`, timelines |
+
+**`position: sticky`** stays in sight of the nearest element around it that scrolls or cuts off, at the distance that `top`, `bottom`, `left` and `right` say, and within the
+element that it is in. As browsers do it, the distance counts from within the padding of what scrolls. An element is above others then, as if it were `relative`. Layout knows nothing of it: `std/ui/stuck.kr`
+moves the boxes afterwards, so a step of scrolling lays out nothing. 3,000 of 3,000 random trees with scrolled boxes in scrolled boxes are as in Chrome (`css_compare.py --sticky`).
 
 **What is not supported is an error where a program uses the class**, `E_UI_STYLE`, with the class, the property and the place in the CSS.
 Nothing is left out silently. Rules that no element uses are not looked at.
@@ -568,7 +572,7 @@ Rules of the layer `base` with selectors for HTML elements are left out: the ele
 properties of `theme` count.
 
 These common classes do not work in steps 1 and 2: `space-x-*` and `space-y-*` (use `gap-*`), `group-*` and `peer-*`, `first:`, `last:`,
-`odd:`, `sticky`, `inline-flex`, `mask-*`, and `translate-[10px_20px]` with two values, which is no CSS either:
+`odd:`, `inline-flex`, `mask-*`, and `translate-[10px_20px]` with two values, which is no CSS either:
 write `translate-x-[10px] translate-y-[20px]`.
 
 ## The window on macOS

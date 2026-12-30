@@ -1,0 +1,23 @@
+light
+click 100 15
+click 100 270
+click 230 20
+scroll 100 150 100
+click 100 15
+click 100 50
+click 100 270
+scroll 100 150 110
+click 100 35
+scroll 100 150 400
+click 100 15
+click 100 60
+scroll 300 150 130
+click 230 20
+click 300 20
+click 230 70
+shot SHOT
+scroll 100 150 5000
+click 100 15
+click 100 200
+click 100 270
+quit

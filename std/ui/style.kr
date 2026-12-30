@@ -252,7 +252,7 @@ fn apply_layout(s: &mut Style, row: &Vec<i64>, w: i64, h: i64, is_there: bool) -
                 if a == 2 { s.flow = std::ui::layout::GRID; }
             }
             2 => { there = a == 0; }
-            3 => { s.is_absolute = a == 1; s.is_relative = a == 2; }
+            3 => { s.is_absolute = a == 1; s.is_relative = a == 2; s.is_sticky = a == 3; }
             4 => { s.over[0] = a; }
             57 => { s.over[1] = a; }
             5 => { s.wraps = a == 1; }

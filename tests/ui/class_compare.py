@@ -50,7 +50,7 @@ MOVED = r"-?(translate|rotate|scale|skew|origin|perspective|backface|transform|h
 TIMED = r"(transition|duration|delay|ease|animate|will-change|pointer-events|select)(-|$)"
 TEXT = r"underline|overline|line-through|no-underline|truncate|line-clamp-|whitespace-"
 # What `std/ui/layout.kr` does in its own way (docs/UI_DESIGN.md), and gradients, which are not compared.
-NOT = r"baseline|aspect-|(^|:)(block|sticky)$|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|radial|conic|none|\[(repeating|conic|linear))|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
+NOT = r"baseline|aspect-|(^|:)block$|\[clip-path|bg-\[(url|length|position)|bg-(auto|cover|contain|size-.*|position-.*|top.*|bottom.*|left|right|center|repeat.*|no-repeat)$|w-screen|max-w-\[80vw\]|basis-|m[xytrbl]?-auto|grid-rows|auto-|row-|bg-(linear|radial|conic|none|\[(repeating|conic|linear))|from-|to-|via-|content-stretch|place-self|h-(1|3)/|h-full|min-h-(1|3)/|max-h-(1|3)/|max-h-full|min-h-full"
 
 
 def pick(r, all, pattern, most):

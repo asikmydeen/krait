@@ -1,0 +1,49 @@
+// `position: sticky`: headings that stay at the top of what scrolls, one after the other, a bar that stays at the bottom, and a
+// table whose first line and first column stay. A click says what is where one sees it. `sticky.txt` plays it in a window,
+// and tests/web/ui.py in a page. Both have to print `sticky_expected.txt`.
+mod std;
+use std::ui::{Inbox, Ui};
+
+enum Msg { Part(i64), Line(i64), Send, Cell(i64, i64) }
+
+fn update(m: &mut i64, msg: Msg, inbox: &Inbox<Msg>) {
+    match msg {
+        Msg::Part(i) => println("part", i),
+        Msg::Line(i) => println("line", i),
+        Msg::Send => println("send"),
+        Msg::Cell(x, y) => println("cell", x, y),
+    }
+}
+
+fn view(m: &i64) -> Ui<Msg> {
+    ui {
+        row(width = 400, height = 300, background = "white") {
+            scroll(label = "Parts", width = 200, height = 300, padding = "0 0 10px") {
+                for p in 0..6 {
+                    column(flex_shrink = 0.0) {
+                        button(on_click = Msg::Part(p), position = "sticky", top = 0, height = 30, border_radius = 0, background = "#bfdbfe") { text(format("Part {}", [int_to_str(p)])) }
+                        for i in 0..5 { button(on_click = Msg::Line(p * 10 + i), height = 40, border_radius = 0, background = if i % 2 == 0 { "#f8fafc" } else { "white" }) { text(int_to_str(p * 10 + i)) } }
+                    }
+                }
+                button(on_click = Msg::Send, position = "sticky", bottom = 5, flex_shrink = 0.0, height = 40, background = "#1d4ed8", color = "white") { text("Send") }
+            }
+            column(label = "Table", width = 200, height = 300, overflow = "auto", align_items = "flex-start") {
+                for y in 0..12 {
+                    row(position = if y == 0 { "sticky" } else { "static" }, top = 0, z_index = if y == 0 { 2 } else { 0 }, flex_shrink = 0.0) {
+                        for x in 0..8 {
+                            button(on_click = Msg::Cell(x, y), position = if x == 0 { "sticky" } else { "static" }, left = 0, width = 60, height = 40, flex_shrink = 0.0, border_radius = 0, border = "1px solid #cbd5e1", background = if x == 0 || y == 0 { "#e2e8f0" } else { "white" }) { text(format("{} {}", [int_to_str(x), int_to_str(y)])) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn main() {
+    let mut o = std::ui::options("Sticky");
+    o.width = 400;
+    o.height = 300;
+    std::ui::run_as(o, 0, Inbox::new<Msg>(), update, view);
+    println("closed");
+}

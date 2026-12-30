@@ -589,6 +589,7 @@ pub fn lower(program: &mut Program, graph: &crate::registry::graph::Graph) -> Re
     if !l.errors.is_empty() {
         return Err(l.errors);
     }
+    l.has_stuck |= l.looks.table.has_sticky();
     // A page has all that as CSS and SVG, which the program does not see.
     if let Some(page) = l.looks.page.take() {
         crate::web::keep(crate::web::Looks {

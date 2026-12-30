@@ -10,7 +10,10 @@ differs.
 With `--pictures` some boxes are pictures, which have a size and a shape of their own. In the browser
 each is a `<canvas>`. One that nobody aligns is not stretched here, so the browser is told that.
 
-usage: python3 tests/ui/css_compare.py [--runs N] [--seed S] [--allowed N] [--pictures] [--krait FILE]
+With `--sticky` they are boxes that scroll, scrolled to random places, with some in them that are `position: sticky`.
+These go through `ui { }` and `std::ui::test`, since layout alone knows nothing of scrolling.
+
+usage: python3 tests/ui/css_compare.py [--runs N] [--seed S] [--allowed N] [--pictures | --sticky] [--krait FILE]
        [--browser FILE] [--save]
 """
 
@@ -447,6 +450,125 @@ def shrink(t, size, args, tmp):
             return t, found
 
 
+class Part:
+    """A box of `--sticky`: an element, its CSS, and how far it is scrolled if it can be."""
+
+    def __init__(self, element, css, children=(), to=None):
+        self.element, self.css, self.children, self.to = element, css, list(children), to
+
+    def all(self):
+        yield self
+        for c in self.children:
+            yield from c.all()
+
+    def html(self):
+        css = {"flex-direction": "row" if self.element == "row" else "column", **self.css}
+        to = ' data-to="%d %d"' % self.to if self.to else ""
+        return '<div%s style="%s">%s</div>' % (to, ";".join("%s:%s" % x for x in css.items()), "".join(c.html() for c in self.children))
+
+    def krait(self, names):
+        said = ["%s = %s" % (k.replace("-", "_"), json.dumps(v)) for k, v in self.css.items()]
+        if self.to:
+            names.append(self.to)
+            said.append('label = "s%d"' % (len(names) - 1))
+        return "%s(%s) { %s }" % (self.element, ", ".join(said), " ".join(c.krait(names) for c in self.children))
+
+
+def sticky_box(r, depth, is_scroller=False):
+    """A box in one that scrolls, or that one. Nothing gets smaller, so there is something to scroll."""
+    has = lambda chance: r.random() < chance
+    # A browser scrolls by whole pixels, so all that says how far has none in parts.
+    px = lambda most, least=0: "%dpx" % r.randrange(least, most)
+    css, to, children = {"flex-shrink": "0"}, None, []
+    if is_scroller:
+        css["overflow"] = "auto"
+        css["width"], css["height"] = px(300, 60), px(300, 60)
+        to = (r.choice([0, 0, r.randrange(400)]), r.randrange(600))
+    elif depth and has(0.15):
+        css["overflow"] = "hidden"
+    if not is_scroller and has(0.45 if depth else 0.6):
+        css["position"] = "sticky"
+        for k in ("top", "bottom", "left", "right"):
+            if has(0.6 if k == "top" else 0.25):
+                css[k] = px(30, -20) if has(0.7) else "%gpx" % (r.randrange(120) / 4) if has(0.5) else r.choice(["0px", "10%", "50%"])
+        # Of one that is in another one, Chrome forgets how far that is moved along an axis for which it has no edge.
+        if depth:
+            css.setdefault("top", "0px")
+            css.setdefault("left", "0px")
+    for k in ("padding", "margin"):
+        for side in ("top", "right", "bottom", "left"):
+            if has(0.15) and not (is_scroller and k == "margin"):
+                css["%s-%s" % (k, side)] = px(24, -8 if k == "margin" else 0)
+    if has(0.2):
+        css["border"] = "%dpx solid black" % r.randrange(1, 5)
+    if depth:
+        for _ in range(r.randrange(1, 6)):
+            children.append(sticky_box(r, depth - 1, depth > 1 and has(0.15)))
+        if has(0.2):
+            css["gap"] = px(20)
+    if is_scroller:
+        # The largest one is at the end: how far margins of what is deeper inside count is another question.
+        children.append(Part("column", {"flex-shrink": "0", "width": "500px", "height": "900px"}))
+    if not is_scroller and (not children or has(0.3)):
+        css["width"], css["height"] = px(200, 4), px(200, 4)
+    return Part(r.choice(["row", "column", "column"]), css, children, to)
+
+
+STUCK = """<!doctype html><meta charset=utf-8><style>
+body{margin:0} section{position:absolute;left:0;top:0;width:800px;height:600px;display:flex;flex-direction:column;align-items:flex-start}
+div{display:flex;box-sizing:border-box;position:static;min-width:auto} ::-webkit-scrollbar{display:none}
+</style><body>%s<script>
+for(const e of document.querySelectorAll("[data-to]")){ const [x,y]=e.dataset.to.split(" "); e.scrollLeft=x; e.scrollTop=y }
+const all=[...document.querySelectorAll("section")].map(s=>[...s.querySelectorAll("div")].map(d=>{ const r=d.getBoundingClientRect(); return [r.x,r.y,r.width,r.height] }))
+document.body.textContent="PLACES"+JSON.stringify(all)+"END"</script>"""
+
+
+def compare_sticky(args, tmp):
+    """All trees in one program and one page for each 60 of them."""
+    def batch(first):
+        trees = [sticky_box(random.Random(args.seed * 1000003 + i), random.Random(i).choice([1, 2, 2, 3]), True) for i in range(first, min(first + 60, args.runs))]
+        folder = os.path.join(tmp, "s%d" % first)
+        os.mkdir(folder)
+        views, steps = [], []
+        for i, t in enumerate(trees):
+            names = []
+            views.append("fn t%d() -> Ui<i64> { ui { column(width = 800, height = 600, align_items = \"flex-start\") { %s } } }" % (i, t.krait(names)))
+            steps.append("    w.model = %d;\n    w.refresh();\n%s    println(w.places(), \"==\");\n" % (i, "".join("    to(&mut w, \"s%d\", %d, %d);\n" % (k, *n) for k, n in enumerate(names))))
+        with open(os.path.join(folder, "main.kr"), "w") as f:
+            f.write("mod std;\nuse std::ui::Ui;\n\n%s\n\nfn view(m: &i64) -> Ui<i64> {\n    match m {\n%s\n        _ => ui {},\n    }\n}\n\n" % ("\n".join(views), "\n".join("        %d => t%d()," % (i, i) for i in range(len(trees)))))
+            f.write("fn to(w: &mut std::ui::test::Window<i64, i64>, name: str, x: i64, y: i64) {\n    for n in w.visible() { if w.frame.label[n] == name { w.frame.scroll_to(n, y * 64); w.frame.scroll_aside(n, x * 64); } }\n    w.refresh();\n}\n\n")
+            f.write("fn main() {\n    let mut w = std::ui::test::open(-1, |m: &mut i64, n: i64| {}, view);\n%s}\n" % "".join(steps))
+        with open(os.path.join(folder, "p.html"), "w") as f:
+            f.write(STUCK % "".join("<section>%s</section>" % t.html() for t in trees))
+        exe = os.path.join(folder, "main")
+        built = subprocess.run([args.krait, "build", "main.kr", "-o", exe], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if built.returncode:
+            sys.exit(built.stdout.decode()[:4000])
+        said = subprocess.run([exe], stdout=subprocess.PIPE, check=True).stdout.decode().split("==\n")[:-1]
+        # The first line is the box around them all.
+        ours = [[[float(x) for x in line.split()[-4:]] for line in part.splitlines() if line.strip()][1:] for part in said]
+        for _ in range(5):
+            out = subprocess.run([args.browser, "--headless", *ALIKE, "--disable-gpu", "--no-sandbox", "--user-data-dir=" + os.path.join(folder, "u"), "--virtual-time-budget=100000", "--dump-dom", "file://" + os.path.join(folder, "p.html")], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300).stdout.decode()
+            found = re.search(r"PLACES(\[.*?)END", out, re.S)
+            if found:
+                break
+        else:
+            sys.exit("the browser gave no places: " + out[-500:])
+        bad = []
+        for t, a, b in zip(trees, ours, json.loads(found.group(1))):
+            i = next((i for i, (x, y) in enumerate(zip(a, b)) if any(abs(p - q) > args.allowed / 64 + 0.01 for p, q in zip(x, y))), None)
+            if len(a) != len(b) or i is not None:
+                bad.append((t, "box %s is at %s, and should be at %s" % (i, a[i], b[i]) if i is not None else "%d boxes, and there should be %d" % (len(a), len(b))))
+        return bad
+
+    with ThreadPoolExecutor(6) as pool:
+        bad = [x for part in pool.map(batch, range(0, args.runs, 60)) for x in part]
+    for t, what in sorted(bad, key=lambda x: len(x[0].html()))[:args.show]:
+        print("FAIL %s\n%s" % (what, t.html()))
+    print("%d of %d trees with sticky boxes are as in %s" % (args.runs - len(bad), args.runs, os.path.basename(args.browser)))
+    return 1 if len(bad) * 300 > args.runs else 0
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--runs", type=int, default=2000)
@@ -454,6 +576,7 @@ def main():
     p.add_argument("--allowed", type=int, default=4)
     p.add_argument("--save", action="store_true", help="keep the trees that are right as trees.txt and trees.out, for tests/run.sh")
     p.add_argument("--pictures", action="store_true")
+    p.add_argument("--sticky", action="store_true")
     p.add_argument("--show", type=int, default=5)
     p.add_argument("--krait", default=os.path.join(ROOT, "target", "release", "krait"))
     p.add_argument("--browser", default=next((shutil.which(b) for b in BROWSERS if shutil.which(b)), None))
@@ -463,6 +586,8 @@ def main():
     if not args.browser:
         sys.exit("no Chrome or Chromium; name one with --browser")
     with tempfile.TemporaryDirectory() as tmp:
+        if args.sticky:
+            return compare_sticky(args, tmp)
         args.exe = os.path.join(tmp, "places")
         built = subprocess.run([args.krait, "build", os.path.join(HERE, "places.kr"), "-o", args.exe], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if built.returncode:

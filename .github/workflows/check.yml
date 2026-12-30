@@ -73,6 +73,7 @@ jobs:
           - python3 tests/ui_fuzz.py --runs 80 --seed ${{ github.run_number }}000
           # Against the Chrome of the runner.
           - python3 tests/ui/css_compare.py --runs 10000 --seed ${{ github.run_number }}0000
+          - python3 tests/ui/css_compare.py --sticky --runs 1200 --seed ${{ github.run_number }}
           - python3 tests/ui/class_compare.py --runs 3000 --seed ${{ github.run_number }}
           - python3 tests/ui/class_compare.py --page
           - python3 tests/order_fuzz.py target/release/krait --runs 200 --seed ${{ github.run_number }}000

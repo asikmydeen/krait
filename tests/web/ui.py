@@ -529,6 +529,11 @@ def scrolled(chrome, args, tmp):
     played(chrome, "rows", os.path.join(ROOT, "tests/ui/window/rows.kr"), (300, 400), args, tmp)
 
 
+def kept(chrome, args, tmp):
+    """What is `sticky`."""
+    played(chrome, "sticky", os.path.join(ROOT, "tests/ui/window/sticky.kr"), (400, 300), args, tmp)
+
+
 def looked_at(what, script, shots):
     looked = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tests/ui/window", script), *shots], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     check(what, looked.returncode and looked.stdout.decode())
@@ -739,7 +744,7 @@ def main():
             if args.measure:
                 return measure(chrome, args, tmp)
             refused(args, tmp)
-            for name, of in [("told", told), ("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched), ("rows", scrolled)]:
+            for name, of in [("told", told), ("pointer", heard), ("canvas", drawn), ("fonts", written), ("controls", moved), ("touch", touched), ("rows", scrolled), ("sticky", kept)]:
                 if not args.only or args.only == name:
                     of(chrome, args, tmp)
             for name, folder, steps, size in [("tasks", "examples/ui/tasks", TASKS, (900, 640)), ("covers", "examples/ui/covers", COVERS, (860, 560)), ("all", "tests/web/ui", ALL, (800, 600))]:

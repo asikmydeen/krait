@@ -12,7 +12,7 @@ fn view(n: &i64, on: bool) -> Ui<i64> {
         column(color = 0xff0000)
         column(color = n)
         column(display = on)
-        column(position = "sticky")
+        column(position = "fixed")
         column(width = rem(n))
         column(class = wide())
         column(class = if on { "" } else { wide() })

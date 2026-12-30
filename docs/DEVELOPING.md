@@ -898,7 +898,8 @@ diagnostics; targets. What it cannot test on a machine it lists at the end, and 
   code under ASan + UBSan. An event that leaves the model as it was must change no element.
 - **`tests/ui/css_compare.py`**: random trees of boxes, laid out by `std/ui/layout.kr` and by Chrome or
   Chromium, with a font that `font.py` makes. A tree that differs is made smaller first. With `--save` it keeps
-  the trees that are right for `tests/run.sh`, which needs no browser.
+  the trees that are right for `tests/run.sh`, which needs no browser. With `--sticky` they are boxes that scroll,
+  with some in them that are `position: sticky`, and go through a whole `ui { }`.
 - **`tests/ui/class_compare.py`**: random elements with random classes of `tests/ui/tailwind.css`, as a
   program and as a page in Chrome or Chromium: places, colors, borders, corners, shadows and texts,
   also in states such as `:hover`. `tailwind_classes.py` says how that file was made. With `--page` it

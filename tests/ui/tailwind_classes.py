@@ -79,6 +79,11 @@ def classes():
     out += with_all("duration", "0 75 150 300 700 1000 initial [2.5s]") + with_all("delay", "0 75 150 1000 [2s]")
     out += with_all("ease", "linear in out in-out initial [steps(4,start)] [cubic-bezier(0.95,0.05,0.795,0.035)] [linear(0,0.25_30%,1)]")
     out += with_all("animate", "spin ping pulse bounce none [spin_3s_ease-in_2_reverse_both]") + "pointer-events-none pointer-events-auto will-change-transform".split()
+    out += "bg-conic-[from_45deg,red,blue] bg-radial-[at_25%_25%] bg-blend-screen".split()
+    out += "sticky bg-[url(dots.png)] bg-[url(dots.png),linear-gradient(red,blue)] bg-[url('flag.png'),url(dots.png)]".split()
+    out += with_all("bg", "auto cover contain center top bottom left right top-left bottom-right repeat no-repeat repeat-x repeat-y repeat-round repeat-space")
+    out += "bg-size-[20px] bg-size-[50%_auto] bg-size-[auto_30px] bg-size-[10px_50%,cover] bg-position-[10px_20%] bg-position-[right_5px_bottom_25%] bg-[length:13px_7px] bg-[position:-4px_60%]".split()
+    out += ["[clip-path:%s]" % c for c in "none inset(10px) inset(10%_20px_0_5px) inset(5px_round_12px) inset(0_10%_round_50%_10px/20px) circle() circle(40%) circle(30px_at_25%_20px) circle(farthest-side_at_10px_10px) ellipse() ellipse(50%_30%) ellipse(20px_closest-side_at_60%_50%) polygon(50%_0,100%_100%,0_100%) polygon(evenodd,50%_0,80%_100%,0_40%,100%_40%,20%_100%)".split()]
     out += ["%s:%s" % (s, c) for s in STATES for c in IN_STATES]
     out += "!p-2 p-2! !hidden bg-red-500! dark:text-slate-300 size-4".split()
     return list(dict.fromkeys(out))

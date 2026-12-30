@@ -189,6 +189,11 @@ impl Table {
         })
     }
 
+    /// Whether something that the program uses is `sticky`.
+    pub fn has_sticky(&self) -> bool {
+        self.rows[0].iter().flatten().any(|e| e[0] == p::ABSOLUTE && e[2] == 3)
+    }
+
     fn keyframes(&mut self, k: Keyframes) -> i64 {
         let steps: Vec<Vec<i64>> = k.steps.into_iter().map(|s| {
             let mut out = vec![s.at, self.row(2, &s.entries) as i64, self.row(1, &s.entries) as i64, i64::from(s.ease.is_some())];
@@ -1658,7 +1663,7 @@ impl<'s> Row<'s> {
             "grid-column-end" => self.cell(0, t, Some(false))?,
             "grid-row-start" => self.cell(1, t, Some(true))?,
             "grid-row-end" => self.cell(1, t, Some(false))?,
-            "position" => self.number(p::ABSOLUTE, match word.as_str() { "absolute" => 1, "relative" => 2, "static" => 0, _ => return not("`relative` and `absolute`") }),
+            "position" => self.number(p::ABSOLUTE, match word.as_str() { "absolute" => 1, "relative" => 2, "sticky" => 3, "static" => 0, _ => return not("`relative`, `absolute` and `sticky`") }),
             "overflow" => self.both([p::CLIPS, p::CLIPS_BELOW], t, Self::set_overflow)?,
             "overflow-x" => self.set_overflow(p::CLIPS, t)?,
             "overflow-y" => self.set_overflow(p::CLIPS_BELOW, t)?,

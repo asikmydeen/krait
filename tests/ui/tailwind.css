@@ -473,6 +473,9 @@
   .relative {
     position: relative;
   }
+  .sticky {
+    position: sticky;
+  }
   .inset-0 {
     inset: 0px;
   }
@@ -3000,6 +3003,15 @@
   .bg-\[repeating-linear-gradient\(45deg\,red_0_10px\,blue_10px_20px\)\] {
     background-image: repeating-linear-gradient(45deg,red 0 10px,blue 10px 20px);
   }
+  .bg-\[url\(\'flag\.png\'\)\,url\(dots\.png\)\] {
+    background-image: url('flag.png'),url(dots.png);
+  }
+  .bg-\[url\(dots\.png\)\,linear-gradient\(red\,blue\)\] {
+    background-image: url(dots.png),linear-gradient(red,blue);
+  }
+  .bg-\[url\(dots\.png\)\] {
+    background-image: url(dots.png);
+  }
   .bg-none {
     background-image: none;
   }
@@ -3021,6 +3033,78 @@
   }
   .to-90\% {
     --tw-gradient-to-position: 90%;
+  }
+  .bg-\[length\:13px_7px\] {
+    background-size: 13px 7px;
+  }
+  .bg-auto {
+    background-size: auto;
+  }
+  .bg-contain {
+    background-size: contain;
+  }
+  .bg-cover {
+    background-size: cover;
+  }
+  .bg-size-\[10px_50\%\,cover\] {
+    background-size: 10px 50%,cover;
+  }
+  .bg-size-\[20px\] {
+    background-size: 20px;
+  }
+  .bg-size-\[50\%_auto\] {
+    background-size: 50% auto;
+  }
+  .bg-size-\[auto_30px\] {
+    background-size: auto 30px;
+  }
+  .bg-\[position\:-4px_60\%\] {
+    background-position: -4px 60%;
+  }
+  .bg-bottom {
+    background-position: bottom;
+  }
+  .bg-bottom-right {
+    background-position: right bottom;
+  }
+  .bg-center {
+    background-position: center;
+  }
+  .bg-left {
+    background-position: left;
+  }
+  .bg-position-\[10px_20\%\] {
+    background-position: 10px 20%;
+  }
+  .bg-position-\[right_5px_bottom_25\%\] {
+    background-position: right 5px bottom 25%;
+  }
+  .bg-right {
+    background-position: right;
+  }
+  .bg-top {
+    background-position: top;
+  }
+  .bg-top-left {
+    background-position: left top;
+  }
+  .bg-no-repeat {
+    background-repeat: no-repeat;
+  }
+  .bg-repeat {
+    background-repeat: repeat;
+  }
+  .bg-repeat-round {
+    background-repeat: round;
+  }
+  .bg-repeat-space {
+    background-repeat: space;
+  }
+  .bg-repeat-x {
+    background-repeat: repeat-x;
+  }
+  .bg-repeat-y {
+    background-repeat: repeat-y;
   }
   .\!p-2 {
     padding: calc(var(--spacing) * 2) !important;
@@ -4313,6 +4397,48 @@
   .select-none {
     -webkit-user-select: none;
     user-select: none;
+  }
+  .\[clip-path\:circle\(\)\] {
+    clip-path: circle();
+  }
+  .\[clip-path\:circle\(30px_at_25\%_20px\)\] {
+    clip-path: circle(30px at 25% 20px);
+  }
+  .\[clip-path\:circle\(40\%\)\] {
+    clip-path: circle(40%);
+  }
+  .\[clip-path\:circle\(farthest-side_at_10px_10px\)\] {
+    clip-path: circle(farthest-side at 10px 10px);
+  }
+  .\[clip-path\:ellipse\(\)\] {
+    clip-path: ellipse();
+  }
+  .\[clip-path\:ellipse\(20px_closest-side_at_60\%_50\%\)\] {
+    clip-path: ellipse(20px closest-side at 60% 50%);
+  }
+  .\[clip-path\:ellipse\(50\%_30\%\)\] {
+    clip-path: ellipse(50% 30%);
+  }
+  .\[clip-path\:inset\(0_10\%_round_50\%_10px\/20px\)\] {
+    clip-path: inset(0 10% round 50% 10px/20px);
+  }
+  .\[clip-path\:inset\(5px_round_12px\)\] {
+    clip-path: inset(5px round 12px);
+  }
+  .\[clip-path\:inset\(10\%_20px_0_5px\)\] {
+    clip-path: inset(10% 20px 0 5px);
+  }
+  .\[clip-path\:inset\(10px\)\] {
+    clip-path: inset(10px);
+  }
+  .\[clip-path\:none\] {
+    clip-path: none;
+  }
+  .\[clip-path\:polygon\(50\%_0\,100\%_100\%\,0_100\%\)\] {
+    clip-path: polygon(50% 0,100% 100%,0 100%);
+  }
+  .\[clip-path\:polygon\(evenodd\,50\%_0\,80\%_100\%\,0_40\%\,100\%_40\%\,20\%_100\%\)\] {
+    clip-path: polygon(evenodd,50% 0,80% 100%,0 40%,100% 40%,20% 100%);
   }
   .backface-hidden {
     backface-visibility: hidden;
